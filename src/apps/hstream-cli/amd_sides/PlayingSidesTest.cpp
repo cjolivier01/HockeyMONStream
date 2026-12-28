@@ -44,6 +44,7 @@
 #include "src/apps/hstream-cli/ApplicationStartup.h"
 #include "src/apps/hstream-cli/PlayerFrameScan.h"
 #include "src/apps/hstream-cli/amd_sides/ResolvedDocument.h"
+#include "src/apps/hstream-cli/amd_sides/RunPause.h"
 #include "src/apps/hstream-cli/amd_sides/RunRecord.h"
 #include "src/apps/hstream-cli/deepstream_app.h"
 
@@ -560,6 +561,60 @@ void TheSourcesMade(const fs::path& games, const Chapters& chapters) {
     set_uri_playlist_waits_paused(&bin, FALSE);
   });
 
+  // The clock the source measures its wait for its last pairs on: the side's, which stands while the
+  // application says that nothing can come out, for each of its four reasons, and runs otherwise. The
+  // process's pause is the run's (RunPause.h): said twice it is one pause, and a stop ends it.
+  Silent("the waits' clock and the process's pause", [&] {
+    using hm::application::amd::RunPause;
+    const auto& clock = VaStereoSourceElement::Settings(element)->wait_clock;
+    Expect(bool(clock), "the source is given the side's clock");
+    const auto runs = [&](const char* when) {
+      const GstClockTime before = clock();
+      g_usleep(20000);
+      Expect(clock() >= before + 15 * GST_MSECOND, std::string("the clock runs ") + when);
+    };
+    const auto stands = [&](const char* when) {
+      const GstClockTime before = clock();
+      g_usleep(20000);
+      Expect(clock() == before, std::string("the clock stands ") + when);
+    };
+    runs("while nothing holds");
+    set_uri_playlist_waits_paused(&bin, TRUE);
+    stands("while the pipeline is paused");
+    set_uri_playlist_waits_paused(&bin, FALSE);
+    runs("after the pipeline's pause");
+    update_uri_playlist_calibration_phase(&bin, TRUE);
+    stands("in a calibration phase");
+    update_uri_playlist_operator_selection_phase(&bin, TRUE);
+    update_uri_playlist_calibration_phase(&bin, FALSE);
+    stands("in an operator's selection that began in a calibration phase");
+    update_uri_playlist_operator_selection_phase(&bin, FALSE);
+    runs("after the phases");
+
+    Expect(!RunPause::OfTheRun().Paused(), "the process is not paused");
+    const GstClockTime before = clock();
+    set_uri_playlist_process_paused(TRUE);
+    Expect(RunPause::OfTheRun().Paused(), "the process is paused");
+    stands("while the process is paused");
+    set_uri_playlist_process_paused(TRUE);
+    stands("after a second pause without a resume");
+    set_uri_playlist_process_paused(FALSE);
+    Expect(!RunPause::OfTheRun().Paused(), "the process is resumed");
+    Expect(clock() - before < 15 * GST_MSECOND, "the time the process was paused for is left out");
+    runs("after the resume");
+    set_uri_playlist_process_paused(FALSE);
+    runs("after a second resume");
+    // A source that never started has no thread to hold: a pause returns at once.
+    const gint64 began = g_get_monotonic_time();
+    set_uri_playlist_process_paused(TRUE);
+    Expect(g_get_monotonic_time() - began < G_USEC_PER_SEC, "a pause of a source that never started waits for nothing");
+    // A stop ends the pause: the application says a pause is over only with a resume.
+    stop_uri_playlist_sources_gracefully(&bin);
+    Expect(!RunPause::OfTheRun().Paused(), "a stop ends the process's pause");
+    runs("after a stop ended the pause");
+    set_uri_playlist_process_paused(FALSE);
+  });
+
   // A source that never started is cancelled and stopped at once, and what the pipeline's teardown asks
   // changes nothing of it.
   Silent("stopping what never started", [&] {
@@ -599,6 +654,11 @@ void TheSourcesMade(const fs::path& games, const Chapters& chapters) {
         !PairFrameRate(&bin) && uri_playlist_frame_limit_state(&bin) == URI_PLAYLIST_FRAMES_UNBOUNDED, "nothing kept");
     Expect(uri_playlist_calibration_idle_time_us(&bin) == G_MAXINT64, "no phase kept");
     release_uri_playlist_generation_state(&bin);
+    // The released source has left the process's pause: a pause asks nobody, and waits for nothing.
+    const gint64 began = g_get_monotonic_time();
+    set_uri_playlist_process_paused(TRUE);
+    set_uri_playlist_process_paused(FALSE);
+    Expect(g_get_monotonic_time() - began < G_USEC_PER_SEC, "a pause after the release waits for nothing");
   });
 
   // A stitcher at eight bits is as good as one at ten, and one that does not say is at eight: the decoders

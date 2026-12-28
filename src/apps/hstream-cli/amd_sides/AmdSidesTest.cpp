@@ -690,8 +690,10 @@ void Sources() {
   Says("queue_uri_playlist_switch_callback_for_test", "a test's switch of a playlist", [] {
     return !queue_uri_playlist_switch_callback_for_test(nullptr, 0, 1);
   });
-  Says("set_uri_playlist_process_paused", "telling the playlists that the process is paused", [] {
-    return set_uri_playlist_process_paused(TRUE), true;
+  // A pause of the process with no source made and no sinks: nobody is asked, and nothing is said.
+  Silent("set_uri_playlist_process_paused", [] {
+    set_uri_playlist_process_paused(TRUE);
+    set_uri_playlist_process_paused(FALSE);
   });
 }
 

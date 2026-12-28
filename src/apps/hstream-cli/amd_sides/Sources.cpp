@@ -16,9 +16,16 @@
 // start-up refuses such a launch before the game is claimed where it can see it; this is for the launch
 // it could not see); a correction the cameras' converters do not have.
 //
-// The replacement of the sources at a seek, the process's pause, a single playlist's start, sources that
-// are added while the graph runs and the two test hooks are refused by name where they are asked for.
-// docs/gpu-backend-one-application-plan.md, units 22 to 24.
+// What the application says that means "nothing can come out now, and that is no stall" (its pipeline is
+// paused, a stage is in a calibration phase or waits for its operator's selection, the process is about to
+// be stopped by its desktop) is kept for each bin as a set of reasons (WaitReasons.h): the source's one wait
+// against a clock, for its last pairs to come out, is measured on a clock that stands while any holds. The
+// process's pause is more than a reason: the source is held between two pairs and the sinks' outputs are
+// paused, through the run's pause (RunPause.h), which a stop ends before the source is finished.
+//
+// The replacement of the sources at a seek, a single playlist's start, sources that are added while the
+// graph runs and the two test hooks are refused by name where they are asked for.
+// docs/gpu-backend-one-application-plan.md, units 22 to 24 and 27.
 #include "src/apps/apps-common/ApplicationSources.h"
 
 #include <algorithm>
@@ -44,11 +51,14 @@
 #include "hstream/src/libs/stitching/Synchronization.h"
 #include "src/apps/hstream-cli/amd_sides/Refusal.h"
 #include "src/apps/hstream-cli/amd_sides/ResolvedDocument.h"
+#include "src/apps/hstream-cli/amd_sides/RunPause.h"
 #include "src/apps/hstream-cli/amd_sides/RunRecord.h"
 #include "src/apps/hstream-cli/amd_sides/StartUpRecord.h"
+#include "src/apps/hstream-cli/amd_sides/WaitReasons.h"
 #include "src/apps/hstream-cli/deepstream_app.h"
 
 namespace {
+using hm::application::amd::RunPause;
 using hm::application::amd::SayUnsupported;
 using hm::application::amd::Unsupported;
 using hm::program::VaStereoSourceElement;
@@ -66,11 +76,11 @@ struct Kept {
   std::array<Rate, 2> rate{};
   // The rate the pairs are delivered and counted at: the configuration's, which is the slower camera's.
   Rate pair{};
-  // The stage's nested calibration phases and operator selections, and when the last phase ended.
-  guint calibration_depth = 0, selection_depth = 0;
-  bool calibrated = false;
-  gint64 calibration_finished_us = 0;
-  bool waits_paused = false;
+  // Why the source's waits stand still: the pipeline's pause, the stage's nested calibration phases and
+  // operator selections, the process's pause; with the clock its wait for its last pairs is measured on.
+  hm::application::amd::WaitReasons reasons;
+  // The source's place in the process's pause (RunPause.h), or 0 before it has one.
+  uint64_t party = 0;
 };
 
 // Asked from the thread that builds or destroys the graph, from the thread that dispatches the bus, and,
@@ -89,6 +99,61 @@ GstElement* ElementOf(const NvDsSrcParentBin* bin) {
 // One line on the standard error, written in one call.
 void Say(const std::string& line) {
   std::fputs((line + "\n").c_str(), stderr);
+}
+
+// The time on the clock the bin's source measures its wait for its last pairs on, in nanoseconds: the
+// monotonic time less what the bin's waits were suspended for. For a bin nothing is kept of, the monotonic
+// time. Asked on the source's thread.
+GstClockTime WaitTime(const NvDsSrcParentBin* bin) {
+  std::lock_guard lock(kept_mutex);
+  const gint64 now = g_get_monotonic_time();
+  const auto found = kept.find(bin);
+  return static_cast<GstClockTime>(found == kept.end() ? now : found->second.reasons.Time(now)) * GST_USECOND;
+}
+
+// The process's reason for the bin's waits to stand, set or cleared; and the bin's element with a
+// reference the caller releases, or nothing for a bin that has none.
+GstElement* ProcessPaused(const NvDsSrcParentBin* bin, bool paused) {
+  std::lock_guard lock(kept_mutex);
+  const auto found = kept.find(bin);
+  if (found == kept.end() || !found->second.element)
+    return nullptr;
+  found->second.reasons.PauseProcess(paused, g_get_monotonic_time());
+  return GST_ELEMENT(gst_object_ref(found->second.element));
+}
+
+// The source's part in a pause of the process (RunPause.h): its waits stand, and its cameras read no
+// further pair until the resume. The pairs it took before stay in the graph. A source that cannot be
+// held within an operation's time has failed the run: an error of its element, and the pause is undone
+// for it.
+RunPause::Party PauseParty(const NvDsSrcParentBin* bin, GstClockTime timeout) {
+  RunPause::Party party;
+  party.rank = RunPause::Rank::kSource;
+  party.pause = [bin, timeout]() -> absl::StatusOr<bool> {
+    GstElement* element = ProcessPaused(bin, true);
+    if (!element)
+      return false;
+    const bool stands = VaStereoSourceElement::Hold(element, true, timeout);
+    if (!stands) {
+      VaStereoSourceElement::Hold(element, false, 0);
+      if (GstElement* again = ProcessPaused(bin, false))
+        gst_object_unref(again);
+      GST_ELEMENT_ERROR(
+          element, RESOURCE, READ, ("The cameras could not be held for the pause of the process"), (nullptr));
+    }
+    gst_object_unref(element);
+    if (!stands)
+      return absl::DeadlineExceededError("The cameras could not be held for the pause of the process");
+    return true;
+  };
+  party.resume = [bin]() -> absl::Status {
+    if (GstElement* element = ProcessPaused(bin, false)) {
+      VaStereoSourceElement::Hold(element, false, 0);
+      gst_object_unref(element);
+    }
+    return absl::OkStatus();
+  };
+  return party;
 }
 
 // A chapter's file from its entry in a source's list. The configurator writes an entry as `file://` and
@@ -260,8 +325,10 @@ absl::Status MakeSources(guint count, NvDsSourceConfig* configs, NvDsSrcParentBi
   settings.reader_pool_frames = amd->graph_reader_pool_frames;
   settings.operation_timeout = amd->operation_timeout_ns;
   settings.cancellation_poll = amd->cancellation_poll_ns;
-  // The cameras stay open until every pair has come out at the sinks (RunRecord.h).
+  // The cameras stay open until every pair has come out at the sinks (RunRecord.h), and that wait is
+  // measured on the bin's own clock, which stands while the application says nothing can come out.
   settings.pairs_out = [] { return hm::application::amd::run::PicturesOut(); };
+  settings.wait_clock = [bin] { return WaitTime(bin); };
   const auto element = VaStereoSourceElement::Create(settings);
   if (!element.ok())
     return element.status();
@@ -284,17 +351,27 @@ absl::Status MakeSources(guint count, NvDsSourceConfig* configs, NvDsSrcParentBi
        {std::pair<int, int>{rates[0].numerator, rates[0].denominator},
         std::pair<int, int>{rates[1].numerator, rates[1].denominator}}});
   GstElement* replaced = nullptr;
+  uint64_t left = 0;
   {
     std::lock_guard lock(kept_mutex);
     Kept& record = kept[bin];
     replaced = record.element;
+    left = record.party;
     record = {};
     record.element = made;
     record.rate = rates;
     record.pair = pair;
   }
+  // The source takes its place in the process's pause: one that is made while the process is paused is
+  // held from its start. Never with the lock above held: a party is asked under the pause's own.
+  RunPause::OfTheRun().Leave(left);
   if (replaced)
     gst_object_unref(replaced);
+  const uint64_t party = RunPause::OfTheRun().Join(PauseParty(bin, settings.operation_timeout));
+  {
+    std::lock_guard lock(kept_mutex);
+    kept[bin].party = party;
+  }
 
   bin->bin = made;
   bin->streammux = VaStereoSourceElement::Mux(made);
@@ -446,16 +523,20 @@ gboolean create_nvmultiurisrcbin_bin(guint, NvDsSourceConfig*, NvDsSrcParentBin*
 }
 
 void release_uri_playlist_generation_state(NvDsSrcParentBin* bin) {
-  // What the side kept for this bin goes: the element's last reference where the pipeline has let it go.
+  // What the side kept for this bin goes: its place in the process's pause, and the element's last
+  // reference where the pipeline has let it go.
   GstElement* element = nullptr;
+  uint64_t party = 0;
   {
     std::lock_guard lock(kept_mutex);
     const auto found = kept.find(bin);
     if (found == kept.end())
       return;
     element = found->second.element;
+    party = found->second.party;
     kept.erase(found);
   }
+  RunPause::OfTheRun().Leave(party);
   if (element)
     gst_object_unref(element);
 }
@@ -584,8 +665,11 @@ void cancel_uri_playlist_frame_barrier(NvDsSrcParentBin* bin) {
 }
 
 void stop_uri_playlist_sources_gracefully(NvDsSrcParentBin* bin) {
-  // The source takes no further pair and ends its stream once the pairs it took have come out. The
-  // application sends its own end next and waits for the stream's: nothing is waited for here.
+  // A stop ends a pause of the process first: the application does not say that the pause is over, and a
+  // run whose sources are held and whose outputs are paused cannot end. Then the source takes no further
+  // pair and ends its stream once the pairs it took have come out. The application sends its own end next
+  // and waits for the stream's: nothing is waited for here.
+  (void)RunPause::OfTheRun().EndForStop();
   if (GstElement* element = ElementOf(bin)) {
     VaStereoSourceElement::Finish(element, 0);
     gst_object_unref(element);
@@ -602,53 +686,40 @@ gboolean defer_uri_playlist_main_context_callbacks(NvDsSrcParentBin*) {
 
 void resume_uri_playlist_main_context_callbacks(NvDsSrcParentBin*) {}
 
+// The three reasons the application says of one bin. Each is taken at the time it is said, read under the
+// lock; the source's wait reads the same clock.
 void update_uri_playlist_calibration_phase(NvDsSrcParentBin* bin, gboolean active) {
   std::lock_guard lock(kept_mutex);
   const auto found = kept.find(bin);
-  if (found == kept.end())
-    return;
-  Kept& record = found->second;
-  if (active) {
-    ++record.calibration_depth;
-    record.calibrated = true;
-  } else if (record.calibration_depth && --record.calibration_depth == 0) {
-    record.calibration_finished_us = g_get_monotonic_time();
-  }
+  if (found != kept.end())
+    found->second.reasons.CalibrationPhase(active, g_get_monotonic_time());
 }
 
 void update_uri_playlist_operator_selection_phase(NvDsSrcParentBin* bin, gboolean active) {
   std::lock_guard lock(kept_mutex);
   const auto found = kept.find(bin);
-  if (found == kept.end())
-    return;
-  Kept& record = found->second;
-  if (active)
-    ++record.selection_depth;
-  else if (record.selection_depth)
-    --record.selection_depth;
+  if (found != kept.end())
+    found->second.reasons.OperatorSelectionPhase(active, g_get_monotonic_time());
 }
 
 gint64 uri_playlist_calibration_idle_time_us(NvDsSrcParentBin* bin) {
   std::lock_guard lock(kept_mutex);
   const auto found = kept.find(bin);
-  if (found == kept.end() || !found->second.calibrated)
-    return G_MAXINT64;
-  if (found->second.calibration_depth)
-    return 0;
-  return std::max<gint64>(0, g_get_monotonic_time() - found->second.calibration_finished_us);
+  return found == kept.end() ? G_MAXINT64 : found->second.reasons.CalibrationIdle(g_get_monotonic_time());
 }
 
 void set_uri_playlist_waits_paused(NvDsSrcParentBin* bin, gboolean paused) {
-  // Kept: the source has no clock of its own that a paused graph would run out. What a pause suspends on
-  // AMD comes with the pause (unit 27).
   std::lock_guard lock(kept_mutex);
   const auto found = kept.find(bin);
   if (found != kept.end())
-    found->second.waits_paused = paused;
+    found->second.reasons.PausePipeline(paused, g_get_monotonic_time());
 }
 
-void set_uri_playlist_process_paused(gboolean) {
-  SayUnsupported("set_uri_playlist_process_paused", "telling the playlists that the process is paused");
+void set_uri_playlist_process_paused(gboolean paused) {
+  // The desktop is about to stop the process, or the process goes on. The sources are held and the
+  // outputs paused, or the other way round (RunPause.h). The question has no answer to give: a party that
+  // could not be paused or resumed has said so itself, as an error of its element.
+  (void)RunPause::OfTheRun().Process(paused);
 }
 
 gboolean exercise_uri_playlist_schedule_suspend_race_for_test(NvDsSrcParentBin*, guint, guint) {
