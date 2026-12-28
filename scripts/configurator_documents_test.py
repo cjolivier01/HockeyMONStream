@@ -598,8 +598,9 @@ TABLE = pathlib.Path(__file__).with_name("configurator_backend_differences.yaml"
 TRACKER = ("  tracker:\n    ll-lib-file: /opt/nvidia/deepstream/deepstream/lib/libnvds_nvmultiobjecttracker.so\n"
            "    ll-config-file: /opt/nvidia/deepstream/deepstream/samples/configs/deepstream-app/config_tracker.yml\n")
 RUNTIME_FILE = "WORK/engines/094091b5e6568e39-fda3eb1996a63077-NVIDIA_GeForce_RTX_4090/config_infer_yolov8m_hockey_roles"
-REFUSAL = ("UNIMPLEMENTED: The AMD application does not yet support preparing the models of primary-gie "
-           "(hm::application::PrepareModels)")
+# The cropper's section of a launch that plays Program: the configurator's size on NVIDIA, and on AMD that size
+# fitted inside AMD's Program box.
+CROPPER = "  hmplaycropper:\n    enable: 1\n    output-width: {}\n    output-height: {}\n"
 
 
 def reference_case(backend, profile, kind):
@@ -610,20 +611,25 @@ def reference_case(backend, profile, kind):
                 "dsxvideoconvert", "exit": "3", "records": RECORDS.splitlines(keepends=True)[0]}
     nvidia, low, accepted = backend == "nvidia", profile == "low", kind == "accepted"
     detector = "config_infer_yolov8m_hockey_roles" + ("_fp16" if nvidia and low else "")
-    if nvidia and accepted:
-        detector = RUNTIME_FILE + ("_fp16" if low else "") + "." + "5" * 64 + ".runtime"
-    workspace = "    workspace-size: 64\n" if low and not (nvidia and accepted) else ""
+    if accepted:
+        # Each backend's model preparation has written what its detector's bin reads.
+        detector = (RUNTIME_FILE + ("_fp16" if low else "") + "." + "5" * 64 + ".runtime" if nvidia else
+                    "WORK/configs/config_infer_yolov8m_hockey_roles")
+    # The workspace of a bundled detector stands in the document until a preparation takes it out.
+    workspace = "    workspace-size: 64\n" if low and not accepted else ""
+    cropper = CROPPER.format(*((5792, 3258) if nvidia else (3840, 2160))) if accepted else ""
     document = changed(
         document,
         ("    config-file: WORK/engines/detector.runtime.yaml\n", f"    config-file: {detector}.yaml\n{workspace}"),
+        ("  sink0:\n", cropper + "  sink0:\n"),
         ("detected_gpu_memory_mib: 24564", "detected_gpu_memory_mib: " + ("24082" if nvidia else "14670")),
         ("resolved_gpu_memory_profile: standard", f"resolved_gpu_memory_profile: {profile}"),
         ("video-converter: nvvideoconvert", "video-converter: " + ("dsxvideoconvert" if low else "nvvideoconvert")))
     words = "TensorRT models and engine caches" if nvidia else "MIGraphX models and compiled programs"
     return {
         "document": document,
-        "status": REFUSAL if accepted and not nvidia else "OK",
-        "exit": "12" if accepted and not nvidia else "0",
+        "status": "OK",
+        "exit": "0",
         "records": changed(RECORDS, ("message=Preparing models", "message=Preparing " + words)),
         "game": dict(GAME, **{"_hockeymon/manifest.json": ["sha256", ("a" if nvidia else "b") * 64],
                               "_hockeymon/stitching_generation_id": ["sha256", ("c" if nvidia else "d") * 64]}),
@@ -646,18 +652,18 @@ class ReferenceTableTest(Reports):
 
     def test_the_table_names_the_reference_games_differences_and_no_other(self):
         rules, same = documents.read_table(TABLE)
-        self.assertEqual(len(rules), 11)
+        self.assertEqual(len(rules), 9)
         self.assertEqual([entry.name for entry in same], ["converter-name", "tracker-library", "amd-settings"])
-        self.assertEqual([rule.name for rule in rules if rule.until], ["models-not-prepared", "models-not-prepared-exit"])
+        self.assertEqual([rule.name for rule in rules if rule.until], [])
         status, out, err = self.held(self.report("nvidia", reference_cases("nvidia")),
                                      self.report("amd", reference_cases("amd")))
         self.assertEqual((status, err), (0, ""), out)
-        for line in ("standard-accepted: 8 differences", "low-accepted: 9 differences", "standard-stitching: 5 differences",
+        for line in ("standard-accepted: 8 differences", "low-accepted: 8 differences", "standard-stitching: 5 differences",
                      "low-stitching: 6 differences", "standard-rejected: 0 differences", "low-rejected: 0 differences"):
             self.assertIn(line + "\n", out)
         self.assertIn(
-            "by class: the device 4; NVIDIA's model preparation 2; NVIDIA's model preparation, over the kept "
-            "difference 1; kept on purpose 1; not built yet 4; a backend's words 8; a copy of the game 8\n", out)
+            "by class: the device 4; a backend's model preparation 1; a backend's model preparation, over the kept "
+            "difference 1; kept on purpose 5; a backend's words 8; a copy of the game 8\n", out)
 
     def test_a_difference_the_table_does_not_name_fails(self):
         nvidia = self.report("nvidia", reference_cases("nvidia"))
@@ -674,9 +680,15 @@ class ReferenceTableTest(Reports):
             ("low-stitching", "document", "config_infer_yolov8m_hockey_roles.yaml", "another_detector.yaml",
              "FAILED (no rule names it): document pipeline.primary-gie.config-file: nvidia "
              "config_infer_yolov8m_hockey_roles_fp16.yaml | amd another_detector.yaml"),
-            ("standard-accepted", "status", REFUSAL, REFUSAL.replace("primary-gie", "tracker.reid-enable"),
+            # A launch that plays Program and that AMD's model preparation refuses.
+            ("standard-accepted", "status", "OK",
+             "UNIMPLEMENTED: The AMD application does not yet support preparing the models of tracker.reid-enable "
+             "(hm::application::PrepareModels)",
              "FAILED (no rule names it): status: nvidia OK | amd UNIMPLEMENTED: The AMD application does not yet "
              "support preparing the models of tracker.reid-enable (hm::application::PrepareModels)"),
+            # Program's size on AMD, fitted inside another box than the one the table names.
+            ("low-accepted", "document", "    output-width: 3840\n", "    output-width: 2560\n",
+             "FAILED (no rule names it): document pipeline.hmplaycropper.output-width: nvidia 5792 | amd 2560"),
             # One record more.
             ("standard-stitching", "records", "HSTREAM_OUTPUT type=archive", "HSTREAM_EXTRA record=1\nHSTREAM_OUTPUT type=archive",
              "FAILED (no rule names it): records: nvidia (absent) | amd HSTREAM_EXTRA record=1"),

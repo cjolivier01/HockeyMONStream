@@ -1,17 +1,69 @@
 // The names of the backend's elements, the detector's and the tracker's bins and the player scan's graph
 // for AMD, in the one application (FactoryTable.h, deepstream_primary_gie.h, deepstream_tracker.h,
-// DeepStreamPlayerFrameScan.h). No graph is built yet, so no element of one is named: such a name is
-// refused where it is asked for, and what is handed back is a name no factory has. One name is asked
-// while a launch is configured and is answered: the converter of a launch whose configuration names none.
-// docs/gpu-backend-one-application-plan.md, units 22 and 23.
+// DeepStreamPlayerFrameScan.h).
+//
+// The detector's bin and the tracker's are made (unit 25, ProgramBins.h): each holds the element the AMD
+// launcher's graph has at that place, made by the launcher's own function. What a builder needs and is not
+// handed, the launch's `runtime.amd` and the detector whose objects the tracker tracks, it reads from the
+// context its bin belongs to (ResolvedDocument.h).
+//
+// No element of a graph is named by a factory's name here: such a name is refused where it is asked for,
+// and what is handed back is a name no factory has. One name is asked while a launch is configured and
+// is answered: the converter of a launch whose configuration names none.
+// docs/gpu-backend-one-application-plan.md, units 22, 23 and 25.
 #include "src/apps/apps-common/FactoryTable.h"
 
+#include "hstream/src/libs/program/AmdProgramSettings.h"
 #include "hstream/src/libs/program/VideoConverter.h"
 #include "src/apps/hstream-cli/DeepStreamPlayerFrameScan.h"
+#include "src/apps/hstream-cli/amd_sides/DetectorRequest.h"
+#include "src/apps/hstream-cli/amd_sides/PreparedDetector.h"
+#include "src/apps/hstream-cli/amd_sides/ProgramBins.h"
 #include "src/apps/hstream-cli/amd_sides/Refusal.h"
+#include "src/apps/hstream-cli/amd_sides/ResolvedDocument.h"
 #include "src/apps/hstream-cli/deepstream_app.h"
 
 using hm::application::amd::SayUnsupported;
+
+namespace {
+// The context a bin is being made for and its launch's `runtime.amd`.
+struct Launch {
+  HmApp* context;
+  hm::program::AmdProgramSettings settings;
+};
+
+absl::StatusOr<Launch> LaunchOf(const void* bin, const char* what) {
+  HmApp* context = hm::application::amd::ContextOf(bin);
+  if (!context)
+    return absl::InternalError(std::string(what) + " is no part of a pipeline of the stage the application is on");
+  auto settings = hm::program::ResolveAmdProgramSettings(context->configurator().config());
+  if (!settings.ok())
+    return settings.status();
+  return Launch{context, *settings};
+}
+
+// The component of the detector whose objects a context's tracker tracks: the detector's section's where
+// it names one, else its inference file's own, as the detector itself takes it.
+absl::StatusOr<int> DetectorsComponent(const NvDsGieConfig& detector) {
+  const auto request = hm::application::amd::DetectorRequestOfConfig(detector);
+  if (!request.ok())
+    return request.status();
+  if (request->component)
+    return *request->component;
+  const auto inference = hm::application::amd::ReadDetectorInference(*request);
+  if (!inference.ok())
+    return inference.status();
+  const YAML::Node property = (*inference)["property"];
+  const YAML::Node id = property.IsDefined() && property.IsMap() ? property["gie-unique-id"] : YAML::Node();
+  try {
+    if (id.IsDefined() && id.IsScalar())
+      return id.as<int>();
+  } catch (const YAML::Exception&) {
+  }
+  return absl::InvalidArgumentError(
+      "The detector's inference file " + request->inference_file.string() + " names no gie-unique-id");
+}
+} // namespace
 
 namespace hm::factories {
 const char* SourceBatchDemux() {
@@ -45,14 +97,43 @@ const char* PlayerAnalytics() {
 }
 } // namespace hm::factories
 
-gboolean create_primary_gie_bin(NvDsGieConfig*, NvDsPrimaryGieBin*) {
-  SayUnsupported("create_primary_gie_bin", "the detector's bin");
-  return FALSE;
+gboolean create_primary_gie_bin(NvDsGieConfig* config, NvDsPrimaryGieBin* bin) {
+  namespace amd = hm::application::amd;
+  constexpr char kFunction[] = "create_primary_gie_bin";
+  constexpr char kWhat[] = "the detector's bin";
+  if (!config || !bin)
+    return amd::Built(
+        kFunction, kWhat, absl::InvalidArgumentError("no configuration or no bin was handed to the builder"));
+  const auto launch = LaunchOf(bin, kWhat);
+  if (!launch.ok())
+    return amd::Built(kFunction, kWhat, launch.status());
+  // The detector model preparation kept for this configuration; where none is kept, as where the
+  // application builds a pipeline again, one made now, with no stop to interrupt the compile.
+  const amd::DetectorMaker make = amd::PanoramaDetectorMaker(
+      launch->settings.maximum_inference_io_bytes, launch->settings.model_cache, std::function<bool()>());
+  return amd::Built(kFunction, kWhat, amd::BuildDetectorBin(config, make, bin));
 }
 
-gboolean create_tracking_bin(NvDsTrackerConfig*, NvDsTrackerBin*) {
-  SayUnsupported("create_tracking_bin", "the tracker's bin");
-  return FALSE;
+gboolean create_tracking_bin(NvDsTrackerConfig* config, NvDsTrackerBin* bin) {
+  namespace amd = hm::application::amd;
+  constexpr char kFunction[] = "create_tracking_bin";
+  constexpr char kWhat[] = "the tracker's bin";
+  if (!config || !bin)
+    return amd::Built(
+        kFunction, kWhat, absl::InvalidArgumentError("no configuration or no bin was handed to the builder"));
+  const auto launch = LaunchOf(bin, kWhat);
+  if (!launch.ok())
+    return amd::Built(kFunction, kWhat, launch.status());
+  // A launch that replays a recording's detections tracks them with another component and a seeded
+  // tracker: no such launch is played yet.
+  if (launch->context->telemetry_replay)
+    return amd::Built(kFunction, kWhat, amd::Unsupported(kFunction, "tracking a recording's replayed detections"));
+  if (!launch->context->config.primary_gie_config.enable)
+    return amd::Built(kFunction, kWhat, amd::Unsupported(kFunction, "tracking without the detector"));
+  const auto component = DetectorsComponent(launch->context->config.primary_gie_config);
+  if (!component.ok())
+    return amd::Built(kFunction, kWhat, component.status());
+  return amd::Built(kFunction, kWhat, amd::BuildTrackerBin(config, launch->settings.tracker, *component, bin));
 }
 
 std::shared_ptr<hm::pipeline::PlayerFrameScanGraph> hm::pipeline::DeepStreamPlayerFrameScanGraph(AppCtx*) {

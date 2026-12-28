@@ -32,29 +32,29 @@ differences:
     amd: {matches: '[0-9]+'}
 
   - name: detector-prepared
-    class: NVIDIA's model preparation
+    class: a backend's model preparation
     reason: >-
-      The detector's inference file. The configurator resolves it to the baseline's file on both sides. NVIDIA's
-      model preparation then stages the model in its engine cache, writes a runtime inference file beside it and
-      puts that file's path into the document, where the detector's bin reads it. AMD's preparation prepares no
-      model yet and ends such a launch (models-not-prepared), so its document keeps the file the configurator
-      resolved.
+      The detector's inference file. The configurator resolves it to the baseline's file on both sides, and each
+      backend's model preparation then writes what its detector's bin is to read. NVIDIA's stages the model in
+      its engine cache, writes a runtime inference file beside it and puts that file's path into the document.
+      AMD's compiles the detector from the inference file as it is and puts that file's own path into the
+      document, whole, so that the application's parser hands the bin the file that was prepared.
     cases: [standard-accepted]
     document: pipeline.primary-gie.config-file
     nvidia: {matches: '<work>/engines/[0-9a-f]+-[0-9a-f]+-[A-Za-z0-9_]+/config_infer_yolov8m_hockey_roles\.[0-9a-f]{64}\.runtime\.yaml'}
-    amd: {is: config_infer_yolov8m_hockey_roles.yaml}
+    amd: {is: '<work>/configs/config_infer_yolov8m_hockey_roles.yaml'}
 
   - name: detector-prepared-low
-    class: NVIDIA's model preparation, over the kept difference
+    class: a backend's model preparation, over the kept difference
     reason: >-
       The detector's inference file under the low-memory profile. Two things differ in the one value. The
-      profile takes another detector on NVIDIA than on AMD (low-memory-detector), and NVIDIA's model preparation
-      has put its runtime inference file's path in the place of the file's name, as in the standard profile
-      (detector-prepared).
+      profile takes another detector on NVIDIA than on AMD (low-memory-detector), and each backend's model
+      preparation has put the path of what its bin reads in the place of the file's name, as in the standard
+      profile (detector-prepared).
     cases: [low-accepted]
     document: pipeline.primary-gie.config-file
     nvidia: {matches: '<work>/engines/[0-9a-f]+-[0-9a-f]+-[A-Za-z0-9_]+/config_infer_yolov8m_hockey_roles_fp16\.[0-9a-f]{64}\.runtime\.yaml'}
-    amd: {is: config_infer_yolov8m_hockey_roles.yaml}
+    amd: {is: '<work>/configs/config_infer_yolov8m_hockey_roles.yaml'}
 
   - name: low-memory-detector
     class: kept on purpose
@@ -69,39 +69,18 @@ differences:
     nvidia: {is: config_infer_yolov8m_hockey_roles_fp16.yaml}
     amd: {is: config_infer_yolov8m_hockey_roles.yaml}
 
-  - name: detector-workspace
-    class: NVIDIA's model preparation
+  - name: program-size
+    class: kept on purpose
     reason: >-
-      The TensorRT workspace of a bundled detector in MiB, which the configurator writes into the detector's
-      section under the low-memory profile, on both sides. NVIDIA's model preparation moves it into the runtime
-      inference file it writes and takes it out of the document. AMD's preparation has not run, so the value
-      still stands in its document; no AMD stage reads it.
-    cases: [low-accepted]
-    document: pipeline.primary-gie.workspace-size
-    nvidia: absent
-    amd: {is: '64'}
-
-  - name: models-not-prepared
-    class: not built yet
-    until: unit 25
-    reason: >-
-      The status the configuration of a launch that plays Program ends with. NVIDIA prepares the detector and
-      the launch goes on. The AMD application prepares no model yet: its model preparation refuses a launch
-      whose document enables a section that runs one, by that section's name, after the document is whole.
+      Program's size, which the configurator writes into the cropper's section from the stitched canvas alone,
+      on both sides: 5792 by 3258 for the reference game. NVIDIA renders Program at that size. AMD renders it
+      inside the box its own settings name (`runtime.amd.output`, 3840 by 2160 as shipped), which is what the
+      AMD launcher ships, so AMD's model preparation writes the configurator's size fitted inside that box,
+      in the configurator's shape (docs/gpu-backend-one-application-plan.md, unit 25).
     cases: [standard-accepted, low-accepted]
-    status:
-    nvidia: {is: OK}
-    amd: {is: 'UNIMPLEMENTED: The AMD application does not yet support preparing the models of primary-gie (hm::application::PrepareModels)'}
-
-  - name: models-not-prepared-exit
-    class: not built yet
-    until: unit 25
-    reason: >-
-      The exit status of the same launch: 0, and the number of the status AMD's refusal carries.
-    cases: [standard-accepted, low-accepted]
-    exit:
-    nvidia: {is: '0'}
-    amd: {is: '12'}
+    document: pipeline.hmplaycropper.output-*
+    nvidia: {matches: '5792|3258'}
+    amd: {matches: '3840|2160'}
 
   - name: models-first-line-nvidia
     class: a backend's words
@@ -164,8 +143,8 @@ same_text:
   - name: tracker-library
     reason: >-
       The object tracker's low-level library and its configuration, which name NVIDIA's NvDCF under the SDK's
-      installation. NVIDIA's tracker bin loads them. AMD tracks with a tracker of its own, tuned by
-      `runtime.amd.tracker`, whose bin unit 25 builds.
+      installation. NVIDIA's tracker bin loads them. AMD's tracker bin takes nothing of them: it tracks with a
+      tracker of its own, tuned by `runtime.amd.tracker`.
     cases: [standard-accepted, standard-stitching, low-accepted, low-stitching]
     document: pipeline.tracker.ll-*
     value: {matches: '/opt/nvidia/deepstream/.*'}

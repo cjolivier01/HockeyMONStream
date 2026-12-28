@@ -1351,6 +1351,147 @@ void TheLastRecordOfAStage(const fs::path& games, const Chapters& chapters) {
   Expect(StageEndedWell(), "and none once the application is gone");
 }
 
+// The detector's and the tracker's builders asked with a context (unit 25, amd_sides/Graph.cpp), as far as no
+// device is needed: what each reads of the context its bin belongs to before an element is made. A builder
+// that stops says one line on the standard error, answers FALSE and leaves its bin as it was.
+void TheBuildersOfProgramsBins(const fs::path& games, const Chapters& chapters) {
+  Application application;
+  const auto preview = application.MakePreview();
+  const fs::path inference = games / "bins-inference.yaml";
+  const std::string tracker_not_made = "The AMD application could not make the tracker's bin (create_tracking_bin): ";
+  // A context whose detector is on and names the test's inference file, changed by the case.
+  const auto context_of = [&](const std::string& saved, const std::function<void(HmApp&)>& change) {
+    const auto context = Context(games, "bins", chapters, saved);
+    NvDsGieConfig& detector = context->config.primary_gie_config;
+    detector.enable = TRUE;
+    detector.config_file_path = g_strdup(inference.c_str());
+    change(*context);
+    return context;
+  };
+  // What the tracker's builder says of a context, with FALSE and its bin as it was.
+  const auto tracker_says = [&](const std::string& what,
+                                const std::function<void(HmApp&)>& change,
+                                const std::string& saved = "") {
+    const auto context = context_of(saved, change);
+    application.stage_contexts[0] = {context};
+    NvDsTrackerBin& bin = context->pipeline.common_elements.tracker_bin;
+    gboolean made = TRUE;
+    const std::string said = Says(what, [&] { made = create_tracking_bin(&context->config.tracker_config, &bin); });
+    Expect(!made, what + ": no tracker is made");
+    const NvDsTrackerBin none{};
+    Expect(std::memcmp(&bin, &none, sizeof bin) == 0, what + ": the bin is as it was");
+    application.stage_contexts[0].clear();
+    fs::remove(games / "bins" / "_hockeymon" / "config.yaml");
+    return said;
+  };
+  // The tracker's own refusal of appearance reassociation is what a builder says that got as far as its
+  // tracker with a component: no element is made for it.
+  const std::string reached = Refusal("create_tracking_bin", "appearance reassociation (reid-enable)");
+  const auto reassociating = [](HmApp& app) { app.config.tracker_config.reid_enable = TRUE; };
+  std::ofstream(inference) << "property:\n  gie-unique-id: 5\n";
+  std::string said = tracker_says("the inference file's component", reassociating);
+  Expect(said == reached, "a component the inference file names takes the builder to its tracker: " + said);
+
+  // A launch that replays a recording, and one without the detector: refused by name, before the component.
+  static int replayed;
+  said = tracker_says("a replay", [&](HmApp& app) {
+    reassociating(app);
+    // A replay that is there; the builder asks whether it is, and nothing of it.
+    app.telemetry_replay = std::shared_ptr<hm::recording::TelemetryReplay>(
+        std::shared_ptr<int>(), reinterpret_cast<hm::recording::TelemetryReplay*>(&replayed));
+  });
+  Expect(
+      said == Refusal("create_tracking_bin", "tracking a recording's replayed detections"),
+      "a launch that replays a recording: " + said);
+  said = tracker_says("no detector", [&](HmApp& app) {
+    reassociating(app);
+    app.config.primary_gie_config.enable = FALSE;
+  });
+  Expect(
+      said == Refusal("create_tracking_bin", "tracking without the detector"),
+      "a tracker without the detector: " + said);
+
+  // The launch's `runtime.amd` has to resolve, for either builder.
+  const std::string unresolved = "runtime:\n  amd:\n    va_import: sometimes\n";
+  const std::string must = "INVALID_ARGUMENT: runtime.amd.va_import must be kept, kept-checked or per-use\n";
+  said = tracker_says("an import mode that is none", reassociating, unresolved);
+  Expect(said == tracker_not_made + must, "a tracker whose launch's settings do not resolve: " + said);
+  {
+    const auto context = context_of(unresolved, [](HmApp&) {});
+    application.stage_contexts[0] = {context};
+    NvDsPrimaryGieBin& bin = context->pipeline.common_elements.primary_gie_bin;
+    gboolean made = TRUE;
+    said = Says("a detector whose launch's settings do not resolve", [&] {
+      made = create_primary_gie_bin(&context->config.primary_gie_config, &bin);
+    });
+    const NvDsPrimaryGieBin none{};
+    Expect(
+        !made && std::memcmp(&bin, &none, sizeof bin) == 0 &&
+            said == "The AMD application could not make the detector's bin (create_primary_gie_bin): " + must,
+        "a detector whose launch's settings do not resolve: " + said);
+    application.stage_contexts[0].clear();
+    fs::remove(games / "bins" / "_hockeymon" / "config.yaml");
+  }
+  {
+    // With settings that resolve the detector's builder goes on to its request, which names what AMD's
+    // detector does not do before a detector is asked for.
+    const auto context = context_of("", [](HmApp& app) { app.config.primary_gie_config.input_tensor_meta = TRUE; });
+    application.stage_contexts[0] = {context};
+    NvDsPrimaryGieBin& bin = context->pipeline.common_elements.primary_gie_bin;
+    gboolean made = TRUE;
+    said = Says("a detector handed a tensor", [&] {
+      made = create_primary_gie_bin(&context->config.primary_gie_config, &bin);
+    });
+    const NvDsPrimaryGieBin none{};
+    Expect(
+        !made && std::memcmp(&bin, &none, sizeof bin) == 0 &&
+            said ==
+                Refusal(
+                    "create_primary_gie_bin", "a detector that is handed its input as a tensor (input-tensor-meta)"),
+        "a detector's request is refused by the builder that reached it: " + said);
+    application.stage_contexts[0].clear();
+  }
+
+  // The component the tracker tracks: the detector's section's where it names one, else its inference
+  // file's own, as the detector takes it.
+  const std::string names_none =
+      tracker_not_made + "INVALID_ARGUMENT: The detector's inference file " + fs::canonical(inference).string() +
+      " names no gie-unique-id\n";
+  std::ofstream(inference) << "property:\n  gie-unique-id: 5\n";
+  said = tracker_says("a detector's request that is refused", [&](HmApp& app) {
+    reassociating(app);
+    app.config.primary_gie_config.input_tensor_meta = TRUE;
+  });
+  Expect(
+      said == Refusal("create_primary_gie_bin", "a detector that is handed its input as a tensor (input-tensor-meta)"),
+      "the detector's request is refused in the detector's words: " + said);
+  for (const char* file : {"property:\n  interval: 0\n", "property:\n  gie-unique-id: [5]\n",
+                           "property:\n  gie-unique-id: five\n", "property:\n  gie-unique-id:\n"}) {
+    std::ofstream(inference) << file;
+    said = tracker_says("an inference file without a component", reassociating);
+    Expect(said == names_none, std::string("an inference file that names no component (") + file + "): " + said);
+    // The section's own component stands in for it.
+    said = tracker_says("the section's component", [&](HmApp& app) {
+      reassociating(app);
+      app.config.primary_gie_config.is_unique_id_set = TRUE;
+      app.config.primary_gie_config.unique_id = 7;
+    });
+    Expect(said == reached, "the section's component takes the builder to its tracker: " + said);
+  }
+  std::ofstream(inference) << "property: text\n";
+  said = tracker_says("an inference file whose property is no map", reassociating);
+  Expect(
+      said ==
+          tracker_not_made + "INVALID_ARGUMENT: The detector's inference file " + fs::canonical(inference).string() +
+              " has no property map\n",
+      "an inference file whose property is no map: " + said);
+  fs::remove(inference);
+  said = tracker_says("an inference file that is not there", reassociating);
+  Expect(
+      said.rfind(tracker_not_made, 0) == 0 && said.find(inference.filename().string()) != std::string::npos,
+      "an inference file that is not there: " + said);
+}
+
 // A command is acted on when its line has ended: its bytes are handed on then, in order, the newline last.
 void TheCommandBytes() {
   using hm::application::TakeCommandByte;
@@ -1590,6 +1731,7 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
             listed(launcher));
   }
   given({{"GST_REGISTRY_1_0", registry}});
+  std::ofstream(games.parent_path() / "overlay.yaml") << "playback: {start_seconds: 1}\n";
   for (const auto& line : std::vector<std::vector<std::string>>{
            {"p",
             "--game-id=saved",
@@ -1607,15 +1749,275 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
            with({"--start-time=1", "-t=0.251"}),
            with({"-s", "0:01", "-t", "2", "--clip-end-time", "0:03"}),
            with({"--time-limit=2", "--options", "runtime.amd.operation_timeout_ms=1000", "--options=a.b=1"}),
-           with({"--settings-overlay", "/no/such/overlay.yaml", "--output-label", "x", "--label=y"}),
+           with(
+               {"--settings-overlay",
+                (games.parent_path() / "overlay.yaml").string(),
+                "--output-label",
+                "x",
+                "--label=y"}),
            with({"--output-label", "word", "--stitching-calibration-only"}),
            // A value in its option's own word is a value whatever it begins with.
            with({"--label=--force-reconfigure", "--output-label", "word"}),
            with({"--output-label=-x", "--label=-f"})})
     opened(line, "opened: " + asked(line));
 
-  // The same game, and a line that is no such playback: refused as a launch.
-  refused({"p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=FAKE"}, "Program");
+  // The launch's layers are resolved as the AMD launcher would resolve them, without writing anything
+  // (unit 25): a line whose settings do not resolve is refused, and so is one whose rotation of the stitched
+  // output is not the one the game's saved output is of, whichever layer names the rotation. The
+  // application's configurator would drop the game's rink mask, stitched still and scoreboard corners for
+  // it once the game is claimed.
+  const auto refused_for = [&](const std::vector<std::string>& line, const std::string& words, const std::string& why) {
+    std::optional<int> finished;
+    const std::string said = Says(why, [&] { finished = Start(line); });
+    Expect(finished && *finished == 78, why + ": refused with 78");
+    Expect(said == Refusal("hm::application::StartUp", words.c_str()), why + ": " + said);
+  };
+  const auto turning = [](const std::string& angle) {
+    return "turning the stitched output: the launch's rotation is " + angle +
+        " degrees, and the saved rink mask and scoreboard corners of saved would be dropped for it (the game's "
+        "record of the rotation its mask was made for is not of this rotation)";
+  };
+  refused_for(
+      with({"--options=stitching.post_stitch_rotate_degrees=-1.5", "--label=-f"}),
+      turning("-1.5"),
+      "a rotation the other way");
+  refused_for(with({"--options=stitching.post_stitch_rotate_degrees=1.5"}), turning("1.5"), "a rotation by an option");
+  refused_for(
+      with({"--options", "pipeline.hmstitcher.post-stitch-rotate-degrees=2.25"}),
+      turning("2.25"),
+      "a rotation by the stitcher's own key");
+  std::ofstream(games.parent_path() / "rotating.yaml") << "stitching: {post_stitch_rotate_degrees: 1.5}\n";
+  refused_for(
+      with({"--settings-overlay", (games.parent_path() / "rotating.yaml").string()}),
+      turning("1.5"),
+      "a rotation by an overlay");
+  const fs::path account = games.parent_path() / "home" / ".hstream" / "hstream.yaml";
+  fs::create_directories(account.parent_path());
+  std::ofstream(account) << "stitching: {post_stitch_rotate_degrees: 1.5}\n";
+  refused_for(playback, turning("1.5"), "a rotation by the account's settings");
+  opened(with({"--options=stitching.post_stitch_rotate_degrees=0"}), "the account's rotation taken back by an option");
+  fs::remove(account);
+  // A game whose mask was made for a rotation: a launch of that rotation goes on, and one without it does not.
+  WriteGame(
+      game,
+      std::string(kCompleteSettings) +
+          "stitching: {post_stitch_rotate_degrees: 1.5, generated_field_mask_post_stitch_rotate_degrees: 1.5}\n");
+  opened(playback, "a game of a rotation, played at it");
+  refused_for(
+      with({"--options=stitching.post_stitch_rotate_degrees=0"}),
+      turning("0"),
+      "the same game with the rotation taken back");
+  WriteGame(game, kCompleteSettings);
+  // The saved maps against the canvas the settings ask for (unit 25), where the maps' record reads: an
+  // account's settings name a width where the line cannot. The game of these rows has a record that does
+  // not read, which is not refused here; with one that reads, a narrower canvas is.
+  std::ofstream(game / "_hockeymon" / "stitching_canvas_provenance")
+      << "version=2\nmax-output-width=0\nmax-canvas-dimension=0\nsource-canvas-width=2048\n"
+         "source-canvas-height=1024\ncanvas-width=2048\ncanvas-height=1024\nmax-output-width-applied=0\n"
+         "max-canvas-dimension-applied=0\n";
+  opened(playback, "a game whose maps' record reads, at the canvas the maps are of");
+  std::ofstream(account) << "stitching: {max_output_width: 1024}\n";
+  refused_for(
+      playback,
+      "calibrating: the AMD launcher would calibrate saved before it plays its stitched panorama (the saved maps are "
+      "of another canvas width)",
+      "a narrower canvas by the account's settings");
+  fs::remove(account);
+  WriteGame(game, kCompleteSettings);
+  // A rotation the game's settings hold as authorized and unfinished (unit 25): the application's
+  // configurator would settle it when it loads the game, which publishes into it.
+  const auto finishing = [](const std::string& key) {
+    return "finishing a rotation of the stitched output: the saved settings of saved hold " + key +
+        ", a rotation that was authorized while the game played and neither published nor taken back";
+  };
+  WriteGame(game, std::string(kCompleteSettings) + "rink: {stitched_output_pending_generation: an-output}\n");
+  refused_for(playback, finishing("rink.stitched_output_pending_generation"), "a game with a rotation left authorized");
+  WriteGame(game, std::string(kCompleteSettings) + "rink: {stitched_output_pending_authorization_id: one}\n");
+  refused_for(
+      with({"--start-time=1", "-t=0.251"}),
+      finishing("rink.stitched_output_pending_authorization_id"),
+      "a game with an authorization left");
+  WriteGame(game, std::string(kCompleteSettings) + "rink: {camera: {zoom_in_aggressiveness: 41}}\n");
+  opened(playback, "a game whose `rink` holds no authorization");
+  WriteGame(game, kCompleteSettings);
+  // What the options and the overlay name (unit 25): no setting the stitching's calibration is made from.
+  // For a frame count of the command line's rank the application's configurator would replace a saved
+  // frame plan and delete the calibration's files; for another view, another calibration choice or another
+  // bit depth of the stitcher it would publish the game as pending.
+  const auto naming = [](const std::string& key) {
+    return "calibrating: the launch's options or overlay name " + key +
+        ", a setting the stitching's calibration of saved is made from, and a playback line names none of them";
+  };
+  for (const char* option :
+       {"stitching.calibration_frame_count=3",
+        "pipeline.hmstitcher.calibration-frame-count=3",
+        "stitching.control_point_matcher=superpoint-lightglue",
+        "stitching.control_point_selection=legacy",
+        "stitching.projection=cylindrical",
+        "stitching.max_output_width=4096",
+        "stitching.rink_mask_frame_time=00:01:00",
+        "pipeline.hmstitcher.properties.high-bit-depth=0",
+        "hstream_ui.stitching_calibration.frame_count=3",
+        "game.videos.left=other.mp4",
+        "video_in.rotate_degrees=90"}) {
+    const std::string key = std::string(option).substr(0, std::string(option).find('='));
+    refused_for(with({std::string("--options=") + option}), naming(key), "a stitched playback that names " + key);
+  }
+  refused_for(
+      with({"--options", "stitching.calibration_frame_count=4", "--start-time=1"}),
+      naming("stitching.calibration_frame_count"),
+      "a frame count named in a word of its own");
+  std::ofstream(games.parent_path() / "counting.yaml") << "stitching: {calibration_frame_count: 3}\n";
+  refused_for(
+      with({"--settings-overlay", (games.parent_path() / "counting.yaml").string()}),
+      naming("stitching.calibration_frame_count"),
+      "a frame count by an overlay");
+  // The account's settings and the game's own are no part of the line.
+  std::ofstream(account) << "stitching: {control_point_matcher: superpoint-lightglue}\n";
+  opened(playback, "a matcher the account's settings name");
+  fs::remove(account);
+  // What a playback reads among the calibration's settings stays open.
+  opened(
+      with(
+          {"--options=stitching.blend_mode=alpha",
+           "--options=stitching.blend_feather_fraction=0.1",
+           "--options=stitching.use_cuda_pano_n=true",
+           "--options=stitching.canvas_renderer=hugin",
+           "--options=pipeline.hmstitcher.num-output-buffers=2",
+           "--options=pipeline.hmstitcher.gpu-id=0"}),
+      "the settings a playback reads");
+  {
+    std::optional<int> finished;
+    const std::string said = Says("an overlay that is not there", [&] {
+      finished = Start(with({"--settings-overlay", "/no/such/overlay.yaml", "--output-label", "x", "--label=y"}));
+    });
+    const std::string begins =
+        "The AMD application does not yet support a stitched playback whose settings do not resolve: ";
+    Expect(
+        finished && *finished == 78 && said.rfind(begins, 0) == 0 &&
+            said.find("runtime settings overlay") != std::string::npos,
+        "a stitched playback whose overlay is not there is refused for its settings: " + said);
+  }
+
+  // Program of the same game (unit 25): the start-up reads the launch as the AMD launcher would resolve it,
+  // and the launcher would make the game's rink mask first.
+  {
+    std::optional<int> finished;
+    const std::string said = Says("Program", [&] {
+      finished = Start({"p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=FAKE"});
+    });
+    Expect(finished && *finished == 78, "Program: refused with 78");
+    Expect(
+        said ==
+            Refusal(
+                "hm::application::StartUp",
+                "calibrating: the AMD launcher would calibrate saved before it plays Program (no saved rink mask)"),
+        "Program of a game that has no rink mask is refused for the calibration: " + said);
+    // The same game with its rink mask, the frame the mask was made from, a record of its maps that reads
+    // and a scoreboard that is switched off: Program goes on.
+    WriteGame(
+        game,
+        std::string(kCompleteSettings) +
+            "    rink_mask_status: complete\n"
+            "rink:\n"
+            "  mask_frame: {selection: '-00:00:01'}\n"
+            "  scoreboard: {perspective_polygon: [[0, 0], [0, 0], [0, 0], [0, 0]]}\n");
+    std::ofstream(game / "_hockeymon" / "rink_mask_0.png") << "a mask\n";
+    std::ofstream(game / "_hockeymon" / "stitching_canvas_provenance")
+        << "version=2\nmax-output-width=0\nmax-canvas-dimension=0\nsource-canvas-width=2048\n"
+           "source-canvas-height=1024\ncanvas-width=2048\ncanvas-height=1024\nmax-output-width-applied=0\n"
+           "max-canvas-dimension-applied=0\n";
+    const std::vector<std::string> program{"p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=FAKE"};
+    opened(program, "Program of a game that has its mask");
+    // The stitched playback's two rules of this unit, on Program's line.
+    const auto program_with = [&](const std::string& word) {
+      std::vector<std::string> line = program;
+      line.push_back(word);
+      return line;
+    };
+    for (const char* option :
+         {"stitching.calibration_frame_count=3",
+          "stitching.control_point_matcher=superpoint-lightglue",
+          "stitching.projection=cylindrical",
+          "pipeline.hmstitcher.properties.high-bit-depth=0"}) {
+      const std::string key = std::string(option).substr(0, std::string(option).find('='));
+      refused_for(program_with(std::string("--options=") + option), naming(key), "Program that names " + key);
+    }
+    opened(program_with("--options=stitching.blend_mode=alpha"), "Program that names the stitcher's blend");
+    // The mask's frame time: another than the saved mask's is the launcher's calibration first, as before;
+    // the mask's own, named, is a setting of the calibration's named.
+    refused_for(
+        program_with("--options=stitching.rink_mask_frame_time=auto"),
+        "calibrating: the AMD launcher would calibrate saved before it plays Program (the saved rink mask is of "
+        "another frame time)",
+        "Program at another frame time of the mask");
+    refused_for(
+        program_with("--options=stitching.rink_mask_frame_time=-1"),
+        naming("stitching.rink_mask_frame_time"),
+        "Program that names the mask's own frame time");
+    // The same game, its settings with one line more: its mask and its maps' record are written again.
+    const auto masked = [&](const std::string& more) {
+      WriteGame(
+          game,
+          std::string(kCompleteSettings) +
+              "    rink_mask_status: complete\n"
+              "rink:\n"
+              "  mask_frame: {selection: '-00:00:01'}\n"
+              "  scoreboard: {perspective_polygon: [[0, 0], [0, 0], [0, 0], [0, 0]]}\n" +
+              more);
+      std::ofstream(game / "_hockeymon" / "rink_mask_0.png") << "a mask\n";
+      std::ofstream(game / "_hockeymon" / "stitching_canvas_provenance")
+          << "version=2\nmax-output-width=0\nmax-canvas-dimension=0\nsource-canvas-width=2048\n"
+             "source-canvas-height=1024\ncanvas-width=2048\ncanvas-height=1024\nmax-output-width-applied=0\n"
+             "max-canvas-dimension-applied=0\n";
+    };
+    masked("  stitched_output_pending_authorization_id: one\n");
+    refused_for(
+        program,
+        finishing("rink.stitched_output_pending_authorization_id"),
+        "Program of a game with a rotation left authorized");
+    masked("");
+    opened(program, "and the same game without it");
+    // A scoreboard in use: this game's four corners at nought are none; the board's own camera is one, and
+    // so are saved corners at which the board is drawn.
+    const std::string not_yet = "what the one application does not play yet: ";
+    refused_for(
+        program_with("--options=rink.scoreboard.camera.enabled=true"),
+        not_yet + "a scoreboard from its own camera (rink.scoreboard.camera.enabled)",
+        "Program with the scoreboard's own camera");
+    WriteGame(
+        game,
+        std::string(kCompleteSettings) +
+            "    rink_mask_status: complete\n"
+            "rink:\n"
+            "  mask_frame: {selection: '-00:00:01'}\n"
+            "  stitched_output_generation: an-output\n"
+            "  scoreboard: {perspective_polygon: [[100, 50], [400, 50], [400, 150], [100, 150]]}\n");
+    std::ofstream(game / "_hockeymon" / "rink_mask_0.png") << "a mask\n";
+    std::ofstream(game / "_hockeymon" / "stitching_canvas_provenance")
+        << "version=2\nmax-output-width=0\nmax-canvas-dimension=0\nsource-canvas-width=2048\n"
+           "source-canvas-height=1024\ncanvas-width=2048\ncanvas-height=1024\nmax-output-width-applied=0\n"
+           "max-canvas-dimension-applied=0\n";
+    refused_for(
+        program,
+        not_yet + "a scoreboard drawn at saved corners (rink.scoreboard.perspective_polygon)",
+        "Program of a game whose scoreboard is drawn at saved corners");
+    masked("");
+    std::vector<std::string> turned = program;
+    turned.push_back("--options=stitching.post_stitch_rotate_degrees=1.5");
+    std::optional<int> rotated;
+    const std::string words = Says("Program at a rotation", [&] { rotated = Start(turned); });
+    Expect(
+        rotated && *rotated == 78 &&
+            words ==
+                Refusal(
+                    "hm::application::StartUp",
+                    "what the one application does not play yet: AMD Program currently requires unrotated saved "
+                    "output geometry"),
+        "Program at a rotation is one the one application does not play yet: " + words);
+    WriteGame(game, kCompleteSettings);
+  }
+  // The same game, and a line that is no playback the application plays: refused as a launch.
   refused(
       {"p", "-g", "saved", "--enable-sinks=RENDER", "--stitching-calibration-only"}, "a playback into a window's sink");
   refused({"p", "-g", "saved", "--enable-sinks=FAKE,RENDER", "--stitching-calibration-only"}, "two sinks");
@@ -1857,7 +2259,6 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
   opened(playback, "the complete game again");
   // Where the variable names no root the root is the account's: `paths.game-root` of its settings, which
   // the start-up reads as the application will. The game is looked for there and nowhere else.
-  const fs::path account = fs::path(std::getenv("HOME")) / ".hstream" / "hstream.yaml";
   fs::create_directories(account.parent_path());
   unsetenv("HM_GAME_DIR");
   uncalibrated("(as it is)", "no saved settings", "a game that is under no root the account has");
@@ -1865,11 +2266,22 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
   opened(playback, "the game under the root the account's settings name");
   std::ofstream(account) << "paths:\n  game-root: " << (games.parent_path() / "no-root").string() << "\n";
   uncalibrated("(as it is)", "no saved settings", "a game that is not under the account's root");
-  // Settings of the account that cannot be read are no reason of the start-up's: the root is the variable's,
-  // and what the application says of such settings is the application's to say.
+  // Settings of the account that cannot be read are no reason for another root: the root is the variable's,
+  // and the game is found under it. The launch's layers then do not resolve (unit 25), and the line is
+  // refused for its settings, in the loader's words, and not for the calibration.
   setenv("HM_GAME_DIR", games.c_str(), 1);
   std::ofstream(account) << "paths: [a, list\n";
-  opened(playback, "an account whose settings cannot be read, and the variable's root");
+  {
+    std::optional<int> finished;
+    const std::string said = Says("an account whose settings cannot be read", [&] { finished = Start(playback); });
+    const std::string begins =
+        "The AMD application does not yet support a stitched playback whose settings do not resolve: Failed to "
+        "load user config " +
+        account.string() + ": ";
+    Expect(
+        finished && *finished == 78 && said.rfind(begins, 0) == 0,
+        "an account whose settings cannot be read, and the variable's root: refused for its settings: " + said);
+  }
   fs::remove(account);
   opened(playback, "the complete game once more");
 }
@@ -1931,6 +2343,7 @@ int main(int argc, char** argv) {
   TheSinks();
   TheWindowsOfARenderSink(games, chapters);
   TheLastRecordOfAStage(games, chapters);
+  TheBuildersOfProgramsBins(games, chapters);
   TheCommandBytes();
   // Last: a launch that goes on changes what a converter's name answers for the rest of the process.
   TheLaunchTheStartUpOpens(games);

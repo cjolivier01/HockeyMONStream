@@ -598,6 +598,12 @@ HSTREAM_AMD_SIDES_SRCS = glob(
     "amd_sides/RunRecord.h",
     "amd_sides/StartUpRecord.h",
     "AmdCleanStitching.inc",
+    "amd_sides/DetectorRequest.h",
+    "amd_sides/MiopenCache.h",
+    "amd_sides/PreparedDetector.h",
+    "amd_sides/ProgramBins.h",
+    "amd_sides/ProgramLaunch.h",
+    "amd_sides/ProgramSize.h",
 ]
 
 # What the sides need of the AMD launcher's own, behind the application's dependencies: its reading of a
@@ -612,6 +618,9 @@ HSTREAM_AMD_SIDES_DEPS = [
     "//src/libs/program:runner",
     "//src/libs/stitching:game_config",
     "//src/libs/stitching:live_stitching_generation",
+    "//src/gst-plugins/gst-hminfer:hminfer",
+    "//src/gst-plugins/gst-fieldmask:saved_field_mask",
+    "//src/gst-plugins/gst-hmtracker:hmtracker",
 ] + [
     # What the sides that play need (unit 24): the stereo source element over the launcher's source
     # chain and reader, the frames a cut offset came from, a chapter's header, the launcher's check
@@ -624,6 +633,13 @@ HSTREAM_AMD_SIDES_DEPS = [
     "//src/libs/program:calibration",
     "//src/libs/program:va_stereo_source_element",
     "//src/libs/program:video_converter_amd",
+] + [
+    # What the start-up reads a Program launch with before the game is claimed (unit 25): the pieces of
+    # the launcher's loader, its admission and its question for the scoreboard's selector.
+    "//src/libs/program:amd_program_admission",
+    "//src/libs/program:calibration_graph_settings",
+    "//src/libs/program:output_rotation",
+    "//src/libs/program:scoreboard_config",
 ]
 
 # The plugins a graph of the one application is made with, which a program finds beside itself: the
@@ -783,6 +799,205 @@ cc_test(
         "//src/libs/program:va_stereo_source_element",
         "//src/libs/stitching:homography_maps",
     ],
+)
+
+# The detector, the field mask and the tracker for AMD (docs/gpu-backend-one-application-plan.md, unit
+# 25). Their sources are sides like the others, taken by the glob above; each has a test of its own here.
+
+# What a launch's detector is made from, read from the document's section and from the application's parse
+# of it: what each reading takes, passes over and refuses, and that the two give one request. No GPU.
+cc_test(
+    name = "amd_detector_request_test",
+    size = "small",
+    srcs = ["amd_sides/DetectorRequestTest.cpp"] + HSTREAM_AMD_SIDES_TEST_SRCS,
+    copts = HSTREAM_CLI_COPTS,
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS,
+)
+
+# The detector between model preparation, which makes and keeps it, and the builder of its bin, which
+# takes it: the references, a take of another request, a second keep, a release, and the builder's own
+# path where nothing is kept. Stand-in elements, and the launch's maker as far as it asks no device. No GPU.
+cc_test(
+    name = "amd_prepared_detector_test",
+    size = "small",
+    srcs = ["amd_sides/PreparedDetectorTest.cpp"] + HSTREAM_AMD_SIDES_TEST_SRCS,
+    copts = HSTREAM_CLI_COPTS,
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS,
+)
+
+# The three bins without a device: how each is made, what each builder refuses or cannot make, and what
+# the mask's and the tracker's do in a graph behind a stand-in for the detector. The game is the test's
+# own, made as the saved-mask reader's test makes one.
+cc_test(
+    name = "amd_program_bins_test",
+    size = "small",
+    srcs = ["amd_sides/ProgramBinsTest.cpp", "amd_sides/ProgramBinsTestGraph.h"] + HSTREAM_AMD_SIDES_TEST_SRCS,
+    copts = HSTREAM_CLI_COPTS,
+    linkopts = ["-ltiff"],
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = [
+        ":amd_sides",
+        ":player_frame_scan",
+        "//src/libs/detection:panorama_detection_meta",
+    ] + HSTREAM_CLI_ONE_DEPS,
+)
+
+# The three bins in one graph on a device: the detector's bin with the AMD launcher's detector in it, made
+# by the launch's maker for the Reshape model the detector's own test compiles, then the mask's and the
+# tracker's. Run it on AMD hardware: `bazelisk test --config=opt --config=rocm
+# //src/apps/hstream-cli:amd_program_bins_graph_test`.
+cc_test(
+    name = "amd_program_bins_graph_test",
+    srcs = [
+        "amd_sides/ProgramBinsGraphTest.cpp",
+        "amd_sides/ProgramBinsTestDevice.h",
+        "amd_sides/ProgramBinsTestGraph.h",
+    ] + HSTREAM_AMD_SIDES_TEST_SRCS,
+    args = ["$(location //configs:config_infer_yolov8_hockey_fp16.yaml)"],
+    copts = HSTREAM_CLI_COPTS,
+    data = ["//configs:config_infer_yolov8_hockey_fp16.yaml"],
+    linkopts = ["-ltiff"],
+    tags = ["manual", "gpu", "amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = [
+        ":amd_sides",
+        ":player_frame_scan",
+        "//src/libs/gpu:runtime",
+    ] + HSTREAM_CLI_ONE_DEPS,
+)
+
+# The detector's way through the seams on a device: model preparation compiles and keeps the launch's
+# detector and writes the document, the application's three builders make Program's detection from a
+# context's bins, and frames pass. Contexts as the application holds them; no launch. Run it on AMD
+# hardware: `bazelisk test --config=opt --config=rocm //src/apps/hstream-cli:amd_model_preparation_graph_test`.
+cc_test(
+    name = "amd_model_preparation_graph_test",
+    srcs = [
+        "amd_sides/ModelPreparationGraphTest.cpp",
+        "amd_sides/ProgramBinsTestDevice.h",
+        "amd_sides/ProgramBinsTestGraph.h",
+        "configurator.cpp",
+    ] + HSTREAM_AMD_SIDES_TEST_SRCS,
+    args = ["$(location //configs:config_infer_yolov8_hockey_fp16.yaml)"],
+    copts = HSTREAM_CLI_COPTS,
+    data = [
+        "//configs:baseline.yaml",
+        "//configs:config_infer_yolov8_hockey_fp16.yaml",
+    ],
+    linkopts = ["-ltiff"],
+    tags = ["manual", "gpu", "amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = [
+        ":amd_sides",
+        ":player_frame_scan",
+        "//src/libs/gpu:runtime",
+    ] + HSTREAM_CLI_ONE_DEPS,
+)
+
+# The application's play tracker bin and Program cropper bin on a device, built by the application's own
+# builders and linked as it links them: the converter the cropper's bin always has before its cropper
+# hands the play tracker's frames on as they are. Run it on AMD hardware: `bazelisk test --config=opt
+# --config=rocm //src/apps/hstream-cli:amd_cropper_bin_graph_test`.
+cc_test(
+    name = "amd_cropper_bin_graph_test",
+    srcs = [
+        "amd_sides/CropperBinGraphTest.cpp",
+        "amd_sides/ProgramBinsTestGraph.h",
+        "deepstream_app_config_parser_yaml.cpp",
+    ] + HSTREAM_AMD_SIDES_TEST_SRCS,
+    args = ["$(location //configs:play_tracker_config.yaml)"],
+    copts = HSTREAM_CLI_COPTS,
+    data = [
+        "//configs:baseline.yaml",
+        "//configs:play_tracker_config.yaml",
+        "//src/gst-plugins/gst-dsxvideoconvert/hip:libgstdsxvideoconvert.so",
+        "//src/gst-plugins/gst-videoprep:libgsthstreamvideoprep.so",
+    ],
+    linkopts = ["-ltiff"],
+    tags = ["manual", "gpu", "amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = [
+        ":amd_sides",
+        ":player_frame_scan",
+        "//src/libs/gpu:runtime",
+        "//src/libs/program:amd_graph_plugins",
+    ] + HSTREAM_CLI_ONE_DEPS,
+)
+
+# Program's size on AMD: the launcher's box as a resolved document gives it, and the configurator's size
+# fitted inside it as the cropper's section is rewritten before the application parses it. No GPU.
+cc_test(
+    name = "amd_program_size_test",
+    size = "small",
+    srcs = ["amd_sides/ProgramSizeTest.cpp"] + HSTREAM_AMD_SIDES_TEST_SRCS,
+    copts = HSTREAM_CLI_COPTS,
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS,
+)
+
+# What the start-up reads of a Program launch before a game is claimed: the launch resolved without
+# writing anything, held equal to the AMD launcher's own loader on a game of the test's own, and what the
+# one application does not play, by name; and the settings a playback line may not name, held to the lists
+# the calibration's own code keeps. With `--game ID` it compares the two readings on a real game. No GPU.
+cc_test(
+    name = "amd_program_launch_test",
+    size = "small",
+    srcs = ["amd_sides/ProgramLaunchTest.cpp"] + HSTREAM_AMD_SIDES_TEST_SRCS,
+    args = [
+        "$(location //configs:baseline.yaml)",
+        "$(location //configs:ds_hockey_app_config.yaml)",
+        "$(location //configs:play_tracker_config.yaml)",
+        "$(location //configs:config_infer_yolov8m_hockey_roles.yaml)",
+        "$(location configurator.cpp)",
+        "$(location //src/libs/stitching:StitchingReframe.cpp)",
+    ],
+    copts = HSTREAM_CLI_COPTS,
+    # The two sources are read as text: the lists of the calibration's settings they keep. A bundled
+    # scoreboard layout is read from beside the baseline, for a launch that names one.
+    data = [
+        "configurator.cpp",
+        "//configs:baseline.yaml",
+        "//configs:config_infer_yolov8m_hockey_roles.yaml",
+        "//configs:ds_hockey_app_config.yaml",
+        "//configs:play_tracker_config.yaml",
+        "//configs:scoreboard_layouts",
+        "//src/libs/stitching:StitchingReframe.cpp",
+    ],
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS,
+)
+
+# MIOpen's kernel cache as model preparation looks at it: which directory the environment gives MIOpen, what
+# makes it one MIOpen cannot keep its kernels in, and the refusal's words. Directories of its own; no GPU.
+cc_test(
+    name = "amd_miopen_cache_test",
+    size = "small",
+    srcs = ["amd_sides/MiopenCacheTest.cpp"] + HSTREAM_AMD_SIDES_TEST_SRCS,
+    copts = HSTREAM_CLI_COPTS,
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS,
+)
+
+# Two recordings of one game compared by their camera rectangles, to the bit: how the one application is
+# held to the AMD launcher (the script is run by hand on two telemetry databases). The test makes its
+# recordings with the repository's schema.
+py_test(
+    name = "amd_camera_rectangles_test",
+    size = "small",
+    srcs = ["amd_sides/CameraRectangles.py", "amd_sides/CameraRectanglesTest.py"],
+    data = ["//src/libs/recording:schema.sql"],
+    imports = ["amd_sides"],
+    main = "amd_sides/CameraRectanglesTest.py",
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
 )
 
 cc_binary(
@@ -2376,12 +2591,63 @@ py_test(
     target_compatible_with = AMD_ONLY,
 )
 
+# Program of a saved game into the sink that discards, with the play tracker's database named by the launch,
+# by the AMD launcher: a bounded run, `q` at its line's end and an interrupt, with what a playback may leave
+# in the game. Each launch plays a private copy of the game.
+py_test(
+    name = "amd_program_fake_lifecycle_test",
+    srcs = ["AmdProgramLifecycleTest.py", "amd_sides/CameraRectangles.py"],
+    main = "AmdProgramLifecycleTest.py",
+    args = ["$(location :hstream-cli)", "--program-fake"],
+    data = [":hstream-cli"],
+    env_inherit = ["HOME", "HM_CONFIG_ROOT", "HM_GAME_DIR", "LD_LIBRARY_PATH", "GST_PLUGIN_PATH_1_0",
+        "HSTREAM_AMD_TEST_GAME_ID", "HSTREAM_AMD_TEST_START_SECONDS", "HSTREAM_AMD_TEST_MODEL_CACHE",
+        "MIOPEN_CUSTOM_CACHE_DIR"],
+    tags = ["manual", "local", "gpu", "amd-only"],
+    timeout = "long",
+    target_compatible_with = AMD_ONLY,
+)
+
+# The same launches by the one application (`hstream-cli-one`), held to the launcher: each launch is made by
+# the launcher too, and under one compiled detector the two recordings have to be the same to the bit: the
+# samples, the `program` and the `fast` rectangles, the detections and the tracks. Two cases more: a launch
+# model preparation refuses, and a game the configurator invalidates.
+py_test(
+    name = "amd_program_fake_one_test",
+    srcs = ["AmdProgramLifecycleTest.py", "amd_sides/CameraRectangles.py"],
+    main = "AmdProgramLifecycleTest.py",
+    args = ["$(location :hstream-cli-one)", "--launcher=$(location :hstream-cli)", "--program-fake"],
+    data = [":hstream-cli", ":hstream-cli-one"],
+    env_inherit = ["HOME", "HM_CONFIG_ROOT", "HM_GAME_DIR", "LD_LIBRARY_PATH", "GST_PLUGIN_PATH_1_0",
+        "HSTREAM_AMD_TEST_GAME_ID", "HSTREAM_AMD_TEST_START_SECONDS", "HSTREAM_AMD_TEST_MODEL_CACHE",
+        "MIOPEN_CUSTOM_CACHE_DIR"],
+    tags = ["manual", "local", "gpu", "amd-only"],
+    timeout = "long",
+    target_compatible_with = AMD_ONLY,
+)
+
 # The stitched playback case itself, played against a stand-in program that behaves as a playback does and
 # against the same program doing one thing wrong: no GPU, no game and no backend.
 py_test(
     name = "amd_stitched_playback_case_test",
     srcs = ["AmdProgramLifecycleTest.py", "AmdStitchedPlaybackCaseTest.py", "AmdStitchedPlaybackStandIn.py"],
     main = "AmdStitchedPlaybackCaseTest.py",
+)
+
+# Program's cases into the sink that discards themselves, played against a stand-in program that behaves as
+# Program does and against the same program doing one thing wrong: no GPU, no game and no backend. The
+# stand-in's numbers depend on the compiled detector it loaded, so the one application's role agrees with the
+# launcher's only through the case's one compiled detector.
+py_test(
+    name = "amd_program_fake_case_test",
+    srcs = [
+        "AmdProgramFakeCaseTest.py",
+        "AmdProgramFakeStandIn.py",
+        "AmdProgramLifecycleTest.py",
+        "amd_sides/CameraRectangles.py",
+    ],
+    data = ["//src/libs/recording:schema.sql"],
+    main = "AmdProgramFakeCaseTest.py",
 )
 
 # The frames a bounded run publishes (docs/gpu-backend-parity-design.md, "Which frames a bounded run holds"):

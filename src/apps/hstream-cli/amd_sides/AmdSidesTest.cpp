@@ -118,6 +118,19 @@ void Returns(const char* function, const char* what, const std::function<absl::S
       std::string(function) + " returns: " + status.ToString());
 }
 
+// A builder that stops for something other than what AMD does not do yet: one line on stderr that names
+// what it could not make, the function and the status, nothing on stdout, and its failure value.
+void Stops(const char* function, const char* what, const char* status, const std::function<bool()>& call) {
+  bool failed = false;
+  std::string printed;
+  const std::string said = Said([&] { failed = call(); }, &printed);
+  Expect(
+      said == std::string("The AMD application could not make ") + what + " (" + function + "): " + status + "\n" &&
+          printed.empty(),
+      std::string(function) + " says: " + said + " and prints: " + printed);
+  Expect(failed, std::string(function) + " hands back its failure value");
+}
+
 // An answer without text: nothing on stderr and nothing on stdout.
 void Silent(const char* function, const std::function<void()>& call) {
   std::string printed;
@@ -447,17 +460,15 @@ void ModelsPreviewAndGraph() {
   });
   // The side reads nothing of the application it is handed: room for one is enough.
   AppCtx* const app = static_cast<AppCtx*>(std::calloc(1, sizeof(AppCtx)));
-  // A pipeline without a detector has none to check, and nothing is said of it (unit 24); one with a
-  // detector is refused.
-  Silent("hm::application::CheckDetectorDevice", [&] {
-    std::set<unsigned> seen;
-    Expect(CheckDetectorDevice(*app, seen).ok() && seen.empty(), "no detector, nothing to check");
-  });
-  app->config.primary_gie_config.enable = TRUE;
-  Returns("hm::application::CheckDetectorDevice", "checking the detector on its device", [&] {
-    std::set<unsigned> seen;
-    return CheckDetectorDevice(*app, seen);
-  });
+  // AMD's detector prepares its own input on the launch's one device: with a detector or without, there
+  // is nothing to check, nothing is said, and no device is marked as checked (unit 25).
+  for (const gboolean detector : {gboolean(FALSE), gboolean(TRUE)}) {
+    app->config.primary_gie_config.enable = detector;
+    Silent("hm::application::CheckDetectorDevice", [&] {
+      std::set<unsigned> seen;
+      Expect(CheckDetectorDevice(*app, seen).ok() && seen.empty(), "nothing to check, and no device marked");
+    });
+  }
   app->config.primary_gie_config.enable = FALSE;
   // The low-memory profile keeps the detector in force, a bundled one as any other, and says nothing.
   Silent("LowMemoryDetectorFile", [&] {
@@ -605,8 +616,41 @@ void ModelsPreviewAndGraph() {
             hm::factories::DefaultVideoConverter() == hm::deepstream::kDsxVideoConvertElement,
         "the default converter is AMD's");
   });
-  Says("create_primary_gie_bin", "the detector's bin", [] { return !create_primary_gie_bin(nullptr, nullptr); });
-  Says("create_tracking_bin", "the tracker's bin", [] { return !create_tracking_bin(nullptr, nullptr); });
+  // The detector's and the tracker's builders make their bins (unit 25). Handed nothing, each names
+  // itself; handed a bin that is no part of a pipeline the application is building, each says so: what
+  // either is made from is read from the context its bin belongs to.
+  constexpr char kNothing[] = "INVALID_ARGUMENT: no configuration or no bin was handed to the builder";
+  Stops("create_primary_gie_bin", "the detector's bin", kNothing, [] {
+    return !create_primary_gie_bin(nullptr, nullptr);
+  });
+  Stops("create_tracking_bin", "the tracker's bin", kNothing, [] { return !create_tracking_bin(nullptr, nullptr); });
+  {
+    NvDsGieConfig detector{};
+    NvDsPrimaryGieBin detector_bin{};
+    Stops("create_primary_gie_bin", "the detector's bin", kNothing, [&] {
+      return !create_primary_gie_bin(nullptr, &detector_bin);
+    });
+    Stops("create_primary_gie_bin", "the detector's bin", kNothing, [&] {
+      return !create_primary_gie_bin(&detector, nullptr);
+    });
+    Stops(
+        "create_primary_gie_bin",
+        "the detector's bin",
+        "INTERNAL: the detector's bin is no part of a pipeline of the stage the application is on",
+        [&] { return !create_primary_gie_bin(&detector, &detector_bin) && !detector_bin.bin; });
+    NvDsTrackerConfig tracker{};
+    NvDsTrackerBin tracker_bin{};
+    Stops("create_tracking_bin", "the tracker's bin", kNothing, [&] {
+      return !create_tracking_bin(nullptr, &tracker_bin);
+    });
+    Stops(
+        "create_tracking_bin", "the tracker's bin", kNothing, [&] { return !create_tracking_bin(&tracker, nullptr); });
+    Stops(
+        "create_tracking_bin",
+        "the tracker's bin",
+        "INTERNAL: the tracker's bin is no part of a pipeline of the stage the application is on",
+        [&] { return !create_tracking_bin(&tracker, &tracker_bin) && !tracker_bin.bin; });
+  }
   Says("hm::pipeline::DeepStreamPlayerFrameScanGraph", "the player scan's graph", [] {
     return hm::pipeline::DeepStreamPlayerFrameScanGraph(nullptr) == nullptr;
   });
@@ -685,7 +729,22 @@ void SinksAndAudio() {
     return !hm::query_encoder_dimensions(nullptr, true, 0);
   });
 
-  Says("create_dsfieldmask_bin", "the field mask's bin", [] { return !create_dsfieldmask_bin(nullptr, nullptr); });
+  // The mask's bin is made from the configuration it is handed (unit 25): handed nothing it names itself,
+  // and a configuration without the two ratios is refused by the first it lacks.
+  Stops(
+      "create_dsfieldmask_bin",
+      "the field mask's bin",
+      "INVALID_ARGUMENT: no configuration or no bin was handed to the builder",
+      [] { return !create_dsfieldmask_bin(nullptr, nullptr); });
+  {
+    const auto mask = std::make_unique<NvDsDsFieldMaskConfig>();
+    NvDsDsFieldMaskBin mask_bin;
+    Stops(
+        "create_dsfieldmask_bin",
+        "the field mask's bin",
+        "INVALID_ARGUMENT: pipeline.ds-fieldmask.properties.raise-bbox-center-by-height-ratio is not set",
+        [&] { return !create_dsfieldmask_bin(mask.get(), &mask_bin) && !mask_bin.bin; });
+  }
   Says("create_hmaudio_bin", "the audio's branches", [] {
     return !create_hmaudio_bin(nullptr, nullptr, nullptr, nullptr, nullptr, nullptr);
   });
