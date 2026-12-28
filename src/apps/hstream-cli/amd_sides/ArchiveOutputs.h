@@ -51,14 +51,21 @@ class ArchiveFile {
   const std::filesystem::path& path() const {
     return path_;
   }
+  // Whether Open made the file: a launch that is turned down after it removes the file it made, and leaves
+  // one it found.
+  bool created() const {
+    return created_;
+  }
   // Flushes what was written and closes the file. An error of either is data loss: where the file is on
   // a server, these calls are the write.
   absl::Status Close();
 
  private:
-  ArchiveFile(int descriptor, std::filesystem::path path) : descriptor_(descriptor), path_(std::move(path)) {}
+  ArchiveFile(int descriptor, std::filesystem::path path, bool created)
+      : descriptor_(descriptor), path_(std::move(path)), created_(created) {}
   int descriptor_ = -1;
   std::filesystem::path path_;
+  bool created_ = false;
 };
 
 // What an output takes of the launch's device and of runtime.amd.

@@ -157,7 +157,11 @@ absl::StatusOr<Described> Describe(
 } // namespace
 
 absl::StatusOr<ArchiveFile> ArchiveFile::Open(const std::filesystem::path& path) {
-  const int descriptor = ::open(path.c_str(), O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, S_IRUSR | S_IWUSR);
+  // Made new where nothing stands at the path; else the file that stands there, and no link's target.
+  int descriptor = ::open(path.c_str(), O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, S_IRUSR | S_IWUSR);
+  const bool created = descriptor >= 0;
+  if (!created && errno == EEXIST)
+    descriptor = ::open(path.c_str(), O_RDWR | O_CLOEXEC | O_NOFOLLOW);
   if (descriptor < 0)
     return absl::UnavailableError("The archive's file " + path.string() + " cannot be opened: " + std::strerror(errno));
   struct stat status{};
@@ -167,10 +171,11 @@ absl::StatusOr<ArchiveFile> ArchiveFile::Open(const std::filesystem::path& path)
         "The archive's file " + path.string() +
         " is not an empty file: an archive is written into the file as it is named, and over nothing");
   }
-  return ArchiveFile(descriptor, path);
+  return ArchiveFile(descriptor, path, created);
 }
 
-ArchiveFile::ArchiveFile(ArchiveFile&& other) noexcept : descriptor_(other.descriptor_), path_(std::move(other.path_)) {
+ArchiveFile::ArchiveFile(ArchiveFile&& other) noexcept
+    : descriptor_(other.descriptor_), path_(std::move(other.path_)), created_(other.created_) {
   other.descriptor_ = -1;
 }
 
@@ -180,6 +185,7 @@ ArchiveFile& ArchiveFile::operator=(ArchiveFile&& other) noexcept {
       ::close(descriptor_);
     descriptor_ = other.descriptor_;
     path_ = std::move(other.path_);
+    created_ = other.created_;
     other.descriptor_ = -1;
   }
   return *this;

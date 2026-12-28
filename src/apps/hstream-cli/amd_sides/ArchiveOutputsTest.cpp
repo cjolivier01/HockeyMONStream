@@ -70,7 +70,7 @@ void TestTheFile(const fs::path& scratch) {
     Expect(
         S_ISREG(status.st_mode) && status.st_size == 0 && (status.st_mode & 0777) == 0600,
         "empty, and its owner's alone to read and write");
-    Expect(file->descriptor() >= 0 && file->path() == made, "with its descriptor and its path");
+    Expect(file->descriptor() >= 0 && file->path() == made && file->created(), "with its descriptor and its path");
     Expect((::fcntl(file->descriptor(), F_GETFD) & FD_CLOEXEC) != 0, "a descriptor no program started later inherits");
     Expect((::fcntl(file->descriptor(), F_GETFL) & O_ACCMODE) == O_RDWR, "open for reading and writing");
     // What is written through the descriptor is the file's, and stays after the close.
@@ -111,6 +111,7 @@ void TestTheFile(const fs::path& scratch) {
       Expect(
           ::fstat(file->descriptor(), &opened) == 0 && opened.st_ino == before.st_ino && opened.st_dev == before.st_dev,
           "it is the very file that was reserved");
+      Expect(!file->created(), "which this opening did not make");
       Expect((Stat(reserved).st_mode & 0777) == (before.st_mode & 0777), "with its mode as it was");
       // Left open: the file goes with the object.
       const int descriptor = file->descriptor();
@@ -255,6 +256,9 @@ void TestTurnedDown(const fs::path& scratch) {
 
 int main(int argc, char** argv) {
   gst_init(&argc, &argv);
+  // A GLib critical is a fault of what is tested, said here or by GStreamer on its behalf: it ends the
+  // test at once, with its words.
+  g_log_set_always_fatal(static_cast<GLogLevelFlags>(G_LOG_FATAL_MASK | G_LOG_LEVEL_CRITICAL));
   Scratch scratch;
   if (scratch.path.empty()) {
     std::cerr << "no directory for the test" << std::endl;

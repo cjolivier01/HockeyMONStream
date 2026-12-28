@@ -323,6 +323,9 @@ void TestForTheArchives() {
 
 int main(int argc, char** argv) {
   gst_init(&argc, &argv);
+  // A GLib critical is a fault of what is tested, said here or by GStreamer on its behalf: it ends the
+  // test at once, with its words.
+  g_log_set_always_fatal(static_cast<GLogLevelFlags>(G_LOG_FATAL_MASK | G_LOG_LEVEL_CRITICAL));
   TestTheFactory();
   TestTheSizes();
   TestTheBitrate();
