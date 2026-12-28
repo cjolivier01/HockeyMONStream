@@ -701,7 +701,7 @@ void RegisterAuthorization(const std::filesystem::path& game, const std::string&
 }
 
 void ForgetAuthorization(const std::filesystem::path& game, const std::string& token) {
-  // No look goes on with an authorization this process no longer has.
+  // No look goes on with an authorization that this copy no longer has.
   StopCancellationWatch();
   std::lock_guard<std::mutex> lock(authorizations_mutex);
   const auto found = authorizations.find(key(game));
@@ -847,10 +847,10 @@ bool CancellationObserved() {
     return true;
   if (watch_alive.load())
     return false;
-  // No watch has a thread: none was started, this process had no
-  // authorization when one was, or it has been stopped. The caller then
-  // looks itself, as it did before there was a watch, so that a stop is
-  // never missed for want of a thread.
+  // No watch has a thread: none was started, this copy had no authorization,
+  // registered through it or inherited, when one was, or it has been stopped.
+  // The caller then looks itself, as it did before there was a watch, so that
+  // a stop is never missed for want of a thread.
   return CancellationRequested();
 }
 

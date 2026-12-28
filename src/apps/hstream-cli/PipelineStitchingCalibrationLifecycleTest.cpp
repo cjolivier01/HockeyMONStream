@@ -1015,13 +1015,13 @@ int main(int argc, char** argv) {
       }
     }
 
-    // During a calibration stage's preroll: the mask is made in the pause for the models, which lasts the
-    // eight seconds the test gives the inference. The stop is the record's alone. The pause ends early only
-    // for an interrupt signal, so it goes to its end, the stage's loop is reached, and the loop's first turn
-    // ends the stage: no playback follows. In those eight seconds, and while the stage is taken down, the
-    // pipeline makes no look: a look holds the game's shared admission, and a plugin that asks for the
-    // game's admission without waiting is refused during one. The play tracker asks so for its rink map
-    // when its caps are set, which in a graph that prerolls, as this fixture's is made to, is in this pause.
+    // During a calibration stage's preroll: the mask is made in the pause for the models, which lasts the eight seconds
+    // the test gives the inference. The stop is the record's alone. The pause ends early only for an interrupt signal,
+    // so it goes to its end, the stage's loop is reached, and the stage ends when the first look returns, at the loop's
+    // first turn or just after it: no playback follows. In those eight seconds, and while the stage is taken down, the
+    // pipeline makes no look: a look holds the game's shared admission, and a plugin that asks for the game's admission
+    // without waiting is refused during one. The play tracker asks so for its rink map whenever its caps are set, which
+    // for the first graph of a stage that prerolls, as this fixture's is made to, is in this pause.
     ::setenv("HM_TEST_MODEL_INITIALIZATION_TIMEOUT_MS", "2000", 1);
     {
       ok &= expect(
@@ -1057,7 +1057,7 @@ int main(int argc, char** argv) {
           "a stop of the record must leave the pause to its end and wait for the stage's loop");
       ok &= expect(
           !has(&preroll, restarted, requested) && !played_on(&preroll, requested),
-          "the loop's first turn must end the stage before playback");
+          "the stage must end as its loop starts, before playback");
       ok &= expect(
           looks(&preroll).outside == 0 && looks(&preroll).loops >= 1 && looks(&preroll).beside_loops >= 1,
           "a stage must look for a stop while its loop runs, and neither in its pause nor in its teardown");
@@ -1111,7 +1111,7 @@ int main(int argc, char** argv) {
     // pass plays. The stop is recorded when the mask is complete, as the preparation pass's loop ends. While
     // that pass is taken down and the next is prepared nothing looks; the first look of the playing pass,
     // made as its loop is about to run, finds the stop. The preparation is whole all the same, and the
-    // playing pass's loop ends at its first turn: no playback follows.
+    // playing pass's loop ends when that look returns, at its first turn or just after it: no playback follows.
     const std::string prepared = "HSTREAM_CALIBRATION stage=calibration status=complete";
     {
       config = YAML::LoadFile((game / "_hockeymon/config.yaml").string());
@@ -1146,15 +1146,15 @@ int main(int argc, char** argv) {
           "a stop recorded as a preparation pass ends must leave the preparation whole");
       ok &= expect(
           has(&between, loop_reached, requested) && !played_on(&between, requested),
-          "the playing pass's loop must end at its first turn, before playback");
+          "the playing pass's loop must end as it starts, before playback");
       ok &= expect(looks(&between).outside == 0, "no look may be made while a pass is taken down or the next prepared");
       judged(&between, "stop between passes");
     }
 
     // As a run starts: the stop is in the record as soon as the pipeline has made its claim, while the graph is
     // still being built or the models are prepared. Nothing looks for it then, and nothing ends the pause for
-    // it. The first look, made as the stage's loop is about to run, finds it, and the loop's first turn ends
-    // the run.
+    // it. The first look, made as the stage's loop is about to run, finds it, and the run ends when that look
+    // returns, at the loop's first turn or just after it.
     {
       PipelineProcess starting;
       ok &= expect(

@@ -293,9 +293,10 @@ int main() {
       look_lasts_ms = 0;
     }
     {
-      // An exclusive admission of this process does not wait for a look that
-      // holds the shared admission: it takes it away. Here a look lasts two
-      // seconds, as one does that waits on a file server.
+      // An exclusive admission taken through the same copy of the library, as
+      // every one of this test's is, does not wait for a look that holds the
+      // shared admission: it takes it away. Here a look lasts two seconds, as
+      // one does that waits on a file server.
       look_lasts_ms = 2000;
       std::atomic<int> observed_by{0};
       op::StartCancellationWatch([&observed_by] { observed_by = looks_begun.load(); }, period);
@@ -312,9 +313,9 @@ int main() {
       require(comes([&observed_by] { return observed_by > 0; }), "a look after the transaction must observe");
       require(looks_ended >= under_way, "the long look must have ended");
       require(observed_by > under_way, "a look without its admission is no observation");
-      // While this process holds the exclusive admission the watch gets no
-      // shared one: it asks every period and the lock refuses it. The refusal
-      // is the lock's, and the library does not ask less. It goes on
+      // While the exclusive admission is held through this copy the watch
+      // gets no shared one: it asks every period and the lock refuses it. The
+      // refusal is the lock's, and the library does not ask less. It goes on
       // afterwards.
       {
         auto transaction = take(op::Lock::Acquire(game));
@@ -343,10 +344,11 @@ int main() {
       op::StopCancellationWatch();
     }
     {
-      // While this process is taking an exclusive admission the watch asks
-      // for no shared one. Another process holds a shared admission here for
-      // ten periods, so the exclusive one waits that long, and a watch that
-      // asked meanwhile would be given its own beside the other process's.
+      // While an exclusive admission is being taken through this copy the
+      // watch asks for no shared one. Another process holds a shared admission
+      // here for ten periods, so the exclusive one waits that long, and a
+      // watch that asked meanwhile would be given its own beside the other
+      // process's.
       const fs::path lock_file = hm::game_storage::StateDirectory(game) / ".game-operation.lock";
       int ready[2];
       require(::pipe(ready) == 0, "a pipe for the other process");

@@ -386,7 +386,8 @@ guint test_delay_ms(const char* variable) {
 // Names the check that the watch for a stop request attaches, among the default context's sources.
 char stop_check;
 
-// For a test of when this process looks at its game's operation record: how many looks it has made so far.
+// For a test of when the program looks at its game's operation record: how many looks its copy of the game operation
+// library has made so far.
 void report_stop_looks(const char* at) {
   if (g_getenv("HM_TEST_REPORT_STOP_LOOKS"))
     g_print(
@@ -2388,8 +2389,8 @@ absl::Status PipelineApplication::createMainLoop(
     std::vector<std::shared_ptr<HmApp>>& app_contexts,
     std::map<int, guintptr>& windows,
     CleanupStack& cleanup_stack) {
-  // For a test: the looks this process has made as the stage begins and when all of the stage has been taken
-  // down. That report is pushed first, so that it runs last.
+  // For a test: the looks that the program's copy of the library has made as the stage begins and when all of the stage
+  // has been taken down. That report is pushed first, so that it runs last.
   report_stop_looks("stage");
   cleanup_stack.push([] { report_stop_looks("stage-ended"); });
   // Section 3: Create main loop and initialize display/windows.
@@ -2548,13 +2549,16 @@ absl::Status PipelineApplication::createMainLoop(
 // first turn, or just after it. (g_main_context_invoke is not that: while no thread runs the loop it makes the call on
 // the calling thread, beside this one, and a loop that is not running yet loses the quit.)
 //
-// The watch runs only while the loop does, which is when the timer made the look before there was a watch. A look holds
-// the game's shared admission for the length of its file calls. The plugins take the game's admission through copies of
-// the library of their own, to which this watch cannot give way: during a look their waiting form waits and their
-// non-waiting form is refused. Before the loop (the pause for the models) and after it (the stage's teardown) nothing
-// looked before, and nothing looks now. The play tracker asks for its rink map without waiting when its caps are set,
-// and a refusal ends the run. In a graph that prerolls that is in the pause. In every other graph it is after the
-// pause, and can be while the loop runs, where the timer's look met it before and the watch's does now.
+// The watch runs only while the loop does. A look holds the game's shared admission for the length of its file calls.
+// The plugins take the game's admission through copies of the library of their own, to which this watch cannot give
+// way: during a look their waiting form waits and their non-waiting form is refused. Before the loop (the pause for the
+// models) and after it (the stage's teardown) nothing looked before, and nothing looks now. The play tracker asks for
+// its rink map without waiting whenever its caps are set, and a refusal ends the run once it has lasted two seconds.
+// The pause waits for them only in the first graph of a stage that prerolls. Everywhere else they are set when the
+// first frames come, which can be while the loop runs, where a look can meet the check. Found by reading, and no bound:
+// the first negotiation of a graph that does not preroll, and every rebuild of the graph, a seek's on a worker and, on
+// this thread, the playback restart after a calibration and a periodic recreation. At those two the timer could not
+// fire, and the watch looks.
 void PipelineApplication::start_stop_watch() {
   hm::game_operation::StartCancellationWatch([] {
     g_idle_add_full(

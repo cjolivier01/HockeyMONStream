@@ -123,14 +123,15 @@ uint64_t CancellationLooks();
 // to stop the watch: that call returns at once, and the watch ends with the
 // look that observed.
 //
-// The watch starts a thread only while this process has an authorization to
-// watch, registered or inherited. It is stopped, and its thread waited for,
-// by StopCancellationWatch, by ForgetAuthorization, whichever authorization
-// is forgotten, and by ReleaseLocal, also one that then refuses, before they
+// The watch starts a thread only while this copy of the library has an
+// authorization to watch, one registered through it or one that the process
+// inherited. It is stopped, and its thread waited for, by
+// StopCancellationWatch, by ForgetAuthorization, whichever authorization is
+// forgotten, and by ReleaseLocal, also one that then refuses, before they
 // retire anything a look reads. Nothing but StartCancellationWatch starts it
-// again: until then CancellationObserved() is the caller's own look. A
-// process that forks without exec while a watch runs leaves the child
-// without the thread.
+// again: until then CancellationObserved() is the caller's own look. A process
+// that forks without exec while a watch runs leaves the child without the
+// thread.
 //
 // A look holds the shared admission while it waits on the file system. An
 // exclusive admission taken through this copy of the library (Lock::Acquire,
