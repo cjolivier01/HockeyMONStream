@@ -16,8 +16,9 @@ at the end are the plan's own, made on that word.
 This document is the plan for that. It replaces the half page the design had
 under "Route 1, if chosen". It is ahead of implementation.
 [What is built](#what-is-built) has one entry for each of its units and says
-which are built. None of the
-four shared files builds for AMD yet. Everything merged up to December 24
+which are built. Since unit 22 the
+four shared files build for AMD in one manual target, which starts
+nothing. Everything merged up to December 24
 was built as two applications, and [what the ROCm build does](amd-gpu.md) is
 unchanged by this document.
 
@@ -231,8 +232,8 @@ hand.
 - **Unit 11** ([the start-up](#unit-11-the-start-up)) is built.
   It is the first cut of the four shared files: what `PipelineApp.cpp` did
   to prepare the process before it read an option is NVIDIA's side of
-  `ApplicationStartup.h`, a seam of five functions. No AMD side of it
-  exists and no AMD build compiles any of it.
+  `ApplicationStartup.h`, a seam of five functions. Its AMD side is unit
+  22's, which ends every launch that is not a question.
 
 - **Unit 12** ([version and device identity](#unit-12-version-and-device-identity)) is built.
   It is the second cut: where `PipelineApp.cpp` named CUDA and the SDK's
@@ -240,15 +241,14 @@ hand.
   and NVIDIA's answers are the code that was there but for one initialiser.
   The seam has six since unit 21b (`OptionsSummary`).
   The configurator asks a device's memory of `common/GpuMemoryProfile`,
-  which both backends build. No AMD side of the seam exists and no AMD
-  build compiles any of it.
+  which both backends build. The seam's AMD side is unit 22's.
 
 - **Unit 13** ([sample features](#unit-13-sample-features)) is built.
   What `deepstream_app.cpp` did for the sample's optional features, the 39
   places among it, is NVIDIA's side of `SampleFeatureHooks.h`, a seam of
   eight hooks that `DeepStreamSampleFeatures.cpp` registers before `main`.
   With none registered the shared file does nothing there. No AMD side of
-  it exists and no AMD build compiles any of it.
+  it exists; unit 22's build compiles the header and registers none.
 
 - **Unit 14** ([the browser session](#unit-14-the-browser-session)) is built.
   It is the fourth cut of the four shared files: `PipelineApp.cpp` holds the
@@ -258,14 +258,15 @@ hand.
   sender's pause bracket (`BeginProcessPause`, `FinishProcessPause`) and the
   resume's acknowledgment (`AcknowledgeResume`).
   NVIDIA's side is the class that was
-  there, which derives from the interface. No AMD side of it exists; a ROCm
-  build compiles the header in its test and nothing else of the unit.
+  there, which derives from the interface. No AMD class of it exists: the
+  factory's AMD side, unit 22's, refuses by name and hands out no session.
 
 - **Unit 15** ([the factory table](#unit-15-the-factory-table)) is built.
   It is a cut of the four shared files and of two sources beside them: the
   seven places that named an element factory only NVIDIA's build registers
   ask `src/apps/apps-common/FactoryTable.h`, a seam of six functions.
-  NVIDIA's side is `DeepStreamFactoryTable.cpp`. No AMD side exists. Two of
+  NVIDIA's side is `DeepStreamFactoryTable.cpp`; the AMD side is unit 22's,
+  which names no factory. Two of
   the places are in libraries a ROCm build compiles, and a program that
   links one of them without a side defines what it asks.
 
@@ -274,8 +275,8 @@ hand.
   are prepared by one call, the INT8 frame sampler is held as an abstract
   class made by a factory, and the low-memory profile asks which detector
   file it takes, all through `ModelPreparation.h`, a seam of five functions
-  and one class. NVIDIA's side is the code that was there. No AMD side of
-  the seam exists and no AMD build compiles any of it. The seam has eight
+  and one class. NVIDIA's side is the code that was there. Its AMD side is
+  unit 22's, which refuses by name. The seam has eight
   functions since unit 21b.
 
 - **Unit 17** ([windows and preview sinks](#unit-17-windows-and-preview-sinks)) is built.
@@ -283,24 +284,24 @@ hand.
   reach and the windows the application makes for itself are NVIDIA's side
   of `ApplicationPreview.h`, an abstract class of seven methods with a
   factory; the stitcher's own preview sink is one function that
-  `deepstream_dsfieldmask.cpp` asks. No AMD side of it exists; a ROCm build
-  reads the one declaration `deepstream_dsfieldmask.h` gained and compiles
-  nothing else of the unit.
+  `deepstream_dsfieldmask.cpp` asks. Its AMD side is unit 22's: an object
+  whose seven methods refuse by name, and a refusal for the stitcher's sink.
 
 - **Unit 18** ([sources: flags, counts and elements](#unit-18-sources-flags-counts-and-elements)) is built.
   Where twelve functions of `PipelineApp.cpp`, `configurator.cpp` and
   `deepstream_app.cpp` reached into the source bin their pipeline holds, at
   39 places, they ask `src/apps/apps-common/ApplicationSources.h`, a seam of
   thirteen functions that take the bin as a handle. NVIDIA's side is the
-  reads that were there, and one store. No AMD side of it exists and no AMD
-  build compiles any of it.
+  reads that were there, and one store. Its AMD side is unit 22's, which
+  refuses by name.
 
 - **Unit 19** ([the seek: the replacement of the sources, and admission](#unit-19-the-seek-the-replacement-of-the-sources-and-admission)) is built.
   What the application's seek did to NVIDIA's source bin is nine functions
   of `ApplicationSources.h`, called where those lines stood; five reads of
   the bin ask unit 18's functions, and which sinks a seek may run under is
   `sink_type_admits_seek` of `deepstream_sinks.h`. NVIDIA's side is the
-  lines that were there, in `deepstream_seek.cpp`. No AMD side of it exists.
+  lines that were there, in `deepstream_seek.cpp`. Its AMD side is unit
+  22's.
 
 - **Unit 20** ([sources: errors and teardown](#unit-20-sources-errors-and-teardown)) is built.
   `bus_callback` hands an error it has parsed and reported to
@@ -308,7 +309,8 @@ hand.
   pipeline is gone: two more functions of unit 18's seam,
   `src/apps/apps-common/ApplicationSources.h`, whose NVIDIA side is the
   code that stood in `deepstream_app.cpp`; five reads beside them ask
-  functions unit 18 made. No AMD side exists and no AMD build compiles it.
+  functions unit 18 made. Their AMD side is unit 22's, which refuses by
+  name.
 
 - **Unit 21** ([sinks and audio](#unit-21-sinks-and-audio)) is built.
   The application asks an instance's sinks through six functions of
@@ -317,7 +319,7 @@ hand.
   seventh to the first (`prefer_render_sink_for_window`). NVIDIA's sides
   are two sources of their own, `DeepStreamApplicationSinks.cpp` and
   `deepstream_hmaudio_bin.cpp`, which holds the audio branch builders that
-  left `deepstream_dsfieldmask.cpp`. No AMD side of either seam exists.
+  left `deepstream_dsfieldmask.cpp`. The AMD side of both is unit 22's.
 
 - **Unit 21b** ([what a compiler does not
   see](#unit-21b-what-a-compiler-does-not-see)) is built. A cut the plan did
@@ -326,9 +328,17 @@ hand.
   functions of `ModelPreparation.h` and one each of `deepstream_sinks.h` and
   `BackendIdentity.h`; NVIDIA defines `create_dsfieldmask_bin`; the type
   names are defined once, in `deepstream_type_names.cpp`, for both backends.
-  No AMD side of the five functions or of the builder exists.
+  The AMD sides of the five functions and of the builder are unit 22's.
 
-- **Unit 22** ([the application links for AMD](#unit-22-the-application-links-for-amd)) is not built.
+- **Unit 22** ([the application links for AMD](#unit-22-the-application-links-for-amd)) is built.
+  `//src/apps/hstream-cli:hstream-cli-one` is the application's own sources
+  linked for AMD with no line of them changed, the first AMD build of the
+  four shared files. `src/apps/hstream-cli/amd_sides/` holds an AMD side of
+  every function its link asks of a seam, 106 of them: 14 answer and the
+  others refuse by name. A launch that is not a question ends in the AMD
+  `StartUp` with status 78, before a game is claimed. The target is AMD-only
+  and manual and no package ships it; a ROCm build of `//...` links it for
+  `one_application_launch_test`.
 
 - **Unit 23** ([configuration](#unit-23-configuration)) is not built.
 
@@ -17881,7 +17891,288 @@ the units' after it. The five left places above.
 
 ### Unit 22: the application links for AMD
 
-Not built. Its row is in [the order](#the-order).
+Built. `//src/apps/hstream-cli:hstream-cli-one` is the application NVIDIA's
+`hstream-cli` is, built for AMD: the sources of that program that are no
+side of a seam, with no line of them changed, linked against AMD sides of
+the seams. It is the first AMD build of the four shared files. At this unit
+the program says what it is and starts nothing: it answers `--help` and
+`--version`, and every launch that would start work is refused by name
+before a game is claimed. The ROCm build's `hstream-cli` is still the AMD
+launcher, the same bytes as before the unit, and no package ships the new
+program.
+
+**For NVIDIA nothing changes.** The unit changes no line of a shared file,
+of a seam's header or of an NVIDIA-only source: against master it is
+additions to two build files and eleven new files of a directory that no
+glob of the package takes. Every output of the CUDA build of `//...` on
+x86-64, and of the application with its plugins, libraries and tests on the
+Jetson, is the same bytes at master and at the head (the measure below).
+
+**The target.** `HSTREAM_CLI_ONE_SRCS` is NVIDIA's `HSTREAM_CLI_SRCS` less
+the nine sources that are NVIDIA's sides and the four headers that are
+theirs alone, so the program compiles fifteen of the sixteen sources of the
+trial itself: the three shared files of the directory and twelve beside
+them. The sixteenth, `deepstream_dsfieldmask.cpp`, it takes from
+`//src/apps/apps-common:deepstream_apps_common_amd`, an AMD-only library
+with that one source, visible to this package alone; NVIDIA's
+`deepstream_apps_common` and the three rules `source_partition` reads are as
+they were. Its dependencies are the application's own list in the
+application's order, with each label only NVIDIA has replaced where it
+stands: by the target that publishes its header, by the batch layer for the
+SDK, by the common package's AMD library and what that library asks, or by
+nothing. The program is AMD-only and `manual`; the library of the sides and
+the two tests are AMD-only.
+
+**The AMD sides** are `src/apps/hstream-cli/amd_sides/`: eight sources, one
+for a seam or a group of seams, and `Refusal.h`. They define 106 functions:
+the 105 that the trial's link left undefined and `hm::factories::FieldMask`,
+the factory table's sixth name, which no source of the AMD build asks for
+since unit 21b and which is defined so that the table has every name on AMD
+too.
+
+| Seam | Functions | Answer | Refuse |
+| --- | --- | --- | --- |
+| `ApplicationStartup.h` | 5 | `BackendName`, `TimeLimitOption`, `TimeLimitNanoseconds` | 2 |
+| `BackendIdentity.h` | 6 | `PrintVersion`, `OptionsSummary`, `EnginePath` | 3 |
+| `BrowserSession.h` | 1 | | 1 |
+| `FactoryTable.h` | 6 | | 6 |
+| `ModelPreparation.h` | 8 | `ReleasePreparedModels` | 7 |
+| `ApplicationPreview.h` | 1 | `MakePreview` | |
+| `ApplicationSources.h` | 24 | | 24 |
+| `deepstream_sources.h` | 22 | | 22 |
+| `deepstream_sinks.h` | 17 | `set_local_render_video`, `set_render_playback_realtime`, `render_playback_realtime`, `prefer_render_sink_for_window`, `destroy_sink_bin` | 12 |
+| `EncoderDimensions.h` | 1 | | 1 |
+| `deepstream_dsfieldmask.h` | 7 | | 7 |
+| `HmGpuPreview.h` | 5 | `initialize_process` | 4 |
+| `deepstream_primary_gie.h`, `deepstream_tracker.h`, `DeepStreamPlayerFrameScan.h` | 3 | | 3 |
+| In all | 106 | 14 | 92 |
+
+A function that refuses says "The AMD application does not yet support WHAT
+(FUNCTION)", in the words the AMD launcher's admission uses for a thing it
+does not do, with its own name. One that returns a status returns those
+words as `UNIMPLEMENTED` and prints nothing; one that returns a flag, a
+pointer, a count or nothing writes them to stderr as one line and hands back
+its failure value; `capture_presented_frame` and
+`configure_uri_playlist_initial_offsets` put them into the error text they
+are given, and say them on stderr when they are given none. A function that
+answers says what the AMD backend says today, and nothing on stderr. Nine
+are asked on the way to an answer: `BackendName`, the launcher's word `amd`,
+by `--benchmark-backend`; and by every launch that goes on the option
+table's words, the time limit's entry and its value, in the launcher's form
+`SECONDS|HH:MM:SS`, the process's preparation for a preview, the preview's
+object and the render sink's video and window, before `PrintVersion`. The
+preparation, the video and the window change nothing, because nothing is
+built, and the object's seven methods refuse. The other five are not reached
+at this unit and ask nothing of a backend: the text of an engine's path,
+paced playback, which the seam reads back, and the release of prepared
+models and the destruction of the sink bin, which have nothing to release.
+
+No AMD class of `BrowserSession.h` and none of the frame sampler exists:
+`PrepareBrowserSession` and `CreateFrameSampler` refuse and hand out no
+object, so nothing has to stand in for the methods the application calls
+through one. That is fewer than [the plan
+counted](#what-becomes-of-the-amd-launcher) for this unit, which was 60
+functions, the session's 22 methods and its factory, and the sampler: the
+link asks for the 105 functions above, and for no method.
+
+**What a launch does.** `main` answers `--benchmark-backend` (`amd`) and
+`--program-batch-capabilities` itself, makes the proof of its descendants'
+cleanup, and asks `StartUp`. The AMD `StartUp` lets a launch go on when its
+command line asks a question that the application answers without starting
+anything: `--help` in its forms, `--version`, `-v`, `--version-all`, and the
+three one-question forms `main` answers through a seam's function
+(`--tensorrt-runtime-info`, `--resolve-engine-path PATH`,
+`--int8-sample-verify DIRECTORY`), each of which the function it asks then
+refuses by its own name. Every other launch ends there: one line on stderr,
+`The AMD application does not yet support starting a launch: ARGUMENTS
+(hm::application::StartUp)`, and status 78, the status the application ends
+a launch it cannot make with.
+
+The refusal stands there because nothing later could refuse in time. Once
+`--version` is answered the application asks no seam before
+`initializeInstances` claims the game and `configureInstances` runs the
+configurator, which can write to a game. `StartUp` is before the capture
+plan, before diagnostics and before the option parse in which GStreamer
+starts, so a refused launch selects no runtime, loads no driver, makes no
+element and leaves no file. A launch that goes on is the application's own
+path, as on NVIDIA: its diagnostics start and GStreamer starts in the option
+parse.
+
+**The options.** The application's table has 58 options, and `--help` lists
+57 of them, since the application hides `--ui-preview-realtime`. Given
+alone, two are answered (`--version`, `--version-all`) and each of the other
+56 is refused at the start-up by that function's name with status 78, as is
+a launch with no argument and each of the five command lines the desktop and
+the job script send (Play into a window with previews, Play into archives, a
+calibration, a clean, an encode job). Given with `--version`, 49 of the 56
+are taken by the application's table and the version is answered; six ask
+for a mode that needs more than the option, which the application's own
+check of the command line refuses in its own words with status 3 on either
+backend; and `--ui-preview-windows` is refused with status 9 by
+`hm::gpu_preview::renderer_available`, which the application asks before the
+version.
+
+Beside NVIDIA's `--help`, 2 of the 67 lines differ: the first, where
+NVIDIA's says `Nvidia DeepStream Demo` after the program's name and AMD's
+says `— the one application, built for AMD`, and the time limit's, which is
+`-t, --time-limit=N` on NVIDIA and `-t, --time-limit=SECONDS|HH:MM:SS` on
+AMD. Both list 60 options, GLib's three help words among them. Beside the
+AMD launcher's, which lists 43: 18 the launcher does not list, one that only
+the launcher has (`--benchmark-stitching`), and 42 in both, 9 of them
+written with another letter or another name for the value. `--version`
+prints `deepstream-app version 9.2.0` on both backends; its second line is
+`DeepStreamSDK 9.2.0` on NVIDIA and `AMD backend: the batch layer of
+DeepStream 9.2.0, built from its published sources` on AMD. The launcher has
+no `--version`.
+
+**The tests.** Two, both AMD-only and neither manual. `amd_sides_test` asks
+every function of the sides once, 106 functions and the seven methods, and
+holds what it answers, or the words it refuses with, where it says them and
+what it hands back: 264 checks. Its source is the list of the sides' words.
+`one_application_launch_test` launches the built program 139 times, each in
+a tree of its own with an environment made from nothing: seven questions; 67
+launches refused at the start-up, for each of which it holds the status, the
+line, that nothing else is printed and that the launch left nothing in its
+home, settings, state, cache and directory; the 56 options with `--version`;
+six forms of the time limit; and the three one-question forms. The program
+is that test's data, so a ROCm build or test of `//...` links
+`hstream-cli-one`, and a function that a seam's header gains and a shared
+file calls, without an AMD side, fails `make build-rocm` at that link.
+
+**What master added to the seams after the unit's base.** The base is master
+`d687b890d`; the branch holds master `e9db47907` by two merges without a
+conflict. Since the base, other work added one method to `BrowserSession.h`,
+`AcknowledgeResume`, which `PipelineApp.cpp` calls through the session it
+was handed, and one function to `deepstream_sinks.h`,
+`send_webrtc_signaling_text`, which NVIDIA's session and a test call.
+Neither needs an AMD side: no AMD session exists, and no source the AMD
+build compiles asks for the function. The trial of the application's sixteen
+sources for AMD, made again at that master, compiles them in one round and
+leaves the same 105 names undefined as at the base, none more and none
+fewer. Of the four shared files master changed `PipelineApp.cpp` alone since
+the base, 29 lines in and 2 out; they hold 1 string literal that the files
+did not have, the application's own words for a malformed command, and no
+name or type that only NVIDIA's build means.
+
+**The single edits.** The list is made by the shared tool from the sides'
+eight sources before any run, and every edited program runs in the container
+with no GPU's device files in reach. The first list, at the unit's first
+head, had 395 edits: 381 fail a test and 14 survive. Of the survivors, six
+stood on four things nothing depended on (a kept text of the time limit, a
+kept render mode, a guard for a value GLib always gives, a flush of a stream
+that is not buffered), one on a refusal that could be silent (a capture
+given no place for its error), and seven on cases the test lacked (a limit
+past the signed video clock, the description of the time limit's entry, the
+third line of the version, a frame bound asked without a place for its
+count, paced playback switched off again). The sides lost the four things,
+the capture says its line, and the test gained the cases. The list made
+again at the head has 391 edits: 391 fail `amd_sides_test` and 0 survive.
+
+**Measure.** Master `e9db47907` against the head `59e36c0be`, which differ
+in the unit's thirteen files alone; no run was timed and nothing ran on a
+GPU. Hosts: `ripper` (x86-64 builds), `stubby` (the Jetson, natively),
+`rocky` (ROCm). The comparisons by hash were also made at the unit's first
+head on its base, `3b4b9b879` on `d687b890d`, before the two commits the
+single edits asked for and the merges: there too no output of NVIDIA's
+differed, on x86-64 or on the Jetson.
+
+*For NVIDIA, on x86-64.* `//...` under CUDA at master and then at the head
+in one output root with no cache, every output hashed: 9,612 outputs are the
+same bytes, 0 differ, and none is at one side alone. The 2,084 compile
+command lines both have are identical. The 77 rules tagged `manual` of the
+two packages whose build files change, the same list at both, give 4,857
+outputs of the same bytes and 0 that differ; one of those rules links at
+neither side. The target kinds hold at both: 1,443 rules at master and 1,448
+at the head, of which a CUDA build leaves out 157 and 162 as AMD-only; the
+five more are the unit's.
+
+*For NVIDIA, on the Jetson.* The application, the runtime plugins, the
+libraries it links and the cut units' tests of the two packages, built
+natively at master and then at the head in one root: 4,017 outputs are the
+same bytes and 0 differ, and the 1,158 compile command lines are identical.
+
+*For AMD.* `//...` under ROCm at master and then at the head in one root
+with no cache: the 8,932 outputs master has are the same bytes at the head,
+the AMD launcher among them, 0 differ, and 96 exist only at the head, each a
+file of one of the unit's five targets: the new program, the two libraries
+and the two tests, with their objects. The 1,686 compile command lines both
+have are identical and the head has 50 more. The kinds hold at both: 1,443
+rules at master and 1,448 at the head, of which a ROCm build has 1,082 and
+1,087.
+
+*What the build reads.* The closure of `hstream-cli-one` is 2,539 actions,
+896 of them compilations, over 6,533 paths. None of the paths is absolute,
+none is under `/opt/nvidia` or `/usr/local/cuda`, and none of the 19
+external repositories among them is an NVIDIA SDK's. The command lines name
+such a directory in 2 arguments, the two run-time search paths that
+`.bazelrc` gives every link of every configuration, on each of the 244 link
+actions; they are names written into a linked file, and no action reads
+them.
+
+*A refused launch, traced.* The desktop's Play command line under `strace
+-f`: status 78, 1 `execve`, 340 files opened, of which 316 are the shared
+libraries the loader maps, 16 are under `/proc` or `/sys` and 8 under
+`/etc`. Nothing is opened under `/dev`, no VA driver, no GStreamer plugin or
+registry, no MIGraphX library; there is no `ioctl`; and the one `write` is
+the refusal's line. It makes 15 threads and no process.
+
+*The ROCm test set*, by test id, at master and at the head: 392 of 495 tests
+pass at master and 394 of 497 at the head, and 102 are skipped at each,
+NVIDIA's. No test's status differs, and the head has the unit's two tests
+more, which pass. One test fails at both sides,
+`//src/libs/stitching:no_python_runtime_test`, as in every ROCm set since
+https://github.com/cjolivier01/HockeyMONStream/pull/775; [unit
+21b](#unit-21b-what-a-compiler-does-not-see) says why. It reads the ROCm
+build's `hstream-cli`, the desktop and the asset tool, and not the new
+program, which holds none of the names it forbids.
+
+**The logs.** Each count above is a line of a log of the unit's evidence,
+which is not in the repository. By measure: the trial, `link-by-seam.txt`
+and `names.txt`; master's strings,
+`strings-other-work-d687b890d-e9db47907.txt`; x86-64,
+`shacmp-ripper-x86-u22fbase-u22fhead.txt`,
+`cmdcmp-ripper-x86-u22fbase-u22fhead.txt`,
+`manual22-u22fhead-manual.targets`,
+`shacmp-ripper-x86-u22fbase-manual-u22fhead-manual.txt`,
+`kinds-ripper-u22fbase.log` and `kinds-ripper-u22fhead.log`; the Jetson,
+`shacmp-stubby-jetson-u22jfbase-u22jfhead.txt` and
+`cmdcmp-stubby-jetson-u22jfbase-u22jfhead.txt`; ROCm,
+`shacmp-rocky-rocm-u22fbase-u22fhead.txt`, `rocm-new-outputs-u22fhead.txt`,
+`cmdcmp-rocky-rocm-u22fbase-u22fhead.txt`, `kinds-rocky-u22fbase.log` and
+`kinds-rocky-u22fhead.log`; what the build reads,
+`reads-u22fhead.summary.txt`; the texts and the trace, `summary.txt` and
+`refused.summary.txt`; the test set, `test-rocky-u22fbase-all.log`,
+`test-rocky-u22fhead-all.log` and `suite-ids-rocky-u22fbase-u22fhead.txt`;
+the single edits, `mutants.tsv` and `results.tsv` of each round; the sides'
+and the launches' counts, the two tests' own logs of the head's test set;
+the first pair, `shacmp-ripper-x86-u22base-u22head.txt` and
+`shacmp-stubby-jetson-u22jbase-u22jhead.txt`.
+
+**What no check holds.**
+
+- *That a refused launch opens no device.* The launch test holds what such a
+  launch prints and leaves behind; that it opens no device file, loads no
+  driver and makes no element is the one trace above, made by hand.
+- *The option table's text.* The launch test holds the first lines of
+  `--help`, that each of the 57 options is listed and the time limit's line.
+  The comparison with NVIDIA's text was made by hand, against a text
+  recorded at unit 21b's head: a ROCm build has no NVIDIA program to ask.
+- *A function no shared file calls.* The sides define what the AMD link asks
+  for. A function of a seam's header that only NVIDIA's sources call has no
+  AMD side, and the link says so on the day a shared file calls it.
+- *That a side has its line in the test.* A side written without one is not
+  found by a test of the repository; the single edits find it, as they found
+  a refusal that could be silent.
+- *What the refused functions would do.* Each side is asked once with null
+  handles, which is all a refusal reads. What a side does with a graph is
+  the test of the unit that writes it.
+
+**Not done here.** Everything the sides refuse: the configurator's run is
+[unit 23](#unit-23-configuration), the sources unit 24, the detector, mask
+and tracker unit 25, the sinks and audio unit 26, the commands unit 27, the
+preview unit 28, the seek unit 29, calibration unit 30. The program is in no
+package and the desktop starts the launcher: the cutover is [unit
+32](#unit-32-cutover).
 
 ### Unit 23: configuration
 
