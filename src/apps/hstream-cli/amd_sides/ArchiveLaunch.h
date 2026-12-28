@@ -23,11 +23,17 @@
 // made from the application's parse of its sink (ArchiveSettings.h), said as the AMD launcher says them
 // (`HSTREAM_AMD_ARCHIVE`), and its file is opened where the application named it (ArchiveOutputs.h): what
 // can turn a launch down is asked before anything flows. Then the bin is made (ArchiveSinks.h).
+// The stitched archive is the panorama as its encoder takes it, and no panorama is known before the
+// first one comes: its sink is tried with Program's picture in the panorama's place, for what it refuses
+// of any picture, and its file is opened; its settings are made, and said, at the first panorama.
 // When the application makes the instance's audio (create_hmaudio_bin, which comes after the sinks),
 // nothing goes into the graph: the camera whose sound the archives carry is kept (AudioRoute.h).
 // At the run's first picture each output is opened from the run's record (RunRecord.h): the cameras'
 // colorimetry and the first pair's time, which nothing knows before the cameras are read, and, for an
-// instance with sound, the selected camera's chapters and where its track begins.
+// instance with sound, the selected camera's chapters and where its track begins. The stitched archive's
+// output is opened the same way at the first panorama, which has to be the stitcher's ten-bit one, blue
+// first: the archive is ten-bit HEVC, and an eight-bit panorama would be encoded without the precision its
+// stream claims (the AMD launcher's rule).
 // When the sinks are destroyed (destroy_sink_bin) what was kept is forgotten.
 // docs/gpu-backend-one-application-plan.md, unit 26.
 namespace hm::application::amd {
@@ -74,6 +80,17 @@ struct ArchiveRun {
       GstElement* handoff,
       ArchivePictureTaken taken)>
       open_program;
+  // Opens the stitched archive's output (OpenStitchedArchive).
+  std::function<absl::StatusOr<std::unique_ptr<ArchiveOutput>>(
+      const ArchiveSettings& settings,
+      ArchiveFile file,
+      const ArchiveDevice& device,
+      const ArchiveClock& clock,
+      const std::optional<ArchiveSound>& sound,
+      std::pair<int, int> panorama,
+      guint pending_events,
+      ArchivePictureTaken taken)>
+      open_stitched;
 };
 ArchiveRun TheArchiveRun();
 
@@ -83,10 +100,13 @@ bool HasArchiveSink(guint count, const NvDsSinkSubBinConfig* configs, guint inde
 
 // The sinks of an instance with archives, as create_sink_bin is asked for them. Each Program archive's
 // settings are said on the standard output, one `HSTREAM_AMD_ARCHIVE` line an archive in the order of the
-// configuration, and its file is opened. Nothing is made, said or opened where anything is refused: a file
-// this call made is removed again, and a file it found is left as it was.
+// configuration, and each archive's file is opened. Nothing is made, said or opened where anything is
+// refused: a file this call made is removed again, and a file it found is left as it was. The stitched
+// archive's line is said at the first panorama.
 //
-// Refused by name: what ArchiveSettings.h and ArchiveSinks.h refuse, and the stitched archive.
+// Refused by name: what ArchiveSettings.h and ArchiveSinks.h refuse. At the first panorama, as an error of
+// the bin's: a panorama that is not the stitcher's ten-bit one, by name, and what the settings refuse of
+// the panorama's size.
 absl::Status MakeLaunchArchiveSinks(
     guint count,
     NvDsSinkSubBinConfig* configs,

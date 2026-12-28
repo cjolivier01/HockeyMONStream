@@ -20,8 +20,12 @@ constexpr char kBuilder[] = "create_sink_bin";
 
 // One archive between the making of the sinks and the run's first picture.
 struct Waiting {
+  // A Program archive's settings. The stitched archive's as they were tried with Program's picture: its
+  // own are made of `sink` at the first panorama.
   ArchiveSettings settings;
   ArchiveFile file;
+  // The stitched archive's sink, as the application parsed it. Its file's name is `settings.path`.
+  std::optional<NvDsSinkSubBinConfig> sink;
 };
 
 // What is kept of one instance's archives. The bin's openers hold it as well, so it lasts as long as
@@ -73,12 +77,15 @@ absl::StatusOr<ArchiveSound> Sound(const Instance& instance, const AudioRoute& r
   return ArchiveSound{*instance.launch.audio, recording->chapters[route.camera], *offset};
 }
 
-// The output of the archive at `place`, at the run's first picture.
-absl::StatusOr<std::unique_ptr<ArchiveOutput>> Open(
-    Instance& instance,
-    guint place,
-    GstElement* handoff,
-    ArchivePictureTaken taken) {
+// What every output of the instance is opened with at the run's first picture, and the archive that
+// waited at `place`.
+struct Opening {
+  ArchiveClock clock;
+  std::optional<ArchiveSound> sound;
+  Waiting archive;
+};
+
+absl::StatusOr<Opening> Begin(Instance& instance, guint place) {
   const auto first = instance.run.first ? instance.run.first() : std::nullopt;
   if (!first)
     return absl::FailedPreconditionError("The run's first pair is not known at its first picture");
@@ -107,8 +114,71 @@ absl::StatusOr<std::unique_ptr<ArchiveOutput>> Open(
       return track.status();
     sound = std::move(*track);
   }
+  return Opening{clock, std::move(sound), std::move(*archive)};
+}
+
+// The output of the Program archive at `place`, at the run's first picture.
+absl::StatusOr<std::unique_ptr<ArchiveOutput>> Open(
+    Instance& instance,
+    guint place,
+    GstElement* handoff,
+    ArchivePictureTaken taken) {
+  auto opening = Begin(instance, place);
+  if (!opening.ok())
+    return opening.status();
   return instance.run.open_program(
-      archive->settings, std::move(archive->file), instance.launch.device, clock, sound, handoff, std::move(taken));
+      opening->archive.settings,
+      std::move(opening->archive.file),
+      instance.launch.device,
+      opening->clock,
+      opening->sound,
+      handoff,
+      std::move(taken));
+}
+
+// The output of the stitched archive at `place`, at the run's first panorama, whose caps `caps` are.
+absl::StatusOr<std::unique_ptr<ArchiveOutput>> OpenStitched(
+    Instance& instance,
+    guint place,
+    const GstCaps* caps,
+    ArchivePictureTaken taken) {
+  GstVideoInfo panorama;
+  gst_video_info_init(&panorama);
+  if (!caps || !gst_caps_is_fixed(caps) || !gst_video_info_from_caps(&panorama, caps))
+    return absl::InvalidArgumentError("The stitched archive was given a panorama whose caps are no picture's");
+  // The archive is ten-bit HEVC and takes the stitcher's ten-bit panorama, which is blue first: an
+  // eight-bit one would be encoded without the precision its stream claims.
+  if (GST_VIDEO_INFO_FORMAT(&panorama) != GST_VIDEO_FORMAT_BGR10A2_LE)
+    return Unsupported(
+        kBuilder,
+        (std::string("a stitched archive from a panorama that is not the stitcher's ten-bit one (") +
+         gst_video_format_to_string(GST_VIDEO_INFO_FORMAT(&panorama)) + ", not BGR10A2_LE)")
+            .c_str());
+  auto opening = Begin(instance, place);
+  if (!opening.ok())
+    return opening.status();
+  if (!opening->archive.sink)
+    return absl::InternalError("The archive at place " + std::to_string(place) + " is not the stitched one");
+  // The archive's own settings, of the panorama as it is.
+  NvDsSinkSubBinConfig sink = *opening->archive.sink;
+  const std::string path = opening->archive.settings.path.string();
+  sink.encoder_config.output_file_path = const_cast<gchar*>(path.c_str());
+  const ArchiveSource source{
+      panorama.width, panorama.height, instance.launch.program.rate_n, instance.launch.program.rate_d};
+  const auto settings =
+      ResolveArchiveSettings(sink, source, instance.launch.encoders, instance.launch.default_keyframe_interval);
+  if (!settings.ok())
+    return settings.status();
+  g_print("%s\n", ArchiveRecord(*settings).c_str());
+  return instance.run.open_stitched(
+      *settings,
+      std::move(opening->archive.file),
+      instance.launch.device,
+      opening->clock,
+      opening->sound,
+      {panorama.width, panorama.height},
+      instance.launch.pending_events,
+      std::move(taken));
 }
 } // namespace
 
@@ -135,7 +205,14 @@ absl::StatusOr<ArchiveLaunch> ReadArchiveLaunch(const YAML::Node& document) {
 }
 
 ArchiveRun TheArchiveRun() {
-  return {run::First, run::Positioned, run::Recording, run::PictureOut, run::EndOut, OpenProgramArchive};
+  return {
+      run::First,
+      run::Positioned,
+      run::Recording,
+      run::PictureOut,
+      run::EndOut,
+      OpenProgramArchive,
+      OpenStitchedArchive};
 }
 
 bool HasArchiveSink(guint count, const NvDsSinkSubBinConfig* configs, guint index) {
@@ -157,8 +234,15 @@ absl::Status MakeLaunchArchiveSinks(
     return absl::InvalidArgumentError("The archive sinks were asked for without their configuration or their place");
   if (!run.open_program || !run.first)
     return absl::InvalidArgumentError("The archive sinks were asked for without the run they open their outputs from");
-  // Every archive's settings first: nothing is opened for a configuration that is refused.
-  std::vector<std::pair<guint, ArchiveSettings>> archives;
+  // Every archive's settings first: nothing is opened for a configuration that is refused. The stitched
+  // archive's are tried with Program's picture in the panorama's place: what they refuse of any picture
+  // is refused now, and the panorama's own are made when it comes.
+  struct Resolved {
+    guint place;
+    ArchiveSettings settings;
+    bool stitched;
+  };
+  std::vector<Resolved> archives;
   for (guint at = 0; at < count && at < MAX_SINK_BINS; ++at) {
     const NvDsSinkSubBinConfig& config = configs[at];
     if (!config.enable || config.source_id != index || config.link_to_demux)
@@ -166,34 +250,38 @@ absl::Status MakeLaunchArchiveSinks(
     const auto route = ArchiveRouteOf(config.type);
     if (!route)
       continue; // The bin's builder refuses it by its type.
-    if (*route == ArchiveRoute::kStitched)
-      return Unsupported(kBuilder, "the stitched archive");
+    if (*route == ArchiveRoute::kStitched && !run.open_stitched)
+      return absl::InvalidArgumentError("The stitched archive was asked for without the run it opens its output from");
     auto settings = ResolveArchiveSettings(config, launch.program, launch.encoders, launch.default_keyframe_interval);
     if (!settings.ok())
       return settings.status();
-    archives.emplace_back(at, std::move(*settings));
+    archives.push_back({at, std::move(*settings), *route == ArchiveRoute::kStitched});
   }
   auto instance = std::make_shared<Instance>();
   instance->launch = launch;
   instance->run = std::move(run);
   // Then each file, where the application named it.
   std::map<guint, Waiting> opened;
-  for (auto& [place, settings] : archives) {
+  std::vector<std::string> records;
+  for (auto& [place, settings, stitched] : archives) {
     auto file = ArchiveFile::Open(settings.path);
     if (!file.ok()) {
       Undo(&opened);
       return file.status();
     }
-    opened.emplace(place, Waiting{std::move(settings), std::move(*file)});
+    if (!stitched)
+      records.push_back(ArchiveRecord(settings));
+    opened.emplace(
+        place, Waiting{std::move(settings), std::move(*file), stitched ? std::optional(configs[place]) : std::nullopt});
   }
-  std::vector<std::string> records;
-  for (const auto& [place, archive] : opened)
-    records.push_back(ArchiveRecord(archive.settings));
 
   ArchiveSinksOutputs outputs;
   outputs.pending_events = launch.pending_events;
   outputs.open_program = [instance](guint place, GstElement* handoff, ArchivePictureTaken taken) {
     return Open(*instance, place, handoff, std::move(taken));
+  };
+  outputs.open_stitched = [instance](guint place, const GstCaps* panorama, ArchivePictureTaken taken) {
+    return OpenStitched(*instance, place, panorama, std::move(taken));
   };
   outputs.pair_out = [instance](uint64_t, GstClockTime timestamp) {
     if (instance->run.picture_out)

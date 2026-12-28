@@ -2,8 +2,9 @@
 // run's record and for the launcher's outputs: what the document gives a launch, what is said and opened
 // when the sinks are made, what each output is opened with at the first picture (the settings, the file,
 // the cameras' colorimetry and the first pair's time, and for an instance with sound the selected camera's
-// chapters and where its track begins), what is refused and that a refused launch leaves nothing, and what
-// is forgotten when the sinks are destroyed. No device is needed.
+// chapters and where its track begins), the stitched archive, whose settings are made and said at the
+// first panorama and which takes the stitcher's ten-bit panorama alone, what is refused and that a refused
+// launch leaves nothing, and what is forgotten when the sinks are destroyed. No device is needed.
 //
 //   ArchiveLaunchTest BASELINE
 // docs/gpu-backend-one-application-plan.md, unit 26.
@@ -129,18 +130,28 @@ ArchiveLaunch Launch() {
 // each picture, ends the element at the stream's end.
 class StandIn : public ArchiveOutput {
  public:
-  StandIn(GstElement* handoff, ArchivePictureTaken taken)
-      : handoff_(GST_ELEMENT(gst_object_ref(handoff))), taken_(std::move(taken)), reader_([this] { Read(); }) {}
+  // `element` is what the stitched archive's output brings, which the stand-in keeps; none for a Program
+  // archive's.
+  StandIn(GstElement* handoff, ArchivePictureTaken taken, GstElement* element = nullptr)
+      : handoff_(GST_ELEMENT(gst_object_ref(handoff))),
+        element_(element),
+        taken_(std::move(taken)),
+        reader_([this] { Read(); }) {}
   ~StandIn() override {
     Cancel();
     reader_.join();
     gst_object_unref(handoff_);
+    if (element_)
+      gst_object_unref(element_);
   }
   absl::Status Finish() override {
     return absl::OkStatus();
   }
   void Cancel() override {
     hm::program::EndProgramHandoff(handoff_, GST_FLOW_FLUSHING);
+  }
+  GstElement* Element() override {
+    return element_;
   }
 
  private:
@@ -170,6 +181,7 @@ class StandIn : public ArchiveOutput {
     }
   }
   GstElement* const handoff_;
+  GstElement* const element_;
   const ArchivePictureTaken taken_;
   std::thread reader_;
 };
@@ -183,7 +195,11 @@ struct Opened {
   ArchiveDevice device{};
   ArchiveClock clock{};
   std::optional<ArchiveSound> sound;
+  // The element of a Program archive's branch; "the panorama" for the stitched archive, with the
+  // panorama's size and the events its element may keep.
   std::string handoff;
+  std::pair<int, int> panorama{0, 0};
+  guint pending_events = 0;
 };
 
 // The run a test hands an instance, and what the instance asked and said of it.
@@ -251,6 +267,41 @@ struct Run {
         return refused;
       return std::unique_ptr<ArchiveOutput>(new StandIn(handoff, std::move(taken)));
     };
+    functions.open_stitched = [this](
+                                  const ArchiveSettings& settings,
+                                  ArchiveFile file,
+                                  const ArchiveDevice& device,
+                                  const ArchiveClock& clock,
+                                  const std::optional<ArchiveSound>& sound,
+                                  std::pair<int, int> panorama,
+                                  guint pending_events,
+                                  ArchivePictureTaken taken) -> absl::StatusOr<std::unique_ptr<ArchiveOutput>> {
+      std::lock_guard<std::mutex> lock(mutex);
+      opened.push_back(
+          {settings,
+           file.path(),
+           file.descriptor(),
+           file.created(),
+           device,
+           clock,
+           sound,
+           "the panorama",
+           panorama,
+           pending_events});
+      if (!refused.ok())
+        return refused;
+      // What the AMD launcher's stitched branch is to a graph: a bin of a queue and the element its output
+      // reads.
+      GstElement* element = GST_ELEMENT(gst_object_ref_sink(gst_bin_new("stitched_stand_in")));
+      GstElement* queue = gst_element_factory_make("queue", nullptr);
+      GstElement* handoff = hm::program::NewProgramHandoffSink(pending_events);
+      gst_bin_add_many(GST_BIN(element), queue, handoff, nullptr);
+      gst_element_link(queue, handoff);
+      GstPad* entry = gst_element_get_static_pad(queue, "sink");
+      gst_element_add_pad(element, gst_ghost_pad_new("sink", entry));
+      gst_object_unref(entry);
+      return std::unique_ptr<ArchiveOutput>(new StandIn(handoff, std::move(taken), element));
+    };
     return functions;
   }
   size_t Opens() {
@@ -276,6 +327,9 @@ struct Instance {
   Run run;
   GstElement* pipeline = nullptr;
   GstElement* source = nullptr;
+  // The stitched panoramas' source, where the bin takes them, and their caps.
+  GstElement* panoramas = nullptr;
+  std::string panorama_caps = "video/x-raw(memory:NVMM),format=BGR10A2_LE,width=10240,height=2880,framerate=60000/1001";
   std::mutex said_mutex;
   std::vector<std::string> errors;
   bool ended = false;
@@ -330,7 +384,15 @@ struct Instance {
     g_object_set(source, "caps", caps, "format", GST_FORMAT_TIME, nullptr);
     gst_caps_unref(caps);
     gst_bin_add_many(GST_BIN(pipeline), source, bin->bin, nullptr);
-    gst_element_link(source, bin->bin);
+    gst_element_link_pads(source, "src", bin->bin, "sink");
+    if (ArchiveSinksTakeStitchedCanvas(bin.get())) {
+      panoramas = gst_element_factory_make("appsrc", nullptr);
+      GstCaps* canvas = gst_caps_from_string(panorama_caps.c_str());
+      g_object_set(panoramas, "caps", canvas, "format", GST_FORMAT_TIME, nullptr);
+      gst_caps_unref(canvas);
+      gst_bin_add(GST_BIN(pipeline), panoramas);
+      Expect(gst_element_link_pads(panoramas, "src", bin->bin, "stitched_sink"), "the panoramas reach the bin");
+    }
     GstBus* bus = gst_element_get_bus(pipeline);
     gst_bus_set_sync_handler(bus, Said, this, nullptr);
     gst_object_unref(bus);
@@ -340,6 +402,11 @@ struct Instance {
     GstBuffer* buffer = gst_buffer_new_allocate(nullptr, 16 * 16 * 4, nullptr);
     GST_BUFFER_PTS(buffer) = gst_util_uint64_scale(picture, GST_SECOND * 1001, 60000);
     gst_app_src_push_buffer(GST_APP_SRC(source), buffer);
+  }
+  void PushPanorama(int picture) {
+    GstBuffer* buffer = gst_buffer_new_allocate(nullptr, 64, nullptr);
+    GST_BUFFER_PTS(buffer) = gst_util_uint64_scale(picture, GST_SECOND * 1001, 60000);
+    gst_app_src_push_buffer(GST_APP_SRC(panoramas), buffer);
   }
   std::vector<std::string> Errors() {
     std::lock_guard<std::mutex> lock(said_mutex);
@@ -656,8 +723,27 @@ void TestRefused(const fs::path& scratch) {
       return absl::IsUnimplemented(status) && status.message() == UnsupportedText("create_sink_bin", what);
     };
   };
-  refused("stitched", {kProgram, kStitched}, [](Instance&) {}, unsupported("the stitched archive"));
-  refused("stitched-alone", {kStitched}, [](Instance&) {}, unsupported("the stitched archive"));
+  // The stitched archive's sink is tried when the sinks are made, with Program's picture in the
+  // panorama's place: what it refuses of any picture is refused then.
+  refused(
+      "a-stitched-archive-that-is-not-hevc",
+      {kProgram, kStitched},
+      [](Instance& instance) { instance.sinks[kStitched].encoder_config.codec = NV_DS_ENCODER_H264; },
+      unsupported("a stitched archive that is not HEVC (codec)"));
+  refused(
+      "a-stitched-archive-of-a-size-of-its-own",
+      {kStitched},
+      [](Instance& instance) { instance.sinks[kStitched].encoder_config.width = 4096; },
+      unsupported(
+          "a size of its own for the stitched archive, which is the panorama as its encoder takes it (width, height)"));
+  refused(
+      "a-stitched-archive-without-a-bitrate",
+      {kProgram, kStitched},
+      [](Instance& instance) {
+        instance.sinks[kStitched].encoder_config.bitrate_per_pixel_numerator = 0;
+        instance.sinks[kStitched].encoder_config.bitrate = 0;
+      },
+      unsupported("an archive at its encoder's own bitrate: its sink names none and the cameras state none (bitrate)"));
   refused(
       "a-software-encoder",
       {kProgram, kMobile},
@@ -689,8 +775,21 @@ void TestRefused(const fs::path& scratch) {
   // A reserved file of a launch that is refused stays: the launch did not make it.
   {
     Instance instance(scratch / "a-reserved-file", {kProgram, kStitched});
+    instance.sinks[kStitched].encoder_config.codec = NV_DS_ENCODER_H264;
     std::ofstream(instance.program_file).close();
     Expect(!instance.Make().ok() && fs::exists(instance.program_file), "a file the launch found stays where it is");
+  }
+  // The stitched archive's file is opened with the others: one that holds something is refused, and the
+  // Program archive's file, which the launch made before it, goes again.
+  {
+    Instance instance(scratch / "a-stitched-file-that-holds-something", {kProgram, kStitched});
+    std::ofstream(instance.stitched_file) << "a panorama";
+    absl::Status made;
+    const std::string said = Printed([&] { made = instance.Make(); });
+    Expect(
+        absl::IsFailedPrecondition(made) && said.empty() && !instance.bin->bin && !fs::exists(instance.program_file) &&
+            fs::file_size(instance.stitched_file) == 10,
+        "a stitched archive's file that holds something is refused, and nothing is left: " + made.ToString());
   }
   // A run that cannot open an output is no run to make sinks for.
   {
@@ -698,6 +797,17 @@ void TestRefused(const fs::path& scratch) {
     const absl::Status made = MakeLaunchArchiveSinks(
         instance.sinks.size(), instance.sinks.data(), instance.bin.get(), 0, Launch(), ArchiveRun{});
     Expect(absl::IsInvalidArgument(made) && !fs::exists(instance.program_file), "no run: " + made.ToString());
+    // A run that opens Program archives and no stitched one makes no sinks for a stitched archive.
+    Instance stitched(scratch / "no-stitched-run", {kProgram, kStitched});
+    ArchiveRun program_only = stitched.run.Functions();
+    program_only.open_stitched = nullptr;
+    const absl::Status half = MakeLaunchArchiveSinks(
+        stitched.sinks.size(), stitched.sinks.data(), stitched.bin.get(), 0, Launch(), program_only);
+    Expect(
+        absl::IsInvalidArgument(half) &&
+            half.message() == "The stitched archive was asked for without the run it opens its output from" &&
+            !fs::exists(stitched.program_file) && !fs::exists(stitched.stitched_file) && !stitched.bin->bin,
+        "no run for the stitched archive: " + half.ToString());
     Expect(
         absl::IsInvalidArgument(
             MakeLaunchArchiveSinks(8, nullptr, instance.bin.get(), 0, Launch(), instance.run.Functions())) &&
@@ -705,6 +815,170 @@ void TestRefused(const fs::path& scratch) {
                 MakeLaunchArchiveSinks(8, instance.sinks.data(), nullptr, 0, Launch(), instance.run.Functions())),
         "no configuration, no place");
   }
+}
+
+// The stitched archive beside a Program archive, with a camera's sound: its file is opened with the
+// others, and its settings are made of the first panorama, and said then.
+void TestTheStitchedArchive(const fs::path& scratch) {
+  Instance instance(scratch / "stitched", {kProgram, kStitched});
+  absl::Status made;
+  const std::string said = Printed([&] { made = instance.Make(); });
+  Expect(made.ok(), "the sinks of a Program archive and the stitched one are made: " + made.ToString());
+  if (!made.ok())
+    return;
+  Expect(
+      said == "HSTREAM_AMD_ARCHIVE sink=2 width=3840 height=2160 bitrate-kbps=29506\n",
+      "the Program archive is said; the stitched one is not, before a panorama: " + said);
+  Expect(ArchiveSinksTakeStitchedCanvas(instance.bin.get()), "the bin takes the stitched canvas");
+  const auto file = Stat(instance.stitched_file);
+  Expect(file.st_size == 0 && (file.st_mode & 0777) == 0600, "the stitched archive's file is made, empty");
+  Expect(RouteLaunchAudio(Block(1), instance.bin.get()).ok(), "the audio is routed");
+
+  instance.Start();
+  instance.Push(0);
+  Expect(Until([&] { return instance.run.Opens() == 1; }), "the first Program picture opens the Program archive");
+  g_usleep(50000);
+  Expect(instance.run.Opens() == 1 && instance.run.Pictures() == 0, "and not the stitched one; no pair is out yet");
+  std::string at_panorama;
+  {
+    // The line is said by the thread that brings the panorama: everything the process prints meanwhile.
+    at_panorama = Printed([&] {
+      instance.PushPanorama(0);
+      Expect(Until([&] { return instance.run.Opens() == 2; }), "the first panorama opens the stitched archive");
+    });
+  }
+  Expect(
+      at_panorama == "HSTREAM_AMD_ARCHIVE sink=5 width=8192 height=2304 bitrate-kbps=67142\n",
+      "which is said then, at the panorama's size as the encoder takes it: " + at_panorama);
+  {
+    std::lock_guard<std::mutex> lock(instance.run.mutex);
+    const auto& opened = instance.run.opened;
+    if (opened.size() == 2) {
+      const Opened& stitched = opened[1];
+      // 295055/82944 bits a pixel over 8192x2304: 67,141,404.4 bits a second, in whole kilobits.
+      Expect(
+          stitched.settings.route == ArchiveRoute::kStitched && stitched.settings.hevc &&
+              stitched.settings.width == 8192 && stitched.settings.height == 2304 &&
+              stitched.settings.bitrate_kbps == 67142 && stitched.settings.keyframe_interval == 60 &&
+              stitched.settings.sink_id == 5 && stitched.settings.path == instance.stitched_file,
+          "with settings made of the panorama: the fit, the cameras' bits a pixel over it, the launch's interval");
+      Expect(
+          stitched.handoff == "the panorama" && stitched.panorama == std::make_pair(10240, 2880) &&
+              stitched.pending_events == 16,
+          "with the panorama's own size and the launch's count of events");
+      Expect(
+          stitched.path == instance.stitched_file && stitched.descriptor >= 0 && stitched.created,
+          "with its file, open");
+      GstVideoColorimetry cameras{};
+      gst_video_colorimetry_from_string(&cameras, "bt709");
+      Expect(
+          stitched.device.device == 3 && stitched.clock.rate_n == 60000 && stitched.clock.rate_d == 1001 &&
+              stitched.clock.first_pair == 60'008'904'171 &&
+              gst_video_colorimetry_is_equal(&stitched.clock.colorimetry, &cameras),
+          "with the launch's device, the pair clock's rate, the cameras' colorimetry and the first pair's time");
+      Expect(
+          stitched.sound && stitched.sound->source_offset == 233'566'667 &&
+              stitched.sound->chapters == std::vector<fs::path>{"/games/g/right-1.mp4", "/games/g/right-2.mp4"},
+          "and with the same camera's sound as the Program archive");
+    }
+  }
+  // A pair is out once both outputs have taken its picture.
+  Expect(Until([&] { return instance.run.Pictures() == 1; }), "the first pair is out once both have it");
+  for (int picture = 1; picture < 3; ++picture) {
+    instance.Push(picture);
+    instance.PushPanorama(picture);
+  }
+  Expect(Until([&] { return instance.run.Pictures() == 3; }), "three pairs are said to the run");
+  gst_app_src_end_of_stream(GST_APP_SRC(instance.source));
+  gst_app_src_end_of_stream(GST_APP_SRC(instance.panoramas));
+  Expect(Until([&] { return instance.Ended(); }), "the stream ends");
+  Expect(instance.run.Ends() == 1 && instance.Errors().empty(), "and the end is said to the run, once");
+}
+
+// The stitched archive alone: Program's pictures are dropped, and the panorama alone makes a pair.
+void TestTheStitchedArchiveAlone(const fs::path& scratch) {
+  Instance instance(scratch / "stitched-alone", {kStitched});
+  absl::Status made;
+  const std::string said = Printed([&] { made = instance.Make(); });
+  Expect(made.ok() && said.empty(), "the stitched archive alone is made, and nothing is said yet: " + made.ToString());
+  if (!made.ok())
+    return;
+  Expect(!fs::exists(instance.program_file) && fs::exists(instance.stitched_file), "its file alone is made");
+  instance.Start();
+  instance.Push(0);
+  instance.PushPanorama(0);
+  Expect(Until([&] { return instance.run.Opens() == 1; }), "the first panorama opens it");
+  {
+    std::lock_guard<std::mutex> lock(instance.run.mutex);
+    Expect(
+        instance.run.opened.size() == 1 && instance.run.opened[0].settings.route == ArchiveRoute::kStitched &&
+            !instance.run.opened[0].sound,
+        "the stitched archive, with no sound where no audio was routed");
+  }
+  Expect(Until([&] { return instance.run.Pictures() == 1; }), "and a pair is out");
+  gst_app_src_end_of_stream(GST_APP_SRC(instance.source));
+  gst_app_src_end_of_stream(GST_APP_SRC(instance.panoramas));
+  Expect(Until([&] { return instance.Ended(); }) && instance.Errors().empty(), "the stream ends");
+}
+
+// What the first panorama can find wrong: an error on the bus that names it.
+void TestTheFirstPanorama(const fs::path& scratch) {
+  const auto refused = [&](const char* name, const std::function<void(Instance&)>& change, const std::string& words) {
+    Instance instance(scratch / name, {kStitched});
+    Expect(instance.Make().ok(), std::string(name) + ": made");
+    change(instance);
+    instance.Start();
+    const std::string said = Printed([&] {
+      instance.PushPanorama(0);
+      Expect(Until([&] { return !instance.Errors().empty(); }), std::string(name) + ": an error is said");
+    });
+    const auto errors = instance.Errors();
+    Expect(
+        errors.size() == 1 && errors[0] == "The stitched archive's output could not be opened: " + words,
+        std::string(name) + ": " + (errors.empty() ? std::string("nothing") : errors[0]));
+    return said;
+  };
+  // The archive is ten-bit HEVC: an eight-bit stitch's panorama is refused by name, before anything else
+  // is asked, and nothing is said of the archive.
+  std::string said = refused(
+      "an-eight-bit-stitch",
+      [](Instance& instance) {
+        instance.panorama_caps = "video/x-raw(memory:NVMM),format=RGBA,width=10240,height=2880,framerate=60000/1001";
+        instance.run.first.reset();
+      },
+      UnsupportedText(
+          "create_sink_bin",
+          "a stitched archive from a panorama that is not the stitcher's ten-bit one (RGBA, not BGR10A2_LE)"));
+  Expect(said.empty(), "an eight-bit stitch: no archive is said: " + said);
+  said = refused(
+      "ten-bit-red-first",
+      [](Instance& instance) {
+        instance.panorama_caps =
+            "video/x-raw(memory:NVMM),format=RGB10A2_LE,width=10240,height=2880,framerate=60000/1001";
+      },
+      UnsupportedText(
+          "create_sink_bin",
+          "a stitched archive from a panorama that is not the stitcher's ten-bit one (RGB10A2_LE, not BGR10A2_LE)"));
+  // A panorama the encoder cannot take at any size: the settings' own words, and no line.
+  said = refused(
+      "a-panorama-too-small",
+      [](Instance& instance) {
+        instance.panorama_caps = "video/x-raw(memory:NVMM),format=BGR10A2_LE,width=64,height=16,framerate=60000/1001";
+      },
+      "The stitched archive's picture, 64x16, does not fit what its encoder takes (130x128 to 8192x4352)");
+  Expect(said.empty(), "a panorama too small: no archive is said: " + said);
+  refused(
+      "no-first-pair-at-the-panorama",
+      [](Instance& instance) { instance.run.first.reset(); },
+      "The run's first pair is not known at its first picture");
+  // The opener's own refusal comes after the line: the archive was resolved, and its output was not made.
+  said = refused(
+      "a-stitched-output-that-cannot-be-made",
+      [](Instance& instance) { instance.run.refused = absl::UnavailableError("the device said no"); },
+      "the device said no");
+  Expect(
+      said == "HSTREAM_AMD_ARCHIVE sink=5 width=8192 height=2304 bitrate-kbps=67142\n",
+      "an output that cannot be made: the archive was said: " + said);
 }
 
 // Sinks that are destroyed before a picture came: the files are closed as they are, and stay.
@@ -727,6 +1001,23 @@ void TestForgotten(const fs::path& scratch) {
       !errors.empty() &&
           errors[0] == "An archive's output could not be opened: No archive waits for the sink at place 2",
       "which says what is missing: " + (errors.empty() ? std::string("nothing") : errors[0]));
+
+  // The stitched archive's file is kept and forgotten the same way, and a panorama after that is an error.
+  Instance stitched(scratch / "forgotten-stitched", {kStitched});
+  const int open_before = Descriptors();
+  Expect(stitched.Make().ok() && Descriptors() == open_before + 1, "the stitched archive's file is open");
+  ForgetLaunchArchiveSinks();
+  Expect(
+      Descriptors() == open_before && fs::exists(stitched.stitched_file) && fs::file_size(stitched.stitched_file) == 0,
+      "forgotten, it is closed, and stays, empty");
+  stitched.Start();
+  stitched.PushPanorama(0);
+  Expect(Until([&] { return !stitched.Errors().empty(); }), "a panorama after that is an error");
+  const auto late = stitched.Errors();
+  Expect(
+      !late.empty() &&
+          late[0] == "The stitched archive's output could not be opened: No archive waits for the sink at place 5",
+      "which says what is missing: " + (late.empty() ? std::string("nothing") : late[0]));
 }
 } // namespace
 
@@ -746,6 +1037,9 @@ int main(int argc, char** argv) {
   TestThreeArchives(scratch);
   TestTheSound(scratch);
   TestTheFirstPicture(scratch);
+  TestTheStitchedArchive(scratch);
+  TestTheStitchedArchiveAlone(scratch);
+  TestTheFirstPanorama(scratch);
   TestRefused(scratch);
   TestForgotten(scratch);
   fs::remove_all(scratch);
