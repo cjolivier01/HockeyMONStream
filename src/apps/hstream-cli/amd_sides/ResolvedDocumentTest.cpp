@@ -1,29 +1,42 @@
 // How an AMD side reads the launch's resolved document (ResolvedDocument.h), and what model preparation
 // makes of one: with contexts as the application holds them, each an HmApp whose configurator has loaded
 // the baseline and a game of this test's, handed to the preview side as the application hands them.
-// No launch is made and no GPU is asked: a context is loaded and its document written into here.
-// docs/gpu-backend-one-application-plan.md, unit 23.
+// No launch is made and no GPU is asked: a context is loaded and its document written into here. A
+// detector is never compiled here: each case of an enabled detector ends before that, at its request, at
+// MIOpen's cache, or at an inference file the AMD launcher's own reading refuses
+// (amd_model_preparation_graph_test compiles one on a device).
+// The sinks' seam is asked for an instance's archives with a stage's context too (unit 26): each case of it
+// ends at something the context's document refuses, before the device's render node is looked for.
+// docs/gpu-backend-one-application-plan.md, units 23 to 26.
 #include <unistd.h>
 
 #include <atomic>
 #include <csignal>
+#include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
+#include <functional>
 #include <iostream>
 #include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include <gst/gst.h>
 
 #include "hstream/src/apps/apps-common/deepstream_config_yaml.h"
+#include "hstream/src/apps/apps-common/deepstream_sinks.h"
 #include "src/apps/hstream-cli/ApplicationPreview.h"
 #include "src/apps/hstream-cli/ModelPreparation.h"
 #include "src/apps/hstream-cli/PlayerFrameScan.h"
+#include "src/apps/hstream-cli/amd_sides/ArchiveLaunch.h"
+#include "src/apps/hstream-cli/amd_sides/DetectorRequest.h"
 #include "src/apps/hstream-cli/amd_sides/ModelSteps.h"
+#include "src/apps/hstream-cli/amd_sides/PreparedDetector.h"
 #include "src/apps/hstream-cli/amd_sides/ResolvedDocument.h"
 #include "src/apps/hstream-cli/deepstream_app.h"
 
@@ -259,8 +272,12 @@ bool NoGraphFactory() {
   return true;
 }
 
-// The steps of the preparation, each by itself (ModelSteps.h), before anything has loaded a plugin.
-void TheSteps() {
+// The steps of the preparation, each by itself (ModelSteps.h), before anything has loaded a plugin. Three
+// of the steps are functions of their own sources and have their tests there: Program's size
+// (amd_program_size_test), MIOpen's kernel cache (amd_miopen_cache_test) and the section written for the
+// application's parser (amd_detector_request_test).
+void TheSteps(const fs::path& games) {
+  namespace amd = hm::application::amd;
   namespace models = hm::application::amd::models;
   Expect(NoGraphFactory(), "GStreamer has started and has none of the graph's factories: nothing put them on its path");
 
@@ -352,28 +369,318 @@ void TheSteps() {
           std::string(name) + " " + flag + " on another device: " + status.ToString());
     }
   }
+  // Program's stages are sections of the graph where each is on (unit 25).
+  for (const char* section : {"primary-gie", "ds-fieldmask", "tracker", "ds-playtracker", "hmplaycropper"}) {
+    const auto refused = [&](const YAML::Node& sections, int own, int device) {
+      const absl::Status refusal = models::OneDevice(sections, device);
+      return absl::IsInvalidArgument(refusal) &&
+          refusal.message().find(
+              "pipeline." + std::string(section) + ".gpu-id is " + std::to_string(own) + " and runtime.amd.gpu_id is " +
+              std::to_string(device)) != std::string_view::npos;
+    };
+    YAML::Node stages = YAML::Load("streammux: {gpu-id: 1}\n");
+    stages[section] = YAML::Load("{enable: 1, gpu-id: 3}");
+    Expect(refused(stages, 3, 1), std::string(section) + " on another device is refused with both numbers");
+    stages[section]["enable"] = 0;
+    Expect(models::OneDevice(stages, 1).ok(), std::string(section) + " that is off is in no graph");
+    stages[section] = YAML::Load("{enable: 1}");
+    Expect(refused(stages, 0, 1), std::string(section) + " that names no device is on device 0");
+    stages[section]["gpu-id"] = 1;
+    Expect(models::OneDevice(stages, 1).ok(), std::string(section) + " on the launch's device");
+  }
 
-  // No model.
+  // No model but the detector's.
   pipeline = YAML::Load("primary-gie: {enable: 0}\ntracker: {enable: 1, reid-enable: 1}\n");
-  status = models::NoModel(pipeline, false);
+  status = models::NoOtherModel(pipeline, false);
   Expect(
       absl::IsUnimplemented(status) &&
           status.message() ==
               "The AMD application does not yet support preparing the models of tracker.reid-enable"
               " (hm::application::PrepareModels)",
       "a section that runs a model is refused by its name: " + status.ToString());
-  Expect(models::NoModel(pipeline, true).ok(), "a launch that replays recorded tracks runs no appearance model");
+  Expect(models::NoOtherModel(pipeline, true).ok(), "a launch that replays recorded tracks runs no appearance model");
   pipeline["primary-gie"]["enable"] = 1;
-  status = models::NoModel(pipeline, true);
+  Expect(models::NoOtherModel(pipeline, true).ok(), "the detector's section is the one AMD prepares a model for");
+  pipeline["primary-gie"].remove("enable");
+  Expect(models::NoOtherModel(pipeline, true).ok(), "with a flag or without");
+  for (const char* other : {"secondary-gie0", "primary-gie1", "primary-gie-two"}) {
+    pipeline[other] = YAML::Load("{enable: 1}");
+    status = models::NoOtherModel(pipeline, true);
+    Expect(
+        absl::IsUnimplemented(status) &&
+            status.message().find("the models of " + std::string(other) + " ") != std::string_view::npos,
+        "another inference section is refused by its name: " + status.ToString());
+    Expect(pipeline.remove(other), "that section is taken out again");
+  }
+  Expect(models::NoOtherModel(YAML::Node(), false).ok(), "no pipeline runs no model");
+
+  // The launch's detector: the section read as a request, where the section is on.
+  const auto none = [&](const YAML::Node& sections) {
+    const auto detector = models::DetectorOf(sections, games);
+    return detector.ok() && !*detector;
+  };
   Expect(
-      absl::IsUnimplemented(status) && status.message().find("the models of primary-gie ") != std::string_view::npos,
-      "the detector's section first: " + status.ToString());
-  Expect(models::NoModel(YAML::Node(), false).ok(), "no pipeline runs no model");
-  Expect(NoGraphFactory(), "neither step loads a plugin");
+      none(YAML::Node()) && none(YAML::Load("[a]")) && none(YAML::Load("streammux: {gpu-id: 0}")),
+      "no pipeline, a pipeline that is no map and one without the detector's section have no detector");
+  pipeline = YAML::Load("primary-gie: {config-file: steps-detector.yaml, gpu-id: 2, plugin-type: 1}\n");
+  Expect(none(pipeline), "a section without a flag is one the application builds no bin for: no detector");
+  for (const char* off : {"0", "false", "no", "~"}) {
+    pipeline["primary-gie"]["enable"] = YAML::Load(off);
+    Expect(none(pipeline), std::string("a flag that is ") + off + ": no detector, and nothing of the section is read");
+  }
+  pipeline["primary-gie"] = "text";
+  Expect(none(pipeline), "a section that is no map has no flag");
+  pipeline["primary-gie"] = YAML::Load("{enable: 1, config-file: steps-detector.yaml, gpu-id: 2, plugin-type: 1}");
+  auto detector = models::DetectorOf(pipeline, games);
+  Expect(
+      absl::IsUnimplemented(detector.status()) &&
+          detector.status().message() ==
+              "The AMD application does not yet support a detector on an inference server (plugin-type)"
+              " (hm::application::PrepareModels)",
+      "what the request's reading refuses is refused in model preparation's name: " + detector.status().ToString());
+  pipeline["primary-gie"].remove("plugin-type");
+  detector = models::DetectorOf(pipeline, games);
+  Expect(
+      absl::IsNotFound(detector.status()) &&
+          detector.status().message() ==
+              "The detector's inference file " + (games / "steps-detector.yaml").string() +
+                  ": No such file or directory",
+      "an inference file that is not there: " + detector.status().ToString());
+  const fs::path inference = games / "steps-detector.yaml";
+  std::ofstream(inference) << "property:\n  gie-unique-id: 1\n";
+  const std::string before = YAML::Dump(pipeline);
+  detector = models::DetectorOf(pipeline, games);
+  Expect(
+      detector.ok() && *detector && (*detector)->inference_file == fs::canonical(inference) && (*detector)->device == 2,
+      "a section that is on is the launch's detector: its file by its whole name, and its device");
+  Expect(YAML::Dump(pipeline) == before, "reading the section writes nothing into it");
+  for (const char* on : {"true", "yes", "2", "maybe"}) {
+    pipeline["primary-gie"]["enable"] = YAML::Load(on);
+    const auto read = models::DetectorOf(pipeline, games);
+    Expect(read.ok() && *read, std::string("a flag that is ") + on + " is on");
+  }
+
+  // The detector reads every frame: an interval that is not 0, the section's or the inference file's own, is
+  // refused by name, and before anything is compiled.
+  if (detector.ok() && *detector) {
+    amd::DetectorRequest every = **detector;
+    const std::string file = fs::canonical(inference).string();
+    const auto passes_by = [&](const std::string& where, int frames) {
+      return "The AMD application does not yet support a detector that passes frames by (" + where + " is " +
+          std::to_string(frames) + ") (hm::application::PrepareModels)";
+    };
+    Expect(models::ReadsEveryFrame(every).ok(), "an inference file that names no interval reads every frame");
+    std::ofstream(inference) << "property:\n  gie-unique-id: 1\n  interval: 0\n";
+    Expect(models::ReadsEveryFrame(every).ok(), "and so does one whose interval is 0");
+    std::ofstream(inference) << "property:\n  gie-unique-id: 1\n  interval:\n";
+    Expect(models::ReadsEveryFrame(every).ok(), "one whose interval holds nothing is read as one that names none");
+    std::ofstream(inference) << "property:\n  gie-unique-id: 1\n  interval: 2\n";
+    status = models::ReadsEveryFrame(every);
+    Expect(
+        absl::IsUnimplemented(status) && status.message() == passes_by("interval of " + file, 2),
+        "the inference file's own interval is refused by the file: " + status.ToString());
+    every.interval = 0;
+    Expect(models::ReadsEveryFrame(every).ok(), "the section's 0 stands in the file's place");
+    every.interval = 3;
+    status = models::ReadsEveryFrame(every);
+    Expect(
+        absl::IsUnimplemented(status) && status.message() == passes_by("pipeline.primary-gie.interval", 3),
+        "the section's interval is refused by its key: " + status.ToString());
+    every.interval.reset();
+    std::ofstream(inference) << "property:\n  gie-unique-id: 1\n  interval: soon\n";
+    status = models::ReadsEveryFrame(every);
+    Expect(
+        absl::IsInvalidArgument(status) &&
+            status.message() == "The detector's inference file " + file + ": interval is not a whole number",
+        "an interval that is no number: " + status.ToString());
+    std::ofstream(inference) << "not: [a, map";
+    Expect(
+        !models::ReadsEveryFrame(every).ok(), "an inference file that does not read is not one that reads every frame");
+    std::ofstream(inference) << "property:\n  gie-unique-id: 1\n";
+  }
+
+  // The detector made and kept.
+  if (detector.ok() && *detector) {
+    const amd::DetectorRequest request = **detector;
+    size_t made = 0;
+    status = models::CompileDetector(request, [&](const amd::DetectorRequest&) -> absl::StatusOr<GstElement*> {
+      ++made;
+      return absl::ResourceExhaustedError("no room for the model");
+    });
+    Expect(
+        absl::IsResourceExhausted(status) && status.message() == "no room for the model" && made == 1 &&
+            amd::TakeDetector(request) == nullptr,
+        "a maker's failure is the step's own, and nothing is kept: " + status.ToString());
+    status = models::CompileDetector(request, [](const amd::DetectorRequest&) -> absl::StatusOr<GstElement*> {
+      return static_cast<GstElement*>(nullptr);
+    });
+    Expect(
+        absl::IsInternal(status) &&
+            status.message() == "The detector of " + request.inference_file.string() + " was made as no element" &&
+            amd::TakeDetector(request) == nullptr,
+        "a maker that makes no element: " + status.ToString());
+    GstElement* const element = gst_bin_new("steps-detector");
+    std::optional<amd::DetectorRequest> asked;
+    status = models::CompileDetector(request, [&](const amd::DetectorRequest& of) -> absl::StatusOr<GstElement*> {
+      asked = of;
+      return element;
+    });
+    Expect(
+        status.ok() && asked && *asked == request && !g_object_is_floating(element),
+        "the maker is asked for the request's detector, and what it makes is kept: " + status.ToString());
+    // A later step that fails leaves what is kept.
+    status = models::CompileDetector(request, [](const amd::DetectorRequest&) -> absl::StatusOr<GstElement*> {
+      return absl::CancelledError("stopped");
+    });
+    Expect(absl::IsCancelled(status), "a stop during the compile is the step's status: " + status.ToString());
+    GstElement* const taken = amd::TakeDetector(request);
+    Expect(taken == element, "the builder of the detector's bin takes the kept detector");
+    Expect(amd::TakeDetector(request) == nullptr, "once");
+    if (taken)
+      gst_object_unref(taken);
+  }
+  fs::remove(inference);
+  Expect(NoGraphFactory(), "no step before the last loads a plugin");
+}
+
+// What model preparation makes of a detector that is on, as far as no device is needed, and of Program's
+// size (unit 25). `prepare` is the caller's counted call.
+template <class Prepare>
+void TheDetectorAndProgramsSize(
+    const fs::path& games,
+    YAML::Node document,
+    YAML::Node pipeline,
+    const hm::application::ModelPreparation& preparation,
+    const Prepare& prepare) {
+  namespace amd = hm::application::amd;
+  const auto refused = [](const std::string& what) {
+    return "The AMD application does not yet support " + what + " (hm::application::PrepareModels)";
+  };
+  YAML::Node detector = pipeline["primary-gie"];
+  detector["enable"] = 1;
+  detector["workspace-size"] = 4096;
+
+  // What the request's reading refuses is refused in model preparation's name, before anything is made.
+  for (const auto& [key, value, what] : std::vector<std::tuple<std::string, std::string, std::string>>{
+           {"plugin-type", "1", "a detector on an inference server (plugin-type)"},
+           {"input-tensor-meta", "1", "a detector that is handed its input as a tensor (input-tensor-meta)"},
+           {"processing-width",
+            "640",
+            "a detector that reads at a size of its own (processing-width, processing-height)"},
+           {"infer-raw-output-dir", "/tmp/raw", "writing a detector's raw output to files (infer-raw-output-dir)"}}) {
+    detector[key] = value;
+    const absl::Status status = prepare(pipeline, games, preparation);
+    Expect(
+        absl::IsUnimplemented(status) && status.message() == refused(what),
+        "a detector's " + key + " is refused in model preparation's name: " + status.ToString());
+    detector.remove(key);
+  }
+  detector["interval"] = "often";
+  absl::Status status = prepare(pipeline, games, preparation);
+  Expect(
+      absl::IsInvalidArgument(status) && status.message() == "pipeline.primary-gie.interval is not a whole number",
+      "a detector's interval that is no number: " + status.ToString());
+  detector.remove("interval");
+
+  // An inference file that is there. The AMD launcher's own reading refuses it: it names no model.
+  const fs::path inference = games / "detector.yaml";
+  std::ofstream(inference) << "property:\n  gie-unique-id: 1\n";
+  const auto request = amd::DetectorRequestOfSection(detector, games);
+  Expect(request.ok() && request->inference_file == fs::canonical(inference), "the detector's request is read");
+
+  // MIOpen's kernel cache is looked at before anything is compiled: a launch whose MIOpen could not keep
+  // its kernels is refused with the directory, and nothing is made, kept or written.
+  const fs::path file = games / "not-a-directory";
+  std::ofstream(file) << "x";
+  setenv("MIOPEN_CUSTOM_CACHE_DIR", file.c_str(), 1);
+  status = prepare(pipeline, games, preparation);
+  Expect(
+      absl::IsFailedPrecondition(status) &&
+          status.message() ==
+              "MIOpen cannot keep its kernel cache in " + file.string() +
+                  " (it is not a directory): a model would run without it and give wrong results. Name a directory "
+                  "the launch can write in MIOPEN_CUSTOM_CACHE_DIR (hm::application::PrepareModels)",
+      "a detector whose MIOpen cannot keep its kernels: " + status.ToString());
+  Expect(
+      request.ok() && amd::TakeDetector(*request) == nullptr && detector["config-file"].Scalar() == "detector.yaml" &&
+          detector["workspace-size"].IsDefined(),
+      "nothing is kept for it, and its section is as it was");
+  // A detector that is off needs no MIOpen: the launch runs no model.
+  detector["enable"] = 0;
+  status = prepare(pipeline, games, preparation);
+  Expect(status.ok(), "a launch without the detector is not asked for MIOpen's cache: " + status.ToString());
+  detector["enable"] = 1;
+
+  // With a cache MIOpen can keep, the detector is made by the launcher's own function, which refuses this
+  // inference file in its own words before a device is asked: nothing is kept and nothing is written.
+  const fs::path cache = games / "miopen-cache";
+  setenv("MIOPEN_CUSTOM_CACHE_DIR", cache.c_str(), 1);
+  status = prepare(pipeline, games, preparation);
+  Expect(
+      !status.ok() && !absl::IsFailedPrecondition(status) && !absl::IsUnimplemented(status),
+      "an inference file the launcher's reading refuses ends the preparation: " + status.ToString());
+  Expect(
+      request.ok() && amd::TakeDetector(*request) == nullptr && detector["config-file"].Scalar() == "detector.yaml" &&
+          detector["workspace-size"].IsDefined() && !fs::exists(cache),
+      "nothing is kept, the section is as it was, and the check made no directory");
+  hm::application::ReleasePreparedModels();
+  unsetenv("MIOPEN_CUSTOM_CACHE_DIR");
+  detector["enable"] = 0;
+  detector.remove("workspace-size");
+
+  // Program's size: the configurator's, fitted inside the launcher's box, with the detector on or off.
+  pipeline["hmplaycropper"] = YAML::Load("{enable: 1, gpu-id: 0, output-width: \"5792\", output-height: \"3258\"}");
+  status = prepare(pipeline, games, preparation);
+  const YAML::Node cropper = pipeline["hmplaycropper"];
+  Expect(
+      status.ok() && cropper["output-width"].Scalar() == "3840" && cropper["output-height"].Scalar() == "2160",
+      "the cropper's size is fitted inside runtime.amd.output: " + status.ToString() + " " +
+          cropper["output-width"].Scalar() + "x" + cropper["output-height"].Scalar());
+  status = prepare(pipeline, games, preparation);
+  Expect(
+      status.ok() && cropper["output-width"].Scalar() == "3840" && cropper["output-height"].Scalar() == "2160",
+      "a second preparation leaves a fitted size as it is");
+  pipeline["hmplaycropper"].remove("output-height");
+  status = prepare(pipeline, games, preparation);
+  Expect(
+      absl::IsInvalidArgument(status) &&
+          status.message() == "pipeline.hmplaycropper.output-height is not a positive number",
+      "a size the configurator did not write whole is refused: " + status.ToString());
+  // A cropper that is off renders no Program: its section is left as the configurator wrote it, whatever
+  // it holds.
+  pipeline["hmplaycropper"] = YAML::Load("{enable: 0, gpu-id: 0, output-width: \"5792\", output-height: \"3258\"}");
+  status = prepare(pipeline, games, preparation);
+  Expect(
+      status.ok() && pipeline["hmplaycropper"]["output-width"].Scalar() == "5792" &&
+          pipeline["hmplaycropper"]["output-height"].Scalar() == "3258",
+      "a cropper that is off keeps the configurator's size: " + status.ToString());
+  pipeline["hmplaycropper"] = YAML::Load("{enable: 0, gpu-id: 0, output-width: \"5792\"}");
+  status = prepare(pipeline, games, preparation);
+  Expect(status.ok(), "and a size that is not whole is no matter there: " + status.ToString());
+  // The size is written before the detector is read: a launch that is refused for its detector has it.
+  pipeline["hmplaycropper"] = YAML::Load("{enable: 1, gpu-id: 0, output-width: \"5792\", output-height: \"3258\"}");
+  detector["enable"] = 1;
+  detector["plugin-type"] = 1;
+  status = prepare(pipeline, games, preparation);
+  Expect(
+      absl::IsUnimplemented(status) && pipeline["hmplaycropper"]["output-width"].Scalar() == "3840",
+      "the size is fitted before the detector is read");
+  detector.remove("plugin-type");
+  detector["enable"] = 0;
+  Expect(pipeline.remove("hmplaycropper"), "the cropper's section is taken out again");
+  status = prepare(pipeline, games, preparation);
+  Expect(status.ok(), "and the pipeline prepares as before: " + status.ToString());
+  (void)document;
 }
 
 void ModelPreparation(const fs::path& games) {
-  using hm::application::PrepareModels;
+  // Every call of model preparation in this function, counted: each says its first line.
+  size_t calls = 0;
+  const auto PrepareModels =
+      [&calls](YAML::Node pipeline, const fs::path& directory, const hm::application::ModelPreparation& preparation) {
+        ++calls;
+        return hm::application::PrepareModels(pipeline, directory, preparation);
+      };
   Application application;
   const auto preview = application.MakePreview();
   const auto context = Context(games, "models");
@@ -395,12 +702,20 @@ void ModelPreparation(const fs::path& games) {
   const fs::path directory = games;
 
   // A launch that is refused loads nothing: the graph's factories are not there before a launch is prepared.
-  pipeline["primary-gie"]["enable"] = 1;
+  // One that runs a model AMD prepares none for, and one whose detector cannot be read.
+  pipeline["secondary-gie0"]["enable"] = 1;
   absl::Status status = PrepareModels(pipeline, directory, preparation);
   Expect(
       absl::IsUnimplemented(status) && NoGraphFactory(), "a refused launch has loaded no plugin: " + status.ToString());
+  pipeline["secondary-gie0"]["enable"] = 0;
+  pipeline["primary-gie"]["enable"] = 1;
+  status = PrepareModels(pipeline, directory, preparation);
+  Expect(
+      absl::IsNotFound(status) && NoGraphFactory(),
+      "nor has a launch whose detector's inference file is not there: " + status.ToString());
   pipeline["primary-gie"]["enable"] = 0;
   announced.clear();
+  calls = 0;
 
   // The application asks for its converter's factory right after this call, ahead of the sources
   // (create_pipeline in deepstream_app.cpp, video_converter_element_factory_available): the graph's
@@ -443,13 +758,11 @@ void ModelPreparation(const fs::path& games) {
       announced == std::vector<std::string>{"Preparing MIGraphX models and compiled programs"},
       "its first line begins the stage, once");
 
-  // The calls of the cases below that go through a switch's or a flag's forms.
-  size_t switches = 0;
   const auto refused = [&](const std::string& section) {
     return "The AMD application does not yet support preparing the models of " + section +
         " (hm::application::PrepareModels)";
   };
-  // Each section that runs a model, on by itself: the refusal names it.
+  // Each section that runs a model AMD prepares none for, on by itself: the refusal names it.
   const auto with = [&](const std::string& key, const YAML::Node& value, const std::string& restored) {
     YAML::Node section = pipeline;
     std::vector<std::string> keys;
@@ -470,11 +783,10 @@ void ModelPreparation(const fs::path& games) {
   };
   for (const auto& [key, value, restored, section] :
        std::vector<std::tuple<std::string, std::string, std::string, std::string>>{
-           {"primary-gie.enable", "1", "0", "primary-gie"},
-           {"primary-gie.enable", "true", "0", "primary-gie"},
-           // A flag that is no flag does not make a launch one that runs no model.
-           {"primary-gie.enable", "maybe", "0", "primary-gie"},
            {"secondary-gie0.enable", "1", "0", "secondary-gie0"},
+           {"secondary-gie0.enable", "true", "0", "secondary-gie0"},
+           // A flag that is no flag does not make a launch one that runs no model.
+           {"secondary-gie0.enable", "maybe", "0", "secondary-gie0"},
            {"player-analytics.pose.enable", "1", "0", "player-analytics.pose"},
            {"player-analytics.jersey.enable", "true", "false", "player-analytics.jersey"},
            {"player-analytics.action.enable", "1", "(remove)", "player-analytics.action"},
@@ -503,10 +815,9 @@ void ModelPreparation(const fs::path& games) {
     Expect(
         on ? status.message() == refused("player-analytics.pose") : status.ok(),
         "a feature's switch that is " + value + ": " + status.ToString());
-    ++switches;
   }
-  // An inference section's flag: a number that is not 0 or a boolean that says yes enables it, and so does
-  // a flag that is neither.
+  // An inference section's flag, for a section AMD prepares nothing for: a number that is not 0 or a
+  // boolean that says yes enables it, and so does a flag that is neither.
   for (const auto& [value, enabled] : std::vector<std::pair<std::string, bool>>{
            {"0", false},
            {"false", false},
@@ -516,11 +827,32 @@ void ModelPreparation(const fs::path& games) {
            {"~", true},
            {"[0]", true},
            {"0.5", true}}) {
+    status = with("secondary-gie0.enable", YAML::Load(value), "0");
+    Expect(
+        enabled ? status.message() == refused("secondary-gie0") : status.ok(),
+        "an inference section's flag that is " + value + ": " + status.ToString());
+  }
+  // The detector's flag is read as the application's parser and the device's table read it: on where it
+  // says so, and off where the section has none or a null. A detector that is on is prepared: its request
+  // is read first, and the inference file this pipeline names is not there.
+  const std::string missing =
+      "The detector's inference file " + (directory / "detector.yaml").string() + ": No such file or directory";
+  for (const auto& [value, on] : std::vector<std::pair<std::string, bool>>{
+           {"0", false},
+           {"false", false},
+           {"no", false},
+           {"~", false},
+           {"1", true},
+           {"2", true},
+           {"true", true},
+           {"yes", true},
+           {"maybe", true},
+           {"[0]", true},
+           {"0.5", true}}) {
     status = with("primary-gie.enable", YAML::Load(value), "0");
     Expect(
-        enabled ? status.message() == refused("primary-gie") : status.ok(),
-        "an inference section's flag that is " + value + ": " + status.ToString());
-    ++switches;
+        on ? absl::IsNotFound(status) && status.message() == missing : status.ok(),
+        "the detector's flag that is " + value + ": " + status.ToString());
   }
   // A section that is no map has no flag and no switch, and a key that is no text names no section: none
   // runs a model, and none stops the preparation.
@@ -530,7 +862,6 @@ void ModelPreparation(const fs::path& games) {
     status = PrepareModels(pipeline, directory, preparation);
     Expect(status.ok(), "a section " + section + " that is no map: " + status.ToString());
     pipeline[section] = kept;
-    ++switches;
   }
   // A pipeline without the analytics, without the tracker or without one of the analytics' features has
   // none of their models.
@@ -540,7 +871,6 @@ void ModelPreparation(const fs::path& games) {
     status = PrepareModels(pipeline, directory, preparation);
     Expect(status.ok(), "a pipeline without " + section + ": " + status.ToString());
     pipeline[section] = kept;
-    ++switches;
   }
   {
     const YAML::Node kept = YAML::Clone(pipeline["player-analytics"]["pose"]);
@@ -548,7 +878,6 @@ void ModelPreparation(const fs::path& games) {
     status = PrepareModels(pipeline, directory, preparation);
     Expect(status.ok(), "the analytics without one of its features: " + status.ToString());
     pipeline["player-analytics"]["pose"] = kept;
-    ++switches;
   }
   {
     const YAML::Node kept = YAML::Clone(pipeline["player-analytics"]["pose"]);
@@ -563,20 +892,37 @@ void ModelPreparation(const fs::path& games) {
     Expect(pipeline.remove(key), "the key is taken out again");
     status = PrepareModels(pipeline, directory, preparation);
     Expect(status.ok(), "and the pipeline is as it was: " + status.ToString());
-    switches += 3;
   }
-  // An inference section without a flag is enabled, as the application's readers take it.
+  // An inference section without a flag is enabled, as NVIDIA's preparation takes it; the detector's
+  // section without one is not built, and nothing is prepared for it.
+  pipeline["secondary-gie0"].remove("enable");
+  status = PrepareModels(pipeline, directory, preparation);
+  Expect(status.message() == refused("secondary-gie0"), "an inference section without a flag: " + status.ToString());
+  pipeline["secondary-gie0"]["enable"] = 0;
   pipeline["primary-gie"].remove("enable");
   status = PrepareModels(pipeline, directory, preparation);
-  Expect(status.message() == refused("primary-gie"), "a detector's section without a flag: " + status.ToString());
+  Expect(status.ok(), "the detector's section without a flag: " + status.ToString());
   pipeline["primary-gie"]["enable"] = 0;
-  // The first section that runs a model is the one named.
-  pipeline["primary-gie"]["enable"] = 1;
+  // The first section that runs a model AMD prepares none for is the one named, and it is named before
+  // the detector is read.
+  pipeline["secondary-gie0"]["enable"] = 1;
   pipeline["player-analytics"]["team"]["enable"] = 1;
   status = PrepareModels(pipeline, directory, preparation);
-  Expect(status.message() == refused("primary-gie"), "the detector before the analytics: " + status.ToString());
+  Expect(
+      status.message() == refused("secondary-gie0"), "an inference section before the analytics: " + status.ToString());
+  pipeline["secondary-gie0"]["enable"] = 0;
+  pipeline["primary-gie"]["enable"] = 1;
+  status = PrepareModels(pipeline, directory, preparation);
+  Expect(
+      status.message() == refused("player-analytics.team"),
+      "a model AMD does not prepare is refused before the detector is read: " + status.ToString());
   pipeline["primary-gie"]["enable"] = 0;
   pipeline["player-analytics"]["team"]["enable"] = 0;
+  // A section whose name only begins as the detector's is an inference section AMD prepares nothing for.
+  pipeline["primary-gie2"] = YAML::Load("{enable: 1}");
+  status = PrepareModels(pipeline, directory, preparation);
+  Expect(status.message() == refused("primary-gie2"), "a section named as the detector's begins: " + status.ToString());
+  Expect(pipeline.remove("primary-gie2"), "that section is taken out again");
   // The tracker's appearance model is a model only where the tracker runs and the launch tracks for itself.
   pipeline["tracker"]["enable"] = 1;
   pipeline["tracker"]["reid-enable"] = 0;
@@ -610,7 +956,6 @@ void ModelPreparation(const fs::path& games) {
     pipeline.reset(document["pipeline"]);
     status = PrepareModels(pipeline, directory, preparation);
     Expect(status.ok(), "and the pipeline put back: " + status.ToString());
-    switches += 2;
   }
   // A document without a pipeline has none that a caller could hand over.
   {
@@ -625,8 +970,9 @@ void ModelPreparation(const fs::path& games) {
     pipeline.reset(document["pipeline"]);
     status = PrepareModels(pipeline, directory, preparation);
     Expect(status.ok(), "and the pipeline put back again: " + status.ToString());
-    switches += 2;
   }
+
+  TheDetectorAndProgramsSize(games, document, pipeline, preparation, PrepareModels);
 
   // `runtime.amd` has to resolve before anything is prepared: the device, the pools, the model cache's
   // policy and the tracker's tuning, with the errors of their resolver.
@@ -645,8 +991,8 @@ void ModelPreparation(const fs::path& games) {
   Expect(
       !status.ok() && status.code() != absl::StatusCode::kUnimplemented, "no runtime.amd at all: " + status.ToString());
   Expect(
-      announced.size() == 20 + switches,
-      "every call said its first line: " + std::to_string(announced.size()) + " of " + std::to_string(20 + switches));
+      announced.size() == calls,
+      "every call said its first line: " + std::to_string(announced.size()) + " of " + std::to_string(calls));
 
   // No application, no preparation: the first line is still said.
   announced.clear();
@@ -670,6 +1016,11 @@ void TheDevice(const fs::path& games) {
       "sink0: {enable: 1, gpu-id: 0}\n"
       "sink1: {enable: 0, gpu-id: 0}\n"
       "primary-gie: {enable: 0, gpu-id: 0}\n"
+      "ds-fieldmask: {enable: 1, gpu-id: 0}\n"
+      "tracker: {enable: 1, gpu-id: 0}\n"
+      "ds-playtracker: {enable: 1, gpu-id: 0}\n"
+      "hmplaycropper: {enable: 1, gpu-id: 0}\n"
+      "ds-example: {enable: 1, gpu-id: 0}\n"
       "tiled-display: {enable: 0, gpu-id: 0}\n");
   YAML::Node pipeline = document["pipeline"];
   hm::application::ModelPreparation preparation;
@@ -697,14 +1048,31 @@ void TheDevice(const fs::path& games) {
   pipeline["hmstitcher"]["gpu-id"] = 0;
 
   // Each other section the graph has, and the ones it has not.
-  for (const char* section : {"source0", "source1", "streammux", "sink0"}) {
+  for (const char* section :
+       {"source0", "source1", "streammux", "sink0", "ds-fieldmask", "tracker", "ds-playtracker", "hmplaycropper"}) {
     pipeline[section]["gpu-id"] = 2;
     status = prepared();
     Expect(
         status.message() == refused(section, 2, 0), std::string(section) + " on another device: " + status.ToString());
     pipeline[section]["gpu-id"] = 0;
   }
-  for (const char* section : {"source2", "sink1", "primary-gie", "tiled-display"}) {
+  // Program's stages (unit 25), each in the graph only where it is on.
+  for (const char* section : {"ds-fieldmask", "tracker", "ds-playtracker", "hmplaycropper"}) {
+    pipeline[section]["gpu-id"] = 2;
+    pipeline[section]["enable"] = 0;
+    status = prepared();
+    Expect(status.ok(), std::string(section) + " that is off names any device: " + status.ToString());
+    pipeline[section]["enable"] = 1;
+    pipeline[section]["gpu-id"] = 0;
+  }
+  // The detector on another device is refused before it is read.
+  pipeline["primary-gie"]["enable"] = 1;
+  pipeline["primary-gie"]["gpu-id"] = 2;
+  status = prepared();
+  Expect(status.message() == refused("primary-gie", 2, 0), "the detector on another device: " + status.ToString());
+  pipeline["primary-gie"]["enable"] = 0;
+  pipeline["primary-gie"]["gpu-id"] = 0;
+  for (const char* section : {"source2", "sink1", "primary-gie", "ds-example", "tiled-display"}) {
     pipeline[section]["gpu-id"] = 2;
     status = prepared();
     Expect(status.ok(), std::string(section) + " is in no graph of this launch: " + status.ToString());
@@ -739,13 +1107,95 @@ void TheDevice(const fs::path& games) {
       absl::IsInvalidArgument(status) &&
           (status.message() == refused("hmstitcher", 0, 1) || status.message() == refused("source0", 0, 1) ||
            status.message() == refused("source1", 0, 1) || status.message() == refused("streammux", 0, 1) ||
-           status.message() == refused("sink0", 0, 1)),
+           status.message() == refused("sink0", 0, 1) || status.message() == refused("ds-fieldmask", 0, 1) ||
+           status.message() == refused("tracker", 0, 1) || status.message() == refused("ds-playtracker", 0, 1) ||
+           status.message() == refused("hmplaycropper", 0, 1)),
       "the launch on device 1 and its sections on 0: " + status.ToString());
-  for (const char* section : {"source0", "source1", "streammux", "hmstitcher", "sink0"})
+  for (const char* section :
+       {"source0",
+        "source1",
+        "streammux",
+        "hmstitcher",
+        "sink0",
+        "ds-fieldmask",
+        "tracker",
+        "ds-playtracker",
+        "hmplaycropper"})
     pipeline[section]["gpu-id"] = 1;
   status = prepared();
   Expect(status.ok(), "the launch and its sections on device 1: " + status.ToString());
   document["runtime"]["amd"]["gpu_id"] = 0;
+}
+
+// What `call` writes to the standard error.
+std::string Said(const std::function<void()>& call) {
+  std::fflush(stderr);
+  FILE* const file = std::tmpfile();
+  const int saved = dup(STDERR_FILENO);
+  dup2(fileno(file), STDERR_FILENO);
+  call();
+  std::fflush(stderr);
+  dup2(saved, STDERR_FILENO);
+  close(saved);
+  std::string text;
+  std::rewind(file);
+  char buffer[4096];
+  for (size_t count; (count = std::fread(buffer, 1, sizeof buffer, file)) > 0;)
+    text.append(buffer, count);
+  std::fclose(file);
+  return text;
+}
+
+// The archives' sinks of a stage (unit 26). create_sink_bin makes an instance's archives from the context
+// its bin belongs to, and reads that context's document before it asks the device anything: the rink
+// map's settings, then the launch's own. Held here: that a bin of a stage's pipeline finds its context,
+// and each thing the document refuses, in its words. Every case ends at such a refusal, so the device's
+// render node is never looked for; what follows a document that reads is a launch's, on a device.
+void TheArchivesOfAStage(const fs::path& games) {
+  Application application;
+  const auto preview = application.MakePreview();
+  const auto context = Context(games, "archives");
+  application.stage_contexts[0].push_back(context);
+  YAML::Node document = Written(context);
+  NvDsSinkSubBinConfig sink{};
+  sink.enable = TRUE;
+  sink.type = NV_DS_SINK_ENCODE_PROGRAM_4K_FILE;
+  NvDsSinkBin* const place = &context->pipeline.instance_bins[0].sink_bin;
+  const auto refused = [&](const std::string& words, const std::string& why) {
+    gboolean made = TRUE;
+    const std::string said = Said([&] { made = create_sink_bin(1, &sink, place, 0); });
+    Expect(!made, why + ": no bin");
+    Expect(said == words, why + ": " + said);
+    Expect(!place->bin, why + ": nothing is made");
+  };
+  const std::string not_made = "The sinks' bin could not be made: ";
+  const YAML::Node shipped = YAML::Clone(document["output"]["rink-map"]);
+  // The rink map on an archive, by name. A bin outside every stage is refused in other words
+  // (amd_playing_sides_test): these are the words of a context that was found and read.
+  document["output"]["rink-map"]["enable"] = true;
+  refused(
+      "The AMD application does not yet support the rink map on an archive (output.rink-map) (create_sink_bin)\n",
+      "the rink map on an archive of a stage");
+  // Settings of the map that do not resolve: the resolver's words, with the map on and off.
+  const std::string unresolved =
+      not_made + "Invalid output.rink-map size, position or pool-frames (2..32) (create_sink_bin)\n";
+  document["output"]["rink-map"]["size"] = "huge";
+  refused(unresolved, "a rink map that does not resolve");
+  document["output"]["rink-map"]["enable"] = false;
+  refused(unresolved, "a rink map that is off and does not resolve");
+  document["output"]["rink-map"] = YAML::Clone(shipped);
+  // The map as shipped, off, and a launch whose own settings do not read: the words of their reader, which
+  // is asked after the map's.
+  const YAML::Node amd = YAML::Clone(document["runtime"]["amd"]);
+  document["runtime"]["amd"]["output"]["keyframe_interval"] = "often";
+  const auto unread = hm::application::amd::ReadArchiveLaunch(document);
+  Expect(!unread.ok(), "a keyframe interval that is no number does not read");
+  refused(
+      not_made + std::string(unread.status().message()) + " (create_sink_bin)\n",
+      "an archive of a launch whose settings do not read");
+  document["runtime"]["amd"] = YAML::Clone(amd);
+  const auto read = hm::application::amd::ReadArchiveLaunch(document);
+  Expect(read.ok(), "the launch's settings as shipped read: " + read.status().ToString());
 }
 } // namespace
 
@@ -769,9 +1219,10 @@ int main() {
   gst_init(nullptr, nullptr);
   TheDocument(games);
   TheContextOfAPart(games);
-  TheSteps();
+  TheSteps(games);
   ModelPreparation(games);
   TheDevice(games);
+  TheArchivesOfAStage(games);
   std::error_code ignored;
   fs::remove_all(root, ignored);
   std::cout << checked << " checks, " << failures << " failed" << std::endl;

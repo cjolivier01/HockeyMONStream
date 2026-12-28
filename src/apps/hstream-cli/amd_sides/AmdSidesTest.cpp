@@ -118,6 +118,19 @@ void Returns(const char* function, const char* what, const std::function<absl::S
       std::string(function) + " returns: " + status.ToString());
 }
 
+// A builder that stops for something other than what AMD does not do yet: one line on stderr that names
+// what it could not make, the function and the status, nothing on stdout, and its failure value.
+void Stops(const char* function, const char* what, const char* status, const std::function<bool()>& call) {
+  bool failed = false;
+  std::string printed;
+  const std::string said = Said([&] { failed = call(); }, &printed);
+  Expect(
+      said == std::string("The AMD application could not make ") + what + " (" + function + "): " + status + "\n" &&
+          printed.empty(),
+      std::string(function) + " says: " + said + " and prints: " + printed);
+  Expect(failed, std::string(function) + " hands back its failure value");
+}
+
 // An answer without text: nothing on stderr and nothing on stdout.
 void Silent(const char* function, const std::function<void()>& call) {
   std::string printed;
@@ -445,19 +458,20 @@ void ModelsPreviewAndGraph() {
   Returns("hm::application::ReportDetectionBenchmark", "the detection benchmark's record", [&] {
     return ReportDetectionBenchmark(YAML::Node(), path, "x");
   });
-  // The side reads nothing of the application it is handed: room for one is enough.
+  // The sides read nothing of the application they are handed but its stitcher bin, which is none here:
+  // room for one is enough.
   AppCtx* const app = static_cast<AppCtx*>(std::calloc(1, sizeof(AppCtx)));
-  // A pipeline without a detector has none to check, and nothing is said of it (unit 24); one with a
-  // detector is refused.
-  Silent("hm::application::CheckDetectorDevice", [&] {
-    std::set<unsigned> seen;
-    Expect(CheckDetectorDevice(*app, seen).ok() && seen.empty(), "no detector, nothing to check");
-  });
-  app->config.primary_gie_config.enable = TRUE;
-  Returns("hm::application::CheckDetectorDevice", "checking the detector on its device", [&] {
-    std::set<unsigned> seen;
-    return CheckDetectorDevice(*app, seen);
-  });
+  // AMD's detector prepares its own input on the launch's one device: with a detector or without, there
+  // is nothing to check, nothing is said, and no device is marked as checked (unit 25). A stage whose
+  // stitcher bin makes Program no copy of a ten-bit panorama has nothing to prepare either (unit 26;
+  // amd_panorama_copy_test holds a stage that has one).
+  for (const gboolean detector : {gboolean(FALSE), gboolean(TRUE)}) {
+    app->config.primary_gie_config.enable = detector;
+    Silent("hm::application::CheckDetectorDevice", [&] {
+      std::set<unsigned> seen;
+      Expect(CheckDetectorDevice(*app, seen).ok() && seen.empty(), "nothing to check, and no device marked");
+    });
+  }
   app->config.primary_gie_config.enable = FALSE;
   // The low-memory profile keeps the detector in force, a bundled one as any other, and says nothing.
   Silent("LowMemoryDetectorFile", [&] {
@@ -476,7 +490,8 @@ void ModelsPreviewAndGraph() {
   std::free(app);
 
   // The preview: an object in every launch. A launch that named no window and has no sink that takes one
-  // gets nothing of it and hears nothing (unit 24); whatever else is asked of it is refused.
+  // gets nothing of it and hears nothing (unit 24). What its builder does not build it refuses by name;
+  // every other question is answered, and thin where no preview stands (unit 28).
   std::map<std::string, guint64> windows;
   std::vector<guint64> source_windows;
   gint64 render_window = 0;
@@ -518,26 +533,40 @@ void ModelsPreviewAndGraph() {
   const std::vector<std::shared_ptr<HmApp>> contexts;
   Silent("hm::application::Preview::Build", [&] {
     Expect(preview->Build(contexts, false, false).ok(), "a launch that named no window gets no preview");
+    Expect(preview->Build(contexts, true, true).ok(), "nor after a seek, nor on a graph that is retired");
     Expect(channels.empty(), "and no channel");
   });
-  // A window for a channel, or for a camera's older renderer, asks for a preview.
+  // The desktop's channels are built on the one pipeline of a stage: a stage without one, which is what
+  // this application has, is refused by name. A window a camera for the older renderer is refused before
+  // anything else is looked at, with the desktop's channels beside it or without. What a stage's pipeline
+  // is refused for is amd_playing_sides_test's, which has contexts.
   windows["program"] = 7;
-  Returns(
-      "hm::application::Preview::Build", "the preview's sinks", [&] { return preview->Build(contexts, false, false); });
-  windows.clear();
+  Returns("hm::application::Preview::Build", "the desktop's preview on a stage that is not one pipeline", [&] {
+    return preview->Build(contexts, false, false);
+  });
   source_windows.push_back(9);
   Returns(
-      "hm::application::Preview::Build", "the preview's sinks", [&] { return preview->Build(contexts, true, false); });
+      "hm::application::Preview::Build", "a window a camera for the older renderer (--source-render-window-ids)", [&] {
+        return preview->Build(contexts, false, false);
+      });
+  windows.clear();
+  Returns(
+      "hm::application::Preview::Build", "a window a camera for the older renderer (--source-render-window-ids)", [&] {
+        return preview->Build(contexts, true, false);
+      });
   source_windows.clear();
-  Says("hm::application::Preview::CaptureProgramSink", "capturing the Program preview", [&] {
-    bool release = false;
-    return preview->CaptureProgramSink(contexts, release) == nullptr && !release;
+  Expect(channels.empty(), "a builder that refuses leaves no channel");
+  // No preview of Program stands: there is no sink to capture and none to release, no camera has one, and
+  // no sink takes a window. Nothing is said of any.
+  Silent("hm::application::Preview::CaptureProgramSink", [&] {
+    bool release = true;
+    Expect(preview->CaptureProgramSink(contexts, release) == nullptr && !release, "no sink of Program's to capture");
   });
-  Says("hm::application::Preview::CaptureSourceSink", "capturing a camera's preview", [&] {
-    return preview->CaptureSourceSink(contexts, 0) == nullptr;
+  Silent("hm::application::Preview::CaptureSourceSink", [&] {
+    Expect(preview->CaptureSourceSink(contexts, 0) == nullptr, "no sink of a camera's to capture");
   });
-  Says("hm::application::Preview::GiveRenderSinksWindow", "giving the render sinks a window", [&] {
-    return preview->GiveRenderSinksWindow(contexts, 1) == 0;
+  Silent("hm::application::Preview::GiveRenderSinksWindow", [&] {
+    Expect(preview->GiveRenderSinksWindow(contexts, 1) == 0, "no sink took the window");
   });
   // The windows of contexts that have no render sink: nothing to open, to make or to end. What a context
   // with a render sink gets is amd_playing_sides_test's, which has contexts.
@@ -548,34 +577,49 @@ void ModelsPreviewAndGraph() {
     preview->MakeWindows(contexts, 0, made, nullptr);
     Expect(made.empty(), "no window is made");
   });
+  // A stage that ends has its windows forgotten, whoever made them: the application gives a sink that is
+  // made again the window it finds there. Another stage's stay. A launch that drew into a window says
+  // nothing of its draws.
+  stage_windows[0] = {{0, 11}, {1, 12}};
+  stage_windows[1] = {{0, 13}};
   Silent("hm::application::Preview::EndWindows", [&] {
     preview->EndWindows(0, nullptr);
-    preview->EndWindows(0, std::make_shared<std::set<guintptr>>());
-  });
-  Says("hm::application::Preview::EndWindows", "ending its windows", [&] {
-    preview->EndWindows(0, std::make_shared<std::set<guintptr>>(std::set<guintptr>{11}));
-    return true;
+    Expect(
+        stage_windows[0] == (std::map<int, guintptr>{{0, 0}, {1, 0}}) &&
+            stage_windows[1] == (std::map<int, guintptr>{{0, 13}}),
+        "the ended stage's windows are forgotten, and no other's");
+    preview->EndWindows(1, std::make_shared<std::set<guintptr>>(std::set<guintptr>{13}));
+    Expect(stage_windows[1] == (std::map<int, guintptr>{{0, 0}}), "with the windows the stage owned or without");
+    preview->EndWindows(7, std::make_shared<std::set<guintptr>>());
+    Expect(stage_windows.size() == 2, "a stage that had no window gets no entry");
   });
 
-  Says("hm::gpu_preview::register_elements", "the desktop's preview elements", [] {
-    return !hm::gpu_preview::register_elements();
+  // The renderer is what the start-up selects for a launch it opens with a render sink: no start-up of
+  // this process opened one. The elements a preview is made of are GStreamer's, asked of its registry:
+  // amd_playing_sides_test asks, where GStreamer has started.
+  Silent("hm::gpu_preview::renderer_available", [] {
+    Expect(!hm::gpu_preview::renderer_available(), "no renderer where the start-up selected none");
   });
-  Says("hm::gpu_preview::renderer_available", "the desktop's preview renderer", [] {
-    return !hm::gpu_preview::renderer_available();
-  });
-  std::string error;
+  // An element that is no channel of the preview's has no picture to capture and none to hold.
+  std::string error = "kept";
+  std::optional<hm::gpu_preview::CapturedFrameIdentity> identity = hm::gpu_preview::CapturedFrameIdentity{};
   Silent("hm::gpu_preview::capture_presented_frame", [&] {
+    std::vector<std::uint8_t> rgba{1};
+    unsigned width = 3, height = 4;
     Expect(
-        !hm::gpu_preview::capture_presented_frame(nullptr, nullptr, nullptr, nullptr, &error), "no frame is captured");
+        !hm::gpu_preview::capture_presented_frame(nullptr, &rgba, &width, &height, &error, &identity),
+        "no frame is captured");
+    Expect(rgba == std::vector<std::uint8_t>{1} && width == 3 && height == 4, "and nothing is written for one");
+    Expect(
+        !hm::gpu_preview::capture_presented_frame(nullptr, nullptr, nullptr, nullptr, nullptr), "nor without places");
   });
   Expect(
-      error == Words("hm::gpu_preview::capture_presented_frame", "capturing a presented frame"),
-      "the capture's words are its error: " + error);
-  Says("hm::gpu_preview::capture_presented_frame", "capturing a presented frame", [] {
-    return !hm::gpu_preview::capture_presented_frame(nullptr, nullptr, nullptr, nullptr, nullptr);
-  });
-  Says("hm::gpu_preview::hold_presented_frame", "holding a presented frame", [] {
-    return hm::gpu_preview::hold_presented_frame(nullptr, {}) == GST_CLOCK_TIME_NONE;
+      error == "A presented picture was asked of an element that is no preview channel",
+      "the capture's error says why: " + error);
+  Expect(!identity, "a capture that fails names no picture");
+  Silent("hm::gpu_preview::hold_presented_frame", [] {
+    Expect(hm::gpu_preview::hold_presented_frame(nullptr, {}) == GST_CLOCK_TIME_NONE, "no picture is held");
+    Expect(hm::gpu_preview::hold_presented_frame(nullptr, 3) == GST_CLOCK_TIME_NONE, "under a request or without");
   });
   Says("create_hmstitcher_preview_sink", "the stitcher's preview sink", [] {
     return !create_hmstitcher_preview_sink(nullptr, nullptr);
@@ -586,9 +630,6 @@ void ModelsPreviewAndGraph() {
   for (const auto& [function, what, name] : std::vector<std::tuple<const char*, const char*, Name>>{
            {"hm::factories::SourceBatchDemux", "naming the demux behind its sources", hm::factories::SourceBatchDemux},
            {"hm::factories::FieldMask", "naming the field mask's element", hm::factories::FieldMask},
-           {"hm::factories::H264ArchiveEncoder",
-            "naming an archive's H.264 encoder",
-            hm::factories::H264ArchiveEncoder},
            {"hm::factories::SinkWithItsOwnWindow",
             "naming a sink that has a window of its own",
             hm::factories::SinkWithItsOwnWindow},
@@ -605,8 +646,41 @@ void ModelsPreviewAndGraph() {
             hm::factories::DefaultVideoConverter() == hm::deepstream::kDsxVideoConvertElement,
         "the default converter is AMD's");
   });
-  Says("create_primary_gie_bin", "the detector's bin", [] { return !create_primary_gie_bin(nullptr, nullptr); });
-  Says("create_tracking_bin", "the tracker's bin", [] { return !create_tracking_bin(nullptr, nullptr); });
+  // The detector's and the tracker's builders make their bins (unit 25). Handed nothing, each names
+  // itself; handed a bin that is no part of a pipeline the application is building, each says so: what
+  // either is made from is read from the context its bin belongs to.
+  constexpr char kNothing[] = "INVALID_ARGUMENT: no configuration or no bin was handed to the builder";
+  Stops("create_primary_gie_bin", "the detector's bin", kNothing, [] {
+    return !create_primary_gie_bin(nullptr, nullptr);
+  });
+  Stops("create_tracking_bin", "the tracker's bin", kNothing, [] { return !create_tracking_bin(nullptr, nullptr); });
+  {
+    NvDsGieConfig detector{};
+    NvDsPrimaryGieBin detector_bin{};
+    Stops("create_primary_gie_bin", "the detector's bin", kNothing, [&] {
+      return !create_primary_gie_bin(nullptr, &detector_bin);
+    });
+    Stops("create_primary_gie_bin", "the detector's bin", kNothing, [&] {
+      return !create_primary_gie_bin(&detector, nullptr);
+    });
+    Stops(
+        "create_primary_gie_bin",
+        "the detector's bin",
+        "INTERNAL: the detector's bin is no part of a pipeline of the stage the application is on",
+        [&] { return !create_primary_gie_bin(&detector, &detector_bin) && !detector_bin.bin; });
+    NvDsTrackerConfig tracker{};
+    NvDsTrackerBin tracker_bin{};
+    Stops("create_tracking_bin", "the tracker's bin", kNothing, [&] {
+      return !create_tracking_bin(nullptr, &tracker_bin);
+    });
+    Stops(
+        "create_tracking_bin", "the tracker's bin", kNothing, [&] { return !create_tracking_bin(&tracker, nullptr); });
+    Stops(
+        "create_tracking_bin",
+        "the tracker's bin",
+        "INTERNAL: the tracker's bin is no part of a pipeline of the stage the application is on",
+        [&] { return !create_tracking_bin(&tracker, &tracker_bin) && !tracker_bin.bin; });
+  }
   Says("hm::pipeline::DeepStreamPlayerFrameScanGraph", "the player scan's graph", [] {
     return hm::pipeline::DeepStreamPlayerFrameScanGraph(nullptr) == nullptr;
   });
@@ -646,8 +720,10 @@ void Sources() {
   Says("queue_uri_playlist_switch_callback_for_test", "a test's switch of a playlist", [] {
     return !queue_uri_playlist_switch_callback_for_test(nullptr, 0, 1);
   });
-  Says("set_uri_playlist_process_paused", "telling the playlists that the process is paused", [] {
-    return set_uri_playlist_process_paused(TRUE), true;
+  // A pause of the process with no source made and no sinks: nobody is asked, and nothing is said.
+  Silent("set_uri_playlist_process_paused", [] {
+    set_uri_playlist_process_paused(TRUE);
+    set_uri_playlist_process_paused(FALSE);
   });
 }
 
@@ -681,26 +757,63 @@ void SinksAndAudio() {
   Says("start_webrtc_signaling_for_sink", "signaling for a browser's sink", [] {
     return !start_webrtc_signaling_for_sink(nullptr, nullptr);
   });
-  Says("hm::query_encoder_dimensions", "asking an encoder for the sizes it takes", [] {
-    return !hm::query_encoder_dimensions(nullptr, true, 0);
+  // The encoder of an archive the configurator would write as H.264 (unit 26): the VA encoder of the
+  // launch's device by its factory's name, and the sizes its element names. Asked with no stage's context
+  // there is no launch to name a device, and asked of no element there are no sizes: nothing, and no word.
+  Silent("hm::factories::H264ArchiveEncoder", [] {
+    const char* name = hm::factories::H264ArchiveEncoder();
+    Expect(name != nullptr && *name == '\0', "no stage's context: no encoder is named");
+  });
+  Silent("hm::query_encoder_dimensions", [] {
+    Expect(
+        !hm::query_encoder_dimensions(nullptr, true, 0) && !hm::query_encoder_dimensions(nullptr, false, 0),
+        "no element: no sizes");
   });
 
-  Says("create_dsfieldmask_bin", "the field mask's bin", [] { return !create_dsfieldmask_bin(nullptr, nullptr); });
+  // The mask's bin is made from the configuration it is handed (unit 25): handed nothing it names itself,
+  // and a configuration without the two ratios is refused by the first it lacks.
+  Stops(
+      "create_dsfieldmask_bin",
+      "the field mask's bin",
+      "INVALID_ARGUMENT: no configuration or no bin was handed to the builder",
+      [] { return !create_dsfieldmask_bin(nullptr, nullptr); });
+  {
+    const auto mask = std::make_unique<NvDsDsFieldMaskConfig>();
+    NvDsDsFieldMaskBin mask_bin;
+    Stops(
+        "create_dsfieldmask_bin",
+        "the field mask's bin",
+        "INVALID_ARGUMENT: pipeline.ds-fieldmask.properties.raise-bbox-center-by-height-ratio is not set",
+        [&] { return !create_dsfieldmask_bin(mask.get(), &mask_bin) && !mask_bin.bin; });
+  }
   Says("create_hmaudio_bin", "the audio's branches", [] {
     return !create_hmaudio_bin(nullptr, nullptr, nullptr, nullptr, nullptr, nullptr);
   });
-  Says("hmaudio_bin_paced_outputs", "the audio's paced outputs", [] {
+  // What the application asks of an instance's audio bin (unit 26). No AMD instance has one, and each
+  // answers as the seam says for an instance without: nothing paces playback and nothing is appended,
+  // there is nothing to reset and nothing to seek, and no branch takes a mute.
+  Silent("hmaudio_bin_paced_outputs", [] {
     std::vector<GstElement*> devices, transports;
-    return !hmaudio_bin_paced_outputs(nullptr, FALSE, &devices, &transports) && devices.empty() && transports.empty();
+    NvDsHmAudioBin audio{};
+    Expect(
+        !hmaudio_bin_paced_outputs(nullptr, FALSE, &devices, &transports) &&
+            !hmaudio_bin_paced_outputs(&audio, TRUE, &devices, &transports) && devices.empty() && transports.empty(),
+        "nothing paces playback");
   });
-  Says("hmaudio_bin_reset_for_seek", "resetting the audio for a seek", [] {
-    return !hmaudio_bin_reset_for_seek(nullptr);
+  Silent("hmaudio_bin_reset_for_seek", [] {
+    NvDsHmAudioBin audio{};
+    Expect(hmaudio_bin_reset_for_seek(nullptr) && hmaudio_bin_reset_for_seek(&audio), "nothing to reset");
   });
-  Says("hmaudio_bin_seek_to_start", "seeking the audio to the launch's start", [] {
-    return !hmaudio_bin_seek_to_start(nullptr, 0);
+  Silent("hmaudio_bin_seek_to_start", [] {
+    NvDsHmAudioBin audio{};
+    Expect(
+        hmaudio_bin_seek_to_start(nullptr, 0) && hmaudio_bin_seek_to_start(&audio, 60'000'000'000), "nothing to seek");
   });
-  Says("hmaudio_bin_set_render_muted", "muting the audio it renders", [] {
-    return hmaudio_bin_set_render_muted(nullptr, TRUE) == 0;
+  Silent("hmaudio_bin_set_render_muted", [] {
+    NvDsHmAudioBin audio{};
+    Expect(
+        hmaudio_bin_set_render_muted(nullptr, TRUE) == 0 && hmaudio_bin_set_render_muted(&audio, FALSE) == 0,
+        "no branch takes a mute");
   });
 }
 } // namespace

@@ -794,7 +794,7 @@ static gboolean gst_dsx_video_convert_set_caps(GstBaseTransform* transform, GstC
   const gboolean needs_transform = self->disable_passthrough || self->source_crop.enabled() ||
       self->destination_crop.enabled() || self->flip_method != 0 || !same_caps;
 #ifdef HSTREAM_USE_HIP
-  const bool configured = dsx_hip_validate_caps(self, input_structure, &error_message) &&
+  const bool configured = (!needs_transform || dsx_hip_validate_caps(self, input_structure, &error_message)) &&
 #else
   const bool configured = !needs_transform ||
 #endif
@@ -991,8 +991,8 @@ static gboolean gst_dsx_video_convert_decide_allocation(GstBaseTransform* transf
   const gboolean contiguous_buffers = self->contiguous_buffers;
   g_mutex_unlock(&self->lock);
 #ifdef HSTREAM_USE_HIP
-  if (!output_buffers) {
-    GST_ERROR_OBJECT(self, "HIP output pool requires a configured output-buffers bound");
+  if (const gchar* refusal = dsx_hip_pool_refusal(self, output_buffers)) {
+    GST_ERROR_OBJECT(self, "%s", refusal);
     return FALSE;
   }
 #endif

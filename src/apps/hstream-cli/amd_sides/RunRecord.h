@@ -5,8 +5,11 @@
 
 #include <array>
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <optional>
+#include <utility>
+#include <vector>
 
 // What the AMD sides of one pipeline know of its run together: the sources' side, which takes the pairs,
 // and the sinks' side, which takes their pictures. An AMD stage has one pipeline, so there is one record.
@@ -20,8 +23,8 @@
 // `pairs_out`): the source ends its stream once every pair it took has come out here.
 //
 // It also holds what a sink's side needs of the sources and has no other way to: the run's first pair, with
-// each camera's video as it is decoded, and where the cameras begin.
-// docs/gpu-backend-one-application-plan.md, unit 24.
+// each camera's video as it is decoded, where the cameras begin, and the cameras' recordings.
+// docs/gpu-backend-one-application-plan.md, units 24 and 26.
 namespace hm::application::amd::run {
 
 // The run's first pair: its time in the synchronized recording, and each camera's video as the decoder
@@ -41,6 +44,14 @@ struct Positions {
   guint audio_source;
 };
 
+// The cameras' recordings: each camera's chapters in their order, and its own frame rate as a numerator and
+// a denominator, which is the rate its offset counts frames at. An archive's sound is read from the
+// selected camera's chapters, from that camera's offset (unit 26).
+struct Recordings {
+  std::array<std::vector<std::filesystem::path>, 2> chapters;
+  std::array<std::pair<int, int>, 2> rates;
+};
+
 // A new run: nothing has come out, nothing has ended, nothing is said, no position is given. `first_pair`
 // answers the first pair once the source has looked at it, which is before any picture leaves the source,
 // and nothing before. The sources' side begins a run for each source it makes, before anything flows.
@@ -55,6 +66,11 @@ std::optional<FirstPair> First();
 // no offset, whose cameras begin at their first frames. Said by the sources' side before anything flows.
 void Position(const Positions& positions);
 std::optional<Positions> Positioned();
+
+// The cameras' recordings, as the sources' side said them when it made its source, after it began the run;
+// nothing for a run whose source said none.
+void Recorded(Recordings recordings);
+std::optional<Recordings> Recording();
 
 // A picture reached the sinks, with this timestamp on its buffer: says its record, then counts it.
 // One sink says this; called on that sink's streaming thread.

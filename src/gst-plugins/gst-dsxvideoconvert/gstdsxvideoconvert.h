@@ -68,6 +68,7 @@ GstCaps* dsx_hip_transform_caps(GstDsxVideoConvert* self, GstPadDirection direct
                                void (*output_fields)(GstStructure*, const GstDsxVideoConvert*));
 gboolean dsx_set_decode_caps(GstDsxVideoConvert* self, GstCaps* input, GstCaps* output);
 bool dsx_hip_validate_caps(const GstDsxVideoConvert* self, const GstStructure* input, gchar** error_message);
+const gchar* dsx_hip_pool_refusal(GstDsxVideoConvert* self, guint output_buffers);
 #else
 #define DSX_COLOR_META(meta) false
 #define DSX_SINK_CAPS DSX_CAPS

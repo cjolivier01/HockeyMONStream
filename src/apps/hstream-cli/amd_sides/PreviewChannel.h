@@ -1,0 +1,259 @@
+#pragma once
+
+#include <gst/gst.h>
+
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "absl/status/statusor.h"
+#include "hstream/src/apps/apps-common/PreviewCaptureReceipt.h"
+#include "hstream/src/apps/apps-common/PreviewRouteOwner.h"
+#include "hstream/src/apps/apps-common/RinkMaskImage.h"
+#include "hstream/src/libs/program/PreviewFrameCapture.h"
+#include "hstream/src/libs/program/VaProgramSink.h"
+#include "src/apps/hstream-cli/amd_sides/PreviewSettings.h"
+
+// One channel of the preview of the one application on AMD: the element the application knows a channel by,
+// and what the channel keeps.
+//
+// The application's own files know a channel by one element, its `sink` (ApplicationPreview.h), and ask four
+// things of it. They require three booleans on Program's and on Stitched's, `show-player-tracking`,
+// `show-play-tracking` and `show-rink-mask`, readable and writable, set them and read them back: these are
+// the preview's layers. They set `player-drawing-layers` on every channel's. And they hand the element to
+// the capture of a presented picture and to the hold of one (HmGpuPreview.h). The element here is a bin of a
+// class of its own with those four properties.
+//
+// Behind it stands an output of the AMD launcher's (program/VaProgramBridge.h): it converts the pictures of
+// the channel's branch on a thread of its own and draws them. The output does not exist when the element is
+// made. It opens at the branch's first picture, because it needs what only the cameras' first pair tells,
+// and by then the application has made its first selection and applied its layers. So the channel keeps
+// what it is asked for, whether an output stands behind it or not: whether it is shown, the request it is
+// shown under and whether an answer is owed for it, the layers, the mute. An output is given all of it when
+// it opens.
+//
+// A route (PreviewRouteOwner.h) is six callables over that state. A preview has one gate, whether its
+// window shows its pictures: `drain` shows or hides, `ingress` has nothing to do, `prepare` takes the
+// request an answer is owed under, `rearm` shows and takes the request, `active` says whether the channel
+// is shown and has not failed, and `quiesce` says the record of a channel that was switched off:
+//   HSTREAM_PREVIEW channel=C status=deactivated generation=N message=GPU preview hidden and idle
+// A selection counts from the channel's own next picture: the pictures it has taken stay as they were.
+//
+// Two more records are the channel's, each said by a look (LookAtPreviewChannel), which the launch's watch
+// takes on the application's main context while an answer is owed (PreviewWatch):
+//   HSTREAM_PREVIEW channel=C status=ready generation=N message=First GPU frame presented resolution=WxH
+// once the window has drawn a picture of the selection, under the request that armed it; and, for
+// Stitched's or a camera's channel whose output has failed while the channel is shown, once,
+//   HSTREAM_PREVIEW channel=C status=failed generation=N message=WHY
+// The words are the AMD launcher's.
+//
+// Stitched's and a camera's channel is whole: a queue of one picture, the element that takes the channel's
+// frame out of its branch's batch, and the element its output reads (program/ProgramHandoffSink.h). Its
+// first picture opens its output on the thread that brings it. A picture that finds the process paused waits
+// there for the resume, with no clock: no output opens while the process is paused. An output that cannot
+// be opened is an error of the element, and the channel has failed: a stand-in then takes the branch's
+// pictures and drops them, so that the branch holds nobody up. Going down, the element lets an output whose
+// branch has ended in order finish, which its own deadlines bound, and gives up one whose branch has not.
+// Its name has `gpu_preview` in it: the application's bus handlers tell by that that an error is a
+// preview's own and leave the run alone.
+//
+// Program's channel is the render sink's branch of the sinks' bin, which makes the element, fills it, and
+// owns the output: the bin opens it with its other outputs, keeps the stream's end back for it and gives
+// it up. The output is lent to the channel while it stands.
+//
+// Two things pause an output, and it stays paused while either holds. One is the process's pause, which the
+// desktop asks for before it stops the process (RunPause.h): Stitched's and a camera's channel take it
+// themselves (PausePreviewChannel), and Program's lender passes it on (PauseLentPreviewOutput). The other
+// is the pipeline's: where the application takes its pipeline from PLAYING to wait in PAUSED, as its key
+// `p` does, the pictures stop at the element the output reads, and an output that keeps the source's pace
+// would run its clock and its sound's device on with nothing to show, and find every picture late once
+// the pipeline plays again. So the element's own change of state pauses the output behind it, Program's as
+// any other's, and lets it go on when the pipeline plays again. A pipeline on its way down passes through
+// PAUSED as well and pauses nothing: its next step gives the outputs up. An output that opens while
+// something holds is not asked to pause: it has no picture yet, and its clock has not started. One
+// function of the channel asks the output, for both and for every channel.
+// docs/gpu-backend-one-application-plan.md, unit 28.
+namespace hm::application::amd {
+
+// What a preview's window draws have done (VaProgramSink::PreviewDrawn).
+using PreviewDraws = hm::program::VaProgramSink::PreviewDraws;
+
+// The Rink layer's mask: the saved field mask of the stitched output the run is on.
+struct PreviewRinkMask {
+  // The mask, or null where there is none to draw: the layer then tints nothing.
+  std::shared_ptr<const gpu_preview::RinkMaskImage> image;
+  // The file it was read from, for the records each preview says of it.
+  std::string file;
+  // The stitched output it is of, as a frame names it: only a frame of that output is tinted.
+  std::string generation, authorization;
+};
+
+// A channel's output once it is open. The AMD launcher's bridge is behind it; a test has a stand-in.
+// Every call but Cancel is made one at a time for one output.
+class PreviewOutput {
+ public:
+  virtual ~PreviewOutput() = default;
+  // The picture as its window shows it.
+  virtual std::pair<int, int> Size() const = 0;
+  // Shows the pictures from `minimum_time` on, on the output's own timeline, or hides them.
+  virtual absl::Status SetVisible(bool visible, GstClockTime minimum_time) = 0;
+  // Whether the selection has drawn a picture.
+  virtual absl::StatusOr<bool> Ready() = 0;
+  // What Stitched's or a camera's output has failed with, or OK.
+  virtual absl::Status Failure() = 0;
+  // The layers from the next picture on. `rink` is the mask, or null for no Rink layer; `record` begins the
+  // records the output says of the mask.
+  virtual absl::Status SetLayers(bool players, bool play, const PreviewRinkMask* rink, const std::string& record) = 0;
+  // One picture of what the window presents, of at most `maximum_bytes`, with what the frame's metadata
+  // said of it where the run keeps that.
+  virtual absl::StatusOr<hm::program::PreviewFrameCapture> Capture(
+      size_t maximum_bytes,
+      std::optional<hm::preview::CaptureMetadata>* metadata) = 0;
+  virtual absl::Status SetMuted(bool muted) = 0;
+  virtual absl::Status SetWindow(uintptr_t window) = 0;
+  // Pauses the output behind the picture it has, or lets it go on. False where there was nothing to pause:
+  // the output has ended.
+  virtual absl::StatusOr<bool> SetPaused(bool paused) = 0;
+  // The time, on the branch's own clock, of the picture a paused window shows; none where it shows none.
+  virtual GstClockTime PausedPicture() = 0;
+  virtual absl::StatusOr<PreviewDraws> Drawn() = 0;
+  // The branch's stream has ended in order: returns once the output has drawn all it was given.
+  virtual absl::Status Finish() = 0;
+  // Gives the output up. Any thread, at any time, more than once.
+  virtual void Cancel() = 0;
+};
+
+// Said by an output for each picture it has taken, counted from 0, with the picture's timestamp; on the
+// output's own thread.
+using PreviewPictureTaken = std::function<void(uint64_t sequence, GstClockTime timestamp)>;
+
+// What a channel is made with.
+struct PreviewChannelParts {
+  PreviewChannelName channel{};
+  // How many serialized events the element the output reads keeps for it.
+  guint pending_events = 0;
+  // Stitched's and a camera's: opens the output at the branch's first picture, whose caps `picture` are,
+  // for the element `handoff`. Asked once, on the thread that brings the picture.
+  std::function<absl::StatusOr<
+      std::unique_ptr<PreviewOutput>>(const GstCaps* picture, GstElement* handoff, PreviewPictureTaken taken)>
+      open;
+  // The Rink layer's mask, asked for when the layer is: Program's and Stitched's. None: the layer has no
+  // mask to draw.
+  std::function<PreviewRinkMask()> rink_mask;
+  // Where the channel's records go, each a line with its end. None: the standard output.
+  std::function<void(const std::string&)> say;
+  // Stitched's and a camera's: makes the element that takes the channel's frame out of its branch's batch,
+  // with the pad `src` that frame leaves by. None: the batch demux, with the pad of the channel's frame. A
+  // test hands a stand-in.
+  std::function<GstElement*(GstPad** src)> frames;
+};
+
+// Stitched's or a camera's channel, whole, with the pad `sink`: named `stitched_gpu_preview_sink` or
+// `source<N>_gpu_preview_sink`. A floating reference, or null where it could not be made: for Program's
+// channel, without an opener or without a count of events.
+GstElement* MakePreviewChannel(PreviewChannelParts parts);
+
+// Program's channel: a bin of the channel's class named `name` and nothing in it, for the sinks' bin to
+// fill as it fills a branch. A floating reference, or null for a channel that is not Program's.
+GstElement* NewProgramPreviewChannel(const char* name, PreviewChannelParts parts);
+
+// Which channel `element` is; nothing for an element that is no channel of this class.
+std::optional<PreviewChannelName> ChannelOfPreviewElement(GstElement* element);
+
+// What an output of Program's channel says for each picture it takes: its lender opens the output with it.
+PreviewPictureTaken PreviewChannelPictures(GstElement* channel);
+// The output of Program's channel stands, and is lent to the channel until it is taken back: the channel
+// gives it what it was asked for meanwhile.
+void LendPreviewOutput(GstElement* channel, PreviewOutput* output);
+// The lender takes its output back. It returns once no call of the channel's into the output is under
+// way; what the output's window had drawn by then, and whether its selection had drawn, stay with the
+// channel. `ended` is whether the output's stream ended in order.
+void TakeBackPreviewOutput(GstElement* channel, PreviewOutput* output, bool ended);
+
+// The route of a channel: the six callables above. They hold a reference of their own on the element.
+hm::preview::RouteOwner::Route PreviewChannelRoute(GstElement* channel);
+
+// The channel is the launch's own selection: it is shown from its first picture, under `request`, and no
+// answer is owed for it until it is armed.
+void ShowPreviewChannelFromTheStart(GstElement* channel, uint64_t request);
+
+// One look at a channel: says `ready` where it is owed and the window has drawn, and `failed` where the
+// output of a shown channel has failed. True while an answer is still owed.
+bool LookAtPreviewChannel(GstElement* channel);
+
+// What the application's capture of a presented picture gets (HmGpuPreview.h): the picture, top row first,
+// four bytes a pixel, of at most `maximum_bytes`; and, where the picture is of the selection the channel
+// shows, the request the channel is shown under, the picture's time and what its frame's metadata said.
+struct PreviewChannelCapture {
+  std::vector<uint8_t> rgba;
+  unsigned width = 0, height = 0;
+  bool identified = false;
+  uint64_t request = 0;
+  GstClockTime time = GST_CLOCK_TIME_NONE;
+  std::optional<hm::preview::CaptureMetadata> metadata;
+};
+// Not found where the channel has no output yet or shows no picture; the output's own words otherwise.
+absl::StatusOr<PreviewChannelCapture> CapturePreviewChannel(GstElement* channel, size_t maximum_bytes);
+
+// The time of the picture a paused channel's window shows, on its branch's clock, where the channel is
+// shown under `request`; none otherwise (hold_presented_frame of HmGpuPreview.h). Without a request: none,
+// and nothing is held: a paused output holds its picture by itself.
+GstClockTime HoldPreviewChannelPicture(GstElement* channel, std::optional<uint64_t> request);
+
+// Mutes the sound the channel's output plays, or lets it be heard: kept for an output that is not open
+// yet. The output's own status where it refuses.
+absl::Status MutePreviewChannel(GstElement* channel, bool muted);
+
+// Gives the channel's output another window. False where no output is open: the one that opens takes the
+// window its opener names.
+absl::StatusOr<bool> SetPreviewChannelWindow(GstElement* channel, uintptr_t window);
+
+// The process is about to be stopped (`paused`), or goes on: the channel's output is paused behind the
+// picture it has, and no output opens until the resume. True where a pause is made and a resume owed;
+// false for a channel that has gone down. The output's own status where it could not be paused or resumed.
+absl::StatusOr<bool> PausePreviewChannel(GstElement* channel, bool paused);
+
+// The process's pause for the output that is lent to Program's channel, which its lender asks in the place
+// of the output's own SetPaused, and answered as that is: true where the output is paused, which it is
+// already where its pipeline waits in PAUSED, or takes pictures again; false where it had nothing to
+// pause, and where it stays paused for its pipeline; the output's own status where it refused.
+absl::StatusOr<bool> PauseLentPreviewOutput(GstElement* channel, bool paused);
+
+// What the channel's window had drawn when its output was last asked: at its end where it ended in order.
+// Nothing for a channel that never had an output.
+std::optional<PreviewDraws> PreviewChannelDrawn(GstElement* channel);
+
+// The size the channel's window shows, once its output has opened.
+std::optional<std::pair<int, int>> PreviewChannelSize(GstElement* channel);
+
+// The watch that takes a launch's looks: a timeout on a main context that stands while a channel owes an
+// answer and is gone when none does. Each turn looks at every channel it was given.
+class PreviewWatch {
+ public:
+  // `context`: the main context the timeout stands on; null: the default one. `period`: milliseconds
+  // from one look to the next.
+  explicit PreviewWatch(GMainContext* context = nullptr, guint period = 40);
+  ~PreviewWatch();
+  PreviewWatch(const PreviewWatch&) = delete;
+  PreviewWatch& operator=(const PreviewWatch&) = delete;
+
+  // A channel the watch looks at from now on. The channel tells the watch when an answer is owed.
+  void Add(GstElement* channel);
+  // The routes are forgotten: the watch looks at no channel, and its timeout is gone.
+  void Forget();
+  // Whether the timeout stands.
+  bool Standing() const;
+
+ private:
+  struct State;
+  static gboolean Turn(gpointer state);
+  std::shared_ptr<State> state_;
+};
+
+} // namespace hm::application::amd
