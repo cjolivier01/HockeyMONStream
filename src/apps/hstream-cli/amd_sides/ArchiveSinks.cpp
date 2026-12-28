@@ -242,8 +242,15 @@ class Sinks {
       size_t at = 0;
       while (at < branches_.size() && (!branches_[at].end || GST_OBJECT_CAST(branches_[at].end) != source))
         ++at;
-      if (at == branches_.size() || branches_[at].ended || branches_[at].finishing)
+      if (at == branches_.size())
         return false;
+      if (branches_[at].ended || branches_[at].finishing) {
+        // The branch's end said again. It goes on once: while the output is finished the message kept
+        // back stands for it, and handed on now it would be this branch's end to the bin with the file
+        // not whole yet; after that the bin has had this branch's end.
+        gst_message_unref(message);
+        return true;
+      }
       Branch& branch = branches_[at];
       if (branch.output && !stopped_) {
         try {

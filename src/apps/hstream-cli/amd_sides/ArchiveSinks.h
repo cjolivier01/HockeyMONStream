@@ -38,7 +38,8 @@
 // reaches it, while its output is still encoding. The bin keeps that message back, finishes the output on
 // a thread of its own, and hands the message on once the output is whole: so the bin's own end, and the
 // pipeline's, come when every file is written. An output that is not whole is an error on the bus in the
-// message's place.
+// message's place. A branch's end goes on once: said again, while its output is finished or after, it is
+// dropped.
 //
 // A pipeline that is taken down without an end must not wait: going down, the bin gives every output up
 // that is not whole and drops what it kept back.
