@@ -5,18 +5,34 @@
 #include <regex>
 #include <sstream>
 
+#include "hstream/src/libs/common/RewrittenTime.h"
+
 namespace hm::stitching {
 
 absl::StatusOr<std::optional<int64_t>> ParseRinkMaskFrameTime(const std::string& value) {
   if (value == "auto")
     return std::nullopt;
+  constexpr int64_t kSecond = 1000000000;
   // Seconds, MM:SS or HH:MM:SS, as highlight and clip times are written, with
   // an optional sign: -1 and -00:00:01 both select the recording's last second.
   static const std::regex syntax(R"(^(-?)([0-9]{1,6})(?::([0-9]{1,2}))?(?::([0-9]{1,2}))?(?:[.]([0-9]{1,3}))?$)");
   std::smatch match;
-  if (!std::regex_match(value, match, syntax))
-    return absl::InvalidArgumentError(
-        "Rink mask frame time must be auto, or [-]SS, [-]MM:SS or [-]HH:MM:SS with optional .mmm");
+  if (!std::regex_match(value, match, syntax)) {
+    // Seconds alone, as a YAML 1.1 writer leaves a time it read as a number:
+    // more decimals, which are float noise around the millisecond it was.
+    static const std::regex rewritten(R"(^(-?)([0-9]{1,6})[.]([0-9]{4,20})$)");
+    const auto milliseconds = std::regex_match(value, match, rewritten)
+        ? hm::NoisyMilliseconds(match[2].str(), match[3].str())
+        : std::nullopt;
+    if (!milliseconds)
+      return absl::InvalidArgumentError(
+          "Rink mask frame time must be auto, or [-]SS, [-]MM:SS or [-]HH:MM:SS with optional .mmm");
+    const int64_t offset = *milliseconds * (kSecond / 1000);
+    const bool negative = match[1] == "-";
+    if (negative && offset == 0)
+      return absl::InvalidArgumentError("Negative zero selects the recording end, where no frame exists");
+    return std::optional<int64_t>(negative ? -offset : offset);
+  }
   const bool has_minutes = match[3].matched;
   const bool has_hours = match[4].matched;
   const int64_t first = std::stoll(match[2]);
@@ -33,7 +49,6 @@ absl::StatusOr<std::optional<int64_t>> ParseRinkMaskFrameTime(const std::string&
   std::string fraction = match[5];
   fraction.append(3 - fraction.size(), '0');
   const int64_t milliseconds = std::stoll(fraction);
-  constexpr int64_t kSecond = 1000000000;
   if (seconds > (std::numeric_limits<int64_t>::max() - milliseconds * 1000000) / kSecond)
     return absl::InvalidArgumentError("Rink mask frame time is too large");
   const int64_t offset = seconds * kSecond + milliseconds * 1000000;

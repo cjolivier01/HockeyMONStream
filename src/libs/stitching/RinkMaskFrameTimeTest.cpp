@@ -7,6 +7,9 @@
 #include <fstream>
 #include <iostream>
 #include <limits>
+#include <map>
+
+#include "src/libs/common/testdata/Yaml11FrameTimes.h"
 
 namespace {
 bool expect(bool condition, const char* message) {
@@ -60,6 +63,62 @@ int main() {
     ok &= expect(!ParseRinkMaskFrameTime(bad).ok(), "Invalid or overflowing times must fail");
   ok &= expect(
       ParseRinkMaskFrameTime("auto").ok() && !*ParseRinkMaskFrameTime("auto"), "auto must be distinct from zero");
+  // A YAML 1.1 writer leaves a number where native wrote a plain time: seconds with float noise for a time
+  // with a fraction (61.028999999999996 for 00:01:01.029), plain seconds for one in the first minute, an
+  // integer for whole seconds of ten hours and more. Each row is the library's own result, and each is still
+  // the time native wrote.
+  using namespace hm::testdata;
+  std::map<std::string, size_t> kinds, misread;
+  for (const auto& row : kYaml11FrameTimes) {
+    ++kinds[row.kind];
+    const auto written = ParseRinkMaskFrameTime(row.written);
+    const auto left = ParseRinkMaskFrameTime(row.left);
+    const auto reference = ParseCalibrationFrameTime(row.left);
+    if (written.ok() && left.ok() && *left == *written && reference.ok() && *reference == **written &&
+        FormatRinkMaskFrameTime(*left) == FormatRinkMaskFrameTime(*written))
+      continue;
+    if (!misread[row.kind]++)
+      std::cerr << "A time the web service's writer left as " << row.left << " must read as " << row.written
+                << ", the time native wrote (" << row.kind << ")\n";
+  }
+  ok &= expect(misread.empty(), "Every time the web service's writer rewrote must read as the time native wrote");
+  ok &= expect(
+      kinds["noise"] >= 500 && kinds["seconds"] >= 100 && kinds["integer"] >= 20 && kinds["unchanged"] >= 10,
+      "The writer's data must hold every kind of rewritten time");
+  // Every millisecond of one to ten minutes, by the library's arithmetic (the common library's test holds
+  // that it is the library's, by its hash): each number reads as the time it was.
+  const auto range = kYaml11FrameTimeRange;
+  int64_t noisy = 0, unread = 0;
+  for (int64_t milliseconds = range.first; milliseconds < range.last; ++milliseconds) {
+    const std::string left = Yaml11Seconds(milliseconds);
+    noisy += left.size() - left.find('.') - 1 > 3;
+    const auto read = ParseRinkMaskFrameTime(left);
+    if ((!read.ok() || !*read || **read != milliseconds * 1000000) && !unread++)
+      std::cerr << "A time the writer's arithmetic leaves as " << left << " must read as its " << milliseconds
+                << " milliseconds\n";
+  }
+  ok &= expect(unread == 0, "Every millisecond of one to ten minutes must read back from the writer's number");
+  ok &= expect(noisy == range.noisy, "The writer's arithmetic must leave float noise on as many times as the library");
+  // Only float noise is read so. A number that is really finer than a millisecond is no time, to any digit
+  // somebody could have meant, and decimals after a colon stay at three.
+  for (const char* finer :
+       {"61.0285",
+        "61.02899",
+        "61.028999999",
+        "61.0289999995",
+        "61.02900000001",
+        "61.02900000000006",
+        "62.0990000001",
+        "5.0005",
+        "0.0001",
+        "-0.00000000000000001",
+        "1:01.028999999999996",
+        "00:01:01.028999999999996",
+        "61.028999999999996x",
+        "61.0289999999999960000000"})
+    ok &= expect(!ParseRinkMaskFrameTime(finer).ok(), "A number finer than a millisecond must still fail");
+  const auto carried = ParseRinkMaskFrameTime("59.99999999999999");
+  ok &= expect(carried.ok() && **carried == 60000000000LL, "Noise below a whole second must read as that second");
   const auto end = ResolveRinkMaskFrameTime(-1000000000LL, 60000000000ULL);
   ok &= expect(end.ok() && *end == 59000000000ULL, "Negative time must use the full synchronized duration");
   ok &= expect(*ResolveRinkMaskFrameTime(0, 60000000000ULL) == 0, "Explicit zero must select recording start");

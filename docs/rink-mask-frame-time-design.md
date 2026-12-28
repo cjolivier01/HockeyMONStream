@@ -55,6 +55,55 @@ start, run limits, and scan windows do not shorten this interval. Frame seeking
 uses the existing chapter-aware paired decoder; frame timestamps have the
 recording's normal frame granularity.
 
+A time that native wrote as a plain scalar can come back as a number. The web
+service reads a game's file with a YAML 1.1 library and writes it again, and
+YAML 1.1 reads a plain `HH:MM:SS.mmm` as a number in base 60 and a plain
+`HH:MM:SS` of ten hours and more as an integer. `00:00:05.500` comes back as
+`5.5` and `10:00:00` as `36000`, which are the shorthand above. From the
+second minute on the seconds are a floating-point sum: `00:01:01.029` comes
+back as `61.028999999999996`, as about six in a hundred of the times with a
+fraction between one and ten minutes do. Seconds alone may therefore carry
+more than three decimals where the number is a whole millisecond to fifteen
+significant digits, which is what a double holds, and are read as that
+millisecond. A number that is really finer than a millisecond is rejected,
+and so are more than three decimals after a colon.
+
+The rule is `hm::NoisyMilliseconds` in `src/libs/common/RewrittenTime.*`. With
+`x` the number in units of 1e-20 s, `ms = floor((x + 5e16) / 1e17)` the
+nearest millisecond and `d` the digits of the seconds without leading zeros
+(at least one), the number is that millisecond when
+`|x - ms * 1e17| <= 5 * 10^(d + 4)`: half a unit of the fifteenth significant
+digit, the bound included. `61.02900000000005` is `00:01:01.029`;
+`61.02900000000006` is rejected. Below one second `d` is 1, so the digits are
+counted from the units digit: fifteen decimals. The web service's matching
+readers are web pull request
+https://github.com/cjolivier01/HockeyMONWeb/pull/317. With it the two sides
+share this arithmetic and the rule changes on both sides or on neither. Until
+it merges, the service's own time reader takes whole milliseconds only and
+refuses to register a game whose file holds a number with float noise.
+
+This matters for whatever reads a saved reference: a calibration claim's
+`hstream_ui.stitching_calibration.backend_generation.stitch_frame_time`, which
+native writes plain at capture, and a game's own `stitching.stitch_frame_time`
+where the desktop or a launch's `--stitch-frame-time` wrote it plain. No
+rewritten file can give the text back. Three parsers read a reference and
+share the rule: this grammar (`ParseRinkMaskFrameTime`,
+`ParseCalibrationFrameTime`); `hm::stitch_frame_time_to_nanoseconds`, which
+takes `[-]HH:MM:SS[.mmm]` and, of numbers, only the two forms such a writer
+leaves, seconds with a decimal point and an integer from 36000, so that `5`
+and `-1` stay rejected there; and the program library's exact parser.
+`hm::RewrittenTimeSpelling` gives the spelling a number replaced,
+`HH:MM:SS.mmm` for one with a point and `HH:MM:SS` for an integer, and the
+source context of a selected-frame plan records that spelling, so the plan of
+a rewritten file still matches. Stitching Experiments settings hold a time as
+it is spelled, because their catalog reads back at most `-HH:MM:SS.mmm` and
+compares its rows as text: the Main row and a task take the game's reference
+through that spelling, and the catalog and a candidate refuse a number.
+`src/libs/common/testdata/yaml11_frame_times.inc`
+holds times as the library's round trip leaves them, and the hash of its
+results for every millisecond of one to ten minutes; the script beside it
+makes the file.
+
 Normal baseline → user → game → CLI precedence applies. A game-level `null`
 selects rink inheritance even over a user-level custom time. CLI example:
 
