@@ -1366,6 +1366,7 @@ class ScoreboardTest(unittest.TestCase):
             "blaine-super-rink-1",
             "sharks-ice",
             "sharks-ice-fremont",
+            "all-seasons-red",
         ):
             path = ROOT.parent / "configs" / "scoreboard-layouts" / (name + ".json")
             layout = Layout.parse(json.loads(path.read_text()))
@@ -1719,6 +1720,208 @@ class ScoreboardTest(unittest.TestCase):
         self.assertEqual(shown(read_fields(home_penalty((0, 1, 6), dead), whole))["home_penalty_1_clock"], None)
         self.assertEqual(shown(read_fields(home_penalty((2, 1, 7), dead), whole))["home_penalty_1_clock"], "2:11")
         self.assertEqual(shown(read_fields(home_penalty((2, 1, 7), dead), layout))["home_penalty_1_clock"], None)
+
+    def test_all_seasons_red_layout_is_regular_and_reads_drawn_boards(self):
+        """Each display has one digit size and one pitch, three weak segments are named, and a red board
+        drawn in the boxes reads as drawn."""
+        spec = json.loads((ROOT.parent / "configs/scoreboard-layouts/all-seasons-red.json").read_text())
+        layout = Layout.parse(spec)
+        fields = spec["fields"]
+        # The board has a penalty clock a side. The home one is not in the file: in ccmwi-littleton-hawks-1 the
+        # board's protective screen shows as stripes across it, and it read 0 of the 210 boards it was lit on.
+        self.assertEqual(set(fields), {"home_score", "away_score", "period", "game_clock", "away_penalty_1_clock"})
+        self.assertEqual((spec["name"], spec["size"], spec["illumination"]), ("All Seasons Red", [651, 174], "red"))
+        # The board swayed up to 8 pixels from the file's place during the game. From a radius of 11 on, the
+        # lower left corner of the tenths digit competes with the decimal lamp and the lamps are not found.
+        self.assertEqual(spec["clock_registration_radius"], 10)
+        # The places measured on the board of ccmwi-littleton-hawks-1: each display's first digit box, the
+        # steps to its next digits, and its lamps.
+        measured = {
+            "home_score": ([135, 56, 33, 65], [47], []),
+            "away_score": ([442, 56, 33, 65], [47], []),
+            "period": ([377, 97, 26, 50], [], []),
+            "game_clock": ([249, 12, 30, 66], [38, 53, 38], [[323, 29, 7, 8], [323, 56, 7, 8]]),
+            "away_penalty_1_clock": ([543, 16, 21, 48], [40, 25], [[570, 27, 7, 8], [570, 48, 7, 8]]),
+        }
+        for name, formats in fields.items():
+            first = next(iter(formats.values()))
+            digits = first["digits"]
+            steps = [right[0] - left[0] for left, right in zip(digits, digits[1:])]
+            self.assertEqual((digits[0], steps, first.get("dots", [])), measured.get(name), name)
+        minutes, tenths = fields["game_clock"]["mm:ss"], fields["game_clock"]["ss.t"]
+        clock = minutes["digits"]
+        self.assertEqual({tuple(box[1:]) for box in clock}, {tuple(clock[0][1:])})
+        pitch = clock[1][0] - clock[0][0]
+        self.assertEqual(clock[3][0] - clock[2][0], pitch)
+        self.assertGreaterEqual(pitch, clock[0][2])
+        # The colon stands between the second and the third digit, and the decimal point under it.
+        self.assertGreater(clock[2][0] - clock[1][0], pitch)
+        lamps = minutes["dots"] + tenths["dots"]
+        self.assertEqual(tenths["dots"], [[323, 68, 7, 8]])
+        self.assertEqual({(x, width, height) for x, _, width, height in lamps}, {(323, 7, 8)})
+        for x, _, width, _ in lamps:
+            self.assertTrue(clock[1][0] + clock[1][2] <= x and x + width <= clock[2][0])
+        self.assertTrue(lamps[0][1] + lamps[0][3] <= lamps[1][1] and lamps[1][1] + lamps[1][3] <= lamps[2][1])
+        # In the last minute the first three positions hold seconds and tenths and the fourth is dark.
+        self.assertEqual(tenths["digits"], clock[:3])
+        self.assertEqual(tenths["blank_digits"], clock[3:])
+        self.assertNotIn("dark_dots", tenths)
+        scores = {side: fields[side + "_score"]["number"]["digits"] for side in ("home", "away")}
+        for tens, ones in scores.values():
+            # No score reached 10: the tens position is one step to the left of the ones, in the same box.
+            self.assertEqual(tens[1:], ones[1:])
+            self.assertEqual(ones[0] - tens[0], 47)
+            self.assertGreaterEqual(ones[0] - tens[0], ones[2])
+        self.assertEqual(scores["home"][1][1:], scores["away"][1][1:])
+        self.assertEqual(len(fields["period"]["number"]["digits"]), 1)
+        row = fields["away_penalty_1_clock"]["m:ss"]
+        self.assertEqual({tuple(box[1:]) for box in row["digits"]}, {tuple(row["digits"][0][1:])})
+        self.assertEqual({(dot[0], *dot[2:]) for dot in row["dots"]}, {(row["dots"][0][0], *row["dots"][0][2:])})
+        for x, _, width, _ in row["dots"]:
+            self.assertTrue(row["digits"][0][0] + row["digits"][0][2] <= x and x + width <= row["digits"][1][0])
+        # Three segments light at about half the brightness of the rest, which is where the reader decides
+        # between lit and unlit: the upper right of the clock's second digit, the top of the home score and
+        # the upper left of the away score. They are named dead, and each digit is read by the others.
+        self.assertEqual(minutes["dead_segments"], ["", "b", "", ""])
+        self.assertEqual(tenths["dead_segments"], ["", "b", ""])
+        self.assertEqual(fields["home_score"]["number"]["dead_segments"], ["", "a"])
+        self.assertEqual(fields["away_score"]["number"]["dead_segments"], ["", "f"])
+        self.assertNotIn("dead_segments", row)
+        self.assertNotIn("dead_segments", fields["period"]["number"])
+
+        led = (30, 40, 240)
+
+        def paint(board, box, number, dim="", level=0.0):
+            # A numeral in a box. The strokes named in `dim` are drawn at `level` of the others' brightness.
+            x, y, width, height = box
+            tile = np.zeros((44, 24, 3), np.uint8)
+            draw(tile, (0, 0, 24, 44), [stroke for stroke in SYMBOLS[number] if stroke not in dim], led)
+            if level:
+                weak = tuple(int(channel * level) for channel in led)
+                draw(tile, (0, 0, 24, 44), [stroke for stroke in SYMBOLS[number] if stroke in dim], weak)
+            board[y : y + height, x : x + width] = cv2.resize(tile, (width, height))
+
+        def light(board, boxes):
+            # A lamp of 5 by 5 pixels about the place the reader measures a lamp box at, so that it is
+            # brightest at one place: a box of even height has no middle row.
+            for x, y, width, height in boxes:
+                cx, cy = x + (width - 1) // 2, y + (height - 1) // 2
+                board[cy - 2 : cy + 3, cx - 2 : cx + 3] = (104, 124, 253)
+
+        def shown(read):
+            return {key: value["display"] if isinstance(value, dict) else value for key, value in read.items()}
+
+        def texts(board, name, read_with=layout):
+            return [
+                value["display"] if isinstance(value, dict) else value
+                for value in read_candidates(board, read_with)[name]
+            ]
+
+        size = (spec["size"][1], spec["size"][0], 3)
+        board = np.zeros(size, np.uint8)
+        # 12:47, 4 to 2 in the second period, and 1:24 of an away penalty. Each weak segment is drawn as the
+        # board shows it, at 0.7 of the others' pixel values: half their light.
+        for box, number, dim in zip(clock, (1, 2, 4, 7), ("", "b", "", "")):
+            paint(board, box, number, dim, 0.7)
+        light(board, minutes["dots"])
+        paint(board, scores["home"][1], 4)
+        paint(board, scores["away"][1], 2)
+        paint(board, fields["period"]["number"]["digits"][0], 2)
+        for box, number in zip(row["digits"], (1, 2, 4)):
+            paint(board, box, number)
+        light(board, row["dots"])
+        drawn = {"home_score": 4, "away_score": 2, "period": 2, "game_clock": "12:47", "away_penalty_1_clock": "1:24"}
+        self.assertEqual(shown(read_fields(board, layout)), drawn)
+        self.assertEqual(read_fields(board, layout)["game_clock"]["milliseconds"], 767000)
+        # The board swayed from 7 pixels left of the file's place to 7 right of it: the clock's colon follows.
+        for dx, dy in ((7, -3), (-7, 4)):
+            moved = cv2.warpAffine(board, np.float32([[1, 0, dx], [0, 1, dy]]), tuple(spec["size"]))
+            self.assertEqual(clock_offset(moved, layout), (dx, dy))
+            self.assertEqual(shown(read_fields(moved, layout)), drawn, (dx, dy))
+        # Under ten minutes the first position is dark, and a dark penalty row reads nothing.
+        single = np.zeros(size, np.uint8)
+        for box, number in zip(clock[1:], (7, 0, 8)):
+            paint(single, box, number)
+        light(single, minutes["dots"])
+        for _, ones in scores.values():
+            paint(single, ones, 0)
+        paint(single, fields["period"]["number"]["digits"][0], 1)
+        dark = {"home_score": 0, "away_score": 0, "period": 1, "game_clock": "7:08", "away_penalty_1_clock": None}
+        self.assertEqual(shown(read_fields(single, layout)), dark)
+
+        # The clock's second digit without its upper right stroke shows a 9 as a 5 and an 8 as a 6. A still
+        # is left between the two, at whatever brightness the stroke is drawn; every other numeral is one read.
+        def clock_board(digits, lamps, level):
+            image = np.zeros(size, np.uint8)
+            for box, number, dim in zip(clock, digits, ("", "b", "", "")):
+                if number is not None:
+                    paint(image, box, number, dim, level)
+            light(image, lamps)
+            return image
+
+        alike = {0: ["0"], 1: ["1"], 2: ["2"], 3: ["3"], 4: ["4"], 5: ["5", "9"], 6: ["6", "8"], 7: ["7"]}
+        alike.update({8: ["6", "8"], 9: ["5", "9"]})
+        for number, numerals in alike.items():
+            for level in (0.0, 0.7, 1.0):
+                read = texts(clock_board((None, number, 3, 0), minutes["dots"], level), "game_clock")
+                self.assertEqual(read, [f"{numeral}:30" for numeral in numerals], (number, level))
+        self.assertEqual(texts(clock_board((1, 5, 0, 0), minutes["dots"], 0.0), "game_clock"), ["15:00", "19:00"])
+        # The last minute: seconds and tenths with the decimal point lit and the fourth position dark. Its
+        # second digit is the seconds' ones, with the same weak stroke.
+        for digits, expected in (((3, 0, 6), ["30.6"]), ((None, 7, 5), ["7.5"]), ((4, 9, 9), ["45.9", "49.9"])):
+            for level in (0.0, 0.7):
+                last = clock_board(digits, tenths["dots"], level)
+                self.assertEqual(texts(last, "game_clock"), expected, (digits, level))
+                self.assertEqual(clock_registration(last, layout), ((0, 0), True))
+        self.assertEqual(
+            read_fields(clock_board((3, 0, 6), tenths["dots"], 0.7), layout)["game_clock"]["milliseconds"], 30600
+        )
+        # Without the stroke named, the same 9 with its stroke at half the light reads 5: a wrong clock.
+        whole = {**minutes, "dead_segments": ["", "", "", ""]}
+        plain = Layout.parse({**spec, "fields": {**fields, "game_clock": {"mm:ss": whole}}})
+        self.assertEqual(texts(clock_board((None, 9, 3, 0), minutes["dots"], 0.5), "game_clock", plain), ["5:30"])
+        self.assertEqual(texts(clock_board((None, 9, 3, 0), minutes["dots"], 0.5), "game_clock"), ["5:30", "9:30"])
+
+        # A score's ones digit, with its weak segment at half the light and at none. Without its top bar a 7
+        # is a 1 on the home side; without its upper left stroke a 9 is a 3 on the away side. Those two pairs
+        # are left between their numerals, and a number publishes nothing from that. Every other numeral reads.
+        def score_board(side, number, level, tens=None):
+            image = np.zeros(size, np.uint8)
+            weak = fields[side + "_score"]["number"]["dead_segments"][1]
+            paint(image, scores[side][1], number, weak, level)
+            if tens is not None:
+                paint(image, scores[side][0], tens)
+            return image
+
+        pairs = {"home": {1: [1, 7], 7: [1, 7]}, "away": {3: [3, 9], 9: [3, 9]}}
+        for side in ("home", "away"):
+            for number in range(10):
+                for level in (0.0, 0.7, 1.0):
+                    read = texts(score_board(side, number, level), side + "_score")
+                    self.assertEqual(read, pairs[side].get(number, [number]), (side, number, level))
+        # With the top bar not named, a home 7 whose bar is at 0.6 of the others' pixel values reads 1.
+        unnamed = {"digits": scores["home"], "dead_segments": ["", ""]}
+        plain = Layout.parse({**spec, "fields": {**fields, "home_score": {"number": unnamed}}})
+        self.assertEqual(texts(score_board("home", 7, 0.6), "home_score", plain), [1])
+        self.assertEqual(texts(score_board("home", 7, 0.6), "home_score"), [1, 7])
+        # Neither tens digit was seen lit. A numeral drawn in the box, and from 6 pixels left of it to 5
+        # right, reads beside the ones digit: the box holds a tens digit that stands 42 to 53 from the ones.
+        for side, (tens, ones) in scores.items():
+            for shift in (-6, 0, 5):
+                for number in (1, 2, 4):
+                    image = score_board(side, 0, 0.7)
+                    paint(image, [tens[0] + shift] + tens[1:], number)
+                    self.assertEqual(texts(image, side + "_score"), [10 * number], (side, shift, number))
+        # The penalty row follows its own colon: drawn 2 pixels from its boxes it reads the same.
+        penalty = np.zeros(size, np.uint8)
+        for box, number in zip(clock, (1, 2, 4, 7)):
+            paint(penalty, box, number)
+        light(penalty, minutes["dots"])
+        for box, number in zip(row["digits"], (0, 5, 9)):
+            paint(penalty, [box[0] + 2, box[1] - 2] + box[2:], number)
+        light(penalty, [[x + 2, y - 2, width, height] for x, y, width, height in row["dots"]])
+        self.assertEqual(texts(penalty, "away_penalty_1_clock"), ["0:59"])
+        self.assertEqual(field_offsets(penalty, layout, (0, 0)), {"away_penalty_1_clock": (2, -2)})
 
     def test_large_selector_canvas_and_full_width_board(self):
         picture = board_image()

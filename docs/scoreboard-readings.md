@@ -78,11 +78,12 @@ a number there stops it with that message.
 The number does not change how often the board itself is read: see
 [When it reads](#when-it-reads).
 
-The bundled layouts are **Blaine Super Rink #1** (`blaine-super-rink-1`),
-**City National** (`city-national`), **Dublin Iceland** (`dublin-iceland`),
-**Eagles** (`eagles`), **Sharks Ice** (`sharks-ice`), **Sharks Ice Fremont**
-(`sharks-ice-fremont`) and **Vallco** (`vallco`). Select one for recorded or
-live playback in Program or in `_hockeymon/config.yaml`.
+The bundled layouts are **All Seasons Red** (`all-seasons-red`), **Blaine
+Super Rink #1** (`blaine-super-rink-1`), **City National** (`city-national`),
+**Dublin Iceland** (`dublin-iceland`), **Eagles** (`eagles`), **Sharks Ice**
+(`sharks-ice`), **Sharks Ice Fremont** (`sharks-ice-fremont`) and **Vallco**
+(`vallco`). Select one for recorded or live playback in Program or in
+`_hockeymon/config.yaml`.
 
 ```yaml
 rink:
@@ -115,6 +116,29 @@ by their red light. Three segments of the home penalty clock never light. The
 layout names them, and the reader reads those digits by the segments that
 work. [Dublin Iceland](#dublin-iceland-and-gse-footage) has the layout and
 what it reads over a game.
+
+All Seasons Red was measured on `ccmwi-littleton-hawks-1`, whose scoresheet
+names the rink so. Its layout covers the scores, period, game clock and the
+away penalty clock of a board of red LEDs behind a black screen, read by their
+red light. Each display has one digit size and one pitch: four clock digits of
+30 by 66 at a pitch of 38, with the colon between the second and the third and
+the decimal point under the colon; two score digits of 33 by 65 per side, 47
+apart; a period digit of 26 by 50; three penalty digits of 21 by 48, the two
+of the seconds 25 apart and the minutes 40 left of the first. Three segments
+of that board light at about half the brightness of the others, which is where
+the reader decides between lit and unlit: the upper right of the clock's
+second digit, the top of the home score's digit and the upper left of the
+away score's. The layout names them dead, so each of those digits is read by
+its other segments, and a reading is missing where two numerals then look
+alike: the home score at 1 and 7, the away score at 3 and 9, the clock in
+tenths while its seconds end in 5, 6, 8 or 9, and the clock in minutes until
+it has counted down from a value that is one numeral, which 15:00 is not. The
+board has a penalty clock on the home side too. It is not in the layout: in
+that recording the board's screen shows as stripes across it, and it did not
+read. A 10-pixel search around the clock's lamps follows the board, which
+swayed 8 pixels either way there. Mark the corners on the cabinet's outer
+edge. [All Seasons Red](#all-seasons-red) has the layout's choices and what
+it reads over the game.
 
 Sharks Ice has two layouts, because its two arenas have boards of one family
 that are not laid out alike. **Sharks Ice** is the board at Sharks Ice San
@@ -540,7 +564,7 @@ scripts/read_scoreboard.py board.png --whole-board --layout configs/scoreboard-l
 
 Each line has schema `hstream-scoreboard-reading-v1`, the layout name,
 `time_ns` and a `fields` object. For example, a game clock reading of 7:43
-has the value `{"display":"7:43","milliseconds":463000}`. All seven bundled layouts read
+has the value `{"display":"7:43","milliseconds":463000}`. All eight bundled layouts read
 final-minute tenths. The Eagles recording shows `43.9` and `22.6`. City
 National also displays `0.0` at zero.
 
@@ -1199,7 +1223,7 @@ is at its whistle, with 0:40 on the game clock.
 
 ## Set up another board
 
-Eagles and City National read home and away scores and shots, period, game clock, and two penalty rows per side. Dublin Iceland reads scores, period, game clock and a penalty clock per side.
+Eagles and City National read home and away scores and shots, period, game clock, and two penalty rows per side. Dublin Iceland reads scores, period, game clock and a penalty clock per side. All Seasons Red reads scores, period, game clock and the away side's penalty clock.
 Use the printed labels to assign teams. A broadcast graphic with a proportional
 font, a dot-matrix text display or a period indicator lamp needs a different
 recognizer.
@@ -1263,7 +1287,13 @@ showed, say why one board reads as it does, and check a stretch's readings.
    plain 1. Take the dead segments from footage that shows several numerals
    in the position, and check that the segment stays dark on every numeral
    that should light it. [What one read gives](#what-one-read-gives) says how
-   such a digit reads.
+   such a digit reads. A segment that lights, but at about half the
+   brightness of its digit's others, is named the same way. The reader takes
+   a segment for lit from half of the brightest and for unlit under 0.44 of
+   it, so such a segment is lit on one frame and unlit on the next, and the
+   digit reads now as its numeral, now as the numeral without the segment: a
+   9 as a 5, a 7 as a 1. Named, it takes no part, whatever it shows.
+   [All Seasons Red](#all-seasons-red) has three.
 
 For each read, the reader rectifies the board, measures the bright strokes and
 dark gaps, and accepts an exact seven-segment pattern with sufficient contrast.
@@ -1867,3 +1897,205 @@ In the 8K GSE stitched recording the locator scored 0.996. At 2:00, 10:00,
 18:00, 30:00 and 41:40 elapsed, the board showed 8:15, 8:23, 8:31, 8:43 and
 8:54. Only those time-of-day digits were lit on the sampled frames. The game
 has no saved layout for that board and no game-clock value was inferred.
+
+### All Seasons Red
+
+`ccmwi-littleton-hawks-1` is 81 minutes at the rink its scoresheet names All
+Seasons Red, filmed in 10 bits at 59.94 frames a second by two cameras. The
+board is in the right camera's picture alone, and a board cut from that
+camera through the calibration stands within a tenth of a pixel of the one
+Program reads. Inside the saved corners it is 651 by 174, which is the
+layout's size. The corners mark the cabinet's outer edge: with the board at
+its place at ten minutes, the black face begins 11 pixels in from the left
+and 8 from the top and ends 7 from the bottom, and on the right it ends 15
+from the edge, behind a rim 6 wide.
+
+The board has a four-digit game clock with a colon and a decimal point under
+the colon, a one-digit period, a score of two digits on each side and one
+penalty clock on each side, in minutes and seconds. It shows no shots and no
+penalty player numbers. In the last minute the clock shows seconds and
+tenths in its first three positions with the decimal point lit, the colon
+dark and the fourth position dark. Its digits are red LEDs behind a black
+perforated screen. The clock, the scores and the period are bright; the
+penalty clocks are dim, about as bright by the camera's light as the screen
+itself.
+
+Two things about the recording shape what was measured. The right camera's
+fourth chapter is not that camera's file: it is the camera's low-resolution
+proxy of the chapter, scaled up. From 1,794 s to 2,371 s the board is a blur
+a few pixels from its place, and nothing was measured there. And the board
+does not stand still inside the corners. By its printed labels it sat 6
+pixels left of and 1 below its place at ten minutes when the recording
+began, moved a few pixels within every stretch, and stood 9 right and 5 up
+for a moment near the end: 8 left to 7 right and 3 up to 4 down of where the
+layout has it. Each display was therefore measured on boards moved onto one
+board first.
+
+Program's reader gave 1,152 boards in ten stretches of 150 to 180 s, one
+about every 1.5 s: the warm-up, each period's last minute and the break
+after it, four of the six goals outside the blurred chapter and four of the
+five penalties the board showed there. It gave 81 more in the blurred
+chapter. A job outside Program gave 142, one every 30 s of the sharp
+chapters, 20 of the blurred chapter, and every frame of seven seconds in
+which the away penalty clock was lit. 48 of Program's boards were read by
+eye beside the reader's own read: they agree, with the reader's two values
+wherever a weak segment leaves two.
+
+Each display has one digit size and one pitch: four clock digits of 30 by 66
+at a pitch of 38, the third 53 after the second; two score digits of 33 by 65
+per side, 47 apart; a period digit of 26 by 50; three penalty digits of 21 by
+48, the two of the seconds 25 apart and the minutes 40 left of the first.
+The clock's lamps are 7 by 8, one above the other: the colon's two and the
+decimal point, 12 below the colon's lower lamp. The boxes are narrower than
+the digits, which are 34 wide on the clock and 23 on the penalty clock: at
+these pitches a box as wide as its digit reaches the next digit's glow when
+it stands a pixel or two off. With clock boxes of 34, one board of the 1,152
+read 4:38 for 4:39 with its boxes two pixels left and up, a 9 caught turning
+into an 8; with boxes of 30 none read another value two pixels any way.
+
+The game showed every numeral in the clock's last two positions and 1 to 5
+and dark in its first. Its second showed every numeral too, as far as its
+weak segment tells them apart. The home score went from 0 to 4, the away
+score from 0 to 3, the period from 0 before the game to 3. The away penalty
+clock showed 0 and 1 in its minutes, 0 to 5 in its tens and every numeral in
+its ones. Neither score reached 10, so neither tens digit was seen lit, and
+the black screen shows nothing of an unlit digit. The two scores mirror each
+other about the middle of the cabinet, which the clock's digits, the labels
+and the cabinet's edges put between 323.5 and 326.5: that puts a tens digit
+46 to 52 left of its ones, and each pair then stands under the middle of its
+label, to 2 pixels. The tens box is 47 left of the ones. The ones digit of
+each board was pasted into it: a 1, a 2 and a 4 at home on 120, 18 and 120
+boards, a 1, a 2 and a 3 away on 119, 7 and 111. Each read on every board
+from 6 pixels left of the box to 5 right of it and nowhere as another value,
+so the box holds a tens digit that stands 42 to 53 from the ones. The home 1
+and the away 3 were pasted with the ones digit's weak segment not named, so
+that the digit copied is one value. A home 3, which carries its weak bar
+into a box that names none, read on half of 119 boards and on none wrong.
+
+Four choices in the layout come from this board.
+
+- **Three weak segments are named dead.** The upper right of the clock's
+  second digit, the top bar of the home score and the upper left of the away
+  score light at a fraction of their digits' other segments. On the boards
+  whose numeral lights it, as a share of the digit's brightest other
+  segment: the home bar 0.36 to 0.72, half of the 525 boards under 0.51;
+  the away stroke 0.37 to 0.58 on 218 boards, half under 0.47; the clock's
+  stroke 0.12 to 0.44 on 808, half under 0.29. Unlit, the home bar and the
+  away stroke measured at most 0.06. The reader takes a segment for lit from
+  0.50 and for unlit up to 0.44, so the first two change from board to
+  board and the third always reads unlit. With none of the three named, the
+  clock read another value on 65 of the 1,061 boards whose value is known,
+  5:59 for 9:59 and so on, and nothing on 772; the away score read nothing
+  on 157 boards, a 0 each time, and the home score on 103, a 3 or a 0. By
+  the camera's light the scores read on all but 46 boards and the clock was
+  still wrong on 58. Named, each digit is read by its other segments: no
+  board read another value, and one read is left between two values where
+  two numerals differ in the named segment alone. That is 5 and 9, and 6 and
+  8, in the clock's second position; 1 and 7 in the home score; 3 and 9 in
+  the away score. [What is published](#what-is-published) says what becomes
+  of such a read: a clock in minutes and seconds follows it down from a
+  value that is one numeral, and a number or a clock in tenths publishes
+  nothing.
+- **`illumination: "red"`.** The stills read alike in both lights: by red
+  light the clock on 5 boards more, by the camera's the penalty clock on 11
+  more. The frames decide. With its boxes one pixel right, the penalty clock
+  read 0:05 on 6 of 60 consecutive frames of a standing 0:06 by the camera's
+  light. By red light it read no other value on any of the 420 frames with
+  its boxes from 2 pixels left to 2 right, and 2 up or down.
+- **`clock_registration_radius: 10`.** The board moved up to 8 pixels from
+  its place. With a radius of 8 to 10 the lamps were found on all 1,152
+  boards, on 1,151 of them where the printed labels put the board and on one
+  4 pixels up, a board whose upper lamp is half lit; that board reads right.
+  From 11 on the lamps are not found on 2 boards, at 12 on 4, at 14 on 7 and
+  at 16 on 11, all but one of them in tenths. On one, with the board 5
+  pixels left of its place, a spot on the tenths digit's left stroke, 17
+  pixels right of the decimal point and 14 above it, scores within an eighth
+  of the lamp once a radius of 12 reaches it, and a lamp without that lead is
+  not followed.
+- **One penalty clock.** The home penalty clock is not in the layout. In
+  this recording the black screen shows as stripes across the left end of
+  the board, and with the away row's boxes at its own colon the home row
+  read one of the 210 boards it was lit on right and three as another value.
+  The away row's boxes are 21 wide. Two pixels narrower they read more, 294
+  of the 420 frames against 243, and took a standing 0:06 for 0:05 on 11 of
+  60 frames, which Program then published twice for a tenth of a second. As
+  they are, no frame and no still read another value from 2 pixels left to 2
+  right of the row's colon, but for two boards caught at a change: 0:38 as
+  0:40 turned to 0:39, and 0:09 as 0:05 turned to 0:04.
+
+Program read the whole recording on an RTX 5090 at ten readings a second:
+48,400 readings in 1,778 s. There is no second reading of the board to
+compare them with. Each was held to what a board can show and to the
+scoresheet: the clock never rose but where it was set, and never fell faster
+than the time between two readings; a score and the period took each value
+once, in order; the away penalty clock was the game clock less the
+scoresheet's time out wherever both read, within a second, and fell with
+time where the game clock did not read.
+
+| Field | Read | Wrong | Not read: two numerals alike | Not read: blurred chapter | Not read: other |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Game clock, minutes and seconds | 34,592 | 4 | 4,014 | 5,762 | 10 |
+| Game clock, tenths | 2,835 | 0 | 1,187 | | 0 |
+| Home score | 31,324 | 0 | 11,549 | 5,527 | 0 |
+| Away score | 44,146 | 0 | 1,668 | 2,586 | 0 |
+| Period | 42,675 | 0 | | 5,725 | 0 |
+| Away penalty clock, lit | 3,234 | 0 | | | 1,121 |
+
+The four wrong readings are one value, 7:11 for 0.4 s at 2,257.5 s, in the
+blurred chapter, where the board shows about 9:11 as a red blot. Named dead,
+the second digit's upper right stroke is not asked for, and a blot with a
+top and a lower right is a 7. The other values of those 577 s are right:
+the away score on 3,182 readings, the home score on 241, the period on 43,
+and the clock's 13:58 on the chapter's first two.
+
+The clock in minutes and seconds was not read on 4,014 readings for its
+weak segment. 2,906 are 15:00 standing before the game and through the two
+breaks, which one read cannot tell from 19:00: the clock is read again from
+14:59. 1,108 are the 111 s after the blurred chapter, in which the clock
+stood at 8:16 and ran to 8:00: nothing had been read to count down from,
+and it is read again from 7:59. Everywhere else the clock was read through
+its 9, 8, 6 and 5 minutes: all four in periods 1 and 3, the 6 and the 5 in
+period 2. The 10 others are four runs of at most half a second, two as the
+seconds changed and two of one reading. In tenths the clock was not read on
+1,187 of 4,022 readings: the four seconds in every ten whose last digit is
+5, 6, 8 or 9, and 26 s for which the clock stood at 9.1 before the end of
+period 1.
+
+The home score was not read while it was 1, from the goal at 608 s to the
+next at 1,763 s, and the away score not while it was 3, from 4,673 s to the
+end. The home score went from 0 to 2 in the readings. The scoresheet has the
+game's seven goals. Outside the blurred chapter each score changed while the
+clock read the sheet's time for it, at 14:08, 12:16, 4:46, 5:13 and 1:26, and
+the first, which the sheet has at 10:18, with the clock standing at 10:10.
+
+The away penalty clock was lit for two of the sheet's visitor penalties
+outside the blurred chapter. It was first read as 1:30 beside 47.1 and beside
+7:08, the sheet's times in, and read on 3,234 of the 4,355 readings it was
+lit for, last as 0:01 and as 0:04. Dark, it was read on one reading of
+38,277, its last value a tenth of a second after it went dark. The third
+visitor penalty ran inside the blurred chapter and was not read, and the
+sheet's fourth is one of two coincident penalties, which the board did not
+show. The readings rose where a clock in tenths stopped, twice, by one tenth
+(see [What stays unknown](#what-stays-unknown)).
+
+At three readings a second, the shipped rate, Program read the recording
+again: 14,520 readings. The game clock was read on 11,222 and wrong on one,
+the same 7:11. It was not read on 1,205 in minutes and seconds for its weak
+segment, 872 at 15:00 and 333 after the blurred chapter, on 357 in tenths, on
+1,729 in the blurred chapter and on 7 others. The home score was read on
+9,394 and not on 3,465 while it was 1, the away score on 13,244 and not on
+500 while it was 3, the period on 12,802, and the away penalty clock on 958
+of the 1,306 readings it was lit for and on none while dark. No score, period
+or penalty reading was wrong.
+
+With the digit boxes moved two pixels in each of eight directions against
+the lamps, the 1,152 boards gave 9,216 reads of each field. No score, period
+or game clock read another value: the game clock was lost on 54 and read on
+11 that it did not read in place. The away penalty clock, moved against its
+own colon, read another value once, on the board caught as 0:05 turned to
+0:04.
+
+Not checked: a score of 10 or more, a home score of 5 or more and an away
+score of 4 or more, overtime, a penalty of two minutes or more, the home
+penalty clock, a second game at this rink with corners of its own, and the
+AMD runner, which reads through the same kernel.
