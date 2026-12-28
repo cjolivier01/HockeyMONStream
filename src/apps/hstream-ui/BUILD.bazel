@@ -2167,6 +2167,15 @@ cc_library(
     deps = ["@gstreamer"],
 )
 
+# CPU-only: stand-in elements hold an end of stream, then a frame, in a paused renderer.
+cc_test(
+    name = "source_camera_decoder_restart_test",
+    srcs = ["SourceCameraDecoderRestartTest.cpp"],
+    copts = COMMON_COPTS,
+    target_compatible_with = QT_UI_COMPATIBILITY,
+    deps = [":source_camera_decoder_restart", "@gstreamer"],
+)
+
 cc_library(
     name = "source_camera_player",
     defines = select({"//:use_hip": ["HSTREAM_USE_HIP"], "//conditions:default": []}),
