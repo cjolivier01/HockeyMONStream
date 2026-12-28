@@ -129,7 +129,28 @@ void TestTheBin() {
   Expect(
       sinks[1].render_config.type == NV_DS_SINK_FAKE && sinks[1].render_config.sync == 0,
       "the sink's render settings take its type and its sync");
+  // The builder keeps no reference of its own: the pads it looked at while it made the bin (the ones its
+  // two ghost pads stand for, and the sink's, where its probe is) go when the bin goes, and the bin with them.
+  gpointer watched[4] = {bin.bin, nullptr, nullptr, nullptr};
+  GstElement* const looked_at[3] = {bin.queue, branch.queue, branch.sink};
+  for (int pad = 0; pad < 3; ++pad) {
+    if (!looked_at[pad])
+      continue;
+    watched[pad + 1] = gst_element_get_static_pad(looked_at[pad], "sink");
+    Expect(watched[pad + 1] != nullptr, "an element of the bin has its sink pad");
+    if (watched[pad + 1])
+      gst_object_unref(watched[pad + 1]);
+  }
+  for (gpointer& object : watched)
+    if (object)
+      g_object_add_weak_pointer(G_OBJECT(object), &object);
   gst_object_unref(bin.bin);
+  Expect(
+      !watched[0] && !watched[1] && !watched[2] && !watched[3],
+      "the bin and the three pads its builder looked at are gone with the last reference");
+  for (gpointer& object : watched)
+    if (object)
+      g_object_remove_weak_pointer(G_OBJECT(object), &object);
 
   // The configuration's `sync` and `qos` reach the sink.
   sinks = Sinks();
@@ -196,7 +217,13 @@ void TestRefused() {
     gst_object_unref(gst_object_ref_sink(bin.bin));
 
   // A GStreamer without one of the three elements the bin is made of: no bin, one status, and the place
-  // for the bin as it was. The registry gets its factory back.
+  // for the bin as it was. The registry gets its factory back. Nothing is asked of an element that was not
+  // made: GLib would say so, and what it says while the bin is refused is counted.
+  int complaints = 0;
+  const GLogFunc counted = [](const gchar*, GLogLevelFlags level, const gchar*, gpointer count) {
+    if (level & (G_LOG_LEVEL_CRITICAL | G_LOG_LEVEL_WARNING | G_LOG_LEVEL_ERROR))
+      ++*static_cast<int*>(count);
+  };
   GstRegistry* registry = gst_registry_get();
   for (const char* missing : {"fakesink", "queue", "tee"}) {
     GstPluginFeature* factory = gst_registry_lookup_feature(registry, missing);
@@ -207,7 +234,12 @@ void TestRefused() {
     NvDsSinkBin none{}, place{};
     auto sinks = Sinks();
     std::string said;
+    complaints = 0;
+    const GLogFunc before = g_log_set_default_handler(counted, &complaints);
     said = Said([&] { made = MakeFakeSinks(sinks.size(), sinks.data(), &place, 0); });
+    g_log_set_default_handler(before, nullptr);
+    Expect(
+        complaints == 0, std::string("without ") + missing + ": GLib has no complaint: " + std::to_string(complaints));
     Expect(
         absl::IsInternal(made) && made.message() == "Could not make the sinks' bin for a sink that discards",
         std::string("without ") + missing + ": " + made.ToString());

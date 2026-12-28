@@ -420,6 +420,25 @@ void ModelPreparation(const fs::path& games) {
             " is there after the launch is prepared, from this build's file: " + (file ? *file : "no factory"));
   }
   Expect(hm::application::amd::models::LoadGraphPlugins().ok(), "asked again, the step loads nothing more");
+  // A registry that has lost the converter's factory: the step fails in its own words, which name the
+  // plugin's file, what is wrong with it and the function that asked. With the factory back it passes.
+  if (GstPluginFeature* converter = gst_registry_lookup_feature(gst_registry_get(), "dsxvideoconvert")) {
+    gst_registry_remove_feature(gst_registry_get(), converter);
+    const absl::Status lost = hm::application::amd::models::LoadGraphPlugins();
+    const std::string words(lost.message());
+    const std::string begins = "The graph's plugins could not be loaded: /";
+    const std::string ends =
+        "/libgstdsxvideoconvert.so does not own the active dsxvideoconvert factory (hm::application::PrepareModels)";
+    Expect(
+        absl::IsFailedPrecondition(lost) && words.rfind(begins, 0) == 0 && words.size() > ends.size() &&
+            words.compare(words.size() - ends.size(), ends.size(), ends) == 0,
+        "without the converter's factory the step fails in its own words: " + lost.ToString());
+    gst_registry_add_feature(gst_registry_get(), converter);
+    gst_object_unref(converter);
+    Expect(hm::application::amd::models::LoadGraphPlugins().ok(), "with the factory back the step passes again");
+  } else {
+    Expect(false, "the converter's factory is in the registry once a launch is prepared");
+  }
   Expect(
       announced == std::vector<std::string>{"Preparing MIGraphX models and compiled programs"},
       "its first line begins the stage, once");
