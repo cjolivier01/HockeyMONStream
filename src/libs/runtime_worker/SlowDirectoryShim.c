@@ -13,10 +13,20 @@
 //                                     only if its full path matches PATH
 //   HSTREAM_ASKED_LOG=FILE            every question that asks for a file's
 //                                     times (fstatat, or statx with them in
-//                                     its mask) appends the name it was asked
-//                                     about and a newline to FILE: that is the
-//                                     question an NFS client answers only
-//                                     after writing the file out
+//                                     its mask and without
+//                                     AT_STATX_DONT_SYNC) appends the name it
+//                                     was asked about and a newline to FILE:
+//                                     that is the question an NFS client
+//                                     answers only after writing the file out
+//   HSTREAM_ASKED_BENEATH=DIRECTORY   every name a read of DIRECTORY, or of a
+//                                     directory beneath it, returns is
+//                                     appended to FILE as "read:NAME", so that
+//                                     a pass can be told from the next. Only
+//                                     there: every process that inherits the
+//                                     preload reads directories, the process
+//                                     guard its /proc among them, and a note
+//                                     for each of those names made a
+//                                     retirement late
 #define _GNU_SOURCE
 #include <dirent.h>
 #include <dlfcn.h>
@@ -63,17 +73,42 @@ static int before_directory_call(int directory, int opening) {
   return 0;
 }
 
-static void note_asked(const char* name) {
+static void note(const char* prefix, const char* name) {
   const int saved = errno;
   const char* log = getenv("HSTREAM_ASKED_LOG");
   if (log && *log && name) {
     const int out = open(log, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0600);
     if (out >= 0) {
-      char line[4098];
-      const int length = snprintf(line, sizeof(line), "%.4095s\n", name);
+      char line[4112];
+      const int length = snprintf(line, sizeof(line), "%s%.4095s\n", prefix, name);
       if (length > 0 && write(out, line, (size_t)length) < 0) {
       }
       close(out);
+    }
+  }
+  errno = saved;
+}
+
+static void note_asked(const char* name) {
+  note("", name);
+}
+
+// Notes a name that a read of a directory returned, when the directory is the
+// one HSTREAM_ASKED_BENEATH names or one beneath it. The caller's errno is
+// left as it was.
+static void note_read(DIR* directory, const char* name) {
+  const int saved = errno;
+  const char* beneath = getenv("HSTREAM_ASKED_BENEATH");
+  char link[64];
+  char path[4096];
+  if (beneath && *beneath) {
+    snprintf(link, sizeof(link), "/proc/self/fd/%d", dirfd(directory));
+    const ssize_t length = readlink(link, path, sizeof(path) - 1);
+    const size_t prefix = strlen(beneath);
+    if (length > 0) {
+      path[length] = '\0';
+      if (strncmp(path, beneath, prefix) == 0 && (path[prefix] == '\0' || path[prefix] == '/'))
+        note("read:", name);
     }
   }
   errno = saved;
@@ -90,21 +125,33 @@ struct dirent* readdir(DIR* directory) {
   static struct dirent* (*real)(DIR*);
   if (!real)
     real = (struct dirent * (*)(DIR*)) dlsym(RTLD_NEXT, "readdir");
-  return before_directory_call(dirfd(directory), 0) == 0 ? real(directory) : NULL;
+  if (before_directory_call(dirfd(directory), 0) != 0)
+    return NULL;
+  struct dirent* entry = real(directory);
+  if (entry)
+    note_read(directory, entry->d_name);
+  return entry;
 }
 
 struct dirent64* readdir64(DIR* directory) {
   static struct dirent64* (*real)(DIR*);
   if (!real)
     real = (struct dirent64 * (*)(DIR*)) dlsym(RTLD_NEXT, "readdir64");
-  return before_directory_call(dirfd(directory), 0) == 0 ? real(directory) : NULL;
+  if (before_directory_call(dirfd(directory), 0) != 0)
+    return NULL;
+  struct dirent64* entry = real(directory);
+  if (entry)
+    note_read(directory, entry->d_name);
+  return entry;
 }
 
 int statx(int directory, const char* restrict path, int flags, unsigned int mask, struct statx* restrict result) {
   static int (*real)(int, const char*, int, unsigned int, struct statx*);
   if (!real)
     real = (int (*)(int, const char*, int, unsigned int, struct statx*))dlsym(RTLD_NEXT, "statx");
-  if (mask & (STATX_MTIME | STATX_CTIME))
+  // A statx that tells the client not to synchronize is answered from what
+  // the client holds and writes nothing out: not the question noted here.
+  if ((mask & (STATX_MTIME | STATX_CTIME)) && !(flags & AT_STATX_DONT_SYNC))
     note_asked(path);
   return real(directory, path, flags, mask, result);
 }
