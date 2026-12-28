@@ -7,6 +7,14 @@
 // read and no GPU is asked. Given `--game ID [OPTION...]` and the environment of a launch, the comparison
 // is made on that game instead: a private copy of a real one, on a host that has it.
 //
+// Two things stand between the start-up's document and the one the loader returns. An account that has no
+// preferences yet: the loader makes the first-run file and the start-up does not, and the row of that
+// account says by what the two then differ. And the one step of the loader's that writes into the
+// document it resolved, the play tracker's edge angles (ProgramTrackerEdgeAngles.h): for a game leveled
+// under the NONA backend the loader's own `rink.camera.fixed_edge_rotation_angle` is nought once it
+// returns, whatever it resolved. So the two documents are compared after that step, which is applied to
+// the start-up's as well (Compared); given `--game`, the test says of which value the comparison was.
+//
 // The settings a playback line may not name are held to the lists the calibration's own code keeps: the
 // members of the calibration's claim, which the stitching library writes for this test; and, read from the
 // two sources' text, which the test is given, the solve's inputs and the view's keys of the request to
@@ -33,9 +41,11 @@
 #include <vector>
 
 #include "hstream/src/libs/common/BaselineConfig.h"
+#include "hstream/src/libs/common/ConfigPath.h"
 #include "hstream/src/libs/program/ProgramArchiveConfig.h"
 #include "hstream/src/libs/program/ProgramLaunchConfig.h"
 #include "hstream/src/libs/program/ProgramOutputConfig.h"
+#include "hstream/src/libs/program/ProgramTrackerEdgeAngles.h"
 #include "hstream/src/libs/stitching/CanvasConstraintCheck.h"
 #include "hstream/src/libs/stitching/ConfigureStitchingCore.h"
 #include "hstream/src/libs/stitching/GameConfig.h"
@@ -49,6 +59,9 @@ using hm::program::LaunchStages;
 
 int failures = 0;
 int checked = 0;
+// Of the last two configurations Compared held to each other: the leaf the loader's angle step writes, as
+// the start-up resolved it and as it stands in both documents after that step. Empty where none were.
+std::string compared_after;
 
 void Expect(bool condition, const std::string& what) {
   ++checked;
@@ -116,6 +129,15 @@ std::string Said(const std::optional<std::string>& refused) {
 // first and may write nothing below `watched`. Where the loader chooses to play Program, the two
 // configurations are the same; where it chooses to calibrate first, the start-up says so too. Returns
 // what the start-up says of the launch: nothing where the one application plays it.
+//
+// The two configurations are compared at one point: after the loader's angle step. The loader returns its
+// document once it has resolved the play tracker's edge angles, and that step writes. It assigns the
+// canonical angle's node into its copy of the play tracker's section, which in yaml-cpp makes the two
+// one node; for a game leveled under the NONA backend it then sets the section's angles to nought, and
+// `rink.camera.fixed_edge_rotation_angle` of the document it was given with them. The start-up resolves
+// that step for nobody and decides nothing by that leaf, so its document keeps what was resolved. The
+// step is applied to it here, by the loader's own function, before the two are compared: whatever the
+// step writes, it writes into both.
 std::optional<std::string> Compared(
     const std::string& game,
     const fs::path& application,
@@ -156,9 +178,20 @@ std::optional<std::string> Compared(
           " and the start-up says: " + (refused ? *refused : "it plays"));
   Expect(mine->game == loaders->game, what + ": the game's directory");
   Expect(YAML::Dump(mine->saved) == YAML::Dump(loaders->saved_game), what + ": the saved settings as they were read");
+  compared_after.clear();
   if (!calibrates) {
+    const auto angle = [&] {
+      const auto leaf = hm::get_node(mine->configuration.values, "rink.camera.fixed_edge_rotation_angle");
+      return leaf ? YAML::Dump(*leaf) : std::string("not there");
+    };
+    const std::string resolved = angle();
+    const auto baseline = hm::baseline_config::load();
+    const bool stepped =
+        baseline.ok() && hm::program::ResolveProgramTrackerEdgeAngles(mine->configuration, baseline->values).ok();
+    compared_after = "rink.camera.fixed_edge_rotation_angle was " + resolved + " as the start-up resolved it and is " +
+        angle() + " after that step";
     Expect(
-        YAML::Dump(mine->configuration.values) == YAML::Dump(loaders->configuration.values),
+        stepped && YAML::Dump(mine->configuration.values) == YAML::Dump(loaders->configuration.values),
         what + ": the resolved configuration is the loader's");
     bool layers = mine->configuration.layers.size() == loaders->configuration.layers.size();
     for (size_t index = 0; layers && index < mine->configuration.layers.size(); ++index)
@@ -225,6 +258,11 @@ int OnAGame(const std::string& game, const std::vector<std::string>& options) {
   // The game's own state, and its directory's entries: a file of more than 64 MiB by its size and time.
   const auto said =
       Compared(game, *root / "ds_hockey_app_config.yaml", options, {}, resolved->game, 64ull << 20, "the game " + game);
+  std::cout << "the game " << game << ": "
+            << (compared_after.empty()
+                    ? std::string("the two configurations were not compared: the loader does not play Program")
+                    : "the two configurations were compared after the loader's angle step: " + compared_after)
+            << std::endl;
   std::cout << "the start-up says of the launch: " << Said(said) << std::endl;
   std::cout << checked << " checks, " << failures << " failed" << std::endl;
   return failures == 0 ? 0 : 1;
@@ -324,6 +362,23 @@ int main(int argc, char** argv) {
   compared("a calibrated game");
   const auto plays = compared("a calibrated game, asked again");
   Expect(!plays, "the one application plays Program of a calibrated game: " + Said(plays));
+
+  // A game leveled under the NONA backend, as a real game is once its rink was leveled: its saved framing
+  // turns the panorama about two axes. The loader plays Program of it, and its angle step writes the
+  // canonical edge angle of the document it returns (Compared). The two documents are the same after that
+  // step; the start-up's as it was resolved is not the loader's as it is returned.
+  {
+    YAML::Node leveled = YAML::Clone(saved);
+    leveled["stitching"]["mapping_backend"] = "nona";
+    leveled["stitching"]["projection_framing"]["rotation_degrees"] = YAML::Load("[0, -33.968, 4.298]");
+    Write(settings, leveled);
+    const auto said = compared("a game leveled under NONA");
+    Expect(!said, "the one application plays Program of a game leveled under NONA: " + Said(said));
+    Expect(
+        !compared_after.empty(),
+        "and its two configurations were compared after the loader's angle step: " + compared_after);
+    Write(settings, saved);
+  }
 
   // The launch's options and its overlay are layers of the loader's, in the loader's order.
   const fs::path overlay = root / "run,settings=1.yaml";

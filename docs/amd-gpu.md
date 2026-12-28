@@ -1126,10 +1126,16 @@ The element also accepts BGR10A2, the high-bit stitcher's blue-first output,
 on its sink alone. Its one output for that input is RGBA, by the same
 packing with red and blue in each other's place, as the SDK converts it.
 The NVIDIA application uses its converter this way on the Program path when
-the stitcher feeds a ten-bit stitched archive.
+the stitcher feeds a ten-bit stitched archive. For that one input the caps
+need name no colorimetry: the stitcher's name none on this backend, each
+frame carries its colour, and the application's builder puts nothing between
+the stitcher and the converter that could name one. Caps of it that do name
+a colorimetry are held to the rule like any other, and the pool bound is
+still the caller's to give.
 The SDK-compatible pool labels packed 10-bit surfaces 709 even
 when the caps carry other primaries. A downstream consumer of this element
-needs the caps to recover the complete colorimetry.
+needs the caps to recover the complete colorimetry; behind the stitcher,
+whose caps name none, it has the colour each frame carries.
 
 `//src/gst-plugins/gst-dsxvideoconvert/hip:packed_resample_test` loads the
 selected backend's actual module and checks both depths, partial batches,
@@ -4082,8 +4088,13 @@ An archive run with the layout editor available warns at launch too, since
 the editor can enable the first reader during playback. Collecting the readings and publishing the file
 is the NVIDIA application's code, so its AMD half is the one application's:
 unit 26 of `docs/gpu-backend-one-application-plan.md`, which also has its row
-at the cutover's gate. What reads a timeline, `scoreboard/GameTimeline` and
-`hstream-game-events`, builds for both backends.
+at the cutover's gate. With that unit the one application, `hstream-cli-one`,
+keeps the timeline on AMD: a managed run of it on a game with saved corners
+and a layout publishes `<game-id>_scoreboard-N.jsonl`, holding the readings
+its `HSTREAM_SCOREBOARD_READING` records show. The launcher, which is what a
+ROCm build ships, is as this paragraph describes it. What reads a timeline,
+`scoreboard/GameTimeline` and `hstream-game-events`, builds for both
+backends.
 
 ### The look-ahead camera on AMD
 
