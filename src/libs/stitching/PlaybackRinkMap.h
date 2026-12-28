@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <filesystem>
 #include <functional>
 #include <memory>
@@ -45,6 +46,20 @@ absl::StatusOr<std::string> RinkMapCalibrationRevision(const std::filesystem::pa
 // then prepares the output-projection grid with the installed Hugin tool.
 absl::StatusOr<std::shared_ptr<const PlaybackRinkMap>> LoadPlaybackRinkMap(
     const std::filesystem::path& directory,
+    const std::function<bool()>& cancelled = {});
+
+// The same, for a playback that is about to start and can wait a moment. The
+// load asks for the game's admission and the calibration's locks without
+// waiting, and answers "unavailable" while somebody else holds one: the
+// pipeline's own look at the game's operation record, which holds the shared
+// admission for the length of its file calls every 0.4 s while a stage's loop
+// runs, or a transaction of the desktop or of another job. This asks again
+// every 20 ms while that is the answer, until `patience` has passed, and
+// returns the last answer. Any other answer, a map that is missing, partial or
+// stale among them, is returned at once.
+absl::StatusOr<std::shared_ptr<const PlaybackRinkMap>> LoadPlaybackRinkMapWhenFree(
+    const std::filesystem::path& directory,
+    std::chrono::milliseconds patience,
     const std::function<bool()>& cancelled = {});
 
 // Runs the same playback checks under an advisory snapshot. A deferred journal
