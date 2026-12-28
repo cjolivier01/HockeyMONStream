@@ -242,6 +242,29 @@ void TestTurnedDown(const fs::path& scratch) {
   Expect(
       absl::IsInvalidArgument(opened.status()) && opened.status().message().find(name("program") + ": ") == 0,
       "an element no output reads: " + opened.status().ToString());
+  // The stitched archive's opener: a Program archive's settings, a stitched archive that is not HEVC, and
+  // a panorama that is no picture, which the launcher's fit refuses before it asks a device.
+  opened = OpenStitchedArchive(
+      Settings(ArchiveRoute::kProgram, "x"), file(), device, Clock(), std::nullopt, {384, 192}, 10, {});
+  Expect(
+      absl::IsInvalidArgument(opened.status()) &&
+          opened.status().message() ==
+              name("program") + ": the stitched archive's output writes the stitched archive, as HEVC",
+      "a Program archive is not the stitched archive's output: " + opened.status().ToString());
+  auto eight = Settings(ArchiveRoute::kStitched, "x");
+  eight.hevc = false;
+  opened = OpenStitchedArchive(eight, file(), device, Clock(), std::nullopt, {384, 192}, 10, {});
+  Expect(
+      absl::IsInvalidArgument(opened.status()) &&
+          opened.status().message() ==
+              name("stitched") + ": the stitched archive's output writes the stitched archive, as HEVC",
+      "a stitched archive that is not HEVC: " + opened.status().ToString());
+  opened = OpenStitchedArchive(
+      Settings(ArchiveRoute::kStitched, "x"), file(), device, Clock(), std::nullopt, {384, 1}, 10, {});
+  Expect(
+      absl::IsInvalidArgument(opened.status()) &&
+          opened.status().message() == name("stitched") + ": Stitched HEVC requires a positive canvas and NV12 or P010",
+      "a panorama that is no picture, in the launcher's words with the archive's name: " + opened.status().ToString());
   // Each refusal let its file go: closed, and left where it stood, empty.
   bool left = true;
   for (int at = 1; at <= number; ++at) {

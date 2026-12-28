@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <memory>
 #include <optional>
+#include <utility>
 #include <vector>
 
 #include "absl/status/statusor.h"
@@ -13,10 +14,10 @@
 #include "src/apps/hstream-cli/amd_sides/ArchiveSinks.h"
 #include "src/apps/hstream-cli/amd_sides/AudioRoute.h"
 
-// The outputs of an AMD launch's Program archives: the AMD launcher's own (program/VaProgramBridge.h,
-// VaProgramSink.h), behind the sinks' bin (ArchiveSinks.h). Each converts the pictures of its branch to its
-// encoder's surface on a thread of its own, encodes them on the device, reads the recorded track of one
-// camera beside them, and writes MP4.
+// The outputs of an AMD launch's archives: the AMD launcher's own (program/VaProgramBridge.h,
+// VaStitchedArchiveBranch.h, VaProgramSink.h), behind the sinks' bin (ArchiveSinks.h). Each converts the
+// pictures of its branch to its encoder's surface on a thread of its own, encodes them on the device, reads
+// the recorded track of one camera beside them, and writes MP4.
 //
 // What is the application's here and not the launcher's is where the bytes go. The application names each
 // archive's file before any graph is made, and where a run's supervisor publishes the archives, the
@@ -107,6 +108,20 @@ absl::StatusOr<std::unique_ptr<ArchiveOutput>> OpenProgramArchive(
     const ArchiveClock& clock,
     const std::optional<ArchiveSound>& sound,
     GstElement* handoff,
+    ArchivePictureTaken taken);
+
+// Opens the output of the stitched archive, for a panorama of `panorama`'s width and height. It brings the
+// element that takes the panorama (ArchiveOutput::Element), which keeps `pending_events` serialized events
+// for its output. The launcher's branch fits the panorama to its encoder itself: settings whose size is
+// not that fit were made for another panorama, and are refused.
+absl::StatusOr<std::unique_ptr<ArchiveOutput>> OpenStitchedArchive(
+    const ArchiveSettings& settings,
+    ArchiveFile file,
+    const ArchiveDevice& device,
+    const ArchiveClock& clock,
+    const std::optional<ArchiveSound>& sound,
+    std::pair<int, int> panorama,
+    guint pending_events,
     ArchivePictureTaken taken);
 
 } // namespace hm::application::amd

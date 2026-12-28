@@ -15,6 +15,7 @@
 #include "hstream/src/libs/media/Mp4VideoTrack.h"
 #include "hstream/src/libs/program/VaProgramBridge.h"
 #include "hstream/src/libs/program/VaSinkConversion.h"
+#include "hstream/src/libs/program/VaStitchedArchiveBranch.h"
 
 namespace hm::application::amd {
 namespace {
@@ -33,7 +34,8 @@ absl::Status Of(const std::string& name, const absl::Status& status) {
   return status.ok() ? status : absl::Status(status.code(), name + ": " + std::string(status.message()));
 }
 
-// One of the launcher's outputs with the file it writes into.
+// One of the launcher's outputs with the file it writes into: a Program archive's bridge, or the stitched
+// archive's branch, which has a bridge of its own behind the element it brings.
 class Output : public ArchiveOutput {
  public:
   Output(const ArchiveSettings& settings, ArchiveFile file, GstClockTime timeout)
@@ -56,11 +58,14 @@ class Output : public ArchiveOutput {
   void Take(std::unique_ptr<program::VaProgramBridge> bridge) {
     bridge_ = std::move(bridge);
   }
+  void Take(std::unique_ptr<program::VaStitchedArchiveBranch> branch) {
+    branch_ = std::move(branch);
+  }
 
   absl::Status Finish() override {
     // The encoder has drained, the trailer and the sound's edit are written, and the output's own
     // descriptor is closed, when this returns.
-    const absl::Status drained = bridge_->Wait();
+    const absl::Status drained = Bridge().Wait();
     if (!drained.ok())
       return Of(name_, drained);
     // Read back through the descriptor the file was opened with: the pictures the output took, in the
@@ -82,7 +87,10 @@ class Output : public ArchiveOutput {
   }
   void Cancel() override {
     cancelled_.store(true, std::memory_order_release);
-    bridge_->Cancel();
+    Bridge().Cancel();
+  }
+  GstElement* Element() override {
+    return branch_ ? branch_->element() : nullptr;
   }
 
  private:
@@ -93,9 +101,13 @@ class Output : public ArchiveOutput {
   ArchiveFile file_;
   std::atomic<uint64_t> pictures_{0};
   std::atomic<bool> cancelled_{false};
-  // Last, so that it goes first: the launcher's output ends its thread, which counts into this object,
+  program::VaProgramBridge& Bridge() {
+    return branch_ ? branch_->bridge() : *bridge_;
+  }
+  // Last, so that they go first: the launcher's output ends its thread, which counts into this object,
   // before anything else of it goes.
   std::unique_ptr<program::VaProgramBridge> bridge_;
+  std::unique_ptr<program::VaStitchedArchiveBranch> branch_;
 };
 
 // What the launcher's output is made with.
@@ -234,6 +246,47 @@ absl::StatusOr<std::unique_ptr<ArchiveOutput>> OpenProgramArchive(
   if (!bridge.ok())
     return Of(name, bridge.status());
   output->Take(std::move(*bridge));
+  return std::unique_ptr<ArchiveOutput>(std::move(output));
+}
+
+absl::StatusOr<std::unique_ptr<ArchiveOutput>> OpenStitchedArchive(
+    const ArchiveSettings& settings,
+    ArchiveFile file,
+    const ArchiveDevice& device,
+    const ArchiveClock& clock,
+    const std::optional<ArchiveSound>& sound,
+    std::pair<int, int> panorama,
+    guint pending_events,
+    ArchivePictureTaken taken) {
+  const std::string name = Name(settings, file.path());
+  if (settings.route != ArchiveRoute::kStitched || !settings.hevc)
+    return absl::InvalidArgumentError(name + ": the stitched archive's output writes the stitched archive, as HEVC");
+  // The branch fits the panorama to the encoder itself: the settings have to be of that very fit, or
+  // their bitrate was made for another picture.
+  const auto fit = program::VaStitchedArchiveBranch::OutputSize(
+      device.device, GST_VIDEO_FORMAT_P010_10LE, panorama.first, panorama.second);
+  if (!fit.ok())
+    return Of(name, fit.status());
+  if (fit->first != settings.width || fit->second != settings.height)
+    return absl::FailedPreconditionError(
+        name + " was made for " + Size(settings.width, settings.height) + ", and a panorama of " +
+        Size(panorama.first, panorama.second) + " is " + Size(fit->first, fit->second) + " as its encoder takes it");
+  // The branch is told the panorama as it is, and encodes the fit.
+  auto described = Describe(settings, panorama.first, panorama.second, file.descriptor(), device, clock, sound);
+  if (!described.ok())
+    return Of(name, described.status());
+  auto output = std::make_unique<Output>(settings, std::move(file), device.operation_timeout);
+  auto branch = program::VaStitchedArchiveBranch::Create(
+      described->sink,
+      std::move(described->audio),
+      1,
+      pending_events,
+      settings.interpolation,
+      output->Counting(std::move(taken)),
+      std::nullopt);
+  if (!branch.ok())
+    return Of(name, branch.status());
+  output->Take(std::move(*branch));
   return std::unique_ptr<ArchiveOutput>(std::move(output));
 }
 
