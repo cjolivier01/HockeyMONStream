@@ -1,0 +1,382 @@
+#include "hstream/src/libs/program/VaStereoSourceElement.h"
+
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <cstdint>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <utility>
+
+#include "hstream/src/libs/gpu/Runtime.h"
+#include "hstream/src/libs/gpu/vaapi/VaStereoVideo.h"
+
+namespace hm::program {
+namespace {
+
+// What the element's functions and its thread share. The thread reads the settings and the position
+// once, when it starts; everything else here changes under the mutex, but for the interruption, which a
+// thread that posts a message must be able to ask for without it.
+struct Source {
+  VaStereoSourceSettings settings;
+  std::unique_ptr<VaStereoSourceBin> chain;
+  GstElement* mux = nullptr;
+
+  std::mutex mutex;
+  std::condition_variable changed;
+  GstClockTime start = 0;
+  std::array<double, 2> offsets{};
+  // The pairs to deliver, or zero.
+  uint64_t limit = 0;
+  uint64_t pairs = 0;
+  std::optional<GstClockTime> first_time;
+  // The element has been started: it is not started a second time.
+  bool started = false;
+  // The thread is at work: it has been made and has not finished.
+  bool at_work = false;
+  // A graceful end was asked for.
+  bool finish = false;
+  // The end of the stream is queued behind the pairs taken.
+  bool ended = false;
+  std::atomic<bool> interrupted{false};
+  std::thread thread;
+};
+
+struct HmVaStereoSource {
+  GstBin parent;
+  Source* source;
+};
+struct HmVaStereoSourceClass {
+  GstBinClass parent;
+};
+
+G_DEFINE_TYPE(HmVaStereoSource, hm_va_stereo_source, GST_TYPE_BIN)
+
+Source* Of(GstElement* element) {
+  return G_TYPE_CHECK_INSTANCE_TYPE(element, hm_va_stereo_source_get_type())
+      ? reinterpret_cast<HmVaStereoSource*>(element)->source
+      : nullptr;
+}
+
+void InterruptSource(Source& source) {
+  source.interrupted.store(true);
+  source.chain->pump().Interrupt();
+  source.changed.notify_all();
+}
+
+// The thread's work: the reader's whole life.
+absl::Status Play(Source& source) {
+  const auto& settings = source.settings;
+  // The device's render node, as the reader's owners name it.
+  char pci[32]{};
+  if (const auto device = hipDeviceGetPCIBusId(pci, sizeof(pci), static_cast<int>(settings.gpu_id));
+      device != hipSuccess)
+    return absl::InvalidArgumentError(std::string("Cannot select AMD GPU: ") + hipGetErrorString(device));
+  const std::filesystem::path render_node(std::string("/dev/dri/by-path/pci-") + pci + "-render");
+  gpu::VaStereoVideoConfig config;
+  for (size_t camera = 0; camera < 2; ++camera) {
+    config.readers[camera] = {
+        settings.cameras[camera].codec,
+        settings.decoded_format,
+        render_node,
+        settings.queued_pairs,
+        settings.operation_timeout,
+        settings.cancellation_poll,
+        settings.reader_pool_frames};
+    config.chapters[camera] = settings.cameras[camera].chapters;
+  }
+  GstClockTime start;
+  {
+    std::lock_guard lock(source.mutex);
+    config.frame_offsets = source.offsets;
+    start = source.start;
+  }
+  auto reader = gpu::VaStereoVideo::Create(config, [&] { return source.interrupted.load(); });
+  if (!reader.ok())
+    return reader.status();
+  for (size_t camera = 0; camera < 2; ++camera) {
+    const auto& track = (*reader)->video_info(camera);
+    const auto& named = settings.cameras[camera];
+    if (int64_t(track.fps_n) * named.fps_d != int64_t(named.fps_n) * track.fps_d)
+      return absl::FailedPreconditionError(
+          "Camera " + std::to_string(camera) + " plays at " + std::to_string(track.fps_n) + "/" +
+          std::to_string(track.fps_d) + " frames a second, and its source was made for " + std::to_string(named.fps_n) +
+          "/" + std::to_string(named.fps_d));
+  }
+  if (const auto positioned = (*reader)->Seek(start); !positioned.ok())
+    return positioned;
+  auto& pump = source.chain->pump();
+  const auto poll = std::chrono::nanoseconds(settings.cancellation_poll);
+  for (;;) {
+    {
+      std::unique_lock lock(source.mutex);
+      if (source.finish)
+        break;
+      if (source.limit && source.pairs >= source.limit) {
+        // Every pair has been taken. The owner finishes the stream; no end is queued before.
+        source.changed.wait_for(lock, poll, [&] { return source.finish || source.interrupted.load(); });
+        if (source.interrupted.load())
+          return absl::AbortedError("Camera source generation interrupted");
+        continue;
+      }
+    }
+    // The chain takes a pair when it has room for one. While it has none the thread goes on looking
+    // for a finish: a graph that is paused, or held by one of its stages, has none for as long as that
+    // lasts.
+    const auto room = pump.AwaitRoom(poll);
+    if (!room.ok())
+      return room.status();
+    if (!*room)
+      continue;
+    gpu::StereoPairTiming timing{};
+    const auto next = pump.PushNext(**reader, &timing);
+    if (!next.ok())
+      return next.status();
+    std::lock_guard lock(source.mutex);
+    if (!*next) {
+      // The recording's end: the chain has queued the end behind its last pair.
+      source.ended = true;
+      return absl::OkStatus();
+    }
+    if (!source.first_time)
+      source.first_time = timing.time;
+    ++source.pairs;
+    source.changed.notify_all();
+  }
+  const auto ended = pump.End();
+  if (ended.ok()) {
+    std::lock_guard lock(source.mutex);
+    source.ended = true;
+  }
+  return ended;
+}
+
+void Run(HmVaStereoSource* element) {
+  auto& source = *element->source;
+  const auto status = Play(source);
+  {
+    std::lock_guard lock(source.mutex);
+    source.at_work = false;
+  }
+  source.changed.notify_all();
+  // An interruption is the owner's own doing, and it reports what it interrupted for.
+  if (!status.ok() && !source.interrupted.load())
+    GST_ELEMENT_ERROR(
+        element, RESOURCE, READ, ("%s", std::string(status.message()).c_str()), ("%s", status.ToString().c_str()));
+}
+
+void Join(Source& source) {
+  if (source.thread.joinable())
+    source.thread.join();
+}
+
+GstStateChangeReturn ChangeState(GstElement* element, GstStateChange transition) {
+  auto* self = reinterpret_cast<HmVaStereoSource*>(element);
+  auto& source = *self->source;
+  if (transition == GST_STATE_CHANGE_READY_TO_PAUSED) {
+    bool started;
+    {
+      std::lock_guard lock(source.mutex);
+      started = source.started;
+    }
+    if (started) {
+      GST_ELEMENT_ERROR(element, CORE, STATE_CHANGE, ("A stereo source plays once"), (nullptr));
+      return GST_STATE_CHANGE_FAILURE;
+    }
+  }
+  if (transition == GST_STATE_CHANGE_PAUSED_TO_READY)
+    InterruptSource(source);
+  const auto result = GST_ELEMENT_CLASS(hm_va_stereo_source_parent_class)->change_state(element, transition);
+  if (transition == GST_STATE_CHANGE_READY_TO_PAUSED && result != GST_STATE_CHANGE_FAILURE) {
+    // The chain's inputs are started: from here they take what they are pushed.
+    std::lock_guard lock(source.mutex);
+    source.started = source.at_work = true;
+    source.thread = std::thread(Run, self);
+  }
+  if (transition == GST_STATE_CHANGE_PAUSED_TO_READY)
+    Join(source);
+  return result;
+}
+
+gboolean SendEvent(GstElement* element, GstEvent* event) {
+  auto& source = *reinterpret_cast<HmVaStereoSource*>(element)->source;
+  if (GST_EVENT_TYPE(event) == GST_EVENT_EOS) {
+    std::unique_lock lock(source.mutex);
+    // A source that is at work, or that has queued its end, ends by itself and in order.
+    if (source.at_work || source.ended) {
+      source.finish = true;
+      lock.unlock();
+      source.changed.notify_all();
+      gst_event_unref(event);
+      return TRUE;
+    }
+  }
+  return GST_ELEMENT_CLASS(hm_va_stereo_source_parent_class)->send_event(element, event);
+}
+
+void Dispose(GObject* object) {
+  auto* self = reinterpret_cast<HmVaStereoSource*>(object);
+  // An element that is dropped while it plays has had no state change to stop its thread, and the bin
+  // lets its children go next.
+  if (self->source && self->source->chain) {
+    InterruptSource(*self->source);
+    Join(*self->source);
+  }
+  G_OBJECT_CLASS(hm_va_stereo_source_parent_class)->dispose(object);
+}
+
+void Finalize(GObject* object) {
+  auto* self = reinterpret_cast<HmVaStereoSource*>(object);
+  if (self->source) {
+    if (self->source->mux)
+      gst_object_unref(self->source->mux);
+    delete self->source;
+  }
+  G_OBJECT_CLASS(hm_va_stereo_source_parent_class)->finalize(object);
+}
+
+void hm_va_stereo_source_class_init(HmVaStereoSourceClass* klass) {
+  G_OBJECT_CLASS(klass)->dispose = Dispose;
+  G_OBJECT_CLASS(klass)->finalize = Finalize;
+  GST_ELEMENT_CLASS(klass)->change_state = ChangeState;
+  GST_ELEMENT_CLASS(klass)->send_event = SendEvent;
+}
+
+void hm_va_stereo_source_init(HmVaStereoSource* self) {
+  self->source = nullptr;
+}
+
+} // namespace
+
+absl::StatusOr<GstElement*> VaStereoSourceElement::Create(const VaStereoSourceSettings& settings) {
+  for (const auto& camera : settings.cameras) {
+    if (camera.chapters.empty())
+      return absl::InvalidArgumentError("A stereo source requires chapters for both cameras");
+    if (camera.fps_n <= 0 || camera.fps_d <= 0)
+      return absl::InvalidArgumentError("A stereo source requires each camera's frame rate");
+  }
+  if (settings.decoded_format != GST_VIDEO_FORMAT_P010_10LE && settings.decoded_format != GST_VIDEO_FORMAT_NV12)
+    return absl::InvalidArgumentError("A stereo source decodes to P010 or to NV12");
+  if (!settings.queued_pairs || !settings.reader_pool_frames || !settings.operation_timeout ||
+      !settings.cancellation_poll || !GST_CLOCK_TIME_IS_VALID(settings.operation_timeout) ||
+      !GST_CLOCK_TIME_IS_VALID(settings.cancellation_poll))
+    return absl::InvalidArgumentError("A stereo source requires its queue, its pools and its two waits");
+  VaStereoSourceConfig chain_config{};
+  for (size_t camera = 0; camera < 2; ++camera)
+    chain_config.cameras[camera] = {
+        settings.cameras[camera].correction,
+        settings.cameras[camera].display_width,
+        settings.cameras[camera].display_height};
+  chain_config.gpu_id = settings.gpu_id;
+  chain_config.queued_pairs = settings.queued_pairs;
+  chain_config.converter_buffers = settings.queued_pairs;
+  auto chain = VaStereoSourceBin::Create(chain_config);
+  if (!chain.ok())
+    return chain.status();
+  auto* element = GST_ELEMENT(g_object_new(hm_va_stereo_source_get_type(), "name", "multi_src_bin", nullptr));
+  auto* source = new Source;
+  reinterpret_cast<HmVaStereoSource*>(element)->source = source;
+  source->settings = settings;
+  source->chain = std::move(*chain);
+  source->mux = gst_bin_get_by_name(GST_BIN(source->chain->element()), "mux");
+  GstPad* inner = gst_element_get_static_pad(source->chain->element(), "src");
+  const bool attached = source->mux && inner && gst_bin_add(GST_BIN(element), source->chain->element()) &&
+      gst_element_add_pad(element, gst_ghost_pad_new("src", inner));
+  if (inner)
+    gst_object_unref(inner);
+  if (!attached) {
+    gst_object_ref_sink(element);
+    gst_object_unref(element);
+    return absl::InternalError("Could not assemble the stereo source element");
+  }
+  return element;
+}
+
+bool VaStereoSourceElement::Is(GstElement* element) {
+  return element && Of(element);
+}
+
+GstElement* VaStereoSourceElement::Mux(GstElement* element) {
+  const auto* source = element ? Of(element) : nullptr;
+  return source ? source->mux : nullptr;
+}
+
+absl::Status VaStereoSourceElement::Position(
+    GstElement* element,
+    GstClockTime start,
+    const std::array<double, 2>& frame_offsets) {
+  auto* source = element ? Of(element) : nullptr;
+  if (!source)
+    return absl::InvalidArgumentError("Not a stereo source element");
+  if (!GST_CLOCK_TIME_IS_VALID(start))
+    return absl::InvalidArgumentError("A stereo source begins at a time");
+  std::lock_guard lock(source->mutex);
+  if (source->started)
+    return absl::FailedPreconditionError("A stereo source is positioned before it starts");
+  source->start = start;
+  source->offsets = frame_offsets;
+  return absl::OkStatus();
+}
+
+absl::Status VaStereoSourceElement::BoundPairs(GstElement* element, uint64_t pairs) {
+  auto* source = element ? Of(element) : nullptr;
+  if (!source)
+    return absl::InvalidArgumentError("Not a stereo source element");
+  if (!pairs)
+    return absl::InvalidArgumentError("A bounded stereo source delivers at least one pair");
+  std::lock_guard lock(source->mutex);
+  if (source->started)
+    return absl::FailedPreconditionError("A stereo source is bounded before it starts");
+  source->limit = pairs;
+  return absl::OkStatus();
+}
+
+VaStereoPairLimit VaStereoSourceElement::Limit(GstElement* element, uint64_t* pairs) {
+  auto* source = element ? Of(element) : nullptr;
+  if (pairs)
+    *pairs = 0;
+  if (!source)
+    return VaStereoPairLimit::kNone;
+  std::lock_guard lock(source->mutex);
+  if (pairs)
+    *pairs = source->limit;
+  if (!source->limit)
+    return VaStereoPairLimit::kNone;
+  return source->pairs >= source->limit ? VaStereoPairLimit::kDelivered : VaStereoPairLimit::kPending;
+}
+
+void VaStereoSourceElement::Finish(GstElement* element, GstClockTime wait) {
+  auto* source = element ? Of(element) : nullptr;
+  if (!source)
+    return;
+  std::unique_lock lock(source->mutex);
+  if (!source->at_work)
+    return;
+  source->finish = true;
+  source->changed.notify_all();
+  source->changed.wait_for(lock, std::chrono::nanoseconds(wait), [&] { return !source->at_work; });
+}
+
+void VaStereoSourceElement::Interrupt(GstElement* element) {
+  if (auto* source = element ? Of(element) : nullptr)
+    InterruptSource(*source);
+}
+
+std::optional<GstClockTime> VaStereoSourceElement::FirstPairTime(GstElement* element) {
+  auto* source = element ? Of(element) : nullptr;
+  if (!source)
+    return std::nullopt;
+  std::lock_guard lock(source->mutex);
+  return source->first_time;
+}
+
+uint64_t VaStereoSourceElement::Pairs(GstElement* element) {
+  auto* source = element ? Of(element) : nullptr;
+  if (!source)
+    return 0;
+  std::lock_guard lock(source->mutex);
+  return source->pairs;
+}
+
+} // namespace hm::program

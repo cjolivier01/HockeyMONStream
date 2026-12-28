@@ -1,0 +1,102 @@
+#pragma once
+
+#include <array>
+#include <filesystem>
+#include <optional>
+#include <vector>
+
+#include "hstream/src/libs/program/VaStereoSourceBin.h"
+
+namespace hm::program {
+
+// What a stereo source that drives itself is made from. Every value is the caller's: no device, queue,
+// deadline or format is chosen here.
+struct VaStereoSourceSettings {
+  struct Camera {
+    // The camera's chapters, in order.
+    std::vector<std::filesystem::path> chapters;
+    // The correction after each chapter's own display matrix.
+    media::FrameFlip correction;
+    gpu::VaVideoCodec codec;
+    // The size the camera is displayed at, which is what the stitcher was calibrated for.
+    int display_width, display_height;
+    // The camera's own frame rate, as the chapters' headers give it. A reader that finds another is
+    // refused: the offsets a start is given were made for this one.
+    int fps_n, fps_d;
+  };
+  std::array<Camera, 2> cameras;
+  // The HIP device, whose render node decodes.
+  unsigned gpu_id;
+  // What the decoders hand the converters: P010 for a ten-bit stitch, NV12 for an eight-bit one.
+  GstVideoFormat decoded_format;
+  // Pairs waiting in front of the converters, and each converter's buffers.
+  unsigned queued_pairs;
+  // The decoders' own pools.
+  unsigned reader_pool_frames;
+  GstClockTime operation_timeout, cancellation_poll;
+};
+
+// How far a source that was given a number of pairs is.
+enum class VaStereoPairLimit {
+  // No number was given.
+  kNone,
+  // The last of the pairs has not been taken yet.
+  kPending,
+  // Every pair has been taken by the converters' queues, and no further pair is read.
+  kDelivered,
+};
+
+// A stereo source for a pipeline that drives its elements: one element, a bin over VaStereoSourceBin,
+// that reads its two cameras on a thread of its own from the moment it is started. VaStereoGraphSource
+// is the same chain for an owner that reads the cameras itself.
+//
+// The element's pad `src` carries the lossless batch of two packed surfaces. A thread of the element owns
+// the reader, as VaStereoVideo asks: it makes the reader, positions it, hands the chain one pair after
+// another for as long as the chain has room, and destroys the reader before it ends. It starts when the
+// element goes from READY to PAUSED, where the chain's own elements start, and is interrupted and joined
+// when the element goes back to READY. An element plays once: the chain's inputs are fresh only once.
+//
+// The stream ends in one of three ways. At the recording's end the chain ends it. A source that was
+// given a number of pairs takes that many and then waits: it queues no end, and its owner finishes it.
+// Finish() ends the stream behind the pairs already taken; an end-of-stream event sent to the element
+// does the same and is not handed to the chain's inputs, which would drop the pairs still queued in
+// front of them. A source that failed or was interrupted has no end of its own, and there the event is
+// handed on.
+//
+// A failure of the reader or of the chain is posted as an error message of the element, once. An
+// interruption is none.
+//
+// Position(), BoundPairs() and the settings are taken before the element starts. The questions and
+// Finish() may be asked from any thread at any time. Interrupt() takes no lock that a thread of the
+// pipeline holds while it posts a message, and never waits.
+class VaStereoSourceElement {
+ public:
+  // A new element, floating: the bin it is added to owns it. Nothing is read and no device is opened.
+  static absl::StatusOr<GstElement*> Create(const VaStereoSourceSettings& settings);
+  static bool Is(GstElement* element);
+
+  // The chain's mux, borrowed: it lives as long as the element.
+  static GstElement* Mux(GstElement* element);
+
+  // Where the cameras begin: a time in the synchronized recording, and each camera's offset in frames.
+  static absl::Status Position(GstElement* element, GstClockTime start, const std::array<double, 2>& frame_offsets);
+  // The pairs the source delivers, counted from its first. Zero is refused.
+  static absl::Status BoundPairs(GstElement* element, uint64_t pairs);
+  // The state of that number, and in `pairs` the number, which is zero where none was given.
+  static VaStereoPairLimit Limit(GstElement* element, uint64_t* pairs = nullptr);
+
+  // Ends the stream behind the pairs taken, and waits up to `wait` for the thread to have queued the
+  // end. Nothing for a source that never started, and nothing more for one that has ended.
+  static void Finish(GstElement* element, GstClockTime wait);
+  // Wakes every wait of the thread and of its reader. The source then delivers nothing more and queues
+  // no end.
+  static void Interrupt(GstElement* element);
+
+  // The time of the first pair taken, in the synchronized recording. A later pair's time is this and
+  // its buffer's timestamp.
+  static std::optional<GstClockTime> FirstPairTime(GstElement* element);
+  // How many pairs have been taken.
+  static uint64_t Pairs(GstElement* element);
+};
+
+} // namespace hm::program

@@ -1076,6 +1076,51 @@ cc_library(
     deps = [":va_stereo_source_bin", "//src/libs/common:paced_playback"],
 )
 
+# The stereo source as one element that reads its cameras on a thread of its own, for a pipeline that
+# drives its elements (docs/gpu-backend-one-application-plan.md, unit 24). The chain needs the converter's
+# plugin where the element is made, so a program that links this has it in its tree.
+cc_library(
+    name = "va_stereo_source_element",
+    srcs = ["VaStereoSourceElement.cpp"],
+    hdrs = ["VaStereoSourceElement.h"],
+    data = ["//src/gst-plugins/gst-dsxvideoconvert/hip:libgstdsxvideoconvert.so"],
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+    include_prefix = "hstream/src/libs/program",
+    deps = [":va_stereo_source_bin", "//src/libs/gpu:runtime", "//src/libs/gpu/vaapi:va_stereo_video"],
+)
+
+# What the element is made from and answers before it starts: no device.
+cc_test(
+    name = "va_stereo_source_element_test",
+    size = "small",
+    srcs = ["VaStereoSourceElementTest.cpp"],
+    args = ["$(location //src/gst-plugins/gst-dsxvideoconvert/hip:libgstdsxvideoconvert.so)"],
+    data = ["//src/gst-plugins/gst-dsxvideoconvert/hip:libgstdsxvideoconvert.so"],
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = [":va_stereo_source_element", "//src/apps/apps-common:hstream_lossless_nvstreammux"],
+)
+
+# What it plays, on the device, from synthetic chapters.
+cc_test(
+    name = "va_stereo_source_element_graph_test",
+    srcs = ["VaStereoSourceElementGraphTest.cpp"],
+    args = ["$(location //src/gst-plugins/gst-dsxvideoconvert/hip:libgstdsxvideoconvert.so)"],
+    data = ["//src/gst-plugins/gst-dsxvideoconvert/hip:libgstdsxvideoconvert.so"],
+    tags = ["manual", "gpu", "local", "amd-only"],
+    timeout = "moderate",
+    target_compatible_with = AMD_ONLY,
+    deps = [
+        ":va_stereo_source_element",
+        "//src/libs/common:decoded_frame_sequence_meta",
+        "//src/libs/dsbase:deepstream",
+        "//src/libs/gpu/vaapi:va_camera_test_file",
+        "//src/libs/gpu/vaapi:va_import_test_modes",
+        "//src/libs/media:test_mp4",
+    ],
+)
+
 cc_library(
     name = "va_stereo_reference",
     testonly = True,

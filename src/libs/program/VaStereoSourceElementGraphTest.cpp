@@ -1,0 +1,484 @@
+// The stereo source element (VaStereoSourceElement.h) playing synthetic chapters on the device, into a
+// sink that discards: the pairs it delivers from a start and from offsets, a number of pairs and none
+// after them, the end at the recording's end, a finish and an end-of-stream event behind the pairs taken,
+// an interruption in each of the thread's waits, a failure as a message of the element, and a stop from
+// each state.
+#include <gstnvdsmeta.h>
+#include <nvbufsurface.h>
+
+#include <chrono>
+#include <condition_variable>
+#include <functional>
+#include <iostream>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "hstream/src/libs/common/DecodedFrameSequenceMeta.h"
+#include "hstream/src/libs/dsbase/PoolCounters.h"
+#include "hstream/src/libs/gpu/vaapi/VaCameraTestFile.h"
+#include "hstream/src/libs/gpu/vaapi/VaImportTestModes.h"
+#include "hstream/src/libs/media/TestMp4.h"
+#include "hstream/src/libs/program/VaStereoSourceElement.h"
+
+namespace {
+using hm::program::VaStereoPairLimit;
+using hm::program::VaStereoSourceElement;
+using hm::program::VaStereoSourceSettings;
+using namespace std::chrono_literals;
+
+// One pair's time on the pair clock: the left camera's 25 frames a second.
+constexpr GstClockTime kFrame = 40 * GST_MSECOND;
+// The left camera: two chapters of 3 and 21 frames. The right: one of 48 at twice the rate, and smaller.
+constexpr unsigned kFirstChapter = 3, kPairs = 24;
+
+long checks = 0;
+int failures = 0;
+
+void Expect(bool ok, const std::string& what) {
+  ++checks;
+  if (!ok) {
+    ++failures;
+    std::cout << "FAILED: " << what << std::endl;
+  }
+}
+
+struct Files {
+  std::filesystem::path left_first, left_second, right;
+};
+
+VaStereoSourceSettings Settings(const Files& files, GstVideoFormat format = GST_VIDEO_FORMAT_P010_10LE) {
+  VaStereoSourceSettings settings{};
+  settings.cameras[0] = {{files.left_first, files.left_second}, {}, hm::gpu::VaVideoCodec::kHevc, 384, 192, 25, 1};
+  settings.cameras[1] = {{files.right}, {}, hm::gpu::VaVideoCodec::kHevc, 256, 128, 50, 1};
+  settings.gpu_id = 0;
+  settings.decoded_format = format;
+  settings.queued_pairs = 2;
+  settings.reader_pool_frames = 8;
+  settings.operation_timeout = 5 * GST_SECOND;
+  settings.cancellation_poll = GST_MSECOND;
+  return settings;
+}
+
+struct Pair {
+  // The batch's own timestamp, which the mux gives it and which is not the pair's time, and the time
+  // the batch's frames carry, which is: the stages after the mux take their time from the frames.
+  GstClockTime buffer_time, time;
+  // Each camera's own frame time in its chapter, and its sequence.
+  GstClockTime left_source, right_source;
+  uint64_t sequence;
+  unsigned left_width, right_width;
+  int left_format;
+};
+
+// One source in a pipeline with a sink that discards and can be held.
+struct Graph {
+  GstElement* pipeline = gst_pipeline_new(nullptr);
+  GstElement* element = nullptr;
+  GstElement* sink = gst_element_factory_make("fakesink", nullptr);
+  GstBus* bus = gst_element_get_bus(pipeline);
+  std::mutex mutex;
+  std::condition_variable changed;
+  std::vector<Pair> pairs;
+  bool hold = false, end_at_sink = false;
+
+  explicit Graph(const VaStereoSourceSettings& settings) {
+    auto made = VaStereoSourceElement::Create(settings);
+    Expect(made.ok(), "the source: " + made.status().ToString());
+    element = made.ok() ? *made : gst_bin_new(nullptr);
+    g_object_set(sink, "sync", FALSE, "async", FALSE, "enable-last-sample", FALSE, nullptr);
+    gst_bin_add_many(GST_BIN(pipeline), element, sink, nullptr);
+    Expect(made.ok() && gst_element_link(element, sink), "the source feeds the sink");
+    GstPad* pad = gst_element_get_static_pad(sink, "sink");
+    gst_pad_add_probe(
+        pad, GstPadProbeType(GST_PAD_PROBE_TYPE_BUFFER | GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM), AtSink, this, nullptr);
+    gst_object_unref(pad);
+  }
+  ~Graph() {
+    Release();
+    gst_element_set_state(pipeline, GST_STATE_NULL);
+    gst_object_unref(bus);
+    gst_object_unref(pipeline);
+  }
+
+  static GstPadProbeReturn AtSink(GstPad*, GstPadProbeInfo* info, gpointer data) {
+    auto& self = *static_cast<Graph*>(data);
+    std::unique_lock lock(self.mutex);
+    if (GST_PAD_PROBE_INFO_TYPE(info) & GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM) {
+      if (GST_EVENT_TYPE(GST_PAD_PROBE_INFO_EVENT(info)) == GST_EVENT_EOS)
+        self.end_at_sink = true;
+      self.changed.notify_all();
+      return GST_PAD_PROBE_OK;
+    }
+    GstBuffer* buffer = GST_PAD_PROBE_INFO_BUFFER(info);
+    Pair pair{GST_BUFFER_PTS(buffer), GST_CLOCK_TIME_NONE, GST_CLOCK_TIME_NONE, GST_CLOCK_TIME_NONE, 0, 0, 0, 0};
+    auto* meta = gst_buffer_get_nvds_batch_meta(buffer);
+    GstMapInfo map = GST_MAP_INFO_INIT;
+    if (meta && meta->num_frames_in_batch == 2 && gst_buffer_map(buffer, &map, GST_MAP_READ)) {
+      const auto* surface = reinterpret_cast<const NvBufSurface*>(map.data);
+      for (auto* node = meta->frame_meta_list; node; node = node->next) {
+        const auto* frame = static_cast<const NvDsFrameMeta*>(node->data);
+        const auto sequence = hm::decoded_frame_sequence(frame);
+        if (!sequence || frame->source_id > 1 || frame->batch_id > 1)
+          continue;
+        const auto& image = surface->surfaceList[frame->batch_id];
+        if (frame->source_id == 0) {
+          pair.time = frame->buf_pts;
+          pair.left_source = sequence->source_pts;
+          pair.sequence = sequence->sequence;
+          pair.left_width = image.width;
+          pair.left_format = image.colorFormat;
+        } else {
+          pair.right_source = sequence->source_pts;
+          pair.right_width = image.width;
+        }
+      }
+      gst_buffer_unmap(buffer, &map);
+    }
+    self.pairs.push_back(pair);
+    self.changed.notify_all();
+    // A held sink keeps the pair it was given, and with it the graph before it.
+    self.changed.wait_for(lock, 30s, [&] { return !self.hold; });
+    return GST_PAD_PROBE_OK;
+  }
+
+  void Hold() {
+    std::lock_guard lock(mutex);
+    hold = true;
+  }
+  void Release() {
+    {
+      std::lock_guard lock(mutex);
+      hold = false;
+    }
+    changed.notify_all();
+  }
+  bool Play(GstState state = GST_STATE_PLAYING) {
+    return gst_element_set_state(pipeline, state) != GST_STATE_CHANGE_FAILURE;
+  }
+  size_t Arrived() {
+    std::lock_guard lock(mutex);
+    return pairs.size();
+  }
+  bool EndAtSink() {
+    std::lock_guard lock(mutex);
+    return end_at_sink;
+  }
+  // Waits for a message of one of the kinds; the caller frees it.
+  GstMessage* Message(GstMessageType kinds, std::chrono::milliseconds wait) {
+    return gst_bus_timed_pop_filtered(bus, wait.count() * GST_MSECOND, kinds);
+  }
+  // Whether the stream ended at the sink and on the bus within `wait`, with no error before it.
+  bool Ends(std::chrono::milliseconds wait = 10s) {
+    GstMessage* message = Message(GstMessageType(GST_MESSAGE_EOS | GST_MESSAGE_ERROR), wait);
+    const bool ended = message && GST_MESSAGE_TYPE(message) == GST_MESSAGE_EOS;
+    if (message && !ended)
+      std::cout << "the graph failed: " << Text(message) << std::endl;
+    if (message)
+      gst_message_unref(message);
+    return ended && EndAtSink();
+  }
+  // Whether nothing ends or fails within `wait`.
+  bool Quiet(std::chrono::milliseconds wait) {
+    GstMessage* message = Message(GstMessageType(GST_MESSAGE_EOS | GST_MESSAGE_ERROR), wait);
+    if (!message)
+      return !EndAtSink();
+    std::cout << "not quiet: " << (GST_MESSAGE_TYPE(message) == GST_MESSAGE_EOS ? "an end" : Text(message))
+              << std::endl;
+    gst_message_unref(message);
+    return false;
+  }
+  static std::string Text(GstMessage* message) {
+    GError* error = nullptr;
+    gchar* debug = nullptr;
+    gst_message_parse_error(message, &error, &debug);
+    std::string text = std::string(error ? error->message : "") + " | " + (debug ? debug : "");
+    g_clear_error(&error);
+    g_free(debug);
+    return text;
+  }
+  // The error the element posts, as its text; nothing where none comes within `wait`.
+  std::string Error(std::chrono::milliseconds wait = 10s) {
+    GstMessage* message = Message(GST_MESSAGE_ERROR, wait);
+    if (!message)
+      return {};
+    const bool own = GST_MESSAGE_SRC(message) == GST_OBJECT(element);
+    std::string text = Text(message);
+    gst_message_unref(message);
+    return own ? text : "not the element's: " + text;
+  }
+  // Waits until the source has taken no further pair for a fifth of a second: the graph is full.
+  uint64_t Full() {
+    uint64_t taken = VaStereoSourceElement::Pairs(element);
+    for (int quiet = 0; quiet < 4;) {
+      std::this_thread::sleep_for(50ms);
+      const uint64_t now = VaStereoSourceElement::Pairs(element);
+      quiet = now == taken ? quiet + 1 : 0;
+      taken = now;
+    }
+    return taken;
+  }
+  bool Until(const std::function<bool()>& holds, std::chrono::milliseconds wait = 10s) {
+    const auto deadline = std::chrono::steady_clock::now() + wait;
+    while (!holds()) {
+      if (std::chrono::steady_clock::now() >= deadline)
+        return false;
+      std::this_thread::sleep_for(5ms);
+    }
+    return true;
+  }
+  // How long the stop takes, in milliseconds.
+  long Stop() {
+    const auto began = std::chrono::steady_clock::now();
+    Release();
+    gst_element_set_state(pipeline, GST_STATE_NULL);
+    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - began).count();
+  }
+};
+
+// The left camera's frame time in its chapter for the pair that begins at the camera's frame `frame`.
+GstClockTime LeftSource(unsigned frame) {
+  return (frame < kFirstChapter ? frame : frame - kFirstChapter) * kFrame;
+}
+
+void TestPlaysToTheEnd(const Files& files, GstVideoFormat format) {
+  for (const unsigned start : {0u, 5u}) {
+    Graph graph(Settings(files, format));
+    Expect(VaStereoSourceElement::Position(graph.element, start * kFrame, {0, 0}).ok(), "a start");
+    Expect(graph.Play() && graph.Ends(), "the stream ends at the recording's end");
+    const auto pairs = graph.pairs;
+    Expect(pairs.size() == kPairs - start, std::to_string(pairs.size()) + " pairs from frame " + std::to_string(start));
+    bool in_order = true;
+    for (size_t pair = 0; pair < pairs.size() && in_order; ++pair) {
+      const auto& got = pairs[pair];
+      in_order = got.time == pair * kFrame && got.sequence == pair && got.left_source == LeftSource(start + pair) &&
+          got.right_source == (start + pair) * kFrame && got.left_width == 384 && got.right_width == 256 &&
+          got.left_format ==
+              (format == GST_VIDEO_FORMAT_NV12 ? NVBUF_COLOR_FORMAT_RGBA : NVBUF_COLOR_FORMAT_RGBA_10_10_10_2_709);
+      if (!in_order)
+        std::cout << "pair " << pair << ": batch time " << got.buffer_time << ", frame time " << got.time
+                  << ", sequence " << got.sequence << ", left source " << got.left_source << ", right source "
+                  << got.right_source << ", widths " << got.left_width << " and " << got.right_width << ", format "
+                  << got.left_format << std::endl;
+    }
+    Expect(in_order, "each pair is the next of both cameras, at its time, in the packed format of its depth");
+    Expect(VaStereoSourceElement::Pairs(graph.element) == kPairs - start, "the source counts the pairs it took");
+    Expect(VaStereoSourceElement::FirstPairTime(graph.element) == start * kFrame, "the first pair's time is the start");
+    Expect(VaStereoSourceElement::Limit(graph.element) == VaStereoPairLimit::kNone, "no bound was given");
+    Expect(graph.Stop() < 5000, "a source that ended stops at once");
+  }
+}
+
+void TestOffsets(const Files& files) {
+  // The left camera begins two of its frames in, the right at its first: a mixed-rate pair takes each
+  // camera's offset on that camera's own clock.
+  Graph graph(Settings(files));
+  Expect(VaStereoSourceElement::Position(graph.element, 0, {2, 0}).ok(), "two offsets");
+  Expect(graph.Play() && graph.Ends(), "the stream ends");
+  Expect(
+      graph.pairs.size() == kPairs - 2,
+      "the shorter synchronized recording has " + std::to_string(graph.pairs.size()) + " pairs");
+  Expect(
+      !graph.pairs.empty() && graph.pairs.front().left_source == LeftSource(2) && graph.pairs.front().right_source == 0,
+      "the first pair is the left camera's third frame and the right camera's first");
+}
+
+void TestBound(const Files& files) {
+  Graph graph(Settings(files));
+  uint64_t bound = 0;
+  Expect(VaStereoSourceElement::BoundPairs(graph.element, 3).ok(), "a bound of three pairs");
+  Expect(graph.Play(), "the graph plays");
+  Expect(
+      graph.Until([&] { return VaStereoSourceElement::Limit(graph.element, &bound) == VaStereoPairLimit::kDelivered; }),
+      "the three pairs are delivered");
+  Expect(bound == 3 && graph.Until([&] { return graph.Arrived() == 3; }), "three pairs arrive");
+  // The source reads no fourth pair and queues no end: its owner ends it.
+  Expect(
+      graph.Quiet(300ms) && graph.Arrived() == 3 && VaStereoSourceElement::Pairs(graph.element) == 3,
+      "nothing follows the third pair");
+  Expect(absl::IsFailedPrecondition(VaStereoSourceElement::BoundPairs(graph.element, 9)), "a bound after the start");
+  Expect(
+      absl::IsFailedPrecondition(VaStereoSourceElement::Position(graph.element, 0, {0, 0})), "a start after the start");
+  VaStereoSourceElement::Finish(graph.element, 5 * GST_SECOND);
+  Expect(graph.Ends() && graph.Arrived() == 3, "a finish ends the stream behind the three pairs");
+  // A second finish, and one after the end, have nothing to do.
+  VaStereoSourceElement::Finish(graph.element, 5 * GST_SECOND);
+  Expect(VaStereoSourceElement::Limit(graph.element) == VaStereoPairLimit::kDelivered, "the bound stays delivered");
+}
+
+// A finish, or an end-of-stream event sent to the pipeline, while the graph holds pairs: every pair the
+// source took arrives, and the end after them.
+void TestEndsBehindThePairsTaken(const Files& files, bool by_event) {
+  Graph graph(Settings(files));
+  graph.Hold();
+  Expect(graph.Play(), "the graph plays");
+  Expect(graph.Until([&] { return graph.Arrived() == 1; }), "the first pair reaches the held sink");
+  const uint64_t taken = graph.Full();
+  Expect(taken > 1 && taken < kPairs, "the graph is full with " + std::to_string(taken) + " pairs taken");
+  if (by_event)
+    Expect(gst_element_send_event(graph.pipeline, gst_event_new_eos()), "the pipeline takes the end-of-stream event");
+  else
+    VaStereoSourceElement::Finish(graph.element, 5 * GST_SECOND);
+  Expect(
+      graph.Until([&] { return VaStereoSourceElement::Pairs(graph.element) >= taken; }, 1s) && graph.Arrived() == 1,
+      "the end waits behind the pairs");
+  const uint64_t ended_with = VaStereoSourceElement::Pairs(graph.element);
+  Expect(ended_with <= taken + 1, "at most the pair that was being read follows the request");
+  graph.Release();
+  Expect(graph.Ends(), "the stream ends");
+  Expect(
+      graph.Arrived() == ended_with,
+      std::to_string(graph.Arrived()) + " of " + std::to_string(ended_with) + " pairs taken arrived before the end");
+}
+
+void TestInterruptions(const Files& files) {
+  {
+    // While the thread waits for room.
+    Graph graph(Settings(files));
+    graph.Hold();
+    Expect(graph.Play() && graph.Until([&] { return graph.Arrived() == 1; }), "the first pair reaches the held sink");
+    const uint64_t taken = graph.Full();
+    VaStereoSourceElement::Interrupt(graph.element);
+    const auto began = std::chrono::steady_clock::now();
+    VaStereoSourceElement::Finish(graph.element, 5 * GST_SECOND);
+    Expect(std::chrono::steady_clock::now() - began < 2s, "an interrupted source has nothing left to finish");
+    graph.Release();
+    // What was taken may still arrive; no end follows it, and no failure is reported.
+    Expect(graph.Quiet(300ms), "an interruption is no failure and queues no end");
+    Expect(VaStereoSourceElement::Pairs(graph.element) == taken && graph.Arrived() <= taken, "nothing more is taken");
+    Expect(graph.Stop() < 5000, "an interrupted source stops at once");
+  }
+  {
+    // While it waits behind its last pair.
+    Graph graph(Settings(files));
+    Expect(VaStereoSourceElement::BoundPairs(graph.element, 2).ok() && graph.Play(), "a bounded graph plays");
+    Expect(
+        graph.Until([&] { return VaStereoSourceElement::Limit(graph.element) == VaStereoPairLimit::kDelivered; }),
+        "two pairs are delivered");
+    VaStereoSourceElement::Interrupt(graph.element);
+    Expect(graph.Quiet(300ms) && graph.Arrived() == 2, "an interrupted bounded source queues no end");
+    Expect(graph.Stop() < 5000, "it stops at once");
+  }
+  {
+    // While it waits for the first left frame to reach the mux: the left camera's input is held.
+    Graph graph(Settings(files));
+    GstElement* left = gst_bin_get_by_name(GST_BIN(graph.element), "camera0");
+    GstPad* pad = left ? gst_element_get_static_pad(left, "src") : nullptr;
+    Expect(pad, "the left camera's input");
+    if (pad) {
+      const gulong held = gst_pad_add_probe(
+          pad,
+          GstPadProbeType(GST_PAD_PROBE_TYPE_BLOCK | GST_PAD_PROBE_TYPE_BUFFER),
+          +[](GstPad*, GstPadProbeInfo*, gpointer) { return GST_PAD_PROBE_OK; },
+          nullptr,
+          nullptr);
+      Expect(graph.Play(), "the graph plays");
+      std::this_thread::sleep_for(500ms);
+      Expect(
+          VaStereoSourceElement::Pairs(graph.element) == 0 && graph.Arrived() == 0,
+          "no pair is taken before the left frame arrives");
+      VaStereoSourceElement::Interrupt(graph.element);
+      const auto began = std::chrono::steady_clock::now();
+      VaStereoSourceElement::Finish(graph.element, 5 * GST_SECOND);
+      Expect(std::chrono::steady_clock::now() - began < 2s, "the wait for the first left frame is interrupted");
+      gst_pad_remove_probe(pad, held);
+      Expect(graph.Quiet(300ms), "no failure and no end");
+      gst_object_unref(pad);
+    }
+    if (left)
+      gst_object_unref(left);
+    Expect(graph.Stop() < 5000, "it stops at once");
+  }
+}
+
+void TestFailures(const Files& files) {
+  const auto fails = [&](VaStereoSourceSettings settings, GstClockTime start, const char* words) {
+    Graph graph(settings);
+    Expect(VaStereoSourceElement::Position(graph.element, start, {0, 0}).ok() && graph.Play(), "the graph starts");
+    const std::string error = graph.Error();
+    Expect(error.find(words) != std::string::npos, std::string("the element's error has \"") + words + "\": " + error);
+    Expect(graph.Quiet(200ms) && graph.Arrived() == 0, "one error, and no pair");
+    VaStereoSourceElement::Finish(graph.element, 5 * GST_SECOND);
+    Expect(graph.Stop() < 5000, "a failed source stops at once");
+  };
+  auto settings = Settings(files);
+  settings.cameras[1].chapters = {files.right.parent_path() / "no such chapter.mp4"};
+  fails(settings, 0, "no such chapter.mp4");
+  settings = Settings(files);
+  settings.cameras[0].fps_n = 30;
+  fails(settings, 0, "plays at 25/1 frames a second, and its source was made for 30/1");
+  fails(Settings(files), (kPairs + 1) * kFrame, "exceeds the synchronized video duration");
+}
+
+void TestStops(const Files& files) {
+  const auto live = hm_dsbase_live_surfaces();
+  {
+    // From PAUSED, where the sink holds the first pair and the graph fills behind it.
+    Graph graph(Settings(files));
+    Expect(graph.Play(GST_STATE_PAUSED), "the graph pauses");
+    Expect(
+        graph.Until([&] { return VaStereoSourceElement::Pairs(graph.element) > 0; }),
+        "pairs are taken while it is paused");
+    graph.Full();
+    Expect(graph.Stop() < 5000, "a paused graph with pairs queued stops at once");
+    // A stopped element does not start again: its chain's inputs were fresh once.
+    Expect(
+        gst_element_set_state(graph.pipeline, GST_STATE_PAUSED) == GST_STATE_CHANGE_FAILURE,
+        "a second start is refused");
+    const std::string error = graph.Error(2s);
+    Expect(error.find("A stereo source plays once") != std::string::npos, "and says why: " + error);
+  }
+  {
+    // From PLAYING with the sink held.
+    Graph graph(Settings(files));
+    graph.Hold();
+    Expect(graph.Play() && graph.Until([&] { return graph.Arrived() == 1; }), "the first pair reaches the held sink");
+    graph.Full();
+    Expect(graph.Stop() < 5000, "a playing graph with pairs queued stops at once");
+  }
+  Expect(hm_dsbase_live_surfaces() == live, "every surface of the stopped graphs is back");
+}
+
+int Run(const Files& files) {
+  for (const auto format : {GST_VIDEO_FORMAT_P010_10LE, GST_VIDEO_FORMAT_NV12})
+    TestPlaysToTheEnd(files, format);
+  TestOffsets(files);
+  TestBound(files);
+  TestEndsBehindThePairsTaken(files, /*by_event=*/false);
+  TestEndsBehindThePairsTaken(files, /*by_event=*/true);
+  TestInterruptions(files);
+  TestFailures(files);
+  TestStops(files);
+  return failures ? 1 : 0;
+}
+} // namespace
+
+int main(int argc, char** argv) {
+  gst_init(&argc, &argv);
+  if (argc != 2) {
+    std::cout << "usage: " << argv[0] << " <the converter's plugin>" << std::endl;
+    return 2;
+  }
+  GError* error = nullptr;
+  GstPlugin* plugin = gst_plugin_load_file(argv[1], &error);
+  if (!plugin) {
+    std::cout << "FAILED: the converter's plugin does not load: " << (error ? error->message : "no reason given")
+              << std::endl;
+    return 1;
+  }
+  int result = 1;
+  try {
+    hm::media::test::Directory directory;
+    const Files files{directory.path / "left 1.mp4", directory.path / "left 2.mp4", directory.path / "right.mp4"};
+    hm::gpu::test::WriteMain10Camera(files.left_first, 384, 192, 25, kFirstChapter, 96);
+    hm::gpu::test::WriteMain10Camera(files.left_second, 384, 192, 25, kPairs - kFirstChapter, 80);
+    hm::gpu::test::WriteMain10Camera(files.right, 256, 128, 50, 2 * kPairs, 120);
+    result = hm::gpu::va_import_testing::UnderEachMode([&] { return Run(files); });
+  } catch (const std::exception& problem) {
+    std::cout << "FAILED: " << problem.what() << std::endl;
+  }
+  gst_object_unref(plugin);
+  std::cout << checks << " checks, " << failures << " failed" << std::endl;
+  return result;
+}
