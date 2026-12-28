@@ -854,9 +854,28 @@ def main():
                   [*PROGRAM, "--stitching-calibration-with-ice-mask"], [*PROGRAM, "word"],
                   ["-g", "game", "--enable-sinks=FAKE,RENDER"], [*PROGRAM_OF, "--enable-sinks=ENCODE_FILE,FAKE"],
                   [*PROGRAM_OF, "--enable-sinks=ENCODE_STITCHED_FILE,FAKE"],
-                  [*PROGRAM_OF, "--enable-sinks=ENCODE_FILE,ENCODE_STITCHED_FILE,RENDER"],
+                  [*PROGRAM_OF, "--enable-sinks=ENCODE_FILE,ENCODE_STITCHED_FILE,RENDER,FAKE"],
+                  [*PROGRAM_OF, "--enable-sinks=RENDER", "--ui-preview-windows=program:41943047"],
+                  [*PROGRAM_OF, "--enable-sinks=RENDER", "--render-window-id=0x2800006"],
+                  [*PROGRAM_OF, "--enable-sinks=RENDER", "--show"],
                   ["-g", "game", "--enable-sources=URI", "--enable-sinks=FAKE"]):
         refused_at_the_start(words, game=switched_off)
+    # Program with a preview (unit 28) is read as Program's line: what the AMD launcher refuses of a
+    # preview's environment before it starts GStreamer is refused here by name, with everything as it was.
+    preview = [*PROGRAM_OF, "--enable-sinks=RENDER"]
+    refuses = "a Program launch the AMD launcher refuses: "
+    program_refused([], refuses + "AMD Program preview requires GST_GL_PLATFORM=egl",
+                    "a preview under a GL platform that is not EGL", switched_off, line=preview, GST_GL_PLATFORM="glx")
+    program_refused(["--render-window-id=41943046"],
+                    refuses + "AMD Program preview in an X11 window requires GST_GL_WINDOW=x11",
+                    "a preview in a named window under another window system", switched_off, line=preview,
+                    GST_GL_WINDOW="wayland")
+    program_refused(["--ui-preview-windows=program:41943047", "--ui-preview-active=program"],
+                    refuses + "HSTREAM_AMD_PREVIEW_OFFSCREEN is 0 or 1",
+                    "a preview whose environment says neither 0 nor 1", switched_off, line=preview,
+                    HSTREAM_AMD_PREVIEW_OFFSCREEN="2")
+    program_refused([], calibrating("no saved rink mask"), "a preview of a game without a rink mask", complete,
+                    line=preview)
     refused_at_the_start(PROGRAM, game=switched_off, HSTREAM_CALIBRATION_PENDING="1")
     refused_at_the_start(PROGRAM, game=switched_off, HSTREAM_JOB_MANIFEST=os.path.join(root, "no-manifest.yaml"))
 

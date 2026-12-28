@@ -22,6 +22,7 @@
 #include <optional>
 #include <sstream>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include <gst/app/gstappsrc.h>
@@ -1778,6 +1779,193 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
         "Program of a game with a rotation left authorized");
     masked("");
     opened(program, "and the same game without it");
+    // Program with a preview (unit 28): a render sink among the line's sinks, alone, with the sink that
+    // discards beside it or with archives beside it, and the four options a preview's line may hold, each
+    // in a form both tables read alike. A launch that is opened with a preview is given what the AMD
+    // launcher gives one before GStreamer starts, and the preview's side then answers the application's
+    // question for a renderer.
+    {
+      const auto preview = [&](const std::string& sinks, std::vector<std::string> more = {}) {
+        std::vector<std::string> line{"p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=" + sinks};
+        line.insert(line.end(), more.begin(), more.end());
+        return line;
+      };
+      const char* const variables[] = {"GST_GL_PLATFORM", "GST_GL_WINDOW", "GST_GL_API"};
+      const auto unprepared = [&] {
+        for (const char* variable : variables)
+          unsetenv(variable);
+        unsetenv("HSTREAM_AMD_PREVIEW_OFFSCREEN");
+      };
+      // GStreamer's three variables for GL, as they stand: a dash for one that is not set.
+      const auto prepared = [&] {
+        std::string text;
+        for (const char* variable : variables)
+          text += std::string(text.empty() ? "" : " ") + (std::getenv(variable) ? std::getenv(variable) : "-");
+        return text;
+      };
+      const auto draws = [&](const std::vector<std::string>& line, const std::string& gl, const std::string& why) {
+        opened(line, why);
+        Expect(prepared() == gl, why + ": what GStreamer's GL is given: " + prepared());
+        Expect(hm::gpu_preview::renderer_available(), why + ": the launch has a renderer");
+      };
+      const std::string windows = "--ui-preview-windows=program:41943047,stitched:41943048,source0:41943049";
+      unprepared();
+      Expect(!hm::gpu_preview::renderer_available(), "a launch without a preview has no renderer");
+      draws(preview("RENDER"), "egl - -", "Program into a preview with a window of its own");
+      // A launch without a preview that the same process is asked for next has none, and is given nothing.
+      unprepared();
+      opened(program, "Program into the sink that discards, after it");
+      Expect(
+          !hm::gpu_preview::renderer_available() && prepared() == "- - -",
+          "a launch without a preview is given nothing of a preview's: " + prepared());
+      for (const auto& [sinks, more, gl, why] :
+           std::vector<std::tuple<std::string, std::vector<std::string>, std::string, std::string>>{
+               {"RENDER,FAKE", {}, "egl - -", "a preview and the sink that discards"},
+               {"FAKE,RENDER", {}, "egl - -", "the two the other way round"},
+               {"RENDER,ENCODE_FILE", {}, "egl - -", "a preview beside the Program archive"},
+               {"ENCODE_STITCHED_FILE,RENDER,ENCODE_PROGRAM_MOBILE_FILE,ENCODE_FILE,ENCODE_PROGRAM_4K_FILE",
+                {},
+                "egl - -",
+                "a preview beside the four archives"},
+               {"RENDER", {"--render-realtime"}, "egl - -", "a preview at the source's pace"},
+               {"RENDER", {"--render-window-id=41943046"}, "egl x11 -", "a preview in the launch's own window"},
+               {"RENDER",
+                {"--render-window-id", "41943046", "--render-realtime"},
+                "egl x11 -",
+                "the window as a word of its own, and the pace"},
+               {"RENDER", {windows, "--ui-preview-active=stitched"}, "egl x11 -", "the desktop's channels"},
+               {"RENDER,FAKE",
+                {"--ui-preview-windows", "program:7", "--ui-preview-active", "none", "--render-realtime"},
+                "egl x11 -",
+                "one channel that is not shown, each as a word of its own"},
+               {"RENDER,ENCODE_FILE",
+                {windows, "--ui-preview-active=source0", "--render-realtime", "-t=5", "--start-time=1"},
+                "egl x11 -",
+                "the desktop's channels beside an archive, with a limit and a start"},
+               {"RENDER",
+                {"--ui-preview-windows=program:007", "--ui-preview-active=program"},
+                "egl x11 -",
+                "a window's number with noughts before it, which both tables read as one number"}}) {
+        unprepared();
+        draws(preview(sinks, more), gl, why);
+      }
+      // A launch that draws into no window: none is made, on the display the preview's side opens.
+      unprepared();
+      setenv("HSTREAM_AMD_PREVIEW_OFFSCREEN", "1", 1);
+      draws(
+          preview("RENDER", {windows, "--ui-preview-active=program"}),
+          "egl surfaceless gles2",
+          "a preview into no window");
+      unprepared();
+      setenv("HSTREAM_AMD_PREVIEW_OFFSCREEN", "1", 1);
+      setenv("GST_GL_WINDOW", "wayland", 1);
+      draws(preview("RENDER"), "egl surfaceless gles2", "a preview into no window, whatever window system was named");
+      unprepared();
+      setenv("HSTREAM_AMD_PREVIEW_OFFSCREEN", "0", 1);
+      draws(
+          preview("RENDER", {"--render-window-id=5"}),
+          "egl x11 -",
+          "a preview that the environment says draws into a window");
+      // What is set already and is what a preview needs stays; a variable set to nothing is not set.
+      unprepared();
+      setenv("GST_GL_PLATFORM", "egl", 1);
+      setenv("GST_GL_WINDOW", "x11", 1);
+      draws(preview("RENDER", {"--render-window-id=5"}), "egl x11 -", "a preview where EGL and X11 are named already");
+      unprepared();
+      setenv("GST_GL_PLATFORM", "", 1);
+      setenv("GST_GL_WINDOW", "", 1);
+      draws(preview("RENDER", {"--render-window-id=5"}), "egl x11 -", "a preview where both are set to nothing");
+      // A window of the preview's own keeps the window system the session names.
+      unprepared();
+      setenv("GST_GL_WINDOW", "wayland", 1);
+      draws(preview("RENDER"), "egl wayland -", "a preview with a window of its own in another window system");
+      // What the launcher refuses of the environment is refused in its words, and nothing is changed.
+      const std::string refuses = "a Program launch the AMD launcher refuses: ";
+      const auto undrawn = [&](const std::vector<std::string>& line, const std::string& words, const std::string& why) {
+        const std::string before = prepared();
+        refused_for(line, refuses + words, why);
+        Expect(prepared() == before, why + ": GStreamer's GL is given nothing: " + prepared());
+        Expect(!hm::gpu_preview::renderer_available(), why + ": and the launch has no renderer");
+      };
+      undrawn(
+          preview("RENDER", {"--render-window-id=5"}),
+          "AMD Program preview in an X11 window requires GST_GL_WINDOW=x11",
+          "a named window in another window system");
+      undrawn(
+          preview("RENDER", {windows, "--ui-preview-active=program"}),
+          "AMD Program preview in an X11 window requires GST_GL_WINDOW=x11",
+          "the desktop's windows in another window system");
+      unprepared();
+      setenv("GST_GL_PLATFORM", "glx", 1);
+      undrawn(preview("RENDER"), "AMD Program preview requires GST_GL_PLATFORM=egl", "a GL platform that is not EGL");
+      unprepared();
+      for (const char* value : {"2", "yes", ""}) {
+        setenv("HSTREAM_AMD_PREVIEW_OFFSCREEN", value, 1);
+        undrawn(
+            preview("RENDER,FAKE"),
+            "HSTREAM_AMD_PREVIEW_OFFSCREEN is 0 or 1",
+            std::string("a preview's environment that says neither: '") + value + "'");
+      }
+      unprepared();
+      // A line without a render sink reads none of that.
+      setenv("GST_GL_PLATFORM", "glx", 1);
+      setenv("HSTREAM_AMD_PREVIEW_OFFSCREEN", "2", 1);
+      opened(program, "Program into the sink that discards, whatever the environment says of a preview");
+      unprepared();
+      // What the launcher's parser turns down, and what the two tables were not shown to read alike, is no
+      // line: refused as a launch.
+      for (const auto& more : std::vector<std::vector<std::string>>{
+               {"--ui-preview-windows=program:7"},
+               {"--ui-preview-active=program"},
+               {"--ui-preview-windows=stitched:7", "--ui-preview-active=stitched"},
+               {"--ui-preview-windows=program:7,source3:8", "--ui-preview-active=program"},
+               {"--ui-preview-windows=program: 7", "--ui-preview-active=program"},
+               {"--ui-preview-windows=program:7,", "--ui-preview-active=program"},
+               {"--ui-preview-windows=program:0", "--ui-preview-active=program"},
+               {"--ui-preview-windows=program:0x10", "--ui-preview-active=program"},
+               {"--ui-preview-windows=program:7,stitched:7", "--ui-preview-active=program"},
+               {"--ui-preview-windows=program:7,program:8", "--ui-preview-active=program"},
+               {"--ui-preview-windows=program:7", "--ui-preview-active=stitched"},
+               {"--ui-preview-windows=program:7", "--ui-preview-active=Program"},
+               {"--ui-preview-windows=program:7", "--ui-preview-active=program", "--render-window-id=5"},
+               {"--render-window-id=0x10"},
+               {"--render-window-id=010"},
+               {"--render-window-id=-5"},
+               {"--render-window-id", "+5"},
+               {"--render-window-id=5000000000"},
+               {"--render-window-id="},
+               {"--render-realtime=1"},
+               {"--ui-preview-realtime"},
+               {"--show"},
+               {"--show-scaled", "0.5"},
+               {"--headless-render-video"},
+               {"--source-render-window-ids=5"},
+               {"--web-preview-run-id=4c1f6f2a-55a5-4b0c-8d0b-6a3d9f6f2b11"}})
+        refused(preview("RENDER", more), "a preview's line with " + more.front());
+      refused(preview("RENDER,FAKE,ENCODE_FILE"), "a preview, the sink that discards and an archive");
+      refused(preview("RENDER,RENDER"), "the render sink twice");
+      // A managed run publishes archives: a preview alone is not its line, and a preview beside an archive is.
+      setenv("HSTREAM_JOB_MANIFEST", "/somewhere/manifest.json", 1);
+      refused(preview("RENDER"), "a managed run of Program into a preview alone");
+      draws(preview("RENDER,ENCODE_FILE"), "egl - -", "a managed run of Program into an archive with a preview");
+      unsetenv("HSTREAM_JOB_MANIFEST");
+      // The rink map on an archive is refused with a preview beside the archive as without; a preview alone
+      // has no archive to draw it on, as the sink that discards has none.
+      refused_for(
+          preview("RENDER,ENCODE_FILE", {"--options=output.rink-map.enable=true"}),
+          "the rink map on an archive (output.rink-map)",
+          "the rink map on an archive beside a preview");
+      draws(
+          preview("RENDER", {"--options=output.rink-map.enable=true"}),
+          "egl - -",
+          "a preview alone, with the rink map named");
+      // Unit 25's rule holds on a preview's line: no setting the calibration is made from.
+      refused_for(
+          preview("RENDER", {"--options=stitching.calibration_frame_count=3"}),
+          naming("stitching.calibration_frame_count"),
+          "a preview's line that names a frame count");
+      unprepared();
+    }
     // A scoreboard in use: this game's four corners at nought are none; the board's own camera is one, and
     // so are saved corners at which the board is drawn.
     const std::string not_yet = "what the one application does not play yet: ";
@@ -1972,9 +2160,17 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
   refused(
       {"p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=ENCODE_FILE,FAKE"},
       "an archive beside the sink that discards");
+  // With a render sink among them the sinks are Program's line too (unit 28): the render sink alone, with
+  // the sink that discards, or with archives.
+  program_of("RENDER", "Program into a preview");
+  program_of("RENDER,FAKE", "Program into a preview and the sink that discards");
+  program_of("ENCODE_FILE,RENDER", "Program into its archive and a preview");
+  program_of(
+      "RENDER,ENCODE_STITCHED_FILE,ENCODE_PROGRAM_MOBILE_FILE,ENCODE_FILE,ENCODE_PROGRAM_4K_FILE",
+      "Program into the four archives and a preview");
   refused(
-      {"p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=ENCODE_FILE,RENDER"},
-      "an archive beside a window's sink");
+      {"p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=ENCODE_FILE,RENDER,FAKE"},
+      "an archive beside a preview and the sink that discards");
   refused(
       {"p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=ENCODE_STITCHED_FILE,FAKE"},
       "the stitched archive beside the sink that discards");
@@ -1991,6 +2187,18 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
   refused(
       {"p", "-g", "saved", "--enable-sinks=RENDER", "--stitching-calibration-only"}, "a playback into a window's sink");
   refused({"p", "-g", "saved", "--enable-sinks=FAKE,RENDER", "--stitching-calibration-only"}, "two sinks");
+  // The stitched playback has no preview yet, its sources named or not.
+  refused(
+      {"p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=RENDER", "--stitching-calibration-only"},
+      "a stitched playback into a preview");
+  refused(
+      {"p",
+       "-g",
+       "saved",
+       "--enable-sources=URI-MULTIPLE",
+       "--enable-sinks=RENDER,FAKE",
+       "--stitching-calibration-only"},
+      "a stitched playback into a preview and the sink that discards");
   refused({"p", "-g", "saved", "--enable-sinks=ENCODE_FILE", "--stitching-calibration-only"}, "an archive");
   // What the launcher's parser takes for granted where a line leaves it out. Four of them make a line the
   // start-up refuses: the game and the sinks, without which the launcher's parser refuses too; the stage's

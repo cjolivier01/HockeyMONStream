@@ -93,10 +93,26 @@
 //    cannot see meets the sinks' builder: what the application's own parse makes of a sink's settings (an
 //    encoder AMD has not, a size of its own), and a stitched archive whose stitch turns out not to be
 //    ten-bit.
-// 9. Every other launch is refused by name, before diagnostics, before GStreamer and before a game is
+// 9. Program of a saved game with a preview goes on (unit 28): Program's line with a render sink among its
+//    sinks, which is Program's preview: alone, with the sink that discards beside it, or with archives
+//    beside it, under items 7 and 8's rules. Four more options may stand on such a line, each read alike
+//    by both tables: the desktop's windows and the channel it shows first (`--ui-preview-windows`,
+//    `--ui-preview-active`), the launch's own window (`--render-window-id`) and the pace
+//    (`--render-realtime`). The launcher's parser takes none of them without the render sink, the
+//    desktop's windows only with a window for Program and with the channel shown first, and not beside
+//    the launch's own window; a line it turns down is no line here. A scoreboard in use is not played on
+//    a line with a preview, with archives beside it or without. The environment is read as the launcher
+//    reads it before it starts GStreamer, and refused in the launcher's words: whether the preview draws
+//    into no window (HSTREAM_AMD_PREVIEW_OFFSCREEN, 0 or 1), a GL platform that is not EGL, and for a
+//    window the launch names a window system that is not X11. The launch then goes on with what the
+//    launcher gives a preview before GStreamer starts: EGL selected, the window system for a named window
+//    or for none at all, and Xlib told of its threads; the record keeps that the launch draws
+//    (StartUpRecord.h), which is the preview's side's answer to the application's question for a renderer.
+//    A stitched playback into a window is no line yet.
+// 10. Every other launch is refused by name, before diagnostics, before GStreamer and before a game is
 //    claimed: a launch that wrote a game's configuration and then ended at a refusal would leave the game
 //    changed for nothing.
-// docs/gpu-backend-one-application-plan.md, units 22 to 26.
+// docs/gpu-backend-one-application-plan.md, units 22 to 26 and 28.
 #include "src/apps/hstream-cli/ApplicationStartup.h"
 
 #include <glib.h>
@@ -147,9 +163,14 @@
 #include "src/apps/hstream-cli/PipelineRuntimePaths.h"
 #include "src/apps/hstream-cli/RunningExecutablePath.h"
 #include "src/apps/hstream-cli/StitcherOnePassConfig.h"
+#include "src/apps/hstream-cli/amd_sides/PreviewSettings.h"
 #include "src/apps/hstream-cli/amd_sides/ProgramLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/Refusal.h"
 #include "src/apps/hstream-cli/amd_sides/StartUpRecord.h"
+
+// Xlib's call that says threads use it (X11/Xlib.h), declared here without the header: the header's macros
+// take names this file has of its own.
+extern "C" int XInitThreads(void);
 
 namespace {
 // What the launcher's cleaner asks of the file that includes it: the signal a stop came by, the handler
@@ -357,6 +378,21 @@ constexpr const char* kProgressNumbers[] = {
     "progress-ui-refresh-ms",
     "progress-ui-start-threshold"};
 
+// What a line with a render sink says of its preview (unit 28): three options that both tables take a value
+// for, and the pace, which both take bare.
+// `--ui-preview-windows` is a list of CHANNEL:WINDOW. The launcher's parser takes `program`, `stitched`,
+// `source0`, `source1` and `source2`, a window's number in decimal digits that is not nought, each channel
+// and each window once, and no empty entry. The application's table takes all of that alike; beyond it,
+// it would take blanks around a name or a number and a camera of any number, which the launcher's parser
+// turns down, and a line that parser turns down is no line here. `--ui-preview-active` is one of the
+// channels' names or `none` for both, and has to name a channel with a window for both.
+// `--render-window-id` is a number to both tables, each of which reads it with GLib's own reader; it is
+// held to decimal digits with no nought before them, as the progress screen's numbers are, which is how
+// the desktop writes a window's number.
+constexpr const char* kPreviewValues[] = {"ui-preview-windows", "ui-preview-active", "render-window-id"};
+constexpr char kPreviewWindow[] = "render-window-id";
+constexpr char kPreviewPace[] = "render-realtime";
+
 bool PlainNumber(std::string_view text) {
   if (text.empty() || text.size() > 9 || (text.size() > 1 && text[0] == '0'))
     return false;
@@ -383,7 +419,7 @@ bool IsAPlaybackLine(int argc, char* argv[]) {
     if (word.substr(0, 2) == "--") {
       name = word.substr(2, word.find('=') == std::string_view::npos ? word.npos : word.find('=') - 2);
       has_value = word.find('=') != std::string_view::npos;
-      bool flag = name == kPlaybackStage;
+      bool flag = name == kPlaybackStage || name == kPreviewPace;
       for (const char* progress : kProgressFlags)
         flag = flag || name == progress;
       if (flag) {
@@ -391,11 +427,13 @@ bool IsAPlaybackLine(int argc, char* argv[]) {
           return false;
         continue;
       }
-      bool number = false;
+      bool number = name == kPreviewWindow;
       for (const char* progress : kProgressNumbers)
         number = number || name == progress;
       bool known = number;
       for (const char* value : kPlaybackValues)
+        known = known || name == value;
+      for (const char* value : kPreviewValues)
         known = known || name == value;
       if (!known)
         return false;
@@ -493,6 +531,26 @@ bool OneStructuralFile() {
   return same && !failed;
 }
 
+// Why the process cannot be prepared for a launch's preview as the AMD launcher prepares its own, in the
+// launcher's words, or nothing where it can: what the environment says of a preview that draws into no
+// window, a GL platform that is not EGL, and for a window the launch names a window system that is not
+// X11. A variable that is set to nothing is not set.
+std::optional<std::string> PreviewNotPrepared(const hm::program::AmdPipelineOptions& launch) {
+  const std::string refuses = "a Program launch the AMD launcher refuses: ";
+  const auto environment = hm::application::amd::ReadPreviewEnvironment();
+  if (!environment.ok())
+    return refuses + std::string(environment.status().message());
+  const auto another = [](const char* variable, const char* value) {
+    const char* set = std::getenv(variable);
+    return set && *set && std::strcmp(set, value) != 0;
+  };
+  if (another("GST_GL_PLATFORM", "egl"))
+    return refuses + "AMD Program preview requires GST_GL_PLATFORM=egl";
+  if (!environment->offscreen && (launch.window || !launch.preview_windows.empty()) && another("GST_GL_WINDOW", "x11"))
+    return refuses + "AMD Program preview in an X11 window requires GST_GL_WINDOW=x11";
+  return std::nullopt;
+}
+
 // What the start-up makes of a launch that may be a playback the application plays on AMD: nothing where
 // the line is none, so that it is refused as any other launch is; else the words it is refused with, which
 // are empty where it goes on. The two playbacks are the stitched panorama alone (unit 24: the line has the
@@ -510,15 +568,23 @@ std::optional<std::string> Playback(
   // sink), with no window.
   static const std::set<std::string> kArchives{
       "ENCODE_FILE", "ENCODE_PROGRAM_4K_FILE", "ENCODE_PROGRAM_MOBILE_FILE", "ENCODE_STITCHED_FILE"};
-  const bool discards = launch.sinks == std::set<std::string>{"FAKE"};
-  const bool archives = !launch.sinks.empty() && !launch.calibration_only &&
-      std::includes(kArchives.begin(), kArchives.end(), launch.sinks.begin(), launch.sinks.end());
-  if ((!discards && !archives) || launch.calibration_with_mask || launch.force_reconfigure ||
-      launch.materialize_selected_frames || launch.player_scan_output || launch.player_scan_reference ||
-      launch.player_scan_playback_start || launch.player_scan_interval_ms || launch.player_scan_frame_count ||
-      launch.benchmark_stitching || launch.benchmark_detection || launch.require_telemetry_replay || launch.window ||
-      !launch.preview_windows.empty() || !launch.preview_active.empty() || launch.show_scale || launch.realtime ||
-      !launch.applications.empty() || launch.saved_stitch_time || launch.expected_invalidation)
+  // A render sink is Program's preview (unit 28). What stands beside it is what a line without one may
+  // hold, or nothing: the sink that discards alone, or archives alone.
+  const bool renders = launch.sinks.count("RENDER") != 0;
+  std::set<std::string> beside = launch.sinks;
+  beside.erase("RENDER");
+  const bool discards = beside == std::set<std::string>{"FAKE"};
+  const bool archives = !beside.empty() && !launch.calibration_only &&
+      std::includes(kArchives.begin(), kArchives.end(), beside.begin(), beside.end());
+  const bool alone = renders && beside.empty();
+  // A window, the desktop's channels and the pace are a preview's: the launcher's parser takes none of them
+  // without the render sink. The stitched playback has no preview yet.
+  if ((!discards && !archives && !alone) || (renders && launch.calibration_only) || launch.calibration_with_mask ||
+      launch.force_reconfigure || launch.materialize_selected_frames || launch.player_scan_output ||
+      launch.player_scan_reference || launch.player_scan_playback_start || launch.player_scan_interval_ms ||
+      launch.player_scan_frame_count || launch.benchmark_stitching || launch.benchmark_detection ||
+      launch.require_telemetry_replay || launch.show_scale || !launch.applications.empty() ||
+      launch.saved_stitch_time || launch.expected_invalidation)
     return std::nullopt;
   // The environment: a calibration that a supervisor left pending is completed by the configurator, a
   // launch that is given the calibration's revision it expects fails where the game's is another, and a
@@ -550,7 +616,9 @@ std::optional<std::string> Playback(
     return std::string(launch.calibration_only ? "a stitched playback" : "a Program launch") +
         " whose settings do not resolve: " + std::string(resolved.status().message());
   if (!launch.calibration_only) {
-    if (const auto refused = hm::application::amd::ProgramLaunchNotPlayed(*resolved, archives))
+    // The two forms of a scoreboard that a line into archives plays are played into archives alone: with a
+    // preview beside them no launch has.
+    if (const auto refused = hm::application::amd::ProgramLaunchNotPlayed(*resolved, archives && !renders))
       return *refused;
     if (archives)
       if (const auto refused = hm::application::amd::ProgramArchivesNotWritten(*resolved, launch.sinks))
@@ -571,7 +639,29 @@ std::optional<std::string> Playback(
   // the configurator replace a frame plan and delete the calibration, or publish the game as pending.
   if (const auto named = hm::application::amd::LaunchNamesTheCalibration(*resolved))
     return *named;
+  // A preview: the process's environment as the launcher reads it before it starts GStreamer.
+  if (renders)
+    if (const auto unprepared = PreviewNotPrepared(launch))
+      return *unprepared;
   return std::string();
+}
+
+// What the launcher gives a launch with a preview before GStreamer starts (AmdPipelineApp.cpp), for a
+// launch the start-up has opened: the pictures are imported through EGL, which GStreamer's GL does not
+// choose for an X11 window by itself; a launch that draws into no window makes none, on the display the
+// preview's side opens for it; a window the launch names is an X11 window, also in a session of another
+// window system; and Xlib is told that threads use it. The record keeps that the launch draws.
+void PrepareThePreview(const hm::program::AmdPipelineOptions& launch) {
+  g_setenv("GST_GL_PLATFORM", "egl", TRUE);
+  const auto environment = hm::application::amd::ReadPreviewEnvironment();
+  if (environment.ok() && environment->offscreen) {
+    g_setenv("GST_GL_WINDOW", "surfaceless", TRUE);
+    g_setenv("GST_GL_API", "gles2", TRUE);
+  } else if (launch.window || !launch.preview_windows.empty()) {
+    g_setenv("GST_GL_WINDOW", "x11", TRUE);
+  }
+  XInitThreads();
+  record.draws = true;
 }
 
 // `--time-limit` as the AMD command line gives it: seconds, or hours, minutes and seconds.
@@ -657,6 +747,8 @@ std::optional<int> hm::application::StartUp(int argc, char* argv[]) {
         // The application asks for its converter by the saved name: from here the build's one converter
         // serves both names.
         hm::deepstream::UseOneVideoConverter();
+        if (options->sinks.count("RENDER"))
+          PrepareThePreview(*options);
         return std::nullopt;
       }
       amd::SayUnsupported("hm::application::StartUp", playback->c_str());

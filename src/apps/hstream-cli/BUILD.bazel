@@ -672,6 +672,11 @@ HSTREAM_AMD_SIDES_DEPS = [
     "//src/libs/program:va_offscreen_display",
 ]
 
+# What the sides are linked with beyond their dependencies: the start-up tells Xlib of its threads for a
+# launch with a preview, as the AMD launcher does (unit 28). A program that compiles the sides itself has
+# the library among the application's own link options.
+HSTREAM_AMD_SIDES_LINKOPTS = ["-lX11"]
+
 # The plugins a graph of the one application is made with, which a program finds beside itself: the
 # stitcher's (the camera converter's comes with the stereo source element).
 HSTREAM_AMD_SIDES_DATA = ["//src/gst-plugins/gst-videoprep:libgsthstreamvideoprep.so"]
@@ -681,6 +686,7 @@ cc_library(
     srcs = HSTREAM_AMD_SIDES_SRCS + HSTREAM_CLI_ONE_HDRS,
     copts = HSTREAM_CLI_COPTS,
     data = HSTREAM_AMD_SIDES_DATA,
+    linkopts = HSTREAM_AMD_SIDES_LINKOPTS,
     tags = ["amd-only"],
     target_compatible_with = AMD_ONLY,
     deps = HSTREAM_CLI_ONE_DEPS + HSTREAM_AMD_SIDES_DEPS,
@@ -740,6 +746,7 @@ cc_test(
     srcs = ["amd_sides/AmdSidesTest.cpp", "PipelineRuntimeEnvironment.cpp", "PipelineRuntimePaths.cpp"] +
            HSTREAM_AMD_SIDES_SRCS + HSTREAM_CLI_ONE_HDRS,
     copts = HSTREAM_CLI_COPTS + ["-DHSTREAM_CONFIGURATOR_GUARD"],
+    linkopts = HSTREAM_AMD_SIDES_LINKOPTS,
     tags = ["amd-only"],
     target_compatible_with = AMD_ONLY,
     deps = [":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS + HSTREAM_AMD_SIDES_DEPS,
