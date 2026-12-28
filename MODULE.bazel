@@ -306,7 +306,7 @@ local_cuda_sdk_repository(
 
 git_repository(
     name = "hm",
-    commit = "e9a01c7c457983633c2ef733520d35d5fca7bc90",
+    commit = "d2bfa5f7aada80633f6c2517d35a39896255be8d",
     remote = "ssh://git@github.com/cjolivier01/HockeyMON",
 )
 
