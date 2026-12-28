@@ -110,12 +110,12 @@ PTO
   const std::array<cv::Rect2d, 8> detections{
       cv::Rect2d(210, 140, 20, 20), // Left camera with black padding and painted ice.
       cv::Rect2d(1340, 330, 20, 20), // Right camera with all ice erased.
-      cv::Rect2d(665, 390, 20, 20), // Both maps exist, with only a narrow strip on the right.
-      cv::Rect2d(690, 640, 5, 5), // NONA writes an entirely unmapped right TIFF.
-      cv::Rect2d(680, 220, 20, 20), // The right TIFF rectangle overlaps left-only pixels.
-      cv::Rect2d(740, 400, 25, 5), // TIFF placement rationals round in opposite directions.
-      cv::Rect2d(680, 220, 20, 20), // Diagnostic fallback when Enblend fails.
-      cv::Rect2d(665, 390, 20, 20)}; // Enblend succeeds with a malformed seam artifact.
+      cv::Rect2d(665, 390, 20, 120), // Both maps exist, with only a narrow strip on the right.
+      cv::Rect2d(690, 640, 5, 105), // NONA writes an entirely unmapped right TIFF.
+      cv::Rect2d(680, 220, 20, 120), // The right TIFF rectangle overlaps left-only pixels.
+      cv::Rect2d(740, 400, 25, 105), // TIFF placement rationals round in opposite directions.
+      cv::Rect2d(680, 220, 20, 120), // Diagnostic fallback when Enblend fails.
+      cv::Rect2d(665, 390, 20, 120)}; // Enblend succeeds with a malformed seam artifact.
   const auto failed_enblend = root / "failed_enblend";
   std::ofstream(failed_enblend) << "#!/bin/sh\nexit 1\n";
   fs::permissions(failed_enblend, fs::perms::owner_exec, fs::perm_options::add);
@@ -125,6 +125,15 @@ PTO
   for (size_t scenario = 0; scenario < detections.size(); ++scenario) {
     const auto game = root / ("crop-" + std::to_string(scenario == 6 ? 4 : scenario));
     fs::create_directory(game);
+    if (scenario >= 2) {
+      // The seam cases need 100 pixels above and on each side on this 1600 x 800
+      // canvas to exercise narrow, missing and overlapping camera contributions.
+      const auto state = hm::game_storage::StateDirectory(game);
+      fs::create_directories(state);
+      std::ofstream(state / "config.yaml") << "stitching:\n"
+                                              "  auto_crop_horizontal_margin_fraction: 0.0625\n"
+                                              "  auto_crop_vertical_margin_fraction: 0.125\n";
+    }
     rink::HuginProject::Options options;
     options.horizontal_fov = 75;
     options.projection = rink::StitchProjection::kEquirectangular;
@@ -177,7 +186,11 @@ PTO
       return false;
     }
     const auto placement = rink::read_mapping_canvas_placement_locked(game);
-    const auto expected_size = cv::Size(detections[scenario].width + 200, detections[scenario].height + 200);
+    // In the first scene, ice starts at x=220 while the board starts at x=210.
+    // Pad from the board on the left (210 - 160) and above (140 - 80).
+    const auto expected_size = scenario < 2
+        ? cv::Size(340, 100)
+        : cv::Size(detections[scenario].width + 200, detections[scenario].height + 100);
     ok &= expect(
         placement.ok() && cv::Size(placement->width, placement->height) == expected_size,
         "The runtime canvas must include the exact padding around a detection");
@@ -189,8 +202,9 @@ PTO
         "The saved panorama must match playback when Enblend succeeds");
     if (scenario == 0) {
       ok &= expect(
-          panorama.size() == cv::Size(220, 220) && panorama.type() == CV_8UC4 &&
-              panorama.at<cv::Vec4b>(0, 100)[3] == 0 && panorama.at<cv::Vec4b>(110, 110)[2] > 0,
+          placement.ok() && placement->left == 50 && placement->top == 60 && panorama.size() == expected_size &&
+              panorama.type() == CV_8UC4 && panorama.at<cv::Vec4b>(0, 160)[3] == 0 &&
+              panorama.at<cv::Vec4b>(90, 160)[2] > 0,
           "The edge crop must retain the black margin and camera pixel position");
       setenv("HM_TEST_STITCH_UNRELIABLE_METADATA", "1", 1);
       const auto loaded = rink::lock_stitching_artifacts_for_load(game.string());
@@ -295,25 +309,86 @@ PTO
 
 int main() {
   bool ok = true;
+  const fs::path home = fs::temp_directory_path() / ("hstream-crop-home-" + std::to_string(getpid()));
+  fs::create_directories(home / ".config/hstream-ui");
+  setenv("HOME", home.c_str(), 1);
+  unsetenv("XDG_CONFIG_HOME");
+  unsetenv("HSTREAM_USER_CONFIG_SNAPSHOT");
+  const auto shipped = rink::LoadPanoramaCropMargins({});
+  if (!expect(
+          shipped.ok() && shipped->horizontal == 0.1 && shipped->vertical == 0.1,
+          "The baseline must supply both Auto Crop margins"))
+    return 1;
+
   const cv::Size preview(1000, 500), canvas(4000, 2000);
   rink::PanoramaCropContent content;
   ok &= expect(
-      rink::PanoramaCropBounds(content, preview, canvas) == std::array<int, 4>{0, 4000, 0, 2000},
+      rink::PanoramaCropBounds(content, preview, canvas, *shipped) == std::array<int, 4>{0, 4000, 0, 2000},
       "No detections must keep the full panorama");
+  content.scoreboard = cv::Rect2d(500, 300, 100, 30);
+  ok &= expect(
+      rink::PanoramaCropBounds(content, {1600, 400}, {4320, 1080}, *shipped) == std::array<int, 4>{918, 2052, 702, 891},
+      "An exact lower edge at row 891 must not round up to an extra row");
   content.scoreboard = cv::Rect2d(5, 20, 20, 30);
   ok &= expect(
-      rink::PanoramaCropBounds(content, preview, canvas) == std::array<int, 4>{0, 200, 0, 300},
-      "Scoreboard only: expand outwards by 100 canvas pixels and clamp");
+      rink::PanoramaCropBounds(content, preview, canvas, *shipped) == std::array<int, 4>{0, 500, 0, 200},
+      "Scoreboard alone must get headroom and side margins, with no bottom padding");
   content.ice = cv::Mat::zeros(preview, CV_8U);
   content.ice(cv::Rect(200, 200, 500, 150)).setTo(255);
+  content.scoreboard = cv::Rect2d(400, 100, 20, 30);
+  ok &= expect(
+      rink::PanoramaCropBounds(content, preview, canvas, *shipped) == std::array<int, 4>{400, 3200, 200, 1400} &&
+          rink::PanoramaCropBounds(content, preview, {8000, 4000}, *shipped) ==
+              std::array<int, 4>{800, 6400, 400, 2800},
+      "Doubling the full canvas doubles each margin, even with the same preview");
+  ok &= expect(
+      rink::PanoramaCropBounds(content, preview, {1001, 501}, *shipped) == std::array<int, 4>{100, 801, 50, 351},
+      "Round margins to the nearest pixel and content edges outwards");
+  ok &= expect(
+      rink::PanoramaCropBounds(content, preview, canvas, {0, 0}) == std::array<int, 4>{800, 2800, 400, 1400},
+      "Zero margins keep the exact content bounds");
+  content.scoreboard = cv::Rect2d(150, 100, 20, 30);
+  ok &= expect(
+      rink::PanoramaCropBounds(content, preview, canvas, *shipped) == std::array<int, 4>{200, 3200, 200, 1400},
+      "Pad from the scoreboard on the left and the rink on the right");
+  content.scoreboard = cv::Rect2d(780, 100, 20, 30);
+  ok &= expect(
+      rink::PanoramaCropBounds(content, preview, canvas, *shipped) == std::array<int, 4>{400, 3600, 200, 1400},
+      "Pad from the rink on the left and the scoreboard on the right");
+  content.scoreboard = cv::Rect2d(400, 340, 20, 30);
+  ok &= expect(
+      rink::PanoramaCropBounds(content, preview, canvas, *shipped) == std::array<int, 4>{400, 3200, 800, 1480},
+      "Keep ice above the padded top and stop at the lower scoreboard edge without padding");
+  content.scoreboard = cv::Rect2d(50, 100, 20, 30);
   content.ice.at<unsigned char>(399, 900) = 255;
   ok &= expect(
-      rink::PanoramaCropBounds(content, preview, canvas) == std::array<int, 4>{0, 3704, 0, 1700},
-      "The union must contain even disjoint painted ice pixels");
+      rink::PanoramaCropBounds(content, preview, canvas, *shipped) == std::array<int, 4>{0, 4000, 200, 1600},
+      "An outlying board and disjoint painted ice pixels must both survive");
   content.scoreboard.reset();
   ok &= expect(
-      rink::PanoramaCropBounds(content, preview, canvas) == std::array<int, 4>{700, 3704, 700, 1700},
-      "Ice only must determine the complete crop with margin");
+      rink::PanoramaCropBounds(content, preview, canvas, *shipped) == std::array<int, 4>{400, 4000, 600, 1600},
+      "Ice alone must determine the complete crop with margin");
+
+  const auto defaults = home / ".config/hstream-ui/defaults.yaml";
+  std::ofstream(defaults)
+      << "stitching: {auto_crop_horizontal_margin_fraction: 0.05, auto_crop_vertical_margin_fraction: 0.2}\n";
+  const auto state = home / "_hockeymon";
+  fs::create_directory(state);
+  std::ofstream(state / "config.yaml") << "stitching: {auto_crop_vertical_margin_fraction: 0.125}\n";
+  const auto tuned = rink::LoadPanoramaCropMargins(state);
+  ok &= expect(
+      tuned.ok() &&
+          rink::PanoramaCropBounds(content, preview, canvas, *tuned) == std::array<int, 4>{600, 3804, 550, 1600},
+      "The game can change the vertical margin while inheriting the user's horizontal fraction");
+  for (auto value : {"-0.001", "1.01", ".nan", ".inf", "null", "bad", "[0.1]"}) {
+    std::ofstream(state / "config.yaml") << "stitching: {auto_crop_horizontal_margin_fraction: " << value << "}\n";
+    const auto invalid = rink::LoadPanoramaCropMargins(state);
+    ok &= expect(
+        !invalid.ok() &&
+            invalid.status().message().find("auto_crop_horizontal_margin_fraction") != std::string_view::npos,
+        "Invalid Auto Crop settings must identify the offending key");
+  }
+  fs::remove(defaults);
   const cv::Size small(320, 240);
   rink::PanoramaCropEvidence evidence;
   evidence.ice = cv::Mat::zeros(small, CV_8UC1);
@@ -336,5 +411,7 @@ int main() {
           reviewed->brush_edits.at<uint8_t>(70, 90) == 1 && reviewed->brush_edits.at<uint8_t>(60, 290) == 2 &&
           reviewed->brush_edits.at<uint8_t>(70, 100) == 2 && reviewed->ice.at<uint8_t>(70, 100) == 255,
       "The brush artifact must retain the same review precedence for the next playback inference");
-  return ok && check_materialized_panorama() ? 0 : 1;
+  ok &= check_materialized_panorama();
+  fs::remove_all(home);
+  return ok ? 0 : 1;
 }

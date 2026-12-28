@@ -132,43 +132,104 @@ void TestMade() {
   Expect(
       Milliseconds([&] { VaStereoSourceElement::Finish(element, 30 * GST_SECOND); }) < 2000,
       "a finish after that event");
+  // What goes with the element: its mux, of which it keeps a reference of its own, and the pad inside it
+  // that its source pad stands for, which its making looked at.
+  gpointer watched[2] = {mux, nullptr};
+  if (GstPad* outer = gst_element_get_static_pad(element, "src")) {
+    if (GstPad* inner = gst_ghost_pad_get_target(GST_GHOST_PAD(outer))) {
+      watched[1] = inner;
+      gst_object_unref(inner);
+    }
+    gst_object_unref(outer);
+  }
+  Expect(watched[0] && watched[1], "the element has a mux, and its source pad stands for a pad inside it");
+  for (gpointer& object : watched)
+    if (object)
+      g_object_add_weak_pointer(G_OBJECT(object), &object);
   Expect(Milliseconds([&] { gst_object_unref(element); }) < 2000, "an element that never started is dropped at once");
+  Expect(!watched[0] && !watched[1], "the mux and the pad inside go with the element");
+  for (gpointer& object : watched)
+    if (object)
+      g_object_remove_weak_pointer(G_OBJECT(object), &object);
+
+  // The converters are on the device the element is made for: each camera's has the settings' device.
+  VaStereoSourceSettings elsewhere = Settings();
+  elsewhere.gpu_id = 3;
+  auto other = VaStereoSourceElement::Create(elsewhere);
+  Expect(other.ok(), "a source for another device: " + other.status().ToString());
+  if (!other.ok())
+    return;
+  gst_object_ref_sink(*other);
+  int converters = 0, on_the_device = 0;
+  GstIterator* inside = gst_bin_iterate_recurse(GST_BIN(*other));
+  GValue item = G_VALUE_INIT;
+  while (gst_iterator_next(inside, &item) == GST_ITERATOR_OK) {
+    GstElement* part = GST_ELEMENT(g_value_get_object(&item));
+    GstElementFactory* factory = gst_element_get_factory(part);
+    if (factory && std::string(GST_OBJECT_NAME(factory)) == "dsxvideoconvert") {
+      guint device = 0;
+      g_object_get(part, "gpu-id", &device, nullptr);
+      ++converters;
+      on_the_device += device == 3;
+    }
+    g_value_reset(&item);
+  }
+  g_value_unset(&item);
+  gst_iterator_free(inside);
+  Expect(
+      converters == 2 && on_the_device == 2,
+      "each camera's converter is on the element's device: " + std::to_string(on_the_device) + " of " +
+          std::to_string(converters));
+  gst_object_unref(*other);
 }
 
 void TestRefused() {
-  const auto refused = [](VaStereoSourceSettings settings, const char* what) {
+  // Each refusal in its own words: the element's for what it reads itself, and its chain's for a camera's
+  // size.
+  const auto refused = [](VaStereoSourceSettings settings, const char* what, const char* words) {
     const auto made = VaStereoSourceElement::Create(settings);
-    Expect(absl::IsInvalidArgument(made.status()), std::string(what) + ": " + made.status().ToString());
+    Expect(
+        absl::IsInvalidArgument(made.status()) && made.status().message() == words,
+        std::string(what) + ": " + made.status().ToString());
     if (made.ok())
       gst_object_unref(gst_object_ref_sink(*made));
   };
+  const char* const chapters = "A stereo source requires chapters for both cameras";
+  const char* const rate = "A stereo source requires each camera's frame rate";
+  const char* const waits = "A stereo source requires its queue, its pools and its two waits";
   auto settings = Settings();
   settings.cameras[1].chapters.clear();
-  refused(settings, "a camera without chapters");
+  refused(settings, "a camera without chapters", chapters);
   settings = Settings();
   settings.cameras[0].fps_n = 0;
-  refused(settings, "a camera without a rate");
+  refused(settings, "a camera without a rate", rate);
   settings = Settings();
   settings.cameras[1].fps_d = -1;
-  refused(settings, "a camera with a rate below zero");
+  refused(settings, "a camera with a rate below zero", rate);
   settings = Settings();
   settings.decoded_format = GST_VIDEO_FORMAT_I420;
-  refused(settings, "a format the converters do not take");
+  refused(settings, "a format the converters do not take", "A stereo source decodes to P010 or to NV12");
   settings = Settings();
   settings.queued_pairs = 0;
-  refused(settings, "no queue");
+  refused(settings, "no queue", waits);
   settings = Settings();
   settings.reader_pool_frames = 0;
-  refused(settings, "no pool");
+  refused(settings, "no pool", waits);
   settings = Settings();
   settings.operation_timeout = 0;
-  refused(settings, "no time for an operation");
+  refused(settings, "no time for an operation", waits);
+  settings = Settings();
+  settings.operation_timeout = GST_CLOCK_TIME_NONE;
+  refused(settings, "an operation's time that is no time", waits);
+  settings = Settings();
+  settings.cancellation_poll = 0;
+  refused(settings, "no time between two looks for a stop", waits);
   settings = Settings();
   settings.cancellation_poll = GST_CLOCK_TIME_NONE;
-  refused(settings, "no time between two looks for a stop");
+  refused(settings, "a time between two looks that is no time", waits);
   settings = Settings();
   settings.cameras[0].display_height = 0;
-  refused(settings, "a camera without a size");
+  refused(settings, "a camera without a size", "The stereo source requires positive calibrated camera dimensions");
   // Eight bits are as good as ten here: what the converters give for each is the graph test's.
   settings = Settings();
   settings.decoded_format = GST_VIDEO_FORMAT_NV12;
@@ -187,9 +248,13 @@ void TestOtherElements() {
   Expect(
       !VaStereoSourceElement::Settings(other) && !VaStereoSourceElement::Settings(nullptr),
       "another bin was made from nothing a stereo source is made from");
-  Expect(absl::IsInvalidArgument(VaStereoSourceElement::Position(other, 0, {0, 0})), "another bin is not positioned");
-  Expect(absl::IsInvalidArgument(VaStereoSourceElement::BoundPairs(other, 1)), "another bin is not bounded");
-  Expect(absl::IsInvalidArgument(VaStereoSourceElement::BoundPairs(nullptr, 1)), "nothing is not bounded");
+  const auto no_source = [](const absl::Status& status) {
+    return absl::IsInvalidArgument(status) && status.message() == "Not a stereo source element";
+  };
+  Expect(no_source(VaStereoSourceElement::Position(other, 0, {0, 0})), "another bin is not positioned");
+  Expect(no_source(VaStereoSourceElement::Position(nullptr, 0, {0, 0})), "nothing is not positioned");
+  Expect(no_source(VaStereoSourceElement::BoundPairs(other, 1)), "another bin is not bounded");
+  Expect(no_source(VaStereoSourceElement::BoundPairs(nullptr, 1)), "nothing is not bounded");
   Expect(
       VaStereoSourceElement::Limit(other, &pairs) == VaStereoPairLimit::kNone && pairs == 0,
       "another bin has no bound");

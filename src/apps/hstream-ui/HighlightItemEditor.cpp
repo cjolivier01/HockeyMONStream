@@ -252,7 +252,8 @@ class Editor : public QDialog {
     actions->addWidget(new QLabel("Authored preview", this));
     actions->addStretch();
     actions->addWidget(new PreviewDialogWindowSizeButton(this));
-    auto* focus = new PreviewFocusButton(preview);
+    // The authored preview's items are moved with the mouse: a double click there maximizes nothing.
+    auto* focus = new PreviewFocusButton(preview, /*double_click=*/false);
     focus->setObjectName("highlightItemFocusButton");
     actions->addWidget(focus);
     connect(focus, &QToolButton::clicked, this, [scroll, focus] {

@@ -206,7 +206,9 @@ class QtSource:
     # line is taken unchecked, whatever else that function gives them. A new
     # control of this kind is added here; any other name the file never
     # gives a widget is refused.
-    NAMED_BY_FUNCTION = re.compile(r"outputToggle_[\w-]+|(?:program|stitched)ControlsToggle")
+    NAMED_BY_FUNCTION = re.compile(
+        r"outputToggle_[\w-]+|(?:program|stitched)ControlsToggle|(?:program|stitched|camera[123])FocusButton"
+    )
 
     def __init__(self, path):
         self.path = path
@@ -485,6 +487,9 @@ def control_help(root, specs):
     By Qt object name, and exactly the words of the Qt source: the browser
     shows them as the control's title and description. Only help that does
     not change with the control's state is here; `state_help` has the rest.
+    The five preview focus buttons are the one exception: the line here is
+    what a button says while its preview is not focused, and
+    `window_controls` has what a focused one is called and says.
     """
     window = qt_source(root / (UI + "HStreamWindow.cpp"))
     lens = qt_source(root / (UI + "InputLensWidget.cpp"))
@@ -505,6 +510,8 @@ def control_help(root, specs):
             resetCameraButton resetDefaultsButton stopPipelineButton
             playbackStartTimeEdit applyCameraButton clearLogButton
             programControlsToggle stitchedControlsToggle
+            programFocusButton stitchedFocusButton
+            camera1FocusButton camera2FocusButton camera3FocusButton
             browseVideoButton addVideoButton removeVideoButton
             videoRole_auto videoRole_left videoRole_center videoRole_right
             outputLabelEdit outputToggle_archive-file
@@ -814,8 +821,12 @@ def state_help(root):
         rf"constexpr const char\* kRinkMapHelp =\s*({LITERALS});",
         "calibration editor help",
     )
+    # With the rule that chooses between the two: the ordinary help while no
+    # game can be edited at all or while this one can, the sentence otherwise.
     geometry, mapping = qt_literals(
         qt,
+        r"const QString description = !available \|\| editable \? help : missing;\s*"
+        r"if \(button->toolTip\(\) != description\)\s*set_control_help\(button, description\);\s*\};\s*"
         rf"const QString geometry = QStringLiteral\(({LITERAL})\);\s*"
         r"update\(projection_crop_button_, kProjectionCropHelp, geometry\);\s*"
         r"update\(rink_leveling_button_, QString\(\), geometry\);\s*"
@@ -844,6 +855,28 @@ def state_help(root):
         camera.read_text(),
         rf"draw_rink->setToolTip\(\s*rink_mask \? ({LITERAL})",
         "experiment rink mask help",
+    )
+    # Enable rink-aware framing while it cannot be had: no game, and a game
+    # whose reviewed rink map was never saved.
+    framing = (root / (UI + "RinkFramingControls.cpp")).read_text()
+    result["rinkFramingEnable.no_game"] = qt_literal(
+        framing,
+        rf"map_error_ = directory_\.isEmpty\(\) \? ({LITERAL}) :",
+        "rink framing help without a game",
+    )
+    result["rinkFramingEnable.no_map"] = qt_literal(
+        framing,
+        r'QFileInfo::exists\(QDir\(directory\)\.filePath\("_hockeymon/rink-map\.yaml"\)\)\) \{.*?'
+        rf"absl::FailedPreconditionError\(({LITERALS})\);",
+        "rink framing help without a map",
+    )
+    # Manage scoreboard layouts… on a game that was never calibrated: the
+    # library's answer, which the button shows.
+    result["scoreboardManageLayouts.uncalibrated"] = qt_literal(
+        (root / "src/libs/scoreboard/LayoutFrameEligibility.cpp").read_text(),
+        r'is_regular_file\(game_storage::StateDirectory\(game\) / "config\.yaml", error\)\)\s*'
+        rf"return absl::FailedPreconditionError\(({LITERALS})\);",
+        "scoreboard layout help without a calibration",
     )
     return result
 
@@ -888,7 +921,336 @@ def camera_experiment_text(root):
             "camera experiment controls help",
         )
     )
+    # The row that confirms the video source, and what its box says for each kind of source.
+    result["source_confirmation_label"] = qt_literal(
+        dialog,
+        rf"source_layout->addRow\(({LITERAL}), s\.uncropped\);",
+        "camera experiment source confirmation",
+    )
+    result["confirm_sources"], result["confirm_panorama"] = qt_literals(
+        dialog,
+        rf"s\.uncropped->setText\(\s*s\.original_cameras\(\) \? ({LITERAL})\s*: ({LITERAL})\);",
+        "camera experiment source confirmation",
+    )
+    # The line under the progress bar names the dialog's work, in this order when several apply.
+    activity = qt_literals(
+        dialog,
+        rf"activity->setText\(\s*closing_result\s*\? ({LITERAL})\s*: saving\s*\? ({LITERAL})\s*"
+        rf": live_update \? ({LITERAL})\s*: calculating \? ({LITERAL})\s*: loading\s*\? ({LITERAL})\s*"
+        rf': playing\s*\? ({LITERAL})\s*: ""\);',
+        "camera experiment activity",
+    )
+    result.update(
+        zip(
+            (
+                "activity_closing",
+                "activity_saving",
+                "activity_tuning",
+                "activity_preparing",
+                "activity_loading",
+                "activity_playing",
+            ),
+            activity,
+        )
+    )
     return result
+
+
+def accessible_names(root):
+    """The name a control has for assistive technology where no label stands beside it."""
+    return {
+        "runModeCombo": qt_literal(
+            (root / (UI + "HStreamWindow.cpp")).read_text(),
+            r'run_mode_selector_->setObjectName\("runModeCombo"\);\s*(?://[^\n]*\s*)*'
+            rf"run_mode_selector_->setAccessibleName\(({LITERAL})\);",
+            "run mode selector name",
+        ),
+        "projectionCropMode": qt_literal(
+            (root / (UI + "ProjectionCropDialog.cpp")).read_text(),
+            r'mode_->setObjectName\("projectionCropMode"\);\s*(?://[^\n]*\s*)*'
+            rf"mode_->setAccessibleName\(({LITERAL})\);",
+            "crop mode selector name",
+        ),
+    }
+
+
+def control_placeholders(root):
+    """The hint a text field shows while it is empty, by Qt object name.
+
+    The browser shows the same hint in a text field; where its control is a
+    selector the hint is its help.
+    """
+    camera = (root / (UI + "CameraExperimentDialog.cpp")).read_text()
+    # The one field that is named inside `file_row`: its hint is the one
+    # statement that gives `s.media_path` one, wherever it stands.
+    given = re.findall(rf"s\.media_path->setPlaceholderText\(({LITERALS})\);", camera)
+    if (
+        not re.search(r'file_row\("experimentMedia",[^;]*&s\.media_path', camera)
+        or len(given) != 1
+    ):
+        raise ValueError("Qt experimentMedia changed; review the shared control")
+    result = {"experimentMedia": cpp_string(given[0])}
+    # Every other field is given its hint right after its object name. A
+    # shared field that gains a hint joins this list.
+    for relative, name, widget in (
+        ("TelemetryReplayControls.cpp", "telemetryReplayRun", "run_"),
+        ("CameraExperimentDialog.cpp", "experimentLegacyArena", r"s\.legacy_arena"),
+        ("CameraExperimentDialog.cpp", "experimentLegacyConfig", r"s\.legacy_config"),
+        ("ScoreboardCameraDialog.cpp", "scoreboardCameraUri", "uri_"),
+        ("StitchingExperimentDialog.cpp", "stitchExperimentControlPoints", r"s\.control_points"),
+        ("StitchingExperimentDialog.cpp", "stitchExperimentFrameCounts", r"s\.frame_counts"),
+        ("StitchingExperimentDialog.cpp", "stitchExperimentStartFrames", r"s\.start_frames"),
+        ("StitchingExperimentDialog.cpp", "stitchExperimentRotations", r"s\.rotations"),
+        ("WorkflowSetupDialog.cpp", "workflowSetupServer", r"s\.server"),
+    ):
+        result[name] = qt_literal(
+            (root / (UI + relative)).read_text(),
+            rf'{widget}->setObjectName\("{name}"\);\s*{widget}->setPlaceholderText\(({LITERALS})\);',
+            name + " hint",
+        )
+    return result
+
+
+def window_controls(root):
+    """Words of the glyph buttons that size a dialog, a preview and the workflow monitor."""
+    header = (root / (UI + "PreviewDialogWindow.h")).read_text()
+    restore_window, maximize_window = qt_literals(
+        header,
+        rf"setText\(maximized \? ({LITERAL}) : ({LITERAL})\);\s*setToolTip\(text\(\)\);\s*"
+        r"setAccessibleName\(text\(\)\);",
+        "dialog size button",
+    )
+    # The help is the name where the preview takes no double click, and the
+    # name with this clause where it takes one.
+    restore_preview, maximize_preview, double_click = qt_literals(
+        header,
+        rf"const QString label = focused \? ({LITERAL}) : ({LITERAL});\s*"
+        rf"setToolTip\(double_click_ \? label \+ ({LITERAL}) : label\);\s*setAccessibleName\(label\);",
+        "preview focus button",
+    )
+    # The main window's previews have a button of their own. It is named for
+    # what it does next; while the window is focused its help says how to get
+    # the controls back, and otherwise it keeps the help the window's table
+    # gives each preview's button (`control_help`).
+    window = (root / (UI + "HStreamWindow.cpp")).read_text()
+    restore_controls, focus, restore_controls_help = qt_literals(
+        window,
+        rf"focus_button_->setAccessibleName\(focused \? ({LITERAL}) : ({LITERAL})\);\s*"
+        r"if \(focused\) \{\s*if \(!focused_\)\s*unfocused_help_ = focus_button_->toolTip\(\);\s*"
+        rf"set_control_help\(focus_button_, ({LITERAL})\);\s*"
+        r"\} else if \(focused_\) \{\s*set_control_help\(focus_button_, unfocused_help_\);\s*\}",
+        "main preview focus button",
+    )
+    if focus != qt_literal(
+        window,
+        rf"focus_button_->setAccessibleName\(({LITERAL})\);\s*focus_button_->setIcon\(action_icon\(ActionIcon::Expand\)\);",
+        "main preview focus button",
+    ):
+        raise ValueError("Qt main preview focus button changed; review the shared control")
+    workflow = (root / (UI + "StitchingWorkflow.cpp")).read_text()
+    expand_help, expand = qt_literals(
+        workflow,
+        r's\.expand_monitor->setObjectName\("expandStitchWorkflowButton"\);\s*'
+        rf"s\.expand_monitor->setToolTip\(({LITERAL})\);\s*s\.expand_monitor->setAccessibleName\(({LITERAL})\);",
+        "workflow monitor button",
+    )
+    restore_help, restore = qt_literals(
+        workflow,
+        r"expand_monitor->setIcon\(action_icon\(ActionIcon::Restore\)\);\s*"
+        rf"expand_monitor->setToolTip\(({LITERAL})\);\s*expand_monitor->setAccessibleName\(({LITERAL})\);",
+        "workflow monitor button",
+    )
+    if expand_help != expand:
+        raise ValueError("Qt workflow monitor button changed; review the shared control")
+    return {
+        "maximize_window": maximize_window,
+        "restore_window": restore_window,
+        "maximize_preview": maximize_preview,
+        "restore_preview": restore_preview,
+        # Appended to the two above as hover help where the preview takes a double click too.
+        "preview_double_click": double_click,
+        "focus_video": focus,
+        "restore_controls": restore_controls,
+        "restore_controls_help": restore_controls_help,
+        "expand_workflow": expand,
+        "restore_workflow": restore,
+        # Hover help of the restoring button; the three other pairs show their name.
+        "restore_workflow_help": restore_help,
+    }
+
+
+def stitching_experiment_text(root):
+    """Stitching experiments: the pitch/roll variants' field, and one refusal.
+
+    The field takes comma-separated pitch/roll pairs; `{}` stands for the
+    item it could not read. `selection_belongs_elsewhere` is what Use
+    selected answers for a candidate that no longer belongs to the game; the
+    web service's experiment session says it for the same refusal.
+    """
+    dialog = (root / (UI + "StitchingExperimentDialog.cpp")).read_text()
+    invalid, required = qt_literals(
+        dialog,
+        r"parse_rotations\(const QString& text, QString\* error\) \{.*?"
+        rf"\*error = QString\(({LITERAL})\)\.arg\(item\.trimmed\(\)\);.*?\*error = ({LITERAL});",
+        "rotation variants",
+    )
+    if invalid.count("%1") != 1:
+        raise ValueError("Qt rotation variants changed; review the shared control")
+    return {
+        "rotations_default": qt_literal(
+            dialog,
+            rf's\.rotations = new QLineEdit\(({LITERAL})\);\s*s\.rotations->setObjectName\("stitchExperimentRotations"\);',
+            "rotation variants",
+        ),
+        "rotation_invalid": invalid.replace("%1", "{}"),
+        "rotations_required": required,
+        "selection_belongs_elsewhere": qt_literal(
+            (root / (UI + "StitchingExperimentBackend.h")).read_text(),
+            rf"inline constexpr char kStitchingExperimentBelongsElsewhere\[\] =\s*({LITERAL});",
+            "selection refusal",
+        ),
+    }
+
+
+def workflow_setup_text(root):
+    """Cluster setup: why an action waits, and what Resume and Stop test do, by `<action>.<state>`.
+
+    The sentences both interfaces show. Where the browser's form differs (it
+    chooses a server and adds computers it found, and its folders are the
+    website's) it keeps sentences of its own, which are not here.
+    """
+    dialog = (root / (UI + "WorkflowSetupDialog.cpp")).read_text()
+
+    def reasons(action, states, total):
+        found = re.findall(rf"\benable\(\s*{action},(.*?)\);\n", dialog, re.DOTALL)
+        if len(found) != 1:
+            raise ValueError(f"Qt cluster setup action {action} changed; review the shared control")
+        # The sentences are the statement's literals; a key read from the saved progress is none.
+        texts = [
+            cpp_string(match.group(0))
+            for match in re.finditer(LITERAL, found[0])
+            if not found[0][: match.start()].endswith(".value(")
+        ]
+        if len(texts) != total:
+            raise ValueError(f"Qt cluster setup action {action} changed; review the shared control")
+        return {f"{action}.{state}": text for state, text in zip(states, texts) if state}
+
+    result = {}
+    for action, states, total in (
+        ("discover", ("no_server",), 1),
+        ("add", ("full",), 1),
+        # The second sentence follows the desktop's form.
+        ("build", ("untested", ""), 2),
+        # The last names the storage check's folder, which only the desktop asks for.
+        ("test", ("unbuilt", "unknown", "running", "passed", ""), 5),
+        ("apply", ("applied", "unbuilt", "unknown", "unfinished", "controller"), 5),
+        ("start", ("unapplied",), 1),
+        ("stop_service", ("unsaved", "unknown"), 2),
+    ):
+        result.update(reasons(action, states, total))
+    polling, available, unavailable = qt_literals(
+        dialog,
+        rf"resume->setToolTip\(\s*polling \|\| flow == Flow::Tests \? ({LITERAL})\s*: resumable\s*\? ({LITERAL})\s*"
+        rf": ({LITERAL})\);",
+        "cluster setup Resume",
+    )
+    stopping, stop, idle, unsaved = qt_literals(
+        dialog,
+        rf"stop->setToolTip\(\s*cancel_pending\s*\? ({LITERAL})\s*: stoppable\s*\? ({LITERAL})\s*"
+        rf": saved_server \? ({LITERAL})\s*: ({LITERAL})\);",
+        "cluster setup Stop test",
+    )
+    result.update(
+        {
+            "resume.polling": polling,
+            "resume.available": available,
+            "resume.unavailable": unavailable,
+            "stop.stopping": stopping,
+            "stop.available": stop,
+            "stop.idle": idle,
+            "stop.unsaved": unsaved,
+        }
+    )
+    return result
+
+
+_CPP_PIECE = re.compile(
+    r'R"(?P<delimiter>[^()\\\s]{0,16})\(.*?\)(?P=delimiter)"'
+    r'|"(?:[^"\\\n]|\\.)*"'
+    r"|'(?:[^'\\\n]|\\.)*'"
+    r"|(?P<line>//[^\n]*)"
+    r"|(?P<block>/\*.*?\*/)",
+    re.S,
+)
+_CPP_CONDITION = re.compile(r"\s*#\s*(if|ifdef|ifndef|else|elif|endif)\b(.*)")
+_CPP_TOKEN = re.compile(r'<[a-z_]+>|[A-Za-z_]\w*|\d\w*|"(?:[^"\\]|\\.)*"|\S')
+
+
+def code_of(source):
+    """C++ source as it is compiled: no comment, nothing under `#if 0`.
+
+    A statement left in a comment, or compiled out, is not one Qt runs and
+    is not read as one. A literal keeps its text, also where it holds what
+    looks like a comment.
+    """
+    source = _CPP_PIECE.sub(
+        lambda match: " " if match["line"] or match["block"] else match[0], source
+    )
+    kept, depth, out = [], 0, None
+    for line in source.split("\n"):
+        directive = _CPP_CONDITION.match(line)
+        if directive:
+            name, rest = directive.groups()
+            if name in {"if", "ifdef", "ifndef"}:
+                depth += 1
+                if out is None and name == "if" and rest.strip() == "0":
+                    out = depth
+            elif out == depth:
+                # `#else` compiles the other branch and `#endif` ends this one.
+                out = None
+                depth -= name == "endif"
+                continue
+            elif name == "endif":
+                depth -= 1
+        if out is None:
+            kept.append(line)
+    return "\n".join(kept)
+
+
+def statement(code, form, what, **groups):
+    """What Qt's code says at the one place that holds `form`.
+
+    `form` is the code as Qt writes it. Its line breaks and spaces are the
+    formatter's: two tokens may stand apart or together. `<text>` stands for
+    the sentence, which may be written as adjacent literals, and another
+    name in angle brackets for the pattern given under it. The code has to
+    hold the form exactly once: a condition that changes stops the
+    generator, as a statement that moves does.
+    """
+    groups = {"text": rf"({LITERALS})", **groups}
+    pattern = r"\s*".join(
+        (
+            groups[token[1:-1]]
+            if token[0] == "<" and token[1:-1] in groups
+            else re.escape(token)
+        )
+        for token in _CPP_TOKEN.findall(form)
+    )
+    found = list(re.finditer(pattern, code))
+    if len(found) != 1:
+        raise ValueError(f"Qt {what} changed; review the shared control")
+    return found[0].groups()
+
+
+def function_of(code, signature, what):
+    """The one function `signature` opens, to its closing brace in the first column."""
+    opening = list(
+        re.finditer(r"\s*".join(map(re.escape, _CPP_TOKEN.findall(signature))), code)
+    )
+    end = code.find("\n}", opening[0].end()) if len(opening) == 1 else -1
+    if end < 0:
+        raise ValueError(f"Qt {what} changed; review the shared control")
+    return code[opening[0].start() : end + 2]
 
 
 def calibration_editor_text(root):
@@ -896,32 +1258,28 @@ def calibration_editor_text(root):
 
     Frame the rink with no picture: the heading on its canvas, the status
     line, where `{}` stands for the reason, and the reason while the solve's
-    snapshot cannot be read. Its refusal of an answer when that snapshot has
-    changed since the prompt opened. For each prompt of a solve, the line
-    the window logs when the answer cannot be written and the run is stopped
-    for it. Rink map and goals: the title of the message that refuses to
-    open it, and the refusal for a calibration that was never leveled.
+    snapshot cannot be read. Level the rink in a solve whose snapshot cannot
+    be read: what its status line says. For both, the refusal of an answer
+    when that snapshot has changed since the prompt opened. For each prompt
+    of a solve, the line the window logs when it cannot open the prompt the
+    runner announced, and when the answer cannot be written; the run is
+    stopped for either. Rink map and goals: the title of the message that
+    refuses to open it, and the refusal for a calibration that was never
+    leveled.
 
     The browser says each sentence under the rule Qt says it under. So each
-    is read from the whole statement that holds its rule, which Qt has to
-    hold exactly once: a condition that changes stops the generator, as a
-    statement that moves does.
+    is read from the whole statement that holds its rule, which Qt's code
+    has to hold exactly once: a condition that changes stops the generator,
+    as a statement that moves does. The code is read as it is compiled,
+    without its comments and without what `#if 0` leaves out, and token by
+    token, so that a statement the formatter wraps another way is the same
+    statement. One limit stays: the statement is what is held, not what is
+    added before or after it.
     """
-
-    def said(source, code, what, **groups):
-        # The code as Qt writes it, however its lines are wrapped: a space
-        # here is any or none there. `<text>` stands for the sentence, another
-        # name in angle brackets for the pattern given under it.
-        pattern = r"\s*".join(re.escape(part) for part in code.split())
-        for name, group in {"text": rf"({LITERAL})", **groups}.items():
-            pattern = pattern.replace(re.escape(f"<{name}>"), group)
-        found = list(re.finditer(pattern, source))
-        if len(found) != 1:
-            raise ValueError(f"Qt {what} changed; review the shared control")
-        return found[0].groups()
-
-    crop = (root / (UI + "ProjectionCropDialog.cpp")).read_text()
-    heading, status = said(
+    crop = code_of((root / (UI + "ProjectionCropDialog.cpp")).read_text())
+    leveling = code_of((root / (UI + "RinkLevelingDialog.cpp")).read_text())
+    window = code_of((root / (UI + "HStreamWindow.cpp")).read_text())
+    heading, status = statement(
         crop,
         """
         void ProjectionCropDialog::previewFailed(const QString& message) {
@@ -930,12 +1288,78 @@ def calibration_editor_text(root):
         """,
         "crop preview failure",
     )
-    window = (root / (UI + "HStreamWindow.cpp")).read_text()
+    # The files a solve's prompt opens on and binds its answer to. The browser
+    # reads and binds the same four (interactive.SNAPSHOT_FILES).
+    statement(
+        leveling,
+        """
+        const QStringList kInProgressSnapshotFiles = {
+            "autooptimiser_out.pto", ".autooptimiser_out.aligned.pto", "left.png", "right.png"};
+        """,
+        "in-progress snapshot",
+    )
+
+    def stopped(code, condition, what):
+        # The line is logged, and the pipeline stopped, under this test alone.
+        return cpp_string(
+            *statement(
+                code,
+                condition + " { appendLog( <text> ); stopPipeline(); return; }",
+                what,
+            )
+        )
+
+    def not_opened(function, what):
+        # A prompt of the solve's staging directory: the path the runner
+        # announced, the directory it names, the projection the prompt
+        # previews with. Level the rink and Frame the rink hold the same
+        # three tests, each in its own function with its own lines.
+        body = function_of(
+            window, f"void HStreamWindow::{function}(const QString& line) {{", what
+        )
+        return {
+            "path_invalid": stopped(
+                body,
+                """
+                const QByteArray encoded = ready.captured(1).toLatin1();
+                if (encoded.size() % 2 != 0)
+                """,
+                f"{what} path",
+            ),
+            "directory_invalid": stopped(
+                body,
+                r"""
+                const QByteArray decoded = QByteArray::fromHex(encoded);
+                const QString requested_directory = QString::fromUtf8(decoded);
+                const QString canonical_directory = QDir(requested_directory).canonicalPath();
+                const QString canonical_game = QDir(gameDirectory(active_run_game_id_)).canonicalPath();
+                const QFileInfo staging_info(canonical_directory);
+                static const QRegularExpression staging_name_pattern(R"(^hstream-stitch-[A-Za-z0-9]{6}$)");
+                const QString marker_path = QDir(canonical_directory).filePath("journal_version");
+                const QFileInfo marker_info(marker_path);
+                QFile marker(marker_path);
+                const bool marker_valid = !marker_info.isSymLink() && marker_info.isFile() && marker_info.size() == 2 &&
+                    marker.open(QIODevice::ReadOnly) && marker.readAll() == "2\n";
+                if (canonical_directory.isEmpty() || canonical_game.isEmpty() || !staging_info.isDir() ||
+                    staging_info.dir().canonicalPath() != QDir(canonical_game + "/_hockeymon").canonicalPath() ||
+                    !staging_name_pattern.match(staging_info.fileName()).hasMatch() || !marker_valid)
+                """,
+                f"{what} directory",
+            ),
+            "projection_invalid": stopped(
+                body,
+                """
+                const auto parsed_projection = hm::stitching::ParseStitchProjection(active_projection_.toStdString());
+                if (!parsed_projection.ok())
+                """,
+                f"{what} projection",
+            ),
+        }
 
     def not_returned(response, file, directory, what):
         # The line is logged, and the pipeline stopped, under the test of the
         # answer's own write: its file opened, its bytes written whole, committed.
-        written, whole, line = said(
+        written, whole, line = statement(
             window,
             f"""
             QSaveFile {file}(QDir({directory}).filePath("{response}"));
@@ -950,12 +1374,17 @@ def calibration_editor_text(root):
             raise ValueError(f"Qt {what} changed; review the shared control")
         return cpp_string(line)
 
+    mask = function_of(
+        window,
+        "void HStreamWindow::handleRinkMaskPaintOutput(const QString& line) {",
+        "ice mask prompt",
+    )
     return {
         "crop_preview_unavailable": cpp_string(heading).strip(),
         "crop_preview_unavailable_status": "{}" + cpp_string(status),
         # Only a solve's prompt reads the solve's snapshot.
         "crop_snapshot_unavailable": cpp_string(
-            *said(
+            *statement(
                 crop,
                 """
                 if (in_progress_calibration_) {
@@ -971,7 +1400,7 @@ def calibration_editor_text(root):
         # A prompt that opened without a snapshot bound nothing and refuses
         # nothing, and this is a solve's only refusal.
         "crop_calibration_changed": cpp_string(
-            *said(
+            *statement(
                 crop,
                 """
                 if (in_progress_calibration_) {
@@ -983,6 +1412,97 @@ def calibration_editor_text(root):
                 } else if (snapshot_ready_) {
                 """,
                 "crop refusal",
+            )
+        ),
+        # A solve's prompt opens on a copy of the snapshot. Without one it
+        # says this and offers nothing but to skip or to cancel; the test
+        # before it is the window's to pass.
+        "leveling_snapshot_unavailable": cpp_string(
+            statement(
+                leveling,
+                """
+                if (in_progress_calibration_) {
+                  if (!preview_projection_.has_value()) {
+                    load_error_ = <other>;
+                    return;
+                  }
+                  if (!copy_snapshot(kInProgressSnapshotFiles, inProgressSourceRevision(game_directory_))) {
+                    load_error_ = <text>;
+                    return;
+                  }
+                """,
+                "leveling snapshot failure",
+                other=rf"({LITERALS})",
+            )[1]
+        ),
+        # Use angles is refused, and stays disabled, once the snapshot is no
+        # longer the one the prompt opened on.
+        "leveling_calibration_changed": cpp_string(
+            *statement(
+                leveling,
+                """
+                if (in_progress_calibration_) {
+                  if (inProgressSourceRevision(game_directory_) != source_revision_) {
+                    fail( <text> );
+                    accept_button_->setEnabled(false);
+                    return;
+                  }
+                  accept();
+                  return;
+                }
+                """,
+                "leveling refusal",
+            )
+        ),
+        **{
+            f"{prompt}_{key}": line
+            for prompt, function, what in (
+                ("leveling", "handleRinkLevelingOutput", "leveling prompt"),
+                ("crop", "handleProjectionCropOutput", "crop prompt"),
+            )
+            for key, line in not_opened(function, what).items()
+        },
+        # Paint the ice opens on the runner's picture of its own directory.
+        "rink_mask_session_invalid": stopped(
+            mask,
+            r"""
+            const QString path = QString::fromUtf8(QByteArray::fromHex(match.captured(1).toLatin1()));
+            const QFileInfo dir(path);
+            const QFileInfo preview(QDir(path).filePath("paint-preview.png"));
+            static const QRegularExpression name(R"(^hstream-field-mask-input-[a-zA-Z0-9]{6}$)");
+            if (dir.isSymLink() || !dir.isDir() || !name.match(dir.fileName()).hasMatch() ||
+                dir.dir().canonicalPath() != QDir(gameDirectory(active_run_game_id_) + "/_hockeymon").canonicalPath() ||
+                preview.isSymLink() || !preview.isFile())
+            """,
+            "ice mask prompt directory",
+        ),
+        "rink_mask_preview_dimensions_invalid": stopped(
+            mask,
+            """
+            QImageReader reader(preview.filePath(), "png");
+            const QSize size = reader.size();
+            if (!size.isValid() || size.width() > 1600 || size.height() > 900)
+            """,
+            "ice mask prompt picture",
+        ),
+        # The unpainted picture is optional; one that is there has to be a
+        # picture of the same size.
+        "rink_mask_source_invalid": cpp_string(
+            *statement(
+                mask,
+                """
+                const QFileInfo original(QDir(path).filePath("paint-source.png"));
+                if (original.exists() || original.isSymLink()) {
+                  QImageReader sourceReader(original.filePath(), "png");
+                  if (original.isSymLink() || !original.isFile() || sourceReader.size() != size ||
+                      (source = sourceReader.read()).isNull()) {
+                    appendLog( <text> );
+                    stopPipeline();
+                    return;
+                  }
+                }
+                """,
+                "ice mask prompt source picture",
             )
         ),
         "leveling_answer_not_returned": not_returned(
@@ -1005,7 +1525,7 @@ def calibration_editor_text(root):
         ),
         # The message that shows what CheckRinkMapSetup answered, not another of the window's.
         "rink_map_title": cpp_string(
-            *said(
+            *statement(
                 window,
                 """
                 const auto eligible = CheckRinkMapSetup(directory);
@@ -1019,8 +1539,8 @@ def calibration_editor_text(root):
         # in another sentence. Then: no leveling published with the canvas,
         # and no three angles of the game's own.
         "rink_map_needs_leveling": cpp_string(
-            *said(
-                (root / (UI + "RinkMapBackend.cpp")).read_text(),
+            statement(
+                code_of((root / (UI + "RinkMapBackend.cpp")).read_text()),
                 """
                 const auto stitching = config["stitching"];
                 const auto framing = stitching && stitching.IsMap() ? stitching["projection_framing"] : YAML::Node();
@@ -1030,15 +1550,12 @@ def calibration_editor_text(root):
                   return absl::FailedPreconditionError( <other> );
                 const bool published_leveling =
                     (**provenance).projection_framing && (**provenance).projection_framing->has_leveling_rotation();
-                <comments>
                 if (!published_leveling && (!rotation || !rotation.IsSequence() || rotation.size() != 3))
                   return absl::FailedPreconditionError( <text> );
                 """,
                 "rink map leveling refusal",
-                text=rf"({LITERALS})",
-                other=LITERAL,
-                comments=r"(?://[^\n]*\s*)*",
-            )
+                other=rf"({LITERALS})",
+            )[1]
         ),
     }
 
@@ -2220,6 +2737,18 @@ def generate(root, *, native_revision=None, include_revision=True):
         "" if rink_config is None else rink_config,
         ["", *baseline["stitching"]["rink_configs"]],
     )
+    # Qt lists each venue by its display name, after the entry for none.
+    fields[-1]["choice_labels"] = {
+        "": qt_literal(
+            (root / (UI + "HStreamWindow.cpp")).read_text(),
+            rf"rink_configuration_combo_->addItem\(({LITERAL}), QString\(\)\);",
+            "rink selector",
+        ),
+        **{
+            key: rink["display_name"]
+            for key, rink in baseline["stitching"]["rink_configs"].items()
+        },
+    }
     # Qt's Ice mask frame: null inherits the selected rink's time, then the
     # default; "auto" or a signed time is this game's own choice.
     rink_leveling = rink_leveling_controls(root, baseline)
@@ -3005,6 +3534,11 @@ def generate(root, *, native_revision=None, include_revision=True):
         "state_help": state_help(root),
         "camera_experiment_text": camera_experiment_text(root),
         "calibration_editor_text": calibration_editor_text(root),
+        "accessible_names": accessible_names(root),
+        "control_placeholders": control_placeholders(root),
+        "window_controls": window_controls(root),
+        "stitching_experiment_text": stitching_experiment_text(root),
+        "workflow_setup_text": workflow_setup_text(root),
         "qt_sources": {
             name: hashlib.sha256((root / name).read_bytes()).hexdigest()
             for name in (
@@ -3014,7 +3548,13 @@ def generate(root, *, native_revision=None, include_revision=True):
                 "src/apps/hstream-ui/ScoreboardBoxCanvas.cpp",
                 "src/apps/hstream-ui/ScoreboardSelectionDialog.cpp",
                 "src/apps/hstream-ui/ProjectionCropDialog.cpp",
+                "src/apps/hstream-ui/RinkLevelingDialog.cpp",
                 "src/apps/hstream-ui/RinkMapBackend.cpp",
+                "src/apps/hstream-ui/PreviewDialogWindow.h",
+                "src/apps/hstream-ui/StitchingExperimentBackend.h",
+                "src/apps/hstream-ui/ScoreboardCameraDialog.cpp",
+                "src/apps/hstream-ui/TelemetryReplayControls.cpp",
+                "src/libs/scoreboard/LayoutFrameEligibility.cpp",
                 "src/apps/hstream-ui/ProgramJobDialog.cpp",
                 "src/apps/hstream-ui/ClusterPreferences.cpp",
                 "src/libs/stitching/CalibrationFailure.h",

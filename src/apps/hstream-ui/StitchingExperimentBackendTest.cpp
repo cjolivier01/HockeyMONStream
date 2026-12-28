@@ -437,6 +437,18 @@ bool imported_recordings(const fs::path& root) {
       "at least two camera videos",
       "a camN directory that became a link is not a camera directory of the game");
 
+  // Nor does it count a link whose recording is gone as a camera video: the link
+  // is passed over, where an explicit role's is answered as missing.
+  auto_game = automatic("imported-auto-dangling");
+  ok &= expect(register_import(auto_game, "hstream-ui"), "the Auto import registers its links");
+  fs::remove(auto_game / "cam2/GX010100.MP4");
+  fs::create_symlink(recordings / "removed.mp4", auto_game / "cam2/GX010100.MP4");
+  ok &= refused(
+      auto_game,
+      absl::StatusCode::kFailedPrecondition,
+      "at least two camera videos",
+      "an Auto import whose recording is gone is passed over, not answered as missing");
+
   // Named by a configuration, the same folder reaches the experiment's own
   // check: the link below it is registered and ends at a video, and the folder
   // above it is not the game's.

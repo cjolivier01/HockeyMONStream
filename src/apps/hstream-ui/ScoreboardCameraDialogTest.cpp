@@ -31,6 +31,10 @@ int main(int argc, char** argv) {
     auto* offset = dialog.findChild<QLineEdit*>("scoreboardCameraOffset");
     auto* canvas = dynamic_cast<ScoreboardSelectionCanvas*>(dialog.findChild<QWidget*>("scoreboardSelectionCanvas"));
     Check(preview && save && offset && canvas, "Missing shared scoreboard controls");
+    auto* address = dialog.findChild<QLineEdit*>("scoreboardCameraUri");
+    Check(
+        address && address->placeholderText() == "rtsp://camera/stream",
+        "The live address field does not show the form of an address");
     preview->click();
     QElapsedTimer timer;
     timer.start();

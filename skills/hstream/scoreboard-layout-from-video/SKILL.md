@@ -45,9 +45,15 @@ These come from the owner and from the layouts made so far. A layout that breaks
 - Run the helpers' check once: `python3 $S/selftest.py`. It draws a board, runs every helper on it
   and takes a minute or two.
 - Work in a sibling worktree (`AGENTS.md`). Keep boards and copies on local disk outside the
-  checkout and outside the game: a private copy of a game is 4 to 5 GB (its `_hockeymon/` without
-  workflows and experiments), and a few hundred boards are 100 MB. The drafts, pictures and
-  readings the examples below write go there too.
+  checkout and outside the game: a private copy of a game is up to 5 GB (its `_hockeymon/` without
+  workflows, experiments and the pins of its published outputs), and a few hundred boards are
+  100 MB. The drafts, pictures and readings the examples below write go there too.
+- Look for the game's scoresheet: a photograph of the official sheet beside the recordings
+  (`GAME-scoresheet.png`), or ask the owner for one. It names the rink, which is what the layout is
+  called, and it lists every goal and every penalty by period and clock time, so it says where the
+  scores change and when each penalty row is lit before a board has been looked at. The recording
+  itself seldom names the rink: an action camera indoors has no GPS fix
+  (`exiftool -ee -n -GPSLatitude -GPSMeasureMode` gives 0 for every sample).
 - The owner's game directory is only ever read. The helpers that need a game read it or copy it;
   never start `hstream-cli` or the desktop on it yourself. A killed run leaves a game claimed.
 - Read the layout rules: [references/layout-format.md](references/layout-format.md), and
@@ -112,6 +118,15 @@ Look at the sheets and write down, before drawing a box:
   a beam or banner inside the corners, is something to tell the owner before fitting anything.
   Write the outline and the four margins into the document.
 
+With a scoresheet the timeline is checked, not guessed. Write down each goal (period, clock time,
+side) and each penalty (period, side, time in, time out), find each of those clock times between
+two boards of the contact sheets, and note the recording time beside it. The two must agree: a
+score changes at its goal's time, and a penalty row is lit from time in to time out, showing the
+penalty's length at time in. What the sheet has and the board does not is worth a line too:
+coincident penalties are not put on the clock, and a penalty that ends on a goal goes dark early.
+Clock times that the boards do not pass through in order are a misreading of yours, or a digit
+with a weak segment (step 4): at All Seasons Red a 9 looks like a 5, and 9:39 follows 10:09.
+
 `grid.png` is the board enlarged two to four times behind a margin. Read a place from its lines:
 one every 10 board pixels, labelled every 50 along the top and the left. The picture's own pixel
 coordinates are not the board's.
@@ -122,7 +137,10 @@ radius takes that up; just do not measure boxes on a picture that shows them twi
 ## 2. Get the boards Program reads
 
 Choose three to five stretches of two or three minutes from the timeline: the clock running in
-minutes, a last minute, each penalty row lit, a period break. For each:
+minutes, a last minute, each penalty row lit, a period break. Take the penalties from the
+scoresheet when there is one, a stretch from a little before each time in: a row is measured and
+counted only while it is lit, each side's row needs a penalty of its own, and the sheet's times
+are what step 6 holds the row's readings to. For each:
 
 ```sh
 python3 $S/program_window.py ~/Videos/GAME --work /tmp/GAME-work --start 1860 --seconds 180 --boards
@@ -184,7 +202,13 @@ reflection or a cable is in the rectangle, name a tighter one.
 - **Digits.** Take one width and height for the display from the positions that show a full 8, and
   one step from their left edges. A position that only ever showed a 1 has its right strokes alone:
   give it the display's box, placed by the step. The measured extent is the largest box; one up to
-  half a stroke narrower each side reads as well or better, and the census decides (step 4).
+  half a stroke narrower each side reads as well or better, and the census decides (step 4). Where
+  two digits stand a few pixels apart the narrower box is the one to take: a box as wide as the
+  digit takes its neighbour's glow for a stroke once it is a pixel or two off (All Seasons Red:
+  clock digits 34 wide at a pitch of 38, boxes of 30).
+- **A board that moves during the stretch.** A camera on a pole sways, and the board with it: where
+  step 4 finds the lamps at offsets several pixels apart within one stretch, `max.png` shows every
+  stroke widened by that much. Measure such a display on single boards.
 - **Lamps.** A lamp box sits on the lamp's bright core, in the gap the separator leaves, and is
   smaller than the glow around it: the game clocks of Vallco, Dublin Iceland, both Sharks Ice
   layouts and City National have colon boxes 6 or 7 pixels wide and 7 or 15 tall beside digits 24
@@ -237,6 +261,12 @@ moved further than the radius: raise it a few pixels above the largest offset. I
 `!` lists offsets far from the rest, a digit stroke was taken for a lamp: the lamp boxes are the
 wrong shape (step 3), or this board's last minute shows no lamp, and then the radius has to stay
 well under the distance from the colon to the nearest stroke (Dublin Iceland: 10 pixels, radius 3).
+The lamps can also stop being found as the radius grows: a wider search takes in something that
+scores like the lamp, and a lamp without a clear lead is not followed. At All Seasons Red that is
+a spot on the tenths digit's left stroke, 17 pixels right of the decimal point and 14 above it,
+from a radius of 11 on, with the lamps up to 7 pixels from the layout's place: its radius is 10,
+the largest that lost no board. Take a radius that covers the largest offset with two or three
+pixels to spare, and check that the census finds the lamps on as many boards as at a smaller one.
 Do not read the digit boxes until the lamps are right: a false lock moves every field.
 
 **Then the digit boxes.**
@@ -258,6 +288,16 @@ Do not read the digit boxes until the lamps are right: a false lock moves every 
   it, name it in `dead_segments` in every format that has the digit, and take the census again.
   Without the `!`, read the "lit and unread as" list: "4 without g" many times over is the same
   evidence.
+- **A segment that is weak, not dead.** A numeral that reads on some boards and is "without a" on
+  the others, or, once the segment is named, `! segment a is named dead and was lit on 344 boards`,
+  is a segment at about half the light of the digit's others. The reader takes a segment for lit
+  from half of the brightest and for unlit up to 0.44 of it, so such a segment flips from board to
+  board, and the digit does not only fail to read: it reads as the numeral without the segment, a
+  9 as a 5, a 7 as a 1. Name it in `dead_segments`, which reads the digit by its other segments
+  whatever that one does, and say what it costs. Two numerals that differ in that segment alone are
+  then left between each other: a clock in minutes and seconds reads through that while it counts
+  down from a value that is one numeral, and a number or a clock in tenths publishes nothing while
+  it shows either. All Seasons Red has three: its home score reads nothing at 1 and at 7.
 - **One stray segment while the digit is dark** ("lit and unread as: f") is a lamp of the board
   inside the cell, not a digit. It gives no value; name it in the document.
 - **Never read: 6 7 8 9** on a tens position is expected. On a ones position the sample is too thin
@@ -300,7 +340,9 @@ python3 $S/paste_test.py /tmp/GAME-work/runs/t001860/boards --layout /tmp/GAME-w
 
 It copies the lit ones digit into the tens box, and beside it, and reads the field. Its `numerals
 pasted:` line lists the numerals it pasted; boards that show a 0 are left out, because a 0 beside a
-0 reads 0 whether or not the copy is seen. A tens digit shows a 1 before anything else: if no 1 is
+0 reads 0 whether or not the copy is seen. So are boards whose ones digit is left between two
+numerals by a segment named dead: to paste those, give it a copy of the draft that does not name
+the segment, and say so. A tens digit shows a 1 before anything else: if no 1 is
 among the numerals pasted, give it the boards of a stretch whose ones digit is a 1, or say that a 1
 in the tens box was not tried. Every numeral should read at the box and for a few pixels either
 side, and none as another value there. Put the box in the middle of the range that reads. With a
@@ -358,6 +400,30 @@ For a run of readings without a value, look at that stretch's boards inside the 
 not read. If the stills read, the board was moving or a digit was changing for those frames: say
 which, with the run's length. If you cannot tell, say "stills read, not explained".
 
+With a scoresheet, hold the readings to it. Each goal: the score's reading changes while the game
+clock reads the goal's time. Each penalty: its row's first reading is the penalty's length beside
+the game clock at time in, and its last is beside time out. In between a penalty clock runs with
+the game clock, so over the stretch penalty minus game clock is one number, the sheet's time out:
+a reading that leaves it by more than a second is wrong, also where `check_readings.py` has
+nothing to say because the row neither rose nor jumped.
+
+A display that reads on half of the stills needs a closer look before it stays in the layout:
+boards half a second apart do not show a digit that flips between two numerals from one frame to
+the next, and the filter lets a clock move on by a second on one read. Take every frame of a
+second in which the display stands still and count what it reads:
+
+```sh
+python3 $S/game_boards.py ~/Videos/GAME --out /tmp/GAME-second \
+  --times "$(python3 -c "print(','.join(f'{4221.25 + i * 1001 / 60000:.3f}' for i in range(60)))")"
+python3 $S/box_census.py /tmp/GAME-second/boards --layout /tmp/GAME-work/draft.json --fields away_penalty_1_clock
+```
+
+One value is the display's. A second value on some of the frames is a wrong reading waiting for
+the filter: move or narrow the boxes until it is gone on every such second, also a pixel either
+way, or leave the display out and say why. All Seasons Red's away penalty clock read 0:05 on 11 of
+60 frames of a standing 0:06 with boxes whose left edge was two pixels further in than the ones it
+has, and its home penalty clock is not in the layout.
+
 `0 readings`, or the log line "Scoreboard readings wait for a frame the stitcher left untoned at
 their corners", means the run never read the board: the copy has no corners, or the stitcher was
 not given them.
@@ -373,6 +439,8 @@ not given them.
 - About forty boards agree with your eye.
 - The stretches read with the final draft have no finding that is not a game event or the tenths
   limit, and their unread runs are counted and explained.
+- With a scoresheet, each goal and each penalty of it that the board showed is in the readings at
+  the sheet's time, or the difference is explained.
 
 Do not score a whole game frame by frame unless asked. Say what was not checked: a display that
 never lit, a format the footage did not reach, a backend or a second game not tried.
@@ -452,3 +520,11 @@ board drawn does, a camera chapter of a two-camera game does not.
   layouts.
 - **A busy machine.** The survey's job times frames out, and a Program stretch takes twice as long.
   Neither changes a board; both cost time and, for the survey, leave holes to fill.
+- **The first run of a new build.** It prepares the detector's engine for a few minutes before any
+  video, and the run can end there with "Timed run saw no video-time progress" and no reading. The
+  engine is kept: run the stretch again.
+- **A chapter that is not the camera's own.** A lost chapter replaced by its low-resolution proxy,
+  scaled up, shows the board blurred and a few pixels from its place for as long as it lasts. Leave
+  it out of the measuring and count it apart: what it reads says little about the layout. At All
+  Seasons Red 577 s of such a chapter gave the scores and the period right wherever they read, and
+  one wrong clock for 0.4 s.
