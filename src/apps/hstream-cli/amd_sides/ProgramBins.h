@@ -45,8 +45,9 @@ absl::Status BuildTrackerBin(
     int component,
     NvDsTrackerBin* bin);
 
-// How many tracked objects have left the tracker of a bin BuildTrackerBin made since it was made: the
-// track observations of the run's record. Zero for a bin it did not make.
+// How many tracked objects have left the tracker of a bin BuildTrackerBin made since it was made. Zero
+// for a bin it did not make. The same count goes to the run's record as it is made (RunRecord.h), which
+// says it in the run's last line.
 guint64 TrackObservations(const NvDsTrackerBin& bin);
 
 // What a seam's builder hands the application for the status of one of these: TRUE for a bin that was

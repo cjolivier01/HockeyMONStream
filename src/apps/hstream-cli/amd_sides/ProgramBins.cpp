@@ -15,6 +15,7 @@
 #include "hstream/src/gst-plugins/gst-hmtracker/PanoramaTracker.h"
 #include "hstream/src/libs/common/GameStorage.h"
 #include "src/apps/hstream-cli/amd_sides/Refusal.h"
+#include "src/apps/hstream-cli/amd_sides/RunRecord.h"
 
 namespace hm::application::amd {
 namespace {
@@ -98,13 +99,15 @@ absl::StatusOr<float> Ratio(const hm::gst::PluginProperty& property) {
   return static_cast<float>(value);
 }
 
-// Counts the objects on each buffer that leaves a tracker.
+// Counts the objects on each buffer that leaves a tracker: for the bin, and for the run's record, whose
+// last line says how many track observations the run had (RunRecord.h).
 GstPadProbeReturn CountTracks(GstPad*, GstPadProbeInfo* info, gpointer data) {
   guint64 objects = 0;
   if (NvDsBatchMeta* batch = gst_buffer_get_nvds_batch_meta(GST_PAD_PROBE_INFO_BUFFER(info)))
     for (GList* frame = batch->frame_meta_list; frame; frame = frame->next)
       objects += static_cast<NvDsFrameMeta*>(frame->data)->num_obj_meta;
   static_cast<std::atomic<guint64>*>(data)->fetch_add(objects, std::memory_order_relaxed);
+  run::TrackObservations(objects);
   return GST_PAD_PROBE_OK;
 }
 } // namespace

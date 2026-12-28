@@ -1,11 +1,16 @@
-// Model preparation and the frame sampler for AMD, in the one application (ModelPreparation.h). No model
-// is prepared, sampled or checked yet. A launch whose document runs none is prepared: its sections are
-// held to one device and the graph's plugins are loaded (ModelSteps.h has the steps and their order). One
-// that runs a model is refused by the name of the section that runs it. Nothing is held either way, so
-// releasing what was prepared is nothing. The low-memory profile keeps the detector in force: on AMD a
-// detector's precision is its inference file's own.
-// docs/gpu-backend-one-application-plan.md, units 22 to 24.
+// Model preparation and the frame sampler for AMD, in the one application (ModelPreparation.h). A launch
+// is prepared in steps (ModelSteps.h has them and their order): its sections are held to one device; a
+// section that runs a model AMD prepares none for is refused by its name; Program's size as AMD renders
+// it is written into the document; the detector is compiled, kept for the builder of its bin and written
+// into the document (unit 25); and the graph's plugins are loaded. The compile is the launch's `models`
+// stage: a stop interrupts it, and a detector the AMD build cannot run ends the launch before a graph
+// exists. What was kept and not taken is let go when the application releases what was prepared. The
+// low-memory profile keeps the detector in force: on AMD a detector's precision is its inference file's
+// own. No frame is sampled yet.
+// docs/gpu-backend-one-application-plan.md, units 22 to 25.
 #include "src/apps/hstream-cli/ModelPreparation.h"
+
+#include <utility>
 
 #include "hstream/src/libs/program/AmdGraphPlugins.h"
 #include "hstream/src/libs/program/AmdProgramSettings.h"
@@ -47,8 +52,9 @@ bool On(const YAML::Node& flag) {
 }
 
 // The sections the graph has, so far, for the one device's rule (ModelSteps.h): the sources and the sinks
-// that are enabled, the mux, and the stitcher where it is enabled. A unit that adds a stage to the graph
-// adds its section here.
+// that are enabled, the mux, the stitcher where it is enabled, and Program's stages where each is enabled:
+// the detector, the field mask, the tracker, the play tracker and the cropper. A unit that adds a stage to
+// the graph adds its section here.
 struct DeviceSection {
   const char* name;
   // The section is one of several, numbered behind the name (source0, sink3).
@@ -61,7 +67,15 @@ constexpr DeviceSection kDeviceSections[] = {
     {"streammux", false, false},
     {"hmstitcher", false, true},
     {"sink", true, true},
+    {"primary-gie", false, true},
+    {"ds-fieldmask", false, true},
+    {"tracker", false, true},
+    {"ds-playtracker", false, true},
+    {"hmplaycropper", false, true},
 };
+
+// The detector's section: `primary-gie` itself.
+constexpr char kDetector[] = "primary-gie";
 
 } // namespace
 
@@ -100,16 +114,19 @@ absl::Status hm::application::amd::models::OneDevice(const YAML::Node& pipeline,
 }
 
 namespace {
-// The first section of the pipeline that runs a model: an enabled inference section (primary-gie,
-// secondary-gie*), the player analytics with a feature on, or the tracker with its appearance model on
-// where the launch tracks for itself. They are the sections NVIDIA's preparation prepares a model for.
-std::optional<std::string> SectionThatRunsAModel(const YAML::Node& pipeline, bool recorded_tracks) {
+// The first section of the pipeline that runs a model AMD prepares none for: an enabled inference section
+// other than the detector's (secondary-gie*, and a section whose name only begins as the detector's does),
+// the player analytics with a feature on, or the tracker with its appearance model on where the launch
+// tracks for itself. With the detector's, they are the sections NVIDIA's preparation prepares a model for.
+std::optional<std::string> SectionWithAModelNotPrepared(const YAML::Node& pipeline, bool recorded_tracks) {
   if (!pipeline || !pipeline.IsMap())
     return std::nullopt;
   for (const auto& entry : pipeline) {
     if (!entry.first.IsScalar() || !entry.second.IsMap())
       continue;
     const std::string name = entry.first.as<std::string>();
+    if (name == kDetector)
+      continue;
     if ((name.rfind("primary-gie", 0) == 0 || name.rfind("secondary-gie", 0) == 0) && Enabled(entry.second))
       return name;
   }
@@ -125,9 +142,33 @@ std::optional<std::string> SectionThatRunsAModel(const YAML::Node& pipeline, boo
 }
 } // namespace
 
-absl::Status hm::application::amd::models::NoModel(const YAML::Node& pipeline, bool recorded_tracks) {
-  if (const auto section = SectionThatRunsAModel(pipeline, recorded_tracks))
+absl::Status hm::application::amd::models::NoOtherModel(const YAML::Node& pipeline, bool recorded_tracks) {
+  if (const auto section = SectionWithAModelNotPrepared(pipeline, recorded_tracks))
     return amd::Unsupported("hm::application::PrepareModels", ("preparing the models of " + *section).c_str());
+  return absl::OkStatus();
+}
+
+absl::StatusOr<std::optional<hm::application::amd::DetectorRequest>> hm::application::amd::models::DetectorOf(
+    const YAML::Node& pipeline,
+    const std::filesystem::path& config_directory) {
+  if (!pipeline.IsDefined() || !pipeline.IsMap())
+    return std::nullopt;
+  const YAML::Node detector = pipeline[kDetector];
+  if (!detector.IsDefined() || !detector.IsMap() || !On(detector["enable"]))
+    return std::nullopt;
+  auto request = DetectorRequestOfSection(detector, config_directory);
+  if (!request.ok())
+    return request.status();
+  return std::optional<DetectorRequest>(std::move(*request));
+}
+
+absl::Status hm::application::amd::models::CompileDetector(const DetectorRequest& request, const DetectorMaker& make) {
+  auto made = make(request);
+  if (!made.ok())
+    return made.status();
+  if (!*made)
+    return absl::InternalError("The detector of " + request.inference_file.string() + " was made as no element");
+  KeepDetector(request, *made);
   return absl::OkStatus();
 }
 
@@ -141,7 +182,10 @@ absl::Status hm::application::amd::models::LoadGraphPlugins() {
 }
 
 namespace hm::application {
-absl::Status PrepareModels(YAML::Node pipeline, const std::filesystem::path&, const ModelPreparation& preparation) {
+absl::Status PrepareModels(
+    YAML::Node pipeline,
+    const std::filesystem::path& config_directory,
+    const ModelPreparation& preparation) {
   preparation.announce("Preparing MIGraphX models and compiled programs");
   // What AMD's preparation is configured by, the model cache's policy among it, is `runtime.amd` of the
   // launch's resolved document, which `pipeline` is a part of. It has to resolve before anything is
@@ -158,12 +202,30 @@ absl::Status PrepareModels(YAML::Node pipeline, const std::filesystem::path&, co
   // The steps, in the order ModelSteps.h gives them.
   if (const absl::Status one = amd::models::OneDevice(pipeline, settings->gpu_id); !one.ok())
     return one;
-  if (const absl::Status none = amd::models::NoModel(pipeline, preparation.recorded_tracks); !none.ok())
+  if (const absl::Status none = amd::models::NoOtherModel(pipeline, preparation.recorded_tracks); !none.ok())
     return none;
+  if (const absl::Status size = amd::FitProgramSize(resolved, pipeline); !size.ok())
+    return size;
+  const auto detector = amd::models::DetectorOf(pipeline, config_directory);
+  if (!detector.ok())
+    return detector.status();
+  if (*detector) {
+    if (const absl::Status cache = amd::RequireMiopenKernelCache(); !cache.ok())
+      return cache;
+    // The launch's maker: the compile, through the launch's model cache and under the launch's stop.
+    const amd::DetectorMaker make =
+        amd::PanoramaDetectorMaker(settings->maximum_inference_io_bytes, settings->model_cache, preparation.cancelled);
+    if (const absl::Status kept = amd::models::CompileDetector(**detector, make); !kept.ok())
+      return kept;
+    amd::WritePreparedDetector(**detector, pipeline[kDetector]);
+  }
   return amd::models::LoadGraphPlugins();
 }
 
-void ReleasePreparedModels() {}
+void ReleasePreparedModels() {
+  // A detector no builder took: its last reference frees the model.
+  amd::ReleaseDetector();
+}
 
 absl::StatusOr<std::string> SelectedBenchmarkDetector(const YAML::Node&, const std::filesystem::path&) {
   return amd::Unsupported("hm::application::SelectedBenchmarkDetector", "the detection benchmark's detector");
@@ -173,11 +235,11 @@ absl::Status ReportDetectionBenchmark(const YAML::Node&, const std::filesystem::
   return amd::Unsupported("hm::application::ReportDetectionBenchmark", "the detection benchmark's record");
 }
 
-absl::Status CheckDetectorDevice(const _AppCtx& app, std::set<unsigned>&) {
-  // A pipeline without a detector has none to check (unit 24).
-  if (!app.config.primary_gie_config.enable)
-    return absl::OkStatus();
-  return amd::Unsupported("hm::application::CheckDetectorDevice", "checking the detector on its device");
+absl::Status CheckDetectorDevice(const _AppCtx&, std::set<unsigned>&) {
+  // NVIDIA's side checks that its detector can prepare its own input on the device it runs on. AMD's
+  // detector always prepares its own input, on the one device the launch runs on, which model
+  // preparation held every section to: there is nothing to check, and no device is marked as checked.
+  return absl::OkStatus();
 }
 
 std::optional<std::string> LowMemoryDetectorFile(const std::filesystem::path&, const std::vector<std::string>&) {

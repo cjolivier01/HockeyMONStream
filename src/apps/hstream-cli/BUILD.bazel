@@ -863,6 +863,34 @@ cc_test(
     ] + HSTREAM_CLI_ONE_DEPS,
 )
 
+# The detector's way through the seams on a device: model preparation compiles and keeps the launch's
+# detector and writes the document, the application's three builders make Program's detection from a
+# context's bins, and frames pass. Contexts as the application holds them; no launch. Run it on AMD
+# hardware: `bazelisk test --config=opt --config=rocm //src/apps/hstream-cli:amd_model_preparation_graph_test`.
+cc_test(
+    name = "amd_model_preparation_graph_test",
+    srcs = [
+        "amd_sides/ModelPreparationGraphTest.cpp",
+        "amd_sides/ProgramBinsTestDevice.h",
+        "amd_sides/ProgramBinsTestGraph.h",
+        "configurator.cpp",
+    ] + HSTREAM_AMD_SIDES_TEST_SRCS,
+    args = ["$(location //configs:config_infer_yolov8_hockey_fp16.yaml)"],
+    copts = HSTREAM_CLI_COPTS,
+    data = [
+        "//configs:baseline.yaml",
+        "//configs:config_infer_yolov8_hockey_fp16.yaml",
+    ],
+    linkopts = ["-ltiff"],
+    tags = ["manual", "gpu", "amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = [
+        ":amd_sides",
+        ":player_frame_scan",
+        "//src/libs/gpu:runtime",
+    ] + HSTREAM_CLI_ONE_DEPS,
+)
+
 # The application's play tracker bin and Program cropper bin on a device, built by the application's own
 # builders and linked as it links them: the converter the cropper's bin always has before its cropper
 # hands the play tracker's frames on as they are. Run it on AMD hardware: `bazelisk test --config=opt

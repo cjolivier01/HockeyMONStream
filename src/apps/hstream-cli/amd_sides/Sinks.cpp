@@ -6,9 +6,9 @@
 // An instance whose one sink discards (`FAKE`) has its sinks' bin (FakeSinks.h, unit 24): the bin is made,
 // what the application asks of a made bin is answered from it, and the run's last record is said when the
 // sinks are destroyed (RunRecord.h). Such an instance takes no sound, so its audio's branches are made of
-// nothing. Every other sink, a sink bin behind a demux, sound for a sink that takes it, a browser's
-// transports and the mask bin are refused by name.
-// docs/gpu-backend-one-application-plan.md, units 22 and 24.
+// nothing. Every other sink, a sink bin behind a demux, sound for a sink that takes it and a browser's
+// transports are refused by name. The mask's bin is made (unit 25).
+// docs/gpu-backend-one-application-plan.md, units 22, 24 and 25.
 #include "hstream/src/apps/apps-common/deepstream_sinks.h"
 
 #include <atomic>
@@ -19,6 +19,7 @@
 #include "hstream/src/apps/apps-common/EncoderDimensions.h"
 #include "hstream/src/apps/apps-common/deepstream_dsfieldmask.h"
 #include "src/apps/hstream-cli/amd_sides/FakeSinks.h"
+#include "src/apps/hstream-cli/amd_sides/ProgramBins.h"
 #include "src/apps/hstream-cli/amd_sides/Refusal.h"
 #include "src/apps/hstream-cli/amd_sides/ResolvedDocument.h"
 #include "src/apps/hstream-cli/amd_sides/RunRecord.h"
@@ -124,9 +125,11 @@ std::optional<hm::EncoderDimensionLimits> hm::query_encoder_dimensions(GstElemen
   return std::nullopt;
 }
 
-gboolean create_dsfieldmask_bin(const NvDsDsFieldMaskConfig*, NvDsDsFieldMaskBin*) {
-  SayUnsupported("create_dsfieldmask_bin", "the field mask's bin");
-  return FALSE;
+gboolean create_dsfieldmask_bin(const NvDsDsFieldMaskConfig* config, NvDsDsFieldMaskBin* bin) {
+  // The reader of the game's saved rink mask in its bin (unit 25, ProgramBins.h): everything it is made
+  // from is in the configuration it is handed.
+  return hm::application::amd::Built(
+      "create_dsfieldmask_bin", "the field mask's bin", hm::application::amd::BuildFieldMaskBin(config, bin));
 }
 
 gboolean create_hmaudio_bin(
