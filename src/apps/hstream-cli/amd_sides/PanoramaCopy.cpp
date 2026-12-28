@@ -27,7 +27,7 @@ absl::Status PreparePanoramaCopy(const HmStitcherBin& bin) {
   if (!bin.program_converter)
     return absl::OkStatus();
   GParamSpec* bound = g_object_class_find_property(G_OBJECT_GET_CLASS(bin.program_converter), "output-buffers");
-  if (!bound || !G_IS_PARAM_SPEC_UINT(bound))
+  if (!G_IS_PARAM_SPEC_UINT(bound))
     return absl::FailedPreconditionError(
         "The converter of Program's copy of the panorama (hmstitcher_program_converter) takes no pool bound "
         "(output-buffers)");

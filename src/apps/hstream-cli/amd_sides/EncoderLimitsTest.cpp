@@ -194,6 +194,13 @@ void TestTheSizes() {
       none,
       none,
       "plain memory alone");
+  // A DMA buffer is asked for by its format's name as well as by its layout: one that is a DMA buffer by
+  // its memory alone, and names another format and no layout, does not count.
+  ExpectSizes(
+      "video/x-raw(memory:DMABuf), format=(string)NV12, width=(int)[ 16, 4096 ], height=(int)[ 16, 2304 ]",
+      none,
+      none,
+      "DMA memory of a format that names no layout");
   // Of several structures of the format, the one that takes the largest picture.
   ExpectSizes(
       "video/x-raw(memory:DMABuf), format=(string)DMA_DRM, drm-format=(string)P010, width=(int)[ 16, 1920 ], "

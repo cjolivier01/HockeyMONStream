@@ -283,6 +283,18 @@ void TestTheSizes() {
       3840,
       960,
       "the copy keeps Program's shape");
+  // A tall one is held by the box's height: 4000x4000 in 3840x2160 is 2160x2160.
+  ExpectSize(
+      Of(sink, "the 4K copy of a square Program", ArchiveSource{4000, 4000, 30, 1}),
+      2160,
+      2160,
+      "the box's height bounds the copy as its width does");
+  // Only the Program archive's own size has to be even: a copy of a Program of odd size is fitted to an even one.
+  const auto odd = Of(sink, "the 4K copy of a Program of odd size", ArchiveSource{3841, 2161, 30, 1});
+  Expect(
+      odd.width > 3800 && odd.width <= 3840 && odd.height > 2100 && odd.height <= 2160 &&
+          !((odd.width | odd.height) & 1),
+      "a copy of a Program of odd size is even, inside its box: " + Text(odd));
   // The encoder's own sizes bound the copy too.
   auto encoders = Encoders();
   encoders.hevc->sizes.max_width = 1920;
@@ -298,6 +310,14 @@ void TestTheSizes() {
   mobile.encoder_config.max_output_width = 3840;
   mobile.encoder_config.max_output_height = 1080;
   ExpectSize(Of(mobile, "a ceiling of another shape"), 1920, 1080, "the tighter side of the ceiling decides");
+  // The ceiling's width decides where it is the tighter: 4000x1000 under 1280x720 is 1280x320.
+  mobile.encoder_config.max_output_width = 1280;
+  mobile.encoder_config.max_output_height = 720;
+  ExpectSize(
+      Of(mobile, "a wide Program under a ceiling", ArchiveSource{4000, 1000, 30, 1}),
+      1280,
+      320,
+      "the ceiling's width bounds the mobile copy as its height does");
   // The H.264 encoder here takes 4096x2304: a ceiling above it does not lift the copy past the encoder.
   mobile.encoder_config.max_output_width = 7680;
   mobile.encoder_config.max_output_height = 4320;
@@ -422,6 +442,18 @@ void TestTheKeyframeIntervalAndTheFilter() {
       absl::StatusCode::kInvalidArgument,
       "The Program archive needs a positive count of frames for its keyframe interval, not 0 (iframeinterval)",
       "a launch's own interval of no frames");
+  // An interval is a count an encoder's signed property takes.
+  sink.encoder_config.iframeinterval = 3000000000u;
+  ExpectStatus(
+      Resolve(sink),
+      absl::StatusCode::kInvalidArgument,
+      "The Program archive needs a positive count of frames for its keyframe interval, not 3000000000 "
+      "(iframeinterval)",
+      "an interval past the integer range");
+  sink.encoder_config.iframeinterval = static_cast<guint>(G_MAXINT);
+  Expect(
+      Of(sink, "the largest interval").keyframe_interval == static_cast<unsigned>(G_MAXINT),
+      "the integer range's last count is taken");
   // Each filter the schema has, by its number; the sink's choice reaches every route.
   for (int method = 0; method <= 6; ++method) {
     for (const NvDsSinkType type :
@@ -722,6 +754,33 @@ void TestInvalidAndUnavailable() {
       absl::StatusCode::kInvalidArgument,
       "The Program archive's bitrate cannot be made of the cameras' bits a pixel (1/1000000000 over 3840x2160)",
       "a ratio that gives no bit");
+  // A ratio whose bits no number holds.
+  thin.encoder_config.bitrate_per_pixel_numerator = G_MAXUINT64;
+  thin.encoder_config.bitrate_per_pixel_denominator = 1;
+  ExpectStatus(
+      Resolve(thin),
+      absl::StatusCode::kInvalidArgument,
+      "The Program archive's bitrate cannot be made of the cameras' bits a pixel (18446744073709551615/1 over "
+      "3840x2160)",
+      "a ratio that gives more bits than a number holds");
+  // A size of the sink's own past the integer range, in Program's shape: either way round.
+  auto vast = sink;
+  vast.encoder_config.width = 3200000000u;
+  vast.encoder_config.height = 1800000000u;
+  ExpectStatus(
+      Resolve(vast),
+      absl::StatusCode::kInvalidArgument,
+      "The Program archive's picture, 3200000000x1800000000, does not fit what its encoder takes (16x16 to "
+      "8192x4352)",
+      "a width past the integer range");
+  vast.encoder_config.width = 1800000000u;
+  vast.encoder_config.height = 3200000000u;
+  ExpectStatus(
+      Resolve(vast, ArchiveSource{2160, 3840, 60000, 1001}),
+      absl::StatusCode::kInvalidArgument,
+      "The Program archive's picture, 1800000000x3200000000, does not fit what its encoder takes (16x16 to "
+      "8192x4352)",
+      "a height past the integer range");
   // No file.
   auto nameless = sink;
   nameless.encoder_config.output_file_path = nullptr;

@@ -219,12 +219,10 @@ absl::StatusOr<ArchiveSettings> ResolveArchiveSettings(
 absl::StatusOr<unsigned> DefaultKeyframeInterval(const YAML::Node& document) {
   const char* key = "runtime.amd.output.keyframe_interval";
   try {
-    const YAML::Node value = document["runtime"]["amd"]["output"]["keyframe_interval"];
-    if (value.IsScalar()) {
-      const auto frames = value.as<int64_t>();
-      if (frames >= 1 && frames <= G_MAXINT)
-        return static_cast<unsigned>(frames);
-    }
+    // What is no number, a map and a key that is not there among it, throws.
+    const auto frames = document["runtime"]["amd"]["output"]["keyframe_interval"].as<int64_t>();
+    if (frames >= 1 && frames <= G_MAXINT)
+      return static_cast<unsigned>(frames);
   } catch (const YAML::Exception&) {
   }
   return absl::InvalidArgumentError(std::string(key) + " must be a positive count of frames");

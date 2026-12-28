@@ -26,7 +26,8 @@ bool Bounds(const GstStructure* structure, const char* field, guint* low, guint*
   } else {
     return false;
   }
-  if (minimum < 1 || maximum < minimum)
+  // A range's end is above its start: GStreamer makes no other.
+  if (minimum < 1)
     return false;
   *low = static_cast<guint>(minimum);
   *high = static_cast<guint>(maximum);
@@ -64,7 +65,7 @@ std::optional<hm::EncoderDimensionLimits> EncoderSizes(GstElement* encoder, bool
   gst_caps_set_features(filter.get(), 0, gst_caps_features_new("memory:DMABuf", nullptr));
   const Caps taken(gst_pad_query_caps(pad.get(), filter.get()), gst_caps_unref);
   std::optional<hm::EncoderDimensionLimits> largest;
-  for (guint at = 0; taken && at < gst_caps_get_size(taken.get()); ++at) {
+  for (guint at = 0; at < gst_caps_get_size(taken.get()); ++at) {
     hm::EncoderDimensionLimits sizes;
     const GstStructure* structure = gst_caps_get_structure(taken.get(), at);
     if (!Bounds(structure, "width", &sizes.min_width, &sizes.max_width) ||
@@ -78,7 +79,7 @@ std::optional<hm::EncoderDimensionLimits> EncoderSizes(GstElement* encoder, bool
 
 unsigned EncoderMaximumBitrateKbps(GstElement* encoder) {
   GParamSpec* property = encoder ? g_object_class_find_property(G_OBJECT_GET_CLASS(encoder), "bitrate") : nullptr;
-  return property && G_IS_PARAM_SPEC_UINT(property) ? G_PARAM_SPEC_UINT(property)->maximum : 0;
+  return G_IS_PARAM_SPEC_UINT(property) ? G_PARAM_SPEC_UINT(property)->maximum : 0;
 }
 
 std::optional<ArchiveEncoder> ArchiveEncoderOf(GstElement* encoder, bool hevc) {

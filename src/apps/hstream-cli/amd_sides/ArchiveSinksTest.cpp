@@ -867,6 +867,49 @@ void TestRefused() {
     gst_object_unref(gst_object_ref_sink(first->bin));
 }
 
+// A bin whose own elements cannot be made: the registry is without the factory of each in turn. Nothing is
+// made, the place for the bin is as it was, and the status says so.
+void TestElementsThatCannotBeMade() {
+  GstRegistry* registry = gst_registry_get();
+  const auto without = [&](const char* factory, std::vector<NvDsSinkSubBinConfig> sinks) {
+    const std::string what = std::string("without the factory `") + factory + "`";
+    GstPluginFeature* feature = gst_registry_lookup_feature(registry, factory);
+    Expect(feature != nullptr, what + ": the registry has it to begin with");
+    if (!feature)
+      return;
+    gst_registry_remove_feature(registry, feature);
+    auto bin = std::make_unique<NvDsSinkBin>();
+    const auto none = std::make_unique<NvDsSinkBin>();
+    ArchiveSinksOutputs outputs;
+    outputs.pending_events = 16;
+    outputs.open_program = [](guint, GstElement*, ArchivePictureTaken) { return absl::UnavailableError("not asked"); };
+    outputs.open_stitched = [](guint, const GstCaps*, ArchivePictureTaken) {
+      return absl::UnavailableError("not asked");
+    };
+    // What the bin is given goes with the bin that could not be made.
+    auto given = std::make_shared<int>(0);
+    outputs.end_out = [given] {};
+    const auto made = MakeArchiveSinks(sinks.size(), sinks.data(), bin.get(), 0, outputs);
+    gst_registry_add_feature(registry, feature);
+    gst_object_unref(feature);
+    Expect(
+        absl::IsInternal(made) && made.message() == "Could not make the sinks' bin for the archives",
+        what + " the bin cannot be made: " + made.ToString());
+    Expect(std::memcmp(bin.get(), none.get(), sizeof(NvDsSinkBin)) == 0, what + " the place for the bin is as it was");
+    outputs = ArchiveSinksOutputs();
+    Expect(given.use_count() == 1, what + " nothing of the bin is left: " + std::to_string(given.use_count()));
+    GstElement* again = gst_element_factory_make(factory, nullptr);
+    Expect(again != nullptr, what + ": the test put the factory back");
+    if (again)
+      gst_object_unref(gst_object_ref_sink(again));
+  };
+  // The bin's queue and each branch's; the bin's tee; and the sink that drops Program's pictures where the
+  // stitched archive is the only one.
+  without("queue", Sinks({kProgram, kStitched}));
+  without("tee", Sinks({kProgram, kStitched}));
+  without("fakesink", Sinks({kStitched}));
+}
+
 // Two Program archives: when their outputs open, when a pair is said, and when the end goes out.
 void TestTwoProgramArchives() {
   Graph graph({kProgram, kCopy});
@@ -1724,6 +1767,7 @@ int main(int argc, char** argv) {
   TestTheBin();
   TestAStitchedArchiveAlone();
   TestRefused();
+  TestElementsThatCannotBeMade();
   TestTwoProgramArchives();
   TestEndsSaidAgain();
   TestWithoutSomewhereToSay();

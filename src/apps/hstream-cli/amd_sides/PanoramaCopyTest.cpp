@@ -181,8 +181,9 @@ int main(int argc, char** argv) {
     Expect(passage.Pushed(Frame(0, 0)) == "640x360", "a frame without a pipeline size leaves with its own size");
     Expect(passage.Pushed(Frame(320, 180)) == "320x180", "a frame that has a pipeline size keeps it");
     Expect(passage.Pushed(Frame(320, 0)) == "320x0", "and so does one with half of one: it is not the converter's");
+    Expect(passage.Pushed(Frame(0, 180)) == "0x180", "whichever half it has");
     Expect(passage.Pushed(gst_buffer_new()) == "none", "a buffer without a batch passes");
-    Expect(passage.received.size() == 4, "every buffer left the caps filter");
+    Expect(passage.received.size() == 5, "every buffer left the caps filter");
     gst_object_unref(converter);
   }
 
