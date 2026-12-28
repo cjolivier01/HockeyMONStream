@@ -81,4 +81,10 @@ std::optional<std::string> ProgramLaunchNotPlayed(const ProgramLaunch& launch);
 // six digits its stitcher is given for an angle of more. Both are refused here.
 std::optional<std::string> LaunchTurnsTheSavedOutput(const ProgramLaunch& launch);
 
+// Why the one application does not write the archives of a resolved Program launch it plays, as the words
+// of a refusal; nothing where it writes them (unit 26). The rink map on an archive: the launcher draws it
+// in each archive's output, and no output of the one application has been given the map; settings of it
+// that do not resolve are refused in the resolver's words.
+std::optional<std::string> ProgramArchivesNotWritten(const ProgramLaunch& launch);
+
 } // namespace hm::application::amd

@@ -38,6 +38,10 @@ function-level test asks the start-up for it, the hardware harness plays it). Wh
 launch next to it that must stay refused, on a game that is complete and on games that are not, each leaving
 its game and everything else as it was. LAUNCHER is the AMD launcher, hstream-cli: the options a playback's
 line may hold are held to both programs' `--help`, which have to give each the same kind.
+
+From unit 26 the start-up also opens Program into its archives (the Program archive, the 4K copy, the mobile
+copy), in a managed run too. Those launches need a device as well; what is made here is what stays refused
+beside them: another sink among the archives, the stitched archive, the rink map on an archive.
 """
 import hashlib
 import os
@@ -139,6 +143,9 @@ PLAYBACK_LETTERS = {"-g": "--game-id", "-s": "--start-time", "-t": "--time-limit
 # Unit 25: Program into the sink that discards is the playback's line without the stage's flag, for a game
 # that also has its rink mask, the frame the mask was made from and a record of its maps that reads.
 PROGRAM = ["-g", "game", "--enable-sources=URI-MULTIPLE", "--enable-sinks=FAKE"]
+# Unit 26: Program into its archives is the same line with the archives' sinks named.
+PROGRAM_OF = ["-g", "game", "--enable-sources=URI-MULTIPLE"]
+ARCHIVES = "ENCODE_FILE,ENCODE_PROGRAM_4K_FILE,ENCODE_PROGRAM_MOBILE_FILE"
 PROGRAM_SETTINGS = (COMPLETE_SETTINGS +
                     "    rink_mask_status: complete\n"
                     "rink:\n"
@@ -740,8 +747,8 @@ def main():
     # claimed, and the whole tree of the launch (the game, the home, the settings, the state, the cache)
     # is as it was, by every file's bytes and time. No preferences are made for the account, no lock's
     # file in the game, nothing is published.
-    def program_refused(arguments, words, name, game, **more):
-        run = launch(*PROGRAM, *arguments, game=game, **more)
+    def program_refused(arguments, words, name, game, line=PROGRAM, **more):
+        run = launch(*line, *arguments, game=game, **more)
         expect(run.status == 78, f"{name}: refused with 78, not {run.status}")
         expect(run.err == refusal("hm::application::StartUp", words), f"{name}: refused by name: {run.err!r}")
         expect(run.out == "", f"{name}: a refused launch prints nothing: {run.out!r}")
@@ -799,7 +806,9 @@ def main():
     # A line that is not Program's, on a game Program would be read for: refused as a launch.
     for words in ([*PROGRAM, "-f"], [*PROGRAM, "-c", "x.yaml"], [*PROGRAM, "--render-realtime"],
                   [*PROGRAM, "--stitching-calibration-with-ice-mask"], [*PROGRAM, "word"],
-                  ["-g", "game", "--enable-sinks=FAKE,RENDER"], ["-g", "game", "--enable-sinks=ENCODE_FILE"],
+                  ["-g", "game", "--enable-sinks=FAKE,RENDER"], ["-g", "game", "--enable-sinks=ENCODE_FILE,FAKE"],
+                  ["-g", "game", "--enable-sinks=ENCODE_STITCHED_FILE"],
+                  ["-g", "game", "--enable-sinks=ENCODE_FILE,ENCODE_STITCHED_FILE"],
                   ["-g", "game", "--enable-sources=URI", "--enable-sinks=FAKE"]):
         refused_at_the_start(words, game=switched_off)
     refused_at_the_start(PROGRAM, game=switched_off, HSTREAM_CALIBRATION_PENDING="1")
@@ -854,6 +863,28 @@ def main():
     program_refused([], turning("0"), "Program of a game whose mask was made for a rotation",
                     program_game(PROGRAM_SETTINGS +
                                  "  scoreboard: {perspective_polygon: [[0, 0], [0, 0], [0, 0], [0, 0]]}\n" + recorded))
+    # Unit 26: Program into its archives (the Program archive, the 4K copy, the mobile copy: any of them and
+    # no other sink) is Program's line too, read and refused by the same rules before the game is claimed,
+    # and it may be a managed run's. One thing more is refused by name: the rink map on an archive.
+    for sinks in ("ENCODE_FILE", "ENCODE_PROGRAM_4K_FILE", "ENCODE_PROGRAM_MOBILE_FILE", ARCHIVES):
+        line = ["--enable-sinks=" + sinks]
+        program_refused(line, calibrating("no saved rink mask"), f"Program into {sinks} without a rink mask",
+                        complete, line=PROGRAM_OF)
+        program_refused(line + ["--options=output.rink-map.enable=true"],
+                        "the rink map on an archive (output.rink-map)", f"Program into {sinks} with the rink map",
+                        switched_off, line=PROGRAM_OF)
+    program_refused(["--enable-sinks=" + ARCHIVES, "--options=output.rink-map.enable=true", "--start-time=60", "-t",
+                     "4", "--label=x"], "the rink map on an archive (output.rink-map)",
+                    "a managed run of Program into its archives with the rink map", switched_off, line=PROGRAM_OF,
+                    HSTREAM_JOB_MANIFEST=os.path.join(root, "no-manifest.yaml"))
+    program_refused(["--enable-sinks=" + ARCHIVES, "--options=output.rink-map.size=huge"],
+                    "a Program launch the AMD launcher refuses: Invalid output.rink-map size, position or "
+                    "pool-frames (2..32)", "Program into its archives with a rink map that does not resolve",
+                    switched_off, line=PROGRAM_OF)
+    for more in ({"HSTREAM_CALIBRATION_PENDING": "1"},):
+        refused_at_the_start([*PROGRAM_OF, "--enable-sinks=" + ARCHIVES], game=switched_off, **more)
+    refused_at_the_start([*PROGRAM_OF, "--enable-sinks=" + ARCHIVES, "--stitching-calibration-only"],
+                         game=switched_off)
 
     # The reading of a log. One the writer finished is held to its records; one that says it dropped records
     # and one that was cut at the exit are not; and the launches above left logs the writer finished, so the

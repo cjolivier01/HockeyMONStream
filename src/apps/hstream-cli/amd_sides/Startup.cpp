@@ -66,14 +66,21 @@
 //    what the application's own configurator makes of the options (a section that runs a model AMD
 //    prepares none for), a game the configurator's own dependency check takes for stale, and a game that
 //    changes before it is claimed.
-// 8. Every other launch is refused by name, before diagnostics, before GStreamer and before a game is
+// 8. Program of a saved game into its archives goes on (unit 26): Program's line with the sinks named as
+//    the Program archive, the 4K copy and the mobile copy, any of them and no other, under item 7's rules
+//    for the game and the launch, and without a rink map on the archives, which is refused by name
+//    (ProgramLaunch.h). Such a launch may be a managed run's: the application registers each archive and
+//    its supervisor publishes them. What the start-up cannot see meets the sinks' builder: what the
+//    application's own parse makes of a sink's settings (an encoder AMD has not, a size of its own).
+// 9. Every other launch is refused by name, before diagnostics, before GStreamer and before a game is
 //    claimed: a launch that wrote a game's configuration and then ended at a refusal would leave the game
 //    changed for nothing.
-// docs/gpu-backend-one-application-plan.md, units 22 to 25.
+// docs/gpu-backend-one-application-plan.md, units 22 to 26.
 #include "src/apps/hstream-cli/ApplicationStartup.h"
 
 #include <glib.h>
 
+#include <algorithm>
 #include <atomic>
 #include <csignal>
 #include <cstdint>
@@ -431,7 +438,8 @@ bool OneStructuralFile() {
 // What the start-up makes of a launch that may be a playback the application plays on AMD: nothing where
 // the line is none, so that it is refused as any other launch is; else the words it is refused with, which
 // are empty where it goes on. The two playbacks are the stitched panorama alone (unit 24: the line has the
-// stage's flag) and Program (unit 25: it has not).
+// stage's flag) and Program (unit 25: it has not). Program is played into the sink that discards, or
+// into its archives (unit 26).
 std::optional<std::string> Playback(
     int argc,
     char* argv[],
@@ -439,8 +447,13 @@ std::optional<std::string> Playback(
   if (!IsAPlaybackLine(argc, argv) || !read.ok())
     return std::nullopt;
   const hm::program::AmdPipelineOptions& launch = *read;
-  // The launcher's reading: a playback into the sink that discards, alone, with no window.
-  if (launch.sinks != std::set<std::string>{"FAKE"} || launch.calibration_with_mask || launch.force_reconfigure ||
+  // The launcher's reading: a playback into the sink that discards, alone, or Program into its archives
+  // (the Program archive, the 4K copy, the mobile copy: any of them and no other sink), with no window.
+  static const std::set<std::string> kArchives{"ENCODE_FILE", "ENCODE_PROGRAM_4K_FILE", "ENCODE_PROGRAM_MOBILE_FILE"};
+  const bool discards = launch.sinks == std::set<std::string>{"FAKE"};
+  const bool archives = !launch.sinks.empty() && !launch.calibration_only &&
+      std::includes(kArchives.begin(), kArchives.end(), launch.sinks.begin(), launch.sinks.end());
+  if ((!discards && !archives) || launch.calibration_with_mask || launch.force_reconfigure ||
       launch.materialize_selected_frames || launch.player_scan_output || launch.player_scan_reference ||
       launch.player_scan_playback_start || launch.player_scan_interval_ms || launch.player_scan_frame_count ||
       launch.benchmark_stitching || launch.benchmark_detection || launch.require_telemetry_replay || launch.window ||
@@ -449,12 +462,13 @@ std::optional<std::string> Playback(
     return std::nullopt;
   // The environment: a calibration that a supervisor left pending is completed by the configurator, a
   // launch that is given the calibration's revision it expects fails where the game's is another, and a
-  // managed run publishes what it wrote. None is this launch. Nor is one that names a runner of the
-  // launcher's: the launcher says a record of its own for the shared graph and refuses any other name
-  // (program/ProgramRunner.h), and the application has no runner to choose.
+  // managed run publishes what it wrote. The first two are never this launch; the third is only where the
+  // launch writes archives, which are what such a run publishes. Nor is this launch one that names a runner
+  // of the launcher's: the launcher says a record of its own for the shared graph and refuses any other
+  // name (program/ProgramRunner.h), and the application has no runner to choose.
   const char* pending = std::getenv("HSTREAM_CALIBRATION_PENDING");
   if ((pending && std::strcmp(pending, "0") != 0) || std::getenv("HSTREAM_CALIBRATION_INVALIDATION_ID") ||
-      std::getenv("HSTREAM_JOB_MANIFEST"))
+      (std::getenv("HSTREAM_JOB_MANIFEST") && !archives))
     return std::nullopt;
   if (const auto runner = hm::program::StreamingRunnerRequested(std::getenv(hm::program::kProgramRunnerVariable));
       !runner.ok() || *runner)
@@ -473,6 +487,9 @@ std::optional<std::string> Playback(
   if (!launch.calibration_only) {
     if (const auto refused = hm::application::amd::ProgramLaunchNotPlayed(*resolved))
       return *refused;
+    if (archives)
+      if (const auto refused = hm::application::amd::ProgramArchivesNotWritten(*resolved))
+        return *refused;
   }
   // The launch's rotation against the game's saved output, for both lines: the application's configurator
   // would drop the saved output of another rotation after the game is claimed.

@@ -1441,6 +1441,30 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
         "Program at a rotation is one the one application does not play yet: " + words);
     WriteGame(game, kCompleteSettings);
   }
+  // Program into its archives (unit 26): the Program archive, the 4K copy and the mobile copy, any of them
+  // and no other sink, are Program's line as well. The game here has no rink mask, so each is refused for
+  // the calibration: the line was read as Program's.
+  const auto program_of = [&](const std::string& sinks, const std::string& why) {
+    std::optional<int> finished;
+    const std::string said = Says(why, [&] {
+      finished = Start({"p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=" + sinks});
+    });
+    Expect(finished && *finished == 78, why + ": refused with 78");
+    Expect(
+        said ==
+            Refusal(
+                "hm::application::StartUp",
+                "calibrating: the AMD launcher would calibrate saved before it plays Program (no saved rink mask)"),
+        why + " is Program's line: " + said);
+  };
+  program_of("ENCODE_FILE", "Program into its archive");
+  program_of("ENCODE_PROGRAM_4K_FILE", "Program into the 4K copy");
+  program_of("ENCODE_PROGRAM_MOBILE_FILE", "Program into the mobile copy");
+  program_of("ENCODE_PROGRAM_MOBILE_FILE,ENCODE_FILE,ENCODE_PROGRAM_4K_FILE", "Program into its three archives");
+  refused({"p", "-g", "saved", "--enable-sinks=ENCODE_FILE,FAKE"}, "an archive beside the sink that discards");
+  refused({"p", "-g", "saved", "--enable-sinks=ENCODE_FILE,RENDER"}, "an archive beside a window's sink");
+  refused({"p", "-g", "saved", "--enable-sinks=ENCODE_STITCHED_FILE"}, "the stitched archive");
+  refused({"p", "-g", "saved", "--enable-sinks=ENCODE_FILE,ENCODE_STITCHED_FILE"}, "the stitched archive beside");
   // The same game, and a line that is no playback the application plays: refused as a launch.
   refused(
       {"p", "-g", "saved", "--enable-sinks=RENDER", "--stitching-calibration-only"}, "a playback into a window's sink");
@@ -1570,6 +1594,17 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
   unsetenv("HSTREAM_CALIBRATION_PENDING");
   setenv("HSTREAM_JOB_MANIFEST", "/no/such/manifest.json", 1);
   refused(playback, "a managed run");
+  // A managed run publishes archives: Program into its archives is Program's line under one (unit 26), and
+  // Program into the sink that discards is not.
+  program_of("ENCODE_PROGRAM_4K_FILE", "a managed run of Program into the 4K copy");
+  refused(
+      {"p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=FAKE"},
+      "a managed run of Program into the sink that discards");
+  setenv("HSTREAM_CALIBRATION_PENDING", "1", 1);
+  refused(
+      {"p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=ENCODE_PROGRAM_4K_FILE"},
+      "a calibration left pending for Program into an archive");
+  unsetenv("HSTREAM_CALIBRATION_PENDING");
   unsetenv("HSTREAM_JOB_MANIFEST");
   // A launch that is told the calibration's revision it expects fails in the application where the game's
   // is another: not this launch, whatever the revision.

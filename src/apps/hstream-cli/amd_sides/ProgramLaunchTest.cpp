@@ -506,6 +506,29 @@ int main(int argc, char** argv) {
     Write(settings, saved);
   }
   {
+    // The archives of a launch the one application plays (unit 26): written, unless the launch asks for the
+    // rink map on them, which the launcher draws in each archive's output; settings of the map that do not
+    // resolve are the resolver's own refusal.
+    const auto written_of = [&](const std::vector<std::string>& options) {
+      const auto launch = amd::ResolveProgramLaunch(Launch("game", options));
+      return launch.ok() ? amd::ProgramArchivesNotWritten(*launch)
+                         : std::optional<std::string>(launch.status().ToString());
+    };
+    Expect(!written_of({}), "the archives of a launch that is played are written: " + Said(written_of({})));
+    Expect(!written_of({"output.rink-map.enable=false"}), "and with the rink map named off");
+    const auto mapped = written_of({"output.rink-map.enable=true"});
+    Expect(
+        mapped == std::string("the rink map on an archive (output.rink-map)"),
+        "the rink map on an archive is named: " + Said(mapped));
+    const auto unsized = written_of({"output.rink-map.size=huge"});
+    Expect(
+        unsized ==
+            std::string(
+                "a Program launch the AMD launcher refuses: Invalid output.rink-map size, position or "
+                "pool-frames (2..32)"),
+        "a rink map that does not resolve is refused in the resolver's words: " + Said(unsized));
+  }
+  {
     // A launch that draws or reads the scoreboard, in a game nobody has chosen the corners of: the launcher
     // plays it, on the graph that has the selector; the one application has none yet.
     YAML::Node unselected = YAML::Clone(saved);

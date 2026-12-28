@@ -5,6 +5,7 @@
 #include <iterator>
 #include <system_error>
 
+#include "hstream/src/gst-plugins/gst-rink-map/RinkMapOverlay.h"
 #include "hstream/src/libs/common/BaselineConfig.h"
 #include "hstream/src/libs/common/ConfigPath.h"
 #include "hstream/src/libs/common/GameStorage.h"
@@ -228,6 +229,19 @@ std::optional<std::string> LaunchTurnsTheSavedOutput(const ProgramLaunch& launch
     }
   } catch (const std::exception& error) {
     return "a launch the AMD launcher refuses: Program startup configuration: " + std::string(error.what());
+  }
+  return std::nullopt;
+}
+
+std::optional<std::string> ProgramArchivesNotWritten(const ProgramLaunch& launch) {
+  try {
+    const auto rink_map = hm::rink_map::ResolveSettings(launch.configuration.values);
+    if (!rink_map.ok())
+      return "a Program launch the AMD launcher refuses: " + std::string(rink_map.status().message());
+    if (rink_map->enabled)
+      return std::string("the rink map on an archive (output.rink-map)");
+  } catch (const std::exception& error) {
+    return std::string("a Program launch whose settings do not read: ") + error.what();
   }
   return std::nullopt;
 }
