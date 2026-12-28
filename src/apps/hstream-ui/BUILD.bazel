@@ -1984,6 +1984,7 @@ cc_binary(
         "//src/libs/stitching:game_config",
         "//src/libs/stitching:live_stitching_generation",
         "//src/libs/stitching:rink_leveling",
+        "//src/libs/stitching:rink_mask_frame_time",
         "//src/libs/stitching:hugin_project",
         "//src/gst-plugins/gst-playtracker:playtracker_runtime_config",
         "@local_cuda//:cuda",
