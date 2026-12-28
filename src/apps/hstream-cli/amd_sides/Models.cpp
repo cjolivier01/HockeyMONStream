@@ -42,6 +42,62 @@ bool On(const YAML::Node& flag) {
   }
 }
 
+// One device (unit 24). An AMD launch runs on the device `runtime.amd.gpu_id` names: the cameras decode on
+// its render node, and a stage that is handed a surface of another device refuses it. The application's
+// builders give each element its own section's `gpu-id`, so a section the graph has must name the same
+// device. This is the one place that is checked: model preparation is asked for every pipeline once its
+// configuration is complete and before its graph is made, with both numbers in hand.
+//
+// The sections the graph has, so far: the sources and the sinks that are enabled, the mux, and the
+// stitcher where it is enabled. A unit that adds a stage to the graph adds its section here.
+struct DeviceSection {
+  const char* name;
+  // The section is one of several, numbered behind the name (source0, sink3).
+  bool numbered;
+  // The section is in the graph only where its `enable` is on; else always.
+  bool by_its_flag;
+};
+constexpr DeviceSection kDeviceSections[] = {
+    {"source", true, true},
+    {"streammux", false, false},
+    {"hmstitcher", false, true},
+    {"sink", true, true},
+};
+
+absl::Status OneDevice(const YAML::Node& pipeline, int device) {
+  if (!pipeline || !pipeline.IsMap())
+    return absl::OkStatus();
+  for (const auto& entry : pipeline) {
+    if (!entry.first.IsScalar() || !entry.second.IsMap())
+      continue;
+    const std::string name = entry.first.as<std::string>();
+    for (const DeviceSection& section : kDeviceSections) {
+      const std::string prefix = section.name;
+      bool named = name == prefix;
+      if (section.numbered) {
+        named = name.size() > prefix.size() && name.compare(0, prefix.size(), prefix) == 0 &&
+            name.find_first_not_of("0123456789", prefix.size()) == std::string::npos;
+      }
+      if (!named || (section.by_its_flag && !On(entry.second["enable"])))
+        continue;
+      // A section that names no device is read as device 0, as the application's parsers read it.
+      int own = 0;
+      if (const YAML::Node id = entry.second["gpu-id"]; id.IsDefined() && !id.IsNull()) {
+        try {
+          own = id.as<int>();
+        } catch (...) {
+          return absl::InvalidArgumentError("pipeline." + name + ".gpu-id names no device");
+        }
+      }
+      if (own != device)
+        return absl::InvalidArgumentError(
+            "pipeline." + name + ".gpu-id is " + std::to_string(own) + " and runtime.amd.gpu_id is " +
+            std::to_string(device) + ": an AMD launch runs on one device (hm::application::PrepareModels)");
+    }
+  }
+  return absl::OkStatus();
+}
+
 // The first section of the pipeline that runs a model: an enabled inference section (primary-gie,
 // secondary-gie*), the player analytics with a feature on, or the tracker with its appearance model on
 // where the launch tracks for itself. They are the sections NVIDIA's preparation prepares a model for.
@@ -79,8 +135,11 @@ absl::Status PrepareModels(YAML::Node pipeline, const std::filesystem::path&, co
   const YAML::Node& resolved = *document;
   if (const YAML::Node own = resolved["pipeline"]; !own.IsDefined() || !own.is(pipeline))
     return absl::InternalError("Model preparation was handed a pipeline that is not its stage's resolved document's");
-  if (const auto settings = hm::program::ResolveAmdProgramSettings(*document); !settings.ok())
+  const auto settings = hm::program::ResolveAmdProgramSettings(*document);
+  if (!settings.ok())
     return settings.status();
+  if (const absl::Status one = OneDevice(pipeline, settings->gpu_id); !one.ok())
+    return one;
   if (const auto section = SectionThatRunsAModel(pipeline, preparation.recorded_tracks))
     return amd::Unsupported("hm::application::PrepareModels", ("preparing the models of " + *section).c_str());
   return absl::OkStatus();

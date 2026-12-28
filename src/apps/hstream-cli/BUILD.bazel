@@ -610,12 +610,26 @@ HSTREAM_AMD_SIDES_DEPS = [
     "//src/libs/program:output_config",
     "//src/libs/stitching:game_config",
     "//src/libs/stitching:live_stitching_generation",
+] + [
+    # What the sides that play need (unit 24): the stereo source element over the launcher's source
+    # chain and reader, the frames a cut offset came from, a chapter's header, the launcher's check
+    # of this build's two graph plugins, and the VA import mode.
+    "//src/libs/gpu/vaapi:va_hip_frame",
+    "//src/libs/media:cut_frame_offset",
+    "//src/libs/media:mp4_video_track",
+    "//src/libs/program:amd_graph_plugins",
+    "//src/libs/program:va_stereo_source_element",
 ]
+
+# The plugins a graph of the one application is made with, which a program finds beside itself: the
+# stitcher's (the camera converter's comes with the stereo source element).
+HSTREAM_AMD_SIDES_DATA = ["//src/gst-plugins/gst-videoprep:libgsthstreamvideoprep.so"]
 
 cc_library(
     name = "amd_sides",
     srcs = HSTREAM_AMD_SIDES_SRCS + HSTREAM_CLI_ONE_HDRS,
     copts = HSTREAM_CLI_COPTS,
+    data = HSTREAM_AMD_SIDES_DATA,
     tags = ["amd-only"],
     target_compatible_with = AMD_ONLY,
     deps = HSTREAM_CLI_ONE_DEPS + HSTREAM_AMD_SIDES_DEPS,
@@ -705,6 +719,24 @@ py_test(
     main = "amd_sides/OneApplicationLaunchTest.py",
     tags = ["amd-only"],
     target_compatible_with = AMD_ONLY,
+)
+
+# What AMD's sides answer for a stitched playback into a sink that discards: the sources' functions asked
+# of a bin never made and of one made from two synthetic cameras, what the builder refuses, the start, the
+# bound and the phases, the sinks' and the audio's functions, and that the configurator still cuts an
+# offset as media/CutFrameOffset.h reads it back. A source is made and never started: no GPU.
+cc_test(
+    name = "amd_playing_sides_test",
+    size = "medium",
+    srcs = ["amd_sides/PlayingSidesTest.cpp", "configurator.cpp"] + HSTREAM_AMD_SIDES_TEST_SRCS,
+    args = ["$(location configurator.cpp)"],
+    copts = HSTREAM_CLI_COPTS,
+    data = ["configurator.cpp", "//configs:baseline.yaml"],
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS + [
+        "//src/libs/gpu/vaapi:va_camera_test_file",
+    ],
 )
 
 # The sinks' bin AMD's side makes for a sink that discards, and the run's record its pictures are said

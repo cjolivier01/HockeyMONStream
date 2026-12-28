@@ -464,6 +464,102 @@ void ModelPreparation(const fs::path& games) {
   // No application, no preparation: the first line is still said.
   announced.clear();
 }
+// One device (unit 24): a section the graph has names the device `runtime.amd.gpu_id` names, or the
+// launch is refused with both numbers before anything is prepared.
+void TheDevice(const fs::path& games) {
+  using hm::application::PrepareModels;
+  Application application;
+  const auto preview = application.MakePreview();
+  const auto context = Context(games, "device");
+  application.stage_contexts[0].push_back(context);
+  YAML::Node document = Written(context);
+  // The sections of a stitched playback, as the configurator writes them: every one on device 0.
+  document["pipeline"] = YAML::Load(
+      "source0: {enable: 1, gpu-id: 0}\n"
+      "source1: {enable: 1, gpu-id: 0}\n"
+      "source2: {enable: 0, gpu-id: 0}\n"
+      "streammux: {gpu-id: 0}\n"
+      "hmstitcher: {enable: 1, gpu-id: 0}\n"
+      "sink0: {enable: 1, gpu-id: 0}\n"
+      "sink1: {enable: 0, gpu-id: 0}\n"
+      "primary-gie: {enable: 0, gpu-id: 0}\n"
+      "tiled-display: {enable: 0, gpu-id: 0}\n");
+  YAML::Node pipeline = document["pipeline"];
+  hm::application::ModelPreparation preparation;
+  preparation.announce = [](const char*) {};
+  preparation.cancelled = [] { return false; };
+  const auto prepared = [&] { return PrepareModels(pipeline, games, preparation); };
+  const auto refused = [](const std::string& section, int own, int device) {
+    return "pipeline." + section + ".gpu-id is " + std::to_string(own) + " and runtime.amd.gpu_id is " +
+        std::to_string(device) + ": an AMD launch runs on one device (hm::application::PrepareModels)";
+  };
+  absl::Status status = prepared();
+  Expect(status.ok(), "every section on the launch's device: " + status.ToString());
+
+  // The stitcher's section on another device.
+  pipeline["hmstitcher"]["gpu-id"] = 1;
+  status = prepared();
+  Expect(
+      absl::IsInvalidArgument(status) && status.message() == refused("hmstitcher", 1, 0),
+      "the stitcher on another device: " + status.ToString());
+  // A stitcher that is off is in no graph.
+  pipeline["hmstitcher"]["enable"] = 0;
+  status = prepared();
+  Expect(status.ok(), "a stitcher that is off names any device: " + status.ToString());
+  pipeline["hmstitcher"]["enable"] = 1;
+  pipeline["hmstitcher"]["gpu-id"] = 0;
+
+  // Each other section the graph has, and the ones it has not.
+  for (const char* section : {"source0", "source1", "streammux", "sink0"}) {
+    pipeline[section]["gpu-id"] = 2;
+    status = prepared();
+    Expect(
+        status.message() == refused(section, 2, 0), std::string(section) + " on another device: " + status.ToString());
+    pipeline[section]["gpu-id"] = 0;
+  }
+  for (const char* section : {"source2", "sink1", "primary-gie", "tiled-display"}) {
+    pipeline[section]["gpu-id"] = 2;
+    status = prepared();
+    Expect(status.ok(), std::string(section) + " is in no graph of this launch: " + status.ToString());
+    pipeline[section]["gpu-id"] = 0;
+  }
+  // A name that only begins as a section's is no such section.
+  pipeline["sinkhole"] = YAML::Load("{enable: 1, gpu-id: 3}");
+  pipeline["source"] = YAML::Load("{enable: 1, gpu-id: 3}");
+  pipeline["hmstitcher2"] = YAML::Load("{enable: 1, gpu-id: 3}");
+  status = prepared();
+  Expect(status.ok(), "a section of another name: " + status.ToString());
+  pipeline.remove("sinkhole");
+  pipeline.remove("source");
+  pipeline.remove("hmstitcher2");
+
+  // A section that names no device is on device 0, as its parser reads it; a device that is no number is
+  // refused by the section's name.
+  pipeline["hmstitcher"].remove("gpu-id");
+  status = prepared();
+  Expect(status.ok(), "a stitcher that names no device, on device 0: " + status.ToString());
+  pipeline["sink0"]["gpu-id"] = "the first";
+  status = prepared();
+  Expect(
+      absl::IsInvalidArgument(status) && status.message() == "pipeline.sink0.gpu-id names no device",
+      "a device that is no number: " + status.ToString());
+  pipeline["sink0"]["gpu-id"] = 0;
+
+  // The launch's device is the other number: every section has to follow it.
+  document["runtime"]["amd"]["gpu_id"] = 1;
+  status = prepared();
+  Expect(
+      absl::IsInvalidArgument(status) &&
+          (status.message() == refused("hmstitcher", 0, 1) || status.message() == refused("source0", 0, 1) ||
+           status.message() == refused("source1", 0, 1) || status.message() == refused("streammux", 0, 1) ||
+           status.message() == refused("sink0", 0, 1)),
+      "the launch on device 1 and its sections on 0: " + status.ToString());
+  for (const char* section : {"source0", "source1", "streammux", "hmstitcher", "sink0"})
+    pipeline[section]["gpu-id"] = 1;
+  status = prepared();
+  Expect(status.ok(), "the launch and its sections on device 1: " + status.ToString());
+  document["runtime"]["amd"]["gpu_id"] = 0;
+}
 } // namespace
 
 int main() {
@@ -485,6 +581,7 @@ int main() {
   TheDocument(games);
   TheContextOfAPart(games);
   ModelPreparation(games);
+  TheDevice(games);
   std::error_code ignored;
   fs::remove_all(root, ignored);
   std::cout << checked << " checks, " << failures << " failed" << std::endl;
