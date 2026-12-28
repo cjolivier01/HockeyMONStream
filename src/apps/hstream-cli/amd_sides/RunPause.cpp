@@ -3,6 +3,7 @@
 #include "src/apps/hstream-cli/amd_sides/RunPause.h"
 
 #include <algorithm>
+#include <iterator>
 #include <utility>
 
 namespace hm::application::amd {
@@ -29,10 +30,13 @@ uint64_t RunPause::Join(Party party) {
 }
 
 void RunPause::Leave(uint64_t party) {
+  // What the party held goes once the lock is given back: it can be the last reference of an element.
+  std::vector<Joined> left;
   std::lock_guard lock(mutex_);
-  joined_.erase(
-      std::remove_if(joined_.begin(), joined_.end(), [party](const Joined& joined) { return joined.number == party; }),
-      joined_.end());
+  const auto from = std::stable_partition(
+      joined_.begin(), joined_.end(), [party](const Joined& joined) { return joined.number != party; });
+  left.assign(std::make_move_iterator(from), std::make_move_iterator(joined_.end()));
+  joined_.erase(from, joined_.end());
 }
 
 absl::Status RunPause::Process(bool paused) {

@@ -87,6 +87,18 @@ class Output : public ArchiveOutput {
     cancelled_.store(true, std::memory_order_release);
     Bridge().Cancel();
   }
+  absl::StatusOr<bool> SetPaused(bool paused) override {
+    // The launcher's output finishes the picture it has on its own thread and pauses its pipeline there,
+    // or starts it again: no wait or deadline of its remains active once this has returned.
+    const absl::Status status = Bridge().SetPaused(paused);
+    if (status.ok())
+      return true;
+    // An output whose stream has ended in order, or that ended while it was asked, has nothing to pause.
+    if (absl::IsFailedPrecondition(status) &&
+        (status.message() == "Program branch has ended" || status.message() == "Program branch ended before control"))
+      return false;
+    return Of(name_, status);
+  }
   GstElement* Element() override {
     return branch_ ? branch_->element() : nullptr;
   }
@@ -300,3 +312,4 @@ absl::StatusOr<std::unique_ptr<ArchiveOutput>> OpenStitchedArchive(
 }
 
 } // namespace hm::application::amd
+                                       

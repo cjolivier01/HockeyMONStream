@@ -46,7 +46,15 @@
 //
 // A pair is out when every output has taken its picture. Each output says each picture it takes; the bin
 // says a pair once the last output has.
-// docs/gpu-backend-one-application-plan.md, unit 26.
+//
+// A pause of the process (RunPause.h) reaches each output. A desktop pauses a run by stopping its
+// process, and an output runs a pipeline of its own with waits that a stopped process would run out: so
+// every open output is paused behind the picture it has, and takes pictures again at the resume. An
+// output that is being opened or finished when the pause comes is waited for first: it has deadlines of
+// its own, and ends by itself. While the process is paused no output is opened: the first Program
+// picture, or the first panorama, waits at the bin until the resume, with no clock, or until the bin
+// goes down. The pictures behind a paused output wait in its branch: nothing there waits against a clock.
+// docs/gpu-backend-one-application-plan.md, units 26 and 27.
 namespace hm::application::amd {
 
 // One output once it is open: what takes one branch's pictures and makes its file of them.
@@ -60,6 +68,14 @@ class ArchiveOutput {
   // Gives the output up: a Finish that is waiting returns soon, and nothing more is written. Any thread, at
   // any time, more than once.
   virtual void Cancel() = 0;
+  // The process is about to be stopped (`paused`), or goes on. Returns once the output is paused behind
+  // the picture it had, with no wait of its own running against a clock, or once it takes pictures again.
+  // True where it did; false where there was nothing to pause: the output has ended or is ending. Asked
+  // by the bin, on the thread that pauses the process, and never while the output is being finished.
+  virtual absl::StatusOr<bool> SetPaused(bool paused) {
+    (void)paused;
+    return false;
+  }
   // The stitched archive's output alone: the element that takes the panorama at its pad `sink`. The bin
   // adds it to itself and gives it the bin's pad `stitched_sink`. The output keeps a reference of its own.
   // Nothing for an output that reads an element the bin made.
@@ -113,5 +129,13 @@ absl::Status MakeArchiveSinks(
 // Whether the sinks of `bin` take the stitched canvas beside Program: whether their element has the pad
 // `stitched_sink`. No for a bin that was never made.
 bool ArchiveSinksTakeStitchedCanvas(const NvDsSinkBin* bin);
+
+// A pause of the process (`paused`) or its resume, for the element MakeArchiveSinks made (the record's
+// `bin`): what the comment above says of a pause. True where a pause is made, and a resume is owed: also
+// with no output open yet, since none may open before the resume. False for an element that is none of
+// these sinks, or that has gone down: nothing to pause. An output that cannot be paused or resumed has
+// failed the run: the status is its, an error of the bin says it once, and a pause is undone for the
+// other outputs.
+absl::StatusOr<bool> PauseArchiveSinks(GstElement* sinks, bool paused);
 
 } // namespace hm::application::amd

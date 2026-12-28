@@ -34,6 +34,7 @@ using hm::application::amd::ArchivePictureTaken;
 using hm::application::amd::ArchiveSinksOutputs;
 using hm::application::amd::ArchiveSinksTakeStitchedCanvas;
 using hm::application::amd::MakeArchiveSinks;
+using hm::application::amd::PauseArchiveSinks;
 
 int failures = 0;
 int checks = 0;
@@ -146,9 +147,14 @@ struct Controls {
   // Set by the test: run once, when the output is given up, on the thread that gives it up and before the
   // stand-in stops. A bin that goes down gives its outputs up before its pads go down: this is that moment.
   std::function<void()> at_cancel;
+  // Set by the test: what a pause of the process is answered, and whether the output has nothing to pause.
+  absl::Status pause_answer, resume_answer;
+  bool nothing_to_pause = false;
   // Read by the test.
   uint64_t taken = 0;
-  int finishes = 0, cancels = 0;
+  int finishes = 0, cancels = 0, pauses = 0, resumes = 0;
+  // Paused for a pause of the process: the output takes no picture.
+  bool paused = false;
   bool reading_ended = false, destroyed = false;
   // The serialized events the output read before its first picture, by name.
   std::vector<std::string> before_first_picture;
@@ -212,6 +218,18 @@ class StandIn : public ArchiveOutput {
   GstElement* Element() override {
     return element_;
   }
+  absl::StatusOr<bool> SetPaused(bool paused) override {
+    std::lock_guard<std::mutex> lock(controls_->mutex);
+    ++(paused ? controls_->pauses : controls_->resumes);
+    const absl::Status answer = paused ? controls_->pause_answer : controls_->resume_answer;
+    if (!answer.ok())
+      return answer;
+    if (controls_->nothing_to_pause)
+      return false;
+    controls_->paused = paused;
+    controls_->changed.notify_all();
+    return true;
+  }
 
  private:
   void Stop() {
@@ -248,7 +266,8 @@ class StandIn : public ArchiveOutput {
       gst_mini_object_unref(item);
       {
         std::unique_lock<std::mutex> lock(controls_->mutex);
-        controls_->changed.wait(lock, [this] { return cancelled_ || !controls_->hold_pictures; });
+        controls_->changed.wait(
+            lock, [this] { return cancelled_ || (!controls_->hold_pictures && !controls_->paused); });
         if (cancelled_)
           break;
       }
@@ -1948,6 +1967,229 @@ void TestWhatAGraphLeaves() {
 }
 
 // The outputs open in a pipeline that waits for its sinks' first picture, and take pictures once it plays.
+// How many pauses and resumes the output of `place` was asked for.
+std::pair<int, int> PausesOf(Graph& graph, guint place) {
+  return graph.At(place).Get<std::pair<int, int>>(
+      [&] { return std::make_pair(graph.At(place).pauses, graph.At(place).resumes); });
+}
+
+// A pause of the process on a thread of its own: whether it has returned, and what it answered.
+struct Pausing {
+  std::atomic<bool> returned{false};
+  absl::StatusOr<bool> answer{false};
+  std::thread thread;
+  explicit Pausing(GstElement* sinks)
+      : thread([this, sinks] {
+          answer = PauseArchiveSinks(sinks, true);
+          returned = true;
+        }) {}
+  ~Pausing() {
+    thread.join();
+  }
+};
+
+void TestAPausedProcess() {
+  {
+    // Two outputs that play: paused, they take no picture and no pair is out; resumed, they go on.
+    Graph graph({kProgram, kCopy});
+    if (!graph.made.ok() || !graph.Play())
+      return;
+    for (unsigned picture = 0; picture < 3; ++picture)
+      graph.Push(graph.program, picture * kFrame);
+    Expect(Until([&] { return graph.asked->Pairs() == 3; }), "three pairs are out before the pause");
+    const absl::StatusOr<bool> paused = PauseArchiveSinks(graph.bin->bin, true);
+    Expect(paused.ok() && *paused, "the pause is made: " + paused.status().ToString());
+    Expect(
+        PausesOf(graph, kProgram) == std::make_pair(1, 0) && PausesOf(graph, kCopy) == std::make_pair(1, 0),
+        "each open output is paused, once");
+    for (unsigned picture = 3; picture < 5; ++picture)
+      graph.Push(graph.program, picture * kFrame);
+    g_usleep(200000);
+    Expect(
+        graph.asked->Pairs() == 3 && graph.At(kProgram).Taken() == 3 && graph.At(kCopy).Taken() == 3,
+        "no picture is taken and no pair is out while the process is paused");
+    const absl::StatusOr<bool> resumed = PauseArchiveSinks(graph.bin->bin, false);
+    Expect(resumed.ok() && *resumed, "the resume is made: " + resumed.status().ToString());
+    Expect(
+        PausesOf(graph, kProgram) == std::make_pair(1, 1) && PausesOf(graph, kCopy) == std::make_pair(1, 1),
+        "each output the pause paused is resumed, once");
+    Expect(Until([&] { return graph.asked->Pairs() == 5; }), "the pictures that waited are taken after the resume");
+    Expect(graph.Errors().empty(), "a pause and a resume say no error");
+  }
+  {
+    // Paused before the first picture: no output opens until the resume, and the picture waits.
+    Graph graph({kProgram, kCopy});
+    if (!graph.made.ok() || !graph.Play())
+      return;
+    const absl::StatusOr<bool> paused = PauseArchiveSinks(graph.bin->bin, true);
+    Expect(paused.ok() && *paused, "a pause with no output open is made: a resume is owed");
+    graph.Push(graph.program, 0);
+    g_usleep(300000);
+    Expect(graph.asked->Opened() == 0, "no output opens while the process is paused");
+    Expect(PauseArchiveSinks(graph.bin->bin, false).ok(), "the resume");
+    Expect(
+        Until([&] { return graph.asked->Opened() == 2 && graph.asked->Pairs() == 1; }),
+        "the outputs open at the picture that waited, once the process goes on");
+    Expect(
+        PausesOf(graph, kProgram) == std::make_pair(0, 0) && PausesOf(graph, kCopy) == std::make_pair(0, 0),
+        "an output that opened after the resume was asked nothing");
+  }
+  {
+    // Paused before the first panorama: the stitched archive's output opens at the resume.
+    Graph graph({kStitched});
+    if (!graph.made.ok() || !graph.Play())
+      return;
+    Expect(PauseArchiveSinks(graph.bin->bin, true).ok(), "the pause");
+    graph.Push(graph.panorama, 0);
+    g_usleep(300000);
+    Expect(graph.StitchedAsked() == 0, "the stitched output does not open while the process is paused");
+    Expect(PauseArchiveSinks(graph.bin->bin, false).ok(), "the resume");
+    Expect(Until([&] { return graph.StitchedAsked() == 1; }), "it opens once the process goes on");
+  }
+  {
+    // An output that is being opened when the pause comes is waited for, and paused then.
+    Graph graph({kProgram, kCopy});
+    if (!graph.made.ok() || !graph.Play())
+      return;
+    graph.Hold(kCopy);
+    graph.Push(graph.program, 0);
+    Expect(Until([&] { return graph.ProgramAsked() == 2; }), "the second output is being opened");
+    {
+      Pausing pausing(graph.bin->bin);
+      g_usleep(200000);
+      Expect(!pausing.returned, "a pause waits for an output that is being opened");
+      graph.LetGo();
+      Expect(Until([&] { return pausing.returned.load(); }), "and is made once the outputs are open");
+      Expect(pausing.answer.ok() && *pausing.answer, "the pause is made");
+    }
+    Expect(
+        PausesOf(graph, kProgram) == std::make_pair(1, 0) && PausesOf(graph, kCopy) == std::make_pair(1, 0),
+        "both outputs are paused, the one that was being opened too");
+    Expect(PauseArchiveSinks(graph.bin->bin, false).ok(), "the resume");
+    Expect(Until([&] { return graph.asked->Pairs() == 1; }), "the picture is taken after the resume");
+  }
+  {
+    // An output that is being finished when the pause comes is waited for, and is not paused: it has ended.
+    Graph graph({kProgram, kCopy});
+    if (!graph.made.ok() || !graph.Play())
+      return;
+    graph.Push(graph.program, 0);
+    Expect(Until([&] { return graph.asked->Pairs() == 1; }), "a pair is out");
+    graph.At(kProgram).Set([&] { graph.At(kProgram).hold_finish = true; });
+    graph.End(graph.program);
+    Expect(
+        Until([&] { return graph.At(kProgram).Get<bool>([&] { return graph.At(kProgram).finishes == 1; }); }),
+        "an output is being finished");
+    {
+      Pausing pausing(graph.bin->bin);
+      g_usleep(200000);
+      Expect(!pausing.returned, "a pause waits for an output that is being finished");
+      graph.At(kProgram).Set([&] { graph.At(kProgram).hold_finish = false; });
+      Expect(Until([&] { return pausing.returned.load(); }), "and is made once that output is whole");
+      Expect(pausing.answer.ok() && *pausing.answer, "the pause is made");
+    }
+    Expect(
+        PausesOf(graph, kProgram) == std::make_pair(0, 0) && PausesOf(graph, kCopy) == std::make_pair(0, 0),
+        "an output whose end has been seen is not paused");
+    Expect(PauseArchiveSinks(graph.bin->bin, false).ok(), "the resume");
+    Expect(graph.Ended(10000), "the stream ends");
+  }
+  {
+    // An output with nothing to pause is not resumed; the other is.
+    Graph graph({kProgram, kCopy});
+    if (!graph.made.ok() || !graph.Play())
+      return;
+    graph.Push(graph.program, 0);
+    Expect(Until([&] { return graph.asked->Pairs() == 1; }), "a pair is out");
+    graph.At(kCopy).Set([&] { graph.At(kCopy).nothing_to_pause = true; });
+    const absl::StatusOr<bool> paused = PauseArchiveSinks(graph.bin->bin, true);
+    Expect(paused.ok() && *paused, "the pause is made");
+    Expect(PauseArchiveSinks(graph.bin->bin, false).ok(), "the resume");
+    Expect(
+        PausesOf(graph, kProgram) == std::make_pair(1, 1) && PausesOf(graph, kCopy) == std::make_pair(1, 0),
+        "an output that had nothing to pause is not resumed");
+  }
+  {
+    // An output that cannot be paused: the status is its, the bin says the error once, the other output
+    // goes on and outputs may open again.
+    Graph graph({kProgram, kCopy});
+    if (!graph.made.ok() || !graph.Play())
+      return;
+    graph.Push(graph.program, 0);
+    Expect(Until([&] { return graph.asked->Pairs() == 1; }), "a pair is out");
+    graph.At(kCopy).Set([&] { graph.At(kCopy).pause_answer = absl::InternalError("its encoder is gone"); });
+    const absl::StatusOr<bool> paused = PauseArchiveSinks(graph.bin->bin, true);
+    Expect(
+        absl::IsInternal(paused.status()) && paused.status().message() == "its encoder is gone",
+        "an output that cannot be paused: " + paused.status().ToString());
+    Expect(
+        Until([&] { return graph.Errors().size() == 1; }) &&
+            graph.Errors()[0].find("An archive's output could not be paused: its encoder is gone") != std::string::npos,
+        "the bin says it, once");
+    Expect(
+        PausesOf(graph, kProgram) == std::make_pair(1, 1) && PausesOf(graph, kCopy) == std::make_pair(1, 0),
+        "the output that was paused is resumed, and the one that could not be is asked no more");
+    graph.Push(graph.program, kFrame);
+    Expect(Until([&] { return graph.asked->Pairs() == 2; }), "the run is not left paused");
+  }
+  {
+    // An output that cannot be resumed.
+    Graph graph({kProgram});
+    if (!graph.made.ok() || !graph.Play())
+      return;
+    graph.Push(graph.program, 0);
+    Expect(Until([&] { return graph.asked->Pairs() == 1; }), "a pair is out");
+    graph.At(kProgram).Set([&] { graph.At(kProgram).resume_answer = absl::InternalError("its clock is gone"); });
+    Expect(PauseArchiveSinks(graph.bin->bin, true).ok(), "the pause");
+    const absl::StatusOr<bool> resumed = PauseArchiveSinks(graph.bin->bin, false);
+    Expect(absl::IsInternal(resumed.status()), "an output that cannot be resumed: " + resumed.status().ToString());
+    Expect(
+        Until([&] { return graph.Errors().size() == 1; }) &&
+            graph.Errors()[0].find("An archive's output could not be resumed: its clock is gone") != std::string::npos,
+        "the bin says it, once");
+  }
+  {
+    // The bin goes down while a picture waits for the resume: the picture waits no longer, no output opens.
+    Graph graph({kProgram});
+    if (!graph.made.ok() || !graph.Play())
+      return;
+    Expect(PauseArchiveSinks(graph.bin->bin, true).ok(), "the pause");
+    graph.Push(graph.program, 0);
+    g_usleep(200000);
+    const gint64 began = g_get_monotonic_time();
+    gst_element_set_state(graph.pipeline, GST_STATE_NULL);
+    Expect(g_get_monotonic_time() - began < 5 * G_USEC_PER_SEC, "a paused bin goes down at once");
+    Expect(graph.asked->Opened() == 0, "and opens no output on its way");
+    const absl::StatusOr<bool> after = PauseArchiveSinks(graph.bin->bin, true);
+    Expect(after.ok() && !*after, "a bin that has gone down has nothing to pause");
+  }
+  {
+    // The bin goes down while its outputs are paused: they are given up.
+    Graph graph({kProgram, kCopy});
+    if (!graph.made.ok() || !graph.Play())
+      return;
+    graph.Push(graph.program, 0);
+    Expect(Until([&] { return graph.asked->Pairs() == 1; }), "a pair is out");
+    Expect(PauseArchiveSinks(graph.bin->bin, true).ok(), "the pause");
+    const gint64 began = g_get_monotonic_time();
+    gst_element_set_state(graph.pipeline, GST_STATE_NULL);
+    Expect(g_get_monotonic_time() - began < 5 * G_USEC_PER_SEC, "a bin with paused outputs goes down at once");
+    Expect(
+        graph.At(kProgram).Get<int>([&] { return graph.At(kProgram).cancels; }) >= 1 &&
+            graph.At(kCopy).Get<int>([&] { return graph.At(kCopy).cancels; }) >= 1,
+        "its paused outputs are given up");
+  }
+  // What is none of these sinks has nothing to pause.
+  GstElement* other = gst_bin_new(nullptr);
+  gst_object_ref_sink(other);
+  for (GstElement* none : {static_cast<GstElement*>(nullptr), other}) {
+    const absl::StatusOr<bool> paused = PauseArchiveSinks(none, true);
+    const absl::StatusOr<bool> resumed = PauseArchiveSinks(none, false);
+    Expect(paused.ok() && !*paused && resumed.ok() && !*resumed, "another element has nothing to pause");
+  }
+  gst_object_unref(other);
+}
+
 void TestAPipelineThatPrerolls() {
   Graph graph({kProgram, kStitched});
   if (!graph.made.ok())
@@ -2002,6 +2244,7 @@ int main(int argc, char** argv) {
   TestAnEndThatCannotBeFinished();
   TestWhileTheOutputsAreGivenUp();
   TestWhatAGraphLeaves();
+  TestAPausedProcess();
   TestAPipelineThatPrerolls();
   std::cout << checks << " checks, " << failures << " failed" << std::endl;
   return failures ? 1 : 0;
