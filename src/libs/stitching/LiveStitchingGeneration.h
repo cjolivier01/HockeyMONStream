@@ -25,19 +25,23 @@ struct SavedRotationStage {
   bool changed{false};
 };
 
-// Why a private web-run staging cannot take a saved game's `rink` key, or OK.
+// Why the web's controls staging cannot take a saved game's `rink` key, or OK.
 // A live rotation's authorization belongs to the process that wrote it: each
 // of its seven keys is refused by name. The publication of the turned output's
 // rink mask removes those seven and leaves
 // `stitched_output_pending_scoreboard_polygon_invalidated`, which says that the
-// rotation retired saved scoreboard corners. No process owns that record, a
-// completed game holds it, and it stays in the staged copy. Any other
+// rotation retired saved scoreboard corners. No process owns that record and a
+// completed game holds it, so it is admitted. A staging that changes the
+// output then retires it with the output; one that does not leaves it in the
+// staged copy, where the launcher drops it with the saved rink mask if the
+// launch plays another rotation than the mask's output. Any other
 // `stitched_output_pending_*` key is refused until it is named with one or the
 // other. `staging` begins the refusal's text.
 absl::Status refuse_pending_stitched_output_key(std::string_view key, std::string_view staging);
 
 // Operates only on a caller-owned private game copy. Never adopts a process-bound
-// live authorization. Validates the exact completed generation before writing.
+// live authorization, and refuses the record of retired scoreboard corners with
+// it: see the loop. Validates the exact completed generation before writing.
 absl::StatusOr<SavedRotationStage> stage_saved_stitched_output_rotation(
     const std::string& game_dir,
     const std::string& source_generation,

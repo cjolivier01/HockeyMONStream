@@ -330,9 +330,14 @@ absl::StatusOr<SavedRotationStage> stage_saved_stitched_output_rotation(
         calibration["status"].as<std::string>() != "complete") {
       return absl::FailedPreconditionError("Saved rotation requires completed calibration");
     }
+    // Every key of the family, and with them the record that a rotation retired saved scoreboard corners, which
+    // the controls staging admits. A game that holds the record is a turned one: its saved output is of the
+    // turned rotation, and its config still has the angle from before the turn. `changed` below is decided by
+    // the saved output's rotation, so a request for the turned angle would be taken as unchanged, nothing would
+    // be written, and the launch would play the old angle.
     for (const auto& entry : config["rink"]) {
-      if (entry.first.IsScalar())
-        HM_RETURN_IF_ERROR(refuse_pending_stitched_output_key(entry.first.as<std::string>(), "Saved rotation"));
+      if (entry.first.IsScalar() && entry.first.as<std::string>().rfind("stitched_output_pending_", 0) == 0)
+        return absl::FailedPreconditionError("Saved rotation cannot adopt a pending live authorization");
     }
     result.changed = result.desired_generation != source_generation;
     if (!result.changed)
