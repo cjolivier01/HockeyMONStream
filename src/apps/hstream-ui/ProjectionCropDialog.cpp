@@ -989,8 +989,13 @@ void ProjectionCropDialog::renderPreview(bool calculate_auto_crop, CalibrationDi
 void ProjectionCropDialog::startEstimate() {
   setStatus("Finding ice and scoreboard for Auto Crop…");
   const auto directory = std::filesystem::path(temporary_.path().toStdString()) / "_hockeymon";
-  const auto game =
-      in_progress_calibration_ ? std::filesystem::path() : std::filesystem::path(game_directory_.toStdString());
+  auto game = std::filesystem::path(game_directory_.toStdString());
+  if (in_progress_calibration_) {
+    // The window validated the staging directory under the game's _hockeymon.
+    // The solve owns the artifacts, but its YAML margins apply to this preview too.
+    const auto state = game.parent_path();
+    game = state.filename() == "_hockeymon" ? state.parent_path() : std::filesystem::path{};
+  }
   const Estimate estimate = estimateOverride() ? estimateOverride() : Estimate(readProjectionCropPreview);
   // The thread shares only its flags with the dialog. It reads the two preview
   // files in the dialog's temporary directory before it first asks whether it
