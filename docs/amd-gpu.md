@@ -1276,7 +1276,7 @@ With unit
 10 the three libraries the application's four
 shared files call build for both backends, as
 [Implemented paths](#implemented-paths) says of `common:utils`. The
-four shared files build for AMD since unit 22, for one manual program:
+four shared files build for AMD since unit 22, for two manual programs:
 [The one application's ROCm target](#the-one-applications-rocm-target).
 This document still describes what the ROCm build does: the AMD launcher
 with its two runners, which ships until the one application does what it
@@ -1495,7 +1495,8 @@ names no GStreamer registry it leaves the directory the selection makes,
 `//src/apps/hstream-cli:configurator_guard_one` is the same sources and sides
 compiled to capture the configurator's resolved document, AMD-only and manual.
 Of the two programs it alone lets a launch go on to the configurator, and only
-a launch that is given the place for the document. The configurator then runs
+a launch that is given the place for the document and that does not ask for
+the game to be configured anew. The configurator then runs
 on AMD as it does on NVIDIA; model preparation refuses a launch that runs a
 model, by the name of the section that runs it, until unit 25.
 [reference-run.md](reference-run.md#the-configurators-document-on-amd) has the

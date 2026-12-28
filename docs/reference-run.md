@@ -431,13 +431,16 @@ preparation, the same over the kept difference, kept on purpose, not built yet
 game. Its `same_text` entries name text that is the same in both documents and
 that only one backend means.
 
-As recorded on December 27, 2026, at the commit before unit 23 of [the one
-application's plan](gpu-backend-one-application-plan.md#unit-23-configuration):
-NVIDIA's report on the RTX 4090 and AMD's on the Radeon 780M, six launches each
-(three in each forced memory profile), differ in 28 places of four launches,
-which eleven rules name. The two launches that the configurator rejects for
-their converter do not differ. AMD's report on the Radeon RX 9060 XT differs
-from the 780M's in one line of each of the four documents,
+As recorded on December 27, 2026, with unit 23 of [the one application's
+plan](gpu-backend-one-application-plan.md#unit-23-configuration). NVIDIA's
+capture program and the `configs` of both reports are of commit `3b4b9b879`, 45
+commits before the master the unit was built on, `e3add3d6e`; `configs/`,
+`configurator.cpp` and the parsers are the same at both. AMD's capture program
+is the unit's own. NVIDIA's report on the RTX 4090 and AMD's on the Radeon 780M,
+six launches each (three in each forced memory profile), differ in 28 places of
+four launches, which eleven rules name. The two launches that the configurator
+rejects for their converter do not differ. AMD's report on the Radeon RX 9060 XT
+differs from the 780M's in one line of each of the four documents,
 `runtime.detected_gpu_memory_mib`, and holds to NVIDIA's by the same rules. That
 section of the plan has the classes and the counts.
 
@@ -447,11 +450,17 @@ and `//scripts:configurator_documents_test` holds the comparer and the shipped
 table on made-up reports, among them launches made up to differ as the reference
 game's do, with one difference more.
 
-One thing of the guard shows only where process numbers are short. The game's
+One property of the guard shows only where process numbers are short. The game's
 inventory lists the size of the launch's claim, and the claim holds the launch's
 process number: two launches whose numbers differ in length differ in that size,
 and the guard's repeat then reports `game.json`. On a host the numbers have one
-length for days. In a new process namespace they begin at 1.
+length for days. In a new process namespace they begin at 1, and a capture there
+is made once enough processes have run for every launch to have a number of one
+length.
+
+The table's two rules for a copy of the game, the calibration's identity file
+and the game's inventory, take any SHA-256 on both sides: the comparison does
+not see inside those two files.
 
 ## Recorded stereo through the shared Program graph
 

@@ -335,21 +335,23 @@ hand.
   linked for AMD with no line of them changed, the first AMD build of the
   four shared files. `src/apps/hstream-cli/amd_sides/` holds the AMD side of
   the 105 functions its link asks of a seam, and of the factory table's
-  sixth name: 14 answer and 92 refuse by name. A launch that is neither a
-  question nor, since unit 23, a stitching cleanup ends in the AMD `StartUp`
-  with status 78, before a game is claimed. The target is AMD-only and manual
-  and no package ships it; a ROCm build of `//...` links it for
+  sixth name: 14 answer and 92 refuse by name. A launch that is not a
+  question ends in the AMD `StartUp`: with status 78, before a game is
+  claimed, or, since unit 23, where its line names a stitching cleanup, as
+  the launcher ends that line, cleaned or turned down by the launcher's
+  parser with status 1. The target is AMD-only and manual and no package
+  ships it; a ROCm build of `//...` links it for
   `one_application_launch_test`.
 
 - **Unit 23** ([configuration](#unit-23-configuration)) is built. The
   configurator runs on AMD to its resolved document in
-  `configurator_guard_one`, the application and its AMD sides built to
-  capture it, and `scripts/configurator_documents.py` holds that document to
-  NVIDIA's by a table of eleven named differences. The AMD `StartUp`
+  `configurator_guard_one`, the application and its sides of `amd_sides/`
+  built to capture it; `scripts/configurator_documents.py` holds that
+  document to NVIDIA's by eleven named differences. The AMD `StartUp`
   (`ApplicationStartup.h`) runs the stitching cleanups with the launcher's
-  cleaner and selects the runtime as the launcher does; `PrepareModels`
-  (`ModelPreparation.h`) refuses a launch that runs a model. Any other
-  launch of `hstream-cli-one` is still refused at the start-up.
+  cleaner and selects its runtime; `PrepareModels` (`ModelPreparation.h`)
+  refuses a launch that runs a model. `hstream-cli-one` answers a question,
+  cleans, and refuses every other launch.
 
 - **Unit 24** ([sources](#unit-24-sources)) is not built.
 
@@ -18275,10 +18277,12 @@ CUDA build of `//...` is the same bytes at the head on x86-64, and so is
 every output of the application with its plugins, libraries and tests on the
 Jetson (the measure below). One source that NVIDIA's own comparison runs
 changed, and no hash of an output shows it: `scripts/configurator_guard.py`.
-For NVIDIA's capture program it does what it did, asks the program which
-backend it is, and writes two more files into a report, `backend` and
-`work`. Two things hold that. `//scripts:configurator_guard_test` is
-master's test, its source and its rule unchanged, and passes against the
+For NVIDIA's capture program it does what it did and two things more: it
+asks each run's program which backend it is, once, before it makes its
+temporary directory, and ends if the answer is neither backend's word; and
+it writes two more files at a report's top, `backend` and `work`, outside
+what is compared. Two things hold that. `//scripts:configurator_guard_test`
+is master's test, its source and its rule unchanged, and passes against the
 changed script. And the older script and the head's, run one after the other
 on NVIDIA's capture program on the RTX 4090, give reports of the same bytes
 in every document, status, exit status, record list, generated file and
@@ -18300,18 +18304,21 @@ launcher is two dependency files and three records of the licence check,
 which name the include file.
 
 **The start-up.** `hm::application::StartUp` gives a launch what the
-launcher's `main` gives it, in the launcher's order:
+launcher's `main` gives it, in the launcher's order, and one step of the
+application's own:
 
 1. The command line is read once by the launcher's parser, and nothing is
    printed. That reading says one thing: whether the launch is a valid
    cleanup.
 2. Every launch but a valid cleanup selects the private runtimes
-   (`gpu/AmdRuntime`), which may execute the process again, takes a VA
+   (`gpu/AmdRuntime`), which may execute the process again, and takes a VA
    driver that a session for another vendor's GPU named out of the
-   environment, and selects the replacement stream mux unless the caller
-   chose. A runtime that is named and cannot be used ends the launch, a
-   question too, with one line and status 78. What the selection found is
-   kept (`amd_sides/StartUpRecord.h`) and said in the launcher's words once
+   environment. A runtime that is named and cannot be used ends the launch,
+   a question too, with one line and status 78. Then the replacement stream
+   mux is selected unless the caller chose. That step is not the launcher's,
+   which has no such mux: it is the application's, and NVIDIA's side of the
+   seam makes it too. What the selection found is kept
+   (`amd_sides/StartUpRecord.h`) and said in the launcher's words once
    diagnostics run: by a cleanup for itself, and for a launch that goes on
    by `hm::gpu_preview::initialize_process`, the first side the application
    asks after it starts its diagnostics.
@@ -18332,8 +18339,11 @@ launcher's `main` gives it, in the launcher's order:
    is refused as one, in the capture program too. The line is not read a
    second time.
 6. In `configurator_guard_one` a launch that is given the place for the
-   document, `HSTREAM_CONFIGURATOR_GUARD_OUTPUT`, goes on. The side is
-   compiled with `HSTREAM_CONFIGURATOR_GUARD` in that program alone, so in
+   document, `HSTREAM_CONFIGURATOR_GUARD_OUTPUT`, goes on, unless it asks
+   for the game to be configured anew (`--force-reconfigure`, or its letter
+   `-f`): the application then cleans the game by its own route, and a
+   capture changes no game. The side is compiled with
+   `HSTREAM_CONFIGURATOR_GUARD` in that program alone, so in
    `hstream-cli-one` the variable decides nothing.
 7. Every other launch is refused as at unit 22: one line, `The AMD
    application does not yet support starting a launch: ARGUMENTS
@@ -18368,9 +18378,10 @@ Against the launcher, for the command lines both take:
   both programs (`amd_clean_only_test`, `amd_clean_only_one_test`). Its
   diagnostics are kept under the launcher's name and hold what the
   launcher's hold of a cleanup: the lines it says through `g_printerr` and
-  its error. Of the launcher's three GLib handlers it installs that one. A
-  cleanup prints nothing through `g_print`, and nothing it runs logs through
-  GLib, so the other two would have nothing to do.
+  its error. Of the launcher's three GLib handlers it installs that one, in
+  the launcher's words. A cleanup prints nothing through `g_print`, and
+  nothing it runs logs through GLib, so the other two would have nothing to
+  do.
 - A line that the launcher's parser turns down is read by the launcher a
   second time, with its usage enabled: `-g GAME --help` prints the
   launcher's usage, and so does `-g GAME --clean --help`. The one
@@ -18411,9 +18422,14 @@ references, and a file-scope pointer in `amd_sides/Preview.cpp` names the
 one object a process has. The application makes it on its main thread before
 it configures anything and destroys it after its last stage. The function
 refuses where no application holds a document, where the stage has no
-context, and where it has more than one: an AMD stage has one pipeline.
-`PrepareModels` is its first caller, and checks that the pipeline it was
-handed is that document's own.
+context, and where it has more than one: an AMD stage has one pipeline. It
+answers from the moment the stage has its context, which is before the
+configurator has run, so what it hands out is the resolved document only
+from the application's call of model preparation on: that call comes when
+the stage's configuration is complete, and every side asked after it reads
+the document the launch runs with. `PrepareModels` is its first caller, and
+checks that the pipeline it was handed is that document's own. The header
+says so for the callers unit 24 adds.
 
 **The capture and the comparison.** `scripts/configurator_guard.py` captures
 either backend's program. It asks the program which backend it is; for AMD
@@ -18459,14 +18475,14 @@ places listed.
 
 The same capture on the Radeon RX 9060 XT resolves the same documents but
 for one line in each of the four, `runtime.detected_gpu_memory_mib`, 8144
-there and 14670 on the 780M, and holds to NVIDIA's by the same 28. That
-capture ran in a process namespace of its own, where it first failed for a
-reason that is the guard's and not the application's: the game's inventory
-lists the size of the launch's claim, the claim holds the launch's process
-number, and in a new namespace two launches' numbers had three digits and
-four. The guard's repeat then differs in that one size. The capture was made
-again after enough processes had been started there for every launch to have
-a number of one length.
+there and 14670 on the 780M, and holds to NVIDIA's by the same 28. One
+property of the guard matters where a capture runs in a process namespace of
+its own, as that one does. The game's inventory lists the size of the
+launch's claim, and the claim holds the launch's process number. In a new
+namespace two launches' numbers can differ in length; the claim's size
+follows, and the guard's repeat then differs in that one size. A capture
+there is made once enough processes have run for every launch to have a
+number of one length.
 
 **What AMD's document holds that the launcher does otherwise.** Seen in the
 first AMD document, and decided by the units that build the graph, not here.
@@ -18502,24 +18518,83 @@ on any backend. None is manual.
 
 | What | Its test |
 | --- | --- |
-| `StartUp`: what it decides of a command line that is no cleanup, in the program and in the capture program | `amd_sides_test` and `amd_sides_capture_test`, the same source built with and without the capture's definition: 330 and 331 checks |
-| `StartUp` in the built programs: every command line of the launch test, what it prints, its status, its log and what it leaves | `one_application_launch_test`: 360 launches of the two programs |
-| `StartUp`'s cleanups, `CleanStitching`, `ClaimPipelineGame` | `amd_clean_only_one_test`, the launcher's clean test against `hstream-cli-one`; `amd_clean_only_test` against the launcher as before |
+| `StartUp`: what it decides of a command line that is no cleanup, in the program and in the capture program | `amd_sides_test` and `amd_sides_capture_test`, the same source built with and without the capture's definition: 342 and 343 checks |
+| `StartUp` in the built programs: every command line of the launch test, what it prints, its status, its log and what it leaves | `one_application_launch_test`: 362 launches of the two programs |
+| `StartUp`'s cleanups, `CleanStitching`, `ClaimPipelineGame` | `amd_clean_only_one_test`, the launcher's clean test against `hstream-cli-one`; `amd_clean_only_test` against the launcher as before. Both hold that the game's root keeps its names and the operator's own file through every cleanup |
 | `StartUpKept`, `SayStartUpRecord`, `initialize_process` | `amd_sides_test`; the launch test, for the log's lines |
-| `PrepareModels`, `ResolvedDocument`, `MakePreview` | `amd_resolved_document_test`, against an application's own contexts made by the real configurator: 36 checks |
+| `PrepareModels`, `ResolvedDocument`, `MakePreview` | `amd_resolved_document_test`, against an application's own contexts made by the real configurator: 76 checks |
 | `DefaultVideoConverter`, `LowMemoryDetectorFile` | `amd_sides_test` |
 | The guard's AMD mode | `//scripts:configurator_guard_capture_test`, 7 cases that run the guard whole against a stand-in for either backend's capture program. `//scripts:configurator_guard_test` is master's, unchanged |
-| The comparer and the shipped table | `//scripts:configurator_documents_test`, 15 cases on made-up reports, among them the shipped table against made-up launches of the reference game and a difference the table does not name |
+| The comparer and the shipped table | `//scripts:configurator_documents_test`, 18 cases on made-up reports, among them the shipped table against made-up launches of the reference game and a difference the table does not name |
 
 **The single edits.** The lists are made by the shared tool before any run:
 418 edits of the four sides the unit changed (`Startup.cpp` 201,
 `Models.cpp` 122, `Preview.cpp` 66, `Graph.cpp` 29) and 692 of the two
 scripts (the comparer whole, 553, and the lines of the guard the unit
 changed, 139). Each edited program runs against the unit's tests in a
-container with no GPU's device files in reach. They run on `e4b981362`, the
-commit before this section's, and are not in at this commit: their counts,
-and each survivor by line with what would hold it, come with the commit that
-answers the review.
+container with no GPU's device files in reach. There were two passes, and
+there is no third. The first ran on `e4b981362`. The cases its survivors
+asked for are in `98c2d9dd7`, with the review's points; each of them passed
+against the code as it was, so none found a side or a script wrong. The
+second ran on `98c2d9dd7`. For the scripts and for the sides that commit
+left as they were, it ran the edits that had not failed a test. For
+`Startup.cpp`, which the commit changed, it ran every edit of the 34 changed
+lines and the 19 that had not failed, found again by their text: 67 of the
+231 the file has now.
+
+| List | Pass | Edits | Fail a test | Run into the time limit | Leave the program's bytes as they were | Survive |
+| --- | --- | --- | --- | --- | --- | --- |
+| The sides | first, `e4b981362` | 418 | 375 | 0 | 1 | 42 |
+| The sides | second, `98c2d9dd7` | 91 | 60 | 0 | 1 | 30 |
+| The scripts | first, `e4b981362` | 692 | 601 | 3 | 0 | 88 |
+| The scripts | second, `98c2d9dd7` | 91 | 70 | 3 | 0 | 18 |
+
+The three that run into the time limit make a loop of the comparer's reader
+of a tree never end, and the test does not pass. Of the sides' 42 survivors
+of the first pass 23 were in `Models.cpp`, 1 in `Preview.cpp` and 18 in
+`Startup.cpp`; of the second's 30, 7 are in `Models.cpp` and 23 in
+`Startup.cpp`.
+
+What no test fails after the second pass, by line, with what would hold it.
+The sides' 31, the one that leaves the bytes as they were among them:
+
+| Where | Edits | What they change | What would hold them |
+| --- | --- | --- | --- |
+| `Models.cpp:18-19` | 3 | `Enabled`: the early answer for a section without a flag or with one that is no scalar | Nothing: the two conversions after it give the same answer for both. The statement is NVIDIA's reader of the flag, word for word |
+| `Models.cpp:36` | 3 | `On`: that the flag is a scalar, and the test for `1` beside the one for `0` | Nothing: a flag that is no scalar reads as no text, and `1`, which is no YAML boolean, is on by the function's last line |
+| `Models.cpp:49` | 1 | `SectionThatRunsAModel`: the test for a pipeline that is not defined | Nothing: `PrepareModels` has refused such a pipeline before it asks |
+| `Startup.cpp:77` | 1 | The words of a `static_assert` (the program's bytes are the same) | Nothing: no program holds them |
+| `Startup.cpp:82` | 3 | `Stop`: which of two signals a cleanup's exit status names | A cleanup held long enough to be sent two signals in a known order; one ends in milliseconds. The handler is the launcher's, word for word |
+| `Startup.cpp:164` | 1 | `ForcesReconfiguration`: that a word has two characters before its second is read | Nothing a launch shows: a word of one character names no letter with the test or without it. The test keeps the read inside the word |
+| `Startup.cpp:197-200` | 4 | The cleanup's GLib handler: the guard of a message that is null, and the flush of stderr | Nothing: GLib hands the handler no null message and stderr is not buffered. The statements are the launcher's, word for word, as the review asked |
+| `Startup.cpp:226` | 1 | `Finish`: the session's end in the diagnostics | A case that reads the session's end. Over 1,500 cleanups the record was lost without a trace once, so such a case would fail by chance |
+| `Startup.cpp:229-234` | 7 | The release of the game's claim where it fails, and the authorization forgotten before the process ends | A release made to fail, which no test can make: a cleanup has no child to retire and its claim is its own. The statements are the launcher's |
+| `Startup.cpp:280` | 1 | The start-up's record emptied at the start of a call | Nothing in a launch: a process calls the start-up once, and the runtime's selection empties its notes itself |
+| `Startup.cpp:283` | 2 | The decode benchmark's line not read by the launcher's parser, and the words of the status that stands in for its reading | Nothing: the parser turns that line down, so read or not it is no valid cleanup, and the status is never printed |
+| `Startup.cpp:296-298` | 4 | What a launch does where the stream mux cannot be selected | A process whose environment cannot be written, which no test makes |
+
+Three of these rows change what a launch does, each in a state no test
+makes: two signals within one cleanup, a claim that cannot be released, and
+an environment in which the stream mux cannot be selected. The others change
+nothing a launch shows, or one record of a cleanup's diagnostics.
+
+The scripts' 18:
+
+| Where | Edits | What they change | What would hold them |
+| --- | --- | --- | --- |
+| `configurator_documents.py:92` | 1 | The tree's reader: the test that a node which is no scalar and no sequence is a map | Nothing: the parser begins a node as an alias, a scalar, a sequence or a map, so the branch after it is not reached |
+| `configurator_documents.py:107` | 2 | The refusal of an event that begins no node, and its words | Nothing: no document reaches it |
+| `configurator_documents.py:108` | 1 | A node without an anchor kept under no name | Nothing: no alias has no name |
+| `configurator_documents.py:468-473` | 6 | The words of the command's help | A case that reads `--help` |
+| `configurator_guard.py:34` | 1 | The name of the guard's temporary directory | A case that names it; the comparison replaces the directory by `<work>` whatever its name |
+| `configurator_guard.py:110` | 1 | The words of the error for a text that is no status | A case that reads the message |
+| `configurator_guard.py:139-140` | 2 | The defaults of two arguments of `capture` | Nothing: its one caller gives both |
+| `configurator_guard.py:241-244` | 2 | The words of two options' help | A case that reads `--help` |
+| `configurator_guard.py:251-262` | 2 | The words of two refusals of the command line | A case that reads them |
+
+None of the 18 changes what the comparison concludes of two reports or what
+the guard captures: they are words of help and of refusals, a directory's
+name, two defaults no caller uses, and branches no document reaches.
 
 A first sweep of `Startup.cpp`, on the unit's first pair, ran 136 of its 243
 edits: 84 failed a test, 1 left the program's bytes as they were and 51
@@ -18532,12 +18607,16 @@ cases for the words that only look like one.
 **Measure.** Master `e3add3d6e` against the head; no run was timed. Hosts:
 `ripper` (x86-64 builds, and the Radeon RX 9060 XT), `stubby` (the Jetson,
 natively), `rocky` (ROCm, and the Radeon 780M), and the RTX 4090's host for
-NVIDIA's document and for the guard's two reports. NVIDIA's comparisons by
-hash were made at `91d2a9c08`, the head before the last code commit. That
-commit, `e4b981362`, changes `amd_sides/Startup.cpp`,
-`amd_sides/AmdSidesTest.cpp` and `amd_sides/OneApplicationLaunchTest.py`,
-and every rule that reaches one of the three is AMD-only, so no CUDA build
-has it. The unit's first pair, its base `3b4b9b879` on unit 22's branch
+NVIDIA's document and for the guard's two reports. The x86-64 and ROCm
+comparisons are of `98c2d9dd7`, the last commit that changes code. The
+Jetson's is of `91d2a9c08`. The two code commits after that one change six
+files that only AMD-only rules reach (`amd_sides/Startup.cpp`,
+`amd_sides/AmdSidesTest.cpp`, `amd_sides/OneApplicationLaunchTest.py`,
+`amd_sides/ResolvedDocument.h`, `amd_sides/ResolvedDocumentTest.cpp` and
+`AmdCleanOnlyTest.cpp`: a query names the rules of `//...` that depend on
+one of them, and each is tagged AMD-only) and two tests of `//scripts`,
+whose files are outputs only the head has and are not among the board's
+targets. The unit's first pair, its base `3b4b9b879` on unit 22's branch
 against the head it then had, was measured the same way before unit 22 was
 merged: there too no output of NVIDIA's differed, on x86-64 or on the
 Jetson.
@@ -18578,17 +18657,19 @@ changed, and `hstream-cli-one`, which links it; `amd_sides_test` and
 `amd_clean_only_test`, whose sources changed; the runfiles of
 `one_application_launch_test`, which gained the capture program; the two
 dependency files of the launcher's `AmdPipelineApp.cpp`, which name the
-include file while its objects are the same bytes; and six records of the
-licence check and the runfiles of `no_python_runtime_test`, which list the
-launcher's sources. The 121 are the files of the capture program, of the
-three new AMD tests and of the two new tests of `//scripts`. The launcher as
-it ships, copied right after each build: `hstream-cli`,
-`hstream-cli-streaming` and the eight objects of its own sources are the
-same bytes at master and at the head. Of the 1,736 compile command lines
-both have, 1,688 are identical and 48 gain search directories and lose none:
-the sides' library, its test and `hstream-cli-one` see the launcher's own
-dependencies now. The head has 82 more. The kinds hold at both: 1,448 rules
-and 1,454, of which a ROCm build has 1,087 and 1,093.
+include file while its objects are the same bytes; two records of the
+licence check that are the sides' own; and four records of the licence check
+and the runfiles of `no_python_runtime_test`, which list the launcher's
+sources. The 121 are the files of the capture program (48), of the three new
+AMD tests (47) and of the two new tests of `//scripts` (22), and four of
+`amd_sides_test`, which compiles two more sources. The launcher as it ships,
+copied right after each build: `hstream-cli`, `hstream-cli-streaming` and
+the eight objects of its own sources are the same bytes at master and at the
+head. Of the 1,736 compile command lines both have, 1,688 are identical and
+48 gain search directories and lose none: the sides' library, its test and
+`hstream-cli-one` see the launcher's own dependencies now. The head has 82
+more. The kinds hold at both: 1,448 rules and 1,454, of which a ROCm build
+has 1,087 and 1,093.
 
 *The ROCm test set*, by test id, at master and at the head: 394 of 497 tests
 pass at master and 399 of 502 at the head, and 102 are skipped at each,
@@ -18601,14 +18682,14 @@ https://github.com/cjolivier01/HockeyMONStream/pull/775; [unit
 *The two documents.* NVIDIA's report was made at the unit's first base,
 `3b4b9b879`. `configs/` is one tree there and at master, and nothing of the
 configurator or of a parser changed between the two. AMD's was made again
-with the head's capture program: it holds to NVIDIA's by the table, and
-against the capture of the first pair its 24 documents, statuses, exit
+with the capture program of `98c2d9dd7`: it holds to NVIDIA's by the table,
+and against the capture of the first pair its 24 documents, statuses, exit
 statuses and record lists are the same bytes.
 
 *A refused launch, traced.* The desktop's Play command line under `strace
 -f`, in a home with no private runtime: status 78, 1 `execve`, 15 threads
-and no process, 341 files opened, of which 316 are the shared libraries the
-loader maps, 15 are under `/proc` or `/sys` and 9 under `/etc`. Nothing is
+and no process, 342 files opened, of which 316 are the shared libraries the
+loader maps, 16 are under `/proc` or `/sys` and 9 under `/etc`. Nothing is
 opened under `/dev`, no VA driver, no GStreamer plugin or registry and no
 MIGraphX library; there is no `ioctl`; no file is created or opened for
 writing; and the one `write` is the refusal's line. It leaves the registry's
@@ -18623,23 +18704,34 @@ initialisation, 0.15 s in the assets' check, 0.21 s in the configuration's
 load and 0.64 s in the configurator's stitching stage, 1.7 s to the
 configurator's end.
 
+*The launcher and the one application on one line.* Four command lines, each
+given to both programs in a home with a game: `-g game --help` (the
+launcher's usage and 0; a refused launch and 78), `-g game --clean --help`
+(the launcher's usage and 0; the parser's `Unknown option --help` and 1),
+`-g game --no-such-option` (the parser's error and 1; a refused launch and
+78) and `-g game --clean --no-such-option` (the parser's error and 1 from
+both). The game is untouched in all eight.
+
 **The logs.** Each count above is a line of a log of the unit's evidence,
 which is not in the repository. By measure: x86-64,
-`shacmp-ripper-x86-m23-r23a.txt`, `cmdcmp-ripper-x86-m23-r23a.txt`,
-`kinds-ripper-cuda-m23.log` and `kinds-ripper-cuda-r23a.log`; the rules that
-reach the last commit's three files, `names-ripper-n1.txt`; the Jetson,
-`shacmp-stubby-jetson-jm23-jr23a.txt` and
+`shacmp-ripper-x86-m23-r23c.txt`, `cmdcmp-ripper-x86-m23-r23c.txt`,
+`kinds-ripper-cuda-m23.log` and `kinds-ripper-cuda-r23c.log`; the rules that
+reach the six AMD-only files changed after the Jetson's build,
+`names-ripper-n2.txt`; the Jetson, `shacmp-stubby-jetson-jm23-jr23a.txt` and
 `cmdcmp-stubby-jetson-jm23-jr23a.txt`; the guard's two reports,
-`hold-monster-nv2.log`; ROCm, `shacmp-rocky-rocm-m23-r23b.txt`,
-`launcher-rocky-m23-r23b.txt`, `cmdcmp-rocky-rocm-m23-r23b.txt`,
-`kinds-rocky-rocm-m23.log` and `kinds-rocky-rocm-r23b.log`; the test set,
-`test-rocky-m23-all.log`, `test-rocky-r23b-all.log` and
-`suite-ids-rocky-m23-r23b.txt`; the documents, `hold-monster-nv1.log`,
-`capture-rocky-d4.log`, `compare-nv1-d4.txt`, `captures-d3-d4.txt`,
+`hold-monster-nv2.log`; ROCm, `shacmp-rocky-rocm-m23-r23c.txt`,
+`launcher-rocky-m23-r23c.txt`, `cmdcmp-rocky-rocm-m23-r23c.txt`,
+`kinds-rocky-rocm-m23.log` and `kinds-rocky-rocm-r23c.log`; the test set,
+`test-rocky-m23-all.log`, `test-rocky-r23c-all.log` and
+`suite-ids-rocky-m23-r23c.txt`; the documents, `hold-monster-nv1.log`,
+`capture-rocky-d5.log`, `compare-nv1-d5.txt`, `captures-d3-d5.txt`,
 `capture-ripper-r2.log` and `compare-nv1-r2.txt`; the trace,
-`trace-rocky-t1.txt`; the times, `startup-times-first-reading.txt`; the
-tests' counts, the tests' own logs of the head's test set; the first sweep,
-`sweep/sides/results.tsv`; a cleanup's log over 1,500 launches,
+`trace-rocky-t2.txt`; the two programs on one line,
+`launcherhelp-rocky-h1.txt`; the times, `startup-times-first-reading.txt`;
+the tests' counts, the tests' own logs of the head's test set; the single
+edits, `sweep/sides/results.tsv` (the first pair),
+`sweep/sides2/results.tsv`, `sweep/sides3/results.tsv` and
+`sweep/scripts/results.tsv`; a cleanup's log over 1,500 launches,
 `cleanlog-ripper-c1.txt`; the first pair, `shacmp-ripper-x86-b23-h23d.txt`
 and `shacmp-stubby-jetson-jb23-jh23.txt`.
 
@@ -18668,8 +18760,17 @@ and `shacmp-stubby-jetson-jb23-jh23.txt`.
   above. On a host the numbers have one length for days; in a new process
   namespace they do not. The guard does not know of it, and the next unit
   that captures in a container meets it.
+- *Inside the two files of a copy of the game.* The table's two rules for a
+  copy of the game take any SHA-256 on both sides. So the comparison does
+  not see inside the calibration's identity file or the game's inventory: a
+  token that changed, or an entry more in the inventory, passes under them
+  in a later capture. Their reasons were read once, in the files kept of the
+  first captures: one token on both sides, and two sizes of the inventory,
+  the identity file's and the claim's.
 - *The Radeon RX 9060 XT's document*, and the first reading of the
   start-up's times, were made by hand.
+- *What the single edits left.* The two tables above name each edit that no
+  test fails, by line, with what would hold it.
 
 **Not done here.** Sources and the first graph are [unit
 24](#unit-24-sources): it lets a launch go on in `hstream-cli-one`, and when
