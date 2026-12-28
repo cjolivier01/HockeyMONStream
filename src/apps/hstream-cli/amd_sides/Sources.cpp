@@ -278,6 +278,11 @@ absl::Status MakeSources(guint count, NvDsSourceConfig* configs, NvDsSrcParentBi
       return std::nullopt;
     return hm::application::amd::run::FirstPair{first->time, first->cameras};
   });
+  // The cameras' recordings, for a sink that reads a camera's sound itself.
+  hm::application::amd::run::Recorded(
+      {{settings.cameras[0].chapters, settings.cameras[1].chapters},
+       {std::pair<int, int>{rates[0].numerator, rates[0].denominator},
+        std::pair<int, int>{rates[1].numerator, rates[1].denominator}}});
   GstElement* replaced = nullptr;
   {
     std::lock_guard lock(kept_mutex);

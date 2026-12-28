@@ -14,6 +14,7 @@ std::mutex mutex;
 std::function<std::optional<FirstPair>()> first_pair;
 std::optional<FirstPair> first;
 std::optional<Positions> positions;
+std::optional<Recordings> recordings;
 std::atomic<uint64_t> pictures{0};
 std::atomic<uint64_t> observations{0};
 std::atomic<bool> ended{false};
@@ -24,6 +25,7 @@ void Begin(std::function<std::optional<FirstPair>()> asked) {
   first_pair = std::move(asked);
   first.reset();
   positions.reset();
+  recordings.reset();
   pictures.store(0);
   observations.store(0);
   ended.store(false);
@@ -44,6 +46,16 @@ void Position(const Positions& given) {
 std::optional<Positions> Positioned() {
   std::lock_guard lock(mutex);
   return positions;
+}
+
+void Recorded(Recordings given) {
+  std::lock_guard lock(mutex);
+  recordings = std::move(given);
+}
+
+std::optional<Recordings> Recording() {
+  std::lock_guard lock(mutex);
+  return recordings;
 }
 
 void PictureOut(GstClockTime timestamp) {
