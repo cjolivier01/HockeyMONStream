@@ -186,11 +186,11 @@ struct PipelineSeekAdmissionTestAccess {
       return !guard.fired;
     };
 
-    // A stage whose loop is not running makes no look: createMainLoop starts no watch. A look holds the game's shared
-    // admission, and in the pause for the models, which createMainLoop makes near its end (on ARM64 the windows are
-    // made after it), the first graph of a stage that prerolls sets the play tracker's caps: the play tracker then asks
-    // for the game's admission without waiting, through a copy of the library that the watch cannot give way to. The
-    // wait here is two and a half periods of a watch, whose first look is made as it starts.
+    // A stage whose loop is not running makes no look: createMainLoop, which makes the pause for the models, starts no
+    // watch. A look takes the game's shared admission, and a plugin that asks for that admission without waiting,
+    // through a copy of the library that the watch cannot give way to, can be refused during one
+    // (docs/ownership-recovery.md). The wait here is two and a half periods of a watch, whose first look is made as it
+    // starts.
     {
       Game game("unwatched");
       PipelineApplication stage;

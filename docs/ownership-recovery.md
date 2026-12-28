@@ -77,10 +77,11 @@ observed (`CancellationObserved`). When a look first observes a stop, the
 watch's thread attaches the timer's check to the stage's main context and does
 nothing else, so that only the thread that runs the stage's loop acts on a
 stop. That is within 0.4 s and one look of the stop being recorded, as it was,
-without the look's time being the loop's. One look more where a look meets an
-exclusive admission that the loop's thread itself takes, which that thread's
-own look could not meet: such a look reports nothing, and the stop waits for
-the next.
+without the look's time being the loop's. One look more where an exclusive
+admission that any thread takes through the program's own copy of the library
+begins during a look: that look loses its admission and reports nothing, and
+the stop waits for the next. That is new. The loop's timer's look kept its
+admission against such a request, which was refused or waited, and answered.
 
 The watch runs from just before the loop runs until the loop returns
 (`start_stop_watch` in `playPipelines`). Nothing looks in the pause for the
@@ -117,55 +118,17 @@ asked for without waiting, is refused as busy. For a plugin's own threads that
 is what it was when the loop's timer made the look, with two differences. The
 timer could not fire while the loop's thread was inside another callback, the
 destruction and rebuilding of a graph among them, and the watch looks then too.
-And the watch makes its first look as it starts, where the timer made its first
-0.4 s after it was made. It is new as well for plugin code that the loop's
-thread itself runs, since that thread used to make the look and could not be in
-both.
+And in a stage that reaches its loop in under 0.4 s the watch's first look,
+made as the watch starts, comes where the timer's was not yet due. It is new as
+well for plugin code that the loop's thread itself runs, since that thread used
+to make the look and could not be in both.
 
-Of the admissions a plugin asks for without waiting, one ends the run when it
-stays refused: the play tracker's check of its rink map, which is asked again
-every 20 ms for two seconds (`LoadPlaybackRinkMapWhenFree`) before the launch
-ends with "Rink-aware framing cannot start: Game admission is busy". That is
-what keeps a look from ending a launch: a look holds the admission for
-milliseconds, and outlasts two seconds only where the file system holds it that
-long. The field mask's authority monitor and the scoreboard selector ask again
-when they are refused, too.
-
-With rink-aware framing on, the play tracker makes that check whenever its caps
-are set. The pause for the models, in which nothing looks, waits for them only
-in the first graph of a stage that prerolls: one with a sink that waits for a
-first frame, as the display of realtime playback and the browser preview's
-clock do. A rebuilt graph does not go through that pause. Everywhere else the
-caps are set when the first frames reach the play tracker: that can be in the
-stage's last steps before its loop, and it can be while the loop runs. The
-occasions below were found by reading and are no bound on where that can be.
-One is the first negotiation of a graph that does not preroll: playback that is
-not realtime, a headless render, an encode job unless realtime is asked for and
-a graph that calibrates are among them. The others are the rebuilds of the
-graph while the loop runs. A seek that rebuilds the graph does so on a worker
-thread. The playback restart after a calibration and a periodic recreation are
-made by the loop's thread, inside one callback.
-
-While the loop runs a look can meet the check, and the check then asks again.
-Where the loop's thread is free at that moment, the loop's timer's look met the
-check before, as the watch's does now. At the two rebuilds that the loop's
-thread makes, the timer could not fire until the callback returned, which can
-wait five seconds for the rebuilt graph to pause; the watch looks in that time,
-and its look is new there. So is the watch's first look in a stage whose timer
-was not yet due. Whether a launch with rink-aware framing on reaches a
-calibration's restart with a rink map that still passes the check was not
-established.
-
-How often a look meets the check is a reckoning. The check makes two requests
-and a look comes every 0.4 s, so a check at a random moment meets one about
-once in two hundred where a look takes 1.1 ms, and about once in thirteen where
-it takes 15 ms: the two medians measured for a look's file calls, on two pairs
-of hosts. A stage's first negotiation is not at a random moment, since the
-stage's first look is close to it, and nobody measured how often those two
-meet.
-
-The watch stays within the loop's span so that the pause for the models and the
-teardown, where nothing looked before, get no look.
+Of the admissions a plugin asks for without waiting, the play tracker's check
+of its rink map is the one whose refusal can end a run. It asks again when it
+is refused. Where a look can meet it, and what the asking again does and does
+not do about that, is analysed at the end of this document. The watch stays
+within the loop's span so that the pause for the models and the teardown, where
+nothing looked before, get no look.
 
 The thread exists only while the program's copy of the library has an
 authorization to watch, one registered through it or one that the process
@@ -184,3 +147,85 @@ HTTP reads do not probe hosts or infer liveness. Stop targets the displayed run
 or exact experiment-session revision and preserves backend admission until
 verified cleanup. Browser force release is intentionally outside this change:
 Slurm capacity, session ownership and late publication remain supervised.
+
+## The watch's look and the play tracker's rink map: an analysis by reading
+
+What follows was found by reading the code at the commit that moved the look
+off the pipeline's main loop. It is an analysis and not a specification. The
+occasions it names are those that were found, not a bound on where the thing
+can happen, and a later change can make a sentence of it untrue.
+
+**The check.** With rink-aware framing on, the play tracker checks its saved
+rink map whenever its caps are set. The check takes the game's exclusive
+admission without waiting, twice in one load, through the copy of the library
+that the play tracker's plugin links, so a look that holds the shared admission
+at that moment refuses it. Refused, the play tracker asks again
+(`LoadPlaybackRinkMapWhenFree`): it repeats the whole load every 20 ms until
+two seconds have passed, and then the launch ends with "Rink-aware framing
+cannot start: Game admission is busy". The field mask's authority monitor and
+the scoreboard selector ask again when they are refused, too.
+
+**What the asking again does, and what it does not.** On a fast file system it
+is enough. A look takes about a millisecond there, some sixty asks fit into the
+two seconds, and looks that come 0.4 s apart cannot refuse them all. On a slow
+file system it makes the failure rarer and does not close it. Each ask restarts
+the load, which is about a dozen file calls before its first request and two
+dozen more before its second. Where a file call takes 20 to 25 ms, three or
+four asks fit into the two seconds. A look then takes about 0.3 s and holds the
+admission for about 0.1 s of it, and the looks still begin 0.4 s apart. A probe
+ran the library's own watch with a delay added to each round trip of a look,
+and a second process that stood for the check with those counts of calls, on a
+shared file system. Of sixty askings of two seconds each, the stand-in was
+refused to the end in 9 with 25 ms added to a round trip, in 8 with 20 ms, and
+in none with 12 ms. The stand-in is not the check, and the delays were made,
+not met. The loop's timer's look had the same effect where the loop's thread
+was free, so this did not come with the watch, and its cure is not the watch's
+either: it is for the play tracker to ask again at the lock, so that one
+request waits for a look to pass instead of restarting a load.
+
+**When the caps are set.** The pause for the models, in which nothing looks,
+waits for the play tracker's caps only in the first graph of a stage that
+prerolls. A graph prerolls when it has a sink that waits for a first frame, as
+the display of realtime playback and the browser preview's clock do, and no
+live source: with a camera or a network stream as a source, GStreamer answers
+at once that the pipeline does not preroll, whatever its sinks. That is
+GStreamer's rule and was not probed here. A rebuilt graph does not go through
+that pause, and on an integrated GPU that is not ARM64 no pause is made.
+Everywhere else the caps are set on one of the graph's own threads when the
+graph negotiates, which can be in the stage's last steps before its loop and
+can be while the loop runs. Found by reading, and no bound:
+
+- the first negotiation of a graph that does not preroll: playback that is not
+  realtime, playback from live cameras, a headless render, an encode job unless
+  realtime is asked for, and a graph that calibrates are among them;
+- a seek that rebuilds the graph, on a worker thread;
+- the playback restart after a calibration, which the loop's thread makes
+  inside one callback;
+- a periodic recreation, made in the same way. Only tests ask for one
+  (`pipeline.tests.pipeline-recreate-sec`); neither the desktop nor the web
+  service sets it;
+- a second setting in a graph that is kept. A stitcher that fixes its canvas at
+  run time, as a one-pass calibration without a canvas and a pending reframe
+  do, negotiates first with the cameras' size and publishes new caps when it
+  has its canvas. The play tracker after it has its caps set twice, the second
+  time while the loop runs.
+
+**What the watch adds to the loop's timer here.** Where the loop's thread is
+free when the caps are set, the loop's timer's look met the check before, as
+the watch's does now. Two things are new with the watch. At the two rebuilds
+that the loop's thread makes, the timer could not fire until the callback
+returned, which can wait five seconds for the rebuilt graph to pause, and the
+watch looks in that time. And in a stage that reaches its loop in under 0.4 s,
+the watch's first look comes where the timer's was not yet due. Not
+established: that a launch with rink-aware framing on reaches a calibration's
+restart, or the second setting of the caps, with a rink map that still passes
+the check.
+
+**How often one request meets a look.** A reckoning. One load makes two
+requests and a look comes every 0.4 s, so a request at a random moment meets a
+look about once in two hundred where a look takes 1.1 ms, and about once in
+thirteen where it takes 15 ms: the two medians measured for a look's file
+calls, on two pairs of hosts. That takes the admission as held for the whole
+look, and it is held for less than half of one. A stage's first negotiation is
+not at a random moment, since the stage's first look is close to it, and nobody
+measured how often those two meet.

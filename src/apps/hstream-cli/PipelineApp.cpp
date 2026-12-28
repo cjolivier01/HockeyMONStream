@@ -2549,16 +2549,12 @@ absl::Status PipelineApplication::createMainLoop(
 // first turn, or just after it. (g_main_context_invoke is not that: while no thread runs the loop it makes the call on
 // the calling thread, beside this one, and a loop that is not running yet loses the quit.)
 //
-// The watch runs only while the loop does. A look holds the game's shared admission for the length of its file calls.
-// The plugins take the game's admission through copies of the library of their own, to which this watch cannot give
-// way: during a look their waiting form waits and their non-waiting form is refused. Before the loop (the pause for the
-// models) and after it (the stage's teardown) nothing looked before, and nothing looks now. The play tracker asks for
-// its rink map without waiting whenever its caps are set, and a refusal ends the run once it has lasted two seconds.
-// The pause waits for them only in the first graph of a stage that prerolls. Everywhere else they are set when the
-// first frames come, which can be while the loop runs, where a look can meet the check. Found by reading, and no bound:
-// the first negotiation of a graph that does not preroll, and every rebuild of the graph, a seek's on a worker and, on
-// this thread, the playback restart after a calibration and a periodic recreation. At those two the timer could not
-// fire, and the watch looks.
+// The watch runs only while the loop does: before the loop (the pause for the models) and after it (the stage's
+// teardown) nothing looks. A look takes the game's shared admission for a moment. The plugins take the game's admission
+// through copies of the library of their own, to which this watch cannot give way: during a look their waiting form
+// waits and their non-waiting form can be refused. With rink-aware framing on the play tracker asks so for its rink
+// map, and asks again when it is refused. docs/ownership-recovery.md has the analysis of where a look can meet such a
+// request.
 void PipelineApplication::start_stop_watch() {
   hm::game_operation::StartCancellationWatch([] {
     g_idle_add_full(

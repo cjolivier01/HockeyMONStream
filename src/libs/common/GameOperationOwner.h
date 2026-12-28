@@ -160,8 +160,8 @@ void StopCancellationWatch();
 // Whether a look of the watch has answered that this process's authorization
 // was stopped or replaced, since the watch was last started. It reads what
 // the watch's thread found and makes no file call. While the watch has no
-// thread (none was started, the process had no authorization when one was,
-// or it has been stopped) this is CancellationRequested(): the caller looks
+// thread (none was started, this copy had no authorization when one was, or
+// it has been stopped) this is CancellationRequested(): the caller looks
 // itself, so that a stop is never missed for want of a thread.
 bool CancellationObserved();
 

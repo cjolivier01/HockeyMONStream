@@ -1019,9 +1019,8 @@ int main(int argc, char** argv) {
     // the test gives the inference. The stop is the record's alone. The pause ends early only for an interrupt signal,
     // so it goes to its end, the stage's loop is reached, and the stage ends when the first look returns, at the loop's
     // first turn or just after it: no playback follows. In those eight seconds, and while the stage is taken down, the
-    // pipeline makes no look: a look holds the game's shared admission, and a plugin that asks for the game's admission
-    // without waiting is refused during one. The play tracker asks so for its rink map whenever its caps are set, which
-    // for the first graph of a stage that prerolls, as this fixture's is made to, is in this pause.
+    // pipeline makes no look: a look takes the game's shared admission, and a plugin that asks for the game's admission
+    // without waiting can be refused during one (docs/ownership-recovery.md).
     ::setenv("HM_TEST_MODEL_INITIALIZATION_TIMEOUT_MS", "2000", 1);
     {
       ok &= expect(
