@@ -1,0 +1,1477 @@
+// One channel of the preview of the one application on AMD (PreviewChannel.h), with stand-ins for its
+// outputs: the element's class and its four properties as the application sets and reads them, its names
+// under the application's test for a preview's own error, the six callables of a route on the application's
+// own route owner, each record in its order, what is kept before an output opens and given to it then, the
+// capture, the hold, the mute and the window, the watch's life, and a whole channel in a pipeline: its
+// output opened at the first picture, held back by a paused process, an output that cannot be opened, and
+// the element going down with and without its stream's end. A stand-in reads the element its branch ends in
+// as an output of the AMD launcher's does, on a thread of its own. No device is needed.
+// docs/gpu-backend-one-application-plan.md, unit 28.
+#include <gst/app/gstappsrc.h>
+#include <gst/gst.h>
+
+#include <atomic>
+#include <cstdlib>
+#include <cstring>
+#include <functional>
+#include <iostream>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "hstream/src/libs/program/ProgramHandoffSink.h"
+#include "src/apps/hstream-cli/amd_sides/PreviewChannel.h"
+
+namespace {
+using hm::application::amd::CapturePreviewChannel;
+using hm::application::amd::ChannelOfPreviewElement;
+using hm::application::amd::HoldPreviewChannelPicture;
+using hm::application::amd::LendPreviewOutput;
+using hm::application::amd::LookAtPreviewChannel;
+using hm::application::amd::MakePreviewChannel;
+using hm::application::amd::MutePreviewChannel;
+using hm::application::amd::NewProgramPreviewChannel;
+using hm::application::amd::PausePreviewChannel;
+using hm::application::amd::PreviewChannelDrawn;
+using hm::application::amd::PreviewChannelName;
+using hm::application::amd::PreviewChannelParts;
+using hm::application::amd::PreviewChannelPictures;
+using hm::application::amd::PreviewChannelRoute;
+using hm::application::amd::PreviewChannelSize;
+using hm::application::amd::PreviewDraws;
+using hm::application::amd::PreviewOutput;
+using hm::application::amd::PreviewPicture;
+using hm::application::amd::PreviewPictureTaken;
+using hm::application::amd::PreviewRinkMask;
+using hm::application::amd::PreviewWatch;
+using hm::application::amd::SetPreviewChannelWindow;
+using hm::application::amd::ShowPreviewChannelFromTheStart;
+using hm::application::amd::TakeBackPreviewOutput;
+using hm::preview::RouteOwner;
+
+int failures = 0;
+int checks = 0;
+
+void Expect(bool ok, const std::string& what) {
+  ++checks;
+  if (!ok) {
+    ++failures;
+    std::cerr << "FAILED: " << what << std::endl;
+    // A sweep of single edits asks one thing of a run: whether anything fails. With this variable set the
+    // test ends at its first failure, and does not wait out what would fail after it.
+    if (std::getenv("HSTREAM_TEST_ENDS_AT_FIRST_FAILURE")) {
+      std::cout << checks << " checks, " << failures << " failed" << std::endl;
+      std::_Exit(1);
+    }
+  }
+}
+
+bool Until(const std::function<bool()>& holds, int milliseconds = 10000) {
+  for (int waited = 0; waited < milliseconds && !holds(); waited += 5)
+    g_usleep(5000);
+  return holds();
+}
+
+std::string Joined(const std::vector<std::string>& lines) {
+  std::string text;
+  for (const std::string& line : lines)
+    text += "[" + line + "]";
+  return text;
+}
+
+const PreviewChannelName kProgram{PreviewPicture::kProgram, 0};
+const PreviewChannelName kStitched{PreviewPicture::kStitched, 0};
+PreviewChannelName Camera(unsigned camera) {
+  return {PreviewPicture::kCamera, camera};
+}
+
+// What a test sets for one stand-in output and reads of it. It outlives the output.
+struct Controls {
+  std::mutex mutex;
+  // Every call that changes the output, in its order, as a line.
+  std::vector<std::string> calls;
+  // What the output answers.
+  bool ready = false;
+  absl::Status failure, visible, layers, muted, window;
+  absl::StatusOr<bool> paused = true;
+  absl::StatusOr<hm::program::PreviewFrameCapture> capture =
+      absl::NotFoundError("GPU preview has not presented a frame");
+  std::optional<hm::preview::CaptureMetadata> metadata;
+  PreviewDraws drawn{};
+  std::pair<int, int> size{1192, 670};
+  GstClockTime paused_picture = GST_CLOCK_TIME_NONE;
+  // What was asked of it.
+  int readies = 0, failures_asked = 0, captures = 0, holds = 0;
+  size_t capture_bytes = 0;
+  bool finished = false, cancelled = false, destroyed = false;
+  std::atomic<int> pictures{0};
+
+  std::vector<std::string> Calls() {
+    std::lock_guard<std::mutex> lock(mutex);
+    return calls;
+  }
+  void Clear() {
+    std::lock_guard<std::mutex> lock(mutex);
+    calls.clear();
+  }
+  void Called(const std::string& call) {
+    std::lock_guard<std::mutex> lock(mutex);
+    calls.push_back(call);
+  }
+};
+
+// An output of the test's own. With an element it reads that element as an output of the AMD launcher's
+// reads the one its branch ends in, on a thread of its own, and says each picture it takes.
+class StandIn final : public PreviewOutput {
+ public:
+  explicit StandIn(std::shared_ptr<Controls> controls, GstElement* handoff = nullptr, PreviewPictureTaken taken = {})
+      : controls_(std::move(controls)),
+        handoff_(handoff ? GST_ELEMENT(gst_object_ref(handoff)) : nullptr),
+        taken_(std::move(taken)) {
+    if (handoff_)
+      thread_ = std::thread([this] { Read(); });
+  }
+  ~StandIn() override {
+    Stop();
+    if (thread_.joinable())
+      thread_.join();
+    if (handoff_)
+      gst_object_unref(handoff_);
+    std::lock_guard<std::mutex> lock(controls_->mutex);
+    controls_->destroyed = true;
+  }
+  std::pair<int, int> Size() const override {
+    std::lock_guard<std::mutex> lock(controls_->mutex);
+    return controls_->size;
+  }
+  absl::Status SetVisible(bool visible, GstClockTime minimum_time) override {
+    controls_->Called("visible " + std::to_string(visible) + " " + std::to_string(minimum_time));
+    std::lock_guard<std::mutex> lock(controls_->mutex);
+    return controls_->visible;
+  }
+  absl::StatusOr<bool> Ready() override {
+    std::lock_guard<std::mutex> lock(controls_->mutex);
+    ++controls_->readies;
+    return controls_->ready;
+  }
+  absl::Status Failure() override {
+    std::lock_guard<std::mutex> lock(controls_->mutex);
+    ++controls_->failures_asked;
+    return controls_->failure;
+  }
+  absl::Status SetLayers(bool players, bool play, const PreviewRinkMask* rink, const std::string& record) override {
+    controls_->Called(
+        "layers " + std::to_string(players) + " " + std::to_string(play) + " " +
+        (rink ? "mask " + rink->file + " of " + rink->generation + "/" + rink->authorization : std::string("no mask")) +
+        " record '" + record + "'");
+    std::lock_guard<std::mutex> lock(controls_->mutex);
+    return controls_->layers;
+  }
+  absl::StatusOr<hm::program::PreviewFrameCapture> Capture(
+      size_t maximum_bytes,
+      std::optional<hm::preview::CaptureMetadata>* metadata) override {
+    std::lock_guard<std::mutex> lock(controls_->mutex);
+    ++controls_->captures;
+    controls_->capture_bytes = maximum_bytes;
+    if (metadata)
+      *metadata = controls_->metadata;
+    return controls_->capture;
+  }
+  absl::Status SetMuted(bool muted) override {
+    controls_->Called("muted " + std::to_string(muted));
+    std::lock_guard<std::mutex> lock(controls_->mutex);
+    return controls_->muted;
+  }
+  absl::Status SetWindow(uintptr_t window) override {
+    controls_->Called("window " + std::to_string(window));
+    std::lock_guard<std::mutex> lock(controls_->mutex);
+    return controls_->window;
+  }
+  absl::StatusOr<bool> SetPaused(bool paused) override {
+    controls_->Called("paused " + std::to_string(paused));
+    std::lock_guard<std::mutex> lock(controls_->mutex);
+    return controls_->paused;
+  }
+  GstClockTime PausedPicture() override {
+    std::lock_guard<std::mutex> lock(controls_->mutex);
+    ++controls_->holds;
+    return controls_->paused_picture;
+  }
+  absl::StatusOr<PreviewDraws> Drawn() override {
+    std::lock_guard<std::mutex> lock(controls_->mutex);
+    return controls_->drawn;
+  }
+  absl::Status Finish() override {
+    controls_->Called("finish");
+    if (thread_.joinable())
+      thread_.join();
+    std::lock_guard<std::mutex> lock(controls_->mutex);
+    controls_->finished = true;
+    return absl::OkStatus();
+  }
+  void Cancel() override {
+    controls_->Called("cancel");
+    {
+      std::lock_guard<std::mutex> lock(controls_->mutex);
+      controls_->cancelled = true;
+    }
+    Stop();
+  }
+
+ private:
+  // Ends the reading, as a cancelled output of the launcher's ends it.
+  void Stop() {
+    if (!stopped_.exchange(true) && handoff_)
+      hm::program::EndProgramHandoff(handoff_, GST_FLOW_FLUSHING);
+  }
+
+  void Read() {
+    uint64_t sequence = 0;
+    for (;;) {
+      GstMiniObject* item = nullptr;
+      const GstFlowReturn flow = hm::program::WaitProgramHandoff(handoff_, &item);
+      if (item && GST_IS_BUFFER(item)) {
+        if (taken_)
+          taken_(sequence, GST_BUFFER_PTS(GST_BUFFER_CAST(item)));
+        ++sequence;
+        ++controls_->pictures;
+      }
+      const bool end = item && GST_IS_EVENT(item) && GST_EVENT_TYPE(GST_EVENT_CAST(item)) == GST_EVENT_EOS;
+      if (item)
+        gst_mini_object_unref(item);
+      if (end) {
+        hm::program::EndProgramHandoff(handoff_, GST_FLOW_EOS);
+        return;
+      }
+      if (!item && (flow != GST_FLOW_FLUSHING || stopped_.load()))
+        return;
+    }
+  }
+
+  const std::shared_ptr<Controls> controls_;
+  GstElement* const handoff_;
+  const PreviewPictureTaken taken_;
+  std::atomic<bool> stopped_{false};
+  std::thread thread_;
+};
+
+// The records a test's channels say, in their order.
+struct Records {
+  std::mutex mutex;
+  std::vector<std::string> lines;
+  std::function<void(const std::string&)> Say() {
+    return [this](const std::string& record) {
+      std::lock_guard<std::mutex> lock(mutex);
+      lines.push_back(record);
+    };
+  }
+  std::vector<std::string> Take() {
+    std::lock_guard<std::mutex> lock(mutex);
+    std::vector<std::string> taken;
+    taken.swap(lines);
+    return taken;
+  }
+};
+
+// The mask a test's channels are given, and how often it was asked for.
+struct Masks {
+  std::atomic<int> asked{0};
+  bool has_image = true;
+  std::function<PreviewRinkMask()> Provider() {
+    return [this] {
+      ++asked;
+      PreviewRinkMask mask;
+      if (has_image)
+        mask.image = std::make_shared<const hm::gpu_preview::RinkMaskImage>();
+      mask.file = "/games/g/_hockeymon/rink_mask_0.png";
+      mask.generation = "generation-7";
+      mask.authorization = "authorization-3";
+      return mask;
+    };
+  }
+};
+
+// A channel of the test's own that nothing flows through: its output is lent to it, as Program's is.
+struct Lent {
+  std::shared_ptr<Controls> controls = std::make_shared<Controls>();
+  GstElement* element = nullptr;
+  std::unique_ptr<StandIn> output;
+  PreviewPictureTaken taken;
+
+  Lent(const PreviewChannelName& channel, Records* records, Masks* masks = nullptr) {
+    PreviewChannelParts parts;
+    parts.channel = channel;
+    parts.pending_events = 10;
+    parts.say = records->Say();
+    if (masks)
+      parts.rink_mask = masks->Provider();
+    if (channel.picture == PreviewPicture::kProgram) {
+      element = NewProgramPreviewChannel("sink_sub_bin2", std::move(parts));
+    } else {
+      // Never started: its opener is not asked.
+      parts.open = [](const GstCaps*, GstElement*, PreviewPictureTaken) {
+        return absl::StatusOr<std::unique_ptr<PreviewOutput>>(absl::InternalError("the test opens none here"));
+      };
+      parts.frames = [](GstPad** src) {
+        GstElement* identity = gst_element_factory_make("identity", nullptr);
+        *src = gst_element_get_static_pad(identity, "src");
+        return identity;
+      };
+      element = MakePreviewChannel(std::move(parts));
+    }
+    if (element)
+      gst_object_ref_sink(element);
+  }
+  ~Lent() {
+    if (output)
+      TakeBackPreviewOutput(element, output.get(), false);
+    output.reset();
+    if (element)
+      gst_object_unref(element);
+  }
+  void Open() {
+    taken = PreviewChannelPictures(element);
+    output = std::make_unique<StandIn>(controls);
+    LendPreviewOutput(element, output.get());
+  }
+};
+
+// The application's test for a layer's property (PipelineApp.cpp, apply_preview_overlay_state).
+bool IsALayer(GstElement* element, const char* name) {
+  GParamSpec* spec = g_object_class_find_property(G_OBJECT_GET_CLASS(element), name);
+  return spec && G_PARAM_SPEC_VALUE_TYPE(spec) == G_TYPE_BOOLEAN && (spec->flags & G_PARAM_READABLE) != 0 &&
+      (spec->flags & G_PARAM_WRITABLE) != 0;
+}
+
+// The application's test for an error that is a preview's own (deepstream_app.cpp,
+// message_source_is_ui_preview): the source, or a bin it stands in, has such a name.
+bool IsAPreviewsOwn(GstObject* source) {
+  GstObject* current = source ? GST_OBJECT(gst_object_ref(source)) : nullptr;
+  while (current) {
+    const gchar* name = GST_OBJECT_NAME(current);
+    const bool preview = name && (g_strrstr(name, "gpu_preview") || g_strrstr(name, "hmstitcher_preview"));
+    GstObject* parent = gst_object_get_parent(current);
+    gst_object_unref(current);
+    if (preview) {
+      if (parent)
+        gst_object_unref(parent);
+      return true;
+    }
+    current = parent;
+  }
+  return false;
+}
+
+struct Flags {
+  gboolean players = FALSE, play = FALSE, rink = FALSE;
+};
+Flags Read(GstElement* element) {
+  Flags flags;
+  g_object_get(
+      G_OBJECT(element),
+      "show-player-tracking",
+      &flags.players,
+      "show-play-tracking",
+      &flags.play,
+      "show-rink-mask",
+      &flags.rink,
+      nullptr);
+  return flags;
+}
+// As the application sets them: the three in one call.
+void Set(GstElement* element, bool players, bool play, bool rink) {
+  g_object_set(
+      G_OBJECT(element),
+      "show-player-tracking",
+      players ? TRUE : FALSE,
+      "show-play-tracking",
+      play ? TRUE : FALSE,
+      "show-rink-mask",
+      rink ? TRUE : FALSE,
+      nullptr);
+}
+bool Are(GstElement* element, bool players, bool play, bool rink) {
+  const Flags flags = Read(element);
+  return (flags.players != FALSE) == players && (flags.play != FALSE) == play && (flags.rink != FALSE) == rink;
+}
+
+void TestTheClass() {
+  Records records;
+  Lent program(kProgram, &records), stitched(kStitched, &records), camera(Camera(1), &records);
+  Expect(program.element && stitched.element && camera.element, "the three kinds of channel are made");
+  if (!program.element || !stitched.element || !camera.element)
+    return;
+  // Which channel an element is.
+  const auto is = [](GstElement* element, PreviewPicture picture, unsigned number) {
+    const auto channel = ChannelOfPreviewElement(element);
+    return channel && channel->picture == picture && channel->camera == number;
+  };
+  Expect(is(program.element, PreviewPicture::kProgram, 0), "Program's element is Program's channel");
+  Expect(is(stitched.element, PreviewPicture::kStitched, 0), "Stitched's element is Stitched's channel");
+  Expect(is(camera.element, PreviewPicture::kCamera, 1), "the right camera's element is its channel");
+  GstElement* other = gst_bin_new("other");
+  Expect(!ChannelOfPreviewElement(other), "a bin of another class is no channel");
+  Expect(!ChannelOfPreviewElement(nullptr), "no element is no channel");
+  gst_object_unref(gst_object_ref_sink(other));
+
+  // Each is a bin, with the name the application's error test goes by.
+  Expect(GST_IS_BIN(program.element) && GST_IS_BIN(stitched.element), "a channel is a bin");
+  Expect(std::string(GST_OBJECT_NAME(program.element)) == "sink_sub_bin2", "Program's is named as its branch");
+  Expect(std::string(GST_OBJECT_NAME(stitched.element)) == "stitched_gpu_preview_sink", "Stitched's element's name");
+  Expect(std::string(GST_OBJECT_NAME(camera.element)) == "source1_gpu_preview_sink", "a camera's element's name");
+  Expect(IsAPreviewsOwn(GST_OBJECT(stitched.element)), "an error of Stitched's element is a preview's own");
+  Expect(IsAPreviewsOwn(GST_OBJECT(camera.element)), "an error of a camera's element is a preview's own");
+  Expect(!IsAPreviewsOwn(GST_OBJECT(program.element)), "an error of Program's element is the run's");
+  // What stands inside Stitched's and a camera's: a queue of one picture, the frame's element and the
+  // element the output reads, each under the channel's name; and the pad `sink`.
+  for (GstElement* element : {stitched.element, camera.element}) {
+    const std::string prefix = element == stitched.element ? "stitched_gpu_preview_" : "source1_gpu_preview_";
+    GstElement* queue = gst_bin_get_by_name(GST_BIN(element), (prefix + "queue").c_str());
+    GstElement* handoff = gst_bin_get_by_name(GST_BIN(element), (prefix + "handoff").c_str());
+    Expect(queue && handoff, prefix + ": the queue and the element the output reads");
+    Expect(GST_BIN_NUMCHILDREN(element) == 3, prefix + ": three children");
+    if (queue) {
+      guint buffers = 0, bytes = 1;
+      guint64 time = 1;
+      g_object_get(queue, "max-size-buffers", &buffers, "max-size-bytes", &bytes, "max-size-time", &time, nullptr);
+      Expect(buffers == 1 && bytes == 0 && time == 0, prefix + ": the queue holds one picture");
+      gst_object_unref(queue);
+    }
+    if (handoff) {
+      Expect(
+          std::string(G_OBJECT_TYPE_NAME(handoff)) == "ProgramHandoffSink",
+          prefix + ": the branch ends in the element an output of the launcher's reads");
+      Expect(IsAPreviewsOwn(GST_OBJECT(handoff)), prefix + ": an error of that element is a preview's own");
+      gst_object_unref(handoff);
+    }
+    GstPad* sink = gst_element_get_static_pad(element, "sink");
+    Expect(sink && GST_IS_GHOST_PAD(sink) && gst_pad_get_direction(sink) == GST_PAD_SINK, prefix + ": the pad sink");
+    if (sink)
+      gst_object_unref(sink);
+  }
+  Expect(GST_BIN_NUMCHILDREN(program.element) == 0, "Program's element is for its maker to fill");
+
+  // What is not made.
+  PreviewChannelParts parts;
+  parts.pending_events = 10;
+  parts.open = [](const GstCaps*, GstElement*, PreviewPictureTaken) {
+    return absl::StatusOr<std::unique_ptr<PreviewOutput>>(absl::InternalError("none"));
+  };
+  parts.frames = [](GstPad** src) {
+    GstElement* identity = gst_element_factory_make("identity", nullptr);
+    *src = gst_element_get_static_pad(identity, "src");
+    return identity;
+  };
+  parts.channel = kProgram;
+  Expect(!MakePreviewChannel(parts), "Program's channel is not made whole: it is the sinks' branch");
+  parts.channel = kStitched;
+  Expect(!NewProgramPreviewChannel("x", parts), "Stitched's channel is no branch for another to fill");
+  parts.channel = Camera(0);
+  Expect(!NewProgramPreviewChannel("x", parts), "nor is a camera's");
+  PreviewChannelParts unopened = parts;
+  unopened.open = nullptr;
+  Expect(!MakePreviewChannel(unopened), "a whole channel needs its opener");
+  PreviewChannelParts uncounted = parts;
+  uncounted.pending_events = 0;
+  Expect(!MakePreviewChannel(uncounted), "and how many events its element keeps");
+  PreviewChannelParts frameless = parts;
+  frameless.frames = [](GstPad** src) -> GstElement* {
+    *src = nullptr;
+    return nullptr;
+  };
+  Expect(!MakePreviewChannel(frameless), "and the element that takes its frame");
+  PreviewChannelParts padless = parts;
+  padless.frames = [](GstPad** src) {
+    *src = nullptr;
+    return gst_element_factory_make("identity", nullptr);
+  };
+  Expect(!MakePreviewChannel(padless), "with the pad the frame leaves by");
+
+  // The four properties, as the application tests, sets and reads them.
+  for (GstElement* element : {program.element, stitched.element, camera.element}) {
+    const std::string name = GST_OBJECT_NAME(element);
+    for (const char* property : {"show-player-tracking", "show-play-tracking", "show-rink-mask"})
+      Expect(IsALayer(element, property), name + ": " + property + " is a readable and writable boolean");
+    Expect(!IsALayer(element, "player-drawing-layers"), name + ": the drawing's layers are no boolean");
+    Expect(!IsALayer(element, "show-everything"), name + ": a property it has not is no layer");
+    GParamSpec* drawing = g_object_class_find_property(G_OBJECT_GET_CLASS(element), "player-drawing-layers");
+    Expect(
+        drawing && G_PARAM_SPEC_VALUE_TYPE(drawing) == G_TYPE_UINT &&
+            (drawing->flags & G_PARAM_READWRITE) == G_PARAM_READWRITE,
+        name + ": player-drawing-layers is a readable and writable number");
+    Expect(Are(element, false, false, false), name + ": no layer at first");
+    guint layers = 9;
+    g_object_get(element, "player-drawing-layers", &layers, nullptr);
+    Expect(layers == 0, name + ": no drawing at first");
+    // Each of the three by itself, read back, and the others as they were.
+    g_object_set(element, "show-player-tracking", TRUE, nullptr);
+    Expect(Are(element, true, false, false), name + ": the players' layer alone");
+    g_object_set(element, "show-play-tracking", TRUE, nullptr);
+    Expect(Are(element, true, true, false), name + ": the play's layer with it");
+    g_object_set(element, "show-rink-mask", TRUE, nullptr);
+    Expect(Are(element, true, true, true), name + ": the rink's layer with them");
+    g_object_set(element, "show-player-tracking", FALSE, nullptr);
+    Expect(Are(element, false, true, true), name + ": the players' layer off again");
+    Set(element, true, false, false);
+    Expect(Are(element, true, false, false), name + ": the three in one call");
+    Set(element, false, false, false);
+    Expect(Are(element, false, false, false), name + ": all off in one call");
+    // The drawing's layers are kept and read back.
+    g_object_set(element, "player-drawing-layers", 31u, nullptr);
+    g_object_get(element, "player-drawing-layers", &layers, nullptr);
+    Expect(layers == 31, name + ": the drawing's layers are read back");
+    Expect(Are(element, false, false, false), name + ": and are no layer of the preview");
+    g_object_set(element, "player-drawing-layers", G_MAXUINT, nullptr);
+    g_object_get(element, "player-drawing-layers", &layers, nullptr);
+    Expect(layers == G_MAXUINT, name + ": every bit of the drawing's layers");
+  }
+  Expect(records.Take().empty(), "making channels and setting their properties says nothing");
+}
+
+std::string Selected(RouteOwner& owner, const std::string& channel, uint64_t request, int* changed = nullptr) {
+  const RouteOwner::Result result = owner.select_current(channel, request, [changed] {
+    if (changed)
+      ++*changed;
+  });
+  const char* status = result.status == RouteOwner::Status::kActivated ? "activated"
+      : result.status == RouteOwner::Status::kDeactivated              ? "deactivated"
+      : result.status == RouteOwner::Status::kUnavailable              ? "unavailable"
+      : result.status == RouteOwner::Status::kStale                    ? "stale"
+      : result.status == RouteOwner::Status::kFailed                   ? "failed"
+                                                                       : "other";
+  return std::string(status) + ": " + result.reason;
+}
+
+std::string Deactivated(const std::string& channel, uint64_t request) {
+  return "HSTREAM_PREVIEW channel=" + channel + " status=deactivated generation=" + std::to_string(request) +
+      " message=GPU preview hidden and idle\n";
+}
+std::string Ready(const std::string& channel, uint64_t request, const std::string& size) {
+  return "HSTREAM_PREVIEW channel=" + channel + " status=ready generation=" + std::to_string(request) +
+      " message=First GPU frame presented resolution=" + size + "\n";
+}
+std::string Failed(const std::string& channel, uint64_t request, const std::string& why) {
+  return "HSTREAM_PREVIEW channel=" + channel + " status=failed generation=" + std::to_string(request) +
+      " message=" + why + "\n";
+}
+
+// The launch's own selection, a switch, a channel with no route, the same channel again, a request that is
+// not newer, and none: on the application's route owner, as the application asks it.
+void TestTheRoutes() {
+  Records records;
+  Lent program(kProgram, &records), stitched(kStitched, &records), camera(Camera(0), &records);
+  stitched.controls->size = {1778, 468};
+  camera.controls->size = {1192, 670};
+  RouteOwner owner;
+  // The launch names its channel under request 1 before any graph is made.
+  Expect(owner.initialize_selection("program", 1), "the launch's selection is taken");
+  Expect(
+      owner.register_route("program", PreviewChannelRoute(program.element)) &&
+          owner.register_route("stitched", PreviewChannelRoute(stitched.element)) &&
+          owner.register_route("source0", PreviewChannelRoute(camera.element)),
+      "the owner takes each channel's route");
+  ShowPreviewChannelFromTheStart(program.element, owner.operation_generation());
+  owner.reconcile_selection();
+  Expect(owner.selected_channel() == "program", "the launch's channel is the selected one");
+  Expect(!LookAtPreviewChannel(program.element), "nothing is owed for the launch's selection until it is armed");
+
+  // The application selects the launch's channel again, under 2, straight after it has asked for PLAYING:
+  // no output is open yet.
+  int changed = 0;
+  Expect(
+      Selected(owner, "program", 2, &changed) == "activated: GPU preview branch re-armed",
+      "the first selection arms the launch's channel again");
+  Expect(changed == 0, "arming the selected channel again changes no selection");
+  Expect(LookAtPreviewChannel(program.element), "an answer is owed, and no output is open to give it");
+  Expect(records.Take().empty(), "nothing is said before an output is open");
+
+  // The outputs open at their branches' first pictures: each is told what its channel is.
+  program.Open();
+  stitched.Open();
+  camera.Open();
+  Expect(
+      program.controls->Calls() == std::vector<std::string>{"visible 1 0"},
+      "Program's output is shown from its start: " + Joined(program.controls->Calls()));
+  Expect(
+      stitched.controls->Calls() == std::vector<std::string>{"visible 0 0"},
+      "Stitched's output is hidden: " + Joined(stitched.controls->Calls()));
+  Expect(
+      camera.controls->Calls() == std::vector<std::string>{"visible 0 0"},
+      "the camera's output is hidden: " + Joined(camera.controls->Calls()));
+  Expect(PreviewChannelSize(program.element) == std::make_optional(std::make_pair(1192, 670)), "Program's size");
+  Expect(PreviewChannelSize(stitched.element) == std::make_optional(std::make_pair(1778, 468)), "Stitched's size");
+  program.controls->Clear();
+  stitched.controls->Clear();
+  camera.controls->Clear();
+
+  // The window has not drawn: the answer stays owed. Then it has: `ready`, once, under the request that armed.
+  Expect(LookAtPreviewChannel(program.element) && records.Take().empty(), "no answer before a picture is drawn");
+  Expect(program.controls->readies == 1, "the output is asked once a look");
+  program.controls->ready = true;
+  Expect(!LookAtPreviewChannel(program.element), "the answer is given, and nothing more is owed");
+  Expect(
+      records.Take() == std::vector<std::string>{Ready("program", 2, "1192x670")},
+      "Program is ready under the request that armed it");
+  Expect(!LookAtPreviewChannel(program.element) && records.Take().empty(), "ready is said once");
+  Expect(program.controls->readies == 2, "a channel that owes nothing does not ask its output");
+  Expect(!LookAtPreviewChannel(stitched.element) && stitched.controls->readies == 0, "nor does a hidden one");
+
+  // The pictures the outputs have taken: a selection counts from each channel's own next one.
+  program.taken(0, 5000);
+  program.taken(1, 5400);
+  stitched.taken(0, 7000);
+  stitched.taken(1, 7300);
+  stitched.taken(2, 7600);
+
+  // A switch: Program is hidden and says so, under the request that switched it off; Stitched is shown from
+  // its next picture.
+  Expect(Selected(owner, "stitched", 3, &changed) == "activated: GPU preview branch activated", "a switch to Stitched");
+  Expect(changed == 1, "the selection's change is told once, before the channel is opened");
+  Expect(
+      program.controls->Calls() == std::vector<std::string>{"visible 0 401"},
+      "Program is hidden: " + Joined(program.controls->Calls()));
+  Expect(
+      stitched.controls->Calls() == std::vector<std::string>{"visible 1 601"},
+      "Stitched is shown from its own next picture: " + Joined(stitched.controls->Calls()));
+  Expect(
+      records.Take() == std::vector<std::string>{Deactivated("program", 3)},
+      "Program says that it was switched off, under the request that did it");
+  Expect(!LookAtPreviewChannel(program.element), "nothing is owed for a channel that was switched off");
+  stitched.controls->ready = true;
+  Expect(!LookAtPreviewChannel(stitched.element), "Stitched's answer is given");
+  Expect(
+      records.Take() == std::vector<std::string>{Ready("stitched", 3, "1778x468")},
+      "Stitched is ready under 3, at its own size");
+  program.controls->Clear();
+  stitched.controls->Clear();
+
+  // A request that is not newer changes nothing and asks no output.
+  Expect(
+      Selected(owner, "source0", 3, &changed) == "stale: activation generation is not newer than 3",
+      "a request that is not newer is stale");
+  Expect(Selected(owner, "program", 2, &changed).rfind("stale: ", 0) == 0, "and so is an older one");
+  Expect(
+      changed == 1 && stitched.controls->Calls().empty() && camera.controls->Calls().empty() &&
+          program.controls->Calls().empty() && records.Take().empty(),
+      "a stale request reaches no channel");
+
+  // A channel with no route: the shown one is switched off and says so; nothing is shown.
+  Expect(
+      Selected(owner, "source1", 4, &changed) == "unavailable: the requested camera source is unavailable",
+      "a camera the launch named no window for");
+  Expect(
+      stitched.controls->Calls() == std::vector<std::string>{"visible 0 601"},
+      "Stitched is hidden: " + Joined(stitched.controls->Calls()));
+  Expect(records.Take() == std::vector<std::string>{Deactivated("stitched", 4)}, "Stitched says so under 4");
+  Expect(owner.selected_channel().empty() && changed == 2, "no channel is selected");
+  stitched.controls->Clear();
+
+  // The camera's channel, then the same channel again: it is armed again and answers again.
+  Expect(Selected(owner, "source0", 5, &changed) == "activated: GPU preview branch activated", "the camera");
+  Expect(
+      camera.controls->Calls() == std::vector<std::string>{"visible 1 0"},
+      "the camera, which has taken no picture, is shown from its first: " + Joined(camera.controls->Calls()));
+  Expect(records.Take().empty(), "no channel was shown before it: none says it was switched off");
+  camera.controls->ready = true;
+  Expect(!LookAtPreviewChannel(camera.element), "the camera's answer is given");
+  Expect(records.Take() == std::vector<std::string>{Ready("source0", 5, "1192x670")}, "the camera is ready under 5");
+  camera.controls->Clear();
+  camera.taken(0, 100);
+  Expect(
+      Selected(owner, "source0", 6, &changed) == "activated: GPU preview branch re-armed",
+      "the shown channel asked for again");
+  Expect(
+      camera.controls->Calls() == std::vector<std::string>{"visible 1 1"},
+      "it is shown again, from its next picture: " + Joined(camera.controls->Calls()));
+  Expect(!LookAtPreviewChannel(camera.element), "and answers again");
+  Expect(records.Take() == std::vector<std::string>{Ready("source0", 6, "1192x670")}, "ready under 6");
+  camera.controls->Clear();
+
+  // None: the shown channel is switched off, says so, and nothing more is owed.
+  Expect(Selected(owner, "source0", 7, &changed) == "activated: GPU preview branch re-armed", "armed once more");
+  Expect(Selected(owner, "none", 8, &changed) == "deactivated: all GPU preview branches are inactive", "none");
+  Expect(records.Take() == std::vector<std::string>{Deactivated("source0", 8)}, "the camera says so under 8");
+  Expect(
+      !LookAtPreviewChannel(camera.element) && records.Take().empty(),
+      "the answer that was owed under 7 is owed no longer");
+  Expect(owner.explicitly_disabled(), "the owner holds no channel");
+  camera.controls->Clear();
+  program.controls->Clear();
+
+  // A newer request that takes the channel while an answer is owed: the answer is the newer request's.
+  Expect(Selected(owner, "program", 9, &changed) == "activated: GPU preview branch activated", "Program again");
+  program.controls->ready = false;
+  Expect(LookAtPreviewChannel(program.element), "owed under 9");
+  Expect(Selected(owner, "program", 10, &changed) == "activated: GPU preview branch re-armed", "and under 10");
+  program.controls->ready = true;
+  Expect(!LookAtPreviewChannel(program.element), "answered");
+  Expect(records.Take() == std::vector<std::string>{Ready("program", 10, "1192x670")}, "under 10 alone");
+  program.controls->Clear();
+
+  // A channel whose window cannot be shown is not active: the owner answers that it has failed, and the
+  // channel says that it is switched off.
+  stitched.controls->visible = absl::UnavailableError("the window is gone");
+  Expect(
+      Selected(owner, "stitched", 11, &changed) == "failed: the requested GPU preview channel has failed locally",
+      "a channel that cannot be shown");
+  Expect(
+      records.Take() == std::vector<std::string>{Deactivated("program", 11), Deactivated("stitched", 11)},
+      "Program was switched off for it, and it says that it is off too");
+  Expect(owner.selected_channel().empty(), "nothing is selected after it");
+  Expect(!LookAtPreviewChannel(stitched.element), "and nothing is owed for it");
+  stitched.controls->visible = absl::OkStatus();
+  stitched.controls->Clear();
+  // The same for the selected channel asked for again.
+  Expect(Selected(owner, "stitched", 12, &changed) == "activated: GPU preview branch activated", "shown again");
+  stitched.controls->visible = absl::UnavailableError("the window is gone");
+  Expect(
+      Selected(owner, "stitched", 13, &changed) == "failed: the selected GPU preview channel cannot be re-armed",
+      "the shown channel that cannot be shown again");
+  stitched.controls->visible = absl::OkStatus();
+  (void)records.Take();
+
+  // Stitched's output fails while its channel is shown: said once, under the request it is shown under,
+  // and its route is not active from then on.
+  Expect(Selected(owner, "stitched", 14, &changed) == "activated: GPU preview branch activated", "shown once more");
+  stitched.controls->ready = false;
+  Expect(LookAtPreviewChannel(stitched.element) && records.Take().empty(), "its answer is owed");
+  stitched.controls->failure = absl::InternalError("the display\nwent away");
+  Expect(!LookAtPreviewChannel(stitched.element), "a failed channel owes nothing");
+  Expect(
+      records.Take() == std::vector<std::string>{Failed("stitched", 14, "the display went away")},
+      "the failure is said in one line, under the request the channel is shown under");
+  Expect(!LookAtPreviewChannel(stitched.element) && records.Take().empty(), "and is said once");
+  // An output that has failed refuses to be shown, as the launcher's does.
+  stitched.controls->visible = absl::FailedPreconditionError("The preview has failed: the display went away");
+  Expect(
+      Selected(owner, "stitched", 15, &changed) == "failed: the selected GPU preview channel cannot be re-armed",
+      "asked for again, it has failed");
+  (void)records.Take();
+  // A failure of Program's output is the run's, which its own element says: the channel says none.
+  Expect(Selected(owner, "program", 16, &changed) == "activated: GPU preview branch activated", "Program");
+  program.controls->ready = false;
+  program.controls->failure = absl::InternalError("an encoder");
+  Expect(LookAtPreviewChannel(program.element) && records.Take().empty(), "Program's channel says no failure");
+  // A hidden channel whose output has failed says nothing until it is asked for.
+  camera.controls->failure = absl::InternalError("its window");
+  Expect(!LookAtPreviewChannel(camera.element) && records.Take().empty(), "a hidden channel says no failure");
+  Expect(
+      Selected(owner, "source0", 17, &changed) == "failed: the requested GPU preview channel has failed locally",
+      "asked for, a channel whose output has failed is not active");
+  owner.forget_routes();
+}
+
+// The layers: one call into the output for the three, the mask where the Rink layer is asked for, what is
+// kept before an output opens, and an output that refuses.
+void TestTheLayers() {
+  Records records;
+  Masks masks;
+  const std::string mask = "mask /games/g/_hockeymon/rink_mask_0.png of generation-7/authorization-3";
+  for (const PreviewChannelName& channel : {kProgram, kStitched}) {
+    const std::string name = hm::application::amd::PreviewChannelText(channel);
+    const std::string record =
+        "HSTREAM_PREVIEW_OVERLAY channel=" + name + " rink-mask=/games/g/_hockeymon/rink_mask_0.png";
+    masks.asked = 0;
+    masks.has_image = true;
+    Lent lent(channel, &records, &masks);
+    // Before an output: kept and read back; the mask is read where the layer is asked for.
+    Set(lent.element, true, false, false);
+    Expect(Are(lent.element, true, false, false) && masks.asked == 0, name + ": the players' layer is kept");
+    Set(lent.element, true, true, true);
+    Expect(Are(lent.element, true, true, true), name + ": the three layers are kept");
+    Expect(masks.asked == 1, name + ": the mask is read when the Rink layer is asked for, output or none");
+    // The output that opens is given them, in one call, after it is told whether it is shown.
+    lent.Open();
+    Expect(
+        lent.controls->Calls() ==
+            (std::vector<std::string>{"visible 0 0", "layers 1 1 " + mask + " record '" + record + "'"}),
+        name + ": the output that opens is given the layers: " + Joined(lent.controls->Calls()));
+    Expect(masks.asked == 2, name + ": with the mask");
+    lent.controls->Clear();
+
+    // As the application applies a selection: the three set in one call, one call into the output.
+    Set(lent.element, true, false, false);
+    Expect(
+        lent.controls->Calls() == std::vector<std::string>{"layers 1 0 no mask record ''"},
+        name + ": the players' layer alone, in one call: " + Joined(lent.controls->Calls()));
+    Expect(masks.asked == 2, name + ": no mask is read for a selection without the Rink layer");
+    lent.controls->Clear();
+    Set(lent.element, false, true, true);
+    Expect(
+        lent.controls->Calls() == std::vector<std::string>{"layers 0 1 " + mask + " record '" + record + "'"},
+        name + ": Play and Rink: " + Joined(lent.controls->Calls()));
+    Expect(masks.asked == 3 && Are(lent.element, false, true, true), name + ": read back");
+    lent.controls->Clear();
+    // One property by itself is one call too.
+    g_object_set(lent.element, "show-rink-mask", FALSE, nullptr);
+    Expect(
+        lent.controls->Calls() == std::vector<std::string>{"layers 0 1 no mask record ''"},
+        name + ": the Rink layer off: " + Joined(lent.controls->Calls()));
+    lent.controls->Clear();
+    // The same selection again is given again: whoever sets it is answered by what the output takes.
+    Set(lent.element, false, true, false);
+    Expect(lent.controls->Calls().size() == 1, name + ": the same selection again is given again");
+    lent.controls->Clear();
+    // The drawing's layers, the element's name and its other properties reach no output.
+    g_object_set(lent.element, "player-drawing-layers", 3u, nullptr);
+    g_object_set(lent.element, "async-handling", FALSE, nullptr);
+    g_object_set(lent.element, "message-forward", FALSE, nullptr);
+    Expect(lent.controls->Calls().empty(), name + ": no other property is a layer");
+
+    // A mask that could not be read: the layer is on and has nothing to draw.
+    masks.has_image = false;
+    Set(lent.element, false, false, true);
+    Expect(
+        lent.controls->Calls() == std::vector<std::string>{"layers 0 0 no mask record ''"},
+        name + ": the Rink layer without a mask: " + Joined(lent.controls->Calls()));
+    Expect(Are(lent.element, false, false, true), name + ": and reads back as set");
+    masks.has_image = true;
+    lent.controls->Clear();
+
+    // An output that refuses: the layers read back as the output last took them, and the application, which
+    // reads them back, finds that they did not take.
+    Set(lent.element, true, false, false);
+    lent.controls->Clear();
+    lent.controls->layers = absl::FailedPreconditionError("Program branch has ended");
+    Set(lent.element, false, true, true);
+    Expect(Are(lent.element, true, false, false), name + ": layers the output refuses read back as the ones it draws");
+    Expect(lent.controls->Calls().size() == 1, name + ": the output was asked once");
+    lent.controls->layers = absl::OkStatus();
+    Set(lent.element, false, true, true);
+    Expect(Are(lent.element, false, true, true), name + ": and take once the output takes them");
+    (void)records.Take();
+  }
+  // Without a provider of the mask the Rink layer has none.
+  {
+    Lent bare(kProgram, &records);
+    bare.Open();
+    bare.controls->Clear();
+    Set(bare.element, false, false, true);
+    Expect(
+        bare.controls->Calls() == std::vector<std::string>{"layers 0 0 no mask record ''"},
+        "a channel that was given no mask draws none: " + Joined(bare.controls->Calls()));
+  }
+  // An output that opens with no layer set is asked for none.
+  {
+    Lent plain(kStitched, &records, &masks);
+    masks.asked = 0;
+    plain.Open();
+    Expect(
+        plain.controls->Calls() == std::vector<std::string>{"visible 0 0"},
+        "an output that opens without layers is given none: " + Joined(plain.controls->Calls()));
+    Expect(masks.asked == 0, "and no mask is read for it");
+  }
+  // A camera's picture has no layers: its flags are kept and read back, and reach no output.
+  {
+    masks.asked = 0;
+    Lent camera(Camera(0), &records, &masks);
+    Set(camera.element, true, true, true);
+    camera.Open();
+    Expect(
+        camera.controls->Calls() == std::vector<std::string>{"visible 0 0"},
+        "a camera's output is given no layers when it opens: " + Joined(camera.controls->Calls()));
+    camera.controls->Clear();
+    Set(camera.element, false, true, true);
+    Expect(camera.controls->Calls().empty() && Are(camera.element, false, true, true), "nor when they are set");
+    Expect(masks.asked == 0, "and no mask is read for a camera");
+  }
+  Expect(records.Take().empty(), "the layers say no record of the channel's");
+}
+
+void TestTheCaptureAndTheRest() {
+  Records records;
+  Lent program(kProgram, &records), stitched(kStitched, &records);
+  // Before an output is open.
+  const auto none = CapturePreviewChannel(program.element, 1024);
+  Expect(
+      !none.ok() && absl::IsNotFound(none.status()) &&
+          none.status().message() == "GPU preview has not presented a frame",
+      "a channel without an output has presented no frame: " + none.status().ToString());
+  Expect(HoldPreviewChannelPicture(program.element, 1) == GST_CLOCK_TIME_NONE, "nor is one held");
+  Expect(!PreviewChannelDrawn(program.element) && !PreviewChannelSize(program.element), "it has drawn nothing");
+  const auto windowless = SetPreviewChannelWindow(program.element, 77);
+  Expect(windowless.ok() && !*windowless, "a window given before an output is open is for its opener to name");
+  // A mute before an output is open is kept for it.
+  Expect(MutePreviewChannel(program.element, true).ok(), "a mute before an output is open is taken");
+  ShowPreviewChannelFromTheStart(program.element, 4);
+  program.Open();
+  Expect(
+      program.controls->Calls() == (std::vector<std::string>{"visible 1 0", "muted 1"}),
+      "the output that opens is shown and muted: " + Joined(program.controls->Calls()));
+  program.controls->Clear();
+  Expect(MutePreviewChannel(program.element, false).ok(), "the sound is heard again");
+  Expect(program.controls->Calls() == std::vector<std::string>{"muted 0"}, "the output is told");
+  program.controls->muted = absl::FailedPreconditionError("The Program branch has no recorded audio");
+  const absl::Status silent = MutePreviewChannel(program.element, true);
+  Expect(
+      !silent.ok() && silent.message() == "The Program branch has no recorded audio",
+      "an output that refuses a mute says why: " + silent.ToString());
+  program.controls->Clear();
+
+  // The window.
+  const auto given = SetPreviewChannelWindow(program.element, 0x1234567890abcdefULL);
+  Expect(given.ok() && *given, "an open output takes a window");
+  Expect(
+      program.controls->Calls() == std::vector<std::string>{"window 1311768467294899695"},
+      "whole: " + Joined(program.controls->Calls()));
+  program.controls->window = absl::UnavailableError("no such window");
+  const auto refused = SetPreviewChannelWindow(program.element, 5);
+  Expect(!refused.ok() && refused.status().message() == "no such window", "an output that refuses a window says why");
+  program.controls->Clear();
+
+  // The capture: the picture, and its identity where it is of the selection the channel shows.
+  hm::program::PreviewFrameCapture picture;
+  picture.rgba = {1, 2, 3, 4, 5, 6, 7, 8};
+  picture.width = 2;
+  picture.height = 1;
+  picture.time = 123456;
+  picture.current = true;
+  program.controls->capture = picture;
+  hm::preview::CaptureMetadata metadata{};
+  program.controls->metadata = metadata;
+  const auto captured = CapturePreviewChannel(program.element, 32u * 1024u * 1024u);
+  Expect(captured.ok(), "a capture: " + captured.status().ToString());
+  if (captured.ok()) {
+    Expect(
+        captured->rgba == std::vector<uint8_t>({1, 2, 3, 4, 5, 6, 7, 8}) && captured->width == 2 &&
+            captured->height == 1,
+        "the picture's bytes and size");
+    Expect(
+        captured->identified && captured->request == 4 && captured->time == 123456 && captured->metadata,
+        "a picture of the shown selection is identified by the request the channel is shown under");
+  }
+  Expect(program.controls->capture_bytes == 32u * 1024u * 1024u, "the bound is the caller's");
+  // An older picture, which the window goes on showing, has no identity.
+  picture.current = false;
+  program.controls->capture = picture;
+  const auto older = CapturePreviewChannel(program.element, 100);
+  Expect(
+      older.ok() && !older->identified && !older->metadata && older->request == 0 &&
+          older->time == GST_CLOCK_TIME_NONE && older->width == 2,
+      "a picture older than the selection has none");
+  picture.current = true;
+  picture.time = GST_CLOCK_TIME_NONE;
+  program.controls->capture = picture;
+  const auto timeless = CapturePreviewChannel(program.element, 100);
+  Expect(timeless.ok() && !timeless->identified, "nor has a picture without a time");
+  // Without the frame's metadata the identity stands alone.
+  picture.time = 9;
+  program.controls->capture = picture;
+  program.controls->metadata.reset();
+  const auto bare = CapturePreviewChannel(program.element, 100);
+  Expect(bare.ok() && bare->identified && bare->time == 9 && !bare->metadata, "an identity without metadata");
+  // Why there is no picture is the output's to say.
+  program.controls->capture = absl::NotFoundError("The preview is hidden");
+  const auto hidden = CapturePreviewChannel(program.element, 100);
+  Expect(
+      !hidden.ok() && absl::IsNotFound(hidden.status()) && hidden.status().message() == "The preview is hidden",
+      "the output's own words for no picture: " + hidden.status().ToString());
+  Expect(program.controls->captures == 5, "each capture asks the output once");
+  GstElement* other = gst_bin_new("other");
+  const auto foreign = CapturePreviewChannel(other, 100);
+  Expect(!foreign.ok() && absl::IsInvalidArgument(foreign.status()), "an element that is no channel is refused");
+  Expect(!MutePreviewChannel(other, true).ok(), "for a mute");
+  Expect(!SetPreviewChannelWindow(other, 1).ok(), "for a window");
+  Expect(HoldPreviewChannelPicture(other, 1) == GST_CLOCK_TIME_NONE, "it holds no picture");
+  Expect(!LookAtPreviewChannel(other) && !PreviewChannelDrawn(other) && !PreviewChannelSize(other), "it owes nothing");
+  const auto unpaused = PausePreviewChannel(other, true);
+  Expect(unpaused.ok() && !*unpaused, "and has nothing to pause");
+  Expect(!PreviewChannelPictures(other), "it has no pictures to be told of");
+  LendPreviewOutput(other, program.output.get());
+  Expect(!PreviewChannelRoute(other).drain, "and has no route");
+  gst_object_unref(gst_object_ref_sink(other));
+
+  // The hold: the time of the paused window's picture, under the request the channel is shown under.
+  program.controls->paused_picture = 777;
+  Expect(HoldPreviewChannelPicture(program.element, 4) == 777, "the picture a paused window shows");
+  Expect(HoldPreviewChannelPicture(program.element, 5) == GST_CLOCK_TIME_NONE, "under another request: none");
+  Expect(
+      HoldPreviewChannelPicture(program.element, std::nullopt) == GST_CLOCK_TIME_NONE,
+      "without a request nothing is held");
+  Expect(program.controls->holds == 1, "the output is asked for the one hold that is its channel's");
+  stitched.Open();
+  stitched.controls->paused_picture = 5;
+  Expect(HoldPreviewChannelPicture(stitched.element, 0) == GST_CLOCK_TIME_NONE, "a hidden channel holds none");
+  Expect(stitched.controls->holds == 0, "and its output is not asked");
+
+  // The process's pause is not the channel's for an output another lends it.
+  const auto lender = PausePreviewChannel(program.element, true);
+  Expect(lender.ok() && !*lender && program.controls->Calls().empty(), "Program's output is its lender's to pause");
+
+  // What the window had drawn stays with the channel when the output goes; a selection that waited for one
+  // of the last pictures is answered where the stream ended in order.
+  RouteOwner owner;
+  owner.register_route("program", PreviewChannelRoute(program.element));
+  owner.select_current("program", 9, {});
+  program.controls->ready = false;
+  Expect(LookAtPreviewChannel(program.element), "an answer is owed at the end");
+  program.controls->drawn = PreviewDraws{12, 3, 11};
+  program.controls->ready = true;
+  StandIn* lent = program.output.get();
+  StandIn stranger(std::make_shared<Controls>());
+  TakeBackPreviewOutput(program.element, &stranger, true);
+  Expect(!PreviewChannelDrawn(program.element), "an output the channel was not lent is not taken back");
+  TakeBackPreviewOutput(program.element, lent, true);
+  program.output.reset();
+  const auto drawn = PreviewChannelDrawn(program.element);
+  Expect(drawn && drawn->pictures == 12 && drawn->cleared == 3 && drawn->different == 11, "what the window had drawn");
+  Expect(
+      records.Take() == std::vector<std::string>{Ready("program", 9, "1192x670")},
+      "the selection that waited is answered from what held at the end");
+  Expect(!LookAtPreviewChannel(program.element), "nothing is owed after it");
+  const auto after = CapturePreviewChannel(program.element, 100);
+  Expect(!after.ok() && absl::IsNotFound(after.status()), "a channel whose output has gone presents nothing");
+  // An output taken back without its stream's end answers nothing that was owed.
+  owner.register_route("stitched", PreviewChannelRoute(stitched.element));
+  owner.select_current("stitched", 10, {});
+  (void)records.Take();
+  stitched.controls->ready = true;
+  stitched.controls->drawn = PreviewDraws{1, 2, 1};
+  TakeBackPreviewOutput(stitched.element, stitched.output.get(), false);
+  stitched.output.reset();
+  Expect(records.Take().empty(), "an output that did not end in order answers nothing at its end");
+  const auto partial = PreviewChannelDrawn(stitched.element);
+  Expect(partial && partial->pictures == 1 && partial->cleared == 2, "what it had drawn is kept all the same");
+  owner.forget_routes();
+}
+
+// How often a context's sources were dispatched in so many milliseconds.
+void Turn(GMainContext* context, int milliseconds) {
+  const gint64 until = g_get_monotonic_time() + gint64{milliseconds} * 1000;
+  while (g_get_monotonic_time() < until) {
+    g_main_context_iteration(context, FALSE);
+    g_usleep(1000);
+  }
+}
+
+void TestTheWatch() {
+  Records records;
+  GMainContext* context = g_main_context_new();
+  {
+    Lent program(kProgram, &records), stitched(kStitched, &records);
+    program.Open();
+    stitched.Open();
+    RouteOwner owner;
+    owner.register_route("program", PreviewChannelRoute(program.element));
+    owner.register_route("stitched", PreviewChannelRoute(stitched.element));
+    PreviewWatch watch(context, 5);
+    Expect(!watch.Standing(), "a watch with no channel does not stand");
+    watch.Add(program.element);
+    watch.Add(stitched.element);
+    Turn(context, 30);
+    Expect(!watch.Standing() && program.controls->readies == 0, "nor while no channel owes an answer");
+
+    // A selection arms its channel: the timeout stands and looks, turn after turn.
+    owner.select_current("program", 2, {});
+    Expect(watch.Standing(), "the timeout stands once an answer is owed");
+    Turn(context, 60);
+    Expect(program.controls->readies >= 3, "it looks turn after turn: " + std::to_string(program.controls->readies));
+    Expect(stitched.controls->readies == 0, "at the channel that owes, not at the one that does not");
+    Expect(watch.Standing() && records.Take().empty(), "and stands while the answer is owed");
+    // The answer is given: the timeout goes.
+    program.controls->ready = true;
+    Expect(
+        Until([&] {
+          g_main_context_iteration(context, FALSE);
+          return !watch.Standing();
+        }),
+        "the timeout is gone once nothing is owed");
+    Expect(records.Take() == std::vector<std::string>{Ready("program", 2, "1192x670")}, "the answer was the watch's");
+    const int asked = program.controls->readies;
+    Turn(context, 40);
+    Expect(program.controls->readies == asked, "a watch that does not stand looks no more");
+
+    // Two channels in turn: it stands until the last answer.
+    program.controls->ready = false;
+    owner.select_current("stitched", 3, {});
+    Expect(watch.Standing(), "it stands again for the next selection");
+    owner.select_current("program", 4, {});
+    stitched.controls->ready = true;
+    Turn(context, 40);
+    Expect(watch.Standing(), "it stands while Program owes");
+    program.controls->ready = true;
+    Expect(
+        Until([&] {
+          g_main_context_iteration(context, FALSE);
+          return !watch.Standing();
+        }),
+        "and goes with Program's answer");
+    (void)records.Take();
+
+    // The routes are forgotten while an answer is owed: the timeout is gone, and no channel tells the watch
+    // any more.
+    program.controls->ready = false;
+    owner.select_current("program", 5, {});
+    Expect(watch.Standing(), "an answer is owed");
+    watch.Forget();
+    Expect(!watch.Standing(), "the timeout is gone when the routes are forgotten");
+    const int before = program.controls->readies;
+    Turn(context, 40);
+    Expect(program.controls->readies == before, "and no look follows");
+    owner.select_current("program", 6, {});
+    Expect(!watch.Standing(), "a channel the watch forgot does not arm it");
+    // Given the channel again while its answer is owed, the watch stands at once.
+    watch.Add(program.element);
+    Expect(watch.Standing(), "an answer owed before the watch had the channel");
+    program.controls->ready = true;
+    Expect(
+        Until([&] {
+          g_main_context_iteration(context, FALSE);
+          return !watch.Standing();
+        }),
+        "is given by it");
+    Expect(records.Take() == std::vector<std::string>{Ready("program", 6, "1192x670")}, "under its request");
+    // An element that is no channel is not watched.
+    GstElement* other = gst_bin_new("other");
+    watch.Add(other);
+    Expect(!watch.Standing(), "a watch does not stand for an element that is no channel");
+    gst_object_unref(gst_object_ref_sink(other));
+
+    // A watch that goes while it stands takes its timeout with it.
+    program.controls->ready = false;
+    {
+      PreviewWatch brief(context, 5);
+      brief.Add(stitched.element);
+      stitched.controls->ready = false;
+      owner.select_current("stitched", 7, {});
+      Expect(brief.Standing(), "a second watch stands for its channel");
+    }
+    const int stitched_before = stitched.controls->readies;
+    Turn(context, 40);
+    Expect(stitched.controls->readies == stitched_before, "a watch that is gone looks no more");
+    owner.select_current("stitched", 8, {});
+    Expect(stitched.controls->readies == stitched_before, "and its channel arms nothing");
+    owner.forget_routes();
+  }
+  // Nothing of a watch is left on the context.
+  Expect(!g_main_context_pending(context), "no source is left on the context");
+  g_main_context_unref(context);
+}
+
+// A pipeline of the test's own around one whole channel: a source of the test's pictures and the channel.
+struct Graph {
+  Records records;
+  Masks masks;
+  std::shared_ptr<Controls> controls = std::make_shared<Controls>();
+  // What the opener answers: an output of the test's, or this failure.
+  absl::Status cannot_open;
+  bool opens_none = false;
+  std::atomic<int> opened{0};
+  std::string opened_caps;
+  GstElement* pipeline = nullptr;
+  GstElement* source = nullptr;
+  GstElement* channel = nullptr;
+  GstBus* bus = nullptr;
+  uint64_t pushed = 0;
+
+  explicit Graph(const PreviewChannelName& name = kStitched) {
+    PreviewChannelParts parts;
+    parts.channel = name;
+    parts.pending_events = 10;
+    parts.say = records.Say();
+    parts.rink_mask = masks.Provider();
+    parts.frames = [](GstPad** src) {
+      GstElement* identity = gst_element_factory_make("identity", nullptr);
+      *src = gst_element_get_static_pad(identity, "src");
+      return identity;
+    };
+    parts.open = [this](const GstCaps* caps, GstElement* handoff, PreviewPictureTaken taken)
+        -> absl::StatusOr<std::unique_ptr<PreviewOutput>> {
+      ++opened;
+      gchar* text = gst_caps_to_string(caps);
+      opened_caps = text;
+      g_free(text);
+      if (!cannot_open.ok())
+        return cannot_open;
+      if (opens_none)
+        return std::unique_ptr<PreviewOutput>();
+      return std::unique_ptr<PreviewOutput>(std::make_unique<StandIn>(controls, handoff, std::move(taken)));
+    };
+    pipeline = gst_pipeline_new("graph");
+    source = gst_element_factory_make("appsrc", "pictures");
+    channel = MakePreviewChannel(std::move(parts));
+    GstCaps* caps = gst_caps_from_string("video/x-raw(memory:NVMM),format=RGBA,width=64,height=36,framerate=30/1");
+    g_object_set(source, "caps", caps, "format", GST_FORMAT_TIME, nullptr);
+    gst_caps_unref(caps);
+    gst_bin_add_many(GST_BIN(pipeline), source, channel, nullptr);
+    Expect(gst_element_link(source, channel), "the test's source is linked to the channel");
+    bus = gst_element_get_bus(pipeline);
+  }
+  ~Graph() {
+    gst_element_set_state(pipeline, GST_STATE_NULL);
+    gst_object_unref(bus);
+    gst_object_unref(pipeline);
+  }
+  void Play() {
+    gst_element_set_state(pipeline, GST_STATE_PLAYING);
+  }
+  void Push(int pictures = 1) {
+    for (int at = 0; at < pictures; ++at) {
+      GstBuffer* buffer = gst_buffer_new_allocate(nullptr, 16, nullptr);
+      GST_BUFFER_PTS(buffer) = 1000 + pushed * 100;
+      GST_BUFFER_DURATION(buffer) = 100;
+      ++pushed;
+      gst_app_src_push_buffer(GST_APP_SRC(source), buffer);
+    }
+  }
+  void End() {
+    gst_app_src_end_of_stream(GST_APP_SRC(source));
+  }
+  // The next message of this kind, or nothing within the time.
+  std::string Message(GstMessageType type, int milliseconds = 5000, std::string* from = nullptr) {
+    GstMessage* message = gst_bus_timed_pop_filtered(bus, guint64(milliseconds) * GST_MSECOND, type);
+    if (!message)
+      return "";
+    std::string text = GST_MESSAGE_TYPE_NAME(message);
+    if (from)
+      *from = GST_MESSAGE_SRC(message) ? GST_OBJECT_NAME(GST_MESSAGE_SRC(message)) : "";
+    if (type == GST_MESSAGE_ERROR) {
+      GError* error = nullptr;
+      gst_message_parse_error(message, &error, nullptr);
+      text = error ? error->message : "";
+      g_clear_error(&error);
+    }
+    gst_message_unref(message);
+    return text;
+  }
+};
+
+// A whole channel: its output opens at the first picture and is given what the channel was asked for; it
+// takes every picture; the stream's end lets it finish when the element goes down.
+void TestAWholeChannel() {
+  Graph graph;
+  RouteOwner owner;
+  owner.initialize_selection("stitched", 1);
+  owner.register_route("stitched", PreviewChannelRoute(graph.channel));
+  ShowPreviewChannelFromTheStart(graph.channel, 1);
+  owner.reconcile_selection();
+  Set(graph.channel, true, false, true);
+  graph.Play();
+  Expect(owner.select_current("stitched", 2, {}).reason == "GPU preview branch re-armed", "the first selection");
+  g_usleep(100000);
+  Expect(graph.opened == 0, "no output opens before a picture comes");
+  graph.Push();
+  Expect(Until([&] { return graph.controls->pictures == 1; }), "the first picture is taken by the output");
+  Expect(graph.opened == 1, "the first picture opened the output, once");
+  Expect(
+      graph.opened_caps.find("width=(int)64") != std::string::npos &&
+          graph.opened_caps.find("memory:NVMM") != std::string::npos,
+      "the opener is given the picture's caps: " + graph.opened_caps);
+  const std::string mask = "mask /games/g/_hockeymon/rink_mask_0.png of generation-7/authorization-3";
+  const std::string record = "HSTREAM_PREVIEW_OVERLAY channel=stitched rink-mask=/games/g/_hockeymon/rink_mask_0.png";
+  Expect(
+      graph.controls->Calls() ==
+          (std::vector<std::string>{"visible 1 0", "layers 1 0 " + mask + " record '" + record + "'"}),
+      "the output that opens is given what the channel was asked for: " + Joined(graph.controls->Calls()));
+  graph.controls->Clear();
+  graph.Push(4);
+  Expect(Until([&] { return graph.controls->pictures == 5; }), "every picture is taken");
+  Expect(graph.opened == 1, "and opens nothing more");
+  // The answer, from a look; then a selection counts from the channel's next picture.
+  Expect(LookAtPreviewChannel(graph.channel), "the answer is owed while the window has not drawn");
+  graph.controls->ready = true;
+  Expect(!LookAtPreviewChannel(graph.channel), "and is given");
+  Expect(graph.records.Take() == std::vector<std::string>{Ready("stitched", 2, "1192x670")}, "ready under 2");
+  Expect(owner.select_current("stitched", 3, {}).reason == "GPU preview branch re-armed", "asked for again");
+  Expect(
+      graph.controls->Calls() == std::vector<std::string>{"visible 1 401"},
+      "from the picture after the five it took: " + Joined(graph.controls->Calls()));
+  graph.controls->Clear();
+  graph.controls->ready = false;
+  // The stream ends in order: the element's end reaches the pipeline, and going down the output is let
+  // finish, not given up; what it drew is kept and the selection that waited is answered.
+  graph.End();
+  Expect(graph.Message(GST_MESSAGE_EOS) == "eos", "the stream's end reaches the pipeline");
+  graph.controls->drawn = PreviewDraws{5, 0, 5};
+  graph.controls->ready = true;
+  gst_element_set_state(graph.pipeline, GST_STATE_NULL);
+  Expect(
+      graph.controls->Calls() == std::vector<std::string>{"finish"},
+      "going down after its end the output is let finish: " + Joined(graph.controls->Calls()));
+  Expect(graph.controls->finished && graph.controls->destroyed, "and has gone when the element is down");
+  const auto drawn = PreviewChannelDrawn(graph.channel);
+  Expect(drawn && drawn->pictures == 5 && drawn->different == 5, "what it drew is kept");
+  Expect(
+      graph.records.Take() == std::vector<std::string>{Ready("stitched", 3, "1192x670")},
+      "the selection that waited for one of the last pictures is answered");
+  // An element that has run is not started again.
+  Expect(
+      gst_element_set_state(graph.pipeline, GST_STATE_PAUSED) == GST_STATE_CHANGE_FAILURE,
+      "a channel that has gone down is not started again");
+  Expect(
+      graph.Message(GST_MESSAGE_ERROR, 1000) ==
+          "This preview channel has run: a pipeline makes its channels again for another run",
+      "and says why");
+  owner.forget_routes();
+}
+
+// A pipeline taken down with no end: the output is given up, and what it had drawn is kept.
+void TestGoingDownWithoutAnEnd() {
+  Graph graph(Camera(0));
+  Expect(std::string(GST_OBJECT_NAME(graph.channel)) == "source0_gpu_preview_sink", "the left camera's channel");
+  graph.Play();
+  graph.Push(3);
+  Expect(Until([&] { return graph.controls->pictures == 3; }), "three pictures are taken");
+  Expect(
+      graph.controls->Calls() == std::vector<std::string>{"visible 0 0"},
+      "a channel nobody selected opens hidden: " + Joined(graph.controls->Calls()));
+  graph.controls->Clear();
+  graph.controls->drawn = PreviewDraws{0, 2, 0};
+  gst_element_set_state(graph.pipeline, GST_STATE_NULL);
+  Expect(
+      graph.controls->Calls() == std::vector<std::string>{"cancel"},
+      "going down without its end the output is given up: " + Joined(graph.controls->Calls()));
+  Expect(!graph.controls->finished && graph.controls->destroyed, "it is not waited for, and has gone");
+  const auto drawn = PreviewChannelDrawn(graph.channel);
+  Expect(drawn && drawn->pictures == 0 && drawn->cleared == 2, "what its window had drawn is kept");
+  Expect(graph.records.Take().empty(), "and nothing is said");
+}
+
+// A channel that never had a picture goes down with nothing to end.
+void TestGoingDownBeforeAPicture() {
+  Graph graph;
+  graph.Play();
+  g_usleep(50000);
+  gst_element_set_state(graph.pipeline, GST_STATE_NULL);
+  Expect(graph.opened == 0 && graph.controls->Calls().empty(), "no output was opened or ended");
+  Expect(!PreviewChannelDrawn(graph.channel), "and it has drawn nothing");
+}
+
+// An output that cannot be opened: an error of the element, which the application takes for a preview's
+// own; the branch goes on taking pictures and ends with its stream; the channel has failed.
+void TestAnOutputThatCannotBeOpened(bool none) {
+  Graph graph;
+  if (none)
+    graph.opens_none = true;
+  else
+    graph.cannot_open = absl::UnavailableError("no display");
+  const std::string why = none ? "its opener made none" : "no display";
+  RouteOwner owner;
+  owner.initialize_selection("stitched", 1);
+  owner.register_route("stitched", PreviewChannelRoute(graph.channel));
+  ShowPreviewChannelFromTheStart(graph.channel, 1);
+  graph.Play();
+  graph.Push(6);
+  std::string from;
+  Expect(
+      graph.Message(GST_MESSAGE_ERROR, 5000, &from) == "The preview of stitched could not be opened: " + why,
+      "the element says that its output could not be opened");
+  Expect(from == "stitched_gpu_preview_sink", "under the name a preview's own error has: " + from);
+  Expect(graph.opened == 1, "the opener was asked once");
+  // An error ends a pipeline's wait for its sinks: an application whose graph plays goes on playing.
+  graph.Play();
+  // The branch holds nobody up: its pictures are taken and dropped, and its end reaches the pipeline.
+  graph.Push(20);
+  graph.End();
+  Expect(graph.Message(GST_MESSAGE_EOS) == "eos", "the stream's end still reaches the pipeline");
+  Expect(graph.opened == 1, "and no second opening was tried");
+  // The channel has failed: said once where it is shown, and its route is not active.
+  Expect(!LookAtPreviewChannel(graph.channel), "a failed channel owes nothing");
+  Expect(
+      graph.records.Take() ==
+          std::vector<std::string>{Failed("stitched", 1, "The preview of stitched could not be opened: " + why)},
+      "the failure is said under the request the channel is shown under");
+  Expect(!LookAtPreviewChannel(graph.channel) && graph.records.Take().empty(), "once");
+  Expect(
+      owner.select_current("stitched", 2, {}).status == RouteOwner::Status::kFailed,
+      "asked for again, the channel has failed");
+  const auto captured = CapturePreviewChannel(graph.channel, 100);
+  Expect(
+      !captured.ok() && captured.status().message().find("The preview has failed") == 0,
+      "a capture of it says that the preview has failed: " + captured.status().ToString());
+  gst_element_set_state(graph.pipeline, GST_STATE_NULL);
+  const auto drawn = PreviewChannelDrawn(graph.channel);
+  Expect(drawn && drawn->pictures == 0 && drawn->cleared == 0, "it drew nothing");
+  owner.forget_routes();
+}
+
+// A paused process: no output opens until the resume; an open one is paused behind its picture.
+void TestAPausedProcess() {
+  {
+    Graph graph;
+    graph.Play();
+    const auto before = PausePreviewChannel(graph.channel, true);
+    Expect(before.ok() && *before, "a pause before any output is made, and a resume is owed");
+    graph.Push();
+    g_usleep(300000);
+    Expect(graph.opened == 0, "no output opens while the process is paused");
+    const auto resumed = PausePreviewChannel(graph.channel, false);
+    Expect(resumed.ok() && *resumed, "the resume");
+    Expect(
+        Until([&] { return graph.controls->pictures == 1; }), "the picture that waited opens the output and goes on");
+    Expect(
+        graph.controls->Calls() == std::vector<std::string>{"visible 0 0"},
+        "an output that opened after the resume was not paused: " + Joined(graph.controls->Calls()));
+    graph.controls->Clear();
+    // An open output is paused, and resumed.
+    const auto paused = PausePreviewChannel(graph.channel, true);
+    Expect(paused.ok() && *paused, "a pause with an open output");
+    Expect(graph.controls->Calls() == std::vector<std::string>{"paused 1"}, "the output is paused");
+    const auto again = PausePreviewChannel(graph.channel, false);
+    Expect(again.ok() && *again, "its resume");
+    Expect(
+        graph.controls->Calls() == (std::vector<std::string>{"paused 1", "paused 0"}),
+        "the output goes on: " + Joined(graph.controls->Calls()));
+    graph.controls->Clear();
+    // A resume without a pause asks the output nothing.
+    (void)PausePreviewChannel(graph.channel, false);
+    Expect(graph.controls->Calls().empty(), "a resume without a pause asks the output nothing");
+    // An output that had nothing to pause is not resumed.
+    graph.controls->paused = false;
+    (void)PausePreviewChannel(graph.channel, true);
+    (void)PausePreviewChannel(graph.channel, false);
+    Expect(
+        graph.controls->Calls() == std::vector<std::string>{"paused 1"},
+        "an output with nothing to pause is not resumed: " + Joined(graph.controls->Calls()));
+    graph.controls->Clear();
+    // One that cannot be paused: its own status, and no output is held back from opening for it.
+    graph.controls->paused = absl::InternalError("the window");
+    const auto broken = PausePreviewChannel(graph.channel, true);
+    Expect(!broken.ok() && broken.status().message() == "the window", "an output that cannot be paused says why");
+    graph.controls->paused = true;
+    graph.controls->Clear();
+    // Going down while its output is paused: the output cannot finish, and is given up.
+    (void)PausePreviewChannel(graph.channel, true);
+    graph.End();
+    g_usleep(100000);
+    graph.controls->Clear();
+    gst_element_set_state(graph.pipeline, GST_STATE_NULL);
+    Expect(
+        graph.controls->Calls() == std::vector<std::string>{"cancel"},
+        "a paused output is given up going down: " + Joined(graph.controls->Calls()));
+    const auto gone = PausePreviewChannel(graph.channel, true);
+    Expect(gone.ok() && !*gone, "a channel that has gone down has nothing to pause");
+    const auto back = PausePreviewChannel(graph.channel, false);
+    Expect(back.ok() && !*back, "nor to resume");
+  }
+  {
+    // Going down while a first picture waits for the resume: the picture waits no longer.
+    Graph graph;
+    graph.Play();
+    (void)PausePreviewChannel(graph.channel, true);
+    graph.Push();
+    g_usleep(200000);
+    gst_element_set_state(graph.pipeline, GST_STATE_NULL);
+    Expect(graph.opened == 0, "going down while paused before the first picture opens nothing");
+  }
+}
+} // namespace
+
+int main(int argc, char** argv) {
+  gst_init(&argc, &argv);
+  TestTheClass();
+  TestTheRoutes();
+  TestTheLayers();
+  TestTheCaptureAndTheRest();
+  TestTheWatch();
+  TestAWholeChannel();
+  TestGoingDownWithoutAnEnd();
+  TestGoingDownBeforeAPicture();
+  TestAnOutputThatCannotBeOpened(false);
+  TestAnOutputThatCannotBeOpened(true);
+  TestAPausedProcess();
+  std::cout << checks << " checks, " << failures << " failed" << std::endl;
+  return failures ? 1 : 0;
+}

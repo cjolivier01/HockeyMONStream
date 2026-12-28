@@ -1,0 +1,1138 @@
+// One channel of the preview of the one application on AMD (PreviewChannel.h).
+// docs/gpu-backend-one-application-plan.md, unit 28.
+#include "src/apps/hstream-cli/amd_sides/PreviewChannel.h"
+
+#include <atomic>
+#include <condition_variable>
+#include <cstdio>
+#include <system_error>
+#include <thread>
+
+#include "hstream/src/apps/apps-common/HStreamBatchDemux.h"
+#include "hstream/src/libs/program/ProgramHandoffSink.h"
+
+namespace hm::application::amd {
+namespace {
+enum Property { kPlayers = 1, kPlay, kRink, kDrawing };
+
+// The three layers a preview draws over its picture.
+struct Layers {
+  bool players = false, play = false, rink = false;
+};
+
+// What stands behind a channel whose output could not be opened: it takes the branch's pictures as an
+// output does, on a thread of its own, and drops them, so that the branch holds nobody up and ends with its
+// stream. It shows nothing, and answers every question as an output that has failed.
+class Dropping final : public PreviewOutput {
+ public:
+  // Nothing where the thread cannot be made.
+  static std::unique_ptr<PreviewOutput> Make(GstElement* handoff, absl::Status why) {
+    auto dropping = std::unique_ptr<Dropping>(new Dropping(handoff, std::move(why)));
+    try {
+      dropping->thread_ = std::thread([made = dropping.get()] { made->Run(); });
+    } catch (const std::system_error&) {
+      return nullptr;
+    }
+    return dropping;
+  }
+  ~Dropping() override {
+    Cancel();
+    if (thread_.joinable())
+      thread_.join();
+    gst_object_unref(handoff_);
+  }
+
+  std::pair<int, int> Size() const override {
+    return {0, 0};
+  }
+  absl::Status SetVisible(bool, GstClockTime) override {
+    return Refusal();
+  }
+  absl::StatusOr<bool> Ready() override {
+    return false;
+  }
+  absl::Status Failure() override {
+    return why_;
+  }
+  absl::Status SetLayers(bool, bool, const PreviewRinkMask*, const std::string&) override {
+    return Refusal();
+  }
+  absl::StatusOr<hm::program::PreviewFrameCapture> Capture(
+      size_t,
+      std::optional<hm::preview::CaptureMetadata>* metadata) override {
+    if (metadata)
+      metadata->reset();
+    return Refusal();
+  }
+  absl::Status SetMuted(bool) override {
+    return Refusal();
+  }
+  absl::Status SetWindow(uintptr_t) override {
+    return Refusal();
+  }
+  // It has no clock of its own: there is nothing to pause.
+  absl::StatusOr<bool> SetPaused(bool) override {
+    return false;
+  }
+  GstClockTime PausedPicture() override {
+    return GST_CLOCK_TIME_NONE;
+  }
+  absl::StatusOr<PreviewDraws> Drawn() override {
+    return PreviewDraws{};
+  }
+  absl::Status Finish() override {
+    if (thread_.joinable())
+      thread_.join();
+    return absl::OkStatus();
+  }
+  void Cancel() override {
+    if (cancelled_.exchange(true))
+      return;
+    hm::program::EndProgramHandoff(handoff_, GST_FLOW_FLUSHING);
+  }
+
+ private:
+  Dropping(GstElement* handoff, absl::Status why)
+      : handoff_(GST_ELEMENT(gst_object_ref(handoff))), why_(std::move(why)) {}
+
+  absl::Status Refusal() const {
+    return absl::FailedPreconditionError("The preview has failed: " + std::string(why_.message()));
+  }
+
+  void Run() {
+    for (;;) {
+      GstMiniObject* item = nullptr;
+      const GstFlowReturn flow = hm::program::WaitProgramHandoff(handoff_, &item);
+      const bool end = item && GST_IS_EVENT(item) && GST_EVENT_TYPE(GST_EVENT_CAST(item)) == GST_EVENT_EOS;
+      if (item)
+        gst_mini_object_unref(item);
+      if (end) {
+        // The stream's end, in order: the element takes nothing more.
+        hm::program::EndProgramHandoff(handoff_, GST_FLOW_EOS);
+        return;
+      }
+      // Given up, or the element itself has ended what it hands over.
+      if (!item && (flow != GST_FLOW_FLUSHING || cancelled_.load()))
+        return;
+    }
+  }
+
+  GstElement* const handoff_;
+  const absl::Status why_;
+  std::atomic<bool> cancelled_{false};
+  std::thread thread_;
+};
+
+// What a channel keeps besides its element's children.
+class Channel {
+ public:
+  explicit Channel(GstElement* element) : element_(element) {}
+  ~Channel() {
+    GiveUp();
+    Retire();
+  }
+
+  // While the element is made, before anything flows.
+  void Set(PreviewChannelParts parts) {
+    parts_ = std::move(parts);
+    name_ = PreviewChannelText(parts_.channel);
+  }
+  void SetHandoff(GstElement* handoff) {
+    handoff_ = handoff;
+  }
+  const PreviewChannelParts& parts() const {
+    return parts_;
+  }
+  bool program() const {
+    return parts_.channel.picture == PreviewPicture::kProgram;
+  }
+
+  // The properties, as the application sets and reads them.
+  void SetLayer(Property layer, bool on) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    (layer == kPlayers ? wanted_.players : layer == kPlay ? wanted_.play : wanted_.rink) = on;
+  }
+  bool Layer(Property layer) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return layer == kPlayers ? wanted_.players : layer == kPlay ? wanted_.play : wanted_.rink;
+  }
+  void SetDrawing(guint layers) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    drawing_ = layers;
+  }
+  guint Drawing() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return drawing_;
+  }
+
+  // The layers were set: the output draws them from its next picture on. One it refuses them is put back
+  // to what the output draws, so that whoever set them reads that they did not take.
+  void ApplyLayers() {
+    std::lock_guard<std::mutex> calls(calls_);
+    Layers layers, before;
+    PreviewOutput* output;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      layers = wanted_;
+      before = applied_;
+      output = output_;
+    }
+    // A camera's picture has no layers: its flags are kept and read back, and that is all.
+    if (parts_.channel.picture == PreviewPicture::kCamera)
+      return;
+    // The mask is read where the layer is asked for, on the thread that asks: an output that opens later
+    // finds it read.
+    const PreviewRinkMask mask = layers.rink && parts_.rink_mask ? parts_.rink_mask() : PreviewRinkMask{};
+    if (!output)
+      return;
+    const absl::Status drawn = Draw(output, layers, mask);
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (drawn.ok())
+      applied_ = layers;
+    else
+      wanted_ = before;
+  }
+
+  // The route's callables.
+  bool Show(bool visible) {
+    std::lock_guard<std::mutex> calls(calls_);
+    PreviewOutput* output;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      shown_ = visible;
+      if (!visible)
+        owed_ = false;
+      if (failed_)
+        return false;
+      output = output_;
+    }
+    // Nothing is open yet: the output that opens is told.
+    return !output || output->SetVisible(visible, NextPicture()).ok();
+  }
+  void Drain(bool open) {
+    const bool done = Show(open);
+    if (!open)
+      return;
+    std::lock_guard<std::mutex> lock(mutex_);
+    shown_took_ = done;
+  }
+  bool Active() {
+    std::lock_guard<std::mutex> calls(calls_);
+    PreviewOutput* output;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      if (failed_ || !shown_ || !shown_took_)
+        return false;
+      output = output_;
+    }
+    return !output || output->Failure().ok();
+  }
+  void Arm(uint64_t request) {
+    std::function<void()> tell;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      request_ = request;
+      owed_ = true;
+      tell = armed_;
+    }
+    if (tell)
+      tell();
+  }
+  bool Rearm(uint64_t request) {
+    if (!Show(true))
+      return false;
+    Arm(request);
+    return true;
+  }
+  bool Quiesce(uint64_t request) {
+    Say("HSTREAM_PREVIEW channel=" + name_ + " status=deactivated generation=" + std::to_string(request) +
+        " message=GPU preview hidden and idle\n");
+    return true;
+  }
+
+  void ShowFromTheStart(uint64_t request) {
+    std::lock_guard<std::mutex> calls(calls_);
+    PreviewOutput* output;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      shown_ = true;
+      shown_took_ = true;
+      request_ = request;
+      owed_ = false;
+      output = output_;
+    }
+    if (output && !output->SetVisible(true, NextPicture()).ok()) {
+      std::lock_guard<std::mutex> lock(mutex_);
+      shown_took_ = false;
+    }
+  }
+
+  // One look (LookAtPreviewChannel).
+  bool Look() {
+    std::lock_guard<std::mutex> calls(calls_);
+    return LookWithTheCalls();
+  }
+
+  absl::StatusOr<PreviewChannelCapture> Capture(size_t maximum_bytes) {
+    std::lock_guard<std::mutex> calls(calls_);
+    PreviewOutput* output;
+    uint64_t request;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      output = output_;
+      request = request_;
+    }
+    if (!output)
+      return absl::NotFoundError("GPU preview has not presented a frame");
+    std::optional<hm::preview::CaptureMetadata> metadata;
+    auto captured = output->Capture(maximum_bytes, &metadata);
+    if (!captured.ok())
+      return captured.status();
+    PreviewChannelCapture picture;
+    picture.rgba = std::move(captured->rgba);
+    picture.width = captured->width;
+    picture.height = captured->height;
+    // A window goes on showing the picture it held until a newer one comes: that older picture has no
+    // identity under the request the channel is shown under now.
+    if (captured->current && GST_CLOCK_TIME_IS_VALID(captured->time)) {
+      picture.identified = true;
+      picture.request = request;
+      picture.time = captured->time;
+      picture.metadata = std::move(metadata);
+    }
+    return picture;
+  }
+
+  GstClockTime Hold(std::optional<uint64_t> request) {
+    if (!request)
+      return GST_CLOCK_TIME_NONE;
+    std::lock_guard<std::mutex> calls(calls_);
+    PreviewOutput* output;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      if (!shown_ || request_ != *request)
+        return GST_CLOCK_TIME_NONE;
+      output = output_;
+    }
+    return output ? output->PausedPicture() : GST_CLOCK_TIME_NONE;
+  }
+
+  absl::Status Mute(bool muted) {
+    std::lock_guard<std::mutex> calls(calls_);
+    PreviewOutput* output;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      muted_ = muted;
+      output = output_;
+    }
+    return output ? output->SetMuted(muted) : absl::OkStatus();
+  }
+
+  absl::StatusOr<bool> SetWindow(uintptr_t window) {
+    std::lock_guard<std::mutex> calls(calls_);
+    PreviewOutput* output;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      output = output_;
+    }
+    if (!output)
+      return false;
+    const absl::Status given = output->SetWindow(window);
+    if (!given.ok())
+      return given;
+    return true;
+  }
+
+  absl::StatusOr<bool> Pause(bool paused) {
+    // The output of Program's channel is its lender's to pause.
+    if (program())
+      return false;
+    if (!paused) {
+      bool resume;
+      {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (stopped_)
+          return false;
+        process_paused_ = false;
+        resume = std::exchange(output_paused_, false);
+      }
+      changed_.notify_all();
+      if (resume) {
+        std::lock_guard<std::mutex> calls(calls_);
+        if (PreviewOutput* output = Output()) {
+          const absl::StatusOr<bool> resumed = output->SetPaused(false);
+          if (!resumed.ok())
+            return resumed.status();
+        }
+      }
+      return true;
+    }
+    {
+      // No output opens from here until the resume. An opening that is under way is waited for: it has
+      // deadlines of its own.
+      std::unique_lock<std::mutex> lock(mutex_);
+      if (stopped_)
+        return false;
+      process_paused_ = true;
+      changed_.wait(lock, [this] { return stopped_ || opening_ == 0; });
+      if (stopped_)
+        return false;
+    }
+    std::lock_guard<std::mutex> calls(calls_);
+    PreviewOutput* output = Output();
+    if (!output)
+      return true;
+    const absl::StatusOr<bool> held = output->SetPaused(true);
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!held.ok()) {
+      process_paused_ = false;
+      changed_.notify_all();
+      return held.status();
+    }
+    output_paused_ = *held;
+    return true;
+  }
+
+  std::optional<PreviewDraws> Drawn() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return drawn_;
+  }
+  std::optional<std::pair<int, int>> Size() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return size_;
+  }
+  void TellWhenArmed(std::function<void()> armed) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    armed_ = std::move(armed);
+  }
+  bool Owed() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return owed_;
+  }
+
+  // An output of another's stands behind the channel.
+  PreviewPictureTaken Pictures() {
+    return Taken();
+  }
+  void Lend(PreviewOutput* output) {
+    std::lock_guard<std::mutex> calls(calls_);
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      output_ = output;
+    }
+    GiveKept(output);
+  }
+  void TakeBack(PreviewOutput* output, bool ended) {
+    std::lock_guard<std::mutex> calls(calls_);
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      if (output_ != output)
+        return;
+    }
+    KeepTheEnd(output, ended);
+    std::lock_guard<std::mutex> lock(mutex_);
+    output_ = nullptr;
+  }
+
+  // A picture is at the entry of Stitched's or a camera's channel: the first opens the output before it
+  // goes on. Every picture asks; all but the first find it open.
+  void AtPicture(GstPad* pad) {
+    if (opened_.load(std::memory_order_acquire))
+      return;
+    {
+      // A paused process opens none: the picture waits here, with no clock, until the resume or until the
+      // element goes down.
+      std::unique_lock<std::mutex> lock(mutex_);
+      changed_.wait(lock, [this] { return !process_paused_ || stopped_; });
+      if (stopped_)
+        return;
+      ++opening_;
+    }
+    absl::StatusOr<std::unique_ptr<PreviewOutput>> opened =
+        absl::FailedPreconditionError("the picture came without its caps");
+    if (GstCaps* caps = gst_pad_get_current_caps(pad)) {
+      opened = parts_.open(caps, handoff_, Taken());
+      gst_caps_unref(caps);
+      if (opened.ok() && !*opened)
+        opened = absl::InternalError("its opener made none");
+    }
+    std::string failure;
+    std::unique_ptr<PreviewOutput> output;
+    if (opened.ok()) {
+      output = std::move(*opened);
+    } else {
+      failure = "The preview of " + name_ + " could not be opened: " + std::string(opened.status().message());
+      output = Dropping::Make(handoff_, absl::Status(opened.status().code(), failure));
+    }
+    bool stopped;
+    {
+      std::lock_guard<std::mutex> calls(calls_);
+      {
+        std::lock_guard<std::mutex> lock(mutex_);
+        owned_ = std::move(output);
+        output_ = owned_.get();
+        failed_ = !failure.empty();
+        stopped = stopped_;
+      }
+      if (output_ && failure.empty() && !stopped)
+        GiveKept(output_);
+    }
+    // The element went down meanwhile: what was opened is given up at once.
+    if (stopped && output_)
+      output_->Cancel();
+    opened_.store(true, std::memory_order_release);
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      --opening_;
+    }
+    changed_.notify_all();
+    if (!failure.empty())
+      GST_ELEMENT_ERROR(element_, RESOURCE, OPEN_WRITE, ("%s", failure.c_str()), (nullptr));
+  }
+
+  // The stream's end is at the entry.
+  void Ended() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    ended_ = true;
+  }
+
+  // Going down. No output opens any more, and a picture that waited for the resume of a paused process
+  // waits no longer. The channel's own output is let finish where its branch has ended in order, which the
+  // output's own deadlines bound, and is given up where it has not.
+  void GiveUp() {
+    bool finish;
+    {
+      std::unique_lock<std::mutex> lock(mutex_);
+      if (stopped_)
+        return;
+      stopped_ = true;
+      changed_.notify_all();
+      changed_.wait(lock, [this] { return opening_ == 0; });
+      // A paused output reads nothing, its stream's end included: it cannot finish.
+      finish = ended_ && !output_paused_;
+    }
+    std::lock_guard<std::mutex> calls(calls_);
+    PreviewOutput* output = owned_.get();
+    if (!output)
+      return;
+    if (finish)
+      (void)output->Finish();
+    KeepTheEnd(output, finish);
+    if (!finish)
+      output->Cancel();
+  }
+
+  // Gone down: the children have stopped, and the channel's own output goes.
+  void Retire() {
+    std::unique_ptr<PreviewOutput> output;
+    {
+      std::lock_guard<std::mutex> calls(calls_);
+      std::lock_guard<std::mutex> lock(mutex_);
+      if (owned_)
+        output_ = nullptr;
+      output = std::move(owned_);
+    }
+  }
+
+  bool Stopped() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return stopped_;
+  }
+
+ private:
+  PreviewOutput* Output() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return output_;
+  }
+
+  void Say(const std::string& record) const {
+    if (parts_.say) {
+      parts_.say(record);
+      return;
+    }
+    g_print("%s", record.c_str());
+    std::fflush(stdout);
+  }
+
+  // What the output says for each picture it takes: the channel keeps the first one's time and the last
+  // one's. On the output's own thread, which a call into the output can be waiting for: no lock.
+  PreviewPictureTaken Taken() {
+    return [this](uint64_t sequence, GstClockTime timestamp) {
+      if (sequence == 0 || !GST_CLOCK_TIME_IS_VALID(first_.load()))
+        first_.store(timestamp);
+      last_.store(timestamp);
+    };
+  }
+
+  // Where a selection counts from, on the output's timeline, which begins with the first picture it took:
+  // the channel's own next picture.
+  GstClockTime NextPicture() const {
+    const GstClockTime first = first_.load(), last = last_.load();
+    if (!GST_CLOCK_TIME_IS_VALID(first) || !GST_CLOCK_TIME_IS_VALID(last) || last < first)
+      return 0;
+    return last - first + 1;
+  }
+
+  absl::Status Draw(PreviewOutput* output, const Layers& layers, const PreviewRinkMask& mask) const {
+    const PreviewRinkMask* rink = layers.rink && mask.image ? &mask : nullptr;
+    const std::string record =
+        rink ? "HSTREAM_PREVIEW_OVERLAY channel=" + name_ + " rink-mask=" + mask.file : std::string();
+    return output->SetLayers(layers.players, layers.play, rink, record);
+  }
+
+  // An output has opened: it is given what the channel was asked for meanwhile. With the calls held.
+  void GiveKept(PreviewOutput* output) {
+    bool shown;
+    Layers layers;
+    std::optional<bool> muted;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      shown = shown_;
+      layers = wanted_;
+      muted = muted_;
+      size_ = output->Size();
+    }
+    if (!output->SetVisible(shown, NextPicture()).ok() && shown) {
+      std::lock_guard<std::mutex> lock(mutex_);
+      shown_took_ = false;
+    }
+    if (parts_.channel.picture != PreviewPicture::kCamera && (layers.players || layers.play || layers.rink)) {
+      const PreviewRinkMask mask = layers.rink && parts_.rink_mask ? parts_.rink_mask() : PreviewRinkMask{};
+      if (Draw(output, layers, mask).ok()) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        applied_ = layers;
+      }
+    }
+    if (muted)
+      (void)output->SetMuted(*muted);
+  }
+
+  // The output is going: what its window had drawn stays with the channel, and where its stream ended in
+  // order a selection that waited for one of its last pictures is answered. With the calls held.
+  void KeepTheEnd(PreviewOutput* output, bool ended) {
+    const absl::StatusOr<PreviewDraws> drawn = output->Drawn();
+    if (drawn.ok()) {
+      std::lock_guard<std::mutex> lock(mutex_);
+      drawn_ = *drawn;
+    }
+    if (ended)
+      (void)LookWithTheCalls();
+  }
+
+  bool LookWithTheCalls() {
+    PreviewOutput* output;
+    bool shown, owed, said;
+    uint64_t request;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      output = output_;
+      shown = shown_;
+      owed = owed_;
+      said = failure_said_;
+      request = request_;
+    }
+    if (!output)
+      return owed;
+    // Stitched's or a camera's output that has failed while its channel is the one shown: said once, under
+    // the request the channel is shown under, and nothing more is owed for it.
+    if (!program() && shown && !said) {
+      const absl::Status failure = output->Failure();
+      if (!failure.ok()) {
+        {
+          std::lock_guard<std::mutex> lock(mutex_);
+          failure_said_ = true;
+          owed_ = false;
+        }
+        Say("HSTREAM_PREVIEW channel=" + name_ + " status=failed generation=" + std::to_string(request) +
+            " message=" + OneLine(std::string(failure.message())) + "\n");
+        return false;
+      }
+    }
+    if (!owed)
+      return false;
+    const absl::StatusOr<bool> ready = output->Ready();
+    if (!ready.ok() || !*ready)
+      return true;
+    const std::pair<int, int> size = output->Size();
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      // A newer request took the channel while the output was asked: its own answer is still owed.
+      if (!owed_ || request_ != request)
+        return owed_;
+      owed_ = false;
+    }
+    Say("HSTREAM_PREVIEW channel=" + name_ + " status=ready generation=" + std::to_string(request) +
+        " message=First GPU frame presented resolution=" + std::to_string(size.first) + "x" +
+        std::to_string(size.second) + "\n");
+    return false;
+  }
+
+  static std::string OneLine(std::string text) {
+    for (char& character : text)
+      if (character == '\n' || character == '\r')
+        character = ' ';
+    return text;
+  }
+
+  GstElement* const element_;
+  // Set while the element is made and not changed after.
+  PreviewChannelParts parts_;
+  std::string name_;
+  // The element the output reads: the element's child, not kept here.
+  GstElement* handoff_ = nullptr;
+
+  // Held across every call into the output, and by whoever takes the output away: taken before `mutex_`,
+  // never after it.
+  std::mutex calls_;
+  // Everything below but the two times.
+  std::mutex mutex_;
+  std::condition_variable changed_;
+  // The output that stands behind the channel, and the channel's own where it opened it.
+  PreviewOutput* output_ = nullptr;
+  std::unique_ptr<PreviewOutput> owned_;
+  // Whether the channel is shown, whether the last showing took, the request it is shown under and
+  // whether a `ready` is owed for it.
+  bool shown_ = false, shown_took_ = true, owed_ = false;
+  uint64_t request_ = 0;
+  // Its output could not be opened; a failure of its output has been said.
+  bool failed_ = false, failure_said_ = false;
+  // The layers as they were set, and as the output last took them.
+  Layers wanted_, applied_;
+  guint drawing_ = 0;
+  std::optional<bool> muted_;
+  // A pause of the process: no output opens while it holds; the output it paused.
+  bool process_paused_ = false, output_paused_ = false;
+  // The element has gone down; the stream's end has come to the entry; how many openings are under way.
+  bool stopped_ = false, ended_ = false;
+  int opening_ = 0;
+  std::atomic<bool> opened_{false};
+  std::optional<PreviewDraws> drawn_;
+  std::optional<std::pair<int, int>> size_;
+  std::function<void()> armed_;
+  // The timestamps of the first picture the output took and of the last: written on the output's thread.
+  std::atomic<GstClockTime> first_{GST_CLOCK_TIME_NONE}, last_{GST_CLOCK_TIME_NONE};
+};
+
+// The element's class: a bin with the four properties the application sets on a channel's sink.
+struct HmAmdPreviewChannel {
+  GstBin parent;
+  Channel* channel;
+};
+struct HmAmdPreviewChannelClass {
+  GstBinClass parent;
+};
+
+G_DEFINE_TYPE(HmAmdPreviewChannel, hm_amd_preview_channel, GST_TYPE_BIN)
+
+Channel* Of(gpointer element) {
+  return reinterpret_cast<HmAmdPreviewChannel*>(element)->channel;
+}
+
+// The channel of an element that is one, or nothing.
+Channel* ChannelOf(GstElement* element) {
+  return element && G_TYPE_CHECK_INSTANCE_TYPE(element, hm_amd_preview_channel_get_type()) ? Of(element) : nullptr;
+}
+
+void SetProperty(GObject* object, guint property, const GValue* value, GParamSpec* spec) {
+  switch (property) {
+    case kPlayers:
+    case kPlay:
+    case kRink:
+      Of(object)->SetLayer(static_cast<Property>(property), g_value_get_boolean(value) != FALSE);
+      break;
+    case kDrawing:
+      Of(object)->SetDrawing(g_value_get_uint(value));
+      break;
+    default:
+      G_OBJECT_WARN_INVALID_PROPERTY_ID(object, property, spec);
+  }
+}
+
+void GetProperty(GObject* object, guint property, GValue* value, GParamSpec* spec) {
+  switch (property) {
+    case kPlayers:
+    case kPlay:
+    case kRink:
+      g_value_set_boolean(value, Of(object)->Layer(static_cast<Property>(property)));
+      break;
+    case kDrawing:
+      g_value_set_uint(value, Of(object)->Drawing());
+      break;
+    default:
+      G_OBJECT_WARN_INVALID_PROPERTY_ID(object, property, spec);
+  }
+}
+
+// The properties one call set have all been stored: the layers are given to the output once for them all,
+// before the call returns.
+void DispatchPropertiesChanged(GObject* object, guint count, GParamSpec** specs) {
+  // A property's number is its own class's: the bin's and the object's own properties have numbers too.
+  bool layers = false;
+  for (guint at = 0; at < count; ++at)
+    layers = layers ||
+        (specs[at]->owner_type == hm_amd_preview_channel_get_type() &&
+         (specs[at]->param_id == kPlayers || specs[at]->param_id == kPlay || specs[at]->param_id == kRink));
+  if (layers)
+    Of(object)->ApplyLayers();
+  G_OBJECT_CLASS(hm_amd_preview_channel_parent_class)->dispatch_properties_changed(object, count, specs);
+}
+
+GstStateChangeReturn ChangeState(GstElement* element, GstStateChange transition) {
+  Channel* channel = Of(element);
+  // An output shows its run once: an element that has gone down is not started again.
+  if (transition == GST_STATE_CHANGE_READY_TO_PAUSED && channel->Stopped()) {
+    GST_ELEMENT_ERROR(
+        element,
+        CORE,
+        STATE_CHANGE,
+        ("This preview channel has run: a pipeline makes its channels again for another run"),
+        (nullptr));
+    return GST_STATE_CHANGE_FAILURE;
+  }
+  if (transition == GST_STATE_CHANGE_PAUSED_TO_READY)
+    channel->GiveUp();
+  const GstStateChangeReturn result =
+      GST_ELEMENT_CLASS(hm_amd_preview_channel_parent_class)->change_state(element, transition);
+  if (transition == GST_STATE_CHANGE_PAUSED_TO_READY)
+    channel->Retire();
+  return result;
+}
+
+void Finalize(GObject* object) {
+  delete Of(object);
+  G_OBJECT_CLASS(hm_amd_preview_channel_parent_class)->finalize(object);
+}
+
+void hm_amd_preview_channel_class_init(HmAmdPreviewChannelClass* klass) {
+  GObjectClass* object = G_OBJECT_CLASS(klass);
+  object->set_property = SetProperty;
+  object->get_property = GetProperty;
+  object->dispatch_properties_changed = DispatchPropertiesChanged;
+  object->finalize = Finalize;
+  const GParamFlags flags = static_cast<GParamFlags>(G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS);
+  g_object_class_install_property(
+      object,
+      kPlayers,
+      g_param_spec_boolean("show-player-tracking", "Players", "Draw the tracked players' boxes", FALSE, flags));
+  g_object_class_install_property(
+      object,
+      kPlay,
+      g_param_spec_boolean("show-play-tracking", "Play", "Draw the play tracker's own drawing", FALSE, flags));
+  g_object_class_install_property(
+      object, kRink, g_param_spec_boolean("show-rink-mask", "Rink", "Tint the ice with the saved mask", FALSE, flags));
+  g_object_class_install_property(
+      object,
+      kDrawing,
+      g_param_spec_uint(
+          "player-drawing-layers",
+          "Player drawing layers",
+          "The player drawing a command selected, kept and read back",
+          0,
+          G_MAXUINT,
+          0,
+          flags));
+  gst_element_class_set_static_metadata(
+      GST_ELEMENT_CLASS(klass),
+      "AMD preview channel",
+      "Sink/Video",
+      "Hands one preview channel's pictures to its output",
+      "HStream");
+  GST_ELEMENT_CLASS(klass)->change_state = ChangeState;
+}
+
+void hm_amd_preview_channel_init(HmAmdPreviewChannel* element) {
+  element->channel = new Channel(GST_ELEMENT(element));
+}
+
+GstPadProbeReturn AtEntry(GstPad* pad, GstPadProbeInfo* info, gpointer channel) {
+  if (GST_PAD_PROBE_INFO_TYPE(info) & GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM) {
+    if (GST_EVENT_TYPE(GST_PAD_PROBE_INFO_EVENT(info)) == GST_EVENT_EOS)
+      static_cast<Channel*>(channel)->Ended();
+    return GST_PAD_PROBE_OK;
+  }
+  static_cast<Channel*>(channel)->AtPicture(pad);
+  return GST_PAD_PROBE_OK;
+}
+
+// An element in `parent`, or nothing where it could not be made or the bin did not take it: a bin gives
+// up, itself, the new element it does not take.
+GstElement* Add(GstElement* parent, GstElement* element) {
+  return element && gst_bin_add(GST_BIN(parent), element) ? element : nullptr;
+}
+
+// The batch demux with the pad of one frame of its batch.
+GstElement* FrameOfTheBatch(const PreviewChannelName& channel, const std::string& name, GstPad** src) {
+  if (!register_hstream_batch_demux())
+    return nullptr;
+  GstElement* frames = gst_element_factory_make("hstreambatchdemux", name.c_str());
+  if (!frames)
+    return nullptr;
+  // The panorama is its batch's one frame; a camera's picture is its own of the pair.
+  const std::string pad = "src_" + std::to_string(channel.picture == PreviewPicture::kCamera ? channel.camera : 0u);
+  *src = gst_element_request_pad_simple(frames, pad.c_str());
+  return frames;
+}
+} // namespace
+
+GstElement* MakePreviewChannel(PreviewChannelParts parts) {
+  if (parts.channel.picture == PreviewPicture::kProgram || !parts.open || !parts.pending_events)
+    return nullptr;
+  const std::string prefix = PreviewChannelText(parts.channel) + "_gpu_preview_";
+  GstElement* element =
+      GST_ELEMENT(g_object_new(hm_amd_preview_channel_get_type(), "name", (prefix + "sink").c_str(), nullptr));
+  Channel* channel = Of(element);
+  // The branch is made whole before the element is handed on: a bin counts as a sink, for the end of a
+  // stream, by the sinks it holds when it is added.
+  GstElement* queue = Add(element, gst_element_factory_make("queue", (prefix + "queue").c_str()));
+  GstPad* frame = nullptr;
+  const std::string frames_name = prefix + "frames";
+  GstElement* frames =
+      Add(element, parts.frames ? parts.frames(&frame) : FrameOfTheBatch(parts.channel, frames_name, &frame));
+  GstElement* handoff = hm::program::NewProgramHandoffSink(parts.pending_events);
+  if (handoff)
+    gst_object_set_name(GST_OBJECT(handoff), (prefix + "handoff").c_str());
+  handoff = Add(element, handoff);
+  bool made = queue && frames && handoff && frame;
+  if (made) {
+    // One picture: the output holds what it works on, and the queue the next.
+    g_object_set(G_OBJECT(queue), "max-size-buffers", 1u, "max-size-bytes", 0u, "max-size-time", guint64{0}, nullptr);
+    GstPad* taken = gst_element_get_static_pad(handoff, "sink");
+    GstPad* entry = gst_element_get_static_pad(queue, "sink");
+    made = gst_element_link(queue, frames) && gst_pad_link(frame, taken) == GST_PAD_LINK_OK &&
+        gst_element_add_pad(element, gst_ghost_pad_new("sink", entry));
+    gst_object_unref(taken);
+    gst_object_unref(entry);
+  }
+  if (frame)
+    gst_object_unref(frame);
+  if (!made) {
+    gst_object_unref(gst_object_ref_sink(element));
+    return nullptr;
+  }
+  channel->SetHandoff(handoff);
+  channel->Set(std::move(parts));
+  GstPad* entry = gst_element_get_static_pad(element, "sink");
+  gst_pad_add_probe(
+      entry,
+      static_cast<GstPadProbeType>(GST_PAD_PROBE_TYPE_BUFFER | GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM),
+      AtEntry,
+      channel,
+      nullptr);
+  gst_object_unref(entry);
+  return element;
+}
+
+GstElement* NewProgramPreviewChannel(const char* name, PreviewChannelParts parts) {
+  if (parts.channel.picture != PreviewPicture::kProgram)
+    return nullptr;
+  GstElement* element = GST_ELEMENT(g_object_new(hm_amd_preview_channel_get_type(), "name", name, nullptr));
+  Of(element)->Set(std::move(parts));
+  return element;
+}
+
+std::optional<PreviewChannelName> ChannelOfPreviewElement(GstElement* element) {
+  Channel* channel = ChannelOf(element);
+  if (!channel)
+    return std::nullopt;
+  return channel->parts().channel;
+}
+
+PreviewPictureTaken PreviewChannelPictures(GstElement* element) {
+  Channel* channel = ChannelOf(element);
+  return channel ? channel->Pictures() : PreviewPictureTaken();
+}
+
+void LendPreviewOutput(GstElement* element, PreviewOutput* output) {
+  Channel* channel = ChannelOf(element);
+  if (channel && output)
+    channel->Lend(output);
+}
+
+void TakeBackPreviewOutput(GstElement* element, PreviewOutput* output, bool ended) {
+  if (Channel* channel = ChannelOf(element))
+    channel->TakeBack(output, ended);
+}
+
+hm::preview::RouteOwner::Route PreviewChannelRoute(GstElement* element) {
+  Channel* channel = ChannelOf(element);
+  if (!channel)
+    return {};
+  // The callables borrow the channel, which is its element's: each holds the element.
+  const std::shared_ptr<GstElement> held(GST_ELEMENT(gst_object_ref(element)), gst_object_unref);
+  hm::preview::RouteOwner::Route route;
+  // A preview has one gate, whether its window shows its pictures.
+  route.ingress = [](bool, std::uint64_t) {};
+  route.drain = [held, channel](bool open, std::uint64_t) { channel->Drain(open); };
+  route.active = [held, channel] { return channel->Active(); };
+  route.prepare = [held, channel](std::uint64_t request) { channel->Arm(request); };
+  route.rearm = [held, channel](std::uint64_t request) { return channel->Rearm(request); };
+  route.quiesce = [held, channel](std::uint64_t request) { return channel->Quiesce(request); };
+  return route;
+}
+
+void ShowPreviewChannelFromTheStart(GstElement* element, uint64_t request) {
+  if (Channel* channel = ChannelOf(element))
+    channel->ShowFromTheStart(request);
+}
+
+bool LookAtPreviewChannel(GstElement* element) {
+  Channel* channel = ChannelOf(element);
+  return channel && channel->Look();
+}
+
+absl::StatusOr<PreviewChannelCapture> CapturePreviewChannel(GstElement* element, size_t maximum_bytes) {
+  Channel* channel = ChannelOf(element);
+  if (!channel)
+    return absl::InvalidArgumentError("A presented picture was asked of an element that is no preview channel");
+  return channel->Capture(maximum_bytes);
+}
+
+GstClockTime HoldPreviewChannelPicture(GstElement* element, std::optional<uint64_t> request) {
+  Channel* channel = ChannelOf(element);
+  return channel ? channel->Hold(request) : GST_CLOCK_TIME_NONE;
+}
+
+absl::Status MutePreviewChannel(GstElement* element, bool muted) {
+  Channel* channel = ChannelOf(element);
+  if (!channel)
+    return absl::InvalidArgumentError("A mute was asked of an element that is no preview channel");
+  return channel->Mute(muted);
+}
+
+absl::StatusOr<bool> SetPreviewChannelWindow(GstElement* element, uintptr_t window) {
+  Channel* channel = ChannelOf(element);
+  if (!channel)
+    return absl::InvalidArgumentError("A window was given to an element that is no preview channel");
+  return channel->SetWindow(window);
+}
+
+absl::StatusOr<bool> PausePreviewChannel(GstElement* element, bool paused) {
+  Channel* channel = ChannelOf(element);
+  if (!channel)
+    return false;
+  return channel->Pause(paused);
+}
+
+std::optional<PreviewDraws> PreviewChannelDrawn(GstElement* element) {
+  Channel* channel = ChannelOf(element);
+  return channel ? channel->Drawn() : std::nullopt;
+}
+
+std::optional<std::pair<int, int>> PreviewChannelSize(GstElement* element) {
+  Channel* channel = ChannelOf(element);
+  return channel ? channel->Size() : std::nullopt;
+}
+
+// What a watch keeps. Its timeout holds it too, so a turn that is under way when the watch goes finds it.
+struct PreviewWatch::State {
+  std::mutex mutex;
+  GMainContext* context = nullptr;
+  guint period = 0;
+  // The channels the watch looks at, each with a reference of the watch's own.
+  std::vector<GstElement*> channels;
+  // The timeout while it stands.
+  GSource* source = nullptr;
+  // Counts the answers that came to be owed: a turn that found none owed ends the timeout only if none
+  // came to be owed while it looked.
+  uint64_t armed = 0;
+  // The watch has gone, or its channels were forgotten since the turn began.
+  uint64_t forgotten = 0;
+
+  // An answer is owed: the timeout stands from here until a turn finds none owed.
+  void Arm(const std::shared_ptr<State>& self) {
+    std::lock_guard<std::mutex> lock(mutex);
+    ++armed;
+    if (source)
+      return;
+    source = g_timeout_source_new(period);
+    g_source_set_callback(source, &PreviewWatch::Turn, new std::shared_ptr<State>(self), [](gpointer held) {
+      delete static_cast<std::shared_ptr<State>*>(held);
+    });
+    g_source_attach(source, context);
+  }
+};
+
+PreviewWatch::PreviewWatch(GMainContext* context, guint period) : state_(std::make_shared<State>()) {
+  state_->context = context ? g_main_context_ref(context) : nullptr;
+  state_->period = period;
+}
+
+PreviewWatch::~PreviewWatch() {
+  Forget();
+  if (state_->context)
+    g_main_context_unref(state_->context);
+}
+
+void PreviewWatch::Add(GstElement* element) {
+  Channel* channel = ChannelOf(element);
+  if (!channel)
+    return;
+  {
+    std::lock_guard<std::mutex> lock(state_->mutex);
+    state_->channels.push_back(GST_ELEMENT(gst_object_ref(element)));
+  }
+  // The channel holds the watch's state no longer than the watch holds the channel: Forget takes this away.
+  const std::weak_ptr<State> watching = state_;
+  channel->TellWhenArmed([watching] {
+    if (const std::shared_ptr<State> state = watching.lock())
+      state->Arm(state);
+  });
+  // An answer that came to be owed before the watch had the channel.
+  if (channel->Owed())
+    state_->Arm(state_);
+}
+
+void PreviewWatch::Forget() {
+  std::vector<GstElement*> channels;
+  GSource* source = nullptr;
+  {
+    std::lock_guard<std::mutex> lock(state_->mutex);
+    channels.swap(state_->channels);
+    source = std::exchange(state_->source, nullptr);
+    ++state_->forgotten;
+  }
+  for (GstElement* element : channels) {
+    Of(element)->TellWhenArmed({});
+    gst_object_unref(element);
+  }
+  if (source) {
+    g_source_destroy(source);
+    g_source_unref(source);
+  }
+}
+
+bool PreviewWatch::Standing() const {
+  std::lock_guard<std::mutex> lock(state_->mutex);
+  return state_->source != nullptr;
+}
+
+gboolean PreviewWatch::Turn(gpointer held) {
+  const std::shared_ptr<State> state = *static_cast<std::shared_ptr<State>*>(held);
+  std::vector<GstElement*> channels;
+  uint64_t armed, forgotten;
+  {
+    std::lock_guard<std::mutex> lock(state->mutex);
+    for (GstElement* element : state->channels)
+      channels.push_back(GST_ELEMENT(gst_object_ref(element)));
+    armed = state->armed;
+    forgotten = state->forgotten;
+  }
+  bool owed = false;
+  for (GstElement* element : channels) {
+    owed = LookAtPreviewChannel(element) || owed;
+    gst_object_unref(element);
+  }
+  std::lock_guard<std::mutex> lock(state->mutex);
+  // Forgotten meanwhile: the timeout was taken away, and this was its last turn.
+  if (state->forgotten != forgotten)
+    return G_SOURCE_REMOVE;
+  if (owed || state->armed != armed)
+    return G_SOURCE_CONTINUE;
+  if (state->source) {
+    g_source_unref(state->source);
+    state->source = nullptr;
+  }
+  return G_SOURCE_REMOVE;
+}
+
+} // namespace hm::application::amd

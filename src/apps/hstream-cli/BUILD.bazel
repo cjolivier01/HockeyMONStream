@@ -614,6 +614,7 @@ HSTREAM_AMD_SIDES_SRCS = glob(
     "amd_sides/WaitReasons.h",
     "amd_sides/RunPause.h",
     "amd_sides/PreviewSettings.h",
+    "amd_sides/PreviewChannel.h",
 ]
 
 # What the sides need of the AMD launcher's own, behind the application's dependencies: its reading of a
@@ -3007,6 +3008,22 @@ cc_test(
     args = ["$(location //configs:baseline.yaml)"],
     copts = HSTREAM_CLI_COPTS,
     data = ["//configs:baseline.yaml"],
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS,
+)
+
+# One channel of the preview, with stand-ins for its outputs: the element's class and its four properties
+# as the application sets and reads them, its names under the application's test for a preview's own error,
+# the six callables of a route on the application's route owner with each record in its order, what is kept
+# before an output opens, the capture, the hold, the mute and the window, the watch's life, and a whole
+# channel in a pipeline: its output opened at the first picture, held back by a paused process, an output
+# that cannot be opened, and the element going down with and without its stream's end. No GPU.
+cc_test(
+    name = "amd_preview_channel_test",
+    size = "small",
+    srcs = ["amd_sides/PreviewChannelTest.cpp"] + HSTREAM_AMD_SIDES_TEST_SRCS,
+    copts = HSTREAM_CLI_COPTS,
     tags = ["amd-only"],
     target_compatible_with = AMD_ONLY,
     deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS,
