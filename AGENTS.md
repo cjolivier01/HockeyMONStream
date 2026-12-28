@@ -219,7 +219,7 @@ Native preview widgets share `NativePreviewSurface`: while an external sink owns
 - Cross-compiling:
   - Use `make jetson` for x86_64 -> Jetson cross-builds after syncing a Jetson sysroot (see `docs/jetson-cross-build.md`).
   - `make arm64` is for native non-Jetson ARM64/SBSA hosts, not x86_64 cross-compiles.
-- Memory: build specific targets when RAM is constrained, e.g., `bazelisk build --config=jetson //src/libs/scoreboard:scoreboard`. Bazel starts one compile per core and an `-O3` compile of the larger sources takes up to 1.4 GB, so an 8 GB module with six cores runs out: limit it with `make -j 2 <target>` or `BAZEL_JOBS=2`, which the benchmark targets hand to their own build as well.
+- Memory: build specific targets when RAM is constrained, e.g., `bazelisk build --config=jetson //src/libs/scoreboard:scoreboard`. Bazel starts one compile per core and an `-O3` compile of the larger sources takes up to 1.4 GB, so an 8 GB module with six cores runs out. Limit the compiles: `--jobs=2` on a `bazelisk` command, and `make -j 2 <target>` or `make <target> BAZEL_JOBS=2` for a Makefile target whose recipe runs Bazel, the benchmark targets' own build included. The packaging targets (`deb`, `deb-jetson`, `deploy`) build through their scripts, which take no job count.
 - Debug: use `--config=gstdebug` for GStreamer-heavy debugging builds.
 
 ## Architecture Overview

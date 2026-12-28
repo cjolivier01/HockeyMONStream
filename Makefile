@@ -14,12 +14,15 @@ ROCM_REPO_ENV := $(if $(strip $(ROCM_PATH)),--repo_env=ROCM_PATH="$(ROCM_PATH)",
 	$(if $(strip $(MIGRAPHX_PATH)),--repo_env=MIGRAPHX_PATH="$(MIGRAPHX_PATH)",)
 
 # Forward `make -j N` to Bazel as --jobs=N. GNU make normalizes -jN/-j N/--jobs=N
-# into a single "-jN" word in MAKEFLAGS; a bare "-j" (unlimited) maps to Bazel's
+# into a single "-jN" word of its flags; a bare "-j" (unlimited) maps to Bazel's
 # "auto". Override directly with `make BAZEL_JOBS=16 ...`; with neither, Bazel
 # keeps its own default. GNU make before 4.4 (Ubuntu 24.04 has 4.3) leaves -j out
-# of MAKEFLAGS while it reads the makefile and adds it for the recipes, so these
-# are expanded there: keep them `=`, not `:=`.
-MAKE_JOBS_FLAG = $(firstword $(filter -j%,$(MAKEFLAGS)))
+# of its flags while it reads the makefile and adds it for the recipes, so these
+# are expanded there: keep them `=`, not `:=`, and BAZEL_JOBS `?=`, so that a
+# count on the command line or in the environment wins. MFLAGS holds the flags
+# alone; MAKEFLAGS also holds the command line's variables, and a word of one of
+# them, as in BENCHMARK_ARGS="--seconds 20 -j9", is no job count.
+MAKE_JOBS_FLAG = $(firstword $(filter -j%,$(MFLAGS)))
 BAZEL_JOBS ?= $(if $(MAKE_JOBS_FLAG),$(or $(patsubst -j%,%,$(MAKE_JOBS_FLAG)),auto),)
 BAZEL_JOBS_FLAG = $(if $(strip $(BAZEL_JOBS)),--jobs=$(strip $(BAZEL_JOBS)),)
 AMD_GSTREAMER_BUILD_JOBS ?= $(if $(filter auto,$(BAZEL_JOBS)),8,$(or $(BAZEL_JOBS),8))
