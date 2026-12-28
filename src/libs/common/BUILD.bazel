@@ -474,12 +474,21 @@ cc_test(
 )
 
 cc_library(
+    name = "gst_registration_lock",
+    hdrs = ["GstRegistrationLock.h"],
+    include_prefix = INCLUDE_PREFIX,
+    visibility = ["//visibility:public"],
+    deps = ["@gstreamer"],
+)
+
+cc_library(
     name = "decoded_frame_sequence_meta",
     srcs = ["DecodedFrameSequenceMeta.cpp"],
     hdrs = ["DecodedFrameSequenceMeta.h"],
     include_prefix = INCLUDE_PREFIX,
     visibility = ["//visibility:public"],
     deps = [
+        ":gst_registration_lock",
         "//src/libs/dsbase:deepstream",
         "@gstreamer",
     ],

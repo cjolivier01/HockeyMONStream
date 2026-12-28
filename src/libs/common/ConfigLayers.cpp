@@ -179,6 +179,58 @@ absl::StatusOr<std::filesystem::path> ResolveReference(
   return absl::NotFoundError("Could not locate " + key + "; searched: " + searched);
 }
 
+std::string GeneratedPlaytrackerNotice(const GeneratedPlaytrackerFallback& fallback) {
+  std::string notice =
+      "Play-tracker file " + fallback.generated + " cannot be read. A save generated it from this game's settings";
+  if (!fallback.unavailable_base.empty())
+    notice += ", and its recorded base " + fallback.unavailable_base + " is not available either";
+  return notice +
+      (fallback.base.empty() ? ", so the inherited play-tracker configuration is used instead."
+                             : ", so its recorded base " + fallback.base + " is used instead.");
+}
+
+std::optional<GeneratedPlaytrackerFallback> RestoreUnreadableGeneratedPlaytracker(
+    YAML::Node& game,
+    const std::function<bool(const std::string&)>& readable) {
+  constexpr const char* kFile = "pipeline.ds-playtracker.config-file";
+  if (!game.IsMap())
+    return std::nullopt;
+  const auto file = get_node(game, kFile);
+  const auto listed = get_node(game, "hstream_ui.generated_runtime_keys");
+  // An empty text names no file: there is nothing a save could have generated, and nothing to say.
+  if (!file || !file->IsScalar() || file->Scalar().empty() || !listed || !listed->IsSequence())
+    return std::nullopt;
+  const auto is_file = [&](const YAML::Node& key) { return key.IsScalar() && key.Scalar() == kFile; };
+  if (std::none_of(listed->begin(), listed->end(), is_file))
+    return std::nullopt;
+  GeneratedPlaytrackerFallback fallback{file->Scalar(), {}, {}};
+  // The save recorded what it wrote as YAML::Dump prints it, under the dotted key as one name. Indexing a const
+  // node inserts nothing into the settings.
+  if (const auto records = get_node(game, "hstream_ui.generated_runtime_values"); records && records->IsMap()) {
+    const YAML::Node& values = *records;
+    const YAML::Node record = values[kFile];
+    if (record.IsDefined() &&
+        (!record.IsScalar() || (record.Scalar() != YAML::Dump(*file) && record.Scalar() != fallback.generated)))
+      return std::nullopt;
+  }
+  // A null base, an absent one and an empty one all say that the file was made from the inherited configuration.
+  const auto base = get_node(game, "hstream_ui.playtracker_config_base");
+  const bool has_base = base && !base->IsNull() && !(base->IsScalar() && base->Scalar().empty());
+  if ((has_base && !base->IsScalar()) || readable(fallback.generated))
+    return std::nullopt;
+  if (has_base && std::filesystem::path(base->Scalar()).is_absolute() && !readable(base->Scalar())) {
+    fallback.unavailable_base = base->Scalar();
+    game["hstream_ui"]["playtracker_config_base"] = YAML::Node(YAML::NodeType::Null);
+  } else if (has_base) {
+    fallback.base = base->Scalar();
+  }
+  if (!has_base || !fallback.unavailable_base.empty())
+    remove_yaml_key_path(game, {"pipeline", "ds-playtracker", "config-file"});
+  else
+    game["pipeline"]["ds-playtracker"]["config-file"] = YAML::Clone(*base);
+  return fallback;
+}
+
 absl::StatusOr<ProgramConfiguration> ResolveProgramConfiguration(
     const YAML::Node& baseline,
     const YAML::Node& user,

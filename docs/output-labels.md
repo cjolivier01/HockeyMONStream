@@ -20,7 +20,7 @@ hyphens and repeated underscores become one underscore; leading and trailing
 separators disappear. The resulting label must fit 64 characters. Empty text
 means no label. Other characters are rejected, including path separators.
 
-The label is descriptive, not a separate version series or a retention flag.
+The label is descriptive, not a separate version series.
 Changing or clearing it continues above the highest existing numeric generation.
 Native managed publication freezes it in the run manifest, so finalizer retries
 keep the original destinations. Archive origin sidecars follow their video names.
@@ -43,8 +43,8 @@ next whatever the outputs before it are named, planned or not. `--symlink-plex`
 links the newest video of each label, so the newest of the planned runs that
 have no label of their own is `GAME-ID--lookahead.mp4`, beside the follower's
 `GAME-ID.mp4`, and a planned run with a label gets the link of its whole label.
-Cleanup compares numbers across labels as for any label. Highlights finds a
-planned archive's telemetry database and scoreboard timeline under the same
+Cleanup keeps the newest run of each label, as for any label. Highlights finds
+a planned archive's telemetry database and scoreboard timeline under the same
 label and number.
 
 Two things said of a label above do not hold for the word. It comes on top of
@@ -65,16 +65,32 @@ telemetry and companions. Explicit numbered output filenames retain their index.
 Unlabeled existing exports remain readable by Highlights, Camera Experiments and
 other archive consumers.
 
-`scripts/find_obsolete_mp4s.py` compares generations across labels for cleanup.
-A label does not protect an older output from cleanup. Original camera files
-are outside its export-name patterns. `~/Videos/find_obsolete_mp4s.py` may point
-to this tracked script; no separate copy needs maintenance.
+`scripts/find_obsolete_mp4s.py` keeps the newest generation of every label. An
+export, a telemetry file, a mask or a config is superseded only by a newer one
+that carries the same label, or by a newer one without a label where it has
+none. So the newest planned run, the newest run that followed, and the newest
+run of each label a game has seen survive a sweep, each with its database and
+its companions, and an older run of the same label goes. Each file is filed
+under the label its own name carries, read behind the shortest stem, so a label
+such as `new_telemetry` stays a label. A companion named by the number alone
+(`tracking-17.csv`, `rink_mask_0-17.png`) is therefore one of the files without
+a label, whatever video shares its number. No publisher gives a labelled run
+such a companion: managed publication and HockeyMON's publisher write a run's
+label into every name they publish for it, and the desktop's older
+finalization, which names its telemetry by the number alone, publishes its
+video without a label. A direct `hstream-cli` run publishes nothing: it labels
+its working video and names its working database by the number alone whatever
+its label, and that database is swept with the files without a label, as it
+always was. The numbers stay one series for the game; only what supersedes
+what goes by label. A label that is no longer used
+keeps its last generation until somebody removes it. Original camera files are
+outside the script's export-name patterns. `~/Videos/find_obsolete_mp4s.py` may
+point to this tracked script; no separate copy needs maintenance.
 
 `--symlink-plex` selects the largest numeric index separately for each label,
 including an unlabeled group. Plex links are named `GAME-ID--LABEL.mp4` and
 `GAME-ID.mp4`, respectively, so labeled experiments can be compared. Within
 each group's newest generation it prefers 4K, then 8K/tracking, then mobile;
 audio wins within the same preference. Old links into that game are replaced
-by the selected set. As before, combining `--clean` with `--symlink-plex`
-spares the linked videos and their origin sidecars; cleanup alone still
-compares generations across labels.
+by the selected set. Combining `--clean` with `--symlink-plex` spares the
+linked videos and their origin sidecars, as before.

@@ -910,6 +910,7 @@ absl::StatusOr<uint64_t> ResolveTimelineBytes(const YAML::Node& config) {
 
 absl::StatusOr<Timeline> ParseTimeline(std::string_view text) {
   Timeline timeline;
+  bool permits_layout_changes = false;
   size_t number = 0;
   bool any = false;
   for (size_t begin = 0; begin < text.size();) {
@@ -930,6 +931,7 @@ absl::StatusOr<Timeline> ParseTimeline(std::string_view text) {
       if (schema == kTimelineSchema) {
         if (timeline.header || any)
           throw std::runtime_error("A timeline has one header, before its readings");
+        permits_layout_changes = record.Has("multiple_layouts") && record.Boolean("multiple_layouts");
         timeline.header =
             TimelineHeader{record.Text("game_id"), record.Integer("start_time_ms", 0, kMaximumTimelineNumber)};
         continue;
@@ -938,9 +940,13 @@ absl::StatusOr<Timeline> ParseTimeline(std::string_view text) {
         throw std::runtime_error("Unknown record " + schema);
       std::string layout;
       TimelineReading reading = ReadingOf(record, &layout);
-      if (any && layout != timeline.layout)
-        throw std::runtime_error("A timeline has the readings of one layout");
-      timeline.layout = layout;
+      if (!any)
+        timeline.layout = layout;
+      else if (layout != timeline.layout) {
+        if (!permits_layout_changes)
+          throw std::runtime_error("A timeline has the readings of one layout");
+        timeline.layout.clear();
+      }
       any = true;
       timeline.readings.push_back(std::move(reading));
     } catch (const std::exception& error) {
@@ -977,7 +983,8 @@ absl::StatusOr<Timeline> ReadTimeline(const std::string& path, size_t maximum_by
   return ParseTimeline(text);
 }
 
-TimelineRecorder::TimelineRecorder(size_t maximum_bytes) : maximum_bytes_(maximum_bytes) {}
+TimelineRecorder::TimelineRecorder(size_t maximum_bytes, bool editable_layout)
+    : maximum_bytes_(maximum_bytes), editable_layout_(editable_layout) {}
 
 absl::Status TimelineRecorder::Append(std::string_view line) {
   if (line.find('\n') != std::string_view::npos)
@@ -994,13 +1001,15 @@ absl::Status TimelineRecorder::Append(std::string_view line) {
     return absl::InvalidArgumentError(absl::StrCat("Not a scoreboard reading: ", error.what()));
   }
   std::lock_guard<std::mutex> lock(mutex_);
-  if (!lines_.empty() && layout != layout_)
+  const bool changed = !lines_.empty() && layout != layout_;
+  if (changed && !editable_layout_)
     return absl::InvalidArgumentError("A timeline has the readings of one layout");
   if (bytes_ + line.size() + 1 > maximum_bytes_) {
     ++dropped_;
     return absl::OkStatus();
   }
   bytes_ += line.size() + 1;
+  multiple_layouts_ |= changed;
   layout_ = std::move(layout);
   lines_.emplace_back(line);
   return absl::OkStatus();
@@ -1018,13 +1027,16 @@ absl::StatusOr<size_t> TimelineRecorder::Write(const std::string& path, const Ti
   record.Set("schema", kTimelineSchema);
   record.Set("game_id", header.game_id);
   record.Set("start_time_ms", header.start_time_ms);
-  std::string text = record.Dump() + "\n";
-  if (text.size() > maximum_bytes_)
-    return absl::ResourceExhaustedError("The scoreboard timeline's header is larger than the timeline may be");
+  std::string text;
   size_t kept = 0;
   {
     // The file is no larger than the recorder's bound, header and all: a reader given the same bound takes it.
     std::lock_guard<std::mutex> lock(mutex_);
+    if (multiple_layouts_)
+      record.Set("multiple_layouts", true);
+    text = record.Dump() + "\n";
+    if (text.size() > maximum_bytes_)
+      return absl::ResourceExhaustedError("The scoreboard timeline's header is larger than the timeline may be");
     for (; kept < lines_.size() && text.size() + lines_[kept].size() + 1 <= maximum_bytes_; ++kept)
       text += lines_[kept] + "\n";
     dropped_ += lines_.size() - kept;

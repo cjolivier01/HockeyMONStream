@@ -27,11 +27,12 @@ filegroup(
 # with a `rebuilt` line. The pin's file group names them so that its check can
 # read them. PipelineApp.cpp is exported above, to every package.
 # DeepStreamBackendIdentity.cpp holds statements that left PipelineApp.cpp
-# and is recorded with the same base.
+# and is recorded with the same base. So is DeepStreamApplicationPreview.cpp.
 # DeepStreamSampleFeatures.cpp holds what left deepstream_app.cpp for NVIDIA's
 # side of the sample features' seam, and is built on the same file.
 exports_files(
     [
+        "DeepStreamApplicationPreview.cpp",
         "DeepStreamBackendIdentity.cpp",
         "DeepStreamSampleFeatures.cpp",
         "deepstream_app.cpp",
@@ -62,7 +63,7 @@ HSTREAM_CLI_SRCS = glob(
         "*.cpp",
         "*.h",
     ],
-    exclude = ["*Test.cpp", "*Test.h", "PlayerModelCache.cpp", "AmdCalibrationAssets.cpp", "AmdCalibrationAssets.h", "AmdPipelineApp.cpp", "AmdPipelineOptions.cpp", "AmdPlaybackRecord.h", "AmdPlayerFrameScan.cpp", "AmdPlayerFrameScan.h", "AmdProgressScreen.cpp", "AmdProgressScreen.h", "WebPreviewOptions.cpp", "WebPreviewOptions.h", "WebRotationTransaction.cpp", "WebRotationTransaction.h"],
+    exclude = ["*Test.cpp", "*Test.h", "PlayerModelCache.cpp", "DeepStreamLowMemoryDetector.cpp", "AmdCalibrationAssets.cpp", "AmdCalibrationAssets.h", "AmdPipelineApp.cpp", "AmdPipelineOptions.cpp", "AmdPlaybackRecord.h", "AmdPlayerFrameScan.cpp", "AmdPlayerFrameScan.h", "AmdProgressScreen.cpp", "AmdProgressScreen.h", "WebPreviewOptions.cpp", "WebPreviewOptions.h", "WebRotationTransaction.cpp", "WebRotationTransaction.h"],
 )
 
 HSTREAM_CLI_COPTS = [
@@ -201,6 +202,11 @@ HSTREAM_CLI_DEPS = [
     "@com_google_absl//absl/strings",
     "@com_google_absl//absl/status:statusor",
     "@com_google_absl//absl/cleanup",
+    # NVIDIA's answer to what the low-memory profile makes of the detector. Last, and with no
+    # include directory of its own: no compile line of a dependent changes with it. A link line
+    # does: what the library depends on stands behind it there, so yaml-cpp's objects, or its
+    # shared library among a test's needed ones, come later on a dependent's link line than before.
+    ":deepstream_low_memory_detector",
 ]
 
 cc_library(
@@ -278,6 +284,35 @@ cc_test(
     name = "player_model_cache_test",
     srcs = ["PlayerModelCacheTest.cpp"],
     deps = [":player_model_cache"],
+)
+
+# NVIDIA's answer to the one question of ModelPreparation.h that the configurator asks: which
+# detector the low-memory profile takes. The rest of NVIDIA's side of that header is
+# DeepStreamModelPreparation.cpp, among the application's own sources. This one is a library
+# because the tests that compile configurator.cpp without those sources link its answer too,
+# through HSTREAM_CLI_DEPS. The header is the application's as well, as PlayerModelCache.h is.
+cc_library(
+    name = "deepstream_low_memory_detector",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
+    srcs = ["DeepStreamLowMemoryDetector.cpp"],
+    hdrs = ["ModelPreparation.h"],
+    deps = [
+        "@com_google_absl//absl/status",
+        "@com_google_absl//absl/status:statusor",
+        "@yaml-cpp",
+    ],
+)
+
+# NVIDIA's answer by itself: a bundled detector as shipped runs at FP16 under the low-memory
+# profile, and every other file is kept. It needs no GPU and opens none.
+cc_test(
+    name = "low_memory_detector_test",
+    size = "small",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
+    srcs = ["LowMemoryDetectorTest.cpp"],
+    deps = [":deepstream_low_memory_detector"],
 )
 
 # What the application compiles from this directory, for each backend. The NVIDIA
@@ -796,6 +831,19 @@ cc_test(
     deps = [":pipeline_application_test_library"],
 )
 
+# The mute command from the application's side of the audio seam: which contexts and instances
+# it asks, its record and its refusal. NVIDIA's side of the seam is linked; nothing is started.
+cc_test(
+    name = "pipeline_render_audio_mute_test",
+    size = "small",
+    tags = ["nvidia-only"],
+    srcs = ["PipelineRenderAudioMuteTest.cpp"],
+    data = ["//configs:baseline.yaml"],
+    copts = HSTREAM_CLI_COPTS,
+    target_compatible_with = NVIDIA_ONLY,
+    deps = [":pipeline_application_test_library"],
+)
+
 # The command that gives a render sink its window, on a sink that has the overlay interface and no factory:
 # manages_its_own_window() takes it for one that is given a window. A stand-in element, no graph.
 cc_test(
@@ -851,6 +899,20 @@ cc_test(
     name = "pipeline_seek_admission_test",
     tags = ["nvidia-only"],
     srcs = ["PipelineSeekAdmissionTest.cpp"],
+    data = ["//configs:baseline.yaml"],
+    copts = HSTREAM_CLI_COPTS,
+    target_compatible_with = NVIDIA_ONLY,
+    deps = [":pipeline_application_test_library"],
+)
+
+# The application's seek with a side of the sources seam and of the sinks' admission that the test defines:
+# the order of the nine steps and the application's own work between them, where a failed step ends the
+# seek, and the places that ask the seam where they read the source bin. Its pipelines are empty.
+cc_test(
+    name = "seek_callers_test",
+    size = "medium",
+    tags = ["nvidia-only"],
+    srcs = ["SeekCallersTest.cpp"],
     data = ["//configs:baseline.yaml"],
     copts = HSTREAM_CLI_COPTS,
     target_compatible_with = NVIDIA_ONLY,
@@ -1127,6 +1189,49 @@ py_test(
     target_compatible_with = NVIDIA_ONLY,
 )
 
+# The functions of the three files that ask the sources seam hand the source bin on and read no
+# member of it, and each asks what the test's table says. On NVIDIA a function that read the member again
+# would launch as it did, since the seam's side reads that member, so this reads the sources.
+py_test(
+    name = "application_sources_askers_test",
+    size = "small",
+    srcs = ["ApplicationSourcesAskersTest.py"],
+    main = "ApplicationSourcesAskersTest.py",
+    args = [
+        "$(location PipelineApp.cpp)",
+        "$(location configurator.cpp)",
+        "$(location deepstream_app.cpp)",
+    ],
+    data = [
+        "PipelineApp.cpp",
+        "configurator.cpp",
+        "deepstream_app.cpp",
+    ],
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
+)
+
+# The application's files that ask the sources seam, with a side of the seam that the test defines: its
+# fifteen functions are the program's own and are the ones called, so a case gives the seam one answer and
+# the source bin's member the other, and what the application does says which it went by. It makes
+# pipelines of the installed SDK's elements and never starts one that has a source.
+cc_test(
+    name = "application_sources_callers_test",
+    size = "medium",
+    tags = ["nvidia-only"],
+    srcs = ["ApplicationSourcesCallersTest.cpp"],
+    copts = HSTREAM_CLI_COPTS,
+    data = [
+        "//configs:baseline.yaml",
+        "//src/gst-plugins/gst-videoprep:libnvdsgst_videoprep.so",
+    ],
+    target_compatible_with = NVIDIA_ONLY,
+    deps = [
+        ":pipeline_application_test_library",
+        "//src/gst-plugins/testutils:gst_plugin_test_harness",
+    ],
+)
+
 # The built hstream-cli, launched as far as its graph with configurations the test writes: which factory each
 # place that asks the factory table gets, and what a launch says where that factory is not there. No picture
 # is played and no game is opened: each launch names a recording that is not there. A host needs DeepStream's
@@ -1228,7 +1333,9 @@ cc_test(
 # createMainLoop's question to the backend about its device, with a side of the seam whose answer the test
 # chooses: the test defines the seam's five functions itself and gives createMainLoop pipelines with no
 # element in them. It holds the one use of the seam that only a launch with a pipeline reaches, both answers,
-# and the build for aarch64, which does not ask. It needs no GPU and opens none.
+# and the build for aarch64, which does not ask. It needs no GPU and opens none. Like the test below, it links
+# as tests do, against the application's library as a shared object, and not with --dynamic_mode=off: that
+# library, linked whole, would bring the functions the test defines a second time.
 cc_test(
     name = "backend_identity_main_loop_test",
     size = "small",
@@ -1238,6 +1345,57 @@ cc_test(
     data = ["//configs:baseline.yaml"],
     target_compatible_with = NVIDIA_ONLY,
     deps = [":pipeline_application_test_library"],
+)
+
+# NVIDIA's side of ModelPreparation.h, with the model cache and the sampler it hands on to, linked without
+# the application: what the one call makes of a pipeline document, what it keeps and lets go, where each
+# thing it is given goes, and what the sampler's factory and the verification answer with nothing to sample.
+# Every case runs in a child, from a tree of the test's own in which the player models' builder is the test.
+# No engine is built and no model fetched. It asks CUDA for device 0's name. On a host without a device it
+# passes and holds less: a detector's preparation ends there at the refusal of the name, so the cases of
+# what a staged detector leaves need a device: its files in the cache, and the cache's lock, which the call
+# keeps, a call whose second half failed too, and the release lets go.
+cc_test(
+    name = "model_preparation_test",
+    size = "medium",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
+    srcs = [
+        "DeepStreamModelPreparation.cpp",
+        "Int8FrameSampler.cpp",
+        "ModelPreparationTest.cpp",
+        "OnnxExternalData.cpp",
+        "TensorRtModelCache.cpp",
+    ] + glob(["*.h"]),
+    copts = HSTREAM_CLI_COPTS,
+    linkopts = HSTREAM_CLI_LINKOPTS,
+    deps = cuda_dependencies("model_preparation_test", HSTREAM_CLI_DEPS, testonly = True),
+)
+
+# The built application launched as far as the preparation of its models, in a tree the test makes: one
+# preparation, the detector and then the player models; a model that is not there; the detector each memory
+# profile takes; the player models' word under a desktop and on the console; an interrupt while a builder
+# runs; and the sampler's two launches with nothing to sample. No engine is built, no model fetched and no
+# picture played. A host needs DeepStream's plugins and a CUDA device that answers: the launches that prepare
+# a detector ask the device's name, and where CUDA finds no device they end at that question and the test
+# fails. Most of the launches open the device, each for a moment, and most of those opens are not the
+# application's own: every launch has a plugin registry of its own, so each of them starts GStreamer's
+# plugin scanner, which loads DeepStream's plugins.
+py_test(
+    name = "model_preparation_launch_test",
+    size = "medium",
+    srcs = ["ModelPreparationLaunchTest.py"],
+    main = "ModelPreparationLaunchTest.py",
+    args = [
+        "$(location :hstream-cli)",
+        "$(location //configs:baseline.yaml)",
+    ],
+    data = [
+        ":hstream-cli",
+        "//configs:baseline.yaml",
+    ],
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
 )
 
 # NVIDIA's side of the backend's identity with a CUDA whose two questions about a device are the test's own:
@@ -1268,6 +1426,63 @@ cc_test(
         "@gstreamer",
         "@local_cuda//:cuda",
     ],
+)
+
+# What the application asks of its preview and windows (ApplicationPreview.h), with a side of the seam that
+# is the test's own: the test defines MakePreview itself, and the preview it makes writes down each question
+# with what it was handed and with the state the application was in. It holds that the application hands its
+# own members over once, where createMainLoop asks for the display, for each context's windows and for their
+# end, that the builder's question is the three arguments and its status, which sink a capture asks for, and
+# what the render window command makes of the count it is given. It needs no GPU, no display and no plugin, and
+# asks for no device: the backend's answer about its device is the test's own too. It links as tests do,
+# against the application's library as a shared object; with --dynamic_mode=off that library, linked whole,
+# brings NVIDIA's sides as objects, the functions the test defines stand twice, and it does not link, as
+# backend_identity_main_loop_test does not.
+cc_test(
+    name = "application_preview_calls_test",
+    size = "small",
+    tags = ["nvidia-only"],
+    srcs = ["ApplicationPreviewCallsTest.cpp"],
+    copts = HSTREAM_CLI_COPTS,
+    data = ["//configs:baseline.yaml"],
+    target_compatible_with = NVIDIA_ONLY,
+    deps = [":pipeline_application_test_library"],
+)
+
+# NVIDIA's side of the application's preview and windows on graphs the test makes of stand-in bins: the
+# elements, properties, links, routes and records of each channel the builder attaches, what a failed
+# attachment leaves, the older renderer's branches, the sinks a capture reads, the render sinks a command
+# gives a window, and the windows' steps as far as they go without an X server. Nothing is started and no
+# display is opened. It loads the SDK's converter plugin: GStreamer's plugin scanner and the test's own
+# process then ask for the NVIDIA device's files and open them where there is one; it needs no device.
+cc_test(
+    name = "application_preview_test",
+    size = "medium",
+    tags = ["nvidia-only"],
+    srcs = ["ApplicationPreviewTest.cpp"],
+    copts = HSTREAM_CLI_COPTS,
+    data = ["//configs:baseline.yaml"],
+    target_compatible_with = NVIDIA_ONLY,
+    deps = [":pipeline_application_test_library"],
+)
+
+# The windows NVIDIA's side makes for the application's render sinks, and the thread that takes their events,
+# on an X display the test starts for itself (Xvfb, a server in memory: no screen, no window manager): the
+# window's place, size, title, hints and protocols, the keys, the clicks on tiles, the window manager's request
+# to close, events dropped while the graph is replaced, and the stage's end. Manual: it needs Xvfb on the host
+# (`bazelisk test //src/apps/hstream-cli:application_windows_test`). It needs no GPU and scans no plugin.
+cc_test(
+    name = "application_windows_test",
+    size = "small",
+    tags = [
+        "manual",
+        "nvidia-only",
+    ],
+    srcs = ["ApplicationWindowsTest.cpp"],
+    copts = HSTREAM_CLI_COPTS,
+    data = ["//configs:baseline.yaml"],
+    target_compatible_with = NVIDIA_ONLY,
+    deps = [":pipeline_application_test_library"],
 )
 
 cc_test(
@@ -1811,6 +2026,19 @@ cc_test(
         "//src/libs/media:test_mp4",
     ], testonly = True),
     tags = ["local", "nvidia-only"],
+)
+
+# Standalone audio put at the launch's start: the three places the configurator asks the audio
+# seam, on stand-in bins. NVIDIA's side of the seam is linked; no game is opened and no GPU needed.
+cc_test(
+    name = "configurator_audio_start_test",
+    size = "small",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
+    srcs = ["ConfiguratorAudioStartTest.cpp", "configurator.cpp"] + glob(["*.h"]),
+    copts = HSTREAM_CLI_COPTS,
+    linkopts = HSTREAM_CLI_LINKOPTS,
+    deps = cuda_dependencies("configurator_audio_start_test", HSTREAM_CLI_DEPS, testonly = True),
 )
 
 cc_test(

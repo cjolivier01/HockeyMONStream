@@ -615,10 +615,10 @@ not read for a preview. The forced stop ends such a runner only when its command
 away. The dialog test's CPU cases hold both ends. Its `startup-stop` fixture never reads its input and holds the
 forced stop alone. A second fixture sleeps before it reads its command: after a startup of a second and a half it
 must end by the command, and after one of eight seconds the dialog must have killed it before it read anything.
-The dialog asks for the kill three seconds after Stop, and the process guard acts on it within its one-second
-poll. With the eight-second runner the case fails a dialog that has asked for no kill by eight seconds, and no more
-than that: one that asks five, six or seven seconds after Stop still passes, and the case's failure message still
-says four. Closing the dialog must also release the game operation and leave the main configuration unchanged.
+The dialog asks for the kill three seconds after Stop, and the process guard, which the request wakes, acts on it
+at once. With the eight-second runner the case fails a dialog that has asked for no kill by eight seconds, and no
+more than that: one that asks five, six or seven seconds after Stop still passes, and the case's failure message
+still says four. Closing the dialog must also release the game operation and leave the main configuration unchanged.
 
 For a cancelled solve use `--gpu-cancel` with the same three arguments and a fresh game copy; it needs no display
 (`QT_QPA_PLATFORM=offscreen`). The test starts two candidates and presses **Cancel batch** once the first runner
@@ -629,7 +629,9 @@ way, with exit status 130. A runner that outlives the dialog's three seconds is 
 cannot confirm that its process group stopped the row reads `Process group still active; workspace retained`.
 `--gpu-cancel` fails on that outcome and names `--gpu-cancel-accept-retained`, which accepts it and then requires
 that no game stays claimed and that the saved configuration is unchanged. The NVIDIA runner on an RTX 4090 ended
-either way from one run to the next. A row also reads Cancelled for a runner that ignored the interrupt, was
+either way from one run to the next, in runs made while the process guard acted on the kill within its one-second
+poll, mostly after the dialog's one look for the stop; a request now wakes the guard, and those runs have not
+been repeated since. A row also reads Cancelled for a runner that ignored the interrupt, was
 killed after the dialog's three seconds and was then confirmed stopped. The dialog's line for the candidate tells
 the two apart, and `--gpu-cancel` reads it: a runner that ended by the interrupt leaves `Candidate N: Cancelled;
 Runner exited 130` (the AMD runner) or `Runner exited 0` (the NVIDIA one). The mode requires the status of the

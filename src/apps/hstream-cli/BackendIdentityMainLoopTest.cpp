@@ -14,7 +14,7 @@
 //
 // It needs no GPU and opens none: CUDA is told to use no device, and GStreamer is given no plugin to scan.
 //
-// As in PipelineApp.cpp, consume GLX before PipelineApp.h undefines X11 Status.
+// As in PipelineApp.cpp, Status.h comes first: it consumes GLX and takes back the name X11 gives to Status.
 #include "hstream/src/libs/common/Status.h"
 #include "src/apps/hstream-cli/PipelineApp.h"
 
@@ -83,7 +83,7 @@ void check(const fs::path& games, const Case& test) {
   }
   {
     PipelineApplication application;
-    std::map<int, Window> windows;
+    std::map<int, guintptr> windows;
     // The stage's cleanup runs when this goes out of scope, before the application does.
     CleanupStack cleanup;
     const absl::Status status = application.createMainLoop(contexts, windows, cleanup);

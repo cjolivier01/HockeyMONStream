@@ -21,11 +21,13 @@
 // just been opened keys its first access unit whatever it is asked, so the
 // target sets no property for that frame, and each start makes one IDR, the
 // first access unit, not two. A property set with the first submission is
-// taken behind its IDR and keys the second as well. So is a request the
-// encoder had not taken when it was closed: its property outlives the device.
-// A receiver's picture-loss report makes one here between the route's closing
-// and the reset, when no access unit leaves to take it, and the reset has to
-// withdraw it for the second start to make one IDR.
+// taken behind its IDR and keys the second as well, in most runs and not in
+// every one (docs/web-preview.md), so a pass here does not show by itself that
+// none was set. So is a request the encoder had not taken when it was closed:
+// its property outlives the device. A receiver's picture-loss report makes one
+// here between the route's closing and the reset, when no access unit leaves
+// to take it, and the reset has to withdraw it for the second start to make
+// one IDR.
 #include "hstream/src/apps/apps-common/HmGpuPreview.h"
 #include "hstream/src/apps/apps-common/PreviewRouteGraph.h"
 #include "hstream/src/apps/apps-common/PreviewRouteOwner.h"
@@ -270,9 +272,12 @@ int main(int argc, char** argv) {
       std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - before_reset).count();
   const bool request_after_reset = request_reads(encoder);
   const DeviceCycles cycles = take_device_cycles(bus, encoder);
+  // Where the second start begins is read before the route is opened: a
+  // thread held up after that could count the start's first access unit as
+  // the first start's.
+  const unsigned stopped = frames;
   success = reset && gst_element_sync_state_with_parent(target->bin()) &&
       owner.select_current("program", 3, {}).status == hm::preview::RouteOwner::Status::kActivated;
-  const unsigned stopped = frames;
   success = success && encoded(bus, frames, stopped + kFramesEachStart);
   const unsigned second = frames - stopped;
   // Each start's first ten access units.
@@ -306,9 +311,11 @@ int main(int argc, char** argv) {
                  "first frame on that premise\n";
     success = false;
   }
-  if (!request_kept) {
+  if (!request_kept || !request_at_ready) {
+    // An access unit that left between the report and READY would have taken
+    // the request, and the reset would have had nothing to withdraw.
     std::cerr << "a picture-loss report with the route closed did not leave the encoder one request that reads "
-                 "back: the second start is then no test of the reset's withdrawal\n";
+                 "back until the target was at READY: the second start is then no test of the reset's withdrawal\n";
     success = false;
   }
   if (request_after_reset) {

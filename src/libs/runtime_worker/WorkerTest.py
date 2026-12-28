@@ -23,6 +23,9 @@ WORKER = Path(
 
 
 class WorkerTest(unittest.TestCase):
+    # Seconds the harness waits for the worker: an answer, a file, its exit.
+    patience = 5
+
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
         self.workspace = Path(self.temporary.name)
@@ -54,7 +57,7 @@ class WorkerTest(unittest.TestCase):
         if self.process is not None:
             if self.process.poll() is None:
                 self.process.terminate()
-            self.process.communicate(timeout=5)
+            self.process.communicate(timeout=self.patience)
         self.temporary.cleanup()
 
     def write(self, path, value):
@@ -63,8 +66,8 @@ class WorkerTest(unittest.TestCase):
         temporary.chmod(0o600)
         temporary.replace(path)
 
-    def until(self, predicate, seconds=5):
-        deadline = time.monotonic() + seconds
+    def until(self, predicate, seconds=None):
+        deadline = time.monotonic() + (seconds or self.patience)
         while time.monotonic() < deadline:
             value = predicate()
             if value:
@@ -344,8 +347,9 @@ class WorkerTest(unittest.TestCase):
         return self.until(poll)
 
     def finish(self):
-        self.assertTrue(self.call("finish")["ok"])
-        self.assertEqual(self.process.wait(timeout=5), 0)
+        response = self.call("finish")
+        self.assertTrue(response["ok"], response)
+        self.assertEqual(self.process.wait(timeout=self.patience), 0)
         result = json.loads((self.root / "result.json").read_text())
         self.assertTrue(result["stopped"])
 
@@ -463,6 +467,369 @@ while not os.path.exists('descendant'): time.sleep(.01)
         self.assertTrue(state["timed_out"])
         self.assertNotEqual(state["returncode"], 0)
         self.finish()
+
+    def test_request_reaches_the_task_without_waiting_for_its_guards_poll(self):
+        # A task's guard reads its receipt once per poll interval, a second here.
+        # The task stops itself once: its guard sees that, continues it and has
+        # then just read the receipt, so a request made at once falls at the
+        # start of an interval and the guard's own next reading is most of a
+        # second after the worker's answer. Only a wake delivers it sooner. The
+        # task prints all along, which keeps the session loop turning.
+        #
+        # The worker synchronizes what it writes, and a busy disk can hold its
+        # answer for seconds; the guard's next reading may then come first, and
+        # such an attempt says nothing of the wake. It is made again with a new
+        # task, and the case is skipped when the worker was late every time.
+        #
+        # At this poll the worker looks for a command once a second while no
+        # task prints, so the harness waits longer for it than the other cases.
+        # The grace is ten seconds: with one, a guard whose own synchronized
+        # write is held a second gives up its task unproved.
+        self.patience = 30
+        self.request["limits"].update(poll_ms=1000, retire_ms=10000, timeout_ms=120000)
+        self.start()
+        for _ in range(4):
+            continued, answered, ended = self.request_after_a_reading()
+            if answered - continued < 300_000_000:
+                break
+        else:
+            self.skipTest("the worker answered too late, four times, to tell a wake from a reading")
+        self.assertLess(
+            (ended - answered) / 1e6,
+            500,
+            "the request waited for the guard's next reading of its receipt",
+        )
+        self.finish()
+
+    def request_after_a_reading(self):
+        # When the task continued, when the worker had answered the request and
+        # when SIGTERM reached the task, on the one monotonic clock.
+        task = uuid.uuid4().hex
+        log = self.workspace / f"{task}.log"
+        # The task writes with os.write: a handler that prints while the loop
+        # is printing raises instead (a reentrant call into the same buffer),
+        # and the task would end without its line.
+        script = (
+            "import os, signal, time\n"
+            "def term(*_):\n"
+            "    os.write(1, b'term %d\\n' % time.monotonic_ns())\n"
+            "    os._exit(0)\n"
+            "signal.signal(signal.SIGTERM, term)\n"
+            "time.sleep(0.2)\n"
+            "os.kill(os.getpid(), signal.SIGSTOP)\n"
+            "os.write(1, b'continued %d\\n' % time.monotonic_ns())\n"
+            "while True:\n"
+            "    os.write(1, b'.\\n')\n"
+            "    time.sleep(0.005)\n"
+        )
+        response = self.call(
+            "launch",
+            spec={
+                "id": task,
+                "argv": [self.python, "-c", script],
+                "cwd": str(self.workspace),
+                "environment": {},
+                "timeout_ms": 20000,
+                "stdout": str(log),
+                "stderr": str(log),
+                "rotate_log": True,
+            },
+        )
+        self.assertTrue(response["ok"], response)
+
+        def stamp(word):
+            for line in log.read_text().splitlines():
+                if line.startswith(word + " "):
+                    return int(line.split()[1])
+            return None
+
+        continued = self.until(lambda: stamp("continued"))
+        response = self.call("signal", task=task, signal=15)
+        self.assertTrue(response["ok"], response)
+        answered = time.monotonic_ns()
+        ended = self.until(lambda: stamp("term"))
+        self.assertEqual(self.completed(task)["returncode"], 0)
+        return continued, answered, ended
+
+    def test_each_distinct_request_reaches_the_task_without_waiting_for_its_guards_poll(self):
+        # The worker wakes a task's guard once for each distinct request. A
+        # stop, a continue, a second stop and a termination follow one another
+        # here at a one-second poll, each made just after the guard has read
+        # its receipt (it reads when its task stops or continues), so that its
+        # own next reading is most of a second after the worker's answer. A
+        # second task prints all along and keeps the session loop turning
+        # while the first is stopped. An attempt in which an answer came late
+        # says nothing, as in the case above. The spans of the continue and of
+        # the termination also hold the guard's own synchronized writes (its
+        # acknowledgment of the stop and the retirement of it), which the rule
+        # for a late answer does not see: a disk that holds those for half a
+        # second fails this case in the guard's name. The grace is ten seconds
+        # for the reason given above, and because a task cleared away after a
+        # late answer has to be proved gone before the session can finish.
+        self.patience = 30
+        self.request["limits"].update(poll_ms=1000, retire_ms=10000, timeout_ms=120000)
+        self.start()
+        ticker = uuid.uuid4().hex
+        response = self.call(
+            "launch",
+            spec={
+                "id": ticker,
+                "argv": [
+                    self.python,
+                    "-c",
+                    "import os, time\nwhile True:\n    os.write(1, b'.\\n')\n    time.sleep(0.005)\n",
+                ],
+                "cwd": str(self.workspace),
+                "environment": {},
+                "timeout_ms": 100000,
+                "stdout": str(self.workspace / f"{ticker}.log"),
+                "stderr": str(self.workspace / f"{ticker}.log"),
+                "rotate_log": True,
+            },
+        )
+        self.assertTrue(response["ok"], response)
+        for _ in range(4):
+            waits = self.requests_in_turn()
+            if waits is not None:
+                break
+        else:
+            self.skipTest("the worker answered too late, four times, to tell a wake from a reading")
+        for request, wait in waits:
+            self.assertLess(
+                wait,
+                500,
+                f"{request} waited for the guard's next reading of its receipt",
+            )
+        self.finish()
+
+    def requests_in_turn(self):
+        # For each request, the milliseconds from the worker's answer to its
+        # effect on the task; None when an answer came too late to tell.
+        task = uuid.uuid4().hex
+        log = self.workspace / f"{task}.log"
+        script = (
+            "import os, signal, time\n"
+            "os.write(1, b'pid %d\\n' % os.getpid())\n"
+            "time.sleep(0.2)\n"
+            "os.kill(os.getpid(), signal.SIGSTOP)\n"
+            "os.write(1, b'continued %d\\n' % time.monotonic_ns())\n"
+            "while True:\n"
+            "    time.sleep(0.005)\n"
+        )
+        response = self.call(
+            "launch",
+            spec={
+                "id": task,
+                "argv": [self.python, "-c", script],
+                "cwd": str(self.workspace),
+                "environment": {},
+                "timeout_ms": 60000,
+                "stdout": str(log),
+                "stderr": str(log),
+                "rotate_log": True,
+            },
+        )
+        self.assertTrue(response["ok"], response)
+
+        def stamp(word):
+            for line in log.read_text().splitlines():
+                if line.startswith(word + " "):
+                    return int(line.split()[1])
+            return None
+
+        pid = self.until(lambda: stamp("pid"))
+        reading = self.until(lambda: stamp("continued"))
+
+        def state():
+            try:
+                text = Path(f"/proc/{pid}/stat").read_text()
+            except (FileNotFoundError, ProcessLookupError):
+                return None
+            return text.rsplit(")", 1)[1].split()[0]
+
+        def stopped():
+            return state() == "T"
+
+        def running():
+            return state() not in (None, "T")
+
+        def gone():
+            return state() in (None, "Z", "X")
+
+        waits = []
+        for request, number, effect in (
+            ("a stop", 19, stopped),
+            ("a continue", 18, running),
+            ("a second stop", 19, stopped),
+            ("the termination of a stopped task", 15, gone),
+        ):
+            response = self.call("signal", task=task, signal=number)
+            self.assertTrue(response["ok"], response)
+            answered = time.monotonic_ns()
+            if answered - reading >= 300_000_000:
+                # The task is ended, by this request or with the session; a
+                # worker this slow may not prove it within the request.
+                self.call("retire-task", task=task)
+                return None
+            self.until(effect)
+            reading = time.monotonic_ns()
+            waits.append((request, (reading - answered) / 1e6))
+        self.assertTrue(self.completed(task)["stopped"])
+        return waits
+
+    # The worker's other requests to a task's guard: `retire-task`, the
+    # retirement of its session and an expired deadline. Each has its own line
+    # in the worker, and the two cases above ask through `signal` alone.
+
+    HEARS_TERM = (
+        "import os, signal, sys, time\n"
+        "def term(*_):\n"
+        "    os.write(1, b'term %d\\n' % time.monotonic_ns())\n"
+        "    os._exit(0)\n"
+        "signal.signal(signal.SIGTERM, term)\n"
+    )
+    PRINTS = "while True:\n    os.write(1, b'.\\n')\n    time.sleep(0.005)\n"
+
+    def launch_marked(self, script, timeout, *arguments):
+        # A task, and a reader of the last `WORD NUMBER` line of its output.
+        task = uuid.uuid4().hex
+        log = self.workspace / f"{task}.log"
+        response = self.call(
+            "launch",
+            spec={
+                "id": task,
+                "argv": [self.python, "-c", script, *arguments],
+                "cwd": str(self.workspace),
+                "environment": {},
+                "timeout_ms": timeout,
+                "stdout": str(log),
+                "stderr": str(log),
+                "rotate_log": True,
+            },
+        )
+        self.assertTrue(response["ok"], response)
+
+        def stamp(word):
+            found = None
+            for line in log.read_text().splitlines():
+                if line.startswith(word + " "):
+                    found = int(line.split()[1])
+            return found
+
+        return task, stamp
+
+    def reaches_the_task(self, attempt, what):
+        # Up to four attempts at a one-second poll. `attempt` gives the moment
+        # the guard last read its receipt, the moment the request was made and
+        # the moment SIGTERM reached the task. An attempt counts when its
+        # request was made within 300 ms of the reading. The case passes when
+        # one that counts reached the task within 500 ms, fails when none of
+        # those that count did, and is skipped when none counted.
+        self.patience = 30
+        self.request["limits"].update(poll_ms=1000, retire_ms=10000, timeout_ms=120000)
+        self.start()
+        counted = []
+        for _ in range(4):
+            reading, made, ended = attempt()
+            if reading is None or made - reading >= 300_000_000:
+                continue
+            counted.append((ended - made) / 1e6)
+            if counted[-1] < 500:
+                break
+        else:
+            if not counted:
+                self.skipTest("no request was made in time to tell a wake from a reading")
+            self.fail(f"{min(counted)} not less than 500 : {what} waited for the guard's next reading of its receipt")
+        self.finish()
+
+    def retirement_after_a_reading(self, operation):
+        # The task of the first case. `operation` answers only when the task
+        # has ended, so the span runs from the command's writing and holds the
+        # worker's look for it and its synchronized write of the request.
+        script = (
+            self.HEARS_TERM
+            + "time.sleep(0.2)\n"
+            + "os.kill(os.getpid(), signal.SIGSTOP)\n"
+            + "os.write(1, b'continued %d\\n' % time.monotonic_ns())\n"
+            + self.PRINTS
+        )
+        task, stamp = self.launch_marked(script, 20000)
+        continued = self.until(lambda: stamp("continued"))
+        made = time.monotonic_ns()
+        response = self.call(operation, **({"task": task} if operation == "retire-task" else {}))
+        self.assertTrue(response["ok"], response)
+        ended = self.until(lambda: stamp("term"))
+        self.assertTrue(self.completed(task)["stopped"])
+        return continued, made, ended
+
+    def test_retire_task_reaches_the_task_without_waiting_for_its_guards_poll(self):
+        self.reaches_the_task(lambda: self.retirement_after_a_reading("retire-task"), "retire-task")
+
+    def test_the_sessions_retirement_reaches_the_task_without_waiting_for_its_guards_poll(self):
+        self.reaches_the_task(lambda: self.retirement_after_a_reading("retire"), "the session's retirement")
+
+    def deadline_after_a_reading(self):
+        # The task stops itself once, when told, 150 ms before the earliest
+        # moment its deadline can fall: the deadline is counted from the
+        # worker's handling of the launch, which lies between the command's
+        # writing and its answer. `poll` shows `timed_out` only after the
+        # worker has written the deadline's request and woken the guard, so
+        # that moment stands for the request's.
+        limit = 1500
+        script = (
+            self.HEARS_TERM
+            + "while not os.path.exists(sys.argv[1]):\n"
+            + "    os.write(1, b'.\\n')\n"
+            + "    time.sleep(0.005)\n"
+            + "os.kill(os.getpid(), signal.SIGSTOP)\n"
+            + "os.write(1, b'continued %d\\n' % time.monotonic_ns())\n"
+            + self.PRINTS
+        )
+        go = self.workspace / f"{uuid.uuid4().hex}.go"
+        written = time.monotonic_ns()
+        task, stamp = self.launch_marked(script, limit, str(go))
+        time.sleep(max(0.0, (written + (limit - 150) * 1_000_000 - time.monotonic_ns()) / 1e9))
+        go.touch()
+
+        def timed_out():
+            response = self.call("poll", task=task)
+            self.assertTrue(response["ok"], response)
+            return response["result"]["timed_out"]
+
+        self.until(timed_out)
+        shown = time.monotonic_ns()
+        ended = self.until(lambda: stamp("term"))
+        continued = stamp("continued")
+        self.assertTrue(self.completed(task)["stopped"])
+        if continued is None or continued > ended:
+            return None, shown, ended
+        return continued, shown, ended
+
+    def test_an_expired_deadline_reaches_the_task_without_waiting_for_its_guards_poll(self):
+        # A second task prints all along, so that the worker looks for the
+        # launch at once and the deadline is known to within that answer.
+        ticker = uuid.uuid4().hex
+        start = self.start
+
+        def start_with_a_ticker():
+            start()
+            response = self.call(
+                "launch",
+                spec={
+                    "id": ticker,
+                    "argv": [self.python, "-c", "import os, time\n" + self.PRINTS],
+                    "cwd": str(self.workspace),
+                    "environment": {},
+                    "timeout_ms": 100000,
+                    "stdout": str(self.workspace / f"{ticker}.log"),
+                    "stderr": str(self.workspace / f"{ticker}.log"),
+                    "rotate_log": True,
+                },
+            )
+            self.assertTrue(response["ok"], response)
+
+        self.start = start_with_a_ticker
+        self.reaches_the_task(self.deadline_after_a_reading, "a deadline")
 
     def test_compute_identity_and_hash_are_checked_together(self):
         self.start()

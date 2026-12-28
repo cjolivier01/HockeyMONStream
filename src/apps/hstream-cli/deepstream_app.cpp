@@ -36,6 +36,7 @@
 #include "hstream/src/libs/common/ShutdownWatchdog.h"
 #include "hstream/src/libs/common/TrackColorMeta.h"
 #include "hstream/src/libs/common/pipeline_utils.h"
+#include "src/apps/apps-common/ApplicationSources.h"
 #include "src/apps/apps-common/FactoryTable.h"
 
 #include <gst/gst.h>
@@ -246,7 +247,7 @@ GstBusSyncReply pipeline_bus_sync_handler(GstBus* /*bus*/, GstMessage* message, 
       update_uri_playlist_operator_selection_phase(&app_ctx->pipeline.multi_src_bin, active);
     }
   }
-  if (app_ctx && app_ctx->pipeline.multi_src_bin.uri_playlist_exact_pairing_enabled &&
+  if (app_ctx && hm::sources::ExactPair(&app_ctx->pipeline.multi_src_bin) &&
       GST_MESSAGE_TYPE(message) == GST_MESSAGE_ERROR && !message_source_is_ui_preview(message)) {
     cancel_uri_playlist_frame_barrier(&app_ctx->pipeline.multi_src_bin);
   }
@@ -300,7 +301,6 @@ static gboolean bus_callback(GstBus* bus, GstMessage* message, gpointer data) {
       GError* error = NULL;
       gchar* debuginfo = NULL;
       const gchar* attempts_error = "Reconnection attempts exceeded for all sources or EOS received.";
-      guint i = 0;
       gst_message_parse_error(message, &error, &debuginfo);
 
       // GPU previews are observational branches behind hmpreviewisolation.
@@ -319,7 +319,7 @@ static gboolean bus_callback(GstBus* bus, GstMessage* message, gpointer data) {
       // A URI decoder can fail while its peer is waiting at the exact-frame barrier. Wake every waiter before the
       // application begins error teardown; otherwise setting the pipeline to NULL can wait forever on that streaming
       // task. The original error remains the reason the run fails.
-      if (appCtx->pipeline.multi_src_bin.uri_playlist_exact_pairing_enabled) {
+      if (hm::sources::ExactPair(&appCtx->pipeline.multi_src_bin)) {
         cancel_uri_playlist_frame_barrier(&appCtx->pipeline.multi_src_bin);
       }
 
@@ -344,47 +344,14 @@ static gboolean bus_callback(GstBus* bus, GstMessage* message, gpointer data) {
         g_printerr("Debug info: %s\n", debuginfo);
       }
 
-      NvDsSrcParentBin* bin = &appCtx->pipeline.multi_src_bin;
-      GstElement* msg_src_elem = (GstElement*)GST_MESSAGE_SRC(message);
-      gboolean bin_found = FALSE;
-      /* Find the source bin which generated the error. */
-      while (msg_src_elem && !bin_found) {
-        for (i = 0; i < bin->num_bins && !bin_found; i++) {
-          if (bin->sub_bins[i].src_elem == msg_src_elem || bin->sub_bins[i].bin == msg_src_elem) {
-            bin_found = TRUE;
-            break;
-          }
-        }
-        msg_src_elem = GST_ELEMENT_PARENT(msg_src_elem);
-      }
-
-      // GstFileSrc reports the OS read error but omits its location from the
-      // bus message. Read it from the element that posted the error, so a
-      // playlist boundary cannot make us report the next chapter instead.
-      if (bin_found) {
-        GstElement* error_element = GST_ELEMENT(GST_MESSAGE_SRC(message));
-        GstElementFactory* factory = gst_element_get_factory(error_element);
-        if (factory && g_strcmp0(gst_plugin_feature_get_name(GST_PLUGIN_FEATURE(factory)), "filesrc") == 0) {
-          gchar* location = nullptr;
-          g_object_get(error_element, "location", &location, nullptr);
-          g_printerr(
-              "Source file error: source=%u path=%s gst-domain=%s gst-code=%d\n",
-              i,
-              location ? location : "(unknown)",
-              g_quark_to_string(error->domain),
-              error->code);
-          g_free(location);
-        }
-      }
-
-      if ((i != bin->num_bins) && (appCtx->config.multi_source_config[0].type == NV_DS_SOURCE_RTSP)) {
-        // Error from one of RTSP source.
-        NvDsSrcBin* subBin = &bin->sub_bins[i];
-
-        if (!subBin->reconfiguring || g_strrstr(debuginfo, "500 (Internal Server Error)")) {
-          subBin->reconfiguring = TRUE;
-          g_timeout_add(0, reset_source_pipeline, subBin);
-        }
+      // The sources look at the error next: which of them posted it, the file one of them could not
+      // read, and whether the one that posted it is started again. Where it is, the run goes on.
+      if (hm::sources::RecoverFromError(
+              &appCtx->pipeline.multi_src_bin,
+              message,
+              error,
+              debuginfo,
+              appCtx->config.multi_source_config[0].type == NV_DS_SOURCE_RTSP)) {
         g_error_free(error);
         g_free(debuginfo);
         return TRUE;
@@ -1305,14 +1272,14 @@ static gboolean create_demux_pipeline(AppCtx* appCtx, guint index) {
     goto done;
   }
 
-  gst_bin_add(GST_BIN(instance_bin->bin), instance_bin->demux_sink_bin.bin);
-  last_elem = instance_bin->demux_sink_bin.bin;
+  gst_bin_add(GST_BIN(instance_bin->bin), sink_bin_element(&instance_bin->demux_sink_bin));
+  last_elem = sink_bin_element(&instance_bin->demux_sink_bin);
 
   if (!add_osd_if_enabled(config, instance_bin, &last_elem))
     goto done;
 
   NVGSTDS_BIN_ADD_GHOST_PAD(instance_bin->bin, last_elem, "sink");
-  add_bbox_probe(config, instance_bin, instance_bin->demux_sink_bin.bin);
+  add_bbox_probe(config, instance_bin, sink_bin_element(&instance_bin->demux_sink_bin));
 
   ret = TRUE;
 done:
@@ -1387,17 +1354,18 @@ static gboolean create_processing_instance(AppCtx* appCtx, guint index) {
     goto done;
   }
 
-  gst_bin_add(GST_BIN(instance_bin->bin), instance_bin->sink_bin.bin);
-  last_elem = instance_bin->sink_bin.bin;
+  gst_bin_add(GST_BIN(instance_bin->bin), sink_bin_element(&instance_bin->sink_bin));
+  last_elem = sink_bin_element(&instance_bin->sink_bin);
 
   if (!add_osd_if_enabled(config, instance_bin, &last_elem))
     goto done;
 
   NVGSTDS_BIN_ADD_GHOST_PAD(instance_bin->bin, last_elem, "sink");
-  if (instance_bin->sink_bin.stitched_queue) {
-    NVGSTDS_BIN_ADD_GHOST_PAD_NAMED(instance_bin->bin, instance_bin->sink_bin.bin, "stitched_sink", "stitched_sink");
+  if (sink_bin_takes_stitched_canvas(&instance_bin->sink_bin)) {
+    NVGSTDS_BIN_ADD_GHOST_PAD_NAMED(
+        instance_bin->bin, sink_bin_element(&instance_bin->sink_bin), "stitched_sink", "stitched_sink");
   }
-  add_bbox_probe(config, instance_bin, instance_bin->sink_bin.bin);
+  add_bbox_probe(config, instance_bin, sink_bin_element(&instance_bin->sink_bin));
 
   // for (size_t hmaudio_index = 0;
   //      hmaudio_index < sizeof(appCtx->config.hmaudio_config) / sizeof(appCtx->config.hmaudio_config[0]);
@@ -1745,7 +1713,7 @@ static gboolean create_common_elements(
     if (!create_hmstitcher_bin(
             &config->hmsticher_config,
             &pipeline->hmstitcher_bin,
-            pipeline->multi_src_bin.lossless_nvstreammux,
+            hm::sources::MuxIsLossless(&pipeline->multi_src_bin),
             config->num_source_sub_bins == 2 && config->multi_source_config[0].stitch_input_width &&
                 config->multi_source_config[1].stitch_input_width)) {
       goto done;
@@ -1960,7 +1928,7 @@ gboolean create_pipeline(
    */
   // Only create_multi_source_bin() can raise this. Clear it for every path so
   // an nvmultiurisrcbin pipeline cannot inherit an earlier pipeline's mux.
-  pipeline->multi_src_bin.lossless_nvstreammux = FALSE;
+  hm::sources::ForgetMux(&pipeline->multi_src_bin);
   if (config->use_nvmultiurisrcbin) {
     if (config->num_source_sub_bins > 0) {
       if (!create_nvmultiurisrcbin_bin(
@@ -1987,7 +1955,7 @@ gboolean create_pipeline(
     if (!create_multi_source_bin(config->num_source_sub_bins, config->multi_source_config, &pipeline->multi_src_bin))
       goto done;
   }
-  gst_bin_add(GST_BIN(pipeline->pipeline), pipeline->multi_src_bin.bin);
+  gst_bin_add(GST_BIN(pipeline->pipeline), hm::sources::Element(&pipeline->multi_src_bin));
 
   if (appCtx->pipeline_create_attempt_count == 2 && g_getenv("HM_TEST_PIPELINE_RECREATE_FAIL_DURING_CREATE")) {
     g_print("HSTREAM_PIPELINE_RECREATE status=injected-failure phase=during-create\n");
@@ -2009,7 +1977,7 @@ gboolean create_pipeline(
       config->streammux_config.batch_size = config->max_batch_size;
     }
 
-    if (!set_streammux_properties(&config->streammux_config, pipeline->multi_src_bin.streammux)) {
+    if (!set_streammux_properties(&config->streammux_config, hm::sources::Mux(&pipeline->multi_src_bin))) {
       NVGSTDS_WARN_MSG_V("Failed to set streammux properties");
     }
   }
@@ -2099,7 +2067,7 @@ gboolean create_pipeline(
 
       NVGSTDS_ELEM_ADD_PROBE(
           latency_probe_id,
-          appCtx->pipeline.demux_instance_bins[i].demux_sink_bin.bin,
+          sink_bin_element(&appCtx->pipeline.demux_instance_bins[i].demux_sink_bin),
           "sink",
           demux_latency_measurement_buf_prob,
           GST_PAD_PROBE_TYPE_BUFFER,
@@ -2147,7 +2115,7 @@ gboolean create_pipeline(
 
     NVGSTDS_ELEM_ADD_PROBE(
         latency_probe_id,
-        pipeline->instance_bins->sink_bin.sub_bins[0].sink,
+        sink_bin_branch_sink(&pipeline->instance_bins->sink_bin, 0),
         "sink",
         latency_measurement_buf_prob,
         GST_PAD_PROBE_TYPE_BUFFER,
@@ -2199,7 +2167,7 @@ gboolean create_pipeline(
                   GST_BIN(pipeline->instance_bins[i].bin),
                   &appCtx->config.hmaudio_config[hmaudio_index],
                   &pipeline->instance_bins[i].hmaudio_bin,
-                  appCtx->pipeline.multi_src_bin.sub_bins,
+                  &appCtx->pipeline.multi_src_bin,
                   appCtx->config.sink_bin_sub_bin_config,
                   &pipeline->instance_bins[i].sink_bin)) {
             goto done;
@@ -2213,7 +2181,7 @@ gboolean create_pipeline(
             sink_config.type != NV_DS_SINK_WEBRTC || sink_config.encoder_config.preview_bin) {
           continue;
         }
-        GstElement* webrtc = pipeline->instance_bins[i].sink_bin.sub_bins[sink_index].sink;
+        GstElement* webrtc = sink_bin_branch_sink(&pipeline->instance_bins[i].sink_bin, sink_index);
         if (webrtc && !start_webrtc_signaling_for_sink(webrtc, &sink_config.encoder_config)) {
           goto done;
         }
@@ -2224,41 +2192,16 @@ gboolean create_pipeline(
       NVGSTDS_LINK_ELEMENT_FULL(pipeline->demuxer, pad_name, pipeline->instance_bins[i].bin, "sink");
       gst_object_unref(demux_src_pad);
 
-      for (int k = 0; k < MAX_SINK_BINS; k++) {
-        if (pipeline->instance_bins[i].sink_bin.sub_bins[k].sink) {
-          GstElement* probe_element = pipeline->instance_bins[i].sink_bin.sub_bins[k].sink;
-          GstPad* probe_pad = gst_element_get_static_pad(probe_element, "sink");
-          if (!probe_pad && pipeline->instance_bins[i].sink_bin.sub_bins[k].bin) {
-            probe_element = pipeline->instance_bins[i].sink_bin.sub_bins[k].bin;
-            probe_pad = gst_element_get_static_pad(probe_element, "sink");
-          }
-          if (!probe_pad) {
-            continue;
-          }
-          latency_probe_id =
-              gst_pad_add_probe(probe_pad, GST_PAD_PROBE_TYPE_BUFFER, latency_measurement_buf_prob, appCtx, NULL);
-          gst_object_unref(probe_pad);
-          break;
-        }
+      if (GstPad* probe_pad = sink_bin_first_input_pad(&pipeline->instance_bins[i].sink_bin)) {
+        latency_probe_id =
+            gst_pad_add_probe(probe_pad, GST_PAD_PROBE_TYPE_BUFFER, latency_measurement_buf_prob, appCtx, NULL);
+        gst_object_unref(probe_pad);
       }
 
       latency_probe_id = latency_probe_id;
     }
     last_elem = pipeline->demuxer;
   }
-#if 0
-  if (appCtx->config.hmaudio_config.enable && appCtx->config.hmaudio_config.dest == DEST_RTSP) {
-    for (int k = 0; k < MAX_SINK_BINS; k++) {
-      auto& sub_bin = pipeline->instance_bins[i].sink_bin.sub_bins[k];
-      if (sub_bin.sink && appCtx->config.sink_bin_sub_bin_config[k].type == NV_DS_SINK_UDPSINK) {
-        std::cerr << "Hooking up audio to RTSP sink" << std::endl;
-        if (!gst_element_link(appCtx->pipeline.hmaudio_bin.bin, sub_bin.sink)) {
-          g_printerr("Could not link hmaudio_bin to UDP sink.\n");
-        }
-      }
-    }
-  }
-#endif
   if (config->tiled_display_config.enable == NV_DS_TILED_DISPLAY_DISABLE) {
     fps_pad = gst_element_get_static_pad(pipeline->demuxer, "sink");
   } else {
@@ -2332,14 +2275,15 @@ gboolean create_pipeline(
     last_elem = tmp_elem1;
   }
 
-  NVGSTDS_LINK_ELEMENT(pipeline->multi_src_bin.bin, last_elem);
+  NVGSTDS_LINK_ELEMENT(hm::sources::Element(&pipeline->multi_src_bin), last_elem);
 
   // enable performance measurement and add call back function to receive
   // performance data.
   if (config->enable_perf_measurement) {
     appCtx->perf_struct.context = appCtx;
     appCtx->perf_struct.aggregate_output_fps = config->hmsticher_config.enable;
-    const guint perf_num_instances = appCtx->perf_struct.aggregate_output_fps ? 1 : pipeline->multi_src_bin.num_bins;
+    const guint perf_num_instances =
+        appCtx->perf_struct.aggregate_output_fps ? 1 : hm::sources::Count(&pipeline->multi_src_bin);
     if (config->use_nvmultiurisrcbin) {
       appCtx->perf_struct.stream_name_display = config->stream_name_display;
       appCtx->perf_struct.use_nvmultiurisrcbin = config->use_nvmultiurisrcbin;
@@ -2609,7 +2553,7 @@ void destroy_pipeline(AppCtx* appCtx) {
     if (config->osd_config.enable) {
       NVGSTDS_ELEM_REMOVE_PROBE(bin->all_bbox_buffer_probe_id, bin->osd_bin.nvosd, "sink");
     } else {
-      NVGSTDS_ELEM_REMOVE_PROBE(bin->all_bbox_buffer_probe_id, bin->sink_bin.bin, "sink");
+      NVGSTDS_ELEM_REMOVE_PROBE(bin->all_bbox_buffer_probe_id, sink_bin_element(&bin->sink_bin), "sink");
     }
 
     if (config->primary_gie_config.enable) {
@@ -2654,17 +2598,8 @@ void destroy_pipeline(AppCtx* appCtx) {
     appCtx->pipeline.pipeline = NULL;
     pause_perf_measurement(&appCtx->perf_struct);
 
-    // for pipeline-recreate, reset rtsp source's depay, such as rtph264depay.
-    NvDsSrcParentBin* pbin = &appCtx->pipeline.multi_src_bin;
-    if (pbin) {
-      NvDsSrcBin* src_bin;
-      for (i = 0; i < MAX_SOURCE_BINS; i++) {
-        src_bin = &pbin->sub_bins[i];
-        if (src_bin && src_bin->config && src_bin->config->type == NV_DS_SOURCE_RTSP) {
-          src_bin->depay = NULL;
-        }
-      }
-    }
+    // The pipeline is gone, and with it the sources' elements.
+    hm::sources::TearDown(&appCtx->pipeline.multi_src_bin);
   }
 
   hm::application::StopCloudMessages(appCtx);
@@ -2687,9 +2622,8 @@ gboolean stop_sources_for_seek(AppCtx* appCtx) {
   ShutdownWatchdog watchdog("Playback seek source teardown", watchdog_grace_us(kTeardownWatchdogGraceUs));
   auto& sources = appCtx->pipeline.multi_src_bin;
   if (gst_element_set_state(appCtx->pipeline.pipeline, GST_STATE_PAUSED) == GST_STATE_CHANGE_FAILURE ||
-      gst_element_set_state(sources.bin, GST_STATE_NULL) == GST_STATE_CHANGE_FAILURE)
+      !hm::sources::SeekStop(&sources))
     return FALSE;
-  release_stopped_uri_playlist_decoders(&sources);
   return TRUE;
 }
 

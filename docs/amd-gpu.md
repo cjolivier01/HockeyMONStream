@@ -379,12 +379,14 @@ structs, thirty headers. `deepstream_apps_parsers` is the sixteen YAML group
 parsers and the key-file parser. `deepstream_apps_bins` is seventeen sources:
 six helpers, ten builders of the sample's bins, which make their elements by
 name, and the cloud messages' parser. The fourth keeps the library's name and
-NVIDIA's six sources, and a ROCm build leaves it out. Of the SDK the two
+NVIDIA's sources, and a ROCm build leaves it out. Of the SDK the two
 compiled parts call one function, `gst_buffer_get_nvds_batch_meta`, which the
 pinned batch library has. Four NVIDIA-only libraries also have a target beside
 them that a ROCm build can name, for the header a shared file takes from
 each: `encoder_dimensions_headers`, `detector_preprocessing_check_headers`,
-`hm_gpu_preview_headers` and `bf16_engine_headers`. Nothing a ROCm build ships
+`hm_gpu_preview_headers` and `bf16_engine_headers`. No shared file takes the
+last one's header since the plan's unit 16, which put the file that includes
+it behind a seam. Nothing a ROCm build ships
 links any of this yet: three tests and one test program do, until the one
 application does at the plan's unit 22. `deepstream_apps_parts_test` includes
 every header of the model and the four headers, links both compiled parts as
@@ -3778,7 +3780,9 @@ was unreachable.
 streaming runner's graph the shared cropper posts each reading as it does on
 NVIDIA, and no AMD application collects them; the default runner's own reader
 posts nothing. A Program launch on either runner that reads a board prints
-one line while the key is on, as the baseline has it, and the run goes on. Collecting the readings and publishing the file
+one line while the key is on, as the baseline has it, and the run goes on.
+An archive run with the layout editor available warns at launch too, since
+the editor can enable the first reader during playback. Collecting the readings and publishing the file
 is the NVIDIA application's code, so its AMD half is the one application's:
 unit 26 of `docs/gpu-backend-one-application-plan.md`, which also has its row
 at the cutover's gate. What reads a timeline, `scoreboard/GameTimeline` and
@@ -4259,8 +4263,9 @@ always retains samples. Blocking audio pushes and mux EOS have cancellable
 waits. All PCM work is CPU audio work; video stays GPU-resident.
 
 A paced AMD preview keeps a late picture, as every paced NVIDIA sink does
-(`max-lateness=-1`, QoS off: `deepstream_sink_bin.cpp`, `PipelineApp.cpp`,
-`PreviewRouteGraph.cpp`). `VaProgramSink::Create` gives its `glimagesink` the
+(`max-lateness=-1`, QoS off: `deepstream_sink_bin.cpp`,
+`DeepStreamApplicationPreview.cpp`, `PreviewRouteGraph.cpp`).
+`VaProgramSink::Create` gives its `glimagesink` the
 same two settings for a preview asked for `realtime`, with paced audio or
 without, and the bin hands both to its renderer. Those are the default
 runner's Program preview, its calibration-only Stitched playback and the
@@ -4943,7 +4948,10 @@ solved when the batch was started again. The NVIDIA runner on an RTX 4090
 was still alive after the dialog's three seconds in four of six runs, was
 killed, and its candidate was kept as `Process group still active; workspace
 retained`; in the other two it ended in time. Those are counts and no rate:
-the last runs were repeated until the runner was killed. `--gpu-cancel` fails
+the last runs were repeated until the runner was killed, and all were made
+while the process guard acted on the kill within its poll of about a second,
+mostly after the dialog's one look for the stop; a request now wakes the
+guard, and the runs have not been repeated since. `--gpu-cancel` fails
 on the retained row, and `--gpu-cancel-accept-retained` accepts it once no
 game stays claimed. `--gpu-cancel` also reads the dialog's line for the
 cancelled candidate, because a row reads Cancelled for a killed runner too

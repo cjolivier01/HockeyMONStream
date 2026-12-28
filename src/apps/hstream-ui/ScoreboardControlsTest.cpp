@@ -142,10 +142,31 @@ struct HStreamWindowTestAccess {
     const auto manual = window.pending_process_pause_generation_;
     ok &= manual > gen && publish();
     window.handleProcessPauseOutput(QString("HSTREAM_PROCESS_PAUSE status=prepared generation=%1").arg(manual));
-    sawFrame = false;
-    QTimer::singleShot(100, &window, closeEditor);
+    bool saved = false;
+    QTimer::singleShot(100, &window, [&] {
+      auto* dialog = dynamic_cast<ScoreboardLayoutDialog*>(QApplication::activeModalWidget());
+      if (!dialog)
+        return;
+      auto* library = dialog->findChild<QComboBox*>("layoutLibrary");
+      const auto installed = library->findData("vallco");
+      if (installed >= 0) {
+        library->setCurrentIndex(installed);
+        library->activated(installed);
+        dialog->findChild<QPushButton*>("layoutClone")->click();
+        dialog->findChild<QLineEdit*>("layoutName")->setText("Paused scoreboard");
+        dialog->findChild<QPushButton*>("layoutSave")->click();
+        saved = dialog->result() == QDialog::Accepted;
+      }
+      if (!saved)
+        dialog->done(QDialog::Rejected);
+    });
     manage->click();
-    ok &= sawFrame && window.pipeline_paused_ && window.pending_process_resume_generation_ == 0;
+    QFile selection(frames.filePath("selected-layout.json"));
+    ok &= saved && selection.open(QIODevice::ReadOnly);
+    const auto update = QJsonDocument::fromJson(selection.readAll()).object();
+    ok &= update["generation"].toString() == QString::number(manual) && update["key"] == "managed:paused-scoreboard" &&
+        update["profile"].toObject()["name"] == "Paused scoreboard" && window.pipeline_paused_ &&
+        window.pending_process_resume_generation_ == 0;
     window.pauseOrResumePipeline();
     window.handleProcessPauseOutput(QString("HSTREAM_PROCESS_PAUSE status=resumed generation=%1").arg(manual));
     // An old receipt at a new pause must neither open a stale frame nor leave
@@ -1233,11 +1254,13 @@ int main(int argc, char** argv) {
     QToolTip::hideText();
     Check(scale->value() == 1.7, "Native scale alias must win within the game layer");
     Check(HStreamWindowTestAccess::scaleDisabledDuringPlayback(window), "Scale must be disabled during playback");
-    Check(HStreamWindowTestAccess::editActiveBoard(window), "Scoreboard editor lost pause ownership or frame identity");
     Check(!horizontal->isChecked() && vertical->isChecked(), "Game scoreboard flips did not load independently");
     Check(
         display->currentData() == "real" && layout->currentData() == "@rink",
         "Legacy preset did not inherit real board and disabled readings");
+    Check(HStreamWindowTestAccess::editActiveBoard(window), "Scoreboard editor lost pause ownership or frame identity");
+    Check(layout->currentData() == "managed:paused-scoreboard", "The saved layout did not become the game selection");
+    layout->setCurrentIndex(layout->findData("@rink"));
     display->setCurrentIndex(display->findData("both"));
     Check(!HStreamWindowTestAccess::save(window), "Generated graphics require a layout");
     layout->setCurrentIndex(layout->findData("custom"));

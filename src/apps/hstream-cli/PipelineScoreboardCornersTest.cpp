@@ -7,7 +7,7 @@
 // A rebuilt stitcher is given its epoch ahead of its corners, and the corners an epoch carries as
 // its own take the place of the recorded ones.
 //
-// As in PipelineApp.cpp, consume GLX before PipelineApp.h undefines X11 Status.
+// As in PipelineApp.cpp, Status.h comes first: it consumes GLX and takes back the name X11 gives to Status.
 #include "hstream/src/libs/common/Status.h"
 #include "src/apps/hstream-cli/PipelineApp.h"
 
@@ -29,6 +29,7 @@ namespace hm {
 // What the configurator decides at launch, set here in its place: the decision has its own test.
 struct ConfiguratorTestAccess {
   static void SetStitcherLeavesScoreboardUntoned(Configurator* configurator, bool value) {
+    configurator->scoreboard_readings_enabled_ = true;
     configurator->stitcher_leaves_scoreboard_untoned_ = value;
   }
 };

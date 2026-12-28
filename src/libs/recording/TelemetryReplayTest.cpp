@@ -172,6 +172,37 @@ int main(int argc, char** argv) {
     const std::filesystem::path root(name);
     const auto config = Configuration();
     Fixture(root / "recording.db", config);
+    {
+      auto automatic = YAML::Clone(config);
+      auto reuse = automatic["telemetry"]["reuse"];
+      reuse["database"] = "";
+      Check(!ReadReplaySelection(automatic).ok(), "a run ID without a database must not select Latest");
+      reuse["run_id"] = "";
+      const auto selection = Take(ReadReplaySelection(automatic));
+      Check(
+          selection.mode == ReplayMode::kTracks && selection.database.empty(),
+          "calibration can read a saved Latest preset without a recording");
+      ReplayRequest latest{selection, root, "game", automatic, 1000000000, 1400000000};
+      Check(!TelemetryReplay::Open(latest).ok(), "an active Latest preset needs an eligible recording at replay");
+      const auto published = root / "game_telemetry-7.sqlite3";
+      std::filesystem::copy_file(root / "recording.db", published);
+      const std::string uuid = "AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA";
+      {
+        Database db(published.string(), true);
+        db.Exec("BEGIN; PRAGMA defer_foreign_keys=ON");
+        for (const std::string table : {"runs", "geometries", "frames", "detections", "tracks", "config_events"})
+          db.Exec("UPDATE " + table + " SET run_id='" + uuid + "'");
+        db.Exec("COMMIT");
+      }
+      std::filesystem::copy_file(root / "recording.db", root / "game_telemetry--lookahead-8.db");
+      Check(Take(TelemetryReplay::Open(latest))->run_id() == uuid, "direct Program resolves the exact unplanned run");
+      const auto duplicate = root / "game_telemetry--other-7.db";
+      std::filesystem::copy_file(published, duplicate);
+      Check(!TelemetryReplay::Open(latest).ok(), "an ambiguous generation cannot satisfy Latest");
+      std::filesystem::remove(duplicate);
+      std::filesystem::copy_file(root / "recording.db", root / "game_telemetry-9.db");
+      Check(!TelemetryReplay::Open(latest).ok(), "a malformed newest UUID cannot silently select an older replay");
+    }
     ReplayRequest request{Take(ReadReplaySelection(config)), root, "game", config, 1000000000, 1400000000};
     auto replay = Take(TelemetryReplay::Open(request));
     Check(replay->ConfigureClock(10, 1, 160, 90));

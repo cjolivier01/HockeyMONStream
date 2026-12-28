@@ -158,6 +158,8 @@ absl::Status ProgramRuntimeControl::Command(const std::string& line) {
               " reason=archive-only\n");
           return absl::OkStatus();
         }
+        if (!prepare && paused_ && before_resume_)
+          before_resume_(generation);
         const auto status = callbacks_.pause(prepare);
         if (!status.ok())
           return status;

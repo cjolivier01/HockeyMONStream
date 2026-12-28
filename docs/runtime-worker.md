@@ -108,6 +108,11 @@ keeps that descriptor available for shebang interpreters. Forked guards close
 other tasks' pipe ends and the outer lock. Guard completion requires root status
 and kernel `ECHILD`, so new sessions and detached descendants do not escape
 ownership. Missing task evidence triggers outer containment and fails the session.
+A request to a task's guard (`signal`, `retire-task`, an expired deadline, and
+the session's retirement at `retire`, `finish`, a cancellation or an error) is
+a byte in the task's receipt and a wake of that guard, the worker's own child:
+the guard acts at once and not at its next reading, up to `poll_ms` later. A
+request that is repeated wakes it once.
 Task deadline expiry remains distinguishable from ordinary process exit.
 Hashing and loopback HTTP continue task supervision between their steps.
 
@@ -118,11 +123,19 @@ polling interval (`poll_ms`) of work, at least one entry, and between two slices
 the loop does everything it does between two passes: the deadlines, the lease
 and the cancellation watches, task supervision, the look for a command, the
 state document. The pass keeps its directories open from one slice to the next,
-each opened beneath its parent without following a symlink. An entry that
-concurrent native cleanup removed before the pass asked about it is skipped;
-any other error of the walk ends the session. The pass counts every regular
-file beneath the workspace and ends the session when the count passes
-`max_bytes`. The next pass begins one second after the last one ended.
+each opened beneath its parent without following a symlink. The pass counts
+every regular file beneath the workspace and ends the session when the count
+passes `max_bytes`. The next pass begins one second after the last one ended.
+
+Cleanup can remove a temporary directory while the worker has it open.
+On NFS the next read can then fail with `ESTALE`. The worker checks the name
+through the open parent without following symlinks. If the parent is stale
+too, it checks one level higher on the next iteration, within the same slice
+budget. Only a missing name (`ENOENT`) lets the walk resume, with the bytes
+already counted. The same check applies to a stale entry during lookup or
+open, including `fdopendir`. A stale workspace root, a name that still exists
+or any other read error ends the session. If a batch or Finish ends the loop
+with a check pending, the worker settles that check before reporting success.
 
 What a pass adds, in polling intervals. Between two deadline checks, and between
 two looks for a command, a pass in progress adds one slice: a polling interval
