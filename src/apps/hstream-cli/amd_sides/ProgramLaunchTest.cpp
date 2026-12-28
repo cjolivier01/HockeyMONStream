@@ -17,6 +17,7 @@
 #include <iostream>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -509,24 +510,81 @@ int main(int argc, char** argv) {
     // The archives of a launch the one application plays (unit 26): written, unless the launch asks for the
     // rink map on them, which the launcher draws in each archive's output; settings of the map that do not
     // resolve are the resolver's own refusal.
-    const auto written_of = [&](const std::vector<std::string>& options) {
+    const std::set<std::string> program{"ENCODE_FILE"}, copy{"ENCODE_PROGRAM_4K_FILE"};
+    const std::set<std::string> four{
+        "ENCODE_FILE", "ENCODE_PROGRAM_4K_FILE", "ENCODE_PROGRAM_MOBILE_FILE", "ENCODE_STITCHED_FILE"};
+    const auto written_of = [&](const std::vector<std::string>& options, const std::set<std::string>& sinks) {
       const auto launch = amd::ResolveProgramLaunch(Launch("game", options));
-      return launch.ok() ? amd::ProgramArchivesNotWritten(*launch)
+      return launch.ok() ? amd::ProgramArchivesNotWritten(*launch, sinks)
                          : std::optional<std::string>(launch.status().ToString());
     };
-    Expect(!written_of({}), "the archives of a launch that is played are written: " + Said(written_of({})));
-    Expect(!written_of({"output.rink-map.enable=false"}), "and with the rink map named off");
-    const auto mapped = written_of({"output.rink-map.enable=true"});
+    Expect(!written_of({}, four), "the archives of a launch that is played are written: " + Said(written_of({}, four)));
+    Expect(!written_of({"output.rink-map.enable=false"}, four), "and with the rink map named off");
+    const auto mapped = written_of({"output.rink-map.enable=true"}, four);
     Expect(
         mapped == std::string("the rink map on an archive (output.rink-map)"),
         "the rink map on an archive is named: " + Said(mapped));
-    const auto unsized = written_of({"output.rink-map.size=huge"});
+    const auto unsized = written_of({"output.rink-map.size=huge"}, four);
     Expect(
         unsized ==
             std::string(
                 "a Program launch the AMD launcher refuses: Invalid output.rink-map size, position or "
                 "pool-frames (2..32)"),
         "a rink map that does not resolve is refused in the resolver's words: " + Said(unsized));
+
+    // The launcher's own bitrate, `runtime.amd.output.bitrate_kbps`: refused where the launcher would write
+    // an archive of the line at it, and nowhere else. The launcher reads the key for its Program archive and
+    // its 4K copy, where a layer names it and no bitrate of the archive's sink outranks it.
+    const std::string by_key = "an archive's bitrate by the AMD launcher's own key (runtime.amd.output.bitrate_kbps)";
+    const std::string key = "runtime.amd.output.bitrate_kbps=20000";
+    Expect(written_of({key}, copy) == by_key, "the 4K copy at the launcher's key: " + Said(written_of({key}, copy)));
+    Expect(written_of({key}, program) == by_key, "the Program archive at it: " + Said(written_of({key}, program)));
+    Expect(written_of({key}, four) == by_key, "and the four archives: " + Said(written_of({key}, four)));
+    const std::set<std::string> others{"ENCODE_PROGRAM_MOBILE_FILE", "ENCODE_STITCHED_FILE"};
+    Expect(
+        !written_of({key}, others),
+        "the launcher reads the key for neither the mobile copy nor the stitched archive: " +
+            Said(written_of({key}, others)));
+    // A bitrate of the archive's own sink named at the key's layer outranks it: the launcher writes that one.
+    const std::string copys_own = "pipeline.sink6.bitrate=30000000", programs_own = "pipeline.sink2.bitrate=30000000";
+    Expect(
+        !written_of({key, copys_own}, copy),
+        "the 4K copy's own bitrate beside the key: " + Said(written_of({key, copys_own}, copy)));
+    Expect(!written_of({key, programs_own}, program), "the Program archive's own beside the key");
+    Expect(written_of({key, copys_own}, program) == by_key, "the copy's bitrate is not the Program archive's");
+    Expect(written_of({key, programs_own}, copy) == by_key, "nor the Program archive's the copy's");
+    Expect(written_of({key, copys_own, programs_own}, others) == std::nullopt, "and neither is asked of the others");
+    Expect(
+        written_of({key, "pipeline.sink6.bitrate=null"}, copy) == by_key, "a bitrate named as none outranks nothing");
+    // The canonical bitrate at the key's own layer does not outrank it, for either archive.
+    Expect(
+        written_of({key, "video_out.bit_rate=25000000"}, program) == by_key,
+        "the canonical bitrate at the key's layer");
+    {
+      // The key in the game's own settings, below the launch's options. An option that names the sink's bitrate
+      // outranks it; the canonical bitrate outranks it for the Program archive and never for the copy; and with
+      // neither, the launcher writes at the key.
+      YAML::Node keyed = YAML::Clone(saved);
+      keyed["runtime"]["amd"]["output"]["bitrate_kbps"] = 20000;
+      Write(settings, keyed);
+      Expect(written_of({}, copy) == by_key, "the key in the game's settings, the copy: " + Said(written_of({}, copy)));
+      Expect(written_of({}, program) == by_key, "and the Program archive");
+      Expect(!written_of({}, others), "and not the others");
+      Expect(!written_of({copys_own}, copy), "an option's bitrate for the copy outranks the game's key");
+      Expect(!written_of({programs_own}, program), "and one for the Program archive");
+      const std::string canonical = "video_out.bit_rate=25000000";
+      Expect(
+          !written_of({canonical}, program),
+          "the canonical bitrate above the key is the Program archive's: " + Said(written_of({canonical}, program)));
+      Expect(written_of({canonical}, copy) == by_key, "and never the copy's");
+      // The other way round: the sink's bitrate in the game's settings and the key in an option above it.
+      YAML::Node sunk = YAML::Clone(saved);
+      sunk["pipeline"]["sink6"]["bitrate"] = 30000000;
+      Write(settings, sunk);
+      Expect(!written_of({}, copy), "a sink's bitrate in the game's settings and no key");
+      Expect(written_of({key}, copy) == by_key, "the key in an option above the game's bitrate for the sink");
+      Write(settings, saved);
+    }
   }
   {
     // A launch that draws or reads the scoreboard, in a game nobody has chosen the corners of: the launcher

@@ -884,6 +884,21 @@ def main():
                     "a Program launch the AMD launcher refuses: Invalid output.rink-map size, position or "
                     "pool-frames (2..32)", "Program into its archives with a rink map that does not resolve",
                     switched_off, line=PROGRAM_OF)
+    # The launcher's own bitrate named by a layer: the launcher writes its Program archive and its 4K copy at
+    # it, the one application's archives take their sink's, so a line the launcher would write at it is
+    # refused by name before the game is claimed. The key in the game's own settings is such a layer too.
+    by_key = "an archive's bitrate by the AMD launcher's own key (runtime.amd.output.bitrate_kbps)"
+    for sinks in ("ENCODE_FILE", "ENCODE_PROGRAM_4K_FILE", ARCHIVES, ARCHIVES + "," + STITCHED):
+        program_refused(["--enable-sinks=" + sinks, "--options=runtime.amd.output.bitrate_kbps=20000"], by_key,
+                        f"Program into {sinks} at the launcher's own bitrate", switched_off, line=PROGRAM_OF)
+    program_refused(["--enable-sinks=ENCODE_PROGRAM_4K_FILE", "--options=runtime.amd.output.bitrate_kbps=20000",
+                     "--options=pipeline.sink2.bitrate=30000000"], by_key,
+                    "the 4K copy at the launcher's own bitrate beside another sink's", switched_off, line=PROGRAM_OF)
+    program_refused(["--enable-sinks=ENCODE_PROGRAM_4K_FILE"], by_key,
+                    "the 4K copy of a game whose settings name the launcher's own bitrate",
+                    program_game(PROGRAM_SETTINGS +
+                                 "  scoreboard: {perspective_polygon: [[0, 0], [0, 0], [0, 0], [0, 0]]}\n"
+                                 "runtime: {amd: {output: {bitrate_kbps: 20000}}}\n"), line=PROGRAM_OF)
     # What refuses either playback line refuses an archive's: a calibration left pending, the calibration's
     # revision a launch is given to expect, a runner of the launcher's by name; a rotation as an option of
     # the line, a structural file of the line's own, and a line without its sources.

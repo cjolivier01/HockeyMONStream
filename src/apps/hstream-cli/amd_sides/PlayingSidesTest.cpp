@@ -1467,6 +1467,36 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
         drawn && *drawn == 78 &&
             map_words == Refusal("hm::application::StartUp", "the rink map on an archive (output.rink-map)"),
         "the rink map on an archive is refused by name: " + map_words);
+    // The launcher's own bitrate named by the line: the launcher writes its Program archive and its 4K copy
+    // at it, and the one application's archives take their sink's, so an archive's line that would be written
+    // at it is refused by name. The sink that discards has no bitrate, and the launcher reads the key for
+    // neither the mobile copy nor the stitched archive: those lines go on.
+    const std::string launchers_bitrate = "--options=runtime.amd.output.bitrate_kbps=20000";
+    std::vector<std::string> keyed = archived;
+    keyed.push_back(launchers_bitrate);
+    std::optional<int> at_the_key;
+    const std::string key_words = Says("an archive at the launcher's bitrate", [&] { at_the_key = Start(keyed); });
+    Expect(
+        at_the_key && *at_the_key == 78 &&
+            key_words ==
+                Refusal(
+                    "hm::application::StartUp",
+                    "an archive's bitrate by the AMD launcher's own key (runtime.amd.output.bitrate_kbps)"),
+        "an archive at the launcher's own bitrate is refused by name: " + key_words);
+    keyed.push_back("--options=pipeline.sink2.bitrate=30000000");
+    keyed.push_back("--options=pipeline.sink6.bitrate=30000000");
+    opened(keyed, "the same line with each sink's own bitrate named beside the key");
+    std::vector<std::string> discarded = program;
+    discarded.push_back(launchers_bitrate);
+    opened(discarded, "Program into the sink that discards, with the launcher's bitrate named");
+    opened(
+        {"p",
+         "-g",
+         "saved",
+         "--enable-sources=URI-MULTIPLE",
+         "--enable-sinks=ENCODE_PROGRAM_MOBILE_FILE,ENCODE_STITCHED_FILE",
+         launchers_bitrate},
+        "the mobile copy and the stitched archive, with the launcher's bitrate named");
     WriteGame(game, kCompleteSettings);
   }
   // Program into its archives (unit 26): the Program archive, the 4K copy, the mobile copy and the stitched

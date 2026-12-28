@@ -491,7 +491,7 @@ std::optional<std::string> Playback(
     if (const auto refused = hm::application::amd::ProgramLaunchNotPlayed(*resolved))
       return *refused;
     if (archives)
-      if (const auto refused = hm::application::amd::ProgramArchivesNotWritten(*resolved))
+      if (const auto refused = hm::application::amd::ProgramArchivesNotWritten(*resolved, launch.sinks))
         return *refused;
   }
   // The launch's rotation against the game's saved output, for both lines: the application's configurator

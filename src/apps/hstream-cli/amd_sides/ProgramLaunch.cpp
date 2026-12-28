@@ -16,6 +16,7 @@
 #include "hstream/src/libs/program/ProgramOutputRotation.h"
 #include "hstream/src/libs/program/ProgramScoreboardConfig.h"
 #include "hstream/src/libs/program/RuntimeSettingsOverlay.h"
+#include "hstream/src/libs/program/SinkSchema.h"
 #include "hstream/src/libs/recording/TelemetryReplay.h"
 #include "hstream/src/libs/stitching/GameConfig.h"
 #include "hstream/src/libs/stitching/TransactionState.h"
@@ -233,13 +234,49 @@ std::optional<std::string> LaunchTurnsTheSavedOutput(const ProgramLaunch& launch
   return std::nullopt;
 }
 
-std::optional<std::string> ProgramArchivesNotWritten(const ProgramLaunch& launch) {
+std::optional<std::string> ProgramArchivesNotWritten(const ProgramLaunch& launch, const std::set<std::string>& sinks) {
   try {
     const auto rink_map = hm::rink_map::ResolveSettings(launch.configuration.values);
     if (!rink_map.ok())
       return "a Program launch the AMD launcher refuses: " + std::string(rink_map.status().message());
     if (rink_map->enabled)
       return std::string("the rink map on an archive (output.rink-map)");
+    // The launcher's own bitrate. Where a layer names `runtime.amd.output.bitrate_kbps` and no bitrate of the
+    // archive's sink outranks it, the launcher writes its Program archive and its 4K copy at that number
+    // (program/ProgramArchiveConfig.cpp, the last branch of an archive's bitrate; it reads the key for no
+    // other archive). An archive here has its sink's bitrate, as NVIDIA's has, and would be written at
+    // another one without a word. The condition is the launcher's own, and so is how a sink is found.
+    const auto rank = [&](const std::string& path) {
+      const auto found = launch.configuration.ranks.find(path);
+      return found == launch.configuration.ranks.end() ? 0 : found->second;
+    };
+    const auto none = [](const YAML::Node& node) {
+      return !node.IsDefined() || node.IsNull() ||
+          (node.IsScalar() && (node.Scalar() == "null" || node.Scalar() == "~"));
+    };
+    const char* const launchers = "runtime.amd.output.bitrate_kbps";
+    const char* const canonical = "video_out.bit_rate";
+    const int key = rank(launchers);
+    for (const bool copy : {false, true}) {
+      if (key <= 0 || !sinks.count(copy ? "ENCODE_PROGRAM_4K_FILE" : "ENCODE_FILE"))
+        continue;
+      const int type = copy ? hm::sink_schema::kEncodeProgram4KFile : hm::sink_schema::kEncodeFile;
+      for (const auto& entry : launch.configuration.values["pipeline"]) {
+        const auto section = entry.first.as<std::string>();
+        const YAML::Node sink = entry.second;
+        if (section.rfind("sink", 0) != 0 || !sink.IsMap() || !sink["type"] || sink["type"].as<int>() != type)
+          continue;
+        int sinks_own = rank("pipeline." + section + ".bitrate");
+        // The canonical bitrate is the Program archive's, where it outranks both. A sink need not have a
+        // bitrate of its own: the node is chosen, never written.
+        const bool canonicals = !copy && rank(canonical) > sinks_own && rank(canonical) > key;
+        const YAML::Node bitrate = canonicals ? launch.configuration.values["video_out"]["bit_rate"] : sink["bitrate"];
+        if (canonicals)
+          sinks_own = rank(canonical);
+        if (none(bitrate) || sinks_own <= 0 || sinks_own < key)
+          return std::string("an archive's bitrate by the AMD launcher's own key (") + launchers + ")";
+      }
+    }
   } catch (const std::exception& error) {
     return std::string("a Program launch whose settings do not read: ") + error.what();
   }

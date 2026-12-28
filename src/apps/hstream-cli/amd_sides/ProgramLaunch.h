@@ -2,6 +2,7 @@
 
 #include <filesystem>
 #include <optional>
+#include <set>
 #include <string>
 
 #include "absl/status/statusor.h"
@@ -82,9 +83,18 @@ std::optional<std::string> ProgramLaunchNotPlayed(const ProgramLaunch& launch);
 std::optional<std::string> LaunchTurnsTheSavedOutput(const ProgramLaunch& launch);
 
 // Why the one application does not write the archives of a resolved Program launch it plays, as the words
-// of a refusal; nothing where it writes them (unit 26). The rink map on an archive: the launcher draws it
-// in each archive's output, and no output of the one application has been given the map; settings of it
-// that do not resolve are refused in the resolver's words.
-std::optional<std::string> ProgramArchivesNotWritten(const ProgramLaunch& launch);
+// of a refusal; nothing where it writes them (unit 26). `sinks` are the line's, by the names its option takes.
+//
+// The rink map on an archive: the launcher draws it in each archive's output, and no output of the one
+// application has been given the map; settings of it that do not resolve are refused in the resolver's
+// words.
+//
+// The launcher's own bitrate, `runtime.amd.output.bitrate_kbps`, where the launcher would write an archive
+// of the line at it: a layer above the baseline names the key, the line has the Program archive or the 4K
+// copy, and no bitrate of that archive's sink outranks the key (for the Program archive the canonical
+// `video_out.bit_rate` stands in the sink's place where it outranks both). The one application's archives
+// take their sink's bitrate, as NVIDIA's do, and read that key nowhere, so the line would be written at
+// another bitrate without a word. A line on which the launcher would not use the key is not refused for it.
+std::optional<std::string> ProgramArchivesNotWritten(const ProgramLaunch& launch, const std::set<std::string>& sinks);
 
 } // namespace hm::application::amd
