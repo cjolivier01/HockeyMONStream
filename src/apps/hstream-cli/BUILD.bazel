@@ -604,6 +604,7 @@ HSTREAM_AMD_SIDES_SRCS = glob(
     "amd_sides/ProgramBins.h",
     "amd_sides/ProgramLaunch.h",
     "amd_sides/ProgramSize.h",
+    "amd_sides/ArchiveSettings.h",
 ]
 
 # What the sides need of the AMD launcher's own, behind the application's dependencies: its reading of a
@@ -1005,6 +1006,23 @@ cc_binary(
     tags = ["manual", "amd-only"],
     target_compatible_with = AMD_ONLY,
     deps = HSTREAM_AMD_CLI_DEPS,
+)
+
+# The sinks and the audio of the one application for AMD (docs/gpu-backend-one-application-plan.md, unit
+# 26). Their sources are sides like the others, taken by the glob of HSTREAM_AMD_SIDES_SRCS; each has a
+# test of its own here.
+
+# One archive's settings from the application's parse of its sink: what is taken, what is named and
+# changes nothing, what is passed over, and each refusal's words. The encoders' sizes are the test's own:
+# no GPU.
+cc_test(
+    name = "amd_archive_settings_test",
+    size = "small",
+    srcs = ["amd_sides/ArchiveSettingsTest.cpp"] + HSTREAM_AMD_SIDES_TEST_SRCS,
+    copts = HSTREAM_CLI_COPTS,
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS,
 )
 
 cc_test(
