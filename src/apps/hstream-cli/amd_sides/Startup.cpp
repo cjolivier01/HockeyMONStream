@@ -8,8 +8,8 @@
 //    process again, takes a VA driver that another vendor's session named out of the environment, and selects
 //    the replacement stream mux. A runtime that cannot be selected ends the launch with one line and 78.
 //    What the selection found is kept for the log (StartUpRecord.h).
-// 3. A cleanup ends in this call. A valid one cleans as the launcher does, CleanStitching, with the
-//    launcher's diagnostics around it and the game's claim released before the call returns: no runtime is
+// 3. A cleanup ends in this call. A valid one cleans as the launcher does, CleanStitching, with
+//    diagnostics of its own around it and the game's claim released before the call returns: no runtime is
 //    selected for it and the process is not executed again. A command line that holds a cleanup's word and
 //    is no valid cleanup ends here too, so that no such line reaches the application's own cleaner: with the
 //    parser's words and the launcher's status where the launcher's parser turns the line down, and with the
@@ -49,7 +49,6 @@
 #include "hstream/src/libs/common/GameOperationOwner.h"
 #include "hstream/src/libs/common/GameStorage.h"
 #include "hstream/src/libs/common/ProcessDiagnostics.h"
-#include "hstream/src/libs/common/RuntimeConsole.h"
 #include "hstream/src/libs/common/StepTiming.h"
 #include "hstream/src/libs/common/utils.h"
 #include "hstream/src/libs/gpu/AmdRuntime.h"
@@ -142,9 +141,8 @@ bool AsksAQuestion(int argc, char* argv[]) {
 bool NamesACleanup(int argc, char* argv[]) {
   for (int index = 1; index < argc; ++index) {
     const std::string_view word = argv[index];
-    for (const std::string_view cleanup : {"--clean", "--clean-from-control-points"}) {
-      if (word == cleanup ||
-          (word.size() > cleanup.size() && word.substr(0, cleanup.size()) == cleanup && word[cleanup.size()] == '='))
+    for (const std::string cleanup : {"--clean", "--clean-from-control-points"}) {
+      if (word == cleanup || word.substr(0, cleanup.size() + 1) == cleanup + "=")
         return true;
     }
   }
@@ -169,32 +167,17 @@ bool Captures() {
 // a valid cleanup, or the error of a line that holds a cleanup's word and that the parser turned down,
 // which is said here as the launcher says it. The line is not read a second time: the launcher's parser
 // would print its own usage for a help word, and the usage of this program is the application's.
-int CleanUp(int argc, char* argv[], absl::StatusOr<hm::program::AmdPipelineOptions> options) {
+int CleanUp(char* argv[], absl::StatusOr<hm::program::AmdPipelineOptions> options) {
   // The application starts its diagnostics after the start-up. A launch that ends in it has them from
-  // here, with the handlers the application gives every other launch: a cleanup prints no command's answer.
-  hm::diagnostics::Initialize("hstream-cli", argc ? argv[0] : nullptr);
-  g_set_print_handler(+[](const gchar* message) {
-    hm::diagnostics::Log("stdout", message ? message : "");
-    hm::WriteRuntimeConsole(message);
-  });
+  // here, under the launcher's name. Of the launcher's three GLib handlers a cleanup gets the one it
+  // reaches: what this function says through g_printerr, where the diagnostics are and what the runtime's
+  // selection found, goes into the log as well. A cleanup prints nothing through g_print, and nothing it
+  // runs logs through GLib.
+  hm::diagnostics::Initialize("hstream-cli", argv[0]);
   g_set_printerr_handler(+[](const gchar* message) {
-    hm::diagnostics::Log("stderr", message ? message : "");
-    if (message) {
-      std::fputs(message, stderr);
-      std::fflush(stderr);
-    }
+    hm::diagnostics::Log("stderr", message);
+    std::fputs(message, stderr);
   });
-  g_log_set_default_handler(
-      +[](const gchar* domain, GLogLevelFlags level, const gchar* message, gpointer data) {
-        const char* category = (level & (G_LOG_LEVEL_ERROR | G_LOG_LEVEL_CRITICAL))
-            ? "glib-error"
-            : ((level & G_LOG_LEVEL_WARNING) ? "glib-warning" : (domain ? domain : "glib"));
-        hm::diagnostics::Log(category, message ? message : "");
-        if (level & (G_LOG_LEVEL_ERROR | G_LOG_LEVEL_CRITICAL | G_LOG_FLAG_FATAL))
-          hm::diagnostics::Breadcrumb(category, message ? message : "");
-        g_log_default_handler(domain, level, message, data);
-      },
-      nullptr);
   if (!hm::diagnostics::Directory().empty())
     g_printerr("HStream diagnostics: %s\n", hm::diagnostics::Directory().c_str());
   hm::application::amd::SayStartUpRecord();
@@ -294,7 +277,7 @@ std::optional<int> hm::application::StartUp(int argc, char* argv[]) {
     }
   }
   if (cleanup)
-    return CleanUp(argc, argv, std::move(options));
+    return CleanUp(argv, std::move(options));
   if (AsksAQuestion(argc, argv))
     return std::nullopt;
   if (!decode_benchmark) {
@@ -303,7 +286,7 @@ std::optional<int> hm::application::StartUp(int argc, char* argv[]) {
       // parser read the word as another option's value the line is a launch, and is refused as one below,
       // in the capture program too: the application would read the line again, with its own table.
       if (!options.ok())
-        return CleanUp(argc, argv, std::move(options));
+        return CleanUp(argv, std::move(options));
     } else if (Captures()) {
       return std::nullopt;
     }

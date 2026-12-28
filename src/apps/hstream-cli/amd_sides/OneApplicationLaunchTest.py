@@ -24,9 +24,10 @@ GStreamer, the selection makes the directory of its own under the home, and one 
 directory alone. What a launch writes elsewhere (/var/tmp, /dev/shm) this cannot see.
 
 A command line that names a cleanup is the launcher's cleaner's or the launcher's parser's: it ends in the
-start-up with the launcher's words, under diagnostics of its own. What the cleaner does to a game is the
-launcher's clean test's, run against this program (amd_clean_only_one_test): a valid cleanup here finds no
-game in its home.
+start-up with the launcher's words, under diagnostics of its own, and those are read here: the name they are
+kept under and what the log holds of the launch's lines and of its error. What the
+cleaner does to a game is the launcher's clean test's, run against this program (amd_clean_only_one_test): a
+valid cleanup here finds no game in its home.
 
 CAPTURE is configurator_guard_one, the same application built to capture the configurator's document: of
 the two programs it alone takes a launch that is given the place for the document.
@@ -134,8 +135,8 @@ def listed(root, names):
 class Launch:
     """One launch in a tree of its own, with a game in its home unless it is given none. `made` is every path
     of its home, settings, state, cache, temporary directory and working directory that is new, gone or
-    changed after it; `notes` the lines its log has of the runtime's selection; `diagnostics` whether it
-    started any."""
+    changed after it; `notes` the lines it says of the runtime's selection; `diagnostics` how often it says
+    where its diagnostics are, and `session` that place."""
 
     def __init__(self, cli, root, arguments, more=None, game=True):
         global launches
@@ -173,10 +174,27 @@ class Launch:
         # and the lines of the runtime's selection are the start-up's record, said once diagnostics run.
         lines = done.stderr.splitlines(keepends=True)
         self.diagnostics = sum(line.startswith("HStream diagnostics: ") for line in lines)
+        self.session = next((Path(line[len("HStream diagnostics: "):].rstrip("\n")) for line in lines
+                             if line.startswith("HStream diagnostics: ")), None)
         self.notes = [line for line in lines if line.startswith("AMD runtime: ")]
+        self.held = []
         self.err = "".join(line for line in lines if not line.startswith(("HStream diagnostics: ", "AMD runtime: ")))
         after = listed(self.root, kept)
         self.made = sorted(path for path in set(before) | set(after) if before.get(path) != after.get(path))
+
+    def logged(self, category, expected):
+        """Whether the diagnostics' log holds exactly the records `expected` under `category`. Each record
+        is a time, a thread, a category and a message, in which the end of a line that was said is a space.
+        The log's writer is a thread no producer waits for: a record that meets it at the queue is dropped
+        and counted, and the log then says how many were. A log that says so is not held to its records."""
+        log = self.session / "events.log" if self.session is not None else None
+        if log is None or not log.is_file():
+            return False
+        text = log.read_text()
+        records = [line.split(" ", 3) for line in text.splitlines()]
+        held = [record[3].rstrip() for record in records if len(record) == 4 and record[2] == category]
+        self.held = held
+        return held == expected or "diagnostics dropped-records=" in text
 
     def noted(self):
         """Whether the log has the one note of a selection that found no private runtime in this home."""
@@ -218,18 +236,32 @@ def main():
                f"{name}: the launcher's parser ends it: {run.status} {run.out!r} {run.err!r}")
         expect(run.noted(), f"{name}: a cleanup that is none selected its runtime and has a log: {run.notes}")
         game_untouched(run, name)
+        # Its diagnostics are the launcher's: kept under the launcher's name, with what the launch said
+        # through GLib and its error.
+        expect(run.session is not None and "-hstream-cli-" in run.session.name,
+               f"{name}: the diagnostics are kept under the launcher's name: {run.session}")
+        said = [f"HStream diagnostics: {run.session}"] + [note.rstrip("\n") for note in run.notes]
+        expect(run.logged("stderr", said), f"{name}: the log holds the lines the launch said through GLib: {run.held}")
+        expect(run.logged("amd-error", [words]), f"{name}: the log holds the error: {run.held}")
         return run
 
-    def cleaned(arguments, game="game", **more):
+    def cleaned(arguments, game="game", more_words="", diagnostics=1, **more):
         """A valid cleanup: the launcher's cleaner, which selects no runtime. It finds no game in this home,
         and says so in the launcher's words."""
         run = launch(*arguments, game=False, **more)
         name = " ".join(arguments)
         words = f"NOT_FOUND: Cannot lock config outside an existing game directory: {run.home}/Videos/{game}"
-        expect((run.status, run.out, run.err) == (1, "", f"hstream-cli: {words}\n"),
+        expect((run.status, run.out) == (1, "") and run.err.startswith(f"hstream-cli: {words}\n" + more_words) and
+               (more_words != "" or run.err == f"hstream-cli: {words}\n"),
                f"{name}: the launcher's cleaner ends it: {run.status} {run.out!r} {run.err!r}")
-        expect((run.notes, run.diagnostics) == ([], 1),
+        expect((run.notes, run.diagnostics) == ([], diagnostics),
                f"{name}: a valid cleanup has its own log and selects no runtime: {run.notes} {run.diagnostics}")
+        if diagnostics:
+            expect("-hstream-cli-" in run.session.name,
+                   f"{name}: the diagnostics are kept under the launcher's name: {run.session}")
+            expect(run.logged("stderr", [f"HStream diagnostics: {run.session}"]),
+                   f"{name}: the log holds the line the launch said through GLib: {run.held}")
+            expect(run.logged("amd-error", [words]), f"{name}: the log holds the error: {run.held}")
         return run
 
     # The questions.
@@ -288,6 +320,12 @@ def main():
         if "--clean" in arguments:
             cleaned(arguments)
             cleaned(arguments, HSTREAM_AMD_VA_RUNTIME="/no-such-va-runtime")
+            # With diagnostics switched off it says nothing of them, and cleans as before.
+            cleaned(arguments, diagnostics=0, HSTREAM_DIAGNOSTICS_DISABLE="1")
+            # A cleanup that fails records the failure of a managed run's publication, as the launcher
+            # does for any launch that fails. Here the manifest that is named is none, and it says so.
+            cleaned(arguments, more_words="hstream-cli could not record failed publication: ",
+                    HSTREAM_JOB_MANIFEST=os.path.join(root, "no-manifest.yaml"))
         else:
             refused_at_the_start(arguments)
     # A cleanup the launcher's parser turns down ends with the parser's words and never reaches the
@@ -301,8 +339,14 @@ def main():
     turned_down(["--version", "--clean"], "INVALID_ARGUMENT: Unknown option --version")
     # A cleanup with a question's word as an option's value is a valid cleanup, the launcher's: the label is
     # that word. It does not go on to the application as a question would.
+    # One of the words is no label: a label holds letters, numbers, spaces, hyphens and underscores, so the
+    # parser turns that line down.
     for word in QUESTIONS:
-        cleaned(["-g", "game", "--clean", "--label", word])
+        if word == "-?":
+            turned_down(["-g", "game", "--clean", "--label", word], "INVALID_ARGUMENT: Output label accepts only "
+                        "ASCII letters, numbers, spaces, hyphens and underscores")
+        else:
+            cleaned(["-g", "game", "--clean", "--label", word])
     # A launch with a question's word as an option's value is a launch, and one with a cleanup's word as an
     # option's value is neither a cleanup nor let through: both are refused at the start-up and leave their
     # game as it was, the second in the capture program too, where the application would read the line with

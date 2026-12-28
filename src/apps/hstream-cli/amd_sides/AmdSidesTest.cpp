@@ -282,7 +282,9 @@ void StartupAndIdentity() {
   // would be is refused like any launch, with every word of it in the line. Neither does a cleanup's word
   // that the launcher's parser reads as another option's value make a cleanup: the line is a launch too,
   // and is not let through to a second reading even where a capture would be. The decode benchmark's
-  // line is read by nobody here, and is refused in the capture program as well.
+  // line is read by nobody here, and is refused in the capture program as well. A cleanup's word is one of
+  // the two, bare or given a value: a word that only begins as one, or that has its `=` where a cleanup's
+  // would stand, names none.
   for (const std::vector<std::string>& launch : std::vector<std::vector<std::string>>{
            {"p", "--game-id", "g", "--version"},
            {"p", "-g", "game", "--enable-sinks=FAKE", "--label", "-v"},
@@ -296,14 +298,22 @@ void StartupAndIdentity() {
            {"p", "--benchmark-decode", "--help"},
            {"p", "-g", "--clean", "--enable-sinks=FAKE"},
            {"p", "-g", "game", "--enable-sinks=FAKE", "--label", "--clean"},
-           {"p", "-g", "game", "--enable-sinks=FAKE", "--options", "--clean-from-control-points=1"}}) {
+           {"p", "-g", "game", "--enable-sinks=FAKE", "--options", "--clean-from-control-points=1"},
+           {"p", "-g", "game", "--enable-sinks=FAKE", "--options", "--clean=0"},
+           {"p", "-g", "game", "--enable-sinks=FAKE", "--label=x"},
+           {"p", "-g", "game", "--enable-sinks=FAKE", "--clean-expected-invalidation-id=8829c680"},
+           {"p", "-g", "game", "--enable-sinks=FAKE", "--label", "--cleaner"},
+           {"p", "-g", "game", "--enable-sinks=FAKE", "--label", "--clean-from-control-points-too"}}) {
     std::string asked;
-    for (size_t index = 1; index < launch.size(); ++index)
+    bool cleanup_word = false;
+    for (size_t index = 1; index < launch.size(); ++index) {
       asked += (index > 1 ? " " : "") + launch[index];
+      for (const std::string word : {"--clean", "--clean-from-control-points"})
+        cleanup_word = cleanup_word || launch[index] == word || launch[index].rfind(word + "=", 0) == 0;
+    }
     for (const char* place : {"", "/somewhere"}) {
       setenv("HSTREAM_CONFIGURATOR_GUARD_OUTPUT", place, 1);
-      [[maybe_unused]] const bool stays = asked.find("--clean") != std::string::npos ||
-          launch[1] == "--benchmark-decode";
+      [[maybe_unused]] const bool stays = cleanup_word || launch[1] == "--benchmark-decode";
       finished.reset();
       said = Written(STDERR_FILENO, [&] { finished = Start(launch); });
 #ifdef HSTREAM_CONFIGURATOR_GUARD
