@@ -163,6 +163,8 @@ class PipelineApplication {
       const std::vector<std::shared_ptr<HmApp>>& app_contexts) const;
   static gboolean check_for_interrupt_static(gpointer data);
   gboolean check_for_interrupt();
+  // Starts the look for a stop request beside the stage's loop; playPipelines stops it when the loop returns.
+  void start_stop_watch();
   static void changemode(int dir);
   void print_runtime_commands() const;
   bool read_stdin_char(char* out) const;

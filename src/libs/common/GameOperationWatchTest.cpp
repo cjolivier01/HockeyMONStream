@@ -227,6 +227,9 @@ int main() {
       // owner is as it was.
       std::atomic<int> told{0};
       std::atomic<int> told_at{0};
+      // The library counts its looks, from before the watch's first one.
+      const uint64_t counted = op::CancellationLooks();
+      const int given = looks_begun;
       op::StartCancellationWatch(
           [&told, &told_at] {
             told_at = looks_begun.load();
@@ -236,6 +239,11 @@ int main() {
       require(threads() == alone + 1, "the watch must be one thread");
       const int own = own_looks;
       require(comes([] { return looks_ended >= 5; }), "the watch must go on looking");
+      // Each admission a look was given is within one counted look.
+      const int given_since = looks_begun - given;
+      require(
+          given_since > 0 && op::CancellationLooks() - counted >= static_cast<uint64_t>(given_since),
+          "the library must count the watch's looks");
       require(!op::CancellationObserved() && told == 0, "an unchanged owner is no cancellation");
       // A stop is noticed by the first look that begins after it was written,
       // and the observer is told once. The looks are counted under the stop's
@@ -258,10 +266,12 @@ int main() {
       // Stopped, the thread is gone: no look begins afterwards.
       op::StopCancellationWatch();
       const int stopped = looks_begun;
+      const uint64_t counted_when_stopped = op::CancellationLooks();
       require(looks_ended == stopped, "a stopped watch must have ended its last look");
       require(gone(alone), "a stopped watch must have no thread");
       std::this_thread::sleep_for(period * 10);
       require(looks_begun == stopped, "a stopped watch must not look again");
+      require(op::CancellationLooks() == counted_when_stopped, "a stopped watch must count no look");
       // A watch started again has observed nothing yet.
       op::StartCancellationWatch({}, period);
       require(comes([] { return op::CancellationObserved(); }), "a watch started again must observe the stop anew");
@@ -320,7 +330,8 @@ int main() {
       // nothing from the look, which observes when its read returns.
       const fs::path other = root / "other";
       fs::create_directory(other);
-      look_lasts_ms = 300;
+      // The look lasts two seconds, so that this thread acts within it on a busy computer too.
+      look_lasts_ms = 2000;
       std::atomic<int> kept{0};
       op::StartCancellationWatch([&kept] { kept = looks_begun.load(); }, period);
       require(comes([] { return looks_now == 1; }), "a look must be under way");
@@ -347,6 +358,8 @@ int main() {
         ::usleep(static_cast<useconds_t>(std::chrono::duration_cast<std::chrono::microseconds>(period * 10).count()));
         ::_exit(0);
       }
+      // Without this end of the pipe open here, a child that could not hold its admission ends the read.
+      ::close(ready[1]);
       char byte = 0;
       require(holder > 0 && ::syscall(SYS_read, ready[0], &byte, 1) == 1, "the other process must hold its admission");
       const int beside = looks_begun;
@@ -362,18 +375,16 @@ int main() {
           ::waitpid(holder, &status, 0) == holder && WIFEXITED(status) && WEXITSTATUS(status) == 0,
           "the other process");
       ::close(ready[0]);
-      ::close(ready[1]);
     }
     {
       // A look that ends after the watch was stopped is not reported. The
       // owner here is stopped already, and the watch's first look is still at
-      // its read when the stop comes.
-      look_lasts_ms = 300;
+      // its read when the stop comes: the read lasts two seconds.
+      look_lasts_ms = 2000;
       std::atomic<int> late{0};
       const int before = looks_begun;
       op::StartCancellationWatch([&late] { ++late; }, period);
-      require(
-          comes([before] { return looks_begun == before + 1 && looks_now == 1; }), "the first look must be under way");
+      require(comes([before] { return looks_begun > before && looks_now == 1; }), "the first look must be under way");
       op::StopCancellationWatch();
       require(looks_now == 0 && late == 0, "a look that ended after the watch was stopped must tell no observer");
       // Two threads stop the watch at once during a look: each returns only

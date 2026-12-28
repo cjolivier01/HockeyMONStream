@@ -69,36 +69,62 @@ The NVIDIA pipeline application does not look for a stop request on its main
 loop. A look opens the game's private state, takes the shared admission and
 reads the owner record: about a dozen file calls, most of them a round trip
 when the game is on a file server, and that loop's thread also sends every
-frame's metadata to a page. `StartCancellationWatch` makes the look on a
-thread of the library every 0.4 s, counted from the start of one look to the
-start of the next: a look that takes longer is followed at once by the next
-and never by two. The loop's timer reads what that thread observed
-(`CancellationObserved`). When a look first observes a stop, the watch's
-thread attaches the timer's check to the stage's main context and does nothing
-else, so that only the thread that runs the stage's loop acts on a stop. While
-the loop runs that is within 0.4 s and one look of the stop being recorded, as
-it was, without the look's time being the loop's. A stop observed before a
-stage's loop runs, during the pause for the models or while an earlier pass is
-taken down, is acted on at that loop's first turn, where the timer's first
-turn acted on it before; the pause itself ends early only for an interrupt
-signal, as it did. A check that no loop made is removed with its stage.
+frame's metadata to a page. While a stage's loop runs, `StartCancellationWatch`
+makes the look on a thread of the library every 0.4 s, counted from the start
+of one look to the start of the next: a look that takes longer is followed at
+once by the next and never by two. The loop's timer reads what that thread
+observed (`CancellationObserved`). When a look first observes a stop, the
+watch's thread attaches the timer's check to the stage's main context and does
+nothing else, so that only the thread that runs the stage's loop acts on a
+stop. That is within 0.4 s and one look of the stop being recorded, as it was,
+without the look's time being the loop's. One look more where a look meets an
+exclusive admission of the process itself: such a look reports nothing, and the
+stop waits for the next.
 
-The watch's look holds the shared admission while it waits on the file
-system. An exclusive transaction of this process (a claim, a mutation, a
-completion) that begins during a look takes the look's admission away instead
-of waiting for it, and while this process is taking an exclusive admission the
-watch does not ask for the shared one; a look that lost its admission reports
-nothing, as a busy admission does. Under an exclusive admission that this
-process already holds the watch does ask, every period, and the lock refuses
-it. Each request is one `flock` call made under a mutex of the library that
-every admission takes for a moment when it is taken exclusively and when it is
-released, so a thread that begins or ends a transaction can wait for one such
-call to return. The thread exists only while the process has an
-authorization, registered or inherited: forgetting an authorization,
-releasing the admission and the process's exit end it and wait for it first.
-Where no watch has a thread, the read is the look itself on the caller's
-thread, as before. The AMD application's control loop and the desktop window
-make the look themselves.
+The watch runs from just before the loop runs until the loop returns
+(`start_stop_watch` in `playPipelines`), the span in which the loop's timer
+made the look before. Nothing looks in the pause for the models or while a
+stage is taken down, as nothing did. A stop recorded then is found by the first
+look, made as the next loop is about to run, and acted on at that loop's first
+turn, where the timer's first turn acted on it 0.4 s into the loop before. The
+pause itself ends early only for an interrupt signal, as it did. A check that
+no loop made is removed with its stage.
+
+The watch's look holds the shared admission while it waits on the file system.
+An exclusive transaction (a claim, a mutation, a completion) that is taken
+through the same copy of the library and begins during a look takes the look's
+admission away instead of waiting for it, and while that copy is taking an
+exclusive admission the watch does not ask for the shared one; a look that lost
+its admission reports nothing, as a busy admission does. Under an exclusive
+admission that the copy already holds the watch does ask, every period, and the
+lock refuses it. Each request is one `flock` call made under a mutex of the
+library that every admission takes for a moment when it is taken exclusively
+and when it is released, so a thread that begins or ends a transaction can wait
+for one such call to return.
+
+That is the state of one copy of the library, and the pipeline process holds
+more than one: the program's, in which the watch runs, and one in each plugin
+that uses the library, today the stitcher's, the play tracker's and the field
+mask's. Each plugin links its own, and the program exports none of its own to
+them. An exclusive admission taken through a plugin's copy meets a look as
+another process's would: it waits until the look ends, at most one look, or,
+asked for without waiting, is refused as busy. For a plugin's own threads that
+is what it was when the loop's timer made the look. It is new for plugin code
+that the main thread runs while the loop runs, since that thread used to make
+the look itself and could not be in both. Of the admissions a plugin asks for
+without waiting, one ends the run when it is refused: the play tracker's check
+of its rink map ("Rink-aware framing cannot start: Game admission is busy"). It
+is asked in the pause for the models, where nothing looks; where that element
+negotiates again while the loop runs, as at a seek's recreation, a look can
+refuse it, as the timer's look could. The field mask's authority monitor and
+the scoreboard selector ask again when they are refused. This is why the watch
+does not run outside the loop's span.
+
+The thread exists only while the process has an authorization, registered or
+inherited: forgetting an authorization, releasing the admission and the
+process's exit end it and wait for it first. Where no watch has a thread, the
+read is the look itself on the caller's thread, as before. The AMD
+application's control loop and the desktop window make the look themselves.
 
 New owner records use schema 2, adding `started_unix_ms` and
 `process_start_ticks`. Schema 1 remains readable, with unknown start identity.

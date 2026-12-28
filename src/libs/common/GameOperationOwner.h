@@ -105,12 +105,15 @@ std::string Authorization(const std::filesystem::path& game);
 // observations do not imply cancellation. Revoked/replaced owners do.
 bool CancellationRequested();
 bool CancellationRequested(const std::filesystem::path& game, const std::string& token);
+// How many times CancellationRequested() was called without arguments in this
+// process, a watch's looks among them: for a test of when a look is made.
+uint64_t CancellationLooks();
 
 // The same look, made off the caller's thread. Each look opens the game's
-// private state, takes the shared admission and reads the owner record: a
-// dozen file calls, each of which waits on the game's file system, and a
-// thread that must not wait (one that sends every frame's metadata to a
-// page) cannot make them. While a watch runs, one thread of this library
+// private state, takes the shared admission and reads the owner record:
+// about a dozen file calls, most of which wait on the game's file system,
+// and a thread that must not wait (one that sends every frame's metadata to
+// a page) cannot make them. While a watch runs, one thread of this library
 // calls CancellationRequested() every `period`, counted from the start of
 // one look to the start of the next: a look that takes longer is followed at
 // once by the next and never by two. `observed` is called once, on that
@@ -129,15 +132,25 @@ bool CancellationRequested(const std::filesystem::path& game, const std::string&
 // without the thread.
 //
 // A look holds the shared admission while it waits on the file system. An
-// exclusive admission of this process (Lock::Acquire, Mutation, Completion)
-// takes that shared admission away instead of waiting for the look, and the
-// look whose admission was taken answers nothing, as a busy admission does.
-// While this process is taking an exclusive admission the watch asks for no
-// shared one. Under one that this process already holds it does ask, every
-// period, and the lock refuses it. Each request is one flock call under a
-// mutex that an exclusive admission takes while it is taken and every
-// admission when it is released: a thread that begins or ends a transaction
-// can wait for that one call to return.
+// exclusive admission taken through this copy of the library (Lock::Acquire,
+// Mutation, Completion) takes that shared admission away instead of waiting
+// for the look, and the look whose admission was taken answers nothing, as a
+// busy admission does. While this copy is taking an exclusive admission the
+// watch asks for no shared one. Under one that it already holds the watch
+// does ask, every period, and the lock refuses it. Each request is one flock
+// call under a mutex that an exclusive admission takes while it is taken and
+// every admission when it is released: a thread that begins or ends a
+// transaction can wait for that one call to return.
+//
+// All of that is the state of one copy of this library, and a process can
+// hold several: each of the pipeline's plugins that uses the library links
+// its own, and the program exports none of its own to them. An exclusive
+// admission taken through another copy takes nothing away and holds no look
+// back. It meets a look as another process's admission would: the waiting
+// form waits until the look ends, at most one look, and the non-waiting form
+// is refused as busy. So run a watch only for as long as its looks are
+// wanted. The pipeline runs one while a stage's loop runs and at no other
+// time.
 void StartCancellationWatch(
     std::function<void()> observed = {},
     std::chrono::milliseconds period = std::chrono::milliseconds(400));

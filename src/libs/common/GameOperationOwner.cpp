@@ -92,6 +92,8 @@ std::atomic<bool> watch_alive{false};
 thread_local bool watching = false;
 // What `watch.taken` was when this thread's look took its shared admission.
 thread_local uint64_t looked_at = 0;
+// How many looks this copy of the library has made, whichever thread made them.
+std::atomic<uint64_t> looks_made{0};
 
 std::string key(const std::filesystem::path& game) {
   std::error_code error;
@@ -267,9 +269,12 @@ absl::StatusOr<std::unique_ptr<Lock>> Lock::AcquireWithFlags(const std::filesyst
     return absl::FailedPreconditionError("Game admission lock is not a regular file");
   const bool exclusive = (flock_flags & LOCK_EX) != 0;
   // A look of the watch holds its shared admission while it waits on the
-  // file system. An exclusive admission of this same process takes it away
-  // rather than wait for that look, and keeps the watch from asking again
-  // until it has its own. The look whose admission was taken answers nothing.
+  // file system. An exclusive admission taken through this copy of the
+  // library takes it away rather than wait for that look, and keeps the watch
+  // from asking again until it has its own. The look whose admission was
+  // taken answers nothing. Another copy in the same process, as each of the
+  // pipeline's plugins has, is not this one: its admissions meet the look as
+  // another process's would.
   struct Wanted {
     bool counted;
     ~Wanted() {
@@ -725,6 +730,7 @@ bool CancellationRequested(const std::filesystem::path& game, const std::string&
 }
 
 bool CancellationRequested() {
+  looks_made.fetch_add(1, std::memory_order_relaxed);
   std::map<std::string, std::string> bindings;
   {
     std::lock_guard<std::mutex> lock(authorizations_mutex);
@@ -738,6 +744,10 @@ bool CancellationRequested() {
     if (CancellationRequested(path, expected))
       return true;
   return false;
+}
+
+uint64_t CancellationLooks() {
+  return looks_made.load(std::memory_order_relaxed);
 }
 
 namespace {
