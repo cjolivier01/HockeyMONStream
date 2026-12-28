@@ -132,6 +132,7 @@ class LayoutInstallTest(unittest.TestCase):
         layouts = {p.stem: p.read_bytes() for p in source.glob("*.json")}
         self.assertLessEqual(
             {
+                "all-seasons-red",
                 "blaine-super-rink-1",
                 "city-national",
                 "dublin-iceland",
