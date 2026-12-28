@@ -1,0 +1,14 @@
+{
+  "schema": "hstream-scoreboard-layout-v1",
+  "name": "All Seasons Red",
+  "size": [651, 174],
+  "illumination": "red",
+  "clock_registration_radius": 10,
+  "fields": {
+    "home_score": {"number":{"digits":[[135,56,33,65],[182,56,33,65]],"dead_segments":["","a"]}},
+    "away_score": {"number":{"digits":[[442,56,33,65],[489,56,33,65]],"dead_segments":["","f"]}},
+    "period": {"number":{"digits":[[377,97,26,50]]}},
+    "game_clock": {"mm:ss":{"digits":[[249,12,30,66],[287,12,30,66],[340,12,30,66],[378,12,30,66]],"dots":[[323,29,7,8],[323,56,7,8]],"dead_segments":["","b","",""]},"ss.t":{"digits":[[249,12,30,66],[287,12,30,66],[340,12,30,66]],"dots":[[323,68,7,8]],"blank_digits":[[378,12,30,66]],"dead_segments":["","b",""]}},
+    "away_penalty_1_clock": {"m:ss":{"digits":[[543,16,21,48],[583,16,21,48],[608,16,21,48]],"dots":[[570,27,7,8],[570,48,7,8]]}}
+  }
+}

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <filesystem>
 #include <functional>
 #include <optional>
 
@@ -36,8 +37,21 @@ absl::StatusOr<PanoramaCropContent> DetectPanoramaCropContent(
     const std::function<bool()>& cancelled = {},
     bool preview_only = false);
 
+struct PanoramaCropMargins {
+  double horizontal;
+  double vertical; // Headroom only.
+};
+
+// Read the two fractions for the next Auto crop. The state directory is the
+// game's _hockeymon directory, or empty for a preview without a game.
+absl::StatusOr<PanoramaCropMargins> LoadPanoramaCropMargins(const std::filesystem::path& state);
+
 // Returns integer [left, right, top, bottom] edges in the full PTO canvas.
-std::array<int, 4> PanoramaCropBounds(const PanoramaCropContent& content, cv::Size preview, cv::Size canvas);
+std::array<int, 4> PanoramaCropBounds(
+    const PanoramaCropContent& content,
+    cv::Size preview,
+    cv::Size canvas,
+    PanoramaCropMargins margins);
 
 std::array<double, 4> NormalizedPanoramaCrop(const std::array<int, 4>& bounds, cv::Size canvas);
 

@@ -426,7 +426,9 @@ int main(int argc, char** argv) {
   }
   auto* expand_preview = dialog.findChild<QToolButton*>("highlightExpandPreviewButton");
   if (!dialog.findChild<QWidget*>("highlightVideo") || !expand_preview || expand_preview->icon().isNull() ||
-      !expand_preview->text().isEmpty() || expand_preview->accessibleName() != "Maximize preview")
+      !expand_preview->text().isEmpty() || expand_preview->accessibleName() != "Maximize preview" ||
+      // This preview takes a double click (highlightVideo's mouseDoubleClickEvent), and the help says so.
+      expand_preview->toolTip() != "Maximize preview (or double-click the preview)")
     return 1;
   expand_preview->click();
   app.processEvents();

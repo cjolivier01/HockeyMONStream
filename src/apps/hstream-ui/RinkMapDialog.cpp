@@ -583,7 +583,8 @@ RinkMapDialog::RinkMapDialog(const QString& game_directory, QWidget* parent, Rin
   for (const auto& feature : rink::RinkMapFeatures())
     feature_->addItem(QString(feature.line ? "Line: " : "Point: ") + feature.name, feature.id);
   preview_header->addWidget(feature_, 1);
-  focus_ = new PreviewFocusButton(preview);
+  // The camera images are marked with the mouse: a double click there is two marks, and maximizes nothing.
+  focus_ = new PreviewFocusButton(preview, /*double_click=*/false);
   preview_header->addWidget(focus_);
   preview_layout->addLayout(preview_header);
   auto* guided = new QGroupBox("Next landmark");
