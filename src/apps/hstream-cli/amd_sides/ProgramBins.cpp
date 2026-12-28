@@ -12,6 +12,7 @@
 #include <gstnvdsmeta.h>
 
 #include "hstream/src/gst-plugins/gst-fieldmask/SavedFieldMask.h"
+#include "hstream/src/gst-plugins/gst-hminfer/PanoramaInfer.h"
 #include "hstream/src/gst-plugins/gst-hmtracker/PanoramaTracker.h"
 #include "hstream/src/libs/common/GameStorage.h"
 #include "src/apps/hstream-cli/amd_sides/Refusal.h"
@@ -99,6 +100,13 @@ absl::StatusOr<float> Ratio(const hm::gst::PluginProperty& property) {
   return static_cast<float>(value);
 }
 
+// Gives what leaves a detector, or a tracker, its border (GiveDetectionBorders); `data` is the detector's
+// component.
+GstPadProbeReturn GiveBorders(GstPad*, GstPadProbeInfo* info, gpointer data) {
+  GiveDetectionBorders(gst_buffer_get_nvds_batch_meta(GST_PAD_PROBE_INFO_BUFFER(info)), GPOINTER_TO_INT(data));
+  return GST_PAD_PROBE_OK;
+}
+
 // Counts the objects on each buffer that leaves a tracker: for the bin, and for the run's record, whose
 // last line says how many track observations the run had (RunRecord.h).
 GstPadProbeReturn CountTracks(GstPad*, GstPadProbeInfo* info, gpointer data) {
@@ -112,13 +120,49 @@ GstPadProbeReturn CountTracks(GstPad*, GstPadProbeInfo* info, gpointer data) {
 }
 } // namespace
 
+guint GiveDetectionBorders(NvDsBatchMeta* batch, int component) {
+  if (!batch)
+    return 0;
+  guint given = 0;
+  nvds_acquire_meta_lock(batch);
+  for (GList* frames = batch->frame_meta_list; frames; frames = frames->next) {
+    const auto* frame = static_cast<const NvDsFrameMeta*>(frames->data);
+    for (GList* node = frame ? frame->obj_meta_list : nullptr; node; node = node->next) {
+      auto* object = static_cast<NvDsObjectMeta*>(node->data);
+      if (!object || object->unique_component_id != component)
+        continue;
+      NvOSD_RectParams& rect = object->rect_params;
+      rect.border_width = 3;
+      rect.border_color = NvOSD_ColorParams{1, 0, 0, 1};
+      rect.has_bg_color = 0;
+      ++given;
+    }
+  }
+  nvds_release_meta_lock(batch);
+  return given;
+}
+
 absl::Status BuildDetectorBin(const NvDsGieConfig* config, const DetectorMaker& make, NvDsPrimaryGieBin* bin) {
   if (!config || !bin)
     return NothingHanded();
   const auto request = DetectorRequestOfConfig(*config);
   if (!request.ok())
     return request.status();
-  return House(DetectorFor(*request, make), "primary_gie_bin", "primary_gie", bin, &NvDsPrimaryGieBin::primary_gie);
+  const absl::StatusOr<GstElement*> detector = DetectorFor(*request, make);
+  if (detector.ok()) {
+    // The component the detector's objects carry: the detector's own word, and for an element that is no
+    // panorama detector the section's, where it names one. What leaves the detector is given its border
+    // there, before the bin's pad: the mask and the tracker see it.
+    std::optional<int> component = request->component;
+    if (const auto model = hm::program::DescribePanoramaInfer(*detector); model.ok())
+      component = model->component_id;
+    GstPad* out = component ? gst_element_get_static_pad(*detector, "src") : nullptr;
+    if (out) {
+      gst_pad_add_probe(out, GST_PAD_PROBE_TYPE_BUFFER, GiveBorders, GINT_TO_POINTER(*component), nullptr);
+      gst_object_unref(out);
+    }
+  }
+  return House(detector, "primary_gie_bin", "primary_gie", bin, &NvDsPrimaryGieBin::primary_gie);
 }
 
 absl::Status BuildFieldMaskBin(const NvDsDsFieldMaskConfig* config, NvDsDsFieldMaskBin* bin) {
@@ -178,6 +222,9 @@ absl::Status BuildTrackerBin(
       delete static_cast<std::atomic<guint64>*>(data);
     });
     GstPad* out = gst_element_get_static_pad(*tracker, "src");
+    // An object the tracker makes itself, on a frame the detector passed by, leaves the bin with the
+    // border its class's detected objects have, as one leaves the SDK's tracker element.
+    gst_pad_add_probe(out, GST_PAD_PROBE_TYPE_BUFFER, GiveBorders, GINT_TO_POINTER(component), nullptr);
     gst_pad_add_probe(out, GST_PAD_PROBE_TYPE_BUFFER, CountTracks, observed, nullptr);
     gst_object_unref(out);
   }
