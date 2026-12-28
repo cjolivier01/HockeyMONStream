@@ -244,7 +244,7 @@ class PipelineApplication {
   // by a command. A stitcher that tones the panorama leaves them untoned. They are recorded for
   // the stitcher a rebuild creates. Does nothing in a run whose launch would have given its
   // stitcher no corners. True where a running stitcher took them.
-  bool give_stitcher_scoreboard_corners(AppCtx* app_ctx, const std::string& corners);
+  bool give_stitcher_scoreboard_corners(AppCtx* app_ctx, const std::string& corners, bool update_epoch = false);
   // Records, for a rebuilt graph, the scoreboard corners an output epoch given to the stitcher carries as its
   // own: for the cropper, and for a stitcher that leaves the board untoned. Nothing for an epoch that carries
   // none, under which both keep the corners they have.

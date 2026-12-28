@@ -382,6 +382,21 @@ int main(int argc, char** argv) {
     check(
         same_frames((*database_session)->baseline(), (*session)->baseline()),
         "database checkpoint replay matches CSV history");
+    const fs::path sqlite3_path = fs::path(database_options.manifest_path).replace_extension(".sqlite3");
+    fs::rename(database_options.manifest_path, sqlite3_path);
+    PrepareOptions sqlite3_options = database_options;
+    sqlite3_options.manifest_path = sqlite3_path;
+    auto sqlite3_session = ReplaySession::Prepare(sqlite3_options);
+    check(sqlite3_session.ok(), sqlite3_session.status().ToString());
+    check(same_frames((*sqlite3_session)->original(), (*database_session)->original()), "sqlite3 current replay");
+    sqlite3_options.recompute = false;
+    auto sqlite3_recorded = ReplaySession::Prepare(sqlite3_options);
+    check(sqlite3_recorded.ok(), sqlite3_recorded.status().ToString());
+    check(
+        same_frames((*sqlite3_recorded)->original(), (*database_session)->original()) &&
+            (*sqlite3_recorded)->baseline().empty(),
+        "sqlite3 recorded-only replay");
+    database_options.manifest_path = sqlite3_path;
     {
       auto guided_options = database_options;
       guided_options.manifest_path = fixture<hm::playtracker::PlayTrackerTelemetryDb>(

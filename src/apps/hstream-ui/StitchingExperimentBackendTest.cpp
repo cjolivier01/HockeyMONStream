@@ -2216,6 +2216,74 @@ bool selected_seam_blend(const fs::path& root) {
       "Malformed input must be rejected rather than silently dropped");
 }
 
+// A game's file can hold the number a YAML 1.1 writer left of its reference (the web service writes a game's
+// file again). The Main row holds the time as it is spelled, a candidate copied from it is made at that
+// spelling, and a number handed to a candidate directly is refused as it was.
+bool rewritten_reference(const fs::path& root) {
+  bool ok = true;
+  const auto expect = [&ok](bool condition, const std::string& message) {
+    if (!condition) {
+      std::cerr << message << '\n';
+      ok = false;
+    }
+    return condition;
+  };
+  struct Row {
+    const char* left;
+    const char* spelled;
+  };
+  int index = 0;
+  for (const Row& row :
+       {Row{"00:01:01.029", "00:01:01.029"},
+        Row{"61.028999999999996", "00:01:01.029"},
+        Row{"5.5", "00:00:05.500"},
+        Row{"8.0", "00:00:08.000"},
+        Row{"36000", "10:00:00"}}) {
+    const fs::path game = root / ("rewritten-reference-" + std::to_string(++index));
+    YAML::Node source;
+    source["stitching"]["stitch_frame_time"] = YAML::Load(row.left);
+    auto calibration = source["hstream_ui"]["stitching_calibration"];
+    calibration["status"] = "complete";
+    calibration["invalidation_id"] = "saved-main";
+    calibration["backend_generation"]["invalidation_id"] = "saved-main";
+    calibration["backend_generation"]["control_point_resolution"] = "native";
+    calibration["backend_generation"]["control_point_matcher"] = "loftr";
+    if (!write(game / "cam1" / "left.mp4", "left") || !write(game / "cam2" / "right.mp4", "right") ||
+        !write(game / "_hockeymon/config.yaml", YAML::Dump(source)))
+      return false;
+    StitchingExperimentSettings displayed{100, 2, "00:00:00", std::nullopt, "2k"};
+    displayed.control_point_matcher = "akaze-hamming";
+    const auto main_row = MainStitchingExperimentWorkspace(game, displayed);
+    if (!expect(
+            main_row.ok() && main_row->has_value(),
+            std::string("The Main row of a game at ") + row.left + " is absent"))
+      continue;
+    expect(
+        (**main_row).settings.stitch_frame_time == row.spelled,
+        std::string("The Main row of a game whose file holds ") + row.left + " must hold the reference as " +
+            row.spelled + ", not as " + (**main_row).settings.stitch_frame_time);
+    auto copied = displayed;
+    copied.stitch_frame_time = (**main_row).settings.stitch_frame_time;
+    const auto candidate =
+        CreateStitchingExperimentWorkspace(game, root / ("rewritten-session-" + std::to_string(index)), copied, 1);
+    expect(
+        candidate.ok() && candidate->settings.stitch_frame_time == row.spelled,
+        std::string("A candidate at the Main row's reference must be made at ") + row.spelled + ": " +
+            candidate.status().ToString());
+    if (std::string(row.left) == row.spelled)
+      continue;
+    copied.stitch_frame_time = row.left;
+    const auto refused =
+        CreateStitchingExperimentWorkspace(game, root / ("rewritten-number-" + std::to_string(index)), copied, 1);
+    expect(
+        !refused.ok() &&
+            std::string(refused.status().message()).find("Expected HH:MM:SS or HH:MM:SS.mmm") != std::string::npos,
+        std::string("A candidate whose settings hold the number ") + row.left +
+            " must be refused: " + refused.status().ToString());
+  }
+  return ok;
+}
+
 int main() {
   char root_template[] = "/tmp/hstream-stitch-experiment-backend-XXXXXX";
   const char* created = ::mkdtemp(root_template);
@@ -2229,6 +2297,9 @@ int main() {
       fs::remove_all(root, ignored);
     }
   } cleanup{root};
+
+  if (!rewritten_reference(root))
+    return 97;
 
   if (!edited_match_workspace(root))
     return 24;

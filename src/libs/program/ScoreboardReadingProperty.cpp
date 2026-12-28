@@ -62,6 +62,11 @@ absl::StatusOr<scoreboard::ReadingSettings> DecodeReadingProperty(const std::str
       default:
         return absl::InvalidArgumentError("Unknown scoreboard display mode");
     }
+    // A browser seek can build a new cropper from the launch property without
+    // resolving the game configuration again. Preserve the run's edited boxes.
+    const auto edited = result.LoadEditorLayout();
+    if (!edited.ok())
+      return edited.status();
     return result;
   } catch (const YAML::Exception& error) {
     return absl::InvalidArgumentError(error.what());

@@ -474,12 +474,21 @@ cc_test(
 )
 
 cc_library(
+    name = "gst_registration_lock",
+    hdrs = ["GstRegistrationLock.h"],
+    include_prefix = INCLUDE_PREFIX,
+    visibility = ["//visibility:public"],
+    deps = ["@gstreamer"],
+)
+
+cc_library(
     name = "decoded_frame_sequence_meta",
     srcs = ["DecodedFrameSequenceMeta.cpp"],
     hdrs = ["DecodedFrameSequenceMeta.h"],
     include_prefix = INCLUDE_PREFIX,
     visibility = ["//visibility:public"],
     deps = [
+        ":gst_registration_lock",
         "//src/libs/dsbase:deepstream",
         "@gstreamer",
     ],
@@ -679,12 +688,36 @@ cc_test(
 )
 
 cc_library(
+    name = "rewritten_time",
+    srcs = ["RewrittenTime.cpp"],
+    hdrs = ["RewrittenTime.h"],
+    include_prefix = INCLUDE_PREFIX,
+    visibility = ["//visibility:public"],
+)
+
+cc_test(
+    name = "rewritten_time_test",
+    srcs = ["RewrittenTimeTest.cpp"],
+    deps = [":rewritten_time", ":yaml11_frame_times"],
+)
+
+# Frame times as PyYAML's round trip leaves them, for the tests of whatever reads a saved reference.
+# testdata/yaml11_frame_times.py makes the file.
+cc_library(
+    name = "yaml11_frame_times",
+    testonly = True,
+    hdrs = ["testdata/Yaml11FrameTimes.h"],
+    textual_hdrs = ["testdata/yaml11_frame_times.inc"],
+    visibility = ["//src:__subpackages__"],
+)
+
+cc_library(
     name = "utils_base",
     srcs = ["utils.cpp"],
     hdrs = ["utils.h"],
     include_prefix = INCLUDE_PREFIX,
     visibility = ["//visibility:public"],
-    deps = ["@gstreamer", "@yaml-cpp"],
+    deps = [":rewritten_time", "@gstreamer", "@yaml-cpp"],
 )
 
 cc_library(

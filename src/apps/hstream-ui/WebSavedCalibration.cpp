@@ -11,6 +11,7 @@
 #include <QtGui/QImageReader>
 #include <cmath>
 #include <fstream>
+#include <optional>
 #include <set>
 #include <stdexcept>
 #include "hstream/src/libs/common/BaselineConfig.h"
@@ -19,6 +20,7 @@
 #include "hstream/src/libs/stitching/ConfigureStitchingCore.h"
 #include "hstream/src/libs/stitching/LiveStitchingGeneration.h"
 #include "hstream/src/libs/stitching/PlaybackRinkMap.h"
+#include "hstream/src/libs/stitching/RinkMaskFrameTime.h"
 #include "hstream/src/libs/stitching/StitchingCalibrationControls.h"
 #include "hstream/src/libs/stitching/StitchingReframe.h"
 #include "hstream/src/libs/stitching/TransactionState.h"
@@ -163,6 +165,27 @@ Snapshot snapshot(const Request& request) {
   return snapshot_locked(request);
 }
 
+// The two solve inputs that Reset compares itself are compared as the values they are. A game's own YAML
+// holds them as plain scalars and the service's request as JSON strings, and yaml-cpp as this build patches
+// it (yaml_cpp_preserve_quoted_scalars.patch) dumps a scalar that was parsed from a quoted string in quotes:
+// the dumps of two equal settings differ, and every Reset would be a new solve. A setting that is no such
+// value, on one side or on both, counts as changed.
+bool same_reference_time(const YAML::Node& before, const YAML::Node& desired) {
+  const auto time = [](const YAML::Node& effective) -> std::optional<int64_t> {
+    const auto value = effective["stitching"]["stitch_frame_time"];
+    if (!value.IsScalar())
+      return std::nullopt;
+    const auto parsed = rink::ParseCalibrationFrameTime(value.as<std::string>());
+    return parsed.ok() ? std::optional<int64_t>(*parsed) : std::nullopt;
+  };
+  const auto saved = time(before), requested = time(desired);
+  return saved && requested && *saved == *requested;
+}
+bool same_sync_method(const YAML::Node& before, const YAML::Node& desired) {
+  const auto saved = before["stitching"]["sync_method"], requested = desired["stitching"]["sync_method"];
+  return saved.IsScalar() && requested.IsScalar() && saved.as<std::string>() == requested.as<std::string>();
+}
+
 QJsonObject reset_view(const Request& request, const std::function<bool()>& cancelled) {
   require(
       request.payload.size() == 5 && request.payload.value("config").isObject() &&
@@ -233,10 +256,7 @@ QJsonObject reset_view(const Request& request, const std::function<bool()>& canc
     desired["stitching"].remove("calibration_frame_inputs_fingerprint");
     effective["stitching"].remove("calibration_frame_selection");
     effective["stitching"].remove("calibration_frame_inputs_fingerprint");
-  } else if (
-      desired["stitching"]["calibration_frame_selection"] &&
-      YAML::Dump(effective["stitching"]["stitch_frame_time"]) !=
-          YAML::Dump(source.effective["stitching"]["stitch_frame_time"])) {
+  } else if (desired["stitching"]["calibration_frame_selection"] && !same_reference_time(source.effective, effective)) {
     throw std::runtime_error(
         "Restore the saved reference time or change the frame count before resetting selected frames");
   }
@@ -244,12 +264,16 @@ QJsonObject reset_view(const Request& request, const std::function<bool()>& canc
   effective["hstream_ui"]["stitching_calibration"]["frame_count"] = count;
   const auto owner = QUuid::createUuid().toString(QUuid::WithoutBraces).toStdString();
   bool solve_changed = false;
-  const bool force_solve = request.payload.value("source_changed").toBool() ||
-      YAML::Dump(source.effective["stitching"]["sync_method"]) != YAML::Dump(effective["stitching"]["sync_method"]);
+  const bool force_solve =
+      request.payload.value("source_changed").toBool() || !same_sync_method(source.effective, effective);
+  // The planner is given the match selection the calibration was saved with, as the desktop's Save Preset
+  // and Play's staging give it. A calibration older than that setting names none, and was matched by the
+  // legacy policy, which the baseline's default no longer is.
+  auto before = YAML::Clone(source.effective);
+  before["stitching"]["control_point_selection"] =
+      rink::ControlPointSelectionName(take(rink::read_saved_control_point_selection(source.config)));
   const bool reframe = !force_solve &&
-      take(
-          rink::PrepareStitchingReframeIntentLocked(
-              request.game, source.effective, effective, owner, desired, &solve_changed));
+      take(rink::PrepareStitchingReframeIntentLocked(request.game, before, effective, owner, desired, &solve_changed));
   solve_changed = solve_changed || force_solve;
   const bool pending = reframe || solve_changed;
   const bool output_changed = request.payload.value("output_changed").toBool();
@@ -262,7 +286,9 @@ QJsonObject reset_view(const Request& request, const std::function<bool()>& canc
     calibration["artifacts_invalidated"] = reframe;
     calibration["invalidation_id"] = owner;
     calibration.remove("backend_generation");
-    desired["hstream_ui"].remove("projection_crop_geometry");
+    // The crop review record stays, as it does through the desktop's Reset Controls and Save Preset, for a
+    // reframe and for a solve alike. It is the text of the geometry that was reviewed, and the solve asks
+    // for the crop again when its own geometry is another (wait_for_crop_selection).
     if (solve_changed) {
       rink::ClearStitchingReframeIntent(desired);
       desired["stitching"].remove("manual_control_points");

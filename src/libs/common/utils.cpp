@@ -4,6 +4,8 @@
 #include <cmath>
 #include <limits>
 
+#include "hstream/src/libs/common/RewrittenTime.h"
+
 namespace hm {
 GPrintOStream gout;
 
@@ -128,7 +130,11 @@ uint64_t hhmmss_to_nearest_nanoseconds(const std::string& hhmmss_string) {
   return seconds_to_nearest_nanoseconds(hhmmss_seconds(hhmmss_string));
 }
 
-int64_t stitch_frame_time_to_nanoseconds(const std::string& value) {
+int64_t stitch_frame_time_to_nanoseconds(const std::string& text) {
+  // [-]HH:MM:SS or [-]HH:MM:SS.mmm. The number a YAML 1.1 writer left in such a time's place is read as the
+  // time it replaced (RewrittenTime.h): seconds with a decimal point, or an integer from 36000. No other
+  // number is a stitch-frame time; seconds an operator might type without a point are not.
+  const std::string value = RewrittenTimeSpelling(text).value_or(text);
   const bool negative = !value.empty() && value.front() == '-';
   const std::string stitch_frame_time = negative ? value.substr(1) : value;
   const bool has_milliseconds = stitch_frame_time.size() == 12 && stitch_frame_time[8] == '.';

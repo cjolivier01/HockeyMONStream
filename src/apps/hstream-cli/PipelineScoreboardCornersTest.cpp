@@ -29,6 +29,7 @@ namespace hm {
 // What the configurator decides at launch, set here in its place: the decision has its own test.
 struct ConfiguratorTestAccess {
   static void SetStitcherLeavesScoreboardUntoned(Configurator* configurator, bool value) {
+    configurator->scoreboard_readings_enabled_ = true;
     configurator->stitcher_leaves_scoreboard_untoned_ = value;
   }
 };

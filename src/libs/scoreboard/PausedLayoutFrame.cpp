@@ -6,8 +6,12 @@
 
 #include <cmath>
 #include <cstdlib>
+#include <iomanip>
+#include <limits>
+#include <locale>
 #include <mutex>
 #include <optional>
+#include <sstream>
 
 #include <opencv2/imgcodecs.hpp>
 #include <opencv2/imgproc.hpp>
@@ -17,6 +21,7 @@
 #include "hstream/src/libs/program/ProgramGpu.h"
 #include "hstream/src/libs/runtime_worker/Json.h"
 #include "hstream/src/libs/scoreboard/CameraRegion.h"
+#include "hstream/src/libs/scoreboard/Reading.h"
 #include "hstream/src/libs/scoreboard/ScoreboardRectangle.h"
 
 namespace hm::scoreboard {
@@ -403,6 +408,34 @@ void PausedLayoutFrame::Observe(
   }
 }
 
+std::string PausedLayoutFrame::BeforeResume(uint64_t generation) {
+  if (!generation || !published_pause_.compare_exchange_strong(generation, 0))
+    return {};
+  // Several pause/resume commands can run before the video worker gets its
+  // next frame. Only another save can supersede the pending edit.
+  ReadingSettings saved{};
+  const auto edited = saved.LoadEditorLayout(generation);
+  if (!edited.ok()) {
+    g_printerr("Cannot read the saved scoreboard layout: %s\n", edited.status().ToString().c_str());
+    return {};
+  }
+  if (!*edited)
+    return {};
+  editor_pause_.store(generation, std::memory_order_release);
+  std::lock_guard lock(impl_->mutex);
+  if (!impl_->source || std::string_view(impl_->source) != "stitched")
+    return {};
+  std::ostringstream corners;
+  corners.imbue(std::locale::classic());
+  corners << std::setprecision(std::numeric_limits<float>::max_digits10);
+  const char* separator = "";
+  for (const auto& point : impl_->polygon) {
+    corners << separator << point[0] << ',' << point[1];
+    separator = ",";
+  }
+  return corners.str();
+}
+
 bool PausedLayoutFrame::Publish(
     const Owner& owner,
     uint64_t generation,
@@ -501,6 +534,9 @@ bool PausedLayoutFrame::Publish(
     g_printerr("Could not publish paused scoreboard layout receipt\n");
     return false;
   }
-  return !receipt.Has("error");
+  if (receipt.Has("error"))
+    return false;
+  owner->published_pause_.store(generation, std::memory_order_release);
+  return true;
 }
 } // namespace hm::scoreboard

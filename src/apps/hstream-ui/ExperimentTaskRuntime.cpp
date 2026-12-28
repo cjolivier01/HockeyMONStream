@@ -8,6 +8,7 @@
 #include <set>
 #include <stdexcept>
 #include "hstream/src/libs/common/BaselineConfig.h"
+#include "hstream/src/libs/common/RewrittenTime.h"
 #include "hstream/src/libs/common/utils.h"
 #include "hstream/src/libs/stitching/AutoInputLens.h"
 #include "hstream/src/libs/stitching/PlayerFrameInputStore.h"
@@ -276,15 +277,25 @@ StitchingExperimentSettings settings(const QJsonObject& object, const YAML::Node
       16,
       calibration && calibration["frame_count"] ? calibration["frame_count"].as<int>()
                                                 : effective["stitching"]["calibration_frame_count"].as<int>());
-  result.stitch_frame_time = object.contains("stitch_frame_time")
-      ? RequiredString(object, "stitch_frame_time", 32).toStdString()
-      : effective["stitching"]["stitch_frame_time"].as<std::string>();
+  const bool stated = object.contains("stitch_frame_time");
+  result.stitch_frame_time = stated ? RequiredString(object, "stitch_frame_time", 32).toStdString()
+                                    : effective["stitching"]["stitch_frame_time"].as<std::string>();
   (void)hm::stitch_frame_time_to_nanoseconds(result.stitch_frame_time);
+  // The game's file can hold the number a YAML 1.1 writer left of this time (common/RewrittenTime.h);
+  // experiment settings hold the time as it is spelled. A request that states such a number itself is
+  // refused, as it was before the parser above read one.
+  if (const auto spelling = hm::RewrittenTimeSpelling(result.stitch_frame_time)) {
+    require(!stated, "Expected HH:MM:SS or HH:MM:SS.mmm for the experiment's reference");
+    result.stitch_frame_time = *spelling;
+  }
   if (object.contains("player_scan_playback_start")) {
     result.player_scan_playback_start = RequiredString(object, "player_scan_playback_start", 13).toStdString();
     require(
         hm::stitch_frame_time_to_nanoseconds(*result.player_scan_playback_start) >= 0,
         "Player scan Playback start must be nonnegative");
+    require(
+        !hm::RewrittenTimeSpelling(*result.player_scan_playback_start),
+        "Expected HH:MM:SS or HH:MM:SS.mmm for the player scan's Playback start");
   }
   if (object.contains("control_point_matcher"))
     result.control_point_matcher = RequiredString(object, "control_point_matcher", 64).toStdString();

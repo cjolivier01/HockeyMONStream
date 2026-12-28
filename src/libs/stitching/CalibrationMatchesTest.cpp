@@ -14,6 +14,8 @@
 
 #include <opencv2/imgcodecs.hpp>
 
+#include "src/libs/common/testdata/Yaml11FrameTimes.h"
+
 namespace {
 std::filesystem::path saved_state(const std::filesystem::path& game) {
   const auto state = game / "_hockeymon";
@@ -225,6 +227,24 @@ void metadata_and_bounds(const fs::path& game) {
   require(
       take(CalibrationMatchSourceContext(inherited, game)) != set.source_context,
       "Edited matches inherited a superseded owner's reference time");
+  // The web service's YAML writer leaves a claim's plain HH:MM:SS.mmm as a number: seconds, with float
+  // noise from the second minute on, or an integer from ten hours on. A game without a setting of its own
+  // is still identified by the time native bound.
+  for (const auto& row : hm::testdata::kYaml11FrameTimes) {
+    auto stated = config();
+    stated["stitching"]["stitch_frame_time"] = row.written;
+    auto bound = config();
+    bound["stitching"].remove("stitch_frame_time");
+    auto claim = bound["hstream_ui"]["stitching_calibration"];
+    claim["invalidation_id"] = "solve";
+    claim["backend_generation"]["invalidation_id"] = "solve";
+    claim["backend_generation"]["stitch_frame_time"] = YAML::Load(row.left);
+    const auto read_back = CalibrationMatchSourceContext(bound, game);
+    if (!read_back.ok() || *read_back != take(CalibrationMatchSourceContext(stated, game))) {
+      std::cerr << "the claim reads " << row.left << " where native wrote " << row.written << '\n';
+      require(false, "A claim's reference the web service's writer left as a number must identify the same matches");
+    }
+  }
   auto equivalent = YAML::Clone(minimal);
   equivalent["stitching"]["stitch_frame_time"] = "00:00:00";
   equivalent["game"]["stitching"]["frame_offsets"]["left"] = 0.0;

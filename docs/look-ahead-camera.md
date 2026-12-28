@@ -15,8 +15,11 @@ It takes two passes over a game. The first is an ordinary Program run with telem
 (`docs/telemetry-database.md`); it need not write a video. The second replays that recording:
 
 * Desktop: Program → Detection, set **Observation source (next run)** to **Historical detections and tracks**,
-  choose the recording, and check **Plan the camera over this recording** in the **Look-ahead camera (next run)**
-  row below it. The checkbox is enabled for that source alone. Save Preset keeps it with the game while that
+  keep **Latest unplanned** or choose an explicit **Recording version**, and check **Plan the camera over this
+  recording** in the **Look-ahead camera (next run)** row below it. Latest skips any recording with a
+  `lookahead` or `lookahead_…` label, a duplicate generation or a merged database. All remain explicitly selectable, with
+  planned runs marked **Lookahead**. The checkbox
+  is enabled for that source alone. Save Preset keeps it with the game while that
   source is selected. With another source the choice is sent and saved as off, so a game's saved settings do not
   ask a run that replays nothing for a planned camera. The box keeps its state on the screen until the game is
   saved: a save that completes shows what it wrote, an unchecked box. After a save whose durability goes
@@ -102,10 +105,9 @@ planned camera at its first players, where the live camera would start too. A po
 takes no plan: its one box is the play target the plan was made from, and the run ends with "The look-ahead camera
 requires separate fast and follower camera boxes".
 
-A managed run that plans its camera publishes under the output label `lookahead`
-(`docs/output-labels.md`): `game-program_8k_output-with-audio-lookahead-18.mp4`, with its other archives, its
-telemetry database and its scoreboard timeline named the same way, and `-lookahead_<label>` where the run has an
-output label of its own.
+A managed run that plans its camera publishes under the output label `lookahead` (`docs/output-labels.md`):
+`game-program_8k_output-with-audio--lookahead-18.mp4`, with its other archives, its telemetry database and its
+scoreboard timeline named the same way, and `--lookahead_<label>` where the run has an output label of its own.
 The number is the game's next, as for any run, so the files of a game stay in the order they were made whether
 their camera was planned or followed. The play tracker marks the run's manifest when it starts with its switch
 (`publication::SetCameraPlanned`), and publication names the files from the mark.
