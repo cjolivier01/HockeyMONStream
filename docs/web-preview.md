@@ -1366,12 +1366,21 @@ Resumes of the same day, the line was readable on the supervisor's host within
 10 ms of being printed; by the medians the state a page reads had it 5.2 s
 later and the page read it 5.6 s later. The 1.4 s between the click and the
 print there is the command's way to native, which this message does not
-shorten. No session of the message has run on two hosts. A page
-keeps a frame covered until it has the acknowledgment. The message goes out
-from the thread that took the command,
-on the signaling context, at once and outside the frame reports' batches
-(`hm::webrtc::Send`, through `BrowserSession::AcknowledgeResume`); nothing
-waits for it.
+shorten. Those fourteen ran before the two changes that shortened the
+supervisor's calls to the worker and the worker's storage pass, both merged
+on December 27 before this message was added. With them, in the two sessions
+of the description of https://github.com/cjolivier01/HockeyMONWeb/pull/290,
+the line was readable 407 and 390 ms after the click and the first picture
+came 1.76 and 1.46 s after it at the medians, against 7.6 s in the fourteen:
+about 1.1 to 1.4 s lay between the readable line and the picture, on a page
+that still waited for a graph after the acknowledgment, where the fourteen
+have 6.2 s. So the message can pass by about a second of a Resume there at
+most, and what today's page waits there has not been measured. No session of
+the message has run on two hosts. A page keeps a frame covered until it has
+the acknowledgment. The message goes out from the thread that took the
+command, on the signaling context, at once and outside the frame reports'
+batches (`hm::webrtc::Send`, through `BrowserSession::AcknowledgeResume`);
+nothing waits for it.
 
 - Whatever prints the resumed line for a command that named R sends the
   message, the repeated resume of a generation included. A resume that is
@@ -1399,8 +1408,10 @@ Held by `browser_session_application_test` (what a command asks of the
 session and when, the malformed and the stale forms), `web_preview_options_test`
 (the message's text) and `web_preview_signaling_test` (a connected client is
 sent a text whole and once, at once from the context's thread and at the
-context's next turn from another; a server without a client, another endpoint
-and a stopped server send nothing). `browser_session_test` calls a session
+context's next turn from another: a text another thread hands over while the
+test's thread owns the context arrives after one that the owning thread
+sends next; a server without a client, another endpoint and a stopped server
+send nothing). `browser_session_test` calls a session
 that has no signaling yet and one that is stopped: both take the call. That
 neither sends is the signaling test's, since a session has no server then,
 and the application does not call a session while its pipelines are rebuilt.

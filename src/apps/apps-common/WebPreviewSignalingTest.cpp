@@ -426,11 +426,29 @@ void direct_text(SoupSession* session) {
     check(send_webrtc_signaling_text(endpoint, text), "A second text was refused");
     check(pump([&] { return count(client) == 2; }, 1000), "A second text did not follow the first");
     // From another thread, while this one owns the server's context, the other thread cannot take that
-    // context: the text is queued on it, and the context's next turn here sends it.
+    // context: its text is queued there and leaves at the context's next turn. A text this thread hands over
+    // meanwhile leaves at once, so the client has it first. A send made from the other thread itself would
+    // put that thread's text ahead.
+    const std::string queued =
+        R"({"type":"playback-ack","version":1,"run":"signal-test","stage":0,"topology":"1","kind":"resume",)"
+        R"("requestId":"4503599627370495","generation":"4"})";
+    const std::string direct =
+        R"({"type":"playback-ack","version":1,"run":"signal-test","stage":0,"topology":"1","kind":"resume",)"
+        R"("requestId":"4503599627370495","generation":"5"})";
     check(g_main_context_acquire(g_main_context_default()), "The test's thread could not own the default context");
-    std::thread([&] { check(send_webrtc_signaling_text(endpoint, text), "Another thread's text was refused"); }).join();
+    std::thread([&] {
+      check(send_webrtc_signaling_text(endpoint, queued), "Another thread's text was refused");
+    }).join();
+    check(send_webrtc_signaling_text(endpoint, direct), "The owning thread's text was refused");
     g_main_context_release(g_main_context_default());
-    check(pump([&] { return count(client) == 3; }, 1000), "A text from another thread was not sent");
+    const auto arrival = [&](const std::string& value) {
+      return std::find(client.messages.begin(), client.messages.end(), value);
+    };
+    const auto both = [&] {
+      return arrival(queued) != client.messages.end() && arrival(direct) != client.messages.end();
+    };
+    check(pump(both, 1000), "A text from another thread was not sent");
+    check(arrival(direct) < arrival(queued), "Another thread's text did not wait for the context's next turn");
   }
   // The client left: the next text goes nowhere, and the next client is not sent it.
   pump([] { return false; }, 50);
