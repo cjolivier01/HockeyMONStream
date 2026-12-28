@@ -19,8 +19,8 @@
 //   1. OneDevice                 every section the graph has names the launch's device
 //   2. NoOtherModel              no section but the detector's runs a model: one that does is refused by
 //                                its name
-//   3. FitProgramSize            Program's size as AMD renders it is written into the cropper's section
-//                                (ProgramSize.h)
+//   3. FitProgramSize            where the cropper is on: Program's size as AMD renders it is written into
+//                                the cropper's section (ProgramSize.h)
 //   4. DetectorOf                the launch's detector, where its section is on: the section read as a
 //                                request
 //   and for a launch that has a detector:

@@ -204,8 +204,16 @@ absl::Status PrepareModels(
     return one;
   if (const absl::Status none = amd::models::NoOtherModel(pipeline, preparation.recorded_tracks); !none.ok())
     return none;
-  if (const absl::Status size = amd::FitProgramSize(resolved, pipeline); !size.ok())
-    return size;
+  // Program's size is the cropper's: a launch whose cropper is off renders no Program, and its section is
+  // left as the configurator wrote it.
+  if (pipeline.IsMap()) {
+    const YAML::Node& sections = pipeline;
+    if (const YAML::Node cropper = sections["hmplaycropper"];
+        cropper.IsDefined() && cropper.IsMap() && On(cropper["enable"])) {
+      if (const absl::Status size = amd::FitProgramSize(resolved, pipeline); !size.ok())
+        return size;
+    }
+  }
   const auto detector = amd::models::DetectorOf(pipeline, config_directory);
   if (!detector.ok())
     return detector.status();

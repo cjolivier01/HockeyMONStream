@@ -601,6 +601,17 @@ void TheDetectorAndProgramsSize(
       absl::IsInvalidArgument(status) &&
           status.message() == "pipeline.hmplaycropper.output-height is not a positive number",
       "a size the configurator did not write whole is refused: " + status.ToString());
+  // A cropper that is off renders no Program: its section is left as the configurator wrote it, whatever
+  // it holds.
+  pipeline["hmplaycropper"] = YAML::Load("{enable: 0, gpu-id: 0, output-width: \"5792\", output-height: \"3258\"}");
+  status = prepare(pipeline, games, preparation);
+  Expect(
+      status.ok() && pipeline["hmplaycropper"]["output-width"].Scalar() == "5792" &&
+          pipeline["hmplaycropper"]["output-height"].Scalar() == "3258",
+      "a cropper that is off keeps the configurator's size: " + status.ToString());
+  pipeline["hmplaycropper"] = YAML::Load("{enable: 0, gpu-id: 0, output-width: \"5792\"}");
+  status = prepare(pipeline, games, preparation);
+  Expect(status.ok(), "and a size that is not whole is no matter there: " + status.ToString());
   // The size is written before the detector is read: a launch that is refused for its detector has it.
   pipeline["hmplaycropper"] = YAML::Load("{enable: 1, gpu-id: 0, output-width: \"5792\", output-height: \"3258\"}");
   detector["enable"] = 1;
