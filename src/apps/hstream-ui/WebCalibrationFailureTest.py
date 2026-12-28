@@ -464,9 +464,8 @@ def test(binary, root):
         return lambda value: [change(value) for change in changes]
 
     result = run(binary, root, "long-line", records() + b"x" * 65537)
-    assert unlogged(result) == unlogged(
-        run(binary, root, "long-line-without", records())
-    )
+    without = run(binary, root, "long-line-without", records())
+    assert unlogged(result) == unlogged(without), "long-line"
     graph = reply(76461)
     for kind, line in (("graph", graph), ("megabyte", reply(1 << 20))):
         for case, original, alter in (
@@ -507,16 +506,53 @@ def test(binary, root):
             result = run(binary, root, name + "-last", original + line, alter=alter)
             assert unlogged(result) == expected, name
     # What the session still refuses leaves no verdict, and no diagnosis of a
-    # launch that had no calibration to make: a NUL, in a line of any length,
-    # and a record's prefix on a line over the record's bound, whatever the
-    # line's length. A record is never passed over.
+    # launch that had no calibration to make: a NUL, in a line of any length
+    # (in a short line, among the first 65,536 bytes of a graph reply, and as
+    # that reply's last byte), and either record's prefix on a line over the
+    # record's bound, whatever the line's length. A record is never passed
+    # over.
+    long_nul = graph[:40000] + b"\0" + graph[40001:]
     for name, line in (
         ("nul", b"ordinary\0output"),
-        ("long-nul", graph[:40000] + b"\0" + graph[40001:]),
+        ("long-nul", long_nul),
+        ("last-nul", graph[:-1] + b"\0"),
         ("long-record", b"HSTREAM_FAILURE_CONTEXT " + b"x" * 4096),
         ("longer-record", b"HSTREAM_FAILURE_SCOPE " + graph),
+        ("longer-context", b"HSTREAM_FAILURE_CONTEXT " + graph),
     ):
         run(binary, root, name, records() + line + b"\n", success=False)
+    # For a launch that had a calibration to make, a log of which the session
+    # refused a line is read to its end and answered without a verdict, as it
+    # always was. That now holds whatever the refused line's length: the
+    # helper's own check refused the log whole when that line was also over
+    # the line's bound. So a run that solved and restarted, whose log then
+    # holds a graph reply with a NUL in it or with a record's prefix before
+    # it, is answered: solved, restarted, no calibration failure, no context.
+    for name, line in (
+        ("long-nul-pending", long_nul),
+        ("longer-record-pending", b"HSTREAM_FAILURE_SCOPE " + graph),
+    ):
+        result = run(
+            binary,
+            root,
+            name,
+            completed + line + b"\n",
+            alter=both(launch(True), ended(137)),
+        )
+        assert result["solve_outcome"] == result["restart_outcome"] == "complete", name
+        assert result["applicability"] == "none", name
+        assert result["cause_generation"] == 0, name
+        assert result["context_record_sha256"] == "", name
+        assert result["configuration"] == "Native launch context unavailable", name
+    # The bound is the line's own length, without its line end, as it is in
+    # the session: a line of exactly 65,536 bytes that ends with a carriage
+    # return and a line feed is read. The helper's own check counted the
+    # return and refused the log.
+    exact = b"HSTREAM_CALIBRATION stage=calibration status=failed message="
+    exact += b"x" * (65536 - len(exact))
+    result = run(binary, root, "exact-bound-crlf", records() + exact + b"\r\n")
+    read = (result["solve_outcome"], result["applicability"])
+    assert read == ("failed", "calibration"), ("exact-bound-crlf", read)
     run(
         binary, root, "large-log", records() + b"x\n" * (8 * 1024 * 1024), success=False
     )

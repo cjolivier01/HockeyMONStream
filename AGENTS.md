@@ -514,10 +514,11 @@ Failure stage recognition includes native projection/materialization substeps
 without adding progress rows.
 `Session::Record` passes over a line above `kMaximumLineBytes` that is no
 record and holds no NUL: the pipeline answers its operator on the output the
-analysis reads, and the reply to a graph read is longer than that for a Program
-pipeline with a preview peer. The session is then as it was. Never refuse a
-log, or a launch's later records, for the length of a line, and never read a
-part of one; a NUL and a record's prefix above the record's bound stay refused.
+analysis reads, and in a web run the reply to a graph read is longer than that
+for a Program pipeline with a preview peer. The session is then as it was.
+Never refuse a log, or a launch's later records, for the length of a line, and
+never take a part of such a line as a record or as evidence; a NUL and a
+record's prefix above the record's bound stay refused.
 Qt terminal synthesis honors the shared scoped applicability: an unconfirmed
 restart cannot mark a completed solve failed or establish successful publication.
 `TerminalApplicability` is the one rule for an invocation without a verdict

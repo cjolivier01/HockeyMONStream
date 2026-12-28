@@ -1162,21 +1162,39 @@ explanation, action, six recent diagnostics, rejection counts and rendered text.
 
 The helper rejects linked/nonregular/replaced inputs, incomplete logs, logs above
 16 MiB, protocol records above 4 KiB, and more than 32 configuration
-generations. A line above 64 KiB that is no protocol record is passed over, by
-the session the desktop window gives the same output to
-(`failure::Session::Record`): it is neither a record nor evidence, nothing of
-it is copied or read, and the log is diagnosed as it is without that line. The
+generations. A line above 64 KiB that is no protocol record and holds no NUL is
+passed over, by the session the desktop window gives the same output to
+(`failure::Session::Record`): it is neither a record nor evidence, and the log
+is diagnosed as it is without that line. Such a line is compared with the two
+records' prefixes and searched for a NUL; it is not copied, parsed or kept. The
 pipeline answers its operator on the output the analysis reads, and those
-answers are such lines: the reply to a graph read, which the browser page and
-the desktop's Pipeline tab ask for by themselves in every session, is one line
-of 76,461 bytes for a Program pipeline with a preview peer (53,796 without the
-peer, 26,779 for a calibration stage) and grows with the pipeline. No line the
-analysis acts on is that long. Until December 28, 2026 the helper refused the
-whole log for such a line, so a Program run that failed once its graph had been
-read had no diagnosis, and the service, which keeps a solved calibration on the
-verdict, kept none; in the window the session lost its verdict for the rest of
-the launch. A NUL in a line of any length, and a record's prefix on a line
-above the record's bound, whatever the line's length, are refused as before.
+answers can be such lines: the reply to a graph read, which the browser page
+and the desktop's Pipeline tab ask for by themselves in every session, is one
+line. In a web run it is 76,461 bytes for a Program pipeline with a preview
+peer (53,796 without the peer, 26,779 for a calibration stage), and it grows
+with the pipeline; the reply of a desktop launch's own pipeline was not
+measured. No line the analysis acts on is that long. Until December 28, 2026
+the helper refused the whole log for such a line, so a Program run that failed
+once its graph had been read had no diagnosis, and the service, which keeps a
+solved calibration on the verdict, kept none; a window whose session was given
+such a line had no verdict for the rest of the launch.
+
+The session still refuses, for good, a NUL in a line of any length and a
+record's prefix on a line above the record's bound, whatever the line's length.
+The line it refuses is copied before it is judged, also when it is above
+64 KiB; after a refusal a line above 64 KiB is neither copied nor read. What
+the helper makes of a refused line is its rule for any log without a verdict,
+whatever the line's length: for a launch that is not stated to have had a
+calibration to make the operation fails, with a receipt that says so and no
+result; for one that had, the log is read to its end and answered without a
+verdict. Two logs are therefore answered that the helper's own length check
+refused whole. One is the log of a launch that had a calibration to make, in
+which a line the session refuses is also above 64 KiB: where its solve
+completed the answer says so, with no context, and the service asks its
+completion validator on that answer, as it does when the refused line is
+short. The other is a log with a line of exactly 65,536 bytes that ends with a
+carriage return and a line feed: the helper's check counted the return, the
+session does not, and the line is read.
 The supervisor additionally bounds runtime and
 output, verifies the exact deployed helper and receipt, and proves helper
 retirement. Helper failure preserves the original failure; uncertain retirement

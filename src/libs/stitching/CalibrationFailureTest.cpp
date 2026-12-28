@@ -385,6 +385,11 @@ int main() {
       const std::string terminal = restart_failed ? "INTERNAL: App run failed" : "";
       const auto alone = session_of(output, nullptr, 0);
       const auto report = alone.Analyze(terminal);
+      // A cause the launch's owner names is attributed to the generation the evidence was last recorded under,
+      // and to whether that generation had its context by then: the report of such a cause needs both.
+      const std::string named_cause = "INVALID_ARGUMENT: unsafe canvas extent";
+      const auto named = alone.Analyze(named_cause);
+      check(has(named.configuration, "NONA"), "A cause the owner names is not reported with the launch's context");
       check(alone.has_verdict() && alone.records().size() == 3, "The run's own output must leave a verdict");
       if (restart_failed)
         // The report that needs its context: the advice is for the width the launch resolved.
@@ -409,6 +414,9 @@ int main() {
           check(
               same(run.Analyze(terminal), report),
               "A line over the bound that is no record changed the report of the run");
+          check(
+              same(run.Analyze(named_cause), named),
+              "A line over the bound that is no record changed the report of a cause the owner names");
         }
       }
     }
@@ -431,17 +439,22 @@ int main() {
         unbound.Record(graph).ok() && unbound.error().empty() && unbound.Record("Cuda failure: status=2").ok() &&
             unbound.Analyze("failed").category == "cuda-oom",
         "A session without a binding did not pass a line over the bound over");
-    // What stays refused, for good. A NUL, in a line of any length.
+    // What stays refused, for good. A NUL, in a line of any length: in a short line, among the first 65,536
+    // bytes of a graph reply, and as that reply's last byte, past the bound.
     std::string nul = "ordinary output";
     nul[8] = '\0';
     std::string long_nul = graph;
     long_nul[graph.size() / 2] = '\0';
-    // A record's prefix on a line over the record's bound, and over the line's bound: a record is never passed
-    // over, so a line cannot hide one from the session by its length.
+    std::string last_nul = graph;
+    last_nul.back() = '\0';
+    // A record's prefix on a line over the record's bound, and either record's prefix on a line over the line's
+    // bound: a record is never passed over, so a line cannot hide one from the session by its length.
     const std::string long_record =
         std::string(failure::kContextPrefix) + std::string(failure::kMaximumRecordBytes, 'x');
     const std::string longer_record = std::string(failure::kScopePrefix) + graph;
-    for (const std::string& refused : std::vector<std::string>{nul, long_nul, long_record, longer_record}) {
+    const std::string longer_context = std::string(failure::kContextPrefix) + graph;
+    for (const std::string& refused :
+         std::vector<std::string>{nul, long_nul, last_nul, long_record, longer_record, longer_context}) {
       auto run = session_of(output, nullptr, 0);
       check(!run.Record(refused).ok(), "A NUL or a record over its bound was accepted or passed over");
       check(
