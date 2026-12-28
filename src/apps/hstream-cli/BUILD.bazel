@@ -354,6 +354,9 @@ cc_test(
 # sources include files with NVIDIA's proprietary tag, which a ROCm build names nowhere.
 # What the AMD application itself compiles from this directory, for its two executables.
 HSTREAM_AMD_CLI_SRCS = [
+    # The game's claim and the cleanup that starts no runtime: text AmdPipelineApp.cpp includes where it
+    # stood, and the start-up's AMD side of the one application includes too (amd_sides/Startup.cpp).
+    "AmdCleanStitching.inc",
     "AmdPipelineApp.cpp", "AmdPlaybackRecord.h", "AmdPlayerFrameScan.cpp", "AmdPlayerFrameScan.h",
     "PlaybackProgress.cpp", "PlaybackProgress.h",
     "PipelineRuntimePaths.cpp", "PipelineRuntimePaths.h",
