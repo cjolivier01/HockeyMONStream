@@ -133,12 +133,17 @@ ALIGNMENT = ["hm_project.pto", "autooptimiser_out.pto", "mapping_0000.tif", "map
              "mapping_0000_y.tif", "mapping_0001.tif", "mapping_0001_x.tif", "mapping_0001_y.tif", "left.png",
              "right.png", "stitching_canvas_provenance", "seam_file.png"]
 # The line the start-up opens for such a game, and the options such a line may hold, with whether each
-# takes a value: eleven names, three of them with a letter. A rotation is not among them: the application
+# takes a value: nineteen names, three of them with a letter. A rotation is not among them: the application
 # would drop a game's saved mask and corners for one that is not the saved output's.
 PLAYBACK = ["-g", "game", "--enable-sources=URI-MULTIPLE", "--enable-sinks=FAKE", "--stitching-calibration-only"]
 PLAYBACK_OPTIONS = {"--game-id": True, "--enable-sources": True, "--enable-sinks": True, "--start-time": True,
                     "--time-limit": True, "--clip-end-time": True, "--options": True, "--settings-overlay": True,
-                    "--output-label": True, "--label": True, "--stitching-calibration-only": False}
+                    "--output-label": True, "--label": True, "--stitching-calibration-only": False,
+                    # The terminal progress screen and what a line says of it (unit 27): four flags and
+                    # four numbers.
+                    "--progress-ui": False, "--progress-ui-graph": False, "--progress-ui-no-graph": False,
+                    "--progress-ui-no-capture": False, "--progress-bar-lines": True, "--progress-ui-lines": True,
+                    "--progress-ui-refresh-ms": True, "--progress-ui-start-threshold": True}
 PLAYBACK_LETTERS = {"-g": "--game-id", "-s": "--start-time", "-t": "--time-limit"}
 # Unit 25: Program into the sink that discards is the playback's line without the stage's flag, for a game
 # that also has its rink mask, the frame the mask was made from and a record of its maps that reads.
@@ -625,7 +630,7 @@ def main():
             letters = [table.get(name, (None, None))[0] for table in tables]
             expect(letters[0] != letters[1] or letters == [None, None],
                    f"{name} has no letter both tables share: {letters}")
-    expect(len(PLAYBACK_OPTIONS) == 11, "eleven options")
+    expect(len(PLAYBACK_OPTIONS) == 19, "nineteen options")
 
     complete = complete_game()
 
@@ -681,8 +686,46 @@ def main():
     for option in OPTIONS:
         if option[0] not in PLAYBACK_OPTIONS and option[0] not in CLEANUPS:
             refused_at_the_start([*PLAYBACK, *option], game=complete)
+    # The terminal progress screen. Its line is opened in the forms both tables read alike: with an
+    # overlay that is not there the start-up says so of a stitched playback, which it says only of a line it
+    # has read as one, and launches nothing.
+    unresolved = "The AMD application does not yet support a stitched playback whose settings do not resolve: "
+    missing = "--settings-overlay=" + os.path.join(root, "no-overlay.yaml")
+    for words in (["--progress-ui"],
+                  ["--progress-ui", "--progress-ui-refresh-ms=100"],
+                  ["--progress-ui", "--progress-ui-refresh-ms", "100", "--progress-ui-lines=12",
+                   "--progress-ui-start-threshold=0", "--progress-ui-no-graph", "--progress-ui-no-capture"],
+                  ["--progress-ui", "--progress-bar-lines", "7", "--progress-ui-graph"]):
+        run = launch(*PLAYBACK, *words, missing, game=complete)
+        expect(run.status == 78 and run.out == "" and run.made == [] and run.err.startswith(unresolved),
+               f"the progress screen's line {words} is read as a playback's: {run.status} {run.err!r} {run.made}")
+    # And refused as a launch where the two tables do not read it alike, or the launcher's parser turns it
+    # down: a flag with a value; a number with a nought before its digits (eight to the application's table,
+    # ten to the launcher's), in another base, with a sign, a space or an exponent, empty, or of ten digits;
+    # a number that is not there; the screen's options without the screen; a number below its least; the
+    # lines spelled both ways; a graph both shown and hidden.
+    for words in (["--progress-ui=1"],
+                  ["--progress-ui", "--progress-ui-graph=1"],
+                  ["--progress-ui", "--progress-ui-refresh-ms=010"],
+                  ["--progress-ui", "--progress-ui-refresh-ms", "010"],
+                  ["--progress-ui", "--progress-ui-refresh-ms=0x10"],
+                  ["--progress-ui", "--progress-ui-refresh-ms=+5"],
+                  ["--progress-ui", "--progress-ui-refresh-ms= 5"],
+                  ["--progress-ui", "--progress-ui-refresh-ms=1e2"],
+                  ["--progress-ui", "--progress-ui-refresh-ms="],
+                  ["--progress-ui", "--progress-ui-refresh-ms=1000000000"],
+                  ["--progress-ui", "--progress-ui-refresh-ms"],
+                  ["--progress-ui-refresh-ms=100"],
+                  ["--progress-ui-no-graph"],
+                  ["--progress-ui", "--progress-ui-refresh-ms=0"],
+                  ["--progress-ui", "--progress-ui-lines=3", "--progress-bar-lines=3"],
+                  ["--progress-ui", "--progress-ui-graph", "--progress-ui-no-graph"]):
+        refused_at_the_start([*PLAYBACK, *words], game=complete)
     # The environment asks for a calibration to be completed, names the calibration's revision the launch
-    # expects, asks for a managed run, or names a runner of the launcher's.
+    # expects, asks for a managed run, names a runner of the launcher's, or asks for the picture a paused run
+    # leaves for the scoreboard's layout, which is a preview's to hold.
+    refused_at_the_start(PLAYBACK, game=complete, HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR=os.path.join(root, "frames"))
+    refused_at_the_start([*PLAYBACK, "--progress-ui"], game=complete, HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR="")
     refused_at_the_start(PLAYBACK, game=complete, HSTREAM_CALIBRATION_PENDING="1")
     refused_at_the_start(PLAYBACK, game=complete,
                          HSTREAM_CALIBRATION_INVALIDATION_ID="8829c680-ca2d-4a48-90ac-4c39669a597e")

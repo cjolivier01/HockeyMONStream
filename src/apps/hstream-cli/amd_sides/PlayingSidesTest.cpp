@@ -1239,6 +1239,7 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
         "HSTREAM_CALIBRATION_INVALIDATION_ID",
         "HSTREAM_JOB_MANIFEST",
         "HSTREAM_AMD_PROGRAM_RUNNER",
+        "HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR",
         "HM_CONFIG_ROOT",
         "GST_PLUGIN_PATH_1_0",
         "GST_PLUGIN_PATH"})
@@ -1612,7 +1613,6 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
   for (const auto& more : std::vector<std::vector<std::string>>{
            {"--stitching-calibration-with-ice-mask"},
            {"--stitching-materialize-selected-frames", "--clean-expected-invalidation-id", "x"},
-           {"--progress-ui"},
            {"--require-telemetry-replay"},
            {"--stitch-frame-time", "0:01"},
            {"--show-scaled", "0.5"},
@@ -1694,6 +1694,63 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
   refused(playback, "the variable set to nothing");
   unsetenv("HSTREAM_CALIBRATION_INVALIDATION_ID");
   opened(playback, "the same line without the variable");
+  // The picture a paused run leaves for the scoreboard's layout is its preview's to hold: not this launch.
+  setenv("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR", "/var/tmp/layout-frames", 1);
+  refused(playback, "a paused run's picture asked for the scoreboard's layout");
+  setenv("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR", "", 1);
+  refused(playback, "that variable set to nothing");
+  unsetenv("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR");
+  opened(playback, "the same line without that variable");
+
+  // The terminal progress screen and what a line says of it: the four flags bare, the four numbers in
+  // decimal digits with no nought before them, which is how both tables read one number.
+  opened(with({"--progress-ui"}), "the progress screen");
+  opened(with({"--progress-ui", "--progress-ui-refresh-ms=100"}), "the screen and how often it is drawn");
+  opened(
+      with(
+          {"--progress-ui",
+           "--progress-ui-refresh-ms",
+           "100",
+           "--progress-ui-lines=12",
+           "--progress-ui-start-threshold=0",
+           "--progress-ui-no-graph",
+           "--progress-ui-no-capture"}),
+      "the screen with its numbers and two of its flags");
+  opened(with({"--progress-ui", "--progress-bar-lines", "7", "--progress-ui-graph"}), "the lines' other spelling");
+  opened(with({"--progress-ui", "--progress-ui-refresh-ms=999999999"}), "a number of nine digits");
+  for (const auto& more : std::vector<std::vector<std::string>>{
+           // A flag that is given a value.
+           {"--progress-ui=1"},
+           {"--progress-ui", "--progress-ui-graph=1"},
+           {"--progress-ui", "--progress-ui-no-capture="},
+           // A number the two tables read otherwise, or that one of them does not read: a nought before
+           // the digits (eight to the application, ten to the launcher), another base, a sign, a space,
+           // an exponent, nothing, ten digits.
+           {"--progress-ui", "--progress-ui-refresh-ms=010"},
+           {"--progress-ui", "--progress-ui-refresh-ms", "010"},
+           {"--progress-ui", "--progress-ui-refresh-ms=0x10"},
+           {"--progress-ui", "--progress-ui-refresh-ms=+5"},
+           {"--progress-ui", "--progress-ui-refresh-ms= 5"},
+           {"--progress-ui", "--progress-ui-refresh-ms=1e2"},
+           {"--progress-ui", "--progress-ui-refresh-ms="},
+           {"--progress-ui", "--progress-ui-refresh-ms=1000000000"},
+           {"--progress-ui", "--progress-ui-lines=00"},
+           {"--progress-ui", "--progress-bar-lines=1.5"},
+           {"--progress-ui", "--progress-ui-start-threshold=-1"},
+           // A number that is not there.
+           {"--progress-ui", "--progress-ui-refresh-ms"},
+           {"--progress-ui", "--progress-ui-refresh-ms", "--progress-ui-graph"},
+           // What the launcher's parser turns down: the screen's options without the screen, a number
+           // below its least, the lines spelled both ways, a graph both shown and hidden.
+           {"--progress-ui-refresh-ms=100"},
+           {"--progress-ui-no-graph"},
+           {"--progress-ui", "--progress-ui-refresh-ms=0"},
+           {"--progress-ui", "--progress-ui-lines=0"},
+           {"--progress-ui", "--progress-ui-lines=3", "--progress-bar-lines=3"},
+           {"--progress-ui", "--progress-ui-graph", "--progress-ui-no-graph"}})
+    refused(with(more), "the progress screen's line with " + more.back());
+  // A threshold of nought is the launcher's least, and the screen's line with it is a line.
+  opened(with({"--progress-ui", "--progress-ui-start-threshold", "0"}), "a threshold of nought");
   // A runner of the launcher's: for the shared graph the launcher says a record of its own, and a name
   // that is no runner it refuses. The two values that ask it for nothing ask the application for nothing.
   for (const char* runner : {"streaming", "Streaming", "shared", " "}) {
