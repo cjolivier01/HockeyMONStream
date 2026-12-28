@@ -184,17 +184,19 @@ std::array<int, 4> PanoramaCropBounds(
   // scoreboard when present, keeping any ice above that line as well.
   // The bottom stops at the last row of ice or scoreboard.
   const double top = board.empty() ? ice.y : board.y;
-  const double x_scale = double(canvas.width) / preview.width;
-  const double y_scale = double(canvas.height) / preview.height;
+  // Scale each edge before dividing. A rounded scale can turn an exact
+  // boundary into an extra row (330 * (1080.0 / 400) is just over 891).
+  const auto canvas_x = [&](double x) { return x * canvas.width / preview.width; };
+  const auto canvas_y = [&](double y) { return y * canvas.height / preview.height; };
   // Round the margins once, separately from the outward rounding of the
   // content. A fused 210 - 0.1 * 1600 otherwise floors to 49 on ARM.
   const int dx = std::lround(margins.horizontal * canvas.width);
   const int dy = std::lround(margins.vertical * canvas.height);
   return {
-      std::max(0, int(std::floor(bounds.x * x_scale)) - dx),
-      std::min(canvas.width, int(std::ceil(bounds.br().x * x_scale)) + dx),
-      std::max(0, std::min(int(std::floor(bounds.y * y_scale)), int(std::floor(top * y_scale)) - dy)),
-      std::min(canvas.height, int(std::ceil(bounds.br().y * y_scale)))};
+      std::max(0, int(std::floor(canvas_x(bounds.x))) - dx),
+      std::min(canvas.width, int(std::ceil(canvas_x(bounds.br().x))) + dx),
+      std::max(0, std::min(int(std::floor(canvas_y(bounds.y))), int(std::floor(canvas_y(top))) - dy)),
+      std::min(canvas.height, int(std::ceil(canvas_y(bounds.br().y))))};
 }
 
 std::array<double, 4> NormalizedPanoramaCrop(const std::array<int, 4>& bounds, cv::Size canvas) {

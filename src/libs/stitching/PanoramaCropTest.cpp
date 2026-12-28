@@ -325,6 +325,10 @@ int main() {
   ok &= expect(
       rink::PanoramaCropBounds(content, preview, canvas, *shipped) == std::array<int, 4>{0, 4000, 0, 2000},
       "No detections must keep the full panorama");
+  content.scoreboard = cv::Rect2d(500, 300, 100, 30);
+  ok &= expect(
+      rink::PanoramaCropBounds(content, {1600, 400}, {4320, 1080}, *shipped) == std::array<int, 4>{918, 2052, 702, 891},
+      "An exact lower edge at row 891 must not round up to an extra row");
   content.scoreboard = cv::Rect2d(5, 20, 20, 30);
   ok &= expect(
       rink::PanoramaCropBounds(content, preview, canvas, *shipped) == std::array<int, 4>{0, 500, 0, 200},
