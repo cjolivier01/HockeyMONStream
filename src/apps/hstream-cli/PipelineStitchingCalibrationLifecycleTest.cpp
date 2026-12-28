@@ -20,6 +20,7 @@
 #include <opencv2/imgcodecs.hpp>
 #include <yaml-cpp/yaml.h>
 
+#include "hstream/src/libs/common/GameOperationOwner.h"
 #include "hstream/src/libs/stitching/GameConfig.h"
 #include "hstream/src/libs/stitching/RinkMaskInputStore.h"
 
@@ -895,6 +896,347 @@ int main(int argc, char** argv) {
            short_peer_media.string()},
           {}),
       "short ordinary-peer video must be generated");
+
+  if (std::getenv("HM_TEST_STOP_REQUEST_ONLY")) {
+    // A stop request made through the game's operation record, as the desktop's Request stop and a
+    // revocation are, at moments when the stage's loop is not running. The pipeline looks at the record
+    // while a stage's loop runs and at no other time, on a thread of the game operation library, and only
+    // the thread that runs the loop may act on what that thread finds. A stop recorded at another time is
+    // found by the first look, made as the loop is about to run, and acted on when that look returns: at
+    // the loop's first turn or just after it.
+    namespace op = hm::game_operation;
+    ok &= expect(
+        write_game_config(game / "_hockeymon/config.yaml", 128, "stop-request", false, 1, "akaze-hamming"),
+        "stop-request fixture must be written");
+    YAML::Node config = YAML::LoadFile((game / "_hockeymon/config.yaml").string());
+    // Synthetic rectilinear crops, as in the watchdog fixture.
+    config["stitching"]["camera_config"] = "manual";
+    config["stitching"]["camera_automation"]["fov"] = false;
+    config["stitching"]["camera_automation"]["lens"] = false;
+    config["stitching"]["input_lens"] =
+        YAML::Load("{projection: rectilinear, optimization: auto, distortion: [0, 0, 0], center_offset: [0, 0]}");
+    config["stitching"]["mapping_backend"] = "opencv-magsac";
+    config["stitching"]["projection"] = "rectilinear";
+    std::ofstream(game / "_hockeymon/config.yaml") << YAML::Dump(config) << '\n';
+    // The stop of the claim the pipeline made for itself, written as an owner's stop is.
+    const auto request_stop = [&game] {
+      auto lock = op::Lock::Acquire(game);
+      if (!lock.ok())
+        return false;
+      const auto owner = (*lock)->Read();
+      return owner.ok() && owner->has_value() && (*lock)->RequestCancel((*owner)->token, (*owner)->revision).ok();
+    };
+    // A case that fails prints what its pipeline said, and the cases after it still run: each stands for a
+    // moment of its own.
+    bool every_case = true;
+    const auto judged = [&ok, &every_case](PipelineProcess* process, const char* label) {
+      if (!ok) {
+        process->DumpOutput(label);
+        every_case = false;
+      }
+      ok = true;
+    };
+    const auto played_on = [](PipelineProcess* process, size_t after) {
+      return process->WaitForProgressAtOrBeyond(1, after, std::chrono::seconds(0));
+    };
+    const std::string mask_started = "HSTREAM_CALIBRATION stage=rink-mask status=started";
+    const std::string restarted = "HSTREAM_CALIBRATION stage=playback-restart status=complete";
+    const std::string loop_reached = "Runtime commands:";
+    const std::string preroll_interrupted = "Interrupt received during pipeline preroll";
+    const auto has = [](PipelineProcess* process, const std::string& text, size_t after = 0) {
+      return process->output().find(text, after) != std::string::npos;
+    };
+    // The pipeline counts its looks at the record for these cases (HM_TEST_REPORT_STOP_LOOKS) and says the count as
+    // each stage begins (`stage`), when its pause for the models is over (`paused`), when its loop has returned
+    // (`loop-ended`) and when the stage has been taken down (`stage-ended`). `beside_loops` is the looks between a
+    // stage's `paused` and its `loop-ended`: the loop's own, those the watch makes while a test holds the stage before
+    // its loop, and with them any that were made in the stage's steps before the watch starts (the post-configuration,
+    // the state change to playing), which no report divides from the loop. `outside` is every other look between the
+    // first report and the last: the pauses, the teardowns and what lies between two stages. Looks before the first
+    // report and after the last are not counted, and a pipeline that ends without a report it owed, as a process does
+    // that is ended, is judged by the reports it made.
+    ::setenv("HM_TEST_REPORT_STOP_LOOKS", "1", 1);
+    struct Looks {
+      long outside = 0, beside_loops = 0;
+      int loops = 0;
+    };
+    const auto looks = [](PipelineProcess* process) {
+      const std::string& output = process->output();
+      const std::string marker = "HSTREAM_TEST_STOP_LOOKS at=";
+      Looks result;
+      std::string previous;
+      long first = -1, last = -1;
+      for (size_t at = output.find(marker); at != std::string::npos; at = output.find(marker, at + 1)) {
+        const size_t name = at + marker.size(), space = output.find(' ', name);
+        const size_t count = output.find("looks=", name);
+        if (space == std::string::npos || count == std::string::npos)
+          break;
+        const std::string where = output.substr(name, space - name);
+        const long made = std::strtol(output.c_str() + count + 6, nullptr, 10);
+        if (first < 0)
+          first = made;
+        if (previous == "paused" && where == "loop-ended") {
+          result.beside_loops += made - last;
+          ++result.loops;
+        }
+        previous = where;
+        last = made;
+      }
+      result.outside = first < 0 ? -1 : last - first - result.beside_loops;
+      return result;
+    };
+    // What a run did, for the log of a run of these cases.
+    const auto report = [&](PipelineProcess* process, const char* label, size_t requested, int exit_code) {
+      std::cerr << "HSTREAM_TEST_STOP_REQUEST case=" << label << " exit=" << exit_code
+                << " loop_reached_after_request=" << has(process, loop_reached, requested)
+                << " loops_reached=" << count_occurrences(process->output(), loop_reached, 0, process->output().size())
+                << " preroll_interrupted=" << has(process, preroll_interrupted)
+                << " restarted_after_request=" << has(process, restarted, requested)
+                << " played_a_second_after_request=" << played_on(process, requested)
+                << " looks_outside_loops=" << looks(process).outside
+                << " looks_beside_loops=" << looks(process).beside_loops << " loops=" << looks(process).loops << '\n';
+    };
+
+    // The calibration these cases start from, run to its end.
+    {
+      PipelineProcess calibration;
+      int exit_code = -1;
+      ok &= expect(
+          calibration.Start(
+              argv[1], pipeline_config, game_root, plugin_directory, "stop-request", 128, false, "00:00:00", 1),
+          "calibration for the stop requests must start");
+      ok &= expect(
+          calibration.WaitForExit(&exit_code, kCalibrationTimeout), "calibration for the stop requests must finish");
+      ok &= expect(exit_code == 0, "calibration for the stop requests must succeed");
+      if (!ok) {
+        calibration.DumpOutput("stop request calibration");
+        std::cerr << "fixture retained at " << root << '\n';
+        return 1;
+      }
+    }
+
+    // During a calibration stage's preroll: the mask is made in the pause for the models, which lasts the eight seconds
+    // the test gives the inference. The stop is the record's alone. The pause ends early only for an interrupt signal,
+    // so it goes to its end, the stage's loop is reached, and the stage ends when the first look returns, at the loop's
+    // first turn or just after it: no playback follows. In those eight seconds, and while the stage is taken down, the
+    // pipeline makes no look: a look takes the game's shared admission, and a plugin that asks for the game's admission
+    // without waiting can be refused during one (docs/ownership-recovery.md).
+    ::setenv("HM_TEST_MODEL_INITIALIZATION_TIMEOUT_MS", "2000", 1);
+    {
+      ok &= expect(
+          write_rink_mask_invalidation(game / "_hockeymon/config.yaml", "stop-preroll"),
+          "the mask must be invalidated for the stop during preroll");
+      PipelineProcess preroll;
+      ok &= expect(
+          preroll.Start(
+              argv[1],
+              pipeline_config,
+              game_root,
+              plugin_directory,
+              "stop-preroll",
+              128,
+              false,
+              /*stitch_frame_time=*/"00:00:00",
+              /*time_limit_seconds=*/1,
+              /*stitch_rotate_degrees=*/{},
+              /*supply_runtime_invalidation=*/true,
+              /*rink_inference_delay_ms=*/8000),
+          "the pipeline for the stop during preroll must start");
+      ok &= expect(preroll.WaitFor(mask_started, 0, kCalibrationTimeout), "the mask must start during preroll");
+      const size_t requested = preroll.Mark();
+      ok &= expect(!has(&preroll, loop_reached), "the mask must start before the stage's loop is reached");
+      ok &= expect(request_stop(), "a stop must be recorded for the pipeline's claim during preroll");
+      int exit_code = -1;
+      ok &= expect(
+          preroll.WaitForExit(&exit_code, kCalibrationTimeout), "a stop recorded during preroll must end the run");
+      report(&preroll, "preroll", requested, exit_code);
+      ok &= expect(exit_code == 0, "a run stopped during preroll must exit as a stopped run does");
+      ok &= expect(
+          has(&preroll, loop_reached, requested) && !has(&preroll, preroll_interrupted),
+          "a stop of the record must leave the pause to its end and wait for the stage's loop");
+      ok &= expect(
+          !has(&preroll, restarted, requested) && !played_on(&preroll, requested),
+          "the stage must end as its loop starts, before playback");
+      ok &= expect(
+          looks(&preroll).outside == 0 && looks(&preroll).loops >= 1 && looks(&preroll).beside_loops >= 1,
+          "a stage must look for a stop while its loop runs, and neither in its pause nor in its teardown");
+      judged(&preroll, "stop during preroll");
+    }
+
+    // The same with an interrupt signal beside the record's stop. The signal is the pause's own to see, and
+    // the record's stop takes nothing from it: the pause cancels its work and the run ends without reaching the
+    // stage's loop. Its exit status is the pause's as well, and is not judged here: under the two seconds this
+    // fixture gives the pause, the cancelled preroll is reported as a timeout, whichever thread looks at the
+    // record.
+    {
+      ok &= expect(
+          write_rink_mask_invalidation(game / "_hockeymon/config.yaml", "stop-preroll-signal"),
+          "the mask must be invalidated for the stop with a signal");
+      PipelineProcess signalled;
+      ok &= expect(
+          signalled.Start(
+              argv[1],
+              pipeline_config,
+              game_root,
+              plugin_directory,
+              "stop-preroll-signal",
+              128,
+              false,
+              /*stitch_frame_time=*/"00:00:00",
+              /*time_limit_seconds=*/1,
+              /*stitch_rotate_degrees=*/{},
+              /*supply_runtime_invalidation=*/true,
+              /*rink_inference_delay_ms=*/30000),
+          "the pipeline for the stop with a signal must start");
+      ok &= expect(signalled.WaitFor(mask_started, 0, kCalibrationTimeout), "the mask must start during preroll");
+      const size_t requested = signalled.Mark();
+      ok &= expect(request_stop(), "a stop must be recorded beside the signal");
+      // Long enough for two looks, if any were made in the pause: none is, and the signal alone ends it.
+      std::this_thread::sleep_for(std::chrono::milliseconds(1000));
+      ok &= expect(signalled.Interrupt(), "the signal must be sent");
+      int exit_code = -1;
+      ok &= expect(signalled.WaitForExit(&exit_code), "a signal beside the record's stop must end the pause at once");
+      report(&signalled, "preroll-signal", requested, exit_code);
+      ok &= expect(
+          has(&signalled, preroll_interrupted, requested) && !has(&signalled, loop_reached),
+          "the pause must take the signal, and the stage's loop must not be reached");
+      ok &= expect(looks(&signalled).outside == 0, "a pause that a signal ends must have made no look");
+      judged(&signalled, "stop with a signal during preroll");
+    }
+    ::unsetenv("HM_TEST_MODEL_INITIALIZATION_TIMEOUT_MS");
+
+    // While a preparation pass is taken down. A mask taken at a chosen time of the recording is made in a
+    // pass of its own: the pass ends its loop when the mask is there, its graph is destroyed, and the next
+    // pass plays. The stop is recorded when the mask is complete, as the preparation pass's loop ends. While
+    // that pass is taken down and the next is prepared nothing looks; the first look of the playing pass,
+    // made as its loop is about to run, finds the stop. The preparation is whole all the same, and the
+    // playing pass's loop ends when that look returns, at its first turn or just after it: no playback follows.
+    const std::string prepared = "HSTREAM_CALIBRATION stage=calibration status=complete";
+    {
+      config = YAML::LoadFile((game / "_hockeymon/config.yaml").string());
+      config["stitching"]["rink_mask_frame_time"] = "00:00:05";
+      std::ofstream(game / "_hockeymon/config.yaml") << YAML::Dump(config) << '\n';
+      ok &= expect(
+          write_rink_mask_invalidation(game / "_hockeymon/config.yaml", "stop-teardown"),
+          "the mask must be invalidated for the stop between passes");
+      PipelineProcess between;
+      ok &= expect(
+          between.Start(
+              argv[1], pipeline_config, game_root, plugin_directory, "stop-teardown", 128, false, "00:00:00", 0),
+          "the pipeline for the stop between passes must start");
+      const std::string mask_complete = "HSTREAM_CALIBRATION stage=rink-mask status=complete";
+      ok &= expect(between.WaitFor(mask_complete, 0, kCalibrationTimeout), "the mask must complete in its own pass");
+      const size_t requested = between.Mark();
+      ok &= expect(request_stop(), "a stop must be recorded between the passes");
+      int exit_code = -1;
+      ok &= expect(
+          between.WaitForExit(&exit_code, kCalibrationTimeout), "a stop recorded between passes must end the run");
+      report(&between, "between-passes", requested, exit_code);
+      // The preparation's last line follows the mask's by a fifth of a second: looked for after the mask's
+      // line, not after the moment this test got round to recording the stop.
+      const size_t mask_said = between.output().find(mask_complete);
+      std::cerr << "HSTREAM_TEST_STOP_REQUEST case=between-passes prepared_after_mask="
+                << has(&between, prepared, mask_said)
+                << " preparing=" << has(&between, "Preparing mask at recording time") << '\n';
+      ok &= expect(exit_code == 0, "a run stopped between passes must exit as a stopped run does");
+      ok &= expect(
+          has(&between, "Preparing mask at recording time") && mask_said != std::string::npos &&
+              has(&between, prepared, mask_said),
+          "a stop recorded as a preparation pass ends must leave the preparation whole");
+      ok &= expect(
+          has(&between, loop_reached, requested) && !played_on(&between, requested),
+          "the playing pass's loop must end as it starts, before playback");
+      ok &= expect(looks(&between).outside == 0, "no look may be made while a pass is taken down or the next prepared");
+      judged(&between, "stop between passes");
+    }
+
+    // As a run starts: the stop is in the record as soon as the pipeline has made its claim, while the graph is
+    // still being built or the models are prepared. Nothing looks for it then, and nothing ends the pause for
+    // it. The first look, made as the stage's loop is about to run, finds it, and the run ends when that look
+    // returns, at the loop's first turn or just after it.
+    {
+      PipelineProcess starting;
+      ok &= expect(
+          starting.Start(
+              argv[1],
+              pipeline_config,
+              game_root,
+              plugin_directory,
+              "stop-teardown",
+              128,
+              false,
+              /*stitch_frame_time=*/"00:00:00",
+              /*time_limit_seconds=*/0,
+              /*stitch_rotate_degrees=*/{},
+              /*supply_runtime_invalidation=*/false),
+          "the pipeline that is stopped as it starts must start");
+      bool recorded = false;
+      const auto give_up = std::chrono::steady_clock::now() + kControlTimeout;
+      while (!(recorded = request_stop()) && std::chrono::steady_clock::now() < give_up)
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+      const size_t requested = starting.Mark();
+      ok &= expect(
+          recorded && !has(&starting, loop_reached), "the stop must be recorded before the stage's loop is reached");
+      int exit_code = -1;
+      ok &= expect(
+          starting.WaitForExit(&exit_code, kCalibrationTimeout), "a stop recorded as a run starts must end the run");
+      report(&starting, "start", requested, exit_code);
+      ok &= expect(exit_code == 0, "a run stopped as it starts must exit as a stopped run does");
+      ok &= expect(
+          !has(&starting, preroll_interrupted) && !played_on(&starting, requested),
+          "a stop recorded as a run starts must not interrupt the pause, and no playback may follow");
+      ok &= expect(looks(&starting).outside == 0, "a run that is stopped as it starts must look only beside its loop");
+      judged(&starting, "stop as the run starts");
+    }
+
+    // Between the watch's start and the loop's first turn: the stage is held there for three seconds, with
+    // its graph playing, its watch looking and its loop not yet running, and the stop is recorded then. The
+    // graph plays on for those seconds, and the loop's first turn ends the run. A quit asked of the loop
+    // while it is held would be lost, and the run would play on until the test's twenty seconds are over.
+    ::setenv("HM_TEST_MAIN_LOOP_START_DELAY_MS", "3000", 1);
+    {
+      PipelineProcess held;
+      ok &= expect(
+          held.Start(
+              argv[1],
+              pipeline_config,
+              game_root,
+              plugin_directory,
+              "stop-teardown",
+              128,
+              false,
+              /*stitch_frame_time=*/"00:00:00",
+              /*time_limit_seconds=*/0,
+              /*stitch_rotate_degrees=*/{},
+              /*supply_runtime_invalidation=*/false),
+          "the pipeline whose loop is held must start");
+      ok &= expect(held.WaitFor(loop_reached, 0, kCalibrationTimeout), "the held stage must reach its loop");
+      const size_t requested = held.Mark();
+      ok &= expect(request_stop(), "a stop must be recorded while the loop is held");
+      int exit_code = -1;
+      ok &= expect(held.WaitForExit(&exit_code), "a stop found before the loop's first turn must end the run");
+      report(&held, "held-loop", requested, exit_code);
+      ok &= expect(exit_code == 0, "a run stopped before its loop's first turn must exit as a stopped run does");
+      ok &= expect(
+          count_occurrences(held.output(), loop_reached, 0, held.output().size()) == 1 &&
+              !has(&held, "Preparing mask at recording time"),
+          "the held run must be one playing pass");
+      // The watch looks every 0.4 s through the three seconds the stage is held. Were no watch started, the
+      // loop's timer would make the look itself, once, when the loop runs.
+      ok &= expect(
+          looks(&held).outside == 0 && looks(&held).beside_loops >= 2,
+          "the held run must look for the stop while it is held, on the watch's thread, and at no other time");
+      judged(&held, "stop before the loop's first turn");
+    }
+    ::unsetenv("HM_TEST_MAIN_LOOP_START_DELAY_MS");
+    ::unsetenv("HM_TEST_REPORT_STOP_LOOKS");
+    if (!every_case) {
+      std::cerr << "fixture retained at " << root << '\n';
+      return 1;
+    }
+    fs::remove_all(root);
+    return 0;
+  }
 
   if (std::getenv("HM_TEST_CALIBRATION_WATCHDOG_ONLY")) {
     ok &= expect(

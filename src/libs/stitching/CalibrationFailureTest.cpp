@@ -249,8 +249,245 @@ int main() {
   check(
       !session.Record(*failure::ScopeRecord(binding, invocation, 1, 0, 2)).ok(),
       "Ambiguous multiple instances accepted");
-  session = failure::Session(binding);
-  check(!session.Record(std::string(failure::kMaximumLineBytes + 1, 'x')).ok(), "Oversized line accepted");
+  // A line the session does not read. The pipeline answers its operator on the output the analysis reads: the
+  // reply to a graph read, which the desktop's Pipeline tab and the web page ask for by themselves in every
+  // session, is one line, and for a Program pipeline with a preview peer it is 76,461 bytes, more than
+  // kMaximumLineBytes. It is no record and no evidence. The session passes it over and is as it was, so a run
+  // has the verdict and the report it has without the line, wherever the line falls. While such a line was
+  // refused, the refusal took the verdict from every record after it: a Program run that failed once its graph
+  // had been read had no diagnosis in the browser, and in the window a report without its configuration.
+  {
+    // The reply as the pipeline writes it, of exactly `size` bytes. Its elements are named for the stitcher's
+    // input conversion, which the evidence filter looks for.
+    const auto graph_reply = [](std::size_t size) {
+      std::string reply =
+          "HSTREAM_PIPELINE_INSPECTOR {\"version\":1,\"kind\":\"graph\",\"requestId\":4308727222744075,"
+          "\"status\":\"ok\",\"stage\":0,\"generation\":3,\"nodes\":[";
+      const std::string element =
+          "{\"id\":\"0:8:pipeline/16:processing_bin_0/16:hmstitcher_conv0\",\"appIndex\":0,"
+          "\"path\":\"8:pipeline/16:processing_bin_0/16:hmstitcher_conv0\","
+          "\"parentId\":\"0:8:pipeline/16:processing_bin_0\",\"name\":\"hmstitcher_conv0\","
+          "\"factory\":\"nvvideoconvert\",\"type\":\"Gstnvvideoconvert\",\"state\":\"PLAYING\",\"bin\":false},";
+      // The last element's name takes what is left of the size.
+      const std::string last = "{\"id\":\"0:8:pipeline\",\"name\":\"pipeline", end = "\"}],\"edges\":[]}";
+      while (reply.size() + element.size() + last.size() + end.size() <= size)
+        reply += element;
+      reply += last;
+      reply.append(size - reply.size() - end.size(), '0');
+      return reply + end;
+    };
+    // A line that is everything the analysis acts on when it reads it: the solve's failure with its message, an
+    // out-of-memory failure of the stitcher's input pool, the watchdog.
+    const auto loud = [](std::size_t size) {
+      std::string text =
+          "HSTREAM_CALIBRATION stage=calibration status=failed message=Cuda failure: status=2 from "
+          "hmstitcher_conv0: failed to activate bufferpool; no-progress watchdog expired ";
+      return text + std::string(size - text.size(), 'x');
+    };
+    const std::size_t measured = 76461, megabyte_size = std::size_t(1) << 20;
+    const std::string graph = graph_reply(measured), megabyte = graph_reply(megabyte_size);
+    const std::string over = loud(failure::kMaximumLineBytes + 1), within = loud(failure::kMaximumLineBytes);
+    check(
+        graph.size() == measured && megabyte.size() == megabyte_size && over.size() == failure::kMaximumLineBytes + 1 &&
+            within.size() == failure::kMaximumLineBytes,
+        "The long-line fixtures do not have their sizes");
+    // The output of a first Program Play that solved, made its ice mask and restarted, in the order a run on
+    // the GPU host printed it: three configuration generations, the second's context after a line of its own.
+    auto solving = context(0);
+    solving.mapping_backend = "nona";
+    solving.projection = "general-panini";
+    solving.camera = solving.default_camera = {"auto", 108, 90};
+    solving.camera_differs_from_defaults = true;
+    auto masking = solving;
+    masking.calibration_start_stage = "rink-mask";
+    auto playing = masking;
+    playing.calibration_required = false;
+    const auto played = [&](bool restart_failed) {
+      std::vector<std::string> output{
+          *failure::ScopeRecord(binding, invocation, 1, 0, 1),
+          *failure::ContextRecord(binding, invocation, 1, solving),
+          "reason: depends on invalid upstream item \"autooptimiser_out.pto\"",
+          "HSTREAM_CALIBRATION stage=input status=started message=Waiting for synchronized frames from both cameras",
+          "HSTREAM_CALIBRATION stage=input status=complete message=Captured synchronized frames from both cameras",
+          "HSTREAM_CALIBRATION stage=orientation status=started message=Loading the configured camera orientation",
+          "HSTREAM_CALIBRATION stage=orientation status=complete message=Camera orientation is configured",
+          "HSTREAM_CALIBRATION stage=features status=started message=Looking for control points in 4 synchronized "
+          "camera frame pairs",
+          "HSTREAM_CALIBRATION stage=features status=complete message=Control points found in 4/4 synchronized "
+          "camera frame pairs",
+          "HSTREAM_CALIBRATION stage=matching status=started message=Selecting and validating control-point matches",
+          "HSTREAM_CALIBRATION stage=matching status=complete message=Matched candidates from 1252 usable control "
+          "points across 4/4 frame pairs)",
+          "Trying pooled stitching calibration across 4 frame pairs with 1252 selected control points",
+          "HSTREAM_CALIBRATION stage=optimizer status=started message=Preparing and running panorama optimizer "
+          "(autooptimiser)",
+          "Written output to autooptimiser_out.pto",
+          "HSTREAM_CALIBRATION stage=optimizer status=complete message=Panorama alignment optimized",
+          "HSTREAM_CALIBRATION stage=projection status=started message=Applying General Panini projection",
+          "Written output to .autooptimiser_out.projection.pto",
+          "HSTREAM_CALIBRATION stage=projection status=complete message=Projection-aware canvas and crop are ready",
+          "HSTREAM_CALIBRATION stage=leveling status=started message=Waiting for optional rink leveling",
+          "HSTREAM_CALIBRATION stage=leveling status=complete message=Rink leveling skipped",
+          "HSTREAM_CALIBRATION stage=canvas status=started message=Building stitch maps and panorama preview",
+          "Native stitch render declined (Hugin cannot transform panorama pixels next to the image of camera 0 at "
+          "panorama pixel (160, 0)); rendering with nona and enblend",
+          "enblend: info: loading next image: mapping_0000.tif 1/1",
+          "enblend: info: loading next image: mapping_0001.tif 1/1",
+          "enblend: info: writing final output",
+          "HSTREAM_CALIBRATION stage=canvas status=complete message=Stitch maps and panorama preview are ready",
+          *failure::ScopeRecord(binding, invocation, 2, 0, 1),
+          "Rink mask cannot be reused: FAILED_PRECONDITION: Field mask was generated with a different rink mask "
+          "frame time",
+          *failure::ContextRecord(binding, invocation, 2, masking),
+          "HSTREAM_CALIBRATION stage=rink-mask status=started message=Preparing mask at recording time 59.005 "
+          "seconds (-00:00:01)",
+          "HSTREAM_CALIBRATION stage=rink-mask status=started message=Looking for the ice surface in the stitched "
+          "panorama",
+          "HSTREAM_CALIBRATION stage=rink-mask status=complete message=Ice surface calibration is ready",
+          "HSTREAM_CALIBRATION stage=calibration status=complete message=Stitching and ice mask preparation are "
+          "complete",
+          *failure::ScopeRecord(binding, invocation, 3, 0, 1),
+          *failure::ContextRecord(binding, invocation, 3, playing),
+          "** INFO: <bus_callback:392>: Pipeline running"};
+      if (restart_failed) {
+        output.push_back("HSTREAM_CALIBRATION stage=playback-restart status=failed message=Playback could not restart");
+        output.push_back("CUDA error at cudaBlend.cu:875: out of memory");
+      } else {
+        output.push_back(
+            "HSTREAM_CALIBRATION stage=playback-restart status=complete message=Playback restarted after ice mask "
+            "preparation");
+      }
+      return output;
+    };
+    // Reads `output` with `extra`, if any, put before the line at `place` (after the last line for its size).
+    const auto session_of = [](const std::vector<std::string>& output, const std::string* extra, std::size_t place) {
+      failure::Session run(binding);
+      for (std::size_t index = 0; index <= output.size(); ++index) {
+        if (extra && index == place)
+          check(run.Record(*extra).ok(), "A line over the bound that is no record was refused");
+        if (index < output.size())
+          check(run.Record(output[index]).ok(), "A line of the run's own output was refused");
+      }
+      return run;
+    };
+    const auto same = [](const failure::Diagnosis& a, const failure::Diagnosis& b) {
+      return a.category == b.category && a.stage == b.stage && a.configuration == b.configuration &&
+          a.reported_cause == b.reported_cause && a.explanation == b.explanation && a.action == b.action &&
+          a.rendered_text == b.rendered_text && a.solve_outcome == b.solve_outcome &&
+          a.restart_outcome == b.restart_outcome && a.applicability == b.applicability &&
+          a.cause_generation == b.cause_generation && a.rejected_hypotheses == b.rejected_hypotheses &&
+          a.rejected_candidates == b.rejected_candidates && a.evidence == b.evidence;
+    };
+    for (const bool restart_failed : {false, true}) {
+      const auto output = played(restart_failed);
+      // What the two readers of a session give the analysis: the web's helper the supervisor's empty message
+      // for a pipeline that was ended, the window the pipeline's own last words.
+      const std::string terminal = restart_failed ? "INTERNAL: App run failed" : "";
+      const auto alone = session_of(output, nullptr, 0);
+      const auto report = alone.Analyze(terminal);
+      // A cause the launch's owner names is attributed to the generation the evidence was last recorded under,
+      // and to whether that generation had its context by then: the report of such a cause needs both.
+      const std::string named_cause = "INVALID_ARGUMENT: unsafe canvas extent";
+      const auto named = alone.Analyze(named_cause);
+      check(has(named.configuration, "NONA"), "A cause the owner names is not reported with the launch's context");
+      // Where the restart failed for the blender's memory, that failure overrides a named cause:
+      // the report of the named cause is then the ending's own, and does not depend on the pair.
+      check(
+          !restart_failed || same(named, report),
+          "In the failed-restart ending the named cause's report is not the ending's own");
+      check(alone.has_verdict() && alone.records().size() == 3, "The run's own output must leave a verdict");
+      if (restart_failed)
+        // The report that needs its context: the advice is for the width the launch resolved.
+        check(
+            report.applicability == "playback-restart" && report.category == "cuda-oom-blender" &&
+                report.cause_generation == 3 && has(report.action, "Max stitched width was Auto") &&
+                has(report.configuration, "NONA"),
+            "The failed restart of the long-line fixture is not reported with its context");
+      else
+        // What lets the web keep the calibration of a run that was ended while it played.
+        check(
+            report.applicability == "none" && report.solve_outcome == "complete" &&
+                report.restart_outcome == "complete" && report.stage == "Find the ice surface",
+            "The run that was ended while it played is not reported as solved and restarted");
+      for (const std::string* extra : {&graph, &megabyte, &over}) {
+        for (std::size_t place = 0; place <= output.size(); ++place) {
+          const auto run = session_of(output, extra, place);
+          check(
+              run.has_verdict() && run.error().empty() && run.invocation() == alone.invocation() &&
+                  run.records() == alone.records(),
+              "A line over the bound that is no record took the verdict or changed the session's records");
+          check(
+              same(run.Analyze(terminal), report),
+              "A line over the bound that is no record changed the report of the run");
+          check(
+              same(run.Analyze(named_cause), named),
+              "A line over the bound that is no record changed the report of a cause the owner names");
+        }
+      }
+    }
+    // The bound is the line's length without its line end, and a line within it is read: the same words then
+    // are the solve's failure.
+    const auto output = played(false);
+    for (const std::string& line_read : {within, within + "\r"}) {
+      auto run = session_of(output, nullptr, 0);
+      check(run.Record(line_read).ok(), "A line of exactly the bound was refused");
+      result = run.Analyze("");
+      check(
+          result.solve_outcome == "failed" && result.category == "cuda-oom-input-pool" &&
+              result.applicability == "calibration",
+          "A line of exactly the bound was not read as evidence");
+    }
+    // Without a binding, as for a launcher that prints no records, the window keeps its own fallback context
+    // only while the session has no error: the line is passed over there too.
+    failure::Session unbound;
+    check(
+        unbound.Record(graph).ok() && unbound.error().empty() && unbound.Record("Cuda failure: status=2").ok() &&
+            unbound.Analyze("failed").category == "cuda-oom",
+        "A session without a binding did not pass a line over the bound over");
+    // The pair in its other direction. A line over the bound straight after a scope record whose
+    // context has not come: a cause the owner names stays without a generation.
+    {
+      failure::Session open(binding);
+      scope(open, 1, context());
+      line(open, *failure::ScopeRecord(binding, invocation, 2, 0, 1));
+      const std::string cause = "INVALID_ARGUMENT: unsafe canvas extent";
+      const auto before = open.Analyze(cause);
+      check(before.cause_generation == 0, "A cause named after a scope record without its context has a generation");
+      check(
+          open.Record(graph).ok() && same(open.Analyze(cause), before),
+          "A line over the bound after a scope record gave its generation a context");
+    }
+    // What stays refused, for good. A NUL, in a line of any length: in a short line, among the first 65,536
+    // bytes of a graph reply, and as that reply's last byte, past the bound.
+    std::string nul = "ordinary output";
+    nul[8] = '\0';
+    std::string long_nul = graph;
+    long_nul[graph.size() / 2] = '\0';
+    std::string last_nul = graph;
+    last_nul.back() = '\0';
+    // A record's prefix on a line over the record's bound, and either record's prefix on a line over the line's
+    // bound: a record is never passed over, so a line cannot hide one from the session by its length.
+    const std::string long_record =
+        std::string(failure::kContextPrefix) + std::string(failure::kMaximumRecordBytes, 'x');
+    const std::string longer_record = std::string(failure::kScopePrefix) + graph;
+    const std::string longer_context = std::string(failure::kContextPrefix) + graph;
+    for (const std::string& refused :
+         std::vector<std::string>{nul, long_nul, last_nul, long_record, longer_record, longer_context}) {
+      auto run = session_of(output, nullptr, 0);
+      check(!run.Record(refused).ok(), "A NUL or a record over its bound was accepted or passed over");
+      check(
+          !run.has_verdict() && !run.error().empty() && !run.Record("ordinary output").ok(),
+          "The refusal of a NUL or of a record over its bound was not permanent");
+      // A session that has refused a record still reads what follows as evidence no context explains, and
+      // still reads nothing of a line over the bound.
+      const auto before = run.Analyze("");
+      check(!run.Record(over).ok(), "A session that has refused a record must answer every line with its refusal");
+      check(same(run.Analyze(""), before), "A line over the bound was read as evidence after a refusal");
+      check(
+          !run.Record(within).ok() && run.Analyze("").solve_outcome == "failed",
+          "A line within the bound was not read as evidence after a refusal");
+    }
+  }
   check(
       !failure::IsCudaOutOfMemory("Cuda failure: status=20") &&
           !failure::IsCudaOutOfMemory("CUDA error at cudaBlend.cu: illegal memory access"),

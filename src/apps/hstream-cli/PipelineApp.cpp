@@ -383,6 +383,19 @@ guint test_delay_ms(const char* variable) {
   return end && *end == '\0' && parsed <= G_MAXUINT ? static_cast<guint>(parsed) : 0;
 }
 
+// Names the check that the watch for a stop request attaches, among the default context's sources.
+char stop_check;
+
+// For a test of when the program looks at its game's operation record: how many looks its copy of the game operation
+// library has made so far.
+void report_stop_looks(const char* at) {
+  if (g_getenv("HM_TEST_REPORT_STOP_LOOKS"))
+    g_print(
+        "HSTREAM_TEST_STOP_LOOKS at=%s looks=%" G_GUINT64_FORMAT "\n",
+        at,
+        static_cast<guint64>(hm::game_operation::CancellationLooks()));
+}
+
 bool materialize_secure_runtime_file(
     const std::string& contents,
     std::string* output_path,
@@ -2376,6 +2389,10 @@ absl::Status PipelineApplication::createMainLoop(
     std::vector<std::shared_ptr<HmApp>>& app_contexts,
     std::map<int, guintptr>& windows,
     CleanupStack& cleanup_stack) {
+  // For a test: the looks that the program's copy of the library has made as the stage begins and when all of the stage
+  // has been taken down. That report is pushed first, so that it runs last.
+  report_stop_looks("stage");
+  cleanup_stack.push([] { report_stop_looks("stage-ended"); });
   // Section 3: Create main loop and initialize display/windows.
   main_loop_ = g_main_loop_new(nullptr, FALSE);
   cleanup_stack.push([this] {
@@ -2430,6 +2447,14 @@ absl::Status PipelineApplication::createMainLoop(
     if (GSource* source = g_main_context_find_source_by_id(nullptr, interrupt_timer))
       g_source_destroy(source);
   });
+  // The timer above reads what the watch for a stop request found. The watch
+  // runs while the stage's loop does and at no other time: playPipelines
+  // starts it and stops it (start_stop_watch). A stage that ends some other
+  // way leaves neither a watch nor a check that no loop made: the check is
+  // removed once the watch has stopped, and the cleanup pushed after this one
+  // stops it.
+  cleanup_stack.push([] { g_idle_remove_by_data(&stop_check); });
+  cleanup_stack.push([] { hm::game_operation::StopCancellationWatch(); });
 
   auto owned_windows = std::make_shared<std::set<guintptr>>();
   cleanup_stack.push([this, contexts = app_contexts, stage = current_stage_, owned_windows] {
@@ -2512,7 +2537,35 @@ absl::Status PipelineApplication::createMainLoop(
     }
 #endif
   }
+  report_stop_looks("paused");
   return absl::OkStatus();
+}
+
+// The look at the game's operation record is about a dozen file calls on the game's file system, and the thread that
+// runs a stage's loop sends every frame's metadata to the page. While the loop runs, the library makes the look on a
+// thread of its own and the loop's timer reads its answer. When a look first finds a stop, that thread does one thing:
+// it attaches the timer's check to the default context. Only the thread that runs the loop makes the check, as soon as
+// it is attached. For a stop recorded before the loop ran that is when the watch's first look returns: at the loop's
+// first turn, or just after it. (g_main_context_invoke is not that: while no thread runs the loop it makes the call on
+// the calling thread, beside this one, and a loop that is not running yet loses the quit.)
+//
+// The watch runs only while the loop does: before the loop (the pause for the models) and after it (the stage's
+// teardown) nothing looks. A look takes the game's shared admission for a moment. The plugins take the game's admission
+// through copies of the library of their own, to which this watch cannot give way: during a look their waiting form
+// waits and their non-waiting form can be refused. With rink-aware framing on the play tracker asks so for its rink
+// map, and asks again when it is refused. docs/ownership-recovery.md has the analysis of where a look can meet such a
+// request.
+void PipelineApplication::start_stop_watch() {
+  hm::game_operation::StartCancellationWatch([] {
+    g_idle_add_full(
+        G_PRIORITY_DEFAULT,
+        [](gpointer) -> gboolean {
+          (void)check_for_interrupt_static(nullptr);
+          return G_SOURCE_REMOVE;
+        },
+        &stop_check,
+        nullptr);
+  });
 }
 
 absl::Status PipelineApplication::stopPipeline(std::shared_ptr<HmApp> app_context) const {
@@ -2643,7 +2696,15 @@ absl::Status PipelineApplication::playPipelines(
     set_preview_active_runtime(channel, generation);
   }
   hm::diagnostics::Breadcrumb("pipeline", "enter main loop");
+  // The watch for a stop request runs from here to the loop's return: see start_stop_watch.
+  start_stop_watch();
+  // A test holds the stage here, where everything of it runs but its loop: a stop request that is found
+  // now is found before the loop's first turn.
+  if (const guint held_ms = test_delay_ms("HM_TEST_MAIN_LOOP_START_DELAY_MS"))
+    g_usleep(static_cast<gulong>(held_ms) * 1000);
   g_main_loop_run(main_loop_);
+  hm::game_operation::StopCancellationWatch();
+  report_stop_looks("loop-ended");
   hm::diagnostics::Breadcrumb("pipeline", "leave main loop");
   // Reported if another pass follows, when its configuration begins: the
   // graceful stop below, the destruction of this graph and the reload.
@@ -4335,7 +4396,7 @@ gboolean PipelineApplication::check_for_interrupt_static(gpointer data) {
 gboolean PipelineApplication::check_for_interrupt() {
   if (quit_)
     return FALSE;
-  if (hm::game_operation::CancellationRequested()) {
+  if (hm::game_operation::CancellationObserved()) {
     player_scan_interrupted_ = TRUE;
     cintr_ = TRUE;
   }
