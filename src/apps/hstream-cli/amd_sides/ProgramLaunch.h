@@ -202,6 +202,13 @@ inline constexpr OpenSetting kOpenPlaybackSettings[] = {
     {"pipeline.hmstitcher.private-properties.stitch_rotate_degrees", kRotationIsDecided},
     {"pipeline.hmstitcher.gpu-id", "the stitcher's device, which model preparation holds to the launch's one device"},
     {"pipeline.hmstitcher.num-output-buffers", "how many output buffers the stitcher keeps as it plays"},
+    // Unit 26, whose managed runs play it (clip_length_one_test's managed cases): the exporter and the
+    // desktop put the key on every line they write (hstream-job/main.cpp, HStreamWindow.cpp). The
+    // application's configure_job_telemetry and the launcher's ProgramTelemetryConfig read it, and nothing
+    // of a calibration does. Every other key of `hstream_ui`, the saved job's others among them, stays
+    // refused on a line until the unit that plays it.
+    {"hstream_ui.job.capture_telemetry",
+     "the job's telemetry choice, which the exporter and the desktop put on every line: no calibration reads it"},
 };
 
 // Whether a playback line's options and overlay may name the setting at `path`, a dotted path as the

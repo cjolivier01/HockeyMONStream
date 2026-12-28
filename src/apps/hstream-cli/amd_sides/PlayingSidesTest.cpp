@@ -1473,6 +1473,15 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
            "--options=pipeline.hmstitcher.num-output-buffers=2",
            "--options=pipeline.hmstitcher.gpu-id=0"}),
       "the settings a playback reads");
+  // The job's telemetry choice (unit 26): the exporter and the desktop put it on every line they write, and
+  // it is open on a playback's line. The saved job's other keys are the desktop's and stay refused.
+  opened(
+      with({"--options=telemetry.enabled=0", "--options=hstream_ui.job.capture_telemetry=false"}),
+      "a stitched playback that names the job's telemetry choice");
+  refused_for(
+      with({"--options=hstream_ui.job.arguments=x"}),
+      naming("hstream_ui.job.arguments"),
+      "a stitched playback that names the saved job's arguments");
   {
     std::optional<int> finished;
     const std::string said = Says("an overlay that is not there", [&] {
@@ -1673,6 +1682,17 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
     written.push_back("--options=pipeline.sink6.profile=1");
     written.push_back("--options=pipeline.sink7.profile=0");
     opened(written, "MP4 and Main 10 named for the line's archives, and a profile for a sink that is not the line's");
+    // The job's telemetry choice (unit 26), as a managed run's line names it beside the shipped switch: open
+    // on Program's line, into the sink that discards and into archives; the saved job's arguments are not.
+    std::vector<std::string> managed = archived;
+    managed.push_back("--options=telemetry.enabled=0");
+    managed.push_back("--options=hstream_ui.job.capture_telemetry=0");
+    opened(managed, "an archive's line with the two telemetry switches of a managed run");
+    opened(
+        program_with("--options=hstream_ui.job.capture_telemetry=true"),
+        "Program that names the job's telemetry choice");
+    managed.push_back("--options=hstream_ui.job.arguments=x");
+    refused_for(managed, naming("hstream_ui.job.arguments"), "an archive's line that names the saved job's arguments");
     WriteGame(game, kCompleteSettings);
   }
   // Program into its archives (unit 26): the Program archive, the 4K copy, the mobile copy and the stitched

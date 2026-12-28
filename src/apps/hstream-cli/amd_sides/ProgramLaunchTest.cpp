@@ -1154,7 +1154,8 @@ int main(int argc, char** argv) {
         {"pipeline.hmstitcher.private-properties.stitch-rotate-degrees", "0"},
         {"pipeline.hmstitcher.private-properties.stitch_rotate_degrees", "0"},
         {"pipeline.hmstitcher.gpu-id", "1"},
-        {"pipeline.hmstitcher.num-output-buffers", "2"}};
+        {"pipeline.hmstitcher.num-output-buffers", "2"},
+        {"hstream_ui.job.capture_telemetry", "false"}};
     std::set<std::string> opened;
     for (const amd::OpenSetting& open : amd::kOpenPlaybackSettings) {
       const std::string key = open.key;
@@ -1176,6 +1177,31 @@ int main(int argc, char** argv) {
     }
     for (const auto& [key, value] : rows)
       Expect(opened.count(key) == 1, "the row for " + key + " has a line in the table");
+    // The job's telemetry choice is the one key of `hstream_ui` a line may name (unit 26): the exporter and
+    // the desktop put it on every line they write. With either value, beside another option, and beside a
+    // key that is refused, which is then the one named. The saved job's other keys, and the job whole, are
+    // the desktop's and stay refused.
+    Expect(!named_of({"hstream_ui.job.capture_telemetry=true"}), "the job's telemetry choice, on");
+    Expect(
+        !named_of({"telemetry.enabled=0", "hstream_ui.job.capture_telemetry=0", "playback.start_seconds=60"}),
+        "the two telemetry switches of a managed run's line");
+    Expect(
+        named_of({"hstream_ui.job.capture_telemetry=false", "hstream_ui.stitching_calibration.status=pending"}) ==
+            naming("hstream_ui.stitching_calibration.status"),
+        "the telemetry choice beside a key of the calibration's state: the state's key is named");
+    Expect(
+        named_of({"hstream_ui.job.arguments=x"}) == naming("hstream_ui.job.arguments"),
+        "the saved job's arguments are no line's to name: " + Said(named_of({"hstream_ui.job.arguments=x"})));
+    Expect(
+        named_of({"hstream_ui.job.capture_telemetry=false", "hstream_ui.job.arguments=x"}) ==
+            naming("hstream_ui.job.arguments"),
+        "nor beside the telemetry choice");
+    Write(emptied, YAML::Load("hstream_ui: {job: {}}\n"));
+    Expect(named_of({}, emptied) == naming("hstream_ui.job"), "an overlay that names the saved job whole");
+    Write(emptied, YAML::Load("hstream_ui: {job: {capture_telemetry: false}}\n"));
+    Expect(!named_of({}, emptied), "an overlay that names the telemetry choice alone: " + Said(named_of({}, emptied)));
+    Expect(!amd::PlaybackMayName("hstream_ui.job"), "a line may not name `hstream_ui.job` whole");
+    Expect(!amd::PlaybackMayName("hstream_ui"), "nor `hstream_ui`");
     // The settings the calibration is made from, as the header lists them, are each refused whole.
     for (const char* setting : amd::kCalibrationSettings)
       Expect(!amd::PlaybackMayName(setting), std::string("a line may not name `") + setting + "` whole");

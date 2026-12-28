@@ -1030,6 +1030,21 @@ def main():
                     program_game(PROGRAM_SETTINGS +
                                  "  scoreboard: {perspective_polygon: [[0, 0], [0, 0], [0, 0], [0, 0]]}\n"
                                  "  stitched_output_pending_authorization_id: one\n"))
+    # The job's telemetry choice (unit 26) is the one key of `hstream_ui` a playback line may name: the
+    # exporter and the desktop put it on every line they write, a managed run's among them. A line that goes
+    # on needs a device, so here the key stands beside one that is refused, and the refusal names that one:
+    # the keys are read in their own order, and the telemetry choice comes first. The saved job's other
+    # keys stay refused by name.
+    chosen = "--options=hstream_ui.job.capture_telemetry=false"
+    counted = "--options=stitching.calibration_frame_count=3"
+    playback_refused([chosen, counted], naming("stitching.calibration_frame_count"),
+                     "a stitched playback with the job's telemetry choice beside a frame count", complete)
+    program_refused([chosen, counted], naming("stitching.calibration_frame_count"),
+                    "Program with the job's telemetry choice beside a frame count", switched_off)
+    playback_refused(["--options=hstream_ui.job.arguments=x"], naming("hstream_ui.job.arguments"),
+                     "a stitched playback that names the saved job's arguments", complete)
+    program_refused(["--options=hstream_ui.job.arguments=x", chosen], naming("hstream_ui.job.arguments"),
+                    "Program that names the saved job's arguments beside the telemetry choice", switched_off)
 
     # The reading of a log. One the writer finished is held to its records; one that says it dropped records
     # and one that was cut at the exit are not; and the launches above left logs the writer finished, so the
