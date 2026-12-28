@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <mutex>
@@ -64,6 +65,11 @@ class RunPause {
 
   // Whether the process is paused, as this was told.
   bool Paused() const;
+  // How many parties there are: who has joined and has not left.
+  size_t Parties() const {
+    std::lock_guard lock(mutex_);
+    return joined_.size();
+  }
 
   // The process's own.
   static RunPause& OfTheRun();

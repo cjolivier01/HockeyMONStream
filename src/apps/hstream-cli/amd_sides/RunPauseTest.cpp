@@ -366,6 +366,24 @@ void TestWhatAPartyHeld() {
   Expect(!paused, "and can ask the pause as it goes: the pause's lock is given back by then");
 }
 
+// How many parties there are: who has joined and has not left.
+void TestTheCount() {
+  RunPause run;
+  Log log;
+  Expect(run.Parties() == 0, "a pause begins with no party");
+  const uint64_t first = run.Join(StandIn(Rank::kSource, "source", &log));
+  const uint64_t second = run.Join(StandIn(Rank::kOutput, "output", &log));
+  Expect(run.Parties() == 2, "two have joined");
+  run.Leave(first + second);
+  Expect(run.Parties() == 2, "a number nobody has takes no party with it");
+  run.Leave(first);
+  Expect(run.Parties() == 1, "one has left");
+  run.Leave(first);
+  Expect(run.Parties() == 1, "who has left does not leave again");
+  run.Leave(second);
+  Expect(run.Parties() == 0, "both have left");
+}
+
 void TestTheRunsOwn() {
   RunPause& run = RunPause::OfTheRun();
   Expect(&run == &RunPause::OfTheRun(), "the process has one");
@@ -389,6 +407,7 @@ int main() {
   TestJoiningAndLeaving();
   TestALeaveWaits();
   TestWhatAPartyHeld();
+  TestTheCount();
   TestTheRunsOwn();
   std::cout << checks << " checks, " << failures << " failed" << std::endl;
   return failures ? 1 : 0;

@@ -381,11 +381,21 @@ void TheSourcesMade(const fs::path& games, const Chapters& chapters) {
   application.stage_contexts[0] = {context};
   NvDsSourceConfig* configs = context->config.multi_source_config;
   NvDsSrcParentBin& bin = context->pipeline.multi_src_bin;
-  // As the pipeline's making asks: the old state released, the mux forgotten, the sources made.
+  // As the pipeline's making asks: the old state released, the mux forgotten, the sources made. The source
+  // takes one place in the process's pause, and a source made again for the same bin takes that place, not
+  // a second one.
+  const size_t parties = hm::application::amd::RunPause::OfTheRun().Parties();
   SilentButForTheMux("making the sources", [&] {
     release_uri_playlist_generation_state(&bin);
     ForgetMux(&bin);
     Expect(create_multi_source_bin(2, configs, &bin), "the two cameras' source is made");
+    Expect(hm::application::amd::RunPause::OfTheRun().Parties() == parties + 1, "the source has joined the pause");
+  });
+  SilentButForTheMux("making the sources again", [&] {
+    ForgetMux(&bin);
+    Expect(create_multi_source_bin(2, configs, &bin), "the source is made again");
+    Expect(
+        hm::application::amd::RunPause::OfTheRun().Parties() == parties + 1, "a source made again has the one place");
   });
   GstElement* element = Element(&bin);
   Expect(element && VaStereoSourceElement::Is(element), "the sources' element is the stereo source");
@@ -564,10 +574,12 @@ void TheSourcesMade(const fs::path& games, const Chapters& chapters) {
   // The clock the source measures its wait for its last pairs on: the side's, which stands while the
   // application says that nothing can come out, for each of its four reasons, and runs otherwise. The
   // process's pause is the run's (RunPause.h): said twice it is one pause, and a stop ends it.
+  std::function<GstClockTime()> wait_clock;
   Silent("the waits' clock and the process's pause", [&] {
     using hm::application::amd::RunPause;
     const auto& clock = VaStereoSourceElement::Settings(element)->wait_clock;
     Expect(bool(clock), "the source is given the side's clock");
+    wait_clock = clock;
     const auto runs = [&](const char* when) {
       const GstClockTime before = clock();
       g_usleep(20000);
@@ -634,6 +646,7 @@ void TheSourcesMade(const fs::path& games, const Chapters& chapters) {
   });
 
   // The element is the side's own until the state is released, whatever the pipeline does with it.
+  Expect(hm::application::amd::RunPause::OfTheRun().Parties() == parties + 1, "the source is in the pause until then");
   gpointer alive = element;
   g_object_add_weak_pointer(G_OBJECT(element), &alive);
   GstElement* pipeline = gst_pipeline_new(nullptr);
@@ -655,6 +668,12 @@ void TheSourcesMade(const fs::path& games, const Chapters& chapters) {
     Expect(uri_playlist_calibration_idle_time_us(&bin) == G_MAXINT64, "no phase kept");
     release_uri_playlist_generation_state(&bin);
     // The released source has left the process's pause: a pause asks nobody, and waits for nothing.
+    Expect(hm::application::amd::RunPause::OfTheRun().Parties() == parties, "the released source has left the pause");
+    // The clock of a bin nothing is kept of is the wall's: it runs, whatever was said of the bin before.
+    update_uri_playlist_calibration_phase(&bin, TRUE);
+    const GstClockTime then = wait_clock();
+    g_usleep(20000);
+    Expect(wait_clock() >= then + 15 * GST_MSECOND, "the clock of a released bin runs");
     const gint64 began = g_get_monotonic_time();
     set_uri_playlist_process_paused(TRUE);
     set_uri_playlist_process_paused(FALSE);

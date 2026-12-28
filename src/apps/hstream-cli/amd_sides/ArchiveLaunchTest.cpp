@@ -31,6 +31,7 @@
 #include "hstream/src/libs/program/ProgramHandoffSink.h"
 #include "src/apps/hstream-cli/amd_sides/ArchiveLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/Refusal.h"
+#include "src/apps/hstream-cli/amd_sides/RunPause.h"
 
 namespace {
 namespace fs = std::filesystem;
@@ -506,11 +507,15 @@ void TestThreeArchives(const fs::path& scratch) {
           !HasArchiveSink(1, instance.sinks.data(), 0) && !HasArchiveSink(8, nullptr, 0),
       "an instance has archives where a sink of its source is one");
   Expect(!HasLaunchArchiveSinks(instance.bin.get()), "before it is made, nothing is kept of it");
+  const size_t parties = hm::application::amd::RunPause::OfTheRun().Parties();
   absl::Status made;
   const std::string said = Printed([&] { made = instance.Make(); });
   Expect(made.ok(), "the sinks are made: " + made.ToString());
   if (!made.ok())
     return;
+  Expect(
+      hm::application::amd::RunPause::OfTheRun().Parties() == parties + 1,
+      "the instance's sinks have joined the process's pause");
   Expect(
       said ==
           "HSTREAM_AMD_ARCHIVE sink=2 width=3840 height=2160 bitrate-kbps=29506\n"
@@ -612,6 +617,7 @@ void TestThreeArchives(const fs::path& scratch) {
   gst_element_set_state(instance.pipeline, GST_STATE_NULL);
   ForgetLaunchArchiveSinks();
   Expect(!HasLaunchArchiveSinks(instance.bin.get()), "destroyed sinks are forgotten");
+  Expect(hm::application::amd::RunPause::OfTheRun().Parties() == parties, "and have left the process's pause");
   Expect(absl::IsInvalidArgument(RouteLaunchAudio(Block(1), instance.bin.get())), "and take no route");
 }
 

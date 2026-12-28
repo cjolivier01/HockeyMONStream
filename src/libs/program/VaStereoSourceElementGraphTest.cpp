@@ -425,6 +425,10 @@ void TestHeld(const Files& files) {
     // Held between two pairs, then let go: every pair arrives, in order, and the stream ends.
     Graph graph(Settings(files));
     Expect(graph.Play() && graph.Until([&] { return graph.Arrived() >= 2; }), "the first pairs arrive");
+    // A source that is not held is let go with nothing to wait for; a hold that is given no time answers
+    // no while the thread reads, and stays asked.
+    Expect(VaStereoSourceElement::Hold(graph.element, false, 0), "a source that is not held is let go at once");
+    Expect(!VaStereoSourceElement::Hold(graph.element, true, 0), "a hold with no time to wait answers no");
     Expect(VaStereoSourceElement::Hold(graph.element, true, 5 * GST_SECOND), "the source is held");
     const uint64_t taken = VaStereoSourceElement::Pairs(graph.element);
     Expect(taken >= 2 && taken < kPairs, "held with " + std::to_string(taken) + " pairs taken");
