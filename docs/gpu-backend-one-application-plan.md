@@ -335,12 +335,21 @@ hand.
   linked for AMD with no line of them changed, the first AMD build of the
   four shared files. `src/apps/hstream-cli/amd_sides/` holds the AMD side of
   the 105 functions its link asks of a seam, and of the factory table's
-  sixth name: 14 answer and 92 refuse by name. A launch that is not a
-  question ends in the AMD `StartUp` with status 78, before a game is
-  claimed. The target is AMD-only and manual and no package ships it; a ROCm
-  build of `//...` links it for `one_application_launch_test`.
+  sixth name: 14 answer and 92 refuse by name. A launch that is neither a
+  question nor, since unit 23, a stitching cleanup ends in the AMD `StartUp`
+  with status 78, before a game is claimed. The target is AMD-only and manual
+  and no package ships it; a ROCm build of `//...` links it for
+  `one_application_launch_test`.
 
-- **Unit 23** ([configuration](#unit-23-configuration)) is not built.
+- **Unit 23** ([configuration](#unit-23-configuration)) is built. The
+  configurator runs on AMD to its resolved document in
+  `configurator_guard_one`, the application and its AMD sides built to
+  capture it, and `scripts/configurator_documents.py` holds that document to
+  NVIDIA's by a table of eleven named differences. The AMD `StartUp`
+  (`ApplicationStartup.h`) runs the stitching cleanups with the launcher's
+  cleaner and selects the runtime as the launcher does; `PrepareModels`
+  (`ModelPreparation.h`) refuses a launch that runs a model. Any other
+  launch of `hstream-cli-one` is still refused at the start-up.
 
 - **Unit 24** ([sources](#unit-24-sources)) is not built.
 
@@ -18243,7 +18252,434 @@ package and the desktop starts the launcher: the cutover is [unit
 
 ### Unit 23: configuration
 
-Not built. Its row is in [the order](#the-order).
+Built. The application's configurator runs on AMD to its resolved document.
+`//src/apps/hstream-cli:configurator_guard_one` is the application's own
+sources and the AMD sides compiled to capture that document, as
+`configurator_guard` is NVIDIA's application compiled to capture NVIDIA's.
+For the reference game it resolves on a Radeon what NVIDIA's resolves on its
+GPU, but for differences that a table in the repository names one by one.
+`hstream-cli-one` itself gains the two stitching cleanups, which it runs
+with the AMD launcher's own cleaner, and the launcher's selection of its
+runtime. Every other launch that is no question it still refuses at the
+start-up, before a game is claimed: the application has no graph for AMD
+until [unit 24](#unit-24-sources). A refused launch writes nothing to a
+game. It selects the runtime before it is refused, as the launcher does for
+a launch its parser turns down, and so it can leave one directory of the
+account's runtime state, `~/.hstream/gstreamer-1.0`, and nothing else. The
+ROCm build's `hstream-cli` is still the AMD launcher, the same bytes as
+before the unit, and no package ships either new program.
+
+**For NVIDIA nothing changes.** The unit changes no line of a shared file,
+of a seam's header or of an NVIDIA-only source. Every output of master's
+CUDA build of `//...` is the same bytes at the head on x86-64, and so is
+every output of the application with its plugins, libraries and tests on the
+Jetson (the measure below). One source that NVIDIA's own comparison runs
+changed, and no hash of an output shows it: `scripts/configurator_guard.py`.
+For NVIDIA's capture program it does what it did, asks the program which
+backend it is, and writes two more files into a report, `backend` and
+`work`. Two things hold that. `//scripts:configurator_guard_test` is
+master's test, its source and its rule unchanged, and passes against the
+changed script. And the older script and the head's, run one after the other
+on NVIDIA's capture program on the RTX 4090, give reports of the same bytes
+in every document, status, exit status, record list, generated file and
+output inventory. The two reports differ in the full logs, which hold times
+and which the guard does not compare, and in one entry of the game's
+inventory, the calibration's identity file, which differs between any two
+copies of a game and so between any two runs of one script.
+
+**The launcher keeps its bytes.** The cleaner is the launcher's text.
+`ClaimPipelineGame` and `CleanStitching`, 139 lines of `AmdPipelineApp.cpp`,
+moved into `src/apps/hstream-cli/AmdCleanStitching.inc` byte for byte, and
+the launcher includes the file where they stood. The AMD start-up includes
+it too, with its own definitions of the six names the text asks of the file
+that includes it (`interrupted`, `Stop`, `Failure`, `Status`, `Take`,
+`Require`), which are the launcher's. The launcher's two programs,
+`hstream-cli` and `hstream-cli-streaming`, and the eight objects of its own
+sources are the same bytes at master and at the head. What differs of the
+launcher is two dependency files and three records of the licence check,
+which name the include file.
+
+**The start-up.** `hm::application::StartUp` gives a launch what the
+launcher's `main` gives it, in the launcher's order:
+
+1. The command line is read once by the launcher's parser, and nothing is
+   printed. That reading says one thing: whether the launch is a valid
+   cleanup.
+2. Every launch but a valid cleanup selects the private runtimes
+   (`gpu/AmdRuntime`), which may execute the process again, takes a VA
+   driver that a session for another vendor's GPU named out of the
+   environment, and selects the replacement stream mux unless the caller
+   chose. A runtime that is named and cannot be used ends the launch, a
+   question too, with one line and status 78. What the selection found is
+   kept (`amd_sides/StartUpRecord.h`) and said in the launcher's words once
+   diagnostics run: by a cleanup for itself, and for a launch that goes on
+   by `hm::gpu_preview::initialize_process`, the first side the application
+   asks after it starts its diagnostics.
+3. A valid cleanup ends in the call: diagnostics of its own under the
+   launcher's name, the launcher's `CleanStitching`, and the game's claim
+   released before the call returns. It selects no runtime, so a runtime
+   that cannot be used does not stop it.
+4. A question goes on and the application answers it. A launch asks a
+   question only when every word after the program's name is a question's
+   word, or the line is one of the three one-question forms of unit 22. An
+   option that takes a value takes the next word whatever it begins with, so
+   `--label -v` names a run and asks nothing.
+5. A line that holds a cleanup's word and is no valid cleanup never goes on
+   to the application, whose own option table has `--clean` and a cleaner of
+   its own behind it. Where the launcher's parser turned the line down it
+   ends here with the parser's words and the launcher's status 1; where the
+   parser read the word as another option's value the line is a launch and
+   is refused as one, in the capture program too. The line is not read a
+   second time.
+6. In `configurator_guard_one` a launch that is given the place for the
+   document, `HSTREAM_CONFIGURATOR_GUARD_OUTPUT`, goes on. The side is
+   compiled with `HSTREAM_CONFIGURATOR_GUARD` in that program alone, so in
+   `hstream-cli-one` the variable decides nothing.
+7. Every other launch is refused as at unit 22: one line, `The AMD
+   application does not yet support starting a launch: ARGUMENTS
+   (hm::application::StartUp)`, and status 78. The decode benchmark's
+   command line, which the launcher reads by itself, is among them.
+
+The refusal still stands before the game's claim, for unit 22's reason: the
+configurator can write to a game, and a launch that configured and then met
+a side that refuses would leave the game changed for nothing. That is also
+why the document is made by a program of its own. A capture stops when the
+configurator has run, as on NVIDIA.
+
+**What changes for a launch of `hstream-cli-one`.** Against unit 22:
+
+- A valid cleanup cleans. A line that names a cleanup and that the
+  launcher's parser turns down ends with that parser's words and status 1.
+  Both were refused launches.
+- A refused launch and a question select the runtime first. The process may
+  be executed again with the private runtime's libraries, and where the
+  launch names no registry for GStreamer the selection makes the directory
+  of the one it selects, `gstreamer-1.0` under `~/.hstream`. At unit 22 a
+  refused launch selected nothing and left no file; now it can leave that
+  directory, and nothing else.
+- A question's word beside any other word asks no question, as in unit 22's
+  own correction of its rule. Each option given with `--version` is
+  therefore a launch and is refused. The launch test reads the option
+  table's answer to those lines in the capture program.
+
+Against the launcher, for the command lines both take:
+
+- A valid cleanup is the same text, and the launcher's clean cases hold for
+  both programs (`amd_clean_only_test`, `amd_clean_only_one_test`). Its
+  diagnostics are kept under the launcher's name and hold what the
+  launcher's hold of a cleanup: the lines it says through `g_printerr` and
+  its error. Of the launcher's three GLib handlers it installs that one. A
+  cleanup prints nothing through `g_print`, and nothing it runs logs through
+  GLib, so the other two would have nothing to do.
+- A line that the launcher's parser turns down is read by the launcher a
+  second time, with its usage enabled: `-g GAME --help` prints the
+  launcher's usage, and so does `-g GAME --clean --help`. The one
+  application's usage is the application's option table, so the start-up
+  prints none: the first is a launch and is refused, the second ends with
+  the parser's `Unknown option --help`.
+- A line with an option nobody has is the parser's error and status 1 in the
+  launcher. Here it is a refused launch, status 78, unless it names a
+  cleanup.
+
+**What the configurator asks of AMD.** A launch that goes on in the capture
+program is the application's own path: its diagnostics, the option parse in
+which GStreamer starts, the game's claim, and `configureInstances`. On that
+path the configurator and the application ask four sides that the unit
+answers:
+
+| Side | Seam | What it does |
+| --- | --- | --- |
+| `hm::factories::DefaultVideoConverter` | `FactoryTable.h` | Answers `dsxvideoconvert`, the converter the AMD graphs are made with, for a launch whose configuration names none |
+| `hm::application::LowMemoryDetectorFile` | `ModelPreparation.h` | Answers nothing, silently: under the low-memory profile AMD keeps the detector's file in force. It is the difference choice 7 keeps |
+| `hm::application::MakePreview` | `ApplicationPreview.h` | Keeps the application's stages as it is handed them, for the resolved document below. Its seven methods still refuse |
+| `hm::application::PrepareModels` | `ModelPreparation.h` | Says the stage's first line, `Preparing MIGraphX models and compiled programs`, resolves `runtime.amd` of the launch's document, and returns OK for a launch that runs no model. A launch that runs one is refused by the name of the first section that does: an enabled `primary-gie` or `secondary-gie`, a feature of the player analytics that is on, or the tracker's appearance model where the launch tracks for itself |
+
+`PrintInferenceRuntime` and `DeviceName` stay refused: they serve the tools
+that prepare a model outside the application. `TakeCommandByte` stays
+refused too. No launch reads a command before unit 24.
+
+**The resolved document behind the seam.** `runtime.amd` has no counterpart
+on NVIDIA and no seam hands the document over: model preparation is given
+the pipeline's node alone. An AMD side reads the document through one
+function, `hm::application::amd::ResolvedDocument`
+(`amd_sides/ResolvedDocument.h`): the configurator's own document of the one
+context of the stage the application is on. The application gives its
+preview object the stages' contexts and the stage it is on when it makes
+that object, as references to its own members; NVIDIA's preview side reads a
+context's memory profile the same way. AMD's preview object keeps the two
+references, and a file-scope pointer in `amd_sides/Preview.cpp` names the
+one object a process has. The application makes it on its main thread before
+it configures anything and destroys it after its last stage. The function
+refuses where no application holds a document, where the stage has no
+context, and where it has more than one: an AMD stage has one pipeline.
+`PrepareModels` is its first caller, and checks that the pipeline it was
+handed is that document's own.
+
+**The capture and the comparison.** `scripts/configurator_guard.py` captures
+either backend's program. It asks the program which backend it is; for AMD
+it copies and pins no detector parser and expects no runtime inference file;
+`--stitching-only` adds, in each profile, a launch that plays the stitched
+panorama alone into a discard sink, which runs no model; `--accepted-status`
+gives the status a launch that plays Program ends with.
+`scripts/configurator_documents.py compare` then holds NVIDIA's report and
+AMD's to `scripts/configurator_backend_differences.yaml`. It compares, case
+by case, the document as a tree with each scalar's text, quoting and tag,
+the order of the keys both have, the status, the exit status, the ordered
+records and the inventories of the game and of the output. Every difference
+has to be named by exactly one rule of the table, and every rule has to name
+a difference in each case it is written for; a difference without a rule
+fails the comparison, and so does a rule that names nothing.
+
+For the reference game, six launches a backend (Program into the 3840x2160
+archive, the same with a converter no backend has, and the stitched panorama
+alone, each in two forced memory profiles), NVIDIA's document was made on
+the RTX 4090 and AMD's on the Radeon 780M, both from one commit's `configs`.
+They differ in 28 places of four cases, and the table has a rule for each:
+11 rules.
+
+| Class | Rules | Places | What differs |
+| --- | --- | --- | --- |
+| The device | `device-memory` | 4 | `runtime.detected_gpu_memory_mib`: each backend's launches ran on a device of its own |
+| NVIDIA's model preparation | `detector-prepared`, `detector-workspace` | 2 | `pipeline.primary-gie.config-file` and `workspace-size`: NVIDIA's preparation puts its runtime inference file's path into the document and moves the workspace into that file. AMD prepares no model yet, so its document keeps what the configurator resolved |
+| The same, over the kept difference | `detector-prepared-low` | 1 | The same key under the low-memory profile, where the two detectors also differ |
+| Kept on purpose | `low-memory-detector` | 1 | Under the low-memory profile NVIDIA takes the detector's FP16 file and AMD keeps the file in force (choice 7). It shows as itself in the launch that prepares nothing |
+| Not built yet | `models-not-prepared`, `models-not-prepared-exit` | 4 | The status and the exit status of the two launches that play Program: `OK` and 0 on NVIDIA, the refusal of `PrepareModels` and 12 on AMD. Unit 25 takes them out |
+| A backend's words | `models-first-line-nvidia`, `models-first-line-amd` | 8 | The first record of the `models` stage, which each backend says in its own words, for good |
+| A copy of the game | `generation-token`, `game-inventory` | 8 | The calibration's identity file and the game's inventory. The token is the same; the files differ between any two copies of a game |
+
+The two launches with a converter no backend has do not differ: the
+configurator ends them at the same word with the same document and records
+on both backends. Three entries of the table name text that is the same in
+both documents and that only one backend means, so that a reader of AMD's
+document does not take it for a setting AMD honours: the converter's name
+where a launch names NVIDIA's, the tracker's library and configuration under
+NVIDIA's SDK, and `runtime.amd`, which NVIDIA's application carries and
+reads nothing of. Under an empty table the same pair fails with the 28
+places listed.
+
+The same capture on the Radeon RX 9060 XT resolves the same documents but
+for one line in each of the four, `runtime.detected_gpu_memory_mib`, 8144
+there and 14670 on the 780M, and holds to NVIDIA's by the same 28. That
+capture ran in a process namespace of its own, where it first failed for a
+reason that is the guard's and not the application's: the game's inventory
+lists the size of the launch's claim, the claim holds the launch's process
+number, and in a new namespace two launches' numbers had three digits and
+four. The guard's repeat then differs in that one size. The capture was made
+again after enough processes had been started there for every launch to have
+a number of one length.
+
+**What AMD's document holds that the launcher does otherwise.** Seen in the
+first AMD document, and decided by the units that build the graph, not here.
+The document is the application's, so it resolves Program as NVIDIA's does:
+the crop's output is 5792x3258 (`pipeline.hmplaycropper`), and the 3840x2160
+archive's sink has `codec: 2`, `profile: 0`, `container: 2`, `enc-type: 0`,
+a bitrate of 118,022,000 and a working file
+`program_4k_output-with-audio.mkv`. The launcher renders Program at
+`runtime.amd.output`, 3840x2160 at 20,000 kbit/s, HEVC Main 10 into an MP4,
+and the document carries those keys beside the application's. A launch that
+names NVIDIA's converter, as the comparison's standard profile does, has
+`nvvideoconvert` in the document, an element no AMD build has; unit 24
+decides what an AMD graph makes of the word.
+
+**Where the plan was wrong.** [The plan](#what-becomes-of-the-amd-launcher)
+has `CleanStitching` as 121 lines at `AmdPipelineApp.cpp:756-876`. At master
+before the unit it is 118 lines, `:756-873`, and it does not stand alone: it
+claims the game through `ClaimPipelineGame`, `:735-754`, which moved with
+it, and it needs the six names above of the file that includes it. The row
+says that the configurator runs on AMD to its resolved document and that the
+cleans stay behind the start-up call. Both are so, but the row does not say
+in which program a launch may reach the configurator while the application
+has no AMD graph: it is the capture program alone. Nor does it say that the
+start-up call has to select the launcher's runtime, which the first launch
+that goes on needs, and that it has to place every word of a command line
+before it lets a launch on. Its gate, "the launcher's clean cases", is the
+launcher's test run against both programs; the cases of that test that are
+no cleanup, the usage and an unknown option, are the application's own in
+the one application and are held so.
+
+**The tests.** Each is AMD-only, but for the three of `//scripts`, which run
+on any backend. None is manual.
+
+| What | Its test |
+| --- | --- |
+| `StartUp`: what it decides of a command line that is no cleanup, in the program and in the capture program | `amd_sides_test` and `amd_sides_capture_test`, the same source built with and without the capture's definition: 330 and 331 checks |
+| `StartUp` in the built programs: every command line of the launch test, what it prints, its status, its log and what it leaves | `one_application_launch_test`: 360 launches of the two programs |
+| `StartUp`'s cleanups, `CleanStitching`, `ClaimPipelineGame` | `amd_clean_only_one_test`, the launcher's clean test against `hstream-cli-one`; `amd_clean_only_test` against the launcher as before |
+| `StartUpKept`, `SayStartUpRecord`, `initialize_process` | `amd_sides_test`; the launch test, for the log's lines |
+| `PrepareModels`, `ResolvedDocument`, `MakePreview` | `amd_resolved_document_test`, against an application's own contexts made by the real configurator: 36 checks |
+| `DefaultVideoConverter`, `LowMemoryDetectorFile` | `amd_sides_test` |
+| The guard's AMD mode | `//scripts:configurator_guard_capture_test`, 7 cases that run the guard whole against a stand-in for either backend's capture program. `//scripts:configurator_guard_test` is master's, unchanged |
+| The comparer and the shipped table | `//scripts:configurator_documents_test`, 15 cases on made-up reports, among them the shipped table against made-up launches of the reference game and a difference the table does not name |
+
+**The single edits.** The lists are made by the shared tool before any run:
+418 edits of the four sides the unit changed (`Startup.cpp` 201,
+`Models.cpp` 122, `Preview.cpp` 66, `Graph.cpp` 29) and 692 of the two
+scripts (the comparer whole, 553, and the lines of the guard the unit
+changed, 139). Each edited program runs against the unit's tests in a
+container with no GPU's device files in reach. They run on `e4b981362`, the
+commit before this section's, and are not in at this commit: their counts,
+and each survivor by line with what would hold it, come with the commit that
+answers the review.
+
+A first sweep of `Startup.cpp`, on the unit's first pair, ran 136 of its 243
+edits: 84 failed a test, 1 left the program's bytes as they were and 51
+survived, 46 of them in the diagnostics around a cleanup, which no test
+read. `e4b981362` answers them. The cleanup had the launcher's three GLib
+handlers and reaches one: it keeps that one. The launch test reads a
+cleanup's diagnostics. The test of a cleanup's word is one comparison, with
+cases for the words that only look like one.
+
+**Measure.** Master `e3add3d6e` against the head; no run was timed. Hosts:
+`ripper` (x86-64 builds, and the Radeon RX 9060 XT), `stubby` (the Jetson,
+natively), `rocky` (ROCm, and the Radeon 780M), and the RTX 4090's host for
+NVIDIA's document and for the guard's two reports. NVIDIA's comparisons by
+hash were made at `91d2a9c08`, the head before the last code commit. That
+commit, `e4b981362`, changes `amd_sides/Startup.cpp`,
+`amd_sides/AmdSidesTest.cpp` and `amd_sides/OneApplicationLaunchTest.py`,
+and every rule that reaches one of the three is AMD-only, so no CUDA build
+has it. The unit's first pair, its base `3b4b9b879` on unit 22's branch
+against the head it then had, was measured the same way before unit 22 was
+merged: there too no output of NVIDIA's differed, on x86-64 or on the
+Jetson.
+
+*For NVIDIA, on x86-64.* `//...` under CUDA at master and then at the head
+in one output root with no cache, every output hashed: master's 9,742
+outputs are the same bytes at the head, 0 differ, and 20 exist only at the
+head, the files of the two new tests of `//scripts`. The 2,084 compile
+command lines both have are identical. The 28 rules tagged `manual` that are
+not AMD-only are the same list at both and are built with the rest; one of
+them links at neither side, with the same failure. The target kinds hold at
+both: 1,448 rules at master and 1,454 at the head, of which a CUDA build
+leaves out 162 and 166 as AMD-only. The six more are the two tests of
+`//scripts`, which a CUDA build has, the capture program and three AMD
+tests.
+
+*For NVIDIA, on the Jetson.* The application, the runtime plugins, the
+libraries it links and the cut units' tests of the two packages, built
+natively at master and then at the head in the root of unit 22's measure:
+4,027 outputs are the same bytes and 0 differ, and the 1,158 compile command
+lines are identical.
+
+*The guard as NVIDIA runs it.* The guard of the unit's first base and the
+guard of the head, each run once on NVIDIA's capture program on the RTX
+4090, with the options the older has, four launches twice, and one name for
+the guard's work directory. The older script's report has 65 files and the
+newer's 67, the two more being `backend` and `work`. Of the 65, 53 are the
+same bytes. The 12 are the 8 full logs and, in the 4 launches that open the
+calibration, the game's inventory in one entry: the calibration's identity
+file, which records each artifact's inode and times. Two runs of the head's
+guard differ in that entry too.
+
+*For AMD.* `//...` under ROCm at master and then at the head in one root
+with no cache: of master's 9,028 outputs 8,985 are the same bytes at the
+head and 43 differ, and 121 exist only at the head. The 43 are the unit's.
+They are the sides' library with the objects of the four sources the unit
+changed, and `hstream-cli-one`, which links it; `amd_sides_test` and
+`amd_clean_only_test`, whose sources changed; the runfiles of
+`one_application_launch_test`, which gained the capture program; the two
+dependency files of the launcher's `AmdPipelineApp.cpp`, which name the
+include file while its objects are the same bytes; and six records of the
+licence check and the runfiles of `no_python_runtime_test`, which list the
+launcher's sources. The 121 are the files of the capture program, of the
+three new AMD tests and of the two new tests of `//scripts`. The launcher as
+it ships, copied right after each build: `hstream-cli`,
+`hstream-cli-streaming` and the eight objects of its own sources are the
+same bytes at master and at the head. Of the 1,736 compile command lines
+both have, 1,688 are identical and 48 gain search directories and lose none:
+the sides' library, its test and `hstream-cli-one` see the launcher's own
+dependencies now. The head has 82 more. The kinds hold at both: 1,448 rules
+and 1,454, of which a ROCm build has 1,087 and 1,093.
+
+*The ROCm test set*, by test id, at master and at the head: 394 of 497 tests
+pass at master and 399 of 502 at the head, and 102 are skipped at each,
+NVIDIA's. No test's status differs, and the head has the unit's five tests
+more, which pass. One test fails at both sides,
+`//src/libs/stitching:no_python_runtime_test`, as in every ROCm set since
+https://github.com/cjolivier01/HockeyMONStream/pull/775; [unit
+21b](#unit-21b-what-a-compiler-does-not-see) says why.
+
+*The two documents.* NVIDIA's report was made at the unit's first base,
+`3b4b9b879`. `configs/` is one tree there and at master, and nothing of the
+configurator or of a parser changed between the two. AMD's was made again
+with the head's capture program: it holds to NVIDIA's by the table, and
+against the capture of the first pair its 24 documents, statuses, exit
+statuses and record lists are the same bytes.
+
+*A refused launch, traced.* The desktop's Play command line under `strace
+-f`, in a home with no private runtime: status 78, 1 `execve`, 15 threads
+and no process, 341 files opened, of which 316 are the shared libraries the
+loader maps, 15 are under `/proc` or `/sys` and 9 under `/etc`. Nothing is
+opened under `/dev`, no VA driver, no GStreamer plugin or registry and no
+MIGraphX library; there is no `ioctl`; no file is created or opened for
+writing; and the one `write` is the refusal's line. It leaves the registry's
+directory. With a private VA runtime named, the selection takes it and the
+process is executed again: 2 `execve`, 30 threads, 687 files opened, 5 of
+them under the runtime's directory, and the same otherwise.
+
+*The start-up's times*, a first reading and no measure, from the records of
+AMD's own capture on the Radeon 780M: a launch that plays the stitched
+panorama alone has 0.20 s before `main`, 0.50 s in the runtime's
+initialisation, 0.15 s in the assets' check, 0.21 s in the configuration's
+load and 0.64 s in the configurator's stitching stage, 1.7 s to the
+configurator's end.
+
+**The logs.** Each count above is a line of a log of the unit's evidence,
+which is not in the repository. By measure: x86-64,
+`shacmp-ripper-x86-m23-r23a.txt`, `cmdcmp-ripper-x86-m23-r23a.txt`,
+`kinds-ripper-cuda-m23.log` and `kinds-ripper-cuda-r23a.log`; the rules that
+reach the last commit's three files, `names-ripper-n1.txt`; the Jetson,
+`shacmp-stubby-jetson-jm23-jr23a.txt` and
+`cmdcmp-stubby-jetson-jm23-jr23a.txt`; the guard's two reports,
+`hold-monster-nv2.log`; ROCm, `shacmp-rocky-rocm-m23-r23b.txt`,
+`launcher-rocky-m23-r23b.txt`, `cmdcmp-rocky-rocm-m23-r23b.txt`,
+`kinds-rocky-rocm-m23.log` and `kinds-rocky-rocm-r23b.log`; the test set,
+`test-rocky-m23-all.log`, `test-rocky-r23b-all.log` and
+`suite-ids-rocky-m23-r23b.txt`; the documents, `hold-monster-nv1.log`,
+`capture-rocky-d4.log`, `compare-nv1-d4.txt`, `captures-d3-d4.txt`,
+`capture-ripper-r2.log` and `compare-nv1-r2.txt`; the trace,
+`trace-rocky-t1.txt`; the times, `startup-times-first-reading.txt`; the
+tests' counts, the tests' own logs of the head's test set; the first sweep,
+`sweep/sides/results.tsv`; a cleanup's log over 1,500 launches,
+`cleanlog-ripper-c1.txt`; the first pair, `shacmp-ripper-x86-b23-h23d.txt`
+and `shacmp-stubby-jetson-jb23-jh23.txt`.
+
+**What no check holds.**
+
+- *The two real documents.* The repository holds the comparer, the table and
+  made-up reports. NVIDIA's report and AMD's are evidence of this unit, made
+  once, by hand, on three GPUs. A change to the configurator or to the
+  baseline that adds a difference is found when both captures are made
+  again, which each unit from 24 on does for what it connects.
+- *That the six names are the launcher's.* The cleaner's text is one file.
+  The six names it asks of the file that includes it are written twice, in
+  the launcher and in the start-up's side, and no test compares the two. A
+  change to the launcher's `Stop` or `Take` has to be carried by hand until
+  the cutover retires the launcher.
+- *The launcher's order.* The start-up follows the launcher's `main` step by
+  step because it was written from it. A step that the launcher's `main`
+  gains is not found missing here by a test.
+- *What a refused launch opens.* The launch test holds what a refused launch
+  prints and leaves in its home, settings, state, cache and temporary
+  directory. That the runtime's selection ahead of the refusal opens no
+  device, loads no driver and starts no GStreamer is the trace above, made
+  by hand.
+- *A launch's process number in the guard's repeat.* The guard takes two
+  launches whose claims differ in size for two launches that differ, as
+  above. On a host the numbers have one length for days; in a new process
+  namespace they do not. The guard does not know of it, and the next unit
+  that captures in a container meets it.
+- *The Radeon RX 9060 XT's document*, and the first reading of the
+  start-up's times, were made by hand.
+
+**Not done here.** Sources and the first graph are [unit
+24](#unit-24-sources): it lets a launch go on in `hstream-cli-one`, and when
+it does, a line that holds a cleanup's word must still end in the start-up,
+since the application's own cleaner is what its option table would make of
+such a line. It also decides the converter of a launch that names NVIDIA's,
+`TakeCommandByte` and whether the device is integrated. Model preparation,
+with the two rules of the table that wait for it, is unit 25. The launcher
+still ships and the desktop still starts it: the cutover is [unit
+32](#unit-32-cutover).
 
 ### Unit 24: sources
 

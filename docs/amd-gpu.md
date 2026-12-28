@@ -1464,19 +1464,50 @@ bazelisk build --config=opt --config=rocm //src/apps/hstream-cli:hstream-cli-one
 ```
 
 It answers five words: `--help`, `--version` and `--version-all`, and
-`--benchmark-backend` and `--program-batch-capabilities`, which `main`
-answers before the start-up. A command line is a question only when every
-word of it is one; any other launch ends at the AMD start-up, before
-diagnostics, before GStreamer and before a game is claimed, with status 78
-and one line: `The AMD application does not yet support starting a launch:
-ARGUMENTS (hm::application::StartUp)`. Three one-question forms that `main`
-answers through a seam's function pass the start-up and are refused by that
-function. `amd_sides_test` holds each side's words.
-`one_application_launch_test` launches the built program, which is its data,
-so `make build-rocm` and `make test-rocm` link it: a function that a seam's
-header gains and a source of the application calls needs its AMD side in the
-same change, where a refusal by name is enough until the unit that owns the
-seam.
+`--benchmark-backend` and `--program-batch-capabilities`, which `main` answers
+before the start-up. A command line is a question only when every word of it
+is one. From [unit
+23](gpu-backend-one-application-plan.md#unit-23-configuration) the AMD
+start-up follows the launcher's `main` step by step: it reads the command line
+with the launcher's parser, runs a valid `--clean` or
+`--clean-from-control-points` with the launcher's cleaner, the text of
+`AmdCleanStitching.inc` that both programs include, without selecting a
+runtime, and selects the private runtimes for every other launch. A launch
+that is neither a question nor a cleanup still ends there, before diagnostics,
+before GStreamer and before a game is claimed, with status 78 and one line:
+`The AMD application does not yet support starting a launch: ARGUMENTS
+(hm::application::StartUp)`. Three one-question forms that `main` answers
+through a seam's function pass the start-up and are refused by that function.
+
+A command line that both programs take gets the launcher's answer but for two
+kinds. A help word beside other words: `-g GAME --help` is a launch here and
+is refused, and `-g GAME --clean --help` ends with the launcher's parser's
+`Unknown option --help` and status 1, where the launcher prints its usage for
+both. The usage of this program is the application's option table, and a line
+that names a cleanup is never handed to the application, whose table has a
+cleaner of its own behind the word. And a line with an option nobody has: a
+refused launch, status 78, where the launcher's parser ends it with status 1.
+A refused launch has selected its runtime first, as a launch that the
+launcher's parser turns down has: it writes nothing to a game, and where it
+names no GStreamer registry it leaves the directory the selection makes,
+`~/.hstream/gstreamer-1.0`, and nothing else.
+
+`//src/apps/hstream-cli:configurator_guard_one` is the same sources and sides
+compiled to capture the configurator's resolved document, AMD-only and manual.
+Of the two programs it alone lets a launch go on to the configurator, and only
+a launch that is given the place for the document. The configurator then runs
+on AMD as it does on NVIDIA; model preparation refuses a launch that runs a
+model, by the name of the section that runs it, until unit 25.
+[reference-run.md](reference-run.md#the-configurators-document-on-amd) has the
+capture and its comparison with NVIDIA's document.
+
+`amd_sides_test` holds each side's words, `amd_resolved_document_test` the
+resolved document and model preparation, and `amd_clean_only_one_test` the
+launcher's clean cases against the new program. `one_application_launch_test`
+launches the two built programs, which are its data, so `make build-rocm` and
+`make test-rocm` link them: a function that a seam's header gains and a source
+of the application calls needs its AMD side in the same change, where a
+refusal by name is enough until the unit that owns the seam.
 
 ## Hardware evidence
 

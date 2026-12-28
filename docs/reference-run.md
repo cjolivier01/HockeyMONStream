@@ -372,6 +372,87 @@ kept for diagnosis. `//scripts:configurator_guard_test` holds what the
 comparison keeps of a launch's output and what counts as a difference, on
 made-up output.
 
+## The configurator's document on AMD
+
+`//src/apps/hstream-cli:configurator_guard_one` is the one application built for
+AMD, `hstream-cli-one`'s sources and its AMD sides, compiled to capture as
+`configurator_guard` is NVIDIA's: it runs the application through its normal
+configuration calls and stops before a streaming pipeline is created. It is
+AMD-only and manual. Of the two AMD programs it alone lets a launch go on to the
+configurator, and only a launch that is given
+`HSTREAM_CONFIGURATOR_GUARD_OUTPUT`; `hstream-cli-one` refuses the same launch
+at its start-up whatever the variable says.
+
+`scripts/configurator_guard.py` captures either program. It asks the program
+which backend it is built for (`--benchmark-backend`), requires the base and the
+candidate to be of one backend, and writes the answer into the report
+(`backend`) with the directory its launches ran in (`work`). For AMD it copies
+and pins no detector parser, because AMD's inference files name none that a
+launch stages, and it expects no runtime inference file. Two options serve the
+comparison of the two backends. `--stitching-only` adds, in each profile, a
+launch that plays the stitched panorama alone into a discard sink
+(`--enable-sinks=FAKE --stitching-calibration-only`), which runs no model on
+either backend. `--accepted-status` gives the status an accepted launch ends
+with: `OK`, which is the default, or the refusal of a backend that prepares no
+model yet, whose number the launch has to exit with.
+
+```sh
+scripts/configurator_guard.py \
+  --base "$amd_bin/src/apps/hstream-cli/configurator_guard_one" --base-config "$base/configs" \
+  --state "$seed/_hockeymon" --chapters "$recording"/GX????0[67].MP4 --report "$amd_report" \
+  --stitching-only --accepted-status \
+  'UNIMPLEMENTED: The AMD application does not yet support preparing the models of primary-gie (hm::application::PrepareModels)'
+```
+
+NVIDIA's report for the comparison is made the same way with
+`configurator_guard` and `--stitching-only`, and both from one commit's
+`configs`: a baseline key that one commit has and the other lacks shows as a
+difference. Then:
+
+```sh
+scripts/configurator_documents.py compare "$nvidia_report" "$amd_report" \
+  --differences scripts/configurator_backend_differences.yaml
+```
+
+The comparison holds the two reports to the table, case by case: the resolved
+document as a tree (each scalar with its text, its quoting and its tag, the
+order of the keys both documents have, and which nodes a document writes once
+and names twice), the status, the exit status, the ordered records, and the
+inventories of the game and of the output. Each report's work directory reads
+`<work>`. Every difference has to be named by exactly one rule of the table, and
+every rule has to name a difference in each case it is written for. The
+comparison exits 1 on a difference no rule names, on one that two rules name and
+on a rule that names nothing, and 2 on a report or a table it cannot read. So
+the table is the list of what differs between the two backends, no shorter and
+no longer, and each rule says what the value is, which side writes it and why
+the other does not, in one of seven classes: the device, NVIDIA's model
+preparation, the same over the kept difference, kept on purpose, not built yet
+(with the unit of the plan that takes it out), a backend's words, a copy of the
+game. Its `same_text` entries name text that is the same in both documents and
+that only one backend means.
+
+As recorded on December 27, 2026, at the commit before unit 23 of [the one
+application's plan](gpu-backend-one-application-plan.md#unit-23-configuration):
+NVIDIA's report on the RTX 4090 and AMD's on the Radeon 780M, six launches each
+(three in each forced memory profile), differ in 28 places of four launches,
+which eleven rules name. The two launches that the configurator rejects for
+their converter do not differ. AMD's report on the Radeon RX 9060 XT differs
+from the 780M's in one line of each of the four documents,
+`runtime.detected_gpu_memory_mib`, and holds to NVIDIA's by the same rules. That
+section of the plan has the classes and the counts.
+
+Neither report is in the repository. `//scripts:configurator_guard_capture_test`
+runs the guard whole against a stand-in for either backend's capture program,
+and `//scripts:configurator_documents_test` holds the comparer and the shipped
+table on made-up reports, among them launches made up to differ as the reference
+game's do, with one difference more.
+
+One thing of the guard shows only where process numbers are short. The game's
+inventory lists the size of the launch's claim, and the claim holds the launch's
+process number: two launches whose numbers differ in length differ in that size,
+and the guard's repeat then reports `game.json`. On a host the numbers have one
+length for days. In a new process namespace they begin at 1.
+
 ## Recorded stereo through the shared Program graph
 
 `//src/libs/program:va_program_reference` runs the first two camera chapters through the
