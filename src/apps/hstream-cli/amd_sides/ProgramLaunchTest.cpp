@@ -518,6 +518,14 @@ int main(int argc, char** argv) {
                 "selecting the scoreboard's corners: the launch draws or reads a scoreboard and game has "
                 "no saved corners"),
         "a launch that needs the scoreboard's selector is named: " + Said(said));
+    // A scoreboard camera whose switch is no boolean, in a launch that draws the board: the launcher's
+    // reading of the scoreboard ends the launch, and this one says so in the launcher's words.
+    const auto unread = said_of({"rink.scoreboard.camera.enabled=perhaps"});
+    Expect(
+        unread &&
+            unread->rfind("a Program launch the AMD launcher refuses: Invalid Program scoreboard configuration: ", 0) ==
+                0,
+        "a scoreboard whose settings do not read: " + Said(unread));
     Write(settings, saved);
   }
   // Settings that do not read.
