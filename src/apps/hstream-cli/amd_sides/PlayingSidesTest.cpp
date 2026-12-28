@@ -1497,6 +1497,30 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
          "--enable-sinks=ENCODE_PROGRAM_MOBILE_FILE,ENCODE_STITCHED_FILE",
          launchers_bitrate},
         "the mobile copy and the stitched archive, with the launcher's bitrate named");
+    // A container or a profile the line names for an archive's sink and the AMD outputs do not write: refused
+    // by name; the ones they write go on.
+    const auto named = [&](const std::string& option, const std::string& words, const std::string& why) {
+      std::vector<std::string> line = archived;
+      line.push_back(option);
+      std::optional<int> finished;
+      const std::string said = Says(why, [&] { finished = Start(line); });
+      Expect(
+          finished && *finished == 78 && said == Refusal("hm::application::StartUp", words.c_str()),
+          why + " is refused by name: " + said);
+    };
+    named(
+        "--options=pipeline.sink2.container=2",
+        "an archive in a container other than MP4 (pipeline.sink2.container)",
+        "the Program archive in Matroska");
+    named(
+        "--options=pipeline.sink6.profile=0",
+        "an archive's profile that the AMD outputs do not write (pipeline.sink6.profile)",
+        "the 4K copy as HEVC Main");
+    std::vector<std::string> written = archived;
+    written.push_back("--options=pipeline.sink2.container=1");
+    written.push_back("--options=pipeline.sink6.profile=1");
+    written.push_back("--options=pipeline.sink7.profile=0");
+    opened(written, "MP4 and Main 10 named for the line's archives, and a profile for a sink that is not the line's");
     WriteGame(game, kCompleteSettings);
   }
   // Program into its archives (unit 26): the Program archive, the 4K copy, the mobile copy and the stitched

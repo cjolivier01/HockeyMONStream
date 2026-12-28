@@ -2,8 +2,10 @@
 
 #include <charconv>
 #include <fstream>
+#include <initializer_list>
 #include <iterator>
 #include <system_error>
+#include <utility>
 
 #include "hstream/src/gst-plugins/gst-rink-map/RinkMapOverlay.h"
 #include "hstream/src/libs/common/BaselineConfig.h"
@@ -275,6 +277,42 @@ std::optional<std::string> ProgramArchivesNotWritten(const ProgramLaunch& launch
           sinks_own = rank(canonical);
         if (none(bitrate) || sinks_own <= 0 || sinks_own < key)
           return std::string("an archive's bitrate by the AMD launcher's own key (") + launchers + ")";
+      }
+    }
+    // A container or a profile that a layer names for the sink of one of the line's archives, and that the
+    // AMD outputs do not write: every archive is MP4, an HEVC archive is Main 10 and an H.264 one High. The
+    // launcher refuses both by the key's rank and asks no profile of its mobile copy
+    // (program/ProgramArchiveConfig.cpp); the structural file's own values are no layer's and are passed over,
+    // as there. The stitched archive is HEVC. The Program archive and the 4K copy are H.264 where their sink
+    // names that codec, and HEVC otherwise, unless the launch prefers H.264 and the configurator chooses it,
+    // which is decided on the device: for such a launch Main 10 and High are both profiles the outputs write.
+    const auto prefers = get_node(launch.configuration.values, "video_out.prefer_h264");
+    const bool preferred = prefers && prefers->IsScalar() && prefers->as<bool>();
+    // The sink's numbers: an H.265 profile of 1 is Main 10, an H.264 profile of 4 High.
+    constexpr int kMain10 = 1, kHigh = 4;
+    for (const auto& [name, type] : std::initializer_list<std::pair<const char*, int>>{
+             {"ENCODE_FILE", hm::sink_schema::kEncodeFile},
+             {"ENCODE_PROGRAM_4K_FILE", hm::sink_schema::kEncodeProgram4KFile},
+             {"ENCODE_PROGRAM_MOBILE_FILE", hm::sink_schema::kEncodeProgramMobileFile},
+             {"ENCODE_STITCHED_FILE", hm::sink_schema::kEncodeStitchedFile}}) {
+      if (!sinks.count(name))
+        continue;
+      for (const auto& entry : launch.configuration.values["pipeline"]) {
+        const auto section = entry.first.as<std::string>();
+        const YAML::Node sink = entry.second;
+        if (section.rfind("sink", 0) != 0 || !sink.IsMap() || !sink["type"] || sink["type"].as<int>() != type)
+          continue;
+        const std::string prefix = "pipeline." + section + ".";
+        if (rank(prefix + "container") > 0 && sink["container"].as<int>() != hm::sink_schema::kContainerMp4)
+          return "an archive in a container other than MP4 (" + prefix + "container)";
+        if (type == hm::sink_schema::kEncodeProgramMobileFile || rank(prefix + "profile") <= 0)
+          continue;
+        const int profile = sink["profile"].as<int>();
+        const bool program = type != hm::sink_schema::kEncodeStitchedFile;
+        const bool names_h264 = program && sink["codec"] && sink["codec"].as<int>() == hm::sink_schema::kCodecH264;
+        const bool may_be_h264 = names_h264 || (program && preferred);
+        if (!((!names_h264 && profile == kMain10) || (may_be_h264 && profile == kHigh)))
+          return "an archive's profile that the AMD outputs do not write (" + prefix + "profile)";
       }
     }
   } catch (const std::exception& error) {

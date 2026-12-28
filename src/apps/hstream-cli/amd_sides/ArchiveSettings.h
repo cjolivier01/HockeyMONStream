@@ -24,9 +24,11 @@
 //   `interpolation_method_set`, `max_output_width` and `max_output_height` (the mobile copy), `iframeinterval`
 //   where `iframeinterval_set`, and `width` and `height` of the Program archive.
 //
-//   Named and not honoured: `profile`, because an HEVC archive here is Main 10 (ten bits, P010) and an
-//   H.264 one eight bits (NV12), whatever profile the sink names; and `container`, because the output
-//   writes MP4 into the file as it is named.
+//   Not read: `profile` and `container`. An HEVC archive here is Main 10 (ten bits, P010), an H.264 one
+//   High (eight bits, NV12), and the output writes MP4 into the file as it is named. A launch whose layers
+//   name another one for an archive's sink does not get here: the start-up refuses it by name
+//   (ProgramArchivesNotWritten). What reaches this is the structural file's own value of each, or one that
+//   is what the outputs write, and the launcher passes the structural file's over in the same way.
 //
 //   Refused by name where it is set: a software encoder (`enc_type`), a codec that is neither H.264 nor
 //   HEVC, a stitched archive that is not HEVC, a browser's preview target (`preview_bin`,

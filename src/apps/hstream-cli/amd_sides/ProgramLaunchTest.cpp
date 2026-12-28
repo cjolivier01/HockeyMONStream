@@ -585,6 +585,67 @@ int main(int argc, char** argv) {
       Expect(written_of({key}, copy) == by_key, "the key in an option above the game's bitrate for the sink");
       Write(settings, saved);
     }
+
+    // A container or a profile that a layer names for the sink of one of the line's archives and that the AMD
+    // outputs do not write. The structural file's own values are no layer's (the launches above name none and
+    // are written). The sinks are the structural file's: 2 the Program archive's, 5 the stitched archive's, 6
+    // the 4K copy's, 7 the mobile copy's.
+    const std::set<std::string> stitched{"ENCODE_STITCHED_FILE"}, mobile{"ENCODE_PROGRAM_MOBILE_FILE"};
+    const auto in_a_container = [](int sink) {
+      return std::string("an archive in a container other than MP4 (pipeline.sink") + std::to_string(sink) +
+          ".container)";
+    };
+    Expect(written_of({"pipeline.sink6.container=2"}, copy) == in_a_container(6), "Matroska for the 4K copy");
+    Expect(written_of({"pipeline.sink2.container=2"}, program) == in_a_container(2), "for the Program archive");
+    Expect(written_of({"pipeline.sink5.container=2"}, stitched) == in_a_container(5), "for the stitched archive");
+    Expect(written_of({"pipeline.sink7.container=2"}, mobile) == in_a_container(7), "and for the mobile copy");
+    Expect(!written_of({"pipeline.sink6.container=1"}, copy), "MP4 named for the 4K copy is what is written");
+    Expect(
+        !written_of({"pipeline.sink6.container=2"}, program),
+        "the container of a sink the line does not write into is not the line's");
+    const auto of_a_profile = [](int sink) {
+      return std::string("an archive's profile that the AMD outputs do not write (pipeline.sink") +
+          std::to_string(sink) + ".profile)";
+    };
+    Expect(written_of({"pipeline.sink6.profile=0"}, copy) == of_a_profile(6), "HEVC Main for the 4K copy");
+    Expect(!written_of({"pipeline.sink6.profile=1"}, copy), "Main 10 for an HEVC archive is what is written");
+    Expect(written_of({"pipeline.sink6.profile=4"}, copy) == of_a_profile(6), "High for an archive that is HEVC");
+    Expect(
+        !written_of({"pipeline.sink6.profile=4", "video_out.prefer_h264=true"}, copy),
+        "High for an archive of a launch that prefers H.264");
+    Expect(
+        !written_of({"pipeline.sink6.profile=1", "video_out.prefer_h264=true"}, copy),
+        "and Main 10 for it: the configurator settles the codec on the device");
+    Expect(
+        written_of({"pipeline.sink6.profile=2", "video_out.prefer_h264=true"}, copy) == of_a_profile(6),
+        "H.264 Main for it is written by neither");
+    Expect(
+        !written_of({"pipeline.sink6.profile=4", "pipeline.sink6.codec=1"}, copy),
+        "High for an archive whose sink names H.264");
+    Expect(
+        written_of({"pipeline.sink6.profile=1", "pipeline.sink6.codec=1"}, copy) == of_a_profile(6),
+        "Main 10 for an archive whose sink names H.264");
+    Expect(written_of({"pipeline.sink2.profile=0"}, program) == of_a_profile(2), "HEVC Main for the Program archive");
+    Expect(written_of({"pipeline.sink5.profile=0"}, stitched) == of_a_profile(5), "and for the stitched archive");
+    Expect(
+        written_of({"pipeline.sink5.profile=4", "video_out.prefer_h264=true"}, stitched) == of_a_profile(5),
+        "the stitched archive is HEVC whatever the launch prefers");
+    Expect(!written_of({"pipeline.sink5.profile=1"}, stitched), "Main 10 for the stitched archive");
+    Expect(!written_of({"pipeline.sink7.profile=0"}, mobile), "no profile is asked of the mobile copy");
+    Expect(
+        !written_of({"pipeline.sink2.profile=0"}, copy),
+        "the profile of a sink the line does not write into is not the line's");
+    {
+      // In the game's own settings, which are a layer above the baseline too.
+      YAML::Node contained = YAML::Clone(saved);
+      contained["pipeline"]["sink2"]["container"] = 2;
+      contained["pipeline"]["sink6"]["profile"] = 0;
+      Write(settings, contained);
+      Expect(written_of({}, program) == in_a_container(2), "a container in the game's settings");
+      Expect(written_of({}, copy) == of_a_profile(6), "and a profile there");
+      Expect(!written_of({}, mobile), "and neither for an archive of another sink");
+      Write(settings, saved);
+    }
   }
   {
     // A launch that draws or reads the scoreboard, in a game nobody has chosen the corners of: the launcher

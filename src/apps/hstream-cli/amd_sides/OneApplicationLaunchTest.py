@@ -899,6 +899,24 @@ def main():
                     program_game(PROGRAM_SETTINGS +
                                  "  scoreboard: {perspective_polygon: [[0, 0], [0, 0], [0, 0], [0, 0]]}\n"
                                  "runtime: {amd: {output: {bitrate_kbps: 20000}}}\n"), line=PROGRAM_OF)
+    # A container or a profile that a layer names for the sink of one of the line's archives and that the AMD
+    # outputs do not write: every archive is MP4, an HEVC archive Main 10. The structural file's sinks: 2 the
+    # Program archive's, 5 the stitched archive's, 6 the 4K copy's, 7 the mobile copy's.
+    for sinks, option, words in (
+            ("ENCODE_FILE", "pipeline.sink2.container=2",
+             "an archive in a container other than MP4 (pipeline.sink2.container)"),
+            (ARCHIVES, "pipeline.sink7.container=2",
+             "an archive in a container other than MP4 (pipeline.sink7.container)"),
+            (STITCHED, "pipeline.sink5.container=2",
+             "an archive in a container other than MP4 (pipeline.sink5.container)"),
+            ("ENCODE_PROGRAM_4K_FILE", "pipeline.sink6.profile=0",
+             "an archive's profile that the AMD outputs do not write (pipeline.sink6.profile)"),
+            ("ENCODE_PROGRAM_4K_FILE", "pipeline.sink6.profile=4",
+             "an archive's profile that the AMD outputs do not write (pipeline.sink6.profile)"),
+            (STITCHED, "pipeline.sink5.profile=0",
+             "an archive's profile that the AMD outputs do not write (pipeline.sink5.profile)")):
+        program_refused(["--enable-sinks=" + sinks, "--options=" + option], words,
+                        f"Program into {sinks} with {option}", switched_off, line=PROGRAM_OF)
     # What refuses either playback line refuses an archive's: a calibration left pending, the calibration's
     # revision a launch is given to expect, a runner of the launcher's by name; a rotation as an option of
     # the line, a structural file of the line's own, and a line without its sources.

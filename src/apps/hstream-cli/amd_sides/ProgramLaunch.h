@@ -95,6 +95,14 @@ std::optional<std::string> LaunchTurnsTheSavedOutput(const ProgramLaunch& launch
 // `video_out.bit_rate` stands in the sink's place where it outranks both). The one application's archives
 // take their sink's bitrate, as NVIDIA's do, and read that key nowhere, so the line would be written at
 // another bitrate without a word. A line on which the launcher would not use the key is not refused for it.
+//
+// A container or a profile that a layer above the baseline names for the sink of one of the line's
+// archives and that the AMD outputs do not write: a container other than MP4, and a profile other than
+// Main 10 for an HEVC archive or High for an H.264 one. The launcher refuses both by the key's rank and asks
+// no profile of its mobile copy, and neither does this. The stitched archive is HEVC; the Program archive
+// and the 4K copy are H.264 where their sink names it, HEVC otherwise, and either where the launch prefers
+// H.264 (`video_out.prefer_h264`), which the configurator settles on the device. The structural file's own
+// values of the two fields are no layer's: the outputs write MP4, Main 10 and High whatever they are.
 std::optional<std::string> ProgramArchivesNotWritten(const ProgramLaunch& launch, const std::set<std::string>& sinks);
 
 } // namespace hm::application::amd
