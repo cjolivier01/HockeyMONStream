@@ -72,8 +72,8 @@ std::string fixture(
     }
   }
   if (gathering) {
-    // The stop that follows the fast box's change of direction takes eight frames, as a Program run's
-    // settings give it one.
+    // The stop that follows the fast box's change of direction takes eight frames, which is what a Program run
+    // makes of the baseline's four at twice the reference frame rate.
     auto document = YAML::Load(config);
     document["play-tracker"]["live-boxes"][0]["resizing-stop-on-dir-change-delay"] = 8;
     config = YAML::Dump(document);
