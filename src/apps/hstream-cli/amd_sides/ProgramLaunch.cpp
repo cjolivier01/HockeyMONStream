@@ -136,7 +136,7 @@ absl::StatusOr<ProgramLaunch> ResolveProgramLaunch(const hm::program::AmdPipelin
   }
 }
 
-std::optional<std::string> ProgramLaunchNotPlayed(const ProgramLaunch& launch) {
+std::optional<std::string> ProgramLaunchNotPlayed(const ProgramLaunch& launch, bool into_archives) {
   const std::string name = launch.game.filename().string();
   const auto calibrating = [&](const std::string& why) {
     return "calibrating: the AMD launcher would calibrate " + name + " before it plays Program (" + why + ")";
@@ -219,7 +219,7 @@ std::optional<std::string> ProgramLaunchNotPlayed(const ProgramLaunch& launch) {
     // its own lines hand the corners to the stitcher, keep the readings' timeline and write it when the run
     // ends, and no launch of the one application has played any of it. Each form is refused by its name
     // until a unit plays it: the scoreboard's own camera, a reading layout in use (whatever the corners),
-    // and saved corners at which the board is drawn.
+    // and saved corners at which the board is drawn. A line into archives plays the last two (unit 26).
     const std::string yet = "what the one application does not play yet: ";
     if (const auto camera = get_node(launch.configuration.values, "rink.scoreboard.camera");
         camera && (*camera)["enabled"].as<bool>())
@@ -227,13 +227,13 @@ std::optional<std::string> ProgramLaunchNotPlayed(const ProgramLaunch& launch) {
     const auto readings = hm::scoreboard::ResolveReadingSettings(launch.configuration.values);
     if (!readings.ok())
       return refused(readings.status());
-    if (!readings->profile.empty())
+    if (!readings->profile.empty() && !into_archives)
       return yet + "a scoreboard read with a layout (rink.scoreboard.readings.layout)";
     const auto board = hm::program::ResolveProgramScoreboardConfig(
         launch.configuration, size->width, size->height, hm::program::ScoreboardSizes::kSharedCropper, &*readings);
     if (!board.ok())
       return refused(board.status());
-    if (*board && (*board)->corners == hm::program::ScoreboardCorners::kSaved)
+    if (*board && (*board)->corners == hm::program::ScoreboardCorners::kSaved && !into_archives)
       return yet + "a scoreboard drawn at saved corners (rink.scoreboard.perspective_polygon)";
     // The size again, against the one application's step, which has the resolved document alone
     // (ProgramSize.h): where the two do not give one size the line is not one the application plays as the

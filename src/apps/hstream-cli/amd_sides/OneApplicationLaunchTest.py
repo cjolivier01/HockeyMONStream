@@ -1060,6 +1060,19 @@ def main():
     program_refused(["--enable-sinks=" + ARCHIVES, "--options=output.rink-map.enable=true", counted],
                     "the rink map on an archive (output.rink-map)",
                     "Program into its archives with the rink map and a frame count", switched_off, line=PROGRAM_OF)
+    # A scoreboard in use on a line into archives (unit 26): saved corners at which the board is drawn are
+    # played there, where the line into the sink that discards is refused for them (above). A line that goes
+    # on needs a device, so here it also names a frame count, and the refusal names the frame count: the
+    # board is not what refuses it. The board's own camera is refused into archives too.
+    drawn = program_game(PROGRAM_SETTINGS + "  stitched_output_generation: an-output\n"
+                         "  scoreboard: {perspective_polygon: [[100, 50], [400, 50], [400, 150], [100, 150]]}\n")
+    for sinks in (ARCHIVES, STITCHED, ARCHIVES + "," + STITCHED):
+        program_refused(["--enable-sinks=" + sinks, counted], naming("stitching.calibration_frame_count"),
+                        f"Program into {sinks} of a game whose scoreboard is drawn, with a frame count", drawn,
+                        line=PROGRAM_OF)
+        program_refused(["--enable-sinks=" + sinks, "--options=rink.scoreboard.camera.enabled=true"],
+                        not_yet + "a scoreboard from its own camera (rink.scoreboard.camera.enabled)",
+                        f"Program into {sinks} with the scoreboard's own camera", switched_off, line=PROGRAM_OF)
 
     # The reading of a log. One the writer finished is held to its records; one that says it dropped records
     # and one that was cut at the exit are not; and the launches above left logs the writer finished, so the

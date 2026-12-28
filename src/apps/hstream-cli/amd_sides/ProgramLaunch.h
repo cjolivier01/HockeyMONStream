@@ -65,7 +65,14 @@ absl::StatusOr<ProgramLaunch> ResolveProgramLaunch(const hm::program::AmdPipelin
 // are no scoreboard); and "sizing Program as the AMD launcher does: ..." where the launcher's size of
 // Program, by its own resolver and the launch's layers, is not the one the application's step gives from
 // the resolved document (ProgramSize.h).
-std::optional<std::string> ProgramLaunchNotPlayed(const ProgramLaunch& launch);
+//
+// `into_archives` says that the line writes archives (unit 26). Two forms of a scoreboard in use are played
+// there, each and both: a reading layout in use, and saved corners at which the board is drawn. A run that
+// writes an archive keeps the readings' timeline, in the application's own lines, and the launches that
+// play the two are the timeline's managed run and the comparison of such a line's archive with the AMD
+// launcher's. Into the sink that discards both stay refused, and the scoreboard's own camera stays refused
+// on every line.
+std::optional<std::string> ProgramLaunchNotPlayed(const ProgramLaunch& launch, bool into_archives = false);
 
 // Why a resolved launch of either playback line, the stitched panorama's or Program's, is not opened for its
 // rotation of the stitched output; nothing where it is.

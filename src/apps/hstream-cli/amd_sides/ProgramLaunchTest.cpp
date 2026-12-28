@@ -977,6 +977,56 @@ int main(int argc, char** argv) {
           std::string(option) + " is the launcher's own refusal: " + Said(said));
     }
   }
+  // A scoreboard in use on a line into archives (unit 26): a reading layout in use and saved corners at which
+  // the board is drawn are played there, each and both, and a run with an archive keeps the readings'
+  // timeline. Into the sink that discards both stay refused (the rows above), and the board's own camera
+  // stays refused on a line into archives too, with what the launcher itself refuses of a scoreboard.
+  {
+    const auto archived_of = [&](const std::vector<std::string>& options) {
+      const auto launch = amd::ResolveProgramLaunch(Launch("game", options));
+      return launch.ok() ? amd::ProgramLaunchNotPlayed(*launch, true)
+                         : std::optional<std::string>(launch.status().ToString());
+    };
+    const std::string layout = "rink.scoreboard.readings.layout=vallco";
+    const std::string filmed = yet + "a scoreboard from its own camera (rink.scoreboard.camera.enabled)";
+    Expect(!archived_of({}), "no scoreboard, into archives: " + Said(archived_of({})));
+    Expect(!archived_of({layout}), "a layout in use, into archives: " + Said(archived_of({layout})));
+    Expect(said_of({layout}).has_value(), "and into the sink that discards it is refused");
+    const auto chosen_on =
+        hm::stitching::stitched_output_generation_id("hstream-stitch-generation-v2\ntoken=4f\n", 0., 2048, 1024);
+    YAML::Node board = YAML::Clone(saved);
+    board["rink"]["scoreboard"]["perspective_polygon"] = YAML::Load("[[100, 50], [400, 50], [400, 150], [100, 150]]");
+    board["rink"]["stitched_output_generation"] = chosen_on.ok() ? *chosen_on : std::string();
+    Write(settings, board);
+    Expect(!archived_of({}), "saved corners at which the board is drawn, into archives: " + Said(archived_of({})));
+    Expect(said_of({}).has_value(), "and into the sink that discards they are refused");
+    Expect(!archived_of({layout}), "saved corners read with a layout, into archives: " + Said(archived_of({layout})));
+    Expect(
+        !archived_of({layout, "pipeline.hmplaycropper.show-scoreboard=0"}),
+        "a board that is read and not shown, into archives");
+    for (const std::vector<std::string>& options : std::vector<std::vector<std::string>>{
+             {"rink.scoreboard.camera.enabled=true"}, {"rink.scoreboard.camera.enabled=true", layout}}) {
+      const auto said = archived_of(options);
+      Expect(said == filmed, "the scoreboard's own camera, into archives, with " + options.back() + ": " + Said(said));
+    }
+    // What the launcher itself refuses of a scoreboard is refused into archives as into the other sink.
+    for (const char* option :
+         {"rink.scoreboard.readings.per_second=0", "rink.scoreboard.readings.layout=no-such-layout"}) {
+      const auto said = archived_of({option});
+      Expect(
+          said && said->rfind("a Program launch the AMD launcher refuses: ", 0) == 0,
+          std::string(option) + ", into archives, is the launcher's own refusal: " + Said(said));
+    }
+    board["rink"].remove("stitched_output_generation");
+    Write(settings, board);
+    Expect(
+        archived_of({}) ==
+            std::string(
+                "a Program launch the AMD launcher refuses: Scoreboard requires a saved output-generation "
+                "identity"),
+        "saved corners without the output they were chosen on, into archives: " + Said(archived_of({})));
+    Write(settings, saved);
+  }
   // Program's size: the launcher's, by its own resolver and the launch's layers, against the size the one
   // application's step gives from the resolved document, which has no layers (ProgramSize.h). Where they
   // are one size the line plays; where they are two, or the launcher ends the launch, it is refused by name.

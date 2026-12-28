@@ -1721,6 +1721,34 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
         "an archive's line of a game with a rotation left authorized");
     masked("");
     opened(archived, "and the same line of the game without it");
+    // A scoreboard in use on an archive's line (unit 26): saved corners at which the board is drawn are
+    // played there, where Program into the sink that discards is refused for them; the board's own camera
+    // is refused on an archive's line too.
+    WriteGame(
+        game,
+        std::string(kCompleteSettings) +
+            "    rink_mask_status: complete\n"
+            "rink:\n"
+            "  mask_frame: {selection: '-00:00:01'}\n"
+            "  stitched_output_generation: an-output\n"
+            "  scoreboard: {perspective_polygon: [[100, 50], [400, 50], [400, 150], [100, 150]]}\n");
+    std::ofstream(game / "_hockeymon" / "rink_mask_0.png") << "a mask\n";
+    std::ofstream(game / "_hockeymon" / "stitching_canvas_provenance")
+        << "version=2\nmax-output-width=0\nmax-canvas-dimension=0\nsource-canvas-width=2048\n"
+           "source-canvas-height=1024\ncanvas-width=2048\ncanvas-height=1024\nmax-output-width-applied=0\n"
+           "max-canvas-dimension-applied=0\n";
+    opened(archived, "an archive's line of a game whose scoreboard is drawn at saved corners");
+    refused_for(
+        program,
+        not_yet + "a scoreboard drawn at saved corners (rink.scoreboard.perspective_polygon)",
+        "and Program into the sink that discards, of the same game, is refused for it");
+    masked("");
+    std::vector<std::string> filmed = archived;
+    filmed.push_back("--options=rink.scoreboard.camera.enabled=true");
+    refused_for(
+        filmed,
+        not_yet + "a scoreboard from its own camera (rink.scoreboard.camera.enabled)",
+        "an archive's line with the scoreboard's own camera");
     WriteGame(game, kCompleteSettings);
   }
   // Program into its archives (unit 26): the Program archive, the 4K copy, the mobile copy and the stitched

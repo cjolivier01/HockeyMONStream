@@ -84,11 +84,15 @@
 //    stale with no option named, and a game that changes before it is claimed.
 // 8. Program of a saved game into its archives goes on (unit 26): Program's line with the sinks named as
 //    the Program archive, the 4K copy, the mobile copy and the stitched archive, any of them and no
-//    other, under item 7's rules for the game and the launch, and without a rink map on the archives,
-//    which is refused by name (ProgramLaunch.h). Such a launch may be a managed run's: the application
-//    registers each archive and its supervisor publishes them. What the start-up cannot see meets the
-//    sinks' builder: what the application's own parse makes of a sink's settings (an encoder AMD has not,
-//    a size of its own), and a stitched archive whose stitch turns out not to be ten-bit.
+//    other, under item 7's rules for the game and the launch, with two differences (ProgramLaunch.h). A
+//    scoreboard that is read with a layout or drawn at saved corners is played on such a line, whose run
+//    keeps the readings' timeline; its own camera is not. And what the outputs do not do as the launcher
+//    does is refused by name: a rink map on the archives, an archive the launcher would write at its own
+//    bitrate key, and a container or a profile the outputs do not write. Such a launch may be a managed
+//    run's: the application registers each archive and its supervisor publishes them. What the start-up
+//    cannot see meets the sinks' builder: what the application's own parse makes of a sink's settings (an
+//    encoder AMD has not, a size of its own), and a stitched archive whose stitch turns out not to be
+//    ten-bit.
 // 9. Every other launch is refused by name, before diagnostics, before GStreamer and before a game is
 //    claimed: a launch that wrote a game's configuration and then ended at a refusal would leave the game
 //    changed for nothing.
@@ -504,7 +508,7 @@ std::optional<std::string> Playback(
     return std::string(launch.calibration_only ? "a stitched playback" : "a Program launch") +
         " whose settings do not resolve: " + std::string(resolved.status().message());
   if (!launch.calibration_only) {
-    if (const auto refused = hm::application::amd::ProgramLaunchNotPlayed(*resolved))
+    if (const auto refused = hm::application::amd::ProgramLaunchNotPlayed(*resolved, archives))
       return *refused;
     if (archives)
       if (const auto refused = hm::application::amd::ProgramArchivesNotWritten(*resolved, launch.sinks))
