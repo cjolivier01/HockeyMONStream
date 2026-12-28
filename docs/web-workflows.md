@@ -769,25 +769,51 @@ identity receipts. `desired_generation` describes the source dimensions with
 the requested rotation; startup owns publication of the actual output geometry
 and regenerated downstream artifacts.
 
-This operation and `calibration-controls-stage` ask
-`refuse_pending_stitched_output_key` (`LiveStitchingGeneration.*`) about each
-`rink` key of the game they stage. A live rotation's authorization belongs to
-the process that wrote it, and each of its seven keys is refused by name:
-`stitched_output_pending_generation`, `stitched_output_pending_authorization_id`,
-`stitched_output_pending_owner_process`, the three `stitched_output_pending_previous_*`
-keys of the same names and `stitched_output_pending_completed_scoreboard_polygon`.
-The publication of the turned output's rink mask removes exactly those seven and
-leaves `stitched_output_pending_scoreboard_polygon_invalidated`, the record that
-the rotation retired saved scoreboard corners. No process owns that record and
-the game is complete with it, so neither staging refuses it: unchanged controls
-and an unchanged rotation leave it in the staged copy, where the run finds it
-as the desktop's next Play finds it in the game, and a changed rotation retires
-it with the output it described. While both stagings refused every key with
-that prefix, every later launch of a recording whose scoreboard corners a
-rotation during Play had retired ended with "Calibration staging cannot adopt a
-pending live authorization". Any other `stitched_output_pending_*` key is
-refused as unknown until it is named with the authorization or beside that
-record.
+This operation goes on refusing every `stitched_output_pending_*` key of the
+game it stages ("Saved rotation cannot adopt a pending live authorization"),
+and with them `stitched_output_pending_scoreboard_polygon_invalidated`, the
+record that a rotation during Play retired saved scoreboard corners, which
+`calibration-controls-stage` admits (below). It decides whether the rotation
+changed by the saved output's rotation, while the launch plays the angle in its
+config. A game that holds the record is a turned one: its saved output is of
+the turned rotation, and its config still has the angle from before the turn. A
+request for the turned angle would be taken as unchanged, nothing would be
+written, and the launch would play the old angle. Only a launch without
+controls staging reaches this operation.
+
+`calibration-controls-stage`, which the web runs for a launch that reuses a
+calibration it names, asks `refuse_pending_stitched_output_key`
+(`LiveStitchingGeneration.*`) about each `rink` key of the game it stages. A
+live rotation's authorization belongs to the process that wrote it, and each of
+its seven keys is refused by name: `stitched_output_pending_generation`,
+`stitched_output_pending_authorization_id`, `stitched_output_pending_owner_process`,
+the three `stitched_output_pending_previous_*` keys of the same names and
+`stitched_output_pending_completed_scoreboard_polygon`. The publication of the
+turned output's rink mask removes exactly those seven and leaves the record of
+the retired corners. No process owns that record and the game is complete with
+it, so the controls staging admits it. What becomes of it depends on the
+rotation the launch asks for, because the staging compares the launch's
+controls with those of the calibration's own run, which never held the live
+turn:
+
+- A launch that asks for the turned rotation, as the page does that the stopped
+  run left, is a changed rotation. The staging retires the output and the
+  record with it before the run, although the saved output is already of that
+  rotation, and the run makes the rink mask again.
+- A launch that asks for the saved rotation, as a page loaded again does,
+  changes nothing for the staging: its receipt says that nothing is pending,
+  and the turned output and the record stay in the staged copy. The launcher
+  then drops the saved rink mask and the record in the run ("Dropping the saved
+  rink mask: it is of another rotation of the stitched output than this
+  launch's", `Configurator::invalidate_rotation_dependent_cache_if_needed`),
+  makes the mask of its own output and restarts playback.
+
+Either way the scoreboard corners are asked for again, as the desktop's next
+Play asks. While the controls staging refused every key with that prefix, every
+later launch of a recording whose scoreboard corners a rotation during Play had
+retired ended with "Calibration staging cannot adopt a pending live
+authorization". Any other `stitched_output_pending_*` key is refused as unknown
+until it is named with the authorization or beside that record.
 
 `calibration-clean` (`calibration-clean-v1`) runs the desktop Clean Stitching
 policy in a private successor. Its payload contains the exact `config_sha256`
