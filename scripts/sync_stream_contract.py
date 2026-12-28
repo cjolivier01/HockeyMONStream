@@ -206,7 +206,9 @@ class QtSource:
     # line is taken unchecked, whatever else that function gives them. A new
     # control of this kind is added here; any other name the file never
     # gives a widget is refused.
-    NAMED_BY_FUNCTION = re.compile(r"outputToggle_[\w-]+|(?:program|stitched)ControlsToggle")
+    NAMED_BY_FUNCTION = re.compile(
+        r"outputToggle_[\w-]+|(?:program|stitched)ControlsToggle|(?:program|stitched|camera[123])FocusButton"
+    )
 
     def __init__(self, path):
         self.path = path
@@ -505,6 +507,8 @@ def control_help(root, specs):
             resetCameraButton resetDefaultsButton stopPipelineButton
             playbackStartTimeEdit applyCameraButton clearLogButton
             programControlsToggle stitchedControlsToggle
+            programFocusButton stitchedFocusButton
+            camera1FocusButton camera2FocusButton camera3FocusButton
             browseVideoButton addVideoButton removeVideoButton
             videoRole_auto videoRole_left videoRole_center videoRole_right
             outputLabelEdit outputToggle_archive-file
@@ -974,18 +978,27 @@ def control_placeholders(root):
     selector the hint is its help.
     """
     camera = (root / (UI + "CameraExperimentDialog.cpp")).read_text()
-    if not re.search(r'file_row\("experimentMedia",[^;]*&s\.media_path', camera):
+    # The one field that is named inside `file_row`: its hint is the one
+    # statement that gives `s.media_path` one, wherever it stands.
+    given = re.findall(rf"s\.media_path->setPlaceholderText\(({LITERALS})\);", camera)
+    if (
+        not re.search(r'file_row\("experimentMedia",[^;]*&s\.media_path', camera)
+        or len(given) != 1
+    ):
         raise ValueError("Qt experimentMedia changed; review the shared control")
-    result = {
-        "experimentMedia": qt_literal(
-            camera, rf"s\.media_path->setPlaceholderText\(({LITERALS})\);", "experimentMedia hint"
-        )
-    }
+    result = {"experimentMedia": cpp_string(given[0])}
+    # Every other field is given its hint right after its object name. A
+    # shared field that gains a hint joins this list.
     for relative, name, widget in (
         ("TelemetryReplayControls.cpp", "telemetryReplayRun", "run_"),
+        ("CameraExperimentDialog.cpp", "experimentLegacyArena", r"s\.legacy_arena"),
         ("CameraExperimentDialog.cpp", "experimentLegacyConfig", r"s\.legacy_config"),
         ("ScoreboardCameraDialog.cpp", "scoreboardCameraUri", "uri_"),
+        ("StitchingExperimentDialog.cpp", "stitchExperimentControlPoints", r"s\.control_points"),
+        ("StitchingExperimentDialog.cpp", "stitchExperimentFrameCounts", r"s\.frame_counts"),
+        ("StitchingExperimentDialog.cpp", "stitchExperimentStartFrames", r"s\.start_frames"),
         ("StitchingExperimentDialog.cpp", "stitchExperimentRotations", r"s\.rotations"),
+        ("WorkflowSetupDialog.cpp", "workflowSetupServer", r"s\.server"),
     ):
         result[name] = qt_literal(
             (root / (UI + relative)).read_text(),
@@ -996,7 +1009,7 @@ def control_placeholders(root):
 
 
 def window_controls(root):
-    """Words of the glyph buttons that size a dialog, its preview and the workflow monitor."""
+    """Words of the glyph buttons that size a dialog, a preview and the workflow monitor."""
     header = (root / (UI + "PreviewDialogWindow.h")).read_text()
     restore_window, maximize_window = qt_literals(
         header,
@@ -1004,12 +1017,33 @@ def window_controls(root):
         r"setAccessibleName\(text\(\)\);",
         "dialog size button",
     )
+    # The help is the name where the preview takes no double click, and the
+    # name with this clause where it takes one.
     restore_preview, maximize_preview, double_click = qt_literals(
         header,
         rf"const QString label = focused \? ({LITERAL}) : ({LITERAL});\s*"
-        rf"setToolTip\(label \+ ({LITERAL})\);\s*setAccessibleName\(label\);",
+        rf"setToolTip\(double_click_ \? label \+ ({LITERAL}) : label\);\s*setAccessibleName\(label\);",
         "preview focus button",
     )
+    # The main window's previews have a button of their own. It is named for
+    # what it does next; while the window is focused its help says how to get
+    # the controls back, and otherwise it keeps the help the window's table
+    # gives each preview's button (`control_help`).
+    window = (root / (UI + "HStreamWindow.cpp")).read_text()
+    restore_controls, focus, restore_controls_help = qt_literals(
+        window,
+        rf"focus_button_->setAccessibleName\(focused \? ({LITERAL}) : ({LITERAL})\);\s*"
+        r"if \(focused\) \{\s*if \(!focused_\)\s*unfocused_help_ = focus_button_->toolTip\(\);\s*"
+        rf"set_control_help\(focus_button_, ({LITERAL})\);\s*"
+        r"\} else if \(focused_\) \{\s*set_control_help\(focus_button_, unfocused_help_\);\s*\}",
+        "main preview focus button",
+    )
+    if focus != qt_literal(
+        window,
+        rf"focus_button_->setAccessibleName\(({LITERAL})\);\s*focus_button_->setIcon\(action_icon\(ActionIcon::Expand\)\);",
+        "main preview focus button",
+    ):
+        raise ValueError("Qt main preview focus button changed; review the shared control")
     workflow = (root / (UI + "StitchingWorkflow.cpp")).read_text()
     expand_help, expand = qt_literals(
         workflow,
@@ -1030,8 +1064,11 @@ def window_controls(root):
         "restore_window": restore_window,
         "maximize_preview": maximize_preview,
         "restore_preview": restore_preview,
-        # Appended to the two above as hover help: the preview takes a double click too.
+        # Appended to the two above as hover help where the preview takes a double click too.
         "preview_double_click": double_click,
+        "focus_video": focus,
+        "restore_controls": restore_controls,
+        "restore_controls_help": restore_controls_help,
         "expand_workflow": expand,
         "restore_workflow": restore,
         # Hover help of the restoring button; the three other pairs show their name.
