@@ -355,13 +355,16 @@ hand.
 
 - **Unit 24** ([sources](#unit-24-sources)) is built. `hstream-cli-one`
   plays one launch on AMD: a stitched playback of a saved game into the sink
-  that discards. The sources' side makes the two recorded cameras as one
-  element that reads them itself (`program/VaStereoSourceElement.h`), the
-  sinks' side the bin of a `FAKE` sink, and the application says the
-  launcher's two records, `HSTREAM_AMD_FRAME` and `HSTREAM_AMD_COMPLETE`. The
-  AMD `StartUp` opens that launch for a game whose saved calibration is
-  complete and refuses every other, a calibration among them. The four AMD
-  scripts that stop a run by its input send `q`.
+  that discards. The sources' side (`amd_sides/Sources.cpp`) makes the two
+  recorded cameras as one element that reads them itself
+  (`program/VaStereoSourceElement.h`), the sinks' side
+  (`amd_sides/Sinks.cpp`, `amd_sides/FakeSinks.*`) the bin of a `FAKE` sink,
+  and the application says the launcher's two records, `HSTREAM_AMD_FRAME`
+  and `HSTREAM_AMD_COMPLETE`, from what the two sides know of a run together
+  (`amd_sides/RunRecord.h`). The AMD `StartUp` (`amd_sides/Startup.cpp`)
+  opens that launch for a game whose saved calibration is complete and
+  refuses every other, a calibration among them. The four AMD scripts that
+  stop a run by its input send `q`.
 
 - **Unit 25** ([detector, mask, tracker](#unit-25-detector-mask-tracker)) is not built.
 
@@ -18971,7 +18974,16 @@ discard takes no sound, so `create_hmaudio_bin` makes nothing for it and
 pipeline know of its run together. A probe at the `fakesink`'s pad says each
 picture's record and counts it, and notes the stream's end;
 `destroy_sink_bin`, which the application calls when the pipeline has
-stopped, says the last record, once, for a run whose end reached the sink. A
+stopped, says the last record, once, for a run whose end reached the sink
+and whose stage has not failed. The second is asked because an end can reach
+the sink of a run that failed: the application stops a failed stage's
+sources as it stops any other's (`stop_pipeline_gracefully`), and a source
+at work then ends its stream. The side knows a failed stage from the
+application's own mark: the application sets a context's result
+(`_AppCtx::return_value`) where its pipeline fails and reads it for its exit
+status, and the preview side, which holds the application's stages, answers
+whether any context of the stage it is on holds one (`StageEndedWell`). The
+launcher says its last record as the last act of a run that completed. A
 picture's time is the first pair's time in the synchronized recording and
 its buffer's timestamp: behind the stitcher a buffer's timestamp is its
 pair's time from the first pair. The record also carries, for the sink's
@@ -19005,22 +19017,17 @@ own, in the order the application needs them:
    `video_converter_element_factory_available`), ahead of the sources: the
    factories are there after this call and not before it.
 
-The plugins are loaded and never put on the path the registry's scanner
-reads. The unit first put them there, at the start-up. On `rocky` that
-played. On `ripper`, which has NVIDIA's plugins installed, the scanner then
-loaded both backends' converters, which register the same type names
-(`cannot register existing type 'GstNvBufMemoryType'`), into its one process
-and did not return: the launch printed nothing and wrote nothing until it
-was killed. The launcher never lets the scanner see its plugins, and the one
-application now does as the launcher does.
+The plugins are loaded by file and are never on the path the registry's
+scanner reads: on a host with NVIDIA's plugins installed the scanner loads
+both backends' converters, which register the same type names, in its one
+process and does not return. The launcher never lets the scanner see its
+plugins, and the one application does as the launcher does.
 
-A program finds the two plugins beside itself, among its own data. The
-capture program compiles the sides itself and did not name the sides' data:
-built by itself, in a tree that holds nothing else, it could not load the
-stitcher's plugin, and a stitching capture ended at this step
-(`FAILED_PRECONDITION: The graph's plugins could not be loaded`). Its rule
-names the data now, and the program built alone captures its six documents
-(the measure below).
+A program finds the two plugins beside itself, among its own data:
+`hstream-cli-one` through the sides' library, and the capture program, which
+compiles the sides itself and gets nothing from that library, by naming the
+same data in its rule. Built by itself, in a tree that holds nothing else,
+the capture program captures its six documents (the measure below).
 
 `CheckDetectorDevice`, which the application asks once the graph stands, has
 nothing to check in a pipeline without a detector.
@@ -19032,23 +19039,41 @@ line only where its reading and the application's are shown to agree on the
 game, the sources, the sinks and the stage, and where it cannot show that it
 refuses.
 
-- Every word of the line is one of twelve options a playback may be given,
+- Every word of the line is one of eleven options a playback may be given,
   or such an option's value: `--game-id`, `--enable-sources`,
   `--enable-sinks`, `--start-time`, `--time-limit`, `--clip-end-time`,
-  `--options`, `--settings-overlay`, `--output-label`, `--label` and
-  `--stitch-rotate-degrees` as `--name=value` or `--name value`, the stage's
-  flag bare, `-g`, `-s` or `-t` before its value, and `-t=value`. Both
-  option tables read each of these forms alike. A value that is a word of
-  its own may not begin with a dash (`--label --force-reconfigure` is
-  refused; `--stitch-rotate-degrees=-1.5` is the form for a negative
-  number). The game, the sinks and the sources are each named once: the
+  `--options`, `--settings-overlay`, `--output-label` and `--label` as
+  `--name=value` or `--name value`, the stage's flag bare, `-g`, `-s` or
+  `-t` before its value, and `-t=value`. Both option tables read each of
+  these forms alike. A value that is a word of its own may not begin with a
+  dash (`--label --force-reconfigure` is refused; `--label=-f` is the form
+  for a value that begins with one). A rotation is none of the eleven, as
+  told below. The game, the sinks and the sources are each named, once. The
   application's table takes each as a list and would claim both games of a
-  line that names two.
+  line that names two; and a line that names no sources is the saved cameras
+  to the launcher and no source at all to the application, whose table
+  enables a source only where the option names its type, the structural
+  file's sources being off.
 - The launcher's parser reads the line as a stitched playback into `FAKE`
   alone, with no window.
+- What a line may leave out, both readers take from one place. The
+  structural file: the launcher takes `ds_hockey_app_config.yaml` of the
+  configuration's directory, which `HM_CONFIG_ROOT` can name, and the
+  application `configs/ds_hockey_app_config.yaml` of its runtime root; in a
+  tree as it is built or installed the two are one file, and where they are
+  two the line is refused. The start: `playback.start_seconds` of the
+  launch's configuration, for both. A limit and a clip's end: none, for
+  both. A setting, a label, a rotation and an overlay: the launcher's parser
+  puts nothing of its own in the place of one, and both programs then read
+  the configuration.
 - The process's environment asks for no calibration to be completed
-  (`HSTREAM_CALIBRATION_PENDING`) and for no managed run
-  (`HSTREAM_JOB_MANIFEST`).
+  (`HSTREAM_CALIBRATION_PENDING`), names no revision of the calibration that
+  the launch expects (`HSTREAM_CALIBRATION_INVALIDATION_ID`: the application
+  fails a launch whose game holds another), asks for no managed run
+  (`HSTREAM_JOB_MANIFEST`) and names no runner of the launcher's
+  (`HSTREAM_AMD_PROGRAM_RUNNER`: under `streaming` the launcher says a
+  record of its own, and any other name it refuses; `default` and an empty
+  value ask neither program for anything).
 - The game's saved calibration is complete, read without a lock and without
   creating anything, as the launcher judges it before it chooses a launch's
   stages: the settings are there and say `complete` under an owner, no view
@@ -19062,10 +19087,15 @@ names. GStreamer's plugin path and the registry's place stay what the
 runtime's selection left, as in the launcher (`amd_playing_sides_test` holds
 the environment after the start-up to the launcher's own two calls).
 
-What the start-up cannot see meets the configurator or the sources' side
-after the game is claimed: what an option or an overlay makes of the stage,
-a game that changes between the start-up's reading and the claim, and a game
-that is stale by the configurator's own check.
+What the start-up cannot see meets the configurator, model preparation or
+the sources' side after the game is claimed: what an option or an overlay
+makes of the stage, a game that changes between the start-up's reading and
+the claim, a game that is stale by the configurator's own check, and the
+device. The launcher runs on the device `runtime.amd.gpu_id` names, and the
+application gives each element the `gpu-id` of its own section: where the
+account's settings or the line's `--options` give `runtime.amd.gpu_id`
+another number than the sections have, the start-up opens the line and the
+device's step refuses it by name, after the configurator has run.
 
 *A stale game is invalidated and then refused, until unit 30.* The rule
 since unit 23 is that no launch that will be refused writes to a game. It
@@ -19082,24 +19112,61 @@ that the calibration and its mask are pending from the input
 `stale_from`, the calibration's claim, and the rink's facts of the dropped
 mask and stitched output), and the two files the stale alignment had made
 are gone, the rink mask (`rink_mask_0.png`) and the stitched still
-(`s.png`). The maps and the stills stay. The refusal says what happened:
-`The AMD application does not yet support calibrating a game's stitching:
-the game's stitching is stale and has been marked for calibration
+(`s.png`). The maps and the stills stay. The refusal says what the
+configurator answers, that a calibration is required and the stage it starts
+from: `The AMD application does not yet support calibrating a game's
+stitching: a calibration is required, from the stage input
 (create_multi_source_bin)`, with status 13, and the game's claim is
 released. The AMD launcher's stitched playback of the same game makes the
-same check and refuses, and leaves the game as it was: `INVALID_ARGUMENT:
-The retained alignment no longer matches the saved artifacts`, status 1, the
-two journals touched and nothing else. The launcher's next stitched playback
-of the game the application marked calibrates it from its retained frames,
-in seventeen seconds on the Radeon 780M, writes the alignment's files again
-and plays the same pairs; it makes no rink mask, which a stitched playback
-does not need, and the settings then say `rink_mask_status: omitted`: a
-launch that needs the mask makes it. The harness's ninth case for the one
-application makes such a game (a project file touched after its maps) and
-holds exactly what is left. A second copy of the start-up, read without the
-lock, would refuse such a game before it is claimed; it would be two places
-for one rule and would cover the files' times alone, so the unit does not
-write it.
+same check and refuses: `INVALID_ARGUMENT: The retained alignment no longer
+matches the saved artifacts`, status 1. It changes three paths of the game,
+each by its time alone: the state directory and the two journals. The
+launcher's next stitched playback of the game the application marked
+calibrates it from its retained frames, in seventeen seconds on the Radeon
+780M, writes the alignment's files again and plays the same pairs; it makes
+no rink mask, which a stitched playback does not need, and the settings then
+say `rink_mask_status: omitted`: a launch that needs the mask makes it. The
+harness's case of a stale game, which the one application's test plays
+beside the playback's nine, makes such a game (a project file touched after
+its maps) and holds exactly what is left. A second copy of the start-up,
+read without the lock, would refuse such a game before it is claimed; it
+would be two places for one rule and would cover the files' times alone, so
+the unit does not write it.
+
+*A rotation named on the line is refused, until unit 30.* Both option tables
+take `--stitch-rotate-degrees` alike, and for a line that names it the two
+programs play the same pairs. What differs is what the launch does to the
+game. Where the rotation is not the saved output's, the application's
+configurator drops what the game holds for that output, as on NVIDIA; the
+launcher's stitched playback leaves it. The playback line with
+`--stitch-rotate-degrees 1.5`, each program on a fresh copy of the reference
+game on the RX 9060 XT, each with status 0, the same 16 pairs and the last
+record:
+
+| In the game afterwards | The launcher | The one application |
+| --- | --- | --- |
+| The rink mask, `rink_mask_0.png` | the same bytes | gone |
+| The stitched still, `s.png` | the same bytes | gone |
+| The scoreboard's corners, `rink.scoreboard.perspective_polygon` | as they were | null |
+| The stitched output's name and its rotation, `rink.stitched_output_generation` and `rink.stitched_output_persisted_rotation_degrees` | as they were | removed |
+| The mask's count, `rink.ice_contours_mask_count` | as it was | removed |
+| `stitching.generated_field_mask_post_stitch_rotate_degrees` | not there | 1.5 |
+| The calibration's state and its mask's | `complete`, `complete` | `complete`, `complete` |
+
+A launch that plays does not take from a game what the launcher's playback
+leaves there. So the option is none of a playback line's: the start-up
+refuses a line that names it, whatever its value, before the game is
+claimed. The rotation and the calibration are [unit
+30](#unit-30-calibration)'s.
+
+That closes the option and not the setting. A rotation that the line's
+`--options`, an overlay or the account's settings give is not on the line as
+a rotation, and this unit's start-up does not resolve the layers: the
+application then drops the mask and the corners as NVIDIA's does and plays,
+where the launcher leaves them. [Unit 25](#unit-25-detector-mask-tracker)
+closes it. Its start-up resolves the layers without writing, and there a
+line whose resolved rotation is not the one the game's saved output names is
+refused before the claim, this playback line too, until unit 30.
 
 **The other seams a playback crosses.** `TakeCommandByte` hands on the bytes
 of the launch's input once the line they stand in has ended, the newline
@@ -19156,22 +19223,45 @@ change of AMD behaviour first:
   (`game-operation.yaml`) on the game, so that the next launch of either
   program is refused (`Game is owned by pipeline ...; wait for confirmed
   completion or cancellation cleanup`) until the claim is reviewed or
-  removed. No process is left. NVIDIA's application does the same on its
-  GPU. The desktop ends a run it cannot stop otherwise by a bounded
-  termination, so this meets it at [the cutover](#unit-32-cutover); what
-  AMD's application does with the signal is [unit
-  31](#unit-31-the-rest-of-what-the-launcher-has)'s. An interrupt, and `q`
-  with its line's end, end both programs with status 0 and the last record,
-  and the harness's cases stop a run by those two alone.
+  removed. No process is left. By its lines the shared file does the same on
+  NVIDIA's GPU: it installs a handler for a termination only while it
+  prepares the player models (`PlayerModelPreparationSignals` in
+  `PipelineApp.cpp`), so in a playing stage the signal ends the process; no
+  run of NVIDIA's application was made for it. The desktop ends a run it
+  cannot stop otherwise by a bounded termination, so this meets it at [the
+  cutover](#unit-32-cutover); what AMD's application does with the signal is
+  [unit 31](#unit-31-the-rest-of-what-the-launcher-has)'s. An interrupt, and
+  `q` with its line's end, end both programs with status 0 and the last
+  record, and the harness's cases stop a run by those two alone.
 - *A stale game is left marked for a calibration the application cannot
   make*, without its rink mask and its stitched still, until [unit
   30](#unit-30-calibration), as told under the start-up's rule above. The
-  launcher's stitched playback refuses such a game and leaves it as it was.
-- *The rate.* Into the sink that discards the application plays a fifth
-  faster than the launcher on the Radeon 780M and six per cent slower on the
-  RX 9060 XT, 52.1 pairs a second against 55.5 (the measure below). The
-  second is below [unit 32](#unit-32-cutover)'s floor and is not explained
-  yet.
+  launcher's stitched playback refuses such a game and changes nothing in it
+  but three times: the state directory's and the two journals'.
+- *A rotation given by a setting.* As told under the start-up's rule: the
+  option is refused on the line, and where `--options`, an overlay or the
+  account's settings give a rotation that is not the saved output's, the
+  application drops the saved mask, the stitched still and the scoreboard's
+  corners as NVIDIA's does and plays, and the launcher's stitched playback
+  leaves them, until [unit 25](#unit-25-detector-mask-tracker) refuses such
+  a line.
+- *What a card gets from the memory profile.* The application's configurator
+  resolves `runtime.gpu_memory_profile` for the launch's device, as on
+  NVIDIA: a card of at most 8 GiB gets the compact settings, for the
+  stitcher one output buffer and the compact workspace, and a larger one the
+  structural file's two buffers and no compact workspace. The launcher's
+  stitched playback has settings of its own instead: the structural file's
+  two buffers on every card, and the compact workspace where
+  `runtime.amd.compact_stitch_workspace` says so, which the baseline does
+  and which nothing on the application's path reads. Into the sink that
+  discards, that is the whole of the two programs' difference in rate on
+  both Radeons (the measure below). On the RX 9060 XT, a card of 8,144 MiB,
+  the application plays 52.4 pairs a second against the launcher's 55.0, and
+  55.0 with two output buffers. On the Radeon 780M, which reports 14,670
+  MiB, it plays 14.6 against 12.2, and 12.2 with the compact workspace.
+  Nothing is changed for it: the profile is the shared configurator's. What
+  [unit 32](#unit-32-cutover)'s floor asks of a card of at most 8 GiB is to
+  be settled there.
 - *What is printed.* The launcher prints `HSTREAM_CALIBRATION` records for
   the playback's restart, `HSTREAM_AMD_PREPARATION state=ready` and one
   `HSTREAM_PROGRESS` record for each pair. The application prints
@@ -19193,15 +19283,12 @@ change of AMD behaviour first:
   `high-bit-depth-output` and `one-pass-mode=0`; the application's stitcher
   bin sets the first only for a stitched archive and takes `one-pass-mode`
   from the resolved document, which says 1. The pictures go to a sink that
-  discards them, so no check of this unit sees either; the rate may.
+  discards them, so no check of this unit sees either, and with the pool and
+  the workspace alike the two programs play one rate.
 - *The end's deadline.* After a stop the application waits five seconds for
   the stream's end and then stops the pipeline without it; the launcher
   gives its drain `runtime.amd.operation_timeout_ms`. On both Radeons the
   pairs in flight after `q` or an interrupt came out in time in every run.
-- *A rotation.* A launch whose `--stitch-rotate-degrees` is not the saved
-  output's drops the saved mask and the scoreboard's corners by the
-  application's own rule, as on NVIDIA; the launcher takes such a launch to
-  its calibration. Neither is this unit's playback.
 
 **Where the plan was wrong.** [The plan](#what-becomes-of-the-amd-launcher)
 names `VaStereoGraphSource` for the source. That class has an owner that
@@ -19221,7 +19308,7 @@ refused only after the configurator had written to the game. [The
 plan](#the-order) takes "the Stitched case" of the lifecycle harness for
 this unit's gate: the harness's stitched cases are the stitched archive's,
 in a Program launch, and it had no case for a playback into the sink that
-discards, so the unit adds eight. And [unit
+discards, so the unit adds nine. And [unit
 21b](#unit-21b-what-a-compiler-does-not-see) left the demux's request pad to
 be tried here first: the application asks the batch demux for `src_%02d`,
 AMD's demux is built from the pinned sources of the same element, and the
@@ -19234,41 +19321,45 @@ build of `//...`.
 | What | Its test |
 | --- | --- |
 | `media::CutFrameOffset` and `FramesOfCutOffset`: the configurator's cut and its inverse, at the rates recordings have, for saved offsets and for offsets no application saves | `//src/libs/media:cut_frame_offset_test`: 287 checks |
-| The element before it starts: the settings it refuses, the questions, a position, a bound, a finish and an interruption of an element that never started, and other elements | `//src/libs/program:va_stereo_source_element_test`: 42 checks |
+| The element before it starts: the settings it refuses, what it was made from, the questions, a position, a bound, a finish and an interruption of an element that never started, and other elements | `//src/libs/program:va_stereo_source_element_test`: 47 checks |
 | The element on a Radeon: every pair in order to the recording's end, a start, a bound, a finish, an interruption, the end kept for the pairs that are out, the first pair, a failure posted once | `//src/libs/program:va_stereo_source_element_graph_test` (manual): 161 checks under each of the three VA import modes |
-| The element behind the application's stitcher bin and the batch demux, for cameras of one size and of two, at ten and eight bits: every pair out, a bound, a stop; and what the unit found: eleven of twelve pairs without the count, and the bin's converter refused | `amd_stitched_source_graph_test` (manual): 624 checks |
+| The element behind the application's stitcher bin and the batch demux, for cameras of one size and of two, at ten and eight bits: every pair out, a bound, a stop; and what the unit found: eleven of twelve pairs without the count, and the bin's converter refused; and whether the device is an integrated one, against HIP's answer and what the host knows of its card | `amd_stitched_source_graph_test` (manual): 626 checks, and one more where the runner says what the host knows of its card |
 | The converter's name under ROCm: each name answers itself until `UseOneVideoConverter`, both answer the build's converter after, the line said once, an unknown name refused in both states | `//src/libs/program:video_converter_amd_test`: 56 checks |
-| `MakeFakeSinks`: the bin's layout, names and settings, the stream's end reaching the bus, its three refusals; the run's record: the two records' words, the first pair, the position | `amd_fake_sinks_test`: 67 checks |
-| The sources' side with synthetic chapters (the element made, each refusal, the start with offsets as saved and with more decimals, the bound, the stop, the phases), the sinks' side and the audio, one device, the windows of a render sink, the command bytes through a pipe, the five statements of the configurator the offsets' inverse rests on, and the start-up: each form of the line it opens, the lines next to it, and GStreamer's environment after it against what the launcher's two calls leave | `amd_playing_sides_test`: 1,598 checks |
-| `ContextOf` for members of a context's pipeline and for a bin of no context; model preparation's steps, each by itself; the graph's factories absent before a launch is prepared, absent after one that is refused, and there after one that is prepared, each from this build's file | `amd_resolved_document_test`: 135 checks |
+| `MakeFakeSinks`: the bin's layout, names and settings, the stream's end reaching the bus, its three refusals, a count of sinks past the application's bound, a registry without the sink's, the queue's or the tee's factory; the run's record: the two records' words, the first pair, the position, what a new run resets, and no last record for a run that failed | `amd_fake_sinks_test`: 98 checks |
+| The sources' side with synthetic chapters (the element made, each refusal, the start with offsets as saved and with more decimals, a start no reader can take, the bound, the stop, the phases; what the element is made from: a game's own `runtime.amd` values, each camera correction, a chapter named as a file's address, an H.264 camera, the stitcher's precision), the sinks' side and the audio, the last record of a stage that failed and of one that did not, one device, the windows of a render sink, the command bytes through a pipe, the five statements of the configurator the offsets' inverse rests on, and the start-up: each form of the line it opens, the lines next to it, a rotation named on the line, what a line may leave out, each variable of the environment it reads, the structural file as one file and as two, and GStreamer's environment after it against what the launcher's two calls leave | `amd_playing_sides_test`: 1,832 checks |
+| `ContextOf` for members of a context's pipeline and for a bin of no context; model preparation's steps, each by itself; a source, a sink and the stitcher without their flag, which the application's own parsers leave off and the device's step passes by; the graph's factories absent before a launch is prepared, absent after one that is refused, and there after one that is prepared, each from this build's file | `amd_resolved_document_test`: 150 checks |
 | The refusals that remain, each side's words | `amd_sides_test` and `amd_sides_capture_test`: 261 and 262 checks |
-| The start-up in the built programs: every launch next to the playback that must stay refused, on a game that is complete and on games that are not; the twelve options against the launcher's usage and, by a missing argument in the capture program, against the application's table; and how the test reads a launch's log, on eleven sessions written by hand | `one_application_launch_test`: 478 launches |
-| The stitched playback on a Radeon, by the launcher | `amd_stitched_playback_lifecycle_test` (manual): eight cases |
-| The same by the one application, every launch made by the launcher too, and a stale game: what its launch says and leaves | `amd_stitched_playback_one_test` (manual): nine cases |
-| The harness's cases themselves: a program that plays as the two do is accepted by every case in both roles, and each fault of thirty is refused by the case named beside it | `amd_stitched_playback_case_test`: 59 cases played against a stand-in, no device |
+| The start-up in the built programs: every launch next to the playback that must stay refused, on a game that is complete and on games that are not; the eleven options against the launcher's usage and, by a missing argument in the capture program, against the application's table; and how the test reads a launch's log, on eleven sessions written by hand | `one_application_launch_test`: 488 launches |
+| The stitched playback on a Radeon, by the launcher | `amd_stitched_playback_lifecycle_test` (manual): nine cases |
+| The same by the one application, every launch made by the launcher too, and a stale game: what its launch says and leaves | `amd_stitched_playback_one_test` (manual): ten cases |
+| The harness's cases themselves: a program that plays as the two do is accepted by every case in both roles, and each fault of forty-one is refused by the case named beside it | `amd_stitched_playback_case_test`: 83 cases played against a stand-in, no device |
 
-**One check that depended on the host's load.**
-`one_application_launch_test` reads the diagnostics' log of each launch that
-ends in the launcher's parser or cleaner. The log's writer is a thread that
-the process gives a tenth of a second at its exit
-(`hm::diagnostics::Finish`), and on a host busy with other builds the last
-records missed it: the test failed in a tree nobody had changed, in two runs
-of four (`--clean-from-control-points: the log holds the error: []`). The
-writer's last record is the exit's own, in the breadcrumbs beside the log,
-so the test now tells a session that was cut from one that was finished,
-holds the second to its records as before and the first to none, requires
-that the launches left finished logs, and prints how many of each it read.
-On `rocky` with nothing beside it the test reads 36 logs and every one was
-finished.
+**A log its writer did not finish.** `one_application_launch_test` reads the
+diagnostics' log of each launch that ends in the launcher's parser or
+cleaner. The log's writer is a thread that the process gives a tenth of a
+second at its exit (`hm::diagnostics::Finish`), and when the processors are
+busy the last records can miss the log: the test then failed in a tree
+nobody had changed (`--clean-from-control-points: the log holds the error:
+[]`). The writer's last record is the exit's own, in the breadcrumbs beside
+the log, so the test now tells a session that was cut from one that was
+finished, holds the second to its records as before and the first to none,
+requires that the launches left finished logs, and prints how many of each
+it read. At the round's commits the test reads 36 logs: in one run all of
+them were finished, and in another 34 were finished and 2 cut at the exit.
 
 **Measure.** Master `b78c346b6` against the head. Hosts: `ripper` (x86-64
-builds in a lane of its own, and the Radeon RX 9060 XT, every run on it
-inside a container that reaches no other GPU), `rocky` (ROCm, and the Radeon
-780M) and `stubby` (the Jetson, natively). The comparisons are of
-`8698586f3`, the last commit that changes what is compiled. Of the three
+builds, and the Radeon RX 9060 XT, every run on it inside a container that
+reaches no other GPU), `rocky` (ROCm, and the Radeon 780M) and `stubby` (the
+Jetson, natively). The comparisons from nothing are of `8698586f3`. Of the
 commits after it one changes how an AMD-only test reads a launch's log, and
 that test was run again at it; one gives the capture program's rule its
-data, and is measured by itself below; the last changes documents.
+data, and is measured by itself below; two change documents; and two answer
+the review in code and tests: `016b1d468` changes AMD's sides, the source
+element and tests, and `5fb69ec37` takes the rotation off a playback line,
+in the start-up and two tests. They are measured for what they touch:
+NVIDIA's outputs on x86-64 again, AMD's outputs against the commit before
+them, the ROCm set, and the playback on both Radeons, whose numbers below
+are of the second.
 
 *For NVIDIA, on x86-64.* `//...` under CUDA at master and then at the head
 in one output root with no cache, every output hashed: master's 9,774
@@ -19282,7 +19373,13 @@ neither side, with the same failure. The target kinds hold at both: 1,455
 rules at master and 1,468 at the head, of which a CUDA build leaves out 166
 and 178 as AMD-only. Of the thirteen new rules twelve are AMD-only and the
 thirteenth is the twin. The harness's two portable tests, the twin and the
-picture test, pass in a CUDA build at the head.
+picture test, pass in a CUDA build at the head. At `016b1d468` and again at
+`5fb69ec37`, each built on top in the same root, the same holds: master's
+9,774 outputs are the same bytes, 0 differ, the same sixteen exist only at
+the head, the 2,086 compile command lines are identical and the kinds hold,
+1,468 rules of which a CUDA build leaves out 178 as AMD-only. The harness's
+two portable tests pass in a CUDA build at `016b1d468`; the second commit
+changes none of their files.
 
 *For NVIDIA, on the Jetson.* The application, the runtime plugins, the
 libraries it links, the converter's library whose rule the unit rewrote, the
@@ -19306,7 +19403,18 @@ converter's library. Of the 1,818 compile command lines both have, 1,690 are
 identical and 128 differ, all in six rules of the one application, each by
 the eleven include directories of the sides' new dependencies. The target
 kinds hold at both: 1,455 rules and 1,468, of which a ROCm build leaves out
-361 as NVIDIA-only at both.
+361 as NVIDIA-only at both. Between `e4e8da837` and `5fb69ec37`, built in
+the same root, 9,185 of 9,250 outputs are the same bytes and 65 differ,
+every one the one application's or the element's: the sides' library and
+five of its objects, the element's library, `hstream-cli-one`, the capture
+program, and the tests the two commits change or that link the sides. 2
+exist only at the head: the application's parser as
+`amd_resolved_document_test` compiles it. The launcher's two programs and
+the eight objects of its own sources are the same bytes. Of the 1,854
+compile command lines both have, 1,700 are identical and 154 differ, all in
+eight rules of the one application, each by the include directory of the
+sides' one new dependency (`//src/libs/program:runner`). The kinds hold,
+1,468 rules.
 
 *The capture program's data.* `e4e8da837` adds one line to the rule of
 `configurator_guard_one`, which is AMD-only and manual. Shown by the program
@@ -19322,23 +19430,26 @@ documents, the two stitching ones with the status `OK`. In a build of
 `8698586f3` and at `e4e8da837`, the capture program's among them (it is
 built there as the launch test's data, beside `hstream-cli-one`, whose data
 have the plugin), the 1,854 compile command lines are identical, and the
-kinds hold in both configurations, 1,468 rules. The unit's captures had
-passed because they ran the program from a tree in which everything was
-built, where the loader finds the plugin beside the program's own data.
+kinds hold in both configurations, 1,468 rules. A capture that runs the
+program from a tree in which everything is built finds the plugin beside the
+program's own data with the line and without it.
 
 *The ROCm set.* `//...` under `--config=rocm` on `rocky`, four tests at a
-time with nothing beside the set, by test id at the head and then at master:
-399 of 503 tests pass at master and 406 of 509 at the head, and 102 are
-skipped at each, NVIDIA's. The head has six tests more, the unit's tests
-that need no device, which pass. One test fails at both,
-`//src/libs/stitching:no_python_runtime_test`, as in every ROCm set since
+time, by test id at `8698586f3` and then at master: 399 of 503 tests pass at
+master and 406 of 509 at the head, and 102 are skipped at each, NVIDIA's.
+The head has six tests more, the unit's tests that need no device, which
+pass. One test fails at both, `//src/libs/stitching:no_python_runtime_test`,
+as in every ROCm set since
 https://github.com/cjolivier01/HockeyMONStream/pull/775
 (https://github.com/cjolivier01/HockeyMONStream/pull/779 is its fix). One
 test's status differs: `//src/libs/runtime_worker:runtime_worker_test`
 failed in master's set
 (`test_batch_rotates_noisy_output_and_preserves_final_diagnostic`) and
 passed in the head's; run alone it passes three times of three at master and
-three times of three at the head. The unit changes nothing it reads.
+three times of three at the head. The unit changes nothing it reads. At
+`5fb69ec37` the set passes 406 of 509 again, by test id the same as at
+`8698586f3`: no test's status differs, and `no_python_runtime_test` is the
+one that fails.
 
 *AMD's resolved document.* The unit connects the sources, which the document
 does not hold. Captured again at the head on the Radeon 780M with the head's
@@ -19348,26 +19459,30 @@ Against unit 23's last capture on that host, the 24 files of the six cases
 (each document, status, exit status and list of records) are the same.
 
 *The four scripts against the launcher.* Each script against the launcher
-built at the head, on a private copy of the game with a home and model
-caches of its own. On the Radeon 780M the lifecycle harness's default list,
-thirty cases, passes, and so do six cases of the streaming runner, which
-reach the changed lines the list does not (`runtime_controls`,
-`seek_camera`, `preview_protocol`, `preview_rink_map`, `preview_start`,
-`preview_window`): each of the script's fifteen lines is in a case that ran.
-On the RX 9060 XT the saved rotation, the preview capture and the live
-rotation pass, each run whole. No file of a run holds a line of `MIOpen
-Error`.
+built at `8698586f3`, on a private copy of the game with a home and model
+caches of its own. On the Radeon 780M the lifecycle harness's default list
+names thirty cases and ends with status 0: twenty-nine print a result, each
+a pass, and `scoreboard_readings`, whose case prints none, is the thirtieth.
+So do six cases of the streaming runner, which reach the changed lines the
+list does not (`runtime_controls`, `seek_camera`, `preview_protocol`,
+`preview_rink_map`, `preview_start`, `preview_window`): each of the script's
+fifteen lines is in a case that ran. On the RX 9060 XT the saved rotation,
+the preview capture and the live rotation pass, each run whole. No file of a
+run holds a line of `MIOpen Error`.
 
 *The playback, on both Radeons.* The reference game's recording of 5,247
 seconds at 59.94 pairs a second, with the calibration NVIDIA's build saved,
 each program on a private copy of the game with a home, settings, state,
 caches and a model store of its own. Every line begins `-g GAME
 --enable-sources=URI-MULTIPLE --enable-sinks=FAKE
---stitching-calibration-only`. For each line the two programs' frame records
-and last record are the same bytes on each Radeon, but for the three runs
-that are stopped, where each program ends a few pairs behind the stop it was
-sent; for those the table has the one application's pairs in the harness's
-run on the 780M and on the RX 9060 XT:
+--stitching-calibration-only`. For each line that ends by itself the harness
+holds the two programs' frame records, the clip's reason and the last record
+equal, pair by pair, on each Radeon; at `8698586f3` the records of each such
+line's two launches, but the fifth's, which is the round's, were also
+compared as files and are the same bytes. The three runs that are stopped
+end a few pairs behind the stop they were sent; for those the table has the
+one application's pairs in the harness's run on the 780M and on the RX 9060
+XT:
 
 | The rest of the line | Pairs | The rule |
 | --- | --- | --- |
@@ -19375,56 +19490,107 @@ run on the 780M and on the RX 9060 XT:
 | `--start-time=270 -t=0.001` | 1 | a length shorter than a period holds one pair |
 | `--start-time=270 -t=0.050050000` | 3 | three whole periods hold three pairs, not four |
 | `--start-time=270 --clip-end-time=270.251` | 16 | the clip's length; both say `HSTREAM_CLIP_RESULT reason=end-boundary` |
+| `--options=playback.start_seconds=270 -t=0.251`, with no `--start-time` | 16 | a line that names no start begins at the configuration's |
 | `--start-time=5247.057837505` | 23 | to the recording's end, which is its last pair's end |
 | `--start-time=270 -t=20` | 1,199 | `ceil(20 × 59.94)` |
-| `--start-time=270`, then `q` and its line's end once pair 19 is out | 24 and 26 | the pairs taken come out, status 0, the last record |
-| `--start-time=270`, then `q` at pair 19 and its line's end later | 51 and 62 | nothing stops at the `q`: pairs keep coming until its line has ended |
-| `--start-time=270`, then an interrupt at pair 19 | 27 and 35 | as `q` |
+| `--start-time=270`, then `q` and its line's end once pair 19 is out | 25 and 26 | the pairs taken come out, status 0, the last record |
+| `--start-time=270`, then `q` at pair 19 and its line's end two seconds later | 48 and 123 | nothing stops at the `q`: pairs keep coming until its line has ended |
+| `--start-time=270`, then an interrupt at pair 19 | 29 and 38 | as `q` |
 
 The first pair's time is 270,002,020,838 ns from second 270 and
 5,247,074,120,838 ns from the recording's last 0.4 seconds, in both programs
 on both hosts. `amd_stitched_playback_one_test` plays these cases with both
 programs, and the stale game's case with the one application, and passes on
 both Radeons; `amd_stitched_playback_lifecycle_test` passes with the
-launcher. On the RX 9060 XT's host, which has NVIDIA's plugins installed,
-the registry's scanner was watched in one launch of the one application
-inside the container: its process was gone within a second, no line says a
-type is registered twice, and the 16 pairs came out in under eight seconds
-of wall time. The element's two hardware tests pass on both Radeons: 483
-checks, 161 under each import mode, and 624.
+launcher. The line of twenty seconds is the rate's reading below, and no
+case of the harness. The element's two hardware tests pass on both Radeons
+at `5fb69ec37`: 483 checks, 161 under each import mode, and 626, one more
+where the runner says what the host knows of its card. On the RX 9060 XT's
+host, which has NVIDIA's plugins installed, every run is inside the
+container; there the registry's scanner was also watched in one launch of
+the one application, before the review's commits: its process was gone
+within a second, no line says a type is registered twice, and the 16 pairs
+came out in under eight seconds of wall time.
 
-*A first reading of the rate.* Not a gate: `hstream-cli-one` ships nowhere,
-and [unit 32](#unit-32-cutover)'s floor is the launcher's own numbers.
-Twenty seconds of video from second 270 into the sink that discards, 1,199
-pairs, each program three times in turn as a desktop's child, the launch's
-directories on a tmpfs, the card's memory read while it ran, pairs a second
-between the first and the last frame record:
+*A line without its sources.* `-g GAME --enable-sinks=FAKE
+--stitching-calibration-only --start-time=270 -t=0.251`, each launch on a
+fresh private copy of the game. The launcher plays it, the saved cameras:
+status 0 and the 16 pairs of the line that names its sources, from
+270,002,020,838 ns. The one application from `016b1d468` on refuses it at
+the start-up, in under half a second: status 78, `The AMD application does
+not yet support starting a launch: ... (hm::application::StartUp)`, no path
+of the game changed and no claim on it, on both Radeons. Before that commit
+the start-up opened it, on the 780M: the application claimed the game, its
+configurator ran with no source enabled and the stitcher off, and the launch
+ended at the sources' side after two seconds with status 13 (`sources
+without a stitcher behind them`), the claim released, with the settings, the
+inventory and the calibration's identity file written again and the two
+journals touched.
+
+*A line that names a rotation.* `--stitch-rotate-degrees 1.5` after the
+playback line of 16 pairs, each launch on a fresh private copy of the game.
+At `016b1d468`, which opened such a line, both programs played the 16 pairs
+with status 0 on the RX 9060 XT and left the game as the table under the
+start-up's rule tells. At `5fb69ec37` the one application refuses the line
+at the start-up, status 78, and changes no path of the game, on both
+Radeons; the launcher plays it as before.
+
+*The rate, read.* Not a gate: `hstream-cli-one` ships nowhere, and [unit
+32](#unit-32-cutover)'s floor is the launcher's own numbers. Twenty seconds
+of video from second 270 into the sink that discards, 1,199 pairs, each
+program in turn as a desktop's child, the launch's directories on a tmpfs,
+the card's memory read while it ran, pairs a second between the first and
+the last frame record:
 
 | | The launcher | The one application |
 | --- | --- | --- |
 | Radeon 780M, pairs a second | 12.19, 12.20, 12.21 | 14.51, 14.56, 14.46 |
 | Radeon 780M, the card's memory at its peak | 1,994 MiB of VRAM, 3,449 MiB through the translation table | 1,898 MiB, 4,025 MiB |
 | Radeon RX 9060 XT, pairs a second, first reading | 55.48, 55.43, 55.51 | 52.48, 52.61, 51.18 |
-| Radeon RX 9060 XT, second reading | 49.17, 55.14, 55.40 | 52.05, 52.24, 52.45 |
+| Radeon RX 9060 XT, second reading | 55.14, 55.40; one turn is not counted | 52.05, 52.24, 52.45 |
 | Radeon RX 9060 XT, the card's memory at its peak | 5,615 MiB of VRAM, 51 MiB through the translation table | 5,464 MiB, 51 MiB |
 
 On the 780M the application is the faster by a fifth. On the RX 9060 XT it
-is the slower by six per cent, about 52.3 pairs a second against 55.4, in
-both readings. The lanes of this work on that host were held for each
-reading; the host's load beside them, from work that is not this plan's, was
-6.5 to 8.6 in the first and 5.6 to 12.4 in the second, whose first run of
-the launcher met the 12 and is set aside. Not explained yet. What the
-readings' own records say: over the last two thirds of a run the
-application's rate is 52.6 to 53.6 pairs a second and the launcher's 54.8 to
-55.8, and every run of the application stands still once, for 0.31 to 0.39
-seconds between two pairs some three seconds after its first, where it
-prints its first playback record; no undisturbed run of the launcher does.
-The two programs do not do the same work in this launch: the launcher prints
-a playback record for each pair and gives its stitcher a ten-bit output, and
-the application's graph has the batch layer's mux and demux and the sinks'
-bin between its elements, and a stitcher that runs in one pass. [Unit
-32](#unit-32-cutover)'s floor is the launcher's rate on each device: the
-difference on the RX 9060 XT has to be found and closed before the cutover.
+is the slower by six per cent: the first reading's means are 52.09 pairs a
+second against 55.47, and the medians of both readings 52.35 against 55.43.
+
+Both differences are the stitcher's settings. The same line read again with
+one setting given by `--options` at a time, two turns each; pairs a second
+over the run, and over its last two thirds:
+
+| | Radeon RX 9060 XT | Radeon 780M |
+| --- | --- | --- |
+| The application as it launches | 52.41, 53.31: the low profile | 14.57, 14.63: the standard profile |
+| The application, two output buffers for the stitcher (`pipeline.hmstitcher.num-output-buffers=2`) | 54.95, 55.77 | |
+| The application, the standard profile (`runtime.gpu_memory_profile=standard`) | 56.97, 57.62 | |
+| The application, the standard profile and the compact workspace (`pipeline.hmstitcher.private-properties.compact-workspace=1`) | 54.57, 55.58 | 12.22, 12.28 |
+| The application, the low profile (`runtime.gpu_memory_profile=low`) | | 12.30, 12.33 |
+| The launcher | 54.99, 55.36 | 12.19, 12.24 |
+| The launcher, one output buffer | 55.06, 55.32 | 12.24, 12.26 |
+| The launcher, no compact workspace (`runtime.amd.compact_stitch_workspace=false`) | | 14.50, 14.57 |
+
+With the stitcher's pool and workspace alike the two programs play one rate
+on each card. The RX 9060 XT reports 8,144 MiB, and the configurator gives a
+card of at most 8 GiB the low profile, whose one output buffer costs the
+application a twentieth there and the launcher nothing. The 780M reports
+14,670 MiB and gets the standard profile, without the compact workspace,
+which costs either program a sixth there. Two of the launcher's settings
+cannot be given to the application by an option and stay as they are: the
+stitcher's ten-bit output, which the application's bin sets for a stitched
+archive alone, and a playback record for each pair.
+
+Every run of the application also stands still once, between two pairs,
+where it prints its first playback record, some three seconds after its
+first pair: for 0.29 to 0.39 seconds on the RX 9060 XT and 0.19 to 0.32 on
+the 780M. No run of the launcher does at that place. What it rests on is the
+records, for the gap and its place, and a reading of the shared file for its
+cause, not a trace: the application's performance callback asks every
+chapter's duration for the record's horizon (`PipelineApplication::perf_cb`,
+`collect_progress_metrics`, `playback_horizon_ns`) under the lock that the
+probe of each picture takes (`pipeline_access_mu_`). It is the shared
+file's, so NVIDIA's application does the same, and nothing is changed for it
+here: of a reading of twenty seconds it is one and a half per cent, and of a
+game nothing.
 
 **The logs.** Each count above is a line of a log of the unit's evidence,
 which is not in the repository. By measure: x86-64,
@@ -19444,21 +19610,36 @@ and `capture-rocky-alone-before.log`, `alone-build-after.log` and
 `capture-rocky-alone-after.log`, with `shacmp-rocky-rocm-h47c-h47d.txt`,
 `cmdcmp-rocky-rocm-h47c-h47d.txt`, `kinds-rocky-rocm-h47d.log` and
 `kinds-ripper-cuda-h47d.log`; the document, `capture-rocky-d47h47c.log`,
-`compare-nv1-d47h47c.txt` and `captures-d5-d47h47c.txt`; the playbacks,
+`compare-nv1-d47h47c.txt` and `captures-d5-d47h47c.txt`; the round's commit,
+`shacmp-ripper-x86-b47-h47e.txt` and `shacmp-ripper-x86-b47-h47f.txt` with
+their `cmdcmp-` files, `kinds-ripper-cuda-h47e.log` and
+`kinds-ripper-cuda-h47f.log`, `portable-ripper-x86-h47e.log`,
+`shacmp-rocky-rocm-h47d-h47f.txt`, `launcher-rocky-h47d-h47f.txt`,
+`cmdcmp-rocky-rocm-h47d-h47f.txt`, `kinds-rocky-rocm-h47f.log`,
+`test-rocky-h47f-all.log` and `suite-ids-rocky-h47c-h47f.txt`, and the tests
+before each commit, `dev-r1b.log` and `dev-r2s-test.log`; the playbacks,
 `batch47a.log`, `batch47b.log` and each launch's summary and listing under
-`play/`; the harness, `hw-h47c-one.log` and `hw-h47c-launcher.log` on the
-780M, `hw-t-one.log` on the RX 9060 XT; the element's hardware tests,
-`hw-h47c-element.log`, `hw-h47c-graph.log`, `hw-t-element.log` and
-`hw-t-graph.log`; the scanner on the host that has NVIDIA's plugins,
-`ripper-check-k1.out` and `scanner-ripper-k1.txt`; the stale game,
-`play/p6-one-changed-project`, `play/p7-launcher-changed-project` and
-`play/p8-launcher-after-invalidation`; the rate, `rate/r2h47c/rates.txt` on
-the 780M, `rate/rr1/rates.txt` and `rate/rr2/rates.txt` with the host's load
-beside each, `rate-rr1-ripper-load.txt` and `rate-rr2-ripper-load.txt`, on
-the RX 9060 XT; the four scripts, `hw-q-default-r1.log`,
-`hw-q-streaming-r1.log` and `hw-q-streaming2-r1.log` on the 780M,
-`hw-rq-saved.log`, `hw-rq-capture.log` and `hw-rq-live.log` on the RX 9060
-XT; the tests' counts, the tests' own logs of the head's test set.
+`play/`; the harness and the element's hardware tests, `hw-r2-one.log`,
+`hw-r2-launcher.log`, `hw-r2-graph.log` and `hw-r2-element.log` on the 780M,
+`hw-r2r-one.log`, `hw-r2r-launcher.log`, `hw-r2r-graph.log` and
+`hw-r2r-element.log` on the RX 9060 XT, and at the first of the two commits
+`hw-r1-one.log` and the four `hw-r1r-` logs; the scanner on the host that
+has NVIDIA's plugins, `ripper-check-k1.out` and `scanner-ripper-k1.txt`; the
+stale game, `play/p6-one-changed-project`,
+`play/p7-launcher-changed-project` and
+`play/p8-launcher-after-invalidation`; a line without its sources,
+`play/n1-pushed` and `play/n1-r2` on the 780M, `play/n1r-one`,
+`play/n1r-launcher`, `play/n2r-one` and `play/n2r-launcher` on the RX 9060
+XT; a line that names a rotation, `play/rot1-one` and `play/rot1-launcher`,
+`play/rot2-one` and `play/rot2-launcher` on the RX 9060 XT, `play/rot2k-one`
+on the 780M; the rate, `rate/r2h47c/rates.txt` on the 780M,
+`rate/rr1/rates.txt` and `rate/rr2/rates.txt` on the RX 9060 XT, and the
+readings with one setting given, `rate/q1` on the RX 9060 XT, `rate/c1` and
+`rate/c2` on the 780M, each with its runs' records; the four scripts,
+`hw-q-default-r1.log`, `hw-q-streaming-r1.log` and `hw-q-streaming2-r1.log`
+on the 780M, `hw-rq-saved.log`, `hw-rq-capture.log` and `hw-rq-live.log` on
+the RX 9060 XT; the tests' counts, the tests' own logs of the test set at
+the round's commit.
 
 **What no check holds.**
 
@@ -19478,13 +19659,43 @@ XT; the tests' counts, the tests' own logs of the head's test set.
   runs go through it, and no case holds it apart from the playback's result.
 - The refusal of a stale game at function level. The sources' side takes the
   stage's calibration from the configurator's own state, which no test
-  without a device brings about; the harness's ninth case holds the refusal
-  and what it leaves, on a Radeon.
+  without a device brings about; the harness's case of a stale game holds
+  the refusal and what it leaves, on a Radeon. The side's two other refusals
+  of that state have no case: a rink mask to make, and a calibration the
+  configurator names no stage for.
 - A termination, as above: nothing holds what SIGTERM leaves.
-- That a cleanup's last diagnostics records reach the log on a busy host.
-  The process gives the log's writer a tenth of a second at its exit, and
-  `one_application_launch_test` holds a log to its records only where the
-  writer finished it.
+- That a cleanup's last diagnostics records reach the log when the
+  processors are busy. The process gives the log's writer a tenth of a
+  second at its exit, and `one_application_launch_test` holds a log to its
+  records only where the writer finished it.
+- That the element hands a pair on after its look found one. It cannot do
+  otherwise: the look keeps the pair it finds, the hand-over reads that pair
+  or fails, and one thread does both. The branch is a named failure (`The
+  cameras gave no pair after the look that found one`) and no end. No case
+  can be made for it, because the element makes its own reader, the
+  launcher's, over real decoders, and takes none from its caller.
+- The deadline of the source's wait for its last pictures while the graph is
+  paused or held. The wait is bounded by `runtime.amd.operation_timeout_ms`
+  from the moment the end is asked for, and a graph that is paused then does
+  not suspend it: a pause is [unit 27](#unit-27-pause-and-commands)'s.
+- The order in which the run's record and the element are let go. The
+  record's function names the element by a plain pointer and holds no
+  reference. The application destroys the sinks, where the record lets the
+  function go, before it releases the sources' state, where the side drops
+  its reference (in `destroy_pipeline`: `destroy_sink_bin`, then
+  `reset_pipeline_generation_state`): safe by the application's order of
+  teardown, which no test of this unit holds.
+- A run on a Radeon that fails after its sources began. That such a run says
+  no last record is held at function level (`amd_fake_sinks_test`,
+  `amd_playing_sides_test`).
+- A failure the application keeps in its own result alone. The sinks' side
+  asks the contexts' results; where a pipeline's change to NULL does not
+  complete, the application marks its own result and no context's
+  (`PipelineApp.cpp`, after `stop_pipeline_gracefully` answers false). Such
+  a run, if its end reached the sink first, still says the last record.
+- That the device asked for its kind is the launch's (`runtime.amd.gpu_id`)
+  and not the thread's: every host has one device in reach. The answer
+  itself is held on a Radeon.
 
 **Not done here.** The detector, the field mask and the tracker and their
 models are [unit 25](#unit-25-detector-mask-tracker); every sink but the one

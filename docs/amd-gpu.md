@@ -1543,21 +1543,38 @@ there, so the stitcher's bin has no converter of its own. The sink is a
 `fakesink` in a bin laid out as NVIDIA's.
 
 The start-up lets the launch on only in a form both programs' option tables
-read alike (twelve options; a value that is a word of its own may not begin
-with a dash), only into `FAKE` alone, and only for a game whose saved
-stitching calibration is complete: the one application does not calibrate on
-AMD yet, and a game it would calibrate first is refused by name before it is
-claimed (`calibrating: the saved stitching calibration of GAME is not
-complete (REASON)`). One game gets past that reading: a game whose saved
-state says complete and whose files are there, but which the configurator's
-own check, made with the game's lock, finds stale (a file of the alignment
-older than what it was made from). The configurator marks it for a
-calibration, as on NVIDIA, and removes its rink mask and stitched still;
-the launch then ends at the sources with `calibrating a game's stitching:
-the game's stitching is stale and has been marked for calibration`, status
-13. The launcher's stitched playback refuses such a game and leaves it as it
-was. That holds until the one application calibrates on AMD ([unit
+read alike (the playback's own options; a value that is a word of its own
+may not begin with a dash; the game, the sinks and the sources each named
+once; no rotation named), only into `FAKE` alone, only where both programs
+would read the same structural file, which `HM_CONFIG_ROOT` naming another
+directory undoes, only in an environment that asks for no calibration and no
+managed run and names neither a revision of the calibration to expect nor a
+runner of the launcher's (`HSTREAM_AMD_PROGRAM_RUNNER`), and only for a game
+whose saved stitching calibration is complete: the one application does not
+calibrate on AMD yet, and a game it would calibrate first is refused by name
+before it is claimed (`calibrating: the saved stitching calibration of GAME
+is not complete (REASON)`). One game gets past that reading: a game whose
+saved state says complete and whose files are there, but which the
+configurator's own check, made with the game's lock, finds stale (a file of
+the alignment older than what it was made from). The configurator marks it
+for a calibration, as on NVIDIA, and removes its rink mask and stitched
+still; the launch then ends at the sources with `calibrating a game's
+stitching: a calibration is required, from the stage input`, status 13. The
+launcher's stitched playback refuses such a game and changes nothing in it
+but three times, the state directory's and the two journals'. That holds
+until the one application calibrates on AMD ([unit
 30](gpu-backend-one-application-plan.md#unit-30-calibration)).
+
+A rotation is refused on the line (`--stitch-rotate-degrees`) until the one
+application has its calibration on AMD: where the rotation is not the saved
+output's, the application's configurator drops the game's saved rink mask,
+its stitched still and the scoreboard's corners, as on NVIDIA, and the
+launcher's stitched playback of the same line leaves them. A rotation that
+`--options`, a settings overlay or the account's settings give is not caught
+there: the application then drops them and plays. [Unit
+25](gpu-backend-one-application-plan.md#unit-25-detector-mask-tracker) of
+the plan is to refuse such a line at its start-up, which resolves the
+layers.
 
 The saved configuration's converter name is served by the build's one
 converter: a game or a baseline that says `nvvideoconvert` plays through
@@ -1570,12 +1587,19 @@ records, is listed in [the plan's
 section](gpu-backend-one-application-plan.md#unit-24-sources): the other
 lines each program prints (the application prints its playback record only
 as a desktop's child, one every five seconds), the stitcher's output depth,
-the rink model the application's asset stage fetches into a home that lacks
-it, the settings file the application writes again with the same document at
-every playback, and a termination, which the application does not take: it
-dies by SIGTERM with its claim left on the game, where the launcher releases
-it. Seeking, pausing, a window, sound, every other sink and every stage that
-runs a model are still refused by name.
+the stitcher's pool and workspace, which the application takes from the
+memory profile the configurator resolves for the card
+(`runtime.gpu_memory_profile`: one output buffer and the compact workspace
+on a card of at most 8 GiB, two buffers and no compact workspace on a larger
+one) where the launcher's stitched playback has two buffers on every card
+and the compact workspace by `runtime.amd.compact_stitch_workspace`, a key
+nothing on the application's path reads, the rink model the application's
+asset stage fetches into a home that lacks it, the settings file the
+application writes again with the same document at every playback, and a
+termination, which the application does not take: it dies by SIGTERM with
+its claim left on the game, where the launcher releases it. Seeking,
+pausing, a window, sound, every other sink and every stage that runs a model
+are still refused by name.
 
 `amd_stitched_playback_one_test` plays the launch on a Radeon with both
 programs and holds the application to the launcher, and holds what a stale
