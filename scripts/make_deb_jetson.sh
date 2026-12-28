@@ -344,33 +344,14 @@ cuda_elfs=(
   bazel-bin/src/gst-plugins/gst-fieldmask/libnvdsgst_dsfieldmask.so
   bazel-bin/src/gst-plugins/gst-player-analytics/libgsthmplayeranalytics.so
 )
-cuda_elf_count=0
 if [[ "${jetson_qt}" == 1 ]]; then
   cuda_elfs+=(
     bazel-bin/src/apps/hstream-ui/hstream-ui
     bazel-bin/src/apps/hstream-ui/hstream-web-job
   )
 fi
-for cuda_elf in "${cuda_elfs[@]}"; do
-  cubins="$(scripts/jetson_cuda_payload_listing.sh "${cuobjdump}" --list-elf "${cuda_elf}")"
-  ptx="$(scripts/jetson_cuda_payload_listing.sh "${cuobjdump}" --list-ptx "${cuda_elf}")"
-  [[ -n "${cubins}${ptx}" ]] || continue
-  cuda_elf_count=$((cuda_elf_count + 1))
-  if [[ -n "${cubins}" ]]; then
-    echo "ERROR: Jetson release ELF contains native CUDA code instead of JIT PTX: ${cuda_elf}" >&2
-    printf '%s\n' "${cubins}" >&2
-    exit 1
-  fi
-  if ! grep -q '[.]sm_87[.]ptx$' <<< "${ptx}" || grep -Ev '[.]sm_87[.]ptx$' <<< "${ptx}" >/dev/null; then
-    echo "ERROR: Jetson release ELF lacks a compute_87-only PTX payload: ${cuda_elf}" >&2
-    printf '%s\n' "${ptx}" >&2
-    exit 1
-  fi
-done
-if [[ "${cuda_elf_count}" -eq 0 ]]; then
-  echo "ERROR: no CUDA payloads were found in the Jetson release binaries." >&2
-  exit 1
-fi
+# Native Orin code and Orin PTX in each binary that carries CUDA code, and no other target.
+scripts/jetson_cuda_payload_check.sh "${cuobjdump}" "${cuda_elfs[@]}"
 
 HSTREAM_IMMUTABLE_SOURCE=1 \
 HSTREAM_TARGET_UBUNTU=24.04 \
