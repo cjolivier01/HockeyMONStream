@@ -599,6 +599,27 @@ void TheDetectorAndProgramsSize(
       request.ok() && amd::TakeDetector(*request) == nullptr && detector["config-file"].Scalar() == "detector.yaml" &&
           detector["workspace-size"].IsDefined(),
       "nothing is kept for it, and its section is as it was");
+  // A detector that passes frames by is refused before MIOpen's cache is looked at, which this launch's
+  // MIOpen could not keep, and before anything is compiled: by the section's interval, and by the
+  // inference file's own.
+  detector["interval"] = 2;
+  status = prepare(pipeline, games, preparation);
+  Expect(
+      absl::IsUnimplemented(status) &&
+          status.message() ==
+              "The AMD application does not yet support a detector that passes frames by "
+              "(pipeline.primary-gie.interval is 2) (hm::application::PrepareModels)",
+      "the preparation refuses the section's interval first: " + status.ToString());
+  detector.remove("interval");
+  std::ofstream(inference) << "property:\n  gie-unique-id: 1\n  interval: 3\n";
+  status = prepare(pipeline, games, preparation);
+  Expect(
+      absl::IsUnimplemented(status) &&
+          status.message() ==
+              "The AMD application does not yet support a detector that passes frames by (interval of " +
+                  fs::canonical(inference).string() + " is 3) (hm::application::PrepareModels)",
+      "and the inference file's own: " + status.ToString());
+  std::ofstream(inference) << "property:\n  gie-unique-id: 1\n";
   // A detector that is off needs no MIOpen: the launch runs no model.
   detector["enable"] = 0;
   status = prepare(pipeline, games, preparation);
