@@ -316,10 +316,9 @@ class Sinks {
     std::vector<size_t> open;
     {
       std::unique_lock<std::mutex> lock(mutex_);
-      if (stopped_)
-        return false;
       paused_ = true;
       changed_.wait(lock, [this] { return stopped_ || (opening_ == 0 && !Finishing()); });
+      // A bin that goes down gives its outputs up: none of them is asked.
       if (stopped_)
         return false;
       for (size_t at = 0; at < branches_.size(); ++at)
@@ -328,23 +327,32 @@ class Sinks {
       ++asking_;
     }
     absl::Status failed;
+    std::vector<size_t> ending;
     for (const size_t at : open) {
       const absl::StatusOr<bool> paused = branches_[at].output->SetPaused(true);
       std::lock_guard<std::mutex> lock(mutex_);
-      if (paused.ok())
-        branches_[at].paused = *paused;
-      else
+      if (!paused.ok())
         failed.Update(paused.status());
+      else if (*paused)
+        branches_[at].paused = true;
+      else
+        ending.push_back(at);
     }
     Asked();
-    if (failed.ok())
-      return true;
-    // An output that cannot be paused has failed the run. The pause is undone for the others, so that
-    // the run can end, and the error is the bin's, once.
-    (void)Resume(false);
-    const std::string broken = "An archive's output could not be paused: " + std::string(failed.message());
-    GST_ELEMENT_ERROR(bin_, RESOURCE, FAILED, ("%s", broken.c_str()), (nullptr));
-    return failed;
+    if (!failed.ok()) {
+      // An output that cannot be paused has failed the run. The pause is undone for the others, so that
+      // the run can end, and the error is the bin's, once.
+      (void)Resume(false);
+      const std::string broken = "An archive's output could not be paused: " + std::string(failed.message());
+      GST_ELEMENT_ERROR(bin_, RESOURCE, FAILED, ("%s", broken.c_str()), (nullptr));
+      return failed;
+    }
+    // An output that had nothing to pause has ended, or is ending: its stream's end came while the outputs
+    // were asked. One that is being finished runs against its own deadlines, and is waited for as one that
+    // was being finished when the pause came.
+    std::unique_lock<std::mutex> lock(mutex_);
+    changed_.wait(lock, [&] { return stopped_ || failed_ || !Finishing(ending); });
+    return !stopped_;
   }
 
   // The process goes on: outputs open again, and every output the pause paused takes pictures again.
@@ -353,12 +361,12 @@ class Sinks {
     {
       std::lock_guard<std::mutex> lock(mutex_);
       paused_ = false;
+      // A bin that has gone down has given its outputs up, and has none once it is retired.
       for (size_t at = 0; at < branches_.size(); ++at)
-        if (std::exchange(branches_[at].paused, false) && branches_[at].output && !stopped_)
+        if (std::exchange(branches_[at].paused, false) && !stopped_)
           open.push_back(at);
       ++asking_;
     }
-    changed_.notify_all();
     absl::Status failed;
     for (const size_t at : open)
       failed.Update(branches_[at].output->SetPaused(false).status());
@@ -393,7 +401,7 @@ class Sinks {
   // and for one an output could not be opened in: that run is over, and nothing more is opened for it.
   bool MayOpen() {
     std::unique_lock<std::mutex> lock(mutex_);
-    changed_.wait(lock, [this] { return !paused_ || stopped_ || failed_; });
+    changed_.wait(lock, [this] { return !paused_ || stopped_; });
     if (stopped_ || failed_)
       return false;
     ++opening_;
@@ -416,6 +424,13 @@ class Sinks {
       return false;
     for (const Branch& branch : branches_)
       if (branch.finishing && !branch.ended)
+        return true;
+    return false;
+  }
+  // Whether one of these outputs is being finished and is not whole yet. With the lock held.
+  bool Finishing(const std::vector<size_t>& outputs) const {
+    for (const size_t at : outputs)
+      if (branches_[at].finishing && !branches_[at].ended)
         return true;
     return false;
   }

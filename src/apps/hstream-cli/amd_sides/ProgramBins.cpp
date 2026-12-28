@@ -125,11 +125,10 @@ guint GiveDetectionBorders(NvDsBatchMeta* batch, int component) {
     return 0;
   guint given = 0;
   nvds_acquire_meta_lock(batch);
-  for (GList* frames = batch->frame_meta_list; frames; frames = frames->next) {
-    const auto* frame = static_cast<const NvDsFrameMeta*>(frames->data);
-    for (GList* node = frame ? frame->obj_meta_list : nullptr; node; node = node->next) {
+  for (GList* frame = batch->frame_meta_list; frame; frame = frame->next)
+    for (GList* node = static_cast<const NvDsFrameMeta*>(frame->data)->obj_meta_list; node; node = node->next) {
       auto* object = static_cast<NvDsObjectMeta*>(node->data);
-      if (!object || object->unique_component_id != component)
+      if (object->unique_component_id != component)
         continue;
       NvOSD_RectParams& rect = object->rect_params;
       rect.border_width = 3;
@@ -137,7 +136,6 @@ guint GiveDetectionBorders(NvDsBatchMeta* batch, int component) {
       rect.has_bg_color = 0;
       ++given;
     }
-  }
   nvds_release_meta_lock(batch);
   return given;
 }

@@ -75,6 +75,12 @@ bool RunPause::Paused() const {
   return paused_;
 }
 
+size_t RunPause::Parties(Rank rank) const {
+  std::lock_guard lock(mutex_);
+  return static_cast<size_t>(std::count_if(
+      joined_.begin(), joined_.end(), [rank](const Joined& joined) { return joined.party.rank == rank; }));
+}
+
 RunPause& RunPause::OfTheRun() {
   // Never destroyed: a thread of a side can still ask while the process ends.
   static RunPause* const run = new RunPause;

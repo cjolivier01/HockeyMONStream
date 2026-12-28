@@ -4073,15 +4073,19 @@ def camera_rectangles():
 
 def recordings_differ(one, other):
     """Why two recordings are not the same to the bit, or nothing: the comparer's own account, in which the
-    samples, the `program` and the `fast` rectangles, the detections and the tracks each have to be equal."""
+    samples, the `program` and the `fast` rectangles, the detections and the tracks each have to be equal.
+    What the comparer refuses to compare (a file that is no recording, one recording given twice) is no
+    equal answer: its one line is the account."""
+    import contextlib
     import io
     told = io.StringIO()
-    status = camera_rectangles().main(["--show", "3", str(one), str(other)], out=told)
+    with contextlib.redirect_stderr(told):
+        status = camera_rectangles().main(["--show", "3", str(one), str(other)], out=told)
     text = told.getvalue()
     equal = [line.split(":")[0] for line in text.splitlines() if line.endswith(", equal to the bit")]
     if status == 0 and sorted(equal) == ["detections", "fast", "frames", "program", "tracks"]:
         return None
-    return text
+    return text or f"the comparison ended with status {status} and said nothing"
 
 
 def one_compiled_detector(cache, launcher_key, args, env, game, directory):

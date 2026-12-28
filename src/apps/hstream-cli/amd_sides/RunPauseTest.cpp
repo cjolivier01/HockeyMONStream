@@ -12,6 +12,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "src/apps/hstream-cli/amd_sides/RunPause.h"
@@ -366,6 +367,28 @@ void TestWhatAPartyHeld() {
   Expect(!paused, "and can ask the pause as it goes: the pause's lock is given back by then");
 }
 
+// How many parties of a rank there are: who has joined and has not left.
+void TestTheCount() {
+  RunPause run;
+  Log log;
+  const auto count = [&] { return std::make_pair(run.Parties(Rank::kSource), run.Parties(Rank::kOutput)); };
+  Expect(count() == std::make_pair<size_t, size_t>(0, 0), "a pause begins with no party");
+  const uint64_t first = run.Join(StandIn(Rank::kSource, "source", &log));
+  Expect(count() == std::make_pair<size_t, size_t>(1, 0), "a source has joined");
+  const uint64_t second = run.Join(StandIn(Rank::kOutput, "output", &log));
+  const uint64_t third = run.Join(StandIn(Rank::kOutput, "another output", &log));
+  Expect(count() == std::make_pair<size_t, size_t>(1, 2), "and two outputs, each counted in its rank");
+  run.Leave(first + second + third);
+  Expect(count() == std::make_pair<size_t, size_t>(1, 2), "a number nobody has takes no party with it");
+  run.Leave(first);
+  Expect(count() == std::make_pair<size_t, size_t>(0, 2), "the source has left");
+  run.Leave(first);
+  Expect(count() == std::make_pair<size_t, size_t>(0, 2), "who has left does not leave again");
+  run.Leave(second);
+  run.Leave(third);
+  Expect(count() == std::make_pair<size_t, size_t>(0, 0), "all have left");
+}
+
 void TestTheRunsOwn() {
   RunPause& run = RunPause::OfTheRun();
   Expect(&run == &RunPause::OfTheRun(), "the process has one");
@@ -389,6 +412,7 @@ int main() {
   TestJoiningAndLeaving();
   TestALeaveWaits();
   TestWhatAPartyHeld();
+  TestTheCount();
   TestTheRunsOwn();
   std::cout << checks << " checks, " << failures << " failed" << std::endl;
   return failures ? 1 : 0;

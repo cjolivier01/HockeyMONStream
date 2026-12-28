@@ -51,9 +51,11 @@
 // process, and an output runs a pipeline of its own with waits that a stopped process would run out: so
 // every open output is paused behind the picture it has, and takes pictures again at the resume. An
 // output that is being opened or finished when the pause comes is waited for first: it has deadlines of
-// its own, and ends by itself. While the process is paused no output is opened: the first Program
-// picture, or the first panorama, waits at the bin until the resume, with no clock, or until the bin
-// goes down. The pictures behind a paused output wait in its branch: nothing there waits against a clock.
+// its own, and ends by itself. So is one whose stream ends while the outputs are asked: it answers that
+// it has nothing to pause, and the pause is made once it is whole. While the process is paused no output
+// is opened: the first Program picture, or the first panorama, waits at the bin until the resume, with no
+// clock, or until the bin goes down. The pictures behind a paused output wait in its branch, and so does
+// its stream's end: nothing there waits against a clock.
 // docs/gpu-backend-one-application-plan.md, units 26 and 27.
 namespace hm::application::amd {
 
@@ -63,15 +65,19 @@ class ArchiveOutput {
   virtual ~ArchiveOutput() = default;
   // The branch's stream has ended in order. Returns once the output is whole, which is when every picture
   // it took is in its file and the file is as it will stay, or with why it is not. Asked once, on a thread
-  // of the bin's own; it takes as long as the output's own deadlines allow.
+  // of the bin's own; it takes as long as the output's own deadlines allow. Asked of a paused output where
+  // the end came during the pause: such an output reads its end once it takes pictures again, and none
+  // of its deadlines runs before that.
   virtual absl::Status Finish() = 0;
   // Gives the output up: a Finish that is waiting returns soon, and nothing more is written. Any thread, at
   // any time, more than once.
   virtual void Cancel() = 0;
   // The process is about to be stopped (`paused`), or goes on. Returns once the output is paused behind
   // the picture it had, with no wait of its own running against a clock, or once it takes pictures again.
-  // True where it did; false where there was nothing to pause: the output has ended or is ending. Asked
-  // by the bin, on the thread that pauses the process, and never while the output is being finished.
+  // True where it did; false where there was nothing to pause: the output has read its stream's end, and
+  // has ended or is ending. Asked by the bin, on the thread that pauses or resumes the process. A pause is
+  // not asked of an output whose end the bin has seen; a resume is asked of every output the pause paused,
+  // one that is asked to finish meanwhile included.
   virtual absl::StatusOr<bool> SetPaused(bool paused) {
     (void)paused;
     return false;

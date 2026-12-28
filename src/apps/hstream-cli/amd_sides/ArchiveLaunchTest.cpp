@@ -31,6 +31,7 @@
 #include "hstream/src/libs/program/ProgramHandoffSink.h"
 #include "src/apps/hstream-cli/amd_sides/ArchiveLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/Refusal.h"
+#include "src/apps/hstream-cli/amd_sides/RunPause.h"
 
 namespace {
 namespace fs = std::filesystem;
@@ -70,6 +71,24 @@ std::string Printed(const std::function<void()>& call) {
   call();
   fflush(stdout);
   dup2(saved, STDOUT_FILENO);
+  close(saved);
+  std::ifstream in(file);
+  std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  fs::remove(file);
+  return text;
+}
+
+// What a call says on the standard error.
+std::string Said(const std::function<void()>& call) {
+  fflush(stderr);
+  const fs::path file = fs::temp_directory_path() / ("archive-launch-" + std::to_string(getpid()) + ".err");
+  const int saved = dup(STDERR_FILENO);
+  const int capture = open(file.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+  dup2(capture, STDERR_FILENO);
+  close(capture);
+  call();
+  fflush(stderr);
+  dup2(saved, STDERR_FILENO);
   close(saved);
   std::ifstream in(file);
   std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
@@ -490,6 +509,52 @@ void TestTheDocument(const char* baseline) {
           (unread.ok() ? unread->audio.status() : unread.status()).ToString());
 }
 
+// How many parties of the outputs' rank the process's pause has.
+size_t OutputsInThePause() {
+  using hm::application::amd::RunPause;
+  return RunPause::OfTheRun().Parties(RunPause::Rank::kOutput);
+}
+
+// An instance's sinks in the process's pause (RunPause.h): a party of the outputs' rank from their making
+// until they are forgotten, with a reference of its own on the sinks' element; sinks made again for the
+// same record take the place of the ones before; and a pause of the process and its resume reach them.
+void TestTheRunsPause(const fs::path& scratch) {
+  using hm::application::amd::RunPause;
+  RunPause& run = RunPause::OfTheRun();
+  const size_t outputs = OutputsInThePause(), sources = run.Parties(RunPause::Rank::kSource);
+  Instance instance(scratch / "paused", {kProgram});
+  Expect(instance.Make().ok(), "the sinks are made");
+  Expect(
+      OutputsInThePause() == outputs + 1 && run.Parties(RunPause::Rank::kSource) == sources,
+      "they are a party of the outputs' rank");
+  // The first element is the test's from here: the record is given another.
+  GstElement* first = GST_ELEMENT(gst_object_ref_sink(instance.bin->bin));
+  Expect(GST_OBJECT_REFCOUNT_VALUE(first) == 2, "the party keeps the element by a reference of its own");
+  Expect(instance.Make().ok(), "the sinks are made again for the same record");
+  Expect(instance.bin->bin != first, "with an element of their own");
+  Expect(OutputsInThePause() == outputs + 1, "sinks made again take the place of the ones before");
+  Expect(GST_OBJECT_REFCOUNT_VALUE(first) == 1, "and the party that left gave its reference back");
+  gst_object_unref(first);
+
+  // Paused before the first picture: the sinks open no output until the process goes on.
+  instance.Start();
+  Expect(run.Process(true).ok() && run.Paused(), "the process is paused");
+  instance.Push(0);
+  g_usleep(300000);
+  Expect(instance.run.Opens() == 0, "a pause of the process reaches the sinks: no output opens");
+  Expect(run.Process(false).ok() && !run.Paused(), "the process goes on");
+  Expect(Until([&] { return instance.run.Opens() == 1; }), "and so does its resume: the output opens");
+  Expect(instance.Errors().empty(), "and nothing is said");
+
+  gst_element_set_state(instance.pipeline, GST_STATE_NULL);
+  const int kept = GST_OBJECT_REFCOUNT_VALUE(instance.bin->bin);
+  ForgetLaunchArchiveSinks();
+  Expect(OutputsInThePause() == outputs, "forgotten sinks have left the pause");
+  Expect(
+      GST_OBJECT_REFCOUNT_VALUE(instance.bin->bin) == kept - 1,
+      "and their party's reference on the element is given back");
+}
+
 // The three Program archives, with a camera's sound.
 void TestThreeArchives(const fs::path& scratch) {
   Instance instance(scratch / "three", {kProgram, kCopy, kMobile});
@@ -506,11 +571,13 @@ void TestThreeArchives(const fs::path& scratch) {
           !HasArchiveSink(1, instance.sinks.data(), 0) && !HasArchiveSink(8, nullptr, 0),
       "an instance has archives where a sink of its source is one");
   Expect(!HasLaunchArchiveSinks(instance.bin.get()), "before it is made, nothing is kept of it");
+  const size_t parties = OutputsInThePause();
   absl::Status made;
   const std::string said = Printed([&] { made = instance.Make(); });
   Expect(made.ok(), "the sinks are made: " + made.ToString());
   if (!made.ok())
     return;
+  Expect(OutputsInThePause() == parties + 1, "the instance's sinks have joined the process's pause");
   Expect(
       said ==
           "HSTREAM_AMD_ARCHIVE sink=2 width=3840 height=2160 bitrate-kbps=29506\n"
@@ -612,6 +679,7 @@ void TestThreeArchives(const fs::path& scratch) {
   gst_element_set_state(instance.pipeline, GST_STATE_NULL);
   ForgetLaunchArchiveSinks();
   Expect(!HasLaunchArchiveSinks(instance.bin.get()), "destroyed sinks are forgotten");
+  Expect(OutputsInThePause() == parties, "and have left the process's pause");
   Expect(absl::IsInvalidArgument(RouteLaunchAudio(Block(1), instance.bin.get())), "and take no route");
 }
 
@@ -653,6 +721,69 @@ void TestTheSound(const fs::path& scratch) {
         absl::IsInvalidArgument(routed) &&
             routed.message() == "Invalid Program audio configuration: Missing audio bound: x",
         "and its audio is refused with why: " + routed.ToString());
+  }
+}
+
+// The audio's seam itself for an instance with archives (create_hmaudio_bin): the block's camera is kept
+// through it and nothing is said; a block that is refused is said as the refusal it is; bounds that do not
+// read are a build that failed, in the seam's words; and without a block the sinks are the branches' to
+// refuse, as before the unit.
+void TestTheSeamsSound(const fs::path& scratch) {
+  {
+    Instance instance(scratch / "seam", {kCopy});
+    Expect(instance.Make().ok(), "an instance for the audio's seam is made");
+    const NvDsHmAudioConfig block = Block(1);
+    std::string said = Said([&] {
+      Expect(
+          create_hmaudio_bin(nullptr, &block, nullptr, nullptr, nullptr, instance.bin.get()),
+          "the seam takes the audio block of an instance with archives");
+    });
+    Expect(said.empty(), "and says nothing: " + said);
+    instance.Start();
+    instance.Push(0);
+    Expect(Until([&] { return instance.run.Opens() == 1; }), "the instance's output opens");
+    {
+      std::lock_guard<std::mutex> lock(instance.run.mutex);
+      Expect(
+          instance.run.opened.size() == 1 && instance.run.opened[0].sound &&
+              instance.run.opened[0].sound->chapters ==
+                  std::vector<fs::path>{"/games/g/right-1.mp4", "/games/g/right-2.mp4"},
+          "with the track of the camera the block names");
+    }
+    const NvDsHmAudioConfig second = Block(0);
+    said = Said([&] {
+      Expect(
+          !create_hmaudio_bin(nullptr, &second, nullptr, nullptr, nullptr, instance.bin.get()),
+          "a second block is refused through the seam");
+    });
+    Expect(
+        said == UnsupportedText("create_hmaudio_bin", "more than one enabled audio block") + "\n",
+        "as the refusal it is: " + said);
+    said = Said([&] {
+      Expect(
+          !create_hmaudio_bin(nullptr, nullptr, nullptr, nullptr, nullptr, instance.bin.get()),
+          "no block for sinks that hold archives is not the archives' to take");
+    });
+    Expect(
+        said == UnsupportedText("create_hmaudio_bin", "the audio's branches") + "\n",
+        "the branches refuse it: " + said);
+  }
+  {
+    ArchiveLaunch launch = Launch();
+    launch.audio = absl::InvalidArgumentError("Invalid Program audio configuration: Missing audio bound: x");
+    Instance instance(scratch / "seam-unbounded", {kCopy});
+    Expect(instance.Make(launch).ok(), "an instance whose audio bounds do not read is made for the seam");
+    const NvDsHmAudioConfig block = Block(0);
+    const std::string said = Said([&] {
+      Expect(
+          !create_hmaudio_bin(nullptr, &block, nullptr, nullptr, nullptr, instance.bin.get()),
+          "its sound is not made through the seam");
+    });
+    Expect(
+        said ==
+            "The AMD application could not make the archives' sound (create_hmaudio_bin): INVALID_ARGUMENT: "
+            "Invalid Program audio configuration: Missing audio bound: x\n",
+        "and the seam says why: " + said);
   }
 }
 
@@ -1149,10 +1280,13 @@ void TestForgotten(const fs::path& scratch) {
       "which says what is missing: " + (errors.empty() ? std::string("nothing") : errors[0]));
 
   // The stitched archive's file is kept and forgotten the same way, and a panorama after that is an error.
+  // Forgotten through the seam here, as the application forgets an instance's sinks (destroy_sink_bin): with
+  // no run that ended, it says nothing.
   Instance stitched(scratch / "forgotten-stitched", {kStitched});
   const int open_before = Descriptors();
   Expect(stitched.Make().ok() && Descriptors() == open_before + 1, "the stitched archive's file is open");
-  ForgetLaunchArchiveSinks();
+  const std::string last_words = Printed([] { destroy_sink_bin(); });
+  Expect(last_words.empty(), "the seam says nothing where no run ended: " + last_words);
   Expect(
       Descriptors() == open_before && fs::exists(stitched.stitched_file) && fs::file_size(stitched.stitched_file) == 0,
       "forgotten, it is closed, and stays, empty");
@@ -1181,7 +1315,9 @@ int main(int argc, char** argv) {
   fs::remove_all(scratch);
   TestTheDocument(argv[1]);
   TestThreeArchives(scratch);
+  TestTheRunsPause(scratch);
   TestTheSound(scratch);
+  TestTheSeamsSound(scratch);
   TestARunToldNowhere(scratch);
   TestTheFirstPicture(scratch);
   TestTheStitchedArchive(scratch);

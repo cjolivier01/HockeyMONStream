@@ -110,6 +110,12 @@ struct ArchiveContents {
 // what the output took. Data loss, in the archive's name, where it holds anything else.
 absl::Status HoldsWhatWasTaken(const std::string& name, const ArchiveContents& file, const ArchiveContents& taken);
 
+// What an output answers a pause of the process, or its resume, from what the launcher's output said of
+// it (`VaProgramBridge::SetPaused`): true where it is paused or takes pictures again; false where there
+// was nothing to pause, which is an output whose stream has ended in order or ended while it was asked,
+// in the launcher's words for those; and its status, in the archive's name, for anything else.
+absl::StatusOr<bool> PauseAnswer(const std::string& name, const absl::Status& said);
+
 // Opens the output of a Program archive: the Program archive, the 4K copy or the mobile copy, by its
 // settings. `handoff` is the element its branch ends in. The output takes the file: it closes it when it
 // is whole, and whatever else becomes of it.
