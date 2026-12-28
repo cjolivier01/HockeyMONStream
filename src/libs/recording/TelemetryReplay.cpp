@@ -527,11 +527,17 @@ absl::Status TelemetryReplay::PlanCamera(const tracking::LookAheadSettings& sett
       frame.time_s = static_cast<double>(static_cast<uint64_t>(rows.Int(1)) - p.first_pts) / 1e9;
       frame.active = rows.Int(2) >= settings.active_play_tracks;
       const double left = rows.Real(4), top = rows.Real(5), width = rows.Real(6), height = rows.Real(7);
+      const bool target = rows.Text(3) == "fast";
+      // A play target may have no width or no height. The policy's fast box shrinks at its own speed, and where a
+      // step would take one edge past the other the engine leaves it on that edge until it grows again
+      // (`LivingBox::next_position`): with no width in a Program run, whose settings give the fast box's height
+      // a floor and its width none. The planner frames such a box as it frames a narrow one. A Program frame
+      // needs both: the plan keeps its shape and its width.
       Require(
-          std::isfinite(left) && std::isfinite(top) && width > 0 && height > 0 && std::isfinite(width) &&
-              std::isfinite(height),
+          std::isfinite(left) && std::isfinite(top) && std::isfinite(width) && std::isfinite(height) &&
+              (target ? width >= 0 && height >= 0 : width > 0 && height > 0),
           "recording has an invalid camera box");
-      if (rows.Text(3) == "fast") {
+      if (target) {
         frame.target = tracking::CameraBox{left, top, left + width, top + height};
       } else {
         frame.width = width;

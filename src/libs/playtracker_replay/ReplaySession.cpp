@@ -145,6 +145,15 @@ void validate_box(const hm::BBox& b) {
           b.right > b.left && b.bottom > b.top,
       "Recording contains a non-finite or empty rectangle");
 }
+// A recorded play target, the policy's fast box, may have no width or no height: where a step of its resize would
+// take one edge past the other the engine leaves the box on that edge (`LivingBox::next_position`), empty on an
+// axis whose minimum size is zero, and it is recorded so.
+void validate_play_target(const hm::BBox& b) {
+  require(
+      std::isfinite(b.left) && std::isfinite(b.top) && std::isfinite(b.right) && std::isfinite(b.bottom) &&
+          b.right >= b.left && b.bottom >= b.top,
+      "Recording contains a non-finite or reversed play target");
+}
 hm::BBox tlwh(const std::vector<std::string>& row, size_t offset) {
   const float x = finite_float(row.at(offset)), y = finite_float(row.at(offset + 1));
   const hm::BBox box(x, y, x + finite_float(row.at(offset + 2)), y + finite_float(row.at(offset + 3)));
@@ -1012,10 +1021,13 @@ absl::StatusOr<std::shared_ptr<ReplaySession>> ReplaySession::PrepareDatabase(
       q.Bind(2, sample);
       while (q.Next()) {
         hm::BBox box(q.Real(1), q.Real(2), q.Real(1) + q.Real(3), q.Real(2) + q.Real(4));
-        validate_box(box);
-        if (q.Text(0) == "fast")
+        if (q.Text(0) == "fast") {
+          validate_play_target(box);
           result.fast = box;
-        else if (q.Text(0) == "program")
+          continue;
+        }
+        validate_box(box);
+        if (q.Text(0) == "program")
           result.follower = box;
         else if (q.Text(0) == "program-native")
           result.native_follower = box;
