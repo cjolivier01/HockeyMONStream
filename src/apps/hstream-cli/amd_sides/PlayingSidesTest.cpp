@@ -33,6 +33,7 @@
 #include "hstream/src/libs/gpu/vaapi/VaCameraTestFile.h"
 #include "hstream/src/libs/media/CutFrameOffset.h"
 #include "hstream/src/libs/program/VaStereoSourceElement.h"
+#include "hstream/src/libs/program/VideoConverter.h"
 #include "src/apps/apps-common/ApplicationSources.h"
 #include "src/apps/hstream-cli/ApplicationPreview.h"
 #include "src/apps/hstream-cli/ApplicationStartup.h"
@@ -716,6 +717,315 @@ void TheCommandBytes() {
   close(ends[0]);
 }
 
+// The start-up, asked as main asks it.
+std::optional<int> Start(std::vector<std::string> words) {
+  std::vector<char*> pointers;
+  for (auto& word : words)
+    pointers.push_back(word.data());
+  pointers.push_back(nullptr);
+  return hm::application::StartUp(static_cast<int>(words.size()), pointers.data());
+}
+
+// A saved game whose stitching calibration is complete, as far as the start-up reads it: its settings,
+// with two cameras, their offsets and a calibration that is complete under an owner, and each file of the
+// alignment, a few bytes each.
+const char kCompleteSettings[] =
+    "game:\n"
+    "  videos:\n"
+    "    left: [GX010107.MP4, GX020107.MP4]\n"
+    "    right: [GX010106.MP4]\n"
+    "  stitching:\n"
+    "    frame_offsets: {left: 1.062687, right: 0}\n"
+    "hstream_ui:\n"
+    "  stitching_calibration:\n"
+    "    status: complete\n"
+    "    invalidation_id: 8829c680-ca2d-4a48-90ac-4c39669a597e\n";
+const char* const kAlignment[] = {
+    "hm_project.pto",
+    "autooptimiser_out.pto",
+    "mapping_0000.tif",
+    "mapping_0000_x.tif",
+    "mapping_0000_y.tif",
+    "mapping_0001.tif",
+    "mapping_0001_x.tif",
+    "mapping_0001_y.tif",
+    "left.png",
+    "right.png",
+    "stitching_canvas_provenance",
+    "seam_file.png"};
+
+void WriteGame(const fs::path& game, const std::string& settings) {
+  fs::remove_all(game);
+  fs::create_directories(game / "_hockeymon");
+  if (!settings.empty())
+    std::ofstream(game / "_hockeymon" / "config.yaml") << settings;
+  for (const char* name : kAlignment)
+    std::ofstream(game / "_hockeymon" / name) << "alignment\n";
+}
+
+// Which launch the start-up opens: a stitched playback of a saved game into a sink that discards, written
+// as both option tables read it, for a game whose saved calibration is complete. Every other line is refused
+// as a launch, and a game the application would calibrate first is refused for that, by name.
+void TheLaunchTheStartUpOpens(const fs::path& games) {
+  for (const char* name :
+       {"HSTREAM_AMD_VA_RUNTIME",
+        "HSTREAM_AMD_MIGRAPHX_RUNTIME",
+        "LD_LIBRARY_PATH",
+        "LIBVA_DRIVER_NAME",
+        "USE_NEW_NVSTREAMMUX",
+        "HSTREAM_CONFIGURATOR_GUARD_OUTPUT",
+        "HSTREAM_CALIBRATION_PENDING",
+        "HSTREAM_JOB_MANIFEST",
+        "GST_PLUGIN_PATH_1_0",
+        "GST_PLUGIN_PATH"})
+    unsetenv(name);
+  // The selection of the runtime makes no registry's directory where one is named.
+  setenv("GST_REGISTRY_1_0", (games.parent_path() / "home" / "registry.bin").c_str(), 1);
+  const fs::path game = games / "saved";
+  const std::vector<std::string> playback{
+      "p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=FAKE", "--stitching-calibration-only"};
+  const auto with = [&](std::vector<std::string> more) {
+    std::vector<std::string> line = playback;
+    line.insert(line.end(), more.begin(), more.end());
+    return line;
+  };
+  const auto asked = [](const std::vector<std::string>& line) {
+    std::string words;
+    for (size_t word = 1; word < line.size(); ++word)
+      words += (word > 1 ? " " : "") + line[word];
+    return words;
+  };
+  // Refused as a launch: the words name the whole line, the status is 78, nothing is on the standard output.
+  const auto refused = [&](const std::vector<std::string>& line, const std::string& why) {
+    std::optional<int> finished;
+    const std::string said = Says(why, [&] { finished = Start(line); });
+    Expect(finished && *finished == 78, why + ": refused with 78");
+    Expect(
+        said == Refusal("hm::application::StartUp", ("starting a launch: " + asked(line)).c_str()),
+        why + ": refused as a launch: " + said);
+  };
+  // Refused for the calibration, by the game's name.
+  const auto uncalibrated = [&](const std::string& settings, const std::string& reason, const std::string& why) {
+    if (settings != "(as it is)")
+      WriteGame(game, settings);
+    std::optional<int> finished;
+    const std::string said = Says(why, [&] { finished = Start(with({"--start-time=1", "-t=0.251"})); });
+    Expect(finished && *finished == 78, why + ": refused with 78");
+    Expect(
+        said ==
+            Refusal(
+                "hm::application::StartUp",
+                ("calibrating: the saved stitching calibration of saved is not complete (" + reason + ")").c_str()),
+        why + ": " + said);
+  };
+  const auto opened = [&](const std::vector<std::string>& line, const std::string& why) {
+    std::optional<int> finished = 1;
+    Silent(why, [&] { finished = Start(line); });
+    Expect(!finished, why + ": the launch goes on");
+  };
+
+  // The game is complete: the line is opened in each form both tables read alike.
+  WriteGame(game, kCompleteSettings);
+  const std::string before = hm::deepstream::normalize_video_converter_element_name("nvvideoconvert");
+  Expect(before == "nvvideoconvert", "before a launch goes on each converter name answers itself");
+  opened(playback, "the stitched playback into a sink that discards");
+  // What a launch that goes on is given: the one converter serves both names, and this build's two graph
+  // plugins are first on the plugin path GStreamer reads.
+  Expect(
+      Says(
+          "the converter's line",
+          [] {
+            Expect(
+                std::string(hm::deepstream::normalize_video_converter_element_name("nvvideoconvert")) ==
+                    "dsxvideoconvert",
+                "the one converter serves NVIDIA's name");
+          }).rfind("AMD session: the saved video converter nvvideoconvert is served by dsxvideoconvert", 0) == 0,
+      "and says so once");
+  const std::string path = std::getenv("GST_PLUGIN_PATH") ? std::getenv("GST_PLUGIN_PATH") : "";
+  Expect(
+      path.find("/src/gst-plugins/gst-dsxvideoconvert/hip:") != std::string::npos &&
+          path.find("/src/gst-plugins/gst-videoprep") != std::string::npos && !std::getenv("GST_PLUGIN_PATH_1_0"),
+      "this build's two graph plugins are on the plugin path: " + path);
+  opened(playback, "the same again");
+  Expect(
+      path == (std::getenv("GST_PLUGIN_PATH") ? std::getenv("GST_PLUGIN_PATH") : ""),
+      "a second launch adds nothing to the path");
+  // Where the process has the versioned variable, that is the one GStreamer reads.
+  setenv("GST_PLUGIN_PATH_1_0", "/somewhere/plugins", 1);
+  opened(playback, "with the versioned plugin path");
+  const std::string versioned = std::getenv("GST_PLUGIN_PATH_1_0");
+  Expect(
+      versioned.find("/src/gst-plugins/gst-dsxvideoconvert/hip:") == 0 ||
+          versioned.find("/src/gst-plugins/gst-dsxvideoconvert/hip:") != std::string::npos,
+      "the versioned path takes them: " + versioned);
+  Expect(
+      versioned.size() > 18 && versioned.compare(versioned.size() - 18, 18, "/somewhere/plugins") == 0,
+      "ahead of what it held: " + versioned);
+  unsetenv("GST_PLUGIN_PATH_1_0");
+  for (const auto& line : std::vector<std::vector<std::string>>{
+           {"p", "--game-id=saved", "--enable-sinks", "FAKE", "--stitching-calibration-only"},
+           {"p",
+            "--stitching-calibration-only",
+            "--enable-sinks=FAKE",
+            "--game-id",
+            "saved",
+            "--enable-sources",
+            "URI-MULTIPLE"},
+           with({"--start-time=1", "-t=0.251"}),
+           with({"-s", "0:01", "-t", "2", "--clip-end-time", "0:03"}),
+           with({"--time-limit=2", "--options", "runtime.amd.operation_timeout_ms=1000", "--options=a.b=1"}),
+           with({"--settings-overlay", "/no/such/overlay.yaml", "--output-label", "x", "--label=y"}),
+           with({"--stitch-rotate-degrees", "1.5", "--stitching-calibration-only"}),
+           // A value in its option's own word is a value whatever it begins with.
+           with({"--label=--force-reconfigure", "--output-label", "word"}),
+           with({"--stitch-rotate-degrees=-1.5", "--label=-f"})})
+    opened(line, "opened: " + asked(line));
+
+  // The same game, and a line that is no such playback: refused as a launch.
+  refused({"p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=FAKE"}, "Program");
+  refused(
+      {"p", "-g", "saved", "--enable-sinks=RENDER", "--stitching-calibration-only"}, "a playback into a window's sink");
+  refused({"p", "-g", "saved", "--enable-sinks=FAKE,RENDER", "--stitching-calibration-only"}, "two sinks");
+  refused({"p", "-g", "saved", "--enable-sinks=ENCODE_FILE", "--stitching-calibration-only"}, "an archive");
+  refused({"p", "-g", "saved", "--stitching-calibration-only"}, "no sink");
+  refused({"p", "--enable-sinks=FAKE", "--stitching-calibration-only"}, "no game");
+  refused(
+      {"p", "-g", "saved", "--enable-sources=URI", "--enable-sinks=FAKE", "--stitching-calibration-only"},
+      "another kind of source");
+  // Another option, however harmless, is one the two tables were not shown to read alike here.
+  for (const auto& more : std::vector<std::vector<std::string>>{
+           {"--stitching-calibration-with-ice-mask"},
+           {"--stitching-materialize-selected-frames", "--clean-expected-invalidation-id", "x"},
+           {"--progress-ui"},
+           {"--require-telemetry-replay"},
+           {"--stitch-frame-time", "0:01"},
+           {"--show-scaled", "0.5"},
+           {"--render-realtime"},
+           {"--render-window-id", "5"},
+           {"--cfg-file", "x.yaml"},
+           {"-c", "x.yaml"},
+           {"--gpu-id", "0"},
+           {"-p", "a=b"},
+           {"-o", "a=b"},
+           {"--encode-job"},
+           {"--tiledtext"},
+           {"--show"},
+           {"--benchmark-stitching"},
+           {"--gst-debug=2"},
+           {"--stitching-calibration-only=1"},
+           {"--stitching-player-scan-output", "x"}})
+    refused(with(more), "another option: " + more.front());
+  // The end of the options, a word that stands alone, a group of letters, a letter with its value.
+  refused(with({"--"}), "the end of the options");
+  refused(with({"--", "word"}), "a word behind the end of the options");
+  refused(with({"word"}), "a word that stands alone");
+  refused({"p", "word", "-g", "saved", "--enable-sinks=FAKE", "--stitching-calibration-only"}, "a word in front");
+  refused({"p", "-sg", "1", "saved", "--enable-sinks=FAKE", "--stitching-calibration-only"}, "a group of letters");
+  refused({"p", "-gsaved", "--enable-sinks=FAKE", "--stitching-calibration-only"}, "a letter with its value");
+  refused(with({"-t"}), "an option without its value");
+  refused(with({"--label"}), "a long option without its value");
+  // The game, the sinks and the sources, each named once: the application takes each as a list.
+  refused(with({"-g", "other"}), "two games");
+  refused(with({"--game-id=other"}), "a game spelled both ways");
+  refused(with({"--enable-sinks=FAKE"}), "two lists of sinks");
+  refused(with({"--enable-sources=URI-MULTIPLE"}), "two lists of sources");
+  // The words as another option's VALUE make no playback.
+  refused(
+      {"p", "-g", "saved", "--label", "--stitching-calibration-only", "--enable-sinks=FAKE"},
+      "the stage's word as a label");
+  refused(
+      {"p", "-g", "saved", "--options", "--enable-sinks=FAKE", "--stitching-calibration-only"},
+      "the sinks as an option's value");
+  // A cleanup's word and a forced reconfiguration as a word of their own, wherever they stand, and any
+  // other value that is a word of its own and begins with a dash.
+  refused(with({"--label", "--clean"}), "a cleanup's word as a value");
+  refused(with({"--label", "--force-reconfigure"}), "a forced reconfiguration as a value");
+  refused(with({"--label", "-f"}), "its letter as a value");
+  refused(with({"--label", "--", "--output-label", "word"}), "the end of the options as a value");
+  refused(with({"--stitch-rotate-degrees", "-1.5"}), "a negative number as a word of its own");
+  refused(with({"-s", "-1"}), "a letter's value that begins with a dash");
+  // The environment asks for a calibration to be completed, or for a managed run.
+  setenv("HSTREAM_CALIBRATION_PENDING", "1", 1);
+  refused(playback, "a calibration left pending for the launch");
+  setenv("HSTREAM_CALIBRATION_PENDING", "0", 1);
+  opened(playback, "a calibration that is not pending");
+  unsetenv("HSTREAM_CALIBRATION_PENDING");
+  setenv("HSTREAM_JOB_MANIFEST", "/no/such/manifest.json", 1);
+  refused(playback, "a managed run");
+  unsetenv("HSTREAM_JOB_MANIFEST");
+  // A parent's number is no reason to refuse: the playback's record is printed under it.
+  setenv("HSTREAM_UI_PARENT_PID", "1", 1);
+  opened(playback, "under a desktop's number");
+  unsetenv("HSTREAM_UI_PARENT_PID");
+
+  // The game: what is saved of its calibration decides.
+  const std::string complete = kCompleteSettings;
+  const auto without = [&](const std::string& text) {
+    std::string settings = complete;
+    const size_t at = settings.find(text);
+    Expect(at != std::string::npos, "the test's settings have: " + text);
+    if (at != std::string::npos)
+      settings.erase(at, text.size());
+    return settings;
+  };
+  const auto replaced = [&](const std::string& text, const std::string& by) {
+    std::string settings = complete;
+    const size_t at = settings.find(text);
+    Expect(at != std::string::npos, "the test's settings have: " + text);
+    if (at != std::string::npos)
+      settings.replace(at, text.size(), by);
+    return settings;
+  };
+  uncalibrated(replaced("status: complete", "status: pending"), "status pending", "a calibration that is pending");
+  uncalibrated(replaced("status: complete", "status: failed"), "status failed", "a calibration that failed");
+  uncalibrated(without("    status: complete\n"), "status none", "a calibration without a status");
+  uncalibrated(
+      "game:\n  videos:\n    left: [a.mp4]\n    right: [b.mp4]\n", "no saved calibration", "no calibration saved");
+  uncalibrated(
+      replaced("  stitching_calibration:\n", "  stitching_calibration: none\n  other:\n"),
+      "no saved calibration",
+      "a calibration that is no map");
+  uncalibrated(without("    invalidation_id: 8829c680-ca2d-4a48-90ac-4c39669a597e\n"), "no owner", "no owner");
+  uncalibrated(
+      replaced("invalidation_id: 8829c680-ca2d-4a48-90ac-4c39669a597e", "invalidation_id: ''"),
+      "no owner",
+      "an empty owner");
+  uncalibrated(complete + "    reframe: {requested: true}\n", "a view edit is pending", "a view edit that is pending");
+  uncalibrated(replaced("    right: [GX010106.MP4]\n", "    right: []\n"), "no saved cameras", "no right camera");
+  uncalibrated(
+      replaced("frame_offsets: {left: 1.062687, right: 0}", "frame_offsets: {left: 1.062687}"),
+      "no saved cameras",
+      "an offset that is not saved");
+  uncalibrated(
+      replaced("    right: [GX010106.MP4]\n", "    right: GX010106.MP4\n"),
+      "no saved cameras",
+      "cameras that are no list");
+  uncalibrated("not: [a, map", "settings that cannot be read", "settings that are no YAML");
+  uncalibrated("- a\n- list\n", "settings that cannot be read", "settings that are no map");
+  for (const char* name : kAlignment) {
+    WriteGame(game, complete);
+    fs::remove(game / "_hockeymon" / name);
+    uncalibrated("(as it is)", "a file of the alignment is missing", std::string("without ") + name);
+  }
+  // No settings, no game, settings that are a link, settings too large to be settings.
+  WriteGame(game, "");
+  uncalibrated("(as it is)", "no saved settings", "a game without settings");
+  fs::remove_all(game);
+  uncalibrated("(as it is)", "no saved settings", "no game");
+  WriteGame(game, "");
+  std::ofstream(games / "elsewhere.yaml") << complete;
+  fs::create_symlink(games / "elsewhere.yaml", game / "_hockeymon" / "config.yaml");
+  uncalibrated("(as it is)", "settings that cannot be read", "settings that are a link");
+  WriteGame(game, complete + "# " + std::string(5 * 1024 * 1024, 'x') + "\n");
+  uncalibrated("(as it is)", "settings that cannot be read", "settings of five megabytes");
+  // The game's root is the application's: the game is looked for under it and nowhere else.
+  fs::remove_all(game);
+  WriteGame(games.parent_path() / "other-root" / "saved", complete);
+  uncalibrated("(as it is)", "no saved settings", "a game that is complete under another root");
+  WriteGame(game, complete);
+  opened(playback, "the complete game again");
+}
+
 // The arithmetic the offsets are read back by is the configurator's own: the statement stands in its
 // source as media/CutFrameOffset.h writes it. A change of the one is then a change of the other.
 void TheConfiguratorsCut(const char* source) {
@@ -771,6 +1081,8 @@ int main(int argc, char** argv) {
   TheSinks();
   TheWindowsOfARenderSink(games, chapters);
   TheCommandBytes();
+  // Last: a launch that goes on changes what a converter's name answers for the rest of the process.
+  TheLaunchTheStartUpOpens(games);
   std::error_code ignored;
   fs::remove_all(root, ignored);
   std::cout << checked << " checks, " << failures << " failed" << std::endl;

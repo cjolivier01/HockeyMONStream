@@ -22,10 +22,28 @@
 // 5. In the program built to capture the configurator's document, a launch that is given the place for the
 //    document goes on (docs/reference-run.md), unless it asks for the game to be configured anew: the
 //    application then cleans the game by its own route. A capture still makes the configuration's own writes.
-// 6. Every other launch is refused by name, before diagnostics, before GStreamer and before a game is
-//    claimed: the application has no graph for AMD yet, and a launch that wrote a game's configuration and
-//    then ended at a refusal would leave the game changed for nothing. Unit 24 opens it.
-// docs/gpu-backend-one-application-plan.md, units 22 and 23.
+// 6. A stitched playback of a saved game into a sink that discards goes on (unit 24): the one launch the
+//    application has a graph for on AMD. The start-up opens a line only where its reading and the
+//    application's are shown to agree on the game, the sources, the sinks and the stage, and where it cannot
+//    show that it refuses:
+//    - every word of the line is one of twelve options a playback may be given, written in a form both
+//      option tables read alike, or such an option's value, which begins with no dash where it is a word
+//      of its own; the game, the sinks and the sources are each named once, because the application's
+//      table takes each as a list and the launcher's as one;
+//    - the launcher's parser reads the line as a stitched playback into `FAKE` alone, with no window;
+//    - the process's environment asks for no calibration and for no managed run;
+//    - the game's saved calibration is complete, read without a lock and without creating anything: its
+//      settings are there and say `complete` under an owner, no view edit is pending, the saved cameras
+//      and the alignment's files are there. A game the application would calibrate first is refused by
+//      name: the one application for AMD does not calibrate yet.
+//    What the start-up cannot see meets the sources' side: what an option or an overlay makes of the
+//    stage, maps that are there and are not the launch's, a game that changes before it is claimed.
+//    Such a launch goes on from here with what the application's graph needs before GStreamer starts:
+//    the one converter serves both saved names, and this build's two graph plugins are on the path.
+// 7. Every other launch is refused by name, before diagnostics, before GStreamer and before a game is
+//    claimed: a launch that wrote a game's configuration and then ended at a refusal would leave the game
+//    changed for nothing.
+// docs/gpu-backend-one-application-plan.md, units 22 to 24.
 #include "src/apps/hstream-cli/ApplicationStartup.h"
 
 #include <glib.h>
@@ -54,16 +72,20 @@
 #include "hstream/src/libs/common/GameStorage.h"
 #include "hstream/src/libs/common/ProcessDiagnostics.h"
 #include "hstream/src/libs/common/StepTiming.h"
+#include "hstream/src/libs/common/UserConfig.h"
 #include "hstream/src/libs/common/utils.h"
 #include "hstream/src/libs/gpu/AmdRuntime.h"
+#include "hstream/src/libs/program/ProgramCalibration.h"
 #include "hstream/src/libs/program/ProgramLaunchConfig.h"
 #include "hstream/src/libs/program/ProgramOutputConfig.h"
+#include "hstream/src/libs/program/VideoConverterAmd.h"
 #include "hstream/src/libs/publication/Publication.h"
 #include "hstream/src/libs/stitching/ConfigureStitchingCore.h"
 #include "hstream/src/libs/stitching/GameConfig.h"
 #include "hstream/src/libs/stitching/LiveStitchingGeneration.h"
 #include "hstream/src/libs/stitching/StitchFrameTimeOverride.h"
 #include "hstream/src/libs/stitching/StitchingReframe.h"
+#include "hstream/src/libs/stitching/TransactionState.h"
 #include "src/apps/hstream-cli/AmdPipelineOptions.h"
 #include "src/apps/hstream-cli/InputPoll.h"
 #include "src/apps/hstream-cli/PipelineRuntimeEnvironment.h"
@@ -237,6 +259,191 @@ int CleanUp(char* argv[], absl::StatusOr<hm::program::AmdPipelineOptions> option
   return result;
 }
 
+// ---- The launch the application plays on AMD (unit 24) ----
+
+// The options a stitched playback may be given, by their long names: the eleven that take a value, which
+// both option tables take one for, and the stage's flag. `--options` and `--cfg-file` aside, the two tables
+// give no option of these a different kind; the three the application takes as a list are counted below.
+constexpr const char* kPlaybackValues[] = {
+    "game-id",
+    "enable-sources",
+    "enable-sinks",
+    "start-time",
+    "time-limit",
+    "clip-end-time",
+    "options",
+    "settings-overlay",
+    "output-label",
+    "label",
+    "stitch-rotate-degrees"};
+constexpr char kPlaybackStage[] = "stitching-calibration-only";
+
+// Whether every word of the line is one of those options or the value of one, in a form both readers take
+// alike: `--name=value`, `--name value`, the stage's flag bare, `-g`, `-s` or `-t` before its value, and
+// `-t=value`, which both readers rewrite alike. Anything else is no such line: another option, a group of
+// letters, a letter with its value attached, a word that stands alone, and `--`, which ends the options.
+// A value that stands as a word of its own does not begin with a dash: both tables would take such a word
+// for the value, but a line that holds an option's word in a value's place is not one to open on that
+// (`--label --force-reconfigure`); a value that begins with one is written `--name=value`.
+// The game, the sinks and the sources may each be named once.
+bool IsAPlaybackLine(int argc, char* argv[]) {
+  int games = 0, sinks = 0, sources = 0;
+  for (int index = 1; index < argc; ++index) {
+    const std::string_view word = argv[index];
+    std::string_view name;
+    bool has_value = false;
+    if (word.substr(0, 2) == "--") {
+      name = word.substr(2, word.find('=') == std::string_view::npos ? word.npos : word.find('=') - 2);
+      has_value = word.find('=') != std::string_view::npos;
+      if (name == kPlaybackStage) {
+        if (has_value)
+          return false;
+        continue;
+      }
+      bool known = false;
+      for (const char* value : kPlaybackValues)
+        known = known || name == value;
+      if (!known)
+        return false;
+    } else if (word == "-g") {
+      name = "game-id";
+    } else if (word == "-s") {
+      name = "start-time";
+    } else if (word == "-t") {
+      name = "time-limit";
+    } else if (word.substr(0, 3) == "-t=") {
+      name = "time-limit";
+      has_value = true;
+    } else {
+      return false;
+    }
+    games += name == "game-id";
+    sinks += name == "enable-sinks";
+    sources += name == "enable-sources";
+    // The next word is the option's value.
+    if (!has_value && (++index >= argc || argv[index][0] == '-'))
+      return false;
+  }
+  return games == 1 && sinks == 1 && sources <= 1;
+}
+
+// Why the saved stitching calibration of a game is not complete, or nothing where it is: the saved state
+// as the desktop reads it for its calibration editors (one bounded file, no lock, nothing created), judged
+// as the AMD launcher judges it before it chooses a launch's stages.
+std::optional<std::string> IncompleteCalibration(const std::string& game_id) {
+  // The game's directory as the application will name it, without the first run's preferences.
+  YAML::Node account(YAML::NodeType::Map);
+  if (const auto snapshot = hm::user_config::load_snapshot(); snapshot.ok())
+    account = snapshot->values;
+  const auto root = hm::user_config::game_root(account);
+  const std::filesystem::path game = (root.ok() ? *root : std::filesystem::path("/games")) / game_id;
+  const std::filesystem::path settings = hm::game_storage::StatePath(game, "config.yaml");
+  std::error_code ignored;
+  if (!std::filesystem::exists(std::filesystem::symlink_status(settings, ignored)))
+    return "no saved settings";
+  const auto text = hm::stitching::read_bounded_regular_file_no_follow(settings, 4 * 1024 * 1024, "game settings");
+  if (!text.ok())
+    return "settings that cannot be read";
+  try {
+    const YAML::Node saved = YAML::Load(*text);
+    if (!saved.IsMap())
+      return "settings that cannot be read";
+    const YAML::Node ui = saved["hstream_ui"];
+    const YAML::Node calibration =
+        ui.IsDefined() && ui.IsMap() ? ui["stitching_calibration"] : YAML::Node(YAML::NodeType::Undefined);
+    if (!calibration.IsDefined() || !calibration.IsMap())
+      return "no saved calibration";
+    const YAML::Node status = calibration["status"];
+    const std::string state = status.IsDefined() && status.IsScalar() ? status.as<std::string>() : std::string();
+    if (state != "complete")
+      return "status " + (state.empty() ? std::string("none") : state);
+    const YAML::Node owner = calibration["invalidation_id"];
+    hm::program::ProgramCalibrationRequest request;
+    request.invalidation_id = owner.IsDefined() && owner.IsScalar() ? owner.as<std::string>() : std::string();
+    if (request.invalidation_id->empty() || !hm::program::ValidateProgramCalibrationSelection(saved, request).ok())
+      return "no owner";
+    if (hm::stitching::HasStitchingReframeIntent(saved))
+      return "a view edit is pending";
+    const auto inputs = hm::program::InspectSavedProgramCalibrationInputs(game, saved);
+    if (!inputs.ok() || !inputs->has_sources)
+      return "no saved cameras";
+    if (!inputs->has_alignment)
+      return "a file of the alignment is missing";
+  } catch (const std::exception&) {
+    return "settings that cannot be read";
+  }
+  return std::nullopt;
+}
+
+// What the start-up makes of a launch that may be a stitched playback: nothing where the line is none, so
+// that it is refused as any other launch is; else the words it is refused with, which are empty where it
+// goes on.
+std::optional<std::string> StitchedPlayback(
+    int argc,
+    char* argv[],
+    const absl::StatusOr<hm::program::AmdPipelineOptions>& read) {
+  if (!IsAPlaybackLine(argc, argv) || !read.ok())
+    return std::nullopt;
+  const hm::program::AmdPipelineOptions& launch = *read;
+  // The launcher's reading: a stitched playback into the sink that discards, alone, with no window.
+  if (!launch.calibration_only || launch.sinks != std::set<std::string>{"FAKE"} || launch.calibration_with_mask ||
+      launch.force_reconfigure || launch.materialize_selected_frames || launch.player_scan_output ||
+      launch.player_scan_reference || launch.player_scan_playback_start || launch.player_scan_interval_ms ||
+      launch.player_scan_frame_count || launch.benchmark_stitching || launch.benchmark_detection ||
+      launch.require_telemetry_replay || launch.window || !launch.preview_windows.empty() ||
+      !launch.preview_active.empty() || launch.show_scale || launch.realtime || launch.progress_ui ||
+      !launch.applications.empty() || launch.saved_stitch_time || launch.expected_invalidation)
+    return std::nullopt;
+  // The environment: a calibration that a supervisor left pending is completed by the configurator, and a
+  // managed run publishes what it wrote. Neither is this launch.
+  const char* pending = std::getenv("HSTREAM_CALIBRATION_PENDING");
+  if ((pending && std::strcmp(pending, "0") != 0) || std::getenv("HSTREAM_JOB_MANIFEST"))
+    return std::nullopt;
+  if (const auto incomplete = IncompleteCalibration(launch.game))
+    return "calibrating: the saved stitching calibration of " + launch.game + " is not complete (" + *incomplete + ")";
+  return std::string();
+}
+
+// The directory of this build's GStreamer plugins, as the AMD launcher finds it (program/AmdGraphPlugins):
+// the program's runfiles where it has a tree of its own, else the output tree it stands in. Nothing for a
+// program that stands elsewhere.
+std::optional<std::filesystem::path> BuildPlugins() {
+  std::error_code error;
+  const auto program = std::filesystem::canonical("/proc/self/exe", error);
+  if (error)
+    return std::nullopt;
+  const std::filesystem::path runfiles(program.string() + ".runfiles/_main/src/gst-plugins");
+  if (std::filesystem::is_directory(runfiles, error))
+    return runfiles;
+  const auto package = program.parent_path();
+  const auto sources = package.parent_path().parent_path();
+  if (package.filename() != "hstream-cli" || package.parent_path().filename() != "apps" || sources.filename() != "src")
+    return std::nullopt;
+  return sources / "gst-plugins";
+}
+
+// What a launch that goes on to a graph needs before GStreamer starts. The application asks whether its
+// converter's factory is registered before it makes its sources, so the converter the build has serves
+// both saved names from here, and the two plugins the graph is made with (the camera converter's and the
+// stitcher's) are put first on the plugin path GStreamer reads: the versioned variable where the process
+// has one, which the private runtime's selection sets, else the plain one. The sources' side then checks
+// that the factories it uses are these files' own.
+void PrepareTheGraphsPlugins() {
+  hm::deepstream::UseOneVideoConverter();
+  const auto plugins = BuildPlugins();
+  if (!plugins)
+    return;
+  const char* variable = std::getenv("GST_PLUGIN_PATH_1_0") ? "GST_PLUGIN_PATH_1_0" : "GST_PLUGIN_PATH";
+  const char* current = std::getenv(variable);
+  std::string path = current ? current : "";
+  for (const char* directory : {"gst-videoprep", "gst-dsxvideoconvert/hip"}) {
+    const std::string entry = (*plugins / directory).string();
+    if ((":" + path + ":").find(":" + entry + ":") == std::string::npos)
+      path = entry + (path.empty() ? "" : ":" + path);
+  }
+  ::setenv(variable, path.c_str(), 1);
+}
+
 // `--time-limit` as the AMD command line gives it: seconds, or hours, minutes and seconds.
 uint64_t time_limit_ns = 0;
 
@@ -313,6 +520,15 @@ std::optional<int> hm::application::StartUp(int argc, char* argv[]) {
     } else if (Captures() && !ForcesReconfiguration(argc, argv)) {
       // A capture goes on, but not one that would have the application clean the game first.
       return std::nullopt;
+    } else if (const auto playback = StitchedPlayback(argc, argv, options)) {
+      // A stitched playback of a saved game into a sink that discards: it goes on, or is refused for the
+      // calibration the application would have to make first.
+      if (playback->empty()) {
+        PrepareTheGraphsPlugins();
+        return std::nullopt;
+      }
+      amd::SayUnsupported("hm::application::StartUp", playback->c_str());
+      return amd::kRefusedLaunch;
     }
   }
   std::string asked;

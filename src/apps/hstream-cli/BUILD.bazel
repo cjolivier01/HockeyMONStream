@@ -619,7 +619,9 @@ HSTREAM_AMD_SIDES_DEPS = [
     "//src/libs/media:cut_frame_offset",
     "//src/libs/media:mp4_video_track",
     "//src/libs/program:amd_graph_plugins",
+    "//src/libs/program:calibration",
     "//src/libs/program:va_stereo_source_element",
+    "//src/libs/program:video_converter_amd",
 ]
 
 # The plugins a graph of the one application is made with, which a program finds beside itself: the
@@ -715,8 +717,8 @@ py_test(
     name = "one_application_launch_test",
     size = "medium",
     srcs = ["amd_sides/OneApplicationLaunchTest.py"],
-    args = ["$(location :hstream-cli-one)", "$(location :configurator_guard_one)"],
-    data = [":hstream-cli-one", ":configurator_guard_one"],
+    args = ["$(location :hstream-cli-one)", "$(location :configurator_guard_one)", "$(location :hstream-cli)"],
+    data = [":hstream-cli-one", ":configurator_guard_one", ":hstream-cli"],
     main = "amd_sides/OneApplicationLaunchTest.py",
     tags = ["amd-only"],
     target_compatible_with = AMD_ONLY,
