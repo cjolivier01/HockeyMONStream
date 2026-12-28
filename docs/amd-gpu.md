@@ -1582,7 +1582,28 @@ resolves the launch's settings as the launcher would, without writing
 anything, and refuses a line whose rotation is not the one the game's saved
 output is of, by the output's name and by the configurator's record
 (`turning the stitched output: ...`), and a line whose settings do not
-resolve.
+resolve, which a line on an account whose settings cannot be read is.
+
+A playback line, this one or Program's, names no setting the stitching's
+calibration is made from, from [unit
+25](gpu-backend-one-application-plan.md#unit-25-a-setting-of-the-calibration)
+on. An option or an overlay that names a key under `stitching`, `hstream_ui`
+or `pipeline.hmstitcher`, or `game.videos`, `game.stitching`,
+`video_in.projection` or `video_in.rotate_degrees`, ends the launch with
+status 78 before the game is claimed (`calibrating: the launch's options or
+overlay name KEY, ...`). With such a key the application's configurator, as
+on NVIDIA, can replace the game's selected-frame plan, publish the game as
+pending or delete its calibration's files, and the one application does not
+calibrate on AMD yet. What a playback reads among them stays open:
+`stitching.blend_mode` and `stitching.blend_feather_fraction`,
+`stitching.use_cuda_pano_n`, `stitching.canvas_renderer`, the stitched
+output's rotation, and the stitcher's `gpu-id` and `num-output-buffers`. Two
+games are refused by what their saved state holds: one whose settings keep
+a rotation that was authorized during Play and never finished (`finishing a
+rotation of the stitched output: ...`), and one whose saved maps are of
+another canvas width than the launch's settings ask for, which an account's
+settings can name (`calibrating: the AMD launcher would calibrate GAME
+before it plays its stitched panorama (...)`).
 
 The saved configuration's converter name is served by the build's one
 converter: a game or a baseline that says `nvvideoconvert` plays through
@@ -1646,12 +1667,16 @@ without calibrating first, and decides that before the game is claimed, from a
 reading of the launch that writes nothing. Every other Program launch is
 refused by what it asks for: a game the launcher would calibrate first, a
 replay of a recording's detections or tracks, what the launcher's admission
-refuses, a scoreboard whose corners nobody has chosen, and four things the
-launcher's shared graph plays and the one application has not been shown to
-play yet (a camera framed by the rink map, the diagnostic drawings, a detector
-that passes frames by, a turned stitched output). A game that the
-configurator's own check finds stale ends as in a stitched playback, with no
-detector prepared.
+refuses, a scoreboard whose corners nobody has chosen, a scoreboard in use
+(the board's own camera, a reading layout, saved corners at which the board
+is drawn), a size that the launcher's layers and the resolved settings give
+two ways, a setting of the calibration named on the line (as for the
+stitched playback, above), and four things the launcher's shared graph
+plays and the one application has not been shown to play yet (a camera
+framed by the rink map, the diagnostic drawings, a detector that passes
+frames by, a turned stitched output). A game that the configurator's own
+check finds stale ends as in a stitched playback, with no detector
+prepared.
 
 What differs from the launcher's Program into `FAKE`, and is kept:
 
@@ -1659,7 +1684,11 @@ What differs from the launcher's Program into `FAKE`, and is kept:
   output converts each picture and reads the sound, so the two programs' rates
   into `FAKE` are not one measure.
 - Program's size is the configurator's fitted inside the launcher's Program
-  box, 3840 by 2160 as shipped.
+  box, 3840 by 2160 as shipped. The box is the launcher's: a number of
+  `video_out.output_width` or `output_height` stands in for the configured
+  one where a layer above it gives one, and one of the two alone takes the
+  other from the configured shape. A line on which the launcher's layers
+  and the resolved settings give two boxes is refused.
 - The stitcher's pool and workspace are the memory profile's, as in the
   stitched playback above. On a card of at most 8 GiB that is one output
   buffer where the launcher has two, and Program is slower for it: twenty
@@ -1675,7 +1704,11 @@ What differs from the launcher's Program into `FAKE`, and is kept:
   status 0: on the RX 9060 XT the reference minute gave 92,911 detections
   where the same compiled detector gives 205,821. The launcher runs such a
   launch. The one application refuses it before it compiles, with the
-  directory.
+  directory. It also refuses a `MIOPEN_CUSTOM_CACHE_DIR` that holds a `~`:
+  MIOpen reads each `~` of the name as the home, so the directory it keeps
+  its kernels in is not the one that was looked at.
+- A detector that passes frames by is refused: the section's interval at the
+  start-up, the inference file's own at model preparation.
 - The one application's detector has an entry of its own in the model cache,
   so its first launch on a host compiles once (102 s on the RX 9060 XT, 44 s
   on the 780M) and a later one loads its entry (about six seconds and three).
