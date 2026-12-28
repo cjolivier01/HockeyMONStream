@@ -330,8 +330,9 @@ class GameConfigLock final {
 
   static absl::StatusOr<std::unique_ptr<GameConfigLock>> Acquire(const std::filesystem::path& game_dir);
 
-  // Returns Unavailable instead of waiting when another config transaction is active. With `asking`, a request that
-  // is refused because its lock is held, the game's admission or the configuration's, is made again as it says.
+  // Returns Unavailable instead of waiting when another config transaction is active. With `asking`, the request
+  // for the game's exclusive admission and the one for the configuration's lock are each made again as it says
+  // while that lock is held. An advisory read asks for its shared admission once, whatever `asking` is.
   static absl::StatusOr<std::unique_ptr<GameConfigLock>> TryAcquire(
       const std::filesystem::path& game_dir,
       bool advisory_read = false,

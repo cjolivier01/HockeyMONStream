@@ -13,8 +13,11 @@
 #include <cmath>
 #include <cstdarg>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
+#include <functional>
 #include <iostream>
+#include <optional>
 #include <random>
 #include <string>
 #include <thread>
@@ -88,6 +91,17 @@ void made_delay() {
     delayed_calls.fetch_add(1, std::memory_order_relaxed);
     std::this_thread::sleep_for(std::chrono::milliseconds(delay));
   }
+}
+// What a case does once, when the thread `delayed` next opens a file by this name relative to a directory: a point of
+// the load that no refusal marks. The case owns what is run and takes it back before it ends.
+const std::function<void()>* at_next_open = nullptr;
+const char* at_next_open_name = "";
+void opening(const char* path) {
+  if (std::this_thread::get_id() != delayed || !at_next_open || !path || std::strcmp(path, at_next_open_name) != 0)
+    return;
+  const auto* run = at_next_open;
+  at_next_open = nullptr;
+  (*run)();
 }
 
 // A holder of the game's shared admission that comes and goes, as the pipeline's look at the game's operation
@@ -233,6 +247,7 @@ extern "C" int openat(int directory, const char* path, int flags, ...) {
     mode = va_arg(arguments, mode_t);
     va_end(arguments);
   }
+  opening(path);
   made_delay();
   return static_cast<int>(::syscall(SYS_openat, directory, path, flags, mode));
 }
@@ -517,6 +532,111 @@ int main(int argc, char** argv) {
       ok &= expect(
           waited >= bound && waited < bound + std::chrono::milliseconds(400),
           "The bound must count the time refused at every lock of one check together");
+    }
+    // Three rules by which the time could be counted otherwise, each with a case that only the rule in force passes.
+    // In the last two the holders are moved from the check's own thread, at a refusal or at a file call of the check,
+    // so that no other thread's clock decides the answer.
+    {
+      // The patience is the time spent refused, not the time since the load began. Each open, openat and flock call
+      // of the check lasts 30 ms longer here, so the check has spent more than its whole patience on its own calls
+      // when it first meets a held lock, the rink transactions', which is let go at that first refusal. The check
+      // must go on and answer that no map is saved. A clock that ran from the load's start would end it there with
+      // that lock's answer.
+      HeldLock holder(game, ".hstream-rink.lock");
+      ok &= expect(holder.holding(), "The rink transactions' lock must be held");
+      const auto patience = std::chrono::milliseconds(350);
+      int refusals = 0;
+      Clock::duration own{};
+      made_delay_ms = 30;
+      const auto started = Clock::now();
+      const auto answer = rink::LoadPlaybackRinkMapWhenFree(game, patience, [&] {
+        if (refusals++ == 0)
+          own = Clock::now() - started;
+        holder.LetGo();
+        return false;
+      });
+      made_delay_ms = 0;
+      ok &= expect(
+          refusals >= 1 && own >= patience,
+          "The check's own file calls must have lasted longer than its patience before a lock refused it");
+      ok &= expect(
+          absl::IsFailedPrecondition(answer.status()) && said(answer, no_map),
+          "A check's own file calls must not count against its patience");
+    }
+    {
+      // One patience for both rounds of the load. The check asks for the admission twice. A holder keeps it until the
+      // first request has been refused for half the patience, and has it again when the check comes back for it: it
+      // takes it when the check next opens the admission's lock file, which is for its second request, and keeps it
+      // until that request has been refused for three quarters of the patience. Each wait alone is shorter than the
+      // patience and the two together are longer, so the check must end refused at its second request. With a
+      // patience of its own for the second round it would be let in.
+      HeldLock holder(game, ".game-operation.lock");
+      ok &= expect(holder.holding(), "The game's admission must be held for the check's first request");
+      std::optional<HeldLock> returned;
+      const std::function<void()> come_back = [&] { returned.emplace(game, ".game-operation.lock"); };
+      const auto patience = std::chrono::milliseconds(1000);
+      Clock::time_point first, second;
+      int first_refusals = 0, second_refusals = 0;
+      const auto answer = rink::LoadPlaybackRinkMapWhenFree(game, patience, [&] {
+        const auto now = Clock::now();
+        if (!returned) {
+          if (first_refusals++ == 0)
+            first = now;
+          if (holder.holding() && now - first >= patience / 2) {
+            holder.LetGo();
+            at_next_open_name = ".game-operation.lock";
+            at_next_open = &come_back;
+          }
+        } else {
+          if (second_refusals++ == 0)
+            second = now;
+          if (now - second >= patience * 3 / 4)
+            returned->LetGo();
+        }
+        return false;
+      });
+      at_next_open = nullptr;
+      ok &= expect(
+          returned && second_refusals >= 1,
+          "The holder of the admission must have come back for the check's second request");
+      ok &= expect(
+          absl::IsUnavailable(answer.status()) && said(answer, busy),
+          "The time refused at a check's first request for the admission must count against its second");
+    }
+    {
+      // One patience for the calibration's artifact lock and the requests after it. The artifact lock is held until
+      // it has refused the check for half the patience, and the configuration's lock, which the check asks for after
+      // it, until it has refused the check for three quarters. The check must end at the configuration's lock with
+      // that lock's answer. A count that began again once the artifact lock was given would let it in.
+      HeldLock artifact(game, ".hstream-stitch.lock");
+      HeldLock config(game, ".hstream-config.lock");
+      ok &= expect(
+          artifact.holding() && config.holding(),
+          "The calibration's artifact lock and the configuration's lock must be held");
+      const auto patience = std::chrono::milliseconds(1000);
+      Clock::time_point first, second;
+      int artifact_refusals = 0, config_refusals = 0;
+      const auto answer = rink::LoadPlaybackRinkMapWhenFree(game, patience, [&] {
+        const auto now = Clock::now();
+        if (artifact.holding()) {
+          if (artifact_refusals++ == 0)
+            first = now;
+          if (now - first >= patience / 2)
+            artifact.LetGo();
+        } else {
+          if (config_refusals++ == 0)
+            second = now;
+          if (now - second >= patience * 3 / 4)
+            config.LetGo();
+        }
+        return false;
+      });
+      ok &= expect(
+          artifact_refusals >= 1 && config_refusals >= 1,
+          "The calibration's artifact lock and then the configuration's must have refused the check");
+      ok &= expect(
+          absl::IsUnavailable(answer.status()) && said(answer, "Game config is being updated"),
+          "The time refused at the calibration's artifact lock must count against the requests after it");
     }
     std::error_code ignored;
     fs::remove_all(game, ignored);

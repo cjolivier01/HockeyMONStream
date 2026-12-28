@@ -254,8 +254,8 @@ bool AskAgain(Asking* asking, std::chrono::steady_clock::time_point* since) {
   if ((asking->cancelled && asking->cancelled()) || asking->refused >= asking->patience)
     return false;
   // Short against a look at the game's operation record, which holds the
-  // shared admission for a millisecond on a local disk and for a tenth of a
-  // second on a slow file server, and long enough not to load that server.
+  // shared admission for the length of a few file calls, and long enough not
+  // to load a file server on which those calls are slow.
   std::this_thread::sleep_for(std::chrono::milliseconds(5));
   spend();
   return true;

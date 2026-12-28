@@ -275,8 +275,8 @@ absl::Status PlayTrackerPriv::PostCapsInit(DSCustom_CreateParams* params) {
     // of the game operation library of its own, so the pipeline's look at the operation record, which holds the shared
     // admission for a moment every 0.4 s while a stage's loop runs, refuses it like any other holder, where the caps
     // are set then, as when a seek recreates the pipeline. A refusal here ends the launch, so each lock request of the
-    // check is asked again at the lock, for two seconds of refusals in all: a look is over in milliseconds, or in a
-    // tenth of a second where the file server is slow, and a holder that stays is still reported.
+    // check is asked again at the lock, for two seconds of refusals in all: a look holds the admission for the
+    // length of a few file calls, and a holder that stays is still reported.
     auto prepared = rink_camera_game_directory_.empty()
         ? absl::StatusOr<std::shared_ptr<const hm::stitching::PlaybackRinkMap>>(
               absl::FailedPreconditionError("Program game directory is unavailable"))

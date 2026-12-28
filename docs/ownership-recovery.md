@@ -125,10 +125,10 @@ to make the look and could not be in both.
 
 Of the admissions a plugin asks for without waiting, the play tracker's check
 of its rink map is the one whose refusal can end a run. It asks again when it
-is refused. Where a look can meet it, and what the asking again does and does
-not do about that, is analysed at the end of this document. The watch stays
-within the loop's span so that the pause for the models and the teardown, where
-nothing looked before, get no look.
+is refused. Where a look can meet it, and what the asking again does about
+that, is analysed at the end of this document. The watch stays within the
+loop's span so that the pause for the models and the teardown, where nothing
+looked before, get no look.
 
 The thread exists only while the program's copy of the library has an
 authorization to watch, one registered through it or one that the process
@@ -179,12 +179,16 @@ round trips. A probe ran the real check against a stand-in for the look, with a
 delay added to the check's `open`, `openat` and `flock` calls: a load makes 39
 of them, eight before its first request for the admission. Of sixty askings of
 two seconds each, the form that began the load again was refused to the end in
-1 with 25 ms added to each of those calls, and in 37 with 40 ms. The form that
-asks again at the lock was refused to the end in none, with either. The look in
-those runs is a stand-in with a round trip of 25 ms, and the delays were made,
-not met. The loop's timer's look refused the earlier form in the same way where
-the loop's thread was free, so that failure did not come with the watch. A
-holder that stays for two seconds of refusals still ends the launch.
+37 with 40 ms added to each of those calls. With 25 ms it was refused to the
+end in one, and that was the first asking of its run, which is of another load:
+on a game just made the recoveries write their markers, and that load makes 50
+of those calls where a later one makes 39. Of the 59 askings after it, none was
+refused to the end. The form that asks again at the lock was refused to the end
+in none, with either. The look in those runs is a stand-in with a round trip of
+25 ms, and the delays were made, not met. The loop's timer's look refused the
+earlier form in the same way where the loop's thread was free, so that failure
+did not come with the watch. A holder that stays for two seconds of refusals
+still ends the launch.
 
 **When the caps are set.** The pause for the models, in which nothing looks,
 waits for the play tracker's caps only in the first graph of a stage that
