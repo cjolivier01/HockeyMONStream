@@ -57,6 +57,28 @@ void TestMade() {
   gst_object_ref_sink(element);
   Expect(VaStereoSourceElement::Is(element) && GST_IS_BIN(element), "the element is a bin of its own type");
   Expect(std::string(GST_ELEMENT_NAME(element)) == "multi_src_bin", "the element's name");
+  // What it was made from can be asked, value for value.
+  const VaStereoSourceSettings given = Settings();
+  const VaStereoSourceSettings* kept = VaStereoSourceElement::Settings(element);
+  Expect(kept != nullptr, "the element says what it was made from");
+  if (kept) {
+    for (size_t camera = 0; camera < 2; ++camera) {
+      const auto& mine = given.cameras[camera];
+      const auto& its = kept->cameras[camera];
+      Expect(
+          its.chapters == mine.chapters && its.codec == mine.codec && its.display_width == mine.display_width &&
+              its.display_height == mine.display_height && its.fps_n == mine.fps_n && its.fps_d == mine.fps_d &&
+              its.correction.horizontal == mine.correction.horizontal &&
+              its.correction.vertical == mine.correction.vertical,
+          "camera " + std::to_string(camera) + " as given");
+    }
+    Expect(
+        kept->gpu_id == given.gpu_id && kept->decoded_format == given.decoded_format &&
+            kept->queued_pairs == given.queued_pairs && kept->reader_pool_frames == given.reader_pool_frames &&
+            kept->operation_timeout == given.operation_timeout && kept->cancellation_poll == given.cancellation_poll &&
+            !kept->pairs_out,
+        "the device, the format, the queue, the pool and the waits as given, and no count asked for");
+  }
   GstPad* out = gst_element_get_static_pad(element, "src");
   Expect(out && GST_PAD_DIRECTION(out) == GST_PAD_SRC && GST_IS_GHOST_PAD(out), "the element has a source pad");
   if (out)
@@ -152,6 +174,9 @@ void TestOtherElements() {
   uint64_t pairs = 7;
   Expect(!VaStereoSourceElement::Is(other) && !VaStereoSourceElement::Is(nullptr), "another bin is no stereo source");
   Expect(!VaStereoSourceElement::Mux(other) && !VaStereoSourceElement::Mux(nullptr), "another bin has no mux to give");
+  Expect(
+      !VaStereoSourceElement::Settings(other) && !VaStereoSourceElement::Settings(nullptr),
+      "another bin was made from nothing a stereo source is made from");
   Expect(absl::IsInvalidArgument(VaStereoSourceElement::Position(other, 0, {0, 0})), "another bin is not positioned");
   Expect(absl::IsInvalidArgument(VaStereoSourceElement::BoundPairs(other, 1)), "another bin is not bounded");
   Expect(absl::IsInvalidArgument(VaStereoSourceElement::BoundPairs(nullptr, 1)), "nothing is not bounded");

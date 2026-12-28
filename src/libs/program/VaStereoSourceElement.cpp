@@ -129,8 +129,8 @@ absl::Status Play(Source& source) {
       return room.status();
     if (!*room)
       continue;
-    // The recording's end is looked for before a pair is pushed: the push that finds no pair queues the
-    // end with it, and the end waits for the pairs before it (below).
+    // The recording's end is looked for before a pair is pushed: a push that finds no pair queues the end
+    // with it, and the end waits for the pairs before it (below the loop).
     const auto following = (*reader)->Peek();
     if (!following.ok())
       return following.status();
@@ -147,12 +147,12 @@ absl::Status Play(Source& source) {
     const auto next = pump.PushNext(**reader, &timing);
     if (!next.ok())
       return next.status();
+    // The look keeps the pair it found, and the push reads that pair or fails (VaStereoVideo::Read); only
+    // this thread reads, and only this thread ends the chain while it is at work. A push that found no
+    // pair here would have queued the end ahead of the wait below, so it is a failure and no end.
+    if (!*next)
+      return absl::InternalError("The cameras gave no pair after the look that found one");
     std::lock_guard lock(source.mutex);
-    if (!*next) {
-      // No pair after a look that found one: the chain has queued the end.
-      source.ended = true;
-      return absl::OkStatus();
-    }
     ++source.pairs;
     source.changed.notify_all();
   }
@@ -329,6 +329,11 @@ absl::StatusOr<GstElement*> VaStereoSourceElement::Create(const VaStereoSourceSe
 
 bool VaStereoSourceElement::Is(GstElement* element) {
   return element && Of(element);
+}
+
+const VaStereoSourceSettings* VaStereoSourceElement::Settings(GstElement* element) {
+  const auto* source = element ? Of(element) : nullptr;
+  return source ? &source->settings : nullptr;
 }
 
 GstElement* VaStereoSourceElement::Mux(GstElement* element) {

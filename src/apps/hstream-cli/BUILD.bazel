@@ -609,6 +609,7 @@ HSTREAM_AMD_SIDES_DEPS = [
     "//src/libs/program:amd_program_settings",
     "//src/libs/program:launch_config",
     "//src/libs/program:output_config",
+    "//src/libs/program:runner",
     "//src/libs/stitching:game_config",
     "//src/libs/stitching:live_stitching_generation",
 ] + [
@@ -699,11 +700,13 @@ cc_test(
 )
 
 # How an AMD side reads the launch's resolved document, and what model preparation makes of one: with
-# contexts whose configurator has loaded the baseline and a game of the test's. No launch and no GPU.
+# contexts whose configurator has loaded the baseline and a game of the test's, and with the
+# application's parsers of a source's, a sink's and the stitcher's section. No launch and no GPU.
 cc_test(
     name = "amd_resolved_document_test",
     size = "small",
-    srcs = ["amd_sides/ResolvedDocumentTest.cpp", "configurator.cpp"] + HSTREAM_AMD_SIDES_TEST_SRCS,
+    srcs = ["amd_sides/ResolvedDocumentTest.cpp", "configurator.cpp", "deepstream_app_config_parser_yaml.cpp"] +
+           HSTREAM_AMD_SIDES_TEST_SRCS,
     copts = HSTREAM_CLI_COPTS,
     data = ["//configs:baseline.yaml"],
     tags = ["amd-only"],
@@ -738,7 +741,7 @@ cc_test(
     srcs = ["amd_sides/PlayingSidesTest.cpp", "configurator.cpp"] + HSTREAM_AMD_SIDES_TEST_SRCS,
     args = ["$(location configurator.cpp)"],
     copts = HSTREAM_CLI_COPTS,
-    data = ["configurator.cpp", "//configs:baseline.yaml"],
+    data = ["configurator.cpp", "//configs:baseline.yaml", "//configs:ds_hockey_app_config.yaml"],
     tags = ["amd-only"],
     target_compatible_with = AMD_ONLY,
     deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS + [

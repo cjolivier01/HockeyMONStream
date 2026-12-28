@@ -57,4 +57,11 @@ namespace hm::application::amd {
 // ResolvedDocument is. (docs/gpu-backend-one-application-plan.md, unit 24.)
 HmApp* ContextOf(const void* member);
 
+// Whether the stage the application is on has ended well as far as its contexts say: none of them holds a
+// result other than 0 (`_AppCtx::return_value`, which the application sets where a pipeline fails and
+// reads for its exit status). True where the application has no preview object and where the stage has
+// no context: nothing there says that a run failed. Asked when a pipeline is destroyed, which the
+// application does on the stage's own thread while the stage is still the one it is on.
+bool StageEndedWell();
+
 } // namespace hm::application::amd

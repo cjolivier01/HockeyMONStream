@@ -20,6 +20,7 @@
 #include "hstream/src/apps/apps-common/deepstream_dsfieldmask.h"
 #include "src/apps/hstream-cli/amd_sides/FakeSinks.h"
 #include "src/apps/hstream-cli/amd_sides/Refusal.h"
+#include "src/apps/hstream-cli/amd_sides/ResolvedDocument.h"
 #include "src/apps/hstream-cli/amd_sides/RunRecord.h"
 
 using hm::application::amd::SayUnsupported;
@@ -41,8 +42,10 @@ gboolean render_playback_realtime() {
 void prefer_render_sink_for_window(gint64) {}
 
 void destroy_sink_bin(void) {
-  // The pipeline has stopped: a run whose end reached the sinks says its last record, once.
-  hm::application::amd::run::SayComplete();
+  // The pipeline has stopped: a run whose end reached the sinks says its last record, once, where the
+  // stage has not failed. The application stops a failed stage's sources as it stops any other's
+  // (stop_pipeline_gracefully), and their end can come out before the pipeline is down.
+  hm::application::amd::run::SayComplete(hm::application::amd::StageEndedWell());
 }
 
 gboolean create_demux_sink_bin(guint, NvDsSinkSubBinConfig*, NvDsSinkBin*, guint) {

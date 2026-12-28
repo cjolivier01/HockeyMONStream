@@ -19,12 +19,16 @@
 
 #include <gst/gst.h>
 
+#include "hstream/src/apps/apps-common/deepstream_config_yaml.h"
 #include "src/apps/hstream-cli/ApplicationPreview.h"
 #include "src/apps/hstream-cli/ModelPreparation.h"
 #include "src/apps/hstream-cli/PlayerFrameScan.h"
 #include "src/apps/hstream-cli/amd_sides/ModelSteps.h"
 #include "src/apps/hstream-cli/amd_sides/ResolvedDocument.h"
 #include "src/apps/hstream-cli/deepstream_app.h"
+
+// The application's parser of the stitcher's section, which no header declares.
+gboolean parse_hmstitcher_yaml(HmStitcherConfig* config, const YAML::Node& yaml_node, const std::string& config_dir);
 
 namespace {
 namespace fs = std::filesystem;
@@ -301,6 +305,53 @@ void TheSteps() {
   Expect(
       absl::IsInvalidArgument(status) && status.message() == "pipeline.sink0.gpu-id names no device",
       "a device that is no number: " + status.ToString());
+  // A section that names no device, by no key or by a null, is on device 0, as the application's parsers
+  // read it: it fits a launch on device 0 and no other.
+  Expect(
+      models::OneDevice(YAML::Load("sink0: {enable: 1, gpu-id: ~}\nstreammux: {}\nhmstitcher: {enable: 1}\n"), 0).ok(),
+      "sections that name no device are on device 0");
+  status = models::OneDevice(YAML::Load("sink0: {enable: 1, gpu-id: ~}\n"), 1);
+  Expect(
+      absl::IsInvalidArgument(status) &&
+          status.message().find("pipeline.sink0.gpu-id is 0 and runtime.amd.gpu_id is 1") != std::string_view::npos,
+      "a null device is device 0: " + status.ToString());
+  status = models::OneDevice(YAML::Load("streammux: {}\n"), 1);
+  Expect(
+      absl::IsInvalidArgument(status) &&
+          status.message().find("pipeline.streammux.gpu-id is 0 and runtime.amd.gpu_id is 1") != std::string_view::npos,
+      "a section without the key is on device 0: " + status.ToString());
+
+  // A source, a sink or the stitcher that has no `enable` key is not in the graph, so it may name any
+  // device: the application's parser of each leaves such a section off, in a configuration of zeros, which
+  // the application's is before its parse. With the key on, the same section is in the graph and refused.
+  for (const bool enabled : {false, true}) {
+    const std::string flag = enabled ? "with its flag on" : "without a flag";
+    const YAML::Node section = YAML::Load(enabled ? "{enable: 1, gpu-id: 5}" : "{gpu-id: 5}");
+    NvDsSourceConfig source{};
+    Expect(
+        parse_source_yaml(&source, section, "/") && bool(source.enable) == enabled && source.gpu_id == 5,
+        "the application's parser reads a source " + flag);
+    YAML::Node file;
+    file["sink0"] = section;
+    NvDsSinkSubBinConfig sink{};
+    Expect(
+        parse_sink_yaml(&sink, "sink0", file, "/") && bool(sink.enable) == enabled,
+        "the application's parser reads a sink " + flag);
+    HmStitcherConfig stitcher{};
+    Expect(
+        parse_hmstitcher_yaml(&stitcher, section, "/") && bool(stitcher.enable) == enabled && stitcher.gpu_id == 5,
+        "the application's parser reads the stitcher " + flag);
+    for (const char* name : {"source0", "sink0", "hmstitcher"}) {
+      YAML::Node graph;
+      graph[name] = section;
+      status = models::OneDevice(graph, 0);
+      Expect(
+          enabled ? absl::IsInvalidArgument(status) &&
+                  status.message().find(std::string("pipeline.") + name + ".gpu-id is 5") != std::string_view::npos
+                  : status.ok(),
+          std::string(name) + " " + flag + " on another device: " + status.ToString());
+    }
+  }
 
   // No model.
   pipeline = YAML::Load("primary-gie: {enable: 0}\ntracker: {enable: 1, reid-enable: 1}\n");

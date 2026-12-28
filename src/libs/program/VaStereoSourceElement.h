@@ -95,6 +95,9 @@ class VaStereoSourceElement {
   // A new element, floating: the bin it is added to owns it. Nothing is read and no device is opened.
   static absl::StatusOr<GstElement*> Create(const VaStereoSourceSettings& settings);
   static bool Is(GstElement* element);
+  // What the element was made from, borrowed: it does not change and lives as long as the element. Nothing
+  // for an element that is no stereo source.
+  static const VaStereoSourceSettings* Settings(GstElement* element);
 
   // The chain's mux, borrowed: it lives as long as the element.
   static GstElement* Mux(GstElement* element);

@@ -3638,8 +3638,8 @@ def preview_case(cli, game, start, directory, case, streaming):
 
 
 STITCHED_PLAYBACK_CASES = ["stitched_playback_bounded", "stitched_playback_one", "stitched_playback_whole_periods",
-                           "stitched_playback_clip", "stitched_playback_source_end", "stitched_playback_quit",
-                           "stitched_playback_quit_split", "stitched_playback_sigint"]
+                           "stitched_playback_clip", "stitched_playback_saved_start", "stitched_playback_source_end",
+                           "stitched_playback_quit", "stitched_playback_quit_split", "stitched_playback_sigint"]
 # What a stitched playback may leave changed in a game's saved state, whichever program plays: the two
 # journals touched, the inventory and the settings written again, and, on a copy's first launch, the
 # generation's identity bound to the copy's own files. Nothing else, and no artifact of the calibration.
@@ -3721,7 +3721,8 @@ def stitched_playback(args, env, steps=(), patience=300):
     return code, log, taken, left
 
 
-def stitched_playback_case(cli, game, start, directory, case, launcher=None, rate=None, line_end_after=2.0):
+def stitched_playback_case(cli, game, start, directory, case, launcher=None, rate=None, line_end_after=2.0,
+                           patience=300):
     """Stitched playback of a saved game into the sink that discards: `--stitching-calibration-only
     --enable-sinks=FAKE`, the launch the one application plays on AMD.
 
@@ -3729,14 +3730,20 @@ def stitched_playback_case(cli, game, start, directory, case, launcher=None, rat
     `launcher` is the launcher's program, and each launch is made by both on copies of the game: the pairs
     and their times, the clip's reason, the status and the last record have to be the same. `rate` is the
     pairs' rate where the game's chapters cannot be read for it (a stand-in's game). `line_end_after` is how
-    long a `q` waits for the end of its line in the case that sends the two apart.
+    long a `q` waits for the end of its line in the case that sends the two apart, and `patience` how long a
+    launch may take before it is killed and the case fails.
 
     Every launch is held to: status 0 and no error of the graph; frame records that count from nought with
     no gap and one last record with their number; a first pair at or after the start and less than one period
     after it; each pair one period after the one before; no claim left on the game; nothing changed in the
     game's saved state but what a playback writes (STITCHED_PLAYBACK_WRITES), no artifact of the calibration
     among it, and for the one application the settings the same document as before. A bounded run holds
-    ceil(length x rate) pairs.
+    ceil(length x rate) pairs. A run that is stopped holds the twenty pairs before its stop, and its last pair
+    comes less than five seconds after the stop.
+
+    Every line names its start but one: `stitched_playback_saved_start` leaves `--start-time` out and gives
+    the start as the configuration's `playback.start_seconds`, by `--options`, which is where both programs
+    take the start of a line that names none.
     """
     application = launcher is not None
     rate = recording_rate(game) if rate is None else rate
@@ -3759,6 +3766,8 @@ def stitched_playback_case(cli, game, start, directory, case, launcher=None, rat
         extra = ["-t=" + text]
     elif case == "stitched_playback_clip":
         extra, bounded = ["--clip-end-time=" + str(Decimal(start) + Decimal("0.251"))], limit
+    elif case == "stitched_playback_saved_start":
+        extra, bounded = ["-t=0.251"], limit
     elif case == "stitched_playback_source_end":
         pass
     elif case in ("stitched_playback_quit", "stitched_playback_quit_split", "stitched_playback_sigint"):
@@ -3805,10 +3814,10 @@ def stitched_playback_case(cli, game, start, directory, case, launcher=None, rat
         before = saved_state(root, game)
         env = clean_environment()
         env["HM_GAME_DIR"] = str(root)
+        named = "--options=playback.start_seconds=" if case == "stitched_playback_saved_start" else "--start-time="
         args = [program, "-g", game, "--enable-sources=URI-MULTIPLE", "--enable-sinks=FAKE",
-                "--stitching-calibration-only", "--start-time=" + begin] + [
-                    word.replace(start, begin) if word.startswith("--clip-end-time=") else word for word in extra]
-        code, log, taken, left = stitched_playback(args, env, steps)
+                "--stitching-calibration-only", named + begin] + extra
+        code, log, taken, left = stitched_playback(args, env, steps, patience)
         text = "".join(line for _, line in log)
         after = saved_state(root, game)
         changed = sorted(path for path in set(before) | set(after) if before.get(path) != after.get(path))
@@ -3844,9 +3853,8 @@ def stitched_playback_case(cli, game, start, directory, case, launcher=None, rat
             case, name, complete, len(frames), tail)
         assert frames, (case, name, "no pair", tail)
         times = [moment for _, moment in frames]
-        if ends_itself:
-            # (3) The first pair lies at or after the start and less than one period after it.
-            assert 0 <= times[0] - Fraction(run["begin"]) * 10**9 < period, (case, name, times[0], run["begin"])
+        # (3) The first pair lies at or after the start and less than one period after it.
+        assert 0 <= times[0] - Fraction(run["begin"]) * 10**9 < period, (case, name, times[0], run["begin"])
         # (4) Each pair is one period after the one before it.
         for index, moment in enumerate(times):
             assert abs(moment - (times[0] + index * period)) <= 1000, (case, name, index, moment, times[0], rate)
@@ -3867,7 +3875,12 @@ def stitched_playback_case(cli, game, start, directory, case, launcher=None, rat
             fit = (Fraction(source_end) * 10**9 - times[0]) / period
             assert abs(fit - len(frames)) <= Fraction(1, 1000), (case, name, len(frames), float(fit))
         if not ends_itself:
-            assert len(frames) >= 20, (case, name, len(frames))
+            # A stop stops the run: it holds the pairs before the stop, and its last pair comes less than five
+            # seconds after the stop, or after the end of the stop's line where that is sent apart.
+            assert len(frames) >= 20, (case, name, "ended before its stop", len(frames))
+            wait = line_end_after if case == "stitched_playback_quit_split" else 0
+            last = max(moment for moment, line in run["log"] if line.startswith("HSTREAM_AMD_FRAME "))
+            assert last < run["taken"][0] + wait + 5, (case, name, "not stopped", last, run["taken"][0])
         if case == "stitched_playback_quit_split":
             # Nothing ends at the `q`: pairs keep coming until its line has ended, and the run ends after it.
             asked = run["taken"][0]
@@ -3952,11 +3965,11 @@ def stitched_playback_stale_case(cli, game, start, directory, case="stitched_pla
     `cli` is the one application; the game has a saved rink mask. The start-up opens the launch, because the
     saved state says complete and the files are there. The configurator then judges the alignment stale and
     invalidates the game, as on NVIDIA, and the sources' side refuses the calibration the application cannot
-    make on AMD until unit 30. Held, exactly: status 13 and the refusal's words, which say what happened to
-    the game; no pair and no last record; no claim and no process left; and what such a launch leaves in the
-    game: the settings changed in the keys STALE_GAME_KEYS names and no other, with the calibration and its
-    mask pending from the input; the inventory and the two journals written; the rink mask and the stitched
-    still gone; and nothing else.
+    make on AMD until unit 30. Held, exactly: status 13 and the refusal's words, which say that a calibration
+    is required and the stage it starts from; no pair and no last record; no claim and no process left; and
+    what such a launch leaves in the game: the settings changed in the keys STALE_GAME_KEYS names and no
+    other, with the calibration and its mask pending from the input; the inventory and the two journals
+    written; the rink mask and the stitched still gone; and nothing else.
     """
     import yaml  # Only this case reads a saved game's settings as a document.
     root = private_game(game, directory / case)
@@ -3974,8 +3987,8 @@ def stitched_playback_stale_case(cli, game, start, directory, case="stitched_pla
     after = saved_state(root, game)
     try:
         assert code == 13, (case, "the status", code, text[-3000:])
-        assert ("The AMD application does not yet support calibrating a game's stitching: the game's stitching "
-                "is stale and has been marked for calibration (create_multi_source_bin)") in text, (
+        assert ("The AMD application does not yet support calibrating a game's stitching: a calibration is "
+                "required, from the stage input (create_multi_source_bin)") in text, (
                     case, "the refusal's words", text[-3000:])
         assert "HSTREAM_AMD_FRAME " not in text and "HSTREAM_AMD_COMPLETE " not in text, (case, "a record", text[-2000:])
         assert not (state / "game-operation.yaml").exists(), (case, "claimed")

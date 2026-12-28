@@ -142,6 +142,18 @@ HmApp* hm::application::amd::ContextOf(const void* member) {
   return nullptr;
 }
 
+bool hm::application::amd::StageEndedWell() {
+  if (!application_preview)
+    return true;
+  const auto contexts = application_preview->stage_app_contexts.find(application_preview->current_stage);
+  if (contexts == application_preview->stage_app_contexts.end())
+    return true;
+  for (const auto& context : contexts->second)
+    if (context && context->return_value != 0)
+      return false;
+  return true;
+}
+
 absl::StatusOr<std::unique_ptr<hm::preview::BrowserSession>> hm::preview::PrepareBrowserSession(
     AppCtx&,
     const YAML::Node&,

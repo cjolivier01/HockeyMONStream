@@ -66,8 +66,6 @@ struct Kept {
   std::array<Rate, 2> rate{};
   // The rate the pairs are delivered and counted at: the configuration's, which is the slower camera's.
   Rate pair{};
-  // The camera whose sound a launch with sound takes.
-  guint audio_source = G_MAXUINT;
   // The stage's nested calibration phases and operator selections, and when the last phase ended.
   guint calibration_depth = 0, selection_depth = 0;
   bool calibrated = false;
@@ -157,17 +155,20 @@ absl::Status MakeSources(guint count, NvDsSourceConfig* configs, NvDsSrcParentBi
     return absl::InternalError("The sources' bin is no part of a pipeline of the stage the application is on");
   // The second line: a stage that calibrates. The start-up refuses the launch before its game is claimed
   // where the saved game shows it. What it cannot see still comes here: a game that the configurator's own
-  // check finds stale (a file of the alignment older than what it was made from), and an option or an
-  // overlay that asks for a calibration. The configurator has then marked the game for the calibration in
-  // its claim, before this side is asked, and removed what the stale alignment had made: the refusal says
-  // so, since the launch ends here and the one application makes no calibration on AMD until unit 30.
+  // check finds stale (a file of the alignment older than what it was made from), an option or an overlay
+  // that asks for a calibration, and a game that became pending after the start-up read it. The refusal
+  // says what the configurator answers and no more: that a calibration of the stitching is required, and
+  // the stage it starts from. For a stale game the configurator has by then marked the game for that
+  // calibration in its claim and removed what the stale alignment had made, and the launch ends here: the
+  // one application makes no calibration on AMD until unit 30.
   if (context->configurator().uses_calibration_position()) {
     const auto& configurator = context->configurator();
-    if (configurator.stitching_calibration_required() &&
-        configurator.stitching_calibration_start_stage() != "rink-mask")
+    if (configurator.stitching_calibration_required() && !configurator.stitching_calibration_start_stage().empty())
       return Unsupported(
           kFunction,
-          "calibrating a game's stitching: the game's stitching is stale and has been marked for calibration");
+          ("calibrating a game's stitching: a calibration is required, from the stage " +
+           configurator.stitching_calibration_start_stage())
+              .c_str());
     return Unsupported(kFunction, "calibrating a game's stitching");
   }
   if (context->configurator().rink_mask_required())
@@ -265,7 +266,11 @@ absl::Status MakeSources(guint count, NvDsSourceConfig* configs, NvDsSrcParentBi
   if (!element.ok())
     return element.status();
 
-  // The run begins with its source. The element is the side's own for as long as the record stands.
+  // The run begins with its source. The record's function names the element by a plain pointer and holds
+  // no reference of its own. What keeps the element is the side's reference, which stands until
+  // release_uri_playlist_generation_state; the record lets the function go before that, when the
+  // application destroys the sinks (destroy_sink_bin comes before the release in its teardown). That
+  // order is the application's: nothing in the record holds it.
   GstElement* made = GST_ELEMENT(gst_object_ref_sink(*element));
   hm::application::amd::run::Begin([made]() -> std::optional<hm::application::amd::run::FirstPair> {
     const auto first = VaStereoSourceElement::FirstPair(made);
@@ -470,9 +475,7 @@ gboolean configure_uri_playlist_initial_offsets(
   std::array<Rate, 2> rates;
   {
     std::lock_guard lock(kept_mutex);
-    Kept& record = kept[bin];
-    rates = record.rate;
-    record.audio_source = audio_source_id;
+    rates = kept[bin].rate;
   }
   // The reader plans in frames, and the configurator handed the offsets on as nanoseconds, cut at each
   // camera's own rate: the frames they were cut from (media/CutFrameOffset.h).

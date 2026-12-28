@@ -18,7 +18,9 @@
 // - the converter the bin puts before the stitcher where the cameras are not said to be converted on
 //   their own pads (`hmstitcher_conv0`, here AMD's `dsxvideoconvert`) refuses the mux's batch, with a
 //   pool bound and without, and nothing is stitched. The sources' side says of every camera that it is
-//   converted on its own pad, which it is, and the bin then has no such converter.
+//   converted on its own pad, which it is, and the bin then has no such converter;
+// - whether the device is an integrated one (BackendIdentity.h), asked where no launch is configured, is
+//   what HIP says of the device, and what the host knows of its card where the runner says it.
 // docs/gpu-backend-one-application-plan.md, unit 24.
 #include <gst/gst.h>
 #include <gstnvdsmeta.h>
@@ -28,6 +30,7 @@
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -52,6 +55,7 @@
 #include "hstream/src/libs/program/AmdGraphPlugins.h"
 #include "hstream/src/libs/program/VaStereoSourceElement.h"
 #include "hstream/src/libs/stitching/HomographyMaps.h"
+#include "src/apps/hstream-cli/BackendIdentity.h"
 
 // The application's parser of the stitcher's section (deepstream_app_config_parser_yaml.cpp).
 gboolean parse_hmstitcher_yaml(HmStitcherConfig* config, const YAML::Node& yaml_node, const std::string& config_dir);
@@ -570,6 +574,21 @@ int Run(const std::array<Cameras, 2>& all) {
       TestTheBinsConverter(all[0], ten_bit, buffers);
   return failures ? 1 : 0;
 }
+
+// Whether the device is an integrated one, asked where no launch is configured: what HIP says of the device
+// this thread's work runs on. HSTREAM_AMD_TEST_INTEGRATED, where the host's runner gives it, is what the
+// host knows of its card: 1 for a processor's own graphics, 0 for a card.
+void TestTheDevicesKind() {
+  int device = -1;
+  hipDeviceProp_t properties{};
+  const bool described =
+      hipGetDevice(&device) == hipSuccess && hipGetDeviceProperties(&properties, device) == hipSuccess;
+  Expect(described, "HIP names this thread's device and describes it");
+  const bool answered = hm::application::DeviceIsIntegrated();
+  Expect(described && answered == (properties.integrated != 0), "the device is integrated or not as HIP says");
+  if (const char* host = std::getenv("HSTREAM_AMD_TEST_INTEGRATED"); host && *host)
+    Expect(answered == (std::string(host) == "1"), std::string("the device is what its host knows it as: ") + host);
+}
 } // namespace
 
 int main(int argc, char** argv) {
@@ -620,6 +639,7 @@ int main(int argc, char** argv) {
           cameras.right, cameras.right_width, cameras.right_height, 25, kPairs, kRightLuma);
       WriteGame(cameras);
     }
+    TestTheDevicesKind();
     result = hm::gpu::va_import_testing::UnderEachMode([&] { return Run(all); });
   } catch (const std::exception& problem) {
     std::cout << "FAILED: " << problem.what() << std::endl;

@@ -70,8 +70,8 @@ void EndOut() {
   ended.store(true);
 }
 
-void SayComplete() {
-  if (ended.exchange(false))
+void SayComplete(bool ended_well) {
+  if (ended.exchange(false) && ended_well)
     g_print(
         "HSTREAM_AMD_COMPLETE frames=%" G_GUINT64_FORMAT " track-observations=%" G_GUINT64_FORMAT "\n",
         pictures.load(),

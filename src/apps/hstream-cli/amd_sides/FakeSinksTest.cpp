@@ -184,6 +184,43 @@ void TestRefused() {
   auto all = Sinks();
   Expect(absl::IsInvalidArgument(MakeFakeSinks(all.size(), nullptr, &bin, 0)), "no configuration");
   Expect(absl::IsInvalidArgument(MakeFakeSinks(all.size(), all.data(), nullptr, 0)), "no place for the bin");
+
+  // An instance has at most MAX_SINK_BINS sinks: a count beyond them reads no further. The entry past the
+  // last one is a second sink for the source, which would be refused if it were read.
+  std::vector<NvDsSinkSubBinConfig> many(MAX_SINK_BINS + 1);
+  many[1] = Sinks()[1];
+  many[MAX_SINK_BINS] = many[1];
+  absl::Status made = MakeFakeSinks(many.size(), many.data(), &bin, 0);
+  Expect(made.ok() && bin.bin && bin.num_bins == 1, "a count past the sinks an instance has: " + made.ToString());
+  if (bin.bin)
+    gst_object_unref(gst_object_ref_sink(bin.bin));
+
+  // A GStreamer without one of the three elements the bin is made of: no bin, one status, and the place
+  // for the bin as it was. The registry gets its factory back.
+  GstRegistry* registry = gst_registry_get();
+  for (const char* missing : {"fakesink", "queue", "tee"}) {
+    GstPluginFeature* factory = gst_registry_lookup_feature(registry, missing);
+    Expect(factory != nullptr, std::string("this GStreamer has ") + missing);
+    if (!factory)
+      continue;
+    gst_registry_remove_feature(registry, factory);
+    NvDsSinkBin none{}, place{};
+    auto sinks = Sinks();
+    std::string said;
+    said = Said([&] { made = MakeFakeSinks(sinks.size(), sinks.data(), &place, 0); });
+    Expect(
+        absl::IsInternal(made) && made.message() == "Could not make the sinks' bin for a sink that discards",
+        std::string("without ") + missing + ": " + made.ToString());
+    Expect(
+        std::memcmp(&place, &none, sizeof place) == 0, std::string("without ") + missing + ": the place is as it was");
+    Expect(said.empty(), std::string("without ") + missing + ": nothing is printed: " + said);
+    gst_registry_add_feature(registry, factory);
+    gst_object_unref(factory);
+    said = Said([&] { made = MakeFakeSinks(sinks.size(), sinks.data(), &place, 0); });
+    Expect(made.ok() && place.bin, std::string("with ") + missing + " back the bin is made: " + made.ToString());
+    if (place.bin)
+      gst_object_unref(gst_object_ref_sink(place.bin));
+  }
 }
 
 // A stand-in source before a bin: pictures with timestamps, and the stream's end.
@@ -254,7 +291,7 @@ void TestRecords() {
       graph.Push(picture * kFrame);
     Expect(graph.Until([] { return run::PicturesOut() == 3; }), "three pictures come out");
     // No end has reached the sinks: nothing is said of the run.
-    run::SayComplete();
+    run::SayComplete(true);
   });
   Expect(
       said ==
@@ -290,9 +327,9 @@ void TestRecords() {
     Expect(graph.End() && run::PicturesOut() == 2, "two pictures and the end come out");
     run::TrackObservations(3);
     run::TrackObservations(4);
-    run::SayComplete();
+    run::SayComplete(true);
     // Once.
-    run::SayComplete();
+    run::SayComplete(true);
   });
   Expect(
       said ==
@@ -306,12 +343,12 @@ void TestRecords() {
     run::Begin({});
     Graph graph;
     Expect(graph.End(), "the end alone comes out");
-    run::SayComplete();
+    run::SayComplete(true);
     run::Begin([&]() -> std::optional<run::FirstPair> { return std::nullopt; });
     Graph unnamed;
     unnamed.Push(5 * kFrame);
     Expect(unnamed.End(), "a picture and the end");
-    run::SayComplete();
+    run::SayComplete(true);
   });
   Expect(
       said ==
@@ -319,6 +356,58 @@ void TestRecords() {
           "HSTREAM_AMD_FRAME sequence=0 time-ns=200000000\n"
           "HSTREAM_AMD_COMPLETE frames=1 track-observations=0\n",
       "a run of no picture, and a picture whose source names no first pair: " + said);
+
+  // A run that failed says no last record, though its end came out: neither when it is asked for, nor
+  // when it is asked for again as a run that ended well. The source's function goes all the same.
+  int failed_asks = 0;
+  said = Said([&] {
+    run::Begin([&]() -> std::optional<run::FirstPair> {
+      ++failed_asks;
+      return std::nullopt;
+    });
+    Graph failed;
+    failed.Push(0);
+    Expect(failed.End() && run::PicturesOut() == 1, "a picture and the end of a run that failed come out");
+    const int asked = failed_asks;
+    run::SayComplete(false);
+    Expect(!run::First() && failed_asks == asked, "after a failed run's end the source is not asked again");
+    run::SayComplete(true);
+  });
+  Expect(said == "HSTREAM_AMD_FRAME sequence=0 time-ns=0\n", "a run that failed says no last record: " + said);
+
+  // A run whose end reached the sinks and whose last record nobody asked for, and then a new run: the new
+  // run says no last record before its own end.
+  said = Said([&] {
+    run::Begin({});
+    Graph ended;
+    Expect(ended.End(), "a run's end comes out, and its last record is not asked for");
+    run::Begin({});
+    run::SayComplete(true);
+  });
+  Expect(said.empty(), "a new run does not say the last record of the one before it: " + said);
+
+  // Once the last record has been asked for, the source's first pair is asked of nobody: the source may be
+  // gone. A first pair that was known stays known.
+  int asks = 0;
+  said = Said([&] {
+    run::Begin([&]() -> std::optional<run::FirstPair> {
+      ++asks;
+      return std::nullopt;
+    });
+    Expect(!run::First() && asks == 1, "a first pair that is not known yet is asked for");
+    run::SayComplete(true);
+    Expect(!run::First() && asks == 1, "after the last record the source is not asked again");
+    run::Begin([&]() -> std::optional<run::FirstPair> {
+      ++asks;
+      return run::FirstPair{kFirst, {}};
+    });
+    const auto known = run::First();
+    Expect(known && known->time == kFirst && asks == 2, "a first pair that is known");
+    run::SayComplete(true);
+    const auto kept = run::First();
+    Expect(kept && kept->time == kFirst && asks == 2, "stays known after the last record, and nobody is asked");
+  });
+  Expect(said.empty(), "runs that did not end say nothing: " + said);
 }
 } // namespace
 

@@ -28,10 +28,15 @@
 //    show that it refuses:
 //    - every word of the line is one of twelve options a playback may be given, written in a form both
 //      option tables read alike, or such an option's value, which begins with no dash where it is a word
-//      of its own; the game, the sinks and the sources are each named once, because the application's
-//      table takes each as a list and the launcher's as one;
+//      of its own; the game, the sinks and the sources are each named, once: the application's table
+//      takes each as a list and the launcher's as one, and where a line names no sources the launcher
+//      reads the saved cameras and the application enables none;
+//    - what a line may leave out both readers take from the same place: the structural file (the bundled
+//      one of the configuration's directory), the start (`playback.start_seconds` of the launch's
+//      configuration) and a limit (none);
 //    - the launcher's parser reads the line as a stitched playback into `FAKE` alone, with no window;
-//    - the process's environment asks for no calibration and for no managed run;
+//    - the process's environment asks for no calibration, names no calibration's revision the launch
+//      expects, asks for no managed run and names no runner of the launcher's;
 //    - the game's saved calibration is complete, read without a lock and without creating anything: its
 //      settings are there and say `complete` under an owner, no view edit is pending, the saved cameras
 //      and the alignment's files are there. A game the application would calibrate first is refused by
@@ -81,6 +86,7 @@
 #include "hstream/src/libs/program/ProgramCalibration.h"
 #include "hstream/src/libs/program/ProgramLaunchConfig.h"
 #include "hstream/src/libs/program/ProgramOutputConfig.h"
+#include "hstream/src/libs/program/ProgramRunner.h"
 #include "hstream/src/libs/program/VideoConverterAmd.h"
 #include "hstream/src/libs/publication/Publication.h"
 #include "hstream/src/libs/stitching/ConfigureStitchingCore.h"
@@ -93,6 +99,7 @@
 #include "src/apps/hstream-cli/InputPoll.h"
 #include "src/apps/hstream-cli/PipelineRuntimeEnvironment.h"
 #include "src/apps/hstream-cli/PipelineRuntimePaths.h"
+#include "src/apps/hstream-cli/RunningExecutablePath.h"
 #include "src/apps/hstream-cli/StitcherOnePassConfig.h"
 #include "src/apps/hstream-cli/amd_sides/Refusal.h"
 #include "src/apps/hstream-cli/amd_sides/StartUpRecord.h"
@@ -288,7 +295,10 @@ constexpr char kPlaybackStage[] = "stitching-calibration-only";
 // A value that stands as a word of its own does not begin with a dash: both tables would take such a word
 // for the value, but a line that holds an option's word in a value's place is not one to open on that
 // (`--label --force-reconfigure`); a value that begins with one is written `--name=value`.
-// The game, the sinks and the sources may each be named once.
+// The game, the sinks and the sources are each named, once. The launcher's parser reads a line without
+// its sources as the saved cameras; the application's table enables a source only where the option names
+// its type, and the structural file's sources are off: the two would differ on the sources, so the line
+// names them.
 bool IsAPlaybackLine(int argc, char* argv[]) {
   int games = 0, sinks = 0, sources = 0;
   for (int index = 1; index < argc; ++index) {
@@ -327,7 +337,7 @@ bool IsAPlaybackLine(int argc, char* argv[]) {
     if (!has_value && (++index >= argc || argv[index][0] == '-'))
       return false;
   }
-  return games == 1 && sinks == 1 && sources <= 1;
+  return games == 1 && sinks == 1 && sources == 1;
 }
 
 // Why the saved stitching calibration of a game is not complete, or nothing where it is: the saved state
@@ -378,6 +388,23 @@ std::optional<std::string> IncompleteCalibration(const std::string& game_id) {
   return std::nullopt;
 }
 
+// Whether the structural file a line that names none is given is one file for both readers. The launcher
+// takes `ds_hockey_app_config.yaml` of the configuration's directory (hm::baseline_config::resolve_root),
+// which HM_CONFIG_ROOT can name; the application takes `configs/ds_hockey_app_config.yaml` of its runtime
+// root (PipelineApp.cpp). In a tree as it is built or installed the two are one file.
+bool OneStructuralFile() {
+  const auto launchers = hm::baseline_config::resolve_root();
+  if (!launchers.ok())
+    return false;
+  const auto runtime = hm::pipeline_internal::select_runtime_paths(
+      hm::pipeline_internal::running_executable_path(nullptr).value_or(std::filesystem::path()),
+      std::filesystem::current_path());
+  std::error_code failed;
+  const bool same = std::filesystem::equivalent(
+      *launchers / "ds_hockey_app_config.yaml", runtime.root / "configs" / "ds_hockey_app_config.yaml", failed);
+  return same && !failed;
+}
+
 // What the start-up makes of a launch that may be a stitched playback: nothing where the line is none, so
 // that it is refused as any other launch is; else the words it is refused with, which are empty where it
 // goes on.
@@ -397,10 +424,21 @@ std::optional<std::string> StitchedPlayback(
       !launch.preview_active.empty() || launch.show_scale || launch.realtime || launch.progress_ui ||
       !launch.applications.empty() || launch.saved_stitch_time || launch.expected_invalidation)
     return std::nullopt;
-  // The environment: a calibration that a supervisor left pending is completed by the configurator, and a
-  // managed run publishes what it wrote. Neither is this launch.
+  // The environment: a calibration that a supervisor left pending is completed by the configurator, a
+  // launch that is given the calibration's revision it expects fails where the game's is another, and a
+  // managed run publishes what it wrote. None is this launch. Nor is one that names a runner of the
+  // launcher's: the launcher says a record of its own for the shared graph and refuses any other name
+  // (program/ProgramRunner.h), and the application has no runner to choose.
   const char* pending = std::getenv("HSTREAM_CALIBRATION_PENDING");
-  if ((pending && std::strcmp(pending, "0") != 0) || std::getenv("HSTREAM_JOB_MANIFEST"))
+  if ((pending && std::strcmp(pending, "0") != 0) || std::getenv("HSTREAM_CALIBRATION_INVALIDATION_ID") ||
+      std::getenv("HSTREAM_JOB_MANIFEST"))
+    return std::nullopt;
+  if (const auto runner = hm::program::StreamingRunnerRequested(std::getenv(hm::program::kProgramRunnerVariable));
+      !runner.ok() || *runner)
+    return std::nullopt;
+  // What the line leaves out. The start is `playback.start_seconds` of the launch's configuration for
+  // both readers and a limit is none for both; the structural file has to be one file for both.
+  if (!OneStructuralFile())
     return std::nullopt;
   if (const auto incomplete = IncompleteCalibration(launch.game))
     return "calibrating: the saved stitching calibration of " + launch.game + " is not complete (" + *incomplete + ")";

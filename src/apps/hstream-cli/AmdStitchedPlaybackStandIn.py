@@ -2,7 +2,8 @@
 """A program that behaves as a stitched playback into the sink that discards does, without a device.
 
     AmdStitchedPlaybackStandIn.py -g GAME --enable-sources=URI-MULTIPLE --enable-sinks=FAKE
-        --stitching-calibration-only --start-time=S [-t=L | --clip-end-time=E]
+        --stitching-calibration-only (--start-time=S | --options=playback.start_seconds=S)
+        [-t=L | --clip-end-time=E]
 
 It is what amd_stitched_playback_case_test plays the lifecycle harness's stitched playback case against: the
 case's expectations are held to a program that meets them, and to the same program doing one thing wrong.
@@ -15,10 +16,14 @@ STITCHED_PLAYBACK_STAND_IN is a JSON document:
                  line), and writes the settings again; false: what the AMD launcher prints (the calibration's
                  records, a playback record for each pair)
     pace         seconds between two pairs
+    wait         seconds it says nothing for before its first line (a start that takes its time), or nothing
     fault        the one thing it does wrong, or nothing (the names are the branches below)
 
+STITCHED_PLAYBACK_STAND_IN_PID, where it is set, names a file the program writes its process's number to.
+
 The pairs are those of a recording whose pair K has the time phase_ns + K periods: the first one at or after
-the start, and for a bounded run the first ceil(length x rate) from there. A `q` is a stop when its line has
+the start, and for a bounded run the first ceil(length x rate) from there. A line that names no start begins
+at the start its `--options` gives the configuration. A `q` is a stop when its line has
 ended, an interrupt is one at once, and a stopped run ends after the pair it is in. The game is claimed while
 it plays and is left with what a playback writes: its two journals touched and its inventory written again,
 and for the application its settings written again with the same bytes.
@@ -41,8 +46,10 @@ import time
 
 def main():
     told = json.loads(os.environ["STITCHED_PLAYBACK_STAND_IN"])
-    fault = told.get("fault")
-    game, start, limit, clip_end = None, None, None, None
+    fault = told.get("fault") or ""
+    if os.environ.get("STITCHED_PLAYBACK_STAND_IN_PID"):
+        Path(os.environ["STITCHED_PLAYBACK_STAND_IN_PID"]).write_text(str(os.getpid()))
+    game, start, saved_start, limit, clip_end = None, None, None, None, None
     words = sys.argv[1:]
     while words:
         word = words.pop(0)
@@ -50,6 +57,8 @@ def main():
             game = words.pop(0)
         elif word.startswith("--start-time="):
             start = Decimal(word.split("=", 1)[1])
+        elif word.startswith("--options=playback.start_seconds="):
+            saved_start = Decimal(word.split("=", 2)[2])
         elif word.startswith("-t="):
             limit = Fraction(word.split("=", 1)[1])
         elif word.startswith("--clip-end-time="):
@@ -57,6 +66,9 @@ def main():
         elif word not in ("--enable-sources=URI-MULTIPLE", "--enable-sinks=FAKE", "--stitching-calibration-only"):
             print(f"no stitched playback: {word}", file=sys.stderr)
             return 78
+    if start is None and saved_start is not None:
+        # The line names no start: it is the configuration's, or nought for a reader that does not look there.
+        start = Decimal(0) if fault == "saved_start_ignored" else saved_start
     if game is None or start is None or (limit is not None and clip_end is not None):
         print("no stitched playback", file=sys.stderr)
         return 78
@@ -76,6 +88,10 @@ def main():
         count -= 1
     if fault == "first_late":
         first += 1
+    if fault == "ends_early" and limit is None:
+        count -= 1
+    if fault == "stops_itself" and limit is None:
+        count = min(count, 10)
     end = phase + told["pairs"] * period
     total = round(limit * 10**9) if limit is not None else round(end - Fraction(start) * 10**9)
 
@@ -102,13 +118,15 @@ def main():
         if fault != "stale_claim":
             claim.unlink()
         if fault != "stale_silent":
-            print("The AMD application does not yet support calibrating a game's stitching: the game's stitching "
-                  "is stale and has been marked for calibration (create_multi_source_bin)", file=sys.stderr)
+            print("The AMD application does not yet support calibrating a game's stitching: a calibration is "
+                  "required, from the stage input (create_multi_source_bin)", file=sys.stderr)
         print("INTERNAL: Failed to create pipeline", file=sys.stderr)
         return 3 if fault == "stale_status" else 13
 
     stop = threading.Event()
-    signal.signal(signal.SIGINT, lambda *_: stop.set())
+    # The pairs stop without the run ending: what two faults do at a `q` whose line has not ended.
+    no_more_pairs = threading.Event()
+    signal.signal(signal.SIGINT, lambda *_: None if fault == "ignores_interrupt" else stop.set())
 
     def read():
         line = ""
@@ -118,6 +136,10 @@ def main():
                 return
             if fault == "ends_at_q" and byte == b"q":
                 stop.set()
+            if fault == "noise_at_q" and byte == b"q":
+                no_more_pairs.set()
+            if fault == "pairs_stop_after_q" and byte == b"q":
+                threading.Timer(0.6, no_more_pairs.set).start()
             if byte == b"\n":
                 if line == "q":
                     stop.set()
@@ -131,6 +153,7 @@ def main():
         sys.stdout.write("\n" + text + "\n")
         sys.stdout.flush()
 
+    time.sleep(told.get("wait") or 0)
     application = told["application"]
     if application:
         if fault != "no_mode":
@@ -142,12 +165,21 @@ def main():
     else:
         say("HSTREAM_CALIBRATION stage=calibration status=complete message=Stitching calibration complete")
         say("HSTREAM_CALIBRATION stage=playback-restart status=started message=Starting playback")
-    if fault == "error_line":
-        sys.stdout.write("ERROR from element source: Internal data stream error.\n")
+    if fault == "error_from":
+        sys.stdout.write("ERROR from element source: the stream stopped.\n")
+    if fault == "stream_error":
+        sys.stdout.write("source: Internal data stream error.\n")
 
     said = 0
     for index in range(count):
         if stop.is_set():
+            break
+        if no_more_pairs.is_set():
+            # No pair comes any more, and the run goes on until it is stopped.
+            while not stop.is_set():
+                if fault == "noise_at_q":
+                    say("the stand-in says a line that is no pair")
+                time.sleep(told["pace"])
             break
         moment = phase + (first + index) * period
         if fault == "period":
@@ -179,10 +211,26 @@ def main():
         (state / journal).write_bytes(b"")
     for written in ["manifest.json"] + (["config.yaml"] if application else []):
         (state / written).write_bytes((state / written).read_bytes())
-    if fault == "artifact":
-        (state / "hm_project.pto").write_bytes((state / "hm_project.pto").read_bytes())
+    if fault.startswith("artifact:"):
+        # An artifact written again with the bytes it had.
+        (state / fault[9:]).write_bytes((state / fault[9:]).read_bytes())
+    if fault.startswith("artifact_bytes:"):
+        # An artifact with other bytes, of the size and the time it had.
+        path = state / fault[15:]
+        status = path.stat()
+        path.write_bytes(bytes(255 - byte for byte in path.read_bytes()))
+        os.utime(path, ns=(status.st_atime_ns, status.st_mtime_ns))
     if fault == "stranger":
         (state / "left-behind.txt").write_text("left\n")
+    if fault == "directory":
+        (state / "left-behind").mkdir()
+    if fault == "dangling_link":
+        os.symlink("nowhere", state / "left-behind-link")
+    if fault == "never_ends":
+        # The pairs are out and the run does not end, whatever it is sent.
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+        while True:
+            time.sleep(1)
     if fault != "claim_left":
         claim.unlink()
 

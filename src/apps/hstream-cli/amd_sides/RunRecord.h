@@ -14,7 +14,8 @@
 // The record is what the AMD launcher's two records are said from, in the launcher's words:
 //   HSTREAM_AMD_FRAME sequence=N time-ns=T       a picture reached the sinks; T is its pair's time in
 //                                                the synchronized recording
-//   HSTREAM_AMD_COMPLETE frames=N track-observations=M    the stream's end reached the sinks
+//   HSTREAM_AMD_COMPLETE frames=N track-observations=M    the stream's end reached the sinks of a run
+//                                                that ended well
 // And its count of pictures is what the source keeps its cameras open for (VaStereoSourceElement.h,
 // `pairs_out`): the source ends its stream once every pair it took has come out here.
 //
@@ -65,8 +66,10 @@ void TrackObservations(uint64_t more);
 // The stream's end reached the sinks.
 void EndOut();
 
-// Says the last record, once, for a run whose end reached the sinks, and lets the source's function go.
-// A run that did not end in order says nothing. Called when the pipeline has stopped.
-void SayComplete();
+// Says the last record, once, for a run that ended well and whose end reached the sinks, and lets the
+// source's function go. A run that did not end in order says nothing, and neither does one that failed,
+// whose end can reach the sinks all the same: the application ends the sources of a failed run too.
+// `ended_well` is the caller's word for the run. Called when the pipeline has stopped.
+void SayComplete(bool ended_well);
 
 } // namespace hm::application::amd::run

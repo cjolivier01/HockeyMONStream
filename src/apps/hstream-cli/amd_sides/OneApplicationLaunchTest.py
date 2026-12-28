@@ -628,6 +628,14 @@ def main():
                   [*PLAYBACK, "--game-id", "other"],
                   [*PLAYBACK, "--enable-sinks=FAKE"],
                   [*PLAYBACK, "--enable-sources=URI-MULTIPLE"],
+                  # And each is named: a line without its sources is the saved cameras to the launcher's
+                  # parser and no source at all to the application's table, which would claim the game
+                  # and configure it before a side refused the launch.
+                  ["-g", "game", "--enable-sinks=FAKE", "--stitching-calibration-only"],
+                  ["--game-id=game", "--enable-sinks", "FAKE", "--stitching-calibration-only", "--start-time=1",
+                   "-t=0.251"],
+                  ["-g", "game", "--enable-sources=URI-MULTIPLE", "--stitching-calibration-only"],
+                  ["--enable-sources=URI-MULTIPLE", "--enable-sinks=FAKE", "--stitching-calibration-only"],
                   # The playback's words as another option's value make no playback.
                   ["-g", "game", "--label", "--stitching-calibration-only", "--enable-sinks=FAKE"],
                   ["-g", "game", "--options", "--enable-sinks=FAKE", "--stitching-calibration-only"],
@@ -643,9 +651,27 @@ def main():
     for option in OPTIONS:
         if option[0] not in PLAYBACK_OPTIONS and option[0] not in CLEANUPS:
             refused_at_the_start([*PLAYBACK, *option], game=complete)
-    # The environment asks for a calibration to be completed, or for a managed run.
+    # The environment asks for a calibration to be completed, names the calibration's revision the launch
+    # expects, asks for a managed run, or names a runner of the launcher's.
     refused_at_the_start(PLAYBACK, game=complete, HSTREAM_CALIBRATION_PENDING="1")
+    refused_at_the_start(PLAYBACK, game=complete,
+                         HSTREAM_CALIBRATION_INVALIDATION_ID="8829c680-ca2d-4a48-90ac-4c39669a597e")
     refused_at_the_start(PLAYBACK, game=complete, HSTREAM_JOB_MANIFEST=os.path.join(root, "no-manifest.yaml"))
+    refused_at_the_start(PLAYBACK, game=complete, HSTREAM_AMD_PROGRAM_RUNNER="streaming")
+    refused_at_the_start(PLAYBACK, game=complete, HSTREAM_AMD_PROGRAM_RUNNER="no-such-runner")
+    # The structural file a line names none of is the configuration directory's to the launcher and the
+    # runtime root's to the application: a configuration directory of the launch's own, with its own copy of
+    # the file, makes them two files, and the line is refused. (The lines refused for the calibration below
+    # are the same line with the one file both have.)
+    bundled = next((parent / "configs" for parent in Path(os.path.realpath(cli)).parents
+                    if (parent / "configs" / "baseline.yaml").is_file()), None)
+    expect(bundled is not None and (bundled / "ds_hockey_app_config.yaml").is_file(),
+           f"the configuration's directory is found above the program: {bundled}")
+    if bundled is not None:
+        other = Path(tempfile.mkdtemp(dir=root))
+        for name in ("baseline.yaml", "ds_hockey_app_config.yaml"):
+            (other / name).write_bytes((bundled / name).read_bytes())
+        refused_at_the_start(PLAYBACK, game=complete, HM_CONFIG_ROOT=str(other))
 
     # The playback, on a game the application would calibrate first: refused for that, by the game's name,
     # with the game and everything else as it was and no claim taken.
