@@ -408,7 +408,7 @@ Projection framing is configurable. Auto FOV asks Hugin to derive the field of v
 it uses the selected fixed horizontal FOV. Auto canvas asks Hugin to recalculate projection-aware canvas dimensions;
 otherwise it retains the optimized PTO canvas. [Auto Crop](projection-crop-selection.md) detects the ice and
 scoreboard on the uncropped still. It pads the outermost sides by a fraction of the full canvas width and
-uses a fraction of the canvas height above the scoreboard and below the content. Both default to 10%. A crop can
+uses a fraction of the canvas height above the scoreboard. Both default to 10%. The bottom has no padding. A crop can
 retain black margins and can fall inside a single camera. The per-camera map files still describe the same two
 inputs, with an unmapped grid for any camera outside that crop. Projection-aware canvases are preserved unless
 a configured live canvas limit requires downscaling. The baseline intentionally uses fixed 180-degree FOV, automatic canvas, and crop off, so its full

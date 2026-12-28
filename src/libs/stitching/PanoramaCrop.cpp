@@ -182,6 +182,7 @@ std::array<int, 4> PanoramaCropBounds(
 
   // Pad the outermost left and right edges. Measure headroom from the
   // scoreboard when present, keeping any ice above that line as well.
+  // The bottom stops at the last row of ice or scoreboard.
   const double top = board.empty() ? ice.y : board.y;
   const double x_scale = double(canvas.width) / preview.width;
   const double y_scale = double(canvas.height) / preview.height;
@@ -193,7 +194,7 @@ std::array<int, 4> PanoramaCropBounds(
       std::max(0, int(std::floor(bounds.x * x_scale)) - dx),
       std::min(canvas.width, int(std::ceil(bounds.br().x * x_scale)) + dx),
       std::max(0, std::min(int(std::floor(bounds.y * y_scale)), int(std::floor(top * y_scale)) - dy)),
-      std::min(canvas.height, int(std::ceil(bounds.br().y * y_scale)) + dy)};
+      std::min(canvas.height, int(std::ceil(bounds.br().y * y_scale)))};
 }
 
 std::array<double, 4> NormalizedPanoramaCrop(const std::array<int, 4>& bounds, cv::Size canvas) {

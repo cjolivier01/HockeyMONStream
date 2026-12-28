@@ -594,7 +594,7 @@ int main(int argc, char** argv) {
         dialog.findChild<QPushButton*>("acceptProjectionCropButton")->isEnabled() &&
             dialog.framing().crop ==
                 (edit_before_preview ? std::array<double, 4>{0, 1, 0.3, 1}
-                                     : std::array<double, 4>{0.2, 0.8, 0.15, 0.7}),
+                                     : std::array<double, 4>{0.2, 0.8, 0.15, 0.55}),
         "Auto uses the game's margins and seeds only an untouched manual selection");
     dialog.close();
   }
@@ -739,7 +739,7 @@ int main(int argc, char** argv) {
     ok &= write(bin.filePath("nona"), nona_script, true);
     mode->setCurrentIndex(mode->findData("manual"));
     ok &= expect(
-        dialog.framing().crop == std::array<double, 4>{0.15, 0.85, 0.20, 0.65} && !keep->isChecked(),
+        dialog.framing().crop == std::array<double, 4>{0.15, 0.85, 0.20, 0.55} && !keep->isChecked(),
         "Manual must start from the Auto rectangle currently on screen");
     dialog.close();
   }
@@ -1010,7 +1010,7 @@ int main(int argc, char** argv) {
     const auto alone = estimate(false);
     const auto disturbed = estimate(true);
     ok &= expect(
-        alone.ok() && disturbed.ok() && locked && alone->crop == std::array<double, 4>{0.15, 0.85, 0.20, 0.65} &&
+        alone.ok() && disturbed.ok() && locked && alone->crop == std::array<double, 4>{0.15, 0.85, 0.20, 0.55} &&
             disturbed->crop == alone->crop && !alone->rink_mask.isNull() && disturbed->rink_mask == alone->rink_mask,
         "An estimate has read the game, the project and the preview before it first asks whether it was cancelled");
   }
@@ -1673,7 +1673,7 @@ int main(int argc, char** argv) {
     auto* keep = dialog.findChild<QCheckBox*>("projectionCropKeepWidth");
     mode->setCurrentIndex(mode->findData("manual"));
     ok &= expect(
-        dialog.framing().crop == std::array<double, 4>{0.15, 0.85, 0.20, 0.65} && !keep->isChecked(),
+        dialog.framing().crop == std::array<double, 4>{0.15, 0.85, 0.20, 0.55} && !keep->isChecked(),
         "Manual can start from the Auto rectangle with Keep full width unchecked");
     write(game.filePath("_hockeymon/config.yaml"), "changed: true\n");
     dialog.findChild<QPushButton*>("acceptProjectionCropButton")->click();

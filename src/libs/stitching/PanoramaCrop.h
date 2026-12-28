@@ -39,7 +39,7 @@ absl::StatusOr<PanoramaCropContent> DetectPanoramaCropContent(
 
 struct PanoramaCropMargins {
   double horizontal;
-  double vertical;
+  double vertical; // Headroom only.
 };
 
 // Read the two fractions for the next Auto crop. The state directory is the

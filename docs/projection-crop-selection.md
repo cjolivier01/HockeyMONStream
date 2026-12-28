@@ -20,10 +20,11 @@ calibration before adjusting its geometry.", for a game that was never calibrate
 change waits for its calibration alike. The browser's button follows the same rule.
 
 - **Auto — keep ice and scoreboard** includes both the ice mask and scoreboard. On each side it adds 10% of
-  the full panorama width beyond whichever extends farther. Above the scoreboard and below the lowest content
-  it adds 10% of the full panorama height. Auto keeps any ice above that top line and stops at the canvas edges.
-  It uses compatible painted masks and saved scoreboard selections. If only one region is available, Auto pads
-  that region. If neither is available, Auto keeps the full canvas.
+  the full panorama width beyond whichever extends farther. The top sits 10% of the full panorama height
+  above the scoreboard, or above the ice if there is no scoreboard. Auto keeps any ice above that line.
+  The bottom ends at the lower edge of the ice or scoreboard with no padding. All edges stay within the canvas.
+  Auto uses compatible painted masks and saved scoreboard selections. If neither region is available, Auto
+  keeps the full canvas.
 - **Full canvas — no cropping** removes all cropping, including any saved manual trim.
 - **Manual** lets you drag the rectangle's edges or corners, move it by dragging inside, or enter the percentage
   trimmed from each side. When selected, Manual starts with the rectangle currently shown by Auto or Full canvas.
@@ -45,7 +46,7 @@ stitching:
 ```
 
 Each fraction must be between 0 and 1 inclusive. Zero removes padding on that axis. On a 4000 × 2000
-panorama, the defaults add 400 pixels on each side and 200 above and below, where space permits. Auto rounds
+panorama, the defaults add 400 pixels on each side and 200 above, where space permits. Auto rounds
 each margin to the nearest pixel. Changes apply to the next Auto estimate, calibration or reframe. Existing
 maps stay in place until you regenerate the view. Full canvas and Manual ignore these settings.
 
