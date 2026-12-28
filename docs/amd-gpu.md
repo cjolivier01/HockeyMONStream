@@ -3780,7 +3780,9 @@ was unreachable.
 streaming runner's graph the shared cropper posts each reading as it does on
 NVIDIA, and no AMD application collects them; the default runner's own reader
 posts nothing. A Program launch on either runner that reads a board prints
-one line while the key is on, as the baseline has it, and the run goes on. Collecting the readings and publishing the file
+one line while the key is on, as the baseline has it, and the run goes on.
+An archive run with the layout editor available warns at launch too, since
+the editor can enable the first reader during playback. Collecting the readings and publishing the file
 is the NVIDIA application's code, so its AMD half is the one application's:
 unit 26 of `docs/gpu-backend-one-application-plan.md`, which also has its row
 at the cutover's gate. What reads a timeline, `scoreboard/GameTimeline` and

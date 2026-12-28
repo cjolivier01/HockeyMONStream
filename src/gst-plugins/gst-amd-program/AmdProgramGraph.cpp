@@ -566,6 +566,9 @@ absl::StatusOr<GstBuffer*> AmdProgramGraph::Render(
     return absl::InternalError(error.what());
   }
 }
+bool AmdProgramGraph::ApplyScoreboardLayout(uint64_t pause, scoreboard::ReadingSettings& settings) {
+  return scoreboard::Observer::ApplyEditorLayout(pause, settings, impl_->scoreboard);
+}
 absl::Status AmdProgramGraph::ConfigureScoreboard(const scoreboard::ReadingSettings& settings) {
   auto element = scoreboard::Observer::Create(settings);
   if (!element.ok())

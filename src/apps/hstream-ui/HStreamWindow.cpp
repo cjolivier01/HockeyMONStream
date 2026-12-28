@@ -18966,6 +18966,19 @@ void HStreamWindow::openScoreboardLayoutEditor(quint64 pauseGeneration, bool res
       }
       updateScoreboardControls();
       updatePresetDirtyState();
+      if (accepted && pauseGeneration) {
+        if (pipeline_run_generation_ != run || !pipeline_paused_ || process_pause_generation_ != pauseGeneration ||
+            pipeline_stop_requested_ || !scoreboard_frame_directory_) {
+          scoreboard_controls_status_->setText("Layout saved. The playback that opened the editor has ended.");
+          return;
+        }
+        auto update = dialog.playbackLayout();
+        update["generation"] = QString::number(pauseGeneration);
+        const auto bytes = QJsonDocument(update).toJson(QJsonDocument::Compact);
+        QSaveFile file(QDir(scoreboard_frame_directory_->path()).filePath("selected-layout.json"));
+        if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() || !file.commit())
+          scoreboard_controls_status_->setText("Layout saved. Could not apply it to playback: " + file.errorString());
+      }
     }
   } catch (const std::exception& error) {
     scoreboard_controls_status_->setText(QString::fromUtf8(error.what()));

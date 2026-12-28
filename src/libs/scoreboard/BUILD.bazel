@@ -487,7 +487,7 @@ cc_library(
     include_prefix = INCLUDE_PREFIX,
     visibility = ["//visibility:public"],
     deps = [
-        ":camera_region", ":plan", ":rectangle", "//src/libs/common:runtime_console",
+        ":camera_region", ":plan", ":readings", ":rectangle", "//src/libs/common:runtime_console",
         "//src/libs/gpu:runtime", "//src/libs/program:gpu", "//src/libs/runtime_worker:json",
         "@com_google_absl//absl/cleanup", "@gstreamer", "@opencv_linux//:opencv", "@yaml-cpp",
     ],
