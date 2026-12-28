@@ -176,11 +176,36 @@ cc_library(
     include_prefix = "hstream/src/libs/program",
 )
 
+# The saved converter names. A ROCm build has its own source of the header's two functions: there one
+# converter can serve both names, once a program says so (VideoConverterAmd.h). NVIDIA's branch is the
+# source it always was; a dependent gets the same header from either.
 cc_library(
     name = "video_converter",
-    srcs = ["VideoConverter.cpp"],
+    srcs = select({
+        "//:use_hip": ["VideoConverterAmd.cpp", "VideoConverterAmd.h"],
+        "//conditions:default": ["VideoConverter.cpp"],
+    }),
     hdrs = ["VideoConverter.h"],
     include_prefix = "hstream/src/libs/program",
+)
+
+# The header a ROCm program says "one converter serves both names" through.
+cc_library(
+    name = "video_converter_amd",
+    hdrs = ["VideoConverterAmd.h"],
+    include_prefix = "hstream/src/libs/program",
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = [":video_converter"],
+)
+
+cc_test(
+    name = "video_converter_amd_test",
+    size = "small",
+    srcs = ["VideoConverterAmdTest.cpp"],
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = [":video_converter", ":video_converter_amd"],
 )
 
 cc_library(
