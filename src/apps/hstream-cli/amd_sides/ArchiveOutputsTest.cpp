@@ -1,0 +1,267 @@
+// The outputs of an AMD launch's archives (ArchiveOutputs.h), as far as no device is asked: the file an
+// archive is written into, in place, and what an opener turns down before it reaches an encoder. The
+// outputs themselves are run on a device by the sinks' hardware test.
+// docs/gpu-backend-one-application-plan.md, unit 26.
+#include <fcntl.h>
+#include <gst/gst.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <string>
+
+#include "src/apps/hstream-cli/amd_sides/ArchiveOutputs.h"
+
+namespace {
+namespace fs = std::filesystem;
+using hm::application::amd::ArchiveClock;
+using hm::application::amd::ArchiveDevice;
+using hm::application::amd::ArchiveFile;
+using hm::application::amd::ArchiveRoute;
+using hm::application::amd::ArchiveSettings;
+using hm::application::amd::ArchiveSound;
+using hm::application::amd::OpenProgramArchive;
+
+int failures = 0;
+int checks = 0;
+
+void Expect(bool ok, const std::string& what) {
+  ++checks;
+  if (!ok) {
+    ++failures;
+    std::cerr << "FAILED: " << what << std::endl;
+  }
+}
+
+// A directory of the test's own, removed with it.
+struct Scratch {
+  fs::path path;
+  Scratch() {
+    const char* root = std::getenv("TEST_TMPDIR");
+    std::string name = ((root ? fs::path(root) : fs::temp_directory_path()) / "archive-outputs-XXXXXX").string();
+    path = mkdtemp(name.data()) ? name : std::string();
+  }
+  ~Scratch() {
+    std::error_code error;
+    if (!path.empty())
+      fs::remove_all(path, error);
+  }
+};
+
+struct stat Stat(const fs::path& path) {
+  struct stat status{};
+  if (::lstat(path.c_str(), &status) != 0)
+    status.st_ino = 0;
+  return status;
+}
+
+void TestTheFile(const fs::path& scratch) {
+  // A path that names nothing: the file is made, for its owner alone.
+  const fs::path made = scratch / "program_8k_output-with-audio.mkv";
+  {
+    auto file = ArchiveFile::Open(made);
+    Expect(file.ok(), "a file that is not there is made: " + file.status().ToString());
+    if (!file.ok())
+      return;
+    const auto status = Stat(made);
+    Expect(
+        S_ISREG(status.st_mode) && status.st_size == 0 && (status.st_mode & 0777) == 0600,
+        "empty, and its owner's alone to read and write");
+    Expect(file->descriptor() >= 0 && file->path() == made, "with its descriptor and its path");
+    Expect((::fcntl(file->descriptor(), F_GETFD) & FD_CLOEXEC) != 0, "a descriptor no program started later inherits");
+    Expect((::fcntl(file->descriptor(), F_GETFL) & O_ACCMODE) == O_RDWR, "open for reading and writing");
+    // What is written through the descriptor is the file's, and stays after the close.
+    Expect(::write(file->descriptor(), "archive", 7) == 7, "bytes are written through it");
+    const int descriptor = file->descriptor();
+    Expect(file->Close().ok(), "the file is flushed and closed");
+    Expect(file->descriptor() == -1 && ::fcntl(descriptor, F_GETFD) == -1, "its descriptor is closed");
+    Expect(absl::IsFailedPrecondition(file->Close()), "a second close is refused");
+    Expect(fs::file_size(made) == 7 && Stat(made).st_ino == status.st_ino, "the bytes are in the very file");
+  }
+  // A file that holds something is not written over, and nothing of it changes.
+  {
+    const auto before = Stat(made);
+    const auto file = ArchiveFile::Open(made);
+    Expect(
+        absl::IsFailedPrecondition(file.status()) &&
+            file.status().message() ==
+                "The archive's file " + made.string() +
+                    " is not an empty file: an archive is written into the file as it is named, and over nothing",
+        "a file that holds something is refused: " + file.status().ToString());
+    const auto after = Stat(made);
+    Expect(
+        after.st_ino == before.st_ino && after.st_size == 7 && after.st_mtim.tv_sec == before.st_mtim.tv_sec &&
+            after.st_mtim.tv_nsec == before.st_mtim.tv_nsec,
+        "and is as it was");
+  }
+  // A file that was reserved: the archive goes into that very file, with its mode as it was.
+  {
+    const fs::path reserved = scratch / "program_4k_output.hstream-managed-1.mkv";
+    const int reservation = ::open(reserved.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0640);
+    Expect(reservation >= 0, "the test reserves a file");
+    ::close(reservation);
+    const auto before = Stat(reserved);
+    auto file = ArchiveFile::Open(reserved);
+    Expect(file.ok(), "a reserved file is opened: " + file.status().ToString());
+    if (file.ok()) {
+      struct stat opened{};
+      Expect(
+          ::fstat(file->descriptor(), &opened) == 0 && opened.st_ino == before.st_ino && opened.st_dev == before.st_dev,
+          "it is the very file that was reserved");
+      Expect((Stat(reserved).st_mode & 0777) == (before.st_mode & 0777), "with its mode as it was");
+      // Left open: the file goes with the object.
+      const int descriptor = file->descriptor();
+      {
+        ArchiveFile moved = std::move(*file);
+        Expect(moved.descriptor() == descriptor && file->descriptor() == -1, "a file moves with its descriptor");
+        ArchiveFile other = std::move(moved);
+        moved = std::move(other);
+        Expect(moved.descriptor() == descriptor && other.descriptor() == -1, "and moves back");
+      }
+      Expect(::fcntl(descriptor, F_GETFD) == -1, "a file that goes unclosed closes its descriptor");
+      Expect(Stat(reserved).st_ino == before.st_ino, "and leaves the file where it was");
+    }
+  }
+  // What is no file to write an archive into.
+  const fs::path directory = scratch / "a-directory.mkv";
+  fs::create_directory(directory);
+  const auto at_directory = ArchiveFile::Open(directory);
+  Expect(
+      absl::IsUnavailable(at_directory.status()) &&
+          at_directory.status().message().find("The archive's file " + directory.string() + " cannot be opened: ") == 0,
+      "a directory is refused: " + at_directory.status().ToString());
+  // A link is not followed, to a file that holds nothing and to nothing alike: neither is touched or made.
+  const fs::path target = scratch / "target.mkv";
+  std::ofstream(target).close();
+  const fs::path link = scratch / "a-link.mkv";
+  fs::create_symlink(target, link);
+  const auto at_link = ArchiveFile::Open(link);
+  Expect(
+      absl::IsUnavailable(at_link.status()) &&
+          at_link.status().message().find("The archive's file " + link.string() + " cannot be opened: ") == 0,
+      "a link is refused: " + at_link.status().ToString());
+  const fs::path dangling = scratch / "a-dangling-link.mkv";
+  const fs::path nowhere = scratch / "not-there.mkv";
+  fs::create_symlink(nowhere, dangling);
+  Expect(absl::IsUnavailable(ArchiveFile::Open(dangling).status()), "a link to nothing is refused");
+  Expect(!fs::exists(nowhere), "and what it names is not made");
+  // A directory that is not there is not made either.
+  const fs::path orphan = scratch / "no-directory" / "program.mkv";
+  Expect(absl::IsUnavailable(ArchiveFile::Open(orphan).status()), "a file in a directory that is not there is refused");
+  Expect(!fs::exists(orphan.parent_path()), "and the directory is not made");
+}
+
+ArchiveSettings Settings(ArchiveRoute route, const fs::path& path) {
+  ArchiveSettings settings;
+  settings.route = route;
+  settings.sink_id = 6;
+  settings.hevc = true;
+  settings.width = 384;
+  settings.height = 192;
+  settings.bitrate_kbps = 1000;
+  settings.keyframe_interval = 25;
+  settings.path = path;
+  return settings;
+}
+
+ArchiveClock Clock() {
+  ArchiveClock clock;
+  clock.rate_n = 25;
+  clock.rate_d = 1;
+  gst_video_colorimetry_from_string(&clock.colorimetry, "bt709");
+  return clock;
+}
+
+// What an opener turns down before it reaches an encoder or the device.
+void TestTurnedDown(const fs::path& scratch) {
+  const ArchiveDevice device{0, 8, 5 * GST_SECOND, GST_MSECOND, 4 * 1024 * 1024};
+  int number = 0;
+  const auto file = [&] {
+    auto opened = ArchiveFile::Open(scratch / ("turned-down-" + std::to_string(++number) + ".mkv"));
+    Expect(opened.ok(), "a file for an opener: " + opened.status().ToString());
+    return std::move(*opened);
+  };
+  const auto name = [&](const char* route) {
+    return std::string("The ") + route + " archive of sink 6 (" +
+        (scratch / ("turned-down-" + std::to_string(number) + ".mkv")).string() + ")";
+  };
+  GstElement* handoff = GST_ELEMENT(gst_object_ref_sink(gst_element_factory_make("fakesink", nullptr)));
+
+  // The stitched archive's settings at the Program archives' opener, and no element to read.
+  auto opened =
+      OpenProgramArchive(Settings(ArchiveRoute::kStitched, "x"), file(), device, Clock(), std::nullopt, handoff, {});
+  Expect(absl::IsInvalidArgument(opened.status()), "the stitched archive is not a Program archive's output");
+  opened =
+      OpenProgramArchive(Settings(ArchiveRoute::kProgram4K, "x"), file(), device, Clock(), std::nullopt, nullptr, {});
+  Expect(absl::IsInvalidArgument(opened.status()), "a Program archive's output needs its branch's element");
+  // A clock that is none.
+  auto still = Clock();
+  still.rate_n = 0;
+  opened =
+      OpenProgramArchive(Settings(ArchiveRoute::kProgram4K, "x"), file(), device, still, std::nullopt, handoff, {});
+  Expect(
+      absl::IsInvalidArgument(opened.status()) &&
+          opened.status().message() == name("program-4k") + ": no encoder surface is 384x192 at 0/1",
+      "a pair clock that does not run: " + opened.status().ToString());
+  // A picture that is none.
+  auto flat = Settings(ArchiveRoute::kProgramMobile, "x");
+  flat.hevc = false;
+  flat.height = 0;
+  opened = OpenProgramArchive(flat, file(), device, Clock(), std::nullopt, handoff, {});
+  Expect(
+      absl::IsInvalidArgument(opened.status()) &&
+          opened.status().message() == name("program-mobile") + ": no encoder surface is 384x0 at 25/1",
+      "a picture without a height: " + opened.status().ToString());
+  // Sound without a chapter, and from a chapter that is not there.
+  ArchiveSound sound;
+  sound.bounds = {5000000000, 1048576, 4096, 8192, 192000};
+  opened = OpenProgramArchive(Settings(ArchiveRoute::kProgram, "x"), file(), device, Clock(), sound, handoff, {});
+  Expect(
+      absl::IsInvalidArgument(opened.status()) &&
+          opened.status().message() == name("program") + ": the recorded track has no chapter",
+      "sound without a chapter: " + opened.status().ToString());
+  sound.chapters = {scratch / "no-such-chapter.mp4"};
+  opened = OpenProgramArchive(Settings(ArchiveRoute::kProgram, "x"), file(), device, Clock(), sound, handoff, {});
+  Expect(
+      !opened.ok() && opened.status().message().find(name("program") + ": ") == 0,
+      "sound from a chapter that is not there, said with the archive's name: " + opened.status().ToString());
+  // A filter that is none of the schema's.
+  auto filtered = Settings(ArchiveRoute::kProgram4K, "x");
+  filtered.interpolation = static_cast<hm::program::ArchiveInterpolation>(42);
+  opened = OpenProgramArchive(filtered, file(), device, Clock(), std::nullopt, handoff, {});
+  Expect(
+      absl::IsInvalidArgument(opened.status()) && opened.status().message().find(name("program-4k") + ": ") == 0,
+      "a filter that is none: " + opened.status().ToString());
+  // An element that is not the one a branch ends in: the launcher's output refuses it, before any device.
+  opened =
+      OpenProgramArchive(Settings(ArchiveRoute::kProgram, "x"), file(), device, Clock(), std::nullopt, handoff, {});
+  Expect(
+      absl::IsInvalidArgument(opened.status()) && opened.status().message().find(name("program") + ": ") == 0,
+      "an element no output reads: " + opened.status().ToString());
+  // Each refusal let its file go: closed, and left where it stood, empty.
+  bool left = true;
+  for (int at = 1; at <= number; ++at) {
+    const fs::path path = scratch / ("turned-down-" + std::to_string(at) + ".mkv");
+    left = left && fs::exists(path) && fs::file_size(path) == 0;
+  }
+  Expect(left, "an archive that is not opened leaves its file empty where it stood");
+
+  gst_object_unref(handoff);
+}
+} // namespace
+
+int main(int argc, char** argv) {
+  gst_init(&argc, &argv);
+  Scratch scratch;
+  if (scratch.path.empty()) {
+    std::cerr << "no directory for the test" << std::endl;
+    return 2;
+  }
+  TestTheFile(scratch.path);
+  TestTurnedDown(scratch.path);
+  std::cout << checks << " checks, " << failures << " failed" << std::endl;
+  return failures ? 1 : 0;
+}
