@@ -332,6 +332,7 @@ cc_library(
     "//src/libs/scoreboard:reading_fields",
     "//src/libs/scoreboard:rectangle",
     ":orientation_internal",
+    ":recorded_source_names",
     ":video_lens_metadata",
   ],
   deps = [
@@ -1501,6 +1502,22 @@ cc_test(
   name = "camera_source_start_test",
   srcs = ["CameraSourceStartTest.cpp"],
   deps = [":game_config"],
+)
+
+cc_library(
+  name = "recorded_source_names",
+  srcs = ["RecordedSourceNames.cpp"],
+  hdrs = ["RecordedSourceNames.h"],
+  include_prefix = INCLUDE_PREFIX,
+  visibility = ["//visibility:public"],
+  implementation_deps = ["//src/libs/common:game_storage"],
+  deps = [":game_config"],
+)
+
+cc_test(
+  name = "recorded_source_names_test",
+  srcs = ["RecordedSourceNamesTest.cpp"],
+  deps = [":recorded_source_names", "//src/libs/common:game_storage"],
 )
 
 cc_library(
