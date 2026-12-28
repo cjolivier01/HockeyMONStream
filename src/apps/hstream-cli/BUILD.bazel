@@ -837,6 +837,26 @@ cc_test(
     ] + HSTREAM_CLI_ONE_DEPS,
 )
 
+# The three bins in one graph on a device: the detector's bin with the AMD launcher's detector in it, made
+# by the launch's maker for the Reshape model the detector's own test compiles, then the mask's and the
+# tracker's. Run it on AMD hardware: `bazelisk test --config=opt --config=rocm
+# //src/apps/hstream-cli:amd_program_bins_graph_test`.
+cc_test(
+    name = "amd_program_bins_graph_test",
+    srcs = ["amd_sides/ProgramBinsGraphTest.cpp", "amd_sides/ProgramBinsTestGraph.h"] + HSTREAM_AMD_SIDES_TEST_SRCS,
+    args = ["$(location //configs:config_infer_yolov8_hockey_fp16.yaml)"],
+    copts = HSTREAM_CLI_COPTS,
+    data = ["//configs:config_infer_yolov8_hockey_fp16.yaml"],
+    linkopts = ["-ltiff"],
+    tags = ["manual", "gpu", "amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = [
+        ":amd_sides",
+        ":player_frame_scan",
+        "//src/libs/gpu:runtime",
+    ] + HSTREAM_CLI_ONE_DEPS,
+)
+
 cc_binary(
     name = "hstream-cli-streaming",
     srcs = HSTREAM_AMD_CLI_SRCS,
