@@ -337,23 +337,16 @@ class Channel {
     if (program())
       return false;
     if (!paused) {
-      bool resume;
       {
         std::lock_guard<std::mutex> lock(mutex_);
         if (stopped_)
           return false;
         process_paused_ = false;
-        resume = std::exchange(output_paused_, false);
       }
       changed_.notify_all();
-      if (resume) {
-        std::lock_guard<std::mutex> calls(calls_);
-        if (PreviewOutput* output = Output()) {
-          const absl::StatusOr<bool> resumed = output->SetPaused(false);
-          if (!resumed.ok())
-            return resumed.status();
-        }
-      }
+      const absl::StatusOr<bool> resumed = HoldOutput(PausedFor::kProcess, false);
+      if (!resumed.ok())
+        return resumed.status();
       return true;
     }
     {
@@ -365,18 +358,29 @@ class Channel {
       if (stopped_)
         return false;
     }
-    std::lock_guard<std::mutex> calls(calls_);
-    PreviewOutput* output = Output();
-    if (!output)
-      return true;
     // An output that cannot be paused has failed the run: its status is the caller's to say. What is
-    // paused here is the opening of an output, and this channel's is open.
-    const absl::StatusOr<bool> held = output->SetPaused(true);
+    // paused here is the opening of an output as well, so a resume is owed whatever the output had to pause.
+    const absl::StatusOr<bool> held = HoldOutput(PausedFor::kProcess, true);
     if (!held.ok())
       return held.status();
-    std::lock_guard<std::mutex> lock(mutex_);
-    output_paused_ = *held;
     return true;
+  }
+
+  // The process's pause of an output that is lent to the channel, asked by its lender.
+  absl::StatusOr<bool> PauseLent(bool paused) {
+    return HoldOutput(PausedFor::kProcess, paused);
+  }
+
+  // The element's pipeline waits in PAUSED after it played, or plays again: the output behind the channel
+  // follows it (PreviewChannel.h). An output that could not be paused or resumed is said as the element's
+  // error, in the words its lender has for a pause of the process.
+  void FollowPipeline(bool paused) {
+    const absl::StatusOr<bool> held = HoldOutput(PausedFor::kPipeline, paused);
+    if (held.ok())
+      return;
+    const std::string broken = (program() ? std::string("Program's preview") : "The preview of " + name_) +
+        (paused ? " could not be paused: " : " could not be resumed: ") + std::string(held.status().message());
+    GST_ELEMENT_ERROR(element_, RESOURCE, FAILED, ("%s", broken.c_str()), (nullptr));
   }
 
   std::optional<PreviewDraws> Drawn() {
@@ -418,6 +422,8 @@ class Channel {
     KeepTheEnd(output, ended);
     std::lock_guard<std::mutex> lock(mutex_);
     output_ = nullptr;
+    // What paused the output still holds; the output that was paused has gone.
+    output_paused_ = false;
   }
 
   // A picture is at the entry of Stitched's or a camera's channel: the first opens the output before it
@@ -526,6 +532,44 @@ class Channel {
   }
 
  private:
+  // What pauses an output: the process's pause, and the pipeline's wait in PAUSED.
+  enum class PausedFor : unsigned { kProcess = 1, kPipeline = 2 };
+
+  // The one place the output behind the channel is paused and resumed (PreviewChannel.h). The output is
+  // asked to pause at the first thing that holds it, and to go on when the last has gone. An output that
+  // opens while something holds is not asked: it has no picture to pause behind. True: the output is
+  // paused, or takes pictures again. False: it had nothing to pause, or nothing was asked of it. The
+  // output's own status where it refused.
+  absl::StatusOr<bool> HoldOutput(PausedFor why, bool paused) {
+    std::lock_guard<std::mutex> calls(calls_);
+    PreviewOutput* output;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      if (paused)
+        held_for_ |= static_cast<unsigned>(why);
+      else
+        held_for_ &= ~static_cast<unsigned>(why);
+      output = output_;
+      if (paused) {
+        // Held already, for the other reason: it is paused.
+        if (!output || output_paused_)
+          return output_paused_;
+      } else {
+        if (!output || !output_paused_ || held_for_ != 0)
+          return false;
+        output_paused_ = false;
+      }
+    }
+    const absl::StatusOr<bool> held = output->SetPaused(paused);
+    if (!held.ok())
+      return held.status();
+    if (!paused)
+      return true;
+    std::lock_guard<std::mutex> lock(mutex_);
+    output_paused_ = *held;
+    return *held;
+  }
+
   PreviewOutput* Output() {
     std::lock_guard<std::mutex> lock(mutex_);
     return output_;
@@ -686,8 +730,11 @@ class Channel {
   Layers wanted_, applied_;
   guint drawing_ = 0;
   std::optional<bool> muted_;
-  // A pause of the process: no output opens while it holds; the output it paused.
-  bool process_paused_ = false, output_paused_ = false;
+  // A pause of the process: no output opens while it holds.
+  bool process_paused_ = false;
+  // What holds the output paused (PausedFor), and whether the output answered that it is.
+  unsigned held_for_ = 0;
+  bool output_paused_ = false;
   // The element has gone down; the stream's end has come to the entry; how many openings are under way.
   bool stopped_ = false, ended_ = false;
   int opening_ = 0;
@@ -763,6 +810,23 @@ void DispatchPropertiesChanged(GObject* object, guint count, GParamSpec** specs)
   G_OBJECT_CLASS(hm_amd_preview_channel_parent_class)->dispatch_properties_changed(object, count, specs);
 }
 
+// Whether an element that goes from PLAYING to PAUSED pauses the output behind it: where its pipeline is
+// asked to wait in PAUSED, as the key `p` asks. A pipeline on its way down passes through PAUSED too, and
+// pauses nothing: its next step gives the outputs up. The pipeline is the element's outermost parent, and
+// what it was asked for is its target.
+bool PausesItsOutput(GstElement* element) {
+  GstObject* pipeline = GST_OBJECT(gst_object_ref(element));
+  while (GstObject* parent = gst_object_get_parent(pipeline)) {
+    gst_object_unref(pipeline);
+    pipeline = parent;
+  }
+  GST_OBJECT_LOCK(pipeline);
+  const bool waits = GST_STATE_TARGET(GST_ELEMENT(pipeline)) == GST_STATE_PAUSED;
+  GST_OBJECT_UNLOCK(pipeline);
+  gst_object_unref(pipeline);
+  return waits;
+}
+
 GstStateChangeReturn ChangeState(GstElement* element, GstStateChange transition) {
   Channel* channel = Of(element);
   // An output shows its run once: an element that has gone down is not started again.
@@ -777,8 +841,14 @@ GstStateChangeReturn ChangeState(GstElement* element, GstStateChange transition)
   }
   if (transition == GST_STATE_CHANGE_PAUSED_TO_READY)
     channel->GiveUp();
+  // The output follows a pipeline that waits in PAUSED: it is paused before the element's children are, so
+  // that its clock stands still from the picture it has, and goes on once they play again.
+  if (transition == GST_STATE_CHANGE_PLAYING_TO_PAUSED && PausesItsOutput(element))
+    channel->FollowPipeline(true);
   const GstStateChangeReturn result =
       GST_ELEMENT_CLASS(hm_amd_preview_channel_parent_class)->change_state(element, transition);
+  if (transition == GST_STATE_CHANGE_PAUSED_TO_PLAYING)
+    channel->FollowPipeline(false);
   if (transition == GST_STATE_CHANGE_PAUSED_TO_READY)
     channel->Retire();
   return result;
@@ -997,6 +1067,13 @@ absl::StatusOr<bool> PausePreviewChannel(GstElement* element, bool paused) {
   if (!channel)
     return false;
   return channel->Pause(paused);
+}
+
+absl::StatusOr<bool> PauseLentPreviewOutput(GstElement* element, bool paused) {
+  Channel* channel = ChannelOf(element);
+  if (!channel)
+    return false;
+  return channel->PauseLent(paused);
 }
 
 std::optional<PreviewDraws> PreviewChannelDrawn(GstElement* element) {

@@ -66,6 +66,18 @@
 // Program's channel is the render sink's branch of the sinks' bin, which makes the element, fills it, and
 // owns the output: the bin opens it with its other outputs, keeps the stream's end back for it and gives
 // it up. The output is lent to the channel while it stands.
+//
+// Two things pause an output, and it stays paused while either holds. One is the process's pause, which the
+// desktop asks for before it stops the process (RunPause.h): Stitched's and a camera's channel take it
+// themselves (PausePreviewChannel), and Program's lender passes it on (PauseLentPreviewOutput). The other
+// is the pipeline's: where the application takes its pipeline from PLAYING to wait in PAUSED, as its key
+// `p` does, the pictures stop at the element the output reads, and an output that keeps the source's pace
+// would run its clock and its sound's device on with nothing to show, and find every picture late once
+// the pipeline plays again. So the element's own change of state pauses the output behind it, Program's as
+// any other's, and lets it go on when the pipeline plays again. A pipeline on its way down passes through
+// PAUSED as well and pauses nothing: its next step gives the outputs up. An output that opens while
+// something holds is not asked to pause: it has no picture yet, and its clock has not started. One
+// function of the channel asks the output, for both and for every channel.
 // docs/gpu-backend-one-application-plan.md, unit 28.
 namespace hm::application::amd {
 
@@ -206,6 +218,12 @@ absl::StatusOr<bool> SetPreviewChannelWindow(GstElement* channel, uintptr_t wind
 // picture it has, and no output opens until the resume. True where a pause is made and a resume owed;
 // false for a channel that has gone down. The output's own status where it could not be paused or resumed.
 absl::StatusOr<bool> PausePreviewChannel(GstElement* channel, bool paused);
+
+// The process's pause for the output that is lent to Program's channel, which its lender asks in the place
+// of the output's own SetPaused, and answered as that is: true where the output is paused, which it is
+// already where its pipeline waits in PAUSED, or takes pictures again; false where it had nothing to
+// pause, and where it stays paused for its pipeline; the output's own status where it refused.
+absl::StatusOr<bool> PauseLentPreviewOutput(GstElement* channel, bool paused);
 
 // What the channel's window had drawn when its output was last asked: at its end where it ended in order.
 // Nothing for a channel that never had an output.
