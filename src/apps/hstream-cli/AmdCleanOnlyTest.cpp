@@ -9,6 +9,7 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <map>
 #include <stdexcept>
 #include <thread>
 
@@ -33,7 +34,10 @@ T Take(absl::StatusOr<T> result) {
   return std::move(*result);
 }
 
-void Test(const fs::path& executable, const fs::path& baseline) {
+// `one_application`: the program is the one application built for AMD, whose start-up runs the launcher's
+// cleaner, and not the launcher. Every cleanup is held to the same cases. What a command line that is no
+// cleanup gets is the application's own, and the places where that differs say so.
+void Test(const fs::path& executable, const fs::path& baseline, bool one_application) {
   std::string pattern = (fs::temp_directory_path() / "amd-clean-XXXXXX").string();
   Check(::mkdtemp(pattern.data()), "Cannot create private game root");
   const fs::path root(pattern), game = root / "games" / "ice", state = game / "_hockeymon";
@@ -170,23 +174,134 @@ void Test(const fs::path& executable, const fs::path& baseline) {
   // refusal for the other.
   unsetenv("HSTREAM_AMD_VA_RUNTIME");
   unsetenv("HSTREAM_AMD_MIGRAPHX_RUNTIME");
-  const fs::path help_capture = root / "help", unknown_capture = root / "unknown";
+  const fs::path help_capture = root / "help", unknown_capture = root / "unknown", named_capture = root / "named";
   const int help = exit_code(start({"--help"}, help_capture));
   const int unknown = exit_code(start({"--no-such-option"}, unknown_capture));
+  // And a third for the one application: a cleanup that the launcher's parser turns down.
+  int named = 0;
+  if (one_application) {
+    write(saved);
+    named = exit_code(start({"--clean", "--no-such-option"}, named_capture));
+  }
   setenv("HSTREAM_AMD_VA_RUNTIME", "/no-such-va-runtime", 1);
   setenv("HSTREAM_AMD_MIGRAPHX_RUNTIME", "/no-such-migraphx-runtime", 1);
-  Check(
-      help == 0 && stream(help_capture, ".out").rfind("Usage:", 0) == 0 &&
-          times(stream(help_capture, ".err"), "Unknown option") == 0,
-      "--help did not print the usage alone and succeed: " + std::to_string(help));
-  Check(
-      times(stream(help_capture, ".out"), "--clean ") == 1 &&
-          times(stream(help_capture, ".out"), "--clean-from-control-points ") == 1,
-      "--help does not list the two cleanup flags");
-  Check(
-      unknown == 1 && stream(unknown_capture, ".out").empty() &&
-          times(stream(unknown_capture, ".err"), "Unknown option --no-such-option") == 1,
-      "An unknown option was not refused by the parser, once: " + std::to_string(unknown));
+  if (!one_application) {
+    Check(
+        help == 0 && stream(help_capture, ".out").rfind("Usage:", 0) == 0 &&
+            times(stream(help_capture, ".err"), "Unknown option") == 0,
+        "--help did not print the usage alone and succeed: " + std::to_string(help));
+    Check(
+        times(stream(help_capture, ".out"), "--clean ") == 1 &&
+            times(stream(help_capture, ".out"), "--clean-from-control-points ") == 1,
+        "--help does not list the two cleanup flags");
+  }
+  if (one_application) {
+    // The one application answers a question only where every word of the command line is a question's:
+    // its usage is the application's own option table, which its launch test holds. `-g ice --help` names a
+    // game beside the question, so it is a launch, as is one with an option nobody has. The one
+    // application has no graph for a launch yet: its start-up refuses each by name, before any parser of
+    // the application's reads it.
+    Check(
+        help == 78 && stream(help_capture, ".out").empty() &&
+            stream(help_capture, ".err") ==
+                "The AMD application does not yet support starting a launch: -g ice --help"
+                " (hm::application::StartUp)\n",
+        "A question's word beside a game was not refused as a launch: " + std::to_string(help) + ": " +
+            stream(help_capture, ".err"));
+    Check(
+        unknown == 78 && stream(unknown_capture, ".out").empty() &&
+            stream(unknown_capture, ".err") ==
+                "The AMD application does not yet support starting a launch: -g ice --no-such-option"
+                " (hm::application::StartUp)\n",
+        "A launch was not refused by the start-up, once: " + std::to_string(unknown) + ": " +
+            stream(unknown_capture, ".err"));
+    // One that names a cleanup is the launcher's parser's to refuse, in the launcher's words and with its
+    // status, and nothing is removed.
+    Check(
+        named == 1 && stream(named_capture, ".out").empty() &&
+            times(stream(named_capture, ".err"), "hstream-cli: INVALID_ARGUMENT: Unknown option --no-such-option\n") ==
+                1 &&
+            fs::exists(seam) && fs::exists(left) && unchanged(saved),
+        "A cleanup with an unknown option was not refused by the launcher's parser: " + std::to_string(named) + ": " +
+            stream(named_capture, ".err"));
+    // A word that is another option's value is that option's, whatever it begins with. So a question's
+    // word in a line with other words asks no question, and a cleanup's word that the launcher's parser
+    // reads as a value makes no cleanup: each such line is placed by the launcher's parser or refused by the
+    // start-up, and none reaches the application's own reading. What the game holds, file by file with its
+    // time, and the directory's own time, which a claim's file would change, are the same before and after.
+    const auto held = [&] {
+      std::map<std::string, std::string> files;
+      const auto time = [](const fs::path& path) {
+        return std::to_string(fs::last_write_time(path).time_since_epoch().count());
+      };
+      files["."] = time(state);
+      for (const auto& entry : fs::recursive_directory_iterator(state)) {
+        std::string value = time(entry.path());
+        if (entry.is_regular_file()) {
+          std::ifstream in(entry.path(), std::ios::binary);
+          value += ":" + std::string(std::istreambuf_iterator<char>(in), {});
+        }
+        files[entry.path().lexically_relative(state).string()] = value;
+      }
+      return files;
+    };
+    const fs::path placed = root / "placed";
+    const auto left_alone = [&](const std::vector<std::string>& flags, int status, const std::string& words) {
+      write(saved);
+      const auto before = held();
+      const int code = exit_code(start(flags, placed));
+      std::string line = "-g ice";
+      for (const auto& flag : flags)
+        line += " " + flag;
+      Check(
+          code == status && stream(placed, ".out").empty() && times(stream(placed, ".err"), words) == 1,
+          "A command line that is neither a question nor a cleanup was not ended as one: " + line + ": " +
+              std::to_string(code) + ": " + stream(placed, ".err"));
+      Check(
+          held() == before && !fs::exists(state / "game-operation.yaml") && fs::exists(seam) && fs::exists(left),
+          "A command line that is neither a question nor a cleanup claimed or changed the game: " + line);
+    };
+    const std::string launch = "The AMD application does not yet support starting a launch: -g ice ";
+    unsetenv("HSTREAM_AMD_VA_RUNTIME");
+    unsetenv("HSTREAM_AMD_MIGRAPHX_RUNTIME");
+    // A question's word as the label: a launch, refused by name.
+    left_alone(
+        {"--enable-sinks=FAKE", "--label", "-v"},
+        78,
+        launch + "--enable-sinks=FAKE --label -v (hm::application::StartUp)\n");
+    left_alone(
+        {"--options", "--help", "--enable-sinks=FAKE"},
+        78,
+        launch + "--options --help --enable-sinks=FAKE (hm::application::StartUp)\n");
+    // The same beside a cleanup that the launcher's parser turns down: the parser's words, not a cleanup of
+    // the application's own, which is what its option table would make of the line.
+    left_alone(
+        {"--gpu-id", "0", "--clean", "--label", "-v"}, 1, "hstream-cli: INVALID_ARGUMENT: Unknown option --gpu-id\n");
+    left_alone({"--clean", "--help"}, 1, "hstream-cli: INVALID_ARGUMENT: Unknown option --help\n");
+    // A cleanup's word as the label: no cleanup. A launch is refused by name; a line the parser turns down
+    // gets the parser's words.
+    left_alone(
+        {"--enable-sinks=FAKE", "--label", "--clean"},
+        78,
+        launch + "--enable-sinks=FAKE --label --clean (hm::application::StartUp)\n");
+    left_alone(
+        {"--label", "--clean-from-control-points"},
+        1,
+        "hstream-cli: INVALID_ARGUMENT: Program requires --game-id and --enable-sinks\n");
+    setenv("HSTREAM_AMD_VA_RUNTIME", "/no-such-va-runtime", 1);
+    setenv("HSTREAM_AMD_MIGRAPHX_RUNTIME", "/no-such-migraphx-runtime", 1);
+    // A valid cleanup whose label is a question's word is a cleanup, the launcher's: it selects no runtime,
+    // so the runtime this test names, which does not exist, does not stop it.
+    write(saved);
+    Check(
+        run({"--clean", "--label", "-v"}) && !fs::exists(seam) && !fs::exists(left),
+        "A cleanup with a question's word as its label was not the launcher's cleanup");
+  } else {
+    Check(
+        unknown == 1 && stream(unknown_capture, ".out").empty() &&
+            times(stream(unknown_capture, ".err"), "Unknown option --no-such-option") == 1,
+        "An unknown option was not refused by the parser, once: " + std::to_string(unknown));
+  }
   const auto launcher = [&](const std::vector<const char*>& flags) { return run({flags.begin(), flags.end()}); };
   Check(
       hm::cli_test::CheckFlagValues(game, launcher),
@@ -477,8 +592,10 @@ void Test(const fs::path& executable, const fs::path& baseline) {
 
 int main(int argc, char** argv) {
   try {
-    Check(argc == 3, "Expected CLI and baseline");
-    Test(fs::absolute(argv[1]), fs::absolute(argv[2]));
+    Check(
+        argc == 3 || (argc == 4 && std::string(argv[3]) == "one"),
+        "Expected CLI and baseline, and `one` for the one application");
+    Test(fs::absolute(argv[1]), fs::absolute(argv[2]), argc == 4);
     return 0;
   } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';

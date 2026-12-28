@@ -2,7 +2,7 @@
 """The built hstream-cli-one, launched: what the one application answers on AMD at this unit, and that a
 launch it refuses starts nothing.
 
-    OneApplicationLaunchTest.py CLI
+    OneApplicationLaunchTest.py CLI CAPTURE
 
 amd_sides_test holds each AMD side by itself. This holds them in the program that is built, with the
 application's own main and option table around them: the five words it answers (`--benchmark-backend` and
@@ -16,9 +16,20 @@ would take it, answer no version and go on to claim the game, so the start-up re
 
 No GPU is needed. Each launch gets an environment made from nothing, with a home, settings, state, cache and
 temporary directory of its own and no GStreamer plugin to load, and a game in that home, saved settings and
-all. A launch that is refused at the start-up has to leave every one of them as it was: it ends before
-diagnostics, before GStreamer and before the game is claimed. What a launch writes elsewhere (/var/tmp,
-/dev/shm) this cannot see.
+all. Every launch but a valid cleanup selects its runtime first, as the AMD launcher does: here that finds no
+private runtime, and a launch that goes on to the application says so in one line of its log. A launch that
+is refused at the start-up has to leave every one of its places as it was: it ends before diagnostics, before
+GStreamer and before the game is claimed. One thing it can leave: where the launch names no registry for
+GStreamer, the selection makes the directory of its own under the home, and one case holds that it is that
+directory alone. What a launch writes elsewhere (/var/tmp, /dev/shm) this cannot see.
+
+A command line that names a cleanup is the launcher's cleaner's or the launcher's parser's: it ends in the
+start-up with the launcher's words, under diagnostics of its own. What the cleaner does to a game is the
+launcher's clean test's, run against this program (amd_clean_only_one_test): a valid cleanup here finds no
+game in its home.
+
+CAPTURE is configurator_guard_one, the same application built to capture the configurator's document: of
+the two programs it alone takes a launch that is given the place for the document.
 """
 import hashlib
 import os
@@ -54,10 +65,26 @@ OPTIONS = [
     ("--stitch-frame-time", "x"), ("--input-uri", "x"),
 ]
 ANSWERED = {"--version", "--version-all"}
+# The two cleanups: a command line that names one is the AMD launcher's cleaner's.
+CLEANUPS = {"--clean", "--clean-from-control-points"}
 # One option of the table is not listed by `--help`: the application hides it.
 HIDDEN = {"--ui-preview-realtime"}
 # The words that ask the application about itself. A command line of these alone is a question.
 QUESTIONS = ["--help", "-h", "-?", "--help-all", "--help-gst", "--version", "-v", "--version-all"]
+# Options that ask for a mode which needs more than itself: the application's own test of the command line
+# refuses them before the version is answered, in its own words, on either backend.
+NEEDS_MORE = {
+    "--benchmark-detection": "The detection benchmark needs a time limit and cannot run calibration, cleanup, scans, "
+                             "previews, pacing or publication",
+    "--stitching-calibration-with-ice-mask": "--stitching-calibration-with-ice-mask requires "
+                                             "--stitching-calibration-only",
+    "--stitching-materialize-selected-frames": "Frame materialization requires --clean-expected-invalidation-id",
+    "--stitching-player-scan-output": "Invalid player scan arguments: use a completed baseline, 2..16 frames and "
+                                      "-t=1..300",
+    "--stitching-player-scan-reference": "A wrapped player scan requires reference, Playback start and report path",
+    "--stitching-player-scan-playback-start": "A wrapped player scan requires reference, Playback start and report "
+                                              "path",
+}
 # The game each launch finds in its home: its saved settings, and the lock a claim takes.
 GAME = {"_hockeymon/config.yaml": "game:\n  stitching:\n    frame_offsets:\n      left: 0\n      right: 0\n",
         "_hockeymon/.game-operation.lock": "",
@@ -105,10 +132,12 @@ def listed(root, names):
 
 
 class Launch:
-    """One launch in a tree of its own, with a game in its home. `made` is every path of its home, settings,
-    state, cache, temporary directory and working directory that is new, gone or changed after it."""
+    """One launch in a tree of its own, with a game in its home unless it is given none. `made` is every path
+    of its home, settings, state, cache, temporary directory and working directory that is new, gone or
+    changed after it; `notes` the lines its log has of the runtime's selection; `diagnostics` whether it
+    started any."""
 
-    def __init__(self, cli, root, arguments):
+    def __init__(self, cli, root, arguments, more=None, game=True):
         global launches
         launches += 1
         self.root = Path(tempfile.mkdtemp(dir=root))
@@ -116,7 +145,7 @@ class Launch:
         places = {name: self.root / name for name in kept + ("plugins",)}
         for place in places.values():
             place.mkdir()
-        for name, text in GAME.items():
+        for name, text in GAME.items() if game else ():
             path = places["home"] / "Videos" / "game" / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(text)
@@ -133,25 +162,43 @@ class Launch:
             "GST_REGISTRY_1_0": str(places["cache"] / "registry.bin"),
             "GST_REGISTRY_FORK": "no",
         }
+        environment.update(more or {})
+        # A variable given as None is one the launch does not have.
+        environment = {name: value for name, value in environment.items() if value is not None}
+        self.home = places["home"]
         done = subprocess.run([cli, *arguments], cwd=places["work"], env=environment, capture_output=True,
                               text=True, timeout=120)
         self.status, self.out = done.returncode, done.stdout
-        # The line that says where the diagnostics of a launch that goes on are kept is the application's.
-        self.err = "".join(line for line in done.stderr.splitlines(keepends=True)
-                           if not line.startswith("HStream diagnostics: "))
+        # The line that says where the diagnostics of a launch that has them are kept is the application's,
+        # and the lines of the runtime's selection are the start-up's record, said once diagnostics run.
+        lines = done.stderr.splitlines(keepends=True)
+        self.diagnostics = sum(line.startswith("HStream diagnostics: ") for line in lines)
+        self.notes = [line for line in lines if line.startswith("AMD runtime: ")]
+        self.err = "".join(line for line in lines if not line.startswith(("HStream diagnostics: ", "AMD runtime: ")))
         after = listed(self.root, kept)
         self.made = sorted(path for path in set(before) | set(after) if before.get(path) != after.get(path))
 
+    def noted(self):
+        """Whether the log has the one note of a selection that found no private runtime in this home."""
+        return (len(self.notes) == 1 and self.diagnostics == 1 and
+                self.notes[0].startswith("AMD runtime: no private VA runtime: ") and
+                self.notes[0].endswith(". `make perf-rocm` prepares the private builds.\n") and
+                (f" under {self.home}/.hstream. " in self.notes[0] or "os-release" in self.notes[0]))
+
 
 def main():
-    cli = os.path.abspath(sys.argv[1])
+    cli, capture = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2])
     root = os.environ.get("TEST_TMPDIR") or tempfile.mkdtemp()
 
-    def launch(*arguments):
-        return Launch(cli, root, list(arguments))
+    def launch(*arguments, program=cli, game=True, **more):
+        return Launch(program, root, list(arguments), more, game)
 
-    def refused_at_the_start(arguments):
-        run = launch(*arguments)
+    def game_untouched(run, name):
+        changed = [path for path in run.made if path.startswith("home/Videos")]
+        expect(changed == [], f"{name}: the game is left as it was: {changed}")
+
+    def refused_at_the_start(arguments, program=cli, **more):
+        run = launch(*arguments, program=program, **more)
         asked = ": " + " ".join(arguments) if arguments else ""
         words = refusal("hm::application::StartUp", "starting a launch" + asked)
         name = " ".join(arguments) or "(no argument)"
@@ -159,24 +206,54 @@ def main():
         expect(run.err == words, f"{name}: the start-up refuses it by name: {run.err!r}")
         expect(run.out == "", f"{name}: a refused launch prints nothing: {run.out!r}")
         expect(run.made == [], f"{name}: a refused launch leaves its game and everything else as it was: {run.made}")
+        expect((run.notes, run.diagnostics) == ([], 0), f"{name}: a refused launch has no log: {run.notes}")
+
+    def turned_down(arguments, words, **more):
+        """A command line that names a cleanup and that the launcher's parser turns down: the parser's words
+        and the launcher's status, under diagnostics of its own, with its runtime selected and the game as
+        it was."""
+        run = launch(*arguments, **more)
+        name = " ".join(arguments)
+        expect((run.status, run.out, run.err) == (1, "", f"hstream-cli: {words}\n"),
+               f"{name}: the launcher's parser ends it: {run.status} {run.out!r} {run.err!r}")
+        expect(run.noted(), f"{name}: a cleanup that is none selected its runtime and has a log: {run.notes}")
+        game_untouched(run, name)
+        return run
+
+    def cleaned(arguments, game="game", **more):
+        """A valid cleanup: the launcher's cleaner, which selects no runtime. It finds no game in this home,
+        and says so in the launcher's words."""
+        run = launch(*arguments, game=False, **more)
+        name = " ".join(arguments)
+        words = f"NOT_FOUND: Cannot lock config outside an existing game directory: {run.home}/Videos/{game}"
+        expect((run.status, run.out, run.err) == (1, "", f"hstream-cli: {words}\n"),
+               f"{name}: the launcher's cleaner ends it: {run.status} {run.out!r} {run.err!r}")
+        expect((run.notes, run.diagnostics) == ([], 1),
+               f"{name}: a valid cleanup has its own log and selects no runtime: {run.notes} {run.diagnostics}")
+        return run
 
     # The questions.
     run = launch("--benchmark-backend")
     expect((run.status, run.out, run.err) == (0, "amd\n", ""),
            f"--benchmark-backend: {run.status} {run.out!r} {run.err!r}")
-    expect(run.made == [], f"--benchmark-backend leaves nothing: {run.made}")
+    expect(run.made == [] and run.notes == [], f"--benchmark-backend leaves nothing: {run.made} {run.notes}")
     run = launch("--program-batch-capabilities")
     expect((run.status, run.out, run.err) == (0, "program-headless-v1\n", ""),
            f"--program-batch-capabilities: {run.status} {run.out!r} {run.err!r}")
     expect(run.made == [], f"--program-batch-capabilities leaves nothing: {run.made}")
-    def game_untouched(run, name):
-        changed = [path for path in run.made if path.startswith("home/Videos")]
-        expect(changed == [], f"{name}: a question leaves the game as it was: {changed}")
-
     for word in ("--version", "-v"):
         run = launch(word)
         expect((run.status, run.out, run.err) == (0, VERSION, ""), f"{word}: {run.status} {run.out!r} {run.err!r}")
         game_untouched(run, word)
+        # A question selects its runtime as any launch does, and its log says what the selection found.
+        expect(run.noted(), f"{word}: the log has the runtime's note, once: {run.notes}")
+        expect(not any(path.startswith("home/") for path in run.made), f"{word}: nothing is made in the home: {run.made}")
+    # A runtime that is named and cannot be used ends a question before it is answered, in one line.
+    run = launch("--version", HSTREAM_AMD_VA_RUNTIME="/no-such-va-runtime")
+    expect((run.status, run.out) == (78, "") and run.made == [] and
+           run.err == "hstream-cli runtime setup failed: FAILED_PRECONDITION: HSTREAM_AMD_VA_RUNTIME names an "
+           "unusable runtime, /no-such-va-runtime: it has no lib/libgstva-1.0.so.0\n",
+           f"--version with an unusable runtime: {run.status} {run.err!r} {run.made}")
     run = launch("--version-all")
     lines = run.out.splitlines(keepends=True)
     expect(run.status == 0 and "".join(lines[:2]) == VERSION and len(lines) == 3 and lines[2].startswith("GStreamer "),
@@ -196,37 +273,133 @@ def main():
         expect("  -t, --time-limit=SECONDS|HH:MM:SS" in run.out, f"{word}: the time limit in AMD's form")
     expect(len(OPTIONS) == 58 and len({option[0] for option in OPTIONS}) == 58, "the table has 58 options")
 
-    # Each option alone: the two that ask the version are answered; every other launch is refused at the
-    # start-up, by name, and leaves its game and everything else as it was.
+    # Each option alone: the two that ask the version are answered; the two that name a cleanup are the
+    # launcher's parser's, which wants a game for one; every other launch is refused at the start-up, by
+    # name, and leaves its game and everything else as it was.
     refused_at_the_start([])
     for option in OPTIONS:
-        if option[0] not in ANSWERED:
+        if option[0] in CLEANUPS:
+            turned_down(list(option), "INVALID_ARGUMENT: --game-id is required")
+        elif option[0] not in ANSWERED:
             refused_at_the_start(list(option))
+    # The desktop's command lines: its clean is a valid cleanup. It selects no runtime: its log has no note
+    # of one, and a runtime that cannot be used does not stop it.
     for arguments in DESKTOP:
-        refused_at_the_start(arguments)
+        if "--clean" in arguments:
+            cleaned(arguments)
+            cleaned(arguments, HSTREAM_AMD_VA_RUNTIME="/no-such-va-runtime")
+        else:
+            refused_at_the_start(arguments)
+    # A cleanup the launcher's parser turns down ends with the parser's words and never reaches the
+    # application's own cleaner, which is what the application's option table would make of the line.
+    turned_down(["-g", "game", "--clean", "--gpu-id", "0"], "INVALID_ARGUMENT: Unknown option --gpu-id")
+    turned_down(["-g", "game", "--clean=1", "--no-such-option"], "INVALID_ARGUMENT: Unknown option --no-such-option")
+    # A question's word beside a cleanup does not make the line a question: the launcher's parser, which
+    # has neither word, turns it down, and the start-up prints no usage of its own.
+    turned_down(["-g", "game", "--clean", "--version"], "INVALID_ARGUMENT: Unknown option --version")
+    turned_down(["-g", "game", "--clean", "--help"], "INVALID_ARGUMENT: Unknown option --help")
+    turned_down(["--version", "--clean"], "INVALID_ARGUMENT: Unknown option --version")
+    # A cleanup with a question's word as an option's value is a valid cleanup, the launcher's: the label is
+    # that word. It does not go on to the application as a question would.
+    for word in QUESTIONS:
+        cleaned(["-g", "game", "--clean", "--label", word])
+    # A launch with a question's word as an option's value is a launch, and one with a cleanup's word as an
+    # option's value is neither a cleanup nor let through: both are refused at the start-up and leave their
+    # game as it was, the second in the capture program too, where the application would read the line with
+    # its own table.
+    for words in (["-g", "game", "--enable-sinks=FAKE", "--label", "-v"],
+                  ["-g", "game", "--enable-sinks=FAKE", "--options", "--help"],
+                  ["--version", "-g", "game"],
+                  ["-g", "game", "--enable-sinks=FAKE", "--label", "--clean"],
+                  ["-g", "--clean-from-control-points", "--enable-sinks=FAKE"]):
+        refused_at_the_start(words)
+        refused_at_the_start(words, HSTREAM_CONFIGURATOR_GUARD_OUTPUT=os.path.join(root, "nowhere"))
+    for words in (["-g", "game", "--enable-sinks=FAKE", "--label", "--clean"],
+                  ["-g", "--clean-from-control-points", "--enable-sinks=FAKE"],
+                  ["--benchmark-decode", "game"]):
+        refused_at_the_start(words, program=capture, HSTREAM_CONFIGURATOR_GUARD_OUTPUT=os.path.join(root, "nowhere"))
+    # The place for the configurator's document makes a launch a capture in the program built to capture,
+    # and in no other. The launch here is one the application's own reading refuses, before any game.
+    place = os.path.join(root, "capture")
+    os.makedirs(place, exist_ok=True)
+    mask = ["-g", "game", "--enable-sinks=FAKE", "--stitching-calibration-with-ice-mask"]
+    refused_at_the_start(mask, HSTREAM_CONFIGURATOR_GUARD_OUTPUT=place)
+    refused_at_the_start(mask, program=capture)
+    refused_at_the_start(mask, program=capture, HSTREAM_CONFIGURATOR_GUARD_OUTPUT="")
+    run = launch(*mask, program=capture, HSTREAM_CONFIGURATOR_GUARD_OUTPUT=place)
+    expect((run.status, run.out) == (3, "") and run.noted() and
+           run.err == f"INVALID_ARGUMENT: {NEEDS_MORE['--stitching-calibration-with-ice-mask']}\n",
+           f"the capture program takes a launch that has the place: {run.status} {run.out!r} {run.err!r}")
+    game_untouched(run, "a capture the application refuses")
+    expect(os.listdir(place) == [], "and nothing is captured of a launch the application refuses")
+    run = launch("--benchmark-backend", program=capture)
+    expect((run.status, run.out) == (0, "amd\n"), f"the capture program's backend: {run.out!r}")
     for arguments in (["--benchmark-decode"], ["--benchmark-decode", "game"], ["--versions"],
                       ["--tensorrt-runtime-info", "x"], ["--resolve-engine-path"]):
         refused_at_the_start(arguments)
+    # The launches above name a registry for GStreamer. Where none is named the runtime's selection makes
+    # the directory of the one it selects, under the home, as in the AMD launcher: that is what a refused
+    # launch leaves there, and all it leaves.
+    run = launch("-g", "game", "--enable-sinks=FAKE", GST_REGISTRY_1_0=None)
+    expect((run.status, run.out, run.notes, run.diagnostics) == (78, "", [], 0) and
+           run.err == refusal("hm::application::StartUp", "starting a launch: -g game --enable-sinks=FAKE") and
+           run.made == ["home/.hstream", "home/.hstream/gstreamer-1.0"],
+           f"a refused launch with no registry named leaves the registry's directory alone: {run.status} "
+           f"{run.err!r} {run.made}")
 
     # Each option with a question word beside it is a launch, in either order: the option table would take
     # the option and answer the version, and with another option's value in the word's place it would not.
+    # So the application refuses it at the start-up like any other. The capture program takes such a launch
+    # where it is given the place for the document, and there the application's own table reads it: the
+    # table takes the option and the version is answered. One is refused there by the side it asks: preview
+    # windows ask for the desktop's renderer before the version. Six ask for a mode that needs more than the
+    # option, and the application says so itself. The two that name a cleanup are the launcher's parser's in
+    # either program, and that parser has no `--version`.
     for option in OPTIONS:
-        if option[0] not in ANSWERED:
-            refused_at_the_start([*option, "--version"])
-    for arguments in (["--version", "--clean"], ["-v", "-g", "game"], ["--help", "--label", "x"],
+        if option[0] in ANSWERED:
+            continue
+        if option[0] in CLEANUPS:
+            for program in (cli, capture):
+                run = launch(*option, "--version", program=program, HSTREAM_CONFIGURATOR_GUARD_OUTPUT=place)
+                expect((run.status, run.out, run.err) ==
+                       (1, "", "hstream-cli: INVALID_ARGUMENT: Unknown option --version\n"),
+                       f"{option[0]} --version: {run.status} {run.out!r} {run.err!r}")
+                game_untouched(run, f"{option[0]} --version")
+            continue
+        refused_at_the_start([*option, "--version"])
+        run = launch(*option, "--version", program=capture, HSTREAM_CONFIGURATOR_GUARD_OUTPUT=place)
+        if option[0] == "--ui-preview-windows":
+            expect(run.status == 9 and run.out == "" and
+                   run.err.startswith(refusal("hm::gpu_preview::renderer_available", "the desktop's preview renderer")),
+                   f"{option[0]} --version: {run.status} {run.err!r}")
+        elif option[0] in NEEDS_MORE:
+            expect((run.status, run.out, run.err) == (3, "", f"INVALID_ARGUMENT: {NEEDS_MORE[option[0]]}\n"),
+                   f"{' '.join(option)} --version: {run.status} {run.out!r} {run.err!r}")
+        else:
+            expect((run.status, run.out, run.err) == (0, VERSION, ""),
+                   f"{' '.join(option)} --version: {run.status} {run.out!r} {run.err!r}")
+        game_untouched(run, f"{' '.join(option)} --version in the capture program")
+    for arguments in (["-v", "-g", "game"], ["--help", "--label", "x"],
                       ["--time-limit=5", "--version"], ["-t=5", "--version"], ["-t", "0:00:05.5", "--version"],
                       ["--time-limit", "0", "--version"], ["--ui-preview-windows", "program:1", "--version-all"]):
         refused_at_the_start(arguments)
 
-    # A question word as the value of each option that takes one: by itself, in a clean of the game, and
-    # behind the decode benchmark's word, which main looks for before the option table is read.
+    # A question word as the value of each option that takes one: by itself it is a launch; behind the
+    # decode benchmark's word, which main looks for before the option table is read, it is one too. In a
+    # clean of the game the line is the launcher's parser's: a valid cleanup where the launcher has the
+    # option, the parser's refusal where it has not, and in neither case a question or a launch. A valid
+    # one finds no game in a home that has none.
     for option in OPTIONS:
         if len(option) == 2:
             refused_at_the_start([option[0], "-v"])
-            refused_at_the_start(["-g", "game", "--clean", option[0], "-v"])
             refused_at_the_start(["--benchmark-decode", option[0], "-v"])
+            arguments = ["-g", "game", "--clean", option[0], "-v"]
+            run = launch(*arguments, game=False)
+            expect(run.status == 1 and run.out == "" and run.err.startswith("hstream-cli: ") and
+                   run.err.count("\n") == 1 and run.diagnostics == 1 and (run.notes == [] or run.noted()),
+                   f"{' '.join(arguments)}: the launcher's parser or its cleaner ends it: {run.status} "
+                   f"{run.out!r} {run.err!r} {run.notes}")
     for word in QUESTIONS:
-        refused_at_the_start(["-g", "game", "--clean", "--label", word])
         refused_at_the_start(["--benchmark-decode", word])
     expect(sum(len(option) == 2 for option in OPTIONS) == 37, "37 options take a value")
 
@@ -237,6 +410,16 @@ def main():
     run = launch("--version", "--help")
     expect(run.status == 0 and run.out.startswith("Usage:\n  hstream-cli-one [OPTION…]"),
            f"--version --help: {run.status} {run.out[:60]!r}")
+
+    # The time limit is read in AMD's form: seconds, or hours, minutes and seconds. The application's
+    # table reads it in a launch the capture program takes.
+    for form in (["--time-limit=5"], ["-t=5"], ["-t", "0:00:05.5"], ["--time-limit", "1:02:03"]):
+        run = launch(*form, "--version", program=capture, HSTREAM_CONFIGURATOR_GUARD_OUTPUT=place)
+        expect((run.status, run.out) == (0, VERSION), f"{' '.join(form)} --version: {run.status} {run.out!r}")
+    for value, words in (("0", "Time limit must be positive"), ("soon", "Invalid --time-limit: ")):
+        run = launch("--time-limit", value, "--version", program=capture, HSTREAM_CONFIGURATOR_GUARD_OUTPUT=place)
+        expect(run.status != 0 and VERSION not in run.out and ("INTERNAL: " + words) in run.err,
+               f"--time-limit {value} --version: {run.status} {run.err!r}")
 
     # The three words main answers through a seam: the function that would answer refuses by its name.
     run = launch("--tensorrt-runtime-info")

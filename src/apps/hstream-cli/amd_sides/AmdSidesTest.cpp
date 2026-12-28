@@ -2,7 +2,14 @@
 // other function of the seams its refusal: the words, where they are said, and what is handed back.
 // The words are spelled out here, a function a line, and not taken from the sides: a side that says
 // another function's name, or a thing it was not asked for, fails its line.
-// docs/gpu-backend-one-application-plan.md, unit 22.
+//
+// The start-up is asked here for what it decides of a launch that is no cleanup: a cleanup, which claims
+// and changes a game, is the launcher's test's, run against the program (amd_clean_only_one_test). The
+// test is built twice: as it is, against the library the application links, and with the capture
+// program's definition (amd_sides_capture_test), where a launch that is given the place for the
+// configurator's document goes on. Model preparation and the resolved document with an application's
+// contexts are amd_resolved_document_test's.
+// docs/gpu-backend-one-application-plan.md, units 22 and 23.
 #include <unistd.h>
 
 #include <algorithm>
@@ -10,6 +17,7 @@
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <functional>
 #include <iostream>
 #include <map>
@@ -28,6 +36,7 @@
 #include "hstream/src/apps/apps-common/deepstream_dsfieldmask.h"
 #include "hstream/src/apps/apps-common/deepstream_sinks.h"
 #include "hstream/src/apps/apps-common/deepstream_sources.h"
+#include "hstream/src/libs/program/VideoConverter.h"
 #include "src/apps/apps-common/ApplicationSources.h"
 #include "src/apps/apps-common/FactoryTable.h"
 #include "src/apps/hstream-cli/ApplicationPreview.h"
@@ -37,6 +46,8 @@
 #include "src/apps/hstream-cli/DeepStreamPlayerFrameScan.h"
 #include "src/apps/hstream-cli/ModelPreparation.h"
 #include "src/apps/hstream-cli/amd_sides/Refusal.h"
+#include "src/apps/hstream-cli/amd_sides/ResolvedDocument.h"
+#include "src/apps/hstream-cli/amd_sides/StartUpRecord.h"
 #include "src/apps/hstream-cli/deepstream_app.h"
 
 namespace {
@@ -149,6 +160,25 @@ void StartupAndIdentity() {
   Expect(std::string(BackendName()) == "amd", "the backend's word is the launcher's");
   Expect(std::string(OptionsSummary()) == "— the one application, built for AMD", "the option table's words");
 
+  // The process this test starts in: a home of its own with no private runtime in it, no runtime named, a
+  // registry named so that the selection makes no directory for one, and no library path. Every launch but
+  // a valid cleanup selects its runtime before anything else; here that finds nothing to select, says why
+  // in a note and does not execute the test again.
+  const std::filesystem::path home =
+      std::filesystem::path(std::getenv("TEST_TMPDIR") ? std::getenv("TEST_TMPDIR") : "/tmp") /
+      ("amd-sides-home-" + std::to_string(getpid()));
+  std::filesystem::create_directories(home);
+  setenv("HOME", home.c_str(), 1);
+  setenv("GST_REGISTRY_1_0", (home / "registry.bin").c_str(), 1);
+  for (const char* name :
+       {"HSTREAM_AMD_VA_RUNTIME",
+        "HSTREAM_AMD_MIGRAPHX_RUNTIME",
+        "LD_LIBRARY_PATH",
+        "LIBVA_DRIVER_NAME",
+        "USE_NEW_NVSTREAMMUX",
+        "HSTREAM_CONFIGURATOR_GUARD_OUTPUT"})
+    unsetenv(name);
+
   // A question goes on, and nothing is said of it: a command line of question words alone, or one of
   // main's three forms, whatever the value of the two that take one.
   for (const std::vector<std::string>& question : std::vector<std::vector<std::string>>{
@@ -162,6 +192,7 @@ void StartupAndIdentity() {
            {"p", "--version-all"},
            {"p", "--version", "--help"},
            {"p", "-v", "--version-all", "-?"},
+           {"p", "--help", "--version"},
            {"p", "--tensorrt-runtime-info"},
            {"p", "--resolve-engine-path", "x"},
            {"p", "--resolve-engine-path", "-v"},
@@ -170,9 +201,66 @@ void StartupAndIdentity() {
     Silent("StartUp", [&] { finished = Start(question); });
     Expect(!finished, "a question goes on: " + question.back());
   }
+  // A launch that goes on has selected its runtime: the replacement stream mux is chosen, and what the
+  // selection found is kept for the log.
+  Expect(
+      std::string(std::getenv("USE_NEW_NVSTREAMMUX") ? std::getenv("USE_NEW_NVSTREAMMUX") : "") == "yes",
+      "the replacement stream mux is selected");
+  const std::string note = "no private VA runtime: none is installed for release ";
+  Expect(
+      amd::StartUpKept().runtime_notes.size() == 1 && amd::StartUpKept().runtime_notes[0].rfind(note, 0) == 0 &&
+          amd::StartUpKept().runtime_notes[0].find(" under " + (home / ".hstream").string()) != std::string::npos,
+      "the runtime's note is kept: " +
+          (amd::StartUpKept().runtime_notes.empty() ? std::string("none") : amd::StartUpKept().runtime_notes[0]));
+  Expect(
+      !amd::StartUpKept().va_driver && amd::StartUpKept().va_plugin.empty(),
+      "no driver was named and no plugin selected");
+  Expect(!std::filesystem::exists(home / ".hstream"), "selecting a runtime made nothing in the home");
+  const std::string noted =
+      "AMD runtime: " + amd::StartUpKept().runtime_notes[0] + ". `make perf-rocm` prepares the private builds.\n";
+  std::string said = Written(STDERR_FILENO, [] { amd::SayStartUpRecord(); });
+  Expect(said == noted, "the record is said in the launcher's words: " + said);
+  // The first side the application asks once its diagnostics have started says it.
+  said = Written(STDERR_FILENO, [] { hm::gpu_preview::initialize_process(); });
+  Expect(said == noted, "preparing the process for its display says the record: " + said);
+  // A caller's choice of mux stays, and a VA driver named for another vendor's GPU goes.
+  setenv("USE_NEW_NVSTREAMMUX", "no", 1);
+  setenv("LIBVA_DRIVER_NAME", "nvidia", 1);
+  std::optional<int> finished = 1;
+  Silent("StartUp", [&] { finished = Start({"p", "--version"}); });
+  Expect(!finished && std::string(std::getenv("USE_NEW_NVSTREAMMUX")) == "no", "the caller's choice of mux stays");
+  Expect(
+      !std::getenv("LIBVA_DRIVER_NAME") && amd::StartUpKept().va_driver &&
+          *amd::StartUpKept().va_driver ==
+              "LIBVA_DRIVER_NAME=nvidia is not used: VA on the AMD GPU takes the driver of its render node",
+      "another vendor's VA driver is taken out and said: " + amd::StartUpKept().va_driver.value_or("nothing"));
+  said = Written(STDERR_FILENO, [] { amd::SayStartUpRecord(); });
+  Expect(
+      said ==
+          noted +
+              "AMD session: LIBVA_DRIVER_NAME=nvidia is not used: VA on the AMD GPU takes the driver of its "
+              "render node.\n",
+      "the driver's line follows the notes: " + said);
+  unsetenv("USE_NEW_NVSTREAMMUX");
+  // A runtime that is named and cannot be used ends every launch that is no valid cleanup, a question too,
+  // with one line and the status of a launch that cannot be made, before anything else is said.
+  setenv("HSTREAM_AMD_VA_RUNTIME", "/no-such-va-runtime", 1);
+  for (const std::vector<std::string>& launch : std::vector<std::vector<std::string>>{
+           {"p", "--help"}, {"p", "-g", "game", "--enable-sinks=FAKE"}, {"p", "-g", "game", "--clean", "--help"}}) {
+    said = Written(STDERR_FILENO, [&] { finished = Start(launch); });
+    Expect(
+        finished && *finished == 78 &&
+            said ==
+                "hstream-cli runtime setup failed: FAILED_PRECONDITION: HSTREAM_AMD_VA_RUNTIME names an unusable "
+                "runtime, /no-such-va-runtime: it has no lib/libgstva-1.0.so.0\n",
+        "an unusable runtime ends the launch: " + launch.back() + ": " + said);
+    Expect(
+        amd::StartUpKept().runtime_notes.empty() && !std::getenv("USE_NEW_NVSTREAMMUX"),
+        "and nothing is kept or selected");
+  }
+  unsetenv("HSTREAM_AMD_VA_RUNTIME");
   // Anything else ends there, with the status of a launch that cannot be made, and says what was asked.
-  std::optional<int> finished;
-  std::string said = Written(STDERR_FILENO, [&] { finished = Start({"p", "-g", "game", "--enable-sinks=FAKE"}); });
+  said = Written(STDERR_FILENO, [&] { finished = Start({"p", "-g", "game", "--enable-sinks=FAKE"}); });
   Expect(
       said == Words("hm::application::StartUp", "starting a launch: -g game --enable-sinks=FAKE") + "\n",
       "a launch is refused: " + said);
@@ -191,26 +279,70 @@ void StartupAndIdentity() {
     Expect(finished && *finished == 78 && !said.empty(), "not a question: " + launch[1]);
   }
   // A question word among other words asks nothing: an option takes it as its value, and the launch it
-  // would be is refused like any launch, with every word of it in the line.
+  // would be is refused like any launch, with every word of it in the line. Neither does a cleanup's word
+  // that the launcher's parser reads as another option's value make a cleanup: the line is a launch too,
+  // and is not let through to a second reading even where a capture would be. The decode benchmark's
+  // line is read by nobody here, and is refused in the capture program as well.
   for (const std::vector<std::string>& launch : std::vector<std::vector<std::string>>{
            {"p", "--game-id", "g", "--version"},
-           {"p", "-g", "game", "--clean", "--label", "-v"},
+           {"p", "-g", "game", "--enable-sinks=FAKE", "--label", "-v"},
+           {"p", "-g", "game", "--enable-sinks=FAKE", "--options", "--help"},
+           {"p", "--version", "-g", "game"},
            {"p", "--label", "--help"},
            {"p", "--version", "--label"},
+           {"p", "-v", "x"},
+           {"p", "x", "-?"},
            {"p", "--benchmark-decode", "-v"},
            {"p", "--benchmark-decode", "--help"},
-           {"p", "-v", "x"},
-           {"p", "x", "-?"}}) {
+           {"p", "-g", "--clean", "--enable-sinks=FAKE"},
+           {"p", "-g", "game", "--enable-sinks=FAKE", "--label", "--clean"},
+           {"p", "-g", "game", "--enable-sinks=FAKE", "--options", "--clean-from-control-points=1"}}) {
     std::string asked;
     for (size_t index = 1; index < launch.size(); ++index)
       asked += (index > 1 ? " " : "") + launch[index];
-    finished.reset();
+    for (const char* place : {"", "/somewhere"}) {
+      setenv("HSTREAM_CONFIGURATOR_GUARD_OUTPUT", place, 1);
+      [[maybe_unused]] const bool stays = asked.find("--clean") != std::string::npos ||
+          launch[1] == "--benchmark-decode";
+      finished.reset();
+      said = Written(STDERR_FILENO, [&] { finished = Start(launch); });
+#ifdef HSTREAM_CONFIGURATOR_GUARD
+      // The capture program takes a launch that has the place, but not one that holds a cleanup's word,
+      // and not the decode benchmark's.
+      if (*place && !stays) {
+        Expect(!finished && said.empty(), "a capture with a question's word as a value goes on: " + asked);
+        continue;
+      }
+#endif
+      Expect(
+          finished && *finished == 78 &&
+              said == Words("hm::application::StartUp", ("starting a launch: " + asked).c_str()) + "\n",
+          "a launch is refused, whatever word it holds as a value: " + asked + ": " + said);
+    }
+  }
+  unsetenv("HSTREAM_CONFIGURATOR_GUARD_OUTPUT");
+  // The place for the configurator's document makes a launch a capture in the program built to capture,
+  // and in no other: the application refuses the launch whatever the variable says.
+  const std::vector<std::string> launch = {"p", "-g", "game", "--enable-sinks=FAKE"};
+  for (const char* place : {"/somewhere", ""}) {
+    setenv("HSTREAM_CONFIGURATOR_GUARD_OUTPUT", place, 1);
     said = Written(STDERR_FILENO, [&] { finished = Start(launch); });
+#ifdef HSTREAM_CONFIGURATOR_GUARD
+    if (*place) {
+      Expect(!finished && said.empty(), std::string("the capture program takes a launch that has the place: ") + said);
+      continue;
+    }
+#endif
     Expect(
         finished && *finished == 78 &&
-            said == Words("hm::application::StartUp", ("starting a launch: " + asked).c_str()) + "\n",
-        "a question word among other words is a launch: " + asked + ": " + said);
+            said == Words("hm::application::StartUp", "starting a launch: -g game --enable-sinks=FAKE") + "\n",
+        std::string("a launch is refused with the capture's place '") + place + "': " + said);
   }
+  unsetenv("HSTREAM_CONFIGURATOR_GUARD_OUTPUT");
+#ifdef HSTREAM_CONFIGURATOR_GUARD
+  said = Written(STDERR_FILENO, [&] { finished = Start(launch); });
+  Expect(finished && *finished == 78 && !said.empty(), "the capture program refuses a launch without the place");
+#endif
 
   // The time limit in the launcher's form: seconds, or hours, minutes and seconds, to the nearest nanosecond.
   uint64_t limit = 1;
@@ -266,9 +398,24 @@ void StartupAndIdentity() {
 void ModelsPreviewAndGraph() {
   using namespace hm::application;
   const std::filesystem::path path = "x";
-  Returns("hm::application::PrepareModels", "preparing the models of a launch", [&] {
-    return PrepareModels(YAML::Node(), path, ModelPreparation{});
-  });
+  // Model preparation says its first line, in AMD's words, before anything else; then it asks for the
+  // launch's resolved document, which no application holds here.
+  std::vector<std::string> announced;
+  ModelPreparation preparation;
+  preparation.announce = [&](const char* message) { announced.push_back(message); };
+  absl::Status prepared;
+  Silent("PrepareModels", [&] { prepared = PrepareModels(YAML::Node(), path, preparation); });
+  Expect(
+      prepared.code() == absl::StatusCode::kFailedPrecondition &&
+          prepared.message() == "The resolved document was asked for where no application holds one",
+      "model preparation without an application: " + prepared.ToString());
+  Expect(
+      announced == std::vector<std::string>{"Preparing MIGraphX models and compiled programs"},
+      "the first line of the models' stage");
+  Expect(
+      amd::ResolvedDocument().status().message() ==
+          "The resolved document was asked for where no application holds one",
+      "no application, no resolved document");
   Silent("ReleasePreparedModels", [] { ReleasePreparedModels(); });
   Returns("hm::application::SelectedBenchmarkDetector", "the detection benchmark's detector", [&] {
     return SelectedBenchmarkDetector(YAML::Node(), path).status();
@@ -282,8 +429,12 @@ void ModelsPreviewAndGraph() {
     std::set<unsigned> seen;
     return CheckDetectorDevice(*app, seen);
   });
-  Says("hm::application::LowMemoryDetectorFile", "choosing a detector for a device with little memory", [&] {
-    return !LowMemoryDetectorFile(path, {});
+  // The low-memory profile keeps the detector in force, a bundled one as any other, and says nothing.
+  Silent("LowMemoryDetectorFile", [&] {
+    Expect(!LowMemoryDetectorFile(path, {}), "no file for a detector that is not bundled");
+    Expect(
+        !LowMemoryDetectorFile("configs/config_infer_yolov8_hockey.yaml", {"config_infer_yolov8_hockey"}),
+        "and none for a bundled one: AMD keeps the file in force");
   });
   Returns("hm::application::CreateFrameSampler", "sampling frames for a quantized detector", [&] {
     return CreateFrameSampler(app, path, path, 1, 1, 1, 1).status();
@@ -322,6 +473,17 @@ void ModelsPreviewAndGraph() {
                            nullptr, nullptr,          nullptr});
   });
   Expect(preview != nullptr, "the application has a preview object");
+  // The object keeps the application's stages: the resolved document is asked of them, and this
+  // application has configured none.
+  Expect(
+      amd::ResolvedDocument().status().code() == absl::StatusCode::kFailedPrecondition &&
+          amd::ResolvedDocument().status().message() == "Stage 0 has no configured pipeline",
+      "an application without a context has no document: " + amd::ResolvedDocument().status().ToString());
+  stage = -1;
+  Expect(
+      amd::ResolvedDocument().status().message() == "Stage -1 has no configured pipeline",
+      "the stage asked is the one the application is on");
+  stage = 0;
   const std::vector<std::shared_ptr<HmApp>> contexts;
   Returns(
       "hm::application::Preview::Build", "the preview's sinks", [&] { return preview->Build(contexts, false, false); });
@@ -348,7 +510,6 @@ void ModelsPreviewAndGraph() {
     return true;
   });
 
-  Silent("hm::gpu_preview::initialize_process", [] { hm::gpu_preview::initialize_process(); });
   Says("hm::gpu_preview::register_elements", "the desktop's preview elements", [] {
     return !hm::gpu_preview::register_elements();
   });
@@ -384,12 +545,19 @@ void ModelsPreviewAndGraph() {
            {"hm::factories::SinkWithItsOwnWindow",
             "naming a sink that has a window of its own",
             hm::factories::SinkWithItsOwnWindow},
-           {"hm::factories::DefaultVideoConverter", "naming its video converter", hm::factories::DefaultVideoConverter},
            {"hm::factories::PlayerAnalytics", "naming the player analytics' element", hm::factories::PlayerAnalytics}})
     Says(function, what, [name = name] {
       const char* text = name();
       return text != nullptr && *text == '\0';
     });
+  // One name is asked while a launch is configured and is answered: the converter of a launch whose
+  // configuration names none is the one the AMD graphs are made with.
+  Silent("hm::factories::DefaultVideoConverter", [] {
+    Expect(
+        std::string(hm::factories::DefaultVideoConverter()) == "dsxvideoconvert" &&
+            hm::factories::DefaultVideoConverter() == hm::deepstream::kDsxVideoConvertElement,
+        "the default converter is AMD's");
+  });
   Says("create_primary_gie_bin", "the detector's bin", [] { return !create_primary_gie_bin(nullptr, nullptr); });
   Says("create_tracking_bin", "the tracker's bin", [] { return !create_tracking_bin(nullptr, nullptr); });
   Says("hm::pipeline::DeepStreamPlayerFrameScanGraph", "the player scan's graph", [] {
