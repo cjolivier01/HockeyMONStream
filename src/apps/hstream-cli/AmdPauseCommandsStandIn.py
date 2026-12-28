@@ -16,6 +16,9 @@ PAUSE_COMMANDS_STAND_IN is a JSON document:
     pace         seconds between two pairs
     timeout      seconds an output waits for its next picture before it fails: the clock a pause has to stop
     interval     seconds between two playback records in the application's role
+    plays_first  in the application's role, the pairs it reports before it reads its input: the application
+                 reads its commands once its graph plays (2 where this is not given; the launcher reads
+                 them before its first pair)
     fault        the one thing it does wrong, or nothing (the names are the branches below)
 
 A pair K has the time phase_ns + K periods; a run plays the pairs from the first one at or after its start, and
@@ -87,7 +90,10 @@ def main():
         elif word != "--enable-sources=URI-MULTIPLE" and not word.startswith("--progress-ui-refresh-ms="):
             print(f"no Program launch: {word}", file=sys.stderr)
             return 78
-    if game is None or start is None or sinks not in ("FAKE", "ENCODE_FILE", "ENCODE_STITCHED_FILE"):
+    named = {"ENCODE_FILE": "video_out.output_video_path", "ENCODE_PROGRAM_4K_FILE": "pipeline.sink6.output-file",
+             "ENCODE_PROGRAM_MOBILE_FILE": "pipeline.sink7.output-file",
+             "ENCODE_STITCHED_FILE": "pipeline.sink5.output-file"}
+    if game is None or start is None or not sinks or (sinks != "FAKE" and not set(sinks.split(",")) <= set(named)):
         print("no Program launch", file=sys.stderr)
         return 78
     if not application and os.environ.get("HSTREAM_AMD_PROGRAM_RUNNER") != "streaming":
@@ -113,12 +119,13 @@ def main():
     state = Path(os.environ["HM_GAME_DIR"]) / game / "_hockeymon"
     claim = state / "game-operation.yaml"
     claim.write_text("owner: stand-in\n")
-    archive = {"ENCODE_FILE": options.get("video_out.output_video_path"),
-               "ENCODE_STITCHED_FILE": options.get("pipeline.sink5.output-file")}.get(sinks)
-    if archive and application:
-        # The application writes into the file it made when its sinks were made; the launcher's file is not
-        # under its name before it is whole.
-        Path(archive).write_bytes(b"")
+    archives = [] if sinks == "FAKE" else [options[named[sink]] for sink in sinks.split(",")]
+    archive = archives[0] if archives else None
+    if application:
+        # The application writes into the files it made when its sinks were made; the launcher's files are
+        # not under their names before they are whole.
+        for path in archives:
+            Path(path).write_bytes(b"")
 
     elements = {
         "hmstitcher0": {"exposure": number(options.get("video_out.tone.exposure", "0")), "shadow-lift": "0",
@@ -247,6 +254,8 @@ def main():
             run["generation"], run["paused"] = generation, pause
             if pause:
                 run["began"] = time.monotonic()
+                if fault == "slow_acknowledgment":
+                    time.sleep(told["timeout"])
                 if fault == "opens_while_paused" and archive and run["pairs"] == 0:
                     Path(archive).write_bytes(b"opened")
             else:
@@ -382,6 +391,9 @@ def main():
     inspector("session", 0, "ok")
     if fault == "pair_before_pause":
         pair()
+    for _ in range(min(count, told.get("plays_first", 2) if application else 0)):
+        time.sleep(told["pace"])
+        pair()
     while run["pairs"] < count:
         serve(told["pace"])
         if run["stopping"]:
@@ -414,9 +426,11 @@ def main():
     if terminal and fault != "screen_not_restored":
         sys.stderr.write("\x1b[?1049l\x1b[?25h")
         sys.stderr.flush()
-    if archive:
-        pictures = run["pairs"] - (fault == "fewer_pictures")
-        Path(archive).write_text(json.dumps(dict(frames=pictures, levels=run["levels"][:pictures])))
+    for place, path in enumerate(archives):
+        # The copy that holds a picture less is the first, or with `copy_short` the last.
+        short = (fault == "fewer_pictures" and place == 0) or (fault == "copy_short" and place == len(archives) - 1)
+        pictures = run["pairs"] - short
+        Path(path).write_text(json.dumps(dict(frames=pictures, levels=run["levels"][:pictures])))
     if fault == "error_line":
         print("ERROR from element hmstitcher0: Internal data stream error.", file=sys.stderr, flush=True)
     if fault == "miopen_error":

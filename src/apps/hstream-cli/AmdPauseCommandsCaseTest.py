@@ -33,9 +33,9 @@ def cases():
     return module
 
 
-def program(directory, name, application, fault=None):
+def program(directory, name, application, fault=None, **more):
     """A launcher for the stand-in in one role, with one fault or none."""
-    told = dict(RECORDING, application=application, fault=fault)
+    told = dict(RECORDING, application=application, fault=fault, **more)
     path = directory / name
     path.write_text("#!/bin/sh\nPAUSE_COMMANDS_STAND_IN={} exec {} -B {} \"$@\"\n".format(
         shlex.quote(json.dumps(told)), shlex.quote(sys.executable),
@@ -64,7 +64,7 @@ def main():
             print("FAILED: " + what, flush=True)
 
     # The cases' waits, short: the long pause still outlasts the stand-in's output clock.
-    pace = module.Pace(quiet=0.3, long_stop=1.0, settle=0.3, key_quiet=0.3, patience=30)
+    pace = module.Pace(quiet=0.3, long_stop=1.0, settle=0.3, key_quiet=0.3, acknowledge=0.4, patience=30)
     with tempfile.TemporaryDirectory(prefix="pause-commands-case-") as scratch:
         scratch = Path(scratch)
         # A saved game as far as the cases read it: settings, an inventory, the two journals, artifacts.
@@ -86,26 +86,26 @@ def main():
         programs.mkdir()
         count = [0]
 
-        def play(case, application, fault=None):
+        def play(case, application, fault=None, **more):
             count[0] += 1
             role = "one" if application else "launcher"
-            cli = program(programs, "%s-%s-%d" % (role, fault or "plays", count[0]), application, fault)
+            cli = program(programs, "%s-%s-%d" % (role, fault or "plays", count[0]), application, fault, **more)
             context = module.Context(cli, application, "twin", START, scratch / f"run-{count[0]}", rate=RATE,
                                      pace=pace, archive=archive, level=level)
             module.play_case(context, case)
 
-        def accepted(case, application, what, fault=None):
+        def accepted(case, application, what, fault=None, **more):
             try:
-                play(case, application, fault)
+                play(case, application, fault, **more)
             except AssertionError as refused:
                 expect(False, f"{what}: {case} is accepted: {str(refused)[:800]}")
 
-        def refused(fault, case, application, *named):
+        def refused(fault, case, application, *named, **more):
             role = "the one application" if application else "the launcher"
             try:
                 # A refused run is printed whole by its case: not here, where it is expected.
                 with contextlib.redirect_stderr(io.StringIO()):
-                    play(case, application, fault)
+                    play(case, application, fault, **more)
             except AssertionError as error:
                 said = str(error)
                 expect(all(word in said for word in named),
@@ -117,7 +117,11 @@ def main():
         for case in module.CASES:
             accepted(case, False, "the launcher's role")
             accepted(case, True, "the one application's role")
-        expect(len(module.CASES) == 13, "thirteen cases")
+        expect(len(module.CASES) == 14, "fourteen cases")
+        # An application that reads its input before its first pair, as one does where the graph does not
+        # wait for its first picture: the pause in the input at the launch holds the first picture.
+        accepted("pause_before_first", True, "an application that reads its input before its first pair",
+                 plays_first=0)
 
         stopped = "the run stopped answering at step"
         paused = "a pair was reported while the run was paused"
@@ -128,12 +132,14 @@ def main():
                 ("frame_after_pause", "pause_quit", False, (paused,)),
                 ("frame_after_pause", "pause_long", True, (paused,)),
                 ("opens_while_paused", "pause_before_first", False, ("an output wrote while the run was paused",)),
-                ("opens_while_paused", "pause_before_first", True, ("an output wrote while the run was paused",)),
-                ("pair_before_pause", "pause_before_first", True, ("a pair was reported before the pause was taken",)),
+                ("pair_before_pause", "pause_before_first", False, ("a pair was reported before the pause was taken",)),
                 # An output whose clock runs through the stop: only a stop longer than that clock tells.
                 ("clock_runs", "pause_long", False, ("the status", "1")),
                 ("clock_runs", "pause_long", True, ("the status", "1")),
                 ("no_resume", "pause_long", False, (stopped,)),
+                ("clock_runs", "pause_four", True, ("the status", "1")),
+                ("copy_short", "pause_four", False, ("the archive's pictures", "stitched")),
+                ("slow_acknowledgment", "pause_quit", True, ("the pause was acknowledged late",)),
                 ("at_end_refuses", "pause_at_end", True, ("the acknowledgments",)),
                 ("one_more", "tone_command", False, ("tone_command",)),
                 ("clip_reason", "pause_twice", False, ("the clip's reason",)),
@@ -180,6 +186,8 @@ def main():
                 ("screen_claim_left", "progress_screen", True, ("the interrupted run left its claim",))):
             refused(fault, case, application, *named)
 
+        refused("opens_while_paused", "pause_before_first", True, "an output wrote while the run was paused",
+                plays_first=0)
         # A fault leaves the cases it has no part in alone: the refusals above are the fault's.
         accepted("pause_quit", False, "one pair more, in a run with no bound", "one_more")
         accepted("pause_quit", True, "a clip's reason, in a run with no clip", "clip_reason")

@@ -56,16 +56,18 @@ def lifecycle():
     return lifecycle.module
 
 
-CASES = ["pause_quit", "pause_desktop_quit", "pause_sigint", "pause_long", "pause_twice", "pause_before_first",
+CASES = ["pause_quit", "pause_desktop_quit", "pause_sigint", "pause_long", "pause_four", "pause_twice",
+         "pause_before_first",
          "pause_at_end", "key_pause", "controls", "tone_typed", "tone_command", "progress_records",
          "progress_screen"]
 
 # How long a case waits where it waits: `quiet` is how long a paused run is watched for a pair it must not
 # report; `long_stop` how long the process stands still in `pause_long`, which is longer than the baseline's
 # operation timeout of 30 s; `settle` how long a pipeline that a key pauses is given to stand, and `key_quiet`
-# how long it is then watched; `patience` how long a launch may take before it is killed and its case fails.
-Pace = namedtuple("Pace", "quiet long_stop settle key_quiet patience")
-PACE = Pace(quiet=1.0, long_stop=32.0, settle=3.0, key_quiet=2.0, patience=600)
+# how long it is then watched; `acknowledge` how long a run may take to acknowledge a pause, which is how long
+# a desktop waits for it; `patience` how long a launch may take before it is killed and its case fails.
+Pace = namedtuple("Pace", "quiet long_stop settle key_quiet acknowledge patience")
+PACE = Pace(quiet=1.0, long_stop=32.0, settle=3.0, key_quiet=2.0, acknowledge=5.0, patience=600)
 
 # What each program says where the answer is the launcher's own.
 #   precision     the run's precision record, which tells the desktop that the tone controls are the stitcher's
@@ -74,6 +76,9 @@ PACE = Pace(quiet=1.0, long_stop=32.0, settle=3.0, key_quiet=2.0, patience=600)
 #   corners       the scoreboard's corners sent as a command: the launcher refuses them, the application takes them
 #   cropper_tone  what the stitcher's exposure reads after 0.4 was addressed to the cropper under a ten-bit
 #                 stitch: the launcher applies it to the stitcher, the application to the cropper
+#   at_launch     whether a command that is in the input when the run is launched is taken before the first
+#                 pair: the launcher serves its commands before it reads a pair; the application reads its
+#                 input once its graph plays, by when pairs can have come
 #   key           what the key `p` gets: the launcher has no keys but `q`
 #   typed_tone    the typed tone transaction, which the launcher does not have
 #   notice        what `--progress-ui` says where stderr is no terminal
@@ -89,7 +94,7 @@ ANSWERS = {
         no_property="runtime command failed: hmstitcher0 nothing",
         out_of_range="runtime command failed: hmstitcher0 exposure",
         corners="runtime command failed: playcropper0 scoreboard-perspective-polygon",
-        cropper_tone=0.4, key=REFUSED_COMMAND, typed_tone=False,
+        cropper_tone=0.4, at_launch=True, key=REFUSED_COMMAND, typed_tone=False,
         notice="--progress-ui could not take the terminal",
         panel=("hmstitcher0", "dsplaytracker0", "playcropper0"), records="pair"),
     "one": dict(
@@ -97,7 +102,7 @@ ANSWERS = {
         no_property="runtime command failed: property is not live-mutable here: hmstitcher0.nothing\n",
         out_of_range="runtime command failed: value out of range for hmstitcher0.exposure=9\n",
         corners="runtime property playcropper0 scoreboard-perspective-polygon=1,1,9,1,9,5,1,5\n",
-        cropper_tone=0.2, key=None, typed_tone=True,
+        cropper_tone=0.2, at_launch=False, key=None, typed_tone=True,
         notice="--progress-ui requested, but stderr is not an interactive terminal",
         panel=(), records="interval"),
 }
@@ -379,7 +384,7 @@ def pause_case(context, name):
     case, pace = Case(context, name), context.pace
     path = context.directory / (name + "-" + context.role + ".mp4")
     words = ["--options=video_out.output_video_path=" + str(path)]
-    sinks, first, bounded, noted = "ENCODE_FILE", None, None, {}
+    sinks, first, bounded, noted, others = "ENCODE_FILE", None, None, {}, []
     interrupt = lambda process, _: process.send_signal(signal.SIGINT)
     if name == "pause_quit":
         steps = [(20, "@process-pause 9"), (prepared(9), None), (After(pace.quiet), "q")]
@@ -390,12 +395,22 @@ def pause_case(context, name):
     elif name == "pause_sigint":
         steps = [(20, "@process-pause 9"), (prepared(9), stand_still(0)), (After(pace.quiet), interrupt)]
         quiet, said = (1, 2), [prepared(9)]
-    elif name == "pause_long":
+    elif name in ("pause_long", "pause_four"):
         # The process stands still for longer than the operation timeout, then goes on for ten pairs: no
         # deadline of the run may have been running while it stood.
         steps = [(20, "@process-pause 9"), (prepared(9), stand_still(pace.long_stop)),
                  (After(pace.quiet), "@process-resume 9"), (resumed(9), None), (More(10), "q")]
         quiet, said = (1, 2), [prepared(9), resumed(9)]
+        if name == "pause_four":
+            # The same with the four archives at once: every output is paused, and none has a clock that
+            # runs while the process stands.
+            sinks = "ENCODE_FILE,ENCODE_PROGRAM_4K_FILE,ENCODE_PROGRAM_MOBILE_FILE,ENCODE_STITCHED_FILE"
+            others = [context.directory / ("%s-%s-%s.mp4" % (name, context.role, kind))
+                      for kind in ("4k", "mobile", "stitched")]
+            words += ["--options=pipeline.sink6.output-file=" + str(others[0]),
+                      "--options=pipeline.sink7.output-file=" + str(others[1]),
+                      "--options=pipeline.sink5.output-file=" + str(others[2]),
+                      "--options=pipeline.sink5.interpolation-method=default"]
     elif name == "pause_twice":
         # The stitched archive alone: no output takes Program's picture. Paused, stopped for a second and
         # resumed; ten pairs on paused again, and at that acknowledgment resumed and asked to end in one
@@ -410,8 +425,9 @@ def pause_case(context, name):
                  (resumed(9), None), (More(10), "@process-pause 10"), (prepared(10), "@process-resume 10\nq")]
         quiet, said = (1, 2), [prepared(9), resumed(9), prepared(10)]
     elif name == "pause_before_first":
-        # The pause is in the run's input when it is launched: acknowledged before a pair is reported, and
-        # nothing of the archive is written until the resume.
+        # The pause is in the run's input when it is launched. Where it is taken before a pair is
+        # reported, nothing of the archive is written until the resume: no output opens while the run is
+        # paused. The launcher always takes it there.
         first = "@process-pause 3\n"
 
         def resume(process, _):
@@ -441,7 +457,7 @@ def pause_case(context, name):
             assert told in (said, said + last), (name, "the acknowledgments", told, said)
         if quiet:
             case.quiet(run, *quiet)
-        if name == "pause_long":
+        if name in ("pause_long", "pause_four"):
             assert len(frames) >= run.taken[3][2] + 10, (name, "the run did not go on", len(frames), run.taken[3][2])
         if name == "pause_twice":
             at = run.taken[5][2]
@@ -449,12 +465,21 @@ def pause_case(context, name):
             reasons = [line.strip() for _, line in run.log if line.startswith("HSTREAM_CLIP_RESULT ")]
             assert reasons == ["HSTREAM_CLIP_RESULT reason=interrupted"], (name, "the clip's reason", reasons)
         if name == "pause_before_first":
-            assert run.taken[0][2] == 0, (name, "a pair was reported before the pause was taken", run.taken[0][2])
-            assert noted["bytes"] == 0, (name, "an output wrote while the run was paused", noted["bytes"])
+            before = run.taken[0][2]
+            assert before == 0 or not context.answers["at_launch"], (
+                name, "a pair was reported before the pause was taken", before)
+            assert before or noted["bytes"] == 0, (name, "an output wrote while the run was paused", noted["bytes"])
         context.archive(path, len(frames))
+        for other in others:
+            context.archive(other, len(frames))
         changed = case.close()
+        # How long the run took from the pause it was sent to its acknowledgment: a desktop waits five
+        # seconds for it, and resumes a run that has not answered by then.
+        asked = [index for index, (_, act) in enumerate(steps) if act == "@process-pause 9"]
+        after = round(run.taken[asked[0] + 1][0] - run.taken[asked[0]][0], 3) if asked else None
+        assert after is None or after < pace.acknowledge, (name, "the pause was acknowledged late", after)
         print(json.dumps(dict(case=name, role=context.role, exit=run.code, frames=len(frames),
-                              acknowledged=len(told), changed=changed)), flush=True)
+                              acknowledged=len(told), acknowledged_after=after, changed=changed)), flush=True)
     except BaseException:
         print(text_of(run), file=sys.stderr)
         raise
@@ -586,7 +611,9 @@ def controls_case(context, name):
         # A request of a session that is not the run's is stale. What the element holds at the end is what
         # the last accepted command gave it.
         (record(name, "graph", 7, "error", (0, 9)), stale(13)),
-        (record(name, "properties", 13), reads(0.2, "q")),
+        (record(name, "properties", 13), reads(0.2, None)),
+        # The application answers before its first pair is out: the run is stopped once it has reported one.
+        (1, "q"),
     ]
     run = case.launch(case.line("FAKE", "--options=video_out.tone.exposure=0"), steps)
     try:
@@ -659,10 +686,11 @@ def tone_typed_case(context, name):
             (reply(2, "set-result", "error"), refused("stale-request", "@set-tone-controls 3 0 9 Exposure_x100=50")),
             (reply(3, "set-result", "error"),
              refused("stale-session", lambda: "@inspect-properties 4 0 1 0 " + token(found["stitcher"]))),
-            (record(name, "properties", 4), reads("q")),
+            (record(name, "properties", 4), reads(None)),
+            (1, "q"),
         ]
     else:
-        steps = [(record(name, "session", 0), "@query-tone-controls 1 0 1"), (REFUSED_COMMAND, "q")]
+        steps = [(record(name, "session", 0), "@query-tone-controls 1 0 1"), (REFUSED_COMMAND, None), (1, "q")]
     run = case.launch(case.line("FAKE", "--options=video_out.tone.exposure=0"), steps)
     try:
         frames = case.held(run, None, len(steps))
