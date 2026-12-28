@@ -419,6 +419,41 @@ Its frozen finalizer run ID owns the existing manifest, runtime directory and
 publication transaction. Supervisor arguments, including the reserved signaling
 port and private preview run ID, pass through to the CLI unchanged. The bridge
 reads `work/game/runs/<native-id>/pipeline.log` while the finalizer owns stdout.
+The finalizer looks at that log every twentieth of a second while its job runs
+and synchronizes it when it has grown. The bridge can be on another NFS
+client, and what the pipeline writes is on the file server only once something
+has made the compute host write the file out; left to the runtime worker's
+storage pass, that came a second and more later. The size it compares is the
+one the compute host holds (`statx` with `AT_STATX_DONT_SYNC`): the pipeline
+writes through that host, so that is the size written, and no question goes
+to the file server for it. A log that has not grown is left alone because of
+local disks, where every synchronization flushes the device's cache (a median
+4.7 ms a call for an unchanged file on an ext4 disk at that cadence, 0.008 ms
+on NFS). A log that grows is still synchronized at each such look there. The
+pipeline's own writes stay buffered.
+
+Measured on two hosts. In a Program session with twelve Pauses and Resumes an
+acknowledgment was readable on the service host a median 41 ms after the
+pipeline printed it and 64 ms at the longest; with a finalizer that
+synchronizes nothing, in the same arrangement, 0.68 s and 1.05 s, the log
+then coming with the runtime worker's storage passes. A Pause's
+acknowledgment was readable a median 0.76 s after its click and a Resume's
+0.91 s, against 1.15 s and 1.10 s. In a traced session the finalizer made 20
+looks a second and, from the first picture to Stop, 0.9 synchronizations a
+second, none without a write before it, 0.03 s of them in 97 s; a write to
+the log cost the pipeline 0.01 ms. With the built finalizer and a stand-in
+for the pipeline that printed ten lines a second, and no worker beside it, a
+line was readable on the other computer a median 36 ms after it was printed
+and 0.25 s at the longest of six hundred (one look that came late served
+three lines); with the finalizer that synchronizes nothing, only when the job
+ended.
+
+Opened with `O_DSYNC`, as the worker opens a task's log, the log reached the
+other computer within milliseconds, but every write then waited on the thread
+that printed it, and a pipeline prints from its main thread: the 512 writes
+of a Program session with twelve Pauses and Resumes took that thread 2.1 s
+over NFS, up to 95 ms each, and 1 to 60 s when they were made again on a
+local disk that other programs were writing to.
 Stop asks whether to publish partial video/telemetry. The default and Escape
 cancel publication; only an explicit Publish choice drains completed files into
 exact native receipts. Qt sends cancellation for internal Stop/restart too, and
