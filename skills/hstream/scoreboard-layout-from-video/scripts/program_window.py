@@ -3,8 +3,10 @@
 
 Program's own reader on the GPU is what a layout is for: the stitched picture as the run makes it,
 the reader's kernel and its filter. The run never touches the game. This script makes a copy under
---work (symbolic links to the recordings, a copy of _hockeymon/ with its timestamps) and launches
-hstream-cli on the copy, into no output, with the readings switched on.
+--work (symbolic links to the recordings, a copy of _hockeymon/ with its timestamps, less the pins
+of the game's published outputs) and launches hstream-cli on the copy, into no output, with the
+readings switched on. The run's working output root is --work/output, not the owner's, and it keeps
+no scoreboard timeline: the readings are taken from its log.
 
     program_window.py ~/Videos/GAME --work /tmp/GAME-work --start 972 --seconds 120 --boards
     program_window.py ~/Videos/GAME --work /tmp/GAME-work --start 972 --seconds 120 --layout /abs/draft.json
@@ -48,8 +50,15 @@ REPOSITORY = Path(__file__).resolve().parents[4]
 RECORD = "HSTREAM_SCOREBOARD_READING "
 PAUSE = re.compile(r"HSTREAM_PROCESS_PAUSE status=(prepared|resumed) generation=(\d+)")
 # Parts of a game's private state that belong to the owner's own runs and that a copy must not carry.
+# A pin is a hard link to a published output, kept beside the state: an archive of tens of gigabytes
+# that no run of this script reads.
 NOT_COPIED = shutil.ignore_patterns(
-    "game-operation.yaml", "hstream-runtime", "workflows", "stitching-experiments", "hstream-job-*.yaml"
+    "game-operation.yaml",
+    "hstream-runtime",
+    "workflows",
+    "stitching-experiments",
+    "hstream-job-*.yaml",
+    "*.hstream-pin",
 )
 VIDEO = (".mp4", ".mov", ".mkv")
 # Seconds the run is given to say its board is ready, to answer a pause or a resume, and to end
@@ -301,11 +310,14 @@ def run(args):
     if "," in layout or "=" in layout:
         raise ValueError("the layout's path may hold no comma or equals sign: --options splits on them")
 
-    for name in ("xdg/state", "runtime-cache"):
+    for name in ("xdg/state", "runtime-cache", "output"):
         (work / name).mkdir(parents=True, exist_ok=True)
     env = dict(
         os.environ,
         HM_GAME_DIR=str(copy.parent),
+        # Whatever a run writes as working output goes under --work: without this it is the owner's
+        # output root, where a run with a layout keeps a scoreboard timeline under the game's name.
+        HM_OUTPUT_WORK_DIR=str(work / "output"),
         XDG_STATE_HOME=str(work / "xdg/state"),
         HSTREAM_RUNTIME_CACHE_DIR=str(work / "runtime-cache"),
         # No selector: a copy without saved corners ends with a message instead of waiting for someone.
@@ -338,6 +350,8 @@ def run(args):
         f"--options=rink.scoreboard.readings.layout={layout}",
         f"--options=rink.scoreboard.readings.per_second={args.per_second}",
         "--options=rink.scoreboard.readings.log=true",
+        # The readings are taken from the log: no timeline file is kept of them.
+        "--options=rink.scoreboard.readings.record=false",
         *(f"--options={option}" for option in args.option),
     ]
     began = time.monotonic()
