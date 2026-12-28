@@ -42,9 +42,13 @@ def clip(path, pictures=8, size="384x192", tone=440, sound="0.32", filters=None,
     arguments += ["-map", "0:v"]
     if filters:
         arguments += ["-vf", filters]
+    # The stream's colour is written into its headers after the encoder, so that every FFmpeg says the same of
+    # it: 8 leaves an output's primaries and transfer unknown where 6 wrote the options' values.
+    tags = "h264_metadata=colour_primaries=%d:transfer_characteristics=1:matrix_coefficients=1" % {
+        "bt709": 1, "bt2020": 9}[primaries]
     arguments += ["-frames:v", str(pictures), "-c:v", "libx264", "-preset", "ultrafast", "-qp", "20", "-g", "1",
                   "-bf", "0", "-pix_fmt", "yuv420p", "-color_range", "tv", "-colorspace", "bt709",
-                  "-color_primaries", primaries, "-color_trc", "bt709"]
+                  "-color_primaries", primaries, "-color_trc", "bt709", "-bsf:v", tags]
     arguments += list(options)
     if sound:
         arguments += ["-map", "1:a", "-ac", "2", "-c:a", "aac", "-b:a", "96k"]
