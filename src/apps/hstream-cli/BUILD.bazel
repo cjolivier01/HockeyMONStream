@@ -1106,6 +1106,21 @@ cc_test(
     ],
 )
 
+# The archive comparer (amd_sides/ArchivePairs.py: the archives two launches of one command wrote, kind by
+# kind) on clips ffmpeg makes: what it finds equal, each difference it names, what a caller's floor and
+# bound accept, and what it refuses to compare. No GPU.
+py_test(
+    name = "amd_archive_pairs_test",
+    size = "medium",
+    srcs = ["amd_sides/ArchivePairs.py", "amd_sides/ArchivePairsTest.py"],
+    args = ["$(location //src/libs/media:clip_probe)"],
+    data = ["//src/libs/media:clip_probe"],
+    imports = ["amd_sides"],
+    main = "amd_sides/ArchivePairsTest.py",
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+)
+
 cc_test(
     name = "int8_sample_plan_test",
     srcs = ["Int8SamplePlanTest.cpp", "Int8SamplePlan.h"],
