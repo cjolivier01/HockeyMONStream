@@ -205,11 +205,11 @@ launch, so the play tracker asks again every 20 ms for two seconds
 framing cannot start: Game admission is busy", or with the words of the other
 lock it met. One such holder is the pipeline's own look at the game's operation
 record, which holds the shared admission for the length of a few file calls
-every 0.4 s while a stage's loop runs: the play tracker's plugin links a copy
-of the game operation library of its own and meets that look as it would
-another process's, where it negotiates then, as at a seek's recreation. Another
-is a transaction of the desktop or of another job. A map that is missing,
-incomplete or stale is refused at once, as before.
+every 0.4 s while a stage's loop runs: the play tracker runs in a plugin that
+links a copy of the game operation library of its own, and so meets that look
+as it would another process's, where its caps are set then, as when a seek
+recreates the pipeline. Another is a transaction of the desktop or of another
+job. A map that is missing, incomplete or stale is refused at once, as before.
 
 ## Playback mini-map
 
