@@ -165,6 +165,69 @@ void TheDocument(const fs::path& games) {
   Expect(ResolvedDocument().status().message() == none, "no application again");
 }
 
+// The context a part of a pipeline belongs to (unit 24): asked with members of a context's pipeline as the
+// builders of the seams are handed them, and with what no context holds.
+void TheContextOfAPart(const fs::path& games) {
+  using hm::application::amd::ContextOf;
+  const auto first = Context(games, "part-first"), second = Context(games, "part-second");
+  Expect(ContextOf(&first->pipeline.multi_src_bin) == nullptr, "no application: a part has no context");
+  Application application;
+  const auto preview = application.MakePreview();
+  Expect(ContextOf(&first->pipeline.multi_src_bin) == nullptr, "a stage with no context: a part has none");
+  application.stage_contexts[0].push_back(first);
+  // What a builder is handed: the sources' parent bin, the stitcher's bin, a common element's bin, an
+  // instance's sinks.
+  Expect(ContextOf(&first->pipeline.multi_src_bin) == first.get(), "the sources' bin");
+  Expect(ContextOf(&first->pipeline.hmstitcher_bin) == first.get(), "the stitcher's bin");
+  Expect(ContextOf(&first->pipeline.common_elements.tracker_bin) == first.get(), "the tracker's bin");
+  Expect(ContextOf(&first->pipeline.common_elements.primary_gie_bin) == first.get(), "the detector's bin");
+  Expect(ContextOf(&first->pipeline.dsfieldmask_bin) == first.get(), "the field mask's bin");
+  Expect(ContextOf(&first->pipeline.instance_bins[0].sink_bin) == first.get(), "the first instance's sinks");
+  Expect(
+      ContextOf(&first->pipeline.instance_bins[MAX_SOURCE_BINS - 1].hmaudio_bin) == first.get(),
+      "the last instance's audio");
+  // The pipeline's own first and last bytes, and a field inside a bin.
+  Expect(ContextOf(&first->pipeline) == first.get(), "the pipeline itself");
+  Expect(
+      ContextOf(reinterpret_cast<const char*>(&first->pipeline) + sizeof(first->pipeline) - 1) == first.get(),
+      "the pipeline's last byte");
+  Expect(ContextOf(&first->pipeline.hmstitcher_bin.elem_hmstitcher) == first.get(), "a field of a bin");
+  // What is the context's and not its pipeline's, what follows the pipeline, another context's bin, a bin
+  // of no context, and nothing.
+  Expect(ContextOf(&first->config) == nullptr, "the context's configuration is no part of its pipeline");
+  Expect(ContextOf(first.get()) == nullptr, "the context's own first byte is no part of its pipeline");
+  Expect(
+      ContextOf(reinterpret_cast<const char*>(&first->pipeline) + sizeof(first->pipeline)) == nullptr,
+      "the byte after the pipeline");
+  Expect(ContextOf(reinterpret_cast<const char*>(&first->pipeline) - 1) == nullptr, "the byte before the pipeline");
+  Expect(ContextOf(&second->pipeline.multi_src_bin) == nullptr, "a bin of a context the stage does not have");
+  NvDsSrcParentBin loose{};
+  Expect(ContextOf(&loose) == nullptr, "a bin of no context");
+  Expect(ContextOf(nullptr) == nullptr, "nothing");
+  // The context's settings and document are read through the answer.
+  Written(first)["test"]["which"] = "part-first";
+  first->config.primary_gie_config.unique_id = 7;
+  HmApp* found = ContextOf(&first->pipeline.common_elements.tracker_bin);
+  Expect(
+      found && found->config.primary_gie_config.unique_id == 7 &&
+          found->configurator().config()["test"]["which"].as<std::string>() == "part-first",
+      "the context's configuration and its document are read through it");
+  // A stage of two contexts: each part's own.
+  application.stage_contexts[0].push_back(second);
+  Expect(
+      ContextOf(&first->pipeline.hmstitcher_bin) == first.get() &&
+          ContextOf(&second->pipeline.hmstitcher_bin) == second.get(),
+      "a stage of two contexts answers each part with its own");
+  // The stage the application is on decides.
+  application.stage = 3;
+  Expect(ContextOf(&first->pipeline.multi_src_bin) == nullptr, "a part of another stage's context");
+  application.stage_contexts[3].push_back(second);
+  Expect(
+      ContextOf(&second->pipeline.multi_src_bin) == second.get() &&
+          ContextOf(&first->pipeline.multi_src_bin) == nullptr,
+      "the stage the application is on");
+}
+
 void ModelPreparation(const fs::path& games) {
   using hm::application::PrepareModels;
   Application application;
@@ -420,6 +483,7 @@ int main() {
   // A managed reader makes no first-run preferences in the home.
   setenv("HSTREAM_JOB_MANAGED_RUNTIME", "1", 1);
   TheDocument(games);
+  TheContextOfAPart(games);
   ModelPreparation(games);
   std::error_code ignored;
   fs::remove_all(root, ignored);

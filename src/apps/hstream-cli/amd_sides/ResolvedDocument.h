@@ -38,3 +38,23 @@ namespace hm::application::amd {
 absl::StatusOr<YAML::Node> ResolvedDocument();
 
 } // namespace hm::application::amd
+
+class HmApp;
+
+namespace hm::application::amd {
+
+// The context a part of a pipeline belongs to. A builder of a seam is handed one of the pipeline's bins
+// and that bin's own settings, and nothing of the application around it: the sources' builder is not told
+// which stitcher its cameras feed, the tracker's is not told the detector whose objects it tracks. Each
+// of those bins is a member of a context's pipeline (`_AppCtx::pipeline`), so its address says which
+// context it is being made for: this answers the context of the stage the application is on whose
+// pipeline holds `member`, the address of anything inside that pipeline (a bin's struct, a field of one,
+// an entry of an instance's bins). Its configuration is then `->config`, and its document
+// `->configurator().config()`.
+//
+// Null for an address no context of the stage holds, and where the application has no preview object.
+// It answers for a stage of several contexts too. Asked on the thread that builds the graph, as
+// ResolvedDocument is. (docs/gpu-backend-one-application-plan.md, unit 24.)
+HmApp* ContextOf(const void* member);
+
+} // namespace hm::application::amd

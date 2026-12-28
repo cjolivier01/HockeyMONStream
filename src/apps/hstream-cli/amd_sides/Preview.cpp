@@ -7,6 +7,8 @@
 // docs/gpu-backend-one-application-plan.md, units 22 and 23.
 #include "src/apps/hstream-cli/ApplicationPreview.h"
 
+#include <cstdint>
+
 #include "hstream/src/apps/apps-common/HmGpuPreview.h"
 #include "hstream/src/apps/apps-common/deepstream_dsfieldmask.h"
 #include "src/apps/hstream-cli/BrowserSession.h"
@@ -86,6 +88,23 @@ absl::StatusOr<YAML::Node> hm::application::amd::ResolvedDocument() {
         "hm::application::amd::ResolvedDocument",
         ("a stage of " + std::to_string(contexts->second.size()) + " pipelines").c_str());
   return contexts->second.front()->configurator().config();
+}
+
+HmApp* hm::application::amd::ContextOf(const void* member) {
+  if (!application_preview || !member)
+    return nullptr;
+  const auto contexts = application_preview->stage_app_contexts.find(application_preview->current_stage);
+  if (contexts == application_preview->stage_app_contexts.end())
+    return nullptr;
+  const auto address = reinterpret_cast<std::uintptr_t>(member);
+  for (const auto& context : contexts->second) {
+    if (!context)
+      continue;
+    const auto first = reinterpret_cast<std::uintptr_t>(&context->pipeline);
+    if (address >= first && address - first < sizeof(context->pipeline))
+      return context.get();
+  }
+  return nullptr;
 }
 
 absl::StatusOr<std::unique_ptr<hm::preview::BrowserSession>> hm::preview::PrepareBrowserSession(
