@@ -3940,6 +3940,10 @@ STALE_GAME_KEYS = (
     "rink.scoreboard.perspective_polygon",
     "rink.stitched_output_generation",
     "rink.stitched_output_persisted_rotation_degrees",
+    # The record of what the Left and Right roles were inferred from and of the offsets synchronization gave:
+    # a start that has a calibration to make infers and synchronizes again, and leaves the record of that
+    # where the game had none or another.
+    "game.stitching.source_identity",
 )
 
 
@@ -3958,9 +3962,16 @@ def changed_keys(before, after, path=""):
     return [] if before == after else [path]
 
 
-def stitched_playback_stale_case(cli, game, start, directory, case="stitched_playback_stale"):
+def stitched_playback_stale_case(cli, game, start, directory, case="stitched_playback_stale",
+                                 stage=("--stitching-calibration-only",), extra=()):
     """A game the one application's start-up reads as complete and its configurator does not: the game's
     project file is newer than the maps made from it.
+
+    `stage` is what makes the line the stitched playback's; without it the line is Program's
+    (`program_fake_stale`), which meets the same refusal at the same place: the configurator begins with the
+    calibration's stage, which runs no detector, so none is prepared and the model cache is not asked. `extra`
+    names the detector and a model cache of the harness's own all the same, so that a launch that did prepare
+    one would not write the account's.
 
     `cli` is the one application; the game has a saved rink mask. The start-up opens the launch, because the
     saved state says complete and the files are there. The configurator then judges the alignment stale and
@@ -3969,7 +3980,7 @@ def stitched_playback_stale_case(cli, game, start, directory, case="stitched_pla
     is required and the stage it starts from; no pair and no last record; no claim and no process left; and
     what such a launch leaves in the game: the settings changed in the keys STALE_GAME_KEYS names and no
     other, with the calibration and its mask pending from the input; the inventory and the two journals
-    written; the rink mask and the stitched still gone; and nothing else.
+    written; the game's rink masks and the stitched still gone; and nothing else.
     """
     import yaml  # Only this case reads a saved game's settings as a document.
     root = private_game(game, directory / case)
@@ -3981,8 +3992,8 @@ def stitched_playback_stale_case(cli, game, start, directory, case="stitched_pla
     env = clean_environment()
     env["HM_GAME_DIR"] = str(root)
     code, log, _, left = stitched_playback(
-        [cli, "-g", game, "--enable-sources=URI-MULTIPLE", "--enable-sinks=FAKE", "--stitching-calibration-only",
-         "--start-time=" + start, "-t=0.251"], env)
+        [cli, "-g", game, "--enable-sources=URI-MULTIPLE", "--enable-sinks=FAKE", *stage,
+         "--start-time=" + start, "-t=0.251", *extra], env, patience=300 if stage else 1500)
     text = "".join(line for _, line in log)
     after = saved_state(root, game)
     try:
@@ -3996,8 +4007,12 @@ def stitched_playback_stale_case(cli, game, start, directory, case="stitched_pla
         gone = sorted(path for path in before if path not in after)
         made = sorted(path for path in after if path not in before)
         changed = sorted(path for path in before if path in after and before[path] != after[path])
-        assert gone == ["rink_mask_0.png", "s.png"], (case, "gone from the game", gone)
-        assert made == [], (case, "new in the game", made)
+        # Every rink mask the game had, and the stitched still.
+        masks = [path for path in before if re.fullmatch(r"rink_mask_[0-9]+\.png", path)]
+        assert masks and gone == sorted(masks + ["s.png"]), (case, "gone from the game", gone)
+        # On Program's line the configurator may have written the play tracker's generated configuration.
+        assert [path for path in made if stage or not PROGRAM_TRACKER_FILE.match(path)] == [], (
+            case, "new in the game", made)
         strangers = [path for path in changed if path not in (
             ".hstream-rink-journal-v1", ".hstream-stitch-journal-v1", "manifest.json", "config.yaml")]
         assert not strangers and "config.yaml" in changed, (case, "changed in the game", changed)
@@ -4008,7 +4023,274 @@ def stitched_playback_stale_case(cli, game, start, directory, case="stitched_pla
         calibration = left_settings["hstream_ui"]["stitching_calibration"]
         marked = (calibration.get("status"), calibration.get("rink_mask_status"), calibration.get("stale_from"))
         assert marked == ("pending", "pending", "input"), (case, "the saved calibration's state", marked)
+        # A launch that is refused where its sources are made has prepared no detector.
+        asked = [match.group(1) for match in (MODEL_CACHE_LINE.match(line.strip()) for _, line in log) if match]
+        assert not asked, (case, "the model cache was asked", asked)
         print(json.dumps(dict(case=case, exit=code, frames=0, changed=changed, gone=gone)), flush=True)
+    except BaseException:
+        print(text, file=sys.stderr)
+        raise
+
+
+# Unit 25: Program of a saved game into the sink that discards, with the play tracker's database named by the
+# launch: the launch the one application plays on AMD beside the stitched playback.
+PROGRAM_FAKE_CASES = ["program_fake_bounded", "program_fake_quit", "program_fake_sigint"]
+# What such a launch may leave changed in a game's saved state: what a stitched playback may. The one
+# application leaves one thing more, as NVIDIA's application does: its configurator writes the play tracker's
+# generated configuration into the game, one file named by its content's digest, in a directory it makes.
+# The AMD launcher resolves the play tracker's configuration in memory and writes no such file.
+PROGRAM_FAKE_WRITES = STITCHED_PLAYBACK_WRITES
+PROGRAM_TRACKER_FILE = re.compile(r"^hstream-runtime(/play_tracker_config-[0-9a-f]+\.yaml)?$")
+
+
+def program_fake_strangers(changed, application):
+    """The paths a Program launch changed in a game's saved state that it may not."""
+    return [path for path in changed
+            if path not in PROGRAM_FAKE_WRITES and not (application and PROGRAM_TRACKER_FILE.match(path))]
+MODEL_CACHE_LINE = re.compile(r"^MIGraphX cache (hit|miss): ([0-9a-f]{64})$")
+PROGRAM_FAKE_DETECTOR = "--options=pipeline.primary-gie.config-file=config_infer_yolov8_hockey_fp16.yaml"
+
+
+def program_fake_cache(directory):
+    """The model cache Program's cases are launched with: the directory HSTREAM_AMD_TEST_MODEL_CACHE names, so
+    that a second run of the cases compiles nothing, else one of the run's own. A launch of the harness never
+    has the account's."""
+    kept = os.environ.get("HSTREAM_AMD_TEST_MODEL_CACHE")
+    cache = Path(kept) if kept else directory / "program-fake-model-cache"
+    cache.mkdir(mode=0o700, parents=True, exist_ok=True)
+    return cache
+
+
+def camera_rectangles():
+    """The comparison of two recordings by what they hold (amd_sides/CameraRectangles.py)."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "camera_rectangles", Path(__file__).with_name("amd_sides") / "CameraRectangles.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def recordings_differ(one, other):
+    """Why two recordings are not the same to the bit, or nothing: the comparer's own account, in which the
+    samples, the `program` and the `fast` rectangles, the detections and the tracks each have to be equal."""
+    import io
+    told = io.StringIO()
+    status = camera_rectangles().main(["--show", "3", str(one), str(other)], out=told)
+    text = told.getvalue()
+    equal = [line.split(":")[0] for line in text.splitlines() if line.endswith(", equal to the bit")]
+    if status == 0 and sorted(equal) == ["detections", "fast", "frames", "program", "tracks"]:
+        return None
+    return text
+
+
+def one_compiled_detector(cache, launcher_key, args, env, game, directory):
+    """Gives the one application the launcher's compiled detector, in the model cache both are launched with.
+
+    Why the two programs are compared under ONE compiled detector, and not each under its own. A model
+    compiled twice does not give the same numbers twice, whichever program compiles it: on a Radeon RX 9060 XT
+    the AMD launcher's own two compiles of the reference detector gave 205,840 and 205,824 detections of the
+    reference minute, 56,298 of them not equal to the bit, and other camera rectangles. So there is no
+    tolerance inside which two compiles agree, and a comparison of two compiles says nothing about the two
+    programs. Under one compiled detector they are equal to the bit, which is what says the two graphs are
+    the same. Do not replace this by letting each program compile and comparing within a tolerance.
+
+    Why a copy is needed. The two programs name their compiled detector by different keys: the key takes in
+    which SDK libraries are loaded when the cache is asked, the launcher has made its cameras' VA elements
+    by then (Mesa's driver, with its LLVM), and the one application compiles before its sources exist. So
+    each would compile its own. The application's key is learned from a launch that is stopped as soon as it
+    has said the key, on a copy of the game that is thrown away; then the launcher's entry is copied under
+    that key. Returns the application's key. Nothing is copied where the two keys are one, or where the
+    application's entry holds the launcher's program already.
+    """
+    root = private_game(game, directory)
+    probe = dict(env, HM_GAME_DIR=str(root))
+    code, log, reached = run_until(args, lambda line: MODEL_CACHE_LINE.match(line.strip()) is not None, env=probe)
+    said = [MODEL_CACHE_LINE.match(line.strip()) for line in log]
+    said = [match for match in said if match]
+    assert reached and said, ("the application's model cache key", code, "".join(log)[-3000:])
+    key = said[0].group(2)
+    if key != launcher_key:
+        theirs, mine = cache / launcher_key, cache / key
+        if not (mine / "sha256").exists() or (mine / "sha256").read_bytes() != (theirs / "sha256").read_bytes():
+            shutil.rmtree(mine, ignore_errors=True)
+            mine.mkdir(mode=0o700)
+            for name in ("program.mxr", "sha256"):
+                shutil.copy2(theirs / name, mine / name)
+    return key
+
+
+def program_fake_case(cli, game, start, directory, case, launcher=None, rate=None, compiles=True):
+    """Program of a saved game into the sink that discards: `--enable-sinks=FAKE` with no stage's flag, the
+    FP16 detector named and the play tracker's database named by the launch.
+
+    `cli` is the program under test: the AMD launcher, or the one application. For the one application
+    `launcher` is the launcher's program; each launch is made by both on copies of the game, and the two
+    recordings have to be the same to the bit: the samples and their times, the `program` and the `fast`
+    rectangles, the detections and the tracks. They are compared under one compiled detector
+    (one_compiled_detector); `compiles` is false for a stand-in, which compiles nothing and says no key.
+    `rate` is the pairs' rate where the game's chapters cannot be read for it.
+
+    Every launch is held to: status 0 and no error of the graph; frame records that count from nought with no
+    gap and one last record with their number and the number of track observations the recording holds; a
+    recording that is complete, of one run that ended at the end of its stream, with one sample for each
+    frame record, at that pair's time from the first, `program` rectangles and tracks in it; no
+    claim left on the game and no process of the launch; nothing changed in the game's saved state but what a
+    playback writes (PROGRAM_FAKE_WRITES; for the one application the play tracker's generated configuration
+    too), no artifact of the calibration among it. A bounded run holds
+    ceil(length x rate) pairs. A run that is stopped (`q` at its line's end, an interrupt) ends with status 0
+    and a complete recording of the pairs that had come.
+
+    The model cache is program_fake_cache's, in which the launcher compiles its detector once.
+    """
+    application = launcher is not None
+    rate = recording_rate(game) if rate is None else rate
+    limit = Fraction(2)
+    extra, steps, bounded = [], [], None
+    if case == "program_fake_bounded":
+        extra, bounded = ["-t=2"], limit
+    elif case == "program_fake_quit":
+        steps = [(40, lambda process: (process.stdin.write("q\n"), process.stdin.flush()))]
+    elif case == "program_fake_sigint":
+        steps = [(40, lambda process: process.send_signal(signal.SIGINT))]
+    else:
+        raise AssertionError(("Program into FAKE", "no such case", case))
+    cache = program_fake_cache(directory)
+
+    def arguments(program, database):
+        return [program, "-g", game, "--enable-sources=URI-MULTIPLE", "--enable-sinks=FAKE",
+                "--start-time=" + start, *extra, PROGRAM_FAKE_DETECTOR,
+                "--options=pipeline.ds-playtracker.private-properties.telemetry-db-dir=" + str(database),
+                "--options=pipeline.ds-playtracker.private-properties.telemetry-game-id=" + game,
+                "--options=runtime.amd.model_cache.directory=" + str(cache)]
+
+    def launch(program, name):
+        root = private_game(game, directory / (case + "-" + name))
+        database = directory / (case + "-" + name + "-telemetry")
+        before = saved_state(root, game)
+        env = clean_environment()
+        env["HM_GAME_DIR"] = str(root)
+        code, log, taken, left = stitched_playback(arguments(program, database), env, steps, patience=1500)
+        text = "".join(line for _, line in log)
+        after = saved_state(root, game)
+        changed = sorted(path for path in set(before) | set(after) if before.get(path) != after.get(path))
+        keys = [match.group(2) for match in (MODEL_CACHE_LINE.match(line.strip()) for _, line in log) if match]
+        return dict(code=code, log=log, text=text, changed=changed, root=root, left=left, keys=keys,
+                    databases=sorted(database.glob("*.db")) if database.is_dir() else [])
+
+    def held(run, name):
+        tail = run["text"][-3000:]
+        records = [dict(word.split("=", 1) for word in line.split()[1:]) for _, line in run["log"]
+                   if line.startswith("HSTREAM_AMD_FRAME ")]
+        frames = [int(record["sequence"]) for record in records]
+        times = [int(record["time-ns"]) for record in records]
+        complete = [line.strip() for _, line in run["log"] if line.startswith("HSTREAM_AMD_COMPLETE ")]
+        # (1) The status, and no error of the graph.
+        assert run["code"] == 0, (case, name, run["code"], tail)
+        assert "ERROR from" not in run["text"] and "Internal data stream error" not in run["text"], (case, name, tail)
+        assert "MIOpen Error" not in run["text"], (case, name, "MIOpen could not keep its kernels", tail)
+        # (2) The frame records count from nought with no gap.
+        assert frames and frames == list(range(len(frames))), (case, name, frames[:5], tail)
+        # (3) One recording, complete: a sample for each frame record, at that pair's time from the first; a
+        # Program rectangle with the pairs that have one, some and no more than all; and tracks.
+        assert len(run["databases"]) == 1, (case, name, "the recordings", run["databases"], tail)
+        (identity, completed, outcome, count), samples, tracks, program, _ = telemetry_run(run["databases"][0])
+        assert (identity, completed, outcome) == (game, 1, "end-of-stream"), (
+            case, name, "the recording's run", identity, completed, outcome)
+        assert count == len(samples) == len(frames), (case, name, "the samples", count, len(samples), len(frames))
+        assert samples == [moment - times[0] for moment in times], (case, name, "the samples' times", samples[:5])
+        assert 0 < program <= len(frames), (case, name, "the program rectangles", program, len(frames))
+        assert tracks > 0, (case, name, "no track in the recording")
+        # (4) One last record, with the frames' number and the recording's track observations.
+        assert complete == ["HSTREAM_AMD_COMPLETE frames=%d track-observations=%d" % (len(frames), tracks)], (
+            case, name, complete, len(frames), tracks, tail)
+        # (5) The game is not claimed any more, and no process of the launch is left.
+        assert not (run["root"] / game / "_hockeymon" / "game-operation.yaml").exists(), (case, name, "claimed")
+        assert not run["left"], (case, name, "a process is left", run["left"])
+        # (6) A bounded run holds the pairs whose time from the first is less than its length.
+        if bounded is not None:
+            assert len(frames) == math.ceil(bounded * rate), (case, name, len(frames), bounded, rate)
+        else:
+            assert len(frames) >= 40, (case, name, len(frames))
+        # (7) The saved state: only what a playback writes, and no artifact among it.
+        artifacts = [path for path in run["changed"]
+                     if path.endswith((".pto", ".tif", ".png")) or path == "stitching_canvas_provenance"]
+        assert not artifacts, (case, name, "an artifact of the calibration changed", artifacts)
+        strangers = program_fake_strangers(run["changed"], name == "one")
+        assert not strangers, (case, name, "changed in the game", strangers)
+        return len(frames), tracks
+
+    reference = None
+    if application:
+        # The launcher first: its compiled detector is the one both play with.
+        reference = launch(launcher, "launcher")
+        try:
+            held(reference, "launcher")
+        except BaseException:
+            print(reference["text"], file=sys.stderr)
+            raise
+        if compiles:
+            assert len(reference["keys"]) == 1, (case, "the launcher's model cache key", reference["keys"])
+            env = clean_environment()
+            one_compiled_detector(cache, reference["keys"][0], arguments(cli, directory / (case + "-key-telemetry")),
+                                  env, game, directory / (case + "-key"))
+    run = launch(cli, "one" if application else "launcher")
+    try:
+        frames, tracks = held(run, "one" if application else "launcher")
+        if application:
+            assert "HSTREAM_CALIBRATION " not in run["text"], (case, "a calibration's record", run["text"][-2000:])
+            if compiles:
+                # The application loaded what the launcher compiled: it found its entry, and compiled nothing.
+                assert [MODEL_CACHE_LINE.match(line.strip()).group(1) for _, line in run["log"]
+                        if MODEL_CACHE_LINE.match(line.strip())] == ["hit"], (
+                            case, "the application's detector was not the cache's", run["text"][-2000:])
+            if bounded is not None:
+                differ = recordings_differ(reference["databases"][0], run["databases"][0])
+                assert differ is None, (case, "the one application's recording against the launcher's", differ)
+        print(json.dumps(dict(case=case, exit=run["code"], frames=frames, tracks=tracks, changed=run["changed"])),
+              flush=True)
+    except BaseException:
+        print(run["text"], file=sys.stderr)
+        raise
+
+
+def program_fake_refused_case(cli, game, start, directory, case="program_fake_refused"):
+    """A Program launch the one application's start-up lets on and its model preparation refuses.
+
+    The start-up reads the launch as the AMD launcher would resolve it, and the launcher reads no stage's own
+    device: so a field mask named on another device passes it. The application's configurator then runs, with
+    the game's claim, and model preparation, the first AMD side asked after it, holds every stage to the
+    launch's one device. Held: the refusal's words, a status that is not 0, no pair and no last record, no
+    model cache asked (nothing is compiled for a launch that is refused), no claim and no process left; and
+    what such a launch leaves in the game: what a playback writes, the play tracker's generated configuration,
+    and nothing else, no artifact among it.
+    """
+    root = private_game(game, directory / case)
+    state = root / game / "_hockeymon"
+    before = saved_state(root, game)
+    env = clean_environment()
+    env["HM_GAME_DIR"] = str(root)
+    code, log, _, left = stitched_playback(
+        [cli, "-g", game, "--enable-sources=URI-MULTIPLE", "--enable-sinks=FAKE", "--start-time=" + start, "-t=0.251",
+         "--options=pipeline.ds-fieldmask.gpu-id=7"], env)
+    text = "".join(line for _, line in log)
+    after = saved_state(root, game)
+    try:
+        assert code not in (0, 78), (case, "the status", code, text[-3000:])
+        assert ("pipeline.ds-fieldmask.gpu-id is 7 and runtime.amd.gpu_id is 0: an AMD launch runs on one device "
+                "(hm::application::PrepareModels)") in text, (case, "the refusal's words", text[-3000:])
+        assert "HSTREAM_AMD_FRAME " not in text and "HSTREAM_AMD_COMPLETE " not in text, (
+            case, "a record", text[-2000:])
+        assert "MIGraphX cache " not in text, (case, "the model cache was asked", text[-2000:])
+        assert not (state / "game-operation.yaml").exists(), (case, "claimed")
+        assert not left, (case, "a process is left", left)
+        changed = sorted(path for path in set(before) | set(after) if before.get(path) != after.get(path))
+        artifacts = [path for path in changed
+                     if path.endswith((".pto", ".tif", ".png")) or path == "stitching_canvas_provenance"]
+        assert not artifacts, (case, "an artifact of the calibration changed", artifacts)
+        strangers = program_fake_strangers(changed, True)
+        assert not strangers, (case, "changed in the game", strangers)
+        print(json.dumps(dict(case=case, exit=code, frames=0, changed=changed)), flush=True)
     except BaseException:
         print(text, file=sys.stderr)
         raise
@@ -4387,8 +4669,16 @@ if __name__ == "__main__":
         # --launcher=PATH: the CLI is the one application (hstream-cli-one), PATH the AMD launcher it is held
         # to; the cases are the stitched playback's too, the launch the one application plays on AMD.
         launcher = next((os.path.abspath(arg[11:]) for arg in sys.argv[2:] if arg.startswith("--launcher=")), None)
+        # --program-fake: the cases are Program's into the sink that discards (unit 25): with --launcher the
+        # one application's, held to the launcher; without it the launcher's own.
+        program_fake = "--program-fake" in sys.argv[2:]
         requested = [arg for arg in sys.argv[2:]
-                     if arg not in modes and arg != "--stitched-playback" and not arg.startswith("--launcher=")]
+                     if arg not in modes and arg not in ("--stitched-playback", "--program-fake") and
+                     not arg.startswith("--launcher=")]
+        if program_fake and not requested:
+            # The one application has two cases more: a launch its model preparation refuses, and a game
+            # its configurator invalidates.
+            requested = list(PROGRAM_FAKE_CASES) + (["program_fake_refused", "program_fake_stale"] if launcher else [])
         if (launcher or "--stitched-playback" in sys.argv[2:]) and not requested:
             # The one application has one case more: a game its configurator invalidates.
             requested = list(STITCHED_PLAYBACK_CASES) + (["stitched_playback_stale"] if launcher else [])
@@ -4419,8 +4709,18 @@ if __name__ == "__main__":
                 stitched_playback_case(os.path.abspath(sys.argv[1]), game, start, Path(directory), case, launcher)
             elif case == "stitched_playback_stale" and launcher:
                 stitched_playback_stale_case(os.path.abspath(sys.argv[1]), game, start, Path(directory))
+            elif case in PROGRAM_FAKE_CASES:
+                program_fake_case(os.path.abspath(sys.argv[1]), game, start, Path(directory), case, launcher)
+            elif case == "program_fake_refused" and launcher:
+                program_fake_refused_case(os.path.abspath(sys.argv[1]), game, start, Path(directory))
+            elif case == "program_fake_stale" and launcher:
+                stitched_playback_stale_case(
+                    os.path.abspath(sys.argv[1]), game, start, Path(directory), case, stage=(),
+                    extra=(PROGRAM_FAKE_DETECTOR,
+                           "--options=runtime.amd.model_cache.directory=" + str(program_fake_cache(Path(directory)))))
             elif launcher:
-                raise SystemExit(f"{case}: the one application is held to the stitched playback's cases alone")
+                raise SystemExit(f"{case}: the one application is held to the stitched playback's cases and to "
+                                 "Program's into the sink that discards alone")
             elif case == "runner_variable":
                 runner_variable_case(
                     os.path.abspath(sys.argv[1]), game, start, Path(directory), case, opt_in, by_game)

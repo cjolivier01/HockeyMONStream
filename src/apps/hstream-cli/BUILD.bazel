@@ -2583,12 +2583,63 @@ py_test(
     target_compatible_with = AMD_ONLY,
 )
 
+# Program of a saved game into the sink that discards, with the play tracker's database named by the launch,
+# by the AMD launcher: a bounded run, `q` at its line's end and an interrupt, with what a playback may leave
+# in the game. Each launch plays a private copy of the game.
+py_test(
+    name = "amd_program_fake_lifecycle_test",
+    srcs = ["AmdProgramLifecycleTest.py", "amd_sides/CameraRectangles.py"],
+    main = "AmdProgramLifecycleTest.py",
+    args = ["$(location :hstream-cli)", "--program-fake"],
+    data = [":hstream-cli"],
+    env_inherit = ["HOME", "HM_CONFIG_ROOT", "HM_GAME_DIR", "LD_LIBRARY_PATH", "GST_PLUGIN_PATH_1_0",
+        "HSTREAM_AMD_TEST_GAME_ID", "HSTREAM_AMD_TEST_START_SECONDS", "HSTREAM_AMD_TEST_MODEL_CACHE",
+        "MIOPEN_CUSTOM_CACHE_DIR"],
+    tags = ["manual", "local", "gpu", "amd-only"],
+    timeout = "long",
+    target_compatible_with = AMD_ONLY,
+)
+
+# The same launches by the one application (`hstream-cli-one`), held to the launcher: each launch is made by
+# the launcher too, and under one compiled detector the two recordings have to be the same to the bit: the
+# samples, the `program` and the `fast` rectangles, the detections and the tracks. Two cases more: a launch
+# model preparation refuses, and a game the configurator invalidates.
+py_test(
+    name = "amd_program_fake_one_test",
+    srcs = ["AmdProgramLifecycleTest.py", "amd_sides/CameraRectangles.py"],
+    main = "AmdProgramLifecycleTest.py",
+    args = ["$(location :hstream-cli-one)", "--launcher=$(location :hstream-cli)", "--program-fake"],
+    data = [":hstream-cli", ":hstream-cli-one"],
+    env_inherit = ["HOME", "HM_CONFIG_ROOT", "HM_GAME_DIR", "LD_LIBRARY_PATH", "GST_PLUGIN_PATH_1_0",
+        "HSTREAM_AMD_TEST_GAME_ID", "HSTREAM_AMD_TEST_START_SECONDS", "HSTREAM_AMD_TEST_MODEL_CACHE",
+        "MIOPEN_CUSTOM_CACHE_DIR"],
+    tags = ["manual", "local", "gpu", "amd-only"],
+    timeout = "long",
+    target_compatible_with = AMD_ONLY,
+)
+
 # The stitched playback case itself, played against a stand-in program that behaves as a playback does and
 # against the same program doing one thing wrong: no GPU, no game and no backend.
 py_test(
     name = "amd_stitched_playback_case_test",
     srcs = ["AmdProgramLifecycleTest.py", "AmdStitchedPlaybackCaseTest.py", "AmdStitchedPlaybackStandIn.py"],
     main = "AmdStitchedPlaybackCaseTest.py",
+)
+
+# Program's cases into the sink that discards themselves, played against a stand-in program that behaves as
+# Program does and against the same program doing one thing wrong: no GPU, no game and no backend. The
+# stand-in's numbers depend on the compiled detector it loaded, so the one application's role agrees with the
+# launcher's only through the case's one compiled detector.
+py_test(
+    name = "amd_program_fake_case_test",
+    srcs = [
+        "AmdProgramFakeCaseTest.py",
+        "AmdProgramFakeStandIn.py",
+        "AmdProgramLifecycleTest.py",
+        "amd_sides/CameraRectangles.py",
+    ],
+    data = ["//src/libs/recording:schema.sql"],
+    main = "AmdProgramFakeCaseTest.py",
 )
 
 # The frames a bounded run publishes (docs/gpu-backend-parity-design.md, "Which frames a bounded run holds"):
