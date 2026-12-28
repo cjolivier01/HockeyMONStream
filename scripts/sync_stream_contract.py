@@ -487,6 +487,9 @@ def control_help(root, specs):
     By Qt object name, and exactly the words of the Qt source: the browser
     shows them as the control's title and description. Only help that does
     not change with the control's state is here; `state_help` has the rest.
+    The five preview focus buttons are the one exception: the line here is
+    what a button says while its preview is not focused, and
+    `window_controls` has what a focused one is called and says.
     """
     window = qt_source(root / (UI + "HStreamWindow.cpp"))
     lens = qt_source(root / (UI + "InputLensWidget.cpp"))
