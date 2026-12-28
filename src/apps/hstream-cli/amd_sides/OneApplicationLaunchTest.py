@@ -246,9 +246,10 @@ class Launch:
         places = {name: self.root / name for name in kept + ("plugins",)}
         for place in places.values():
             place.mkdir()
-        # A game given as its files is that game; any other true value is the plain one.
+        # A game given as its files is that game; any other true value is the plain one. A name that begins
+        # with `~/` is a file of the launch's home and not of the game: the account's settings.
         for name, text in (game if isinstance(game, dict) else GAME).items() if game else ():
-            path = places["home"] / "Videos" / "game" / name
+            path = places["home"] / name[2:] if name.startswith("~/") else places["home"] / "Videos" / "game" / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(text)
         before = listed(self.root, kept)
@@ -803,6 +804,56 @@ def main():
         refused_at_the_start(words, game=switched_off)
     refused_at_the_start(PROGRAM, game=switched_off, HSTREAM_CALIBRATION_PENDING="1")
     refused_at_the_start(PROGRAM, game=switched_off, HSTREAM_JOB_MANIFEST=os.path.join(root, "no-manifest.yaml"))
+
+    # A rotation of the stitched output that is not the one the game's saved output is of, for both lines.
+    # The application's configurator would drop the game's rink mask, stitched still and scoreboard corners
+    # for it after the game is claimed; the launcher plays a stitched playback at any rotation and leaves
+    # the game as a playback leaves it. The start-up resolves the launch's layers without writing anything,
+    # so the rotation is seen whichever layer names it, and the line is refused with everything as it was.
+    def turning(angle, why="the game's record of the rotation its mask was made for is not of this rotation"):
+        return (f"turning the stitched output: the launch's rotation is {angle} degrees, and the saved rink mask "
+                f"and scoreboard corners of game would be dropped for it ({why})")
+
+    def playback_refused(arguments, words, name, game, **more):
+        run = launch(*PLAYBACK, *arguments, game=game, **more)
+        expect(run.status == 78, f"{name}: refused with 78, not {run.status}")
+        expect(run.err == refusal("hm::application::StartUp", words), f"{name}: refused by name: {run.err!r}")
+        expect(run.out == "", f"{name}: a refused launch prints nothing: {run.out!r}")
+        expect(run.made == [], f"{name}: the game and everything else are as they were: {run.made}")
+        expect((run.notes, run.diagnostics) == ([], 0), f"{name}: a refused launch has no log: {run.notes}")
+
+    rotating = {"~/.hstream/hstream.yaml": "stitching:\n  post_stitch_rotate_degrees: 1.5\n"}
+    overlay = {"~/rotating.yaml": "stitching: {post_stitch_rotate_degrees: 1.5}\n"}
+    recorded = "stitching:\n  generated_field_mask_post_stitch_rotate_degrees: 1.5\n"
+    unrotated = ("what the one application does not play yet: AMD Program currently requires unrotated saved "
+                 "output geometry")
+    # The stitched playback: an option, an alias, the stitcher's own key, an overlay, the account's
+    # settings; and a game whose record is of a rotation, played without one.
+    for option in ("stitching.post_stitch_rotate_degrees=1.5", "stitching.stitch_rotate_degrees=1.5",
+                   "pipeline.hmstitcher.post-stitch-rotate-degrees=1.5"):
+        playback_refused(["--options=" + option], turning("1.5"), f"a stitched playback turned by {option}", complete)
+    playback_refused(["--settings-overlay=../home/rotating.yaml"], turning("1.5"),
+                     "a stitched playback turned by an overlay", dict(complete, **overlay))
+    playback_refused([], turning("1.5"), "a stitched playback turned by the account's settings",
+                     dict(complete, **rotating))
+    playback_refused([], turning("0"), "a stitched playback of a game whose mask was made for a rotation",
+                     complete_game(COMPLETE_SETTINGS + recorded))
+    run = launch(*PLAYBACK, "--settings-overlay=" + os.path.join(root, "no-overlay.yaml"), game=complete)
+    expect(run.status == 78 and run.out == "" and run.made == [] and
+           run.err.startswith("The AMD application does not yet support a stitched playback whose settings do "
+                              "not resolve: ") and run.err.endswith(" (hm::application::StartUp)\n"),
+           f"a stitched playback with an overlay that is not there: {run.status} {run.err!r} {run.made}")
+    # Program: a rotated launch is one the one application does not play yet, by the launch's resolved
+    # rotation, whichever layer names it; and an unrotated one of a game whose mask was made for a rotation
+    # is refused as the stitched playback is.
+    program_refused(["--options=stitching.post_stitch_rotate_degrees=1.5"], unrotated, "Program turned by an option",
+                    switched_off)
+    program_refused(["--settings-overlay=../home/rotating.yaml"], unrotated, "Program turned by an overlay",
+                    dict(switched_off, **overlay))
+    program_refused([], unrotated, "Program turned by the account's settings", dict(switched_off, **rotating))
+    program_refused([], turning("0"), "Program of a game whose mask was made for a rotation",
+                    program_game(PROGRAM_SETTINGS +
+                                 "  scoreboard: {perspective_polygon: [[0, 0], [0, 0], [0, 0], [0, 0]]}\n" + recorded))
 
     # The reading of a log. One the writer finished is held to its records; one that says it dropped records
     # and one that was cut at the exit are not; and the launches above left logs the writer finished, so the

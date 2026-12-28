@@ -1,5 +1,6 @@
 #include "src/apps/hstream-cli/amd_sides/ProgramLaunch.h"
 
+#include <charconv>
 #include <fstream>
 #include <iterator>
 #include <system_error>
@@ -195,6 +196,38 @@ std::optional<std::string> ProgramLaunchNotPlayed(const ProgramLaunch& launch) {
   } catch (const std::exception& error) {
     // What the loader makes of a document it cannot read a key of.
     return refused(absl::InvalidArgumentError(std::string("Program startup configuration: ") + error.what()));
+  }
+  return std::nullopt;
+}
+
+std::optional<std::string> LaunchTurnsTheSavedOutput(const ProgramLaunch& launch) {
+  // The shortest text that reads back as the angle, so that two angles that differ never print alike.
+  const auto degrees = [](double angle) {
+    char text[32];
+    const auto end = std::to_chars(text, text + sizeof(text), angle);
+    return std::string(text, end.ptr);
+  };
+  try {
+    const auto rotation = hm::program::ResolveCalibrationRotation(launch.configuration);
+    if (!rotation.ok())
+      return "a launch the AMD launcher refuses: " + std::string(rotation.status().message());
+    const auto turning = [&](const std::string& why) {
+      return "turning the stitched output: the launch's rotation is " + degrees(*rotation) + " degrees, and the " +
+          "saved rink mask and scoreboard corners of " + launch.game.filename().string() +
+          " would be dropped for it (" + why + ")";
+    };
+    // The configurator's rule, its record first: a record is what a launch is compared with; without one a
+    // rotated launch finds its state stale, and an unrotated one does where the game's own setting is a
+    // rotation. Then the saved output's own name.
+    if (hm::program::MaskRotationRecordIsStale(launch.saved, *rotation))
+      return turning("the game's record of the rotation its mask was made for is not of this rotation");
+    if (hm::program::SavedOutputIsOfAnotherRotation(launch.saved, *rotation)) {
+      const auto saved = hm::program::SavedOutputRotation(launch.saved);
+      return turning(
+          "the saved output is rotated by " + (saved ? degrees(*saved) : std::string("another")) + " degrees");
+    }
+  } catch (const std::exception& error) {
+    return "a launch the AMD launcher refuses: Program startup configuration: " + std::string(error.what());
   }
   return std::nullopt;
 }

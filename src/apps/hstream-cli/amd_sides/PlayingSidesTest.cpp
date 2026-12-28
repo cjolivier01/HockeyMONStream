@@ -1292,6 +1292,7 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
             listed(launcher));
   }
   given({{"GST_REGISTRY_1_0", registry}});
+  std::ofstream(games.parent_path() / "overlay.yaml") << "playback: {start_seconds: 1}\n";
   for (const auto& line : std::vector<std::vector<std::string>>{
            {"p",
             "--game-id=saved",
@@ -1309,12 +1310,77 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
            with({"--start-time=1", "-t=0.251"}),
            with({"-s", "0:01", "-t", "2", "--clip-end-time", "0:03"}),
            with({"--time-limit=2", "--options", "runtime.amd.operation_timeout_ms=1000", "--options=a.b=1"}),
-           with({"--settings-overlay", "/no/such/overlay.yaml", "--output-label", "x", "--label=y"}),
+           with(
+               {"--settings-overlay",
+                (games.parent_path() / "overlay.yaml").string(),
+                "--output-label",
+                "x",
+                "--label=y"}),
            with({"--output-label", "word", "--stitching-calibration-only"}),
            // A value in its option's own word is a value whatever it begins with.
            with({"--label=--force-reconfigure", "--output-label", "word"}),
            with({"--output-label=-x", "--label=-f"})})
     opened(line, "opened: " + asked(line));
+
+  // The launch's layers are resolved as the AMD launcher would resolve them, without writing anything
+  // (unit 25): a line whose settings do not resolve is refused, and so is one whose rotation of the stitched
+  // output is not the one the game's saved output is of, whichever layer names the rotation. The
+  // application's configurator would drop the game's rink mask, stitched still and scoreboard corners for
+  // it once the game is claimed.
+  const auto refused_for = [&](const std::vector<std::string>& line, const std::string& words, const std::string& why) {
+    std::optional<int> finished;
+    const std::string said = Says(why, [&] { finished = Start(line); });
+    Expect(finished && *finished == 78, why + ": refused with 78");
+    Expect(said == Refusal("hm::application::StartUp", words.c_str()), why + ": " + said);
+  };
+  const auto turning = [](const std::string& angle) {
+    return "turning the stitched output: the launch's rotation is " + angle +
+        " degrees, and the saved rink mask and scoreboard corners of saved would be dropped for it (the game's "
+        "record of the rotation its mask was made for is not of this rotation)";
+  };
+  refused_for(
+      with({"--options=stitching.post_stitch_rotate_degrees=-1.5", "--label=-f"}),
+      turning("-1.5"),
+      "a rotation the other way");
+  refused_for(with({"--options=stitching.post_stitch_rotate_degrees=1.5"}), turning("1.5"), "a rotation by an option");
+  refused_for(
+      with({"--options", "pipeline.hmstitcher.post-stitch-rotate-degrees=2.25"}),
+      turning("2.25"),
+      "a rotation by the stitcher's own key");
+  std::ofstream(games.parent_path() / "rotating.yaml") << "stitching: {post_stitch_rotate_degrees: 1.5}\n";
+  refused_for(
+      with({"--settings-overlay", (games.parent_path() / "rotating.yaml").string()}),
+      turning("1.5"),
+      "a rotation by an overlay");
+  const fs::path account = games.parent_path() / "home" / ".hstream" / "hstream.yaml";
+  fs::create_directories(account.parent_path());
+  std::ofstream(account) << "stitching: {post_stitch_rotate_degrees: 1.5}\n";
+  refused_for(playback, turning("1.5"), "a rotation by the account's settings");
+  opened(with({"--options=stitching.post_stitch_rotate_degrees=0"}), "the account's rotation taken back by an option");
+  fs::remove(account);
+  // A game whose mask was made for a rotation: a launch of that rotation goes on, and one without it does not.
+  WriteGame(
+      game,
+      std::string(kCompleteSettings) +
+          "stitching: {post_stitch_rotate_degrees: 1.5, generated_field_mask_post_stitch_rotate_degrees: 1.5}\n");
+  opened(playback, "a game of a rotation, played at it");
+  refused_for(
+      with({"--options=stitching.post_stitch_rotate_degrees=0"}),
+      turning("0"),
+      "the same game with the rotation taken back");
+  WriteGame(game, kCompleteSettings);
+  {
+    std::optional<int> finished;
+    const std::string said = Says("an overlay that is not there", [&] {
+      finished = Start(with({"--settings-overlay", "/no/such/overlay.yaml", "--output-label", "x", "--label=y"}));
+    });
+    const std::string begins =
+        "The AMD application does not yet support a stitched playback whose settings do not resolve: ";
+    Expect(
+        finished && *finished == 78 && said.rfind(begins, 0) == 0 &&
+            said.find("runtime settings overlay") != std::string::npos,
+        "a stitched playback whose overlay is not there is refused for its settings: " + said);
+  }
 
   // Program of the same game (unit 25): the start-up reads the launch as the AMD launcher would resolve it,
   // and the launcher would make the game's rink mask first.
@@ -1330,6 +1396,35 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
                 "hm::application::StartUp",
                 "calibrating: the AMD launcher would calibrate saved before it plays Program (no saved rink mask)"),
         "Program of a game that has no rink mask is refused for the calibration: " + said);
+    // The same game with its rink mask, the frame the mask was made from, a record of its maps that reads
+    // and a scoreboard that is switched off: Program goes on.
+    WriteGame(
+        game,
+        std::string(kCompleteSettings) +
+            "    rink_mask_status: complete\n"
+            "rink:\n"
+            "  mask_frame: {selection: '-00:00:01'}\n"
+            "  scoreboard: {perspective_polygon: [[0, 0], [0, 0], [0, 0], [0, 0]]}\n");
+    std::ofstream(game / "_hockeymon" / "rink_mask_0.png") << "a mask\n";
+    std::ofstream(game / "_hockeymon" / "stitching_canvas_provenance")
+        << "version=2\nmax-output-width=0\nmax-canvas-dimension=0\nsource-canvas-width=2048\n"
+           "source-canvas-height=1024\ncanvas-width=2048\ncanvas-height=1024\nmax-output-width-applied=0\n"
+           "max-canvas-dimension-applied=0\n";
+    const std::vector<std::string> program{"p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=FAKE"};
+    opened(program, "Program of a game that has its mask");
+    std::vector<std::string> turned = program;
+    turned.push_back("--options=stitching.post_stitch_rotate_degrees=1.5");
+    std::optional<int> rotated;
+    const std::string words = Says("Program at a rotation", [&] { rotated = Start(turned); });
+    Expect(
+        rotated && *rotated == 78 &&
+            words ==
+                Refusal(
+                    "hm::application::StartUp",
+                    "what the one application does not play yet: AMD Program currently requires unrotated saved "
+                    "output geometry"),
+        "Program at a rotation is one the one application does not play yet: " + words);
+    WriteGame(game, kCompleteSettings);
   }
   // The same game, and a line that is no playback the application plays: refused as a launch.
   refused(

@@ -59,4 +59,26 @@ absl::StatusOr<ProgramLaunch> ResolveProgramLaunch(const hm::program::AmdPipelin
 // scoreboard's selector.
 std::optional<std::string> ProgramLaunchNotPlayed(const ProgramLaunch& launch);
 
+// Why a resolved launch of either playback line, the stitched panorama's or Program's, is not opened for its
+// rotation of the stitched output; nothing where it is.
+//
+// The application's configurator, as on NVIDIA, takes a game's rink mask, stitched still and scoreboard
+// corners for stale at a launch whose rotation is not the one they were saved for, by the saved output's
+// name or by its own record of the rotation the last mask was made for, and drops them, with the settings
+// still saying complete (Configurator::invalidate_rotation_dependent_cache_if_needed). The AMD launcher
+// plays a stitched playback at any rotation and leaves the game as a playback leaves it, and for Program
+// it makes the mask again under a calibration it reserves. Until the one application calibrates on AMD
+// (unit 30), a launch the configurator would drop a game's saved output for is refused before the game is
+// claimed, whichever layer names the rotation: an option, an overlay, the account's settings or the game's
+// own (a playback line names none). "turning the stitched output: ..." with the launch's rotation and what the game
+// holds against it; where the launcher itself ends a launch for its rotation (a key of the stitcher's own that names
+// another angle), "a launch the AMD launcher refuses: ..." with the launcher's words.
+//
+// The readers are the launcher's: ResolveCalibrationRotation for the launch's angle, which is the angle the
+// configurator resolves, and MaskRotationRecordIsStale and SavedOutputIsOfAnotherRotation for the two
+// halves of the configurator's rule. The configurator keeps a saved output of another rotation in two
+// cases this does not tell apart: while a rotation of a running game is authorized, and an output of the
+// six digits its stitcher is given for an angle of more. Both are refused here.
+std::optional<std::string> LaunchTurnsTheSavedOutput(const ProgramLaunch& launch);
+
 } // namespace hm::application::amd

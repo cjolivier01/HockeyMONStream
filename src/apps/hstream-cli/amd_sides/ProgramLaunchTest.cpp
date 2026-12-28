@@ -528,6 +528,85 @@ int main(int argc, char** argv) {
         "a scoreboard whose settings do not read: " + Said(unread));
     Write(settings, saved);
   }
+  // The launch's rotation of the stitched output against the game's saved output, for either playback line:
+  // the application's configurator would drop the saved output of another rotation once the game is claimed.
+  {
+    const auto turned_of = [&](const std::vector<std::string>& options, const fs::path& overlay = {}) {
+      const auto launch = amd::ResolveProgramLaunch(Launch("game", options, overlay));
+      return launch.ok() ? amd::LaunchTurnsTheSavedOutput(*launch)
+                         : std::optional<std::string>(launch.status().ToString());
+    };
+    const auto turning = [](const std::string& angle, const std::string& why) {
+      return std::optional<std::string>(
+          "turning the stitched output: the launch's rotation is " + angle +
+          " degrees, and the saved rink mask and scoreboard corners of game would be dropped for it (" + why + ")");
+    };
+    const std::string record = "the game's record of the rotation its mask was made for is not of this rotation";
+    const auto output_of = [](double degrees) {
+      const auto name =
+          hm::stitching::stitched_output_generation_id("hstream-stitch-generation-v2\ntoken=4f\n", degrees, 2048, 1024);
+      return name.ok() ? *name : std::string();
+    };
+    Expect(!turned_of({}), "a launch that names no rotation, on a game that has none: " + Said(turned_of({})));
+    // Whichever layer names it: an option, the two options the launcher's parser makes of its own rotation
+    // option, an alias, the stitcher's own key, an overlay, the account's settings.
+    for (const std::vector<std::string>& options : std::vector<std::vector<std::string>>{
+             {"stitching.post_stitch_rotate_degrees=1.5"},
+             {"stitching.post_stitch_rotate_degrees=1.5", "pipeline.hmstitcher.post-stitch-rotate-degrees=1.5"},
+             {"stitching.stitch_rotate_degrees=1.5"},
+             {"pipeline.hmstitcher.post-stitch-rotate-degrees=1.5"}}) {
+      const auto said = turned_of(options);
+      Expect(said == turning("1.5", record), "a rotation by " + options.front() + " is named: " + Said(said));
+    }
+    const fs::path rotating = root / "rotating.yaml";
+    Write(rotating, YAML::Load("stitching: {post_stitch_rotate_degrees: 1.5}"));
+    Expect(
+        turned_of({}, rotating) == turning("1.5", record),
+        "a rotation by an overlay is named: " + Said(turned_of({}, rotating)));
+    YAML::Node rotated_account = YAML::Clone(user);
+    rotated_account["stitching"]["post_stitch_rotate_degrees"] = 1.5;
+    Write(home / ".hstream" / "hstream.yaml", rotated_account);
+    Expect(
+        turned_of({}) == turning("1.5", record),
+        "a rotation by the account's settings is named: " + Said(turned_of({})));
+    Expect(!turned_of({"stitching.post_stitch_rotate_degrees=0"}), "and an option that takes it back plays");
+    Write(home / ".hstream" / "hstream.yaml", user);
+    // The record: a game whose mask was made for a rotation plays a launch of that rotation and no other.
+    YAML::Node recorded = YAML::Clone(saved);
+    recorded["stitching"]["generated_field_mask_post_stitch_rotate_degrees"] = 1.5;
+    recorded["rink"]["stitched_output_generation"] = output_of(1.5);
+    Write(settings, recorded);
+    Expect(
+        !turned_of({"stitching.post_stitch_rotate_degrees=1.5"}),
+        "a launch of the rotation the game's record and its saved output are of: " +
+            Said(turned_of({"stitching.post_stitch_rotate_degrees=1.5"})));
+    Expect(turned_of({}) == turning("0", record), "an unrotated launch of that game is named: " + Said(turned_of({})));
+    // No record, and the game's own setting is a rotation: a launch that takes the rotation back is turned.
+    YAML::Node own = YAML::Clone(saved);
+    own["stitching"]["post_stitch_rotate_degrees"] = 3;
+    Write(settings, own);
+    Expect(
+        turned_of({"stitching.post_stitch_rotate_degrees=0"}) == turning("0", record),
+        "a launch without the rotation of a game whose own setting is one: " +
+            Said(turned_of({"stitching.post_stitch_rotate_degrees=0"})));
+    // A record that agrees and a saved output that does not: the output's own name decides.
+    YAML::Node named = YAML::Clone(saved);
+    named["stitching"]["generated_field_mask_post_stitch_rotate_degrees"] = 0;
+    named["rink"]["stitched_output_generation"] = output_of(5.);
+    Write(settings, named);
+    Expect(
+        turned_of({}) == turning("0", "the saved output is rotated by 5 degrees"),
+        "a saved output of another rotation than its record's: " + Said(turned_of({})));
+    named["rink"]["stitched_output_generation"] = output_of(0.);
+    Write(settings, named);
+    Expect(!turned_of({}), "a record and a saved output of the launch's rotation: " + Said(turned_of({})));
+    Write(settings, saved);
+    // A key of the stitcher's own that names another angle than the launch's: the launcher ends the launch.
+    const auto another = turned_of({"pipeline.hmstitcher.private-properties.post-stitch-rotate-degrees=2"});
+    Expect(
+        another && another->rfind("a launch the AMD launcher refuses: ", 0) == 0,
+        "a stitcher's own key of another angle is refused in the launcher's words: " + Said(another));
+  }
   // Settings that do not read.
   {
     std::ofstream(settings) << "not: [a, map";

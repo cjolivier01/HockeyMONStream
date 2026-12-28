@@ -41,6 +41,14 @@
 //      settings are there and say `complete` under an owner, no view edit is pending, the saved cameras
 //      and the alignment's files are there. A game the application would calibrate first is refused by
 //      name: the one application for AMD does not calibrate yet.
+//    - the launch's rotation of the stitched output is the one the game's saved output is of (unit 25).
+//      The launch is resolved as the AMD launcher would resolve it, without writing anything
+//      (ProgramLaunch.h), so the rotation is seen whichever layer names it: an option, an overlay, the
+//      account's settings or the game's own (the line names none). The application's configurator, as NVIDIA's,
+//      drops a game's rink mask, stitched still and scoreboard corners at a launch of another rotation,
+//      by the saved output's name or by its own record, with the settings still saying complete; the
+//      launcher plays such a line and leaves the game as a playback leaves it. Until the application
+//      calibrates on AMD the line is refused by name. So is a launch whose settings do not resolve.
 //    What the start-up cannot see meets the sources' side: what an option or an overlay makes of the
 //    stage, maps that are there and are not the launch's, a game that changes before it is claimed.
 //    Such a launch goes on from here with the one thing the application's graph needs before a
@@ -52,8 +60,9 @@
 //    flag, under the same rules for its words and its environment, for a game whose saved calibration is
 //    complete, and only where the launch as the AMD launcher would resolve it, read here without writing
 //    anything (ProgramLaunch.h), is one the launcher would play without calibrating first, replays no
-//    recording, passes the launcher's admission and needs no scoreboard selector. Each of those is refused
-//    by name. What the start-up cannot see meets model preparation, the sources' side and the builders:
+//    recording, passes the launcher's admission, needs no scoreboard selector and is of the saved output's
+//    rotation, as for the stitched playback. Each of those is refused by name. What the start-up cannot
+//    see meets model preparation, the sources' side and the builders:
 //    what the application's own configurator makes of the options (a section that runs a model AMD
 //    prepares none for), a game the configurator's own dependency check takes for stale, and a game that
 //    changes before it is claimed.
@@ -456,14 +465,19 @@ std::optional<std::string> Playback(
     return std::nullopt;
   if (const auto incomplete = IncompleteCalibration(launch.game))
     return "calibrating: the saved stitching calibration of " + launch.game + " is not complete (" + *incomplete + ")";
-  if (launch.calibration_only)
-    return std::string();
-  // Program: the launch as the AMD launcher would resolve it, read without writing anything.
-  const auto program = hm::application::amd::ResolveProgramLaunch(launch);
-  if (!program.ok())
-    return "a Program launch whose settings do not resolve: " + std::string(program.status().message());
-  if (const auto refused = hm::application::amd::ProgramLaunchNotPlayed(*program))
-    return *refused;
+  // Either line: the launch as the AMD launcher would resolve it, read without writing anything.
+  const auto resolved = hm::application::amd::ResolveProgramLaunch(launch);
+  if (!resolved.ok())
+    return std::string(launch.calibration_only ? "a stitched playback" : "a Program launch") +
+        " whose settings do not resolve: " + std::string(resolved.status().message());
+  if (!launch.calibration_only) {
+    if (const auto refused = hm::application::amd::ProgramLaunchNotPlayed(*resolved))
+      return *refused;
+  }
+  // The launch's rotation against the game's saved output, for both lines: the application's configurator
+  // would drop the saved output of another rotation after the game is claimed.
+  if (const auto turned = hm::application::amd::LaunchTurnsTheSavedOutput(*resolved))
+    return *turned;
   return std::string();
 }
 
