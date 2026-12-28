@@ -1072,22 +1072,28 @@ even while its PTS and left side advance. This is decoder state, not stitching
 or selection of another camera. AMD retains its VA seek path; the browser uses
 its own media decoder. No CPU video transfer is added to playback.
 
-The restart releases the renderer first (`SourceCameraDecoderRestart.h`). The
-probe stops the first seek's pictures, so where little of a chapter is left the
-demuxer reaches its end at once, and the end of stream goes through the idle
-decoder into the renderer. In a PAUSED graph it stands there until PLAYING or a
-flush, and the thread that brought it holds the stream lock of the decoder's
-sink pad meanwhile. A decoder set to NULL at that moment waited for that lock
-for good, in the window's own thread: the window stopped answering. A
-flush-start to the renderer's sink pad sends away what stands in it, and nothing
-waits there again until the second seek's flush-stop. The Jetson step ahead of
-the first seek releases the renderer in the same way.
+The restart keeps the renderer flushing while the decoder changes state
+(`SourceCameraDecoderRestart.h`). The probe stops the first seek's pictures, so
+where little of a chapter is left the demuxer reaches its end at once, and the
+end of stream goes through the idle decoder into the renderer. In a PAUSED graph
+it stands there until PLAYING or a flush, and the thread that brought it holds
+the stream lock of the decoder's sink pad meanwhile. A decoder set to NULL at
+that moment waits for that lock for good, in the thread that polls the player:
+the window would stop answering, as the seek test did beside other work. A
+flush-start to the renderer's sink pad sends away what stands in it and lets
+nothing wait there. A flush-stop opens the pad again once the decoder is back:
+a flushing sink pad passes no seek upstream, and a recording without an audio
+track has no other sink to carry the second seek to the demuxer. The Jetson step
+ahead of the first seek sends the flush-start alone, so that seek reaches the
+demuxer through the audio branch only (read from GStreamer's source, not run on
+a Jetson).
 
 `source_camera_decoder_restart_test` holds this without a GPU. It builds the
-video branch from core elements, sends an end of stream, and then a frame, into
-the paused renderer, shows that the decoder alone does not leave PAUSED while
-either stands there, and that the restart returns, leaves the renderer flushing
-and lets the next seek's frame preroll:
+graph from core elements, with and without an audio branch, and seeks it as the
+player does. With the first seek's end of stream, and then with a frame,
+standing in the paused renderer it shows that the decoder alone does not leave
+PAUSED, that the restart takes the decoder to NULL behind a flushing renderer
+and back, and that the graph then takes the next seek and prerolls again:
 
 ```sh
 bazelisk test --config=opt --cpu=k8 //src/apps/hstream-ui:source_camera_decoder_restart_test
