@@ -687,13 +687,19 @@ bool is_rink_artifact_name(const std::string& name) {
   return name == "config.yaml" || name == "s.png" || is_rink_mask_artifact_name(name);
 }
 
-absl::StatusOr<std::unique_ptr<ScopedRinkLock>> lock_rink_transactions(const fs::path& root, bool wait) {
+absl::StatusOr<std::unique_ptr<ScopedRinkLock>> lock_rink_transactions(
+    const fs::path& root,
+    bool wait,
+    hm::game_operation::Asking* asking = nullptr) {
   const fs::path path = root / ".hstream-rink.lock";
   const int descriptor = ::open(path.c_str(), O_CREAT | O_RDWR | O_CLOEXEC, 0600);
   if (descriptor < 0)
     return absl::InternalError("Unable to open rink transaction lock: " + std::string(std::strerror(errno)));
-  if (::flock(descriptor, LOCK_EX | (wait ? 0 : LOCK_NB)) != 0) {
+  auto asked = std::chrono::steady_clock::now();
+  while (::flock(descriptor, LOCK_EX | (wait ? 0 : LOCK_NB)) != 0) {
     const int lock_errno = errno;
+    if (!wait && (lock_errno == EWOULDBLOCK || lock_errno == EAGAIN) && hm::game_operation::AskAgain(asking, &asked))
+      continue;
     const std::string message = std::strerror(lock_errno);
     ::close(descriptor);
     if (!wait && (lock_errno == EWOULDBLOCK || lock_errno == EAGAIN))
@@ -2442,11 +2448,12 @@ absl::StatusOr<std::unique_ptr<GameConfigTransactionLock>> GameConfigTransaction
 }
 
 absl::StatusOr<std::unique_ptr<GameConfigTransactionLock>> GameConfigTransactionLock::TryAcquire(
-    const fs::path& game_dir) {
-  auto config = GameConfigLock::TryAcquire(game_dir);
+    const fs::path& game_dir,
+    hm::game_operation::Asking* asking) {
+  auto config = GameConfigLock::TryAcquire(game_dir, /*advisory_read=*/false, asking);
   if (!config.ok())
     return config.status();
-  auto rink = lock_rink_transactions(hm::game_storage::StateDirectory(game_dir), /*wait=*/false);
+  auto rink = lock_rink_transactions(hm::game_storage::StateDirectory(game_dir), /*wait=*/false, asking);
   if (!rink.ok())
     return rink.status();
   auto recovery = recover_rink_transactions_locked(hm::game_storage::StateDirectory(game_dir));
@@ -2508,12 +2515,13 @@ absl::StatusOr<std::unique_ptr<GameConfigLock>> GameConfigLock::Acquire(const fs
 
 absl::StatusOr<std::unique_ptr<GameConfigLock>> GameConfigLock::TryAcquire(
     const fs::path& game_dir,
-    bool advisory_read) {
+    bool advisory_read,
+    hm::game_operation::Asking* asking) {
   std::error_code error;
   if (!fs::is_directory(game_dir, error) || error)
     return absl::NotFoundError("Cannot lock config outside an existing game directory: " + game_dir.string());
   auto authorization = advisory_read ? hm::game_operation::Lock::TryAcquireRead(game_dir)
-                                     : hm::game_operation::Mutation(game_dir, false);
+                                     : hm::game_operation::Mutation(game_dir, false, asking);
   if (!authorization.ok())
     return authorization.status();
   auto admission = std::make_unique<Admission>();
@@ -2523,8 +2531,11 @@ absl::StatusOr<std::unique_ptr<GameConfigLock>> GameConfigLock::TryAcquire(
   const int descriptor = ::open(path.c_str(), O_CREAT | O_RDWR | O_CLOEXEC, 0600);
   if (descriptor < 0)
     return absl::InternalError("Unable to open game config lock: " + std::string(std::strerror(errno)));
-  if (::flock(descriptor, LOCK_EX | LOCK_NB) != 0) {
+  auto asked = std::chrono::steady_clock::now();
+  while (::flock(descriptor, LOCK_EX | LOCK_NB) != 0) {
     const int lock_errno = errno;
+    if ((lock_errno == EWOULDBLOCK || lock_errno == EAGAIN) && hm::game_operation::AskAgain(asking, &asked))
+      continue;
     const std::string message = std::strerror(lock_errno);
     ::close(descriptor);
     if (lock_errno == EWOULDBLOCK || lock_errno == EAGAIN)

@@ -53,10 +53,11 @@ absl::StatusOr<std::shared_ptr<const PlaybackRinkMap>> LoadPlaybackRinkMap(
 // waiting, and answers "unavailable" while somebody else holds one: the
 // pipeline's own look at the game's operation record, which holds the shared
 // admission for the length of its file calls every 0.4 s while a stage's loop
-// runs, or a transaction of the desktop or of another job. This asks again
-// every 20 ms while that is the answer, until `patience` has passed, and
-// returns the last answer. Any other answer, a map that is missing, partial or
-// stale among them, is returned at once.
+// runs, or a transaction of the desktop or of another job. This makes the load
+// once and asks again at each such lock, every few milliseconds, until the
+// refusals have lasted `patience` in all; then it returns that lock's answer.
+// While it waits at one lock it keeps those it already has. Any other answer,
+// a map that is missing, partial or stale among them, is returned at once.
 absl::StatusOr<std::shared_ptr<const PlaybackRinkMap>> LoadPlaybackRinkMapWhenFree(
     const std::filesystem::path& directory,
     std::chrono::milliseconds patience,
