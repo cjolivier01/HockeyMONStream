@@ -517,6 +517,59 @@ int main() {
               !cropper["scoreboard_perspective_polygon"].IsDefined() && stitcher["unrelated-value"].as<int>() == 23,
           "saved rotation must retire every typed/generic/private alias without removing unrelated settings");
     }
+    // The publication of a turned output's rink mask removes the seven keys of the authorization and leaves the
+    // record that the rotation retired saved scoreboard corners. The controls staging admits that record; this
+    // staging goes on refusing it with every other key of the family. A game that holds it is a turned one: its
+    // saved output is of the turned rotation and its config still has the angle from before the turn. This
+    // staging decides `changed` by the saved output's rotation, so a request for the turned angle would be
+    // unchanged, nothing would be written, and the launch would play the old angle.
+    const std::string retired = "stitched_output_pending_scoreboard_polygon_invalidated";
+    const std::string adopted = "Saved rotation cannot adopt a pending live authorization";
+    const std::string turned = "hstream-stitched-output-v1\nhugin-bytes:" + std::to_string(stage_hugin->size()) + "\n" +
+        *stage_hugin + "post-stitch-rotate-degrees:-3\noutput-size:320x180\n";
+    // A game of `output` that holds these keys of the family and no scoreboard corners, as it stands on disk.
+    const auto holding = [&](const std::string& output, const std::vector<std::string>& keys) {
+      YAML::Node config = YAML::Load(original_config);
+      config["rink"]["stitched_output_generation"] = output;
+      config["rink"]["scoreboard"]["perspective_polygon"] = YAML::Node(YAML::NodeType::Null);
+      for (const std::string& key : keys)
+        config["rink"][key] = key == retired ? YAML::Node(true) : YAML::Node(std::string("another-process"));
+      std::ofstream(saved_state(stage_root) / "config.yaml") << config << '\n';
+      return read_bytes(saved_state(stage_root) / "config.yaml");
+    };
+    const auto refused = [&](const std::string& output, const std::vector<std::string>& keys, double degrees) {
+      const std::string held = holding(output, keys);
+      const auto result = hm::stitching::stage_saved_stitched_output_rotation(stage_root.string(), output, degrees);
+      return absl::IsFailedPrecondition(result.status()) && result.status().message() == adopted &&
+          read_bytes(saved_state(stage_root) / "config.yaml") == held;
+    };
+    // The turned game itself, asked for the turned angle: without the refusal this is "unchanged".
+    const std::string turned_config = holding(turned, {});
+    const auto turned_unrecorded =
+        hm::stitching::stage_saved_stitched_output_rotation(stage_root.string(), turned, -3.0);
+    ok &= expect(
+        turned_unrecorded.ok() && !turned_unrecorded->changed &&
+            read_bytes(saved_state(stage_root) / "config.yaml") == turned_config,
+        "the fixture of a turned game must be one that this staging takes as unchanged at the turned angle");
+    ok &= expect(
+        refused(turned, {retired}, -3.0),
+        "saved rotation staging must refuse a turned game that holds the record of retired scoreboard corners");
+    ok &= expect(
+        refused(source, {retired}, 0.0) && refused(source, {retired}, 9.25),
+        "saved rotation staging must refuse the record of retired scoreboard corners at any angle");
+    for (const std::string key :
+         {"stitched_output_pending_generation",
+          "stitched_output_pending_authorization_id",
+          "stitched_output_pending_owner_process",
+          "stitched_output_pending_previous_generation",
+          "stitched_output_pending_previous_authorization_id",
+          "stitched_output_pending_previous_owner_process",
+          "stitched_output_pending_completed_scoreboard_polygon",
+          "stitched_output_pending_unknown"}) {
+      ok &= expect(
+          refused(source, {key}, 9.25) && refused(source, {retired, key}, 9.25),
+          ("saved rotation staging must refuse every pending stitched-output key: " + key).c_str());
+    }
     std::ofstream(saved_state(stage_root) / "config.yaml") << original_config;
     std::ofstream(saved_state(stage_root) / "hm_project.pto", std::ios::app) << "replacement";
     const auto changed_hugin = hm::stitching::stage_saved_stitched_output_rotation(stage_root.string(), source, 9.25);
