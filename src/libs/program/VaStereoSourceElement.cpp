@@ -129,13 +129,20 @@ absl::Status Play(Source& source) {
       return room.status();
     if (!*room)
       continue;
+    // The recording's end is looked for before a pair is pushed: the push that finds no pair queues the
+    // end with it, and the end waits for the pairs before it (below).
+    const auto following = (*reader)->Peek();
+    if (!following.ok())
+      return following.status();
+    if (!*following)
+      break;
     gpu::StereoPairTiming timing{};
     const auto next = pump.PushNext(**reader, &timing);
     if (!next.ok())
       return next.status();
     std::lock_guard lock(source.mutex);
     if (!*next) {
-      // The recording's end: the chain has queued the end behind its last pair.
+      // No pair after a look that found one: the chain has queued the end.
       source.ended = true;
       return absl::OkStatus();
     }
@@ -143,6 +150,28 @@ absl::Status Play(Source& source) {
       source.first_time = timing.time;
     ++source.pairs;
     source.changed.notify_all();
+  }
+  // Both cameras stay open until every pair taken has left the graph, where the owner counts that: an end
+  // queued earlier can pass a picture that is still in work further on, which is then refused.
+  if (settings.pairs_out) {
+    uint64_t taken;
+    {
+      std::lock_guard lock(source.mutex);
+      taken = source.pairs;
+    }
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::nanoseconds(settings.operation_timeout);
+    for (;;) {
+      const uint64_t out = settings.pairs_out();
+      if (out >= taken)
+        break;
+      if (source.interrupted.load())
+        return absl::AbortedError("Camera source generation interrupted");
+      if (std::chrono::steady_clock::now() >= deadline)
+        return absl::DeadlineExceededError(
+            "Timed out waiting for final stereo pair (" + std::to_string(out) + "/" + std::to_string(taken) + ")");
+      std::unique_lock lock(source.mutex);
+      source.changed.wait_for(lock, poll, [&] { return source.interrupted.load(); });
+    }
   }
   const auto ended = pump.End();
   if (ended.ok()) {

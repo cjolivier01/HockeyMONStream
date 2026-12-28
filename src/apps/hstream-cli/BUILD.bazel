@@ -705,6 +705,29 @@ py_test(
     target_compatible_with = AMD_ONLY,
 )
 
+# The stereo source element before the application's own stitcher bin, the batch demux and a sink that
+# discards, on the device: the graph a stitched playback of the one application is made of, without the
+# application. Synthetic cameras and saved calibrations; the stitcher's section goes through the
+# application's parser. It is in `make test-amd-video`.
+cc_test(
+    name = "amd_stitched_source_graph_test",
+    srcs = ["amd_sides/StitchedSourceGraphTest.cpp", "deepstream_app_config_parser_yaml.cpp"] +
+           HSTREAM_AMD_SIDES_TEST_SRCS,
+    copts = HSTREAM_CLI_COPTS,
+    data = ["//src/gst-plugins/gst-videoprep:libgsthstreamvideoprep.so"],
+    tags = ["manual", "gpu", "local", "amd-only"],
+    timeout = "moderate",
+    target_compatible_with = AMD_ONLY,
+    deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS + [
+        "//src/libs/gpu/vaapi:va_camera_test_file",
+        "//src/libs/gpu/vaapi:va_import_test_modes",
+        "//src/libs/media:test_mp4",
+        "//src/libs/program:amd_graph_plugins",
+        "//src/libs/program:va_stereo_source_element",
+        "//src/libs/stitching:homography_maps",
+    ],
+)
+
 cc_binary(
     name = "hstream-cli-streaming",
     srcs = HSTREAM_AMD_CLI_SRCS,

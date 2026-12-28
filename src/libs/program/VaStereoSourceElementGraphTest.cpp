@@ -1,11 +1,12 @@
 // The stereo source element (VaStereoSourceElement.h) playing synthetic chapters on the device, into a
 // sink that discards: the pairs it delivers from a start and from offsets, a number of pairs and none
 // after them, the end at the recording's end, a finish and an end-of-stream event behind the pairs taken,
-// an interruption in each of the thread's waits, a failure as a message of the element, and a stop from
-// each state.
+// an end that waits for the pairs its owner counts out, an interruption in each of the thread's waits, a
+// failure as a message of the element, and a stop from each state.
 #include <gstnvdsmeta.h>
 #include <nvbufsurface.h>
 
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <functional>
@@ -332,6 +333,67 @@ void TestEndsBehindThePairsTaken(const Files& files, bool by_event) {
       std::to_string(graph.Arrived()) + " of " + std::to_string(ended_with) + " pairs taken arrived before the end");
 }
 
+// A source whose owner counts the pairs that leave the graph keeps both cameras open until every pair it
+// took is out: its end is queued then, at the recording's end and at a finish alike.
+void TestKeepsItsEndForThePairsOut(const Files& files) {
+  {
+    // At the recording's end.
+    std::atomic<uint64_t> out{0};
+    auto settings = Settings(files);
+    settings.pairs_out = [&] { return out.load(); };
+    Graph graph(settings);
+    Expect(graph.Play() && graph.Until([&] { return graph.Arrived() == kPairs; }), "every pair arrives");
+    Expect(graph.Quiet(300ms), "the end waits for the owner's count");
+    out = kPairs - 1;
+    Expect(graph.Quiet(300ms), "and for the last pair of it");
+    out = kPairs;
+    Expect(graph.Ends() && graph.Arrived() == kPairs, "the stream ends once every pair is out");
+  }
+  {
+    // At a finish, behind a bound.
+    std::atomic<uint64_t> out{0};
+    auto settings = Settings(files);
+    settings.pairs_out = [&] { return out.load(); };
+    Graph graph(settings);
+    Expect(VaStereoSourceElement::BoundPairs(graph.element, 3).ok() && graph.Play(), "a bounded graph plays");
+    Expect(graph.Until([&] { return graph.Arrived() == 3; }), "three pairs arrive");
+    VaStereoSourceElement::Finish(graph.element, 0);
+    Expect(graph.Quiet(300ms), "a finish waits for the owner's count too");
+    // A count past the pairs taken is as good as the pairs taken.
+    out = 5;
+    Expect(graph.Ends() && graph.Arrived() == 3, "the stream ends once the three are out");
+  }
+  {
+    // A count that never comes: the source fails by name once its operation's time has run out, and
+    // queues no end.
+    auto settings = Settings(files);
+    settings.operation_timeout = GST_SECOND;
+    settings.pairs_out = [] { return uint64_t{1}; };
+    Graph graph(settings);
+    Expect(VaStereoSourceElement::BoundPairs(graph.element, 2).ok() && graph.Play(), "a bounded graph plays");
+    Expect(graph.Until([&] { return graph.Arrived() == 2; }), "two pairs arrive");
+    const auto began = std::chrono::steady_clock::now();
+    VaStereoSourceElement::Finish(graph.element, 0);
+    const std::string error = graph.Error(5s);
+    const auto waited = std::chrono::steady_clock::now() - began;
+    Expect(
+        error.find("Timed out waiting for final stereo pair (1/2)") != std::string::npos,
+        "the element says which pairs it waited for: " + error);
+    Expect(waited > 900ms && waited < 3s, "after its operation's time");
+    Expect(graph.Quiet(200ms), "and queues no end");
+    Expect(graph.Stop() < 5000, "it stops at once");
+  }
+  {
+    // A stop while it waits for the count.
+    auto settings = Settings(files);
+    settings.pairs_out = [] { return uint64_t{0}; };
+    Graph graph(settings);
+    Expect(graph.Play() && graph.Until([&] { return graph.Arrived() == kPairs; }), "every pair arrives");
+    Expect(graph.Quiet(200ms), "the end waits");
+    Expect(graph.Stop() < 5000, "a source that waits for its pairs to leave stops at once");
+  }
+}
+
 void TestInterruptions(const Files& files) {
   {
     // While the thread waits for room.
@@ -447,6 +509,7 @@ int Run(const Files& files) {
   TestBound(files);
   TestEndsBehindThePairsTaken(files, /*by_event=*/false);
   TestEndsBehindThePairsTaken(files, /*by_event=*/true);
+  TestKeepsItsEndForThePairsOut(files);
   TestInterruptions(files);
   TestFailures(files);
   TestStops(files);

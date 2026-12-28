@@ -2,6 +2,7 @@
 
 #include <array>
 #include <filesystem>
+#include <functional>
 #include <optional>
 #include <vector>
 
@@ -34,6 +35,11 @@ struct VaStereoSourceSettings {
   // The decoders' own pools.
   unsigned reader_pool_frames;
   GstClockTime operation_timeout, cancellation_poll;
+  // How many of the pairs this source delivered have left the graph behind it, as its owner counts them
+  // where the graph ends. A source that is given this queues its end only once the number has reached
+  // the pairs it took, and fails where that takes longer than `operation_timeout`. One that is not
+  // queues its end behind its last pair at once. Asked on the source's thread.
+  std::function<uint64_t()> pairs_out;
 };
 
 // How far a source that was given a number of pairs is.
@@ -56,12 +62,19 @@ enum class VaStereoPairLimit {
 // element goes from READY to PAUSED, where the chain's own elements start, and is interrupted and joined
 // when the element goes back to READY. An element plays once: the chain's inputs are fresh only once.
 //
-// The stream ends in one of three ways. At the recording's end the chain ends it. A source that was
+// The stream ends in one of three ways. At the recording's end the source ends it. A source that was
 // given a number of pairs takes that many and then waits: it queues no end, and its owner finishes it.
 // Finish() ends the stream behind the pairs already taken; an end-of-stream event sent to the element
 // does the same and is not handed to the chain's inputs, which would drop the pairs still queued in
 // front of them. A source that failed or was interrupted has no end of its own, and there the event is
 // handed on.
+//
+// An end that is queued behind the last pair can still pass that pair's picture further on. The mux
+// tells of each camera's end with an event of its own, an element that works on a frame on a thread of
+// its own (the stitcher) hands that event on while it still holds frames, and the batch demux ends the
+// camera's pad when the event arrives: a picture that comes after it is refused. So a source whose
+// owner counts the pictures that leave the graph (`pairs_out`) keeps its cameras open until every pair
+// it took is out, and queues the end then, whichever of the three ways the stream ends.
 //
 // A failure of the reader or of the chain is posted as an error message of the element, once. An
 // interruption is none.
@@ -86,7 +99,8 @@ class VaStereoSourceElement {
   static VaStereoPairLimit Limit(GstElement* element, uint64_t* pairs = nullptr);
 
   // Ends the stream behind the pairs taken, and waits up to `wait` for the thread to have queued the
-  // end. Nothing for a source that never started, and nothing more for one that has ended.
+  // end, which a source with `pairs_out` does once those pairs are out. Nothing for a source that never
+  // started, and nothing more for one that has ended.
   static void Finish(GstElement* element, GstClockTime wait);
   // Wakes every wait of the thread and of its reader. The source then delivers nothing more and queues
   // no end.
