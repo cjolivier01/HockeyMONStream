@@ -2504,3 +2504,24 @@ cc_test(
     target_compatible_with = AMD_ONLY,
     deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS,
 )
+
+# The nine steps on the device: the stereo source element plays synthetic chapters into a sink that
+# discards and is replaced through the steps while its graph plays, in the application's order. What the
+# sources feed sees the flush's two events under one number around no pair, the first new pair is the place
+# asked for from time and count zero, and the old reader and its pools are gone before the new source is
+# made. It needs an AMD GPU.
+cc_test(
+    name = "amd_seek_steps_graph_test",
+    srcs = ["amd_sides/SeekStepsGraphTest.cpp"] + HSTREAM_AMD_SIDES_TEST_SRCS,
+    copts = HSTREAM_CLI_COPTS,
+    tags = ["manual", "gpu", "local", "amd-only"],
+    timeout = "moderate",
+    target_compatible_with = AMD_ONLY,
+    deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS + [
+        "//src/libs/gpu/vaapi:va_camera_test_file",
+        "//src/libs/gpu/vaapi:va_import_test_modes",
+        "//src/libs/media:test_mp4",
+        "//src/libs/program:amd_graph_plugins",
+        "//src/libs/program:va_stereo_source_element",
+    ],
+)
