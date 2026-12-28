@@ -1133,6 +1133,9 @@ py_test(
 # options word for word. A source of NVIDIA's sides that left PipelineApp.cpp
 # later is compiled by the library's command line, and one that left
 # deepstream_dsfieldmask.cpp by that file's command line.
+# deepstream_type_names.cpp is a source of the shared bins' part that the
+# library never had: its lines left two of NVIDIA's sources, and it is
+# compiled as the part's other sources are.
 APPS_COMMON_COPTS = [
     "-x",
     "c++",
