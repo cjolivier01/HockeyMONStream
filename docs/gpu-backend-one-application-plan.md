@@ -319,19 +319,13 @@ hand.
   left `deepstream_dsfieldmask.cpp`. No AMD side of either seam exists.
 
 - **Unit 21b** ([what a compiler does not
-  see](#unit-21b-what-a-compiler-does-not-see)) is built. It is a cut the
-  plan did not count, made after unit 21 and before the application is
-  linked for AMD. The four shared files compiled for AMD with no line
-  changed, and seven places were left that a compiler does not see: a
-  record's words, two properties of NVIDIA's detector, the variable NVIDIA's
-  sink bin reads, two lines a user reads, each given as a string; the mask
-  bin's builder, defined in a shared file; and the names of the sink and
-  source types, defined only in the two tagged bins. They ask three more
-  functions of `ModelPreparation.h`, one of `deepstream_sinks.h` and one of
-  `BackendIdentity.h`; `create_dsfieldmask_bin` is its backend's to define;
-  and the type names have one definition, `deepstream_type_names.cpp`, which
-  both backends compile. No AMD side of the five functions or of the builder
-  exists.
+  see](#unit-21b-what-a-compiler-does-not-see)) is built. A cut the plan did
+  not count: seven places of the four shared files that named NVIDIA's side
+  as strings or defined it where both backends compile. They ask three more
+  functions of `ModelPreparation.h` and one each of `deepstream_sinks.h` and
+  `BackendIdentity.h`; NVIDIA defines `create_dsfieldmask_bin`; the type
+  names are defined once, in `deepstream_type_names.cpp`, for both backends.
+  No AMD side of the five functions or of the builder exists.
 
 - **Unit 22** ([the application links for AMD](#unit-22-the-application-links-for-amd)) is not built.
 
@@ -17259,46 +17253,49 @@ includes and namespaces: the five functions' own lines and
 with the unit's new files named beside the script's list. The five columns
 are: lines in the file's base at the pinned commit; elsewhere in 9.2; only
 in an earlier release; no release's and a first version's; a later commit's.
+They count lines of code: a file's other lines are comments and blank lines.
 For a file this unit makes, the fourth counts the lines no measured file had
 before its first commit and the lines that stood in the first version of the
 file they left, and the fifth the lines it brought from a file in which a
 later commit wrote them.
 
-- `deepstream_dsfieldmask_bin.cpp`, 109 lines: 37, 6, 0, 9, 1, against
-  `deepstream_dsexample.c`, the sample's bin builder, which is the base the
-  manifest records for the source it left. The builder is that sample's
-  builder with this project's names: nine of its lines differ from the
-  sample's only in a string, and eight of its 9 first-commit lines stood in
-  the first version of `deepstream_dsfieldmask.cpp`. So the new source is
-  built on that file, opens with its notice and has a `rebuilt` line.
+- `deepstream_dsfieldmask_bin.cpp`, 109 lines: 37, 6, 0, 9, 1, and 39 lines
+  of comment and 17 blank, against `deepstream_dsexample.c`, the sample's
+  bin builder, which is the base the manifest records for the source it
+  left. The builder is that sample's builder with this project's names: nine
+  of its lines differ from the sample's only in a string, and eight of its 9
+  first-commit lines stood in the first version of
+  `deepstream_dsfieldmask.cpp`. So the new source is built on that file,
+  opens with its notice and has a `rebuilt` line.
   `deepstream_dsfieldmask.cpp` goes from 879 lines to 804, of its base's
   lines from 178 to 141, and of the first commits' from 141 to 132.
-- `deepstream_type_names.cpp`, 146 lines: 2, 14, 0, 7, 103, against the file
-  of the pinned commit that shares most with it, which is no sample of the
-  application's. The lines it has in common with a release are its includes
-  and the ends of two `switch` statements. The 103 are the functions, which
-  later commits wrote in the two bins they stood in: no release has them,
-  and no earlier release has a line of them. So the source carries no notice
-  and has no line in the manifest, though it left two files that carry the
-  tag: the tag is those files', for what they hold of NVIDIA's, and none of
-  that is in these functions. Each of the two keeps every line of its base
-  (1,035 and 1,434, as before). The other 7 are lines at which two of the
-  moved pieces meet in the new file. The ROCm build's licence check, which
-  fails on a tagged file that a ROCm target names, passes with the source in
+- `deepstream_type_names.cpp`, 146 lines: 2, 14, 0, 7, 103, and 11 lines of
+  comment and 9 blank, against the file of the pinned commit that shares
+  most with it, which is no sample of the application's. The lines it has in
+  common with a release are its includes and the ends of two `switch`
+  statements. The 103 are the functions, which later commits wrote in the
+  two bins they stood in: no release has them, and no earlier release has a
+  line of them. So the source carries no notice and has no line in the
+  manifest, though it left two files that carry the tag: the tag is those
+  files', for what they hold of NVIDIA's, and none of that is in these
+  functions. Each of the two keeps every line of its base (1,035 and 1,434,
+  as before). The other 7 are lines at which two of the moved pieces meet in
+  the new file. The ROCm build's licence check, which fails on a tagged file
+  that a ROCm target names, passes with the source in
   `deepstream_apps_bins`, and `LICENSING.md` says what the file is.
-- `DeepStreamDetectionBenchmark.cpp`, 83 lines: 5, 2, 0, 26, 26, against the
-  file of the pinned commit that shares most with it, which is no sample of
-  the application's. The last 26 are the two helpers, which left
-  `PipelineApp.cpp`, a file built on the sample's `deepstream_app_main.c`,
-  where later commits wrote them: no release has a line of them, and none
-  has one of the names or the messages. The 26 before them are the seam's
-  two functions, in which the record's statements stand with the functions'
-  parameters, and the frame around the helpers. What the source shares with
-  a release is two includes, a `namespace {` and closing braces. So it
-  carries no notice and has no line in the manifest, as
-  `DeepStreamModelPreparation.cpp`, which unit 16 made of the same file's
-  statements, has none. `AssetConfigPath.h`, 32 lines, is the same kind: 0,
-  0, 0, 13, 12.
+- `DeepStreamDetectionBenchmark.cpp`, 83 lines: 5, 2, 0, 26, 26, and 13
+  lines of comment and 11 blank, against the file of the pinned commit that
+  shares most with it, which is no sample of the application's. The last 26
+  are the two helpers, which left `PipelineApp.cpp`, a file built on the
+  sample's `deepstream_app_main.c`, where later commits wrote them: no
+  release has a line of them, and none has one of the names or the messages.
+  The 26 before them are the seam's two functions, in which the record's
+  statements stand with the functions' parameters, and the frame around the
+  helpers. What the source shares with a release is two includes, a
+  `namespace {` and closing braces. So it carries no notice and has no line
+  in the manifest, as `DeepStreamModelPreparation.cpp`, which unit 16 made
+  of the same file's statements, has none. `AssetConfigPath.h`, 32 lines, is
+  the same kind: 0, 0, 0, 13, 12, and 3 lines of comment and 4 blank.
 - The device's check went into `DeepStreamModelPreparation.cpp` and is a
   later commit's text too; that source's count of a release's lines grows by
   its new includes, from 6 to 8. It carries no notice, as before.
@@ -17605,20 +17602,20 @@ launch stages, the program alone differs.
   a refused option, the forms of `-t`, what the start-up hands on) with nine
   of this unit's, `--version` under `--render-window-id` with no window, a
   number that is none, each state the variable may be in and a refused
-  option: 73 launches a side, and what each prints and leaves is the same at
-  base and head but for the launch's own process number. A detection
-  benchmark's launch on the private game, into the discard sink for ten
-  seconds under a desktop's variable, twice a side in turn after an untimed
-  launch that prepared the engine: every status is 0; the record is one line
-  in the four, `HSTREAM_DETECTION_BENCHMARK backend=nvidia
-  source=uri-playlists config=config_infer_yolov8m_hockey_roles.yaml
-  precision=fp32 tiled=0 sink=fake engine=` and the engine's path; and with
-  what is a launch's own named (process numbers, times, rates, the progress
-  records' positions, the digest in the name of the runtime inference file a
-  launch writes for itself) the four print one set of 97 lines, the stage's
-  first line among them. Two launches of one program differ in what two
-  launches of the two programs differ in: how often the converter's two
-  warnings come.
+  option: 67 launches a side, of which 34 end with status 0, 16 with 3, 9
+  with 13 and 8 with 78, and what each prints and leaves is the same at base
+  and head but for the launch's own process number. A detection benchmark's
+  launch on the private game, into the discard sink for ten seconds under a
+  desktop's variable, twice a side in turn after an untimed launch that
+  prepared the engine: every status is 0; the record is one line in the
+  four, `HSTREAM_DETECTION_BENCHMARK backend=nvidia source=uri-playlists
+  config=config_infer_yolov8m_hockey_roles.yaml precision=fp32 tiled=0
+  sink=fake engine=` and the engine's path; and with what is a launch's own
+  named (process numbers, times, rates, the progress records' positions, the
+  digest in the name of the runtime inference file a launch writes for
+  itself) the four print one set of 97 lines, the stage's first line among
+  them. Two launches of one program differ in what two launches of the two
+  programs differ in: how often the converter's two warnings come.
 - *The launch tests* of units 11, 12, 15 and 16 (`application_launch_test`,
   which this unit gives a case, `backend_identity_launch_test`,
   `factory_table_launch_test`, `model_preparation_launch_test`), once a side
@@ -17649,17 +17646,17 @@ load at the run's start and end, and how many of the run's progress
 intervals, each about five seconds, are slow, which is below 90% of that
 run's own median interval.
 
-| Profile | Round | First | Frames a second | CPU seconds | Memory, MiB | Load, start > end | Slow intervals | Head less base | The pair |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| standard | 1 | base | 77.310; 77.219 | 40.59; 40.86 | 7,347; 7,347 | 1 > 1; 1 > 0.66 | 0 of 9; 0 of 9 | -0.12% |  |
-| standard | 2 | head | 77.171; 77.413 | 40.84; 40.68 | 7,347; 7,347 | 0.73 > 0.75; 0.6 > 0.73 | 0 of 9; 0 of 9 | +0.31% |  |
-| standard | 3 | base | 77.341; 77.192 | 41.13; 40.79 | 7,347; 7,347 | 0.81 > 0.87; 0.87 > 1.31 | 0 of 10; 0 of 9 | -0.19% |  |
-| low | 1 | base | 68.650; 68.545 | 42.22; 42.45 | 5,007; 5,007 | 0.66 > 0.94; 0.94 > 0.6 | 0 of 11; 0 of 11 | -0.15% |  |
-| low | 2 | head | 68.552; 68.609 | 42.75; 42.65 | 5,007; 5,007 | 1.08 > 0.97; 0.75 > 1.08 | 0 of 11; 0 of 11 | +0.08% |  |
-| low | 3 | base | 68.610; 68.679 | 42.67; 42.10 | 5,007; 5,007 | 1.31 > 1.05; 1.05 > 0.85 | 0 of 11; 0 of 11 | +0.10% |  |
-| low | 4 | head | 68.531; 68.568 | 42.68; 42.44 | 5,007; 5,007 | 1.05 > 0.8; 0.85 > 1.05 | 0 of 11; 0 of 11 | +0.05% |  |
-| low | 5 | base | 68.614; 68.600 | 42.24; 42.44 | 5,007; 5,007 | 0.8 > 0.81; 0.81 > 0.9 | 0 of 11; 0 of 11 | -0.02% |  |
-| low | 6 | head | 68.984; 68.748 | 40.67; 41.47 | 5,007; 5,007 | 1.38 > 2.49; 0.9 > 1.38 | 0 of 11; 0 of 11 | -0.34% |  |
+| Profile | Round | First | Frames a second | CPU seconds | Memory, MiB | Load, start > end | Slow intervals | Head less base |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| standard | 1 | base | 77.310; 77.219 | 40.59; 40.86 | 7,347; 7,347 | 1 > 1; 1 > 0.66 | 0 of 9; 0 of 9 | -0.12% |
+| standard | 2 | head | 77.171; 77.413 | 40.84; 40.68 | 7,347; 7,347 | 0.73 > 0.75; 0.6 > 0.73 | 0 of 9; 0 of 9 | +0.31% |
+| standard | 3 | base | 77.341; 77.192 | 41.13; 40.79 | 7,347; 7,347 | 0.81 > 0.87; 0.87 > 1.31 | 0 of 10; 0 of 9 | -0.19% |
+| low | 1 | base | 68.650; 68.545 | 42.22; 42.45 | 5,007; 5,007 | 0.66 > 0.94; 0.94 > 0.6 | 0 of 11; 0 of 11 | -0.15% |
+| low | 2 | head | 68.552; 68.609 | 42.75; 42.65 | 5,007; 5,007 | 1.08 > 0.97; 0.75 > 1.08 | 0 of 11; 0 of 11 | +0.08% |
+| low | 3 | base | 68.610; 68.679 | 42.67; 42.10 | 5,007; 5,007 | 1.31 > 1.05; 1.05 > 0.85 | 0 of 11; 0 of 11 | +0.10% |
+| low | 4 | head | 68.531; 68.568 | 42.68; 42.44 | 5,007; 5,007 | 1.05 > 0.8; 0.85 > 1.05 | 0 of 11; 0 of 11 | +0.05% |
+| low | 5 | base | 68.614; 68.600 | 42.24; 42.44 | 5,007; 5,007 | 0.8 > 0.81; 0.81 > 0.9 | 0 of 11; 0 of 11 | -0.02% |
+| low | 6 | head | 68.984; 68.748 | 40.67; 41.47 | 5,007; 5,007 | 1.38 > 2.49; 0.9 > 1.38 | 0 of 11; 0 of 11 | -0.34% |
 
 Every pair counts, and none was set aside: at both ends of each run the
 host's one-minute load is under 8 (the highest 2.49) and the device's memory
@@ -17757,7 +17754,7 @@ after the units' merges.
   timer among them: `perf_cb` 4,028 bytes at both sides, `event_thread_func`
   3,007 to 2,999, `check_for_interrupt` 1,415 to 1,375. In each of the other
   two lists one function has other sizes than at the pair, by the same
-  amount at both sides: `configureInstances` at `-O0`, four bytes longer at
+  amount at both sides: `configureInstances` at `-O0`, four bytes shorter at
   master and at the merge, the unit's change of it the same 218 bytes; and
   `create_webrtc_sink_bin` as shipped, which master changed and which
   differs here, as at the pair, in the line numbers its messages print.
