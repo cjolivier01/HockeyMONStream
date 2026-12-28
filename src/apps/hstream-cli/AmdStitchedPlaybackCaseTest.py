@@ -55,12 +55,14 @@ def main():
         # A saved game as far as the case reads it: settings, an inventory, the two journals, artifacts.
         state = scratch / "games" / "twin" / "_hockeymon"
         state.mkdir(parents=True)
-        (state / "config.yaml").write_text("game:\n  videos:\n    left: [a.mp4]\n    right: [b.mp4]\n")
+        (state / "config.yaml").write_text(
+            "game:\n  videos:\n    left: [a.mp4]\n    right: [b.mp4]\n"
+            "hstream_ui:\n  stitching_calibration:\n    status: complete\n    rink_mask_status: complete\n")
         (state / "manifest.json").write_text("{}\n")
         for name in (".hstream-rink-journal-v1", ".hstream-stitch-journal-v1"):
             (state / name).write_bytes(b"")
         for name in ("hm_project.pto", "mapping_0000_x.tif", "seam_file.png", "stitching_canvas_provenance",
-                     "stitching_generation_id"):
+                     "stitching_generation_id", "rink_mask_0.png", "s.png"):
             (state / name).write_text(name + "\n")
         (scratch / "games" / "twin" / "a.mp4").write_bytes(b"")
         os.environ["HM_GAME_DIR"] = str(scratch / "games")
@@ -119,6 +121,7 @@ def main():
                 ("artifact", bounded, ("an artifact of the calibration changed", "hm_project.pto")),
                 ("stranger", quit, ("changed in the game", "left-behind.txt")),
                 ("ends_at_q", "stitched_playback_quit_split", ("no pair between the q and its line's end",)),
+                ("leaves_a_process", bounded, ("a process is left",)),
                 ("clip_no_reason", "stitched_playback_clip", ()),
                 ("reason_always", bounded, ("HSTREAM_CLIP_RESULT",))):
             refused(case, program(programs, "launcher-" + fault, False, fault), None, fault, *named)
@@ -156,6 +159,29 @@ def main():
 
         # A case that is none.
         refused("stitched_playback_none", launcher, None, "no such case", "no such case")
+
+        # The game the application's configurator invalidates: the one application's ninth case.
+        def stale(cli, what, *named):
+            count[0] += 1
+            try:
+                lifecycle.stitched_playback_stale_case(cli, "twin", START, scratch / f"run-{count[0]}")
+            except AssertionError as error:
+                said = str(error)
+                expect(bool(named) and all(word in said for word in named),
+                       f"{what}: the stale game's case refuses it for {named}: {said[:300]}")
+            else:
+                expect(not named, f"{what}: the stale game's case refuses it")
+
+        stale(one, "a program that invalidates the game and refuses the calibration")
+        for fault, named in (("stale_plays", ("the status", "0")),
+                             ("stale_status", ("the status", "3")),
+                             ("stale_silent", ("the refusal's words",)),
+                             ("stale_claim", ("claimed",)),
+                             ("stale_keeps_mask", ("gone from the game",)),
+                             ("stale_stranger", ("new in the game", "left-behind.txt")),
+                             ("stale_other_key", ("a key of the settings", "changed")),
+                             ("stale_complete", ("the saved calibration's state", "complete"))):
+            stale(program(programs, "one-" + fault, True, fault), fault, *named)
 
     print(f"{count[0]} cases played, {len(failures)} failed expectations")
     return 1 if failures else 0

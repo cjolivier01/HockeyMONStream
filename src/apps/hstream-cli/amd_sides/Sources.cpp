@@ -156,9 +156,20 @@ absl::Status MakeSources(guint count, NvDsSourceConfig* configs, NvDsSrcParentBi
   if (!context)
     return absl::InternalError("The sources' bin is no part of a pipeline of the stage the application is on");
   // The second line: a stage that calibrates. The start-up refuses the launch before its game is claimed
-  // where the saved game shows it; an option or an overlay can still ask for it.
-  if (context->configurator().uses_calibration_position())
+  // where the saved game shows it. What it cannot see still comes here: a game that the configurator's own
+  // check finds stale (a file of the alignment older than what it was made from), and an option or an
+  // overlay that asks for a calibration. The configurator has then marked the game for the calibration in
+  // its claim, before this side is asked, and removed what the stale alignment had made: the refusal says
+  // so, since the launch ends here and the one application makes no calibration on AMD until unit 30.
+  if (context->configurator().uses_calibration_position()) {
+    const auto& configurator = context->configurator();
+    if (configurator.stitching_calibration_required() &&
+        configurator.stitching_calibration_start_stage() != "rink-mask")
+      return Unsupported(
+          kFunction,
+          "calibrating a game's stitching: the game's stitching is stale and has been marked for calibration");
     return Unsupported(kFunction, "calibrating a game's stitching");
+  }
   if (context->configurator().rink_mask_required())
     return Unsupported(kFunction, "making a game's rink mask");
   if (!context->config.hmsticher_config.enable)

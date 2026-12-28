@@ -22,6 +22,10 @@ the start, and for a bounded run the first ceil(length x rate) from there. A `q`
 ended, an interrupt is one at once, and a stopped run ends after the pair it is in. The game is claimed while
 it plays and is left with what a playback writes: its two journals touched and its inventory written again,
 and for the application its settings written again with the same bytes.
+
+In the application's role a game whose project file is newer than its maps is not played: it is invalidated
+as the application's configurator invalidates one (the saved calibration and its mask marked pending, the rink
+mask and the stitched still removed) and the launch ends with the sources' side's refusal and status 13.
 """
 from decimal import Decimal
 from fractions import Fraction
@@ -78,6 +82,30 @@ def main():
     state = Path(os.environ["HM_GAME_DIR"]) / game / "_hockeymon"
     claim = state / "game-operation.yaml"
     claim.write_text("owner: stand-in\n")
+
+    stale = (state / "hm_project.pto").stat().st_mtime_ns > (state / "mapping_0000_x.tif").stat().st_mtime_ns
+    if told["application"] and stale and fault != "stale_plays":
+        for journal in (".hstream-rink-journal-v1", ".hstream-stitch-journal-v1"):
+            (state / journal).write_bytes(b"")
+        (state / "manifest.json").write_bytes((state / "manifest.json").read_bytes())
+        settings = (state / "config.yaml").read_text()
+        if fault != "stale_complete":
+            settings = settings.replace("status: complete", "status: pending") + "    stale_from: input\n"
+        if fault == "stale_other_key":
+            settings += "changed: true\n"
+        (state / "config.yaml").write_text(settings)
+        if fault != "stale_keeps_mask":
+            for dropped in ("rink_mask_0.png", "s.png"):
+                (state / dropped).unlink()
+        if fault == "stale_stranger":
+            (state / "left-behind.txt").write_text("left\n")
+        if fault != "stale_claim":
+            claim.unlink()
+        if fault != "stale_silent":
+            print("The AMD application does not yet support calibrating a game's stitching: the game's stitching "
+                  "is stale and has been marked for calibration (create_multi_source_bin)", file=sys.stderr)
+        print("INTERNAL: Failed to create pipeline", file=sys.stderr)
+        return 3 if fault == "stale_status" else 13
 
     stop = threading.Event()
     signal.signal(signal.SIGINT, lambda *_: stop.set())
@@ -139,6 +167,12 @@ def main():
         say("HSTREAM_CLIP_RESULT reason=end-boundary")
     if fault == "reason_always" and clip_end is None:
         say("HSTREAM_CLIP_RESULT reason=end-boundary")
+
+    if fault == "leaves_a_process":
+        # A helper that outlives the launch, in the launch's session, for a few seconds.
+        import subprocess
+        subprocess.Popen(["sleep", "4"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL)
 
     # What a playback leaves in the game.
     for journal in (".hstream-rink-journal-v1", ".hstream-stitch-journal-v1"):

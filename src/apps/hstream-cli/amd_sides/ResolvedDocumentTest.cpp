@@ -276,6 +276,31 @@ void TheSteps() {
   Expect(
       models::OneDevice(YAML::Node(), 0).ok() && models::OneDevice(YAML::Load("[a]"), 0).ok(),
       "no pipeline, no section");
+  // A section that is no map names no device, and a name that only looks like a numbered section is none:
+  // a section the graph has not may name any device.
+  Expect(
+      models::OneDevice(YAML::Load("sink0: text\nsource0: [1]\nstreammux: 3\n"), 0).ok(),
+      "sections that are no maps name no device");
+  Expect(
+      models::OneDevice(
+          YAML::Load(
+              "tracke9: {enable: 1, gpu-id: 5}\n"
+              "sinks: {enable: 1, gpu-id: 5}\n"
+              "source: {enable: 1, gpu-id: 5}\n"
+              "sourceA: {enable: 1, gpu-id: 5}\n"
+              "sink: {enable: 1, gpu-id: 5}\n"),
+          0)
+          .ok(),
+      "a name that only looks like a numbered section is no section of the graph");
+  status = models::OneDevice(YAML::Load("source12: {enable: 1, gpu-id: 5}\n"), 0);
+  Expect(
+      absl::IsInvalidArgument(status) &&
+          status.message().find("pipeline.source12.gpu-id is 5") != std::string_view::npos,
+      "a numbered section of two digits is one: " + status.ToString());
+  status = models::OneDevice(YAML::Load("sink0: {enable: 1, gpu-id: x}\n"), 0);
+  Expect(
+      absl::IsInvalidArgument(status) && status.message() == "pipeline.sink0.gpu-id names no device",
+      "a device that is no number: " + status.ToString());
 
   // No model.
   pipeline = YAML::Load("primary-gie: {enable: 0}\ntracker: {enable: 1, reid-enable: 1}\n");
