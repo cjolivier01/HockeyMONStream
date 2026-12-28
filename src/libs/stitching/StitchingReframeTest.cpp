@@ -538,19 +538,11 @@ bool rewritten_request(
       "the fixture holds the start and the request's reference as yaml-cpp writes them");
   const auto rewritten = YAML::Load(written);
   const auto valid = ValidateStitchingReframeIntentLocked(root, rewritten);
-  // The planner reads the number through the frame time grammar. Seconds with up to three decimals were always
-  // a time to it. Float noise is one from the change that makes the grammar read it (pull request 766); without
-  // that change the request is refused, like every other use of such a reference.
-  if (ParseRinkMaskFrameTime(number).ok()) {
-    ok &= expect(valid.ok(), "a request is still valid after the service wrote its source start and reference again");
-    if (!valid.ok())
-      std::cerr << valid.status() << '\n';
-  } else {
-    std::cerr << "note: the frame time grammar of this build does not read " << number << "\n";
-    ok &= expect(
-        !valid.ok() && valid.status().message().find("(solver: stitch_frame_time)") != std::string::npos,
-        "a request whose reference no reader takes is refused for its reference");
-  }
+  // The planner reads the number through the frame time grammar, which reads seconds with up to three decimals
+  // and float noise around a millisecond alike.
+  ok &= expect(valid.ok(), "a request is still valid after the service wrote its source start and reference again");
+  if (!valid.ok())
+    std::cerr << valid.status() << '\n';
   for (const char* change : {"start", "reference"}) {
     auto changed = YAML::Clone(rewritten);
     auto solver = changed["hstream_ui"]["stitching_calibration"]["reframe"]["source_solver"];
