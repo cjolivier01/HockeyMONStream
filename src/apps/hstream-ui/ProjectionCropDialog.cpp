@@ -443,12 +443,22 @@ ProjectionCropDialog::ProjectionCropDialog(
   layout->addWidget(instructions);
   mode_ = new QComboBox();
   mode_->setObjectName("projectionCropMode");
+  // No label stands beside the selector: its name is for assistive technology,
+  // which it reaches through the label of no size below.
+  mode_->setAccessibleName("Crop mode");
   mode_->addItem("Auto — keep ice and scoreboard", "auto");
   mode_->addItem("Full canvas — no cropping", "full");
   mode_->addItem("Manual", "manual");
   mode_->setCurrentIndex(initial_.auto_crop ? 0 : initial_.crop == kFullCrop ? 1 : 2);
   displayed_mode_ = mode_->currentData().toString();
   layout->addWidget(mode_);
+  // Qt on Linux gives assistive technology a combo box's current text as its
+  // name and takes its label from a sibling QLabel whose buddy it is. This
+  // one has no size and is in no layout: the selector still stands alone.
+  auto* mode_name = new QLabel(mode_->accessibleName(), this);
+  mode_name->setObjectName("projectionCropModeName");
+  mode_name->setBuddy(mode_);
+  mode_name->setFixedSize(0, 0);
   blend_preview_ = new QCheckBox("Blend preview seams (slower)");
   blend_preview_->setObjectName("projectionCropBlendPreview");
   blend_preview_->setChecked(false);
