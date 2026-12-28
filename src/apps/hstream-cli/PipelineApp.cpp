@@ -2540,20 +2540,21 @@ absl::Status PipelineApplication::createMainLoop(
   return absl::OkStatus();
 }
 
-// The look at the game's operation record is about a dozen file calls on the game's file system, and the thread
-// that runs a stage's loop sends every frame's metadata to the page. While the loop runs, the library makes the
-// look on a thread of its own and the loop's timer reads its answer. When a look first finds a stop, that thread
-// does one thing: it attaches the timer's check to the default context. Only the thread that runs the loop makes
-// the check: at once while the loop runs, and at the loop's first turn when the look found the stop before the loop
-// ran. (g_main_context_invoke is not that: while no thread runs the loop it makes the call on the calling thread,
-// beside this one, and a loop that is not running yet loses the quit.)
+// The look at the game's operation record is about a dozen file calls on the game's file system, and the thread that
+// runs a stage's loop sends every frame's metadata to the page. While the loop runs, the library makes the look on a
+// thread of its own and the loop's timer reads its answer. When a look first finds a stop, that thread does one thing:
+// it attaches the timer's check to the default context. Only the thread that runs the loop makes the check, as soon as
+// it is attached. For a stop recorded before the loop ran that is when the watch's first look returns: at the loop's
+// first turn, or just after it. (g_main_context_invoke is not that: while no thread runs the loop it makes the call on
+// the calling thread, beside this one, and a loop that is not running yet loses the quit.)
 //
-// The watch runs only while the loop does, which is when the timer made the look before there was a watch. A look
-// holds the game's shared admission for the length of its file calls. The plugins take the game's admission through
-// copies of the library of their own, to which this watch cannot give way: during a look their waiting form waits
-// and their non-waiting form is refused. Before the loop (the pause for the models, in which the play tracker asks
-// for its rink map without waiting) and after it (the stage's teardown) nothing looked before, and nothing looks
-// now.
+// The watch runs only while the loop does, which is when the timer made the look before there was a watch. A look holds
+// the game's shared admission for the length of its file calls. The plugins take the game's admission through copies of
+// the library of their own, to which this watch cannot give way: during a look their waiting form waits and their
+// non-waiting form is refused. Before the loop (the pause for the models) and after it (the stage's teardown) nothing
+// looked before, and nothing looks now. The play tracker asks for its rink map without waiting when its caps are set,
+// and a refusal ends the run. In a graph that prerolls that is in the pause. In every other graph it is after the
+// pause, and can be while the loop runs, where the timer's look met it before and the watch's does now.
 void PipelineApplication::start_stop_watch() {
   hm::game_operation::StartCancellationWatch([] {
     g_idle_add_full(

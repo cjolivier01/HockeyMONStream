@@ -902,7 +902,8 @@ int main(int argc, char** argv) {
     // revocation are, at moments when the stage's loop is not running. The pipeline looks at the record
     // while a stage's loop runs and at no other time, on a thread of the game operation library, and only
     // the thread that runs the loop may act on what that thread finds. A stop recorded at another time is
-    // found by the first look, made as the loop is about to run, and acted on at the loop's first turn.
+    // found by the first look, made as the loop is about to run, and acted on when that look returns: at
+    // the loop's first turn or just after it.
     namespace op = hm::game_operation;
     ok &= expect(
         write_game_config(game / "_hockeymon/config.yaml", 128, "stop-request", false, 1, "akaze-hamming"),
@@ -945,10 +946,15 @@ int main(int argc, char** argv) {
     const auto has = [](PipelineProcess* process, const std::string& text, size_t after = 0) {
       return process->output().find(text, after) != std::string::npos;
     };
-    // The pipeline counts its looks at the record for these cases (HM_TEST_REPORT_STOP_LOOKS) and says the
-    // count as each stage begins, when its pause for the models is over, when its loop has returned and
-    // when the stage has been taken down. `outside` is the looks made anywhere but between the end of a
-    // pause and the return of that stage's loop.
+    // The pipeline counts its looks at the record for these cases (HM_TEST_REPORT_STOP_LOOKS) and says the count as
+    // each stage begins (`stage`), when its pause for the models is over (`paused`), when its loop has returned
+    // (`loop-ended`) and when the stage has been taken down (`stage-ended`). `beside_loops` is the looks between a
+    // stage's `paused` and its `loop-ended`: the loop's own, those the watch makes while a test holds the stage before
+    // its loop, and with them any that were made in the stage's steps before the watch starts (the post-configuration,
+    // the state change to playing), which no report divides from the loop. `outside` is every other look between the
+    // first report and the last: the pauses, the teardowns and what lies between two stages. Looks before the first
+    // report and after the last are not counted, and a pipeline that ends without a report it owed, as a process does
+    // that is ended, is judged by the reports it made.
     ::setenv("HM_TEST_REPORT_STOP_LOOKS", "1", 1);
     struct Looks {
       long outside = 0, beside_loops = 0;
@@ -1014,8 +1020,8 @@ int main(int argc, char** argv) {
     // for an interrupt signal, so it goes to its end, the stage's loop is reached, and the loop's first turn
     // ends the stage: no playback follows. In those eight seconds, and while the stage is taken down, the
     // pipeline makes no look: a look holds the game's shared admission, and a plugin that asks for the
-    // game's admission without waiting, as the play tracker does for its rink map in this pause, is refused
-    // during one.
+    // game's admission without waiting is refused during one. The play tracker asks so for its rink map
+    // when its caps are set, which in a graph that prerolls, as this fixture's is made to, is in this pause.
     ::setenv("HM_TEST_MODEL_INITIALIZATION_TIMEOUT_MS", "2000", 1);
     {
       ok &= expect(
@@ -1216,9 +1222,11 @@ int main(int argc, char** argv) {
           count_occurrences(held.output(), loop_reached, 0, held.output().size()) == 1 &&
               !has(&held, "Preparing mask at recording time"),
           "the held run must be one playing pass");
+      // The watch looks every 0.4 s through the three seconds the stage is held. Were no watch started, the
+      // loop's timer would make the look itself, once, when the loop runs.
       ok &= expect(
-          looks(&held).outside == 0 && looks(&held).beside_loops >= 1,
-          "the held run must look for the stop beside its loop and at no other time");
+          looks(&held).outside == 0 && looks(&held).beside_loops >= 2,
+          "the held run must look for the stop while it is held, on the watch's thread, and at no other time");
       judged(&held, "stop before the loop's first turn");
     }
     ::unsetenv("HM_TEST_MAIN_LOOP_START_DELAY_MS");

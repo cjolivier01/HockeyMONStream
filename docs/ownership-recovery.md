@@ -84,11 +84,14 @@ stop waits for the next.
 The watch runs from just before the loop runs until the loop returns
 (`start_stop_watch` in `playPipelines`), the span in which the loop's timer
 made the look before. Nothing looks in the pause for the models or while a
-stage is taken down, as nothing did. A stop recorded then is found by the first
-look, made as the next loop is about to run, and acted on at that loop's first
-turn, where the timer's first turn acted on it 0.4 s into the loop before. The
-pause itself ends early only for an interrupt signal, as it did. A check that
-no loop made is removed with its stage.
+stage is taken down, as nothing did. A stop recorded then is found by the
+watch's first look, which is made as the watch starts, just before the loop
+runs, and is acted on when that look returns: at the loop's first turn, or as
+soon after it as the look takes. That is no sooner than before. The loop's
+timer is made before the pause and counts from then, so where a stage took 0.4
+s or more to reach its loop the timer was due at the loop's first turn and made
+the look there. The pause itself ends early only for an interrupt signal, as it
+did. A check that no loop made is removed with its stage.
 
 The watch's look holds the shared admission while it waits on the file system.
 An exclusive transaction (a claim, a mutation, a completion) that is taken
@@ -109,16 +112,30 @@ mask's. Each plugin links its own, and the program exports none of its own to
 them. An exclusive admission taken through a plugin's copy meets a look as
 another process's would: it waits until the look ends, at most one look, or,
 asked for without waiting, is refused as busy. For a plugin's own threads that
-is what it was when the loop's timer made the look. It is new for plugin code
-that the main thread runs while the loop runs, since that thread used to make
-the look itself and could not be in both. Of the admissions a plugin asks for
-without waiting, one ends the run when it is refused: the play tracker's check
-of its rink map ("Rink-aware framing cannot start: Game admission is busy"). It
-is asked in the pause for the models, where nothing looks; where that element
-negotiates again while the loop runs, as at a seek's recreation, a look can
-refuse it, as the timer's look could. The field mask's authority monitor and
-the scoreboard selector ask again when they are refused. This is why the watch
-does not run outside the loop's span.
+is what it was when the loop's timer made the look, with one difference: the
+timer could not fire while the loop's thread was inside another callback, the
+destruction and rebuilding of a graph among them, and the watch looks then too.
+It is new as well for plugin code that the loop's thread itself runs, since
+that thread used to make the look and could not be in both.
+
+Of the admissions a plugin asks for without waiting, one ends the run when it
+is refused: the play tracker's check of its rink map ("Rink-aware framing
+cannot start: Game admission is busy"), which is asked twice and not asked
+again, so that where it can meet a look it ends about one launch in two
+hundred, reckoned from a look that holds the admission for about a millisecond
+every 0.4 s. The check is asked when the play tracker's caps are set. In a
+graph whose pause for the models waits for a first frame, which is one with a
+sink that prerolls (the display of realtime playback, the browser preview's
+clock), that is inside the pause, where nothing looks. In every other graph (an
+encode job, a headless render, playback that is not realtime, every graph that
+calibrates) the pause ends when the decoders are open and the caps are set
+after it: in the stage's last steps before its loop, or while the loop runs,
+and again when a seek recreates the graph. While the loop runs a look meets the
+check, as the loop's timer's look did before. The field mask's authority
+monitor and the scoreboard selector ask again when they are refused. The watch
+does not run outside the loop's span, so that it looks nowhere the timer did
+not: the pause of a graph that prerolls is such a place, and that check is
+asked in it.
 
 The thread exists only while the process has an authorization, registered or
 inherited: forgetting an authorization, releasing the admission and the

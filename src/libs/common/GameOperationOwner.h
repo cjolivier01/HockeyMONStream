@@ -105,8 +105,9 @@ std::string Authorization(const std::filesystem::path& game);
 // observations do not imply cancellation. Revoked/replaced owners do.
 bool CancellationRequested();
 bool CancellationRequested(const std::filesystem::path& game, const std::string& token);
-// How many times CancellationRequested() was called without arguments in this
-// process, a watch's looks among them: for a test of when a look is made.
+// How many times CancellationRequested() was called without arguments through
+// this copy of the library, a watch's looks among them: for a test of when a
+// look is made. The program's copy is the one whose looks a pipeline counts.
 uint64_t CancellationLooks();
 
 // The same look, made off the caller's thread. Each look opens the game's

@@ -72,13 +72,14 @@ struct Watch {
   std::chrono::milliseconds period{400};
   // The shared admission a look of the watch holds, by its descriptor and
   // the lock file it is on, and how often one was taken away from it. An
-  // exclusive admission of this process unlocks `held` from its own thread:
-  // flock belongs to the open file description, not to the thread.
+  // exclusive admission taken through this copy of the library unlocks `held`
+  // from its own thread: flock belongs to the open file description, not to
+  // the thread.
   int held{-1};
   dev_t device{0};
   ino_t inode{0};
   uint64_t taken{0};
-  // Exclusive admissions of this process that are being taken now: a look
+  // Exclusive admissions that are being taken through this copy now: a look
   // does not ask for its shared admission while there is one.
   int exclusive{0};
 };
