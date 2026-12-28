@@ -1,5 +1,7 @@
 #pragma once
 
+#include <string_view>
+
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "hstream/src/libs/stitching/CalibrationFailure.h"
@@ -31,7 +33,16 @@ absl::StatusOr<std::string> ContextRecord(
 class Session {
  public:
   explicit Session(std::string binding = {}) : binding_(std::move(binding)) {}
-  absl::Status Record(const std::string& line);
+  // One line of the invocation's output, without its line end. A scope or context record is at most
+  // kMaximumRecordBytes, and any other line is evidence when it is at most kMaximumLineBytes. A longer line that
+  // is no record is passed over: the session is as it was, and the answer is the one an empty line gets. The
+  // pipeline's replies to its operator are on the same output and are that long: the graph the desktop's
+  // Pipeline tab and the web page read is one line of 76 kB for a Program pipeline with a preview peer, and it
+  // grows with the pipeline. No line the analysis acts on is that long, so nothing is lost with one, and nothing
+  // of it is copied, parsed or kept. A refusal here would take the verdict from every record that follows. What
+  // stays refused, for good: a NUL in a line of any length, a record's prefix on a line over the record's bound,
+  // and every record that is malformed, repeated, foreign or ambiguous.
+  absl::Status Record(std::string_view line);
   Diagnosis Analyze(const std::string& terminal, const Context* fallback = nullptr, const std::string& stage = {})
       const;
   const Evidence& evidence() const {

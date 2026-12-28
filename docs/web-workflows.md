@@ -1161,8 +1161,23 @@ outcomes, applicability, category, stage, configuration, reported cause,
 explanation, action, six recent diagnostics, rejection counts and rendered text.
 
 The helper rejects linked/nonregular/replaced inputs, incomplete logs, logs above
-16 MiB, ordinary lines above 64 KiB, protocol records above 4 KiB, and more than
-32 configuration generations. The supervisor additionally bounds runtime and
+16 MiB, protocol records above 4 KiB, and more than 32 configuration
+generations. A line above 64 KiB that is no protocol record is passed over, by
+the session the desktop window gives the same output to
+(`failure::Session::Record`): it is neither a record nor evidence, nothing of
+it is copied or read, and the log is diagnosed as it is without that line. The
+pipeline answers its operator on the output the analysis reads, and those
+answers are such lines: the reply to a graph read, which the browser page and
+the desktop's Pipeline tab ask for by themselves in every session, is one line
+of 76,461 bytes for a Program pipeline with a preview peer (53,796 without the
+peer, 26,779 for a calibration stage) and grows with the pipeline. No line the
+analysis acts on is that long. Until December 28, 2026 the helper refused the
+whole log for such a line, so a Program run that failed once its graph had been
+read had no diagnosis, and the service, which keeps a solved calibration on the
+verdict, kept none; in the window the session lost its verdict for the rest of
+the launch. A NUL in a line of any length, and a record's prefix on a line
+above the record's bound, whatever the line's length, are refused as before.
+The supervisor additionally bounds runtime and
 output, verifies the exact deployed helper and receipt, and proves helper
 retirement. Helper failure preserves the original failure; uncertain retirement
 retains recovery ownership. The service commits a redacted diagnosis, including
