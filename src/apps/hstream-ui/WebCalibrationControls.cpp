@@ -534,10 +534,10 @@ QJsonObject RunCalibrationControlsStage(const Request& request, const std::funct
           "Pending Reset state or cleanup ownership changed before Restart");
     }
     const auto rink = at(original, {"rink"});
-    for (const auto& item : rink)
-      require(
-          item.first.as<std::string>().rfind("stitched_output_pending_", 0) != 0,
-          "Calibration staging cannot adopt a pending live authorization");
+    for (const auto& item : rink) {
+      const auto refusal = st::refuse_pending_stitched_output_key(item.first.as<std::string>(), "Calibration staging");
+      require(refusal.ok(), std::string(refusal.message()));
+    }
     bool drop_source_record = false;
     if (cleaned_source) {
       for (const char* name :
