@@ -16672,8 +16672,9 @@ files of the unit's own hardware runs carry `u21` (the RTX 4090) or `j1`
   for a batch and for completed output, and by the calls these objects make
   by name they reach 19 functions, themselves among them; none of the 26 is
   one of the 19. The RTX 4090's reference run in both profiles is the
-  performance measure, and one series for units 15 to 21 together is made on
-  the board once they are on master.
+  performance measure, and the series for units 15 to 21 together is made on
+  the board once they are on master, in two links ([Units 15 to 21
+  together, on the devices](#units-15-to-21-together-on-the-devices)).
 - *Nothing of the new calls runs for a frame.* The six functions of the
   sinks are called where an instance is made (`create_demux_pipeline`,
   `create_processing_instance`, `create_pipeline`), where pacing is set up,
@@ -19172,3 +19173,63 @@ the same bytes at both commits; six bases differ, which
 [Rebuilt on the 9.2 counterpart](#rebuilt-on-the-92-counterpart) names. The
 pin's tools hold a checkout to the commit and look at no tag
 ([unit 1](#unit-1-the-manifest-and-the-tools)).
+
+### Units 15 to 21 together, on the devices
+
+The built sections of units 15 to 21 leave the device's word on the units
+together to one pass on master after the last of them. This is that pass,
+made on December 27, 2026: master before unit 15 (`dbefa2bffafe`) against
+master with units 15 to 21 (`cb1ac3dad358`), on `monster` (RTX 4090) and on
+`stubby` (Jetson), with one recorder and one measuring script for the two
+sides of each comparison.
+
+- **What the application prints and leaves behind**
+  (`scripts/session_comparison.py`, the sixteen sessions of
+  `scripts/sessions/`, three recordings a side; it compares no picture and
+  no sound), on `monster`. `adb70b6908b1` against `cb1ac3dad358` is equal
+  in all sixteen. `dbefa2bffafe` against `adb70b6908b1` is equal in the four
+  sessions that start no pipeline; the twelve that start one differ in one
+  kept line, the engine cache's path, whose directory name is made with the
+  hash of the detector's parser library. That library was changed by
+  https://github.com/cjolivier01/HockeyMONStream/pull/759, which is not one
+  of the units; the step across it alone (`8de67d9e54e9` against
+  `274905fca195`, two sessions) shows that line and nothing else.
+- **Speed and memory** (`scripts/reference_run.py`, the command of
+  [docs/reference-run.md](reference-run.md), both memory profiles, timed
+  pairs in turn with the side that goes first alternating), on `monster`,
+  with the run's archive on a memory filesystem; such pairs are compared
+  only with pairs made the same way. Across that pull request the two sides
+  run engines built apart, so that step was not timed. On each side of it
+  both programs ran on one engine file, six pairs in the low profile and
+  four in the standard one. `dbefa2bffafe` to `8de67d9e54e9` (units 15 and
+  18): the head +0.06% (low) and +0.02% (standard) by the medians.
+  `274905fca195` to `cb1ac3dad358` (units 21, 16, 19, 20 and 17, with three
+  merges of other work between them): +0.05% and -0.09%. Added, +0.10% and
+  -0.07%. `compare` holds in every case, and peak device memory is the same
+  to the MiB on both sides (5,007 MiB low, 7,347 MiB standard).
+- **The same with the archive on a local disk**, where that document's
+  command writes it: `dbefa2bffafe` to `8de67d9e54e9` -0.02% and -0.19%
+  (three pairs a profile), `274905fca195` to `adb70b6908b1` -0.12% and
+  +0.07% (six pairs and four); `compare` holds. There, 28 of the 631
+  launches of the reference run kept on that host over the plan's units so
+  far lose 0.4 to 2.2 s in the progress record that ends some forty seconds
+  in, at bases and heads alike and at masters older than unit 15: not the
+  units', not shown to be the device's, likely the run's own first
+  writeback of its archive.
+- **Tests.** `bazel test //...` at `cb1ac3dad358` on `monster`: 478 pass, 8
+  are skipped (the ones a CUDA build leaves out), none fails.
+- **Master's own, alike at both ends.** A timed run that has to build its
+  detector's engine as its pipeline starts is ended by its own no-progress
+  watchdog when the build outlasts sixty seconds: it plays nothing, exits 0
+  and keeps the engine. `dbefa2bffafe` and `cb1ac3dad358` do so alike.
+- **On `stubby`**, timed pairs with the processors' clocks held up, four
+  pairs a link: `dbefa2bffafe` to `8de67d9e54e9` the head +0.42% by the
+  medians, `274905fca195` to `cb1ac3dad358` -0.75%; `compare` holds for
+  both. Six of the sessions without a window (`bounded-run`, `keys`,
+  `low-memory`, `source-error`, `runtime-info`, `version`), `dbefa2bffafe`
+  against `cb1ac3dad358`, three recordings a side: equal but for the engine
+  cache's line and, in `source-error`, the player overlay's render count at
+  the run's end, which differs between recordings of one program there.
+- **Not measured.** Speed and memory across that pull request's step, on
+  either device: no pair from `8de67d9e54e9` to `274905fca195` was timed.
+  Pictures and sound, which the session comparison does not read.
