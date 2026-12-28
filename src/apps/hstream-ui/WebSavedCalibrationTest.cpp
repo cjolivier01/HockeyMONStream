@@ -1365,7 +1365,9 @@ void saved_view_controls_staging(const QString& binary, const fs::path& source) 
 // The publication of a turned output's rink mask removes the seven keys of a
 // live rotation's authorization and leaves the record that the rotation retired
 // saved scoreboard corners. No process owns that record: the game is complete,
-// and both private stagings take it. The authorization stays another process's.
+// and the controls staging, which every launch that names its calibration
+// passes, takes it. The authorization stays another process's. The rotation
+// staging goes on refusing the record with the rest of the family.
 void retired_scoreboard_staging(const QString& binary, const fs::path& source) {
   const std::string retired = "stitched_output_pending_scoreboard_polygon_invalidated";
   const std::string unknown = "stitched_output_pending_unknown";
@@ -1417,6 +1419,66 @@ void retired_scoreboard_staging(const QString& binary, const fs::path& source) {
                 config["rink"]["stitched_output_generation"].as<std::string>(),
         (held + " must carry it into the staged copy of the completed game").c_str());
   }
+  // A turned game as a Play leaves it: the saved output is of the turned rotation, the record is beside a
+  // null polygon, and the config's own rotation is still none.
+  const auto turned_game = [&](const fs::path& game, QJsonObject* payload) {
+    const auto unturned = payload->value("source").toObject().value("generation").toString().toStdString();
+    const std::string from = "post-stitch-rotate-degrees:0\n", to = "post-stitch-rotate-degrees:-3\n";
+    const auto field = unturned.find(from);
+    expect(field != std::string::npos, "The fixture's saved output must name its rotation");
+    const std::string turned = std::string(unturned).replace(field, from.size(), to);
+    auto config = YAML::LoadFile((game / "_hockeymon/config.yaml").string());
+    config["rink"]["stitched_output_generation"] = turned;
+    config["rink"]["scoreboard"]["perspective_polygon"] = YAML::Node(YAML::NodeType::Null);
+    config["rink"][retired] = true;
+    write(game / "_hockeymon/config.yaml", YAML::Dump(config));
+    write(game / "_hockeymon/rink_mask_0.png", "the turned output's mask");
+    (*payload)["source"] = QJsonObject{
+        {"generation", QString::fromStdString(turned)},
+        {"config_sha256", digest(read(game / "_hockeymon/config.yaml"))}};
+    return turned;
+  };
+  {
+    // A Play from the page as the stopped run left it. The Rotation control still holds the turned value,
+    // which the calibration's own run never had: the staging is asked for a changed rotation, although the
+    // saved output is already of that rotation. It retires the output and the record with it, before the run.
+    QTemporaryDir temporary;
+    const fs::path root(temporary.path().toStdString()), game = root / "game";
+    fs::copy(source, game, fs::copy_options::recursive);
+    QJsonObject before, desired;
+    desired["stitching"] = QJsonObject{{"post_stitch_rotate_degrees", -3}};
+    auto payload = controls_payload(game, before, desired);
+    turned_game(game, &payload);
+    const auto result = invoke(binary, root, "calibration-controls-stage", payload);
+    const auto staged = YAML::LoadFile((game / "_hockeymon/config.yaml").string());
+    expect(
+        result.value("output_changed").toBool() && !staged["rink"][retired] &&
+            !staged["rink"]["stitched_output_generation"] &&
+            staged["rink"]["scoreboard"]["perspective_polygon"].IsNull() &&
+            staged["stitching"]["post_stitch_rotate_degrees"].as<double>(0.0) == -3.0 &&
+            staged["hstream_ui"]["stitching_calibration"]["rink_mask_status"].as<std::string>("") == "pending" &&
+            !fs::exists(game / "_hockeymon/rink_mask_0.png"),
+        "Controls staging with a changed rotation must retire the turned output and the record of retired "
+        "scoreboard corners with it");
+  }
+  {
+    // A Play from a page loaded again asks for the saved rotation, which is the calibration's own: nothing
+    // changes for the staging, the turned output and the record stay in the staged copy, and the launcher
+    // drops both in the run (ConfiguratorPersistenceTest, the rotation rule's rows of retired corners).
+    QTemporaryDir temporary;
+    const fs::path root(temporary.path().toStdString()), game = root / "game";
+    fs::copy(source, game, fs::copy_options::recursive);
+    auto payload = controls_payload(game, {}, {});
+    const auto turned = turned_game(game, &payload);
+    const auto result = invoke(binary, root, "calibration-controls-stage", payload);
+    const auto staged = YAML::LoadFile((game / "_hockeymon/config.yaml").string());
+    expect(
+        !result.value("output_changed").toBool() && !result.value("pending").toBool() &&
+            staged["rink"][retired].as<bool>(false) &&
+            staged["rink"]["stitched_output_generation"].as<std::string>("") == turned &&
+            fs::exists(game / "_hockeymon/rink_mask_0.png"),
+        "Controls staging with the saved rotation must leave the turned output and the record to the launcher");
+  }
   QTemporaryDir temporary;
   const fs::path root(temporary.path().toStdString()), game = root / "game";
   fs::copy(source, game, fs::copy_options::recursive);
@@ -1426,19 +1488,20 @@ void retired_scoreboard_staging(const QString& binary, const fs::path& source) {
   config["rink"][retired] = true;
   write(game / "_hockeymon/config.yaml", YAML::Dump(config));
   const auto marked = read(game / "_hockeymon/config.yaml");
-  const QJsonObject unchanged{{"source_generation", generation}, {"post_stitch_rotate_degrees", 0.0}};
-  expect(
-      !invoke(binary, root, "calibration-view-rotation-stage", unchanged).value("changed").toBool() &&
-          read(game / "_hockeymon/config.yaml") == marked,
-      "Rotation staging of a completed game must keep the record of retired scoreboard corners");
-  config["rink"]["stitched_output_pending_owner_process"] = "another-process";
-  write(game / "_hockeymon/config.yaml", YAML::Dump(config));
-  const auto owned = read(game / "_hockeymon/config.yaml");
-  invoke(binary, root, "calibration-view-rotation-stage", unchanged, false);
-  expect(
-      refusal(root) == "FAILED_PRECONDITION: Saved rotation" + adopted &&
-          read(game / "_hockeymon/config.yaml") == owned,
-      "Rotation staging must refuse a live authorization beside the record of retired scoreboard corners");
+  // The rotation staging decides by the saved output's rotation and would take a turned game's own angle for
+  // unchanged, so it refuses the record as it refuses the authorization: with the same words, changing nothing.
+  for (const double degrees : {0.0, 7.0}) {
+    invoke(
+        binary,
+        root,
+        "calibration-view-rotation-stage",
+        QJsonObject{{"source_generation", generation}, {"post_stitch_rotate_degrees", degrees}},
+        false);
+    expect(
+        refusal(root) == "FAILED_PRECONDITION: Saved rotation" + adopted &&
+            read(game / "_hockeymon/config.yaml") == marked,
+        "Rotation staging must refuse a game that holds the record of retired scoreboard corners");
+  }
 }
 void sparse_controls_changed_defaults(const QString& binary, const fs::path& source) {
   const auto original = read(source / "_hockeymon/config.yaml");

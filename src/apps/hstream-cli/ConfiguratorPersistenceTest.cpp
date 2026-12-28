@@ -2718,6 +2718,9 @@ int main() {
       bool live; // a rotation is in progress in a running Play
       Verdict verdict;
       const char* group{nullptr}; // the game's own pipeline.hmstitcher, as YAML, or none
+      // A rotation during Play retired the game's scoreboard corners: it holds no corners and the record of
+      // that, which the publication of the turned output's mask leaves and the web's controls staging admits.
+      bool retired{false};
     };
     std::vector<Row> rows = {
         // The record and the saved output are both of the launch's rotation.
@@ -2769,6 +2772,13 @@ int main() {
         {"null-stitcher-key", "3", "3", output_of(3), nullptr, 3, false, kKept, kNull},
         {"null-stitcher-key-both-spellings", "3", "3", output_of(3), nullptr, 3, false, kKept, kBothNull},
         {"null-stitcher-key-unrotated-output", "3", "3", output_of(0), nullptr, 3, false, kByOutput, kNull},
+        // The game a web launch is staged from after a rotation during Play that retired the corners: its mask
+        // is of the turned output, its own rotation is still none, and it holds the record of the retired
+        // corners. A launch at the saved rotation, as from a page loaded again, drops the mask for its output
+        // and the record with it, and the corners are asked for again.
+        {"retired-corners-other-output", "~", nullptr, output_of(-3), nullptr, 0, false, kByOutput, nullptr, true},
+        // Where the launch is of the mask's own output, nothing is dropped and the record stays with the game.
+        {"retired-corners-own-output", "3", "3", output_of(3), nullptr, 3, false, kKept, nullptr, true},
     };
     for (const Row& row : rows) {
       const std::string game = "rotation-rule-" + row.name;
@@ -2781,7 +2791,10 @@ int main() {
         saved["stitching"]["generated_field_mask_post_stitch_rotate_degrees"] = YAML::Load(row.record);
       if (!row.output.empty())
         saved["rink"]["stitched_output_generation"] = row.output;
-      saved["rink"]["scoreboard"]["perspective_polygon"] = YAML::Load("[[1, 2], [3, 4], [5, 6], [7, 8]]");
+      saved["rink"]["scoreboard"]["perspective_polygon"] =
+          row.retired ? YAML::Node(YAML::NodeType::Null) : YAML::Load("[[1, 2], [3, 4], [5, 6], [7, 8]]");
+      if (row.retired)
+        saved["rink"]["stitched_output_pending_scoreboard_polygon_invalidated"] = true;
       if (row.group)
         saved["pipeline"]["hmstitcher"] = YAML::Load(row.group);
       if (row.live && live_owner.ok()) {
@@ -2827,8 +2840,10 @@ int main() {
         }
         return 0.0;
       };
-      const bool ready = status.ok() && rotation.ok() && *rotation == row.launch && native_polygon(launch) &&
-          (row.live ? live_owner.ok() : true) && (!row.group || among_settings()) && parser_rotation() == row.launch;
+      // A game with corners gives them to the launch; one whose corners a rotation retired has none to give.
+      const bool ready = status.ok() && rotation.ok() && *rotation == row.launch &&
+          native_polygon(launch) == !row.retired && (row.live ? live_owner.ok() : true) &&
+          (!row.group || among_settings()) && parser_rotation() == row.launch;
       const std::string before = contents();
       // The launcher says why it drops a mask its record did not find stale, on its standard output.
       std::ostringstream said;
@@ -2842,9 +2857,10 @@ int main() {
       const std::string after_text = contents();
       const YAML::Node after = YAML::Load(after_text);
       const bool files = fs::exists(state / "rink_mask_0.png") && fs::exists(state / "s.png");
-      const bool kept = after_text == before && files && native_polygon(launch);
+      const bool kept = after_text == before && files && native_polygon(launch) == !row.retired;
       const bool dropped = !after["rink"]["stitched_output_generation"] &&
           !after["rink"]["stitched_output_pending_generation"] &&
+          !after["rink"]["stitched_output_pending_scoreboard_polygon_invalidated"] &&
           after["rink"]["scoreboard"]["perspective_polygon"].IsNull() && !native_polygon(launch) &&
           !fs::exists(state / "rink_mask_0.png") && !fs::exists(state / "s.png") &&
           after["stitching"]["generated_field_mask_post_stitch_rotate_degrees"].as<double>(-1000.0) == row.launch &&
