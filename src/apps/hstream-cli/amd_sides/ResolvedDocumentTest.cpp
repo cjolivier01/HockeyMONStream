@@ -618,6 +618,12 @@ void TheDetectorAndProgramsSize(
           detector["workspace-size"].IsDefined() && !fs::exists(cache),
       "nothing is kept, the section is as it was, and the check made no directory");
   hm::application::ReleasePreparedModels();
+  // A detector that was kept and that no builder took is let go with the prepared models.
+  if (request.ok()) {
+    amd::KeepDetector(*request, gst_element_factory_make("identity", nullptr));
+    hm::application::ReleasePreparedModels();
+    Expect(amd::TakeDetector(*request) == nullptr, "a detector no builder took is let go with the prepared models");
+  }
   unsetenv("MIOPEN_CUSTOM_CACHE_DIR");
   detector["enable"] = 0;
   detector.remove("workspace-size");
@@ -651,6 +657,12 @@ void TheDetectorAndProgramsSize(
   pipeline["hmplaycropper"] = YAML::Load("{enable: 0, gpu-id: 0, output-width: \"5792\"}");
   status = prepare(pipeline, games, preparation);
   Expect(status.ok(), "and a size that is not whole is no matter there: " + status.ToString());
+  // A cropper's section that is written as a text holds no switch and no size: nothing is fitted.
+  pipeline["hmplaycropper"] = "text";
+  status = prepare(pipeline, games, preparation);
+  Expect(
+      status.ok() && pipeline["hmplaycropper"].IsScalar() && pipeline["hmplaycropper"].Scalar() == "text",
+      "a cropper's section that is a text is left to the parser: " + status.ToString());
   // The size is written before the detector is read: a launch that is refused for its detector has it.
   pipeline["hmplaycropper"] = YAML::Load("{enable: 1, gpu-id: 0, output-width: \"5792\", output-height: \"3258\"}");
   detector["enable"] = 1;
