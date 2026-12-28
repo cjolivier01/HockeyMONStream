@@ -239,11 +239,16 @@ void TestRecords() {
   constexpr GstClockTime kFrame = 40 * GST_MSECOND, kFirst = 270 * GST_SECOND + 17;
   int asked = 0;
   std::string said = Said([&] {
-    run::Begin([&]() -> std::optional<GstClockTime> {
+    run::Begin([&]() -> std::optional<run::FirstPair> {
       ++asked;
-      return kFirst;
+      run::FirstPair first{kFirst, {}};
+      gst_video_info_set_format(&first.cameras[0], GST_VIDEO_FORMAT_P010_10LE, 384, 192);
+      gst_video_info_set_format(&first.cameras[1], GST_VIDEO_FORMAT_P010_10LE, 256, 128);
+      return first;
     });
     Expect(run::PicturesOut() == 0, "a run begins with no picture out");
+    Expect(!run::Positioned(), "and with no position");
+    run::Position({7 * GST_SECOND, {1.062687, 0.25}, 1});
     Graph graph;
     for (unsigned picture = 0; picture < 3; ++picture)
       graph.Push(picture * kFrame);
@@ -257,11 +262,28 @@ void TestRecords() {
           "HSTREAM_AMD_FRAME sequence=1 time-ns=270040000017\n"
           "HSTREAM_AMD_FRAME sequence=2 time-ns=270080000017\n",
       "the pictures' records, and none of a run that did not end: " + said);
-  Expect(asked == 1, "the first pair's time is asked once");
+  Expect(asked == 1, "the first pair is asked once");
+  // What a sink's side reads of the run: the first pair with each camera's video, and where the cameras
+  // begin.
+  const auto first = run::First();
+  Expect(
+      first && first->time == kFirst && GST_VIDEO_INFO_WIDTH(&first->cameras[0]) == 384 &&
+          GST_VIDEO_INFO_WIDTH(&first->cameras[1]) == 256 && asked == 1,
+      "the first pair is kept for whoever asks");
+  const auto begun = run::Positioned();
+  Expect(
+      begun && begun->start == 7 * GST_SECOND && begun->frame_offsets[0] == 1.062687 &&
+          begun->frame_offsets[1] == 0.25 && begun->audio_source == 1,
+      "and where the cameras begin");
 
   said = Said([&] {
-    run::Begin([&]() -> std::optional<GstClockTime> { return 0; });
-    Expect(run::PicturesOut() == 0, "a new run begins with no picture out");
+    // The first pair is asked for before a picture comes, and is not known yet: it is asked again.
+    int known = 0;
+    run::Begin([&]() -> std::optional<run::FirstPair> {
+      return ++known < 2 ? std::nullopt : std::optional<run::FirstPair>(run::FirstPair{0, {}});
+    });
+    Expect(run::PicturesOut() == 0 && !run::Positioned(), "a new run begins with no picture out and no position");
+    Expect(!run::First() && known == 1, "a first pair the source has not looked at is none");
     Graph graph;
     graph.Push(0);
     graph.Push(kFrame);
@@ -285,7 +307,7 @@ void TestRecords() {
     Graph graph;
     Expect(graph.End(), "the end alone comes out");
     run::SayComplete();
-    run::Begin([&]() -> std::optional<GstClockTime> { return std::nullopt; });
+    run::Begin([&]() -> std::optional<run::FirstPair> { return std::nullopt; });
     Graph unnamed;
     unnamed.Push(5 * kFrame);
     Expect(unnamed.End(), "a picture and the end");

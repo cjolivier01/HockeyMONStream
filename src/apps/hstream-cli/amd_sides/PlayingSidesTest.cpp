@@ -389,7 +389,9 @@ void TheSourcesMade(const fs::path& games, const Chapters& chapters) {
           configs[1].stitch_input_width == 256 && configs[1].stitch_input_height == 128,
       "each camera's stitch input is its own size");
   // The run's record begins with the source, and the source is told what comes out of the graph.
-  Expect(hm::application::amd::run::PicturesOut() == 0, "the run begins with no picture out");
+  Expect(
+      hm::application::amd::run::PicturesOut() == 0 && !hm::application::amd::run::Positioned(),
+      "the run begins with no picture out and no position");
 
   // The start: nanoseconds as the configurator cut them, at each camera's own rate (25 and 50 a second).
   std::string error = "untouched";
@@ -401,6 +403,14 @@ void TheSourcesMade(const fs::path& games, const Chapters& chapters) {
   });
   Expect(said.empty() && error == "untouched", "nothing is said of offsets as the application saves them: " + said);
   Expect(InitialOffsetsConfigured(&bin), "the start is given");
+  // The frames the offsets were cut from, the start and the sound's camera are in the run's record, for a
+  // sink's side.
+  const auto begun = hm::application::amd::run::Positioned();
+  Expect(
+      begun && begun->start == 7 * GST_SECOND && begun->frame_offsets[0] == 1.062687 &&
+          begun->frame_offsets[1] == 0.25 && begun->audio_source == 1,
+      "where the cameras begin is in the run's record, in frames as they were saved");
+  Expect(!hm::application::amd::run::First(), "a source that has not started has looked at no pair");
   said = Says("a start with an offset of more decimals", [&] {
     // A third of a frame is no multiple of a millionth: the least number of frames in its nanosecond.
     const auto left = hm::media::CutFrameOffset(1.0 / 3, 25, 1);

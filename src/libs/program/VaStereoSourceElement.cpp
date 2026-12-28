@@ -30,7 +30,7 @@ struct Source {
   // The pairs to deliver, or zero.
   uint64_t limit = 0;
   uint64_t pairs = 0;
-  std::optional<GstClockTime> first_time;
+  std::optional<VaStereoFirstPair> first;
   // The element has been started: it is not started a second time.
   bool started = false;
   // The thread is at work: it has been made and has not finished.
@@ -136,6 +136,13 @@ absl::Status Play(Source& source) {
       return following.status();
     if (!*following)
       break;
+    {
+      // The first pair is known before it is handed on.
+      std::lock_guard lock(source.mutex);
+      if (!source.first)
+        source.first =
+            VaStereoFirstPair{(*following)->time, {(*following)->cameras[0].info, (*following)->cameras[1].info}};
+    }
     gpu::StereoPairTiming timing{};
     const auto next = pump.PushNext(**reader, &timing);
     if (!next.ok())
@@ -146,8 +153,6 @@ absl::Status Play(Source& source) {
       source.ended = true;
       return absl::OkStatus();
     }
-    if (!source.first_time)
-      source.first_time = timing.time;
     ++source.pairs;
     source.changed.notify_all();
   }
@@ -392,12 +397,17 @@ void VaStereoSourceElement::Interrupt(GstElement* element) {
     InterruptSource(*source);
 }
 
-std::optional<GstClockTime> VaStereoSourceElement::FirstPairTime(GstElement* element) {
+std::optional<VaStereoFirstPair> VaStereoSourceElement::FirstPair(GstElement* element) {
   auto* source = element ? Of(element) : nullptr;
   if (!source)
     return std::nullopt;
   std::lock_guard lock(source->mutex);
-  return source->first_time;
+  return source->first;
+}
+
+std::optional<GstClockTime> VaStereoSourceElement::FirstPairTime(GstElement* element) {
+  const auto first = FirstPair(element);
+  return first ? std::optional<GstClockTime>(first->time) : std::nullopt;
 }
 
 uint64_t VaStereoSourceElement::Pairs(GstElement* element) {

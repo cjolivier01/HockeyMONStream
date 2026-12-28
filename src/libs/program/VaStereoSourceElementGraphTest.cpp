@@ -266,6 +266,29 @@ void TestPlaysToTheEnd(const Files& files, GstVideoFormat format) {
     Expect(in_order, "each pair is the next of both cameras, at its time, in the packed format of its depth");
     Expect(VaStereoSourceElement::Pairs(graph.element) == kPairs - start, "the source counts the pairs it took");
     Expect(VaStereoSourceElement::FirstPairTime(graph.element) == start * kFrame, "the first pair's time is the start");
+    // The first pair's video is each camera's as it is decoded: its own size, in the format the source
+    // decodes to, at the pair's rate, which is the slower camera's.
+    const auto first = VaStereoSourceElement::FirstPair(graph.element);
+    Expect(
+        first && first->time == start * kFrame && GST_VIDEO_INFO_FORMAT(&first->cameras[0]) == format &&
+            GST_VIDEO_INFO_FORMAT(&first->cameras[1]) == format && GST_VIDEO_INFO_WIDTH(&first->cameras[0]) == 384 &&
+            GST_VIDEO_INFO_HEIGHT(&first->cameras[0]) == 192 && GST_VIDEO_INFO_WIDTH(&first->cameras[1]) == 256 &&
+            GST_VIDEO_INFO_HEIGHT(&first->cameras[1]) == 128 && first->cameras[0].fps_n == 25 &&
+            first->cameras[0].fps_d == 1 && first->cameras[1].fps_n == 25 && first->cameras[1].fps_d == 1,
+        "the first pair's video is each camera's own, as decoded: " +
+            (first ? std::string(gst_video_format_to_string(GST_VIDEO_INFO_FORMAT(&first->cameras[0]))) + " " +
+                     std::to_string(GST_VIDEO_INFO_WIDTH(&first->cameras[0])) + "x" +
+                     std::to_string(GST_VIDEO_INFO_HEIGHT(&first->cameras[0])) + " " +
+                     std::to_string(first->cameras[0].fps_n) + "/" + std::to_string(first->cameras[0].fps_d) + ", " +
+                     gst_video_format_to_string(GST_VIDEO_INFO_FORMAT(&first->cameras[1])) + " " +
+                     std::to_string(GST_VIDEO_INFO_WIDTH(&first->cameras[1])) + "x" +
+                     std::to_string(GST_VIDEO_INFO_HEIGHT(&first->cameras[1])) + " " +
+                     std::to_string(first->cameras[1].fps_n) + "/" + std::to_string(first->cameras[1].fps_d)
+                   : std::string("none")));
+    Expect(
+        first && first->cameras[0].colorimetry.matrix != GST_VIDEO_COLOR_MATRIX_UNKNOWN &&
+            gst_video_colorimetry_is_equal(&first->cameras[0].colorimetry, &first->cameras[1].colorimetry),
+        "and names the cameras' colorimetry");
     Expect(VaStereoSourceElement::Limit(graph.element) == VaStereoPairLimit::kNone, "no bound was given");
     Expect(graph.Stop() < 5000, "a source that ended stops at once");
   }
@@ -440,6 +463,11 @@ void TestInterruptions(const Files& files) {
       Expect(
           VaStereoSourceElement::Pairs(graph.element) == 0 && graph.Arrived() == 0,
           "no pair is taken before the left frame arrives");
+      // The first pair is known all the same: the source has looked at it, and no picture has left it.
+      const auto first = VaStereoSourceElement::FirstPair(graph.element);
+      Expect(
+          first && first->time == 0 && GST_VIDEO_INFO_WIDTH(&first->cameras[1]) == 256,
+          "the first pair is known before any picture leaves the source");
       VaStereoSourceElement::Interrupt(graph.element);
       const auto began = std::chrono::steady_clock::now();
       VaStereoSourceElement::Finish(graph.element, 5 * GST_SECOND);

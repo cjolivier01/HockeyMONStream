@@ -71,7 +71,7 @@ void TestMade() {
   Expect(VaStereoSourceElement::Limit(element, &pairs) == VaStereoPairLimit::kNone && pairs == 0, "no bound");
   Expect(VaStereoSourceElement::Limit(element) == VaStereoPairLimit::kNone, "no bound, and no place for the number");
   Expect(VaStereoSourceElement::Pairs(element) == 0, "no pair taken");
-  Expect(!VaStereoSourceElement::FirstPairTime(element), "no first pair");
+  Expect(!VaStereoSourceElement::FirstPairTime(element) && !VaStereoSourceElement::FirstPair(element), "no first pair");
   Expect(absl::IsInvalidArgument(VaStereoSourceElement::BoundPairs(element, 0)), "a bound of no pair");
   Expect(VaStereoSourceElement::Limit(element) == VaStereoPairLimit::kNone, "a refused bound is none");
   Expect(VaStereoSourceElement::BoundPairs(element, 16).ok(), "a bound of sixteen pairs");
@@ -159,7 +159,8 @@ void TestOtherElements() {
       VaStereoSourceElement::Limit(other, &pairs) == VaStereoPairLimit::kNone && pairs == 0,
       "another bin has no bound");
   Expect(
-      VaStereoSourceElement::Pairs(other) == 0 && !VaStereoSourceElement::FirstPairTime(other),
+      VaStereoSourceElement::Pairs(other) == 0 && !VaStereoSourceElement::FirstPairTime(other) &&
+          !VaStereoSourceElement::FirstPair(other) && !VaStereoSourceElement::FirstPair(nullptr),
       "another bin took no pair");
   Expect(
       Milliseconds([&] { VaStereoSourceElement::Finish(other, 30 * GST_SECOND); }) < 2000,

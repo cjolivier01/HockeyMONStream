@@ -42,6 +42,14 @@ struct VaStereoSourceSettings {
   std::function<uint64_t()> pairs_out;
 };
 
+// The first pair a source delivers: its time in the synchronized recording, and each camera's video as the
+// decoder gives it (the size and format it decodes to and its colorimetry), at the rate of the pairs, which
+// is the slower camera's.
+struct VaStereoFirstPair {
+  GstClockTime time;
+  std::array<GstVideoInfo, 2> cameras;
+};
+
 // How far a source that was given a number of pairs is.
 enum class VaStereoPairLimit {
   // No number was given.
@@ -106,8 +114,11 @@ class VaStereoSourceElement {
   // no end.
   static void Interrupt(GstElement* element);
 
-  // The time of the first pair taken, in the synchronized recording. A later pair's time is this and
-  // its buffer's timestamp.
+  // The first pair. It is known from the moment the source has looked at it, which is before it hands
+  // it to the chain: no picture leaves the source before this answers. That moment is on the source's
+  // own thread, after the element has started; nothing before it.
+  static std::optional<VaStereoFirstPair> FirstPair(GstElement* element);
+  // Its time, in the synchronized recording. A later pair's time is this and its buffer's timestamp.
   static std::optional<GstClockTime> FirstPairTime(GstElement* element);
   // How many pairs have been taken.
   static uint64_t Pairs(GstElement* element);

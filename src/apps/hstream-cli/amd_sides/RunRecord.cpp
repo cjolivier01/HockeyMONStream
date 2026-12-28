@@ -8,32 +8,49 @@
 
 namespace hm::application::amd::run {
 namespace {
-// The function and the time it answered, which the sink's thread and the thread that begins a run share.
+// The function and what it answered, and the cameras' positions, which the sinks' threads and the thread
+// that begins a run share.
 std::mutex mutex;
-std::function<std::optional<GstClockTime>()> first_time;
-std::optional<GstClockTime> origin;
+std::function<std::optional<FirstPair>()> first_pair;
+std::optional<FirstPair> first;
+std::optional<Positions> positions;
 std::atomic<uint64_t> pictures{0};
 std::atomic<uint64_t> observations{0};
 std::atomic<bool> ended{false};
 } // namespace
 
-void Begin(std::function<std::optional<GstClockTime>()> first_pair_time) {
+void Begin(std::function<std::optional<FirstPair>()> asked) {
   std::lock_guard lock(mutex);
-  first_time = std::move(first_pair_time);
-  origin.reset();
+  first_pair = std::move(asked);
+  first.reset();
+  positions.reset();
   pictures.store(0);
   observations.store(0);
   ended.store(false);
 }
 
+std::optional<FirstPair> First() {
+  std::lock_guard lock(mutex);
+  if (!first && first_pair)
+    first = first_pair();
+  return first;
+}
+
+void Position(const Positions& given) {
+  std::lock_guard lock(mutex);
+  positions = given;
+}
+
+std::optional<Positions> Positioned() {
+  std::lock_guard lock(mutex);
+  return positions;
+}
+
 void PictureOut(GstClockTime timestamp) {
-  GstClockTime from;
-  {
-    std::lock_guard lock(mutex);
-    if (!origin)
-      origin = first_time ? first_time().value_or(0) : 0;
-    from = *origin;
-  }
+  // A picture's time is the first pair's and its buffer's timestamp; a source that names no first pair
+  // leaves the timestamp alone.
+  const auto pair = First();
+  const GstClockTime from = pair ? pair->time : 0;
   // The record first: a source that waits for this picture ends the stream once it is counted.
   const uint64_t sequence = pictures.load();
   g_print(
@@ -60,7 +77,7 @@ void SayComplete() {
         pictures.load(),
         observations.load());
   std::lock_guard lock(mutex);
-  first_time = nullptr;
+  first_pair = nullptr;
 }
 
 } // namespace hm::application::amd::run

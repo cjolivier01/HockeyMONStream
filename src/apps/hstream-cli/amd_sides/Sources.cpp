@@ -256,7 +256,12 @@ absl::Status MakeSources(guint count, NvDsSourceConfig* configs, NvDsSrcParentBi
 
   // The run begins with its source. The element is the side's own for as long as the record stands.
   GstElement* made = GST_ELEMENT(gst_object_ref_sink(*element));
-  hm::application::amd::run::Begin([made] { return VaStereoSourceElement::FirstPairTime(made); });
+  hm::application::amd::run::Begin([made]() -> std::optional<hm::application::amd::run::FirstPair> {
+    const auto first = VaStereoSourceElement::FirstPair(made);
+    if (!first)
+      return std::nullopt;
+    return hm::application::amd::run::FirstPair{first->time, first->cameras};
+  });
   GstElement* replaced = nullptr;
   {
     std::lock_guard lock(kept_mutex);
@@ -480,6 +485,8 @@ gboolean configure_uri_playlist_initial_offsets(
   if (!positioned.ok())
     return refuse(std::string(positioned.message()));
   bin->uri_playlist_initial_offsets_configured = TRUE;
+  // A sink's side reads where the cameras begin from the run's record.
+  hm::application::amd::run::Position({start_time_ns, frames, audio_source_id});
   if (!as_saved) {
     // An offset the application saved has six decimals and comes back as it was saved. One with more,
     // written by another program or by hand, comes back as the least number of frames in its nanosecond:
