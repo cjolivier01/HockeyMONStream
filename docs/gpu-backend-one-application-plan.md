@@ -18341,9 +18341,10 @@ application's own:
 6. In `configurator_guard_one` a launch that is given the place for the
    document, `HSTREAM_CONFIGURATOR_GUARD_OUTPUT`, goes on, unless it asks
    for the game to be configured anew (`--force-reconfigure`, or its letter
-   `-f`): the application then cleans the game by its own route, and a
-   capture changes no game. The side is compiled with
-   `HSTREAM_CONFIGURATOR_GUARD` in that program alone, so in
+   `-f`): the application then cleans the game by its own route. A capture
+   still makes the configuration's own writes into its game; what it does
+   not do is ask for the game to be configured anew. The side is compiled
+   with `HSTREAM_CONFIGURATOR_GUARD` in that program alone, so in
    `hstream-cli-one` the variable decides nothing.
 7. Every other launch is refused as at unit 22: one line, `The AMD
    application does not yet support starting a launch: ARGUMENTS
@@ -18425,11 +18426,13 @@ refuses where no application holds a document, where the stage has no
 context, and where it has more than one: an AMD stage has one pipeline. It
 answers from the moment the stage has its context, which is before the
 configurator has run, so what it hands out is the resolved document only
-from the application's call of model preparation on: that call comes when
-the stage's configuration is complete, and every side asked after it reads
-the document the launch runs with. `PrepareModels` is its first caller, and
+from the application's call of model preparation on: the application's last
+writes into the document come before that call and none follows it in
+`configureInstances`, so that call and every side asked after it read the
+document the launch runs with. `PrepareModels` is its first caller, and
 checks that the pipeline it was handed is that document's own. The header
-says so for the callers unit 24 adds.
+says so for the callers unit 24 adds, and that a seek builds the graph again
+on its worker, where no AMD side is asked yet.
 
 **The capture and the comparison.** `scripts/configurator_guard.py` captures
 either backend's program. It asks the program which backend it is; for AMD
@@ -18520,7 +18523,7 @@ on any backend. None is manual.
 | --- | --- |
 | `StartUp`: what it decides of a command line that is no cleanup, in the program and in the capture program | `amd_sides_test` and `amd_sides_capture_test`, the same source built with and without the capture's definition: 342 and 343 checks |
 | `StartUp` in the built programs: every command line of the launch test, what it prints, its status, its log and what it leaves | `one_application_launch_test`: 362 launches of the two programs |
-| `StartUp`'s cleanups, `CleanStitching`, `ClaimPipelineGame` | `amd_clean_only_one_test`, the launcher's clean test against `hstream-cli-one`; `amd_clean_only_test` against the launcher as before. Both hold that the game's root keeps its names and the operator's own file through every cleanup |
+| `StartUp`'s cleanups, `CleanStitching`, `ClaimPipelineGame` | `amd_clean_only_one_test`, the launcher's clean test against `hstream-cli-one`; `amd_clean_only_test` against the launcher as before. For both programs the test's end holds the six names of the game's root and the operator's own file by its bytes and its time. The one application's cases alone list the game from its root: the root's own time, every entry's time from the root down and every regular file's bytes |
 | `StartUpKept`, `SayStartUpRecord`, `initialize_process` | `amd_sides_test`; the launch test, for the log's lines |
 | `PrepareModels`, `ResolvedDocument`, `MakePreview` | `amd_resolved_document_test`, against an application's own contexts made by the real configurator: 76 checks |
 | `DefaultVideoConverter`, `LowMemoryDetectorFile` | `amd_sides_test` |
@@ -18608,9 +18611,13 @@ cases for the words that only look like one.
 `ripper` (x86-64 builds, and the Radeon RX 9060 XT), `stubby` (the Jetson,
 natively), `rocky` (ROCm, and the Radeon 780M), and the RTX 4090's host for
 NVIDIA's document and for the guard's two reports. The x86-64 and ROCm
-comparisons are of `98c2d9dd7`, the last commit that changes code. The
-Jetson's is of `91d2a9c08`. The two code commits after that one change six
-files that only AMD-only rules reach (`amd_sides/Startup.cpp`,
+comparisons are of `98c2d9dd7`, the last commit that changes what is
+compiled. A later commit corrects three sentences of the comments of
+`amd_sides/Startup.cpp` and `amd_sides/ResolvedDocument.h` and moves no
+line: the objects of the sides' library, of the capture program and of the
+three tests that compile or include either file are the same bytes at both.
+The Jetson's is of `91d2a9c08`. The two code commits after that one change
+six files that only AMD-only rules reach (`amd_sides/Startup.cpp`,
 `amd_sides/AmdSidesTest.cpp`, `amd_sides/OneApplicationLaunchTest.py`,
 `amd_sides/ResolvedDocument.h`, `amd_sides/ResolvedDocumentTest.cpp` and
 `AmdCleanOnlyTest.cpp`: a query names the rules of `//...` that depend on
@@ -18731,7 +18738,8 @@ reach the six AMD-only files changed after the Jetson's build,
 the tests' counts, the tests' own logs of the head's test set; the single
 edits, `sweep/sides/results.tsv` (the first pair),
 `sweep/sides2/results.tsv`, `sweep/sides3/results.tsv` and
-`sweep/scripts/results.tsv`; a cleanup's log over 1,500 launches,
+`sweep/scripts/results.tsv`; the objects at the commit that corrects the
+comments, `objects-rocky-comments.txt`; a cleanup's log over 1,500 launches,
 `cleanlog-ripper-c1.txt`; the first pair, `shacmp-ripper-x86-b23-h23d.txt`
 and `shacmp-stubby-jetson-jb23-jh23.txt`.
 

@@ -21,7 +21,7 @@
 //    every word after the program's name is a question's word.
 // 5. In the program built to capture the configurator's document, a launch that is given the place for the
 //    document goes on (docs/reference-run.md), unless it asks for the game to be configured anew: the
-//    application then cleans the game by its own route, and a capture changes no game.
+//    application then cleans the game by its own route. A capture still makes the configuration's own writes.
 // 6. Every other launch is refused by name, before diagnostics, before GStreamer and before a game is
 //    claimed: the application has no graph for AMD yet, and a launch that wrote a game's configuration and
 //    then ended at a refusal would leave the game changed for nothing. Unit 24 opens it.
