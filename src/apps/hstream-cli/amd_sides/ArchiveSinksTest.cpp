@@ -2213,14 +2213,22 @@ void TestWhileTheOutputsAreGivenUp() {
   // Program's first picture: the stitched archive's output is open and given up, and the picture comes.
   {
     Graph graph({kProgram, kStitched});
-    if (!graph.made.ok() || !graph.Play() || !graph.Started("sink"))
+    if (!graph.made.ok() || !graph.Play() || !graph.Started("sink") || !graph.PanoramaStarted())
       return;
-    graph.Push(graph.panorama, 0);
-    Expect(Until([&] { return graph.StitchedAsked() == 1; }), "the panorama opened the stitched archive's output");
+    // The first panorama goes down on the test's own thread: it has been through the bin's pad when the
+    // call returns, so its output is open and the bin's. Of a panorama the source sends by itself the test
+    // only knows when its opener is asked, which is before the bin has the output: a bin that goes down in
+    // between gives that output up later, on the thread that opened it, and Program's picture is then sent
+    // from another moment than the row means.
+    Expect(graph.PushPictureNow(graph.panorama, 0) == GST_FLOW_OK, "the first panorama comes");
+    Expect(graph.StitchedAsked() == 1, "and has opened the stitched archive's output");
     GstFlowReturn flow = GST_FLOW_ERROR;
     graph.At(kStitched).at_cancel = [&] { flow = graph.PushPictureNow(graph.program, 0); };
     Expect(gst_element_set_state(graph.pipeline, GST_STATE_READY) == GST_STATE_CHANGE_SUCCESS, "the graph goes down");
-    Expect(flow == GST_FLOW_OK, "the test sends Program's first picture while the outputs are given up");
+    Expect(
+        flow == GST_FLOW_OK,
+        std::string("the test sends Program's first picture while the outputs are given up: ") +
+            gst_flow_get_name(flow));
     Expect(
         graph.ProgramAsked() == 0 && graph.Errors().empty(),
         "a first Program picture that comes while the outputs are given up opens nothing");

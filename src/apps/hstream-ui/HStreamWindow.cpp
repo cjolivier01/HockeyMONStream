@@ -907,11 +907,19 @@ class LetterboxRenderHost : public QWidget {
 
   void setFocused(bool focused) {
     focus_button_->setIcon(action_icon(focused ? ActionIcon::Restore : ActionIcon::Expand));
-    focus_button_->setAccessibleName(focused ? "Restore HStream controls" : "Focus video");
-    set_control_help(
-        focus_button_,
-        focused ? "Restore the normal HStream layout and controls."
-                : "Expand this video preview to fill the application while keeping video on the GPU.");
+    // The browser's preview buttons carry these words too (the generated contract), so they say nothing
+    // that is true of this window alone. While the window is focused the button says how to get the
+    // controls back; otherwise it keeps the help it had, which the window's help table words for each
+    // preview.
+    focus_button_->setAccessibleName(focused ? "Restore controls" : "Focus video");
+    if (focused) {
+      if (!focused_)
+        unfocused_help_ = focus_button_->toolTip();
+      set_control_help(focus_button_, "Restore the normal layout and controls.");
+    } else if (focused_) {
+      set_control_help(focus_button_, unfocused_help_);
+    }
+    focused_ = focused;
     focus_button_->raise();
   }
 
@@ -995,6 +1003,8 @@ class LetterboxRenderHost : public QWidget {
   QPushButton* focus_button_{nullptr};
   std::function<void()> focus_toggle_callback_;
   bool focus_available_{false};
+  bool focused_{false};
+  QString unfocused_help_;
 };
 
 // A splitter pane reserves its children's minimum heights, which is how the
@@ -6183,6 +6193,10 @@ void HStreamWindow::buildTopBar(QVBoxLayout* root) {
 
   run_mode_selector_ = new QComboBox();
   run_mode_selector_->setObjectName("runModeCombo");
+  // The selector stands alone in the status row. Without a name of its own
+  // assistive technology announces only the mode it shows. The name reaches
+  // it through the label of no size that buildTopBar() gives the selector.
+  run_mode_selector_->setAccessibleName("Mode");
   run_mode_selector_->addItem("Program", "program");
   run_mode_selector_->addItem("Stitching Calibration", "stitch-calibration");
   connect(run_mode_selector_, &QComboBox::currentIndexChanged, this, [this]() {
@@ -6858,6 +6872,13 @@ void HStreamWindow::buildTopBar(QVBoxLayout* root) {
   status_bar->addWidget(backend_mode_);
   status_bar->addStretch(1);
   status_bar->addWidget(run_mode_selector_);
+  // Qt on Linux gives assistive technology a combo box's current text as its
+  // name and takes its label from a sibling QLabel whose buddy it is. This
+  // one has no size and is in no layout: the selector still stands alone.
+  auto* run_mode_name = new QLabel(run_mode_selector_->accessibleName(), root->parentWidget());
+  run_mode_name->setObjectName("runModeName");
+  run_mode_name->setBuddy(run_mode_selector_);
+  run_mode_name->setFixedSize(0, 0);
   status_bar->addWidget(render_video_toggle_);
   status_bar->addWidget(realtime_playback_toggle_);
   status_bar->addWidget(show_player_tracking_toggle_);

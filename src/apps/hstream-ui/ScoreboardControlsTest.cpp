@@ -1642,6 +1642,10 @@ int main(int argc, char** argv) {
     Check(
         factoryBlaine >= 0 && layout->itemText(factoryBlaine) == "Blaine Super Rink #1",
         "Blaine Super Rink #1 factory layout unavailable");
+    const auto factoryAllSeasons = layout->findData("all-seasons-red");
+    Check(
+        factoryAllSeasons >= 0 && layout->itemText(factoryAllSeasons) == "All Seasons Red",
+        "All Seasons Red factory layout unavailable");
     // A library that saved a layout as "sharks-ice" before a package shipped Sharks Ice under that identifier
     // keeps it beside the factory layout. The two names differ, so neither needs a mark; a personal layout
     // that has the factory layout's name gets one.

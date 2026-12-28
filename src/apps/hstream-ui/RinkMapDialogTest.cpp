@@ -38,6 +38,7 @@
 #include <QtWidgets/QScrollBar>
 #include <QtWidgets/QTabWidget>
 #include <QtWidgets/QTableWidget>
+#include <QtWidgets/QToolButton>
 
 namespace {
 namespace rink = hm::stitching;
@@ -793,6 +794,16 @@ int main(int argc, char** argv) {
     ok &= expect(idle(dialog), "Partial reopen completes");
     const auto* fit = dialog.findChild<QPushButton*>("rinkMapFitImagesButton");
     ok &= expect(fit && !fit->icon().isNull(), "Fit images retains its action icon");
+    // The camera images are marked with the mouse and take no double click, so the help names none.
+    int focus_buttons = 0;
+    for (const auto* button : dialog.findChildren<QToolButton*>()) {
+      if (button->accessibleName() != "Maximize preview")
+        continue;
+      ++focus_buttons;
+      ok &=
+          expect(button->toolTip() == "Maximize preview", "The rink map's Maximize preview help names no double click");
+    }
+    ok &= expect(focus_buttons == 1, "The rink map has one Maximize preview button");
     for (const auto* button : dialog.findChildren<QPushButton*>())
       ok &= expect(!button->icon().isNull(), "Rink map buttons retain their action icons");
     auto wheel = [](QWidget* widget, bool pixels = false, bool include_angle = false) {

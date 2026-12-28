@@ -123,6 +123,47 @@ std::string Refusal(const char* function, const char* what) {
   return std::string("The AMD application does not yet support ") + what + " (" + function + ")\n";
 }
 
+// What `call` writes to the standard error where it makes a stream mux before it fails: the mux's own
+// line is on the standard output, and no other.
+std::string SaysBesideTheMux(const std::string& name, const std::function<void()>& call) {
+  std::string errors;
+  const std::string printed = Written(STDOUT_FILENO, [&] { errors = Written(STDERR_FILENO, call); });
+  Expect(
+      printed.rfind("max_fps_dur ", 0) == 0 && printed.find('\n') == printed.size() - 1,
+      name + ": the mux's own line and no other on the standard output: " + printed);
+  return errors;
+}
+
+// A registry without one of its element factories while `call` runs. The factory is put back.
+void WithoutFactory(const char* name, const std::function<void()>& call) {
+  GstRegistry* registry = gst_registry_get();
+  GstPluginFeature* factory = gst_registry_lookup_feature(registry, name);
+  Expect(factory != nullptr, std::string("this GStreamer has the factory ") + name);
+  if (!factory)
+    return;
+  gst_registry_remove_feature(registry, factory);
+  call();
+  gst_registry_add_feature(registry, factory);
+  gst_object_unref(factory);
+}
+
+// A registry without one of its plugins while `call` runs. The plugin and its features are put back.
+void WithoutPlugin(const char* name, const std::function<void()>& call) {
+  GstRegistry* registry = gst_registry_get();
+  GstPlugin* plugin = gst_registry_find_plugin(registry, name);
+  Expect(plugin != nullptr, std::string("this GStreamer has the plugin ") + name);
+  if (!plugin)
+    return;
+  GList* features = gst_registry_get_feature_list_by_plugin(registry, name);
+  gst_registry_remove_plugin(registry, plugin);
+  call();
+  gst_registry_add_plugin(registry, plugin);
+  for (GList* feature = features; feature; feature = feature->next)
+    gst_registry_add_feature(registry, GST_PLUGIN_FEATURE(feature->data));
+  gst_plugin_feature_list_free(features);
+  gst_object_unref(plugin);
+}
+
 // What an application gives its preview object, with stages of this test's.
 struct Application {
   std::map<std::string, guint64> windows;
@@ -233,6 +274,19 @@ void TheSourcesOfABinNeverMade() {
     const NvDsSrcParentBin none{};
     Expect(std::memcmp(&bin, &none, sizeof bin) == 0, "the bin is as it was");
   });
+  // All of a bin's sources are playlists where it has sources and its flag: a count alone is not enough,
+  // nor is the flag. A mux that is forgotten is no longer said to keep frames.
+  NvDsSrcParentBin counted{}, flagged{}, lossless{};
+  counted.num_bins = 2;
+  flagged.has_uri_playlist = TRUE;
+  lossless.lossless_nvstreammux = TRUE;
+  Silent("a bin with a count and one with the flag", [&] {
+    Expect(!AllPlaylists(&counted) && Count(&counted) == 2, "two sources without the flag are not all playlists");
+    Expect(!AllPlaylists(&flagged) && HasPlaylist(&flagged), "the flag without a source is not all playlists");
+    Expect(MuxIsLossless(&lossless), "a bin whose mux keeps frames says so");
+    ForgetMux(&lossless);
+    Expect(!MuxIsLossless(&lossless), "and no longer once the mux is forgotten");
+  });
   std::string error;
   Silent("a start for a bin never made, with a place for its words", [&] {
     Expect(!configure_uri_playlist_initial_offsets(&bin, 1, 2, 0, 3, &error), "no start is taken");
@@ -243,6 +297,15 @@ void TheSourcesOfABinNeverMade() {
   });
   Expect(said == "The cameras were given a start before they were made\n", "its words are said: " + said);
 }
+
+// A chapter of H.264 in a container of the muxer's (below).
+void WriteH264Camera(
+    const fs::path& recording,
+    int width,
+    int height,
+    int fps,
+    int frames,
+    const std::string& muxer = "mp4mux");
 
 // The builder's refusals: one line on the standard error, FALSE, and the bin as it was.
 void WhatTheBuilderRefuses(const fs::path& games, const Chapters& chapters) {
@@ -356,6 +419,123 @@ void WhatTheBuilderRefuses(const fs::path& games, const Chapters& chapters) {
     application.stage_contexts[0].clear();
   }
   {
+    // An entry written as a URI whose escapes are none: it names the path as it is, and the reader of the
+    // chapter's header says that path.
+    const auto context = Context(games, "refused", chapters);
+    application.stage_contexts[0] = {context};
+    g_free(context->config.multi_source_config[0].uri_list);
+    context->config.multi_source_config[0].uri_list = g_strdup("file:///no/such/cha%zzpter.mp4");
+    gboolean made = TRUE;
+    const std::string said = Says("an entry whose escapes are none", [&] {
+      made = create_multi_source_bin(2, context->config.multi_source_config, &context->pipeline.multi_src_bin);
+    });
+    Expect(
+        !made && said.rfind(could_not, 0) == 0 && said.find("/no/such/cha%zzpter.mp4") != std::string::npos,
+        "an entry whose escapes are none is the path as it is: " + said);
+    application.stage_contexts[0].clear();
+  }
+  {
+    // A chapter whose header gives a camera's format and is no MP4 header: a Matroska file of H.264. The MP4
+    // header's reader says so, with the file's name.
+    const fs::path matroska = games / "right.mkv";
+    WriteH264Camera(matroska, 256, 128, 50, 16, "matroskamux");
+    const auto context = Context(games, "refused", chapters);
+    application.stage_contexts[0] = {context};
+    g_free(context->config.multi_source_config[1].uri_list);
+    context->config.multi_source_config[1].uri_list = g_strdup(("file://" + matroska.string()).c_str());
+    gboolean made = TRUE;
+    const std::string said = Says("a chapter that is no MP4", [&] {
+      made = create_multi_source_bin(2, context->config.multi_source_config, &context->pipeline.multi_src_bin);
+    });
+    // FFmpeg's reader may say a line of its own first: the side's sentence is the last line.
+    const std::string sentence = said.size() > 1 ? said.substr(said.rfind('\n', said.size() - 2) + 1) : said;
+    const std::string begins = could_not + "Cannot read MP4 metadata: " + matroska.string() + ": ";
+    Expect(
+        !made && sentence.rfind(begins, 0) == 0 && sentence.size() > 26 &&
+            sentence.compare(sentence.size() - 27, 27, " (create_multi_source_bin)\n") == 0,
+        "a chapter that is no MP4: " + said);
+    const NvDsSrcParentBin none{};
+    Expect(
+        std::memcmp(&context->pipeline.multi_src_bin, &none, sizeof none) == 0,
+        "a chapter that is no MP4: the bin is as it was");
+    application.stage_contexts[0].clear();
+    fs::remove(matroska);
+  }
+  {
+    // A game whose `runtime.amd` names an import mode that is none: the reader's settings are not resolved,
+    // and the resolver's words say which.
+    const auto context = Context(games, "refused-settings", chapters, "runtime:\n  amd:\n    va_import: sometimes\n");
+    application.stage_contexts[0] = {context};
+    gboolean made = TRUE;
+    const std::string said = Says("an import mode that is none", [&] {
+      made = create_multi_source_bin(2, context->config.multi_source_config, &context->pipeline.multi_src_bin);
+    });
+    Expect(
+        !made &&
+            said ==
+                could_not + "runtime.amd.va_import must be kept, kept-checked or per-use (create_multi_source_bin)\n",
+        "an import mode that is none: " + said);
+    application.stage_contexts[0].clear();
+    fs::remove(games / "refused-settings" / "_hockeymon" / "config.yaml");
+  }
+  // A GStreamer that lacks what the cameras need: no source is made, the requirement's own words are said
+  // with the builder's name, and the bin is as it was. The registry gets back what was taken out.
+  {
+    const auto lacking = [&](const std::string& what,
+                             const std::function<void(const std::function<void()>&)>& without,
+                             const std::string& begins,
+                             const std::string& ends,
+                             bool mux_made = false) {
+      const auto context = Context(games, "refused", chapters);
+      application.stage_contexts[0] = {context};
+      NvDsSrcParentBin& bin = context->pipeline.multi_src_bin;
+      gboolean made = TRUE;
+      std::string said;
+      without([&] {
+        const auto make = [&] { made = create_multi_source_bin(2, context->config.multi_source_config, &bin); };
+        said = mux_made ? SaysBesideTheMux(what, make) : Says(what, make);
+      });
+      Expect(!made, what + ": no source is made");
+      Expect(
+          said.rfind(could_not + begins, 0) == 0 && said.size() >= ends.size() &&
+              said.compare(said.size() - ends.size(), ends.size(), ends) == 0,
+          what + ": " + said);
+      const NvDsSrcParentBin none{};
+      Expect(std::memcmp(&bin, &none, sizeof bin) == 0, what + ": the bin is as it was");
+      // With everything back the same configuration makes its source.
+      SilentButForTheMux(what + ", put back", [&] {
+        Expect(create_multi_source_bin(2, context->config.multi_source_config, &bin), what + ": made once it is back");
+        release_uri_playlist_generation_state(&bin);
+      });
+      application.stage_contexts[0].clear();
+    };
+    const std::string builder = " (create_multi_source_bin)\n";
+    lacking(
+        "a registry without the VA plugin",
+        [](const std::function<void()>& call) { WithoutPlugin("va", call); },
+        "GStreamer plugin va ",
+        builder);
+    lacking(
+        "a registry without the MP4 demuxer's plugin",
+        [](const std::function<void()>& call) { WithoutPlugin("isomp4", call); },
+        "GStreamer plugin isomp4 is missing from the registry",
+        builder);
+    lacking(
+        "a registry without the converter's factory",
+        [](const std::function<void()>& call) { WithoutFactory("dsxvideoconvert", call); },
+        "/",
+        "/libgstdsxvideoconvert.so does not own the active dsxvideoconvert factory" + builder);
+    // The element is made of a source for each camera's packets, among others: without its factory the
+    // element is not made, in the words of GStreamer's own parser. The parser has made the mux by then,
+    // which says its line.
+    lacking(
+        "a registry without the factory of the cameras' inputs",
+        [](const std::function<void()>& call) { WithoutFactory("appsrc", call); },
+        "no element \"appsrc\"",
+        builder,
+        /*mux_made=*/true);
+  }
+  {
     // A bin that is no part of a pipeline of the stage, and a builder asked without its arguments.
     const auto context = Context(games, "refused", chapters);
     application.stage_contexts[0] = {context};
@@ -380,6 +560,15 @@ void WhatTheBuilderRefuses(const fs::path& games, const Chapters& chapters) {
                 "The sources were asked for without their configuration or their bin "
                 "(create_multi_source_bin)\n",
         "no configuration: " + said);
+    said = Says("no bin", [&] {
+      Expect(!create_multi_source_bin(2, context->config.multi_source_config, nullptr), "no source without its bin");
+    });
+    Expect(
+        said ==
+            could_not +
+                "The sources were asked for without their configuration or their bin "
+                "(create_multi_source_bin)\n",
+        "no bin: " + said);
     application.stage_contexts[0].clear();
   }
 }
@@ -742,11 +931,83 @@ void TheSourcesMade(const fs::path& games, const Chapters& chapters) {
   application.stage_contexts[0].clear();
 }
 
+// Sources made again for one bin. A new source begins the run's record again. Where nothing released the
+// bin's state between the two, the side lets the earlier element go and forgets what it kept for it. The
+// stage's list holds an empty place before the context, as the application's does while a context is
+// replaced: the bin's context is found all the same.
+void TheSourcesMadeAgain(const fs::path& games, const Chapters& chapters) {
+  using namespace hm::sources;
+  namespace run = hm::application::amd::run;
+  Application application;
+  const auto preview = application.MakePreview();
+  const auto context = Context(games, "again", chapters);
+  application.stage_contexts[0] = {nullptr, context};
+  NvDsSourceConfig* configs = context->config.multi_source_config;
+  NvDsSrcParentBin& bin = context->pipeline.multi_src_bin;
+  SilentButForTheMux("a source behind an empty place", [&] {
+    Expect(create_multi_source_bin(2, configs, &bin), "the source of a context behind an empty place is made");
+  });
+  gpointer earlier = Element(&bin);
+  if (!earlier)
+    return;
+  g_object_add_weak_pointer(G_OBJECT(earlier), &earlier);
+  // A start and a phase: the run's record has a position, and the side a phase that is active.
+  Silent("a start and a phase", [&] {
+    Expect(configure_uri_playlist_initial_offsets(&bin, 0, 0, 0, 3 * GST_SECOND), "a start is taken");
+    update_uri_playlist_calibration_phase(&bin, TRUE);
+    Expect(uri_playlist_calibration_idle_time_us(&bin) == 0, "a phase is active");
+  });
+  Expect(run::Positioned().has_value(), "the run's record has the start");
+  // Stitch input sizes the configuration gives are left as given; a size given in part is none, and the
+  // camera's own is taken.
+  configs[0].stitch_input_width = 100;
+  configs[0].stitch_input_height = 50;
+  configs[1].stitch_input_width = 100;
+  configs[1].stitch_input_height = 0;
+  SilentButForTheMux("a source made again", [&] {
+    Expect(create_multi_source_bin(2, configs, &bin), "the source is made again, with nothing released between");
+  });
+  Expect(earlier == nullptr, "the earlier element is let go");
+  if (earlier)
+    g_object_remove_weak_pointer(G_OBJECT(earlier), &earlier);
+  Expect(Element(&bin) && VaStereoSourceElement::Is(Element(&bin)), "the bin has the new element");
+  Expect(!run::Positioned() && run::PicturesOut() == 0, "a new source begins the run's record again");
+  Silent("what was kept for the earlier element", [&] {
+    Expect(uri_playlist_calibration_idle_time_us(&bin) == G_MAXINT64, "its phase is forgotten");
+    const auto rate = PairFrameRate(&bin);
+    Expect(rate && rate->numerator == 25 && rate->denominator == 1, "the new element's rate is kept");
+  });
+  Expect(
+      configs[0].stitch_input_width == 100 && configs[0].stitch_input_height == 50,
+      "a stitch input size that is given is left as given");
+  Expect(
+      configs[1].stitch_input_width == 256 && configs[1].stitch_input_height == 128,
+      "a width without its height is no size: the camera's own is taken");
+  configs[1].stitch_input_width = 0;
+  configs[1].stitch_input_height = 50;
+  SilentButForTheMux("a source made a third time", [&] {
+    Expect(create_multi_source_bin(2, configs, &bin), "the source is made a third time");
+  });
+  Expect(
+      configs[1].stitch_input_width == 256 && configs[1].stitch_input_height == 128,
+      "a height without its width is no size either");
+  // One phase, begun and ended: the time since its end, and no time since the machine started.
+  Silent("one phase", [&] {
+    update_uri_playlist_calibration_phase(&bin, TRUE);
+    update_uri_playlist_calibration_phase(&bin, FALSE);
+    const gint64 idle = uri_playlist_calibration_idle_time_us(&bin);
+    Expect(idle >= 0 && idle < 5 * G_USEC_PER_SEC, "the time since the one phase ended: " + std::to_string(idle));
+    release_uri_playlist_generation_state(&bin);
+  });
+  application.stage_contexts[0].clear();
+}
+
 // A chapter of H.264 at eight bits, software encoded as the ten-bit ones are.
-void WriteH264Camera(const fs::path& recording, int width, int height, int fps, int frames) {
+void WriteH264Camera(const fs::path& recording, int width, int height, int fps, int frames, const std::string& muxer) {
   GError* error{};
   GstElement* graph = gst_parse_launch(
-      "appsrc name=camera format=time ! openh264enc ! h264parse ! mp4mux ! filesink name=output", &error);
+      ("appsrc name=camera format=time ! openh264enc ! h264parse ! " + muxer + " ! filesink name=output").c_str(),
+      &error);
   g_assert_no_error(error);
   GstElement* input = gst_bin_get_by_name(GST_BIN(graph), "camera");
   GstElement* output = gst_bin_get_by_name(GST_BIN(graph), "output");
@@ -901,6 +1162,22 @@ void WhatTheElementIsMadeFrom(const fs::path& games, const fs::path& root, const
             "empty entries of a list name nothing");
       });
 
+  // The cameras the other way round: fifty frames a second on the left and twenty-five on the right. The
+  // pairs come at the slower camera's rate whichever side it is on, and that is the pair's rate here.
+  made_from(
+      "the right camera the slower",
+      "",
+      [&](HmApp& app) {
+        list(app, 0, "file://" + chapters.right.string());
+        list(app, 1, "file://" + chapters.left_first.string() + ";file://" + chapters.left_second.string());
+      },
+      [&](const VaStereoSourceSettings& from) {
+        Expect(
+            from.cameras[0].fps_n == 50 && from.cameras[1].fps_n == 25 &&
+                from.cameras[1].chapters == std::vector<fs::path>{chapters.left_first, chapters.left_second},
+            "fifty a second on the left, twenty-five on the right");
+      });
+
   // A camera of H.264 beside one of HEVC: each camera's codec is its own chapter's.
   const fs::path avc = root / "right avc.mp4";
   WriteH264Camera(avc, 256, 128, 50, 16);
@@ -972,6 +1249,16 @@ void TheSinks() {
     Expect(
         !sink_bin_branch_sink(&bin, 0) && !sink_bin_branch_queue(&bin, 2) && !sink_bin_branch_sink(&bin, MAX_SINK_BINS),
         "no branch in another place, or past the last");
+    // Whatever lies behind the bin: of two bins side by side the first is zeros and the second other bytes,
+    // and the first is asked for the branches that would begin where the second does.
+    NvDsSinkBin beside[2];
+    std::memset(&beside[0], 0, sizeof beside[0]);
+    std::memset(&beside[1], 0x55, sizeof beside[1]);
+    Expect(
+        !sink_bin_branch_queue(&beside[0], MAX_SINK_BINS) && !sink_bin_branch_sink(&beside[0], MAX_SINK_BINS) &&
+            !sink_bin_branch_queue(&beside[0], MAX_SINK_BINS + 1) &&
+            !sink_bin_branch_sink(&beside[0], MAX_SINK_BINS + 1),
+        "a branch past the last is none, whatever lies behind the bin");
     GstPad* pad = sink_bin_first_input_pad(&bin);
     GstPad* own = gst_element_get_static_pad(bin.sub_bins[1].sink, "sink");
     Expect(pad && pad == own, "the first input pad is the sink's own");
@@ -1155,6 +1442,16 @@ void TheWindowsOfARenderSink(const fs::path& games, const Chapters& chapters) {
   config.num_sink_sub_bins = 1;
   setenv("HSTREAM_AMD_PREVIEW_OFFSCREEN", "2", 1);
   Silent("a render sink past the count", [&] { Expect(preview->OpenWindows(contexts).ok(), "nothing to open"); });
+  // A stage's list may hold an empty place, as the application's does while a context is replaced: it
+  // takes no window and is asked nothing.
+  const std::vector<std::shared_ptr<HmApp>> with_none{nullptr, context};
+  Silent("the windows of a list with an empty place", [&] {
+    Expect(preview->OpenWindows(with_none).ok(), "nothing to open beside an empty place");
+    std::map<int, guintptr> made;
+    preview->MakeWindows(with_none, 0, made, nullptr);
+    preview->MakeWindows(with_none, 1, made, nullptr);
+    Expect(made.empty(), "no window is made for an empty place or beside one");
+  });
   unsetenv("HSTREAM_AMD_PREVIEW_OFFSCREEN");
 }
 
@@ -1313,6 +1610,7 @@ void TheCommandBytes() {
     send("@seek 1 2\nq\n@partial");
     char byte = 0;
     Expect(TakeCommandByte(&byte) && byte == '@', "a byte at a time");
+    Expect(!TakeCommandByte(nullptr), "no place for a byte takes none while a line waits, and loses none");
     Expect(taken() == "seek 1 2\nq\n", "two lines that have ended, and not the third");
     send(" command\r\n\n");
     Expect(taken() == "@partial command\r\n\n", "the third when it ends, and an empty line");
@@ -2252,6 +2550,12 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
       refused(playback, "a configuration directory whose structural file is another file than the application's");
       setenv("HM_CONFIG_ROOT", bundled->c_str(), 1);
       opened(playback, "the variable naming the directory both readers have");
+      // A directory that holds no configuration: the launcher's reader finds no structural file there.
+      const fs::path empty = games.parent_path() / "no-configs";
+      fs::create_directories(empty);
+      setenv("HM_CONFIG_ROOT", empty.c_str(), 1);
+      Expect(!hm::baseline_config::resolve_root().ok(), "a directory without the baseline is no configuration");
+      refused(playback, "a configuration directory that holds no configuration");
       unsetenv("HM_CONFIG_ROOT");
     }
   }
@@ -2443,6 +2747,20 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
       replaced("  stitching_calibration:\n", "  stitching_calibration: none\n  other:\n"),
       "no saved calibration",
       "a calibration that is no map");
+  // Parts of another kind than the one read: each is the same reason as the part's absence, and none makes
+  // the settings unreadable.
+  uncalibrated(
+      "game:\n  videos:\n    left: [a.mp4]\n    right: [b.mp4]\nhstream_ui: text\n",
+      "no saved calibration",
+      "interface settings that are no map");
+  uncalibrated(
+      replaced("status: complete", "status: [complete]"), "status none", "a calibration whose status is a list");
+  uncalibrated(
+      replaced(
+          "invalidation_id: 8829c680-ca2d-4a48-90ac-4c39669a597e",
+          "invalidation_id: [8829c680-ca2d-4a48-90ac-4c39669a597e]"),
+      "no owner",
+      "a calibration whose owner is a list");
   uncalibrated(without("    invalidation_id: 8829c680-ca2d-4a48-90ac-4c39669a597e\n"), "no owner", "no owner");
   uncalibrated(
       replaced("invalidation_id: 8829c680-ca2d-4a48-90ac-4c39669a597e", "invalidation_id: ''"),
@@ -2482,6 +2800,33 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
   uncalibrated("(as it is)", "no saved settings", "a game that is complete under another root");
   WriteGame(game, complete);
   opened(playback, "the complete game again");
+  // Where the variable names no root the root is the account's: `paths.game-root` of its settings, which
+  // the start-up reads as the application will. The game is looked for there and nowhere else.
+  fs::create_directories(account.parent_path());
+  unsetenv("HM_GAME_DIR");
+  uncalibrated("(as it is)", "no saved settings", "a game that is under no root the account has");
+  std::ofstream(account) << "paths:\n  game-root: " << games.string() << "\n";
+  opened(playback, "the game under the root the account's settings name");
+  std::ofstream(account) << "paths:\n  game-root: " << (games.parent_path() / "no-root").string() << "\n";
+  uncalibrated("(as it is)", "no saved settings", "a game that is not under the account's root");
+  // Settings of the account that cannot be read are no reason for another root: the root is the variable's,
+  // and the game is found under it. The launch's layers then do not resolve (unit 25), and the line is
+  // refused for its settings, in the loader's words, and not for the calibration.
+  setenv("HM_GAME_DIR", games.c_str(), 1);
+  std::ofstream(account) << "paths: [a, list\n";
+  {
+    std::optional<int> finished;
+    const std::string said = Says("an account whose settings cannot be read", [&] { finished = Start(playback); });
+    const std::string begins =
+        "The AMD application does not yet support a stitched playback whose settings do not resolve: Failed to "
+        "load user config " +
+        account.string() + ": ";
+    Expect(
+        finished && *finished == 78 && said.rfind(begins, 0) == 0,
+        "an account whose settings cannot be read, and the variable's root: refused for its settings: " + said);
+  }
+  fs::remove(account);
+  opened(playback, "the complete game once more");
 }
 
 // The arithmetic the offsets are read back by is the configurator's own: the statement stands in its
@@ -2536,6 +2881,7 @@ int main(int argc, char** argv) {
   TheSourcesOfABinNeverMade();
   WhatTheBuilderRefuses(games, chapters);
   TheSourcesMade(games, chapters);
+  TheSourcesMadeAgain(games, chapters);
   WhatTheElementIsMadeFrom(games, root, chapters);
   TheSinks();
   TheWindowsOfARenderSink(games, chapters);

@@ -1082,6 +1082,33 @@ int main(int argc, char** argv) {
                 "that name video_out.output_width, video_out.output_height and runtime.amd.output, and the one "
                 "application's settings give 1920 by 1080"),
         "two sizes are refused by both: " + Said(said_of(over)));
+    // One number of the two apart is two sizes; and so is a number of `video_out` that the launcher passes
+    // over for its layer and the step cannot take.
+    struct Apart {
+      const char* width;
+      const char* height;
+      const char* sizes;
+      const char* gives;
+    };
+    for (const Apart& apart :
+         {Apart{"1920", "1440", "2560x1440 | 1920x1440", "1920 by 1440"},
+          Apart{"2560", "1080", "2560x1440 | 2560x1080", "2560 by 1080"},
+          Apart{"1921", "1440", "2560x1440 | refused", "none (video_out.output_width is not a positive even number)"}}) {
+      YAML::Node apart_game = YAML::Clone(saved);
+      apart_game["video_out"]["output_width"] = YAML::Load(apart.width);
+      apart_game["video_out"]["output_height"] = YAML::Load(apart.height);
+      Write(settings, apart_game);
+      const std::string named = std::string("the game's ") + apart.width + " by " + apart.height;
+      Expect(sizes(over) == apart.sizes, named + " under the option: " + sizes(over));
+      Expect(
+          said_of(over) ==
+              std::string(
+                  "sizing Program as the AMD launcher does: the launcher renders inside 2560 by 1440, by the layers "
+                  "that name video_out.output_width, video_out.output_height and runtime.amd.output, and the one "
+                  "application's settings give ") +
+                  apart.gives,
+          named + " is refused by both: " + Said(said_of(over)));
+    }
     Write(settings, saved);
     // And the two named in one layer: the launcher takes a number of `video_out` only from a layer above the
     // configured size's, so it keeps the configured one.
