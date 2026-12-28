@@ -3,7 +3,10 @@ maps and scoreboard selection. **Full canvas — no cropping** is selected by de
 choice and continues setup; cancelling stops setup. The choice is remembered, including no cropping. The
 editor is offered again when the projected camera geometry changes, such as a new alignment, projection,
 projection parameters, or leveling angles. Changing only crop bounds or output resolution does not require
-another confirmation. Games with an existing calibration and no recorded choice are prompted before playback.
+another confirmation. Reset Controls puts the crop back to its default and, on the desktop and in the browser
+alike, leaves the record that this geometry was reviewed: a new alignment after it offers the editor again only
+if its geometry is another, and a view change that reuses the saved alignment does not offer it. Games with an
+existing calibration and no recorded choice are prompted before playback.
 Startup first checks that the saved calibration matches the current camera, lens and projection settings.
 If those settings changed, crop review waits for the new calibration. **Cancel playback** returns to Stopped;
 it does not report a playback failure.
