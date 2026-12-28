@@ -1,8 +1,9 @@
 #pragma once
 
 // The factory table: which GStreamer element factory the backend the application is built for has
-// for six things that the files both backends compile ask for by what they do. Those files ask
-// through these functions and name no factory of a backend's own.
+// for six things: five that the files both backends compile ask for by what they do, and the field
+// mask's element, which the builder of the mask's bin asks. Those files ask through these functions
+// and name no factory of a backend's own.
 //
 // A program links one definition of the functions it reaches. NVIDIA's is
 // DeepStreamFactoryTable.cpp, which //src/apps/apps-common:deepstream_apps_common brings with it.
@@ -24,7 +25,8 @@ namespace hm::factories {
 const char* SourceBatchDemux();
 
 // The element of the field mask's bin: it takes the detector's objects and drops the ones outside
-// the rink mask.
+// the rink mask. The bin's builder asks, and the builder is its backend's own
+// (deepstream_dsfieldmask.h): no file both backends compile asks this one.
 const char* FieldMask();
 
 // The H.264 encoder whose limits on the selected device decide whether an archive is H.264. The

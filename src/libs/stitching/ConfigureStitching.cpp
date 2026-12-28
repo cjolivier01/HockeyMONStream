@@ -19,6 +19,7 @@
 #include "hstream/src/libs/stitching/MappingCanvasPlacement.h"
 #include "hstream/src/libs/stitching/Orientation.h"
 #include "hstream/src/libs/stitching/PlayerFrameInputStore.h"
+#include "hstream/src/libs/stitching/RecordedSourceNames.h"
 #include "hstream/src/libs/stitching/RinkMaskBrush.h"
 #include "hstream/src/libs/stitching/RinkSegmentation.h"
 #include "hstream/src/libs/stitching/ScoreboardSelector.h"
@@ -2326,8 +2327,15 @@ absl::StatusOr<CanvasProvenanceCompatibility> check_stitch_algorithm_provenance_
     return CanvasProvenanceCompatibility{false, "the selected control-point resolution changed"};
   if (!provenance->camera.has_value())
     return CanvasProvenanceCompatibility{false, "camera FOV provenance is missing"};
-  if (*provenance->camera != configured->camera)
-    return CanvasProvenanceCompatibility{false, "the selected camera configuration or source FOV changed"};
+  if (*provenance->camera != configured->camera) {
+    // The names are the recordings' paths in the game this canvas was made in.
+    // A game staged under names of its own holds a registered link to each
+    // recording: where those links say which configured source is which
+    // recorded one, each record is compared with its own source's.
+    const auto restated = stitch_cameras_under_recorded_names(game_dir, *provenance->camera, configured->camera);
+    if (!restated.has_value() || *provenance->camera != *restated)
+      return CanvasProvenanceCompatibility{false, "the selected camera configuration or source FOV changed"};
+  }
   std::string expected_calibration = "not-applicable";
   if (configured->control_point_matcher == ControlPointMatcher::kAkazeHamming) {
     std::optional<AkazeCalibrationProfile> profile;

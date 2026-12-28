@@ -192,6 +192,7 @@ cc_library(
     "//src/libs/common:config_path",
     "//src/libs/common:game_operation_owner",
     "//src/libs/common:game_storage",
+    "//src/libs/common:rewritten_time",
     ":player_frame_input_store",
     ":player_frame_selection",
     ":rink_mask_frame_time",
@@ -332,6 +333,7 @@ cc_library(
     "//src/libs/scoreboard:reading_fields",
     "//src/libs/scoreboard:rectangle",
     ":orientation_internal",
+    ":recorded_source_names",
     ":video_lens_metadata",
   ],
   deps = [
@@ -565,6 +567,7 @@ cc_test(
         ":game_config",
         ":player_frame_selection",
         ":transaction_state",
+        "//src/libs/common:yaml11_frame_times",
         "@yaml-cpp",
     ],
 )
@@ -1395,13 +1398,13 @@ cc_library(
   hdrs = ["RinkMaskFrameTime.h"],
   include_prefix = INCLUDE_PREFIX,
   visibility = ["//visibility:public"],
-  deps = ["@com_google_absl//absl/status:statusor"],
+  deps = ["//src/libs/common:rewritten_time", "@com_google_absl//absl/status:statusor"],
 )
 
 cc_test(
   name = "rink_mask_frame_time_test",
   srcs = ["RinkMaskFrameTimeTest.cpp"],
-  deps = [":rink_mask_frame_time", ":game_config", "@yaml-cpp"],
+  deps = [":rink_mask_frame_time", ":game_config", "//src/libs/common:yaml11_frame_times", "@yaml-cpp"],
 )
 
 cc_test(
@@ -1410,6 +1413,7 @@ cc_test(
   deps = [
     ":game_config",
     ":calibration_matches",
+    "//src/libs/common:yaml11_frame_times",
     "@opencv_linux//:opencv",
   ],
 )
@@ -1501,6 +1505,22 @@ cc_test(
   name = "camera_source_start_test",
   srcs = ["CameraSourceStartTest.cpp"],
   deps = [":game_config"],
+)
+
+cc_library(
+  name = "recorded_source_names",
+  srcs = ["RecordedSourceNames.cpp"],
+  hdrs = ["RecordedSourceNames.h"],
+  include_prefix = INCLUDE_PREFIX,
+  visibility = ["//visibility:public"],
+  implementation_deps = ["//src/libs/common:game_storage"],
+  deps = [":game_config"],
+)
+
+cc_test(
+  name = "recorded_source_names_test",
+  srcs = ["RecordedSourceNamesTest.cpp"],
+  deps = [":recorded_source_names", "//src/libs/common:game_storage"],
 )
 
 cc_library(

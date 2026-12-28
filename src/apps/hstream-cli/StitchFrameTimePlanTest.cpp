@@ -4,7 +4,10 @@
 
 #include <iostream>
 #include <limits>
+#include <string>
 #include <vector>
+
+#include "src/libs/common/testdata/Yaml11FrameTimes.h"
 
 namespace {
 
@@ -124,6 +127,25 @@ int main() {
            "24:00:00",
            "nan",
            "inf",
+           // Numbers that no YAML 1.1 writer leaves of a valid time.
+           "5",
+           "35999",
+           "86400",
+           "86400.0",
+           "86399.9995",
+           "05.5",
+           "5.",
+           ".5",
+           "5.5555",
+           "61.0285",
+           "61.02900000000006",
+           "-0.0",
+           "-0.00000000000000001",
+           "+5.5",
+           "5e0",
+           "5.5 ",
+           "1:01.5",
+           "00:01:01.028999999999996",
        }) {
     bool rejected = false;
     try {
@@ -133,5 +155,30 @@ int main() {
     }
     ok &= expect(rejected, "Malformed stitch-frame timestamps must be rejected without partial parsing");
   }
+  // The web service's YAML writer leaves a number in the place of a plain HH:MM:SS.mmm, and of a plain
+  // HH:MM:SS from ten hours: each row is the library's own result, and each is still the time that was
+  // written. A launch reads its own setting and a claim's reference through this parser.
+  size_t rewritten = 0, misread = 0;
+  for (const auto& row : hm::testdata::kYaml11FrameTimes) {
+    try {
+      rewritten += std::string(row.left) != row.written;
+      if (hm::stitch_frame_time_to_nanoseconds(row.left) == hm::stitch_frame_time_to_nanoseconds(row.written))
+        continue;
+    } catch (const std::exception&) {
+    }
+    if (!misread++)
+      std::cerr << "FAIL: what the writer left of " << row.written << ", " << row.left << " (" << row.kind
+                << "), is not read as that time\n";
+  }
+  ok &= expect(
+      misread == 0 && rewritten >= 1000,
+      "Every stitch-frame time the web service's writer rewrote must read as the time that was written");
+  ok &= expect(
+      hm::stitch_frame_time_to_nanoseconds("61.028999999999996") == 61'029'000'000LL &&
+          hm::stitch_frame_time_to_nanoseconds("-2.5") == -2'500'000'000LL &&
+          hm::stitch_frame_time_to_nanoseconds("5.5") == 5'500'000'000LL &&
+          hm::stitch_frame_time_to_nanoseconds("36000") == 36'000'000'000'000LL &&
+          hm::stitch_frame_time_to_nanoseconds("86399") == 86'399'000'000'000LL,
+      "The two numbers a writer leaves must read as seconds: with a decimal point, and whole from ten hours");
   return ok ? 0 : 1;
 }

@@ -9,11 +9,13 @@
 #include <sys/prctl.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 #include <yaml-cpp/yaml.h>
 
 #include <algorithm>
 #include <cerrno>
+#include <cstdint>
 #include <cstring>
 #include <fstream>
 #include <iostream>
@@ -234,6 +236,22 @@ void snapshot_tree(const fs::path& root, YAML::Node entries, const std::set<std:
 }
 volatile sig_atomic_t interrupted = 0;
 volatile sig_atomic_t child_pid = 0;
+// How often a job's log is looked at while the job runs, in milliseconds.
+constexpr long kJobLogSyncMs = 50;
+// Synchronizes a job's log if it has grown since it last was synchronized. The size is the one this computer
+// holds (AT_STATX_DONT_SYNC): the child appends through this computer, so that is the size written, and no
+// question goes to a file server for it. A log nothing was written to is left alone, because on a local disk
+// every synchronization flushes the device's cache, written to or not. A failed synchronization is not the job's
+// failure: the next look tries again.
+void synchronize_job_log(int log, std::uint64_t& synchronized) {
+  struct statx seen {};
+  const bool sized =
+      ::statx(log, "", AT_EMPTY_PATH | AT_STATX_DONT_SYNC, STATX_SIZE, &seen) == 0 && (seen.stx_mask & STATX_SIZE);
+  if (sized && seen.stx_size == synchronized)
+    return;
+  if (::fdatasync(log) == 0 && sized)
+    synchronized = seen.stx_size;
+}
 void forward_signal(int signal) {
   interrupted = signal;
   const pid_t pid = child_pid;
@@ -263,6 +281,11 @@ int execute(const std::vector<std::string>& arguments, const fs::path& log = {},
     fail("Missing child command");
   if (interrupted)
     fail("Job interrupted");
+  // The log becomes the child's standard output and error, and a live reader of it can be on another NFS client:
+  // the web's supervisor takes a managed run's session record and every acknowledgment from it, against deadlines
+  // of seconds. What the child writes reaches the file server only when something makes this computer write the
+  // file out, so this process does that while it waits for the child (below). The log is not opened with O_DSYNC:
+  // a pipeline prints from its main thread, and each line would then wait for the file server or the disk there.
   Fd output(log.empty() ? -1 : ::open(log.c_str(), O_CREAT | O_WRONLY | O_APPEND | O_CLOEXEC | O_NOFOLLOW, 0600));
   if (!log.empty())
     check(output.value >= 0, "Cannot open job log");
@@ -292,10 +315,29 @@ int execute(const std::vector<std::string>& arguments, const fs::path& log = {},
   if (interrupted)
     ::kill(-pid, interrupted);
   int status = 0;
-  while (::waitpid(pid, &status, 0) < 0)
-    if (errno != EINTR)
-      fail("Cannot wait for child process");
+  // The size the log had when it was last synchronized: none yet, so the first look synchronizes what it holds.
+  std::uint64_t synchronized = std::numeric_limits<std::uint64_t>::max();
+  for (;;) {
+    // With a log, the wait is a look every kJobLogSyncMs: at each look this process synchronizes what the child
+    // has written since the last, so that it is on the file server within that time and one write-out, whatever
+    // the child's own writes cost it. A signal that arrives during a synchronization is forwarded when that call
+    // returns.
+    const pid_t ended = ::waitpid(pid, &status, output.value >= 0 ? WNOHANG : 0);
+    if (ended == pid)
+      break;
+    if (ended < 0) {
+      if (errno != EINTR)
+        fail("Cannot wait for child process");
+      continue;
+    }
+    synchronize_job_log(output.value, synchronized);
+    const timespec pause{0, kJobLogSyncMs * 1000000L};
+    (void)::nanosleep(&pause, nullptr);
+  }
   child_pid = 0;
+  // The child's last lines.
+  if (output.value >= 0)
+    synchronize_job_log(output.value, synchronized);
   return WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
 }
 void message(const Progress& progress, const std::string& text) {
