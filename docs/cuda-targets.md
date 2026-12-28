@@ -96,8 +96,8 @@ alone does not establish the contents of a separately loaded plugin.
 Run GPU tests with `CUDA_DISABLE_PTX_JIT=1` and `CUDA_CACHE_DISABLE=1` to
 verify native coverage. The first alone proves nothing once the cache is
 warm: on Jetson Linux 39.2 the driver still loads a module it compiled
-earlier, and tests of a build without native code pass. With both, such a
-test fails with `PTX JIT compilation was disabled`.
+earlier, and tests of a build without native code pass. With both, a kernel
+without native code fails to load: `PTX JIT compilation was disabled`.
 On a driver that supports the toolkit's PTX, `CUDA_FORCE_PTX_JIT=1` can
 exercise the fallback. It compiles every module again, whatever the build
 and the cache hold, and on the Jetson it also changes what NPP computes:
