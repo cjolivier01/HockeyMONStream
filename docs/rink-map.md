@@ -200,10 +200,12 @@ startup, so an exported job cannot silently ignore an unusable map.
 
 The startup check asks for the game's admission and the calibration's locks
 without waiting. A holder that is gone a moment later is no reason to end a
-launch, so the play tracker asks again every 20 ms for two seconds
-(`LoadPlaybackRinkMapWhenFree`) before it ends the launch with "Rink-aware
-framing cannot start: Game admission is busy", or with the words of the other
-lock it met. One such holder is the pipeline's own look at the game's operation
+launch, so the play tracker waits at the lock it is refused at
+(`LoadPlaybackRinkMapWhenFree`): it asks for that lock again every few
+milliseconds and goes on with the check when it has it. When it has been
+refused for two seconds in all, it ends the launch with "Rink-aware framing
+cannot start: Game admission is busy", or with the words of the other lock it
+met. One such holder is the pipeline's own look at the game's operation
 record, which holds the shared admission for the length of a few file calls
 every 0.4 s while a stage's loop runs: the play tracker runs in a plugin that
 links a copy of the game operation library of its own, and so meets that look

@@ -15,6 +15,10 @@
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 
+namespace hm::game_operation {
+struct Asking;
+}
+
 namespace hm::stitching {
 
 inline constexpr char kPanoramaCropMaskArtifact[] = "panorama_crop_mask.png";
@@ -33,7 +37,8 @@ class CanvasConstraintArtifactLock {
       const std::filesystem::path& game_dir,
       size_t max_output_width);
   friend absl::StatusOr<std::unique_ptr<CanvasConstraintArtifactLock>> try_lock_canvas_constraint_artifacts(
-      const std::filesystem::path& game_dir);
+      const std::filesystem::path& game_dir,
+      hm::game_operation::Asking* asking);
   friend absl::StatusOr<std::unique_ptr<CanvasConstraintArtifactLock>> lock_canvas_constraint_artifacts(
       const std::filesystem::path& game_dir);
   friend absl::StatusOr<std::unique_ptr<CanvasConstraintArtifactLock>> try_lock_canvas_constraint_snapshot(
@@ -169,9 +174,13 @@ absl::StatusOr<CanvasConstraintCompatibility> check_canvas_constraint_metadata_l
 
 // Attempts the artifact lock and performs transaction recovery without
 // inspecting mapping payloads. This lets callers defer TIFF/PNG I/O until they
-// have confirmed that the effective width changed.
+// have confirmed that the effective width changed. With `asking`, a request
+// that is refused because its lock is held, the artifacts' or one of the three
+// the recovery takes, is made again as it says; the locks already taken are
+// kept meanwhile.
 absl::StatusOr<std::unique_ptr<CanvasConstraintArtifactLock>> try_lock_canvas_constraint_artifacts(
-    const std::filesystem::path& game_dir);
+    const std::filesystem::path& game_dir,
+    hm::game_operation::Asking* asking = nullptr);
 
 // Optional preview readers hold artifact/config/rink locks without recovery.
 // Returns no lock when a writer or possible journal prevents an advisory read;

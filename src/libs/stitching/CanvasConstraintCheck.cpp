@@ -1,4 +1,5 @@
 #include "hstream/src/libs/stitching/CanvasConstraintCheck.h"
+#include "hstream/src/libs/common/GameOperationOwner.h"
 #include "hstream/src/libs/common/GameStorage.h"
 #include "hstream/src/libs/stitching/GameConfig.h"
 #include "hstream/src/libs/stitching/MappingCanvasPlacement.h"
@@ -9,6 +10,7 @@
 #include <atomic>
 #include <cerrno>
 #include <charconv>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -327,7 +329,11 @@ std::optional<size_t> live_canvas_limit_impl() {
 #endif
 }
 
-absl::StatusOr<int> lock_canvas_constraint_artifacts_impl(const fs::path& game_dir, bool wait, bool recover = true) {
+absl::StatusOr<int> lock_canvas_constraint_artifacts_impl(
+    const fs::path& game_dir,
+    bool wait,
+    bool recover = true,
+    hm::game_operation::Asking* asking = nullptr) {
   std::error_code error;
   if (!fs::is_directory(game_dir, error) || error)
     return absl::NotFoundError("Canvas compatibility check requires an existing game directory");
@@ -338,8 +344,11 @@ absl::StatusOr<int> lock_canvas_constraint_artifacts_impl(const fs::path& game_d
   const int descriptor = ::open(lock_path.c_str(), O_CREAT | O_RDWR | O_CLOEXEC, 0600);
   if (descriptor < 0)
     return absl::InternalError("Unable to open stitching artifact lock: " + std::string(std::strerror(errno)));
-  if (::flock(descriptor, LOCK_EX | (wait ? 0 : LOCK_NB)) != 0) {
+  auto asked = std::chrono::steady_clock::now();
+  while (::flock(descriptor, LOCK_EX | (wait ? 0 : LOCK_NB)) != 0) {
     const int lock_error = errno;
+    if (!wait && (lock_error == EWOULDBLOCK || lock_error == EAGAIN) && hm::game_operation::AskAgain(asking, &asked))
+      continue;
     ::close(descriptor);
     if (!wait && (lock_error == EWOULDBLOCK || lock_error == EAGAIN))
       return -1;
@@ -351,7 +360,7 @@ absl::StatusOr<int> lock_canvas_constraint_artifacts_impl(const fs::path& game_d
   // journal. Recover the inner transaction before the outer stitch journal
   // decides whether an AWAITING_CONFIG publication committed or rolled back.
   auto config_transaction =
-      wait ? GameConfigTransactionLock::Acquire(game_dir) : GameConfigTransactionLock::TryAcquire(game_dir);
+      wait ? GameConfigTransactionLock::Acquire(game_dir) : GameConfigTransactionLock::TryAcquire(game_dir, asking);
   if (!config_transaction.ok()) {
     ::flock(descriptor, LOCK_UN);
     ::close(descriptor);
@@ -2423,8 +2432,9 @@ absl::StatusOr<LightweightCanvasConstraintCheck> try_lock_canvas_constraint_chec
 }
 
 absl::StatusOr<std::unique_ptr<CanvasConstraintArtifactLock>> try_lock_canvas_constraint_artifacts(
-    const fs::path& game_dir) {
-  auto descriptor = lock_canvas_constraint_artifacts_impl(game_dir, /*wait=*/false);
+    const fs::path& game_dir,
+    hm::game_operation::Asking* asking) {
+  auto descriptor = lock_canvas_constraint_artifacts_impl(game_dir, /*wait=*/false, /*recover=*/true, asking);
   if (!descriptor.ok())
     return descriptor.status();
   return *descriptor < 0 ? std::unique_ptr<CanvasConstraintArtifactLock>()
