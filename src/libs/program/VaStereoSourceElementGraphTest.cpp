@@ -417,6 +417,102 @@ void TestKeepsItsEndForThePairsOut(const Files& files) {
   }
 }
 
+// A held source reads no pair and hands the chain none, from at most one pair's read after the hold: the
+// pairs it took before stay in the graph, the next pair after the hold is the next of the recording, and
+// a source held before its start stands from its start.
+void TestHeld(const Files& files) {
+  {
+    // Held between two pairs, then let go: every pair arrives, in order, and the stream ends.
+    Graph graph(Settings(files));
+    Expect(graph.Play() && graph.Until([&] { return graph.Arrived() >= 2; }), "the first pairs arrive");
+    Expect(VaStereoSourceElement::Hold(graph.element, true, 5 * GST_SECOND), "the source is held");
+    const uint64_t taken = VaStereoSourceElement::Pairs(graph.element);
+    Expect(taken >= 2 && taken < kPairs, "held with " + std::to_string(taken) + " pairs taken");
+    Expect(
+        graph.Quiet(1s) && VaStereoSourceElement::Pairs(graph.element) == taken && graph.Arrived() <= taken,
+        "a held source takes no pair for a second");
+    Expect(graph.Until([&] { return graph.Arrived() == taken; }), "the pairs taken before the hold arrive");
+    // A second hold of a source that stands returns at once.
+    Expect(VaStereoSourceElement::Hold(graph.element, true, 0), "a source that stands is held with no time to wait");
+    Expect(VaStereoSourceElement::Hold(graph.element, false, 0), "the hold is let go");
+    Expect(graph.Ends() && graph.Arrived() == kPairs, "every pair arrives once the hold is let go");
+    bool in_order = true;
+    {
+      std::lock_guard lock(graph.mutex);
+      for (size_t at = 0; at < graph.pairs.size(); ++at)
+        in_order = in_order && graph.pairs[at].sequence == at;
+    }
+    Expect(in_order, "the pair after the hold is the next pair");
+  }
+  {
+    // Held before its start: no pair until it is let go.
+    Graph graph(Settings(files));
+    Expect(VaStereoSourceElement::Hold(graph.element, true, 0), "a hold before the start");
+    Expect(graph.Play(), "the graph plays");
+    Expect(
+        graph.Quiet(500ms) && VaStereoSourceElement::Pairs(graph.element) == 0 && graph.Arrived() == 0,
+        "a source held before its start takes no pair");
+    Expect(VaStereoSourceElement::Hold(graph.element, true, 5 * GST_SECOND), "it stands in its hold");
+    Expect(VaStereoSourceElement::Hold(graph.element, false, 0), "the hold is let go");
+    Expect(graph.Ends() && graph.Arrived() == kPairs, "every pair arrives");
+  }
+  {
+    // Finished while it is held: the end is queued behind the pairs taken, and no pair more is read.
+    Graph graph(Settings(files));
+    Expect(graph.Play() && graph.Until([&] { return graph.Arrived() >= 1; }), "the first pair arrives");
+    Expect(VaStereoSourceElement::Hold(graph.element, true, 5 * GST_SECOND), "the source is held");
+    const uint64_t taken = VaStereoSourceElement::Pairs(graph.element);
+    VaStereoSourceElement::Finish(graph.element, 5 * GST_SECOND);
+    Expect(graph.Ends() && graph.Arrived() == taken, "a held source that is finished ends behind the pairs taken");
+    Expect(VaStereoSourceElement::Pairs(graph.element) == taken && taken < kPairs, "and reads no pair more");
+    Expect(VaStereoSourceElement::Hold(graph.element, true, 0), "a source that has ended is held at once");
+  }
+  {
+    // Stopped while it is held.
+    Graph graph(Settings(files));
+    Expect(graph.Play() && graph.Until([&] { return graph.Arrived() >= 1; }), "the first pair arrives");
+    Expect(VaStereoSourceElement::Hold(graph.element, true, 5 * GST_SECOND), "the source is held");
+    Expect(graph.Stop() < 5000, "a held source stops at once");
+  }
+  {
+    // Behind the last pair of a bound the source stands already: a hold returns at once, and letting it
+    // go reads nothing.
+    Graph graph(Settings(files));
+    Expect(VaStereoSourceElement::BoundPairs(graph.element, 3).ok() && graph.Play(), "a bounded graph plays");
+    Expect(graph.Until([&] { return graph.Arrived() == 3; }), "three pairs arrive");
+    Expect(VaStereoSourceElement::Hold(graph.element, true, GST_SECOND), "a source behind its bound is held");
+    Expect(VaStereoSourceElement::Hold(graph.element, false, 0), "and let go");
+    Expect(graph.Quiet(300ms) && VaStereoSourceElement::Pairs(graph.element) == 3, "it reads no fourth pair");
+  }
+}
+
+// The wait for the last pairs is measured on the owner's clock where the owner gives one: while that clock
+// stands the wait does not run out, however long it lasts, and it runs out once the clock has run.
+void TestTheOwnersClock(const Files& files) {
+  std::atomic<GstClockTime> clock{7 * GST_SECOND};
+  auto settings = Settings(files);
+  settings.operation_timeout = GST_SECOND;
+  settings.pairs_out = [] { return uint64_t{0}; };
+  settings.wait_clock = [&] { return clock.load(); };
+  Graph graph(settings);
+  Expect(VaStereoSourceElement::BoundPairs(graph.element, 2).ok() && graph.Play(), "a bounded graph plays");
+  Expect(graph.Until([&] { return graph.Arrived() == 2; }), "two pairs arrive");
+  VaStereoSourceElement::Finish(graph.element, 0);
+  // Three times the operation's time on a clock that stands: nothing has run out.
+  Expect(graph.Quiet(3s), "the wait does not run out while the owner's clock stands");
+  // A source past its last pair stands: a hold has nothing to wait for.
+  Expect(VaStereoSourceElement::Hold(graph.element, true, 0), "a source that waits for its last pairs is held at once");
+  Expect(VaStereoSourceElement::Hold(graph.element, false, 0), "and let go");
+  clock = 7 * GST_SECOND + GST_SECOND / 2;
+  Expect(graph.Quiet(500ms), "nor after half its time on that clock");
+  clock = 8 * GST_SECOND;
+  const std::string error = graph.Error(5s);
+  Expect(
+      error.find("Timed out waiting for final stereo pair (0/2)") != std::string::npos,
+      "the wait runs out once the owner's clock has run its time: " + error);
+  Expect(graph.Stop() < 5000, "it stops at once");
+}
+
 void TestInterruptions(const Files& files) {
   {
     // While the thread waits for room.
@@ -538,6 +634,8 @@ int Run(const Files& files) {
   TestEndsBehindThePairsTaken(files, /*by_event=*/false);
   TestEndsBehindThePairsTaken(files, /*by_event=*/true);
   TestKeepsItsEndForThePairsOut(files);
+  TestHeld(files);
+  TestTheOwnersClock(files);
   TestInterruptions(files);
   TestFailures(files);
   TestStops(files);

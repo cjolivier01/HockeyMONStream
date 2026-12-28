@@ -37,6 +37,8 @@ struct Source {
   bool at_work = false;
   // A graceful end was asked for.
   bool finish = false;
+  // The owner holds the source between two pairs; and the thread stands: it reads no pair now.
+  bool held = false, standing = false;
   // The end of the stream is queued behind the pairs taken.
   bool ended = false;
   std::atomic<bool> interrupted{false};
@@ -113,9 +115,15 @@ absl::Status Play(Source& source) {
       std::unique_lock lock(source.mutex);
       if (source.finish)
         break;
-      if (source.limit && source.pairs >= source.limit) {
-        // Every pair has been taken. The owner finishes the stream; no end is queued before.
-        source.changed.wait_for(lock, poll, [&] { return source.finish || source.interrupted.load(); });
+      // Held by its owner, or every pair of a bounded source taken: no pair is read. The owner lets the
+      // hold go or finishes the stream; no end is queued before.
+      const auto stands = [&] { return source.held || (source.limit && source.pairs >= source.limit); };
+      if (stands()) {
+        source.standing = true;
+        source.changed.notify_all();
+        while (!source.finish && !source.interrupted.load() && stands())
+          source.changed.wait_for(lock, poll);
+        source.standing = false;
         if (source.interrupted.load())
           return absl::AbortedError("Camera source generation interrupted");
         continue;
@@ -156,22 +164,33 @@ absl::Status Play(Source& source) {
     ++source.pairs;
     source.changed.notify_all();
   }
+  uint64_t taken;
+  {
+    // Past its last pair: the thread reads no further pair, whatever it waits for from here.
+    std::lock_guard lock(source.mutex);
+    taken = source.pairs;
+    source.standing = true;
+  }
+  source.changed.notify_all();
   // Both cameras stay open until every pair taken has left the graph, where the owner counts that: an end
   // queued earlier can pass a picture that is still in work further on, which is then refused.
   if (settings.pairs_out) {
-    uint64_t taken;
-    {
-      std::lock_guard lock(source.mutex);
-      taken = source.pairs;
-    }
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::nanoseconds(settings.operation_timeout);
+    // On the owner's clock where it gives one: the time the owner says nothing can come out in is no
+    // part of the wait.
+    const auto now = [&]() -> GstClockTime {
+      if (settings.wait_clock)
+        return settings.wait_clock();
+      return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch())
+          .count();
+    };
+    const GstClockTime deadline = now() + settings.operation_timeout;
     for (;;) {
       const uint64_t out = settings.pairs_out();
       if (out >= taken)
         break;
       if (source.interrupted.load())
         return absl::AbortedError("Camera source generation interrupted");
-      if (std::chrono::steady_clock::now() >= deadline)
+      if (now() >= deadline)
         return absl::DeadlineExceededError(
             "Timed out waiting for final stereo pair (" + std::to_string(out) + "/" + std::to_string(taken) + ")");
       std::unique_lock lock(source.mutex);
@@ -400,6 +419,18 @@ void VaStereoSourceElement::Finish(GstElement* element, GstClockTime wait) {
 void VaStereoSourceElement::Interrupt(GstElement* element) {
   if (auto* source = element ? Of(element) : nullptr)
     InterruptSource(*source);
+}
+
+bool VaStereoSourceElement::Hold(GstElement* element, bool held, GstClockTime wait) {
+  auto* source = element ? Of(element) : nullptr;
+  if (!source)
+    return true;
+  std::unique_lock lock(source->mutex);
+  source->held = held;
+  source->changed.notify_all();
+  return !held || source->changed.wait_for(lock, std::chrono::nanoseconds(wait), [&] {
+    return !source->at_work || source->standing;
+  });
 }
 
 std::optional<VaStereoFirstPair> VaStereoSourceElement::FirstPair(GstElement* element) {
