@@ -598,6 +598,7 @@ HSTREAM_AMD_SIDES_SRCS = glob(
     "amd_sides/RunRecord.h",
     "amd_sides/StartUpRecord.h",
     "AmdCleanStitching.inc",
+    "amd_sides/RunSeek.h",
 ]
 
 # What the sides need of the AMD launcher's own, behind the application's dependencies: its reading of a
@@ -2472,4 +2473,20 @@ cc_test(
         "//src/libs/media:test_mp4",
     ], testonly = True),
     tags = ["manual", "local", "nvidia-only", "requires-gpu"],
+)
+
+# ---- The seek on AMD (docs/gpu-backend-one-application-plan.md, unit 29) ----
+
+# A seek across the AMD sides, with stand-ins for the parties: who is asked to begin a seek, in which order
+# and under which number, parties that cannot begin one, the first picture each is owed once the flush is
+# over, parties that join and leave around a seek, and from when to when a seek is under way. Nothing is
+# sought: no GPU.
+cc_test(
+    name = "amd_run_seek_test",
+    size = "small",
+    srcs = ["amd_sides/RunSeekTest.cpp"] + HSTREAM_AMD_SIDES_TEST_SRCS,
+    copts = HSTREAM_CLI_COPTS,
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS,
 )
