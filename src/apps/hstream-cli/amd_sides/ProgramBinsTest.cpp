@@ -32,6 +32,7 @@
 #include "src/apps/hstream-cli/amd_sides/ProgramBins.h"
 #include "src/apps/hstream-cli/amd_sides/ProgramBinsTestGraph.h"
 #include "src/apps/hstream-cli/amd_sides/Refusal.h"
+#include "src/apps/hstream-cli/amd_sides/RunRecord.h"
 
 namespace {
 namespace fs = std::filesystem;
@@ -67,15 +68,15 @@ void Expect(bool condition, const std::string& what) {
   }
 }
 
-// What `call` writes to stderr while it runs.
-std::string Said(const std::function<void()>& call) {
-  std::fflush(stderr);
+// What `call` writes to a standard stream while it runs: stderr, or stdout where `stream` names it.
+std::string Said(const std::function<void()>& call, FILE* stream = stderr) {
+  std::fflush(stream);
   FILE* file = std::tmpfile();
-  const int saved = dup(STDERR_FILENO);
-  dup2(fileno(file), STDERR_FILENO);
+  const int saved = dup(fileno(stream));
+  dup2(fileno(file), fileno(stream));
   call();
-  std::fflush(stderr);
-  dup2(saved, STDERR_FILENO);
+  std::fflush(stream);
+  dup2(saved, fileno(stream));
   close(saved);
   std::string text;
   std::rewind(file);
@@ -739,6 +740,8 @@ void TestTheThreeInOneGraph(const Game& game, const fs::path& directory) {
     const std::vector<Proposal> left = {{kLowerBox.left, kLowerBox.top, kLowerBox.right, kLowerBox.bottom, .9f, 0, 0}};
     guint64 expected = 0;
     std::set<guint64> identities;
+    // A run begins: what the tracker's bin counts goes into the run's record too, for its last line.
+    hm::application::amd::run::Begin({});
     const auto play = [&](unsigned frames, const char* told) {
       for (unsigned number = 0; number < frames; ++number) {
         GstBuffer* buffer = gst_buffer_new();
@@ -802,6 +805,17 @@ void TestTheThreeInOneGraph(const Game& game, const fs::path& directory) {
     Expect(anew, "under identities the first stream did not have");
     Expect(TrackObservations(tracker) == expected, "and the count goes on over both streams");
     counted = TrackObservations(tracker);
+    // The run's last record says the same count: no picture reached a sink here, and the tracks were counted.
+    const std::string last = Said(
+        [] {
+          hm::application::amd::run::EndOut();
+          hm::application::amd::run::SayComplete(true);
+        },
+        stdout);
+    Expect(
+        last.find("HSTREAM_AMD_COMPLETE frames=0 track-observations=" + std::to_string(expected) + "\n") !=
+            std::string::npos,
+        "the run's record has the tracks the bin counted: " + last);
     Expect(BusError(graph.pipeline).empty(), "no element posted an error");
     Expect(ended == 0, "the three elements live while their pipeline does");
   }
