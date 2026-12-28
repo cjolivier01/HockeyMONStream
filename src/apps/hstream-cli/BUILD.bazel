@@ -584,12 +584,15 @@ HSTREAM_CLI_ONE_DEPS = {
 
 HSTREAM_CLI_ONE_HDRS = [header for header in HSTREAM_CLI_ONE_SRCS if header.endswith(".h")]
 
+# AMD's sides of the seams: the sources of amd_sides/ and the header they share.
+HSTREAM_AMD_SIDES_SRCS = glob(
+    ["amd_sides/*.cpp"],
+    exclude = ["amd_sides/*Test.cpp"],
+) + ["amd_sides/Refusal.h"]
+
 cc_library(
     name = "amd_sides",
-    srcs = glob(
-        ["amd_sides/*.cpp"],
-        exclude = ["amd_sides/*Test.cpp"],
-    ) + ["amd_sides/Refusal.h"] + HSTREAM_CLI_ONE_HDRS,
+    srcs = HSTREAM_AMD_SIDES_SRCS + HSTREAM_CLI_ONE_HDRS,
     copts = HSTREAM_CLI_COPTS,
     tags = ["amd-only"],
     target_compatible_with = AMD_ONLY,
