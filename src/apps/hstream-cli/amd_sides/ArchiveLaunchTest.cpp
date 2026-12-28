@@ -1,0 +1,747 @@
+// The archives of an AMD instance from the launch to the outputs (ArchiveLaunch.h), with stand-ins for the
+// run's record and for the launcher's outputs: what the document gives a launch, what is said and opened
+// when the sinks are made, what each output is opened with at the first picture (the settings, the file,
+// the cameras' colorimetry and the first pair's time, and for an instance with sound the selected camera's
+// chapters and where its track begins), what is refused and that a refused launch leaves nothing, and what
+// is forgotten when the sinks are destroyed. No device is needed.
+//
+//   ArchiveLaunchTest BASELINE
+// docs/gpu-backend-one-application-plan.md, unit 26.
+#include <fcntl.h>
+#include <gst/app/gstappsrc.h>
+#include <gst/gst.h>
+#include <gst/video/video.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include <cmath>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <iostream>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "hstream/src/libs/program/ProgramHandoffSink.h"
+#include "src/apps/hstream-cli/amd_sides/ArchiveLaunch.h"
+#include "src/apps/hstream-cli/amd_sides/Refusal.h"
+
+namespace {
+namespace fs = std::filesystem;
+using namespace hm::application::amd;
+
+int failures = 0;
+int checks = 0;
+
+void Expect(bool ok, const std::string& what) {
+  ++checks;
+  if (!ok) {
+    ++failures;
+    std::cerr << "FAILED: " << what << std::endl;
+  }
+}
+
+bool Until(const std::function<bool()>& holds, int milliseconds = 10000) {
+  for (int waited = 0; waited < milliseconds && !holds(); waited += 5)
+    g_usleep(5000);
+  return holds();
+}
+
+// What a call prints on the standard output.
+std::string Printed(const std::function<void()>& call) {
+  fflush(stdout);
+  const fs::path file = fs::temp_directory_path() / ("archive-launch-" + std::to_string(getpid()) + ".out");
+  const int saved = dup(STDOUT_FILENO);
+  const int capture = open(file.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+  dup2(capture, STDOUT_FILENO);
+  close(capture);
+  call();
+  fflush(stdout);
+  dup2(saved, STDOUT_FILENO);
+  close(saved);
+  std::ifstream in(file);
+  std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  fs::remove(file);
+  return text;
+}
+
+int Descriptors() {
+  int count = 0;
+  for (const auto& entry : fs::directory_iterator("/proc/self/fd")) {
+    (void)entry;
+    ++count;
+  }
+  return count;
+}
+
+constexpr guint kProgram = 2, kStitched = 5, kCopy = 6, kMobile = 7;
+
+// A sink as the application parses the structural file's and the configurator completes it.
+NvDsSinkSubBinConfig Sink(NvDsSinkType type, guint id, const std::string& file) {
+  NvDsSinkSubBinConfig sink{};
+  sink.type = type;
+  sink.sink_id = id;
+  sink.encoder_config.codec = NV_DS_ENCODER_H265;
+  sink.encoder_config.container = NV_DS_CONTAINER_MKV;
+  sink.encoder_config.enc_type = NV_DS_ENCODER_TYPE_HW;
+  sink.encoder_config.iframeinterval = 30;
+  sink.encoder_config.output_file_path = const_cast<gchar*>(file.c_str());
+  sink.encoder_config.bitrate_per_pixel_numerator = 295055;
+  sink.encoder_config.bitrate_per_pixel_denominator = 82944;
+  if (type == NV_DS_SINK_ENCODE_PROGRAM_MOBILE_FILE) {
+    sink.encoder_config.codec = NV_DS_ENCODER_H264;
+    sink.encoder_config.bitrate_per_pixel_numerator = 0;
+    sink.encoder_config.bitrate_per_pixel_denominator = 0;
+    sink.encoder_config.bitrate = 24000000;
+    sink.encoder_config.max_output_width = 3840;
+    sink.encoder_config.max_output_height = 2160;
+    sink.encoder_config.iframeinterval = 120;
+    sink.encoder_config.iframeinterval_set = TRUE;
+  }
+  return sink;
+}
+
+// What a launch gives its archives, with a device's encoders made up.
+ArchiveLaunch Launch() {
+  ArchiveLaunch launch;
+  launch.program = {3840, 2160, 60000, 1001};
+  launch.encoders.hevc = ArchiveEncoder{{130, 128, 8192, 4352}, 2048000};
+  launch.encoders.h264 = ArchiveEncoder{{128, 128, 4096, 4096}, 2048000};
+  launch.device = {3, 8, 30 * GST_SECOND, 100 * GST_MSECOND, 32u << 20};
+  launch.pending_events = 16;
+  launch.default_keyframe_interval = 60;
+  launch.audio = AudioBounds{30'000'000'000, 1u << 20, 8192, 96000, 192000};
+  return launch;
+}
+
+// A stand-in for one of the launcher's outputs: reads its branch's element on a thread of its own, says
+// each picture, ends the element at the stream's end.
+class StandIn : public ArchiveOutput {
+ public:
+  StandIn(GstElement* handoff, ArchivePictureTaken taken)
+      : handoff_(GST_ELEMENT(gst_object_ref(handoff))), taken_(std::move(taken)), reader_([this] { Read(); }) {}
+  ~StandIn() override {
+    Cancel();
+    reader_.join();
+    gst_object_unref(handoff_);
+  }
+  absl::Status Finish() override {
+    return absl::OkStatus();
+  }
+  void Cancel() override {
+    hm::program::EndProgramHandoff(handoff_, GST_FLOW_FLUSHING);
+  }
+
+ private:
+  void Read() {
+    uint64_t sequence = 0;
+    for (;;) {
+      GstMiniObject* item = nullptr;
+      const GstFlowReturn flow = hm::program::WaitProgramHandoff(handoff_, &item);
+      if (flow != GST_FLOW_OK) {
+        if (item)
+          gst_mini_object_unref(item);
+        return;
+      }
+      if (!item)
+        continue;
+      if (GST_IS_EVENT(item)) {
+        const bool end = GST_EVENT_TYPE(item) == GST_EVENT_EOS;
+        gst_mini_object_unref(item);
+        if (!end)
+          continue;
+        hm::program::EndProgramHandoff(handoff_, GST_FLOW_EOS);
+        return;
+      }
+      const GstClockTime timestamp = GST_BUFFER_PTS(GST_BUFFER_CAST(item));
+      gst_mini_object_unref(item);
+      taken_(sequence++, timestamp);
+    }
+  }
+  GstElement* const handoff_;
+  const ArchivePictureTaken taken_;
+  std::thread reader_;
+};
+
+// What one opening was handed.
+struct Opened {
+  ArchiveSettings settings;
+  fs::path path;
+  int descriptor = -1;
+  bool created = false;
+  ArchiveDevice device{};
+  ArchiveClock clock{};
+  std::optional<ArchiveSound> sound;
+  std::string handoff;
+};
+
+// The run a test hands an instance, and what the instance asked and said of it.
+struct Run {
+  std::mutex mutex;
+  std::optional<run::FirstPair> first;
+  std::optional<run::Positions> positions;
+  std::optional<run::Recordings> recording;
+  std::vector<Opened> opened;
+  std::vector<GstClockTime> pictures;
+  int ends = 0;
+  // What an opening answers instead of an output.
+  absl::Status refused;
+
+  Run() {
+    run::FirstPair pair{};
+    pair.time = 60'008'904'171;
+    for (GstVideoInfo& camera : pair.cameras) {
+      gst_video_info_set_format(&camera, GST_VIDEO_FORMAT_P010_10LE, 5312, 2988);
+      camera.fps_n = 60000;
+      camera.fps_d = 1001;
+      gst_video_colorimetry_from_string(&camera.colorimetry, "bt709");
+    }
+    first = pair;
+    positions = run::Positions{60 * GST_SECOND, {0.0, 7.0}, 1};
+    recording = run::Recordings{
+        {{{"/games/g/left-1.mp4"}, {"/games/g/right-1.mp4", "/games/g/right-2.mp4"}}},
+        {{{60000, 1001}, {30000, 1001}}}};
+  }
+
+  ArchiveRun Functions() {
+    ArchiveRun functions;
+    functions.first = [this] {
+      std::lock_guard<std::mutex> lock(mutex);
+      return first;
+    };
+    functions.positioned = [this] {
+      std::lock_guard<std::mutex> lock(mutex);
+      return positions;
+    };
+    functions.recording = [this] {
+      std::lock_guard<std::mutex> lock(mutex);
+      return recording;
+    };
+    functions.picture_out = [this](GstClockTime timestamp) {
+      std::lock_guard<std::mutex> lock(mutex);
+      pictures.push_back(timestamp);
+    };
+    functions.end_out = [this] {
+      std::lock_guard<std::mutex> lock(mutex);
+      ++ends;
+    };
+    functions.open_program = [this](
+                                 const ArchiveSettings& settings,
+                                 ArchiveFile file,
+                                 const ArchiveDevice& device,
+                                 const ArchiveClock& clock,
+                                 const std::optional<ArchiveSound>& sound,
+                                 GstElement* handoff,
+                                 ArchivePictureTaken taken) -> absl::StatusOr<std::unique_ptr<ArchiveOutput>> {
+      std::lock_guard<std::mutex> lock(mutex);
+      opened.push_back(
+          {settings, file.path(), file.descriptor(), file.created(), device, clock, sound, GST_OBJECT_NAME(handoff)});
+      if (!refused.ok())
+        return refused;
+      return std::unique_ptr<ArchiveOutput>(new StandIn(handoff, std::move(taken)));
+    };
+    return functions;
+  }
+  size_t Opens() {
+    std::lock_guard<std::mutex> lock(mutex);
+    return opened.size();
+  }
+  size_t Pictures() {
+    std::lock_guard<std::mutex> lock(mutex);
+    return pictures.size();
+  }
+  int Ends() {
+    std::lock_guard<std::mutex> lock(mutex);
+    return ends;
+  }
+};
+
+// One instance's sinks in a pipeline, behind a stand-in for Program's pictures.
+struct Instance {
+  fs::path directory;
+  std::string program_file, copy_file, mobile_file, stitched_file;
+  std::vector<NvDsSinkSubBinConfig> sinks;
+  std::unique_ptr<NvDsSinkBin> bin = std::make_unique<NvDsSinkBin>();
+  Run run;
+  GstElement* pipeline = nullptr;
+  GstElement* source = nullptr;
+  std::mutex said_mutex;
+  std::vector<std::string> errors;
+  bool ended = false;
+
+  explicit Instance(const fs::path& scratch, std::initializer_list<guint> enabled)
+      : directory(scratch),
+        program_file((scratch / "program_8k_output-with-audio.mkv").string()),
+        copy_file((scratch / "program_4k_output-with-audio.mkv").string()),
+        mobile_file((scratch / "program_mobile_output-with-audio.mkv").string()),
+        stitched_file((scratch / "stitched_output-with-audio.mkv").string()),
+        sinks(8) {
+    fs::create_directories(scratch);
+    sinks[0].type = NV_DS_SINK_FAKE;
+    sinks[kProgram] = Sink(NV_DS_SINK_ENCODE_FILE, 2, program_file);
+    sinks[kStitched] = Sink(NV_DS_SINK_ENCODE_STITCHED_FILE, 5, stitched_file);
+    sinks[kCopy] = Sink(NV_DS_SINK_ENCODE_PROGRAM_4K_FILE, 6, copy_file);
+    sinks[kMobile] = Sink(NV_DS_SINK_ENCODE_PROGRAM_MOBILE_FILE, 7, mobile_file);
+    for (const guint place : enabled)
+      sinks[place].enable = TRUE;
+  }
+  ~Instance() {
+    if (pipeline) {
+      gst_element_set_state(pipeline, GST_STATE_NULL);
+      gst_object_unref(pipeline);
+    }
+    ForgetLaunchArchiveSinks();
+  }
+
+  absl::Status Make(const ArchiveLaunch& launch = Launch()) {
+    return MakeLaunchArchiveSinks(sinks.size(), sinks.data(), bin.get(), 0, launch, run.Functions());
+  }
+
+  static GstBusSyncReply Said(GstBus*, GstMessage* message, gpointer data) {
+    auto* self = static_cast<Instance*>(data);
+    std::lock_guard<std::mutex> lock(self->said_mutex);
+    if (GST_MESSAGE_TYPE(message) == GST_MESSAGE_ERROR) {
+      GError* error = nullptr;
+      gst_message_parse_error(message, &error, nullptr);
+      self->errors.push_back(error->message);
+      g_error_free(error);
+    } else if (GST_MESSAGE_TYPE(message) == GST_MESSAGE_EOS) {
+      self->ended = true;
+    }
+    return GST_BUS_PASS;
+  }
+
+  void Start() {
+    pipeline = gst_pipeline_new(nullptr);
+    source = gst_element_factory_make("appsrc", nullptr);
+    GstCaps* caps =
+        gst_caps_from_string("video/x-raw(memory:NVMM),format=RGBA,width=16,height=16,framerate=60000/1001");
+    g_object_set(source, "caps", caps, "format", GST_FORMAT_TIME, nullptr);
+    gst_caps_unref(caps);
+    gst_bin_add_many(GST_BIN(pipeline), source, bin->bin, nullptr);
+    gst_element_link(source, bin->bin);
+    GstBus* bus = gst_element_get_bus(pipeline);
+    gst_bus_set_sync_handler(bus, Said, this, nullptr);
+    gst_object_unref(bus);
+    gst_element_set_state(pipeline, GST_STATE_PLAYING);
+  }
+  void Push(int picture) {
+    GstBuffer* buffer = gst_buffer_new_allocate(nullptr, 16 * 16 * 4, nullptr);
+    GST_BUFFER_PTS(buffer) = gst_util_uint64_scale(picture, GST_SECOND * 1001, 60000);
+    gst_app_src_push_buffer(GST_APP_SRC(source), buffer);
+  }
+  std::vector<std::string> Errors() {
+    std::lock_guard<std::mutex> lock(said_mutex);
+    return errors;
+  }
+  bool Ended() {
+    std::lock_guard<std::mutex> lock(said_mutex);
+    return ended;
+  }
+};
+
+NvDsHmAudioConfig Block(guint camera) {
+  NvDsHmAudioConfig block{};
+  block.enable = TRUE;
+  block.src = SRC_SOURCE_BIN;
+  block.source_id = camera;
+  block.dest = DEST_SINK;
+  block.sink_id = -1;
+  return block;
+}
+
+struct stat Stat(const fs::path& path) {
+  struct stat status{};
+  Expect(::stat(path.c_str(), &status) == 0, "the file " + path.string() + " is there");
+  return status;
+}
+
+// What the shipped document gives a launch.
+void TestTheDocument(const char* baseline) {
+  const YAML::Node document = YAML::LoadFile(baseline);
+  const YAML::Node amd = document["runtime"]["amd"];
+  const auto launch = ReadArchiveLaunch(document);
+  Expect(launch.ok(), "the shipped document reads: " + launch.status().ToString());
+  if (!launch.ok())
+    return;
+  Expect(launch->device.device == amd["gpu_id"].as<int>(), "the device is runtime.amd.gpu_id");
+  Expect(
+      launch->device.pool_frames == amd["output_pool_frames"].as<unsigned>() && launch->device.pool_frames > 0,
+      "an encoder's surfaces are runtime.amd.output_pool_frames");
+  Expect(
+      launch->device.operation_timeout == amd["operation_timeout_ms"].as<uint64_t>() * GST_MSECOND &&
+          launch->device.cancellation_poll == amd["cancellation_poll_ms"].as<uint64_t>() * GST_MSECOND,
+      "the deadlines are runtime.amd's");
+  Expect(
+      launch->device.maximum_encoded_packet_bytes == amd["maximum_encoded_packet_bytes"].as<size_t>(),
+      "the largest packet is runtime.amd's");
+  Expect(
+      launch->pending_events == 8 + amd["reader_queue_frames"].as<unsigned>(),
+      "a branch's element keeps the launcher's count of events");
+  Expect(
+      launch->default_keyframe_interval == amd["output"]["keyframe_interval"].as<unsigned>(),
+      "the default keyframe interval is runtime.amd.output's");
+  Expect(
+      launch->audio.ok() && launch->audio->bitrate == amd["audio"]["bitrate"].as<int>(),
+      "the audio's bounds are runtime.amd.audio's: " + launch->audio.status().ToString());
+  Expect(launch->program.width == 0 && !launch->encoders.hevc, "Program's picture and the encoders are the caller's");
+
+  // A document that lacks what an archive cannot do without reads as no launch; one that lacks only the
+  // audio's bounds reads, and says so where an instance asks for sound.
+  YAML::Node none = YAML::Clone(document);
+  none["runtime"].remove("amd");
+  Expect(!ReadArchiveLaunch(none).ok(), "no runtime.amd, no launch");
+  YAML::Node interval = YAML::Clone(document);
+  interval["runtime"]["amd"]["output"].remove("keyframe_interval");
+  Expect(!ReadArchiveLaunch(interval).ok(), "no default keyframe interval, no launch");
+  YAML::Node silent = YAML::Clone(document);
+  silent["runtime"]["amd"]["audio"].remove("bitrate");
+  const auto unread = ReadArchiveLaunch(silent);
+  Expect(
+      unread.ok() && !unread->audio.ok() &&
+          unread->audio.status().message() ==
+              "Invalid Program audio configuration: Missing audio bound: runtime.amd.audio.bitrate",
+      "bounds that cannot be read are kept with why: " +
+          (unread.ok() ? unread->audio.status() : unread.status()).ToString());
+}
+
+// The three Program archives, with a camera's sound.
+void TestThreeArchives(const fs::path& scratch) {
+  Instance instance(scratch / "three", {kProgram, kCopy, kMobile});
+  // The 4K copy's file is reserved, as a supervised run's is.
+  {
+    const int reserved = open(instance.copy_file.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0640);
+    Expect(reserved >= 0, "the test reserves a file");
+    close(reserved);
+  }
+  const auto reserved = Stat(instance.copy_file);
+  Expect(
+      HasArchiveSink(instance.sinks.size(), instance.sinks.data(), 0) &&
+          !HasArchiveSink(instance.sinks.size(), instance.sinks.data(), 1) &&
+          !HasArchiveSink(1, instance.sinks.data(), 0) && !HasArchiveSink(8, nullptr, 0),
+      "an instance has archives where a sink of its source is one");
+  Expect(!HasLaunchArchiveSinks(instance.bin.get()), "before it is made, nothing is kept of it");
+  absl::Status made;
+  const std::string said = Printed([&] { made = instance.Make(); });
+  Expect(made.ok(), "the sinks are made: " + made.ToString());
+  if (!made.ok())
+    return;
+  Expect(
+      said ==
+          "HSTREAM_AMD_ARCHIVE sink=2 width=3840 height=2160 bitrate-kbps=29506\n"
+          "HSTREAM_AMD_ARCHIVE sink=6 width=3840 height=2160 bitrate-kbps=29506\n"
+          "HSTREAM_AMD_ARCHIVE sink=7 width=3840 height=2160 bitrate-kbps=24000\n",
+      "each archive is said as the launcher says it, in the configuration's order: " + said);
+  Expect(
+      instance.bin->bin && std::string(GST_OBJECT_NAME(instance.bin->bin)) == "sink_bin" &&
+          instance.bin->sub_bins[kProgram].sink && instance.bin->sub_bins[kCopy].sink &&
+          instance.bin->sub_bins[kMobile].sink && !instance.bin->sub_bins[kStitched].sink,
+      "the bin is the archives'");
+  Expect(HasLaunchArchiveSinks(instance.bin.get()), "and the instance is kept");
+  const auto program = Stat(instance.program_file), mobile = Stat(instance.mobile_file);
+  Expect(
+      program.st_size == 0 && (program.st_mode & 0777) == 0600 && mobile.st_size == 0,
+      "a file that was not there is made, empty, its owner's alone");
+  Expect(
+      Stat(instance.copy_file).st_ino == reserved.st_ino && (Stat(instance.copy_file).st_mode & 0777) == 0640,
+      "a reserved file is left where it is");
+  Expect(instance.run.Opens() == 0, "no output is opened before a picture");
+
+  // The audio: the right camera's track, once.
+  Expect(RouteLaunchAudio(Block(1), instance.bin.get()).ok(), "the audio is routed");
+  const auto second = RouteLaunchAudio(Block(0), instance.bin.get());
+  Expect(
+      absl::IsUnimplemented(second) &&
+          second.message() == UnsupportedText("create_hmaudio_bin", "more than one enabled audio block"),
+      "a second block is refused by name: " + second.ToString());
+  auto from_file = Block(1);
+  from_file.src = SRC_FILE;
+  const auto file_source = RouteLaunchAudio(from_file, instance.bin.get());
+  Expect(absl::IsUnimplemented(file_source), "a block that reads a file is refused by name: " + file_source.ToString());
+  const auto other = std::make_unique<NvDsSinkBin>();
+  Expect(absl::IsInvalidArgument(RouteLaunchAudio(Block(1), other.get())), "sinks that hold no archive take no route");
+
+  instance.Start();
+  instance.Push(0);
+  Expect(Until([&] { return instance.run.Opens() == 3; }), "the first picture opens the three outputs");
+  {
+    std::lock_guard<std::mutex> lock(instance.run.mutex);
+    const auto& opened = instance.run.opened;
+    Expect(
+        opened.size() == 3 && opened[0].settings.route == ArchiveRoute::kProgram &&
+            opened[1].settings.route == ArchiveRoute::kProgram4K &&
+            opened[2].settings.route == ArchiveRoute::kProgramMobile,
+        "in the order of the configuration");
+    if (opened.size() == 3) {
+      Expect(
+          opened[0].handoff == "sink_sub_bin_sink2" && opened[1].handoff == "sink_sub_bin_sink6" &&
+              opened[2].handoff == "sink_sub_bin_sink7",
+          "each with the element of its branch");
+      Expect(
+          opened[0].path == instance.program_file && opened[1].path == instance.copy_file &&
+              opened[2].path == instance.mobile_file && opened[0].descriptor >= 0 && opened[0].created &&
+              !opened[1].created && opened[2].created,
+          "each with its file, open, and whether this launch made it");
+      Expect(
+          opened[0].settings.hevc && opened[0].settings.width == 3840 && opened[0].settings.height == 2160 &&
+              opened[0].settings.bitrate_kbps == 29506 && opened[0].settings.keyframe_interval == 60 &&
+              opened[0].settings.sink_id == 2 && !opened[2].settings.hevc && opened[2].settings.bitrate_kbps == 24000 &&
+              opened[2].settings.keyframe_interval == 120 && opened[2].settings.sink_id == 7,
+          "each with its settings");
+      for (const Opened& one : opened) {
+        Expect(
+            one.device.device == 3 && one.device.pool_frames == 8 && one.device.operation_timeout == 30 * GST_SECOND &&
+                one.device.cancellation_poll == 100 * GST_MSECOND &&
+                one.device.maximum_encoded_packet_bytes == 32u << 20,
+            "the launch's device and bounds");
+        GstVideoColorimetry cameras{};
+        gst_video_colorimetry_from_string(&cameras, "bt709");
+        Expect(
+            one.clock.rate_n == 60000 && one.clock.rate_d == 1001 && one.clock.first_pair == 60'008'904'171 &&
+                gst_video_colorimetry_is_equal(&one.clock.colorimetry, &cameras),
+            "the pair clock's rate, the cameras' colorimetry and the first pair's time");
+        // Seven frames of the right camera, at its own 30000/1001: 233,566,667 ns to the nearest.
+        Expect(
+            one.sound && one.sound->chapters == std::vector<fs::path>{"/games/g/right-1.mp4", "/games/g/right-2.mp4"} &&
+                one.sound->source_offset == 233'566'667 && one.sound->bounds.bitrate == 192000 &&
+                one.sound->bounds.queue_samples == 96000,
+            "the selected camera's chapters, where its track begins, and the audio's bounds: " +
+                (one.sound ? std::to_string(one.sound->source_offset) : std::string("no sound")));
+      }
+    }
+  }
+  // A pair is said to the run once every output has taken it, and the end once every output is whole.
+  for (int picture = 1; picture < 4; ++picture)
+    instance.Push(picture);
+  Expect(Until([&] { return instance.run.Pictures() == 4; }), "four pairs are said to the run");
+  {
+    std::lock_guard<std::mutex> lock(instance.run.mutex);
+    Expect(
+        instance.run.pictures.size() == 4 && instance.run.pictures[0] == 0 &&
+            instance.run.pictures[3] == gst_util_uint64_scale(3, GST_SECOND * 1001, 60000),
+        "each with its picture's timestamp");
+  }
+  gst_app_src_end_of_stream(GST_APP_SRC(instance.source));
+  Expect(Until([&] { return instance.Ended(); }), "the stream ends");
+  Expect(instance.run.Ends() == 1 && instance.Errors().empty(), "and the end is said to the run, once");
+  gst_element_set_state(instance.pipeline, GST_STATE_NULL);
+  ForgetLaunchArchiveSinks();
+  Expect(!HasLaunchArchiveSinks(instance.bin.get()), "destroyed sinks are forgotten");
+  Expect(absl::IsInvalidArgument(RouteLaunchAudio(Block(1), instance.bin.get())), "and take no route");
+}
+
+// Without an audio block the archives carry no sound; a launch that gave no positions starts the track at
+// the first pair.
+void TestTheSound(const fs::path& scratch) {
+  {
+    Instance instance(scratch / "silent", {kCopy});
+    Expect(instance.Make().ok(), "an instance without an audio block is made");
+    instance.Start();
+    instance.Push(0);
+    Expect(Until([&] { return instance.run.Opens() == 1; }), "its output opens");
+    std::lock_guard<std::mutex> lock(instance.run.mutex);
+    Expect(instance.run.opened.size() == 1 && !instance.run.opened[0].sound, "with no sound");
+  }
+  {
+    Instance instance(scratch / "unpositioned", {kCopy});
+    instance.run.positions.reset();
+    Expect(
+        instance.Make().ok() && RouteLaunchAudio(Block(0), instance.bin.get()).ok(), "an instance with sound is made");
+    instance.Start();
+    instance.Push(0);
+    Expect(Until([&] { return instance.run.Opens() == 1; }), "its output opens");
+    std::lock_guard<std::mutex> lock(instance.run.mutex);
+    Expect(
+        instance.run.opened.size() == 1 && instance.run.opened[0].sound &&
+            instance.run.opened[0].sound->source_offset == 0 &&
+            instance.run.opened[0].sound->chapters == std::vector<fs::path>{"/games/g/left-1.mp4"},
+        "the left camera's track from its beginning");
+  }
+  {
+    // Bounds that could not be read are said where an instance asks for sound, and only there.
+    ArchiveLaunch launch = Launch();
+    launch.audio = absl::InvalidArgumentError("Invalid Program audio configuration: Missing audio bound: x");
+    Instance instance(scratch / "unbounded", {kCopy});
+    Expect(instance.Make(launch).ok(), "an instance whose audio bounds do not read is made");
+    const auto routed = RouteLaunchAudio(Block(0), instance.bin.get());
+    Expect(
+        absl::IsInvalidArgument(routed) &&
+            routed.message() == "Invalid Program audio configuration: Missing audio bound: x",
+        "and its audio is refused with why: " + routed.ToString());
+  }
+}
+
+// What the first picture can find wrong: an error on the bus that names it.
+void TestTheFirstPicture(const fs::path& scratch) {
+  const auto refused = [&](const char* name, const std::function<void(Instance&)>& change, const std::string& words) {
+    Instance instance(scratch / name, {kProgram, kCopy});
+    Expect(instance.Make().ok() && RouteLaunchAudio(Block(1), instance.bin.get()).ok(), std::string(name) + ": made");
+    change(instance);
+    instance.Start();
+    instance.Push(0);
+    Expect(Until([&] { return !instance.Errors().empty(); }), std::string(name) + ": an error is said");
+    const auto errors = instance.Errors();
+    Expect(
+        errors.size() == 1 && errors[0] == "An archive's output could not be opened: " + words,
+        std::string(name) + ": " + (errors.empty() ? std::string("nothing") : errors[0]));
+  };
+  refused(
+      "no-first-pair",
+      [](Instance& instance) { instance.run.first.reset(); },
+      "The run's first pair is not known at its first picture");
+  refused(
+      "two-colorimetries",
+      [](Instance& instance) {
+        gst_video_colorimetry_from_string(&instance.run.first->cameras[1].colorimetry, "bt2020");
+      },
+      "Camera colorimetry differs");
+  refused(
+      "no-recording",
+      [](Instance& instance) { instance.run.recording.reset(); },
+      "The run's record has no recording of camera 1, whose sound the archives carry");
+  refused(
+      "no-chapters",
+      [](Instance& instance) { instance.run.recording->chapters[1].clear(); },
+      "The run's record has no recording of camera 1, whose sound the archives carry");
+  refused(
+      "another-camera",
+      [](Instance& instance) { instance.run.positions->audio_source = 0; },
+      "The audio block names camera 1 and the sources were started for camera 0's sound");
+  refused(
+      "an-offset-past-the-clock",
+      [](Instance& instance) { instance.run.positions->frame_offsets[1] = 1e30; },
+      "Audio camera start exceeds the supported clock");
+  refused(
+      "an-output-that-cannot-be-made",
+      [](Instance& instance) { instance.run.refused = absl::UnavailableError("the device said no"); },
+      "the device said no");
+}
+
+// What is refused before anything is made: nothing is said, the bin is as it was, and no file is left that
+// the launch made.
+void TestRefused(const fs::path& scratch) {
+  const auto refused = [&](const char* name,
+                           std::initializer_list<guint> enabled,
+                           const std::function<void(Instance&)>& change,
+                           const std::function<bool(const absl::Status&)>& expected) {
+    Instance instance(scratch / name, enabled);
+    change(instance);
+    const int before = Descriptors();
+    absl::Status made;
+    const std::string said = Printed([&] { made = instance.Make(); });
+    Expect(expected(made), std::string(name) + ": " + made.ToString());
+    Expect(said.empty(), std::string(name) + ": nothing is said: " + said);
+    Expect(
+        !instance.bin->bin && !instance.bin->queue && !instance.bin->tee && instance.bin->num_bins == 0 &&
+            !HasLaunchArchiveSinks(instance.bin.get()),
+        std::string(name) + ": the bin is as it was");
+    Expect(Descriptors() == before, std::string(name) + ": no file is left open");
+    Expect(
+        !fs::exists(instance.program_file) && !fs::exists(instance.mobile_file) && !fs::exists(instance.stitched_file),
+        std::string(name) + ": no file is left that the launch made");
+  };
+  const auto unsupported = [](const char* what) {
+    return [what](const absl::Status& status) {
+      return absl::IsUnimplemented(status) && status.message() == UnsupportedText("create_sink_bin", what);
+    };
+  };
+  refused("stitched", {kProgram, kStitched}, [](Instance&) {}, unsupported("the stitched archive"));
+  refused("stitched-alone", {kStitched}, [](Instance&) {}, unsupported("the stitched archive"));
+  refused(
+      "a-software-encoder",
+      {kProgram, kMobile},
+      [](Instance& instance) { instance.sinks[kProgram].encoder_config.enc_type = NV_DS_ENCODER_TYPE_SW; },
+      unsupported("an archive from a software encoder (enc-type)"));
+  refused(
+      "another-sink",
+      {kProgram, kMobile},
+      [](Instance& instance) { instance.sinks[0].enable = TRUE; },
+      unsupported("a sink of type 1"));
+  // A file that holds something: the archive before it had its file made, and that one goes again; the
+  // file that held something stays as it was.
+  {
+    Instance instance(scratch / "a-file-that-holds-something", {kProgram, kCopy, kMobile});
+    std::ofstream(instance.copy_file) << "an archive";
+    const int before = Descriptors();
+    absl::Status made;
+    const std::string said = Printed([&] { made = instance.Make(); });
+    Expect(
+        absl::IsFailedPrecondition(made) &&
+            made.message() ==
+                "The archive's file " + instance.copy_file +
+                    " is not an empty file: an archive is written into the file as it is named, and over nothing",
+        "a file that holds something is refused: " + made.ToString());
+    Expect(said.empty() && !instance.bin->bin && Descriptors() == before, "with nothing said, made or left open");
+    Expect(!fs::exists(instance.program_file) && !fs::exists(instance.mobile_file), "the file the launch made is gone");
+    Expect(fs::file_size(instance.copy_file) == 10, "and the file that held something is as it was");
+  }
+  // A reserved file of a launch that is refused stays: the launch did not make it.
+  {
+    Instance instance(scratch / "a-reserved-file", {kProgram, kStitched});
+    std::ofstream(instance.program_file).close();
+    Expect(!instance.Make().ok() && fs::exists(instance.program_file), "a file the launch found stays where it is");
+  }
+  // A run that cannot open an output is no run to make sinks for.
+  {
+    Instance instance(scratch / "no-run", {kProgram});
+    const absl::Status made = MakeLaunchArchiveSinks(
+        instance.sinks.size(), instance.sinks.data(), instance.bin.get(), 0, Launch(), ArchiveRun{});
+    Expect(absl::IsInvalidArgument(made) && !fs::exists(instance.program_file), "no run: " + made.ToString());
+    Expect(
+        absl::IsInvalidArgument(
+            MakeLaunchArchiveSinks(8, nullptr, instance.bin.get(), 0, Launch(), instance.run.Functions())) &&
+            absl::IsInvalidArgument(
+                MakeLaunchArchiveSinks(8, instance.sinks.data(), nullptr, 0, Launch(), instance.run.Functions())),
+        "no configuration, no place");
+  }
+}
+
+// Sinks that are destroyed before a picture came: the files are closed as they are, and stay.
+void TestForgotten(const fs::path& scratch) {
+  Instance instance(scratch / "forgotten", {kProgram, kCopy});
+  const int before = Descriptors();
+  Expect(instance.Make().ok(), "the sinks are made");
+  Expect(Descriptors() == before + 2, "two files are open");
+  ForgetLaunchArchiveSinks();
+  Expect(Descriptors() == before, "forgotten, they are closed");
+  Expect(
+      fs::exists(instance.program_file) && fs::file_size(instance.program_file) == 0 && fs::exists(instance.copy_file),
+      "and stay, empty: nothing was written");
+  // Its bin still stands, and a picture that comes finds no archive waiting.
+  instance.Start();
+  instance.Push(0);
+  Expect(Until([&] { return !instance.Errors().empty(); }), "a picture after that is an error");
+  const auto errors = instance.Errors();
+  Expect(
+      !errors.empty() &&
+          errors[0] == "An archive's output could not be opened: No archive waits for the sink at place 2",
+      "which says what is missing: " + (errors.empty() ? std::string("nothing") : errors[0]));
+}
+} // namespace
+
+int main(int argc, char** argv) {
+  gst_init(&argc, &argv);
+  // A GLib critical is a fault of what is tested, said here or by GStreamer on its behalf: it ends the
+  // test at once, with its words.
+  g_log_set_always_fatal(static_cast<GLogLevelFlags>(G_LOG_FATAL_MASK | G_LOG_LEVEL_CRITICAL));
+  if (argc != 2) {
+    std::cerr << "usage: ArchiveLaunchTest BASELINE" << std::endl;
+    return 2;
+  }
+  const char* tmp = std::getenv("TEST_TMPDIR");
+  const fs::path scratch = fs::path(tmp ? tmp : "/tmp") / ("archive-launch-" + std::to_string(getpid()));
+  fs::remove_all(scratch);
+  TestTheDocument(argv[1]);
+  TestThreeArchives(scratch);
+  TestTheSound(scratch);
+  TestTheFirstPicture(scratch);
+  TestRefused(scratch);
+  TestForgotten(scratch);
+  fs::remove_all(scratch);
+  std::cout << checks << " checks, " << failures << " failed" << std::endl;
+  return failures ? 1 : 0;
+}

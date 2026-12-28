@@ -1,0 +1,110 @@
+#pragma once
+
+#include <gst/gst.h>
+
+#include <functional>
+#include <memory>
+#include <optional>
+
+#include "absl/status/statusor.h"
+#include "hstream/src/apps/apps-common/deepstream_dsfieldmask.h"
+#include "hstream/src/apps/apps-common/deepstream_sinks.h"
+#include "src/apps/hstream-cli/amd_sides/ArchiveOutputs.h"
+#include "src/apps/hstream-cli/amd_sides/ArchiveSettings.h"
+#include "src/apps/hstream-cli/amd_sides/ArchiveSinks.h"
+#include "src/apps/hstream-cli/amd_sides/AudioRoute.h"
+#include "src/apps/hstream-cli/amd_sides/RunRecord.h"
+#include "yaml-cpp/yaml.h"
+
+// The archives of one instance of the one application on AMD, from the launch to the outputs: what the
+// sinks' seam makes of a configuration that enables archives, in the order the application asks for it.
+//
+// When the application makes the instance's sinks (create_sink_bin), each Program archive's settings are
+// made from the application's parse of its sink (ArchiveSettings.h), said as the AMD launcher says them
+// (`HSTREAM_AMD_ARCHIVE`), and its file is opened where the application named it (ArchiveOutputs.h): what
+// can turn a launch down is asked before anything flows. Then the bin is made (ArchiveSinks.h).
+// When the application makes the instance's audio (create_hmaudio_bin, which comes after the sinks),
+// nothing goes into the graph: the camera whose sound the archives carry is kept (AudioRoute.h).
+// At the run's first picture each output is opened from the run's record (RunRecord.h): the cameras'
+// colorimetry and the first pair's time, which nothing knows before the cameras are read, and, for an
+// instance with sound, the selected camera's chapters and where its track begins.
+// When the sinks are destroyed (destroy_sink_bin) what was kept is forgotten.
+// docs/gpu-backend-one-application-plan.md, unit 26.
+namespace hm::application::amd {
+
+// What a launch gives every archive of an instance. The seam's function reads it: Program's picture from
+// the stage's context, the encoders from the launch's device, the rest from the resolved document.
+struct ArchiveLaunch {
+  // Program's picture as the cropper makes it, at the pair clock's rate.
+  ArchiveSource program{};
+  // What the device's encoders take.
+  ArchiveEncoders encoders;
+  // `runtime.amd`: the device, the surfaces an encoder may hold, the outputs' deadlines and the largest
+  // encoded packet.
+  ArchiveDevice device{};
+  // How many serialized events a branch's element keeps for its output: the AMD launcher's count.
+  guint pending_events = 0;
+  // `runtime.amd.output.keyframe_interval`, for an archive no layer gave an interval.
+  unsigned default_keyframe_interval = 0;
+  // `runtime.amd.audio`, or why it cannot be read: said only by an instance with sound.
+  absl::StatusOr<AudioBounds> audio = absl::FailedPreconditionError("The audio's bounds were not read");
+};
+
+// The document's part of a launch: `runtime.amd`'s device and bounds, the default keyframe interval, the
+// audio's bounds. The caller adds Program's picture and the encoders.
+absl::StatusOr<ArchiveLaunch> ReadArchiveLaunch(const YAML::Node& document);
+
+// What the instance asks of the run and of the launcher's outputs. The application's are TheArchiveRun();
+// a test hands its own.
+struct ArchiveRun {
+  // RunRecord.h's, each asked at the first picture.
+  std::function<std::optional<run::FirstPair>()> first;
+  std::function<std::optional<run::Positions>()> positioned;
+  std::function<std::optional<run::Recordings>()> recording;
+  // A pair is out, with the timestamp of the picture that made it whole; the stream's end is out.
+  std::function<void(GstClockTime timestamp)> picture_out;
+  std::function<void()> end_out;
+  // Opens one Program archive's output (OpenProgramArchive).
+  std::function<absl::StatusOr<std::unique_ptr<ArchiveOutput>>(
+      const ArchiveSettings& settings,
+      ArchiveFile file,
+      const ArchiveDevice& device,
+      const ArchiveClock& clock,
+      const std::optional<ArchiveSound>& sound,
+      GstElement* handoff,
+      ArchivePictureTaken taken)>
+      open_program;
+};
+ArchiveRun TheArchiveRun();
+
+// Whether the configuration enables an archive for source `index`: such an instance's sinks are made here,
+// and any other instance's are not.
+bool HasArchiveSink(guint count, const NvDsSinkSubBinConfig* configs, guint index);
+
+// The sinks of an instance with archives, as create_sink_bin is asked for them. Each Program archive's
+// settings are said on the standard output, one `HSTREAM_AMD_ARCHIVE` line an archive in the order of the
+// configuration, and its file is opened. Nothing is made, said or opened where anything is refused: a file
+// this call made is removed again, and a file it found is left as it was.
+//
+// Refused by name: what ArchiveSettings.h and ArchiveSinks.h refuse, and the stitched archive.
+absl::Status MakeLaunchArchiveSinks(
+    guint count,
+    NvDsSinkSubBinConfig* configs,
+    NvDsSinkBin* bin,
+    guint index,
+    const ArchiveLaunch& launch,
+    ArchiveRun run);
+
+// Whether `sinks` is an instance this side made archives for.
+bool HasLaunchArchiveSinks(const NvDsSinkBin* sinks);
+
+// One enabled audio block of an instance with archives, as create_hmaudio_bin is asked for it: the camera
+// whose sound the instance's archives carry is kept, and nothing is put into a graph. Refused by name what
+// AudioRoute.h refuses, a second block for the instance, and bounds that cannot be read.
+absl::Status RouteLaunchAudio(const NvDsHmAudioConfig& block, const NvDsSinkBin* sinks);
+
+// The sinks are destroyed: every instance is forgotten. A file no output took is closed as it is. The
+// outputs themselves are the bins' and go with them.
+void ForgetLaunchArchiveSinks();
+
+} // namespace hm::application::amd
