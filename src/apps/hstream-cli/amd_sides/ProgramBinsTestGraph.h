@@ -68,31 +68,36 @@ inline bool WriteMappingTiff(const fs::path& path, uint32_t width, uint32_t heig
 }
 
 // A game whose saved state the saved-mask reader takes: the files of a stitching calibration of two
-// cameras of 32 by 64, and a rink mask published for it. The recipe is the reader's own test's
-// (gst-fieldmask/DsFieldMaskLoadExistingMaskTest.cpp).
-inline absl::StatusOr<Game> MakeGame(const fs::path& directory) {
+// cameras, each half the panorama's width, and a rink mask published for it. The recipe is the reader's
+// own test's (gst-fieldmask/DsFieldMaskLoadExistingMaskTest.cpp). The panorama is 64 by 64 with the ice
+// above unless a test names its own.
+inline absl::StatusOr<Game> MakeGame(
+    const fs::path& directory,
+    int width = kWidth,
+    int height = kHeight,
+    const cv::Rect& ice = kIce) {
   Game game;
   game.directory = directory;
   const fs::path state = directory / "_hockeymon";
   fs::create_directories(state);
   for (const char* name : {"hm_project.pto", "autooptimiser_out.pto"})
     std::ofstream(state / name) << "generation-test-artifact\n";
-  if (!WriteMappingTiff(state / "mapping_0000.tif", kWidth / 2, kHeight, 0.0f) ||
-      !WriteMappingTiff(state / "mapping_0001.tif", kWidth / 2, kHeight, kWidth / 2.0f))
+  if (!WriteMappingTiff(state / "mapping_0000.tif", width / 2, height, 0.0f) ||
+      !WriteMappingTiff(state / "mapping_0001.tif", width / 2, height, width / 2.0f))
     return absl::InternalError("Cannot write the test game's mapping files");
   for (const char* name : {"mapping_0000_x.tif", "mapping_0000_y.tif", "mapping_0001_x.tif", "mapping_0001_y.tif"})
-    cv::imwrite((state / name).string(), cv::Mat(kHeight, kWidth / 2, CV_32FC1, cv::Scalar(0.0f)));
-  cv::Mat seam(kHeight, kWidth, CV_8UC1, cv::Scalar(0));
-  seam.colRange(kWidth / 2, seam.cols).setTo(255);
+    cv::imwrite((state / name).string(), cv::Mat(height, width / 2, CV_32FC1, cv::Scalar(0.0f)));
+  cv::Mat seam(height, width, CV_8UC1, cv::Scalar(0));
+  seam.colRange(width / 2, seam.cols).setTo(255);
   cv::imwrite((state / "seam_file.png").string(), seam);
   // A mask with no sampled-frame record is the automatic selection's.
   std::ofstream(state / "config.yaml") << "stitching:\n  rink_mask_frame_time: auto\n";
-  cv::Mat mask(kHeight, kWidth, CV_8UC1, cv::Scalar(0));
-  mask(kIce).setTo(255);
+  cv::Mat mask(height, width, CV_8UC1, cv::Scalar(0));
+  mask(ice).setTo(255);
   hm::stitching::RinkProfile profile;
   profile.masks = {mask};
-  profile.centroid = {kWidth / 2.0, kHeight / 2.0};
-  profile.combined_bbox = {0.0, 0.0, double(kWidth), double(kHeight)};
+  profile.centroid = {width / 2.0, height / 2.0};
+  profile.combined_bbox = {0.0, 0.0, double(width), double(height)};
   if (const absl::Status saved = hm::stitching::save_rink_profile(directory.string(), profile); !saved.ok())
     return saved;
   auto lock = hm::stitching::HuginProject::RecoverAndLock(directory);
@@ -140,6 +145,8 @@ inline GstCaps* PanoramaCaps() {
 inline NvDsFrameMeta* AddFrame(const Game& game, unsigned number, GstBuffer* buffer) {
   GST_BUFFER_PTS(buffer) = gst_util_uint64_scale(number, GST_SECOND, 30);
   NvDsBatchMeta* batch = nvds_create_batch_meta(1);
+  // What a copy of the batch is made for: a stage that makes a buffer of its own copies the batch.
+  batch->max_frames_in_batch = 1;
   NvDsFrameMeta* frame = nvds_acquire_frame_meta_from_pool(batch);
   frame->base_meta.batch_meta = batch;
   frame->batch_id = frame->pad_index = 0;

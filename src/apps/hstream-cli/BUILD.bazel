@@ -857,6 +857,36 @@ cc_test(
     ] + HSTREAM_CLI_ONE_DEPS,
 )
 
+# The application's play tracker bin and Program cropper bin on a device, built by the application's own
+# builders and linked as it links them: the converter the cropper's bin always has before its cropper
+# hands the play tracker's frames on as they are. Run it on AMD hardware: `bazelisk test --config=opt
+# --config=rocm //src/apps/hstream-cli:amd_cropper_bin_graph_test`.
+cc_test(
+    name = "amd_cropper_bin_graph_test",
+    srcs = [
+        "amd_sides/CropperBinGraphTest.cpp",
+        "amd_sides/ProgramBinsTestGraph.h",
+        "deepstream_app_config_parser_yaml.cpp",
+    ] + HSTREAM_AMD_SIDES_TEST_SRCS,
+    args = ["$(location //configs:play_tracker_config.yaml)"],
+    copts = HSTREAM_CLI_COPTS,
+    data = [
+        "//configs:baseline.yaml",
+        "//configs:play_tracker_config.yaml",
+        "//src/gst-plugins/gst-dsxvideoconvert/hip:libgstdsxvideoconvert.so",
+        "//src/gst-plugins/gst-videoprep:libgsthstreamvideoprep.so",
+    ],
+    linkopts = ["-ltiff"],
+    tags = ["manual", "gpu", "amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = [
+        ":amd_sides",
+        ":player_frame_scan",
+        "//src/libs/gpu:runtime",
+        "//src/libs/program:amd_graph_plugins",
+    ] + HSTREAM_CLI_ONE_DEPS,
+)
+
 # Two recordings of one game compared by their camera rectangles, to the bit: how the one application is
 # held to the AMD launcher (the script is run by hand on two telemetry databases). The test makes its
 # recordings with the repository's schema.
