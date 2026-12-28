@@ -907,11 +907,19 @@ class LetterboxRenderHost : public QWidget {
 
   void setFocused(bool focused) {
     focus_button_->setIcon(action_icon(focused ? ActionIcon::Restore : ActionIcon::Expand));
-    focus_button_->setAccessibleName(focused ? "Restore HStream controls" : "Focus video");
-    set_control_help(
-        focus_button_,
-        focused ? "Restore the normal HStream layout and controls."
-                : "Expand this video preview to fill the application while keeping video on the GPU.");
+    // The browser's preview buttons carry these words too (the generated contract), so they say nothing
+    // that is true of this window alone. While the window is focused the button says how to get the
+    // controls back; otherwise it keeps the help it had, which the window's help table words for each
+    // preview.
+    focus_button_->setAccessibleName(focused ? "Restore controls" : "Focus video");
+    if (focused) {
+      if (!focused_)
+        unfocused_help_ = focus_button_->toolTip();
+      set_control_help(focus_button_, "Restore the normal layout and controls.");
+    } else if (focused_) {
+      set_control_help(focus_button_, unfocused_help_);
+    }
+    focused_ = focused;
     focus_button_->raise();
   }
 
@@ -995,6 +1003,8 @@ class LetterboxRenderHost : public QWidget {
   QPushButton* focus_button_{nullptr};
   std::function<void()> focus_toggle_callback_;
   bool focus_available_{false};
+  bool focused_{false};
+  QString unfocused_help_;
 };
 
 // A splitter pane reserves its children's minimum heights, which is how the

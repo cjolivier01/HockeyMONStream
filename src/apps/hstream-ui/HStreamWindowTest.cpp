@@ -9738,8 +9738,8 @@ bool test_pipeline_buttons(HStreamWindow* window) {
           !top_bar->isVisible() && !setup_row->isVisible() && !log_panel->isVisible() &&
               !preview_tabs->tabBar()->isVisible() && !program_controls->isVisible() && program_host->isVisible() &&
               !preview_status->isVisible() && playback_progress->isVisible() && !window->isFullScreen() &&
-              program_focus->toolTip().contains("Restore the normal HStream layout") &&
-              program_focus->accessibleName() == "Restore HStream controls",
+              program_focus->toolTip() == "Restore the normal layout and controls." &&
+              program_focus->accessibleName() == "Restore controls",
           "A real double-click on a ready GPU preview should focus it across the HStream app area")) {
     return false;
   }
@@ -9851,8 +9851,10 @@ bool test_pipeline_buttons(HStreamWindow* window) {
   if (!expect(
           top_bar->isVisible() && setup_row->isVisible() && log_panel->isVisible() &&
               preview_tabs->tabBar()->isVisible() && program_controls->isHidden() &&
-              program_controls_toggle->isVisible() && program_focus->isVisible(),
-          "A real click on the high-contrast restore control should restore the normal UI")) {
+              program_controls_toggle->isVisible() && program_focus->isVisible() &&
+              program_focus->toolTip().contains("Expand the Program preview") &&
+              program_focus->accessibleName() == "Focus video",
+          "A real click on the high-contrast restore control should restore the normal UI and the control's own help")) {
     return false;
   }
   if (!expect_x11_widget_state(
