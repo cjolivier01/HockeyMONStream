@@ -927,8 +927,9 @@ void TheSinks() {
       Expect(!create_sink_bin(file.size(), file.data(), &made, 0), "no bin for an archive outside a stage");
     });
     Expect(
-        said == "The sinks' bin could not be made: The archives' sinks were asked for outside the pipeline of a "
-                "stage (create_sink_bin)\n",
+        said ==
+            "The sinks' bin could not be made: The archives' sinks were asked for outside the pipeline of a "
+            "stage (create_sink_bin)\n",
         "an archive outside a stage: " + said);
     Expect(std::memcmp(&made, &none, sizeof made) == 0, "an archive outside a stage: the bin is as it was");
   }
@@ -1466,14 +1467,24 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
   program_of(
       "ENCODE_STITCHED_FILE,ENCODE_PROGRAM_MOBILE_FILE,ENCODE_FILE,ENCODE_PROGRAM_4K_FILE",
       "Program into the four archives");
-  refused({"p", "-g", "saved", "--enable-sinks=ENCODE_FILE,FAKE"}, "an archive beside the sink that discards");
-  refused({"p", "-g", "saved", "--enable-sinks=ENCODE_FILE,RENDER"}, "an archive beside a window's sink");
   refused(
-      {"p", "-g", "saved", "--enable-sinks=ENCODE_STITCHED_FILE,FAKE"},
+      {"p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=ENCODE_FILE,FAKE"},
+      "an archive beside the sink that discards");
+  refused(
+      {"p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=ENCODE_FILE,RENDER"},
+      "an archive beside a window's sink");
+  refused(
+      {"p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=ENCODE_STITCHED_FILE,FAKE"},
       "the stitched archive beside the sink that discards");
   refused(
-      {"p", "-g", "saved", "--enable-sinks=ENCODE_STITCHED_FILE", "--stitching-calibration-only"},
+      {"p",
+       "-g",
+       "saved",
+       "--enable-sources=URI-MULTIPLE",
+       "--enable-sinks=ENCODE_STITCHED_FILE",
+       "--stitching-calibration-only"},
       "the stitched archive of a stitched playback");
+  refused({"p", "-g", "saved", "--enable-sinks=ENCODE_FILE"}, "an archive's line without its sources");
   // The same game, and a line that is no playback the application plays: refused as a launch.
   refused(
       {"p", "-g", "saved", "--enable-sinks=RENDER", "--stitching-calibration-only"}, "a playback into a window's sink");

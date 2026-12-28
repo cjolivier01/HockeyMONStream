@@ -807,9 +807,9 @@ def main():
     # A line that is not Program's, on a game Program would be read for: refused as a launch.
     for words in ([*PROGRAM, "-f"], [*PROGRAM, "-c", "x.yaml"], [*PROGRAM, "--render-realtime"],
                   [*PROGRAM, "--stitching-calibration-with-ice-mask"], [*PROGRAM, "word"],
-                  ["-g", "game", "--enable-sinks=FAKE,RENDER"], ["-g", "game", "--enable-sinks=ENCODE_FILE,FAKE"],
-                  ["-g", "game", "--enable-sinks=ENCODE_STITCHED_FILE,FAKE"],
-                  ["-g", "game", "--enable-sinks=ENCODE_FILE,ENCODE_STITCHED_FILE,RENDER"],
+                  ["-g", "game", "--enable-sinks=FAKE,RENDER"], [*PROGRAM_OF, "--enable-sinks=ENCODE_FILE,FAKE"],
+                  [*PROGRAM_OF, "--enable-sinks=ENCODE_STITCHED_FILE,FAKE"],
+                  [*PROGRAM_OF, "--enable-sinks=ENCODE_FILE,ENCODE_STITCHED_FILE,RENDER"],
                   ["-g", "game", "--enable-sources=URI", "--enable-sinks=FAKE"]):
         refused_at_the_start(words, game=switched_off)
     refused_at_the_start(PROGRAM, game=switched_off, HSTREAM_CALIBRATION_PENDING="1")
@@ -884,13 +884,34 @@ def main():
                     "a Program launch the AMD launcher refuses: Invalid output.rink-map size, position or "
                     "pool-frames (2..32)", "Program into its archives with a rink map that does not resolve",
                     switched_off, line=PROGRAM_OF)
-    for more in ({"HSTREAM_CALIBRATION_PENDING": "1"},):
+    # What refuses either playback line refuses an archive's: a calibration left pending, the calibration's
+    # revision a launch is given to expect, a runner of the launcher's by name; a rotation as an option of
+    # the line, a structural file of the line's own, and a line without its sources.
+    for more in ({"HSTREAM_CALIBRATION_PENDING": "1"},
+                 {"HSTREAM_CALIBRATION_INVALIDATION_ID": "8829c680-ca2d-4a48-90ac-4c39669a597e"},
+                 {"HSTREAM_AMD_PROGRAM_RUNNER": "streaming"}, {"HSTREAM_AMD_PROGRAM_RUNNER": "no-such-runner"}):
         refused_at_the_start([*PROGRAM_OF, "--enable-sinks=" + ARCHIVES], game=switched_off, **more)
         refused_at_the_start([*PROGRAM_OF, "--enable-sinks=" + STITCHED], game=switched_off, **more)
+    for words in (["--stitch-rotate-degrees=1.5"], ["--stitch-rotate-degrees=0"], ["-c", "x.yaml"]):
+        refused_at_the_start([*PROGRAM_OF, "--enable-sinks=" + ARCHIVES, *words], game=switched_off)
+    refused_at_the_start(["-g", "game", "--enable-sinks=" + ARCHIVES], game=switched_off)
+    refused_at_the_start(["-g", "game", "--enable-sinks=" + STITCHED], game=switched_off)
     refused_at_the_start([*PROGRAM_OF, "--enable-sinks=" + ARCHIVES, "--stitching-calibration-only"],
                          game=switched_off)
     refused_at_the_start([*PROGRAM_OF, "--enable-sinks=" + STITCHED, "--stitching-calibration-only"],
                          game=switched_off)
+    # A rotation of the stitched output, for an archive's line as for Program's other one: a rotated launch
+    # is one the application does not play yet, whichever sinks it names, and an unrotated one of a game
+    # whose mask was made for a rotation would have the configurator drop that mask: each is refused before
+    # the game is claimed.
+    for sinks in (ARCHIVES, STITCHED, ARCHIVES + "," + STITCHED):
+        program_refused(["--enable-sinks=" + sinks, "--options=stitching.post_stitch_rotate_degrees=1.5"], unrotated,
+                        f"Program into {sinks} turned by an option", switched_off, line=PROGRAM_OF)
+        program_refused(["--enable-sinks=" + sinks], turning("0"),
+                        f"Program into {sinks} of a game whose mask was made for a rotation",
+                        program_game(PROGRAM_SETTINGS +
+                                     "  scoreboard: {perspective_polygon: [[0, 0], [0, 0], [0, 0], [0, 0]]}\n" +
+                                     recorded), line=PROGRAM_OF)
 
     # The reading of a log. One the writer finished is held to its records; one that says it dropped records
     # and one that was cut at the exit are not; and the launches above left logs the writer finished, so the
