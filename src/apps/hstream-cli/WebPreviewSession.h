@@ -69,6 +69,8 @@ class WebPreviewSession final : public BrowserSession {
   // WebPreviewTarget::BeginPause.
   void BeginProcessPause() override;
   void FinishProcessPause() override;
+  // The browser's signaling socket is sent `playback-ack` at once: see WebPreviewPlaybackAck.
+  void AcknowledgeResume(uint64_t request, uint64_t generation) override;
   // Fence outgoing packets on pause. A browser that supplies a sequence can
   // retrieve its verified picture even if the receiver later displayed another.
   std::optional<PacketFrame> PausedProgramFrame(std::optional<uint64_t> sequence) const override;

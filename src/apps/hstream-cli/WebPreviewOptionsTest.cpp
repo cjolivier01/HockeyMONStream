@@ -403,6 +403,21 @@ int main() {
       hm::preview::WebPreviewSeekReply(*seek, "accepted", "", 7).find("\"sourcePtsNs\":null") != std::string::npos,
       "Seek admission invented first-frame evidence");
 
+  // What a browser's signaling socket is sent for a process resume that named its request: the session
+  // the frame reports name, one kind, and the request and the pause's generation as decimals of any size.
+  Check(
+      hm::preview::WebPreviewPlaybackAck({"01234567-89ab-cdef-0123-456789abcdef", -1, 7}, 4503599627370495ULL, 12) ==
+          R"({"type":"playback-ack","version":1,"run":"01234567-89ab-cdef-0123-456789abcdef","stage":-1,)"
+          R"("topology":"7","kind":"resume","requestId":"4503599627370495","generation":"12"})",
+      "The playback acknowledgment is not the message its reader takes");
+  Check(
+      hm::preview::WebPreviewPlaybackAck(
+          {"01234567-89ab-cdef-0123-456789abcdef", 0, UINT64_MAX}, UINT64_MAX, UINT64_MAX) ==
+          R"({"type":"playback-ack","version":1,"run":"01234567-89ab-cdef-0123-456789abcdef","stage":0,)"
+          R"("topology":"18446744073709551615","kind":"resume","requestId":"18446744073709551615",)"
+          R"("generation":"18446744073709551615"})",
+      "The playback acknowledgment lost a 64-bit identity");
+
   const std::string overlay_json =
       R"({"version":1,"run":"01234567-89ab-cdef-0123-456789abcdef","stage":-1,"topology":"18446744073709551615","requestId":"overlay-1","generation":"18446744073709551615","players":true,"play":false,"rink":true})";
   auto overlay = hm::preview::ParseWebPreviewOverlays(overlay_json);
