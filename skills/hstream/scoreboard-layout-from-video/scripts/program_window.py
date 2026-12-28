@@ -280,6 +280,12 @@ def stop(run):
             except subprocess.TimeoutExpired:
                 process.kill()
                 process.wait()
+    # A command sent to a run that had already ended is still in the pipe's buffer. Closing the pipe
+    # drops it: left open, the interpreter reports the failed write when it frees the pipe.
+    try:
+        process.stdin.close()
+    except OSError:
+        pass
     return process.returncode
 
 

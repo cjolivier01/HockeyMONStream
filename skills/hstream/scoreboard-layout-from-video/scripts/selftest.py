@@ -1143,12 +1143,20 @@ def program_runs(scratch, game):
             option=[],
             wall_limit=wall,
         )
-        failure = None
+        failure, reported = None, []
+        hook, sys.unraisablehook = sys.unraisablehook, reported.append
         with contextlib.redirect_stdout(said):
             try:
                 status = program_window.run(arguments)
             except OSError as exc:
                 status, failure = None, exc
+            finally:
+                sys.unraisablehook = hook
+        check(
+            not reported,
+            f"the run {tag} left the interpreter an error to report when it freed the run's pipes: "
+            f"{[repr(entry.exc_value) for entry in reported]}",
+        )
         log = scratch / f"stand-in-{tag}.log"
         log = log.read_text() if log.is_file() else "(the stand-in wrote no log: it did not get as far)"
         saved = sorted(path.name for path in (work / "runs" / tag / "boards").glob("*.png")) if boards else []
