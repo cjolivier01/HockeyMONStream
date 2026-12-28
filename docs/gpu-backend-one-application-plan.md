@@ -19176,12 +19176,12 @@ pin's tools hold a checkout to the commit and look at no tag
 
 ### Units 15 to 21 together, on the devices
 
-The built sections of units 15 to 21 leave the device's word on the units
-together to one pass on master after the last of them. This is that pass,
-made on December 27, 2026: master before unit 15 (`dbefa2bffafe`) against
-master with units 15 to 21 (`cb1ac3dad358`), on `monster` (RTX 4090) and on
-`stubby` (Jetson), with one recorder and one measuring script for the two
-sides of each comparison.
+The built sections of units 16, 17, 21 and 21b leave the device's word on
+the units together to one pass on master after the last of them. This is
+that pass, made on December 27 and 28, 2026: master before unit 15
+(`dbefa2bffafe`) against master with units 15 to 21 (`cb1ac3dad358`), on
+`monster` (RTX 4090) and on `stubby` (Jetson), with one recorder and one
+measuring script for the two sides of each comparison.
 
 - **What the application prints and leaves behind**
   (`scripts/session_comparison.py`, the sixteen sessions of
@@ -19204,9 +19204,13 @@ sides of each comparison.
   four in the standard one. `dbefa2bffafe` to `8de67d9e54e9` (units 15 and
   18): the head +0.06% (low) and +0.02% (standard) by the medians.
   `274905fca195` to `cb1ac3dad358` (units 21, 16, 19, 20 and 17, with three
-  merges of other work between them): +0.05% and -0.09%. Added, +0.10% and
-  -0.07%. `compare` holds in every case, and peak device memory is the same
-  to the MiB on both sides (5,007 MiB low, 7,347 MiB standard).
+  pull requests of other work between them:
+  https://github.com/cjolivier01/HockeyMONStream/pull/767,
+  https://github.com/cjolivier01/HockeyMONStream/pull/772 and
+  https://github.com/cjolivier01/HockeyMONStream/pull/773): +0.05% and
+  -0.09%. Added by the medians, +0.10% and -0.07%. `compare` holds in every
+  case, and peak device memory is the same to the MiB on both sides
+  (5,007 MiB low, 7,347 MiB standard).
 - **The same with the archive on a local disk**, where that document's
   command writes it: `dbefa2bffafe` to `8de67d9e54e9` -0.02% and -0.19%
   (three pairs a profile), `274905fca195` to `adb70b6908b1` -0.12% and
@@ -19232,4 +19236,6 @@ sides of each comparison.
   the run's end, which differs between recordings of one program there.
 - **Not measured.** Speed and memory across that pull request's step, on
   either device: no pair from `8de67d9e54e9` to `274905fca195` was timed.
-  Pictures and sound, which the session comparison does not read.
+  With the archive on a local disk, nothing from `adb70b6908b1` to
+  `cb1ac3dad358` was timed. Pictures and sound, which the session
+  comparison does not read.
