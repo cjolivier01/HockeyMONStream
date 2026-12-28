@@ -1,9 +1,11 @@
 #include "src/apps/hstream-cli/amd_sides/ProgramLaunch.h"
 
+#include <algorithm>
 #include <charconv>
 #include <fstream>
 #include <initializer_list>
 #include <iterator>
+#include <string_view>
 #include <system_error>
 #include <utility>
 
@@ -15,13 +17,16 @@
 #include "hstream/src/libs/program/AmdProgramAdmission.h"
 #include "hstream/src/libs/program/CalibrationGraphSettings.h"
 #include "hstream/src/libs/program/ProgramLaunchConfig.h"
+#include "hstream/src/libs/program/ProgramOutputConfig.h"
 #include "hstream/src/libs/program/ProgramOutputRotation.h"
 #include "hstream/src/libs/program/ProgramScoreboardConfig.h"
 #include "hstream/src/libs/program/RuntimeSettingsOverlay.h"
 #include "hstream/src/libs/program/SinkSchema.h"
 #include "hstream/src/libs/recording/TelemetryReplay.h"
+#include "hstream/src/libs/scoreboard/Reading.h"
 #include "hstream/src/libs/stitching/GameConfig.h"
 #include "hstream/src/libs/stitching/TransactionState.h"
+#include "src/apps/hstream-cli/amd_sides/ProgramSize.h"
 
 namespace hm::application::amd {
 namespace {
@@ -55,6 +60,13 @@ absl::StatusOr<bool> SavedMaskIsTheLaunchs(const ProgramLaunch& launch, const YA
   // A mask made before the frame was recorded is the automatic one.
   return *desired == *saved && (sampled ? sampled->IsScalar() && sampled->Scalar() == *saved : *saved == "auto");
 }
+
+// Whether `path` is the key `root` or a key below it.
+bool IsOrBelow(std::string_view path, std::string_view root) {
+  return path.size() >= root.size() && path.substr(0, root.size()) == root &&
+      (path.size() == root.size() || path[root.size()] == '.');
+}
+
 } // namespace
 
 absl::StatusOr<ProgramLaunch> ResolveProgramLaunch(const hm::program::AmdPipelineOptions& options) {
@@ -197,6 +209,42 @@ std::optional<std::string> ProgramLaunchNotPlayed(const ProgramLaunch& launch) {
     if (*unselected)
       return std::string("selecting the scoreboard's corners: the launch draws or reads a scoreboard and ") + name +
           " has no saved corners";
+    // Program's size, as the launcher resolves it by the layers that name it. What the launcher ends a
+    // launch for ends this one.
+    const auto size = hm::program::ResolveProgramOutputConfig(launch.configuration);
+    if (!size.ok())
+      return refused(size.status());
+    // A scoreboard in use, by the launcher's own resolvers. The reference launches have none: four corners
+    // at nought, and no reading layout. With one, the application does more than its shared cropper draws:
+    // its own lines hand the corners to the stitcher, keep the readings' timeline and write it when the run
+    // ends, and no launch of the one application has played any of it. Each form is refused by its name
+    // until a unit plays it: the scoreboard's own camera, a reading layout in use (whatever the corners),
+    // and saved corners at which the board is drawn.
+    const std::string yet = "what the one application does not play yet: ";
+    if (const auto camera = get_node(launch.configuration.values, "rink.scoreboard.camera");
+        camera && (*camera)["enabled"].as<bool>())
+      return yet + "a scoreboard from its own camera (rink.scoreboard.camera.enabled)";
+    const auto readings = hm::scoreboard::ResolveReadingSettings(launch.configuration.values);
+    if (!readings.ok())
+      return refused(readings.status());
+    if (!readings->profile.empty())
+      return yet + "a scoreboard read with a layout (rink.scoreboard.readings.layout)";
+    const auto board = hm::program::ResolveProgramScoreboardConfig(
+        launch.configuration, size->width, size->height, hm::program::ScoreboardSizes::kSharedCropper, &*readings);
+    if (!board.ok())
+      return refused(board.status());
+    if (*board && (*board)->corners == hm::program::ScoreboardCorners::kSaved)
+      return yet + "a scoreboard drawn at saved corners (rink.scoreboard.perspective_polygon)";
+    // The size again, against the one application's step, which has the resolved document alone
+    // (ProgramSize.h): where the two do not give one size the line is not one the application plays as the
+    // launcher does.
+    const auto box = LauncherProgramBox(launch.configuration.values);
+    if (!box.ok() || box->width != size->width || box->height != size->height)
+      return "sizing Program as the AMD launcher does: the launcher renders inside " + std::to_string(size->width) +
+          " by " + std::to_string(size->height) + ", by the layers that name video_out.output_width, " +
+          "video_out.output_height and runtime.amd.output, and the one application's settings give " +
+          (box.ok() ? std::to_string(box->width) + " by " + std::to_string(box->height)
+                    : "none (" + std::string(box.status().message()) + ")");
   } catch (const std::exception& error) {
     // What the loader makes of a document it cannot read a key of.
     return refused(absl::InvalidArgumentError(std::string("Program startup configuration: ") + error.what()));
@@ -232,6 +280,65 @@ std::optional<std::string> LaunchTurnsTheSavedOutput(const ProgramLaunch& launch
     }
   } catch (const std::exception& error) {
     return "a launch the AMD launcher refuses: Program startup configuration: " + std::string(error.what());
+  }
+  return std::nullopt;
+}
+
+std::optional<std::string> SavedMapsAreOfAnotherCanvas(const ProgramLaunch& launch) {
+  try {
+    hm::program::ProgramLaunchConfig read;
+    read.game = launch.game;
+    read.configuration = launch.configuration;
+    const auto canvas = hm::program::SavedProgramCanvasMatchesLaunch(read);
+    if (canvas.ok() && !*canvas)
+      return "calibrating: the AMD launcher would calibrate " + launch.game.filename().string() +
+          " before it plays its stitched panorama (the saved maps are of another canvas width)";
+  } catch (const std::exception&) {
+    // Settings the reading cannot take are not this function's to refuse.
+  }
+  return std::nullopt;
+}
+
+std::optional<std::string> SavedRotationLeftAuthorized(const ProgramLaunch& launch) {
+  const auto held = [&](const std::string& what) {
+    return "finishing a rotation of the stitched output: the saved settings of " + launch.game.filename().string() +
+        " hold " + what + ", a rotation that was authorized while the game played and neither published nor taken back";
+  };
+  const YAML::Node rink = launch.saved["rink"];
+  if (!rink.IsDefined())
+    return std::nullopt;
+  if (!rink.IsMap())
+    return held("a `rink` that is no map");
+  for (const char* key : {"stitched_output_pending_generation", "stitched_output_pending_authorization_id"}) {
+    if (rink[key].IsDefined())
+      return held(std::string("rink.") + key);
+  }
+  return std::nullopt;
+}
+
+bool PlaybackMayName(const std::string& path) {
+  bool inside = false, above = false;
+  for (const char* setting : kCalibrationSettings) {
+    inside = inside || IsOrBelow(path, setting);
+    above = above || IsOrBelow(setting, path);
+  }
+  if (!inside)
+    // A key that holds one of the calibration's settings below it names all of them.
+    return !above;
+  return std::any_of(std::begin(kOpenPlaybackSettings), std::end(kOpenPlaybackSettings), [&](const OpenSetting& open) {
+    return IsOrBelow(path, open.key);
+  });
+}
+
+std::optional<std::string> LaunchNamesTheCalibration(const ProgramLaunch& launch) {
+  // The leaves of the launch's own rank, which the options and the overlay share: the keys they name, as
+  // the configurator's test of a command line's key reads them.
+  constexpr int kLaunchRank = 3;
+  for (const auto& [path, rank] : launch.configuration.ranks) {
+    if (rank >= kLaunchRank && !PlaybackMayName(path))
+      return "calibrating: the launch's options or overlay name " + path +
+          ", a setting the stitching's calibration of " + launch.game.filename().string() +
+          " is made from, and a playback line names none of them";
   }
   return std::nullopt;
 }

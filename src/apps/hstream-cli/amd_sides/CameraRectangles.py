@@ -16,9 +16,15 @@ taken. Where they differ, the first samples that do are printed with both rectan
 difference of each of the four numbers; the detections, the tracks and the other roles are compared the
 same way and printed as where a difference begins, without a say in the answer.
 
-Exit status: 0 the role's rectangles are equal; 1 they are not; 2 a recording cannot be read as one.
+Two recordings are two runs. One file given twice, under one name or under two, and two files that hold
+one run (a copy of a recording keeps its run's identifier) are refused: such a comparison says equal of
+anything, and an equal answer has to mean that two programs agreed.
+
+Exit status: 0 the role's rectangles are equal; 1 they are not; 2 a recording cannot be read as one, or
+the two are one recording.
 """
 import argparse
+import os
 import pathlib
 import sqlite3
 import struct
@@ -34,7 +40,7 @@ BOX = ("left", "top", "width", "height")
 
 
 class Unreadable(Exception):
-    """A file that is not one complete recording's database."""
+    """What is not compared: a file that is not one recording's database, and one recording given twice."""
 
 
 def bits(value):
@@ -122,8 +128,22 @@ def largest(difference):
                 default=0.0) for index in range(len(BOX))]
 
 
+def two_recordings(one, other):
+    """Refuses two arguments that are one recording: one file, or two files of one run."""
+    try:
+        same = os.path.samefile(one.path, other.path)
+    except OSError:
+        same = False
+    if same:
+        raise Unreadable(f"{one.path} and {other.path} are one file: a recording is not compared with itself")
+    if one.run == other.run:
+        raise Unreadable(f"{one.path} and {other.path} hold one run, {one.run}: "
+                         "a recording is not compared with a copy of itself")
+
+
 def compare(one, other, role, show, out):
     """Prints the comparison of two recordings; whether the role's rectangles are equal."""
+    two_recordings(one, other)
     print(f"first:  {one.told()}", file=out)
     print(f"second: {other.told()}", file=out)
     complete = True

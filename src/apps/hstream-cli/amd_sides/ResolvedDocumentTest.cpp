@@ -454,6 +454,43 @@ void TheSteps(const fs::path& games) {
     Expect(read.ok() && *read, std::string("a flag that is ") + on + " is on");
   }
 
+  // The detector reads every frame: an interval that is not 0, the section's or the inference file's own, is
+  // refused by name, and before anything is compiled.
+  if (detector.ok() && *detector) {
+    amd::DetectorRequest every = **detector;
+    const std::string file = fs::canonical(inference).string();
+    const auto passes_by = [&](const std::string& where, int frames) {
+      return "The AMD application does not yet support a detector that passes frames by (" + where + " is " +
+          std::to_string(frames) + ") (hm::application::PrepareModels)";
+    };
+    Expect(models::ReadsEveryFrame(every).ok(), "an inference file that names no interval reads every frame");
+    std::ofstream(inference) << "property:\n  gie-unique-id: 1\n  interval: 0\n";
+    Expect(models::ReadsEveryFrame(every).ok(), "and so does one whose interval is 0");
+    std::ofstream(inference) << "property:\n  gie-unique-id: 1\n  interval: 2\n";
+    status = models::ReadsEveryFrame(every);
+    Expect(
+        absl::IsUnimplemented(status) && status.message() == passes_by("interval of " + file, 2),
+        "the inference file's own interval is refused by the file: " + status.ToString());
+    every.interval = 0;
+    Expect(models::ReadsEveryFrame(every).ok(), "the section's 0 stands in the file's place");
+    every.interval = 3;
+    status = models::ReadsEveryFrame(every);
+    Expect(
+        absl::IsUnimplemented(status) && status.message() == passes_by("pipeline.primary-gie.interval", 3),
+        "the section's interval is refused by its key: " + status.ToString());
+    every.interval.reset();
+    std::ofstream(inference) << "property:\n  gie-unique-id: 1\n  interval: soon\n";
+    status = models::ReadsEveryFrame(every);
+    Expect(
+        absl::IsInvalidArgument(status) &&
+            status.message() == "The detector's inference file " + file + ": interval is not a whole number",
+        "an interval that is no number: " + status.ToString());
+    std::ofstream(inference) << "not: [a, map";
+    Expect(
+        !models::ReadsEveryFrame(every).ok(), "an inference file that does not read is not one that reads every frame");
+    std::ofstream(inference) << "property:\n  gie-unique-id: 1\n";
+  }
+
   // The detector made and kept.
   if (detector.ok() && *detector) {
     const amd::DetectorRequest request = **detector;

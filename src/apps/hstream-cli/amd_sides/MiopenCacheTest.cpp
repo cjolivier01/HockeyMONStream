@@ -193,6 +193,34 @@ void TestTheRefusal(const fs::path& scratch) {
   Expect(
       RequireMiopenKernelCache().ok() && !fs::exists(scratch / "not-yet"),
       "a directory MIOpen will make is not made by the check");
+  // A name with a `~` in it: MIOpen reads the `~` as the account's home, so the directory as it is written
+  // is not the one MIOpen writes. It is refused by the variable and the name, where it begins with the `~`
+  // and where the `~` stands inside, though a directory of that very name is there and can be written.
+  const fs::path before = fs::current_path();
+  fs::current_path(scratch);
+  fs::create_directories(scratch / "~" / "kernels");
+  fs::create_directories(scratch / "in~side");
+  for (const std::string& name : {std::string("~/kernels"), (scratch / "in~side").string(), std::string("~")}) {
+    Expect(Why(name) == "it can", "a directory named " + name + " is there and can be written: " + Why(name));
+    g_setenv("MIOPEN_CUSTOM_CACHE_DIR", name.c_str(), TRUE);
+    const absl::Status tilde = RequireMiopenKernelCache();
+    Expect(
+        absl::IsFailedPrecondition(tilde) &&
+            tilde.message() ==
+                "MIOPEN_CUSTOM_CACHE_DIR names " + name +
+                    ": MIOpen reads each `~` of a name as the account's home, and the directory it then keeps its "
+                    "kernel cache in is not looked at here. Name the directory by its full path "
+                    "(hm::application::PrepareModels)",
+        "a name with a `~` in it is refused by the variable and the name: " + std::string(tilde.message()));
+  }
+  fs::current_path(before);
+  // The home's own default is no named directory, whatever the home's name holds.
+  g_unsetenv("MIOPEN_CUSTOM_CACHE_DIR");
+  const fs::path tilde_home = scratch / "ho~me";
+  fs::create_directories(tilde_home);
+  g_setenv("HOME", tilde_home.c_str(), TRUE);
+  Expect(RequireMiopenKernelCache().ok(), "a home with a `~` in its name is not a named directory");
+  g_setenv("HOME", (scratch / "home").c_str(), TRUE);
   g_unsetenv("MIOPEN_CUSTOM_CACHE_DIR");
 }
 } // namespace

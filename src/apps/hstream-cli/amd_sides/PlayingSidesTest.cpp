@@ -1395,6 +1395,84 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
       turning("0"),
       "the same game with the rotation taken back");
   WriteGame(game, kCompleteSettings);
+  // The saved maps against the canvas the settings ask for (unit 25), where the maps' record reads: an
+  // account's settings name a width where the line cannot. The game of these rows has a record that does
+  // not read, which is not refused here; with one that reads, a narrower canvas is.
+  std::ofstream(game / "_hockeymon" / "stitching_canvas_provenance")
+      << "version=2\nmax-output-width=0\nmax-canvas-dimension=0\nsource-canvas-width=2048\n"
+         "source-canvas-height=1024\ncanvas-width=2048\ncanvas-height=1024\nmax-output-width-applied=0\n"
+         "max-canvas-dimension-applied=0\n";
+  opened(playback, "a game whose maps' record reads, at the canvas the maps are of");
+  std::ofstream(account) << "stitching: {max_output_width: 1024}\n";
+  refused_for(
+      playback,
+      "calibrating: the AMD launcher would calibrate saved before it plays its stitched panorama (the saved maps are "
+      "of another canvas width)",
+      "a narrower canvas by the account's settings");
+  fs::remove(account);
+  WriteGame(game, kCompleteSettings);
+  // A rotation the game's settings hold as authorized and unfinished (unit 25): the application's
+  // configurator would settle it when it loads the game, which publishes into it.
+  const auto finishing = [](const std::string& key) {
+    return "finishing a rotation of the stitched output: the saved settings of saved hold " + key +
+        ", a rotation that was authorized while the game played and neither published nor taken back";
+  };
+  WriteGame(game, std::string(kCompleteSettings) + "rink: {stitched_output_pending_generation: an-output}\n");
+  refused_for(playback, finishing("rink.stitched_output_pending_generation"), "a game with a rotation left authorized");
+  WriteGame(game, std::string(kCompleteSettings) + "rink: {stitched_output_pending_authorization_id: one}\n");
+  refused_for(
+      with({"--start-time=1", "-t=0.251"}),
+      finishing("rink.stitched_output_pending_authorization_id"),
+      "a game with an authorization left");
+  WriteGame(game, std::string(kCompleteSettings) + "rink: {camera: {zoom_in_aggressiveness: 41}}\n");
+  opened(playback, "a game whose `rink` holds no authorization");
+  WriteGame(game, kCompleteSettings);
+  // What the options and the overlay name (unit 25): no setting the stitching's calibration is made from.
+  // For a frame count of the command line's rank the application's configurator would replace a saved
+  // frame plan and delete the calibration's files; for another view, another calibration choice or another
+  // bit depth of the stitcher it would publish the game as pending.
+  const auto naming = [](const std::string& key) {
+    return "calibrating: the launch's options or overlay name " + key +
+        ", a setting the stitching's calibration of saved is made from, and a playback line names none of them";
+  };
+  for (const char* option :
+       {"stitching.calibration_frame_count=3",
+        "pipeline.hmstitcher.calibration-frame-count=3",
+        "stitching.control_point_matcher=superpoint-lightglue",
+        "stitching.control_point_selection=legacy",
+        "stitching.projection=cylindrical",
+        "stitching.max_output_width=4096",
+        "stitching.rink_mask_frame_time=00:01:00",
+        "pipeline.hmstitcher.properties.high-bit-depth=0",
+        "hstream_ui.stitching_calibration.frame_count=3",
+        "game.videos.left=other.mp4",
+        "video_in.rotate_degrees=90"}) {
+    const std::string key = std::string(option).substr(0, std::string(option).find('='));
+    refused_for(with({std::string("--options=") + option}), naming(key), "a stitched playback that names " + key);
+  }
+  refused_for(
+      with({"--options", "stitching.calibration_frame_count=4", "--start-time=1"}),
+      naming("stitching.calibration_frame_count"),
+      "a frame count named in a word of its own");
+  std::ofstream(games.parent_path() / "counting.yaml") << "stitching: {calibration_frame_count: 3}\n";
+  refused_for(
+      with({"--settings-overlay", (games.parent_path() / "counting.yaml").string()}),
+      naming("stitching.calibration_frame_count"),
+      "a frame count by an overlay");
+  // The account's settings and the game's own are no part of the line.
+  std::ofstream(account) << "stitching: {control_point_matcher: superpoint-lightglue}\n";
+  opened(playback, "a matcher the account's settings name");
+  fs::remove(account);
+  // What a playback reads among the calibration's settings stays open.
+  opened(
+      with(
+          {"--options=stitching.blend_mode=alpha",
+           "--options=stitching.blend_feather_fraction=0.1",
+           "--options=stitching.use_cuda_pano_n=true",
+           "--options=stitching.canvas_renderer=hugin",
+           "--options=pipeline.hmstitcher.num-output-buffers=2",
+           "--options=pipeline.hmstitcher.gpu-id=0"}),
+      "the settings a playback reads");
   {
     std::optional<int> finished;
     const std::string said = Says("an overlay that is not there", [&] {
@@ -1438,6 +1516,80 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
            "max-canvas-dimension-applied=0\n";
     const std::vector<std::string> program{"p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=FAKE"};
     opened(program, "Program of a game that has its mask");
+    // The stitched playback's two rules of this unit, on Program's line.
+    const auto program_with = [&](const std::string& word) {
+      std::vector<std::string> line = program;
+      line.push_back(word);
+      return line;
+    };
+    for (const char* option :
+         {"stitching.calibration_frame_count=3",
+          "stitching.control_point_matcher=superpoint-lightglue",
+          "stitching.projection=cylindrical",
+          "pipeline.hmstitcher.properties.high-bit-depth=0"}) {
+      const std::string key = std::string(option).substr(0, std::string(option).find('='));
+      refused_for(program_with(std::string("--options=") + option), naming(key), "Program that names " + key);
+    }
+    opened(program_with("--options=stitching.blend_mode=alpha"), "Program that names the stitcher's blend");
+    // The mask's frame time: another than the saved mask's is the launcher's calibration first, as before;
+    // the mask's own, named, is a setting of the calibration's named.
+    refused_for(
+        program_with("--options=stitching.rink_mask_frame_time=auto"),
+        "calibrating: the AMD launcher would calibrate saved before it plays Program (the saved rink mask is of "
+        "another frame time)",
+        "Program at another frame time of the mask");
+    refused_for(
+        program_with("--options=stitching.rink_mask_frame_time=-1"),
+        naming("stitching.rink_mask_frame_time"),
+        "Program that names the mask's own frame time");
+    // The same game, its settings with one line more: its mask and its maps' record are written again.
+    const auto masked = [&](const std::string& more) {
+      WriteGame(
+          game,
+          std::string(kCompleteSettings) +
+              "    rink_mask_status: complete\n"
+              "rink:\n"
+              "  mask_frame: {selection: '-00:00:01'}\n"
+              "  scoreboard: {perspective_polygon: [[0, 0], [0, 0], [0, 0], [0, 0]]}\n" +
+              more);
+      std::ofstream(game / "_hockeymon" / "rink_mask_0.png") << "a mask\n";
+      std::ofstream(game / "_hockeymon" / "stitching_canvas_provenance")
+          << "version=2\nmax-output-width=0\nmax-canvas-dimension=0\nsource-canvas-width=2048\n"
+             "source-canvas-height=1024\ncanvas-width=2048\ncanvas-height=1024\nmax-output-width-applied=0\n"
+             "max-canvas-dimension-applied=0\n";
+    };
+    masked("  stitched_output_pending_authorization_id: one\n");
+    refused_for(
+        program,
+        finishing("rink.stitched_output_pending_authorization_id"),
+        "Program of a game with a rotation left authorized");
+    masked("");
+    opened(program, "and the same game without it");
+    // A scoreboard in use: this game's four corners at nought are none; the board's own camera is one, and
+    // so are saved corners at which the board is drawn.
+    const std::string not_yet = "what the one application does not play yet: ";
+    refused_for(
+        program_with("--options=rink.scoreboard.camera.enabled=true"),
+        not_yet + "a scoreboard from its own camera (rink.scoreboard.camera.enabled)",
+        "Program with the scoreboard's own camera");
+    WriteGame(
+        game,
+        std::string(kCompleteSettings) +
+            "    rink_mask_status: complete\n"
+            "rink:\n"
+            "  mask_frame: {selection: '-00:00:01'}\n"
+            "  stitched_output_generation: an-output\n"
+            "  scoreboard: {perspective_polygon: [[100, 50], [400, 50], [400, 150], [100, 150]]}\n");
+    std::ofstream(game / "_hockeymon" / "rink_mask_0.png") << "a mask\n";
+    std::ofstream(game / "_hockeymon" / "stitching_canvas_provenance")
+        << "version=2\nmax-output-width=0\nmax-canvas-dimension=0\nsource-canvas-width=2048\n"
+           "source-canvas-height=1024\ncanvas-width=2048\ncanvas-height=1024\nmax-output-width-applied=0\n"
+           "max-canvas-dimension-applied=0\n";
+    refused_for(
+        program,
+        not_yet + "a scoreboard drawn at saved corners (rink.scoreboard.perspective_polygon)",
+        "Program of a game whose scoreboard is drawn at saved corners");
+    masked("");
     std::vector<std::string> turned = program;
     turned.push_back("--options=stitching.post_stitch_rotate_degrees=1.5");
     std::optional<int> rotated;

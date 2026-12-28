@@ -961,7 +961,8 @@ cc_test(
 
 # What the start-up reads of a Program launch before a game is claimed: the launch resolved without
 # writing anything, held equal to the AMD launcher's own loader on a game of the test's own, and what the
-# one application does not play, by name. With `--game ID` it compares the two on a real game. No GPU.
+# one application does not play, by name; and the settings a playback line may not name, held to the lists
+# the calibration's own code keeps. With `--game ID` it compares the two readings on a real game. No GPU.
 cc_test(
     name = "amd_program_launch_test",
     size = "small",
@@ -971,13 +972,20 @@ cc_test(
         "$(location //configs:ds_hockey_app_config.yaml)",
         "$(location //configs:play_tracker_config.yaml)",
         "$(location //configs:config_infer_yolov8m_hockey_roles.yaml)",
+        "$(location configurator.cpp)",
+        "$(location //src/libs/stitching:StitchingReframe.cpp)",
     ],
     copts = HSTREAM_CLI_COPTS,
+    # The two sources are read as text: the lists of the calibration's settings they keep. A bundled
+    # scoreboard layout is read from beside the baseline, for a launch that names one.
     data = [
+        "configurator.cpp",
         "//configs:baseline.yaml",
         "//configs:config_infer_yolov8m_hockey_roles.yaml",
         "//configs:ds_hockey_app_config.yaml",
         "//configs:play_tracker_config.yaml",
+        "//configs:scoreboard_layouts",
+        "//src/libs/stitching:StitchingReframe.cpp",
     ],
     tags = ["amd-only"],
     target_compatible_with = AMD_ONLY,

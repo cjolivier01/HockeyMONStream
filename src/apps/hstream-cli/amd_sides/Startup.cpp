@@ -49,8 +49,22 @@
 //      by the saved output's name or by its own record, with the settings still saying complete; the
 //      launcher plays such a line and leaves the game as a playback leaves it. Until the application
 //      calibrates on AMD the line is refused by name. So is a launch whose settings do not resolve.
+//    - the saved maps are of the canvas width the launch's settings ask for, where their record reads
+//      (unit 25, SavedMapsAreOfAnotherCanvas): the width is a setting of the view that an account's
+//      settings can name where the line cannot, and the launcher makes the calibration again for it.
+//    - the game's saved settings hold no rotation that was authorized while the game played and neither
+//      published nor taken back (unit 25): the configurator settles one when it loads the game, which
+//      publishes into it (SavedRotationLeftAuthorized).
+//    - the line's options and overlay name no setting the stitching's calibration is made from (unit 25,
+//      LaunchNamesTheCalibration). For a frame count of the command line's rank that is not the saved
+//      frame plan's the configurator replaces the plan and deletes the calibration's files; for another
+//      view, another calibration choice or another bit depth of the stitcher it publishes the game as
+//      pending. Each ended in a refusal after the game was written.
 //    What the start-up cannot see meets the sources' side: what an option or an overlay makes of the
-//    stage, maps that are there and are not the launch's, a game that changes before it is claimed.
+//    stage, maps that are not the launch's other than by their canvas width or whose record does not
+//    read, a game that changes before it is claimed, and a game the configurator takes for stale with no
+//    option named: by its files' times, or by a setting of the view, other than the canvas width, that a
+//    lower layer names and the game does not.
 //    Such a launch goes on from here with the one thing the application's graph needs before a
 //    configuration is read: the build's one converter serves both saved names. The plugin path and the
 //    registry's place stay what the runtime's selection left, as in the launcher: this build's graph
@@ -60,12 +74,14 @@
 //    flag, under the same rules for its words and its environment, for a game whose saved calibration is
 //    complete, and only where the launch as the AMD launcher would resolve it, read here without writing
 //    anything (ProgramLaunch.h), is one the launcher would play without calibrating first, replays no
-//    recording, passes the launcher's admission, needs no scoreboard selector and is of the saved output's
-//    rotation, as for the stitched playback. Each of those is refused by name. What the start-up cannot
-//    see meets model preparation, the sources' side and the builders:
-//    what the application's own configurator makes of the options (a section that runs a model AMD
-//    prepares none for), a game the configurator's own dependency check takes for stale, and a game that
-//    changes before it is claimed.
+//    recording, passes the launcher's admission, has no scoreboard in use (its own camera, a reading
+//    layout, saved corners at which it is drawn: no launch of the application has played one), is sized
+//    by its settings as the launcher sizes it, is of the saved output's rotation, finds no rotation left
+//    authorized and names no setting of the calibration, as for the stitched playback. Each of those is
+//    refused by name. What the start-up cannot see meets model
+//    preparation, the sources' side and the builders: what the application's own configurator makes of
+//    the options (a section that runs a model AMD prepares none for), a game the configurator takes for
+//    stale with no option named, and a game that changes before it is claimed.
 // 8. Program of a saved game into its archives goes on (unit 26): Program's line with the sinks named as
 //    the Program archive, the 4K copy, the mobile copy and the stitched archive, any of them and no
 //    other, under item 7's rules for the game and the launch, and without a rink map on the archives,
@@ -493,11 +509,22 @@ std::optional<std::string> Playback(
     if (archives)
       if (const auto refused = hm::application::amd::ProgramArchivesNotWritten(*resolved, launch.sinks))
         return *refused;
+  } else if (const auto canvas = hm::application::amd::SavedMapsAreOfAnotherCanvas(*resolved)) {
+    // The stitched line's share of that reading: the saved maps against the canvas the settings ask for.
+    return *canvas;
   }
   // The launch's rotation against the game's saved output, for both lines: the application's configurator
   // would drop the saved output of another rotation after the game is claimed.
   if (const auto turned = hm::application::amd::LaunchTurnsTheSavedOutput(*resolved))
     return *turned;
+  // A rotation the game's settings hold as authorized and unfinished: the configurator settles it when it
+  // loads the game, which publishes into it.
+  if (const auto authorized = hm::application::amd::SavedRotationLeftAuthorized(*resolved))
+    return *authorized;
+  // What the options and the overlay name, for both lines: a setting the calibration is made from makes
+  // the configurator replace a frame plan and delete the calibration, or publish the game as pending.
+  if (const auto named = hm::application::amd::LaunchNamesTheCalibration(*resolved))
+    return *named;
   return std::string();
 }
 
