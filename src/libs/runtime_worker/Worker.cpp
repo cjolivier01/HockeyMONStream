@@ -30,6 +30,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <utility>
+#include <vector>
 
 namespace hm::runtime_worker {
 namespace {
@@ -194,7 +195,9 @@ Json File(
       "File is not a bounded regular file: " + path.string());
   auto* checksum = g_checksum_new(G_CHECKSUM_SHA256);
   try {
-    std::array<guchar, 1024 * 1024> buffer;
+    // On Jetson an exception during inspection or cancellation can abort
+    // while unwinding a frame with a 1 MiB array. Keep the read size.
+    std::vector<guchar> buffer(1024 * 1024);
     int64_t total = 0;
     for (;;) {
       checkpoint();
@@ -268,6 +271,8 @@ struct Task {
   bool stopped = false;
   bool close_input = false;
   bool timed_out = false;
+  // The last signal asked of the task's guard, which was woken for it.
+  int woken_for = 0;
   Clock::time_point deadline;
 };
 class Worker {
@@ -447,14 +452,18 @@ class Worker {
           State("ready", false, "");
           heartbeat = Clock::now() + std::chrono::seconds(1);
         }
-        if (Clock::now() >= accounting) {
-          if (max_bytes_) {
-            int64_t bytes = 0;
-            Account(Fd(::open(workspace_.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)), bytes);
-          }
+        // A storage pass begins a second after the last one ended. It is
+        // taken a slice in each iteration, so that everything above is done
+        // between two slices as it is between two passes.
+        if (max_bytes_ && (!walk_.empty() || Clock::now() >= accounting) && Account())
           accounting = Clock::now() + std::chrono::seconds(1);
-        }
         Wait();
+      }
+      // A batch or Finish can end the loop just after a slow stale read.
+      // Settle that error before reporting success, without walking further.
+      while (!stale_name_.empty()) {
+        CheckDeadline();
+        CheckRemoval();
       }
       stopped = Retire();
       Require(stopped, "Runtime descendant retirement is unproved");
@@ -520,7 +529,7 @@ class Worker {
   bool RefreshDirectory(const fs::path& path) {
     // A cached ENOENT on one NFS client can outlive a command published by
     // another. Revalidate the containing directory, keeping each refresh within
-    // the configured polling rate even during hashing and task accounting.
+    // the configured polling rate even during hashing.
     auto& next_refresh = directory_refreshes_[path];
     if (Clock::now() >= next_refresh) {
       const auto open_directory = [&] { return ::open(path.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC); };
@@ -588,45 +597,126 @@ class Worker {
       }
       Require(Clock::now() - last_client_ < std::chrono::milliseconds(client_ms_), "Controller lease expired");
     }
-    // Hashing, HTTP and accounting must not suspend per-task supervision.
+    // Hashing and HTTP must not suspend per-task supervision.
     Poll();
   }
-  void Account(Fd directory, int64_t& bytes) {
+  struct CloseDirectory {
+    void operator()(DIR* value) const {
+      ::closedir(value);
+    }
+  };
+  using Directory = std::unique_ptr<DIR, CloseDirectory>;
+  struct WalkDirectory {
+    Directory stream;
+    std::string name;
+  };
+  void EnterDirectory(Fd directory, const std::string& name) {
+    // fdopendir can stat the open descriptor and find it stale already.
     DIR* opened = ::fdopendir(directory.value);
-    Require(opened != nullptr, "Cannot inspect workspace directory");
-    directory.value = -1;
-    const auto close_directory = [](DIR* value) { ::closedir(value); };
-    std::unique_ptr<DIR, decltype(close_directory)> stream(opened, close_directory);
-    for (;;) {
-      CheckDeadline();
-      errno = 0;
-      const auto* entry = ::readdir(stream.get());
-      if (!entry) {
-        Require(errno == 0, "Cannot enumerate workspace directory");
+    if (!opened) {
+      const int error = errno;
+      if (error == ESTALE && !walk_.empty()) {
+        stale_name_ = name;
         return;
+      }
+      throw std::runtime_error("Cannot inspect workspace directory: " + std::string(std::strerror(error)));
+    }
+    directory.value = -1;
+    walk_.push_back({Directory(opened), name});
+  }
+  // A different NFS client can remove a temporary directory between
+  // openat and readdir. ESTALE alone doesn't prove cleanup: check the name
+  // through the still-open parent before continuing that directory's walk.
+  void LeaveStaleDirectory() {
+    Require(walk_.size() > 1, "Cannot enumerate workspace directory: stale workspace root");
+    stale_name_ = std::move(walk_.back().name);
+    walk_.pop_back();
+  }
+  void CheckRemoval() {
+    const int parent = ::dirfd(walk_.back().stream.get());
+    struct stat info {};
+    if (::fstatat(parent, stale_name_.c_str(), &info, AT_SYMLINK_NOFOLLOW) == 0)
+      throw std::runtime_error("Cannot enumerate workspace directory: stale entry still present");
+    const int error = errno;
+    if (error == ENOENT)
+      stale_name_.clear();
+    else if (error == ESTALE)
+      LeaveStaleDirectory();
+    else
+      throw std::runtime_error("Cannot verify workspace entry removal: " + std::string(std::strerror(error)));
+  }
+  // One slice of a storage pass; true when the pass has ended. The pass reads
+  // every directory of the workspace, and on shared storage each read can
+  // wait on the file server, so it never runs to its end in one call. It
+  // works for one polling interval, at least one entry, and returns to the
+  // session loop, which checks deadlines, the lease and the tasks and looks
+  // for a command before the next slice. The directories of the pass stay
+  // open between slices, each one opened beneath the one before it.
+  bool Account() {
+    if (walk_.empty()) {
+      walk_bytes_ = 0;
+      EnterDirectory(Fd(::open(workspace_.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)), {});
+    }
+    const auto slice = Clock::now() + std::chrono::milliseconds(poll_ms_);
+    do {
+      if (!stale_name_.empty()) {
+        // An entire subtree may have gone. Check one level per iteration
+        // so even that case yields to supervision at the slice boundary.
+        CheckRemoval();
+        continue;
+      }
+      DIR* stream = walk_.back().stream.get();
+      errno = 0;
+      const auto* entry = ::readdir(stream);
+      if (!entry) {
+        const int error = errno;
+        if (error == ESTALE) {
+          LeaveStaleDirectory();
+          continue;
+        }
+        if (error)
+          throw std::runtime_error("Cannot enumerate workspace directory: " + std::string(std::strerror(error)));
+        walk_.pop_back();
+        continue;
       }
       const std::string name(entry->d_name);
       if (name == "." || name == "..")
         continue;
+      // Everything a stat holds is asked for, not the type and the size
+      // alone. On NFS the client first writes out what a task has written to
+      // the file, and the pass waits for that. The same wait is what puts
+      // those bytes on the file server once a pass, and a reader on another
+      // computer depends on it for a file its writer never synchronizes: a
+      // managed run's pipeline log, which the finalizer opens without
+      // O_DSYNC. Asked for the size alone, that log reached the other
+      // computer half a minute late.
       struct stat info {};
-      if (::fstatat(::dirfd(stream.get()), name.c_str(), &info, AT_SYMLINK_NOFOLLOW) != 0) {
+      if (::fstatat(::dirfd(stream), name.c_str(), &info, AT_SYMLINK_NOFOLLOW) != 0) {
         if (errno == ENOENT)
           continue; // Native finalization and preview cleanup remove entries.
+        if (errno == ESTALE) {
+          stale_name_ = name;
+          continue;
+        }
         throw std::runtime_error("Cannot inspect workspace entry");
       }
       if (S_ISREG(info.st_mode)) {
-        Require(info.st_size >= 0 && info.st_size <= max_bytes_ - bytes, "Workspace storage allowance exceeded");
-        bytes += info.st_size;
+        Require(info.st_size >= 0 && info.st_size <= max_bytes_ - walk_bytes_, "Workspace storage allowance exceeded");
+        walk_bytes_ += info.st_size;
       } else if (S_ISDIR(info.st_mode)) {
-        const int child =
-            ::openat(::dirfd(stream.get()), name.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+        const int child = ::openat(::dirfd(stream), name.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
         if (child < 0 && errno == ENOENT)
           continue;
-        Account(Fd(child), bytes);
+        if (child < 0 && errno == ESTALE) {
+          stale_name_ = name;
+          continue;
+        }
+        EnterDirectory(Fd(child), name);
       } else {
         Require(S_ISLNK(info.st_mode), "Invalid workspace file type");
       }
-    }
+    } while (!walk_.empty() && Clock::now() < slice);
+    return walk_.empty();
   }
   fs::path Confined(const std::string& value, bool exists = true) const {
     fs::path path(value);
@@ -751,6 +841,17 @@ class Worker {
       }
     }
   }
+  // A request is a byte in the task's receipt, which its guard reads once per poll interval, and a wake of that
+  // guard, this worker's own child until Poll() has reaped it: the guard acts now and not an interval later. A
+  // request that is repeated, as an expired deadline's is at every pass of the session loop, wakes it once.
+  absl::Status Request(Task& task, int number) {
+    const auto requested = process_guard::RequestSignal(task.proof.value, task.receipt, task.header, number);
+    if (requested.ok() && !task.code && task.woken_for != number) {
+      task.woken_for = number;
+      process_guard::Wake(task.pid);
+    }
+    return requested;
+  }
   void Poll(bool retiring = false) {
     for (auto& entry : tasks_) {
       auto& task = entry.second;
@@ -767,7 +868,7 @@ class Worker {
           task.pipe.Close();
         } else if (!retiring && Clock::now() >= task.deadline) {
           task.timed_out = true;
-          Check(process_guard::RequestSignal(task.proof.value, task.receipt, task.header, SIGTERM));
+          Check(Request(task, SIGTERM));
         }
       }
       if (task.pipe.value >= 0) {
@@ -800,7 +901,7 @@ class Worker {
         damaged = true;
       if (!entry.second.code) {
         auto& task = entry.second;
-        if (!process_guard::RequestSignal(task.proof.value, task.receipt, task.header, SIGTERM).ok())
+        if (!Request(task, SIGTERM).ok())
           damaged = true;
       }
     }
@@ -1143,7 +1244,7 @@ class Worker {
       return TaskState(task);
     }
     if (operation == "retire-task") {
-      Check(process_guard::RequestSignal(task.proof.value, task.receipt, task.header, SIGTERM));
+      Check(Request(task, SIGTERM));
       const auto deadline = Clock::now() + std::chrono::milliseconds(2 * grace_ms_ + 2 * poll_ms_);
       while (!task.code && Clock::now() < deadline) {
         Poll();
@@ -1167,7 +1268,7 @@ class Worker {
     }
     if (operation == "signal") {
       const int number = command.Integer("signal", 1, 64);
-      Check(process_guard::RequestSignal(task.proof.value, task.receipt, task.header, number));
+      Check(Request(task, number));
       return TaskState(task);
     }
     if (operation == "forget") {
@@ -1193,6 +1294,11 @@ class Worker {
   bool lease_started_ = false;
   std::map<std::string, Task> tasks_;
   std::map<fs::path, Clock::time_point> directory_refreshes_;
+  // The open directories of a storage pass in progress, the workspace first,
+  // and what the pass has counted so far.
+  std::vector<WalkDirectory> walk_;
+  std::string stale_name_;
+  int64_t walk_bytes_ = 0;
   std::vector<std::string> read_files_;
   Fd port_lease_;
   int port_ = 0;

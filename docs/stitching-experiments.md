@@ -11,11 +11,25 @@ unnecessary. Once a preset exists, pending main-window edits still need an
 explicit save before opening experiments, so opening the tool cannot silently
 replace saved settings or invalidate a previous calibration.
 
+A fresh recording is one whose operator has saved no preset. Adding
+recordings in Video Sets is no save: an import under Left, Center or Right
+writes the role into `_hockeymon/config.yaml`, both sides together write
+their playlists, and an import that had to copy a file writes down what it
+copied. A game whose settings file holds only that is still at its first
+use, and the first save keeps what the imports wrote. A file that holds
+anything else is a preset, also one that cannot be read. The two source
+cameras a first use needs are the ones found in the game's folder or the
+recordings given to Left and Right, which an import keeps in the game's
+private folder.
+
 In the browser, **Current recording · displayed settings** prepares candidates
 from the selected uploads and the main form without requiring a previous
-calibration or writing the project's saved preset. Choosing a completed source
-instead uses that run's retained inputs. Each admitted candidate freezes its
-inputs; later main-window or Defaults edits cannot alter it.
+calibration. Opening the dialog on a recording nobody saved stores the
+displayed controls as its first preset there too, and says so; once a preset
+exists the dialog stays closed over unsaved controls until **Save Preset**.
+Choosing a completed source instead uses that run's retained inputs. Each
+admitted candidate freezes its inputs; later main-window or Defaults edits
+cannot alter it.
 
 **Map renderer** (`stitching.canvas_renderer`, on the main Stitched tab's
 Alignment controls) is not an experiment setting: the dialog neither shows nor
@@ -460,6 +474,47 @@ The separate **Discard experiments and cache…** action explicitly deletes the 
 Failed promotion keeps the results available. Publishing large generations
 to network storage can take time because it copies and validates artifacts and prepares durable rollback backups.
 
+A candidate is selected only into the game it was made from, as that game's operator last saved it. The game keeps its
+calibration inputs as they were last saved, under `hstream_ui.saved_calibration_inputs` in `_hockeymon/config.yaml`:
+the reference frame, synchronization, control-point budget, frame count, matcher with its size, selection and
+filtering, mapping backend, the autooptimizer switch, camera profile with the optics an operator typed and each
+source's start and flips, projection with its parameters, the framing choices and the canvas width. What a calibration
+or its review decides is no input: the crop, automatic crop, the leveling angles, optics the application derived and
+the field of view Automatic resolved. The record holds the game's own values: an input left to Defaults is absent from
+it, so a change of Defaults changes what such a game calibrates with and not its record. The desktop writes the record
+with the game's first preset and with every Save Preset or Play that changes one of the inputs. A selection never
+replaces it, although it writes the selected candidate's own frame policy into the same settings, so the record still
+says what the operator saved. A candidate carries the record of the game it was made from, and one made from another
+candidate carries that one's. A game that keeps no record yet takes one at the desktop's first selection into it: its
+own inputs as its settings held them before that selection, which is the record of a candidate made under those
+settings.
+
+**Use selected in main Program** compares the two records. When they differ it answers "The selected calibration
+belongs to different inputs or geometry" and publishes nothing, whether or not a calibration has completed since: an
+operator who saved another Reference frame after the candidate was made keeps it, and the calibration made with it.
+Candidates made under the same saved settings can be selected one after another. After a selection the window shows
+the selected candidate's frame policy, and a Save Preset that changes an input records the settings as they then are,
+that policy with them: an operator who wants candidates made under earlier settings back restores each control the
+selection changed, not the Reference frame alone. A game without the record, saved by an earlier build and neither
+saved with a changed input nor selected into since, is compared by the inputs its settings hold, as text, while its
+calibration is not complete: a saved change then waits for its calibration, and a candidate made before it does not
+supply one. Once such a game's calibration is complete it is selected into as before. A candidate without the record
+is selected as before: one made by an earlier build, a copy of one, a copy made from the Main calibration's row of a
+game that keeps no record, and one staged by Stream Studio's job from settings that carry none. A game that keeps no
+record takes its own from such a selection too, so a candidate made before it and one made after it answer to the same
+inputs. Where such a game's settings were changed with no record written, by an earlier build or by hand, after a
+candidate was made, and its calibration completed, that candidate is still selected as before; the record the game then
+takes holds the newer settings, so a candidate made under them is selected afterwards and the older one is refused from
+then on. Stream Studio's job writes no record into the game it promotes into: that document is its service's, which
+compares a candidate with its project itself. The recordings are compared by the files, as before, while the game's are
+newer than its calibration or the candidate turned a camera; that refusal begins with the same sentence and goes on to
+say what differs.
+
+Stream Studio answers the same sentence where a promoted candidate's frozen game settings or recordings are no longer
+the project's saved ones, and it compares more than the desktop does: every saved native option but the ones that
+leave the geometry alone. A saved **Seam feather width** or automatic crop choice, which the desktop does not count
+among a calibration's inputs, refuses a candidate there and is adopted here.
+
 Selection does not rerun feature matching, optimization, map generation, or seam generation. The next Program run
 therefore loads the chosen artifact generation directly. Discarding the private batch afterward does not affect that
 promoted copy; camera videos are never copied or modified.
@@ -472,7 +527,9 @@ calibration with that candidate’s frame policy.
 
 ## Focused validation
 
-`//src/apps/hstream-ui:stitching_experiment_backend_test` checks workspace isolation and the selection configuration.
+`//src/apps/hstream-ui:stitching_experiment_backend_test` checks workspace isolation and the selection configuration,
+and that a candidate made before the game's operator saved another calibration input is refused while one made under
+the same saved settings is selected, also after another candidate.
 `//src/apps/hstream-ui:stitching_experiment_dialog_test` normally uses a failing stub runner to check queue
 deduplication, serial continuation after failure, source-config isolation, and prompt closure without GPU use. It
 also checks non-overlapping preview controls at 1280×820 and 1024×720, dialog maximization, and preview expand/restore
@@ -558,10 +615,10 @@ not read for a preview. The forced stop ends such a runner only when its command
 away. The dialog test's CPU cases hold both ends. Its `startup-stop` fixture never reads its input and holds the
 forced stop alone. A second fixture sleeps before it reads its command: after a startup of a second and a half it
 must end by the command, and after one of eight seconds the dialog must have killed it before it read anything.
-The dialog asks for the kill three seconds after Stop, and the process guard acts on it within its one-second
-poll. With the eight-second runner the case fails a dialog that has asked for no kill by eight seconds, and no more
-than that: one that asks five, six or seven seconds after Stop still passes, and the case's failure message still
-says four. Closing the dialog must also release the game operation and leave the main configuration unchanged.
+The dialog asks for the kill three seconds after Stop, and the process guard, which the request wakes, acts on it
+at once. With the eight-second runner the case fails a dialog that has asked for no kill by eight seconds, and no
+more than that: one that asks five, six or seven seconds after Stop still passes, and the case's failure message
+still says four. Closing the dialog must also release the game operation and leave the main configuration unchanged.
 
 For a cancelled solve use `--gpu-cancel` with the same three arguments and a fresh game copy; it needs no display
 (`QT_QPA_PLATFORM=offscreen`). The test starts two candidates and presses **Cancel batch** once the first runner
@@ -572,7 +629,9 @@ way, with exit status 130. A runner that outlives the dialog's three seconds is 
 cannot confirm that its process group stopped the row reads `Process group still active; workspace retained`.
 `--gpu-cancel` fails on that outcome and names `--gpu-cancel-accept-retained`, which accepts it and then requires
 that no game stays claimed and that the saved configuration is unchanged. The NVIDIA runner on an RTX 4090 ended
-either way from one run to the next. A row also reads Cancelled for a runner that ignored the interrupt, was
+either way from one run to the next, in runs made while the process guard acted on the kill within its one-second
+poll, mostly after the dialog's one look for the stop; a request now wakes the guard, and those runs have not
+been repeated since. A row also reads Cancelled for a runner that ignored the interrupt, was
 killed after the dialog's three seconds and was then confirmed stopped. The dialog's line for the candidate tells
 the two apart, and `--gpu-cancel` reads it: a runner that ended by the interrupt leaves `Candidate N: Cancelled;
 Runner exited 130` (the AMD runner) or `Runner exited 0` (the NVIDIA one). The mode requires the status of the
@@ -580,6 +639,16 @@ runner its build has, 130 in a ROCm build and 0 in an NVIDIA one, and any other 
 cases hold the reader on each kind of line. They treat the two statuses alike, and pass with the two exchanged, so
 which status belongs to which build is held by the mode's runs on hardware alone. `--gpu-cancel-accept-retained`
 accepts a killed runner whose row reads Cancelled as it accepts a retained row.
+
+For selection after saved changes use `--gpu-late-selection` with a fresh game copy and the checkout, and no log
+argument; it needs no display. It runs the sequence the test's default run holds with a stand-in runner, with real
+solves: two candidates are made under the saved settings, another Reference frame is saved and **Use selected in main
+Program** on the first is refused in the one sentence with nothing written; a candidate made under the newer settings
+is selected; the second older candidate is refused again and the published calibration keeps its identity; the earlier
+settings are saved again and the two older candidates are selected one after the other, each leaving the record. The
+saves are written by the test, because this program has no main window: each writes the operator's whole earlier
+settings with one Reference frame, and the record through the routine the window's saves call. `hstream_ui_test`
+holds what **Save Preset** and Play record.
 
 Use `--gpu-player-smoke` instead of `--gpu-smoke` to exercise a baseline with rink-mask preparation, a ten-second
 player scan, exact selected-pair replay, frame inspection with thumbnails, moving comparison and final promotion.

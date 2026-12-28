@@ -4,6 +4,7 @@
 #include "hstream/src/libs/common/ConfigPath.h"
 #include "hstream/src/libs/common/GameOperationOwner.h"
 #include "hstream/src/libs/common/GameStorage.h"
+#include "hstream/src/libs/common/RewrittenTime.h"
 #include "hstream/src/libs/common/StatusMacros.h"
 #include "hstream/src/libs/stitching/PlayerFrameInputStore.h"
 #include "hstream/src/libs/stitching/PlayerFrameSelection.h"
@@ -250,8 +251,13 @@ absl::StatusOr<std::string> player_frame_source_context(const YAML::Node& config
       context["input_start_times"] = WriteCameraSourceStarts(camera.input_start_times);
     // Version 1 records the private preference at scan time. The decode anchor
     // already identifies the sampled frame when the reference was inherited.
-    context["stitch_frame_time"] =
+    // The preference is recorded as it was spelled. A YAML 1.1 writer leaves a
+    // number in a plain time's place, and the number says which spelling it
+    // replaced (common/RewrittenTime.h): the context takes that spelling, so a
+    // file that such a writer wrote again still describes the frames selected.
+    const std::string reference =
         stitching && stitching["stitch_frame_time"] ? stitching["stitch_frame_time"].as<std::string>() : "00:00:00";
+    context["stitch_frame_time"] = hm::RewrittenTimeSpelling(reference).value_or(reference);
     const YAML::Node game = config["game"];
     const YAML::Node videos = game && game.IsMap() ? game["videos"] : YAML::Node();
     const YAML::Node game_stitching = game && game.IsMap() ? game["stitching"] : YAML::Node();

@@ -1,0 +1,54 @@
+description: >-
+  Seeks under a render sink without a window: forward, back to the start by a relative jump that is
+  longer than what has played, forward again, into the second chapter, and one while paused, which is
+  refused.
+launch:
+  desktop: true
+  game: true
+  arguments:
+    - --enable-sources=URI-MULTIPLE
+    - --enable-sinks=RENDER
+    - --headless-render-video
+    - --options=telemetry.enabled=0
+    - --start-time=60
+steps:
+  - wait: 'Pipeline running$'
+    within: 300
+  - wait: '^HSTREAM_PROGRESS processed_ns=[1-9]'
+    within: 120
+  - send: '@seek 20000000000 1'
+  - wait: '^HSTREAM_SEEK status=\w+ generation=1 '
+    within: 120
+  - wait: '^HSTREAM_PROGRESS processed_ns=[1-9]'
+    within: 120
+  # A relative jump lands where playback had come to plus the jump, which no two runs agree on. One longer
+  # than everything played lands on the start.
+  - send: '@seek-relative -900000000000 2'
+  - wait: '^HSTREAM_SEEK status=\w+ generation=2 '
+    within: 120
+  - wait: '^HSTREAM_PROGRESS processed_ns=[1-9]'
+    within: 120
+  - send: '@seek 30000000000 3'
+  - wait: '^HSTREAM_SEEK status=\w+ generation=3 '
+    within: 120
+  - wait: '^HSTREAM_PROGRESS processed_ns=[1-9]'
+    within: 120
+  - send: '@seek 720000000000 4'
+  - wait: '^HSTREAM_SEEK status=\w+ generation=4 '
+    within: 120
+  - wait: '^HSTREAM_PROGRESS processed_ns=[1-9]'
+    within: 120
+  - send: "p"
+  - wait: 'Pipeline paused$'
+    within: 30
+  - send: '@seek 10000000000 5'
+  - wait: '^HSTREAM_SEEK status=\w+ generation=5 '
+    within: 120
+  - send: "r"
+  - wait: 'Pipeline running$'
+    within: 30
+  # The seek that was refused left the run where the fourth one put it: progress says so once it plays again.
+  - wait: '^HSTREAM_PROGRESS processed_ns=[1-9]'
+    within: 120
+  - send: "q"
+  - exit: 120

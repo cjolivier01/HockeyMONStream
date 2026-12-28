@@ -470,7 +470,14 @@ bazelisk test --config=opt --cpu=k8 //src/apps/hstream-job:job_script_test
 bazelisk build --config=opt --cpu=k8 //src/apps/hstream-ui:hstream_ui_test
 QT_QPA_PLATFORM=offscreen HSTREAM_UI_TEST_JOB_EXPORT_ONLY=1 \
   bazel-bin/src/apps/hstream-ui/hstream_ui_test
+QT_QPA_PLATFORM=offscreen HSTREAM_UI_TEST_LATEST_RECORDING_ONLY=1 \
+  bazel-bin/src/apps/hstream-ui/hstream_ui_test
 ```
+
+The Latest recording check rejects malformed and nil run UUIDs through Play and
+job export, including the preset write. Replacing Latest between Play's two checks
+also leaves a dismissible calibration failure. A valid exported job then carries
+the exact resolved run UUID.
 
 `bazel-bin` follows the last build, and a ROCm build has its own output
 directory. Build the UI test with the same flags as the line before it, adding

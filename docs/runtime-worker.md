@@ -108,9 +108,95 @@ keeps that descriptor available for shebang interpreters. Forked guards close
 other tasks' pipe ends and the outer lock. Guard completion requires root status
 and kernel `ECHILD`, so new sessions and detached descendants do not escape
 ownership. Missing task evidence triggers outer containment and fails the session.
+A request to a task's guard (`signal`, `retire-task`, an expired deadline, and
+the session's retirement at `retire`, `finish`, a cancellation or an error) is
+a byte in the task's receipt and a wake of that guard, the worker's own child:
+the guard acts at once and not at its next reading, up to `poll_ms` later. A
+request that is repeated wakes it once.
 Task deadline expiry remains distinguishable from ordinary process exit.
-Hashing, loopback HTTP and storage accounting continue task supervision. Storage
-traversal pins directory descriptors and tolerates concurrent native cleanup.
+Hashing and loopback HTTP continue task supervision between their steps.
+
+Storage accounting (`max_bytes`) reads every directory of the workspace, and on
+shared storage each of those reads can wait on the file server. A pass is
+therefore taken in slices. Each iteration of the session loop gives it one
+polling interval (`poll_ms`) of work, at least one entry, and between two slices
+the loop does everything it does between two passes: the deadlines, the lease
+and the cancellation watches, task supervision, the look for a command, the
+state document. The pass keeps its directories open from one slice to the next,
+each opened beneath its parent without following a symlink. The pass counts
+every regular file beneath the workspace and ends the session when the count
+passes `max_bytes`. The next pass begins one second after the last one ended.
+
+Cleanup can remove a temporary directory while the worker has it open.
+On NFS the next read can then fail with `ESTALE`. The worker checks the name
+through the open parent without following symlinks. If the parent is stale
+too, it checks one level higher on the next iteration, within the same slice
+budget. Only a missing name (`ENOENT`) lets the walk resume, with the bytes
+already counted. The same check applies to a stale entry during lookup or
+open, including `fdopendir`. A stale workspace root, a name that still exists
+or any other read error ends the session. If a batch or Finish ends the loop
+with a check pending, the worker settles that check before reporting success.
+
+What a pass adds, in polling intervals. Between two deadline checks, and between
+two looks for a command, a pass in progress adds one slice: a polling interval
+of work and the calls for the entry that was under way when it ran out (one
+read of the directory, one question about the entry, the opening of a
+directory). Everything else between two checks is the loop's own: its wait, its
+calls for the cancellation watches, the lease, the directory refresh and the
+state document, and whatever a command takes. Those are as long as the file
+server makes them: with the pass in slices, two looks were 0.6 to 1.9 s apart
+in the seconds of a session in which the server answered slowly. A lease that
+runs out during a pass is noticed by the loop's own check: the pass makes none.
+A session over its bound is ended by the first pass that reaches the file, the
+one under way or the next, so within one second and two passes; and a pass is
+as long as its slices and the loop's iterations between them.
+
+The pass asks for everything a stat holds about an entry (`fstatat`), not for
+its type and size alone. On NFS the client first writes out what a task has
+written to a file before it answers for the file's times, so that one answer
+is as late as that takes: a median 136 ms and up to 322 ms for a file a task
+wrote at 10 MB a second, once a pass, with no command looked for meanwhile.
+The same wait is what puts a task's bytes on the file server once a pass, and
+a reader on another computer depends on it for a file whose writer never
+synchronizes it: a managed run's pipeline log, which the finalizer opens
+without `O_DSYNC` and from which the web's supervisor reads the session record
+and every acknowledgment. With such a file appended to every quarter second,
+what the other computer read was a median 0.4 s old and 1.2 s at the longest
+in one run, and 0.6 s and 4.9 s in another beside other work on the writer's
+computer; with a pass that asked for the size alone, which this change briefly
+had, a median 15 s and 32 to 33 s at the longest in both. The question stays
+as it is until that log is written synchronously. Asking the file system to
+start the write-out without waiting for it (`sync_file_range`) is no way
+round: it needs the file opened, the close of that descriptor waits for the
+write-out as the stat does, and a file that is open cannot be removed cleanly
+on NFS, which a task's cleanup would then meet.
+
+Until this change a pass ran to its end in one call and made the deadline
+check, with its read of the lease, at every directory entry. A local disk
+answers those in microseconds. On NFS each read of the lease is an open and a
+close that ask the server. A pass over the 170 entries of a Program run made
+310 of them: it took 1.1 s on a compute host with no pipeline, a median 2.4 to
+3.6 s and up to 16 s beside a running pipeline, and no command was looked for
+until it ended, which was 72 to 81 % of two traced runs. The walk itself was a
+tenth of a pass. In slices the same workspace takes a median 0.23 s a pass
+(0.7 s at the longest seen) and the looks for a command stay a median 32 ms
+apart; a workspace ten times that size takes 3.6 s a pass where it took 17 s,
+with looks a median 50 ms apart. These are the worker's own calls under
+`strace`, with a controller made as HockeyMONWeb's is and a task that sleeps.
+In Program sessions on two hosts a pass took a median 0.25 to 0.45 s during
+playback where it took 1.6 s. The longest pass of a whole run is no shorter:
+5.8 to 15.1 s in six sessions with the change and 7.7 to 11.2 s in three
+without it, all but one of them before the first picture, while the run
+prepared and its pipeline started, with the worker waiting on a file call in
+most of its samples. A pass in slices lasts as long as its own calls and the
+commands answered between them: the controller made 25 calls during the pass
+of 15.1 s, and at most one during each of the long passes without the change.
+So a pass that no longer keeps a command waiting is not thereby short, and
+what depends on its question, the write-out of a managed run's log, comes no
+sooner in such seconds.
+`WorkerStorageTest.py` checks each bound above with a directory that a
+preloaded shim makes slow to read, that the passes go on asking for a file's
+times, and that a file a task is writing counts for what was written.
 
 `state.json` includes host, boot, PID/start identity, architecture, allocated node,
 tasks and optional leased port. `result.json` binds terminal success/error and

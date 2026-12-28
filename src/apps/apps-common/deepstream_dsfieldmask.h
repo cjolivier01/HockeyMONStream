@@ -30,6 +30,8 @@
 
 #include <stdlib.h>
 
+#include <vector>
+
 #include "deepstream_config.h"
 #include "deepstream_sinks.h"
 #include "deepstream_sources.h"
@@ -88,7 +90,11 @@ struct NvDsDsPlayTrackerConfig {
   // Struct members to store config / properties for the element
   guint unique_id;
   guint gpu_id;
-  gboolean draw;
+  // A diagnostic drawing switch. The configurator maps the canonical `plot` switches onto it as 0 or
+  // 1, and a game or a launch that writes the element's own key may write one of YAML's words for a
+  // boolean. A `bool` is read both ways. A `gboolean` is read as a number: the word was refused with
+  // an error and the switch stayed off.
+  bool draw;
   gboolean show;
   gfloat fixed_edge_rotation_angle;
   gboolean fixed_edge_rotation_angle_set;
@@ -175,8 +181,11 @@ struct HmPlayCropperConfig : public NvDsHmVideoPrepConfig {
   gchar scoreboard_projected_height[32];
   gchar scoreboard_position[32];
   gfloat scoreboard_scale;
-  gboolean plot_play_tracking;
-  gboolean plot_player_tracking;
+  // Diagnostic drawing switches, read as the play tracker's `draw` is: 0, 1 or one of YAML's words
+  // for a boolean. The desktop's Program player boxes checkbox saves and passes
+  // `plot-player-tracking: true`.
+  bool plot_play_tracking;
+  bool plot_player_tracking;
   gboolean transform_object_meta;
   gfloat fixed_edge_rotation_angle;
   gboolean fixed_edge_rotation_angle_set;
@@ -261,6 +270,16 @@ gboolean create_hmstitcher_bin(
     HmStitcherBin* bin,
     gboolean lossless_nvstreammux,
     gboolean native_source_conversion);
+
+/**
+ * The stitcher's own preview sink, for a launch whose stitcher shows its output itself
+ * (`ui_preview` without `preview_tap_only`): a branch from `bin->output_tee` to a sink that
+ * draws into the desktop's window, added to `bin->bin` and recorded in the bin's six
+ * `preview_` members. create_hmstitcher_bin asks for it once the output tee stands. The backend
+ * the application is built for defines it: NVIDIA's is deepstream_hmstitcher_preview.cpp.
+ * FALSE where the branch could not be made, after a message that says why.
+ */
+gboolean create_hmstitcher_preview_sink(HmStitcherConfig* config, HmStitcherBin* bin);
 
 /* clang-format off */
 /**
@@ -361,12 +380,38 @@ struct NvDsHmAudioBin {
 //   GstElement* muxer;
 // };
 
+// Makes an instance's audio branches inside `parent_bin`, for the sinks of `sink_bin` that the
+// configuration routes sound to. `sources` and `sink_bin` are the source bin's and the sink bin's
+// handles: the caller reads neither. TRUE with `bin` left as it was where the configuration asks
+// for nothing that can be made.
 gboolean create_hmaudio_bin(
     GstBin* parent_bin,
     const NvDsHmAudioConfig* config,
     NvDsHmAudioBin* bin,
-    NvDsSrcBin* src_sub_bins,
+    NvDsSrcParentBin* sources,
     const NvDsSinkSubBinConfig* config_array,
     NvDsSinkBin* sink_bin);
+
+// What the application asks of an instance's audio bin once the builder has run. Each takes the
+// bin's record as a handle and the caller reads nothing of it. Where the builder put no audio
+// bin into the graph the record is as it was, and each answers as for an instance without sound.
+
+// Mutes or unmutes the sound the bin plays on a device. The count of branches that took it: 0
+// where it plays none.
+guint hmaudio_bin_set_render_muted(NvDsHmAudioBin* bin, gboolean muted);
+// What paces playback in the bin: the sinks that play its sound on a device and, where
+// `browser_transport` is set, the encoders that feed a browser's audio track, in the order the
+// bin holds them. Each is appended with a reference the caller releases. Whether any was found.
+gboolean hmaudio_bin_paced_outputs(
+    const NvDsHmAudioBin* bin,
+    gboolean browser_transport,
+    std::vector<GstElement*>* device_sinks,
+    std::vector<GstElement*>* transports);
+// Gives the audio branches a fresh sample epoch where a seek replaces the sources under them.
+// FALSE where they could not follow; TRUE where there is nothing to reset.
+gboolean hmaudio_bin_reset_for_seek(NvDsHmAudioBin* bin);
+// Puts the bin at the launch's start. FALSE where the seek failed; TRUE where there is nothing
+// to seek.
+gboolean hmaudio_bin_seek_to_start(NvDsHmAudioBin* bin, guint64 start_time_ns);
 
 #endif /* _NVGSTDS_DSFIELDMASK_H_ */

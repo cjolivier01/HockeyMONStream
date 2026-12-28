@@ -379,12 +379,14 @@ structs, thirty headers. `deepstream_apps_parsers` is the sixteen YAML group
 parsers and the key-file parser. `deepstream_apps_bins` is seventeen sources:
 six helpers, ten builders of the sample's bins, which make their elements by
 name, and the cloud messages' parser. The fourth keeps the library's name and
-NVIDIA's six sources, and a ROCm build leaves it out. Of the SDK the two
+NVIDIA's sources, and a ROCm build leaves it out. Of the SDK the two
 compiled parts call one function, `gst_buffer_get_nvds_batch_meta`, which the
 pinned batch library has. Four NVIDIA-only libraries also have a target beside
 them that a ROCm build can name, for the header a shared file takes from
 each: `encoder_dimensions_headers`, `detector_preprocessing_check_headers`,
-`hm_gpu_preview_headers` and `bf16_engine_headers`. Nothing a ROCm build ships
+`hm_gpu_preview_headers` and `bf16_engine_headers`. No shared file takes the
+last one's header since the plan's unit 16, which put the file that includes
+it behind a seam. Nothing a ROCm build ships
 links any of this yet: three tests and one test program do, until the one
 application does at the plan's unit 22. `deepstream_apps_parts_test` includes
 every header of the model and the four headers, links both compiled parts as
@@ -398,6 +400,19 @@ run on both backends now. Since
 a fifth NVIDIA-only library has such a target,
 `//src/libs/common:tensorrt_gpu_identity_headers` for `TensorRtGpuIdentity.h`,
 which `tensorrt_gpu_identity_headers_test` includes on both backends.
+
+Since
+[unit 15 of the plan](gpu-backend-one-application-plan.md#unit-15-the-factory-table)
+two libraries a ROCm build compiles ask the factory table, `FactoryTable.h`,
+for a factory's name where they named NVIDIA's: `deepstream_apps_bins` for
+the converter of a configuration that names none, and `player_analytics_bin`
+for the analytics element. A program links one side of that table, and no
+AMD side exists. A ROCm program that reaches one of the two callers, or that
+links one of the two libraries as a shared object, as a test does, has to
+define the entry the library asks, or its link stops at an undefined
+`hm::factories` function: `deepstream_apps_parts_test`,
+`player_analytics_bin_test` and `application_header_test` define theirs, as
+test code, and nothing a ROCm build ships links either library.
 
 The configuration also enables the existing HIP implementations in the pinned
 `hm-cupano` and `jetson-utils` dependencies. Both use the discovered ROCm SDK.
@@ -3765,7 +3780,9 @@ was unreachable.
 streaming runner's graph the shared cropper posts each reading as it does on
 NVIDIA, and no AMD application collects them; the default runner's own reader
 posts nothing. A Program launch on either runner that reads a board prints
-one line while the key is on, as the baseline has it, and the run goes on. Collecting the readings and publishing the file
+one line while the key is on, as the baseline has it, and the run goes on.
+An archive run with the layout editor available warns at launch too, since
+the editor can enable the first reader during playback. Collecting the readings and publishing the file
 is the NVIDIA application's code, so its AMD half is the one application's:
 unit 26 of `docs/gpu-backend-one-application-plan.md`, which also has its row
 at the cutover's gate. What reads a timeline, `scoreboard/GameTimeline` and
@@ -4246,8 +4263,9 @@ always retains samples. Blocking audio pushes and mux EOS have cancellable
 waits. All PCM work is CPU audio work; video stays GPU-resident.
 
 A paced AMD preview keeps a late picture, as every paced NVIDIA sink does
-(`max-lateness=-1`, QoS off: `deepstream_sink_bin.cpp`, `PipelineApp.cpp`,
-`PreviewRouteGraph.cpp`). `VaProgramSink::Create` gives its `glimagesink` the
+(`max-lateness=-1`, QoS off: `deepstream_sink_bin.cpp`,
+`DeepStreamApplicationPreview.cpp`, `PreviewRouteGraph.cpp`).
+`VaProgramSink::Create` gives its `glimagesink` the
 same two settings for a preview asked for `realtime`, with paced audio or
 without, and the bin hands both to its renderer. Those are the default
 runner's Program preview, its calibration-only Stitched playback and the
@@ -4930,7 +4948,10 @@ solved when the batch was started again. The NVIDIA runner on an RTX 4090
 was still alive after the dialog's three seconds in four of six runs, was
 killed, and its candidate was kept as `Process group still active; workspace
 retained`; in the other two it ended in time. Those are counts and no rate:
-the last runs were repeated until the runner was killed. `--gpu-cancel` fails
+the last runs were repeated until the runner was killed, and all were made
+while the process guard acted on the kill within its poll of about a second,
+mostly after the dialog's one look for the stop; a request now wakes the
+guard, and the runs have not been repeated since. `--gpu-cancel` fails
 on the retained row, and `--gpu-cancel-accept-retained` accepts it once no
 game stays claimed. `--gpu-cancel` also reads the dialog's line for the
 cancelled candidate, because a row reads Cancelled for a killed runner too
@@ -6380,21 +6401,25 @@ the NVIDIA mapping.
 
 A canonical switch is one of YAML's words for a boolean, as the NVIDIA mapping
 reads it: `true`, `yes`, `on` and their opposites, and no number. The
-element's own key is a number, which the NVIDIA application hands the element
-as it is written. This resolver takes `0`, `1` and YAML's words for a boolean
-there, and refuses the rest by name. That is stricter than the element, which
-would read another number as on and text that is no number as off.
+element's own key is a number to the element. This resolver takes `0`, `1` and
+YAML's words for a boolean there, and refuses the rest by name. That is
+stricter than the element, which would read another number as on and text that
+is no number as off.
 
 The words are there because the desktop writes them: its **Program player
 boxes** checkbox saves `pipeline.hmplaycropper.plot-player-tracking: true`
-into the game, beside the canonical switch. The NVIDIA application reads
-neither word. Its field is a `gboolean`, an `int`, so `value.as<int>()` throws
-on `true`, `set_config_from_yaml` prints the error and the field keeps its
-zero: that checkbox leaves the boxes off there, whichever way it is set, and
-the canonical switch beside it is not read either because the key outranks it.
-This resolver does not copy that. A game whose configuration the desktop wrote
-plays on AMD with the boxes the operator asked for, and the two backends
-differ until the NVIDIA side is fixed. The element reads its
+into the game, beside the canonical switch, and passes the same at launch. The
+NVIDIA application reads `0`, `1` and the words for these three switches too,
+and hands the element `1` or `0`: their fields in `deepstream_dsfieldmask.h`
+are booleans. While they were `gboolean`, an `int`, `value.as<int>()` threw on
+`true`, `set_config_from_yaml` printed the error and the field kept its zero:
+a launch with the checkbox set drew no boxes there, and the canonical switch
+beside it was not read either because the key outranks it. What still differs
+between the two is every other value. Another number (`2`, `-1`), which the
+`gboolean` read as on, and text that is no such word: this resolver refuses
+the launch by name, and the NVIDIA application prints the error and leaves the
+switch as it was. A word in mixed case (`tRuE`, `oN`) is refused here and read
+by the NVIDIA application, which compares it in lower case. The element reads its
 `private-properties` after its own key, so the same name there wins, whichever
 layer wrote it. It takes the same values there, by the same rule. The name
 under the element's typed `properties` is refused, because it is no property

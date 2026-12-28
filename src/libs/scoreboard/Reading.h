@@ -23,6 +23,11 @@ struct ReadingSettings {
   std::optional<Teams> teams; // Generated and Both displays only.
   std::string layout_key;
   std::optional<LayoutBox> alignment;
+  // Load the profile selected for this playback. A generation restricts a hot
+  // update to that pause. Graph reconstruction can recover the last selection.
+  absl::StatusOr<bool> LoadEditorLayout(uint64_t generation = 0);
+  // A later corner review can change the active fit before a seek rebuilds the cropper.
+  absl::Status SaveEditorAlignment() const;
   absl::Status ReadAlignment(const YAML::Node& alignment_node);
   absl::StatusOr<std::unique_ptr<class Reader>> CreateReader() const;
   // rink.scoreboard.readings.record: the run keeps its readings as a timeline beside its archives, at most
@@ -59,6 +64,8 @@ class Reader {
   ~Reader();
   // Forgets the reads, the last observation and the schedule.
   void Reset();
+  // End this stream and release its device workspace. The next stream may use another GPU.
+  absl::Status Stop();
   // The observation of the last due frame, until the next Observe or Reset. Null before the first.
   const Observation* latest() const;
   // Frames read since the reader was made, for tests and measurements.
@@ -72,6 +79,15 @@ class Reader {
       Orientation flip,
       uint64_t game_time_ns,
       cudaStream_t stream);
+  // With a publication receiver, return the observation made by this frame, or
+  // nullptr when none was due. Its lifetime is the same as latest().
+  absl::Status Observe(
+      const gpu::Image& image,
+      const std::array<std::array<float, 2>, 4>& polygon,
+      Orientation flip,
+      uint64_t game_time_ns,
+      cudaStream_t stream,
+      const Observation** published);
 
  private:
   struct Impl;

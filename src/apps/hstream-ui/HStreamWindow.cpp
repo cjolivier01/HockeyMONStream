@@ -3,6 +3,7 @@
 #include <QtGui/QRegularExpressionValidator>
 #include "hstream/src/libs/common/OutputLabel.h"
 
+#include "hstream/src/libs/common/ConfigLayers.h"
 #include "hstream/src/libs/common/ConfigPath.h"
 #include "hstream/src/libs/common/GameOperationOwner.h"
 #include "hstream/src/libs/common/GameStorage.h"
@@ -568,6 +569,26 @@ class EnabledChangeFilter : public QObject {
 
  private:
   std::function<void()> changed_;
+};
+
+// Marks the widget it filters once that widget has been shown. A widget of a tab page that was never the
+// current tab has no layout: Qt leaves the page at its default 100 by 30 pixels.
+class ShownOnceFilter : public QObject {
+ public:
+  using QObject::QObject;
+  static bool shown(const QWidget* widget) {
+    return widget && widget->property(kProperty).toBool();
+  }
+
+ protected:
+  bool eventFilter(QObject* watched, QEvent* event) override {
+    if (event->type() == QEvent::Show)
+      watched->setProperty(kProperty, true);
+    return QObject::eventFilter(watched, event);
+  }
+
+ private:
+  static constexpr const char* kProperty = "hstreamShownOnce";
 };
 
 class WheelPassthroughSlider : public QSlider {
@@ -4087,6 +4108,67 @@ bool invalidate_stitching_calibration(YAML::Node& config, const char* stale_from
       previous_rink_status != "pending" || had_invalidation_id || had_reframe;
 }
 
+// What adding recordings through Video Sets writes into a game's settings file: the roles the operator gave
+// them and the playlists the two sides make, and which files had to be copied because no link could be made.
+// A game whose file holds nothing else has no preset, because nobody saved one.
+bool holds_only_video_imports(const YAML::Node& config) {
+  if (!config.IsDefined() || config.IsNull())
+    return true;
+  if (!config.IsMap())
+    return false;
+  for (const auto& section : config) {
+    const std::string name = section.first.IsScalar() ? section.first.as<std::string>() : std::string();
+    const std::set<std::string> written = name == "hstream_ui"
+        ? std::set<std::string>{"video_roles", "copied_imports", "auto_import_sources"}
+        : name == "game" ? std::set<std::string>{"videos"}
+                         : std::set<std::string>{};
+    if (written.empty() || !section.second.IsMap())
+      return false;
+    for (const auto& entry : section.second) {
+      if (!entry.first.IsScalar() || !written.count(entry.first.as<std::string>()))
+        return false;
+    }
+  }
+  return true;
+}
+
+// Whether two framings differ in what an operator chooses before a calibration: Automatic field of view
+// and canvas, and the field of view while it is not automatic. The crop, automatic crop and leveling angles
+// are a review's decisions, and the field of view Automatic resolved is a result.
+bool framing_choice_changed(
+    const hm::stitching::StitchProjectionFraming& saved,
+    const hm::stitching::StitchProjectionFraming& selected) {
+  return saved.auto_fov != selected.auto_fov || saved.auto_canvas != selected.auto_canvas ||
+      (!selected.auto_fov && saved.horizontal_fov != selected.horizontal_fov);
+}
+
+// Whether the operator has saved a preset for the game. A settings file that cannot be read counts as one,
+// so that the first use of Stitching Experiments saves nothing over it.
+bool has_saved_preset(const fs::path& config_path) {
+  std::error_code error;
+  if (fs::symlink_status(config_path, error).type() == fs::file_type::not_found)
+    return false;
+  try {
+    return !holds_only_video_imports(YAML::LoadFile(config_path.string()));
+  } catch (const std::exception&) {
+    return true;
+  }
+}
+
+// Whether a game's settings give each side a recording, as adding recordings under Left and Right does.
+// Those recordings are kept in the game's private folder, where discovery does not look.
+bool names_left_and_right(const fs::path& config_path) {
+  std::error_code error;
+  if (!fs::is_regular_file(config_path, error))
+    return false;
+  try {
+    const auto roles = hm::stitching::select_explicit_stitching_videos(YAML::LoadFile(config_path.string()), false);
+    return roles.error.empty() && roles.left_is_explicit && roles.right_is_explicit;
+  } catch (const std::exception&) {
+    return false;
+  }
+}
+
 bool yaml_defined(YAML::Node node) {
   return node.IsDefined();
 }
@@ -6845,11 +6927,14 @@ void HStreamWindow::buildTopBar(QVBoxLayout* root) {
           this, "Stitching Experiments", "Select an existing recording in Game before opening Stitching Experiments.");
       return;
     }
-    const bool initialize_preset =
-        !monitoring && !QFileInfo::exists(QDir(game_directory).filePath("_hockeymon/config.yaml"));
+    // First use is a game whose operator has saved no preset. Adding its recordings under Left and Right
+    // writes their roles into the settings file, and that file alone does not end it.
+    const fs::path settings_path = fs::path(game_directory.toStdString()) / "_hockeymon/config.yaml";
+    const bool initialize_preset = !monitoring && !has_saved_preset(settings_path);
     if (initialize_preset) {
       // Discovery groups chapters by camera. Two chapters from one camera do
       // not make a stereo recording, and opening an empty game should not save it.
+      // Recordings given to Left and Right are the two cameras wherever the import keeps them.
       const auto videos = hm::stitching::get_available_videos(game_directory.toStdString());
       const auto cameras = videos.ok()
           ? std::count_if(
@@ -6857,7 +6942,7 @@ void HStreamWindow::buildTopBar(QVBoxLayout* root) {
                 videos->end(),
                 [](const auto& item) { return item.first != "stitched" && !item.second.empty(); })
           : 0;
-      if (cameras != 2) {
+      if (cameras != 2 && !names_left_and_right(settings_path)) {
         QMessageBox::information(
             this,
             "Stitching Experiments",
@@ -7414,6 +7499,9 @@ void HStreamWindow::buildPreviewPane(QVBoxLayout* root) {
     host->setFocusToggleCallback([this, tab_index]() { togglePreviewFocus(tab_index); });
     preview_hosts_.push_back(host);
   };
+  // What a preview tab's splitter is built with: three quarters for the preview and one for its
+  // controls drawer, which is what the tab shows until the drawer is folded or its edge is dragged.
+  static const QList<int> built_sizes{960, 320};
   auto add_controls_drawer =
       [this](QVBoxLayout* page_layout, QWidget* controls, const QString& label, const QString& object_name) {
         auto* toggle = new QToolButton();
@@ -7438,7 +7526,12 @@ void HStreamWindow::buildPreviewPane(QVBoxLayout* root) {
           QWidget* controls_column = controls ? controls->parentWidget() : nullptr;
           auto* splitter = controls_column ? qobject_cast<QSplitter*>(controls_column->parentWidget()) : nullptr;
           const QList<int> previous_sizes = splitter ? splitter->sizes() : QList<int>();
-          if (!expanded && controls_column && previous_sizes.size() >= 2 && previous_sizes.at(1) > 0)
+          // The drawer's width is remembered from a splitter that has been shown. Rendering folds
+          // the drawer of every preview tab, also of a tab that was never opened: its splitter is
+          // still 100 pixels wide and reports 48 for each pane, and a drawer that remembered 48
+          // came back at its minimum width when rendering ended.
+          if (!expanded && controls_column && ShownOnceFilter::shown(splitter) && previous_sizes.size() >= 2 &&
+              previous_sizes.at(1) > 0)
             controls_column->setProperty("hstreamExpandedControlsWidth", previous_sizes.at(1));
 
           toggle->setIcon(disclosure_icon(ActionIcon::Inspect, expanded, icon_extent));
@@ -7456,12 +7549,15 @@ void HStreamWindow::buildPreviewPane(QVBoxLayout* root) {
             total = std::max(total, 1);
             if (expanded) {
               controls_column->setMaximumWidth(QWIDGETSIZE_MAX);
-              bool saved_width_valid = false;
-              int controls_width = controls_column->property("hstreamExpandedControlsWidth").toInt(&saved_width_valid);
-              if (!saved_width_valid || controls_width <= 0)
-                controls_width = controls_column->sizeHint().width();
-              controls_width = std::clamp(controls_width, 1, std::max(1, total - 1));
-              splitter->setSizes({std::max(1, total - controls_width), controls_width});
+              int controls_width = controls_column->property("hstreamExpandedControlsWidth").toInt();
+              if (controls_width > 0) {
+                controls_width = std::clamp(controls_width, 1, std::max(1, total - 1));
+                splitter->setSizes({std::max(1, total - controls_width), controls_width});
+              } else {
+                // No width to return to: the drawer takes the share its tab was built with, which
+                // is the width of a drawer that was never folded.
+                splitter->setSizes(built_sizes);
+              }
             } else {
               const int collapsed_width = std::clamp(toggle->sizeHint().width(), 1, total);
               controls_column->setMaximumWidth(collapsed_width);
@@ -7666,7 +7762,8 @@ void HStreamWindow::buildPreviewPane(QVBoxLayout* root) {
   program_splitter->setStretchFactor(1, 1);
   program_splitter->setCollapsible(0, false);
   program_splitter->setCollapsible(1, true);
-  program_splitter->setSizes({960, 320});
+  program_splitter->setSizes(built_sizes);
+  program_splitter->installEventFilter(new ShownOnceFilter(program_splitter));
   layout->addWidget(program_splitter, 1);
 
   auto* stitched = new QWidget();
@@ -7718,7 +7815,8 @@ void HStreamWindow::buildPreviewPane(QVBoxLayout* root) {
   stitched_splitter->setStretchFactor(1, 1);
   stitched_splitter->setCollapsible(0, false);
   stitched_splitter->setCollapsible(1, true);
-  stitched_splitter->setSizes({960, 320});
+  stitched_splitter->setSizes(built_sizes);
+  stitched_splitter->installEventFilter(new ShownOnceFilter(stitched_splitter));
   stitched_layout->addWidget(stitched_splitter, 1);
 
   preview_tabs_->addTab(program, tab_icon("Program"), "Program");
@@ -11237,6 +11335,14 @@ bool HStreamWindow::prepareStitchingCalibrationRun(
     active_calibration_invalidation_id_ = QUuid::createUuid().toString(QUuid::WithoutBraces);
     config["hstream_ui"]["stitching_calibration"]["control_points"] = control_points;
     config["hstream_ui"]["stitching_calibration"]["frame_count"] = frame_count;
+    // Play saves the displayed calibration inputs as Save Preset does, and records them as it does:
+    // where one of them changed, and not for a review's decisions.
+    if (stitch_frame_time_changed || sync_method_changed || control_points_changed || frame_count_changed ||
+        control_point_matcher_changed || mapping_backend_changed || camera_changed || projection_changed ||
+        projection_parameters_changed || run_autooptimizer_changed || max_output_width_changed ||
+        ((saved_mapping_backend == "nona" || active_mapping_backend_ == "nona") &&
+         framing_choice_changed(saved_projection_framing, active_projection_framing_)))
+      hm::stitching::RecordSavedStitchingCalibrationInputs(config);
     {
       hm::stitching::StitchingCalibrationState before;
       before.control_points_present = saved_found;
@@ -12236,7 +12342,13 @@ std::optional<int> HStreamWindow::stitchRotationOverride() const {
   return 90 - selected;
 }
 
-QStringList HStreamWindow::pipelineArguments(bool standalone, bool job_export) const {
+QStringList HStreamWindow::pipelineArguments(
+    bool standalone,
+    bool job_export,
+    QString* telemetry_error,
+    bool validate_telemetry) const {
+  if (telemetry_error)
+    telemetry_error->clear();
   const QString game_id = !standalone && !active_run_game_id_.isEmpty()
       ? active_run_game_id_
       : (game_id_edit_ ? game_id_edit_->text().trimmed() : QString());
@@ -12392,8 +12504,16 @@ QStringList HStreamWindow::pipelineArguments(bool standalone, bool job_export) c
     if (!backend_.isHockeyMon() && tiled_detection_check_)
       args << QString("--options=pipeline.primary-gie.tiled-inference.enable=%1")
                   .arg(tiled_detection_check_->isChecked() ? 1 : 0);
-    if (!backend_.isHockeyMon() && telemetry_replay_controls_)
-      args << telemetry_replay_controls_->arguments();
+    if (!backend_.isHockeyMon() && telemetry_replay_controls_) {
+      QString error;
+      const QStringList telemetry_arguments = telemetry_replay_controls_->arguments(&error, validate_telemetry);
+      if (validate_telemetry && !error.isEmpty()) {
+        if (telemetry_error)
+          *telemetry_error = error;
+        return {};
+      }
+      args << telemetry_arguments;
+    }
     args << QString("--options=rink.tracking.cam_ignore_referees=%1")
                 .arg(cameraControlValue("Ignore_Referees") != 0 ? "true" : "false");
     args << QString("--options=rink.tracking.cam_ignore_goalies=%1")
@@ -13478,7 +13598,24 @@ void HStreamWindow::startPipeline(QString accepted_chapter_warning) {
   if (calibration_pending_)
     showStitchingCalibrationDialog();
 
-  QStringList args = pipelineArguments();
+  QString telemetry_error;
+  QStringList args = pipelineArguments(false, false, &telemetry_error);
+  if (!telemetry_error.isEmpty()) {
+    abandon_archive_start("historical telemetry validation failed");
+    appendLog("pipeline not started: " + telemetry_error);
+    preview_status_->setText(telemetry_error);
+    show_startup_error(telemetry_error);
+    if (calibration_pending_)
+      failStitchingCalibration(telemetry_error);
+    calibration_pending_ = false;
+    active_run_game_id_.clear();
+    active_run_is_calibration_ = false;
+    active_calibration_control_points_ = 0;
+    active_calibration_frame_count_ = 0;
+    finishArchiveJobLog();
+    updateRunControls();
+    return;
+  }
   if (!managed_archive_manifest_.isEmpty() && active_run_telemetry_requested_) {
     args << QString("--options=pipeline.ds-playtracker.private-properties.telemetry-db-dir=%1")
                 .arg(QFileInfo(managed_archive_manifest_).absolutePath());
@@ -18829,6 +18966,19 @@ void HStreamWindow::openScoreboardLayoutEditor(quint64 pauseGeneration, bool res
       }
       updateScoreboardControls();
       updatePresetDirtyState();
+      if (accepted && pauseGeneration) {
+        if (pipeline_run_generation_ != run || !pipeline_paused_ || process_pause_generation_ != pauseGeneration ||
+            pipeline_stop_requested_ || !scoreboard_frame_directory_) {
+          scoreboard_controls_status_->setText("Layout saved. The playback that opened the editor has ended.");
+          return;
+        }
+        auto update = dialog.playbackLayout();
+        update["generation"] = QString::number(pauseGeneration);
+        const auto bytes = QJsonDocument(update).toJson(QJsonDocument::Compact);
+        QSaveFile file(QDir(scoreboard_frame_directory_->path()).filePath("selected-layout.json"));
+        if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() || !file.commit())
+          scoreboard_controls_status_->setText("Layout saved. Could not apply it to playback: " + file.errorString());
+      }
     }
   } catch (const std::exception& error) {
     scoreboard_controls_status_->setText(QString::fromUtf8(error.what()));
@@ -21610,7 +21760,7 @@ ProgramJobDialog* HStreamWindow::createProgramDialog(ProgramJobDialog::Action ac
         return error;
     }
     QString error;
-    if (!savePreset(true, &error))
+    if (!savePreset(true, &error, /*initialize_only=*/false, /*validate_telemetry=*/true))
       return error.isEmpty() ? QString("Could not save the Program settings.") : error;
     return {};
   };
@@ -21682,6 +21832,13 @@ void HStreamWindow::saveJobScript() {
   }
   if (!stitched_only && !validateProgramControlsForRun())
     return;
+  if (!stitched_only && !backend_.isHockeyMon() && telemetry_replay_controls_) {
+    const QString error = telemetry_replay_controls_->validateForRun();
+    if (!error.isEmpty()) {
+      QMessageBox::warning(this, "Save job script", error);
+      return;
+    }
+  }
   // A job saved with both the planned camera and rink framing would be refused only where it runs.
   if (const QString both = stitched_only ? QString() : plannedCameraConflict(); !both.isEmpty()) {
     QMessageBox::warning(this, "Save job script", both);
@@ -21749,7 +21906,7 @@ void HStreamWindow::saveJobScript() {
     }
   }
   QString framing_error;
-  if (!savePreset(!stitched_only, &framing_error)) {
+  if (!savePreset(!stitched_only, &framing_error, /*initialize_only=*/false, /*validate_telemetry=*/true)) {
     QMessageBox::warning(
         this,
         "Save job script",
@@ -21895,7 +22052,8 @@ bool HStreamWindow::saveDefaultsPreset() {
   return true;
 }
 
-bool HStreamWindow::savePreset(bool require_rink_framing_ready, QString* validation_error, bool initialize_only) {
+bool HStreamWindow::savePreset(
+    bool require_rink_framing_ready, QString* validation_error, bool initialize_only, bool validate_telemetry) {
   const QString scoreboard_error = scoreboardReadingError();
   if (!scoreboard_error.isEmpty()) {
     if (validation_error)
@@ -21943,7 +22101,7 @@ bool HStreamWindow::savePreset(bool require_rink_framing_ready, QString* validat
   YAML::Node config;
   const auto load_locked_config = [&]() {
     config = YAML::Node();
-    if (initialize_only && fs::symlink_status(config_path).type() != fs::file_type::not_found) {
+    if (initialize_only && has_saved_preset(config_path)) {
       const QString error =
           "This recording's settings were saved by another operation. Reload the game before opening Stitching Experiments.";
       if (validation_error)
@@ -22054,12 +22212,17 @@ bool HStreamWindow::savePreset(bool require_rink_framing_ready, QString* validat
           selected_max_output_width,
           width_constraint_check.has_value()
               ? std::optional<hm::ui_internal::StitchingCanvasConstraintDecision>(width_constraint_check->decision)
-              : std::nullopt)) {
+              : std::nullopt,
+          validation_error,
+          validate_telemetry)) {
     if (!published_playtracker_sidecar.isEmpty()) {
       QFile::remove(published_playtracker_sidecar);
     }
     return false;
   }
+  // A game's first preset records its calibration inputs too: nothing was saved before it to change.
+  if (holds_only_video_imports(before_config))
+    hm::stitching::RecordSavedStitchingCalibrationInputs(config);
   bool retain_crop_evidence = false;
   if (width_constraint_check.has_value()) {
     const bool explicit_count_change = saved_stitching_calibration_frame_count_ != 0 &&
@@ -22125,7 +22288,9 @@ bool HStreamWindow::savePreset(bool require_rink_framing_ready, QString* validat
   }
   const QString intended_active_sidecar =
       resolve_ui_persistent_playtracker_config(config, game_dir, pipelineWorkingDirectory());
-  if (!previous_active_sidecar.isEmpty() && !same_file_path(previous_active_sidecar, intended_active_sidecar)) {
+  // A sidecar whose file is gone has nothing to retire, and its directory may be gone with it.
+  if (!previous_active_sidecar.isEmpty() && QFileInfo::exists(previous_active_sidecar) &&
+      !same_file_path(previous_active_sidecar, intended_active_sidecar)) {
     const QString retirement_marker = playtracker_sidecar_retirement_marker(previous_active_sidecar);
     const absl::Status retirement_publish = qEnvironmentVariableIsSet("HSTREAM_UI_TEST_FAIL_PRESET_RETIREMENT_PUBLISH")
         ? absl::InternalError("sidecar retirement publication failure requested by test")
@@ -22772,12 +22937,46 @@ void HStreamWindow::updatePresetDirtyState() {
     set_control_help(save_preset_button_, description);
 }
 
+QString HStreamWindow::locatePlaytrackerConfig(const QString& configured, int native_rank, const QString& game_dir)
+    const {
+  QStringList candidates;
+  if (QFileInfo(configured).isAbsolute()) {
+    candidates << configured;
+  } else {
+    if (native_rank == 2)
+      candidates << QDir(game_dir).filePath(configured);
+    if (native_rank == 1) {
+      candidates << QFileInfo(user_config_source_).dir().filePath(configured);
+    }
+    candidates << QDir(QFileInfo(pipelineConfigPath("ds_hockey_app_config.yaml")).absolutePath()).filePath(configured)
+               << QDir(baseline_config_root_).filePath(configured) << QDir(game_dir).filePath(configured)
+               << QDir(pipelineWorkingDirectory()).filePath(configured);
+  }
+  for (const QString& candidate : candidates) {
+    if (QFileInfo(candidate).isFile())
+      return QFileInfo(candidate).absoluteFilePath();
+  }
+  return {};
+}
+
+QString HStreamWindow::restoreGeneratedPlaytracker(YAML::Node& game_config, const QString& game_dir) const {
+  if (editing_defaults_)
+    return {};
+  const auto fallback = hm::config::RestoreUnreadableGeneratedPlaytracker(game_config, [&](const std::string& file) {
+    return !locatePlaytrackerConfig(QString::fromStdString(file), 2, game_dir).isEmpty();
+  });
+  return fallback ? QString::fromStdString(hm::config::GeneratedPlaytrackerNotice(*fallback)) : QString();
+}
+
 std::pair<QString, int> HStreamWindow::resolvePlaytrackerConfig(
-    const YAML::Node& game_config,
+    const YAML::Node& saved_game_config,
     bool original,
     const QString& game_dir) const {
   const YAML::Node& user = user_layer_;
   constexpr const char* file_key = "pipeline.ds-playtracker.config-file";
+  // A sidecar that a save generated and that cannot be read is read as its recorded base, as a launch reads it.
+  YAML::Node game_config = YAML::Clone(saved_game_config);
+  restoreGeneratedPlaytracker(game_config, game_dir);
   YAML::Node configured_file;
   YAML::Node original_file;
   const bool has_original = original &&
@@ -22804,23 +23003,9 @@ std::pair<QString, int> HStreamWindow::resolvePlaytrackerConfig(
     if (!configured_file.IsScalar())
       throw std::invalid_argument("pipeline.ds-playtracker.config-file must be a file path");
     const QString configured = QString::fromStdString(configured_file.as<std::string>());
-    QStringList candidates;
-    if (QFileInfo(configured).isAbsolute()) {
-      candidates << configured;
-    } else {
-      if (native_rank == 2)
-        candidates << QDir(game_dir).filePath(configured);
-      if (native_rank == 1) {
-        candidates << QFileInfo(user_config_source_).dir().filePath(configured);
-      }
-      candidates << QDir(QFileInfo(pipelineConfigPath("ds_hockey_app_config.yaml")).absolutePath()).filePath(configured)
-                 << QDir(baseline_config_root_).filePath(configured) << QDir(game_dir).filePath(configured)
-                 << QDir(pipelineWorkingDirectory()).filePath(configured);
-    }
-    for (const QString& candidate : candidates) {
-      if (QFileInfo(candidate).isFile())
-        return {QFileInfo(candidate).absoluteFilePath(), native_rank};
-    }
+    const QString located = locatePlaytrackerConfig(configured, native_rank, game_dir);
+    if (!located.isEmpty())
+      return {located, native_rank};
     throw std::invalid_argument("Could not locate native playtracker config: " + configured.toStdString());
   }
   return {QString(), native_rank};
@@ -23827,6 +24012,9 @@ void HStreamWindow::loadSavedControlConfig(bool baseline_only) {
     updateCropRotationControls();
     synchronizeStitchedColorControls();
     appendLog(QString("loaded %1 saved camera controls").arg(loaded));
+    YAML::Node as_read = YAML::Clone(config);
+    if (const QString notice = restoreGeneratedPlaytracker(as_read, controlConfigDirectory()); !notice.isEmpty())
+      appendLog(notice);
     if (!unavailable_playtracker_config_error_.isEmpty())
       appendLog(QString("Loaded saved settings, but tracker defaults are unavailable: %1")
                     .arg(unavailable_playtracker_config_error_));
@@ -23873,7 +24061,9 @@ bool HStreamWindow::applySavedControlConfig(
     bool* invalidate_scoreboard,
     QString* published_playtracker_sidecar,
     int selected_max_output_width,
-    const std::optional<hm::ui_internal::StitchingCanvasConstraintDecision>& max_width_decision) {
+    const std::optional<hm::ui_internal::StitchingCanvasConstraintDecision>& max_width_decision,
+    QString* validation_error,
+    bool validate_telemetry) {
   if (invalidate_rink_masks) {
     *invalidate_rink_masks = false;
   }
@@ -24029,6 +24219,11 @@ bool HStreamWindow::applySavedControlConfig(
   }
   const YAML::Node unavailable_tracker_snapshot =
       unavailable_playtracker_config_error_.isEmpty() ? YAML::Node() : YAML::Clone(config);
+  // A save writes the settings as they were read: a generated sidecar that cannot be read is no longer in
+  // them, and what follows sees its recorded base, or nothing, as the game's reference. Where the tracker
+  // configuration is unavailable all the same, the save keeps every tracker setting as written, below.
+  if (unavailable_playtracker_config_error_.isEmpty() && game_id_edit_)
+    restoreGeneratedPlaytracker(config, controlConfigDirectory());
   YAML::Node previous_hstream_ui = map_value(config, "hstream_ui");
   YAML::Node previous_generated = map_value(previous_hstream_ui, "generated_runtime_keys");
   YAML::Node previous_generated_values = map_value(previous_hstream_ui, "generated_runtime_values");
@@ -24196,7 +24391,14 @@ bool HStreamWindow::applySavedControlConfig(
   config["hstream_ui"]["camera_controls"] = controls;
   if (!editing_defaults_) {
     YAML::Node job_arguments(YAML::NodeType::Sequence);
-    const QStringList standalone_arguments = pipelineArguments(true, true);
+    QString telemetry_error;
+    const QStringList standalone_arguments = pipelineArguments(true, true, &telemetry_error, validate_telemetry);
+    if (validate_telemetry && !telemetry_error.isEmpty()) {
+      if (validation_error)
+        *validation_error = telemetry_error;
+      appendLog("Could not save preset: " + telemetry_error);
+      return false;
+    }
     for (int index = 0; index < standalone_arguments.size(); ++index) {
       const QString& argument = standalone_arguments[index];
       if (argument == "-g" || argument == "-c") {
@@ -24842,6 +25044,18 @@ bool HStreamWindow::applySavedControlConfig(
   }
   appendLog(QString("preset captured %1 non-default camera controls").arg(changed));
   config = hm::config::NormalizeRuntimeControlLayer(config);
+  // The game keeps its calibration inputs as its operator last saved them, for Stitching Experiments:
+  // a candidate carries the record it was made under, and Use selected refuses one made under another.
+  // A selection writes the candidate's own frame policy into these settings and leaves the record, so
+  // it is written here, where a save changes an input, and never where the saved values merely differ
+  // from the record. A review's decisions (the crop and the leveling angles) are no input.
+  if (!editing_defaults_ &&
+      (stitch_frame_time_changed || sync_method_changed || control_points_changed || frame_count_changed ||
+       control_point_matcher_changed || mapping_backend_changed || camera_changed || projection_changed ||
+       projection_parameters_changed || run_autooptimizer_changed || max_output_width_changed ||
+       ((previous_mapping_backend == "nona" || selected_mapping_backend == "nona") &&
+        framing_choice_changed(saved_projection_framing_, selected_projection_framing))))
+    hm::stitching::RecordSavedStitchingCalibrationInputs(config);
   return true;
 }
 

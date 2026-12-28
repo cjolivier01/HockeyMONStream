@@ -1,6 +1,7 @@
 #include "hstream/src/libs/common/DecodedFrameSequenceMeta.h"
 
 #include "gstnvdsmeta.h"
+#include "hstream/src/libs/common/GstRegistrationLock.h"
 
 namespace hm {
 namespace {
@@ -19,44 +20,6 @@ struct GstHmDecodedFrameSequenceMeta {
   GstClockTime source_pts;
 };
 
-GRecMutex* process_global_registration_mutex() {
-  GstRegistry* registry = gst_registry_get();
-  const GQuark key = g_quark_from_static_string(kRegistrationMutexKey);
-  auto* mutex = static_cast<GRecMutex*>(g_object_get_qdata(G_OBJECT(registry), key));
-  if (mutex) {
-    return mutex;
-  }
-
-  auto* candidate = g_new0(GRecMutex, 1);
-  g_rec_mutex_init(candidate);
-  GDestroyNotify old_destroy = nullptr;
-  if (g_object_replace_qdata(G_OBJECT(registry), key, nullptr, candidate, nullptr, &old_destroy)) {
-    // GstRegistry lives for the process lifetime. Deliberately keep this tiny mutex with it so a plugin can safely
-    // unload without leaving the registry with a destroy callback into that plugin's former address space.
-    return candidate;
-  }
-
-  g_rec_mutex_clear(candidate);
-  g_free(candidate);
-  return static_cast<GRecMutex*>(g_object_get_qdata(G_OBJECT(registry), key));
-}
-
-class ProcessGlobalRegistrationLock {
- public:
-  ProcessGlobalRegistrationLock() : mutex_(process_global_registration_mutex()) {
-    g_rec_mutex_lock(mutex_);
-  }
-  ~ProcessGlobalRegistrationLock() {
-    g_rec_mutex_unlock(mutex_);
-  }
-
-  ProcessGlobalRegistrationLock(const ProcessGlobalRegistrationLock&) = delete;
-  ProcessGlobalRegistrationLock& operator=(const ProcessGlobalRegistrationLock&) = delete;
-
- private:
-  GRecMutex* mutex_;
-};
-
 bool is_compatible_api(GType api) {
   return api != G_TYPE_INVALID && gst_meta_api_type_has_tag(api, g_quark_from_static_string("hstream")) &&
       gst_meta_api_type_has_tag(api, g_quark_from_static_string("decoded-frame-sequence"));
@@ -69,7 +32,7 @@ GType decoded_frame_sequence_meta_api_get_type() {
     // This implementation is linked into both hstream-cli and the separately loaded videoprep plugin. Serialize their
     // local g_once initializers with a mutex attached to GStreamer's process-global registry, then reuse whichever
     // process-global API registration wins.
-    ProcessGlobalRegistrationLock lock;
+    GstRegistrationLock lock(kRegistrationMutexKey);
     GType registered = g_type_from_name(kDecodedFrameSequenceMetaApiName);
     if (registered == G_TYPE_INVALID) {
       registered = gst_meta_api_type_register(kDecodedFrameSequenceMetaApiName, tags);
@@ -142,7 +105,7 @@ gboolean decoded_frame_sequence_meta_transform(
 const GstMetaInfo* decoded_frame_sequence_meta_get_info() {
   static gsize info = 0;
   if (g_once_init_enter(&info)) {
-    ProcessGlobalRegistrationLock lock;
+    GstRegistrationLock lock(kRegistrationMutexKey);
     const GType api = decoded_frame_sequence_meta_api_get_type();
     const GstMetaInfo* registered = gst_meta_get_info(kDecodedFrameSequenceMetaImplementationName);
     if (!registered && api != G_TYPE_INVALID) {

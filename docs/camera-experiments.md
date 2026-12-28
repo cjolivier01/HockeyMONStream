@@ -49,19 +49,27 @@ outside that crop.
 
 ## Choose a recording and trajectory
 
-**Recording version** defaults to **Latest**, meaning the highest positive numeric
-publication generation with completed telemetry for the game. Each explicit
-version binds its exact database and native run UUID. Preparation freezes that
-selection. A unique stitched archive with the same generation is paired as its
-panorama candidate when a canonical game database has one completed selected-game
-run and an unambiguous stitched candidate. Merged databases, foreign-prefix
-databases and duplicate archives stay unbound and require explicit media
-selection. The two interfaces part company on how far that goes: the browser
-refuses such a version outright, while Qt lists it as an ordinary row and
-picks the highest generation as Latest, so a foreign-prefix file with a
-completed run for this game can be the Latest one there. Manual database and legacy selections remain available as **Custom
-recording**. Versions without a stitched archive can still use compatible original
-cameras or metadata-only inspection.
+**Recording version** defaults to **Latest unplanned**, meaning the highest
+positive numeric publication generation that is unique in the catalog, has one
+completed native run across all games in its database and lacks a Lookahead
+label. The picker marks `lookahead` and `lookahead_…` as **Lookahead** even
+when supplied by the operator. Those generations, duplicate generations and
+merged databases remain explicitly selectable.
+Each explicit version binds its exact database and native run UUID. Changing
+**Recording** reselects the catalog row for that database/run, or **Custom
+recording** when no row matches. Preparation freezes that selection. A unique
+stitched archive with the same generation is paired as its panorama candidate
+when a canonical game database's only completed run belongs to this game and has an
+unambiguous stitched candidate. Merged databases, foreign-prefix databases and
+duplicate archives stay unbound and require explicit media selection. The two
+interfaces part company on how far that goes: the browser refuses such a version
+outright, while Qt lists it as an ordinary row and a foreign-prefix file with a
+completed run for this game can be the Latest unplanned one there. Manual
+database and legacy selections remain available as **Custom recording**.
+Versions without a stitched archive can still use compatible original cameras or
+metadata-only inspection. A planned recording's Original view is its recorded
+planned Program camera; recomputed baselines and trials use the native follower,
+as `src/libs/playtracker_replay/README.md` describes.
 
 **Camera trajectory** defaults to **Current code + current config**. Preparation
 restores the selected recording's checkpoint and exact ordered player inputs.
@@ -435,8 +443,17 @@ choice. Both modes retain late video frames, and the setting does not change tri
 trajectories or saved recordings. Camera Experiments has no audio playback branch.
 
 An animated progress bar identifies pending work. Source and camera settings are
-disabled during preparation and playback; pause the preview to edit them. The dialog can resize and maximize, and the
-icon at the Program preview's top right expands or restores the preview layout. **Stop** closes the preview and
+disabled during preparation and playback; pause the preview to edit them.
+The dialog can resize and maximize, and the icon at the Program preview's top right expands or restores the preview
+layout. A wider dialog shares its width between the preview and the controls by one rule from the moment it opens:
+each keeps the share the dialog opens with, 1,024 px to 390 px, so the controls have 390 / 1,414 of the two panes and
+never less than their 390 px; dragging the handle between them changes the shares. Restoring the preview from its
+maximized layout returns the widths the panes had, with their shares: the same shares, unless the dialog was then
+narrower than it opens and the controls at their minimum, after which a wider dialog gives the controls more. The same
+shares are the rule for Stream Studio's dialog, which computes them from its width alone and so has no handle and none
+of that history; the web repository's parity record says which of its revisions carries the rule and what the two
+dialogs measure. `camera_experiment_dialog_test` holds the rule for a newly opened dialog and after the preview was
+maximized and restored (`--wider-dialog` runs that check alone). **Stop** closes the preview and
 restores the normal layout. Cancel stops pending work, and closing the dialog keeps the window responsive while the
 renderer finishes using its native video window. Cancellation can take time while
 a decoder operation finishes.

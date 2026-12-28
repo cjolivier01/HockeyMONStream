@@ -1583,8 +1583,9 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
   // has no such half on either runner: it is the one application's, with its publication
   // (docs/gpu-backend-one-application-plan.md). The streaming runner's cropper posts each reading, and nothing
   // here takes them.
-  if (const auto readings = hm::scoreboard::ResolveReadingSettings(launch.configuration.values);
-      readings.ok() && !readings->profile.empty() && readings->record_timeline)
+  if (const auto readings = hm::scoreboard::ResolveReadingSettings(launch.configuration.values); readings.ok() &&
+      readings->record_timeline &&
+      (!readings->profile.empty() || (!archives.empty() && hm::scoreboard::PausedLayoutFrame::Requested())))
     g_printerr(
         "rink.scoreboard.readings.record is set, and the AMD launcher keeps no scoreboard timeline: the run "
         "publishes none.\n");
@@ -1965,11 +1966,9 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
         mute && std::string(mute) == "1",
         audio_config->paced_playback};
   }
-  const auto reading_settings =
-      Take(hm::scoreboard::ResolveReadingSettings(launch.configuration.values));
-  std::unique_ptr<hm::scoreboard::Reader> scoreboard_reader;
+  auto reading_settings = Take(hm::scoreboard::ResolveReadingSettings(launch.configuration.values));
   if (!reading_settings.profile.empty())
-    scoreboard_reader = Take(reading_settings.CreateReader());
+    Status(processor->ConfigureScoreboard(reading_settings));
   std::optional<hm::program::ProgramScoreboardConfig> reading_geometry, layout_geometry;
   auto layout_frame = hm::scoreboard::PausedLayoutFrame::Create();
   bool layout_camera_failed = false;
@@ -2023,7 +2022,7 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
             settings.height,
             hm::program::ScoreboardSizes::kAmdRenderer,
             &reading_settings));
-    if (scoreboard && scoreboard_reader) {
+    if (scoreboard && !reading_settings.profile.empty()) {
       Require(
           scoreboard->camera_region || scoreboard->generation == processor->generation(),
           "Scoreboard layout corners belong to a different output generation");
@@ -2296,8 +2295,6 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
                                                 : "position-out-of-range");
               return false;
             }
-            if (scoreboard_reader)
-              scoreboard_reader->Reset();
             if (scoreboard_camera) {
               scoreboard_camera->Cancel();
               scoreboard_camera.reset();
@@ -2387,7 +2384,8 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
           {},
           capture_preview,
       }));
-  if (layout_frame)
+  if (layout_frame) {
+    control->SetBeforeResume([&](uint64_t generation) { layout_frame->BeforeResume(generation); });
     control->SetPauseCapture([&](uint64_t generation) {
       std::optional<GstClockTime> presented;
       if (preview_output && (args.preview_windows.empty() || preview_channel == "program")) {
@@ -2397,6 +2395,7 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
       }
       hm::scoreboard::PausedLayoutFrame::Publish(layout_frame, generation, presented);
     });
+  }
   g_print("HSTREAM_AMD_PREPARATION state=ready\n");
   if (layout_frame)
     hm::scoreboard::PausedLayoutFrame::Announce(layout_frame);
@@ -2430,11 +2429,18 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
     throw Failure(absl::CancelledError("Program stopped before its first completed frame"));
   // A queued startup seek may land exactly at EOS and leave no input pair.
   const auto replay_end = launch.telemetry_replay ? launch.telemetry_replay->end_time_ns() : std::nullopt;
-  const bool render_camera = reading_geometry ||
-        std::any_of(render_settings.begin(), render_settings.end(), [](const auto& output) {
-          return output.second.scoreboard.has_value();
-        });
+  bool render_camera =
+      reading_geometry || std::any_of(render_settings.begin(), render_settings.end(), [](const auto& output) {
+        return output.second.scoreboard.has_value();
+      });
   while (pair) {
+    if (layout_frame && layout_geometry) {
+      if (const auto pause = layout_frame->TakeEditorPause();
+          pause && processor->ApplyScoreboardLayout(pause, reading_settings)) {
+        reading_geometry = layout_geometry;
+        render_camera = true;
+      }
+    }
     if (replay_end && pair->time >= *replay_end) {
       clip_reason = "end-boundary";
       break;
@@ -2487,13 +2493,10 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
             layout_limit,
             pair->time);
     }
-    if (reading_geometry) {
-      if (scoreboard_delayed)
-        scoreboard_reader->Reset();
-      else
-        Status(processor->ReadScoreboard(
-            *scoreboard_reader, scoreboard_image.get(), reading_geometry->polygon, reading_geometry->flip, pair->time));
-    }
+    const hm::scoreboard::Observation* reading = nullptr;
+    if (reading_geometry)
+      reading = Take(processor->ReadScoreboard(
+          scoreboard_image.get(), reading_geometry->polygon, reading_geometry->flip, pair->time, scoreboard_delayed));
     for (size_t index = 0; index < outputs.size(); ++index) {
       const auto& output = outputs[index];
       std::unique_ptr<GstBuffer, decltype(&gst_buffer_unref)> buffer(Take(output->Acquire()), gst_buffer_unref);
@@ -2503,7 +2506,7 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
       if (settings.scoreboard)
         settings.scoreboard_source = scoreboard_image;
       if (settings.scoreboard_teams)
-        settings.generated_scoreboard = scoreboard_reader->latest();
+        settings.generated_scoreboard = reading;
       if (output_rink_map && encoded_outputs[index])
         settings.rink_map = std::make_shared<const hm::draw_display::RinkMapFrame>(preview_boxes.RinkFrame(
             processor->generation(), processor->width(), processor->height(), pair->time, pair->sequence));

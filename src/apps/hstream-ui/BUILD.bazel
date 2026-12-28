@@ -125,6 +125,8 @@ filegroup(
         "SavedCalibrationState.h",
         "TelemetryReplayControls.cpp",
         "TelemetryReplayControls.h",
+        "RecordingVersionCombo.cpp",
+        "RecordingVersionCombo.h",
         "PreviewDialogWindow.h",
         "NativePreviewSurface.cpp",
         "NativePreviewSurface.h",
@@ -484,6 +486,7 @@ cc_library(
     copts = COMMON_COPTS,
     target_compatible_with = QT_UI_COMPATIBILITY + NVIDIA_ONLY,
     deps = [
+        ":archive_catalog",
         ":highlight_plan",
         "//src/libs/recording",
         "//src/libs/stitching:canvas_constraint_check",
@@ -623,6 +626,7 @@ cc_library(
         ":native_preview_surface",
         ":action_icons",
         ":archive_catalog",
+        ":recording_version_combo",
         ":highlight_plan",
         ":preview_dialog_window",
         "//src/libs/recording",
@@ -645,6 +649,7 @@ cc_library(
     deps = ["//src/libs/common:game_storage",
         "//src/libs/common:baseline_config",
         "//src/libs/common:config_layers",
+        "//src/libs/common:rewritten_time",
         "//src/libs/common:status_macros",
         "//src/libs/common:utils_base",
         "//src/libs/stitching:calibration_matches",
@@ -823,6 +828,7 @@ cc_test(
         "//src/libs/stitching:game_config",
         "//src/libs/stitching:player_frame_input_store",
         "//src/libs/stitching:player_frame_selection",
+        "//src/libs/stitching:stitching_calibration_controls",
         "//src/libs/stitching:stitching_core",
         "@opencv_linux//:opencv",
         "@qt//:qt_widgets",
@@ -846,6 +852,7 @@ cc_test(
         "//src/libs/stitching:hugin_project",
         "//src/libs/stitching:player_frame_input_store",
         "//src/libs/stitching:player_frame_selection",
+        "//src/libs/stitching:stitching_calibration_controls",
         "//src/libs/stitching:stitching_core",
         "@opencv_linux//:opencv",
         "@yaml-cpp",
@@ -897,6 +904,15 @@ cc_library(
     deps = [":highlight_plan", "//src/libs/recording", "@qt//:qt_core"],
 )
 
+cc_library(
+    name = "recording_version_combo",
+    srcs = ["RecordingVersionCombo.cpp"],
+    hdrs = ["RecordingVersionCombo.h"],
+    copts = COMMON_COPTS,
+    target_compatible_with = QT_UI_COMPATIBILITY,
+    deps = [":archive_catalog", "@qt//:qt_widgets"],
+)
+
 # The goals of a run's scoreboard timeline as highlight clips. No GPU and no widgets.
 cc_library(
     name = "highlight_events",
@@ -936,6 +952,15 @@ cc_test(
     copts = COMMON_COPTS,
     target_compatible_with = QT_UI_COMPATIBILITY,
     deps = [":archive_catalog", "//src/libs/recording", "@qt//:qt_core"],
+)
+
+cc_test(
+    name = "recording_version_combo_test",
+    srcs = ["RecordingVersionComboTest.cpp"],
+    copts = COMMON_COPTS,
+    env = {"QT_QPA_PLATFORM": "offscreen"},
+    target_compatible_with = QT_UI_COMPATIBILITY,
+    deps = [":recording_version_combo", "@qt//:qt_widgets", "@qt//:qt_test"],
 )
 
 cc_library(
@@ -1153,6 +1178,7 @@ cc_library(
         "//src/libs/recording",
         "@qt//:qt_network",
         ":game_ownership_dialog",
+        "//src/libs/common:config_layers",
         "//src/libs/common:config_path",
         "//src/libs/common:runtime_control_config",
         "//src/libs/stitching:calibration_failure_protocol",
@@ -1162,6 +1188,7 @@ cc_library(
         ":supervised_process",
         "//src/libs/common:game_operation_owner","//src/libs/common:game_storage",
         ":detector_options",
+        ":recording_version_combo",
         ":runtime_options",
         ":source_camera_player",
         ":source_camera_track",
@@ -1267,7 +1294,7 @@ cc_test(
     copts = COMMON_COPTS,
     env = {"QT_QPA_PLATFORM": "offscreen"},
     target_compatible_with = QT_UI_COMPATIBILITY,
-    deps = [":action_icons", ":value_control_wheel", "//src/libs/common:baseline_config", "//src/libs/recording", "//src/libs/tracking:look_ahead_camera", "@qt//:qt_widgets", "@qt//:qt_test", "@yaml-cpp"],
+    deps = [":action_icons", ":recording_version_combo", ":value_control_wheel", "//src/libs/common:baseline_config", "//src/libs/recording", "//src/libs/tracking:look_ahead_camera", "@qt//:qt_widgets", "@qt//:qt_test", "@yaml-cpp"],
 )
 
 cc_test(
@@ -1883,7 +1910,7 @@ cc_library(
     target_compatible_with = QT_UI_COMPATIBILITY,
     visibility = ["//visibility:public"],
     deps = [":stitching_experiment_backend", ":web_job_spec", "//src/libs/common:baseline_config",
-        "//src/libs/common:utils_base", "//src/libs/stitching:auto_input_lens", "//src/libs/stitching:game_config",
+        "//src/libs/common:rewritten_time", "//src/libs/common:utils_base", "//src/libs/stitching:auto_input_lens", "//src/libs/stitching:game_config",
         "//src/libs/stitching:player_frame_input_store", "//src/libs/stitching:player_frame_selection",
         "@qt//:qt_core", "@yaml-cpp"],
 )

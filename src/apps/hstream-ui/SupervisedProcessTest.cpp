@@ -146,6 +146,48 @@ int main(int argc, char** argv) {
       require(hm::game_operation::ReleaseLocal(game, token, true).ok(), "Paused cancellation lacks cleanup proof");
       check_released(workspace);
     }
+    for (const bool new_session : {false, true}) {
+      // The window's Pause, Resume and Stop are requests to the guard, which reads its receipt once per poll
+      // interval: ten seconds here, one in the desktop's baseline. QProcess's child is the guard, so each request
+      // wakes it; every wait below gives up after four seconds, well inside that interval.
+      const std::filesystem::path game =
+          root.path().toStdString() + (new_session ? "/prompt-request-session" : "/prompt-request-child");
+      const auto token = claim(game);
+      const QString marker = QString::fromStdString(game.string()) + "/worker";
+      QProcess process;
+      configure(process, game, token);
+      process.setProgram("/usr/bin/python3");
+      process.setArguments(
+          {"-c", "import os,sys,time; open(sys.argv[1],'w').write(str(os.getpid())); time.sleep(60)", marker});
+      require(
+          hm::ui::PrepareSupervisedProcess(process, game, token, 20000, 10000, new_session).ok(),
+          "Cannot prepare prompt-request fixture");
+      process.start();
+      require(wait([&] { return child(marker) > 0; }), "Prompt-request worker did not launch");
+      const auto worker = child(marker);
+      require(hm::ui::SignalSupervisedProcess(process, SIGSTOP).ok(), "Cannot request worker Pause");
+      require(
+          wait(
+              [&] {
+                const auto paused = hm::ui::SupervisedProcessPaused(process);
+                return paused.ok() && *paused;
+              },
+              4000) &&
+              stopped(worker),
+          "A Pause request waited for the guard's next reading of its receipt");
+      require(hm::ui::SignalSupervisedProcess(process, SIGCONT).ok(), "Cannot request worker Resume");
+      require(
+          wait([&] { return !stopped(worker); }, 4000),
+          "A Resume request waited for the guard's next reading of its receipt");
+      require(hm::ui::SignalSupervisedProcess(process, SIGINT).ok(), "Cannot request worker Stop");
+      require(
+          wait([&] { return process.state() == QProcess::NotRunning; }, 4000),
+          "A Stop request waited for the guard's next reading of its receipt");
+      require(
+          process.exitStatus() == QProcess::NormalExit && ::kill(worker, 0) == -1 && errno == ESRCH,
+          "Prompt Stop did not reap exact worker");
+      require(hm::game_operation::ReleaseLocal(game, token, true).ok(), "Prompt Stop lacks cleanup proof");
+    }
     {
       const std::filesystem::path game = root.path().toStdString() + "/normal";
       const auto token = claim(game);

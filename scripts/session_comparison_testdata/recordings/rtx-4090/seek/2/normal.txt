@@ -1,0 +1,187 @@
+session
+  seek
+  launched as the desktop launches
+  argument -g
+  argument session
+  argument --enable-sources=URI-MULTIPLE
+  argument --enable-sinks=RENDER
+  argument --headless-render-video
+  argument --options=telemetry.enabled=0
+  argument --start-time=60
+steps
+  1 wait /Pipeline running$/ within 300 s: matched
+  2 wait /^HSTREAM_PROGRESS processed_ns=[1-9]/ within 120 s: matched
+  3 send "@seek 20000000000 1\n": sent
+  4 wait /^HSTREAM_SEEK status=\w+ generation=1 / within 120 s: matched
+  5 wait /^HSTREAM_PROGRESS processed_ns=[1-9]/ within 120 s: matched
+  6 send "@seek-relative -900000000000 2\n": sent
+  7 wait /^HSTREAM_SEEK status=\w+ generation=2 / within 120 s: matched
+  8 wait /^HSTREAM_PROGRESS processed_ns=[1-9]/ within 120 s: matched
+  9 send "@seek 30000000000 3\n": sent
+  10 wait /^HSTREAM_SEEK status=\w+ generation=3 / within 120 s: matched
+  11 wait /^HSTREAM_PROGRESS processed_ns=[1-9]/ within 120 s: matched
+  12 send "@seek 720000000000 4\n": sent
+  13 wait /^HSTREAM_SEEK status=\w+ generation=4 / within 120 s: matched
+  14 wait /^HSTREAM_PROGRESS processed_ns=[1-9]/ within 120 s: matched
+  15 send "p": sent
+  16 wait /Pipeline paused$/ within 30 s: matched
+  17 send "@seek 10000000000 5\n": sent
+  18 wait /^HSTREAM_SEEK status=\w+ generation=5 / within 120 s: matched
+  19 send "r": sent
+  20 wait /Pipeline running$/ within 30 s: matched
+  21 wait /^HSTREAM_PROGRESS processed_ns=[1-9]/ within 120 s: matched
+  22 send "q": sent
+  23 exit within 120 s: ended
+end
+  status 0
+records
+  HStream diagnostics: {state}/hstream/diagnostics/*
+  HSTREAM_TIMING scope=startup step=process ms=*
+  HSTREAM_TIMING scope=startup step=runtime-init ms=*
+  HSTREAM_STARTUP stage=assets message=Checking pretrained assets
+  HSTREAM_TIMING scope=startup step=assets ms=*
+  HSTREAM_STARTUP stage=configuration message=Loading game configuration and saved Left/Right video assignments
+  HSTREAM_TIMING scope=startup step=configuration ms=*
+  HSTREAM_STARTUP stage=stitching message=Discovering source chapters and validating saved stitching artifacts
+  HSTREAM_TIMING scope=startup step=optics ms=*
+  HSTREAM_TIMING scope=startup step=artifacts ms=*
+  HSTREAM_TIMING scope=startup step=roles ms=* detail=reused
+  HSTREAM_TIMING scope=startup step=sync ms=* detail=reused
+  HSTREAM_TIMING scope=startup step=source-format ms=*
+  HSTREAM_HIGH_BIT_DEPTH mode=auto enabled=1 sources=14 unknown=0 minimum-source-bit-depth=10
+  HSTREAM_TIMING scope=startup step=bit-depth ms=* detail=header
+  Enabled bins:
+    ds-fieldmask
+    ds-playtracker
+    hmaudio0
+    hmplaycropper
+    hmstitcher
+    primary-gie
+    sink1
+    source0
+    source1
+    tracker
+  HSTREAM_TIMING scope=startup step=stitching ms=*
+  HSTREAM_STARTUP stage=models message=Preparing TensorRT models and engine caches
+  TensorRT engine cache hit: "{tensorrt}/094091b5e6568e39-93ca4bea13c41bf7-NVIDIA_GeForce_RTX_4090/hm_hockey_roles_original_refs2x_yolov8_m_1984_736_iter412500-094091b5e6568e39_NVIDIA_GeForce_RTX_4090.onnx_b2_gpu0_fp32.engine"
+  HSTREAM_TIMING scope=startup step=models ms=*
+  HSTREAM_STARTUP stage=pipeline message=Creating the GPU pipeline and loading plugins
+  Lowest common ancestor is: pipeline
+  Successfully linked pad "hmaudio_uri_src_sub_bin1_0" to pad "hmaudio_uri_src_sub_bin1_0_peer_sink".
+  HSTREAM_TIMING scope=startup step=pipeline ms=*
+  HSTREAM_STARTUP stage=video message=Opening video sources and preparing output branches
+  HSTREAM_TIMING scope=stitcher step=load-source-check ms=*
+  HSTREAM_TIMING scope=stitcher step=load-snapshot ms=* detail=pinned files
+  HSTREAM_TIMING scope=stitcher step=load-masks ms=*
+  HSTREAM_TIMING scope=stitcher step=load-verify ms=*
+  hmstitcher: using RGB10A2 input with fp16 stitch compute (fused unpack/remap)
+  Stitched canvas size: 12348 x 3258
+  HSTREAM_STITCHER class=CudaStitchPano cameras=2
+  HSTREAM_TIMING scope=stitcher step=load-gpu ms=*
+  Stitched canvas size: 12348 x 3258
+  URI-playlist source 0 reset NVIDIA decoder after preroll seek
+  URI-playlist source 0 selected chapter 0 at local position 0:01:00.017729161
+  URI-playlist source 1 reset NVIDIA decoder after preroll seek
+  URI-playlist source 1 selected chapter 0 at local position 0:01:00.000000000
+  HSTREAM_TIMING scope=startup step=video ms=*
+  HSTREAM_STARTUP stage=decoding message=Starting decoders and waiting for the first frame
+  HSTREAM_TIMING scope=startup step=decoding ms=*
+  HSTREAM_STARTUP stage=frames message=Pipeline is running; waiting for the first processed frame
+  HSTREAM_PIPELINE_INSPECTOR {"generation":1,"kind":"session","requestId":0,"stage":0,"status":"ok","toneControlsVersion":1,"version":1}
+  ** INFO: <*>: Pipeline ready
+  WARNING from src_elem: No decoder available for type 'meta/x-gst-fourcc-gpmd'.
+  WARNING from src_elem: No decoder available for type 'meta/x-gst-fourcc-gpmd'.
+  ** INFO: <*>: Pipeline running
+  HSTREAM_TIMING scope=startup step=first-batch ms=*
+  HSTREAM_PROGRESS processed_ns=* total_ns=5187457837505 remaining_ns=* eta_ns=unknown speed_x=0.000000 fps=* fps_avg=* fraction=* stage=0 instance=aggregate instances=1 generation=0 topology=1
+  HSTREAM_SEEK_PHASE phase=sources-stop
+  HSTREAM_SEEK_PHASE phase=sources-create
+  gstnvtracker: Successfully removed stream from low level tracker with Id 0.
+  gstnvtracker: Successfully removed stream 0.
+  gstnvtracker: Successfully removed stream 1.
+  HSTREAM_SEEK_TRACKER source=last-position
+  HSTREAM_SEEK_PHASE phase=sources-ready elapsed_ms=*
+  HSTREAM_SEEK_RECREATION status=published generation=1
+  HSTREAM_PIPELINE_INSPECTOR {"generation":2,"kind":"session","requestId":0,"stage":0,"status":"ok","toneControlsVersion":1,"version":1}
+  URI-playlist source 0 reset NVIDIA decoder after preroll seek
+  URI-playlist source 0 selected chapter 0 at local position 0:01:20.017729161
+  URI-playlist source 1 reset NVIDIA decoder after preroll seek
+  URI-playlist source 1 selected chapter 0 at local position 0:01:20.000000000
+  WARNING from src_elem: No decoder available for type 'meta/x-gst-fourcc-gpmd'.
+  WARNING from src_elem: No decoder available for type 'meta/x-gst-fourcc-gpmd'.
+  ** INFO: <*>: Pipeline running
+  HSTREAM_SEEK_TIMING generation=1 elapsed_ms=* source_pts_ns=0
+  HSTREAM_SEEK status=ok generation=1 position_ns=20000000000
+  HSTREAM_PROGRESS processed_ns=* total_ns=5187457837505 remaining_ns=* eta_ns=unknown speed_x=0.000000 fps=* fps_avg=* fraction=* stage=0 instance=aggregate instances=1 generation=0 topology=2
+  HSTREAM_SEEK_PHASE phase=sources-stop
+  HSTREAM_SEEK_PHASE phase=sources-create
+  gstnvtracker: Successfully removed stream from low level tracker with Id 0.
+  gstnvtracker: Successfully removed stream 0.
+  gstnvtracker: Successfully removed stream 1.
+  HSTREAM_SEEK_TRACKER source=last-position
+  HSTREAM_SEEK_PHASE phase=sources-ready elapsed_ms=*
+  HSTREAM_SEEK_RECREATION status=published generation=2
+  HSTREAM_PIPELINE_INSPECTOR {"generation":3,"kind":"session","requestId":0,"stage":0,"status":"ok","toneControlsVersion":1,"version":1}
+  URI-playlist source 0 reset NVIDIA decoder after preroll seek
+  URI-playlist source 0 selected chapter 0 at local position 0:01:00.017729161
+  URI-playlist source 1 reset NVIDIA decoder after preroll seek
+  URI-playlist source 1 selected chapter 0 at local position 0:01:00.000000000
+  WARNING from src_elem: No decoder available for type 'meta/x-gst-fourcc-gpmd'.
+  WARNING from src_elem: No decoder available for type 'meta/x-gst-fourcc-gpmd'.
+  ** INFO: <*>: Pipeline running
+  HSTREAM_SEEK_TIMING generation=2 elapsed_ms=* source_pts_ns=0
+  HSTREAM_SEEK status=ok generation=2 position_ns=0
+  HSTREAM_PROGRESS processed_ns=* total_ns=5187457837505 remaining_ns=* eta_ns=unknown speed_x=0.000000 fps=* fps_avg=* fraction=* stage=0 instance=aggregate instances=1 generation=0 topology=3
+  HSTREAM_SEEK_PHASE phase=sources-stop
+  HSTREAM_SEEK_PHASE phase=sources-create
+  gstnvtracker: Successfully removed stream from low level tracker with Id 0.
+  gstnvtracker: Successfully removed stream 0.
+  gstnvtracker: Successfully removed stream 1.
+  HSTREAM_SEEK_TRACKER source=last-position
+  HSTREAM_SEEK_PHASE phase=sources-ready elapsed_ms=*
+  HSTREAM_SEEK_RECREATION status=published generation=3
+  HSTREAM_PIPELINE_INSPECTOR {"generation":4,"kind":"session","requestId":0,"stage":0,"status":"ok","toneControlsVersion":1,"version":1}
+  URI-playlist source 0 reset NVIDIA decoder after preroll seek
+  URI-playlist source 0 selected chapter 0 at local position 0:01:30.017729161
+  URI-playlist source 1 reset NVIDIA decoder after preroll seek
+  URI-playlist source 1 selected chapter 0 at local position 0:01:30.000000000
+  WARNING from src_elem: No decoder available for type 'meta/x-gst-fourcc-gpmd'.
+  WARNING from src_elem: No decoder available for type 'meta/x-gst-fourcc-gpmd'.
+  ** INFO: <*>: Pipeline running
+  HSTREAM_SEEK_TIMING generation=3 elapsed_ms=* source_pts_ns=0
+  HSTREAM_SEEK status=ok generation=3 position_ns=30000000000
+  HSTREAM_PROGRESS processed_ns=* total_ns=5187457837505 remaining_ns=* eta_ns=unknown speed_x=0.000000 fps=* fps_avg=* fraction=* stage=0 instance=aggregate instances=1 generation=0 topology=4
+  HSTREAM_SEEK_PHASE phase=sources-stop
+  HSTREAM_SEEK_PHASE phase=sources-create
+  gstnvtracker: Successfully removed stream from low level tracker with Id 0.
+  gstnvtracker: Successfully removed stream 0.
+  gstnvtracker: Successfully removed stream 1.
+  HSTREAM_SEEK_TRACKER source=last-position
+  HSTREAM_SEEK_PHASE phase=sources-ready elapsed_ms=*
+  HSTREAM_SEEK_RECREATION status=published generation=4
+  HSTREAM_PIPELINE_INSPECTOR {"generation":5,"kind":"session","requestId":0,"stage":0,"status":"ok","toneControlsVersion":1,"version":1}
+  URI-playlist source 0 reset NVIDIA decoder after preroll seek
+  URI-playlist source 0 selected chapter 1 at local position 0:00:11.249729161
+  URI-playlist source 1 reset NVIDIA decoder after preroll seek
+  URI-playlist source 1 selected chapter 1 at local position 0:00:11.232000000
+  WARNING from src_elem: No decoder available for type 'meta/x-gst-fourcc-gpmd'.
+  WARNING from src_elem: No decoder available for type 'meta/x-gst-fourcc-gpmd'.
+  ** INFO: <*>: Pipeline running
+  HSTREAM_SEEK_TIMING generation=4 elapsed_ms=* source_pts_ns=0
+  HSTREAM_SEEK status=ok generation=4 position_ns=720000000000
+  HSTREAM_PROGRESS processed_ns=* total_ns=5187457837505 remaining_ns=* eta_ns=unknown speed_x=0.000000 fps=* fps_avg=* fraction=* stage=0 instance=aggregate instances=1 generation=0 topology=5
+  ** INFO: <*>: Pipeline paused
+  HSTREAM_SEEK status=rejected generation=5 reason=pipeline-not-playing
+  ** INFO: <*>: Pipeline running
+  HSTREAM_PROGRESS processed_ns=* total_ns=5187457837505 remaining_ns=* eta_ns=* speed_x=* fps=* fps_avg=* fraction=* stage=0 instance=aggregate instances=1 generation=0 topology=5
+  nvstreammux: Successfully handled EOS for source_id=0
+  nvstreammux: Successfully handled EOS for source_id=1
+  HSTREAM_PLAYER_OVERLAY renders=* launches=* upload-bytes=* device-bytes=6586368 suppressed=0 rejected-commands=0
+  App run successful
+game
+  changed .hstream-rink-journal-v1
+  changed .hstream-stitch-journal-v1
+  changed config.yaml
+  added hstream-runtime/play_tracker_config-e32c484523e4ee9.yaml
+  changed manifest.json
+  changed stitching_generation_id

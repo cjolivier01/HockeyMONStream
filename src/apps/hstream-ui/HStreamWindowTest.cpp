@@ -9,15 +9,14 @@
 #include "hstream/src/libs/common/GameOperationOwner.h"
 #include "hstream/src/libs/common/GpuMemoryProfile.h"
 #include "hstream/src/libs/publication/Publication.h"
-#ifdef HSTREAM_USE_HIP
 #include "hstream/src/libs/recording/Database.h"
-#endif
 #include "hstream/src/libs/stitching/CanvasConstraintCheck.h"
 #include "hstream/src/libs/stitching/ConfigureStitchingCore.h"
 #include "hstream/src/libs/stitching/GameConfig.h"
 #include "hstream/src/libs/stitching/LiveStitchingGeneration.h"
 #include "hstream/src/libs/stitching/PlayerFrameSelection.h"
 #include "hstream/src/libs/stitching/RinkMaskFrameTime.h"
+#include "hstream/src/libs/stitching/StitchingCalibrationControls.h"
 #include "hstream/src/libs/stitching/VideoDiscovery.h"
 #include "src/apps/hstream-ui/ActionIcons.h"
 #include "src/apps/hstream-ui/ArchiveCatalog.h"
@@ -908,8 +907,12 @@ for line in sys.stdin:
     window->active_run_game_id_ = prior_game;
     return prepared;
   }
-  static bool savePreset(HStreamWindow* window, bool require_rink_framing_ready = false, QString* error = nullptr) {
-    return window->savePreset(require_rink_framing_ready, error);
+  static bool savePreset(
+      HStreamWindow* window,
+      bool require_rink_framing_ready = false,
+      QString* error = nullptr,
+      bool validate_telemetry = false) {
+    return window->savePreset(require_rink_framing_ready, error, /*initialize_only=*/false, validate_telemetry);
   }
   static QCheckBox* useRinkMapCheck(HStreamWindow* window, RinkFramingControls::MapCheck check) {
     delete window->rink_framing_controls_;
@@ -1550,6 +1553,10 @@ for line in sys.stdin:
   }
   static bool previewRenderingLayoutCompacted(HStreamWindow* window) {
     return window->preview_layout_compacted_;
+  }
+  // What a Play and a Stop do to the window's layout, without a pipeline.
+  static void setPreviewRenderingLayout(HStreamWindow* window, bool rendering) {
+    window->setPreviewRenderingLayout(rendering);
   }
   static void selectPreviewTab(HStreamWindow* window, int tab) {
     window->preview_tabs_->setCurrentIndex(tab);
@@ -11448,6 +11455,120 @@ bool test_planned_camera_after_an_unconfirmed_save() {
   return true;
 }
 
+bool test_latest_recording_validation() {
+  HStreamWindow window;
+  window.show();
+  if (!HStreamWindowTestAccess::useMatchingDevelopmentRuntime(&window))
+    return false;
+  auto* game_edit = require_child<QLineEdit>(&window, "gameIdEdit");
+  auto* create = require_child<QPushButton>(&window, "createGameButton");
+  auto* mode = require_child<QComboBox>(&window, "runModeCombo");
+  auto* source = require_child<QComboBox>(&window, "telemetryReplayMode");
+  auto* action = require_child<QAction>(&window, "saveJobScriptAction");
+  if (!game_edit || !create || !mode || !source || !action)
+    return false;
+  game_edit->setText("ui-latest-recording");
+  activate(create);
+  mode->setCurrentIndex(mode->findData("program"));
+  const QString game = game_edit->text().trimmed();
+  const QString path = QDir(window.gameDirectoryText()).filePath(game + "_telemetry-1.db");
+  const auto publish = [&](const QString& run_id) {
+    QFile::remove(path);
+    QFile empty(path);
+    if (!empty.open(QIODevice::WriteOnly))
+      throw std::runtime_error("Cannot create Latest recording fixture");
+    empty.close();
+    hm::recording::Database db(path.toStdString(), true);
+    db.Exec(hm::recording::Schema());
+    hm::recording::Statement insert(
+        db.get(),
+        "INSERT INTO runs(run_id,game_id,started_utc,producer,source_config,effective_config,completed) "
+        "VALUES(?,?,?,?,?,?,1)");
+    insert.Bind(1, run_id.toStdString());
+    insert.Bind(2, game.toStdString());
+    insert.Bind(3, "2026-12-27T00:00:00Z");
+    insert.Bind(4, "hstream");
+    insert.Bind(5, "{}");
+    insert.Bind(6, "{}");
+    insert.Execute();
+  };
+  QString refusal;
+  bool file_dialog_shown = false;
+  QTimer dialogs;
+  QObject::connect(&dialogs, &QTimer::timeout, [&] {
+    QWidget* modal = QApplication::activeModalWidget();
+    if (auto* message = qobject_cast<QMessageBox*>(modal)) {
+      refusal += message->text();
+      message->accept();
+    } else if (auto* file = qobject_cast<QFileDialog*>(modal)) {
+      file_dialog_shown = true;
+      file->reject();
+    } else if (auto* input = qobject_cast<QInputDialog*>(modal)) {
+      file_dialog_shown = true;
+      input->reject();
+    }
+  });
+  source->setCurrentIndex(source->findData("tracks"));
+  dialogs.start(20);
+  for (const QString& rejected : {QString("not-a-uuid"), QString("00000000-0000-0000-0000-000000000000")}) {
+    publish(rejected);
+    const int launches = window.logText().count("pipeline started pid=");
+    activate(require_child<QPushButton>(&window, "startPipelineButton"));
+    if (!expect(
+            window.logText().contains("Recorded run must be a UUID") &&
+                window.logText().count("pipeline started pid=") == launches && window.pipelineStateText() == "STOPPED",
+            "Play must reject the final malformed or nil Latest run identity"))
+      return false;
+    refusal.clear();
+    file_dialog_shown = false;
+    action->trigger();
+    if (!expect(
+            refusal.contains("Recorded run must be a UUID") && !file_dialog_shown,
+            "Job export must reject an invalid Latest candidate before asking for a destination"))
+      return false;
+    QString error;
+    if (!expect(
+            !HStreamWindowTestAccess::savePreset(&window, false, &error, true) &&
+                error.contains("Recorded run must be a UUID"),
+            "The export's preset save must reject the same final recording identity"))
+      return false;
+  }
+  const QString valid = "11111111-1111-4111-8111-111111111111";
+  publish(valid);
+  auto* start = require_child<QPushButton>(&window, "startPipelineButton");
+  await_admission_poll(start);
+  const int launches = window.logText().count("pipeline started pid=");
+  QTimer::singleShot(0, &window, [&] { publish("not-a-uuid"); });
+  start->click();
+  QApplication::processEvents();
+  auto* calibration = window.findChild<QDialog*>("stitchCalibrationDialog");
+  auto* headline = calibration ? calibration->findChild<QLabel*>("stitchCalibrationHeadline") : nullptr;
+  if (!expect(
+          window.logText().contains("Recorded run must be a UUID") &&
+              window.logText().count("pipeline started pid=") == launches &&
+              !HStreamWindowTestAccess::calibrationPending(&window) && calibration && calibration->isVisible() &&
+              headline && headline->text() == "Stitching calibration failed",
+          "A Latest replaced between Play's checks must leave a dismissible calibration failure"))
+    return false;
+  calibration->close();
+  dialogs.stop();
+  publish(valid);
+  QString error;
+  if (!expect(HStreamWindowTestAccess::savePreset(&window, false, &error, true), "A valid Latest export must save"))
+    return false;
+  const YAML::Node config =
+      YAML::LoadFile(QDir(window.gameDirectoryText()).filePath("_hockeymon/config.yaml").toStdString());
+  const auto arguments = config["hstream_ui"]["job"]["arguments"];
+  return expect(
+      std::find_if(
+          arguments.begin(),
+          arguments.end(),
+          [&](const auto& argument) {
+            return argument.template as<std::string>() == "--options=telemetry.reuse.run_id=" + valid.toStdString();
+          }) != arguments.end(),
+      "The exported job must carry the validated exact Latest run identity");
+}
+
 // A Play and a job that plan the camera over a recording beside rink framing are refused, by the reason that names
 // both, before either validates the rink map or asks where to save.
 bool test_planned_camera_conflict() {
@@ -18343,6 +18464,307 @@ bool test_fresh_stitching_experiments() {
   return true;
 }
 
+// First use of Stitching Experiments is a game whose operator has saved no preset. Adding recordings
+// under Left and Right writes their roles into the game's settings file, and an import that had to copy
+// a recording writes down what it copied: neither is a preset, and a game with one is still refused.
+bool test_first_use_after_imports() {
+  for (const QString& scenario : {QString("explicit-roles"), QString("left-only"), QString("copied-auto")}) {
+    const QString game_name = "experiment-first-open-after-" + scenario;
+    const QString game_directory = QDir(qEnvironmentVariable("HM_GAME_DIR")).filePath(game_name);
+    QTemporaryDir source_root;
+    const QString first_source = QDir(source_root.path()).filePath("first/GX010001.MP4");
+    const QString second_source = QDir(source_root.path()).filePath("second/GX010002.MP4");
+    if (!source_root.isValid() || !QDir().mkpath(game_directory) || !QDir().mkpath(source_root.path() + "/first") ||
+        !QDir().mkpath(source_root.path() + "/second") || !write_fake_video(first_source) ||
+        !write_fake_video(second_source))
+      return false;
+    HStreamWindow window;
+    if (!HStreamWindowTestAccess::useMatchingDevelopmentRuntime(&window))
+      return false;
+    window.resize(1440, 1000);
+    window.show();
+    auto* experiments = require_child<QPushButton>(&window, "stitchingExperimentsButton");
+    auto* save = require_child<QPushButton>(&window, "savePresetButton");
+    auto* video_path = require_child<QLineEdit>(&window, "videoPathEdit");
+    auto* add = require_child<QPushButton>(&window, "addVideoButton");
+    auto* cp = require_child<QSpinBox>(&window, "controlPointsSpin");
+    if (!experiments || !save || !video_path || !add || !cp)
+      return false;
+    window.openGame(game_name, false, false);
+    const auto import = [&](const char* role, const QString& path) {
+      activate(require_child<QRadioButton>(&window, role));
+      video_path->setText(path);
+      activate(add);
+    };
+    if (scenario == "copied-auto") {
+      ::setenv("HM_TEST_VIDEO_IMPORT_FORCE_COPY", "1", 1);
+      import("videoRole_auto", first_source);
+      import("videoRole_auto", second_source);
+      ::unsetenv("HM_TEST_VIDEO_IMPORT_FORCE_COPY");
+    } else {
+      import("videoRole_left", first_source);
+      if (scenario == "explicit-roles")
+        import("videoRole_right", second_source);
+    }
+    const QString config_path = game_directory + "/_hockeymon/config.yaml";
+    QFile imported_file(config_path);
+    if (!expect(imported_file.open(QIODevice::ReadOnly), "The import must have written the game's settings file")) {
+      std::cerr << scenario.toStdString() << '\n' << window.logText().toStdString() << '\n';
+      return false;
+    }
+    const QByteArray imported = imported_file.readAll();
+    imported_file.close();
+    // Not const: a key that is not there has no size to ask for in a const document.
+    YAML::Node written = YAML::Load(imported.toStdString());
+    const bool roles = written["hstream_ui"]["video_roles"]["left"].size() == 1 &&
+        written["hstream_ui"]["video_roles"]["right"].size() == (scenario == "explicit-roles" ? 1u : 0u);
+    const bool copies = written["hstream_ui"]["copied_imports"].size() == 2;
+    if (!expect(
+            (scenario == "copied-auto" ? copies : roles) && !written["stitching"].IsDefined() &&
+                !written["hstream_ui"]["stitching_calibration"].IsDefined(),
+            "The import must have written its roles or its copies, and no setting")) {
+      std::cerr << scenario.toStdString() << '\n' << imported.toStdString() << '\n';
+      return false;
+    }
+    cp->setValue(350);
+    QString message;
+    QTimer dismiss_messages;
+    QObject::connect(&dismiss_messages, &QTimer::timeout, [&]() {
+      if (auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) {
+        message = box->text();
+        box->accept();
+      }
+    });
+    dismiss_messages.start(10);
+    activate(experiments);
+    auto* dialog = window.findChild<QDialog*>("stitchingExperimentDialog");
+    const auto saved_now = [&] {
+      QFile file(config_path);
+      return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+    };
+    if (scenario == "left-only") {
+      if (!expect(
+              !dialog && message.contains("two source cameras") && saved_now() == imported,
+              "One camera must be asked for the other, with nothing saved"))
+        return false;
+      continue;
+    }
+    if (!expect(
+            dialog && message.isEmpty(),
+            "The first press after an import with nothing saved must open Stitching Experiments")) {
+      std::cerr << scenario.toStdString() << '\n'
+                << message.toStdString() << '\n'
+                << window.logText().toStdString() << '\n';
+      return false;
+    }
+    YAML::Node preset = YAML::Load(saved_now().toStdString());
+    if (!expect(
+            preset["hstream_ui"]["stitching_calibration"]["control_points"].as<int>(0) == 350 &&
+                preset["stitching"]["calibration_frame_count"].IsDefined() &&
+                preset["hstream_ui"]["saved_calibration_inputs"].IsMap() &&
+                window.logText().contains("Initialized _hockeymon/config.yaml") && !save->isEnabled(),
+            "The first use must save the displayed settings as the game's first preset and leave nothing to save") ||
+        !expect(
+            scenario == "copied-auto"
+                ? preset["hstream_ui"]["copied_imports"].size() == 2
+                : YAML::Dump(preset["hstream_ui"]["video_roles"]) == YAML::Dump(written["hstream_ui"]["video_roles"]),
+            "The first preset must keep what the import wrote")) {
+      std::cerr << scenario.toStdString() << '\n' << saved_now().toStdString() << '\n';
+      return false;
+    }
+    QPointer<QDialog> closed(dialog);
+    window.close();
+    if (!expect(QTest::qWaitFor([&] { return closed.isNull(); }, 5000), "The experiment dialog must close"))
+      return false;
+    // The game has a preset now: a later unsaved control is refused as for any saved game.
+    const QByteArray first_preset = saved_now();
+    cp->setValue(520);
+    message.clear();
+    activate(experiments);
+    if (!expect(
+            !window.findChild<QDialog*>("stitchingExperimentDialog") && message.contains("Save the current preset") &&
+                saved_now() == first_preset,
+            "A game with a preset must still be refused over unsaved controls, with nothing saved"))
+      return false;
+    if (!expect(window.close() && !window.isVisible(), "The window must close after the refusal"))
+      return false;
+  }
+  return true;
+}
+
+// The game keeps its calibration inputs as its operator last saved them, for Stitching Experiments: the
+// first preset writes the record, a save or a Play that changes an input writes it again, and nothing else
+// does. A selected candidate's frame policy in the settings is not the operator's save.
+bool test_saved_calibration_inputs_record() {
+  const QString game_name = "saved-calibration-inputs";
+  const QString game_directory = QDir(qEnvironmentVariable("HM_GAME_DIR")).filePath(game_name);
+  if (!QDir().mkpath(game_directory) || !write_fake_video(game_directory + "/GX010001.MP4") ||
+      !write_fake_video(game_directory + "/GX010002.MP4"))
+    return false;
+  HStreamWindow window;
+  window.show();
+  window.openGame(game_name, false, false);
+  auto* reference = require_child<QLineEdit>(&window, "stitchFrameTimeEdit");
+  auto* cp = require_child<QSpinBox>(&window, "controlPointsSpin");
+  auto* blend = require_child<QComboBox>(&window, "blendModeCombo");
+  auto* auto_crop = require_child<QCheckBox>(&window, "projectionAutoCropCheck");
+  if (!reference || !cp || !blend || !auto_crop)
+    return false;
+  const std::string config_path = (game_directory + "/_hockeymon/config.yaml").toStdString();
+  const auto saved = [&] { return YAML::LoadFile(config_path); };
+  const auto record = [&] { return YAML::Clone(hm::stitching::RecordedStitchingCalibrationInputs(saved())); };
+  const auto inputs = [&] { return hm::stitching::SavedStitchingCalibrationInputs(saved()); };
+  const auto same = [](const YAML::Node& first, const YAML::Node& second) {
+    return hm::stitching::SameStitchingCalibrationInputs(first, second);
+  };
+  const auto save = [&] {
+    if (HStreamWindowTestAccess::savePreset(&window))
+      return true;
+    std::cerr << window.logText().toStdString() << '\n';
+    return false;
+  };
+  if (!save())
+    return false;
+  const YAML::Node first = record();
+  if (!expect(
+          first.IsDefined() && same(first, inputs()), "The first preset must record the calibration inputs it saves"))
+    return false;
+  // A game that has no recordings yet: its first preset changes no input the window knows of, since
+  // there is no camera whose optics or start could differ, and it is recorded all the same.
+  {
+    const QString empty_name = "saved-calibration-inputs-without-recordings";
+    const QString empty_directory = QDir(qEnvironmentVariable("HM_GAME_DIR")).filePath(empty_name);
+    if (!QDir().mkpath(empty_directory))
+      return false;
+    HStreamWindow empty;
+    empty.show();
+    empty.openGame(empty_name, false, false);
+    if (!HStreamWindowTestAccess::savePreset(&empty)) {
+      std::cerr << empty.logText().toStdString() << '\n';
+      return false;
+    }
+    const YAML::Node preset = YAML::LoadFile((empty_directory + "/_hockeymon/config.yaml").toStdString());
+    if (!expect(
+            hm::stitching::RecordedStitchingCalibrationInputs(preset).IsDefined() &&
+                same(
+                    hm::stitching::RecordedStitchingCalibrationInputs(preset),
+                    hm::stitching::SavedStitchingCalibrationInputs(preset)),
+            "The first preset of a game without recordings must record the calibration inputs it saves")) {
+      std::cerr << empty.logText().toStdString() << '\n';
+      return false;
+    }
+  }
+  // A setting that is no calibration input, then a review's decision.
+  blend->setCurrentIndex(blend->currentIndex() == 0 ? 1 : 0);
+  if (!save() || !expect(same(record(), first), "A saved blend must leave the record"))
+    return false;
+  const bool cropped = auto_crop->isChecked();
+  auto_crop->setChecked(!cropped);
+  if (!save() ||
+      !expect(
+          saved()["stitching"]["projection_framing"]["auto_crop"].as<bool>(cropped) != cropped && same(record(), first),
+          "A saved crop decision must leave the record"))
+    return false;
+  // A selected candidate's frame policy in the game's settings: its own reference frame and budget, with
+  // the record left as the selection leaves it. The saves and the Play that follow change no input.
+  {
+    YAML::Node selected = saved();
+    selected["stitching"]["stitch_frame_time"] = "00:00:09";
+    selected["hstream_ui"]["stitching_calibration"]["control_points"] = cp->value() + 150;
+    std::ofstream(config_path) << YAML::Dump(selected) << '\n';
+  }
+  HStreamWindowTestAccess::reloadSavedControls(&window);
+  const int selected_points = cp->value();
+  if (!expect(
+          calibration_time(reference) == QTime(0, 0, 9) && !same(inputs(), first),
+          "The window must show the selected candidate's frame policy, which is not what the operator saved"))
+    return false;
+  blend->setCurrentIndex(blend->currentIndex() == 0 ? 1 : 0);
+  if (!save() ||
+      !expect(
+          same(record(), first) && !same(record(), inputs()),
+          "A save of another setting after a selection must leave the operator's record") ||
+      !expect(
+          HStreamWindowTestAccess::prepareStitchingRun(&window) && same(record(), first),
+          "A Play with the selected candidate's settings must leave the operator's record")) {
+    std::cerr << window.logText().toStdString() << '\n';
+    return false;
+  }
+  // A calibration input changed by Save Preset, and one changed by a Play without a save.
+  set_calibration_time(reference, QTime(0, 0, 2));
+  if (!save())
+    return false;
+  const YAML::Node after_save = record();
+  if (!expect(
+          !same(after_save, first) && same(after_save, inputs()) &&
+              after_save["stitching"]["stitch_frame_time"].as<std::string>("") == "00:00:02",
+          "A saved Reference frame must be recorded with the inputs as saved"))
+    return false;
+  cp->setValue(selected_points + 50);
+  if (!expect(HStreamWindowTestAccess::prepareStitchingRun(&window), "A Play with another budget must be prepared")) {
+    std::cerr << window.logText().toStdString() << '\n';
+    return false;
+  }
+  return expect(
+      !same(record(), after_save) && same(record(), inputs()) &&
+          record()["control_points"].as<int>(0) == selected_points + 50,
+      "A Play that changes a calibration input must record the inputs it saves");
+}
+
+// A controls drawer of a preview tab that was never opened comes back from rendering as wide as it is in a
+// window where nothing was folded. Rendering folds every drawer, and that tab's splitter has no layout yet.
+bool test_unshown_preview_tab_drawer() {
+  const auto stitched_drawer = [](bool render, bool open_while_rendering, QList<int>* sizes, bool* open) {
+    HStreamWindow window;
+    window.resize(1440, 900);
+    window.show();
+    QApplication::processEvents();
+    auto* tabs = require_child<QTabWidget>(&window, "previewTabs");
+    auto* splitter = require_child<QSplitter>(&window, "stitchedPreviewControlsSplitter");
+    auto* toggle = require_child<QToolButton>(&window, "stitchedControlsToggle");
+    if (!tabs || !splitter || !toggle || tabs->currentIndex() != 0 || !toggle->isChecked())
+      return false;
+    if (render) {
+      HStreamWindowTestAccess::setPreviewRenderingLayout(&window, true);
+      QApplication::processEvents();
+      if (toggle->isChecked())
+        return false;
+      if (open_while_rendering) {
+        tabs->setCurrentIndex(1);
+        QApplication::processEvents();
+      }
+      HStreamWindowTestAccess::setPreviewRenderingLayout(&window, false);
+      QApplication::processEvents();
+    }
+    tabs->setCurrentIndex(1);
+    QApplication::processEvents();
+    *sizes = splitter->sizes();
+    *open = toggle->isChecked();
+    return true;
+  };
+  QList<int> never_folded, opened_while_rendering, opened_after_rendering;
+  bool open = false;
+  if (!expect(
+          stitched_drawer(false, false, &never_folded, &open) && open && never_folded.size() == 2 &&
+              never_folded.at(0) > never_folded.at(1) && never_folded.at(1) > 0,
+          "The Stitched tab must open with its drawer beside a wider preview"))
+    return false;
+  bool open_during = false, open_after = false;
+  const bool ran = stitched_drawer(true, true, &opened_while_rendering, &open_during) &&
+      stitched_drawer(true, false, &opened_after_rendering, &open_after);
+  const auto text = [](const QList<int>& sizes) { return QString("%1,%2").arg(sizes.value(0)).arg(sizes.value(1)); };
+  if (!expect(
+          ran && open_during && open_after && opened_while_rendering == never_folded &&
+              opened_after_rendering == never_folded,
+          "A drawer of a tab first opened during or after rendering must be as wide as one that was never folded")) {
+    std::cerr << "Stitched drawer widths (preview,drawer): never folded " << text(never_folded).toStdString()
+              << "; first opened while rendering " << text(opened_while_rendering).toStdString()
+              << "; first opened after rendering " << text(opened_after_rendering).toStdString() << '\n';
+    return false;
+  }
+  return true;
+}
+
 bool test_preset_reload_with_missing_tracker() {
   const QString game_name = "saved-preset-missing-tracker";
   const QString game_directory = QDir(qEnvironmentVariable("HM_GAME_DIR")).filePath(game_name);
@@ -18514,6 +18936,250 @@ bool test_preset_reload_with_missing_tracker() {
     }
   }
   return QDir(game_directory).removeRecursively();
+}
+
+// A play-tracker sidecar that a save generated and the game still records, and whose file is gone: the
+// settings are read with the sidecar's recorded base, a line of the log says so, nothing is written until a
+// save, and a save writes the game as it was read. One of the eight games still holds its file, where the
+// flat layout had it: that one is read as the game names it, and nothing is said.
+bool test_preset_reload_with_missing_generated_tracker() {
+  const QString games = qEnvironmentVariable("HM_GAME_DIR");
+  const std::string file_key = "pipeline.ds-playtracker.config-file";
+  const auto read_bytes = [](const std::string& file) {
+    std::ifstream input(file, std::ios::binary);
+    return std::string((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+  };
+  struct Variant {
+    QString name;
+    // The recorded base: "" as the save left it (null), "there" and "gone" a full path, "relative" a name
+    // in the game that is not there.
+    std::string base;
+    bool flat = false, remove_directory = false, default_tracker_controls = false;
+    // The file is not gone: it lies where the flat layout had it, beside the recordings.
+    bool flat_file_there = false;
+  };
+  const std::vector<Variant> variants{
+      {"inherited", ""},
+      {"flat", "", true},
+      {"flat-there", "", true, false, false, true},
+      {"path-there", "there"},
+      {"path-gone", "gone"},
+      {"relative", "relative"},
+      {"directory-gone", "", false, true, true},
+      {"back-to-base", "there", false, false, true},
+  };
+  for (const auto& variant : variants) {
+    const QString game_name = "generated-tracker-" + variant.name;
+    const QString game_directory = QDir(games).filePath(game_name);
+    if (!QDir().mkpath(QDir(game_directory).filePath("_hockeymon")))
+      return false;
+    const std::string config_path = QDir(game_directory).filePath("_hockeymon/config.yaml").toStdString();
+    std::ofstream(config_path) << "stitching:\n"
+                                  "  mapping_backend: nona\n"
+                                  "  run_autooptimizer: true\n"
+                                  "  projection: general-panini\n"
+                                  "  projection_framing: {auto_fov: true, horizontal_fov: 160}\n"
+                                  "  camera_config: gopro-hero-11\n"
+                                  "  camera_fov: {horizontal_fov: 108, vertical_fov: 90}\n"
+                                  "  stitch_frame_time: '00:00:07.125'\n"
+                                  "hstream_ui:\n"
+                                  "  stitching_calibration: {frame_count: 4, control_points: 1700}\n"
+                                  "  playback_start_time: '00:12:30.250'\n";
+    const auto fail = [&](const HStreamWindow& window, const std::string& message) {
+      std::cerr << "generated tracker, " << variant.name.toStdString() << ": " << message << '\n'
+                << window.logText().toStdString() << '\n'
+                << read_bytes(config_path) << '\n';
+      return false;
+    };
+    // The slider's default, a value away from it, and another for the save that is refused.
+    int default_share = 0, changed_share = 0, refused_share = 0;
+    std::string generated;
+    {
+      // The game's own save writes the sidecar and its record.
+      HStreamWindow window;
+      auto* selector = require_child<QComboBox>(&window, "gameSelector");
+      auto* share = require_child<QSlider>(&window, "cameraSlider_Breakaway_Group_Share_x100");
+      auto* save = require_child<QPushButton>(&window, "savePresetButton");
+      if (!selector || !share || !save)
+        return false;
+      selector->setCurrentIndex(selector->findText(game_name));
+      default_share = share->value();
+      const int direction = default_share + 9 <= share->maximum() ? 1 : -1;
+      changed_share = default_share + 7 * direction;
+      refused_share = default_share + 9 * direction;
+      share->setValue(changed_share);
+      activate(save);
+      const auto saved = YAML::LoadFile(config_path);
+      YAML::Node name, base;
+      if (!lookup_yaml_path(saved, {"pipeline", "ds-playtracker", "config-file"}, &name) || !name.IsScalar() ||
+          !lookup_yaml_path(saved, {"hstream_ui", "playtracker_config_base"}, &base) || !base.IsNull() ||
+          save->isEnabled())
+        return fail(window, "the first save did not write a sidecar with a null base");
+      generated = name.as<std::string>();
+      if (generated.rfind("_hockeymon/hstream-ui/play_tracker_config_", 0) != 0 ||
+          !QFileInfo(QDir(game_directory).filePath(QString::fromStdString(generated))).isFile() ||
+          saved["hstream_ui"]["generated_runtime_values"][file_key].as<std::string>("") != generated)
+        return fail(window, "the first save's sidecar is not where its record says");
+    }
+    // The file goes, and the game is given the name and the base this variant is about.
+    const QString custom_directory = QDir(games).filePath("checkout-" + variant.name + "/configs");
+    std::string base, expected;
+    YAML::Node saved = YAML::LoadFile(config_path);
+    if (variant.remove_directory) {
+      QDir(QDir(game_directory).filePath("_hockeymon/hstream-ui")).removeRecursively();
+    } else if (variant.flat_file_there) {
+      const QString flat_file =
+          QDir(game_directory).filePath(QString::fromStdString(generated.substr(std::string("_hockeymon/").size())));
+      if (!QDir().mkpath(QFileInfo(flat_file).absolutePath()) ||
+          !QFile::rename(QDir(game_directory).filePath(QString::fromStdString(generated)), flat_file))
+        return false;
+    } else {
+      QFile::remove(QDir(game_directory).filePath(QString::fromStdString(generated)));
+    }
+    if (variant.flat) {
+      generated = generated.substr(std::string("_hockeymon/").size());
+      saved["pipeline"]["ds-playtracker"]["config-file"] = generated;
+      saved["hstream_ui"]["generated_runtime_values"][file_key] = generated;
+    }
+    const std::string intro =
+        "Play-tracker file " + generated + " cannot be read. A save generated it from this game's settings";
+    if (variant.base == "there" || variant.base == "gone") {
+      base = QDir(custom_directory).filePath("play_tracker_config.yaml").toStdString();
+      if (variant.base == "there") {
+        QDir().mkpath(custom_directory);
+        std::ofstream(base) << "play-tracker: {min-tracked-players: 7}\n";
+      }
+      expected = variant.base == "there" ? intro + ", so its recorded base " + base + " is used instead."
+                                         : intro + ", and its recorded base " + base +
+              " is not available either, so the inherited play-tracker configuration is used instead.";
+    } else if (variant.base == "relative") {
+      base = "custom/tracker.yaml";
+      expected = intro + ", so its recorded base custom/tracker.yaml is used instead.";
+    } else {
+      expected = intro + ", so the inherited play-tracker configuration is used instead.";
+    }
+    if (!base.empty())
+      saved["hstream_ui"]["playtracker_config_base"] = base;
+    std::ofstream(config_path) << YAML::Dump(saved) << '\n';
+    const std::string as_given = read_bytes(config_path);
+    const QString unavailable = "tracker defaults are unavailable";
+    {
+      HStreamWindow window;
+      auto* selector = require_child<QComboBox>(&window, "gameSelector");
+      auto* share = require_child<QSlider>(&window, "cameraSlider_Breakaway_Group_Share_x100");
+      auto* auto_fov = require_child<QCheckBox>(&window, "projectionAutoFovCheck");
+      auto* save = require_child<QPushButton>(&window, "savePresetButton");
+      if (!selector || !share || !auto_fov || !save)
+        return false;
+      selector->setCurrentIndex(selector->findText(game_name));
+      const QString log = window.logText();
+      if (variant.flat_file_there) {
+        // A flat-layout file that the folder still holds is read as the game names it: nothing goes back to a
+        // base, nothing is said, and nothing waits to be saved.
+        if (log.contains("cannot be read") || log.contains(unavailable) || share->value() != changed_share ||
+            save->isEnabled() || read_bytes(config_path) != as_given ||
+            !QFileInfo(QDir(game_directory).filePath(QString::fromStdString(generated))).isFile())
+          return fail(window, "a flat-layout play-tracker file that is still there must be read as the game names it");
+        continue;
+      }
+      if (!log.contains(QString::fromStdString(expected)) || log.contains(unavailable) != (variant.base == "relative"))
+        return fail(window, "the log does not say what the settings were read with: " + expected);
+      if (variant.base == "relative" &&
+          !log.contains("tracker defaults are unavailable: Could not locate native playtracker config: "
+                        "custom/tracker.yaml"))
+        return fail(window, "a relative base that is not there must be named as the unavailable file");
+      if (share->value() != changed_share || window.cameraControlValue("Breakaway_Group_Share_x100") != changed_share ||
+          save->isEnabled())
+        return fail(window, "the game's own tracker settings must load, and nothing waits to be saved");
+      // Nothing is written by reading the settings or by what a Play would pass, and a Play names no file.
+      const auto launch = HStreamWindowTestAccess::pipelineArguments(&window);
+      for (const auto& argument : launch) {
+        if (argument.contains("ds-playtracker.config-file"))
+          return fail(window, "a Play must pass the pipeline no play-tracker file: " + argument.toStdString());
+      }
+      if (read_bytes(config_path) != as_given ||
+          QFileInfo(QDir(game_directory).filePath(QString::fromStdString(generated))).exists() ||
+          (variant.remove_directory && QDir(QDir(game_directory).filePath("_hockeymon/hstream-ui")).exists()))
+        return fail(window, "reading the settings wrote something");
+      if (variant.base == "relative") {
+        // The tracker configuration is unavailable all the same: as before, a changed tracker control is
+        // refused and another save keeps every tracker setting as written.
+        share->setValue(refused_share);
+        activate(save);
+        if (!save->isEnabled() || !window.logText().contains("Could not save changed tracker controls") ||
+            read_bytes(config_path) != as_given)
+          return fail(window, "a changed tracker control was saved while its base is unavailable");
+        share->setValue(changed_share);
+        auto_fov->setChecked(!auto_fov->isChecked());
+        activate(save);
+        const auto kept = YAML::LoadFile(config_path);
+        if (save->isEnabled() || kept["pipeline"]["ds-playtracker"]["config-file"].as<std::string>("") != generated ||
+            kept["hstream_ui"]["playtracker_config_base"].as<std::string>("") != base ||
+            kept["hstream_ui"]["generated_runtime_values"][file_key].as<std::string>("") != generated)
+          return fail(window, "a save beside an unavailable base must keep the name, its record and the base");
+        continue;
+      }
+      if (variant.default_tracker_controls)
+        share->setValue(default_share);
+      else
+        auto_fov->setChecked(!auto_fov->isChecked());
+      activate(save);
+      if (save->isEnabled())
+        return fail(window, "Save Preset must write the game as it was read");
+    }
+    const auto repaired = YAML::LoadFile(config_path);
+    YAML::Node name, kept_base, listed;
+    const bool names = lookup_yaml_path(repaired, {"pipeline", "ds-playtracker", "config-file"}, &name);
+    const bool has_base = lookup_yaml_path(repaired, {"hstream_ui", "playtracker_config_base"}, &kept_base);
+    bool lists = false;
+    if (lookup_yaml_path(repaired, {"hstream_ui", "generated_runtime_keys"}, &listed) && listed.IsSequence()) {
+      for (const auto& key : listed)
+        lists |= key.as<std::string>() == file_key;
+    }
+    {
+      // Whatever the save wrote, the settings now read without the sentence.
+      HStreamWindow window;
+      auto* selector = require_child<QComboBox>(&window, "gameSelector");
+      auto* share = require_child<QSlider>(&window, "cameraSlider_Breakaway_Group_Share_x100");
+      if (!selector || !share)
+        return false;
+      selector->setCurrentIndex(selector->findText(game_name));
+      if (window.logText().contains("cannot be read") || window.logText().contains(unavailable) ||
+          share->value() != (variant.default_tracker_controls ? default_share : changed_share))
+        return fail(window, "after a save the settings must read without a missing sidecar");
+    }
+    if (variant.default_tracker_controls) {
+      // No tracker control is away from its default: no sidecar, and the game names its base again or nothing.
+      const bool to_base = variant.base == "there";
+      if (lists || has_base || names != to_base || (to_base && name.as<std::string>("") != base) ||
+          (variant.remove_directory && QDir(QDir(game_directory).filePath("_hockeymon/hstream-ui")).exists())) {
+        std::cerr << "generated tracker, " << variant.name.toStdString()
+                  << ": a save with default tracker controls must leave no sidecar behind\n"
+                  << repaired << '\n';
+        return false;
+      }
+      continue;
+    }
+    // A tracker control is away from its default: a new sidecar, made from the recorded base.
+    const std::string written = names && name.IsScalar() ? name.as<std::string>() : std::string();
+    const QString sidecar = QDir(game_directory).filePath(QString::fromStdString(written));
+    const bool keeps_base = variant.base == "there";
+    if (!lists || written.rfind("_hockeymon/hstream-ui/play_tracker_config_", 0) != 0 || written == generated ||
+        !QFileInfo(sidecar).isFile() || !has_base ||
+        (keeps_base ? kept_base.as<std::string>("") != base : !kept_base.IsNull()) ||
+        YAML::LoadFile(sidecar.toStdString())["play-tracker"]["min-tracked-players"].as<int>(0) !=
+            (keeps_base ? 7 : 0)) {
+      std::cerr << "generated tracker, " << variant.name.toStdString()
+                << ": the save must write a new sidecar from the recorded base\n"
+                << repaired << '\n';
+      return false;
+    }
+  }
+  for (const auto& variant : variants) {
+    QDir(QDir(games).filePath("generated-tracker-" + variant.name)).removeRecursively();
+    QDir(QDir(games).filePath("checkout-" + variant.name)).removeRecursively();
+  }
+  return true;
 }
 
 bool test_rink_mask_time(const QString& source_game_directory) {
@@ -28240,10 +28906,17 @@ int main(int argc, char** argv) {
     HStreamWindow window;
     window.show();
     return test_blend_mode() && test_preset_reload_with_missing_tracker() &&
-            test_game_setup(&window, source_root.path()) && test_fresh_calibration_evidence_controls(&window) &&
+            test_preset_reload_with_missing_generated_tracker() && test_game_setup(&window, source_root.path()) &&
+            test_fresh_calibration_evidence_controls(&window) &&
             test_stitching_iteration_controls(window.gameDirectoryText())
         ? 0
         : 1;
+  }
+  if (qEnvironmentVariableIsSet("HSTREAM_UI_TEST_MISSING_TRACKER_ONLY")) {
+    // The two games whose play-tracker file is gone, alone: one whose name the record no longer holds, and
+    // one a save generated. No pipeline is started, so a busy host's stop timings do not enter.
+    HStreamWindow window;
+    return test_preset_reload_with_missing_tracker() && test_preset_reload_with_missing_generated_tracker() ? 0 : 1;
   }
   if (qEnvironmentVariableIsSet("HSTREAM_UI_TEST_FAILURE_ONLY")) {
     HStreamWindow window;
@@ -28267,7 +28940,11 @@ int main(int argc, char** argv) {
   if (qEnvironmentVariableIsSet("HSTREAM_UI_TEST_GAME_HISTORY_ONLY"))
     return test_game_selection_history() ? 0 : 1;
   if (qEnvironmentVariableIsSet("HSTREAM_UI_TEST_FRESH_EXPERIMENTS_ONLY"))
-    return test_fresh_stitching_experiments() ? 0 : 1;
+    return test_fresh_stitching_experiments() && test_first_use_after_imports() ? 0 : 1;
+  if (qEnvironmentVariableIsSet("HSTREAM_UI_TEST_SAVED_INPUTS_ONLY"))
+    return test_saved_calibration_inputs_record() ? 0 : 1;
+  if (qEnvironmentVariableIsSet("HSTREAM_UI_TEST_UNSHOWN_DRAWER_ONLY"))
+    return test_unshown_preview_tab_drawer() ? 0 : 1;
   if (qEnvironmentVariableIsSet("HSTREAM_UI_TEST_ROTATION_FINISH_ONLY"))
     return HStreamWindowTestAccess::finishedArchiveWaitsForRotationChecks() ? 0 : 1;
   if (qEnvironmentVariableIsSet("HSTREAM_UI_TEST_STILL_ONLY"))
@@ -28378,6 +29055,8 @@ int main(int argc, char** argv) {
   }
   if (qEnvironmentVariableIsSet("HSTREAM_UI_TEST_JOB_EXPORT_ONLY"))
     return test_job_export() ? 0 : 1;
+  if (qEnvironmentVariableIsSet("HSTREAM_UI_TEST_LATEST_RECORDING_ONLY"))
+    return test_latest_recording_validation() ? 0 : 1;
   if (qEnvironmentVariableIsSet("HSTREAM_UI_TEST_PLANNED_CAMERA_ONLY"))
     return test_planned_camera_conflict() && test_planned_camera_written_by_hand() &&
             test_planned_camera_after_an_unconfirmed_save()
@@ -28455,7 +29134,7 @@ int main(int argc, char** argv) {
   if (qEnvironmentVariableIsSet("HSTREAM_UI_TEST_PRESET_RELOAD_ONLY")) {
     HStreamWindow window;
     return test_control_point_limit_precedence() && test_preset_reload_with_missing_tracker() &&
-            test_game_setup(&window, source_root.path()) &&
+            test_preset_reload_with_missing_generated_tracker() && test_game_setup(&window, source_root.path()) &&
             test_nonzero_user_stitch_frame_default(window.gameDirectoryText()) && test_camera_controls(&window)
         ? 0
         : 1;
@@ -28476,6 +29155,10 @@ int main(int argc, char** argv) {
     std::cerr << "test_planned_camera_conflict failed\n";
     return 1;
   }
+  if (!iteration_only && !rink_leveling_flow_only && !crop_flow_only && !test_latest_recording_validation()) {
+    std::cerr << "test_latest_recording_validation failed\n";
+    return 1;
+  }
   if (!iteration_only && !rink_leveling_flow_only && !crop_flow_only && !test_planned_camera_written_by_hand()) {
     std::cerr << "test_planned_camera_written_by_hand failed\n";
     return 1;
@@ -28489,7 +29172,8 @@ int main(int argc, char** argv) {
   window.show();
 
   if (iteration_only)
-    return test_preset_reload_with_missing_tracker() && test_game_setup(&window, source_root.path()) &&
+    return test_preset_reload_with_missing_tracker() && test_preset_reload_with_missing_generated_tracker() &&
+            test_game_setup(&window, source_root.path()) &&
             test_stitching_iteration_controls(window.gameDirectoryText())
         ? 0
         : 1;
@@ -28573,8 +29257,21 @@ int main(int argc, char** argv) {
       !(test_control_point_resolution(window.gameDirectoryText()) &&
         test_control_point_filtering(window.gameDirectoryText())) ||
       !test_control_point_limit_precedence() || !test_preset_reload_with_missing_tracker() ||
-      !test_fresh_stitching_experiments() || !test_stitching_iteration_controls(window.gameDirectoryText()))
+      !test_preset_reload_with_missing_generated_tracker() || !test_fresh_stitching_experiments() ||
+      !test_stitching_iteration_controls(window.gameDirectoryText()))
     return 1;
+  if (!test_first_use_after_imports()) {
+    std::cerr << "test_first_use_after_imports failed\n";
+    return 1;
+  }
+  if (!test_saved_calibration_inputs_record()) {
+    std::cerr << "test_saved_calibration_inputs_record failed\n";
+    return 1;
+  }
+  if (!test_unshown_preview_tab_drawer()) {
+    std::cerr << "test_unshown_preview_tab_drawer failed\n";
+    return 1;
+  }
   if (!test_nonzero_user_stitch_frame_default(window.gameDirectoryText())) {
     std::cerr << "test_nonzero_user_stitch_frame_default failed\n";
     return 1;

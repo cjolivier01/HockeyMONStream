@@ -299,16 +299,26 @@ absl::StatusOr<ProgramLaunchConfig> LoadProgramLaunchConfig(
     YAML::Node game_settings = stages == LaunchStages::kCleanStitching && result.saved_game.IsNull()
         ? YAML::Node(YAML::NodeType::Map)
         : result.saved_game;
+    const fs::path user_directory = user_snapshot->path.parent_path();
+    const hm::config::ReferenceRoots roots{
+        result.application_file.parent_path(), baseline->root, result.game, user_directory, fs::current_path()};
+    std::optional<hm::config::GeneratedPlaytrackerFallback> generated_tracker;
     const auto resolve = [&] {
       const bool prepare = stages == LaunchStages::kPrepareCalibration;
       if (prepare) {
         game_settings.reset(YAML::Clone(result.saved_game));
         stitching::RestoreCalibrationBackendChoices(game_settings);
       }
+      // The launch merges a copy. In it a play-tracker file that a save generated and that cannot be read goes
+      // back to its recorded base; the saved settings keep the name.
+      YAML::Node merged_game = YAML::Clone(game_settings);
+      generated_tracker = hm::config::RestoreUnreadableGeneratedPlaytracker(merged_game, [&](const auto& file) {
+        return hm::config::ResolveReference(file, 2, roots, "pipeline.ds-playtracker.config-file").ok();
+      });
       return hm::config::ResolveProgramConfiguration(
           baseline->values,
           user,
-          game_settings,
+          merged_game,
           native,
           option_groups,
           settings_overlay.empty() ? nullptr : &overlay,
@@ -357,10 +367,10 @@ absl::StatusOr<ProgramLaunchConfig> LoadProgramLaunchConfig(
       result.configuration.values["stitching"]["max_output_width"] = *width;
       return result;
     }
-    const fs::path user_directory = user_snapshot->path.parent_path();
-    const hm::config::ReferenceRoots roots{
-        result.application_file.parent_path(), baseline->root, result.game, user_directory, fs::current_path()};
     if (stages == LaunchStages::kProgram) {
+      // Program is the stage that reads the play-tracker file.
+      if (generated_tracker)
+        std::cerr << hm::config::GeneratedPlaytrackerNotice(*generated_tracker) << '\n';
       const auto status = LoadProgramAnalytics(result, roots, baseline->values);
       if (!status.ok())
         return status;

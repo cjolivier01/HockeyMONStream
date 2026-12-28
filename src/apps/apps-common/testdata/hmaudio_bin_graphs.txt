@@ -1,0 +1,3461 @@
+case no sink is enabled
+result TRUE
+says HMAudio found no enabled compatible sink targets for sink-id -1, so disabling audio
+no bin
+
+case a destination that names no sink
+result TRUE
+says HMAudio found no enabled compatible sink targets for sink-id -1, so disabling audio
+no bin
+
+case several sinks asked for and none named
+result TRUE
+says HMAudio found no enabled compatible sink targets for sink-id -1, so disabling audio
+no bin
+
+case a source that is not there
+result TRUE
+says HMAudio references missing or disabled source-id -1, so disabling audio
+no bin
+
+case a source without its configuration
+result TRUE
+warns Source bin with source-id 0 does not have the config pointer set, so aboring HMAudio
+no bin
+
+case a source that is no file
+result TRUE
+warns HMAudio source-bin mode only supports URI sources, so disabling audio
+no bin
+
+case sinks that take no sound
+result TRUE
+says HMAudio found no enabled compatible sink targets for sink-id -1, so disabling audio
+no bin
+
+case the source's tee into a file
+result TRUE
+says test-source
+says tee-file
+says hmaudio_audioconvert0
+says hmaudio_bin
+says tee-file
+says Lowest common ancestor is: tee-file
+says Successfully linked pad "uri_audio_src_0" to pad "hmaudio_uri_test-source_0_peer_sink".
+says hmaudio_file_sink0_aacparse
+says hmaudio_bin
+says tee-file
+says mux0
+says tee-file
+says Lowest common ancestor is: tee-file
+says Successfully linked pad "audio_in_0" to pad "audio_0".
+bin hmaudio_bin in tee-file
+  pad audio_in_0 src -> mux0.audio_0 (ghost of hmaudio_file_sink0_aacparse.src)
+  pad hmaudio_uri_test-source_0_peer_sink sink -> test-source.uri_audio_src_0 (ghost of hmaudio_audioconvert0.sink)
+element hmaudio_audioconvert0 audioconvert
+  pad sink sink -> the inside of hmaudio_uri_test-source_0_peer_sink
+  pad src src -> hmaudio_audioresample.sink
+element hmaudio_audioout_queue queue
+  pad sink sink -> hmaudio_audioresample.src
+  pad src src -> hmaudio_tee.sink
+element hmaudio_audioresample audioresample
+  pad sink sink -> hmaudio_audioconvert0.src
+  pad src src -> hmaudio_audioout_queue.sink
+element hmaudio_branch_sink0_queue queue
+  pad sink sink -> hmaudio_tee.src_0
+  pad src src -> hmaudio_file_sink0_encoder.sink
+element hmaudio_file_sink0_aacparse aacparse
+  pad sink sink -> hmaudio_file_sink0_encoder.src
+  pad src src -> the inside of audio_in_0
+element hmaudio_file_sink0_encoder voaacenc
+  pad sink sink -> hmaudio_branch_sink0_queue.src
+  pad src src -> hmaudio_file_sink0_aacparse.sink
+element hmaudio_tee tee
+  set allow-not-linked=true
+  pad sink sink -> hmaudio_audioout_queue.src
+  pad src_0 src -> hmaudio_branch_sink0_queue.sink
+
+case the source's tee into the four archives
+result TRUE
+says test-source
+says tee-archives
+says hmaudio_audioconvert0
+says hmaudio_bin
+says tee-archives
+says Lowest common ancestor is: tee-archives
+says Successfully linked pad "uri_audio_src_0" to pad "hmaudio_uri_test-source_0_peer_sink".
+says hmaudio_file_sink0_aacparse
+says hmaudio_bin
+says tee-archives
+says mux0
+says tee-archives
+says Lowest common ancestor is: tee-archives
+says Successfully linked pad "audio_in_1" to pad "audio_0".
+says hmaudio_file_sink1_aacparse
+says hmaudio_bin
+says tee-archives
+says mux1
+says tee-archives
+says Lowest common ancestor is: tee-archives
+says Successfully linked pad "audio_in_2" to pad "audio_0".
+says hmaudio_file_sink2_aacparse
+says hmaudio_bin
+says tee-archives
+says mux2
+says tee-archives
+says Lowest common ancestor is: tee-archives
+says Successfully linked pad "audio_in_3" to pad "audio_0".
+says hmaudio_file_sink3_aacparse
+says hmaudio_bin
+says tee-archives
+says mux3
+says tee-archives
+says Lowest common ancestor is: tee-archives
+says Successfully linked pad "audio_in_4" to pad "audio_0".
+bin hmaudio_bin in tee-archives
+  pad audio_in_1 src -> mux0.audio_0 (ghost of hmaudio_file_sink0_aacparse.src)
+  pad audio_in_2 src -> mux1.audio_0 (ghost of hmaudio_file_sink1_aacparse.src)
+  pad audio_in_3 src -> mux2.audio_0 (ghost of hmaudio_file_sink2_aacparse.src)
+  pad audio_in_4 src -> mux3.audio_0 (ghost of hmaudio_file_sink3_aacparse.src)
+  pad hmaudio_uri_test-source_0_peer_sink sink -> test-source.uri_audio_src_0 (ghost of hmaudio_audioconvert0.sink)
+element hmaudio_audioconvert0 audioconvert
+  pad sink sink -> the inside of hmaudio_uri_test-source_0_peer_sink
+  pad src src -> hmaudio_audioresample.sink
+element hmaudio_audioout_queue queue
+  pad sink sink -> hmaudio_audioresample.src
+  pad src src -> hmaudio_tee.sink
+element hmaudio_audioresample audioresample
+  pad sink sink -> hmaudio_audioconvert0.src
+  pad src src -> hmaudio_audioout_queue.sink
+element hmaudio_branch_sink0_queue queue
+  pad sink sink -> hmaudio_tee.src_0
+  pad src src -> hmaudio_file_sink0_encoder.sink
+element hmaudio_branch_sink1_queue queue
+  pad sink sink -> hmaudio_tee.src_1
+  pad src src -> hmaudio_file_sink1_encoder.sink
+element hmaudio_branch_sink2_queue queue
+  pad sink sink -> hmaudio_tee.src_2
+  pad src src -> hmaudio_file_sink2_encoder.sink
+element hmaudio_branch_sink3_queue queue
+  pad sink sink -> hmaudio_tee.src_3
+  pad src src -> hmaudio_file_sink3_encoder.sink
+element hmaudio_file_sink0_aacparse aacparse
+  pad sink sink -> hmaudio_file_sink0_encoder.src
+  pad src src -> the inside of audio_in_1
+element hmaudio_file_sink0_encoder voaacenc
+  pad sink sink -> hmaudio_branch_sink0_queue.src
+  pad src src -> hmaudio_file_sink0_aacparse.sink
+element hmaudio_file_sink1_aacparse aacparse
+  pad sink sink -> hmaudio_file_sink1_encoder.src
+  pad src src -> the inside of audio_in_2
+element hmaudio_file_sink1_encoder voaacenc
+  pad sink sink -> hmaudio_branch_sink1_queue.src
+  pad src src -> hmaudio_file_sink1_aacparse.sink
+element hmaudio_file_sink2_aacparse aacparse
+  pad sink sink -> hmaudio_file_sink2_encoder.src
+  pad src src -> the inside of audio_in_3
+element hmaudio_file_sink2_encoder voaacenc
+  pad sink sink -> hmaudio_branch_sink2_queue.src
+  pad src src -> hmaudio_file_sink2_aacparse.sink
+element hmaudio_file_sink3_aacparse aacparse
+  pad sink sink -> hmaudio_file_sink3_encoder.src
+  pad src src -> the inside of audio_in_4
+element hmaudio_file_sink3_encoder voaacenc
+  pad sink sink -> hmaudio_branch_sink3_queue.src
+  pad src src -> hmaudio_file_sink3_aacparse.sink
+element hmaudio_tee tee
+  set allow-not-linked=true
+  pad sink sink -> hmaudio_audioout_queue.src
+  pad src_0 src -> hmaudio_branch_sink0_queue.sink
+  pad src_1 src -> hmaudio_branch_sink1_queue.sink
+  pad src_2 src -> hmaudio_branch_sink2_queue.sink
+  pad src_3 src -> hmaudio_branch_sink3_queue.sink
+
+case the source's tee into the discard sink
+result TRUE
+says test-source
+says tee-discard
+says hmaudio_audioconvert0
+says hmaudio_bin
+says tee-discard
+says Lowest common ancestor is: tee-discard
+says Successfully linked pad "uri_audio_src_0" to pad "hmaudio_uri_test-source_0_peer_sink".
+bin hmaudio_bin in tee-discard
+  pad hmaudio_uri_test-source_0_peer_sink sink -> test-source.uri_audio_src_0 (ghost of hmaudio_audioconvert0.sink)
+element hmaudio_audioconvert0 audioconvert
+  pad sink sink -> the inside of hmaudio_uri_test-source_0_peer_sink
+  pad src src -> hmaudio_audioresample.sink
+element hmaudio_audioout_queue queue
+  pad sink sink -> hmaudio_audioresample.src
+  pad src src -> hmaudio_tee.sink
+element hmaudio_audioresample audioresample
+  pad sink sink -> hmaudio_audioconvert0.src
+  pad src src -> hmaudio_audioout_queue.sink
+element hmaudio_branch_sink0_queue queue
+  set leaky=downstream
+  set max-size-buffers=30
+  set max-size-bytes=0
+  set max-size-time=0
+  pad sink sink -> hmaudio_tee.src_0
+  pad src src -> hmaudio_fake_sink0_sink.sink
+element hmaudio_fake_sink0_sink fakesink
+  set async=false
+  pad sink sink -> hmaudio_branch_sink0_queue.src
+element hmaudio_tee tee
+  set allow-not-linked=true
+  pad sink sink -> hmaudio_audioout_queue.src
+  pad src_0 src -> hmaudio_branch_sink0_queue.sink
+
+case the source's tee into the local monitor
+result TRUE
+says test-source
+says tee-render
+says hmaudio_audioconvert0
+says hmaudio_bin
+says tee-render
+says Lowest common ancestor is: tee-render
+says Successfully linked pad "uri_audio_src_0" to pad "hmaudio_uri_test-source_0_peer_sink".
+bin hmaudio_bin in tee-render
+  pad hmaudio_uri_test-source_0_peer_sink sink -> test-source.uri_audio_src_0 (ghost of hmaudio_audioconvert0.sink)
+element hmaudio_audioconvert0 audioconvert
+  pad sink sink -> the inside of hmaudio_uri_test-source_0_peer_sink
+  pad src src -> hmaudio_audioresample.sink
+element hmaudio_audioout_queue queue
+  pad sink sink -> hmaudio_audioresample.src
+  pad src src -> hmaudio_tee.sink
+element hmaudio_audioresample audioresample
+  pad sink sink -> hmaudio_audioconvert0.src
+  pad src src -> hmaudio_audioout_queue.sink
+element hmaudio_branch_sink0_queue queue
+  set leaky=downstream
+  set max-size-buffers=30
+  set max-size-bytes=0
+  set max-size-time=0
+  pad sink sink -> hmaudio_tee.src_0
+  pad src src -> hmaudio_render_sink0_audioconvert.sink
+element hmaudio_render_sink0_alsasink alsasink
+  set async=false
+  set provide-clock=false
+  set sync=false
+  pad sink sink -> hmaudio_render_sink0_volume.src
+element hmaudio_render_sink0_audioconvert audioconvert
+  pad sink sink -> hmaudio_branch_sink0_queue.src
+  pad src src -> hmaudio_render_sink0_resample.sink
+element hmaudio_render_sink0_resample audioresample
+  pad sink sink -> hmaudio_render_sink0_audioconvert.src
+  pad src src -> hmaudio_render_sink0_volume.sink
+element hmaudio_render_sink0_volume volume
+  pad sink sink -> hmaudio_render_sink0_resample.src
+  pad src src -> hmaudio_render_sink0_alsasink.sink
+element hmaudio_tee tee
+  set allow-not-linked=true
+  pad sink sink -> hmaudio_audioout_queue.src
+  pad src_0 src -> hmaudio_branch_sink0_queue.sink
+
+case the local monitor, muted at its start, on a named device
+result TRUE
+says test-source
+says tee-render-muted
+says hmaudio_audioconvert0
+says hmaudio_bin
+says tee-render-muted
+says Lowest common ancestor is: tee-render-muted
+says Successfully linked pad "uri_audio_src_0" to pad "hmaudio_uri_test-source_0_peer_sink".
+bin hmaudio_bin in tee-render-muted
+  pad hmaudio_uri_test-source_0_peer_sink sink -> test-source.uri_audio_src_0 (ghost of hmaudio_audioconvert0.sink)
+element hmaudio_audioconvert0 audioconvert
+  pad sink sink -> the inside of hmaudio_uri_test-source_0_peer_sink
+  pad src src -> hmaudio_audioresample.sink
+element hmaudio_audioout_queue queue
+  pad sink sink -> hmaudio_audioresample.src
+  pad src src -> hmaudio_tee.sink
+element hmaudio_audioresample audioresample
+  pad sink sink -> hmaudio_audioconvert0.src
+  pad src src -> hmaudio_audioout_queue.sink
+element hmaudio_branch_sink0_queue queue
+  set leaky=downstream
+  set max-size-buffers=30
+  set max-size-bytes=0
+  set max-size-time=0
+  pad sink sink -> hmaudio_tee.src_0
+  pad src src -> hmaudio_render_sink0_audioconvert.sink
+element hmaudio_render_sink0_alsasink alsasink
+  set async=false
+  set device="hw:7,3"
+  set provide-clock=false
+  set sync=false
+  pad sink sink -> hmaudio_render_sink0_volume.src
+element hmaudio_render_sink0_audioconvert audioconvert
+  pad sink sink -> hmaudio_branch_sink0_queue.src
+  pad src src -> hmaudio_render_sink0_resample.sink
+element hmaudio_render_sink0_resample audioresample
+  pad sink sink -> hmaudio_render_sink0_audioconvert.src
+  pad src src -> hmaudio_render_sink0_volume.sink
+element hmaudio_render_sink0_volume volume
+  set mute=true
+  pad sink sink -> hmaudio_render_sink0_resample.src
+  pad src src -> hmaudio_render_sink0_alsasink.sink
+element hmaudio_tee tee
+  set allow-not-linked=true
+  pad sink sink -> hmaudio_audioout_queue.src
+  pad src_0 src -> hmaudio_branch_sink0_queue.sink
+
+case the local monitor at normal speed
+result TRUE
+says test-source
+says tee-render-paced
+says hmaudio_audioconvert0
+says hmaudio_bin
+says tee-render-paced
+says Lowest common ancestor is: tee-render-paced
+says Successfully linked pad "uri_audio_src_0" to pad "hmaudio_uri_test-source_0_peer_sink".
+bin hmaudio_bin in tee-render-paced
+  pad hmaudio_uri_test-source_0_peer_sink sink -> test-source.uri_audio_src_0 (ghost of hmaudio_audioconvert0.sink)
+element hmaudio_audioconvert0 audioconvert
+  pad sink sink -> the inside of hmaudio_uri_test-source_0_peer_sink
+  pad src src -> hmaudio_audioresample.sink
+element hmaudio_audioout_queue queue
+  pad sink sink -> hmaudio_audioresample.src
+  pad src src -> hmaudio_tee.sink
+element hmaudio_audioresample audioresample
+  pad sink sink -> hmaudio_audioconvert0.src
+  pad src src -> hmaudio_audioout_queue.sink
+element hmaudio_branch_sink0_queue queue
+  set max-size-buffers=30
+  set max-size-bytes=0
+  set max-size-time=0
+  pad sink sink -> hmaudio_tee.src_0
+  pad src src -> hmaudio_render_sink0_audioconvert.sink
+element hmaudio_render_sink0_alsasink alsasink
+  set async=false
+  set provide-clock=false
+  pad sink sink -> hmaudio_render_sink0_volume.src
+element hmaudio_render_sink0_audioconvert audioconvert
+  pad sink sink -> hmaudio_branch_sink0_queue.src
+  pad src src -> hmaudio_render_sink0_resample.sink
+element hmaudio_render_sink0_resample audioresample
+  pad sink sink -> hmaudio_render_sink0_audioconvert.src
+  pad src src -> hmaudio_render_sink0_volume.sink
+element hmaudio_render_sink0_volume volume
+  pad sink sink -> hmaudio_render_sink0_resample.src
+  pad src src -> hmaudio_render_sink0_alsasink.sink
+element hmaudio_tee tee
+  set allow-not-linked=true
+  pad sink sink -> hmaudio_audioout_queue.src
+  pad src_0 src -> hmaudio_branch_sink0_queue.sink
+
+case the source's tee into an RTSP sink
+result TRUE
+says test-source
+says tee-rtsp
+says hmaudio_audioconvert0
+says hmaudio_bin
+says tee-rtsp
+says Lowest common ancestor is: tee-rtsp
+says Successfully linked pad "uri_audio_src_0" to pad "hmaudio_uri_test-source_0_peer_sink".
+bin hmaudio_bin in tee-rtsp
+  pad hmaudio_uri_test-source_0_peer_sink sink -> test-source.uri_audio_src_0 (ghost of hmaudio_audioconvert0.sink)
+element hmaudio_audioconvert0 audioconvert
+  pad sink sink -> the inside of hmaudio_uri_test-source_0_peer_sink
+  pad src src -> hmaudio_audioresample.sink
+element hmaudio_audioout_queue queue
+  pad sink sink -> hmaudio_audioresample.src
+  pad src src -> hmaudio_tee.sink
+element hmaudio_audioresample audioresample
+  pad sink sink -> hmaudio_audioconvert0.src
+  pad src src -> hmaudio_audioout_queue.sink
+element hmaudio_branch_sink0_queue queue
+  set leaky=downstream
+  set max-size-buffers=30
+  set max-size-bytes=0
+  set max-size-time=0
+  pad sink sink -> hmaudio_tee.src_0
+  pad src src -> hmaudio_rtsp_sink0_audioconvert.sink
+element hmaudio_rtsp_sink0_audioconvert audioconvert
+  pad sink sink -> hmaudio_branch_sink0_queue.src
+  pad src src -> hmaudio_rtsp_sink0_resample.sink
+element hmaudio_rtsp_sink0_caps capsfilter
+  set caps=audio/x-raw, format=(string)S16BE, layout=(string)interleaved, rate=(int)48000, channels=(int)2
+  pad sink sink -> hmaudio_rtsp_sink0_resample.src
+  pad src src -> hmaudio_rtsp_sink0_l16pay.sink
+element hmaudio_rtsp_sink0_l16pay rtpL16pay
+  set pt=97
+  pad sink sink -> hmaudio_rtsp_sink0_caps.src
+  pad src src -> hmaudio_rtsp_sink0_udpsink.sink
+element hmaudio_rtsp_sink0_resample audioresample
+  pad sink sink -> hmaudio_rtsp_sink0_audioconvert.src
+  pad src src -> hmaudio_rtsp_sink0_caps.sink
+element hmaudio_rtsp_sink0_udpsink udpsink
+  set async=false
+  set clients="127.0.0.1:5401"
+  set host="127.0.0.1"
+  set port=5401
+  pad sink sink -> hmaudio_rtsp_sink0_l16pay.src
+element hmaudio_tee tee
+  set allow-not-linked=true
+  pad sink sink -> hmaudio_audioout_queue.src
+  pad src_0 src -> hmaudio_branch_sink0_queue.sink
+
+case the source's tee into an RTMP sink
+result TRUE
+says test-source
+says tee-rtmp
+says hmaudio_audioconvert0
+says hmaudio_bin
+says tee-rtmp
+says Lowest common ancestor is: tee-rtmp
+says Successfully linked pad "uri_audio_src_0" to pad "hmaudio_uri_test-source_0_peer_sink".
+says hmaudio_rtmp_sink0_aacparse
+says hmaudio_bin
+says tee-rtmp
+says flv
+says tee-rtmp
+says Lowest common ancestor is: tee-rtmp
+says Successfully linked pad "audio_in_5" to pad "audio".
+bin hmaudio_bin in tee-rtmp
+  pad audio_in_5 src -> flv.audio (ghost of hmaudio_rtmp_sink0_aacparse.src)
+  pad hmaudio_uri_test-source_0_peer_sink sink -> test-source.uri_audio_src_0 (ghost of hmaudio_audioconvert0.sink)
+element hmaudio_audioconvert0 audioconvert
+  pad sink sink -> the inside of hmaudio_uri_test-source_0_peer_sink
+  pad src src -> hmaudio_audioresample.sink
+element hmaudio_audioout_queue queue
+  pad sink sink -> hmaudio_audioresample.src
+  pad src src -> hmaudio_tee.sink
+element hmaudio_audioresample audioresample
+  pad sink sink -> hmaudio_audioconvert0.src
+  pad src src -> hmaudio_audioout_queue.sink
+element hmaudio_branch_sink0_queue queue
+  set leaky=downstream
+  set max-size-buffers=30
+  set max-size-bytes=0
+  set max-size-time=0
+  pad sink sink -> hmaudio_tee.src_0
+  pad src src -> hmaudio_rtmp_sink0_encoder.sink
+element hmaudio_rtmp_sink0_aacparse aacparse
+  pad sink sink -> hmaudio_rtmp_sink0_encoder.src
+  pad src src -> the inside of audio_in_5
+element hmaudio_rtmp_sink0_encoder voaacenc
+  pad sink sink -> hmaudio_branch_sink0_queue.src
+  pad src src -> hmaudio_rtmp_sink0_aacparse.sink
+element hmaudio_tee tee
+  set allow-not-linked=true
+  pad sink sink -> hmaudio_audioout_queue.src
+  pad src_0 src -> hmaudio_branch_sink0_queue.sink
+
+case the source's tee into a browser's sink
+result TRUE
+says test-source
+says tee-browser
+says hmaudio_audioconvert0
+says hmaudio_bin
+says tee-browser
+says Lowest common ancestor is: tee-browser
+says Successfully linked pad "uri_audio_src_0" to pad "hmaudio_uri_test-source_0_peer_sink".
+says hmaudio_webrtc_sink0_rtpopuspay
+says hmaudio_bin
+says tee-browser
+says endpoint0
+says tee-browser
+says Lowest common ancestor is: tee-browser
+says Successfully linked pad "webrtc_audio_in_0" to pad "sink_0".
+bin hmaudio_bin in tee-browser
+  pad hmaudio_uri_test-source_0_peer_sink sink -> test-source.uri_audio_src_0 (ghost of hmaudio_audioconvert0.sink)
+  pad webrtc_audio_in_0 src -> endpoint0.sink_0 (ghost of hmaudio_webrtc_sink0_rtpopuspay.src)
+element hmaudio_audioconvert0 audioconvert
+  pad sink sink -> the inside of hmaudio_uri_test-source_0_peer_sink
+  pad src src -> hmaudio_audioresample.sink
+element hmaudio_audioout_queue queue
+  pad sink sink -> hmaudio_audioresample.src
+  pad src src -> hmaudio_tee.sink
+element hmaudio_audioresample audioresample
+  pad sink sink -> hmaudio_audioconvert0.src
+  pad src src -> hmaudio_audioout_queue.sink
+element hmaudio_branch_sink0_queue queue
+  set leaky=downstream
+  set max-size-buffers=30
+  set max-size-bytes=0
+  set max-size-time=0
+  pad sink sink -> hmaudio_tee.src_0
+  pad src src -> hmaudio_webrtc_sink0_audioconvert.sink
+element hmaudio_tee tee
+  set allow-not-linked=true
+  pad sink sink -> hmaudio_audioout_queue.src
+  pad src_0 src -> hmaudio_branch_sink0_queue.sink
+element hmaudio_webrtc_sink0_audioconvert audioconvert
+  pad sink sink -> hmaudio_branch_sink0_queue.src
+  pad src src -> hmaudio_webrtc_sink0_resample.sink
+element hmaudio_webrtc_sink0_opusenc opusenc
+  set bitrate=128000
+  pad sink sink -> hmaudio_webrtc_sink0_rawcaps.src
+  pad src src -> hmaudio_webrtc_sink0_rtpopuspay.sink
+element hmaudio_webrtc_sink0_rawcaps capsfilter
+  set caps=audio/x-raw, format=(string)S16LE, layout=(string)interleaved, rate=(int)48000, channels=(int)2
+  pad sink sink -> hmaudio_webrtc_sink0_resample.src
+  pad src src -> hmaudio_webrtc_sink0_opusenc.sink
+element hmaudio_webrtc_sink0_resample audioresample
+  pad sink sink -> hmaudio_webrtc_sink0_audioconvert.src
+  pad src src -> hmaudio_webrtc_sink0_rawcaps.sink
+element hmaudio_webrtc_sink0_rtpopuspay rtpopuspay
+  set pt=97
+  pad sink sink -> hmaudio_webrtc_sink0_opusenc.src
+  pad src src -> the inside of webrtc_audio_in_0
+
+case a browser's private session at normal speed
+result TRUE
+says test-source
+says tee-browser-private-paced
+says hmaudio_audioconvert0
+says hmaudio_bin
+says tee-browser-private-paced
+says Lowest common ancestor is: tee-browser-private-paced
+says Successfully linked pad "uri_audio_src_0" to pad "hmaudio_uri_test-source_0_peer_sink".
+says hmaudio_webrtc_sink0_rtpopuspay
+says hmaudio_bin
+says tee-browser-private-paced
+says endpoint0
+says tee-browser-private-paced
+says Lowest common ancestor is: tee-browser-private-paced
+says Successfully linked pad "webrtc_audio_in_1" to pad "sink_0".
+bin hmaudio_bin in tee-browser-private-paced
+  pad hmaudio_uri_test-source_0_peer_sink sink -> test-source.uri_audio_src_0 (ghost of hmaudio_audioconvert0.sink)
+  pad webrtc_audio_in_1 src -> endpoint0.sink_0 (ghost of hmaudio_webrtc_sink0_rtpopuspay.src)
+element hmaudio_audioconvert0 audioconvert
+  pad sink sink -> the inside of hmaudio_uri_test-source_0_peer_sink
+  pad src src -> hmaudio_audioresample.sink
+element hmaudio_audioout_queue queue
+  pad sink sink -> hmaudio_audioresample.src
+  pad src src -> hmaudio_tee.sink
+element hmaudio_audioresample audioresample
+  pad sink sink -> hmaudio_audioconvert0.src
+  pad src src -> hmaudio_audioout_queue.sink
+element hmaudio_branch_sink0_queue queue
+  set max-size-buffers=30
+  set max-size-bytes=0
+  set max-size-time=0
+  pad sink sink -> hmaudio_tee.src_0
+  pad src src -> hmaudio_webrtc_sink0_audioconvert.sink
+element hmaudio_tee tee
+  set allow-not-linked=true
+  pad sink sink -> hmaudio_audioout_queue.src
+  pad src_0 src -> hmaudio_branch_sink0_queue.sink
+element hmaudio_webrtc_sink0_audioconvert audioconvert
+  pad sink sink -> hmaudio_branch_sink0_queue.src
+  pad src src -> hmaudio_webrtc_sink0_resample.sink
+element hmaudio_webrtc_sink0_opusenc opusenc
+  set bitrate=128000
+  pad sink sink -> hmaudio_webrtc_sink0_rawcaps.src
+  pad src src -> hmaudio_webrtc_sink0_rtpopuspay.sink
+element hmaudio_webrtc_sink0_rawcaps capsfilter
+  set caps=audio/x-raw, format=(string)S16LE, layout=(string)interleaved, rate=(int)48000, channels=(int)2
+  pad sink sink -> hmaudio_webrtc_sink0_resample.src
+  pad src src -> hmaudio_webrtc_sink0_opusenc.sink
+element hmaudio_webrtc_sink0_resample audioresample
+  pad sink sink -> hmaudio_webrtc_sink0_audioconvert.src
+  pad src src -> hmaudio_webrtc_sink0_rawcaps.sink
+element hmaudio_webrtc_sink0_rtpopuspay rtpopuspay
+  set pt=97
+  pad sink sink -> hmaudio_webrtc_sink0_opusenc.src
+  pad src src -> the inside of webrtc_audio_in_1
+
+case a browser's private session as fast as the processing
+result TRUE
+says test-source
+says tee-browser-private
+says hmaudio_audioconvert0
+says hmaudio_bin
+says tee-browser-private
+says Lowest common ancestor is: tee-browser-private
+says Successfully linked pad "uri_audio_src_0" to pad "hmaudio_uri_test-source_0_peer_sink".
+says hmaudio_webrtc_sink0_rtpopuspay
+says hmaudio_bin
+says tee-browser-private
+says endpoint0
+says tee-browser-private
+says Lowest common ancestor is: tee-browser-private
+says Successfully linked pad "webrtc_audio_in_2" to pad "sink_0".
+bin hmaudio_bin in tee-browser-private
+  pad hmaudio_uri_test-source_0_peer_sink sink -> test-source.uri_audio_src_0 (ghost of hmaudio_audioconvert0.sink)
+  pad webrtc_audio_in_2 src -> endpoint0.sink_0 (ghost of hmaudio_webrtc_sink0_rtpopuspay.src)
+element hmaudio_audioconvert0 audioconvert
+  pad sink sink -> the inside of hmaudio_uri_test-source_0_peer_sink
+  pad src src -> hmaudio_audioresample.sink
+element hmaudio_audioout_queue queue
+  pad sink sink -> hmaudio_audioresample.src
+  pad src src -> hmaudio_tee.sink
+element hmaudio_audioresample audioresample
+  pad sink sink -> hmaudio_audioconvert0.src
+  pad src src -> hmaudio_audioout_queue.sink
+element hmaudio_branch_sink0_queue queue
+  set leaky=downstream
+  set max-size-buffers=30
+  set max-size-bytes=0
+  set max-size-time=0
+  pad sink sink -> hmaudio_tee.src_0
+  pad src src -> hmaudio_webrtc_sink0_audioconvert.sink
+element hmaudio_tee tee
+  set allow-not-linked=true
+  pad sink sink -> hmaudio_audioout_queue.src
+  pad src_0 src -> hmaudio_branch_sink0_queue.sink
+element hmaudio_webrtc_sink0_audioconvert audioconvert
+  pad sink sink -> hmaudio_branch_sink0_queue.src
+  pad src src -> hmaudio_webrtc_sink0_resample.sink
+element hmaudio_webrtc_sink0_opusenc opusenc
+  set bitrate=128000
+  pad sink sink -> hmaudio_webrtc_sink0_rawcaps.src
+  pad src src -> hmaudio_webrtc_sink0_rtpopuspay.sink
+element hmaudio_webrtc_sink0_rawcaps capsfilter
+  set caps=audio/x-raw, format=(string)S16LE, layout=(string)interleaved, rate=(int)48000, channels=(int)2
+  pad sink sink -> hmaudio_webrtc_sink0_resample.src
+  pad src src -> hmaudio_webrtc_sink0_opusenc.sink
+element hmaudio_webrtc_sink0_resample audioresample
+  pad sink sink -> hmaudio_webrtc_sink0_audioconvert.src
+  pad src src -> hmaudio_webrtc_sink0_rawcaps.sink
+element hmaudio_webrtc_sink0_rtpopuspay rtpopuspay
+  set pt=97
+  pad sink sink -> hmaudio_webrtc_sink0_opusenc.src
+  pad src src -> the inside of webrtc_audio_in_2
+
+case a browser's sink with a playout bound and no batch viewer
+result TRUE
+says test-source
+says tee-browser-bound
+says hmaudio_audioconvert0
+says hmaudio_bin
+says tee-browser-bound
+says Lowest common ancestor is: tee-browser-bound
+says Successfully linked pad "uri_audio_src_0" to pad "hmaudio_uri_test-source_0_peer_sink".
+says hmaudio_webrtc_sink0_rtpopuspay
+says hmaudio_bin
+says tee-browser-bound
+says endpoint0
+says tee-browser-bound
+says Lowest common ancestor is: tee-browser-bound
+says Successfully linked pad "webrtc_audio_in_3" to pad "sink_0".
+bin hmaudio_bin in tee-browser-bound
+  pad hmaudio_uri_test-source_0_peer_sink sink -> test-source.uri_audio_src_0 (ghost of hmaudio_audioconvert0.sink)
+  pad webrtc_audio_in_3 src -> endpoint0.sink_0 (ghost of hmaudio_webrtc_sink0_rtpopuspay.src)
+element hmaudio_audioconvert0 audioconvert
+  pad sink sink -> the inside of hmaudio_uri_test-source_0_peer_sink
+  pad src src -> hmaudio_audioresample.sink
+element hmaudio_audioout_queue queue
+  pad sink sink -> hmaudio_audioresample.src
+  pad src src -> hmaudio_tee.sink
+element hmaudio_audioresample audioresample
+  pad sink sink -> hmaudio_audioconvert0.src
+  pad src src -> hmaudio_audioout_queue.sink
+element hmaudio_branch_sink0_queue queue
+  set leaky=downstream
+  set max-size-buffers=30
+  set max-size-bytes=0
+  set max-size-time=0
+  pad sink sink -> hmaudio_tee.src_0
+  pad src src -> hmaudio_webrtc_sink0_audioconvert.sink
+element hmaudio_tee tee
+  set allow-not-linked=true
+  pad sink sink -> hmaudio_audioout_queue.src
+  pad src_0 src -> hmaudio_branch_sink0_queue.sink
+element hmaudio_webrtc_sink0_audioconvert audioconvert
+  pad sink sink -> hmaudio_branch_sink0_queue.src
+  pad src src -> hmaudio_webrtc_sink0_resample.sink
+element hmaudio_webrtc_sink0_opusenc opusenc
+  set bitrate=128000
+  pad sink sink -> hmaudio_webrtc_sink0_rawcaps.src
+  pad src src -> hmaudio_webrtc_sink0_rtpopuspay.sink
+element hmaudio_webrtc_sink0_rawcaps capsfilter
+  set caps=audio/x-raw, format=(string)S16LE, layout=(string)interleaved, rate=(int)48000, channels=(int)2
+  pad sink sink -> hmaudio_webrtc_sink0_resample.src
+  pad src src -> hmaudio_webrtc_sink0_opusenc.sink
+element hmaudio_webrtc_sink0_resample audioresample
+  pad sink sink -> hmaudio_webrtc_sink0_audioconvert.src
+  pad src src -> hmaudio_webrtc_sink0_rawcaps.sink
+element hmaudio_webrtc_sink0_rtpopuspay rtpopuspay
+  set pt=97
+  pad sink sink -> hmaudio_webrtc_sink0_opusenc.src
+  pad src src -> the inside of webrtc_audio_in_3
+
+case a discard sink with a playout bound under a batch viewer
+result TRUE
+says test-source
+says tee-discard-bound
+says hmaudio_audioconvert0
+says hmaudio_bin
+says tee-discard-bound
+says Lowest common ancestor is: tee-discard-bound
+says Successfully linked pad "uri_audio_src_0" to pad "hmaudio_uri_test-source_0_peer_sink".
+bin hmaudio_bin in tee-discard-bound
+  pad hmaudio_uri_test-source_0_peer_sink sink -> test-source.uri_audio_src_0 (ghost of hmaudio_audioconvert0.sink)
+element hmaudio_audioconvert0 audioconvert
+  pad sink sink -> the inside of hmaudio_uri_test-source_0_peer_sink
+  pad src src -> hmaudio_audioresample.sink
+element hmaudio_audioout_queue queue
+  pad sink sink -> hmaudio_audioresample.src
+  pad src src -> hmaudio_tee.sink
+element hmaudio_audioresample audioresample
+  pad sink sink -> hmaudio_audioconvert0.src
+  pad src src -> hmaudio_audioout_queue.sink
+element hmaudio_branch_sink0_queue queue
+  set leaky=downstream
+  set max-size-buffers=30
+  set max-size-bytes=0
+  set max-size-time=0
+  pad sink sink -> hmaudio_tee.src_0
+  pad src src -> hmaudio_fake_sink0_sink.sink
+element hmaudio_fake_sink0_sink fakesink
+  set async=false
+  pad sink sink -> hmaudio_branch_sink0_queue.src
+element hmaudio_tee tee
+  set allow-not-linked=true
+  pad sink sink -> hmaudio_audioout_queue.src
+  pad src_0 src -> hmaudio_branch_sink0_queue.sink
+
+case a browser's public sink at normal speed
+result TRUE
+says test-source
+says tee-browser-public-paced
+says hmaudio_audioconvert0
+says hmaudio_bin
+says tee-browser-public-paced
+says Lowest common ancestor is: tee-browser-public-paced
+says Successfully linked pad "uri_audio_src_0" to pad "hmaudio_uri_test-source_0_peer_sink".
+says hmaudio_webrtc_sink0_rtpopuspay
+says hmaudio_bin
+says tee-browser-public-paced
+says endpoint0
+says tee-browser-public-paced
+says Lowest common ancestor is: tee-browser-public-paced
+says Successfully linked pad "webrtc_audio_in_4" to pad "sink_0".
+bin hmaudio_bin in tee-browser-public-paced
+  pad hmaudio_uri_test-source_0_peer_sink sink -> test-source.uri_audio_src_0 (ghost of hmaudio_audioconvert0.sink)
+  pad webrtc_audio_in_4 src -> endpoint0.sink_0 (ghost of hmaudio_webrtc_sink0_rtpopuspay.src)
+element hmaudio_audioconvert0 audioconvert
+  pad sink sink -> the inside of hmaudio_uri_test-source_0_peer_sink
+  pad src src -> hmaudio_audioresample.sink
+element hmaudio_audioout_queue queue
+  pad sink sink -> hmaudio_audioresample.src
+  pad src src -> hmaudio_tee.sink
+element hmaudio_audioresample audioresample
+  pad sink sink -> hmaudio_audioconvert0.src
+  pad src src -> hmaudio_audioout_queue.sink
+element hmaudio_branch_sink0_queue queue
+  set leaky=downstream
+  set max-size-buffers=30
+  set max-size-bytes=0
+  set max-size-time=0
+  pad sink sink -> hmaudio_tee.src_0
+  pad src src -> hmaudio_webrtc_sink0_audioconvert.sink
+element hmaudio_tee tee
+  set allow-not-linked=true
+  pad sink sink -> hmaudio_audioout_queue.src
+  pad src_0 src -> hmaudio_branch_sink0_queue.sink
+element hmaudio_webrtc_sink0_audioconvert audioconvert
+  pad sink sink -> hmaudio_branch_sink0_queue.src
+  pad src src -> hmaudio_webrtc_sink0_resample.sink
+element hmaudio_webrtc_sink0_opusenc opusenc
+  set bitrate=128000
+  pad sink sink -> hmaudio_webrtc_sink0_rawcaps.src
+  pad src src -> hmaudio_webrtc_sink0_rtpopuspay.sink
+element hmaudio_webrtc_sink0_rawcaps capsfilter
+  set caps=audio/x-raw, format=(string)S16LE, layout=(string)interleaved, rate=(int)48000, channels=(int)2
+  pad sink sink -> hmaudio_webrtc_sink0_resample.src
+  pad src src -> hmaudio_webrtc_sink0_opusenc.sink
+element hmaudio_webrtc_sink0_resample audioresample
+  pad sink sink -> hmaudio_webrtc_sink0_audioconvert.src
+  pad src src -> hmaudio_webrtc_sink0_rawcaps.sink
+element hmaudio_webrtc_sink0_rtpopuspay rtpopuspay
+  set pt=97
+  pad sink sink -> hmaudio_webrtc_sink0_opusenc.src
+  pad src src -> the inside of webrtc_audio_in_4
+
+case one sink named of three
+result TRUE
+says test-source
+says one-of-three
+says hmaudio_audioconvert0
+says hmaudio_bin
+says one-of-three
+says Lowest common ancestor is: one-of-three
+says Successfully linked pad "uri_audio_src_0" to pad "hmaudio_uri_test-source_0_peer_sink".
+bin hmaudio_bin in one-of-three
+  pad hmaudio_uri_test-source_0_peer_sink sink -> test-source.uri_audio_src_0 (ghost of hmaudio_audioconvert0.sink)
+element hmaudio_audioconvert0 audioconvert
+  pad sink sink -> the inside of hmaudio_uri_test-source_0_peer_sink
+  pad src src -> hmaudio_audioresample.sink
+element hmaudio_audioout_queue queue
+  pad sink sink -> hmaudio_audioresample.src
+  pad src src -> hmaudio_tee.sink
+element hmaudio_audioresample audioresample
+  pad sink sink -> hmaudio_audioconvert0.src
+  pad src src -> hmaudio_audioout_queue.sink
+element hmaudio_branch_sink1_queue queue
+  set leaky=downstream
+  set max-size-buffers=30
+  set max-size-bytes=0
+  set max-size-time=0
+  pad sink sink -> hmaudio_tee.src_0
+  pad src src -> hmaudio_fake_sink1_sink.sink
+element hmaudio_fake_sink1_sink fakesink
+  set async=false
+  pad sink sink -> hmaudio_branch_sink1_queue.src
+element hmaudio_tee tee
+  set allow-not-linked=true
+  pad sink sink -> hmaudio_audioout_queue.src
+  pad src_0 src -> hmaudio_branch_sink1_queue.sink
+
+case two sinks named of three
+result TRUE
+says test-source
+says two-of-three
+says hmaudio_audioconvert0
+says hmaudio_bin
+says two-of-three
+says Lowest common ancestor is: two-of-three
+says Successfully linked pad "uri_audio_src_0" to pad "hmaudio_uri_test-source_0_peer_sink".
+bin hmaudio_bin in two-of-three
+  pad hmaudio_uri_test-source_0_peer_sink sink -> test-source.uri_audio_src_0 (ghost of hmaudio_audioconvert0.sink)
+element hmaudio_audioconvert0 audioconvert
+  pad sink sink -> the inside of hmaudio_uri_test-source_0_peer_sink
+  pad src src -> hmaudio_audioresample.sink
+element hmaudio_audioout_queue queue
+  pad sink sink -> hmaudio_audioresample.src
+  pad src src -> hmaudio_tee.sink
+element hmaudio_audioresample audioresample
+  pad sink sink -> hmaudio_audioconvert0.src
+  pad src src -> hmaudio_audioout_queue.sink
+element hmaudio_branch_sink0_queue queue
+  set leaky=downstream
+  set max-size-buffers=30
+  set max-size-bytes=0
+  set max-size-time=0
+  pad sink sink -> hmaudio_tee.src_0
+  pad src src -> hmaudio_fake_sink0_sink.sink
+element hmaudio_branch_sink2_queue queue
+  set leaky=downstream
+  set max-size-buffers=30
+  set max-size-bytes=0
+  set max-size-time=0
+  pad sink sink -> hmaudio_tee.src_1
+  pad src src -> hmaudio_fake_sink2_sink.sink
+element hmaudio_fake_sink0_sink fakesink
+  set async=false
+  pad sink sink -> hmaudio_branch_sink0_queue.src
+element hmaudio_fake_sink2_sink fakesink
+  set async=false
+  pad sink sink -> hmaudio_branch_sink2_queue.src
+element hmaudio_tee tee
+  set allow-not-linked=true
+  pad sink sink -> hmaudio_audioout_queue.src
+  pad src_0 src -> hmaudio_branch_sink0_queue.sink
+  pad src_1 src -> hmaudio_branch_sink2_queue.sink
+
+case the first sink named of two
+result TRUE
+says test-source
+says first-of-two
+says hmaudio_audioconvert0
+says hmaudio_bin
+says first-of-two
+says Lowest common ancestor is: first-of-two
+says Successfully linked pad "uri_audio_src_0" to pad "hmaudio_uri_test-source_0_peer_sink".
+bin hmaudio_bin in first-of-two
+  pad hmaudio_uri_test-source_0_peer_sink sink -> test-source.uri_audio_src_0 (ghost of hmaudio_audioconvert0.sink)
+element hmaudio_audioconvert0 audioconvert
+  pad sink sink -> the inside of hmaudio_uri_test-source_0_peer_sink
+  pad src src -> hmaudio_audioresample.sink
+element hmaudio_audioout_queue queue
+  pad sink sink -> hmaudio_audioresample.src
+  pad src src -> hmaudio_tee.sink
+element hmaudio_audioresample audioresample
+  pad sink sink -> hmaudio_audioconvert0.src
+  pad src src -> hmaudio_audioout_queue.sink
+element hmaudio_branch_sink0_queue queue
+  set leaky=downstream
+  set max-size-buffers=30
+  set max-size-bytes=0
+  set max-size-time=0
+  pad sink sink -> hmaudio_tee.src_0
+  pad src src -> hmaudio_fake_sink0_sink.sink
+element hmaudio_fake_sink0_sink fakesink
+  set async=false
+  pad sink sink -> hmaudio_branch_sink0_queue.src
+element hmaudio_tee tee
+  set allow-not-linked=true
+  pad sink sink -> hmaudio_audioout_queue.src
+  pad src_0 src -> hmaudio_branch_sink0_queue.sink
+
+case several sinks' ids named where one sink is asked for
+result TRUE
+says test-source
+says ids-for-one-sink
+says hmaudio_audioconvert0
+says hmaudio_bin
+says ids-for-one-sink
+says Lowest common ancestor is: ids-for-one-sink
+says Successfully linked pad "uri_audio_src_0" to pad "hmaudio_uri_test-source_0_peer_sink".
+bin hmaudio_bin in ids-for-one-sink
+  pad hmaudio_uri_test-source_0_peer_sink sink -> test-source.uri_audio_src_0 (ghost of hmaudio_audioconvert0.sink)
+element hmaudio_audioconvert0 audioconvert
+  pad sink sink -> the inside of hmaudio_uri_test-source_0_peer_sink
+  pad src src -> hmaudio_audioresample.sink
+element hmaudio_audioout_queue queue
+  pad sink sink -> hmaudio_audioresample.src
+  pad src src -> hmaudio_tee.sink
+element hmaudio_audioresample audioresample
+  pad sink sink -> hmaudio_audioconvert0.src
+  pad src src -> hmaudio_audioout_queue.sink
+element hmaudio_branch_sink1_queue queue
+  set leaky=downstream
+  set max-size-buffers=30
+  set max-size-bytes=0
+  set max-size-time=0
+  pad sink sink -> hmaudio_tee.src_0
+  pad src src -> hmaudio_fake_sink1_sink.sink
+element hmaudio_fake_sink1_sink fakesink
+  set async=false
+  pad sink sink -> hmaudio_branch_sink1_queue.src
+element hmaudio_tee tee
+  set allow-not-linked=true
+  pad sink sink -> hmaudio_audioout_queue.src
+  pad src_0 src -> hmaudio_branch_sink1_queue.sink
+
+case a branch made by any of four members
+result TRUE
+says test-source
+says made-by-any-member
+says hmaudio_audioconvert0
+says hmaudio_bin
+says made-by-any-member
+says Lowest common ancestor is: made-by-any-member
+says Successfully linked pad "uri_audio_src_0" to pad "hmaudio_uri_test-source_0_peer_sink".
+bin hmaudio_bin in made-by-any-member
+  pad hmaudio_uri_test-source_0_peer_sink sink -> test-source.uri_audio_src_0 (ghost of hmaudio_audioconvert0.sink)
+element hmaudio_audioconvert0 audioconvert
+  pad sink sink -> the inside of hmaudio_uri_test-source_0_peer_sink
+  pad src src -> hmaudio_audioresample.sink
+element hmaudio_audioout_queue queue
+  pad sink sink -> hmaudio_audioresample.src
+  pad src src -> hmaudio_tee.sink
+element hmaudio_audioresample audioresample
+  pad sink sink -> hmaudio_audioconvert0.src
+  pad src src -> hmaudio_audioout_queue.sink
+element hmaudio_branch_sink0_queue queue
+  set leaky=downstream
+  set max-size-buffers=30
+  set max-size-bytes=0
+  set max-size-time=0
+  pad sink sink -> hmaudio_tee.src_0
+  pad src src -> hmaudio_fake_sink0_sink.sink
+element hmaudio_branch_sink1_queue queue
+  set leaky=downstream
+  set max-size-buffers=30
+  set max-size-bytes=0
+  set max-size-time=0
+  pad sink sink -> hmaudio_tee.src_1
+  pad src src -> hmaudio_fake_sink1_sink.sink
+element hmaudio_branch_sink2_queue queue
+  set leaky=downstream
+  set max-size-buffers=30
+  set max-size-bytes=0
+  set max-size-time=0
+  pad sink sink -> hmaudio_tee.src_2
+  pad src src -> hmaudio_fake_sink2_sink.sink
+element hmaudio_branch_sink3_queue queue
+  set leaky=downstream
+  set max-size-buffers=30
+  set max-size-bytes=0
+  set max-size-time=0
+  pad sink sink -> hmaudio_tee.src_3
+  pad src src -> hmaudio_fake_sink3_sink.sink
+element hmaudio_fake_sink0_sink fakesink
+  set async=false
+  pad sink sink -> hmaudio_branch_sink0_queue.src
+element hmaudio_fake_sink1_sink fakesink
+  set async=false
+  pad sink sink -> hmaudio_branch_sink1_queue.src
+element hmaudio_fake_sink2_sink fakesink
+  set async=false
+  pad sink sink -> hmaudio_branch_sink2_queue.src
+element hmaudio_fake_sink3_sink fakesink
+  set async=false
+  pad sink sink -> hmaudio_branch_sink3_queue.src
+element hmaudio_tee tee
+  set allow-not-linked=true
+  pad sink sink -> hmaudio_audioout_queue.src
+  pad src_0 src -> hmaudio_branch_sink0_queue.sink
+  pad src_1 src -> hmaudio_branch_sink1_queue.sink
+  pad src_2 src -> hmaudio_branch_sink2_queue.sink
+  pad src_3 src -> hmaudio_branch_sink3_queue.sink
+
+case a decoder's audio pad, once it appears
+result TRUE
+says DOT file saved as 'on_audio_decode_pad_added.dot'
+says source-decoder
+says decoder-pads
+says hmaudio_audioconvert0
+says hmaudio_bin
+says decoder-pads
+says Lowest common ancestor is: decoder-pads
+says Successfully linked pad "audio_0" to pad "hmaudio_source_bin_peer_sink".
+says Linked source-decoder.audio_0 to hmaudio_audioconvert0.sink
+bin hmaudio_bin in decoder-pads
+  pad hmaudio_source_bin_peer_sink sink -> source-decoder.audio_0 (ghost of hmaudio_audioconvert0.sink)
+element hmaudio_audioconvert0 audioconvert
+  pad sink sink -> the inside of hmaudio_source_bin_peer_sink
+  pad src src -> hmaudio_audioresample.sink
+element hmaudio_audioout_queue queue
+  pad sink sink -> hmaudio_audioresample.src
+  pad src src -> hmaudio_tee.sink
+element hmaudio_audioresample audioresample
+  pad sink sink -> hmaudio_audioconvert0.src
+  pad src src -> hmaudio_audioout_queue.sink
+element hmaudio_branch_sink0_queue queue
+  set leaky=downstream
+  set max-size-buffers=30
+  set max-size-bytes=0
+  set max-size-time=0
+  pad sink sink -> hmaudio_tee.src_0
+  pad src src -> hmaudio_fake_sink0_sink.sink
+element hmaudio_fake_sink0_sink fakesink
+  set async=false
+  pad sink sink -> hmaudio_branch_sink0_queue.src
+element hmaudio_tee tee
+  set allow-not-linked=true
+  pad sink sink -> hmaudio_audioout_queue.src
+  pad src_0 src -> hmaudio_branch_sink0_queue.sink
+
+case a file's sound into a file, as it was encoded
+result TRUE
+says hmaudio_file_sink0_aacparse
+says hmaudio_bin
+says file-file
+says mux0
+says file-file
+says Lowest common ancestor is: file-file
+says Successfully linked pad "audio_in_6" to pad "audio_0".
+warns Failed to link demuxer to decoder
+bin hmaudio_bin in file-file
+  pad audio_in_6 src -> mux0.audio_0 (ghost of hmaudio_file_sink0_aacparse.src)
+element hmaudio_audioout_queue queue
+  pad sink sink -> nothing
+  pad src src -> hmaudio_tee.sink
+element hmaudio_branch_sink0_queue queue
+  pad sink sink -> hmaudio_tee.src_0
+  pad src src -> hmaudio_file_sink0_aacparse.sink
+element hmaudio_demuxer qtdemux
+  pad audio_0 src -> nothing
+  pad sink sink -> hmaudio_filsrc.src
+  pad video_0 src -> nothing
+element hmaudio_file_sink0_aacparse aacparse
+  pad sink sink -> hmaudio_branch_sink0_queue.src
+  pad src src -> the inside of audio_in_6
+element hmaudio_filsrc filesrc
+  set location="/no/such/directory/sound.mp4"
+  pad src src -> hmaudio_demuxer.sink
+element hmaudio_tee tee
+  set allow-not-linked=true
+  pad sink sink -> hmaudio_audioout_queue.src
+  pad src_0 src -> hmaudio_branch_sink0_queue.sink
+
+case a file named by its address
+result TRUE
+says hmaudio_file_sink0_aacparse
+says hmaudio_bin
+says file-uri-file
+says mux0
+says file-uri-file
+says Lowest common ancestor is: file-uri-file
+says Successfully linked pad "audio_in_7" to pad "audio_0".
+bin hmaudio_bin in file-uri-file
+  pad audio_in_7 src -> mux0.audio_0 (ghost of hmaudio_file_sink0_aacparse.src)
+element hmaudio_audioout_queue queue
+  pad sink sink -> nothing
+  pad src src -> hmaudio_tee.sink
+element hmaudio_branch_sink0_queue queue
+  pad sink sink -> hmaudio_tee.src_0
+  pad src src -> hmaudio_file_sink0_aacparse.sink
+element hmaudio_demuxer qtdemux
+  pad sink sink -> hmaudio_filsrc.src
+element hmaudio_file_sink0_aacparse aacparse
+  pad sink sink -> hmaudio_branch_sink0_queue.src
+  pad src src -> the inside of audio_in_7
+element hmaudio_filsrc filesrc
+  set location="/no/such/directory/sound.mp4"
+  pad src src -> hmaudio_demuxer.sink
+element hmaudio_tee tee
+  set allow-not-linked=true
+  pad sink sink -> hmaudio_audioout_queue.src
+  pad src_0 src -> hmaudio_branch_sink0_queue.sink
+
+case a file's sound decoded for the local monitor and encoded again for a file
+result TRUE
+says hmaudio_file_sink1_aacparse
+says hmaudio_bin
+says file-render-and-file
+says mux1
+says file-render-and-file
+says Lowest common ancestor is: file-render-and-file
+says Successfully linked pad "audio_in_8" to pad "audio_0".
+says DOT file saved as 'on_audio_decode_pad_added.dot'
+bin hmaudio_bin in file-render-and-file
+  pad audio_in_8 src -> mux1.audio_0 (ghost of hmaudio_file_sink1_aacparse.src)
+element hmaudio_audioconvert0 audioconvert
+  pad sink sink -> hmaudio_decoder.src_8
+  pad src src -> hmaudio_audioresample.sink
+element hmaudio_audioout_queue queue
+  pad sink sink -> hmaudio_audioresample.src
+  pad src src -> hmaudio_tee.sink
+element hmaudio_audioresample audioresample
+  pad sink sink -> hmaudio_audioconvert0.src
+  pad src src -> hmaudio_audioout_queue.sink
+element hmaudio_branch_sink0_queue queue
+  set leaky=downstream
+  set max-size-buffers=30
+  set max-size-bytes=0
+  set max-size-time=0
+  pad sink sink -> hmaudio_tee.src_0
+  pad src src -> hmaudio_render_sink0_audioconvert.sink
+element hmaudio_branch_sink1_queue queue
+  pad sink sink -> hmaudio_tee.src_1
+  pad src src -> hmaudio_file_sink1_encoder.sink
+element hmaudio_decoder decodebin
+  pad sink sink -> hmaudio_demuxer.audio_0
+  pad src_7 src -> nothing
+  pad src_8 src -> hmaudio_audioconvert0.sink
+element hmaudio_demuxer qtdemux
+  pad audio_0 src -> hmaudio_decoder.sink
+  pad sink sink -> hmaudio_filsrc.src
+element hmaudio_file_sink1_aacparse aacparse
+  pad sink sink -> hmaudio_file_sink1_encoder.src
+  pad src src -> the inside of audio_in_8
+element hmaudio_file_sink1_encoder voaacenc
+  pad sink sink -> hmaudio_branch_sink1_queue.src
+  pad src src -> hmaudio_file_sink1_aacparse.sink
+element hmaudio_filsrc filesrc
+  set location="/no/such/directory/sound.mp4"
+  pad src src -> hmaudio_demuxer.sink
+element hmaudio_render_sink0_alsasink alsasink
+  set async=false
+  set provide-clock=false
+  set sync=false
+  pad sink sink -> hmaudio_render_sink0_volume.src
+element hmaudio_render_sink0_audioconvert audioconvert
+  pad sink sink -> hmaudio_branch_sink0_queue.src
+  pad src src -> hmaudio_render_sink0_resample.sink
+element hmaudio_render_sink0_resample audioresample
+  pad sink sink -> hmaudio_render_sink0_audioconvert.src
+  pad src src -> hmaudio_render_sink0_volume.sink
+element hmaudio_render_sink0_volume volume
+  pad sink sink -> hmaudio_render_sink0_resample.src
+  pad src src -> hmaudio_render_sink0_alsasink.sink
+element hmaudio_tee tee
+  set allow-not-linked=true
+  pad sink sink -> hmaudio_audioout_queue.src
+  pad src_0 src -> hmaudio_branch_sink0_queue.sink
+  pad src_1 src -> hmaudio_branch_sink1_queue.sink
+
+case a file's sound for a batch viewer's browser
+result TRUE
+says hmaudio_webrtc_sink0_rtpopuspay
+says hmaudio_bin
+says file-watch
+says endpoint0
+says file-watch
+says Lowest common ancestor is: file-watch
+says Successfully linked pad "webrtc_audio_in_5" to pad "sink_0".
+bin hmaudio_bin in file-watch
+  pad webrtc_audio_in_5 src -> endpoint0.sink_0 (ghost of hmaudio_webrtc_sink0_rtpopuspay.src)
+element hmaudio_audioout_queue queue
+  pad sink sink -> nothing
+  pad src src -> hmaudio_tee.sink
+element hmaudio_branch_sink0_queue queue
+  set leaky=downstream
+  set max-size-buffers=0
+  set max-size-time=1500000000
+  pad sink sink -> hmaudio_tee.src_0
+  pad src src -> hmaudio_webrtc_sink0_aacparse.sink
+element hmaudio_demuxer qtdemux
+  pad sink sink -> hmaudio_filsrc.src
+element hmaudio_filsrc filesrc
+  set location="/no/such/directory/sound.mp4"
+  pad src src -> hmaudio_demuxer.sink
+element hmaudio_tee tee
+  set allow-not-linked=true
+  pad sink sink -> hmaudio_audioout_queue.src
+  pad src_0 src -> hmaudio_branch_sink0_queue.sink
+element hmaudio_webrtc_sink0_aacdec avdec_aac
+  pad sink sink -> hmaudio_webrtc_sink0_aacparse.src
+  pad src src -> hmaudio_webrtc_sink0_audioconvert.sink
+element hmaudio_webrtc_sink0_aacparse aacparse
+  pad sink sink -> hmaudio_branch_sink0_queue.src
+  pad src src -> hmaudio_webrtc_sink0_aacdec.sink
+element hmaudio_webrtc_sink0_audioconvert audioconvert
+  pad sink sink -> hmaudio_webrtc_sink0_aacdec.src
+  pad src src -> hmaudio_webrtc_sink0_resample.sink
+element hmaudio_webrtc_sink0_opusenc opusenc
+  set bitrate=128000
+  pad sink sink -> hmaudio_webrtc_sink0_rawcaps.src
+  pad src src -> hmaudio_webrtc_sink0_rtpopuspay.sink
+element hmaudio_webrtc_sink0_rawcaps capsfilter
+  set caps=audio/x-raw, format=(string)S16LE, layout=(string)interleaved, rate=(int)48000, channels=(int)2
+  pad sink sink -> hmaudio_webrtc_sink0_resample.src
+  pad src src -> hmaudio_webrtc_sink0_opusenc.sink
+element hmaudio_webrtc_sink0_resample audioresample
+  pad sink sink -> hmaudio_webrtc_sink0_audioconvert.src
+  pad src src -> hmaudio_webrtc_sink0_rawcaps.sink
+element hmaudio_webrtc_sink0_rtpopuspay rtpopuspay
+  set pt=97
+  pad sink sink -> hmaudio_webrtc_sink0_opusenc.src
+  pad src src -> the inside of webrtc_audio_in_5
+
+case a file's sound for a batch preview without a playout bound
+result TRUE
+says hmaudio_webrtc_sink0_rtpopuspay
+says hmaudio_bin
+says file-batch
+says endpoint0
+says file-batch
+says Lowest common ancestor is: file-batch
+says Successfully linked pad "webrtc_audio_in_6" to pad "sink_0".
+bin hmaudio_bin in file-batch
+  pad webrtc_audio_in_6 src -> endpoint0.sink_0 (ghost of hmaudio_webrtc_sink0_rtpopuspay.src)
+element hmaudio_audioout_queue queue
+  pad sink sink -> nothing
+  pad src src -> hmaudio_tee.sink
+element hmaudio_branch_sink0_queue queue
+  set leaky=downstream
+  set max-size-buffers=30
+  set max-size-bytes=0
+  set max-size-time=0
+  pad sink sink -> hmaudio_tee.src_0
+  pad src src -> hmaudio_webrtc_sink0_aacparse.sink
+element hmaudio_demuxer qtdemux
+  pad sink sink -> hmaudio_filsrc.src
+element hmaudio_filsrc filesrc
+  set location="/no/such/directory/sound.mp4"
+  pad src src -> hmaudio_demuxer.sink
+element hmaudio_tee tee
+  set allow-not-linked=true
+  pad sink sink -> hmaudio_audioout_queue.src
+  pad src_0 src -> hmaudio_branch_sink0_queue.sink
+element hmaudio_webrtc_sink0_aacdec avdec_aac
+  pad sink sink -> hmaudio_webrtc_sink0_aacparse.src
+  pad src src -> hmaudio_webrtc_sink0_audioconvert.sink
+element hmaudio_webrtc_sink0_aacparse aacparse
+  pad sink sink -> hmaudio_branch_sink0_queue.src
+  pad src src -> hmaudio_webrtc_sink0_aacdec.sink
+element hmaudio_webrtc_sink0_audioconvert audioconvert
+  pad sink sink -> hmaudio_webrtc_sink0_aacdec.src
+  pad src src -> hmaudio_webrtc_sink0_resample.sink
+element hmaudio_webrtc_sink0_opusenc opusenc
+  set bitrate=128000
+  pad sink sink -> hmaudio_webrtc_sink0_rawcaps.src
+  pad src src -> hmaudio_webrtc_sink0_rtpopuspay.sink
+element hmaudio_webrtc_sink0_rawcaps capsfilter
+  set caps=audio/x-raw, format=(string)S16LE, layout=(string)interleaved, rate=(int)48000, channels=(int)2
+  pad sink sink -> hmaudio_webrtc_sink0_resample.src
+  pad src src -> hmaudio_webrtc_sink0_opusenc.sink
+element hmaudio_webrtc_sink0_resample audioresample
+  pad sink sink -> hmaudio_webrtc_sink0_audioconvert.src
+  pad src src -> hmaudio_webrtc_sink0_rawcaps.sink
+element hmaudio_webrtc_sink0_rtpopuspay rtpopuspay
+  set pt=97
+  pad sink sink -> hmaudio_webrtc_sink0_opusenc.src
+  pad src src -> the inside of webrtc_audio_in_6
+
+case a file's sound for a batch preview with a playout bound
+result TRUE
+says hmaudio_webrtc_sink0_rtpopuspay
+says hmaudio_bin
+says file-batch-bound
+says endpoint0
+says file-batch-bound
+says Lowest common ancestor is: file-batch-bound
+says Successfully linked pad "webrtc_audio_in_7" to pad "sink_0".
+bin hmaudio_bin in file-batch-bound
+  pad webrtc_audio_in_7 src -> endpoint0.sink_0 (ghost of hmaudio_webrtc_sink0_rtpopuspay.src)
+element hmaudio_audioout_queue queue
+  pad sink sink -> nothing
+  pad src src -> hmaudio_tee.sink
+element hmaudio_branch_sink0_queue queue
+  set leaky=downstream
+  set max-size-buffers=0
+  set max-size-time=1500000000
+  pad sink sink -> hmaudio_tee.src_0
+  pad src src -> hmaudio_webrtc_sink0_aacparse.sink
+element hmaudio_demuxer qtdemux
+  pad sink sink -> hmaudio_filsrc.src
+element hmaudio_filsrc filesrc
+  set location="/no/such/directory/sound.mp4"
+  pad src src -> hmaudio_demuxer.sink
+element hmaudio_tee tee
+  set allow-not-linked=true
+  pad sink sink -> hmaudio_audioout_queue.src
+  pad src_0 src -> hmaudio_branch_sink0_queue.sink
+element hmaudio_webrtc_sink0_aacdec avdec_aac
+  pad sink sink -> hmaudio_webrtc_sink0_aacparse.src
+  pad src src -> hmaudio_webrtc_sink0_audioconvert.sink
+element hmaudio_webrtc_sink0_aacparse aacparse
+  pad sink sink -> hmaudio_branch_sink0_queue.src
+  pad src src -> hmaudio_webrtc_sink0_aacdec.sink
+element hmaudio_webrtc_sink0_audioconvert audioconvert
+  pad sink sink -> hmaudio_webrtc_sink0_aacdec.src
+  pad src src -> hmaudio_webrtc_sink0_resample.sink
+element hmaudio_webrtc_sink0_opusenc opusenc
+  set bitrate=128000
+  pad sink sink -> hmaudio_webrtc_sink0_rawcaps.src
+  pad src src -> hmaudio_webrtc_sink0_rtpopuspay.sink
+element hmaudio_webrtc_sink0_rawcaps capsfilter
+  set caps=audio/x-raw, format=(string)S16LE, layout=(string)interleaved, rate=(int)48000, channels=(int)2
+  pad sink sink -> hmaudio_webrtc_sink0_resample.src
+  pad src src -> hmaudio_webrtc_sink0_opusenc.sink
+element hmaudio_webrtc_sink0_resample audioresample
+  pad sink sink -> hmaudio_webrtc_sink0_audioconvert.src
+  pad src src -> hmaudio_webrtc_sink0_rawcaps.sink
+element hmaudio_webrtc_sink0_rtpopuspay rtpopuspay
+  set pt=97
+  pad sink sink -> hmaudio_webrtc_sink0_opusenc.src
+  pad src src -> the inside of webrtc_audio_in_7
+
+case a file's sound decoded for a browser's sink
+result TRUE
+says hmaudio_webrtc_sink0_rtpopuspay
+says hmaudio_bin
+says file-browser
+says endpoint0
+says file-browser
+says Lowest common ancestor is: file-browser
+says Successfully linked pad "webrtc_audio_in_8" to pad "sink_0".
+bin hmaudio_bin in file-browser
+  pad webrtc_audio_in_8 src -> endpoint0.sink_0 (ghost of hmaudio_webrtc_sink0_rtpopuspay.src)
+element hmaudio_audioconvert0 audioconvert
+  pad sink sink -> nothing
+  pad src src -> hmaudio_audioresample.sink
+element hmaudio_audioout_queue queue
+  pad sink sink -> hmaudio_audioresample.src
+  pad src src -> hmaudio_tee.sink
+element hmaudio_audioresample audioresample
+  pad sink sink -> hmaudio_audioconvert0.src
+  pad src src -> hmaudio_audioout_queue.sink
+element hmaudio_branch_sink0_queue queue
+  set leaky=downstream
+  set max-size-buffers=30
+  set max-size-bytes=0
+  set max-size-time=0
+  pad sink sink -> hmaudio_tee.src_0
+  pad src src -> hmaudio_webrtc_sink0_audioconvert.sink
+element hmaudio_decoder decodebin
+  pad sink sink -> nothing
+element hmaudio_demuxer qtdemux
+  pad sink sink -> hmaudio_filsrc.src
+element hmaudio_filsrc filesrc
+  set location="/no/such/directory/sound.mp4"
+  pad src src -> hmaudio_demuxer.sink
+element hmaudio_tee tee
+  set allow-not-linked=true
+  pad sink sink -> hmaudio_audioout_queue.src
+  pad src_0 src -> hmaudio_branch_sink0_queue.sink
+element hmaudio_webrtc_sink0_audioconvert audioconvert
+  pad sink sink -> hmaudio_branch_sink0_queue.src
+  pad src src -> hmaudio_webrtc_sink0_resample.sink
+element hmaudio_webrtc_sink0_opusenc opusenc
+  set bitrate=128000
+  pad sink sink -> hmaudio_webrtc_sink0_rawcaps.src
+  pad src src -> hmaudio_webrtc_sink0_rtpopuspay.sink
+element hmaudio_webrtc_sink0_rawcaps capsfilter
+  set caps=audio/x-raw, format=(string)S16LE, layout=(string)interleaved, rate=(int)48000, channels=(int)2
+  pad sink sink -> hmaudio_webrtc_sink0_resample.src
+  pad src src -> hmaudio_webrtc_sink0_opusenc.sink
+element hmaudio_webrtc_sink0_resample audioresample
+  pad sink sink -> hmaudio_webrtc_sink0_audioconvert.src
+  pad src src -> hmaudio_webrtc_sink0_rawcaps.sink
+element hmaudio_webrtc_sink0_rtpopuspay rtpopuspay
+  set pt=97
+  pad sink sink -> hmaudio_webrtc_sink0_opusenc.src
+  pad src src -> the inside of webrtc_audio_in_8
+
+case a file's sound decoded for an RTSP sink
+result TRUE
+bin hmaudio_bin in file-rtsp
+element hmaudio_audioconvert0 audioconvert
+  pad sink sink -> nothing
+  pad src src -> hmaudio_audioresample.sink
+element hmaudio_audioout_queue queue
+  pad sink sink -> hmaudio_audioresample.src
+  pad src src -> hmaudio_tee.sink
+element hmaudio_audioresample audioresample
+  pad sink sink -> hmaudio_audioconvert0.src
+  pad src src -> hmaudio_audioout_queue.sink
+element hmaudio_branch_sink0_queue queue
+  set leaky=downstream
+  set max-size-buffers=30
+  set max-size-bytes=0
+  set max-size-time=0
+  pad sink sink -> hmaudio_tee.src_0
+  pad src src -> hmaudio_rtsp_sink0_audioconvert.sink
+element hmaudio_decoder decodebin
+  pad sink sink -> nothing
+element hmaudio_demuxer qtdemux
+  pad sink sink -> hmaudio_filsrc.src
+element hmaudio_filsrc filesrc
+  set location="/no/such/directory/sound.mp4"
+  pad src src -> hmaudio_demuxer.sink
+element hmaudio_rtsp_sink0_audioconvert audioconvert
+  pad sink sink -> hmaudio_branch_sink0_queue.src
+  pad src src -> hmaudio_rtsp_sink0_resample.sink
+element hmaudio_rtsp_sink0_caps capsfilter
+  set caps=audio/x-raw, format=(string)S16BE, layout=(string)interleaved, rate=(int)48000, channels=(int)2
+  pad sink sink -> hmaudio_rtsp_sink0_resample.src
+  pad src src -> hmaudio_rtsp_sink0_l16pay.sink
+element hmaudio_rtsp_sink0_l16pay rtpL16pay
+  set pt=97
+  pad sink sink -> hmaudio_rtsp_sink0_caps.src
+  pad src src -> hmaudio_rtsp_sink0_udpsink.sink
+element hmaudio_rtsp_sink0_resample audioresample
+  pad sink sink -> hmaudio_rtsp_sink0_audioconvert.src
+  pad src src -> hmaudio_rtsp_sink0_caps.sink
+element hmaudio_rtsp_sink0_udpsink udpsink
+  set async=false
+  set clients="127.0.0.1:5401"
+  set host="127.0.0.1"
+  set port=5401
+  set sync=false
+  pad sink sink -> hmaudio_rtsp_sink0_l16pay.src
+element hmaudio_tee tee
+  set allow-not-linked=true
+  pad sink sink -> hmaudio_audioout_queue.src
+  pad src_0 src -> hmaudio_branch_sink0_queue.sink
+
+case a device's sound into the discard sink
+result TRUE
+bin hmaudio_bin in device-discard
+element hmaudio_alsasrc0 alsasrc
+  pad src src -> hmaudio_audioconvert0.sink
+element hmaudio_audioconvert0 audioconvert
+  pad sink sink -> hmaudio_alsasrc0.src
+  pad src src -> hmaudio_audioresample.sink
+element hmaudio_audioout_queue queue
+  pad sink sink -> hmaudio_audioresample.src
+  pad src src -> hmaudio_tee.sink
+element hmaudio_audioresample audioresample
+  pad sink sink -> hmaudio_audioconvert0.src
+  pad src src -> hmaudio_audioout_queue.sink
+element hmaudio_branch_sink0_queue queue
+  set leaky=downstream
+  set max-size-buffers=30
+  set max-size-bytes=0
+  set max-size-time=0
+  pad sink sink -> hmaudio_tee.src_0
+  pad src src -> hmaudio_fake_sink0_sink.sink
+element hmaudio_fake_sink0_sink fakesink
+  set async=false
+  pad sink sink -> hmaudio_branch_sink0_queue.src
+element hmaudio_tee tee
+  set allow-not-linked=true
+  pad sink sink -> hmaudio_audioout_queue.src
+  pad src_0 src -> hmaudio_branch_sink0_queue.sink
+
+case a parent that has an element of the bin's name
+result FALSE
+says ** ERROR: <create_hmaudio_bin>: create_hmaudio_bin failed
+warns Could not add to parent bin (hmaudio_bin)
+no bin
+
+case a source whose own bin is not there
+result FALSE
+says ** ERROR: <create_hmaudio_bin>: create_hmaudio_bin failed
+bin hmaudio_bin in source-bin-gone
+element hmaudio_audioconvert0 audioconvert
+  pad sink sink -> nothing
+  pad src src -> nothing
+element hmaudio_audioout_queue queue
+  pad sink sink -> nothing
+  pad src src -> nothing
+element hmaudio_audioresample audioresample
+  pad sink sink -> nothing
+  pad src src -> nothing
+element hmaudio_tee tee
+  set allow-not-linked=true
+  pad sink sink -> nothing
+
+case a file sink without its muxer
+result FALSE
+says test-source
+says file-without-muxer
+says hmaudio_audioconvert0
+says hmaudio_bin
+says file-without-muxer
+says Lowest common ancestor is: file-without-muxer
+says Successfully linked pad "uri_audio_src_0" to pad "hmaudio_uri_test-source_0_peer_sink".
+says ** ERROR: <create_hmaudio_bin>: create_hmaudio_bin failed
+warns HMAudio could not find file muxer for sink id 0
+bin hmaudio_bin in file-without-muxer
+  pad hmaudio_uri_test-source_0_peer_sink sink -> test-source.uri_audio_src_0 (ghost of hmaudio_audioconvert0.sink)
+element hmaudio_audioconvert0 audioconvert
+  pad sink sink -> the inside of hmaudio_uri_test-source_0_peer_sink
+  pad src src -> hmaudio_audioresample.sink
+element hmaudio_audioout_queue queue
+  pad sink sink -> hmaudio_audioresample.src
+  pad src src -> hmaudio_tee.sink
+element hmaudio_audioresample audioresample
+  pad sink sink -> hmaudio_audioconvert0.src
+  pad src src -> hmaudio_audioout_queue.sink
+element hmaudio_tee tee
+  set allow-not-linked=true
+  pad sink sink -> hmaudio_audioout_queue.src
+
+case an RTMP sink without its muxer
+result FALSE
+says test-source
+says rtmp-without-muxer
+says hmaudio_audioconvert0
+says hmaudio_bin
+says rtmp-without-muxer
+says Lowest common ancestor is: rtmp-without-muxer
+says Successfully linked pad "uri_audio_src_0" to pad "hmaudio_uri_test-source_0_peer_sink".
+says ** ERROR: <create_hmaudio_bin>: create_hmaudio_bin failed
+warns HMAudio could not find RTMP muxer for sink id 0
+bin hmaudio_bin in rtmp-without-muxer
+  pad hmaudio_uri_test-source_0_peer_sink sink -> test-source.uri_audio_src_0 (ghost of hmaudio_audioconvert0.sink)
+element hmaudio_audioconvert0 audioconvert
+  pad sink sink -> the inside of hmaudio_uri_test-source_0_peer_sink
+  pad src src -> hmaudio_audioresample.sink
+element hmaudio_audioout_queue queue
+  pad sink sink -> hmaudio_audioresample.src
+  pad src src -> hmaudio_tee.sink
+element hmaudio_audioresample audioresample
+  pad sink sink -> hmaudio_audioconvert0.src
+  pad src src -> hmaudio_audioout_queue.sink
+element hmaudio_tee tee
+  set allow-not-linked=true
+  pad sink sink -> hmaudio_audioout_queue.src
+
+case an RTSP sink without its payloader
+result FALSE
+says test-source
+says rtsp-without-payloader
+says hmaudio_audioconvert0
+says hmaudio_bin
+says rtsp-without-payloader
+says Lowest common ancestor is: rtsp-without-payloader
+says Successfully linked pad "uri_audio_src_0" to pad "hmaudio_uri_test-source_0_peer_sink".
+says ** ERROR: <create_hmaudio_bin>: create_hmaudio_bin failed
+warns HMAudio could not find RTSP video payloader for sink id 0
+bin hmaudio_bin in rtsp-without-payloader
+  pad hmaudio_uri_test-source_0_peer_sink sink -> test-source.uri_audio_src_0 (ghost of hmaudio_audioconvert0.sink)
+element hmaudio_audioconvert0 audioconvert
+  pad sink sink -> the inside of hmaudio_uri_test-source_0_peer_sink
+  pad src src -> hmaudio_audioresample.sink
+element hmaudio_audioout_queue queue
+  pad sink sink -> hmaudio_audioresample.src
+  pad src src -> hmaudio_tee.sink
+element hmaudio_audioresample audioresample
+  pad sink sink -> hmaudio_audioconvert0.src
+  pad src src -> hmaudio_audioout_queue.sink
+element hmaudio_tee tee
+  set allow-not-linked=true
+  pad sink sink -> hmaudio_audioout_queue.src
+
+case a browser's sink without its element
+result FALSE
+says test-source
+says browser-without-sink
+says hmaudio_audioconvert0
+says hmaudio_bin
+says browser-without-sink
+says Lowest common ancestor is: browser-without-sink
+says Successfully linked pad "uri_audio_src_0" to pad "hmaudio_uri_test-source_0_peer_sink".
+says ** ERROR: <create_hmaudio_bin>: create_hmaudio_bin failed
+warns HMAudio could not find WebRTC sink for sink id 0
+bin hmaudio_bin in browser-without-sink
+  pad hmaudio_uri_test-source_0_peer_sink sink -> test-source.uri_audio_src_0 (ghost of hmaudio_audioconvert0.sink)
+element hmaudio_audioconvert0 audioconvert
+  pad sink sink -> the inside of hmaudio_uri_test-source_0_peer_sink
+  pad src src -> hmaudio_audioresample.sink
+element hmaudio_audioout_queue queue
+  pad sink sink -> hmaudio_audioresample.src
+  pad src src -> hmaudio_tee.sink
+element hmaudio_audioresample audioresample
+  pad sink sink -> hmaudio_audioconvert0.src
+  pad src src -> hmaudio_audioout_queue.sink
+element hmaudio_tee tee
+  set allow-not-linked=true
+  pad sink sink -> hmaudio_audioout_queue.src
+
+case the second of three branches cannot be made
+result FALSE
+says test-source
+says second-branch-fails
+says hmaudio_audioconvert0
+says hmaudio_bin
+says second-branch-fails
+says Lowest common ancestor is: second-branch-fails
+says Successfully linked pad "uri_audio_src_0" to pad "hmaudio_uri_test-source_0_peer_sink".
+says ** ERROR: <create_hmaudio_bin>: create_hmaudio_bin failed
+warns HMAudio could not find file muxer for sink id 1
+bin hmaudio_bin in second-branch-fails
+  pad hmaudio_uri_test-source_0_peer_sink sink -> test-source.uri_audio_src_0 (ghost of hmaudio_audioconvert0.sink)
+element hmaudio_audioconvert0 audioconvert
+  pad sink sink -> the inside of hmaudio_uri_test-source_0_peer_sink
+  pad src src -> hmaudio_audioresample.sink
+element hmaudio_audioout_queue queue
+  pad sink sink -> hmaudio_audioresample.src
+  pad src src -> hmaudio_tee.sink
+element hmaudio_audioresample audioresample
+  pad sink sink -> hmaudio_audioconvert0.src
+  pad src src -> hmaudio_audioout_queue.sink
+element hmaudio_branch_sink0_queue queue
+  set leaky=downstream
+  set max-size-buffers=30
+  set max-size-bytes=0
+  set max-size-time=0
+  pad sink sink -> hmaudio_tee.src_0
+  pad src src -> hmaudio_fake_sink0_sink.sink
+element hmaudio_fake_sink0_sink fakesink
+  set async=false
+  pad sink sink -> hmaudio_branch_sink0_queue.src
+element hmaudio_tee tee
+  set allow-not-linked=true
+  pad sink sink -> hmaudio_audioout_queue.src
+  pad src_0 src -> hmaudio_branch_sink0_queue.sink
+
+case a file sink whose muxer takes no sound
+result FALSE
+says test-source
+says file-muxer-without-audio
+says hmaudio_audioconvert0
+says hmaudio_bin
+says file-muxer-without-audio
+says Lowest common ancestor is: file-muxer-without-audio
+says Successfully linked pad "uri_audio_src_0" to pad "hmaudio_uri_test-source_0_peer_sink".
+says ** ERROR: <create_hmaudio_bin>: create_hmaudio_bin failed
+warns Could not get request pad from muxer for audio.
+bin hmaudio_bin in file-muxer-without-audio
+  pad hmaudio_uri_test-source_0_peer_sink sink -> test-source.uri_audio_src_0 (ghost of hmaudio_audioconvert0.sink)
+element hmaudio_audioconvert0 audioconvert
+  pad sink sink -> the inside of hmaudio_uri_test-source_0_peer_sink
+  pad src src -> hmaudio_audioresample.sink
+element hmaudio_audioout_queue queue
+  pad sink sink -> hmaudio_audioresample.src
+  pad src src -> hmaudio_tee.sink
+element hmaudio_audioresample audioresample
+  pad sink sink -> hmaudio_audioconvert0.src
+  pad src src -> hmaudio_audioout_queue.sink
+element hmaudio_branch_sink0_queue queue
+  pad sink sink -> hmaudio_tee.src_0
+  pad src src -> hmaudio_file_sink0_encoder.sink
+element hmaudio_file_sink0_aacparse aacparse
+  pad sink sink -> hmaudio_file_sink0_encoder.src
+  pad src src -> nothing
+element hmaudio_file_sink0_encoder voaacenc
+  pad sink sink -> hmaudio_branch_sink0_queue.src
+  pad src src -> hmaudio_file_sink0_aacparse.sink
+element hmaudio_tee tee
+  set allow-not-linked=true
+  pad sink sink -> hmaudio_audioout_queue.src
+  pad src_0 src -> hmaudio_branch_sink0_queue.sink
+
+case an RTMP sink whose muxer takes no sound
+result FALSE
+says test-source
+says rtmp-muxer-without-audio
+says hmaudio_audioconvert0
+says hmaudio_bin
+says rtmp-muxer-without-audio
+says Lowest common ancestor is: rtmp-muxer-without-audio
+says Successfully linked pad "uri_audio_src_0" to pad "hmaudio_uri_test-source_0_peer_sink".
+says ** ERROR: <create_hmaudio_bin>: create_hmaudio_bin failed
+warns Could not get request pad from muxer for audio.
+bin hmaudio_bin in rtmp-muxer-without-audio
+  pad hmaudio_uri_test-source_0_peer_sink sink -> test-source.uri_audio_src_0 (ghost of hmaudio_audioconvert0.sink)
+element hmaudio_audioconvert0 audioconvert
+  pad sink sink -> the inside of hmaudio_uri_test-source_0_peer_sink
+  pad src src -> hmaudio_audioresample.sink
+element hmaudio_audioout_queue queue
+  pad sink sink -> hmaudio_audioresample.src
+  pad src src -> hmaudio_tee.sink
+element hmaudio_audioresample audioresample
+  pad sink sink -> hmaudio_audioconvert0.src
+  pad src src -> hmaudio_audioout_queue.sink
+element hmaudio_branch_sink0_queue queue
+  set leaky=downstream
+  set max-size-buffers=30
+  set max-size-bytes=0
+  set max-size-time=0
+  pad sink sink -> hmaudio_tee.src_0
+  pad src src -> hmaudio_rtmp_sink0_encoder.sink
+element hmaudio_rtmp_sink0_aacparse aacparse
+  pad sink sink -> hmaudio_rtmp_sink0_encoder.src
+  pad src src -> nothing
+element hmaudio_rtmp_sink0_encoder voaacenc
+  pad sink sink -> hmaudio_branch_sink0_queue.src
+  pad src src -> hmaudio_rtmp_sink0_aacparse.sink
+element hmaudio_tee tee
+  set allow-not-linked=true
+  pad sink sink -> hmaudio_audioout_queue.src
+  pad src_0 src -> hmaudio_branch_sink0_queue.sink
+
+case a browser's sink that is no endpoint
+result FALSE
+says test-source
+says browser-sink-no-endpoint
+says hmaudio_audioconvert0
+says hmaudio_bin
+says browser-sink-no-endpoint
+says Lowest common ancestor is: browser-sink-no-endpoint
+says Successfully linked pad "uri_audio_src_0" to pad "hmaudio_uri_test-source_0_peer_sink".
+says ** ERROR: <create_hmaudio_bin>: create_hmaudio_bin failed
+warns Failed to request WebRTC audio RTP sink pad
+bin hmaudio_bin in browser-sink-no-endpoint
+  pad hmaudio_uri_test-source_0_peer_sink sink -> test-source.uri_audio_src_0 (ghost of hmaudio_audioconvert0.sink)
+element hmaudio_audioconvert0 audioconvert
+  pad sink sink -> the inside of hmaudio_uri_test-source_0_peer_sink
+  pad src src -> hmaudio_audioresample.sink
+element hmaudio_audioout_queue queue
+  pad sink sink -> hmaudio_audioresample.src
+  pad src src -> hmaudio_tee.sink
+element hmaudio_audioresample audioresample
+  pad sink sink -> hmaudio_audioconvert0.src
+  pad src src -> hmaudio_audioout_queue.sink
+element hmaudio_branch_sink0_queue queue
+  set leaky=downstream
+  set max-size-buffers=30
+  set max-size-bytes=0
+  set max-size-time=0
+  pad sink sink -> hmaudio_tee.src_0
+  pad src src -> hmaudio_webrtc_sink0_audioconvert.sink
+element hmaudio_tee tee
+  set allow-not-linked=true
+  pad sink sink -> hmaudio_audioout_queue.src
+  pad src_0 src -> hmaudio_branch_sink0_queue.sink
+element hmaudio_webrtc_sink0_audioconvert audioconvert
+  pad sink sink -> hmaudio_branch_sink0_queue.src
+  pad src src -> hmaudio_webrtc_sink0_resample.sink
+element hmaudio_webrtc_sink0_opusenc opusenc
+  set bitrate=128000
+  pad sink sink -> hmaudio_webrtc_sink0_rawcaps.src
+  pad src src -> hmaudio_webrtc_sink0_rtpopuspay.sink
+element hmaudio_webrtc_sink0_rawcaps capsfilter
+  set caps=audio/x-raw, format=(string)S16LE, layout=(string)interleaved, rate=(int)48000, channels=(int)2
+  pad sink sink -> hmaudio_webrtc_sink0_resample.src
+  pad src src -> hmaudio_webrtc_sink0_opusenc.sink
+element hmaudio_webrtc_sink0_resample audioresample
+  pad sink sink -> hmaudio_webrtc_sink0_audioconvert.src
+  pad src src -> hmaudio_webrtc_sink0_rawcaps.sink
+element hmaudio_webrtc_sink0_rtpopuspay rtpopuspay
+  set pt=97
+  pad sink sink -> hmaudio_webrtc_sink0_opusenc.src
+  pad src src -> nothing
+
+case a host without audioconvert: the source's tee into the discard sink
+result FALSE
+says ** ERROR: <create_hmaudio_bin>: Failed to create 'hmaudio_audioconvert0' of type 'audioconvert'
+says ** ERROR: <create_hmaudio_bin>: create_hmaudio_bin failed
+bin hmaudio_bin in without-audioconvert
+
+case a host without audioresample: the source's tee into the discard sink
+result FALSE
+says ** ERROR: <create_hmaudio_bin>: Failed to create 'hmaudio_audioresample' of type 'audioresample'
+says ** ERROR: <create_hmaudio_bin>: create_hmaudio_bin failed
+bin hmaudio_bin in without-audioresample
+element hmaudio_audioconvert0 audioconvert
+  pad sink sink -> nothing
+  pad src src -> nothing
+
+case a host without queue: the source's tee into the discard sink
+result FALSE
+says ** ERROR: <create_hmaudio_bin>: Failed to create 'hmaudio_audioout_queue' of type 'queue'
+says ** ERROR: <create_hmaudio_bin>: create_hmaudio_bin failed
+bin hmaudio_bin in without-queue
+element hmaudio_audioconvert0 audioconvert
+  pad sink sink -> nothing
+  pad src src -> nothing
+element hmaudio_audioresample audioresample
+  pad sink sink -> nothing
+  pad src src -> nothing
+
+case a host without tee: the source's tee into the discard sink
+result FALSE
+says ** ERROR: <create_hmaudio_bin>: Failed to create 'hmaudio_tee' of type 'tee'
+says ** ERROR: <create_hmaudio_bin>: create_hmaudio_bin failed
+bin hmaudio_bin in without-tee
+element hmaudio_audioconvert0 audioconvert
+  pad sink sink -> nothing
+  pad src src -> nothing
+element hmaudio_audioout_queue queue
+  pad sink sink -> nothing
+  pad src src -> nothing
+element hmaudio_audioresample audioresample
+  pad sink sink -> nothing
+  pad src src -> nothing
+
+case a host without fakesink: the source's tee into the discard sink
+result FALSE
+says test-source
+says without-fakesink
+says hmaudio_audioconvert0
+says hmaudio_bin
+says without-fakesink
+says Lowest common ancestor is: without-fakesink
+says Successfully linked pad "uri_audio_src_0" to pad "hmaudio_uri_test-source_0_peer_sink".
+says ** ERROR: <create_hmaudio_bin>: create_hmaudio_bin failed
+warns Failed to create 'hmaudio_fake_sink0_sink' of type 'fakesink'
+bin hmaudio_bin in without-fakesink
+  pad hmaudio_uri_test-source_0_peer_sink sink -> test-source.uri_audio_src_0 (ghost of hmaudio_audioconvert0.sink)
+element hmaudio_audioconvert0 audioconvert
+  pad sink sink -> the inside of hmaudio_uri_test-source_0_peer_sink
+  pad src src -> hmaudio_audioresample.sink
+element hmaudio_audioout_queue queue
+  pad sink sink -> hmaudio_audioresample.src
+  pad src src -> hmaudio_tee.sink
+element hmaudio_audioresample audioresample
+  pad sink sink -> hmaudio_audioconvert0.src
+  pad src src -> hmaudio_audioout_queue.sink
+element hmaudio_branch_sink0_queue queue
+  set leaky=downstream
+  set max-size-buffers=30
+  set max-size-bytes=0
+  set max-size-time=0
+  pad sink sink -> hmaudio_tee.src_0
+  pad src src -> nothing
+element hmaudio_tee tee
+  set allow-not-linked=true
+  pad sink sink -> hmaudio_audioout_queue.src
+  pad src_0 src -> hmaudio_branch_sink0_queue.sink
+
+case a host without volume: the source's tee into the local monitor
+result FALSE
+says test-source
+says without-volume
+says hmaudio_audioconvert0
+says hmaudio_bin
+says without-volume
+says Lowest common ancestor is: without-volume
+says Successfully linked pad "uri_audio_src_0" to pad "hmaudio_uri_test-source_0_peer_sink".
+says ** ERROR: <create_hmaudio_bin>: create_hmaudio_bin failed
+warns Failed to create 'hmaudio_render_sink0_volume' of type 'volume'
+bin hmaudio_bin in without-volume
+  pad hmaudio_uri_test-source_0_peer_sink sink -> test-source.uri_audio_src_0 (ghost of hmaudio_audioconvert0.sink)
+element hmaudio_audioconvert0 audioconvert
+  pad sink sink -> the inside of hmaudio_uri_test-source_0_peer_sink
+  pad src src -> hmaudio_audioresample.sink
+element hmaudio_audioout_queue queue
+  pad sink sink -> hmaudio_audioresample.src
+  pad src src -> hmaudio_tee.sink
+element hmaudio_audioresample audioresample
+  pad sink sink -> hmaudio_audioconvert0.src
+  pad src src -> hmaudio_audioout_queue.sink
+element hmaudio_branch_sink0_queue queue
+  set leaky=downstream
+  set max-size-buffers=30
+  set max-size-bytes=0
+  set max-size-time=0
+  pad sink sink -> hmaudio_tee.src_0
+  pad src src -> nothing
+element hmaudio_render_sink0_audioconvert audioconvert
+  pad sink sink -> nothing
+  pad src src -> nothing
+element hmaudio_render_sink0_resample audioresample
+  pad sink sink -> nothing
+  pad src src -> nothing
+element hmaudio_tee tee
+  set allow-not-linked=true
+  pad sink sink -> hmaudio_audioout_queue.src
+  pad src_0 src -> hmaudio_branch_sink0_queue.sink
+
+case a host without alsasink: the source's tee into the local monitor
+result FALSE
+says test-source
+says without-alsasink
+says hmaudio_audioconvert0
+says hmaudio_bin
+says without-alsasink
+says Lowest common ancestor is: without-alsasink
+says Successfully linked pad "uri_audio_src_0" to pad "hmaudio_uri_test-source_0_peer_sink".
+says ** ERROR: <create_hmaudio_bin>: create_hmaudio_bin failed
+warns Failed to create 'hmaudio_render_sink0_alsasink' of type 'alsasink'
+bin hmaudio_bin in without-alsasink
+  pad hmaudio_uri_test-source_0_peer_sink sink -> test-source.uri_audio_src_0 (ghost of hmaudio_audioconvert0.sink)
+element hmaudio_audioconvert0 audioconvert
+  pad sink sink -> the inside of hmaudio_uri_test-source_0_peer_sink
+  pad src src -> hmaudio_audioresample.sink
+element hmaudio_audioout_queue queue
+  pad sink sink -> hmaudio_audioresample.src
+  pad src src -> hmaudio_tee.sink
+element hmaudio_audioresample audioresample
+  pad sink sink -> hmaudio_audioconvert0.src
+  pad src src -> hmaudio_audioout_queue.sink
+element hmaudio_branch_sink0_queue queue
+  set leaky=downstream
+  set max-size-buffers=30
+  set max-size-bytes=0
+  set max-size-time=0
+  pad sink sink -> hmaudio_tee.src_0
+  pad src src -> nothing
+element hmaudio_render_sink0_audioconvert audioconvert
+  pad sink sink -> nothing
+  pad src src -> nothing
+element hmaudio_render_sink0_resample audioresample
+  pad sink sink -> nothing
+  pad src src -> nothing
+element hmaudio_render_sink0_volume volume
+  pad sink sink -> nothing
+  pad src src -> nothing
+element hmaudio_tee tee
+  set allow-not-linked=true
+  pad sink sink -> hmaudio_audioout_queue.src
+  pad src_0 src -> hmaudio_branch_sink0_queue.sink
+
+case a host without voaacenc: the source's tee into a file
+result FALSE
+says test-source
+says without-voaacenc
+says hmaudio_audioconvert0
+says hmaudio_bin
+says without-voaacenc
+says Lowest common ancestor is: without-voaacenc
+says Successfully linked pad "uri_audio_src_0" to pad "hmaudio_uri_test-source_0_peer_sink".
+says ** ERROR: <create_hmaudio_bin>: create_hmaudio_bin failed
+warns Failed to create 'hmaudio_file_sink0_encoder' of type 'voaacenc'
+bin hmaudio_bin in without-voaacenc
+  pad hmaudio_uri_test-source_0_peer_sink sink -> test-source.uri_audio_src_0 (ghost of hmaudio_audioconvert0.sink)
+element hmaudio_audioconvert0 audioconvert
+  pad sink sink -> the inside of hmaudio_uri_test-source_0_peer_sink
+  pad src src -> hmaudio_audioresample.sink
+element hmaudio_audioout_queue queue
+  pad sink sink -> hmaudio_audioresample.src
+  pad src src -> hmaudio_tee.sink
+element hmaudio_audioresample audioresample
+  pad sink sink -> hmaudio_audioconvert0.src
+  pad src src -> hmaudio_audioout_queue.sink
+element hmaudio_branch_sink0_queue queue
+  pad sink sink -> hmaudio_tee.src_0
+  pad src src -> nothing
+element hmaudio_tee tee
+  set allow-not-linked=true
+  pad sink sink -> hmaudio_audioout_queue.src
+  pad src_0 src -> hmaudio_branch_sink0_queue.sink
+
+case a host without aacparse: the source's tee into a file
+result FALSE
+says test-source
+says without-aacparse
+says hmaudio_audioconvert0
+says hmaudio_bin
+says without-aacparse
+says Lowest common ancestor is: without-aacparse
+says Successfully linked pad "uri_audio_src_0" to pad "hmaudio_uri_test-source_0_peer_sink".
+says ** ERROR: <create_hmaudio_bin>: create_hmaudio_bin failed
+warns Failed to create 'hmaudio_file_sink0_aacparse' of type 'aacparse'
+bin hmaudio_bin in without-aacparse
+  pad hmaudio_uri_test-source_0_peer_sink sink -> test-source.uri_audio_src_0 (ghost of hmaudio_audioconvert0.sink)
+element hmaudio_audioconvert0 audioconvert
+  pad sink sink -> the inside of hmaudio_uri_test-source_0_peer_sink
+  pad src src -> hmaudio_audioresample.sink
+element hmaudio_audioout_queue queue
+  pad sink sink -> hmaudio_audioresample.src
+  pad src src -> hmaudio_tee.sink
+element hmaudio_audioresample audioresample
+  pad sink sink -> hmaudio_audioconvert0.src
+  pad src src -> hmaudio_audioout_queue.sink
+element hmaudio_branch_sink0_queue queue
+  pad sink sink -> hmaudio_tee.src_0
+  pad src src -> nothing
+element hmaudio_file_sink0_encoder voaacenc
+  pad sink sink -> nothing
+  pad src src -> nothing
+element hmaudio_tee tee
+  set allow-not-linked=true
+  pad sink sink -> hmaudio_audioout_queue.src
+  pad src_0 src -> hmaudio_branch_sink0_queue.sink
+
+case a host without voaacenc: the source's tee into an RTMP sink
+result FALSE
+says test-source
+says without-voaacenc
+says hmaudio_audioconvert0
+says hmaudio_bin
+says without-voaacenc
+says Lowest common ancestor is: without-voaacenc
+says Successfully linked pad "uri_audio_src_0" to pad "hmaudio_uri_test-source_0_peer_sink".
+says ** ERROR: <create_hmaudio_bin>: create_hmaudio_bin failed
+warns Failed to create 'hmaudio_rtmp_sink0_encoder' of type 'voaacenc'
+bin hmaudio_bin in without-voaacenc
+  pad hmaudio_uri_test-source_0_peer_sink sink -> test-source.uri_audio_src_0 (ghost of hmaudio_audioconvert0.sink)
+element hmaudio_audioconvert0 audioconvert
+  pad sink sink -> the inside of hmaudio_uri_test-source_0_peer_sink
+  pad src src -> hmaudio_audioresample.sink
+element hmaudio_audioout_queue queue
+  pad sink sink -> hmaudio_audioresample.src
+  pad src src -> hmaudio_tee.sink
+element hmaudio_audioresample audioresample
+  pad sink sink -> hmaudio_audioconvert0.src
+  pad src src -> hmaudio_audioout_queue.sink
+element hmaudio_branch_sink0_queue queue
+  set leaky=downstream
+  set max-size-buffers=30
+  set max-size-bytes=0
+  set max-size-time=0
+  pad sink sink -> hmaudio_tee.src_0
+  pad src src -> nothing
+element hmaudio_tee tee
+  set allow-not-linked=true
+  pad sink sink -> hmaudio_audioout_queue.src
+  pad src_0 src -> hmaudio_branch_sink0_queue.sink
+
+case a host without aacparse: the source's tee into an RTMP sink
+result FALSE
+says test-source
+says without-aacparse
+says hmaudio_audioconvert0
+says hmaudio_bin
+says without-aacparse
+says Lowest common ancestor is: without-aacparse
+says Successfully linked pad "uri_audio_src_0" to pad "hmaudio_uri_test-source_0_peer_sink".
+says ** ERROR: <create_hmaudio_bin>: create_hmaudio_bin failed
+warns Failed to create 'hmaudio_rtmp_sink0_aacparse' of type 'aacparse'
+bin hmaudio_bin in without-aacparse
+  pad hmaudio_uri_test-source_0_peer_sink sink -> test-source.uri_audio_src_0 (ghost of hmaudio_audioconvert0.sink)
+element hmaudio_audioconvert0 audioconvert
+  pad sink sink -> the inside of hmaudio_uri_test-source_0_peer_sink
+  pad src src -> hmaudio_audioresample.sink
+element hmaudio_audioout_queue queue
+  pad sink sink -> hmaudio_audioresample.src
+  pad src src -> hmaudio_tee.sink
+element hmaudio_audioresample audioresample
+  pad sink sink -> hmaudio_audioconvert0.src
+  pad src src -> hmaudio_audioout_queue.sink
+element hmaudio_branch_sink0_queue queue
+  set leaky=downstream
+  set max-size-buffers=30
+  set max-size-bytes=0
+  set max-size-time=0
+  pad sink sink -> hmaudio_tee.src_0
+  pad src src -> nothing
+element hmaudio_rtmp_sink0_encoder voaacenc
+  pad sink sink -> nothing
+  pad src src -> nothing
+element hmaudio_tee tee
+  set allow-not-linked=true
+  pad sink sink -> hmaudio_audioout_queue.src
+  pad src_0 src -> hmaudio_branch_sink0_queue.sink
+
+case a host without capsfilter: the source's tee into an RTSP sink
+result FALSE
+says test-source
+says without-capsfilter
+says hmaudio_audioconvert0
+says hmaudio_bin
+says without-capsfilter
+says Lowest common ancestor is: without-capsfilter
+says Successfully linked pad "uri_audio_src_0" to pad "hmaudio_uri_test-source_0_peer_sink".
+says ** ERROR: <create_hmaudio_bin>: create_hmaudio_bin failed
+warns Failed to create 'hmaudio_rtsp_sink0_caps' of type 'capsfilter'
+bin hmaudio_bin in without-capsfilter
+  pad hmaudio_uri_test-source_0_peer_sink sink -> test-source.uri_audio_src_0 (ghost of hmaudio_audioconvert0.sink)
+element hmaudio_audioconvert0 audioconvert
+  pad sink sink -> the inside of hmaudio_uri_test-source_0_peer_sink
+  pad src src -> hmaudio_audioresample.sink
+element hmaudio_audioout_queue queue
+  pad sink sink -> hmaudio_audioresample.src
+  pad src src -> hmaudio_tee.sink
+element hmaudio_audioresample audioresample
+  pad sink sink -> hmaudio_audioconvert0.src
+  pad src src -> hmaudio_audioout_queue.sink
+element hmaudio_branch_sink0_queue queue
+  set leaky=downstream
+  set max-size-buffers=30
+  set max-size-bytes=0
+  set max-size-time=0
+  pad sink sink -> hmaudio_tee.src_0
+  pad src src -> nothing
+element hmaudio_rtsp_sink0_audioconvert audioconvert
+  pad sink sink -> nothing
+  pad src src -> nothing
+element hmaudio_rtsp_sink0_resample audioresample
+  pad sink sink -> nothing
+  pad src src -> nothing
+element hmaudio_tee tee
+  set allow-not-linked=true
+  pad sink sink -> hmaudio_audioout_queue.src
+  pad src_0 src -> hmaudio_branch_sink0_queue.sink
+
+case a host without rtpL16pay: the source's tee into an RTSP sink
+result FALSE
+says test-source
+says without-rtpL16pay
+says hmaudio_audioconvert0
+says hmaudio_bin
+says without-rtpL16pay
+says Lowest common ancestor is: without-rtpL16pay
+says Successfully linked pad "uri_audio_src_0" to pad "hmaudio_uri_test-source_0_peer_sink".
+says ** ERROR: <create_hmaudio_bin>: create_hmaudio_bin failed
+warns Failed to create 'hmaudio_rtsp_sink0_l16pay' of type 'rtpL16pay'
+bin hmaudio_bin in without-rtpL16pay
+  pad hmaudio_uri_test-source_0_peer_sink sink -> test-source.uri_audio_src_0 (ghost of hmaudio_audioconvert0.sink)
+element hmaudio_audioconvert0 audioconvert
+  pad sink sink -> the inside of hmaudio_uri_test-source_0_peer_sink
+  pad src src -> hmaudio_audioresample.sink
+element hmaudio_audioout_queue queue
+  pad sink sink -> hmaudio_audioresample.src
+  pad src src -> hmaudio_tee.sink
+element hmaudio_audioresample audioresample
+  pad sink sink -> hmaudio_audioconvert0.src
+  pad src src -> hmaudio_audioout_queue.sink
+element hmaudio_branch_sink0_queue queue
+  set leaky=downstream
+  set max-size-buffers=30
+  set max-size-bytes=0
+  set max-size-time=0
+  pad sink sink -> hmaudio_tee.src_0
+  pad src src -> nothing
+element hmaudio_rtsp_sink0_audioconvert audioconvert
+  pad sink sink -> nothing
+  pad src src -> nothing
+element hmaudio_rtsp_sink0_caps capsfilter
+  pad sink sink -> nothing
+  pad src src -> nothing
+element hmaudio_rtsp_sink0_resample audioresample
+  pad sink sink -> nothing
+  pad src src -> nothing
+element hmaudio_tee tee
+  set allow-not-linked=true
+  pad sink sink -> hmaudio_audioout_queue.src
+  pad src_0 src -> hmaudio_branch_sink0_queue.sink
+
+case a host without udpsink: the source's tee into an RTSP sink
+result FALSE
+says test-source
+says without-udpsink
+says hmaudio_audioconvert0
+says hmaudio_bin
+says without-udpsink
+says Lowest common ancestor is: without-udpsink
+says Successfully linked pad "uri_audio_src_0" to pad "hmaudio_uri_test-source_0_peer_sink".
+says ** ERROR: <create_hmaudio_bin>: create_hmaudio_bin failed
+warns Failed to create 'hmaudio_rtsp_sink0_udpsink' of type 'udpsink'
+bin hmaudio_bin in without-udpsink
+  pad hmaudio_uri_test-source_0_peer_sink sink -> test-source.uri_audio_src_0 (ghost of hmaudio_audioconvert0.sink)
+element hmaudio_audioconvert0 audioconvert
+  pad sink sink -> the inside of hmaudio_uri_test-source_0_peer_sink
+  pad src src -> hmaudio_audioresample.sink
+element hmaudio_audioout_queue queue
+  pad sink sink -> hmaudio_audioresample.src
+  pad src src -> hmaudio_tee.sink
+element hmaudio_audioresample audioresample
+  pad sink sink -> hmaudio_audioconvert0.src
+  pad src src -> hmaudio_audioout_queue.sink
+element hmaudio_branch_sink0_queue queue
+  set leaky=downstream
+  set max-size-buffers=30
+  set max-size-bytes=0
+  set max-size-time=0
+  pad sink sink -> hmaudio_tee.src_0
+  pad src src -> nothing
+element hmaudio_rtsp_sink0_audioconvert audioconvert
+  pad sink sink -> nothing
+  pad src src -> nothing
+element hmaudio_rtsp_sink0_caps capsfilter
+  pad sink sink -> nothing
+  pad src src -> nothing
+element hmaudio_rtsp_sink0_l16pay rtpL16pay
+  pad sink sink -> nothing
+  pad src src -> nothing
+element hmaudio_rtsp_sink0_resample audioresample
+  pad sink sink -> nothing
+  pad src src -> nothing
+element hmaudio_tee tee
+  set allow-not-linked=true
+  pad sink sink -> hmaudio_audioout_queue.src
+  pad src_0 src -> hmaudio_branch_sink0_queue.sink
+
+case a host without capsfilter: the source's tee into a browser's sink
+result FALSE
+says test-source
+says without-capsfilter
+says hmaudio_audioconvert0
+says hmaudio_bin
+says without-capsfilter
+says Lowest common ancestor is: without-capsfilter
+says Successfully linked pad "uri_audio_src_0" to pad "hmaudio_uri_test-source_0_peer_sink".
+says ** ERROR: <create_hmaudio_bin>: create_hmaudio_bin failed
+warns Failed to create 'hmaudio_webrtc_sink0_rawcaps' of type 'capsfilter'
+bin hmaudio_bin in without-capsfilter
+  pad hmaudio_uri_test-source_0_peer_sink sink -> test-source.uri_audio_src_0 (ghost of hmaudio_audioconvert0.sink)
+element hmaudio_audioconvert0 audioconvert
+  pad sink sink -> the inside of hmaudio_uri_test-source_0_peer_sink
+  pad src src -> hmaudio_audioresample.sink
+element hmaudio_audioout_queue queue
+  pad sink sink -> hmaudio_audioresample.src
+  pad src src -> hmaudio_tee.sink
+element hmaudio_audioresample audioresample
+  pad sink sink -> hmaudio_audioconvert0.src
+  pad src src -> hmaudio_audioout_queue.sink
+element hmaudio_branch_sink0_queue queue
+  set leaky=downstream
+  set max-size-buffers=30
+  set max-size-bytes=0
+  set max-size-time=0
+  pad sink sink -> hmaudio_tee.src_0
+  pad src src -> nothing
+element hmaudio_tee tee
+  set allow-not-linked=true
+  pad sink sink -> hmaudio_audioout_queue.src
+  pad src_0 src -> hmaudio_branch_sink0_queue.sink
+element hmaudio_webrtc_sink0_audioconvert audioconvert
+  pad sink sink -> nothing
+  pad src src -> nothing
+element hmaudio_webrtc_sink0_resample audioresample
+  pad sink sink -> nothing
+  pad src src -> nothing
+
+case a host without opusenc: the source's tee into a browser's sink
+result FALSE
+says test-source
+says without-opusenc
+says hmaudio_audioconvert0
+says hmaudio_bin
+says without-opusenc
+says Lowest common ancestor is: without-opusenc
+says Successfully linked pad "uri_audio_src_0" to pad "hmaudio_uri_test-source_0_peer_sink".
+says ** ERROR: <create_hmaudio_bin>: create_hmaudio_bin failed
+warns Failed to create 'hmaudio_webrtc_sink0_opusenc' of type 'opusenc'
+bin hmaudio_bin in without-opusenc
+  pad hmaudio_uri_test-source_0_peer_sink sink -> test-source.uri_audio_src_0 (ghost of hmaudio_audioconvert0.sink)
+element hmaudio_audioconvert0 audioconvert
+  pad sink sink -> the inside of hmaudio_uri_test-source_0_peer_sink
+  pad src src -> hmaudio_audioresample.sink
+element hmaudio_audioout_queue queue
+  pad sink sink -> hmaudio_audioresample.src
+  pad src src -> hmaudio_tee.sink
+element hmaudio_audioresample audioresample
+  pad sink sink -> hmaudio_audioconvert0.src
+  pad src src -> hmaudio_audioout_queue.sink
+element hmaudio_branch_sink0_queue queue
+  set leaky=downstream
+  set max-size-buffers=30
+  set max-size-bytes=0
+  set max-size-time=0
+  pad sink sink -> hmaudio_tee.src_0
+  pad src src -> nothing
+element hmaudio_tee tee
+  set allow-not-linked=true
+  pad sink sink -> hmaudio_audioout_queue.src
+  pad src_0 src -> hmaudio_branch_sink0_queue.sink
+element hmaudio_webrtc_sink0_audioconvert audioconvert
+  pad sink sink -> nothing
+  pad src src -> nothing
+element hmaudio_webrtc_sink0_rawcaps capsfilter
+  pad sink sink -> nothing
+  pad src src -> nothing
+element hmaudio_webrtc_sink0_resample audioresample
+  pad sink sink -> nothing
+  pad src src -> nothing
+
+case a host without rtpopuspay: the source's tee into a browser's sink
+result FALSE
+says test-source
+says without-rtpopuspay
+says hmaudio_audioconvert0
+says hmaudio_bin
+says without-rtpopuspay
+says Lowest common ancestor is: without-rtpopuspay
+says Successfully linked pad "uri_audio_src_0" to pad "hmaudio_uri_test-source_0_peer_sink".
+says ** ERROR: <create_hmaudio_bin>: create_hmaudio_bin failed
+warns Failed to create 'hmaudio_webrtc_sink0_rtpopuspay' of type 'rtpopuspay'
+bin hmaudio_bin in without-rtpopuspay
+  pad hmaudio_uri_test-source_0_peer_sink sink -> test-source.uri_audio_src_0 (ghost of hmaudio_audioconvert0.sink)
+element hmaudio_audioconvert0 audioconvert
+  pad sink sink -> the inside of hmaudio_uri_test-source_0_peer_sink
+  pad src src -> hmaudio_audioresample.sink
+element hmaudio_audioout_queue queue
+  pad sink sink -> hmaudio_audioresample.src
+  pad src src -> hmaudio_tee.sink
+element hmaudio_audioresample audioresample
+  pad sink sink -> hmaudio_audioconvert0.src
+  pad src src -> hmaudio_audioout_queue.sink
+element hmaudio_branch_sink0_queue queue
+  set leaky=downstream
+  set max-size-buffers=30
+  set max-size-bytes=0
+  set max-size-time=0
+  pad sink sink -> hmaudio_tee.src_0
+  pad src src -> nothing
+element hmaudio_tee tee
+  set allow-not-linked=true
+  pad sink sink -> hmaudio_audioout_queue.src
+  pad src_0 src -> hmaudio_branch_sink0_queue.sink
+element hmaudio_webrtc_sink0_audioconvert audioconvert
+  pad sink sink -> nothing
+  pad src src -> nothing
+element hmaudio_webrtc_sink0_opusenc opusenc
+  pad sink sink -> nothing
+  pad src src -> nothing
+element hmaudio_webrtc_sink0_rawcaps capsfilter
+  pad sink sink -> nothing
+  pad src src -> nothing
+element hmaudio_webrtc_sink0_resample audioresample
+  pad sink sink -> nothing
+  pad src src -> nothing
+
+case a host without filesrc: a file's sound into a file
+result FALSE
+says ** ERROR: <create_hmaudio_bin>: Failed to create 'hmaudio_filsrc' of type 'filesrc'
+says ** ERROR: <create_hmaudio_bin>: create_hmaudio_bin failed
+bin hmaudio_bin in without-filesrc
+
+case a host without qtdemux: a file's sound into a file
+result FALSE
+says ** ERROR: <create_hmaudio_bin>: Failed to create 'hmaudio_demuxer' of type 'qtdemux'
+says ** ERROR: <create_hmaudio_bin>: create_hmaudio_bin failed
+bin hmaudio_bin in without-qtdemux
+element hmaudio_filsrc filesrc
+  pad src src -> nothing
+
+case a host without aacparse: a file's sound into a file
+result FALSE
+says ** ERROR: <create_hmaudio_bin>: create_hmaudio_bin failed
+warns Failed to create 'hmaudio_file_sink0_aacparse' of type 'aacparse'
+bin hmaudio_bin in without-aacparse
+element hmaudio_audioout_queue queue
+  pad sink sink -> nothing
+  pad src src -> hmaudio_tee.sink
+element hmaudio_branch_sink0_queue queue
+  pad sink sink -> hmaudio_tee.src_0
+  pad src src -> nothing
+element hmaudio_demuxer qtdemux
+  pad sink sink -> hmaudio_filsrc.src
+element hmaudio_filsrc filesrc
+  set location="/no/such/directory/sound.mp4"
+  pad src src -> hmaudio_demuxer.sink
+element hmaudio_tee tee
+  set allow-not-linked=true
+  pad sink sink -> hmaudio_audioout_queue.src
+  pad src_0 src -> hmaudio_branch_sink0_queue.sink
+
+case a host without decodebin: a file's sound for the local monitor
+result FALSE
+says ** ERROR: <create_hmaudio_bin>: Failed to create 'hmaudio_decoder' of type 'decodebin'
+says ** ERROR: <create_hmaudio_bin>: create_hmaudio_bin failed
+bin hmaudio_bin in without-decodebin
+element hmaudio_demuxer qtdemux
+  pad sink sink -> nothing
+element hmaudio_filsrc filesrc
+  pad src src -> nothing
+
+case a host without audioconvert: a file's sound for a batch viewer's browser
+result FALSE
+says ** ERROR: <create_hmaudio_bin>: create_hmaudio_bin failed
+warns Failed to create 'hmaudio_webrtc_sink0_audioconvert' of type 'audioconvert'
+bin hmaudio_bin in without-audioconvert
+element hmaudio_audioout_queue queue
+  pad sink sink -> nothing
+  pad src src -> hmaudio_tee.sink
+element hmaudio_branch_sink0_queue queue
+  set leaky=downstream
+  set max-size-buffers=0
+  set max-size-time=1500000000
+  pad sink sink -> hmaudio_tee.src_0
+  pad src src -> nothing
+element hmaudio_demuxer qtdemux
+  pad sink sink -> hmaudio_filsrc.src
+element hmaudio_filsrc filesrc
+  set location="/no/such/directory/sound.mp4"
+  pad src src -> hmaudio_demuxer.sink
+element hmaudio_tee tee
+  set allow-not-linked=true
+  pad sink sink -> hmaudio_audioout_queue.src
+  pad src_0 src -> hmaudio_branch_sink0_queue.sink
+
+case a host without audioresample: a file's sound for a batch viewer's browser
+result FALSE
+says ** ERROR: <create_hmaudio_bin>: create_hmaudio_bin failed
+warns Failed to create 'hmaudio_webrtc_sink0_resample' of type 'audioresample'
+bin hmaudio_bin in without-audioresample
+element hmaudio_audioout_queue queue
+  pad sink sink -> nothing
+  pad src src -> hmaudio_tee.sink
+element hmaudio_branch_sink0_queue queue
+  set leaky=downstream
+  set max-size-buffers=0
+  set max-size-time=1500000000
+  pad sink sink -> hmaudio_tee.src_0
+  pad src src -> nothing
+element hmaudio_demuxer qtdemux
+  pad sink sink -> hmaudio_filsrc.src
+element hmaudio_filsrc filesrc
+  set location="/no/such/directory/sound.mp4"
+  pad src src -> hmaudio_demuxer.sink
+element hmaudio_tee tee
+  set allow-not-linked=true
+  pad sink sink -> hmaudio_audioout_queue.src
+  pad src_0 src -> hmaudio_branch_sink0_queue.sink
+element hmaudio_webrtc_sink0_audioconvert audioconvert
+  pad sink sink -> nothing
+  pad src src -> nothing
+
+case a host without aacparse: a file's sound for a batch viewer's browser
+result FALSE
+says ** ERROR: <create_hmaudio_bin>: create_hmaudio_bin failed
+warns Failed to create 'hmaudio_webrtc_sink0_aacparse' of type 'aacparse'
+bin hmaudio_bin in without-aacparse
+element hmaudio_audioout_queue queue
+  pad sink sink -> nothing
+  pad src src -> hmaudio_tee.sink
+element hmaudio_branch_sink0_queue queue
+  set leaky=downstream
+  set max-size-buffers=0
+  set max-size-time=1500000000
+  pad sink sink -> hmaudio_tee.src_0
+  pad src src -> nothing
+element hmaudio_demuxer qtdemux
+  pad sink sink -> hmaudio_filsrc.src
+element hmaudio_filsrc filesrc
+  set location="/no/such/directory/sound.mp4"
+  pad src src -> hmaudio_demuxer.sink
+element hmaudio_tee tee
+  set allow-not-linked=true
+  pad sink sink -> hmaudio_audioout_queue.src
+  pad src_0 src -> hmaudio_branch_sink0_queue.sink
+element hmaudio_webrtc_sink0_audioconvert audioconvert
+  pad sink sink -> nothing
+  pad src src -> nothing
+element hmaudio_webrtc_sink0_opusenc opusenc
+  set bitrate=128000
+  pad sink sink -> nothing
+  pad src src -> nothing
+element hmaudio_webrtc_sink0_rawcaps capsfilter
+  set caps=audio/x-raw, format=(string)S16LE, layout=(string)interleaved, rate=(int)48000, channels=(int)2
+  pad sink sink -> nothing
+  pad src src -> nothing
+element hmaudio_webrtc_sink0_resample audioresample
+  pad sink sink -> nothing
+  pad src src -> nothing
+element hmaudio_webrtc_sink0_rtpopuspay rtpopuspay
+  set pt=97
+  pad sink sink -> nothing
+  pad src src -> nothing
+
+case a host without avdec_aac: a file's sound for a batch viewer's browser
+result FALSE
+says ** ERROR: <create_hmaudio_bin>: create_hmaudio_bin failed
+warns Failed to create 'hmaudio_webrtc_sink0_aacdec' of type 'avdec_aac'
+bin hmaudio_bin in without-avdec_aac
+element hmaudio_audioout_queue queue
+  pad sink sink -> nothing
+  pad src src -> hmaudio_tee.sink
+element hmaudio_branch_sink0_queue queue
+  set leaky=downstream
+  set max-size-buffers=0
+  set max-size-time=1500000000
+  pad sink sink -> hmaudio_tee.src_0
+  pad src src -> nothing
+element hmaudio_demuxer qtdemux
+  pad sink sink -> hmaudio_filsrc.src
+element hmaudio_filsrc filesrc
+  set location="/no/such/directory/sound.mp4"
+  pad src src -> hmaudio_demuxer.sink
+element hmaudio_tee tee
+  set allow-not-linked=true
+  pad sink sink -> hmaudio_audioout_queue.src
+  pad src_0 src -> hmaudio_branch_sink0_queue.sink
+element hmaudio_webrtc_sink0_aacparse aacparse
+  pad sink sink -> nothing
+  pad src src -> nothing
+element hmaudio_webrtc_sink0_audioconvert audioconvert
+  pad sink sink -> nothing
+  pad src src -> nothing
+element hmaudio_webrtc_sink0_opusenc opusenc
+  set bitrate=128000
+  pad sink sink -> nothing
+  pad src src -> nothing
+element hmaudio_webrtc_sink0_rawcaps capsfilter
+  set caps=audio/x-raw, format=(string)S16LE, layout=(string)interleaved, rate=(int)48000, channels=(int)2
+  pad sink sink -> nothing
+  pad src src -> nothing
+element hmaudio_webrtc_sink0_resample audioresample
+  pad sink sink -> nothing
+  pad src src -> nothing
+element hmaudio_webrtc_sink0_rtpopuspay rtpopuspay
+  set pt=97
+  pad sink sink -> nothing
+  pad src src -> nothing
+
+case a host without alsasrc: a device's sound into the discard sink
+result FALSE
+says ** ERROR: <create_hmaudio_bin>: Failed to create 'hmaudio_alsasrc0' of type 'alsasrc'
+says ** ERROR: <create_hmaudio_bin>: create_hmaudio_bin failed
+bin hmaudio_bin in without-alsasrc
+
+case nothing links to the element of fakesink: the source's tee into the discard sink
+result FALSE
+says test-source
+says padless-fakesink
+says hmaudio_audioconvert0
+says hmaudio_bin
+says padless-fakesink
+says Lowest common ancestor is: padless-fakesink
+says Successfully linked pad "uri_audio_src_0" to pad "hmaudio_uri_test-source_0_peer_sink".
+says ** ERROR: <link_elements>: Failed to link 'hmaudio_branch_sink0_queue' (caps) and 'hmaudio_fake_sink0_sink' (none)
+says ** ERROR: <create_hmaudio_bin>: create_hmaudio_bin failed
+warns a message of GLib-GObject-CRITICAL
+bin hmaudio_bin in padless-fakesink
+  pad hmaudio_uri_test-source_0_peer_sink sink -> test-source.uri_audio_src_0 (ghost of hmaudio_audioconvert0.sink)
+element hmaudio_audioconvert0 audioconvert
+  pad sink sink -> the inside of hmaudio_uri_test-source_0_peer_sink
+  pad src src -> hmaudio_audioresample.sink
+element hmaudio_audioout_queue queue
+  pad sink sink -> hmaudio_audioresample.src
+  pad src src -> hmaudio_tee.sink
+element hmaudio_audioresample audioresample
+  pad sink sink -> hmaudio_audioconvert0.src
+  pad src src -> hmaudio_audioout_queue.sink
+element hmaudio_branch_sink0_queue queue
+  set leaky=downstream
+  set max-size-buffers=30
+  set max-size-bytes=0
+  set max-size-time=0
+  pad sink sink -> hmaudio_tee.src_0
+  pad src src -> nothing
+element hmaudio_fake_sink0_sink fakesink
+element hmaudio_tee tee
+  set allow-not-linked=true
+  pad sink sink -> hmaudio_audioout_queue.src
+  pad src_0 src -> hmaudio_branch_sink0_queue.sink
+
+case nothing links to the element of volume: the source's tee into the local monitor
+result FALSE
+says test-source
+says padless-volume
+says hmaudio_audioconvert0
+says hmaudio_bin
+says padless-volume
+says Lowest common ancestor is: padless-volume
+says Successfully linked pad "uri_audio_src_0" to pad "hmaudio_uri_test-source_0_peer_sink".
+says ** ERROR: <link_elements>: Failed to link 'hmaudio_render_sink0_resample' (caps) and 'hmaudio_render_sink0_volume' (none)
+says ** ERROR: <create_hmaudio_bin>: create_hmaudio_bin failed
+warns a message of GLib-GObject-CRITICAL
+bin hmaudio_bin in padless-volume
+  pad hmaudio_uri_test-source_0_peer_sink sink -> test-source.uri_audio_src_0 (ghost of hmaudio_audioconvert0.sink)
+element hmaudio_audioconvert0 audioconvert
+  pad sink sink -> the inside of hmaudio_uri_test-source_0_peer_sink
+  pad src src -> hmaudio_audioresample.sink
+element hmaudio_audioout_queue queue
+  pad sink sink -> hmaudio_audioresample.src
+  pad src src -> hmaudio_tee.sink
+element hmaudio_audioresample audioresample
+  pad sink sink -> hmaudio_audioconvert0.src
+  pad src src -> hmaudio_audioout_queue.sink
+element hmaudio_branch_sink0_queue queue
+  set leaky=downstream
+  set max-size-buffers=30
+  set max-size-bytes=0
+  set max-size-time=0
+  pad sink sink -> hmaudio_tee.src_0
+  pad src src -> hmaudio_render_sink0_audioconvert.sink
+element hmaudio_render_sink0_alsasink alsasink
+  set async=false
+  set provide-clock=false
+  set sync=false
+  pad sink sink -> nothing
+element hmaudio_render_sink0_audioconvert audioconvert
+  pad sink sink -> hmaudio_branch_sink0_queue.src
+  pad src src -> hmaudio_render_sink0_resample.sink
+element hmaudio_render_sink0_resample audioresample
+  pad sink sink -> hmaudio_render_sink0_audioconvert.src
+  pad src src -> nothing
+element hmaudio_render_sink0_volume volume
+element hmaudio_tee tee
+  set allow-not-linked=true
+  pad sink sink -> hmaudio_audioout_queue.src
+  pad src_0 src -> hmaudio_branch_sink0_queue.sink
+
+case nothing links to the element of alsasink: the source's tee into the local monitor
+result FALSE
+says test-source
+says padless-alsasink
+says hmaudio_audioconvert0
+says hmaudio_bin
+says padless-alsasink
+says Lowest common ancestor is: padless-alsasink
+says Successfully linked pad "uri_audio_src_0" to pad "hmaudio_uri_test-source_0_peer_sink".
+says ** ERROR: <link_elements>: Failed to link 'hmaudio_render_sink0_volume' (caps) and 'hmaudio_render_sink0_alsasink' (none)
+says ** ERROR: <create_hmaudio_bin>: create_hmaudio_bin failed
+warns a message of GLib-GObject-CRITICAL
+bin hmaudio_bin in padless-alsasink
+  pad hmaudio_uri_test-source_0_peer_sink sink -> test-source.uri_audio_src_0 (ghost of hmaudio_audioconvert0.sink)
+element hmaudio_audioconvert0 audioconvert
+  pad sink sink -> the inside of hmaudio_uri_test-source_0_peer_sink
+  pad src src -> hmaudio_audioresample.sink
+element hmaudio_audioout_queue queue
+  pad sink sink -> hmaudio_audioresample.src
+  pad src src -> hmaudio_tee.sink
+element hmaudio_audioresample audioresample
+  pad sink sink -> hmaudio_audioconvert0.src
+  pad src src -> hmaudio_audioout_queue.sink
+element hmaudio_branch_sink0_queue queue
+  set leaky=downstream
+  set max-size-buffers=30
+  set max-size-bytes=0
+  set max-size-time=0
+  pad sink sink -> hmaudio_tee.src_0
+  pad src src -> hmaudio_render_sink0_audioconvert.sink
+element hmaudio_render_sink0_alsasink alsasink
+element hmaudio_render_sink0_audioconvert audioconvert
+  pad sink sink -> hmaudio_branch_sink0_queue.src
+  pad src src -> hmaudio_render_sink0_resample.sink
+element hmaudio_render_sink0_resample audioresample
+  pad sink sink -> hmaudio_render_sink0_audioconvert.src
+  pad src src -> hmaudio_render_sink0_volume.sink
+element hmaudio_render_sink0_volume volume
+  pad sink sink -> hmaudio_render_sink0_resample.src
+  pad src src -> nothing
+element hmaudio_tee tee
+  set allow-not-linked=true
+  pad sink sink -> hmaudio_audioout_queue.src
+  pad src_0 src -> hmaudio_branch_sink0_queue.sink
+
+case nothing links to the element of voaacenc: the source's tee into a file
+result FALSE
+says test-source
+says padless-voaacenc
+says hmaudio_audioconvert0
+says hmaudio_bin
+says padless-voaacenc
+says Lowest common ancestor is: padless-voaacenc
+says Successfully linked pad "uri_audio_src_0" to pad "hmaudio_uri_test-source_0_peer_sink".
+says ** ERROR: <link_elements>: Failed to link 'hmaudio_branch_sink0_queue' (caps) and 'hmaudio_file_sink0_encoder' (none)
+says ** ERROR: <create_hmaudio_bin>: create_hmaudio_bin failed
+bin hmaudio_bin in padless-voaacenc
+  pad hmaudio_uri_test-source_0_peer_sink sink -> test-source.uri_audio_src_0 (ghost of hmaudio_audioconvert0.sink)
+element hmaudio_audioconvert0 audioconvert
+  pad sink sink -> the inside of hmaudio_uri_test-source_0_peer_sink
+  pad src src -> hmaudio_audioresample.sink
+element hmaudio_audioout_queue queue
+  pad sink sink -> hmaudio_audioresample.src
+  pad src src -> hmaudio_tee.sink
+element hmaudio_audioresample audioresample
+  pad sink sink -> hmaudio_audioconvert0.src
+  pad src src -> hmaudio_audioout_queue.sink
+element hmaudio_branch_sink0_queue queue
+  pad sink sink -> hmaudio_tee.src_0
+  pad src src -> nothing
+element hmaudio_file_sink0_aacparse aacparse
+  pad sink sink -> nothing
+  pad src src -> nothing
+element hmaudio_file_sink0_encoder voaacenc
+element hmaudio_tee tee
+  set allow-not-linked=true
+  pad sink sink -> hmaudio_audioout_queue.src
+  pad src_0 src -> hmaudio_branch_sink0_queue.sink
+
+case nothing links to the element of aacparse: the source's tee into a file
+result FALSE
+says test-source
+says padless-aacparse
+says hmaudio_audioconvert0
+says hmaudio_bin
+says padless-aacparse
+says Lowest common ancestor is: padless-aacparse
+says Successfully linked pad "uri_audio_src_0" to pad "hmaudio_uri_test-source_0_peer_sink".
+says ** ERROR: <link_elements>: Failed to link 'hmaudio_file_sink0_encoder' (caps) and 'hmaudio_file_sink0_aacparse' (none)
+says ** ERROR: <create_hmaudio_bin>: create_hmaudio_bin failed
+bin hmaudio_bin in padless-aacparse
+  pad hmaudio_uri_test-source_0_peer_sink sink -> test-source.uri_audio_src_0 (ghost of hmaudio_audioconvert0.sink)
+element hmaudio_audioconvert0 audioconvert
+  pad sink sink -> the inside of hmaudio_uri_test-source_0_peer_sink
+  pad src src -> hmaudio_audioresample.sink
+element hmaudio_audioout_queue queue
+  pad sink sink -> hmaudio_audioresample.src
+  pad src src -> hmaudio_tee.sink
+element hmaudio_audioresample audioresample
+  pad sink sink -> hmaudio_audioconvert0.src
+  pad src src -> hmaudio_audioout_queue.sink
+element hmaudio_branch_sink0_queue queue
+  pad sink sink -> hmaudio_tee.src_0
+  pad src src -> hmaudio_file_sink0_encoder.sink
+element hmaudio_file_sink0_aacparse aacparse
+element hmaudio_file_sink0_encoder voaacenc
+  pad sink sink -> hmaudio_branch_sink0_queue.src
+  pad src src -> nothing
+element hmaudio_tee tee
+  set allow-not-linked=true
+  pad sink sink -> hmaudio_audioout_queue.src
+  pad src_0 src -> hmaudio_branch_sink0_queue.sink
+
+case nothing links to the element of voaacenc: the source's tee into an RTMP sink
+result FALSE
+says test-source
+says padless-voaacenc
+says hmaudio_audioconvert0
+says hmaudio_bin
+says padless-voaacenc
+says Lowest common ancestor is: padless-voaacenc
+says Successfully linked pad "uri_audio_src_0" to pad "hmaudio_uri_test-source_0_peer_sink".
+says ** ERROR: <link_elements>: Failed to link 'hmaudio_branch_sink0_queue' (caps) and 'hmaudio_rtmp_sink0_encoder' (none)
+says ** ERROR: <create_hmaudio_bin>: create_hmaudio_bin failed
+bin hmaudio_bin in padless-voaacenc
+  pad hmaudio_uri_test-source_0_peer_sink sink -> test-source.uri_audio_src_0 (ghost of hmaudio_audioconvert0.sink)
+element hmaudio_audioconvert0 audioconvert
+  pad sink sink -> the inside of hmaudio_uri_test-source_0_peer_sink
+  pad src src -> hmaudio_audioresample.sink
+element hmaudio_audioout_queue queue
+  pad sink sink -> hmaudio_audioresample.src
+  pad src src -> hmaudio_tee.sink
+element hmaudio_audioresample audioresample
+  pad sink sink -> hmaudio_audioconvert0.src
+  pad src src -> hmaudio_audioout_queue.sink
+element hmaudio_branch_sink0_queue queue
+  set leaky=downstream
+  set max-size-buffers=30
+  set max-size-bytes=0
+  set max-size-time=0
+  pad sink sink -> hmaudio_tee.src_0
+  pad src src -> nothing
+element hmaudio_rtmp_sink0_aacparse aacparse
+  pad sink sink -> nothing
+  pad src src -> nothing
+element hmaudio_rtmp_sink0_encoder voaacenc
+element hmaudio_tee tee
+  set allow-not-linked=true
+  pad sink sink -> hmaudio_audioout_queue.src
+  pad src_0 src -> hmaudio_branch_sink0_queue.sink
+
+case nothing links to the element of aacparse: the source's tee into an RTMP sink
+result FALSE
+says test-source
+says padless-aacparse
+says hmaudio_audioconvert0
+says hmaudio_bin
+says padless-aacparse
+says Lowest common ancestor is: padless-aacparse
+says Successfully linked pad "uri_audio_src_0" to pad "hmaudio_uri_test-source_0_peer_sink".
+says ** ERROR: <link_elements>: Failed to link 'hmaudio_rtmp_sink0_encoder' (caps) and 'hmaudio_rtmp_sink0_aacparse' (none)
+says ** ERROR: <create_hmaudio_bin>: create_hmaudio_bin failed
+bin hmaudio_bin in padless-aacparse
+  pad hmaudio_uri_test-source_0_peer_sink sink -> test-source.uri_audio_src_0 (ghost of hmaudio_audioconvert0.sink)
+element hmaudio_audioconvert0 audioconvert
+  pad sink sink -> the inside of hmaudio_uri_test-source_0_peer_sink
+  pad src src -> hmaudio_audioresample.sink
+element hmaudio_audioout_queue queue
+  pad sink sink -> hmaudio_audioresample.src
+  pad src src -> hmaudio_tee.sink
+element hmaudio_audioresample audioresample
+  pad sink sink -> hmaudio_audioconvert0.src
+  pad src src -> hmaudio_audioout_queue.sink
+element hmaudio_branch_sink0_queue queue
+  set leaky=downstream
+  set max-size-buffers=30
+  set max-size-bytes=0
+  set max-size-time=0
+  pad sink sink -> hmaudio_tee.src_0
+  pad src src -> hmaudio_rtmp_sink0_encoder.sink
+element hmaudio_rtmp_sink0_aacparse aacparse
+element hmaudio_rtmp_sink0_encoder voaacenc
+  pad sink sink -> hmaudio_branch_sink0_queue.src
+  pad src src -> nothing
+element hmaudio_tee tee
+  set allow-not-linked=true
+  pad sink sink -> hmaudio_audioout_queue.src
+  pad src_0 src -> hmaudio_branch_sink0_queue.sink
+
+case nothing links to the element of capsfilter: the source's tee into an RTSP sink
+result FALSE
+says test-source
+says padless-capsfilter
+says hmaudio_audioconvert0
+says hmaudio_bin
+says padless-capsfilter
+says Lowest common ancestor is: padless-capsfilter
+says Successfully linked pad "uri_audio_src_0" to pad "hmaudio_uri_test-source_0_peer_sink".
+says ** ERROR: <link_elements>: Failed to link 'hmaudio_rtsp_sink0_resample' (caps) and 'hmaudio_rtsp_sink0_caps' (none)
+says ** ERROR: <create_hmaudio_bin>: create_hmaudio_bin failed
+warns a message of GLib-GObject-CRITICAL
+bin hmaudio_bin in padless-capsfilter
+  pad hmaudio_uri_test-source_0_peer_sink sink -> test-source.uri_audio_src_0 (ghost of hmaudio_audioconvert0.sink)
+element hmaudio_audioconvert0 audioconvert
+  pad sink sink -> the inside of hmaudio_uri_test-source_0_peer_sink
+  pad src src -> hmaudio_audioresample.sink
+element hmaudio_audioout_queue queue
+  pad sink sink -> hmaudio_audioresample.src
+  pad src src -> hmaudio_tee.sink
+element hmaudio_audioresample audioresample
+  pad sink sink -> hmaudio_audioconvert0.src
+  pad src src -> hmaudio_audioout_queue.sink
+element hmaudio_branch_sink0_queue queue
+  set leaky=downstream
+  set max-size-buffers=30
+  set max-size-bytes=0
+  set max-size-time=0
+  pad sink sink -> hmaudio_tee.src_0
+  pad src src -> hmaudio_rtsp_sink0_audioconvert.sink
+element hmaudio_rtsp_sink0_audioconvert audioconvert
+  pad sink sink -> hmaudio_branch_sink0_queue.src
+  pad src src -> hmaudio_rtsp_sink0_resample.sink
+element hmaudio_rtsp_sink0_caps capsfilter
+element hmaudio_rtsp_sink0_l16pay rtpL16pay
+  set pt=97
+  pad sink sink -> nothing
+  pad src src -> nothing
+element hmaudio_rtsp_sink0_resample audioresample
+  pad sink sink -> hmaudio_rtsp_sink0_audioconvert.src
+  pad src src -> nothing
+element hmaudio_rtsp_sink0_udpsink udpsink
+  set async=false
+  set clients="127.0.0.1:5401"
+  set host="127.0.0.1"
+  set port=5401
+  set sync=false
+  pad sink sink -> nothing
+element hmaudio_tee tee
+  set allow-not-linked=true
+  pad sink sink -> hmaudio_audioout_queue.src
+  pad src_0 src -> hmaudio_branch_sink0_queue.sink
+
+case nothing links to the element of rtpL16pay: the source's tee into an RTSP sink
+result FALSE
+says test-source
+says padless-rtpL16pay
+says hmaudio_audioconvert0
+says hmaudio_bin
+says padless-rtpL16pay
+says Lowest common ancestor is: padless-rtpL16pay
+says Successfully linked pad "uri_audio_src_0" to pad "hmaudio_uri_test-source_0_peer_sink".
+says ** ERROR: <link_elements>: Failed to link 'hmaudio_rtsp_sink0_caps' (caps) and 'hmaudio_rtsp_sink0_l16pay' (none)
+says ** ERROR: <create_hmaudio_bin>: create_hmaudio_bin failed
+warns a message of GLib-GObject-CRITICAL
+bin hmaudio_bin in padless-rtpL16pay
+  pad hmaudio_uri_test-source_0_peer_sink sink -> test-source.uri_audio_src_0 (ghost of hmaudio_audioconvert0.sink)
+element hmaudio_audioconvert0 audioconvert
+  pad sink sink -> the inside of hmaudio_uri_test-source_0_peer_sink
+  pad src src -> hmaudio_audioresample.sink
+element hmaudio_audioout_queue queue
+  pad sink sink -> hmaudio_audioresample.src
+  pad src src -> hmaudio_tee.sink
+element hmaudio_audioresample audioresample
+  pad sink sink -> hmaudio_audioconvert0.src
+  pad src src -> hmaudio_audioout_queue.sink
+element hmaudio_branch_sink0_queue queue
+  set leaky=downstream
+  set max-size-buffers=30
+  set max-size-bytes=0
+  set max-size-time=0
+  pad sink sink -> hmaudio_tee.src_0
+  pad src src -> hmaudio_rtsp_sink0_audioconvert.sink
+element hmaudio_rtsp_sink0_audioconvert audioconvert
+  pad sink sink -> hmaudio_branch_sink0_queue.src
+  pad src src -> hmaudio_rtsp_sink0_resample.sink
+element hmaudio_rtsp_sink0_caps capsfilter
+  set caps=audio/x-raw, format=(string)S16BE, layout=(string)interleaved, rate=(int)48000, channels=(int)2
+  pad sink sink -> hmaudio_rtsp_sink0_resample.src
+  pad src src -> nothing
+element hmaudio_rtsp_sink0_l16pay rtpL16pay
+element hmaudio_rtsp_sink0_resample audioresample
+  pad sink sink -> hmaudio_rtsp_sink0_audioconvert.src
+  pad src src -> hmaudio_rtsp_sink0_caps.sink
+element hmaudio_rtsp_sink0_udpsink udpsink
+  set async=false
+  set clients="127.0.0.1:5401"
+  set host="127.0.0.1"
+  set port=5401
+  set sync=false
+  pad sink sink -> nothing
+element hmaudio_tee tee
+  set allow-not-linked=true
+  pad sink sink -> hmaudio_audioout_queue.src
+  pad src_0 src -> hmaudio_branch_sink0_queue.sink
+
+case nothing links to the element of udpsink: the source's tee into an RTSP sink
+result FALSE
+says test-source
+says padless-udpsink
+says hmaudio_audioconvert0
+says hmaudio_bin
+says padless-udpsink
+says Lowest common ancestor is: padless-udpsink
+says Successfully linked pad "uri_audio_src_0" to pad "hmaudio_uri_test-source_0_peer_sink".
+says ** ERROR: <link_elements>: Failed to link 'hmaudio_rtsp_sink0_l16pay' (caps) and 'hmaudio_rtsp_sink0_udpsink' (none)
+says ** ERROR: <create_hmaudio_bin>: create_hmaudio_bin failed
+warns a message of GLib-GObject-CRITICAL
+bin hmaudio_bin in padless-udpsink
+  pad hmaudio_uri_test-source_0_peer_sink sink -> test-source.uri_audio_src_0 (ghost of hmaudio_audioconvert0.sink)
+element hmaudio_audioconvert0 audioconvert
+  pad sink sink -> the inside of hmaudio_uri_test-source_0_peer_sink
+  pad src src -> hmaudio_audioresample.sink
+element hmaudio_audioout_queue queue
+  pad sink sink -> hmaudio_audioresample.src
+  pad src src -> hmaudio_tee.sink
+element hmaudio_audioresample audioresample
+  pad sink sink -> hmaudio_audioconvert0.src
+  pad src src -> hmaudio_audioout_queue.sink
+element hmaudio_branch_sink0_queue queue
+  set leaky=downstream
+  set max-size-buffers=30
+  set max-size-bytes=0
+  set max-size-time=0
+  pad sink sink -> hmaudio_tee.src_0
+  pad src src -> hmaudio_rtsp_sink0_audioconvert.sink
+element hmaudio_rtsp_sink0_audioconvert audioconvert
+  pad sink sink -> hmaudio_branch_sink0_queue.src
+  pad src src -> hmaudio_rtsp_sink0_resample.sink
+element hmaudio_rtsp_sink0_caps capsfilter
+  set caps=audio/x-raw, format=(string)S16BE, layout=(string)interleaved, rate=(int)48000, channels=(int)2
+  pad sink sink -> hmaudio_rtsp_sink0_resample.src
+  pad src src -> hmaudio_rtsp_sink0_l16pay.sink
+element hmaudio_rtsp_sink0_l16pay rtpL16pay
+  set pt=97
+  pad sink sink -> hmaudio_rtsp_sink0_caps.src
+  pad src src -> nothing
+element hmaudio_rtsp_sink0_resample audioresample
+  pad sink sink -> hmaudio_rtsp_sink0_audioconvert.src
+  pad src src -> hmaudio_rtsp_sink0_caps.sink
+element hmaudio_rtsp_sink0_udpsink udpsink
+element hmaudio_tee tee
+  set allow-not-linked=true
+  pad sink sink -> hmaudio_audioout_queue.src
+  pad src_0 src -> hmaudio_branch_sink0_queue.sink
+
+case nothing links to the element of capsfilter: the source's tee into a browser's sink
+result FALSE
+says test-source
+says padless-capsfilter
+says hmaudio_audioconvert0
+says hmaudio_bin
+says padless-capsfilter
+says Lowest common ancestor is: padless-capsfilter
+says Successfully linked pad "uri_audio_src_0" to pad "hmaudio_uri_test-source_0_peer_sink".
+says ** ERROR: <link_elements>: Failed to link 'hmaudio_webrtc_sink0_resample' (caps) and 'hmaudio_webrtc_sink0_rawcaps' (none)
+says ** ERROR: <create_hmaudio_bin>: create_hmaudio_bin failed
+warns a message of GLib-GObject-CRITICAL
+bin hmaudio_bin in padless-capsfilter
+  pad hmaudio_uri_test-source_0_peer_sink sink -> test-source.uri_audio_src_0 (ghost of hmaudio_audioconvert0.sink)
+element hmaudio_audioconvert0 audioconvert
+  pad sink sink -> the inside of hmaudio_uri_test-source_0_peer_sink
+  pad src src -> hmaudio_audioresample.sink
+element hmaudio_audioout_queue queue
+  pad sink sink -> hmaudio_audioresample.src
+  pad src src -> hmaudio_tee.sink
+element hmaudio_audioresample audioresample
+  pad sink sink -> hmaudio_audioconvert0.src
+  pad src src -> hmaudio_audioout_queue.sink
+element hmaudio_branch_sink0_queue queue
+  set leaky=downstream
+  set max-size-buffers=30
+  set max-size-bytes=0
+  set max-size-time=0
+  pad sink sink -> hmaudio_tee.src_0
+  pad src src -> hmaudio_webrtc_sink0_audioconvert.sink
+element hmaudio_tee tee
+  set allow-not-linked=true
+  pad sink sink -> hmaudio_audioout_queue.src
+  pad src_0 src -> hmaudio_branch_sink0_queue.sink
+element hmaudio_webrtc_sink0_audioconvert audioconvert
+  pad sink sink -> hmaudio_branch_sink0_queue.src
+  pad src src -> hmaudio_webrtc_sink0_resample.sink
+element hmaudio_webrtc_sink0_opusenc opusenc
+  set bitrate=128000
+  pad sink sink -> nothing
+  pad src src -> nothing
+element hmaudio_webrtc_sink0_rawcaps capsfilter
+element hmaudio_webrtc_sink0_resample audioresample
+  pad sink sink -> hmaudio_webrtc_sink0_audioconvert.src
+  pad src src -> nothing
+element hmaudio_webrtc_sink0_rtpopuspay rtpopuspay
+  set pt=97
+  pad sink sink -> nothing
+  pad src src -> nothing
+
+case nothing links to the element of opusenc: the source's tee into a browser's sink
+result FALSE
+says test-source
+says padless-opusenc
+says hmaudio_audioconvert0
+says hmaudio_bin
+says padless-opusenc
+says Lowest common ancestor is: padless-opusenc
+says Successfully linked pad "uri_audio_src_0" to pad "hmaudio_uri_test-source_0_peer_sink".
+says ** ERROR: <link_elements>: Failed to link 'hmaudio_webrtc_sink0_rawcaps' (caps) and 'hmaudio_webrtc_sink0_opusenc' (none)
+says ** ERROR: <create_hmaudio_bin>: create_hmaudio_bin failed
+warns a message of GLib-GObject-CRITICAL
+bin hmaudio_bin in padless-opusenc
+  pad hmaudio_uri_test-source_0_peer_sink sink -> test-source.uri_audio_src_0 (ghost of hmaudio_audioconvert0.sink)
+element hmaudio_audioconvert0 audioconvert
+  pad sink sink -> the inside of hmaudio_uri_test-source_0_peer_sink
+  pad src src -> hmaudio_audioresample.sink
+element hmaudio_audioout_queue queue
+  pad sink sink -> hmaudio_audioresample.src
+  pad src src -> hmaudio_tee.sink
+element hmaudio_audioresample audioresample
+  pad sink sink -> hmaudio_audioconvert0.src
+  pad src src -> hmaudio_audioout_queue.sink
+element hmaudio_branch_sink0_queue queue
+  set leaky=downstream
+  set max-size-buffers=30
+  set max-size-bytes=0
+  set max-size-time=0
+  pad sink sink -> hmaudio_tee.src_0
+  pad src src -> hmaudio_webrtc_sink0_audioconvert.sink
+element hmaudio_tee tee
+  set allow-not-linked=true
+  pad sink sink -> hmaudio_audioout_queue.src
+  pad src_0 src -> hmaudio_branch_sink0_queue.sink
+element hmaudio_webrtc_sink0_audioconvert audioconvert
+  pad sink sink -> hmaudio_branch_sink0_queue.src
+  pad src src -> hmaudio_webrtc_sink0_resample.sink
+element hmaudio_webrtc_sink0_opusenc opusenc
+element hmaudio_webrtc_sink0_rawcaps capsfilter
+  set caps=audio/x-raw, format=(string)S16LE, layout=(string)interleaved, rate=(int)48000, channels=(int)2
+  pad sink sink -> hmaudio_webrtc_sink0_resample.src
+  pad src src -> nothing
+element hmaudio_webrtc_sink0_resample audioresample
+  pad sink sink -> hmaudio_webrtc_sink0_audioconvert.src
+  pad src src -> hmaudio_webrtc_sink0_rawcaps.sink
+element hmaudio_webrtc_sink0_rtpopuspay rtpopuspay
+  set pt=97
+  pad sink sink -> nothing
+  pad src src -> nothing
+
+case nothing links to the element of rtpopuspay: the source's tee into a browser's sink
+result FALSE
+says test-source
+says padless-rtpopuspay
+says hmaudio_audioconvert0
+says hmaudio_bin
+says padless-rtpopuspay
+says Lowest common ancestor is: padless-rtpopuspay
+says Successfully linked pad "uri_audio_src_0" to pad "hmaudio_uri_test-source_0_peer_sink".
+says ** ERROR: <create_hmaudio_bin>: create_hmaudio_bin failed
+warns a message of GLib-GObject-CRITICAL
+bin hmaudio_bin in padless-rtpopuspay
+  pad hmaudio_uri_test-source_0_peer_sink sink -> test-source.uri_audio_src_0 (ghost of hmaudio_audioconvert0.sink)
+element hmaudio_audioconvert0 audioconvert
+  pad sink sink -> the inside of hmaudio_uri_test-source_0_peer_sink
+  pad src src -> hmaudio_audioresample.sink
+element hmaudio_audioout_queue queue
+  pad sink sink -> hmaudio_audioresample.src
+  pad src src -> hmaudio_tee.sink
+element hmaudio_audioresample audioresample
+  pad sink sink -> hmaudio_audioconvert0.src
+  pad src src -> hmaudio_audioout_queue.sink
+element hmaudio_branch_sink0_queue queue
+  set leaky=downstream
+  set max-size-buffers=30
+  set max-size-bytes=0
+  set max-size-time=0
+  pad sink sink -> hmaudio_tee.src_0
+  pad src src -> hmaudio_webrtc_sink0_audioconvert.sink
+element hmaudio_tee tee
+  set allow-not-linked=true
+  pad sink sink -> hmaudio_audioout_queue.src
+  pad src_0 src -> hmaudio_branch_sink0_queue.sink
+element hmaudio_webrtc_sink0_audioconvert audioconvert
+  pad sink sink -> hmaudio_branch_sink0_queue.src
+  pad src src -> hmaudio_webrtc_sink0_resample.sink
+element hmaudio_webrtc_sink0_opusenc opusenc
+  set bitrate=128000
+  pad sink sink -> hmaudio_webrtc_sink0_rawcaps.src
+  pad src src -> nothing
+element hmaudio_webrtc_sink0_rawcaps capsfilter
+  set caps=audio/x-raw, format=(string)S16LE, layout=(string)interleaved, rate=(int)48000, channels=(int)2
+  pad sink sink -> hmaudio_webrtc_sink0_resample.src
+  pad src src -> hmaudio_webrtc_sink0_opusenc.sink
+element hmaudio_webrtc_sink0_resample audioresample
+  pad sink sink -> hmaudio_webrtc_sink0_audioconvert.src
+  pad src src -> hmaudio_webrtc_sink0_rawcaps.sink
+element hmaudio_webrtc_sink0_rtpopuspay rtpopuspay
+
+case nothing links to the element of aacparse: a file's sound into a file
+result FALSE
+says ** ERROR: <link_elements>: Failed to link 'hmaudio_branch_sink0_queue' (caps) and 'hmaudio_file_sink0_aacparse' (none)
+says ** ERROR: <create_hmaudio_bin>: create_hmaudio_bin failed
+bin hmaudio_bin in padless-aacparse
+element hmaudio_audioout_queue queue
+  pad sink sink -> nothing
+  pad src src -> hmaudio_tee.sink
+element hmaudio_branch_sink0_queue queue
+  pad sink sink -> hmaudio_tee.src_0
+  pad src src -> nothing
+element hmaudio_demuxer qtdemux
+  pad sink sink -> hmaudio_filsrc.src
+element hmaudio_file_sink0_aacparse aacparse
+element hmaudio_filsrc filesrc
+  set location="/no/such/directory/sound.mp4"
+  pad src src -> hmaudio_demuxer.sink
+element hmaudio_tee tee
+  set allow-not-linked=true
+  pad sink sink -> hmaudio_audioout_queue.src
+  pad src_0 src -> hmaudio_branch_sink0_queue.sink
+
+case nothing links to the element of audioconvert: a file's sound for a batch viewer's browser
+result FALSE
+says ** ERROR: <link_elements>: Failed to link 'hmaudio_webrtc_sink0_aacdec' (caps) and 'hmaudio_webrtc_sink0_audioconvert' (none)
+says ** ERROR: <create_hmaudio_bin>: create_hmaudio_bin failed
+bin hmaudio_bin in padless-audioconvert
+element hmaudio_audioout_queue queue
+  pad sink sink -> nothing
+  pad src src -> hmaudio_tee.sink
+element hmaudio_branch_sink0_queue queue
+  set leaky=downstream
+  set max-size-buffers=0
+  set max-size-time=1500000000
+  pad sink sink -> hmaudio_tee.src_0
+  pad src src -> hmaudio_webrtc_sink0_aacparse.sink
+element hmaudio_demuxer qtdemux
+  pad sink sink -> hmaudio_filsrc.src
+element hmaudio_filsrc filesrc
+  set location="/no/such/directory/sound.mp4"
+  pad src src -> hmaudio_demuxer.sink
+element hmaudio_tee tee
+  set allow-not-linked=true
+  pad sink sink -> hmaudio_audioout_queue.src
+  pad src_0 src -> hmaudio_branch_sink0_queue.sink
+element hmaudio_webrtc_sink0_aacdec avdec_aac
+  pad sink sink -> hmaudio_webrtc_sink0_aacparse.src
+  pad src src -> nothing
+element hmaudio_webrtc_sink0_aacparse aacparse
+  pad sink sink -> hmaudio_branch_sink0_queue.src
+  pad src src -> hmaudio_webrtc_sink0_aacdec.sink
+element hmaudio_webrtc_sink0_audioconvert audioconvert
+element hmaudio_webrtc_sink0_opusenc opusenc
+  set bitrate=128000
+  pad sink sink -> nothing
+  pad src src -> nothing
+element hmaudio_webrtc_sink0_rawcaps capsfilter
+  set caps=audio/x-raw, format=(string)S16LE, layout=(string)interleaved, rate=(int)48000, channels=(int)2
+  pad sink sink -> nothing
+  pad src src -> nothing
+element hmaudio_webrtc_sink0_resample audioresample
+  pad sink sink -> nothing
+  pad src src -> nothing
+element hmaudio_webrtc_sink0_rtpopuspay rtpopuspay
+  set pt=97
+  pad sink sink -> nothing
+  pad src src -> nothing
+
+case nothing links to the element of audioresample: a file's sound for a batch viewer's browser
+result FALSE
+says ** ERROR: <link_elements>: Failed to link 'hmaudio_webrtc_sink0_audioconvert' (caps) and 'hmaudio_webrtc_sink0_resample' (none)
+says ** ERROR: <create_hmaudio_bin>: create_hmaudio_bin failed
+bin hmaudio_bin in padless-audioresample
+element hmaudio_audioout_queue queue
+  pad sink sink -> nothing
+  pad src src -> hmaudio_tee.sink
+element hmaudio_branch_sink0_queue queue
+  set leaky=downstream
+  set max-size-buffers=0
+  set max-size-time=1500000000
+  pad sink sink -> hmaudio_tee.src_0
+  pad src src -> hmaudio_webrtc_sink0_aacparse.sink
+element hmaudio_demuxer qtdemux
+  pad sink sink -> hmaudio_filsrc.src
+element hmaudio_filsrc filesrc
+  set location="/no/such/directory/sound.mp4"
+  pad src src -> hmaudio_demuxer.sink
+element hmaudio_tee tee
+  set allow-not-linked=true
+  pad sink sink -> hmaudio_audioout_queue.src
+  pad src_0 src -> hmaudio_branch_sink0_queue.sink
+element hmaudio_webrtc_sink0_aacdec avdec_aac
+  pad sink sink -> hmaudio_webrtc_sink0_aacparse.src
+  pad src src -> hmaudio_webrtc_sink0_audioconvert.sink
+element hmaudio_webrtc_sink0_aacparse aacparse
+  pad sink sink -> hmaudio_branch_sink0_queue.src
+  pad src src -> hmaudio_webrtc_sink0_aacdec.sink
+element hmaudio_webrtc_sink0_audioconvert audioconvert
+  pad sink sink -> hmaudio_webrtc_sink0_aacdec.src
+  pad src src -> nothing
+element hmaudio_webrtc_sink0_opusenc opusenc
+  set bitrate=128000
+  pad sink sink -> nothing
+  pad src src -> nothing
+element hmaudio_webrtc_sink0_rawcaps capsfilter
+  set caps=audio/x-raw, format=(string)S16LE, layout=(string)interleaved, rate=(int)48000, channels=(int)2
+  pad sink sink -> nothing
+  pad src src -> nothing
+element hmaudio_webrtc_sink0_resample audioresample
+element hmaudio_webrtc_sink0_rtpopuspay rtpopuspay
+  set pt=97
+  pad sink sink -> nothing
+  pad src src -> nothing
+
+case nothing links to the element of aacparse: a file's sound for a batch viewer's browser
+result FALSE
+says ** ERROR: <link_elements>: Failed to link 'hmaudio_branch_sink0_queue' (caps) and 'hmaudio_webrtc_sink0_aacparse' (none)
+says ** ERROR: <create_hmaudio_bin>: create_hmaudio_bin failed
+bin hmaudio_bin in padless-aacparse
+element hmaudio_audioout_queue queue
+  pad sink sink -> nothing
+  pad src src -> hmaudio_tee.sink
+element hmaudio_branch_sink0_queue queue
+  set leaky=downstream
+  set max-size-buffers=0
+  set max-size-time=1500000000
+  pad sink sink -> hmaudio_tee.src_0
+  pad src src -> nothing
+element hmaudio_demuxer qtdemux
+  pad sink sink -> hmaudio_filsrc.src
+element hmaudio_filsrc filesrc
+  set location="/no/such/directory/sound.mp4"
+  pad src src -> hmaudio_demuxer.sink
+element hmaudio_tee tee
+  set allow-not-linked=true
+  pad sink sink -> hmaudio_audioout_queue.src
+  pad src_0 src -> hmaudio_branch_sink0_queue.sink
+element hmaudio_webrtc_sink0_aacdec avdec_aac
+  pad sink sink -> nothing
+  pad src src -> nothing
+element hmaudio_webrtc_sink0_aacparse aacparse
+element hmaudio_webrtc_sink0_audioconvert audioconvert
+  pad sink sink -> nothing
+  pad src src -> nothing
+element hmaudio_webrtc_sink0_opusenc opusenc
+  set bitrate=128000
+  pad sink sink -> nothing
+  pad src src -> nothing
+element hmaudio_webrtc_sink0_rawcaps capsfilter
+  set caps=audio/x-raw, format=(string)S16LE, layout=(string)interleaved, rate=(int)48000, channels=(int)2
+  pad sink sink -> nothing
+  pad src src -> nothing
+element hmaudio_webrtc_sink0_resample audioresample
+  pad sink sink -> nothing
+  pad src src -> nothing
+element hmaudio_webrtc_sink0_rtpopuspay rtpopuspay
+  set pt=97
+  pad sink sink -> nothing
+  pad src src -> nothing
+
+case nothing links to the element of avdec_aac: a file's sound for a batch viewer's browser
+result FALSE
+says ** ERROR: <link_elements>: Failed to link 'hmaudio_webrtc_sink0_aacparse' (caps) and 'hmaudio_webrtc_sink0_aacdec' (none)
+says ** ERROR: <create_hmaudio_bin>: create_hmaudio_bin failed
+bin hmaudio_bin in padless-avdec_aac
+element hmaudio_audioout_queue queue
+  pad sink sink -> nothing
+  pad src src -> hmaudio_tee.sink
+element hmaudio_branch_sink0_queue queue
+  set leaky=downstream
+  set max-size-buffers=0
+  set max-size-time=1500000000
+  pad sink sink -> hmaudio_tee.src_0
+  pad src src -> hmaudio_webrtc_sink0_aacparse.sink
+element hmaudio_demuxer qtdemux
+  pad sink sink -> hmaudio_filsrc.src
+element hmaudio_filsrc filesrc
+  set location="/no/such/directory/sound.mp4"
+  pad src src -> hmaudio_demuxer.sink
+element hmaudio_tee tee
+  set allow-not-linked=true
+  pad sink sink -> hmaudio_audioout_queue.src
+  pad src_0 src -> hmaudio_branch_sink0_queue.sink
+element hmaudio_webrtc_sink0_aacdec avdec_aac
+element hmaudio_webrtc_sink0_aacparse aacparse
+  pad sink sink -> hmaudio_branch_sink0_queue.src
+  pad src src -> nothing
+element hmaudio_webrtc_sink0_audioconvert audioconvert
+  pad sink sink -> nothing
+  pad src src -> nothing
+element hmaudio_webrtc_sink0_opusenc opusenc
+  set bitrate=128000
+  pad sink sink -> nothing
+  pad src src -> nothing
+element hmaudio_webrtc_sink0_rawcaps capsfilter
+  set caps=audio/x-raw, format=(string)S16LE, layout=(string)interleaved, rate=(int)48000, channels=(int)2
+  pad sink sink -> nothing
+  pad src src -> nothing
+element hmaudio_webrtc_sink0_resample audioresample
+  pad sink sink -> nothing
+  pad src src -> nothing
+element hmaudio_webrtc_sink0_rtpopuspay rtpopuspay
+  set pt=97
+  pad sink sink -> nothing
+  pad src src -> nothing
+
+case a parser with a sink pad alone: the source's tee into a file
+result FALSE
+says test-source
+says sink-alone-aacparse
+says hmaudio_audioconvert0
+says hmaudio_bin
+says sink-alone-aacparse
+says Lowest common ancestor is: sink-alone-aacparse
+says Successfully linked pad "uri_audio_src_0" to pad "hmaudio_uri_test-source_0_peer_sink".
+says ** ERROR: <create_hmaudio_bin>: create_hmaudio_bin failed
+warns Could not get postParse src pad.
+bin hmaudio_bin in sink-alone-aacparse
+  pad hmaudio_uri_test-source_0_peer_sink sink -> test-source.uri_audio_src_0 (ghost of hmaudio_audioconvert0.sink)
+element hmaudio_audioconvert0 audioconvert
+  pad sink sink -> the inside of hmaudio_uri_test-source_0_peer_sink
+  pad src src -> hmaudio_audioresample.sink
+element hmaudio_audioout_queue queue
+  pad sink sink -> hmaudio_audioresample.src
+  pad src src -> hmaudio_tee.sink
+element hmaudio_audioresample audioresample
+  pad sink sink -> hmaudio_audioconvert0.src
+  pad src src -> hmaudio_audioout_queue.sink
+element hmaudio_branch_sink0_queue queue
+  pad sink sink -> hmaudio_tee.src_0
+  pad src src -> hmaudio_file_sink0_encoder.sink
+element hmaudio_file_sink0_aacparse aacparse
+  pad sink sink -> hmaudio_file_sink0_encoder.src
+element hmaudio_file_sink0_encoder voaacenc
+  pad sink sink -> hmaudio_branch_sink0_queue.src
+  pad src src -> hmaudio_file_sink0_aacparse.sink
+element hmaudio_tee tee
+  set allow-not-linked=true
+  pad sink sink -> hmaudio_audioout_queue.src
+  pad src_0 src -> hmaudio_branch_sink0_queue.sink
+
+case an encoder with a sink pad alone: the source's tee into a file
+result FALSE
+says test-source
+says sink-alone-voaacenc
+says hmaudio_audioconvert0
+says hmaudio_bin
+says sink-alone-voaacenc
+says Lowest common ancestor is: sink-alone-voaacenc
+says Successfully linked pad "uri_audio_src_0" to pad "hmaudio_uri_test-source_0_peer_sink".
+says ** ERROR: <link_elements>: Failed to link 'hmaudio_file_sink0_encoder' (none) and 'hmaudio_file_sink0_aacparse' (caps)
+says ** ERROR: <create_hmaudio_bin>: create_hmaudio_bin failed
+bin hmaudio_bin in sink-alone-voaacenc
+  pad hmaudio_uri_test-source_0_peer_sink sink -> test-source.uri_audio_src_0 (ghost of hmaudio_audioconvert0.sink)
+element hmaudio_audioconvert0 audioconvert
+  pad sink sink -> the inside of hmaudio_uri_test-source_0_peer_sink
+  pad src src -> hmaudio_audioresample.sink
+element hmaudio_audioout_queue queue
+  pad sink sink -> hmaudio_audioresample.src
+  pad src src -> hmaudio_tee.sink
+element hmaudio_audioresample audioresample
+  pad sink sink -> hmaudio_audioconvert0.src
+  pad src src -> hmaudio_audioout_queue.sink
+element hmaudio_branch_sink0_queue queue
+  pad sink sink -> hmaudio_tee.src_0
+  pad src src -> hmaudio_file_sink0_encoder.sink
+element hmaudio_file_sink0_aacparse aacparse
+  pad sink sink -> nothing
+  pad src src -> nothing
+element hmaudio_file_sink0_encoder voaacenc
+  pad sink sink -> hmaudio_branch_sink0_queue.src
+element hmaudio_tee tee
+  set allow-not-linked=true
+  pad sink sink -> hmaudio_audioout_queue.src
+  pad src_0 src -> hmaudio_branch_sink0_queue.sink
+
+case an encoder whose pad takes pictures: the source's tee into a file
+result FALSE
+says test-source
+says pictures-voaacenc
+says hmaudio_audioconvert0
+says hmaudio_bin
+says pictures-voaacenc
+says Lowest common ancestor is: pictures-voaacenc
+says Successfully linked pad "uri_audio_src_0" to pad "hmaudio_uri_test-source_0_peer_sink".
+says ** ERROR: <link_elements>: Failed to link 'hmaudio_branch_sink0_queue' (caps) and 'hmaudio_file_sink0_encoder' (caps)
+says ** ERROR: <create_hmaudio_bin>: create_hmaudio_bin failed
+bin hmaudio_bin in pictures-voaacenc
+  pad hmaudio_uri_test-source_0_peer_sink sink -> test-source.uri_audio_src_0 (ghost of hmaudio_audioconvert0.sink)
+element hmaudio_audioconvert0 audioconvert
+  pad sink sink -> the inside of hmaudio_uri_test-source_0_peer_sink
+  pad src src -> hmaudio_audioresample.sink
+element hmaudio_audioout_queue queue
+  pad sink sink -> hmaudio_audioresample.src
+  pad src src -> hmaudio_tee.sink
+element hmaudio_audioresample audioresample
+  pad sink sink -> hmaudio_audioconvert0.src
+  pad src src -> hmaudio_audioout_queue.sink
+element hmaudio_branch_sink0_queue queue
+  pad sink sink -> hmaudio_tee.src_0
+  pad src src -> nothing
+element hmaudio_file_sink0_aacparse aacparse
+  pad sink sink -> nothing
+  pad src src -> nothing
+element hmaudio_file_sink0_encoder voaacenc
+  pad sink sink -> nothing
+element hmaudio_tee tee
+  set allow-not-linked=true
+  pad sink sink -> hmaudio_audioout_queue.src
+  pad src_0 src -> hmaudio_branch_sink0_queue.sink
+
+case a tee that gives no pad to a branch: the source's tee into a file
+result FALSE
+says test-source
+says sink-alone-tee
+says hmaudio_audioconvert0
+says hmaudio_bin
+says sink-alone-tee
+says Lowest common ancestor is: sink-alone-tee
+says Successfully linked pad "uri_audio_src_0" to pad "hmaudio_uri_test-source_0_peer_sink".
+says ** ERROR: <create_hmaudio_bin>: create_hmaudio_bin failed
+warns a message of GLib-GObject-CRITICAL
+warns a message of GStreamer-CRITICAL
+warns Tee could not be linked to the target.
+bin hmaudio_bin in sink-alone-tee
+  pad hmaudio_uri_test-source_0_peer_sink sink -> test-source.uri_audio_src_0 (ghost of hmaudio_audioconvert0.sink)
+element hmaudio_audioconvert0 audioconvert
+  pad sink sink -> the inside of hmaudio_uri_test-source_0_peer_sink
+  pad src src -> hmaudio_audioresample.sink
+element hmaudio_audioout_queue queue
+  pad sink sink -> hmaudio_audioresample.src
+  pad src src -> hmaudio_tee.sink
+element hmaudio_audioresample audioresample
+  pad sink sink -> hmaudio_audioconvert0.src
+  pad src src -> hmaudio_audioout_queue.sink
+element hmaudio_branch_sink0_queue queue
+  pad sink sink -> nothing
+  pad src src -> nothing
+element hmaudio_tee tee
+  pad sink sink -> hmaudio_audioout_queue.src
+
+case a decoder's second audio pad, its first linked: a file's sound decoded for an RTSP sink
+result TRUE
+says DOT file saved as 'on_audio_decode_pad_added.dot'
+says DOT file saved as 'on_audio_decode_pad_added.dot'
+bin hmaudio_bin in file-rtsp-second-pad
+element hmaudio_audioconvert0 audioconvert
+  pad sink sink -> hmaudio_decoder.src_9
+  pad src src -> hmaudio_audioresample.sink
+element hmaudio_audioout_queue queue
+  pad sink sink -> hmaudio_audioresample.src
+  pad src src -> hmaudio_tee.sink
+element hmaudio_audioresample audioresample
+  pad sink sink -> hmaudio_audioconvert0.src
+  pad src src -> hmaudio_audioout_queue.sink
+element hmaudio_branch_sink0_queue queue
+  set leaky=downstream
+  set max-size-buffers=30
+  set max-size-bytes=0
+  set max-size-time=0
+  pad sink sink -> hmaudio_tee.src_0
+  pad src src -> hmaudio_rtsp_sink0_audioconvert.sink
+element hmaudio_decoder decodebin
+  pad sink sink -> nothing
+  pad src_8 src -> nothing
+  pad src_9 src -> hmaudio_audioconvert0.sink
+element hmaudio_demuxer qtdemux
+  pad sink sink -> hmaudio_filsrc.src
+element hmaudio_filsrc filesrc
+  set location="/no/such/directory/sound.mp4"
+  pad src src -> hmaudio_demuxer.sink
+element hmaudio_rtsp_sink0_audioconvert audioconvert
+  pad sink sink -> hmaudio_branch_sink0_queue.src
+  pad src src -> hmaudio_rtsp_sink0_resample.sink
+element hmaudio_rtsp_sink0_caps capsfilter
+  set caps=audio/x-raw, format=(string)S16BE, layout=(string)interleaved, rate=(int)48000, channels=(int)2
+  pad sink sink -> hmaudio_rtsp_sink0_resample.src
+  pad src src -> hmaudio_rtsp_sink0_l16pay.sink
+element hmaudio_rtsp_sink0_l16pay rtpL16pay
+  set pt=97
+  pad sink sink -> hmaudio_rtsp_sink0_caps.src
+  pad src src -> hmaudio_rtsp_sink0_udpsink.sink
+element hmaudio_rtsp_sink0_resample audioresample
+  pad sink sink -> hmaudio_rtsp_sink0_audioconvert.src
+  pad src src -> hmaudio_rtsp_sink0_caps.sink
+element hmaudio_rtsp_sink0_udpsink udpsink
+  set async=false
+  set clients="127.0.0.1:5401"
+  set host="127.0.0.1"
+  set port=5401
+  set sync=false
+  pad sink sink -> hmaudio_rtsp_sink0_l16pay.src
+element hmaudio_tee tee
+  set allow-not-linked=true
+  pad sink sink -> hmaudio_audioout_queue.src
+  pad src_0 src -> hmaudio_branch_sink0_queue.sink
+

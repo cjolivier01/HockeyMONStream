@@ -132,6 +132,27 @@ void run(const fs::path& root) {
     }
     throw std::runtime_error("Expected rejection: " + expected);
   };
+  // A task that states no reference takes the game's. The game's file can hold the number a YAML 1.1 writer
+  // left of that time; the settings hold the time as it is spelled, and a request that states a number
+  // itself is refused as it was.
+  {
+    YAML::Node rewritten;
+    rewritten["stitching"]["stitch_frame_time"] = YAML::Load("61.028999999999996");
+    require(
+        hm::experiment::settings({}, rewritten).stitch_frame_time == "00:01:01.029",
+        "A task without a reference of its own must take the game's as it is spelled");
+    rewritten["stitching"]["stitch_frame_time"] = YAML::Load("5.5");
+    require(
+        hm::experiment::settings({}, rewritten).stitch_frame_time == "00:00:05.500" &&
+            hm::experiment::settings({{"stitch_frame_time", "00:00:07"}}, rewritten).stitch_frame_time == "00:00:07",
+        "A task's reference must be the game's spelling, or its own");
+    rejected(
+        [&] { (void)hm::experiment::settings({{"stitch_frame_time", "5.5"}}, rewritten); },
+        "Expected HH:MM:SS or HH:MM:SS.mmm");
+    rejected(
+        [&] { (void)hm::experiment::settings({{"player_scan_playback_start", "5.5"}}, rewritten); },
+        "Expected HH:MM:SS or HH:MM:SS.mmm");
+  }
   const auto completed = read_bytes(config_path);
   materialize();
   require(read_bytes(config_path) == completed, "Completed config changed during retained-frame reuse");
