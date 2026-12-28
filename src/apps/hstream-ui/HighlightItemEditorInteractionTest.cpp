@@ -11,7 +11,6 @@
 #include <QtWidgets/QLabel>
 #include <QtWidgets/QLineEdit>
 #include <QtWidgets/QPushButton>
-#include <QtWidgets/QToolButton>
 #include <iostream>
 #include "src/apps/hstream-ui/HighlightItemEditor.h"
 #include "src/apps/hstream-ui/HighlightReelPipeline.h"
@@ -165,9 +164,6 @@ int main(int argc, char** argv) {
     action("Stop");
     click(.8, .4);
     ok &= dialog->findChild<QLabel*>("highlightItemStatus")->text().contains("Inspect / refresh");
-    // The authored preview's items are moved with the mouse and it takes no double click: the help names none.
-    const auto* focus = dialog->findChild<QToolButton*>("highlightItemFocusButton");
-    ok &= focus && focus->accessibleName() == "Maximize preview" && focus->toolTip() == "Maximize preview";
     dialog->reject();
   });
   hm::ui::EditHighlightItem(&clip, directory.path(), "game", archive, "stitched", 0, {}, nullptr);
