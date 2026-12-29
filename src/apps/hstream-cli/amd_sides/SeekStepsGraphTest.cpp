@@ -176,9 +176,11 @@ struct Graph {
   int chapters_at_make = -1;
   // How long a seek's last step waits for a new source that is held back to stand in its hold.
   GstClockTime ready_bound = 30 * GST_SECOND;
-  // The new source's element once a seek has made it, and whether the last step's wait has begun: for a
-  // thread that ends the source's waits while another makes the seek.
+  // The new source's element once a seek has made it, how many sources were made, and whether the last
+  // step's wait has begun: for a thread that ends the source's waits while another makes the seek. A new
+  // element is told by the count: it can stand where the one before it stood.
   std::atomic<GstElement*> made{nullptr};
+  std::atomic<int> makings{0};
   std::atomic<bool> waiting{false};
   // What the bus said since the last seek emptied it: the stream's end, that the start of the element
   // that stands can be asked for, and the first error.
@@ -201,6 +203,7 @@ struct Graph {
       }
       kept = GST_ELEMENT(gst_object_ref_sink(*made));
       this->made.store(kept);
+      makings.fetch_add(1);
       bin->bin = kept;
       bin->streammux = VaStereoSourceElement::Mux(kept);
       bin->num_bins = 2;
@@ -782,26 +785,42 @@ void TestTheWaitForAHeldSource(const Files& files) {
   }
   // The source's waits are ended while the step waits, as the application ends them on the thread that
   // posts any error, and at a stop: the wait ends at once, the step is no failure, the source says no
-  // error of its own, and let go it delivers nothing.
+  // error of its own, and let go it delivers nothing. A reader that is made sooner than this thread looks
+  // leaves no wait to meet: the interruption then finds the source standing in its hold, and what follows
+  // holds all the same. The test says which of the two it met.
   {
     Graph graph(files);
     Expect(graph.Start(0), "the graph plays");
     Expect(graph.Until([&] { return graph.Count(Arrival::kPair) >= 2; }), "pairs of the start arrive");
-    GstElement* const before = graph.made.load();
+    const int before = graph.makings.load();
     Sought sought;
     std::chrono::steady_clock::time_point ended;
+    std::atomic<bool> returned{false};
     std::thread worker([&] {
       sought = graph.Seek(6 * kFrame, /*held=*/true, /*publish=*/false);
       ended = std::chrono::steady_clock::now();
+      returned.store(true);
     });
-    // The new source has been made and the last step's wait has begun.
+    // The new source has been made, and the last step waits for it or has returned with it.
+    bool met = false;
     Expect(
-        graph.Until([&] { return graph.made.load() != before && graph.waiting.load(); }, 10s),
-        "the last step waits for the new source");
+        graph.Until(
+            [&] {
+              if (graph.makings.load() == before)
+                return false;
+              met = graph.waiting.load();
+              return met || returned.load();
+            },
+            10s),
+        "the last step waits for the new source, or has returned with it");
     const auto interrupted = std::chrono::steady_clock::now();
     VaStereoSourceElement::Interrupt(graph.made.load());
     worker.join();
-    const auto took = std::chrono::duration_cast<std::chrono::milliseconds>(ended - interrupted).count();
+    met = met && ended > interrupted;
+    const auto took = met ? std::chrono::duration_cast<std::chrono::milliseconds>(ended - interrupted).count() : 0;
+    std::cout << (met ? "the interruption met the last step's wait"
+                      : "the last step's wait was over before the interruption")
+              << std::endl;
     Expect(sought.failed.empty(), "a wait that the source's interruption ended failed a step: " + sought.failed);
     Expect(took < 2000, "the interruption ends the wait at once: " + std::to_string(took) + " ms");
     Expect(graph.Publish(), "the pipeline plays again");
