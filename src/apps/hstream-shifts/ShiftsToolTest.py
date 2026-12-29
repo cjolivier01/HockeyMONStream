@@ -1658,6 +1658,11 @@ def said_and_progress(stdout):
     return said, progress
 
 
+# How a line that names a video ends where every range begins on the very picture that was asked for: the
+# test's archive has an IDR picture every third of a second, and its shifts begin on whole seconds.
+EARLY = "; its ranges begin 0.000 s early on average and 0.000 s at most"
+
+
 def video_name(player, version=1, route="program_4k-3", form=""):
     return f"game-a-shifts-home-{player}-{route}{form}-v{version}.mp4"
 
@@ -1682,7 +1687,9 @@ def videos(games, maker):
         "00:00:23.000 of the video, imported\n"), result.stdout
     start = f"home:17: would write {first}: 00:00:30.000 of video in 2 ranges, "
     assert len(lines) == 5 and lines[4].startswith(start) and lines[4].endswith(" bytes are free\n"), result.stdout
-    planned_bytes, free_bytes = (int(word) for word in lines[4][len(start):].replace(" bytes;", "").split()[:2])
+    planned_bytes, early, free_bytes = lines[4][len(start):-len(" bytes are free\n")].split("; ")
+    assert planned_bytes.endswith(" bytes") and early == EARLY[2:], lines[4]
+    planned_bytes, free_bytes = int(planned_bytes[:-len(" bytes")]), int(free_bytes)
     assert free_bytes > planned_bytes > 100000, lines[4]
     assert tree(game) == before, "a dry run writes nothing"
 
@@ -1692,7 +1699,7 @@ def videos(games, maker):
     assert result.returncode == DONE and result.stderr == "", result
     said, progress = said_and_progress(result.stdout)
     assert said == (INTRODUCED + "home:17: 2 of 3 shifts: 1 left out as uncertain\n"
-                    f"home:17: wrote {first}: 00:00:30.000 of video in 2 ranges, {planned_bytes} bytes\n"), said
+                    f"home:17: wrote {first}: 00:00:30.000 of video in 2 ranges, {planned_bytes} bytes{EARLY}\n"), said
     assert progress and progress[-1] == ("home:17", planned_bytes, planned_bytes), progress
     assert all(player == "home:17" and done <= total == planned_bytes for player, done, total in progress), progress
     assert first.stat().st_size == planned_bytes, "the video is as large as the plan said"
@@ -1744,7 +1751,7 @@ def videos(games, maker):
     said, progress = said_and_progress(result.stdout)
     size = four.stat().st_size
     assert said == (INTRODUCED + "home:4: 1 of 1 shift\n"
-                    f"home:4: wrote {four}: 00:00:26.000 of video in 1 range, {size} bytes\n"
+                    f"home:4: wrote {four}: 00:00:26.000 of video in 1 range, {size} bytes{EARLY}\n"
                     "home:17: 2 of 3 shifts: 1 left out as uncertain\n"
                     f"home:17: current: {first}\n"
                     "home:22 has no shift to cut: of 1 shift, 1 left out as uncertain, which --include-uncertain "
@@ -1759,7 +1766,7 @@ def videos(games, maker):
     assert result.returncode == DONE and nine.is_file(), result
     assert said_and_progress(result.stdout)[0] == (
         INTRODUCED + "away:9: 1 of 1 shift\n"
-        f"away:9: wrote {nine}: 00:00:53.000 of video in 1 range, {nine.stat().st_size} bytes\n"), result.stdout
+        f"away:9: wrote {nine}: 00:00:53.000 of video in 1 range, {nine.stat().st_size} bytes{EARLY}\n"), result.stdout
 
     # Several players are named with --player once each. One the list does not hold is said, the others are
     # still cut, and the status says that something was missing.
@@ -1793,7 +1800,8 @@ def video_choices(games, maker):
     assert result.returncode == DONE and result.stderr == "", result
     assert said_and_progress(result.stdout)[0] == (
         INTRODUCED + "home:17: 1 of 3 shifts: 2 in the player's video\n"
-        f"home:17: wrote {review}: 00:00:13.000 of video in 1 range, {review.stat().st_size} bytes\n"), result.stdout
+        f"home:17: wrote {review}: 00:00:13.000 of video in 1 range, {review.stat().st_size} bytes"
+        f"{EARLY}\n"), result.stdout
     assert first_chapter(review) == (0, "Shift 2 of 3 \u00b7 00:00:37 \u00b7 0.40"), first_chapter(review)
     assert json.loads((shifts / (review.name + ".hstream-shift-video.json")).read_text())["form"] == "review"
     # --include-uncertain: all three, which lie so close that they are one range; it is the next version of the
@@ -1803,7 +1811,8 @@ def video_choices(games, maker):
     assert result.returncode == DONE and result.stderr == "", result
     assert said_and_progress(result.stdout)[0] == (
         INTRODUCED + "home:17: 3 of 3 shifts\n"
-        f"home:17: wrote {second}: 00:00:53.000 of video in 1 range, {second.stat().st_size} bytes\n"), result.stdout
+        f"home:17: wrote {second}: 00:00:53.000 of video in 1 range, {second.stat().st_size} bytes"
+        f"{EARLY}\n"), result.stdout
     assert (shifts / video_name(17)).is_file(), "the first version stays"
 
     # A person's statement: the first shift is not his. The video that follows does not hold it, and its
@@ -1820,7 +1829,8 @@ def video_choices(games, maker):
     assert result.returncode == DONE and result.stderr == trust, result
     assert said_and_progress(result.stdout)[0] == (
         INTRODUCED + "home:17: 1 of 3 shifts: 1 left out as uncertain, 1 dropped\n"
-        f"home:17: wrote {third}: 00:00:07.000 of video in 1 range, {third.stat().st_size} bytes\n"), result.stdout
+        f"home:17: wrote {third}: 00:00:07.000 of video in 1 range, {third.stat().st_size} bytes"
+        f"{EARLY}\n"), result.stdout
     sidecar = json.loads((shifts / (third.name + ".hstream-shift-video.json")).read_text())
     assert sidecar["corrections_revision"] == 1 and sidecar["ranges"] == [
         {"start_ms": 353000, "end_ms": 360000, "at_ms": 0}], sidecar
@@ -1849,7 +1859,8 @@ def video_choices(games, maker):
     assert said_and_progress(result.stdout)[0] == (
         f"list imported-first, archive {stitched}, which begins at 00:05:00.000 of the game (sidecar)\n"
         "home:4: 1 of 1 shift\n"
-        f"home:4: wrote {shifts / name}: 00:00:26.000 of video in 1 range, {(shifts / name).stat().st_size} bytes\n")
+        f"home:4: wrote {shifts / name}: 00:00:26.000 of video in 1 range, {(shifts / name).stat().st_size} bytes"
+        f"{EARLY}\n")
     result = games.run("video", game, "--player", "home:4", "--dry-run",
                        config=games.config(shift_baseline(changed=(("video", "routes"), "[stitched, program_4k]"))))
     assert result.returncode == DONE and f"home:4: current: {shifts / name}: " in result.stdout, result
@@ -1877,9 +1888,25 @@ def video_choices(games, maker):
     assert said_and_progress(result.stdout)[0] == (
         f"list imported-first, archive {other}, which begins at 00:04:50.000 of the game (sidecar)\n"
         "home:4: 1 of 1 shift\n"
-        f"home:4: wrote {shifts / name}: 00:00:26.000 of video in 1 range, {(shifts / name).stat().st_size} bytes\n")
+        f"home:4: wrote {shifts / name}: 00:00:26.000 of video in 1 range, {(shifts / name).stat().st_size} bytes"
+        f"{EARLY}\n")
     assert json.loads((shifts / (name + ".hstream-shift-video.json")).read_text())["ranges"] == [
         {"start_ms": 309000, "end_ms": 335000, "at_ms": 0}]
+
+    # A range begins on the IDR picture before what was asked, and the line that names a video says by how much:
+    # here an IDR picture every third of a second, and ranges asked from 7.15 s and from 49.3 s.
+    result = games.run("import", game, "--name", "odd",
+                       games.file("odd.csv", "side,number,start,end\nhome,17,10.15,20\nhome,17,52.3,58\n"),
+                       "--format", "table", "--clock", "archive", "--archive", ARCHIVE)
+    assert result.returncode == DONE, result
+    result = games.run("video", game, "--shifts", "imported-odd", "--player", "home:17", "--dry-run")
+    assert result.returncode == DONE and result.stderr == "", result
+    assert ("  shift 1: on the ice 00:05:10.150 to 00:05:20.000, shown from 00:05:07.150 for 00:00:17.850, at "
+            "00:00:00.150 of the video, imported\n"
+            "  shift 2: on the ice 00:05:52.300 to 00:05:58.000, shown from 00:05:49.300 for 00:00:10.700, at "
+            "00:00:18.300 of the video, imported\n") in result.stdout, result.stdout
+    assert (" 00:00:29.000 of video in 2 ranges, " in result.stdout and
+            " bytes; its ranges begin 0.225 s early on average and 0.300 s at most; " in result.stdout), result.stdout
 
     # A list that carries play: a stay is trimmed to the play, and --no-trim cuts it as it stands.
     game = games.new()
@@ -1903,7 +1930,8 @@ def video_choices(games, maker):
     assert result.returncode == DONE and result.stderr == "", result
     assert said_and_progress(result.stdout)[0] == (
         introduced + "home:17: 1 of 1 shift\n"
-        f"home:17: wrote {trimmed}: 00:00:21.000 of video in 1 range, {trimmed.stat().st_size} bytes\n"), result.stdout
+        f"home:17: wrote {trimmed}: 00:00:21.000 of video in 1 range, {trimmed.stat().st_size} bytes"
+        f"{EARLY}\n"), result.stdout
     assert first_chapter(trimmed) == (0, "Shift 1 of 1 \u00b7 Period 1"), first_chapter(trimmed)
     assert json.loads((shifts / (trimmed.name + ".hstream-shift-video.json")).read_text())["clips"] == [
         {"shift": 1, "id": "shift:home:17:308", "period": 1, "stay_ms": [308000, 331000], "range": 0, "at_ms": 0,
@@ -1913,7 +1941,7 @@ def video_choices(games, maker):
     assert result.returncode == DONE and result.stderr == "", result
     assert said_and_progress(result.stdout)[0] == (
         introduced + "home:17: 1 of 1 shift\n"
-        f"home:17: wrote {untrimmed}: 00:00:31.000 of video in 1 range, {untrimmed.stat().st_size} bytes\n")
+        f"home:17: wrote {untrimmed}: 00:00:31.000 of video in 1 range, {untrimmed.stat().st_size} bytes{EARLY}\n")
     result = games.run("video", game, "--team", "away")
     assert result.returncode == MISSING and result.stdout == introduced, result
     assert result.stderr == "hstream-shifts video: the list imported-detected holds no shift of a away player\n"

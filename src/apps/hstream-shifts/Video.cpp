@@ -61,10 +61,25 @@ std::string Held(const shifts::PlayerVideoPlan& plan, shifts::Inclusion inclusio
   return why.empty() ? text : text + ": " + why;
 }
 
-// What a video is: its length, its ranges and its bytes.
+// A length in seconds and milliseconds: 2.070.
+std::string Seconds(int64_t ms) {
+  return std::to_string(ms / 1000) + "." + std::to_string(1000 + ms % 1000).substr(1);
+}
+
+// What a video is: its length, its ranges, its bytes, and how early its ranges begin. A cut begins on the IDR
+// picture before what was asked, so a video of an archive whose IDR pictures are far apart is longer than its
+// clips, and this is where a person sees it.
 std::string Size(const shifts::PlayerVideoPlan& plan) {
+  int64_t early = 0, most = 0;
+  for (size_t i = 0; i < plan.asked.size(); ++i) {
+    const int64_t by = std::max<int64_t>(0, plan.asked[i].start_ms - plan.sidecar.ranges[i].start_ms);
+    early += by;
+    most = std::max(most, by);
+  }
   return shifts::FormatTime(plan.sidecar.duration_ms) + " of video in " +
-      Count(plan.sidecar.ranges.size(), "range", "ranges") + ", " + std::to_string(plan.splice.bytes) + " bytes";
+      Count(plan.sidecar.ranges.size(), "range", "ranges") + ", " + std::to_string(plan.splice.bytes) +
+      " bytes; its ranges begin " + Seconds(early / static_cast<int64_t>(plan.asked.size())) +
+      " s early on average and " + Seconds(most) + " s at most";
 }
 } // namespace
 
