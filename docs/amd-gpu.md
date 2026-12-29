@@ -1327,10 +1327,10 @@ separates the two runners item by item.
 | Crop and preview | Shared HIP crop into VA output; native-window EGL Program preview with tracked-player boxes | Source/Stitched channels, the Play and Rink diagnostics and the preview mini-map, which the streaming CLI shows |
 | Desktop, jobs and publication | Saved Program playback and managed Program, 4K and mobile archives | Additional live controls, which the streaming CLI takes; exported job launch and highlight export |
 
-`make perf-rocm` builds the optimized AMD `hstream-cli`, `hstream-ui`, and
-`hstream-experiment-task` after preparing the private patched GStreamer VA
-runtime and the private MIGraphX core. Run the AMD qualification Make targets
-in the Build and test section
+`make perf-rocm` builds the optimized AMD `hstream-cli`, `hstream-ui`,
+`hstream-experiment-task` and `hstream-shifts` after preparing the private
+patched GStreamer VA runtime and the private MIGraphX core. Run the AMD
+qualification Make targets in the Build and test section
 to exercise the kernels, video, inference, and tracking paths.
 
 ### Which backend a target belongs to
@@ -4176,6 +4176,17 @@ shows the checkbox. A launch that plans, with historical tracks selected and
 the box checked, ends with that refusal; with another source the box's state
 goes as off and the launch is admitted.
 See `docs/look-ahead-camera.md`.
+
+### Shift videos on AMD
+
+`hstream-shifts` uses no GPU and is the same program in a ROCm build. No
+package is made for ROCm, so `make perf-rocm` builds it and an AMD host runs
+`bazel-bin/src/apps/hstream-shifts/hstream-shifts` of that build. One thing
+differs for an archive an AMD run wrote: its key pictures are
+`runtime.amd.output.keyframe_interval` apart, 60 frames in the baseline, so a
+range cut from it begins up to a second before the wanted start, where a
+range of an NVIDIA run's HEVC archive begins up to half a second before it.
+See `docs/shift-videos.md`.
 
 ### Scoreboard selection on AMD
 

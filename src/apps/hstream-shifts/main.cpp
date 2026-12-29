@@ -1,0 +1,157 @@
+// hstream-shifts: cuts and, with later commands, finds and corrects the shifts of a game's players.
+// docs/shift-videos.md describes what a person does with it.
+#include <poll.h>
+#include <unistd.h>
+
+#include <cerrno>
+#include <csignal>
+#include <exception>
+#include <iostream>
+#include <string>
+#include <vector>
+
+#include "src/apps/hstream-shifts/Commands.h"
+
+namespace hm::shifts_tool {
+namespace {
+struct Command {
+  const char* name;
+  const char* synopsis;
+  const char* summary;
+  int (*run)(const std::vector<std::string>& arguments);
+};
+const Command kCommands[] = {
+    {"cut",
+     "cut SOURCE.mp4 OUT.mp4 RANGES.txt [--idr-only] [--no-end-of-sequence]",
+     "Copies the time ranges RANGES.txt lists out of SOURCE.mp4 into the new file OUT.mp4, without decoding.",
+     Cut},
+};
+
+volatile sig_atomic_t stop_signal = 0;
+bool follow_stdin = false;
+bool input_stopped = false;
+
+void Stop(int signal) {
+  stop_signal = signal;
+}
+
+// Reads what standard input holds now. A stop is a whole line `q` or `quit`, or the end of the input:
+// whoever started the command went away.
+void ReadInput() {
+  static std::string line;
+  while (!input_stopped) {
+    struct pollfd input {
+      STDIN_FILENO, POLLIN, 0
+    };
+    if (::poll(&input, 1, 0) <= 0 || input.revents == 0)
+      return;
+    char buffer[4096];
+    const auto count = ::read(STDIN_FILENO, buffer, sizeof(buffer));
+    if (count < 0 && (errno == EINTR || errno == EAGAIN))
+      return;
+    if (count <= 0) {
+      input_stopped = true;
+      return;
+    }
+    for (int i = 0; i < count; ++i) {
+      if (buffer[i] != '\n') {
+        // No command is longer than this; a longer line only has to stay unequal to one.
+        if (line.size() < 8)
+          line.push_back(buffer[i]);
+        continue;
+      }
+      if (!line.empty() && line.back() == '\r')
+        line.pop_back();
+      input_stopped |= line == "q" || line == "quit";
+      line.clear();
+    }
+  }
+}
+
+void PrintUsage(std::ostream& out) {
+  out << "Usage: hstream-shifts COMMAND ... [--follow-stdin]\n";
+  for (const Command& command : kCommands)
+    out << "  hstream-shifts " << command.synopsis << "\n      " << command.summary << "\n";
+  out << "A command stops on SIGINT and SIGTERM. With --follow-stdin it also stops on a line `q` or `quit`\n"
+         "and at the end of its standard input. docs/shift-videos.md has the details and the exit statuses.\n";
+}
+} // namespace
+
+bool StopRequested() {
+  if (follow_stdin && stop_signal == 0)
+    ReadInput();
+  return stop_signal != 0 || input_stopped;
+}
+
+int ExitStatusOf(const absl::Status& status) {
+  switch (status.code()) {
+    case absl::StatusCode::kOk:
+      return kDone;
+    case absl::StatusCode::kCancelled:
+      return kStopped;
+    case absl::StatusCode::kNotFound:
+      return kMissing;
+    case absl::StatusCode::kInvalidArgument:
+    case absl::StatusCode::kFailedPrecondition:
+    case absl::StatusCode::kAlreadyExists:
+      return kRefused;
+    default:
+      return kFailed;
+  }
+}
+} // namespace hm::shifts_tool
+
+int main(int argc, char** argv) {
+  using namespace hm::shifts_tool;
+  const std::vector<std::string> words(argv + 1, argv + argc);
+  if (words.empty()) {
+    PrintUsage(std::cerr);
+    return kUsage;
+  }
+  if (words[0] == "--help" || words[0] == "-h") {
+    PrintUsage(std::cout);
+    return kDone;
+  }
+  const Command* command = nullptr;
+  for (const Command& known : kCommands)
+    if (words[0] == known.name)
+      command = &known;
+  if (!command) {
+    std::cerr << "hstream-shifts: unknown command\n";
+    PrintUsage(std::cerr);
+    return kUsage;
+  }
+  // What every command takes is read here; the rest is the command's. After `--` every word is a file.
+  std::vector<std::string> arguments;
+  bool options = true;
+  for (size_t i = 1; i < words.size(); ++i) {
+    if (options && (words[i] == "--help" || words[i] == "-h")) {
+      std::cout << "Usage: hstream-shifts " << command->synopsis << " [--follow-stdin]\n" << command->summary << "\n";
+      return kDone;
+    }
+    if (options && words[i] == "--follow-stdin") {
+      follow_stdin = true;
+      continue;
+    }
+    options = options && words[i] != "--";
+    arguments.push_back(words[i]);
+  }
+  // No SA_RESTART: a read that waits, as for ranges from a pipe, ends with the signal.
+  struct sigaction action {};
+  action.sa_handler = Stop;
+  sigemptyset(&action.sa_mask);
+  sigaction(SIGINT, &action, nullptr);
+  sigaction(SIGTERM, &action, nullptr);
+  // Whoever reads this command's output may go away; the command's result is its file and its status.
+  std::signal(SIGPIPE, SIG_IGN);
+  try {
+    return command->run(arguments);
+  } catch (const UsageError& error) {
+    std::cerr << "hstream-shifts " << command->name << ": " << error.message << "\nUsage: hstream-shifts "
+              << command->synopsis << " [--follow-stdin]\n";
+    return kUsage;
+  } catch (const std::exception& error) {
+    std::cerr << "hstream-shifts " << command->name << ": " << error.what() << "\n";
+    return kFailed;
+  }
+}

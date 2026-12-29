@@ -1,0 +1,37 @@
+load("@rules_cc//cc:defs.bzl", "cc_binary")
+load("@rules_python//python:defs.bzl", "py_test")
+
+# The command-line tool for shift videos. It uses neither Qt nor a GPU, so it builds for both GPU
+# backends and in the plain Jetson build. One source a command; main.cpp names them.
+cc_binary(
+    name = "hstream-shifts",
+    srcs = [
+        "Commands.h",
+        "Cut.cpp",
+        "main.cpp",
+    ],
+    visibility = ["//visibility:public"],
+    deps = [
+        "//src/libs/media:mp4_splice",
+        "//src/libs/program:file_output",
+        "@com_google_absl//absl/status",
+        "@com_google_absl//absl/status:statusor",
+    ],
+)
+
+# The built tool on MP4s written by hand, so on every host: a cut end to end, each exit status the
+# command can give, and what stops it.
+py_test(
+    name = "shifts_tool_test",
+    size = "small",
+    srcs = ["ShiftsToolTest.py"],
+    args = [
+        "$(location :hstream-shifts)",
+        "$(location //src/libs/media:synthetic_mp4_file)",
+    ],
+    data = [
+        ":hstream-shifts",
+        "//src/libs/media:synthetic_mp4_file",
+    ],
+    main = "ShiftsToolTest.py",
+)

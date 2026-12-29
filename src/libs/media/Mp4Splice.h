@@ -1,0 +1,152 @@
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
+#include <functional>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "absl/status/status.h"
+#include "absl/status/statusor.h"
+
+// Cuts ranges out of one MP4 into a new MP4 without decoding: the samples are copied as they are and only
+// the index is written anew. See docs/shift-videos.md for what a cut file is and what the splice refuses.
+namespace hm::media {
+
+// One track's sample table, as the file states it. Times are in ticks of `timescale`.
+struct Mp4SampleTable {
+  uint32_t timescale = 0;
+  std::vector<uint64_t> offset; // where each sample lies in the file
+  std::vector<uint32_t> size; // its bytes
+  std::vector<uint32_t> duration; // how long it lasts in decode order
+  // Presentation time less decode time, a sample. Empty where the track states none.
+  std::vector<int32_t> composition_offset;
+  // One entry more than there are samples: when each sample is decoded, and when the last one ends.
+  std::vector<uint64_t> decode_time;
+  // The samples a decoder can start on, ascending. Empty with `every_sample_syncs`, which a track
+  // without such a table means.
+  std::vector<uint32_t> sync;
+  bool every_sample_syncs = false;
+  // The media time that lies at zero of the movie's timeline: the edit's media time, less the length of
+  // an empty edit before it.
+  int64_t timeline_origin = 0;
+  // The sample description box (stsd), byte for byte.
+  std::string sample_description;
+  // The track's other boxes that a cut file keeps: tkhd, mdhd, hdlr, and what its media information
+  // box holds beside the sample table.
+  std::string track_header, media_header, handler, media_information;
+
+  size_t samples() const {
+    return size.size();
+  }
+  // When a sample is presented, in ticks of the media.
+  int64_t presentation(size_t sample) const {
+    return static_cast<int64_t>(decode_time[sample]) + (composition_offset.empty() ? 0 : composition_offset[sample]);
+  }
+  // The same as a position on the movie's timeline, in nanoseconds, rounded down.
+  int64_t presentation_ns(size_t sample) const;
+  // Whether a decoder can start on the sample, by the track's table.
+  bool syncs(size_t sample) const;
+};
+
+struct Mp4Index {
+  enum class Codec { kH264, kHevc };
+  uint64_t file_size = 0;
+  uint32_t movie_timescale = 0;
+  Codec codec = Codec::kH264;
+  int width = 0, height = 0;
+  // The payload of the description's avcC or hvcC box: what a decoder takes as its extradata.
+  std::string codec_configuration;
+  // The bytes of the length that stands before each NAL unit of a video sample.
+  int nal_length_size = 4;
+  Mp4SampleTable video;
+  std::optional<Mp4SampleTable> audio;
+  // Tracks that are neither the video nor the sound. A cut file does not hold them.
+  int other_tracks = 0;
+  // The file's ftyp and mvhd boxes.
+  std::string file_type, movie_header;
+};
+
+// Reads the index of an MP4: its movie box and nothing of its media. Refuses by name, with
+// FailedPrecondition, a file that is whole and that the splice does not take: a fragmented file, a
+// file with no video track or with two, video that is neither HEVC nor H.264, a second sound track,
+// sound that is not AAC, pictures presented in another order than they are decoded, a track with
+// more than one sample description or more than one edit, and a video description without its
+// parameter sets. A file that is not there is NotFound; one that is not what its boxes say is DataLoss.
+absl::StatusOr<Mp4Index> ReadMp4Index(const std::filesystem::path& source);
+
+// Positions on the source's timeline, in nanoseconds. The end is not part of the range.
+struct SpliceRange {
+  int64_t start_ns = 0, end_ns = 0;
+};
+// A chapter of the cut file. It is placed where the picture at `source_ns` lands. The chapters are
+// written as a Nero chapter list, which counts them, and the bytes of each title, in one byte.
+inline constexpr size_t kMaximumSpliceChapters = 255, kMaximumSpliceChapterTitleBytes = 255;
+struct SpliceChapter {
+  int64_t source_ns = 0;
+  std::string title;
+};
+struct SpliceOptions {
+  // Close each HEVC range with an end-of-sequence NAL unit, which is what the codec asks for before
+  // a picture that follows a cut. H.264 ranges take none.
+  bool end_of_sequence = true;
+  // Start HEVC ranges on IDR pictures alone. H.264 ranges always start on one.
+  bool idr_only = false;
+  std::vector<SpliceChapter> chapters;
+};
+// What a splice will write. It exists before a byte is written.
+struct SplicePlan {
+  // What is copied of the source for each wanted range, in the order asked: from the picture a decoder
+  // can start on, at or before the wanted start, to the end of the last picture that begins before
+  // the wanted end.
+  std::vector<SpliceRange> ranges;
+  // Where each range begins in the cut file.
+  std::vector<int64_t> range_at_ns;
+  // The cut file's size.
+  uint64_t bytes = 0;
+  // Its length: the sum of its pictures' durations. And its sound's, 0 without sound.
+  int64_t duration_ns = 0, audio_duration_ns = 0;
+  // The samples of each range. The sound's are whole frames chosen so that the sound's running length
+  // stays within half a frame of the video's after every range.
+  struct Piece {
+    int64_t video_first = 0, video_count = 0;
+    int64_t audio_first = 0, audio_count = 0;
+    // An end-of-sequence NAL unit follows the range's last picture.
+    bool end_of_sequence = false;
+  };
+  std::vector<Piece> pieces;
+  // The chapters where they land, in the cut file's time, ascending.
+  struct Chapter {
+    int64_t at_ns = 0;
+    std::string title;
+  };
+  std::vector<Chapter> chapters;
+};
+
+// Plans a splice. It reads the first bytes of the samples a range could start on, where the codec
+// makes that a question (H.264, and HEVC with `idr_only`), and the last bytes of each HEVC range, so
+// it takes the source beside its index. InvalidArgument names a range that holds no picture, is
+// empty or reversed, and a chapter that lies in no range; FailedPrecondition a range with no picture
+// to start on.
+absl::StatusOr<SplicePlan> PlanMp4Splice(
+    const std::filesystem::path& source,
+    const Mp4Index& index,
+    const std::vector<SpliceRange>& wanted,
+    const SpliceOptions& options);
+
+// Writes the planned file to `output_fd` in one pass: the file type box, the new movie box, then the
+// media. The descriptor is written from its start and is neither synchronized nor closed. `cancelled`
+// is asked before every read of the source; once it answers true the call returns Cancelled and what
+// was written is the caller's to discard. `written`, where given, is told the bytes written so far
+// after every write.
+absl::Status SpliceMp4(
+    const std::filesystem::path& source,
+    const Mp4Index& index,
+    const SplicePlan& plan,
+    int output_fd,
+    const std::function<bool()>& cancelled,
+    const std::function<void(uint64_t)>& written = {});
+
+} // namespace hm::media

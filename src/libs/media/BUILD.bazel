@@ -53,6 +53,41 @@ cc_library(
     deps = ["@com_google_absl//absl/status:status"],
 )
 
+# Cuts ranges out of a published MP4 without decoding: the sample tables are read and written here, and
+# no media library is linked. The test decodes what was cut with libavcodec.
+cc_library(
+    name = "mp4_splice",
+    srcs = ["Mp4Splice.cpp"],
+    hdrs = ["Mp4Splice.h"],
+    include_prefix = "hstream/src/libs/media",
+    deps = ["@com_google_absl//absl/status:status", "@com_google_absl//absl/status:statusor"],
+)
+
+# An MP4 a test writes by hand, sample tables and all, with samples no encoder made: for a host
+# whose ffmpeg cannot encode, and for tests that want to know every byte.
+cc_library(
+    name = "synthetic_mp4",
+    testonly = True,
+    hdrs = ["SyntheticMp4.h"],
+    include_prefix = "hstream/src/libs/media",
+)
+
+# The same file for a test that is a script.
+cc_binary(
+    name = "synthetic_mp4_file",
+    testonly = True,
+    srcs = ["SyntheticMp4Main.cpp"],
+    deps = [":synthetic_mp4"],
+)
+
+cc_test(
+    name = "mp4_splice_test",
+    size = "small",
+    srcs = ["Mp4SpliceTest.cpp"],
+    linkopts = ["-L/usr/local/lib", "-lavformat", "-lavcodec", "-lavutil"],
+    deps = [":mp4_splice", ":synthetic_mp4", ":test_mp4"],
+)
+
 cc_library(
     name = "audio_playlist",
     srcs = ["AudioPlaylist.cpp"],
