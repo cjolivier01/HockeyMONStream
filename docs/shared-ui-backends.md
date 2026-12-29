@@ -101,8 +101,10 @@ producer requirements and includes negotiated device lead for both sinks.
 `runtime.local_playback` supplies required device requests, queue/history bounds,
 preview retention, mapping deadline and pause-quiescence deadline. Device lead
 that cannot fit retained video buffers, unknown source durations and missing
-epoch mappings fail explicitly. Preview queues retain scaled images after
-conversion within the existing image budget.
+epoch mappings fail explicitly. Program's and Stitched's preview queues retain
+scaled images after conversion within the existing image budget; a camera
+view's queue stands before its conversion and retains decoded camera frames
+(below).
 
 Every paced video sink shows a late picture late and asks no element before it
 to skip one: `max-lateness=-1` and `qos=false`, on the NVIDIA render
@@ -118,12 +120,60 @@ is the mapping itself: `history_frames` video intervals, and
 run fails by name. A paced preview therefore holds its run to what it can
 draw. That much is the mapping as `common/PacedPlayback` has it for both
 backends. The pictures were counted on two Radeons that are slower than the
-recording, on a device nobody listened to; no NVIDIA run was slower than its
-recording. A sound device that keeps no time, ALSA's null device for one, runs
-the clock ahead of every picture, and both backends then show each picture as
-it comes: the run plays at the pace of its processing. That was seen in the
-three paced AMD previews and in one NVIDIA run, of the calibration-only
-Stitched playback.
+recording, on a device nobody listened to; no NVIDIA run's processing was
+slower than its recording. A sound device that keeps no time, ALSA's null
+device for one, runs the clock ahead of every picture, and both backends then
+show each picture as it comes: the run plays at the pace of its processing.
+That was seen in the three paced AMD previews and in one NVIDIA run, of the
+calibration-only Stitched playback.
+
+An NVIDIA camera view held its run below the recording's rate without being
+slow, and that is why its queue holds `preview_frames` decoded frames. Its
+branch leaves the graph at the camera's own tee, behind the decoder and the
+barrier that pairs the two cameras and before the Program path, and it does
+not leak at normal speed. So it holds its decoder back: the cameras are paired
+as far ahead of the picture being drawn as the branch has room, for its sink's
+picture, its queue's frames and one more that the tee waits with, and no
+further. The source lets audio out only up to the newest pair
+(`gate_uri_playlist_audio_buffer`), and the mapping gives a picture its time
+once the audio through the picture's end has been admitted. An AAC packet is
+21.3 ms and a picture of a 59.94 recording 16.7 ms: for 21.8 % of the pictures
+the packet that reaches the picture's end reaches past the next picture too,
+and leaves the source only with the pair two ahead. Behind a queue of one
+frame that pair formed when the picture before had been drawn, and the picture
+was shown a device lead and the audio's way to the monitor after it, not a
+frame time after it: 21.4 ms with the bundled lead of 20.8 ms. A Program run
+then played at 0.94 of a 59.94 recording while a camera view was shown, 56.4
+frames a second by its own line, on two NVIDIA hosts and with both detector
+precisions, and at 1.00 with Program or Stitched shown. With a lead of 10.4 ms
+it kept time, and with one of 29.2 ms it played at 0.85. The mapping's log
+(`GST_DEBUG=paced-playback:6`) had the offset grow at every one of those
+pictures, by the lead and 0.6 ms less one frame time, and at one other, named
+below. With `preview_frames` frames queued the pair two ahead forms a frame
+time earlier. The same run then played at 1.00 with a camera view shown, 60.0
+frames a second by its own line, with both precisions, and at the lead of
+29.2 ms too; in its log the pictures are at the Program output before their
+audio as before, and the offset no longer grows at those pictures.
+
+A camera view keeps the recording's rate while the lead, one draw and the
+audio's way to the monitor fit in `preview_frames` frame times, 33.4 ms at
+59.94 with the bundled two; the draw and the audio's way are 0.6 ms together
+on a window the GPU draws. A lead above `preview_frames` frame times fails the
+run by name, as for every paced sink, so what is left is a lead within that
+0.6 ms of the bound. The queued frames are the decoder's own surfaces, outside
+the preview's image budget. Nothing is allocated for them: while a camera view
+is shown the queue keeps one more surface of that camera's decoder out of its
+pool. With no spare surface in either decoder (`num-extra-surfaces: 0`, as the
+low-memory profile sets it, 192 MiB less for two 7680x4320 cameras) the run
+kept its rate all the same. One stall is not this queue's and is still there:
+two frame times, once, at the first picture the Program path is given late
+when a camera view is switched to. Not measured: a physical display, a sound
+card, the Jetson, and a 29.97 recording, where a packet is shorter than a
+picture, the pair one ahead is enough and a frame time is 33.4 ms. On AMD a
+Stitched or camera preview is not paced and waits for no surface
+(`docs/amd-gpu.md`), so it has no queue of this kind. The browser's camera
+view takes the same tee through a queue that leaks and waits for no clock: it
+never held a run.
 
 PCM admission retains one actual video interval plus the configured
 `audio_queue_buffers`/`audio_queue_bytes` headroom. Both finite queue limits derive
