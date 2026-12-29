@@ -73,6 +73,10 @@ pipeline:
   hm::pipeline_internal::configure_stitching_benchmark_pipeline(repeated);
   repeated["sink0"]["sync"] = 1;
   repeated["sink5"]["enable"] = 1;
+  repeated["hmstitcher"]["configure_only"] = 1;
+  repeated["hmstitcher"]["one-pass-mode"] = 1;
+  repeated["hmstitcher"]["private-properties"] =
+      YAML::Load("{configure-only: 1, one_pass_mode: 1, compact-workspace: 1}");
   hm::pipeline_internal::configure_stitching_benchmark_pipeline(repeated);
   ok &= expect(
       enabled_sections(repeated) == std::set<std::string>({"source0", "source1", "source2", "hmstitcher", "sink0"}) &&
@@ -80,6 +84,14 @@ pipeline:
           repeated["hmstitcher"]["show"].as<int>() == 0 && repeated["tests"]["file-loop"].as<int>() == 0 &&
           repeated["tests"]["pipeline-recreate-sec"].as<int>() == 0,
       "the repeated pair must reach only the stitcher and an unpaced fake sink");
+
+  const auto stitcher = repeated["hmstitcher"];
+  const auto properties = stitcher["private-properties"];
+  ok &= expect(
+      !stitcher["configure_only"] && stitcher["configure-only"].as<int>() == 0 &&
+          stitcher["one-pass-mode"].as<int>() == 0 && !properties["configure-only"] && !properties["one_pass_mode"] &&
+          properties["compact-workspace"].as<int>() == 1,
+      "saved private settings cannot put the repeated pair through a calibration solve");
 
   YAML::Node pipeline = config["pipeline"];
   configure_detection_benchmark_pipeline(pipeline);

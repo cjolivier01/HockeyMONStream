@@ -1270,8 +1270,10 @@ def measure(args, out, argv, env, result, calibration, console, validate, on_lin
     try:
         telemetry.start()
         with (out / "stdout.log").open("w") as log, (out / "events.jsonl").open("w") as events:
-            process = subprocess.Popen(argv, cwd=args.runner.parent, env=run_env, stdout=subprocess.PIPE,
-                                       stderr=subprocess.STDOUT, start_new_session=True)
+            # The CLI treats single letters on stdin as playback controls. A piped shell script
+            # must not pause the timed graph or have its next command consumed by the player.
+            process = subprocess.Popen(argv, cwd=args.runner.parent, env=run_env, stdin=subprocess.DEVNULL,
+                                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
             with selectors.DefaultSelector() as selector:
                 selector.register(process.stdout, selectors.EVENT_READ)
                 pending = b""

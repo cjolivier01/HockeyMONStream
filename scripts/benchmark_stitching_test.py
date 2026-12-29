@@ -35,6 +35,7 @@ assert os.environ["HSTREAM_JOB_MANAGED_RUNTIME"] == "1"
 repeat = "--benchmark-stitching-only" in args
 assert ("--stitching-calibration-only" in args) != repeat and "--time-limit=86400" in args, args
 if repeat:
+    assert os.path.samefile("/proc/self/fd/0", os.devnull)
     stopped = False
     def stop(*_):
         global stopped

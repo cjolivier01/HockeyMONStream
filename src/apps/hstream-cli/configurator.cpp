@@ -6478,19 +6478,13 @@ absl::Status Configurator::gather_stitching_videos(
     std::vector<std::string>& left_files,
     std::vector<std::string>& right_files,
     YAML::Node& offsets) {
+  std::function<absl::Status()> persist;
+  if (!require_saved_stitching_)
+    persist = [&] { return save_private_config(private_config_, active_stitching_invalidation_id_); };
   return stitching::GatherCalibrationPlaylists(
       game_dir,
       force,
-      {config_,
-       private_config_,
-       active_stitching_invalidation_id_,
-       [&] {
-         // Discovery can refresh camera roles and offsets in memory during a benchmark.
-         return require_saved_stitching_ ? absl::OkStatus()
-                                         : save_private_config(private_config_, active_stitching_invalidation_id_);
-       },
-       {},
-       create_rink_inference_for_test_},
+      {config_, private_config_, active_stitching_invalidation_id_, persist, {}, create_rink_inference_for_test_},
       left_files,
       right_files,
       offsets);
@@ -9008,8 +9002,6 @@ absl::Status Configurator::complete_configuration(
     HM_ASSIGN_OR_RETURN(maps, stitching::lock_validated_stitching_artifacts(game_dir.string(), width));
     if (!maps.artifact_lock)
       return absl::FailedPreconditionError("The stitching benchmark requires reusable saved maps");
-    pipeline["hmstitcher"]["configure-only"] = 0;
-    pipeline["hmstitcher"]["one-pass-mode"] = 0;
   }
   const bool may_calibrate = has_active_hmstitcher && !require_saved_stitching_;
   if (!clean_requested && may_calibrate)
