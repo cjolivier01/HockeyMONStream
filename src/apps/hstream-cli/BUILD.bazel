@@ -623,6 +623,7 @@ HSTREAM_AMD_SIDES_SRCS = glob(
     "amd_sides/SeekSteps.h",
     "amd_sides/ElementError.h",
     "amd_sides/CalibrationPairs.h",
+    "amd_sides/CalibrationRecord.h",
 ]
 
 # What the sides need of the AMD launcher's own, behind the application's dependencies: its reading of a
@@ -3337,6 +3338,20 @@ cc_test(
     name = "amd_calibration_pairs_test",
     size = "small",
     srcs = ["amd_sides/CalibrationPairsTest.cpp"] + HSTREAM_AMD_SIDES_TEST_SRCS,
+    copts = HSTREAM_CLI_COPTS,
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS,
+)
+
+# What the run's record says of a graph that prepares a calibration: which of its three records a graph
+# has, row by row and against the application's own rule for the graphs it makes again; what each says and
+# counts; a preparation pass read from a pipeline the application's own functions shaped; the reference time
+# as the application reads it. No graph and no GPU.
+cc_test(
+    name = "amd_calibration_record_test",
+    size = "small",
+    srcs = ["amd_sides/CalibrationRecordTest.cpp"] + HSTREAM_AMD_SIDES_TEST_SRCS,
     copts = HSTREAM_CLI_COPTS,
     tags = ["amd-only"],
     target_compatible_with = AMD_ONLY,
