@@ -654,7 +654,7 @@ absl::StatusOr<VideoSource> OpenVideoSource(const VideoSourceRequest& request) {
       return absl::NotFoundError(
           "the run of the list " + chosen->name + " has no " + request.route + " archive in the game directory");
     // The list's own archive is of none of the kinds: an older master, or a file that is named as none.
-    if (source.archive_name.empty() && !own_archive.empty() && is_file(own_archive))
+    if (source.archive_name.empty() && is_file(own_archive))
       source.archive_name = own_archive;
     if (source.archive_name.empty())
       return absl::NotFoundError(
@@ -690,10 +690,9 @@ absl::StatusOr<VideoSource> OpenVideoSource(const VideoSourceRequest& request) {
     start.archive_name = source.archive_name;
     const auto origin = FindArchiveStart(start);
     if (!origin.ok())
-      return absl::IsFailedPrecondition(origin.status())
-          ? absl::FailedPreconditionError(
-                std::string(origin.status().message()) + ": a video is cut only from an archive whose start is known")
-          : origin.status();
+      return absl::Status(
+          origin.status().code(),
+          std::string(origin.status().message()) + ": a video is cut only from an archive whose start is known");
     source.times.start_ms = origin->ns / kMillisecond;
     source.start_source = origin->source;
     source.notes.insert(source.notes.end(), origin->notes.begin(), origin->notes.end());
@@ -705,9 +704,8 @@ absl::StatusOr<VideoSource> OpenVideoSource(const VideoSourceRequest& request) {
   if (!index.ok())
     return index.status();
   source.index = std::move(*index);
+  // An index has a picture: a video track without one is not read.
   const media::Mp4SampleTable& video = source.index.video;
-  if (video.samples() == 0)
-    return absl::FailedPreconditionError(source.archive_name + " holds no picture");
   if (source.archive_name == own_archive && list.source.archive->frames &&
       *list.source.archive->frames != static_cast<int64_t>(video.samples()))
     return absl::FailedPreconditionError(
@@ -730,9 +728,8 @@ absl::StatusOr<PlayerVideoPlan> PlanPlayerVideo(
   PlayerVideoPlan plan;
   plan.player = key;
   plan.clips = PlanClips(*player, source.list, settings, inclusion, source.times);
-  if (!plan.clips.clips.empty())
-    if (const absl::Status fitted = Fit(source, &plan.clips, &plan.unstartable); !fitted.ok())
-      return fitted;
+  if (const absl::Status fitted = Fit(source, &plan.clips, &plan.unstartable); !fitted.ok())
+    return fitted;
   if (plan.clips.clips.empty()) {
     plan.nothing = NothingToCut(key, plan.clips, plan.unstartable, inclusion);
     return plan;

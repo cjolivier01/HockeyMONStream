@@ -777,34 +777,39 @@ void Sources() {
     fs::copy_file(game / kArchive, game / "game-a-tracking_output-with-audio-3.mp4");
     request = Request(game);
     request.route = "program";
-    expect(
-        Holds(
-            OpenVideoSource(request).status(),
-            absl::StatusCode::kInvalidArgument,
-            "has more than one program archive: name one of game-a-program_8k_output-with-audio-3.mp4, "
-            "game-a-tracking_output-with-audio-3.mp4 with --archive"),
-        "Two masters of one run: " + Said(OpenVideoSource(request).status()));
+    same(
+        Said(OpenVideoSource(request).status()),
+        "INVALID_ARGUMENT: the run of the list imported-first has more than one program archive: name one of "
+        "game-a-program_8k_output-with-audio-3.mp4, game-a-tracking_output-with-audio-3.mp4 with --archive",
+        "two masters of one run");
     // A kind the run has none of.
     fs::remove(game / "game-a-stitched_output-with-audio-3.mp4");
     request.route = "stitched";
-    expect(
-        Holds(
-            OpenVideoSource(request).status(),
-            absl::StatusCode::kNotFound,
-            "has no stitched archive in the game directory"),
-        "A kind the run has no archive of");
+    same(
+        Said(OpenVideoSource(request).status()),
+        "NOT_FOUND: the run of the list imported-first has no stitched archive in the game directory",
+        "a kind the run has no archive of");
+    // The run has archives, none of a kind that is asked for among the routes, and the list's own is gone.
+    fs::remove(game / kArchive);
+    request = Request(game);
+    request.routes = {"stitched"};
+    same(
+        Said(OpenVideoSource(request).status()),
+        "NOT_FOUND: the run of the list imported-first has no archive of the kinds a video is cut from in the game "
+        "directory: name one with --archive",
+        "a run with archives of other kinds only");
   }
   // A list whose archive is gone, and one that names none.
   {
     const fs::path game = NewGame(Dense(), "");
     SaveList(game, Imported({{10000, 25000}}));
-    expect(
-        Holds(
-            OpenVideoSource(Request(game)).status(),
-            absl::StatusCode::kNotFound,
-            "no archive of the run of the list imported-first is in the game directory: name the archive to cut from "
-            "with --archive"),
-        "A list whose archive is not there: " + Said(OpenVideoSource(Request(game)).status()));
+    const std::string gone =
+        "NOT_FOUND: no archive of the run of the list imported-first is in the game directory: name the archive to "
+        "cut from with --archive";
+    same(Said(OpenVideoSource(Request(game)).status()), gone, "a list whose archive is not there");
+    // The same where the archive it names was named as no archive is: the list still names one.
+    SaveList(game, Imported({{10000, 25000}}, "a recording.mp4"));
+    same(Said(OpenVideoSource(Request(game)).status()), gone, "a list whose archive of no run is not there");
     SaveList(game, Imported({{10000, 25000}}, ""));
     expect(
         Holds(
@@ -895,6 +900,14 @@ void Sources() {
     expect(OpenVideoSource(request).ok(), "The list of a run by the run's number");
     request.run = 9;
     expect(absl::IsNotFound(OpenVideoSource(request).status()), "A run without a list");
+    // A detection whose run has no archive in the game directory: it has a run, though it names no archive.
+    fs::remove(game / "game-a-program_4k_output-with-audio-8.mp4");
+    same(
+        Said(OpenVideoSource(Request(game)).status()),
+        "NOT_FOUND: no archive of the run of the list shifts-8 is in the game directory: name the archive to cut "
+        "from with --archive",
+        "a detection whose run's archives are gone");
+    fs::copy_file(game / kArchive, game / "game-a-program_4k_output-with-audio-8.mp4");
     // A detection that was paired with an archive of another number is still of the run its name says: that
     // run's other archives are its own.
     ArchiveRecord paired;
@@ -994,6 +1007,56 @@ void Sources() {
 // ---- A player's plan --------------------------------------------------------------------------------------
 
 void Plans() {
+  // A chapter list holds 255 chapters: a video of 256 shifts has none and says so, and its sidecar still has
+  // each shift.
+  {
+    const fs::path game = NewGame();
+    std::vector<S> shifts;
+    for (int i = 0; i < 256; ++i)
+      shifts.push_back({i * 200, i * 200 + 100});
+    SaveList(game, Imported(shifts));
+    auto plan = PlanOf(game, Video(0, 0));
+    expect(plan.ok(), "A plan of 256 shifts: " + Said(plan.status()));
+    if (plan.ok()) {
+      expect(plan->sidecar.clips.size() == 256, "The sidecar has each of them");
+      expect(
+          plan->notes ==
+              std::vector<std::string>({"more than 255 shifts, so the video has no chapter list: its "
+                                        "sidecar says where each shift is"}),
+          "It is said that the video has no chapters");
+    }
+    shifts.pop_back();
+    SaveList(game, Imported(shifts));
+    plan = PlanOf(game, Video(0, 0));
+    expect(plan.ok() && plan->sidecar.clips.size() == 255 && plan->notes.empty(), "255 shifts have their chapters");
+    // And a video holds 4096 shifts: a player with one more, which only a person's statements can give him,
+    // is refused by name.
+    std::vector<Said17> statements;
+    for (int i = 0; i < 4096; ++i)
+      statements.push_back({"on", 2000 + i * 10, 2000 + i * 10 + 1});
+    WriteCorrections(game, statements);
+    SaveList(game, Imported({{1000, 1100}}));
+    plan = PlanOf(game, Video(0, 0));
+    same(
+        Said(plan.status()),
+        "FAILED_PRECONDITION: home:17 has more shifts than one video holds (4096)",
+        "a player with 4097 shifts");
+    statements.pop_back();
+    WriteCorrections(game, statements, 2);
+    plan = PlanOf(game, Video(0, 0));
+    expect(plan.ok() && plan->sidecar.clips.size() == 4096, "4096 shifts are one video: " + Said(plan.status()));
+  }
+  // An archive without a picture is none to cut from.
+  {
+    media::test::SyntheticMp4 shape = Dense();
+    shape.pictures = 0;
+    const fs::path game = NewGame(shape);
+    SaveList(game, Imported({{1000, 1100}}));
+    expect(
+        Holds(
+            OpenVideoSource(Request(game)).status(), absl::StatusCode::kDataLoss, "has a video track without pictures"),
+        "An archive without a picture: " + Said(OpenVideoSource(Request(game)).status()));
+  }
   // An archive with an IDR picture every third of a second: a range begins where it was asked to.
   {
     const fs::path game = NewGame();

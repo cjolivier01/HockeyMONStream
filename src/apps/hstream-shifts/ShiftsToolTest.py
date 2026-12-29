@@ -1908,6 +1908,38 @@ def video_choices(games, maker):
     assert (" 00:00:29.000 of video in 2 ranges, " in result.stdout and
             " bytes; its ranges begin 0.225 s early on average and 0.300 s at most; " in result.stdout), result.stdout
 
+    # Another run's archive whose start its run's database states: the database is found by the game's id. A
+    # database that archived two launch configurations states none: the archive's sidecar does, and what the
+    # database could not say is said with it.
+    fifth = "game-a-program_4k_output-with-audio-5.mp4"
+    (game / fifth).write_bytes((game / ARCHIVE).read_bytes())
+    games.record(game, "game-a_telemetry-5.db", 290_000_000_000)
+    result = games.run("video", game, "--shifts", "imported-first", "--player", "home:4", "--archive", fifth,
+                       "--dry-run")
+    foreign = f"hstream-shifts video: {fifth} is not an archive of the list's own run: it is taken to be on the list's clock\n"
+    assert result.returncode == DONE and result.stderr == foreign, result
+    assert result.stdout.startswith(
+        f"list imported-first, archive {fifth}, which begins at 00:04:50.000 of the game (launch.start-time-ns)\n"), result
+    database = sqlite3.connect(game / "game-a_telemetry-5.db")
+    database.execute("INSERT INTO config_events VALUES('run-a',2,0,'run-configuration','','','run.yaml',?)",
+                     ("launch: {start-time-ns: 295000000000}\n",))
+    database.commit()
+    database.close()
+    result = games.run("video", game, "--shifts", "imported-first", "--player", "home:4", "--archive", fifth,
+                       "--dry-run")
+    assert result.returncode == REFUSED and result.stdout == "", result
+    assert result.stderr.startswith("hstream-shifts video: the game time at which") and result.stderr.endswith(
+        "the run archived more than one launch configuration: none of them is used: a video is cut only from an "
+        "archive whose start is known\n"), result.stderr
+    (game / (fifth + ".hstream-archive.json")).write_text('{"schema": 1, "start_time_ms": 280000}\n')
+    result = games.run("video", game, "--shifts", "imported-first", "--player", "home:4", "--archive", fifth,
+                       "--dry-run")
+    assert result.returncode == DONE, result
+    assert result.stderr == ("hstream-shifts video: the run archived more than one launch configuration: none of "
+                             "them is used\n" + foreign), result.stderr
+    assert result.stdout.startswith(
+        f"list imported-first, archive {fifth}, which begins at 00:04:40.000 of the game (sidecar)\n"), result
+
     # A list that carries play: a stay is trimmed to the play, and --no-trim cuts it as it stands.
     game = games.new()
     subprocess.run([str(maker), "h264", str(game / ARCHIVE), "1800", "index-first"], check=True, timeout=60)
