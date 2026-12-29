@@ -58,10 +58,18 @@
 // first picture opens its output on the thread that brings it. A picture that finds the process paused waits
 // there for the resume, with no clock: no output opens while the process is paused. An output that cannot
 // be opened is an error of the element, and the channel has failed: a stand-in then takes the branch's
-// pictures and drops them, so that the branch holds nobody up. Going down, the element lets an output whose
-// branch has ended in order finish, which its own deadlines bound, and gives up one whose branch has not.
-// Its name has `gpu_preview` in it: the application's bus handlers tell by that that an error is a
-// preview's own and leave the run alone.
+// pictures and drops them, so that the branch holds nobody up. Its name has `gpu_preview` in it: the
+// application's bus handlers tell by that that an error is a preview's own and leave the run alone.
+//
+// Going down, the element lets its output finish only where the sink the output reads from has handed it
+// the stream's end, which the element learns from that sink's own end-of-stream message. The output then
+// has no more to do than show what it holds, each picture against its own deadline. Every other output is
+// given up, and so is one whose end is still on its way through the channel when the pipeline goes down.
+// That one cannot be waited for. The output's wait for its stream's end has no deadline (the bridge's
+// Wait(), program/VaProgramBridge.h: its caller is to have driven the end through in PLAYING), a sink that
+// does not play keeps an end until it plays again, and the pipeline's first step down takes the sink out
+// of PLAYING before the element's second step asks the output anything. A flush takes an end back: an
+// output whose sink is flushed after its end is given up too.
 //
 // The sink a channel's output reads from changes its state without waiting for a picture (`async` off), as
 // the preview sinks of the NVIDIA application do. A pipeline that is asked for PAUSED has arrived when every

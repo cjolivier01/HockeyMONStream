@@ -1176,6 +1176,78 @@ void TestGoingDownWithoutAnEnd() {
   Expect(graph.records.Take().empty(), "and nothing is said");
 }
 
+// A pipeline taken down while the stream's end is on its way through the channel. The sink the output reads
+// from does not play when the end comes, as no sink does after a pipeline's first step down, and keeps it:
+// the output has no end to finish by, and is given up. An output asked to finish there would be waited for
+// by a pipeline that lets the end go only after the wait.
+void TestGoingDownWithItsEndOnTheWay() {
+  Graph graph;
+  graph.Play();
+  graph.Push(2);
+  Expect(Until([&] { return graph.controls->pictures == 2; }), "two pictures are taken");
+  graph.controls->Clear();
+  GstElement* handoff = gst_bin_get_by_name(GST_BIN(graph.channel), "stitched_gpu_preview_handoff");
+  Expect(handoff != nullptr, "the sink the channel's output reads from");
+  if (!handoff)
+    return;
+  // The sink alone waits in PAUSED: the channel and its pipeline play on, and the end is pushed into them.
+  gst_element_set_locked_state(handoff, TRUE);
+  Expect(
+      gst_element_set_state(handoff, GST_STATE_PAUSED) == GST_STATE_CHANGE_SUCCESS, "the sink is taken out of PLAYING");
+  graph.End();
+  Expect(
+      graph.Message(GST_MESSAGE_EOS, 500).empty(),
+      "an end that comes to a sink that does not play stays there: none reaches the pipeline");
+  gst_element_set_locked_state(handoff, FALSE);
+  graph.controls->drawn = PreviewDraws{2, 0, 2};
+  // The pipeline is taken down on a thread of the test's: an element that waited here for its output
+  // would not come down, and the test says so and lets the wait go, where it would stand for ever.
+  std::atomic<bool> down{false};
+  std::thread taking([&] {
+    gst_element_set_state(graph.pipeline, GST_STATE_NULL);
+    down.store(true);
+  });
+  const bool came_down = Until([&] { return down.load(); }, 5000);
+  Expect(came_down, "the pipeline comes down while the end stands in the sink");
+  if (!came_down)
+    hm::program::EndProgramHandoff(handoff, GST_FLOW_EOS);
+  taking.join();
+  gst_object_unref(handoff);
+  Expect(
+      graph.controls->Calls() == std::vector<std::string>{"cancel"},
+      "going down with its end kept in the sink the output is given up, not asked to finish: " +
+          Joined(graph.controls->Calls()));
+  Expect(!graph.controls->finished && graph.controls->destroyed, "it is not waited for, and has gone");
+  const auto drawn = PreviewChannelDrawn(graph.channel);
+  Expect(drawn && drawn->pictures == 2, "what its window had drawn is kept");
+  Expect(graph.records.Take().empty(), "and nothing is said");
+}
+
+// An end the sink handed on, and then a flush: the flush takes the end back, and going down the output is
+// given up.
+void TestAFlushAfterTheEnd() {
+  for (const bool whole : {false, true}) {
+    // Half a flush, which still stands at the sink when the pipeline goes down; and a whole one.
+    Graph graph;
+    graph.Play();
+    graph.Push();
+    Expect(Until([&] { return graph.controls->pictures == 1; }), "a picture is taken");
+    graph.End();
+    Expect(graph.Message(GST_MESSAGE_EOS) == "eos", "the stream's end reaches the pipeline");
+    graph.controls->Clear();
+    GstPad* out = gst_element_get_static_pad(graph.source, "src");
+    Expect(gst_pad_push_event(out, gst_event_new_flush_start()), "a flush begins");
+    if (whole)
+      Expect(gst_pad_push_event(out, gst_event_new_flush_stop(TRUE)), "and ends");
+    gst_object_unref(out);
+    gst_element_set_state(graph.pipeline, GST_STATE_NULL);
+    Expect(
+        graph.controls->Calls() == std::vector<std::string>{"cancel"},
+        std::string(whole ? "after a flush" : "under a flush") +
+            " the output is given up, whatever end it had been handed: " + Joined(graph.controls->Calls()));
+  }
+}
+
 // What the routes do where no output stands yet, and what a channel that is shown from the start tells an
 // output that stands already.
 void TestBeforeAnOutputIsOpen() {
@@ -1720,6 +1792,8 @@ int main(int argc, char** argv) {
   TestTheWatch();
   TestAWholeChannel();
   TestGoingDownWithoutAnEnd();
+  TestGoingDownWithItsEndOnTheWay();
+  TestAFlushAfterTheEnd();
   TestBeforeAnOutputIsOpen();
   TestGoingDownBeforeAPicture();
   TestAnOutputThatCannotBeOpened(false);

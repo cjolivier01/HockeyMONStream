@@ -482,15 +482,27 @@ class Channel {
       GST_ELEMENT_ERROR(element_, RESOURCE, OPEN_WRITE, ("%s", failure.c_str()), (nullptr));
   }
 
-  // The stream's end is at the entry.
-  void Ended() {
+  // A message of one of the element's children: the sink the output reads from says that it has handled the
+  // stream's end. A sink says so once it has played up to the end, and then hands it to its reader
+  // (program/ProgramHandoffSink.h): from here the end is the output's.
+  void EndSaidBy(GstObject* source) {
     std::lock_guard<std::mutex> lock(mutex_);
-    ended_ = true;
+    if (handoff_ && source == GST_OBJECT_CAST(handoff_))
+      handed_ = true;
+  }
+
+  // A flush is at the entry: it takes back what the stream held, an end that was handed on included.
+  void Flushed() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    handed_ = false;
   }
 
   // Going down. No output opens any more, and a picture that waited for the resume of a paused process
-  // waits no longer. The channel's own output is let finish where its branch has ended in order, which the
-  // output's own deadlines bound, and is given up where it has not.
+  // waits no longer. The channel's own output is let finish where its sink has handed it the stream's end:
+  // it then has only what it holds to show, each picture against the output's own deadline. Any other is
+  // given up. An end that is still on its way through the channel when the pipeline goes down is such a
+  // one: the pipeline's first step down takes the sink out of PLAYING, a sink that does not play keeps an
+  // end until it plays again, and an output asked to finish by that end would be waited for without one.
   void GiveUp() {
     bool finish;
     {
@@ -501,7 +513,7 @@ class Channel {
       changed_.notify_all();
       changed_.wait(lock, [this] { return opening_ == 0; });
       // A paused output reads nothing, its stream's end included: it cannot finish.
-      finish = ended_ && !output_paused_;
+      finish = handed_ && !output_paused_;
     }
     std::lock_guard<std::mutex> calls(calls_);
     PreviewOutput* output = owned_.get();
@@ -735,8 +747,9 @@ class Channel {
   // What holds the output paused (PausedFor), and whether the output answered that it is.
   unsigned held_for_ = 0;
   bool output_paused_ = false;
-  // The element has gone down; the stream's end has come to the entry; how many openings are under way.
-  bool stopped_ = false, ended_ = false;
+  // The element has gone down; the sink has handed the output the stream's end; how many openings are
+  // under way.
+  bool stopped_ = false, handed_ = false;
   int opening_ = 0;
   std::atomic<bool> opened_{false};
   std::optional<PreviewDraws> drawn_;
@@ -854,6 +867,14 @@ GstStateChangeReturn ChangeState(GstElement* element, GstStateChange transition)
   return result;
 }
 
+// A child's message on its way to the pipeline. The element reads one: the end-of-stream message of the
+// sink its output reads from. The bin then does with the message what a bin does.
+void HandleMessage(GstBin* bin, GstMessage* message) {
+  if (GST_MESSAGE_TYPE(message) == GST_MESSAGE_EOS)
+    Of(bin)->EndSaidBy(GST_MESSAGE_SRC(message));
+  GST_BIN_CLASS(hm_amd_preview_channel_parent_class)->handle_message(bin, message);
+}
+
 void Finalize(GObject* object) {
   delete Of(object);
   G_OBJECT_CLASS(hm_amd_preview_channel_parent_class)->finalize(object);
@@ -894,6 +915,7 @@ void hm_amd_preview_channel_class_init(HmAmdPreviewChannelClass* klass) {
       "Hands one preview channel's pictures to its output",
       "HStream");
   GST_ELEMENT_CLASS(klass)->change_state = ChangeState;
+  GST_BIN_CLASS(klass)->handle_message = HandleMessage;
 }
 
 void hm_amd_preview_channel_init(HmAmdPreviewChannel* element) {
@@ -901,9 +923,8 @@ void hm_amd_preview_channel_init(HmAmdPreviewChannel* element) {
 }
 
 GstPadProbeReturn AtEntry(GstPad* pad, GstPadProbeInfo* info, gpointer channel) {
-  if (GST_PAD_PROBE_INFO_TYPE(info) & GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM) {
-    if (GST_EVENT_TYPE(GST_PAD_PROBE_INFO_EVENT(info)) == GST_EVENT_EOS)
-      static_cast<Channel*>(channel)->Ended();
+  if (GST_PAD_PROBE_INFO_TYPE(info) & GST_PAD_PROBE_TYPE_EVENT_FLUSH) {
+    static_cast<Channel*>(channel)->Flushed();
     return GST_PAD_PROBE_OK;
   }
   static_cast<Channel*>(channel)->AtPicture(pad);
@@ -974,7 +995,7 @@ GstElement* MakePreviewChannel(PreviewChannelParts parts) {
   GstPad* entry = gst_element_get_static_pad(element, "sink");
   gst_pad_add_probe(
       entry,
-      static_cast<GstPadProbeType>(GST_PAD_PROBE_TYPE_BUFFER | GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM),
+      static_cast<GstPadProbeType>(GST_PAD_PROBE_TYPE_BUFFER | GST_PAD_PROBE_TYPE_EVENT_FLUSH),
       AtEntry,
       channel,
       nullptr);
