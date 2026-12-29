@@ -578,13 +578,12 @@ std::optional<std::string> Playback(
       std::includes(kArchives.begin(), kArchives.end(), beside.begin(), beside.end());
   const bool alone = renders && beside.empty();
   // A window, the desktop's channels and the pace are a preview's: the launcher's parser takes none of them
-  // without the render sink. The stitched playback has no preview yet.
-  if ((!discards && !archives && !alone) || (renders && launch.calibration_only) || launch.calibration_with_mask ||
-      launch.force_reconfigure || launch.materialize_selected_frames || launch.player_scan_output ||
-      launch.player_scan_reference || launch.player_scan_playback_start || launch.player_scan_interval_ms ||
-      launch.player_scan_frame_count || launch.benchmark_stitching || launch.benchmark_detection ||
-      launch.require_telemetry_replay || launch.show_scale || !launch.applications.empty() ||
-      launch.saved_stitch_time || launch.expected_invalidation)
+  // without the render sink.
+  if ((!discards && !archives && !alone) || launch.calibration_with_mask || launch.force_reconfigure ||
+      launch.materialize_selected_frames || launch.player_scan_output || launch.player_scan_reference ||
+      launch.player_scan_playback_start || launch.player_scan_interval_ms || launch.player_scan_frame_count ||
+      launch.benchmark_stitching || launch.benchmark_detection || launch.require_telemetry_replay ||
+      launch.show_scale || !launch.applications.empty() || launch.saved_stitch_time || launch.expected_invalidation)
     return std::nullopt;
   // The environment: a calibration that a supervisor left pending is completed by the configurator, a
   // launch that is given the calibration's revision it expects fails where the game's is another, and a
@@ -608,6 +607,12 @@ std::optional<std::string> Playback(
   // both readers and a limit is none for both; the structural file has to be one file for both.
   if (!OneStructuralFile())
     return std::nullopt;
+  // The stitched playback has no preview yet: its line with the render sink, alone or beside the sink that
+  // discards, is the launcher's stitched playback under a window, which is a graph of its own (the
+  // panorama is the instance's stream, and its monitor carries the sound and the pace). Refused by name,
+  // whatever the game; unit 29b of the plan opens it.
+  if (renders && launch.calibration_only)
+    return std::string("a stitched playback into a preview (the render sink with --stitching-calibration-only)");
   if (const auto incomplete = IncompleteCalibration(launch.game))
     return "calibrating: the saved stitching calibration of " + launch.game + " is not complete (" + *incomplete + ")";
   // Either line: the launch as the AMD launcher would resolve it, read without writing anything.

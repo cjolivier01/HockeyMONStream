@@ -2595,18 +2595,46 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
   refused(
       {"p", "-g", "saved", "--enable-sinks=RENDER", "--stitching-calibration-only"}, "a playback into a window's sink");
   refused({"p", "-g", "saved", "--enable-sinks=FAKE,RENDER", "--stitching-calibration-only"}, "two sinks");
-  // The stitched playback has no preview yet, its sources named or not.
-  refused(
-      {"p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=RENDER", "--stitching-calibration-only"},
-      "a stitched playback into a preview");
-  refused(
-      {"p",
-       "-g",
-       "saved",
-       "--enable-sources=URI-MULTIPLE",
-       "--enable-sinks=RENDER,FAKE",
-       "--stitching-calibration-only"},
-      "a stitched playback into a preview and the sink that discards");
+  // The stitched playback has no preview yet. Its line with the render sink, alone or beside the sink that
+  // discards, with whatever a preview's line may hold, is refused by name; a form that is no line is
+  // refused as a launch, as it was.
+  {
+    const std::string unshown =
+        "a stitched playback into a preview (the render sink with --stitching-calibration-only)";
+    const auto stitched_into = [](const std::string& sinks, std::vector<std::string> more = {}) {
+      std::vector<std::string> line{
+          "p",
+          "-g",
+          "saved",
+          "--enable-sources=URI-MULTIPLE",
+          "--enable-sinks=" + sinks,
+          "--stitching-calibration-only"};
+      line.insert(line.end(), more.begin(), more.end());
+      return line;
+    };
+    refused_for(stitched_into("RENDER"), unshown, "a stitched playback into a preview");
+    refused_for(stitched_into("RENDER,FAKE"), unshown, "a stitched playback into a preview and the sink that discards");
+    refused_for(stitched_into("FAKE,RENDER"), unshown, "the two the other way round");
+    refused_for(stitched_into("RENDER", {"--render-realtime"}), unshown, "a stitched playback at the source's pace");
+    refused_for(
+        stitched_into("RENDER", {"--render-window-id=41943046"}),
+        unshown,
+        "a stitched playback into a window it names");
+    refused_for(
+        stitched_into(
+            "RENDER", {"--ui-preview-windows=stitched:41943048,source0:41943049", "--ui-preview-active=stitched"}),
+        unshown,
+        "a stitched playback under the desktop's channels");
+    refused_for(
+        stitched_into("RENDER", {"--options=stitching.calibration_frame_count=3"}),
+        unshown,
+        "a stitched playback into a preview that names a setting of the calibration too: the preview is named first");
+    refused(stitched_into("RENDER,ENCODE_FILE"), "a stitched playback into a preview and an archive");
+    refused(stitched_into("RENDER", {"--show"}), "a stitched playback into a window the launch asks to be shown");
+    refused(
+        stitched_into("RENDER", {"--ui-preview-windows=program:41943047", "--ui-preview-active=program"}),
+        "a stitched playback under channels without Stitched's window");
+  }
   refused({"p", "-g", "saved", "--enable-sinks=ENCODE_FILE", "--stitching-calibration-only"}, "an archive");
   // What the launcher's parser takes for granted where a line leaves it out. Four of them make a line the
   // start-up refuses: the game and the sinks, without which the launcher's parser refuses too; the stage's

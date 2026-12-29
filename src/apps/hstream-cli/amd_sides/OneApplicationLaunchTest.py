@@ -639,6 +639,8 @@ def main():
     # A game that is complete, and a line that is not the playback: refused as a launch, the game as it was.
     for words in (["-g", "game", "--enable-sinks=RENDER", "--stitching-calibration-only"],
                   ["-g", "game", "--enable-sinks=FAKE,RENDER", "--stitching-calibration-only"],
+                  ["-g", "game", "--enable-sources=URI-MULTIPLE", "--enable-sinks=RENDER,ENCODE_FILE",
+                   "--stitching-calibration-only"],
                   ["-g", "game", "--enable-sinks=ENCODE_FILE", "--stitching-calibration-only"],
                   ["-g", "game", "--enable-sources=URI", "--enable-sinks=FAKE", "--stitching-calibration-only"],
                   [*PLAYBACK, "-f"],
@@ -898,6 +900,24 @@ def main():
         run = launch(*PLAYBACK, *arguments, game=game, **more)
         expect(run.status == 78, f"{name}: refused with 78, not {run.status}")
         expect(run.err == refusal("hm::application::StartUp", words), f"{name}: refused by name: {run.err!r}")
+        expect(run.out == "", f"{name}: a refused launch prints nothing: {run.out!r}")
+        expect(run.made == [], f"{name}: the game and everything else are as they were: {run.made}")
+        expect((run.notes, run.diagnostics) == ([], 0), f"{name}: a refused launch has no log: {run.notes}")
+
+    # The stitched playback into a preview: its line with the render sink, alone or beside the sink that
+    # discards, is refused by name whatever the game, with everything as it was (unit 29b opens it).
+    unshown = "a stitched playback into a preview (the render sink with --stitching-calibration-only)"
+    for sinks, more, game, name in (
+            ("RENDER", [], complete, "a stitched playback into a preview"),
+            ("RENDER,FAKE", [], complete, "a stitched playback into a preview and the sink that discards"),
+            ("RENDER", ["--render-realtime"], complete, "a stitched playback at the source's pace"),
+            ("RENDER", ["--ui-preview-windows=stitched:41943048,source0:41943049", "--ui-preview-active=stitched"],
+             complete, "a stitched playback under the desktop's channels"),
+            ("RENDER", [], False, "a stitched playback into a preview of no game")):
+        run = launch("-g", "game", "--enable-sources=URI-MULTIPLE", "--enable-sinks=" + sinks,
+                     "--stitching-calibration-only", *more, game=game)
+        expect(run.status == 78, f"{name}: refused with 78, not {run.status}")
+        expect(run.err == refusal("hm::application::StartUp", unshown), f"{name}: refused by name: {run.err!r}")
         expect(run.out == "", f"{name}: a refused launch prints nothing: {run.out!r}")
         expect(run.made == [], f"{name}: the game and everything else are as they were: {run.made}")
         expect((run.notes, run.diagnostics) == ([], 0), f"{name}: a refused launch has no log: {run.notes}")
