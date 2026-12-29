@@ -52,6 +52,12 @@ void Expect(bool condition, const std::string& what) {
   if (!condition) {
     ++failures;
     std::cout << "FAILED: " << what << std::endl;
+    // A sweep of single edits asks one thing of a run: whether anything fails. With this variable set the
+    // test ends at its first failure, and does not wait out what would fail after it.
+    if (std::getenv("HSTREAM_TEST_ENDS_AT_FIRST_FAILURE")) {
+      std::cout << checked << " checks, " << failures << " failed" << std::endl;
+      std::_Exit(1);
+    }
   }
 }
 
