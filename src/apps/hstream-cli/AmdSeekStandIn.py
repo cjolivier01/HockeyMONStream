@@ -25,8 +25,14 @@ past the end) plays nothing and says why in its program's words, with its progra
 playback reads its input from the start. One that is stopped before its first pair plays no pair in the
 launcher's role and its first pair in the application's, and says its last record with its program's own
 word beside it. A Program launch that is stopped before its first pair is cancelled in the launcher's role,
-with its line and status 130. A stop behind a seek shows one pair of the new place in either role; the
-application then answers the seek as stopped.
+with its line and status 130. A stop behind a seek shows one pair of the new place in the launcher's role,
+which looks at the new place before it reads on; the application answers the seek as stopped and shows the
+new place's first pair.
+
+The application stops its sources some time behind the stop it reads, and the pairs that come out until then
+are played: its first, and as many more as there are. `stop_pairs` is how many pairs of the new place the
+stand-in shows behind a stop that came with a seek, and `first_pairs` how many pairs a stitched playback
+shows that is stopped before its first: one each, unless the stand-in is told another number.
 
 A fault makes it do one thing wrong: amd_seek_case_test names, beside each, the case that has to refuse it.
 """
@@ -285,7 +291,7 @@ def main():
                 for line in answer:
                     say(line)
             # The run looks at where the seek put it before it reads its next command.
-            state["look_first"] = True
+            state["look_first"] = fault != "stopped_seek_reads_on"
 
     def seek(position, relative, generation):
         if application:
@@ -428,15 +434,31 @@ def main():
                     stands(), int(phase + length * period) - start_ns))
     if state["quit"] and application and state["late_answer"] is not None:
         # A stop behind a seek that was not answered yet: the application says that its pipeline was
-        # stopped, and its new source, which ends no stream before its first pair, hands that pair on.
+        # stopped, and its new source, which ends no stream before its first pair, hands that pair on, and
+        # as many more as come out before the sources are stopped.
         for line in state["late_answer"]:
             if line.startswith("HSTREAM_SEEK_TIMING") or fault == "stopped_seek_answered":
                 say(line)
         if fault != "stopped_seek_answered":
             say("HSTREAM_SEEK status=failed generation=%d reason=pipeline-stopped" % state["generation"])
         state["late_answer"] = None
-        if fault != "stopped_seek_no_pair" and more_to_deliver():
+        for shown in range(0 if fault == "stopped_seek_no_pair" else told.get("stop_pairs", 1)):
+            if not more_to_deliver():
+                break
+            if shown == 1 and fault == "stopped_seek_gap":
+                # The count of the new place's pairs leaves a number out.
+                state["sequence"] += 1
+            if shown == 1 and fault == "stopped_seek_skips":
+                # A pair of the new place is left out: the next one comes in its count.
+                state["next"] += 1
+            if shown == 1 and fault == "stopped_seek_disorder":
+                # The pair before the new place's first comes behind it.
+                state["next"] -= 2
             deliver()
+        if fault == "stopped_seek_waits":
+            # The stream's end never left the new source: the application gave it its time and went on.
+            time.sleep(0.5)
+            say("Display-only pipeline did not post EOS before shutdown; stopping without output finalization")
     if state["late_answer"]:
         for line in state["late_answer"]:
             say(line)
@@ -457,8 +479,11 @@ def main():
         if fault == "quit_no_record":
             say("App run successful")
             ended(0)
-        if application == (fault != "quit_other_pairs") and more_to_deliver():
-            deliver()
+        if application == (fault != "quit_other_pairs"):
+            # The application's pairs until its sources are stopped: its first, or as many as it is told.
+            for _ in range(told.get("first_pairs", 1) if application else 1):
+                if more_to_deliver():
+                    deliver()
             total = state["total"]
         if not application and fault != "quit_other_word":
             say("HSTREAM_CALIBRATION stage=playback-restart status=failed message=Playback did not start")
