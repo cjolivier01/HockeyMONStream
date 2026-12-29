@@ -56,6 +56,7 @@
 #include "src/apps/hstream-cli/amd_sides/RunPause.h"
 #include "src/apps/hstream-cli/amd_sides/RunRecord.h"
 #include "src/apps/hstream-cli/amd_sides/RunSeek.h"
+#include "src/apps/hstream-cli/amd_sides/StitchedMonitor.h"
 #include "src/apps/hstream-cli/deepstream_app.h"
 
 namespace {
@@ -278,6 +279,18 @@ std::shared_ptr<HmApp> Context(
   config.hmsticher_config.enable = TRUE;
   config.hmsticher_config.plugin_properties.push_back({"high-bit-depth", "1"});
   return context;
+}
+
+// A context's configuration as Program's stage has it: each stage that takes the panorama for Program on.
+// A context without them is a launch's that only stitches, whose stream is the panorama and whose render
+// sink is the stitched monitor (StitchedMonitor.h, unit 29b).
+void OfProgramsStage(HmApp& app) {
+  NvDsConfig& config = app.config;
+  config.primary_gie_config.enable = TRUE;
+  config.dsfieldmask_config.enable = TRUE;
+  config.tracker_config.enable = TRUE;
+  config.dsplaytracker_config.enable = TRUE;
+  config.hmplaycropper_config.enable = TRUE;
 }
 
 // The sources' functions asked of a bin no source was made for: no, none, nothing, and nothing said.
@@ -1890,6 +1903,8 @@ void ThePreviewsChannelsAcrossASeek(const fs::path& games, const Chapters& chapt
   Application application;
   const auto preview = application.MakePreview();
   const auto context = Context(games, "channels", chapters);
+  // Program's stage: its render sink is Program's preview.
+  OfProgramsStage(*context);
   application.stage_contexts[0] = {context};
   const std::vector<std::shared_ptr<HmApp>> contexts{context};
   NvDsConfig& config = context->config;
@@ -2050,6 +2065,8 @@ void ThePreviewOfAStage(const fs::path& games, const Chapters& chapters) {
   Application application;
   const auto preview = application.MakePreview();
   const auto context = Context(games, "preview", chapters);
+  // Program's stage: its render sink is Program's preview.
+  OfProgramsStage(*context);
   application.stage_contexts[0] = {context};
   const std::vector<std::shared_ptr<HmApp>> contexts{context};
   const auto refused = [&](const std::vector<std::shared_ptr<HmApp>>& stage, bool retiring, const char* what) {
@@ -2245,6 +2262,257 @@ void ThePreviewOfAStage(const fs::path& games, const Chapters& chapters) {
     Expect(
         GST_OBJECT_REFCOUNT_VALUE(channel) == kept - 1, "the preview lets go of Program's channel when the stage ends");
     gst_object_unref(channel);
+  }
+}
+
+// The preview of a stage whose stream is the panorama (unit 29b): a launch that only stitches. Its render
+// sink's channel is the stitched monitor's, which the builder publishes as `stitched` and which has no place
+// of its own in the process's pause and in the run's seek; no other Stitched is attached; the cameras'
+// channels stand as on any stage; what the builder refuses there it refuses by name; and no rink map is
+// prepared or said, where Program's stage prepares one.
+void TheStitchedMonitorOfAStage(const fs::path& games, const Chapters& chapters) {
+  using namespace hm::sources;
+  using namespace hm::application::amd;
+  {
+    // The stage, by its configuration: the test's context as it is made is a launch's that only stitches.
+    const auto stitched = Context(games, "monitor-stage", chapters);
+    const auto program = Context(games, "monitor-programs-stage", chapters);
+    OfProgramsStage(*program);
+    Expect(InstanceStreamIsThePanorama(stitched->config), "a context with the stitcher alone on hands on the panorama");
+    Expect(!InstanceStreamIsThePanorama(program->config), "one with Program's stages on hands on Program");
+    program->config.hmplaycropper_config.enable = FALSE;
+    Expect(!InstanceStreamIsThePanorama(program->config), "and one whose cropper alone is off is no stitching stage");
+  }
+  {
+    // The desktop's rink map on Program's stage: the builder prepares it and answers the request, here that
+    // the game has no map. (An application has one preview object: this one goes before the next is made.)
+    setenv("HSTREAM_UI_PREVIEW_RINK_MAP", "1", 1);
+    Application other;
+    const auto programs = other.MakePreview();
+    const auto stage = Context(games, "monitor-rink-map", chapters);
+    OfProgramsStage(*stage);
+    other.stage_contexts[0] = {stage};
+    other.windows["program"] = 41943047;
+    other.rink_requested = true;
+    absl::Status refusal;
+    std::string out;
+    const std::string err = Written(STDERR_FILENO, [&] {
+      out = Written(STDOUT_FILENO, [&] { refusal = programs->Build({stage}, false, false); });
+    });
+    Expect(
+        absl::IsUnimplemented(refusal) && out.find("HSTREAM_RINK_MAP") == std::string::npos &&
+            err.find("HSTREAM_RINK_MAP status=unavailable run=") != std::string::npos,
+        "Program's stage answers the desktop's request for a rink map: " + err + out);
+    unsetenv("HSTREAM_UI_PREVIEW_RINK_MAP");
+  }
+  {
+    // What the builder refuses by name on such a stage, and what its channel and its facts are.
+    Application application;
+    const auto preview = application.MakePreview();
+    const auto context = Context(games, "monitor", chapters);
+    application.stage_contexts[0] = {context};
+    const std::vector<std::shared_ptr<HmApp>> contexts{context};
+    const auto refused = [&](const char* what) {
+      absl::Status built;
+      Silent(what, [&] { built = preview->Build(contexts, false, false); });
+      Expect(
+          absl::IsUnimplemented(built) &&
+              std::string(built.message()) + "\n" == Refusal("hm::application::Preview::Build", what),
+          std::string(what) + ": " + built.ToString());
+      Expect(application.channels.empty(), std::string(what) + ": no channel is recorded");
+    };
+    // The desktop's channels of such a launch have a window for Stitched, and none for Program.
+    application.windows["source0"] = 41943049;
+    refused("the desktop's channels without a window for Stitched on a launch that only stitches");
+    application.windows["stitched"] = 41943048;
+    // This stage made no sinks at all: a window for Stitched without a render sink.
+    refused("a window for Stitched without a render sink (RENDER) on a launch that only stitches");
+    application.windows["program"] = 41943047;
+    refused("a window for Program on a launch that only stitches");
+    application.windows.erase("program");
+
+    // No rink map on such a stage: the desktop's checkbox is read, and nothing is prepared or said, where
+    // Program's stage answers the same request (above).
+    setenv("HSTREAM_UI_PREVIEW_RINK_MAP", "1", 1);
+    application.rink_requested = true;
+    absl::Status built;
+    std::string printed;
+    const std::string said = Written(STDERR_FILENO, [&] {
+      printed = Written(STDOUT_FILENO, [&] { built = preview->Build(contexts, false, false); });
+    });
+    Expect(absl::IsUnimplemented(built), "the builder goes as far as the render sink it has not: " + built.ToString());
+    Expect(
+        said.empty() && printed.empty() && !application.rink_active,
+        "a stage whose stream is the panorama says nothing of a rink map and has none: " + said + printed);
+    unsetenv("HSTREAM_UI_PREVIEW_RINK_MAP");
+    application.rink_requested = false;
+
+    // The render sink's channel, as the launch's sinks ask the preview for it: the stitched monitor's,
+    // under the name its branch has; hidden under the desktop's channels, shown from the start without.
+    for (const bool desktop : {true, false}) {
+      if (!desktop)
+        application.windows.clear();
+      GstElement* channel = nullptr;
+      Silent("the stitched monitor's channel", [&] { channel = ProgramPreviewChannelOfTheRun("sink_sub_bin1"); });
+      Expect(channel != nullptr, "the preview makes the render sink's channel");
+      if (!channel)
+        continue;
+      gst_object_ref_sink(channel);
+      const auto name = ChannelOfPreviewElement(channel);
+      Expect(
+          name && name->picture == PreviewPicture::kMonitor && PreviewChannelText(*name) == "stitched" &&
+              std::string(GST_OBJECT_NAME(channel)) == "sink_sub_bin1",
+          "which is the stitched monitor's, named stitched, under its branch's name");
+      Expect(
+          PreviewChannelRoute(channel).active() == !desktop,
+          desktop ? "with the desktop's channels it starts hidden" : "without them it is shown from the start");
+      // The window its output is opened with: the desktop's for Stitched, or the launch's own.
+      application.render_window = desktop ? 0 : 41943046;
+      absl::StatusOr<ProgramPreview> facts = absl::UnknownError("not asked");
+      Silent("what the monitor's output is opened with", [&] { facts = ProgramPreviewOfTheRun(); });
+      Expect(facts.ok(), "the launch's preview answers for the monitor's output: " + facts.status().ToString());
+      if (facts.ok())
+        Expect(
+            facts->window == (desktop ? 41943048u : 41943046u) && !facts->display && !facts->rink_map,
+            "the window is the desktop's for Stitched, or the launch's own, and there is no map: " +
+                std::to_string(facts->window));
+      application.render_window = 0;
+      // A window given by a command is the monitor's where the launch has no channels of the desktop's.
+      Silent("a window for the stitched monitor", [&] {
+        Expect(
+            preview->GiveRenderSinksWindow(contexts, 41943050) == (desktop ? 0u : 1u),
+            desktop ? "no sink takes the launch's window under the desktop's channels"
+                    : "the stitched monitor takes the launch's window");
+      });
+      // The application's capture of a window without channels is handed the monitor's picture.
+      Silent("the sink a capture of the monitor's window reads", [&] {
+        bool release = false;
+        GstElement* sink = preview->CaptureProgramSink(contexts, release);
+        Expect(sink != nullptr && sink != channel && release, "an element of the caller's own");
+        if (sink)
+          gst_object_unref(sink);
+      });
+      Silent("the stage's end", [&] { preview->EndWindows(0, nullptr); });
+      gst_object_unref(channel);
+    }
+  }
+  {
+    // With sinks and sources that stand and nothing playing: the builder publishes the render sink's branch
+    // as `stitched`, and a channel a camera.
+    Application application;
+    const auto preview = application.MakePreview();
+    const auto context = Context(games, "monitor-channels", chapters);
+    application.stage_contexts[0] = {context};
+    const std::vector<std::shared_ptr<HmApp>> contexts{context};
+    NvDsConfig& config = context->config;
+    NvDsPipeline& pipeline = context->pipeline;
+    NvDsSrcParentBin& sources = pipeline.multi_src_bin;
+    NvDsSinkBin& sinks = pipeline.instance_bins[0].sink_bin;
+    pipeline.pipeline = gst_pipeline_new("monitor-channels");
+    config.num_sink_sub_bins = 1;
+    config.sink_bin_sub_bin_config[0].enable = TRUE;
+    config.sink_bin_sub_bin_config[0].type = NV_DS_SINK_RENDER_EGL;
+    // The launch as the sinks' seam reads it from the stage: its render sink is the stitched monitor.
+    ArchiveLaunch launch;
+    launch.program = {0, 0, 25, 1};
+    launch.render_sinks = RenderSinksChannel(config);
+    launch.device = {0, 8, 30 * GST_SECOND, 100 * GST_MSECOND, 32u << 20};
+    launch.pending_events = 16;
+    launch.default_keyframe_interval = 60;
+    Expect(launch.render_sinks.picture == PreviewPicture::kMonitor, "the stage's render sink is the stitched monitor");
+    const size_t sought_before = RunSeek::OfTheRun().Parties();
+    const size_t paused_before = RunPause::OfTheRun().Parties(RunPause::Rank::kOutput);
+    absl::Status made;
+    Silent("the sinks of an instance whose render sink is the monitor", [&] {
+      made = MakeLaunchArchiveSinks(1, config.sink_bin_sub_bin_config, &sinks, 0, launch, TheArchiveRun());
+    });
+    Expect(made.ok(), "the sinks with a render sink are made: " + made.ToString());
+    if (!made.ok())
+      return;
+    gst_bin_add(GST_BIN(pipeline.pipeline), sinks.bin);
+    GstElement* branch = LaunchPreviewChannel(&sinks);
+    const auto kind = branch ? ChannelOfPreviewElement(branch) : std::nullopt;
+    Expect(
+        kind && kind->picture == PreviewPicture::kMonitor,
+        "the render sink's branch is the stitched monitor's channel, which the application's preview made");
+    SilentButForTheMux("the sources of a launch with channels", [&] {
+      Expect(create_multi_source_bin(2, config.multi_source_config, &sources), "the sources are made");
+    });
+    GstElement* behind = gst_element_factory_make("fakesink", "behind_the_sources");
+    if (!Element(&sources) || !behind || !branch)
+      return;
+    gst_bin_add_many(GST_BIN(pipeline.pipeline), Element(&sources), behind, nullptr);
+    Expect(gst_element_link(Element(&sources), behind), "something stands behind the sources");
+
+    application.windows["stitched"] = 41943048;
+    application.windows["source0"] = 41943049;
+    application.windows["source1"] = 41943050;
+    const auto names = [&] {
+      std::string text;
+      for (const auto& [name, channel] : application.channels)
+        text += (text.empty() ? "" : " ") + name;
+      return text;
+    };
+    const size_t sought = RunSeek::OfTheRun().Parties();
+    const size_t paused = RunPause::OfTheRun().Parties(RunPause::Rank::kOutput);
+    absl::Status built;
+    std::string printed;
+    const std::string said = Written(STDERR_FILENO, [&] {
+      printed = Written(STDOUT_FILENO, [&] { built = preview->Build(contexts, false, false); });
+    });
+    Expect(built.ok(), "the preview of the stitched monitor and two cameras is built: " + built.ToString() + said);
+    if (!built.ok())
+      return;
+    Expect(names() == "source0 source1 stitched", "the monitor as stitched and a channel a camera: " + names());
+    Expect(
+        application.channels.count("stitched") && application.channels["stitched"].sink == branch,
+        "stitched is the render sink's branch, and no other element");
+    Expect(
+        printed.find(" routes=3\n") != std::string::npos && printed.find("status=unavailable") == std::string::npos &&
+            printed.find("HSTREAM_RINK_MAP") == std::string::npos && said.find("HSTREAM_RINK_MAP") == std::string::npos,
+        "three routes, no camera without a source, and no word of a map: " + printed + said);
+    Expect(
+        RunPause::OfTheRun().Parties(RunPause::Rank::kOutput) == paused + 2,
+        "each camera's channel has a place in the process's pause, and the monitor's none of its own");
+    Expect(
+        RunSeek::OfTheRun().Parties() == sought + 2,
+        "each camera's channel has a place in the run's seek, and the monitor's none of its own");
+    Expect(
+        gst_bin_get_by_name(GST_BIN(pipeline.pipeline), "stitched_gpu_preview_sink") == nullptr,
+        "no Stitched of the tracked panorama is attached: the stage makes none");
+    // The launch's own selection is the monitor; Program is no channel of such a launch.
+    Expect(
+        application.routes.select_current("stitched", application.routes.operation_generation() + 1, {}).status ==
+            hm::preview::RouteOwner::Status::kActivated,
+        "the monitor's route is the owner's, as stitched");
+    Expect(
+        application.routes.select_current("program", application.routes.operation_generation() + 1, {}).status ==
+            hm::preview::RouteOwner::Status::kUnavailable,
+        "and Program is no channel of a launch that only stitches");
+    // A seek begins at every party: no output is open, so there is nothing to retire.
+    Silent("a seek across the monitor and the cameras with no output", [&] {
+      Expect(RunSeek::OfTheRun().Begin(8).ok(), "a seek begins across the channels");
+      RunSeek::OfTheRun().Flushed();
+      RunSeek::OfTheRun().End();
+    });
+    Written(STDOUT_FILENO, [&] { preview->EndWindows(0, nullptr); });
+    Expect(
+        RunPause::OfTheRun().Parties(RunPause::Rank::kOutput) == paused && RunSeek::OfTheRun().Parties() == sought,
+        "the channels have left the pause and the seek at the stage's end");
+    gst_object_unref(branch);
+    application.routes.forget_routes();
+    application.channels.clear();
+    Silent("the launch's sinks and sources go", [&] {
+      ForgetLaunchArchiveSinks();
+      release_uri_playlist_generation_state(&sources);
+    });
+    Expect(
+        RunSeek::OfTheRun().Parties() == sought_before &&
+            RunPause::OfTheRun().Parties(RunPause::Rank::kOutput) == paused_before,
+        "and the sinks with them");
+    gst_object_unref(pipeline.pipeline);
+    pipeline.pipeline = nullptr;
+    application.stage_contexts[0].clear();
   }
 }
 
@@ -3073,6 +3341,18 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
         unprepared();
         draws(preview(sinks, more), gl, why);
       }
+      // Program's line whose cropper a layer switched off is no line the start-up opens, with a preview or
+      // without: the launcher's admission wants each stage that takes the panorama for Program, so the
+      // render sink of a launch that goes on is Program's preview or, on a stitched playback's line, the
+      // stitched monitor (unit 29b), and never the picture of a Program graph without its cropper.
+      unprepared();
+      for (const char* sinks : {"RENDER", "RENDER,FAKE", "FAKE"})
+        refused_for(
+            preview(sinks, {"--options=pipeline.hmplaycropper.enable=0"}),
+            "what the AMD launcher's admission refuses: AMD Program currently requires "
+            "pipeline.hmplaycropper.enable=1",
+            std::string("Program whose cropper a layer switched off, into ") + sinks);
+      Expect(!hm::gpu_preview::renderer_available(), "and such a launch is given no renderer");
       // A launch that draws into no window: none is made, on the display the preview's side opens.
       unprepared();
       setenv("HSTREAM_AMD_PREVIEW_OFFSCREEN", "1", 1);
@@ -3690,12 +3970,13 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
   refused(
       {"p", "-g", "saved", "--enable-sinks=RENDER", "--stitching-calibration-only"}, "a playback into a window's sink");
   refused({"p", "-g", "saved", "--enable-sinks=FAKE,RENDER", "--stitching-calibration-only"}, "two sinks");
-  // The stitched playback has no preview yet. Its line with the render sink, alone or beside the sink that
-  // discards, with whatever a preview's line may hold, is refused by name; a form that is no line is
-  // refused as a launch, as it was.
+  // The stitched playback under a window (unit 29b). Its line with the render sink, alone or beside the sink
+  // that discards, with whatever a preview's line may hold, is opened, and is given what a launch with a
+  // preview is given before GStreamer starts. What such a line may not hold is refused by its name, each
+  // from the line's own words, before the launcher's reading of the line is looked at; a form that is no
+  // line is refused as a launch, as it was. Until this unit each of these lines was refused, by one name
+  // (a stitched playback into a preview) or as a launch.
   {
-    const std::string unshown =
-        "a stitched playback into a preview (the render sink with --stitching-calibration-only)";
     const auto stitched_into = [](const std::string& sinks, std::vector<std::string> more = {}) {
       std::vector<std::string> line{
           "p",
@@ -3707,28 +3988,161 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
       line.insert(line.end(), more.begin(), more.end());
       return line;
     };
-    refused_for(stitched_into("RENDER"), unshown, "a stitched playback into a preview");
-    refused_for(stitched_into("RENDER,FAKE"), unshown, "a stitched playback into a preview and the sink that discards");
-    refused_for(stitched_into("FAKE,RENDER"), unshown, "the two the other way round");
-    refused_for(stitched_into("RENDER", {"--render-realtime"}), unshown, "a stitched playback at the source's pace");
+    const char* const variables[] = {"GST_GL_PLATFORM", "GST_GL_WINDOW", "GST_GL_API"};
+    const auto unprepared = [&] {
+      for (const char* variable : variables)
+        unsetenv(variable);
+      unsetenv("HSTREAM_AMD_PREVIEW_OFFSCREEN");
+    };
+    // GStreamer's three variables for GL, as they stand: a dash for one that is not set.
+    const auto prepared = [&] {
+      std::string text;
+      for (const char* variable : variables)
+        text += std::string(text.empty() ? "" : " ") + (std::getenv(variable) ? std::getenv(variable) : "-");
+      return text;
+    };
+    const auto draws = [&](const std::vector<std::string>& line, const std::string& gl, const std::string& why) {
+      opened(line, why);
+      Expect(prepared() == gl, why + ": what GStreamer's GL is given: " + prepared());
+      Expect(hm::gpu_preview::renderer_available(), why + ": the launch has a renderer");
+    };
+    const std::string windows = "--ui-preview-windows=stitched:41943048,source0:41943049";
+    for (const auto& [sinks, more, gl, why] :
+         std::vector<std::tuple<std::string, std::vector<std::string>, std::string, std::string>>{
+             {"RENDER", {}, "egl - -", "a stitched playback into a window of its own"},
+             {"RENDER,FAKE", {}, "egl - -", "a stitched playback into a window and the sink that discards"},
+             {"FAKE,RENDER", {}, "egl - -", "the two the other way round"},
+             {"RENDER", {"--render-realtime"}, "egl - -", "a stitched playback at the source's pace"},
+             {"RENDER", {"--render-window-id=41943046"}, "egl x11 -", "a stitched playback into a window it names"},
+             {"RENDER", {windows, "--ui-preview-active=stitched"}, "egl x11 -", "under the desktop's channels"},
+             {"RENDER", {windows, "--ui-preview-active=source0"}, "egl x11 -", "with a camera shown first"},
+             {"RENDER,FAKE",
+              {"--ui-preview-windows",
+               "stitched:7,source0:8,source1:9",
+               "--ui-preview-active",
+               "none",
+               "--render-realtime",
+               "--start-time=1",
+               "-t=0.251"},
+              "egl x11 -",
+              "each as a word of its own, no channel shown, at the source's pace, with a start and a limit"}}) {
+      unprepared();
+      draws(stitched_into(sinks, more), gl, why);
+    }
+    // A launch that draws into no window: none is made, on the display the preview's side opens.
+    unprepared();
+    setenv("HSTREAM_AMD_PREVIEW_OFFSCREEN", "1", 1);
+    draws(
+        stitched_into("RENDER", {windows, "--ui-preview-active=stitched"}),
+        "egl surfaceless gles2",
+        "a stitched playback into no window");
+    // The stitched playback into the sink that discards alone, asked of the same process next, has no
+    // preview and is given nothing of one.
+    unprepared();
+    opened(playback, "the stitched playback into the sink that discards, after it");
+    Expect(
+        !hm::gpu_preview::renderer_available() && prepared() == "- - -",
+        "a stitched playback without a window is given nothing of a preview's: " + prepared());
+    // What the launcher refuses of the environment is refused in its words, in this line's name.
+    const std::string refuses = "a stitched playback the AMD launcher refuses: ";
+    setenv("GST_GL_PLATFORM", "glx", 1);
     refused_for(
-        stitched_into("RENDER", {"--render-window-id=41943046"}),
-        unshown,
-        "a stitched playback into a window it names");
+        stitched_into("RENDER"),
+        refuses + "AMD Program preview requires GST_GL_PLATFORM=egl",
+        "a stitched playback under a GL platform that is not EGL");
+    unprepared();
+    setenv("GST_GL_WINDOW", "wayland", 1);
     refused_for(
-        stitched_into(
-            "RENDER", {"--ui-preview-windows=stitched:41943048,source0:41943049", "--ui-preview-active=stitched"}),
-        unshown,
-        "a stitched playback under the desktop's channels");
+        stitched_into("RENDER", {windows, "--ui-preview-active=stitched"}),
+        refuses + "AMD Program preview in an X11 window requires GST_GL_WINDOW=x11",
+        "the desktop's windows of a stitched playback in another window system");
+    unprepared();
+    setenv("HSTREAM_AMD_PREVIEW_OFFSCREEN", "2", 1);
+    refused_for(
+        stitched_into("RENDER,FAKE"),
+        refuses + "HSTREAM_AMD_PREVIEW_OFFSCREEN is 0 or 1",
+        "a stitched playback whose environment says neither");
+    unprepared();
+    Expect(!hm::gpu_preview::renderer_available(), "a launch that is refused has no renderer");
+    // A setting of the calibration is refused as on the line without a window.
     refused_for(
         stitched_into("RENDER", {"--options=stitching.calibration_frame_count=3"}),
-        unshown,
-        "a stitched playback into a preview that names a setting of the calibration too: the preview is named first");
-    refused(stitched_into("RENDER,ENCODE_FILE"), "a stitched playback into a preview and an archive");
+        naming("stitching.calibration_frame_count"),
+        "a stitched playback under a window that names a setting of the calibration");
+    // The render sink's own section, by the rule of Program's preview.
+    refused_for(
+        stitched_into("RENDER", {"--options=pipeline.sink1.sync=0"}),
+        "a render sink's clock by its own section (pipeline.sink1.sync)",
+        "a stitched playback whose line names the render sink's clock");
+    // An archive beside the window, by the first archive the line names.
+    for (const auto& [sinks, archive] : std::vector<std::pair<std::string, std::string>>{
+             {"RENDER,ENCODE_FILE", "ENCODE_FILE"},
+             {"ENCODE_STITCHED_FILE,RENDER", "ENCODE_STITCHED_FILE"},
+             {"RENDER,FAKE,ENCODE_PROGRAM_4K_FILE,ENCODE_PROGRAM_MOBILE_FILE", "ENCODE_PROGRAM_4K_FILE"}})
+      refused_for(
+          stitched_into(sinks),
+          "a stitched playback into a window with an archive beside it (" + archive +
+              " with the render sink and --stitching-calibration-only)",
+          "a stitched playback into a window and an archive: " + sinks);
+    // A window for Program: alone, which the launcher's parser turns down, and beside Stitched's, which the
+    // launcher plays with no such channel.
+    const std::string programs =
+        "a window for Program on a stitched playback (--ui-preview-windows names program with "
+        "--stitching-calibration-only)";
+    for (const auto& more : std::vector<std::vector<std::string>>{
+             {"--ui-preview-windows=program:41943047", "--ui-preview-active=program"},
+             {"--ui-preview-windows=stitched:41943048,program:41943047", "--ui-preview-active=stitched"},
+             {"--ui-preview-windows", "program:7,stitched:8,source0:9", "--ui-preview-active", "program"},
+             {"--ui-preview-windows=program:7"}})
+      refused_for(stitched_into("RENDER", more), programs, "a window for Program on a stitched playback: " + more[0]);
+    // A name that only begins as Program's is no window for Program: such a line is the parser's to refuse.
+    refused(
+        stitched_into("RENDER", {"--ui-preview-windows=programs:7,stitched:8", "--ui-preview-active=stitched"}),
+        "a channel whose name only begins as Program's");
+    // A managed run, with the sink that discards beside the window or without. The line without a window
+    // is refused as a launch, as it was, and so is a line under a manifest's name that is empty.
+    {
+      const fs::path manifest = games.parent_path() / "stitched-run.yaml";
+      std::ofstream(manifest) << "state: running\ntelemetry_only: false\n";
+      setenv("HSTREAM_JOB_MANIFEST", manifest.c_str(), 1);
+      for (const char* sinks : {"RENDER", "RENDER,FAKE"})
+        refused_for(
+            stitched_into(sinks),
+            "a stitched playback into a window in a managed run (HSTREAM_JOB_MANIFEST with the render sink)",
+            std::string("a managed run of a stitched playback under a window: ") + sinks);
+      refused(playback, "a managed run of a stitched playback into the sink that discards");
+      fs::remove(manifest);
+      setenv("HSTREAM_JOB_MANIFEST", "", 1);
+      refused(stitched_into("RENDER"), "a stitched playback under a manifest's name that is empty");
+      unsetenv("HSTREAM_JOB_MANIFEST");
+    }
+    // The stitching benchmark plays into the sink that discards alone: with the render sink it is refused
+    // by name, with a limit or without, and so no monitor is asked for on its stage.
+    for (const auto& more : std::vector<std::vector<std::string>>{{}, {"-t=5"}, {"--render-realtime", "-t", "5"}}) {
+      std::vector<std::string> line{
+          "p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=RENDER", "--benchmark-stitching-only"};
+      line.insert(line.end(), more.begin(), more.end());
+      refused_for(
+          line,
+          "the stitching benchmark into a window (--benchmark-stitching-only with the render sink)",
+          "the stitching benchmark with the render sink");
+    }
+    // What is no line, as it was: a window the launch asks to be shown, the desktop's windows without
+    // Stitched's, a channel shown first that has no window, and windows without the channel shown first.
+    unprepared();
     refused(stitched_into("RENDER", {"--show"}), "a stitched playback into a window the launch asks to be shown");
     refused(
-        stitched_into("RENDER", {"--ui-preview-windows=program:41943047", "--ui-preview-active=program"}),
+        stitched_into("RENDER", {"--ui-preview-windows=source0:41943049", "--ui-preview-active=source0"}),
         "a stitched playback under channels without Stitched's window");
+    refused(
+        stitched_into("RENDER", {"--ui-preview-windows=stitched:41943048", "--ui-preview-active=source1"}),
+        "a stitched playback whose first channel has no window");
+    refused(
+        stitched_into("RENDER", {"--ui-preview-windows=stitched:41943048"}),
+        "a stitched playback under channels without the one shown first");
+    refused(
+        stitched_into("RENDER", {windows, "--ui-preview-active=stitched", "--render-window-id=5"}),
+        "the desktop's channels beside the launch's own window");
   }
   refused({"p", "-g", "saved", "--enable-sinks=ENCODE_FILE", "--stitching-calibration-only"}, "an archive");
   // What the launcher's parser takes for granted where a line leaves it out. Four of them make a line the
@@ -4119,6 +4533,7 @@ int main(int argc, char** argv) {
   TheWindowsOfARenderSink(games, chapters);
   ThePreviewsChannelsAcrossASeek(games, chapters);
   ThePreviewOfAStage(games, chapters);
+  TheStitchedMonitorOfAStage(games, chapters);
   TheLastRecordOfAStage(games, chapters);
   TheBuildersOfProgramsBins(games, chapters);
   TheCommandBytes();

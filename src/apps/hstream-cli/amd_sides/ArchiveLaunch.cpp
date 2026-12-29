@@ -18,6 +18,7 @@
 #include "src/apps/hstream-cli/amd_sides/Refusal.h"
 #include "src/apps/hstream-cli/amd_sides/RunPause.h"
 #include "src/apps/hstream-cli/amd_sides/RunSeek.h"
+#include "src/apps/hstream-cli/amd_sides/StitchedMonitor.h"
 
 namespace hm::application::amd {
 namespace {
@@ -186,7 +187,8 @@ absl::StatusOr<std::unique_ptr<ArchiveOutput>> Open(
       made);
 }
 
-// The output of Program's preview, at the run's first picture.
+// The output of the render sink's preview, at the run's first picture: Program's, or on a launch that only
+// stitches the stitched monitor's (unit 29b).
 absl::StatusOr<std::unique_ptr<ArchiveOutput>> OpenPreview(
     Instance& instance,
     GstElement* handoff,
@@ -200,18 +202,6 @@ absl::StatusOr<std::unique_ptr<ArchiveOutput>> OpenPreview(
   const auto preview = instance.run.preview();
   if (!preview.ok())
     return preview.status();
-  const ArchiveSource& program = instance.launch.program;
-  const auto settings = ResolvePreviewOutput(
-      preview->launch,
-      PreviewChannelName{PreviewPicture::kProgram, 0},
-      program.width,
-      program.height,
-      program.rate_n,
-      program.rate_d,
-      preview->window,
-      preview->display);
-  if (!settings.ok())
-    return settings.status();
   std::optional<AudioRoute> route;
   std::optional<MonitorSound> monitor;
   std::shared_ptr<GstElement> channel;
@@ -221,14 +211,33 @@ absl::StatusOr<std::unique_ptr<ArchiveOutput>> OpenPreview(
     monitor = instance.monitor;
     channel = instance.preview_channel;
   }
+  const ArchiveSource& program = instance.launch.program;
+  // Which channel the render sink is says what its output shows (unit 29b, StitchedMonitor.h): Program's
+  // picture, or for the stitched monitor the panorama as it stands at the sinks; and what the output is
+  // called where it cannot be opened.
+  const auto shown = RenderSinksPictureOf(instance.launch.render_sinks, channel.get(), program.width, program.height);
+  if (!shown.ok())
+    return shown.status();
+  const std::string words = RenderSinksOutputWords(shown->channel);
+  const auto settings = ResolvePreviewOutput(
+      preview->launch,
+      shown->channel,
+      shown->width,
+      shown->height,
+      program.rate_n,
+      program.rate_d,
+      preview->window,
+      preview->display);
+  if (!settings.ok())
+    return settings.status();
   if (!channel)
-    return absl::InternalError("Program's preview has no channel");
+    return absl::InternalError(words + " has no channel");
   // The recorded track the instance's archives carry, played on the device its block names. A launch at
   // normal speed paces the preview by that sound.
   std::optional<PreviewSound> sound;
   if (route) {
     if (!monitor)
-      return absl::FailedPreconditionError("Program's preview plays the instance's sound and was given no device");
+      return absl::FailedPreconditionError(words + " plays the instance's sound and was given no device");
     auto track = Sound(instance, *route);
     if (!track.ok())
       return track.status();
@@ -418,6 +427,9 @@ absl::Status MakeLaunchArchiveSinks(
 
   ArchiveSinksOutputs outputs;
   outputs.pending_events = launch.pending_events;
+  // What the bin calls the render sink's output where it fails: Program's preview, or the stitched monitor
+  // by its own name (unit 29b).
+  outputs.preview_words = RenderSinksOutputWords(launch.render_sinks);
   outputs.open_program = [instance](guint place, GstElement* handoff, ArchivePictureTaken taken) {
     return instance->preview_place && *instance->preview_place == place
         ? OpenPreview(*instance, handoff, std::move(taken))

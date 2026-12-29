@@ -644,8 +644,6 @@ def main():
     # A game that is complete, and a line that is not the playback: refused as a launch, the game as it was.
     for words in (["-g", "game", "--enable-sinks=RENDER", "--stitching-calibration-only"],
                   ["-g", "game", "--enable-sinks=FAKE,RENDER", "--stitching-calibration-only"],
-                  ["-g", "game", "--enable-sources=URI-MULTIPLE", "--enable-sinks=RENDER,ENCODE_FILE",
-                   "--stitching-calibration-only"],
                   ["-g", "game", "--enable-sinks=ENCODE_FILE", "--stitching-calibration-only"],
                   ["-g", "game", "--enable-sources=URI", "--enable-sinks=FAKE", "--stitching-calibration-only"],
                   [*PLAYBACK, "-f"],
@@ -1028,23 +1026,93 @@ def main():
         expect(run.made == [], f"{name}: the game and everything else are as they were: {run.made}")
         expect((run.notes, run.diagnostics) == ([], 0), f"{name}: a refused launch has no log: {run.notes}")
 
-    # The stitched playback into a preview: its line with the render sink, alone or beside the sink that
-    # discards, is refused by name whatever the game, with everything as it was (unit 29b opens it).
-    unshown = "a stitched playback into a preview (the render sink with --stitching-calibration-only)"
-    for sinks, more, game, name in (
-            ("RENDER", [], complete, "a stitched playback into a preview"),
-            ("RENDER,FAKE", [], complete, "a stitched playback into a preview and the sink that discards"),
-            ("RENDER", ["--render-realtime"], complete, "a stitched playback at the source's pace"),
-            ("RENDER", ["--ui-preview-windows=stitched:41943048,source0:41943049", "--ui-preview-active=stitched"],
-             complete, "a stitched playback under the desktop's channels"),
-            ("RENDER", [], False, "a stitched playback into a preview of no game")):
+    # The stitched playback under a window (unit 29b): its line with the render sink, alone or beside the sink
+    # that discards, is opened for a game whose calibration is complete. That launch needs a device and is not
+    # made here; what is made here is what stays refused next to it, each by its name, with everything as it
+    # was: a game that is not complete, what the launcher refuses of a preview's environment, the render
+    # sink's own section, a setting of the calibration, and what such a line may not hold (StitchedLaunch.h):
+    # an archive beside the window, a window for Program, a managed run, and the stitching benchmark with
+    # the render sink. Until this unit each line with the render sink was refused by one name, a stitched
+    # playback into a preview, whatever the game.
+    def stitched_refused(sinks, more, words, name, game, **environment):
         run = launch("-g", "game", "--enable-sources=URI-MULTIPLE", "--enable-sinks=" + sinks,
-                     "--stitching-calibration-only", *more, game=game)
+                     "--stitching-calibration-only", *more, game=game, **environment)
         expect(run.status == 78, f"{name}: refused with 78, not {run.status}")
-        expect(run.err == refusal("hm::application::StartUp", unshown), f"{name}: refused by name: {run.err!r}")
+        expect(run.err == refusal("hm::application::StartUp", words), f"{name}: refused by name: {run.err!r}")
         expect(run.out == "", f"{name}: a refused launch prints nothing: {run.out!r}")
         expect(run.made == [], f"{name}: the game and everything else are as they were: {run.made}")
         expect((run.notes, run.diagnostics) == ([], 0), f"{name}: a refused launch has no log: {run.notes}")
+
+    desktop = ["--ui-preview-windows=stitched:41943048,source0:41943049", "--ui-preview-active=stitched"]
+    incomplete = "calibrating: the saved stitching calibration of game is not complete (no saved settings)"
+    for sinks, more, name in (
+            ("RENDER", [], "a stitched playback into a window of no game"),
+            ("RENDER,FAKE", [], "a stitched playback into a window and the sink that discards, of no game"),
+            ("RENDER", ["--render-realtime"], "a stitched playback at the source's pace, of no game"),
+            ("RENDER", desktop, "a stitched playback under the desktop's channels, of no game")):
+        stitched_refused(sinks, more, incomplete, name, False)
+    stitching = "a stitched playback the AMD launcher refuses: "
+    stitched_refused("RENDER", [], stitching + "AMD Program preview requires GST_GL_PLATFORM=egl",
+                     "a stitched playback under a GL platform that is not EGL", complete, GST_GL_PLATFORM="glx")
+    stitched_refused("RENDER", ["--render-window-id=41943046"],
+                     stitching + "AMD Program preview in an X11 window requires GST_GL_WINDOW=x11",
+                     "a stitched playback in a named window under another window system", complete,
+                     GST_GL_WINDOW="wayland")
+    stitched_refused("RENDER,FAKE", desktop, stitching + "HSTREAM_AMD_PREVIEW_OFFSCREEN is 0 or 1",
+                     "a stitched playback whose environment says neither 0 nor 1", complete,
+                     HSTREAM_AMD_PREVIEW_OFFSCREEN="2")
+    for key, what in (("width", "size"), ("height", "size"), ("sync", "clock"), ("qos", "lateness")):
+        stitched_refused("RENDER", [f"--options=pipeline.sink1.{key}=1"],
+                         f"a render sink's {what} by its own section (pipeline.sink1.{key})",
+                         f"a stitched playback whose line names its sink's {key}", complete)
+    stitched_refused("RENDER", ["--options=stitching.calibration_frame_count=3"],
+                     "calibrating: the launch's options or overlay name stitching.calibration_frame_count, a "
+                     "setting the stitching's calibration of game is made from, and a playback line names none of "
+                     "them", "a stitched playback under a window that names a setting of the calibration", complete)
+    for sinks, archive in (("RENDER,ENCODE_FILE", "ENCODE_FILE"),
+                           ("ENCODE_STITCHED_FILE,RENDER", "ENCODE_STITCHED_FILE"),
+                           ("RENDER,FAKE,ENCODE_PROGRAM_4K_FILE", "ENCODE_PROGRAM_4K_FILE")):
+        for game in (complete, False):
+            stitched_refused(sinks, [], f"a stitched playback into a window with an archive beside it ({archive} "
+                             "with the render sink and --stitching-calibration-only)",
+                             f"a stitched playback into a window and an archive: {sinks}", game)
+    programs = ("a window for Program on a stitched playback (--ui-preview-windows names program with "
+                "--stitching-calibration-only)")
+    for more in (["--ui-preview-windows=program:41943047", "--ui-preview-active=program"],
+                 ["--ui-preview-windows=stitched:41943048,program:41943047", "--ui-preview-active=stitched"],
+                 ["--ui-preview-windows", "program:41943047,stitched:41943048", "--ui-preview-active", "program"]):
+        for game in (complete, False):
+            stitched_refused("RENDER", more, programs, f"a window for Program on a stitched playback: {more[0]}", game)
+    run_of = dict(complete)
+    run_of["~/run.yaml"] = "state: running\ntelemetry_only: false\n"
+    for sinks in ("RENDER", "RENDER,FAKE"):
+        stitched_refused(sinks, [], "a stitched playback into a window in a managed run (HSTREAM_JOB_MANIFEST with "
+                         "the render sink)", f"a managed run of a stitched playback under a window: {sinks}", run_of,
+                         HSTREAM_JOB_MANIFEST="../home/run.yaml")
+    benchmark = "the stitching benchmark into a window (--benchmark-stitching-only with the render sink)"
+    for more in ([], ["-t=5"], ["--render-realtime", "-t", "5"]):
+        for game in (complete, False):
+            run = launch("-g", "game", "--enable-sources=URI-MULTIPLE", "--enable-sinks=RENDER",
+                         "--benchmark-stitching-only", *more, game=game)
+            name = "the stitching benchmark with the render sink " + " ".join(more)
+            expect(run.status == 78, f"{name}: refused with 78, not {run.status}")
+            expect(run.err == refusal("hm::application::StartUp", benchmark), f"{name}: refused by name: {run.err!r}")
+            expect(run.out == "" and run.made == [], f"{name}: nothing is printed or made: {run.out!r} {run.made}")
+            expect((run.notes, run.diagnostics) == ([], 0), f"{name}: a refused launch has no log: {run.notes}")
+    # What is no line of a stitched playback under a window: refused as a launch, as it was.
+    stitched_under = ["-g", "game", "--enable-sources=URI-MULTIPLE", "--enable-sinks=RENDER",
+                      "--stitching-calibration-only"]
+    for more in (["--show"], ["--show-scaled", "0.5"], ["--source-render-window-ids=41943049"],
+                 ["--ui-preview-windows=source0:41943049", "--ui-preview-active=source0"],
+                 ["--ui-preview-windows=stitched:41943048", "--ui-preview-active=source1"],
+                 ["--ui-preview-windows=stitched:41943048"],
+                 [*desktop, "--render-window-id=41943046"],
+                 ["--ui-preview-windows=programs:7,stitched:8", "--ui-preview-active=stitched"]):
+        refused_at_the_start([*stitched_under, *more], game=complete)
+    # A managed run's name that is empty names no run: the line is refused as a launch, as the line without
+    # a window is under any manifest.
+    refused_at_the_start(stitched_under, game=complete, HSTREAM_JOB_MANIFEST="")
+    refused_at_the_start(PLAYBACK, game=run_of, HSTREAM_JOB_MANIFEST="../home/run.yaml")
 
     rotating = {"~/.hstream/hstream.yaml": "stitching:\n  post_stitch_rotate_degrees: 1.5\n"}
     overlay = {"~/rotating.yaml": "stitching: {post_stitch_rotate_degrees: 1.5}\n"}

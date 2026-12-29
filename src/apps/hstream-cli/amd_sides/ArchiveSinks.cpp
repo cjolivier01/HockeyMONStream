@@ -182,8 +182,7 @@ class Sinks {
       auto output = outputs_.open_program(branch.place, branch.handoff, TakenBy(at));
       if (!output.ok() || !*output) {
         Fail(
-            std::string(branch.kind == BranchKind::kPreview ? "Program's preview" : "An archive's output") +
-                " could not be opened: " +
+            std::string(Whose(branch)) + " could not be opened: " +
                 (output.ok() ? std::string("its opener made none") : std::string(output.status().message())),
             &opening);
         return;
@@ -498,9 +497,11 @@ class Sinks {
     return false;
   }
 
-  // Whose output a branch's is, where an error of the bin's names it.
-  static const char* Whose(const Branch& branch) {
-    return branch.kind == BranchKind::kPreview ? "Program's preview" : "An archive's output";
+  // Whose output a branch's is, where an error of the bin's names it: the render sink's in the words the
+  // bin was given for it with its outputs (unit 29b), which are Program's preview's unless its maker said
+  // otherwise. The words are set while the bin is made and stand from then on.
+  const char* Whose(const Branch& branch) const {
+    return branch.kind == BranchKind::kPreview ? outputs_.preview_words.c_str() : "An archive's output";
   }
 
   // With the pairs' lock held.
@@ -699,9 +700,8 @@ class Sinks {
     }
     if (say) {
       // An archive that is not whole; a preview that did not draw what it was given to its end.
-      const std::string broken =
-          std::string(
-              branch.kind == BranchKind::kPreview ? "Program's preview did not end: " : "An archive is not whole: ") +
+      const std::string broken = (branch.kind == BranchKind::kPreview ? std::string(Whose(branch)) + " did not end: "
+                                                                      : std::string("An archive is not whole: ")) +
           std::string(whole.message());
       GST_ELEMENT_ERROR(bin_, RESOURCE, WRITE, ("%s", broken.c_str()), (nullptr));
     }

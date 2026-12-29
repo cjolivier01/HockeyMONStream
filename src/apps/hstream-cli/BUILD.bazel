@@ -624,6 +624,8 @@ HSTREAM_AMD_SIDES_SRCS = glob(
     "amd_sides/ElementError.h",
     "amd_sides/ReplayTracker.h",
     "amd_sides/RecordingLaunch.h",
+    "amd_sides/StitchedMonitor.h",
+    "amd_sides/StitchedLaunch.h",
 ]
 
 # What the sides need of the AMD launcher's own, behind the application's dependencies: its reading of a
@@ -3276,8 +3278,9 @@ cc_test(
 
 # The outputs of the preview on the device, behind their channels: Stitched's and a camera's opened at
 # the first picture, hidden until they are selected on the application's route owner, shown, answered at
-# their own sizes, layered, captured, paused and held, switched off and ended; and Program's, lent to its
-# channel, paced with a camera's recorded sound to a device that plays nothing, muted, captured and ended.
+# their own sizes, layered, captured, paused and held, switched off and ended; Program's, lent to its
+# channel, paced with a camera's recorded sound to a device that plays nothing, muted, captured and ended;
+# and the stitched monitor's (unit 29b), lent to its channel as Program's, under the name `stitched`.
 # Every preview draws into no window. It is in `make test-amd-video`, which runs it on AMD hardware under
 # the private VA runtime.
 cc_test(
@@ -3295,6 +3298,37 @@ cc_test(
         "//src/libs/media:test_mp4",
         "//src/libs/program:va_offscreen_display",
     ],
+)
+
+# The stitched monitor (docs/gpu-backend-one-application-plan.md, unit 29b): for which configurations the
+# stream an instance hands its sinks is the panorama, with the shipped structural file's sections through
+# the application's own function for each kind of stitching stage; which channel a render sink is there
+# and what it is called; where the panorama's size is read, on a stand-in for the instance's sinks; and what
+# the monitor's opener turns down before it makes anything. No GPU.
+cc_test(
+    name = "amd_stitched_monitor_test",
+    size = "small",
+    srcs = ["amd_sides/StitchedMonitorTest.cpp"] + HSTREAM_AMD_SIDES_TEST_SRCS,
+    args = ["$(location //configs:ds_hockey_app_config.yaml)"],
+    copts = HSTREAM_CLI_COPTS,
+    data = ["//configs:ds_hockey_app_config.yaml"],
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS,
+)
+
+# A stitched playback under a window at the start of a launch (unit 29b): which lines hold what such a
+# playback may not, each by its name and in the order they are asked, in each form of a word both option
+# tables read alike; which lines are not asked; and the render sink's own section by the rule of Program's
+# preview. Words and an environment of the test's own: no launch, no game, no GPU.
+cc_test(
+    name = "amd_stitched_launch_test",
+    size = "small",
+    srcs = ["amd_sides/StitchedLaunchTest.cpp"] + HSTREAM_AMD_SIDES_TEST_SRCS,
+    copts = HSTREAM_CLI_COPTS,
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS,
 )
 
 # Where the channels of the preview are attached, on stopped graphs of stand-in elements: where the tees
@@ -3366,13 +3400,13 @@ py_test(
 # The preview's capture by the one application. Its launch names the stitcher's property for each frame's
 # camera pair on its line, as an NVIDIA launch does, which the start-up opens for a playback line
 # (amd_sides/ProgramLaunch.h); the launcher's rule brings the configuration's files a launch under a test
-# reads. The rule names the case the one application plays, `program`: the test's other default case,
-# `calibration`, is a stitched playback into a preview, which the start-up refuses by name until unit 29b.
+# reads. The rule names the two cases the one application plays: `program`, and `calibration`, a stitched
+# playback under a window, whose render sink is the stitched monitor (unit 29b).
 py_test(
     name = "amd_preview_capture_one_test",
     srcs = ["AmdPreviewCaptureTest.py"],
     main = "AmdPreviewCaptureTest.py",
-    args = ["$(location :hstream-cli-one)", "--one", "program"],
+    args = ["$(location :hstream-cli-one)", "--one", "program", "calibration"],
     data = [":hstream-cli", ":hstream-cli-one"],
     env_inherit = ["HOME", "HM_CONFIG_ROOT", "HM_GAME_DIR", "LD_LIBRARY_PATH", "GST_PLUGIN_PATH_1_0",
         "HSTREAM_AMD_TEST_GAME_ID", "HSTREAM_AMD_TEST_START_SECONDS", "HSTREAM_AMD_CAPTURE_KEEP",
@@ -3397,6 +3431,74 @@ py_test(
         "AmdProgramLifecycleTest.py",
     ],
     main = "AmdPreviewCaseTest.py",
+)
+
+# ---- Stitched playback under a window on AMD (docs/gpu-backend-one-application-plan.md, unit 29b) ----
+
+# The stitched playback's preview cases of the lifecycle list (AmdStitchedPreviewCases.py), by the AMD
+# launcher: `--stitching-calibration-only` with the render sink. A window of the launch's own; the desktop's
+# channels over the stitched monitor and the cameras, with the layers, the mute, a pause and four captures; a
+# paced run with sound, held to the source's pace; the process's pause; the keys that pause a pipeline; the
+# sink that discards beside the window; the desktop's seek check; and the desktop's Rink checkbox, which
+# brings no map. Every preview draws into no window and plays to a device that plays nothing; every case
+# plays a private copy of the game.
+py_test(
+    name = "amd_stitched_preview_lifecycle_test",
+    srcs = [
+        "AmdPauseCommandCases.py",
+        "AmdPreviewCases.py",
+        "AmdProgramLifecycleTest.py",
+        "AmdStitchedPreviewCases.py",
+    ],
+    main = "AmdStitchedPreviewCases.py",
+    args = ["$(location :hstream-cli)"],
+    data = [":hstream-cli"],
+    env_inherit = ["HOME", "HM_CONFIG_ROOT", "HM_GAME_DIR", "LD_LIBRARY_PATH", "GST_PLUGIN_PATH_1_0",
+        "HSTREAM_AMD_TEST_GAME_ID", "HSTREAM_AMD_TEST_START_SECONDS", "HSTREAM_AMD_TEST_MODEL_CACHE",
+        "HSTREAM_AMD_TEST_LOGS", "MIOPEN_CUSTOM_CACHE_DIR"],
+    tags = ["manual", "local", "gpu", "amd-only"],
+    timeout = "long",
+    target_compatible_with = AMD_ONLY,
+)
+
+# The same cases by the one application (`hstream-cli-one`), in its own role: what both programs are held to
+# alike, and for each answer that is the launcher's own, what the application says in its place (the cases'
+# tables). The launcher's rule brings the configuration's files a launch under a test reads.
+py_test(
+    name = "amd_stitched_preview_one_test",
+    srcs = [
+        "AmdPauseCommandCases.py",
+        "AmdPreviewCases.py",
+        "AmdProgramLifecycleTest.py",
+        "AmdStitchedPreviewCases.py",
+    ],
+    main = "AmdStitchedPreviewCases.py",
+    args = ["$(location :hstream-cli-one)", "--one"],
+    data = [":hstream-cli", ":hstream-cli-one"],
+    env_inherit = ["HOME", "HM_CONFIG_ROOT", "HM_GAME_DIR", "LD_LIBRARY_PATH", "GST_PLUGIN_PATH_1_0",
+        "HSTREAM_AMD_TEST_GAME_ID", "HSTREAM_AMD_TEST_START_SECONDS", "HSTREAM_AMD_TEST_MODEL_CACHE",
+        "HSTREAM_AMD_TEST_LOGS", "MIOPEN_CUSTOM_CACHE_DIR"],
+    tags = ["manual", "local", "gpu", "amd-only"],
+    timeout = "long",
+    target_compatible_with = AMD_ONLY,
+)
+
+# Those cases themselves, played against a stand-in program that plays and answers as the AMD launcher and
+# as the one application does, and against the same program doing one thing wrong: no GPU, no game and no
+# backend. A paced case's stand-in plays at the source's pace, so the cases at normal speed take their own
+# time, run after run: minutes in all.
+py_test(
+    name = "amd_stitched_preview_case_test",
+    timeout = "long",
+    srcs = [
+        "AmdPauseCommandCases.py",
+        "AmdPreviewCases.py",
+        "AmdProgramLifecycleTest.py",
+        "AmdStitchedPreviewCaseTest.py",
+        "AmdStitchedPreviewCases.py",
+        "AmdStitchedPreviewStandIn.py",
+    ],
+    main = "AmdStitchedPreviewCaseTest.py",
 )
 
 # ---- The seek on AMD (docs/gpu-backend-one-application-plan.md, unit 29) ----
