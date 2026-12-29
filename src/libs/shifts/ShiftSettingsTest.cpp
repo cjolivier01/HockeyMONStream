@@ -116,7 +116,15 @@ void Keys() {
       "~",
       "0b1",
       "1,5",
-      "'1 '"};
+      "'1 '",
+      // What stands after the point has to be digits: a character below them, one above them, one after them.
+      "1./",
+      "1.a",
+      "1.5x",
+      "1.5.5",
+      // Two to the power of 64, which is zero to arithmetic that wraps, and a one with twenty zeros.
+      "18446744073709551616",
+      "100000000000000000000"};
   const std::vector<Key> keys = {
       {"video",
        "trim_to_play",
