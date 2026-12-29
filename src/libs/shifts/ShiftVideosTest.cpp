@@ -1421,8 +1421,9 @@ void Fitted() {
     if (plan.ok()) {
       same(Ranges(plan->sidecar), "2000-9000@0", "a range that ends on a group's edge");
       expect(
-          plan->notes.size() == 1 &&
-              plan->notes[0].find("each range ends with a whole group of pictures") != std::string::npos,
+          plan->notes ==
+              std::vector<std::string>({"the archive may show its pictures in another order than it stores them, so "
+                                        "each range ends with a whole group of pictures"}),
           "It is said that ranges end with whole groups");
     }
     SaveList(game, Imported({{2000, 5200}}));
@@ -1450,6 +1451,17 @@ void Fitted() {
     expect(
         plan.ok() && Ranges(plan->sidecar) == "50000-59500@0" && plan->asked[0].end_ms == 59500,
         "Off-time in the archive's last group: " + (plan.ok() ? Ranges(plan->sidecar) : Said(plan.status())));
+    // Two shifts in one range, the second of them in the group that goes: it has no picture left and no clip.
+    VideoSettings joining = bare;
+    joining.merge_gap_ms = 30000;
+    SaveList(game, Imported({{2000, 9050}, {9100, 9180}}));
+    WriteCorrections(game, {{"span", 9200, 11000}}, 7);
+    plan = PlanOf(game, joining);
+    expect(
+        plan.ok() && Ranges(plan->sidecar) == "2000-9000@0" && Clips(plan->sidecar) == "1@0/0" &&
+            plan->unstartable == 1 && plan->clips.shifts == 2,
+        "A shift in the group that goes: " +
+            (plan.ok() ? Ranges(plan->sidecar) + " " + Clips(plan->sidecar) : Said(plan.status())));
     SaveList(game, Imported({{0, 20000}}));
     // Off-time that begins on a group's edge costs nothing.
     WriteCorrections(game, {{"span", 9500, 11000}}, 2);
@@ -1466,6 +1478,32 @@ void Fitted() {
         "A range with no whole group before the off-time: " +
             (plan.ok() ? Ranges(plan->sidecar) : Said(plan.status())));
   }
+}
+
+// The rule a plan's cut is held to before it is taken: nothing of the off-time beside a range.
+void OffTime() {
+  const auto second = [](double seconds) { return static_cast<int64_t>(seconds * 1'000'000'000); };
+  ClipRange free{10000, 20000, std::nullopt, std::nullopt};
+  expect(KeepsOffTime({free}, {{second(5), second(25)}}, true, 0), "A range without off-time beside it");
+  expect(KeepsOffTime({}, {}, true, 0), "No range");
+  ClipRange after{10000, 20000, 10000, std::nullopt};
+  expect(KeepsOffTime({after}, {{second(10), second(20)}}, false, 0), "A cut that begins where the off-time ends");
+  expect(!KeepsOffTime({after}, {{second(10) - 1, second(20)}}, false, 0), "One that begins a nanosecond before");
+  expect(KeepsOffTime({after}, {{second(10) + 1, second(99)}}, true, 0), "No off-time after it: it may end anywhere");
+  ClipRange before{10000, 20000, std::nullopt, 20000};
+  expect(KeepsOffTime({before}, {{second(1), second(20)}}, true, 0), "Whole groups that end where the off-time begins");
+  expect(!KeepsOffTime({before}, {{second(1), second(20) + 1}}, true, 0), "Whole groups that run a nanosecond on");
+  expect(
+      KeepsOffTime({before}, {{second(1), second(20) + 1}}, false, 0),
+      "A cut after any picture ends with a picture that began before the off-time");
+  // Every range is asked, and the archive's start is taken off the game time.
+  expect(
+      !KeepsOffTime({free, after}, {{second(5), second(25)}, {second(9), second(20)}}, false, 0), "The second range");
+  expect(!KeepsOffTime({after, free}, {{second(9), second(20)}, {second(5), second(25)}}, false, 0), "The first range");
+  ClipRange late{310000, 320000, 310000, 320000};
+  expect(KeepsOffTime({late}, {{second(10), second(20)}}, true, 300000), "An archive that begins five minutes in");
+  expect(!KeepsOffTime({late}, {{second(9.999), second(20)}}, true, 300000), "Its start, a millisecond early");
+  expect(!KeepsOffTime({late}, {{second(10), second(20.001)}}, true, 300000), "Its end, a millisecond late");
 }
 
 // ---- Staging and publication ---------------------------------------------------------------------------------
@@ -1824,6 +1862,7 @@ int main() {
   Sources();
   Plans();
   Fitted();
+  OffTime();
   Exports();
   Stops();
   FirstState();

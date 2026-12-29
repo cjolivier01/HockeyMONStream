@@ -241,8 +241,10 @@ absl::Status Fit(const VideoSource& source, ClipPlan* plan, size_t* unstartable)
   for (Clip clip : plan->clips) {
     const int to = place[clip.range];
     // A shift goes with a range that is left out. It also goes where its range now begins after all that was
-    // cut for the shift alone: the range holds it with a shift that follows it, and none of its own pictures.
-    if (to < 0 || clip.start_ms + clip.length_ms <= fitted[static_cast<size_t>(to)].start_ms) {
+    // cut for the shift alone, or ends before the shift begins: the range holds it with another shift, and
+    // none of its own pictures.
+    if (to < 0 || clip.start_ms + clip.length_ms <= fitted[static_cast<size_t>(to)].start_ms ||
+        clip.start_ms >= fitted[static_cast<size_t>(to)].end_ms) {
       ++*unstartable;
       continue;
     }
@@ -759,15 +761,9 @@ absl::StatusOr<PlayerVideoPlan> PlanPlayerVideo(
   if (!splice.ok())
     return splice.status();
   plan.splice = std::move(*splice);
-  for (size_t i = 0; i < plan.clips.ranges.size(); ++i) {
-    // What the cut copies has to keep to the off-time beside it: Fit asked for that.
-    const ClipRange& range = plan.clips.ranges[i];
-    if ((range.not_before_ms && plan.splice.ranges[i].start_ns < (*range.not_before_ms - origin) * kMillisecond) ||
-        (source.index.reorder_depth > 0 && range.not_after_ms &&
-         plan.splice.ranges[i].end_ns > (*range.not_after_ms - origin) * kMillisecond))
-      return absl::InternalError(
-          "the cut for " + PlayerName(key) + " would show time a person removed: nothing is cut");
-  }
+  // What the cut copies has to keep to the off-time beside each range: the fit asked for that.
+  if (!KeepsOffTime(plan.clips.ranges, plan.splice.ranges, plan.splice.whole_groups, origin))
+    return absl::InternalError("the cut for " + PlayerName(key) + " would show time a person removed: nothing is cut");
   if (plan.splice.whole_groups)
     plan.notes.push_back(
         "the archive may show its pictures in another order than it stores them, so each range ends with a whole "
@@ -804,10 +800,8 @@ absl::StatusOr<PlayerVideoPlan> PlanPlayerVideo(
     made.stay_start_ms = clip.stay_start_ms;
     made.stay_end_ms = clip.stay_end_ms;
     made.range = static_cast<int64_t>(clip.range);
-    const VideoRange& range = sidecar.ranges[clip.range];
     const int64_t into = (clip.start_ms - origin) * kMillisecond - plan.splice.ranges[clip.range].start_ns;
-    made.at_ms = std::min(
-        Rounded(plan.splice.range_at_ns[clip.range] + into), range.at_ms + (range.end_ms - range.start_ms) - 1);
+    made.at_ms = Rounded(plan.splice.range_at_ns[clip.range] + into);
     made.title = clip.title;
     sidecar.clips.push_back(std::move(made));
   }
@@ -835,6 +829,22 @@ absl::StatusOr<PlayerVideoPlan> PlanPlayerVideo(
   plan.current = CurrentVideo(source.game, plan.prefix, plan.sha256);
   plan.next_name = VideoFileName(plan.prefix, HighestVersion(Entries(source.game / kVideoDirectory), plan.prefix) + 1);
   return plan;
+}
+
+bool KeepsOffTime(
+    const std::vector<ClipRange>& ranges,
+    const std::vector<media::SpliceRange>& copied,
+    bool whole_groups,
+    int64_t archive_start_ms) {
+  for (size_t i = 0; i < ranges.size(); ++i) {
+    const ClipRange& range = ranges[i];
+    if (range.not_before_ms && copied[i].start_ns < (*range.not_before_ms - archive_start_ms) * kMillisecond)
+      return false;
+    if (whole_groups && range.not_after_ms &&
+        copied[i].end_ns > (*range.not_after_ms - archive_start_ms) * kMillisecond)
+      return false;
+  }
+  return true;
 }
 
 absl::StatusOr<uint64_t> FreeBytes(const std::filesystem::path& game) {

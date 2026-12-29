@@ -1994,6 +1994,12 @@ def video_choices(games, maker):
     assert result.returncode == DONE and result.stderr == "", result
     assert f"home:17: would write {renamed / 'shifts' / 'another_name-shifts-home-17-program_4k-3-v1.mp4'}: " in (
         result.stdout), result.stdout
+    # A game named by a point, by its parent or with a slash behind it is named for its directory all the same.
+    for place, where in ((".", renamed), ("..", renamed / "_hockeymon"), (str(renamed) + "/", None),
+                         (str(renamed / "_hockeymon" / ".."), None)):
+        result = games.run("video", place, "--player", "home:17", "--dry-run", "--game-id", "game-a", cwd=where)
+        assert result.returncode == DONE and result.stderr == "", (place, result)
+        assert "/shifts/another_name-shifts-home-17-program_4k-3-v1.mp4: " in result.stdout, (place, result.stdout)
 
 
 def video_usage(games, maker):

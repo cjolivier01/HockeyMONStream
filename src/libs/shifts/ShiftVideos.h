@@ -169,6 +169,18 @@ absl::StatusOr<PlayerVideoPlan> PlanPlayerVideo(
     const VideoSettings& settings,
     Inclusion inclusion);
 
+// Whether what a cut copies keeps to the off-time beside each range. `copied` is the cut's own account of
+// each range, positions in the archive in nanoseconds: none may begin on a picture from before the end of
+// the off-time before its range, and of a stream that is cut in whole groups of pictures none may run past
+// the start of the off-time after it. (A stream cut after any picture ends a range with the last picture
+// that begins before the range's end, which begins before that off-time.) `PlanPlayerVideo` refuses a plan
+// that does not: the fit leaves none, and this is the rule it is held to.
+bool KeepsOffTime(
+    const std::vector<ClipRange>& ranges,
+    const std::vector<media::SpliceRange>& copied,
+    bool whole_groups,
+    int64_t archive_start_ms);
+
 // How an export waits, stops and reports, and two things a test stands in for.
 struct VideoExport {
   std::chrono::milliseconds patience{0}; // how long a busy game admission is asked again
