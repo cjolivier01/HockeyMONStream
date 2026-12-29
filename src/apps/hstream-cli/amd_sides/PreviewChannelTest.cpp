@@ -8,6 +8,8 @@
 // PAUSED and back, a lent one as an owned one, beside the process's pause. A stand-in reads the element its
 // branch ends in as an output of the AMD launcher's does, on a thread of its own. No device is needed.
 // docs/gpu-backend-one-application-plan.md, unit 28.
+#include <sys/resource.h>
+
 #include <gst/app/gstappsrc.h>
 #include <gst/gst.h>
 #include <gst/video/video.h>
@@ -21,6 +23,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <system_error>
 #include <thread>
 #include <vector>
 
@@ -1090,6 +1093,8 @@ struct Graph {
   uint64_t pushed = 0;
   // How many of the pictures it pushed have been let go of by everything that held them.
   std::atomic<uint64_t> freed{0};
+  // How many pictures reached the element the channel's branch ends in (CountAtTheEnd).
+  std::atomic<int> at_the_end{0};
 
   explicit Graph(const PreviewChannelName& name = kStitched) {
     PreviewChannelParts parts;
@@ -1150,6 +1155,28 @@ struct Graph {
   }
   void End() {
     gst_app_src_end_of_stream(GST_APP_SRC(source));
+  }
+  // Counts the pictures that reach the sink of the channel's branch, which an output reads.
+  void CountAtTheEnd() {
+    GstIterator* sinks = gst_bin_iterate_sinks(GST_BIN(channel));
+    GValue item = G_VALUE_INIT;
+    if (gst_iterator_next(sinks, &item) == GST_ITERATOR_OK) {
+      GstPad* pad = gst_element_get_static_pad(GST_ELEMENT(g_value_get_object(&item)), "sink");
+      gst_pad_add_probe(
+          pad,
+          GST_PAD_PROBE_TYPE_BUFFER,
+          +[](GstPad*, GstPadProbeInfo*, gpointer count) {
+            ++*static_cast<std::atomic<int>*>(count);
+            return GST_PAD_PROBE_OK;
+          },
+          &at_the_end,
+          nullptr);
+      gst_object_unref(pad);
+      g_value_unset(&item);
+    } else {
+      Expect(false, "the channel has a sink at its branch's end");
+    }
+    gst_iterator_free(sinks);
   }
   // A whole flush, sent to the source: the source stops its own task for the flush's start and starts it
   // again at the flush's stop, with a segment before its next picture. Pushed on the source's pad from the
@@ -1424,6 +1451,7 @@ void TestAnOutputThatCannotBeOpened(bool none) {
   owner.initialize_selection("stitched", 1);
   owner.register_route("stitched", PreviewChannelRoute(graph.channel));
   ShowPreviewChannelFromTheStart(graph.channel, 1);
+  graph.CountAtTheEnd();
   graph.Play();
   graph.Push(6);
   std::string from;
@@ -1438,6 +1466,10 @@ void TestAnOutputThatCannotBeOpened(bool none) {
   graph.Push(20);
   graph.End();
   Expect(graph.Message(GST_MESSAGE_EOS) == "eos", "the stream's end still reaches the pipeline");
+  Expect(
+      graph.at_the_end == 26,
+      "what reads in the output's place took every picture at the branch's end: " +
+          std::to_string(graph.at_the_end.load()));
   Expect(graph.opened == 1, "and no second opening was tried");
   // The channel has failed: said once where it is shown, and its route is not active.
   Expect(!LookAtPreviewChannel(graph.channel), "a failed channel owes nothing");
@@ -2059,6 +2091,78 @@ void TestAPausedPipeline() {
   }
 }
 
+// The output of a channel cannot be opened, and no thread can be started to read the branch in its place.
+// The channel then takes its pictures off the stream at its entry: whatever shares the stream with it goes
+// on, the stream's end still reaches the pipeline, and the channel answers as any that has failed.
+void TestAStandInThatCannotBeMade() {
+  Graph graph;
+  graph.cannot_open = absl::UnavailableError("no display");
+  // A tee between the source and the channel, with a second branch that counts what it takes.
+  GstElement* tee = gst_element_factory_make("tee", nullptr);
+  GstElement* queue = gst_element_factory_make("queue", nullptr);
+  GstElement* beside = gst_element_factory_make("fakesink", nullptr);
+  std::atomic<int> taken{0};
+  g_object_set(beside, "signal-handoffs", TRUE, "sync", FALSE, "async", FALSE, nullptr);
+  g_signal_connect(
+      beside,
+      "handoff",
+      G_CALLBACK(+[](GstElement*, GstBuffer*, GstPad*, gpointer count) { ++*static_cast<std::atomic<int>*>(count); }),
+      &taken);
+  gst_element_unlink(graph.source, graph.channel);
+  gst_bin_add_many(GST_BIN(graph.pipeline), tee, queue, beside, nullptr);
+  Expect(
+      gst_element_link(graph.source, tee) && gst_element_link(tee, graph.channel) &&
+          gst_element_link_many(tee, queue, beside, nullptr),
+      "a tee stands between the source and the channel, with a second branch");
+  graph.CountAtTheEnd();
+  graph.Play();
+  g_usleep(100000);
+  // No thread can be started from here until the opening has failed.
+  struct rlimit before;
+  getrlimit(RLIMIT_NPROC, &before);
+  struct rlimit none = before;
+  none.rlim_cur = 0;
+  setrlimit(RLIMIT_NPROC, &none);
+  bool started = true;
+  try {
+    std::thread([] {}).join();
+  } catch (const std::system_error&) {
+    started = false;
+  }
+  if (started) {
+    // An account that the limit does not hold (the system's own) starts its threads all the same.
+    setrlimit(RLIMIT_NPROC, &before);
+    std::cout << "this account starts a thread whatever its limit: the row of a stand-in that cannot be made"
+              << " is not run" << std::endl;
+    return;
+  }
+  graph.Push();
+  std::string from;
+  Expect(
+      graph.Message(GST_MESSAGE_ERROR, 5000, &from) == "The preview of stitched could not be opened: no display",
+      "the element says that its output could not be opened");
+  setrlimit(RLIMIT_NPROC, &before);
+  Expect(graph.opened == 1, "the opener was asked once");
+  // The branch beside the channel goes on, and so does the source: nothing holds the stream.
+  graph.Play();
+  graph.Push(20);
+  const bool all = Until([&] { return taken == 21; });
+  Expect(all, "the branch beside a channel that nothing reads takes every picture: " + std::to_string(taken.load()));
+  Expect(
+      graph.at_the_end == 0,
+      "and none goes further than the channel's entry: " + std::to_string(graph.at_the_end.load()));
+  // It answers as any channel whose output could not be opened.
+  Expect(!PreviewChannelRoute(graph.channel).active(), "the channel has failed");
+  const auto captured = CapturePreviewChannel(graph.channel, 100);
+  Expect(
+      !captured.ok() && captured.status().message().find("The preview has failed") == 0,
+      "a capture of it says that the preview has failed: " + captured.status().ToString());
+  graph.End();
+  Expect(graph.Message(GST_MESSAGE_EOS) == "eos", "the stream's end still reaches the pipeline");
+  gst_element_set_state(graph.pipeline, GST_STATE_NULL);
+  Expect(Until([&] { return graph.freed == graph.pushed; }), "every picture was let go of");
+}
+
 // What GLib's print function was given while a test listened.
 std::string printed;
 
@@ -2519,6 +2623,7 @@ int main(int argc, char** argv) {
   TestTheFramesOfABatch();
   TestWhatIsNoChannel();
   TestAPictureThatLacksOneThing();
+  TestAStandInThatCannotBeMade();
   Expect(refused == 0, "no call of GLib's or GStreamer's was refused: " + std::to_string(refused.load()));
   std::cout << checks << " checks, " << failures << " failed" << std::endl;
   return failures ? 1 : 0;

@@ -25,20 +25,28 @@ struct Layers {
 // stream. It shows nothing, and answers every question as an output that has failed.
 class Dropping final : public PreviewOutput {
  public:
-  // Nothing where the thread cannot be made.
-  static std::unique_ptr<PreviewOutput> Make(GstElement* handoff, absl::Status why) {
+  // Where its thread cannot be made it reads nothing (Reads), and answers all the same.
+  static std::unique_ptr<Dropping> Make(GstElement* handoff, absl::Status why) {
     auto dropping = std::unique_ptr<Dropping>(new Dropping(handoff, std::move(why)));
     try {
       dropping->thread_ = std::thread([made = dropping.get()] { made->Run(); });
     } catch (const std::system_error&) {
-      return nullptr;
+      // No thread could be started: the channel takes the branch's pictures itself (Reads).
     }
     return dropping;
   }
   ~Dropping() override {
-    Cancel();
-    thread_.join();
+    // One that reads is given up and waited for; one that never read has no thread to wait for.
+    if (thread_.joinable()) {
+      Cancel();
+      thread_.join();
+    }
     gst_object_unref(handoff_);
+  }
+
+  // Whether a thread of its own takes what the element hands over.
+  bool Reads() const {
+    return thread_.joinable();
   }
 
   std::pair<int, int> Size() const override {
@@ -454,7 +462,14 @@ class Channel {
       output = std::move(*opened);
     } else {
       failure = "The preview of " + name_ + " could not be opened: " + std::string(opened.status().message());
-      output = Dropping::Make(handoff_, absl::Status(opened.status().code(), failure));
+      std::unique_ptr<Dropping> dropping = Dropping::Make(handoff_, absl::Status(opened.status().code(), failure));
+      // Where no thread could be made to read the branch, its pictures are taken off the stream at the
+      // entry (AtEntry). The handoff is not ended for it: an ended handoff answers every picture with its
+      // end, the queue hands that up, and a tee that is answered so by one branch stops them all. The
+      // stream's events still reach the sink, which keeps them for a reader up to its bound.
+      if (!dropping->Reads())
+        unread_.store(true, std::memory_order_release);
+      output = std::move(dropping);
     }
     bool stopped;
     {
@@ -541,6 +556,12 @@ class Channel {
   bool Stopped() {
     std::lock_guard<std::mutex> lock(mutex_);
     return stopped_;
+  }
+
+  // Whether the channel's pictures go no further than its entry: its output could not be opened, and no
+  // thread could be made to read the branch in an output's place.
+  bool Unread() const {
+    return unread_.load(std::memory_order_acquire);
   }
 
  private:
@@ -752,6 +773,7 @@ class Channel {
   bool stopped_ = false, handed_ = false;
   int opening_ = 0;
   std::atomic<bool> opened_{false};
+  std::atomic<bool> unread_{false};
   std::optional<PreviewDraws> drawn_;
   std::optional<std::pair<int, int>> size_;
   std::function<void()> armed_;
@@ -938,8 +960,11 @@ GstPadProbeReturn AtEntry(GstPad* pad, GstPadProbeInfo* info, gpointer channel) 
     static_cast<Channel*>(channel)->Flushed();
     return GST_PAD_PROBE_OK;
   }
-  static_cast<Channel*>(channel)->AtPicture(pad);
-  return GST_PAD_PROBE_OK;
+  Channel* const state = static_cast<Channel*>(channel);
+  state->AtPicture(pad);
+  // A picture nobody would read is dropped here: the pad answers that it was taken, so the branch holds
+  // nobody up, and the events behind it, the stream's end among them, still reach the sink.
+  return state->Unread() ? GST_PAD_PROBE_DROP : GST_PAD_PROBE_OK;
 }
 
 // An element in `parent`, or nothing where it could not be made or the bin did not take it: a bin gives
