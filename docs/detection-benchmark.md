@@ -71,6 +71,24 @@ its output: a game whose settings rotate the stitched output, or a launch with
 `--stitch-rotate-degrees`, is refused there
 ([Saved post-stitch rotation](amd-gpu.md#saved-post-stitch-rotation)).
 
+With `--shared-graph` an AMD suite measures the shared application
+(`hstream-cli-one`, as in the
+[stitching benchmark](stitching-benchmark.md#the-shared-graph-on-amd)), which
+runs `--benchmark-detection` as NVIDIA's application does: its unpaced stitched
+playback with the MIGraphX detector on every stitched frame, into the sink that
+discards, and the two sources, the stitcher, the detector and that sink as its
+only stages. Its baseline is that stitched playback without the detector, with
+the game's own seam. The runner reads such a run by both accounts: the record
+and the count at the end are the AMD launcher's lines, and the graph says of
+itself what NVIDIA's says (`HSTREAM_PIPELINE_MODE mode=detection-benchmark`,
+the enabled stages, `App run successful`). The count is of the objects the
+detector's component put on the frames that left the detector. Before the game
+is claimed the application refuses what the launcher's benchmark refuses, in
+the launcher's words: a rotated stitched output, stitching that is off, and a
+launch that replays a recording's detections or tracks. A detector the AMD
+build does not prepare ends the launch at model preparation. The two programs
+measure different graphs, and their numbers are not comparable.
+
 Every detector launch states its inference file, and on NVIDIA its engine too,
 so a detector or a prepared engine saved in the game cannot stand in for the
 case being measured. AMD compiles the model the inference file names, and the
@@ -87,13 +105,14 @@ TensorRT reports that it fell back from FP16. For FP32, FP16 and BF16 the
 runtime resolves the engine's location itself, through the engine cache or the
 `{gpu}` placeholder, so the runner checks only that the engine's name carries
 the precision. The AMD record ends `sink=discard model=<onnx>` instead, and its
-completion line counts the frames and detections.
+completion line counts the frames and detections; both AMD programs say them.
 `tiled` is the game's `pipeline.primary-gie.tiled-inference` choice, which the
 benchmark leaves alone.
 
 FP32 and FP16 engines are built by nvinfer on a case's first run for a GPU, and
 BF16 engines by the startup builder; AMD compiles the model once per precision
-into its MIGraphX cache. That happens before the first frame and is outside the
+into its MIGraphX cache, each of its two programs an entry of its own. That
+happens before the first frame and is outside the
 measurement, but it makes the first round slow: several minutes per engine.
 `--timeout` (3600 wall seconds per run) covers it.
 
@@ -222,4 +241,4 @@ Additional options are `--gpu-id`, `--start-time`, `--repetitions`,
 `--perf-interval`, `--games-root`, `--output` (a new directory) and `--runner`
 (a `run.sh` beside an existing build's `bazel-bin`, instead of `--build`; INT8
 preparation then needs `int8-calib-builder` and `hstream-assets` in that
-build).
+build), and on AMD `--shared-graph`.

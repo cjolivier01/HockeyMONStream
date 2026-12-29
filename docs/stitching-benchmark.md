@@ -263,6 +263,53 @@ game whose settings rotate the stitched output
 `--stitch-rotate-degrees`
 ([Saved post-stitch rotation](amd-gpu.md#saved-post-stitch-rotation)).
 
+## The shared graph on AMD
+
+Until the AMD launcher cutover a ROCm build has two programs: the launcher
+(`hstream-cli`), whose `benchmark-stitching` is the loop above, and the shared
+application (`hstream-cli-one`, a manual target that no package ships). The
+repeated-pair suite always runs the shared application. `--shared-graph` asks
+for it in the streaming suite too, and in the detection and decode drivers:
+
+```sh
+make benchmark-stitching GAME_ID=caha-golden-bears GPU_TYPE=amd BENCHMARK_ARGS=--shared-graph
+```
+
+The target then builds `hstream-cli-one`; with `--runner` the driver expects it
+beside that runner's `bazel-bin`, where the launcher is. The option does
+nothing on NVIDIA, whose program is the shared application already, and
+`cli_name` in `scripts/benchmark_stitching.py` is the one place the cutover
+changes.
+
+A streaming stitching case is then the application's unpaced stitched playback
+into the sink that discards: the line the repeated-pair suite gives that
+application, with `--stitching-calibration-only` in place of the repeat. The
+log is the application's and the runner reads it as it reads NVIDIA's: the one
+FPS column, `HSTREAM_PIPELINE_MODE mode=stitching-calibration-only`, the
+enabled stages (the two sources, the stitcher and the sink), `App run
+successful` and the stitcher's record. The source baseline is the
+[decode benchmark](decode-benchmark.md) for the run's seconds, counted by its
+own result lines: each camera's decoder by itself, with no conversion and no
+pairing, and the slower camera's rate. It decodes each camera from its first
+frame, whatever `--start-time` says, so it measures another stretch of the
+recording than the stitching cases play. The application builds no graph
+without a stitcher on AMD.
+
+A benchmark's launch says which card it runs on: the launcher's in every run,
+the shared application's where it repeats a pair or runs the detection
+benchmark (`HSTREAM_BENCHMARK_DEVICE`). A plain stitched playback says no such
+record, so a run without one is read by the host's one AMD display device: the
+report names it by its PCI identity and address and takes the busy counters
+from its directory in sysfs. On a host with no such device or with several,
+those runs are named `AMD GPU N` and have no busy counters, and the report
+says so.
+
+This is another graph than the launcher's benchmark: both cameras through VA
+decoding and conversion, the shared stitcher and the sink, where the launcher
+runs a loop of its own over raw pairs. The two programs' numbers are not
+comparable. A stitching case claims the suite's private copy of the game, as a
+playback does, and releases it when it ends.
+
 To measure independent hardware decoders across one or more camera playlists,
 use the [decode benchmark](decode-benchmark.md). To measure the detector models
 and precisions on the stitched frames, use the
