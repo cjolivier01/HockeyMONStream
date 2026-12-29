@@ -3,10 +3,13 @@
 #include <algorithm>
 #include <charconv>
 #include <fstream>
+#include <initializer_list>
 #include <iterator>
 #include <string_view>
 #include <system_error>
+#include <utility>
 
+#include "hstream/src/gst-plugins/gst-rink-map/RinkMapOverlay.h"
 #include "hstream/src/libs/common/BaselineConfig.h"
 #include "hstream/src/libs/common/ConfigPath.h"
 #include "hstream/src/libs/common/GameStorage.h"
@@ -18,6 +21,7 @@
 #include "hstream/src/libs/program/ProgramOutputRotation.h"
 #include "hstream/src/libs/program/ProgramScoreboardConfig.h"
 #include "hstream/src/libs/program/RuntimeSettingsOverlay.h"
+#include "hstream/src/libs/program/SinkSchema.h"
 #include "hstream/src/libs/recording/TelemetryReplay.h"
 #include "hstream/src/libs/scoreboard/Reading.h"
 #include "hstream/src/libs/stitching/GameConfig.h"
@@ -132,7 +136,7 @@ absl::StatusOr<ProgramLaunch> ResolveProgramLaunch(const hm::program::AmdPipelin
   }
 }
 
-std::optional<std::string> ProgramLaunchNotPlayed(const ProgramLaunch& launch) {
+std::optional<std::string> ProgramLaunchNotPlayed(const ProgramLaunch& launch, bool into_archives) {
   const std::string name = launch.game.filename().string();
   const auto calibrating = [&](const std::string& why) {
     return "calibrating: the AMD launcher would calibrate " + name + " before it plays Program (" + why + ")";
@@ -215,7 +219,7 @@ std::optional<std::string> ProgramLaunchNotPlayed(const ProgramLaunch& launch) {
     // its own lines hand the corners to the stitcher, keep the readings' timeline and write it when the run
     // ends, and no launch of the one application has played any of it. Each form is refused by its name
     // until a unit plays it: the scoreboard's own camera, a reading layout in use (whatever the corners),
-    // and saved corners at which the board is drawn.
+    // and saved corners at which the board is drawn. A line into archives plays the last two (unit 26).
     const std::string yet = "what the one application does not play yet: ";
     if (const auto camera = get_node(launch.configuration.values, "rink.scoreboard.camera");
         camera && (*camera)["enabled"].as<bool>())
@@ -223,13 +227,13 @@ std::optional<std::string> ProgramLaunchNotPlayed(const ProgramLaunch& launch) {
     const auto readings = hm::scoreboard::ResolveReadingSettings(launch.configuration.values);
     if (!readings.ok())
       return refused(readings.status());
-    if (!readings->profile.empty())
+    if (!readings->profile.empty() && !into_archives)
       return yet + "a scoreboard read with a layout (rink.scoreboard.readings.layout)";
     const auto board = hm::program::ResolveProgramScoreboardConfig(
         launch.configuration, size->width, size->height, hm::program::ScoreboardSizes::kSharedCropper, &*readings);
     if (!board.ok())
       return refused(board.status());
-    if (*board && (*board)->corners == hm::program::ScoreboardCorners::kSaved)
+    if (*board && (*board)->corners == hm::program::ScoreboardCorners::kSaved && !into_archives)
       return yet + "a scoreboard drawn at saved corners (rink.scoreboard.perspective_polygon)";
     // The size again, against the one application's step, which has the resolved document alone
     // (ProgramSize.h): where the two do not give one size the line is not one the application plays as the
@@ -335,6 +339,91 @@ std::optional<std::string> LaunchNamesTheCalibration(const ProgramLaunch& launch
       return "calibrating: the launch's options or overlay name " + path +
           ", a setting the stitching's calibration of " + launch.game.filename().string() +
           " is made from, and a playback line names none of them";
+  }
+  return std::nullopt;
+}
+
+std::optional<std::string> ProgramArchivesNotWritten(const ProgramLaunch& launch, const std::set<std::string>& sinks) {
+  try {
+    const auto rink_map = hm::rink_map::ResolveSettings(launch.configuration.values);
+    if (!rink_map.ok())
+      return "a Program launch the AMD launcher refuses: " + std::string(rink_map.status().message());
+    if (rink_map->enabled)
+      return std::string("the rink map on an archive (output.rink-map)");
+    // The launcher's own bitrate. Where a layer names `runtime.amd.output.bitrate_kbps` and no bitrate of the
+    // archive's sink outranks it, the launcher writes its Program archive and its 4K copy at that number
+    // (program/ProgramArchiveConfig.cpp, the last branch of an archive's bitrate; it reads the key for no
+    // other archive). An archive here has its sink's bitrate, as NVIDIA's has, and would be written at
+    // another one without a word. The condition is the launcher's own, and so is how a sink is found.
+    const auto rank = [&](const std::string& path) {
+      const auto found = launch.configuration.ranks.find(path);
+      return found == launch.configuration.ranks.end() ? 0 : found->second;
+    };
+    const auto none = [](const YAML::Node& node) {
+      return !node.IsDefined() || node.IsNull() ||
+          (node.IsScalar() && (node.Scalar() == "null" || node.Scalar() == "~"));
+    };
+    const char* const launchers = "runtime.amd.output.bitrate_kbps";
+    const char* const canonical = "video_out.bit_rate";
+    const int key = rank(launchers);
+    for (const bool copy : {false, true}) {
+      if (key <= 0 || !sinks.count(copy ? "ENCODE_PROGRAM_4K_FILE" : "ENCODE_FILE"))
+        continue;
+      const int type = copy ? hm::sink_schema::kEncodeProgram4KFile : hm::sink_schema::kEncodeFile;
+      for (const auto& entry : launch.configuration.values["pipeline"]) {
+        const auto section = entry.first.as<std::string>();
+        const YAML::Node sink = entry.second;
+        if (section.rfind("sink", 0) != 0 || !sink.IsMap() || !sink["type"] || sink["type"].as<int>() != type)
+          continue;
+        int sinks_own = rank("pipeline." + section + ".bitrate");
+        // The canonical bitrate is the Program archive's, where it outranks both. A sink need not have a
+        // bitrate of its own: the node is chosen, never written.
+        const bool canonicals = !copy && rank(canonical) > sinks_own && rank(canonical) > key;
+        const YAML::Node bitrate = canonicals ? launch.configuration.values["video_out"]["bit_rate"] : sink["bitrate"];
+        if (canonicals)
+          sinks_own = rank(canonical);
+        if (none(bitrate) || sinks_own <= 0 || sinks_own < key)
+          return std::string("an archive's bitrate by the AMD launcher's own key (") + launchers + ")";
+      }
+    }
+    // A container or a profile that a layer names for the sink of one of the line's archives, and that the
+    // AMD outputs do not write: every archive is MP4, an HEVC archive is Main 10 and an H.264 one High. The
+    // launcher refuses both by the key's rank and asks no profile of its mobile copy
+    // (program/ProgramArchiveConfig.cpp); the structural file's own values are no layer's and are passed over,
+    // as there. The stitched archive is HEVC. The Program archive and the 4K copy are H.264 where their sink
+    // names that codec, and HEVC otherwise, unless the launch prefers H.264 and the configurator chooses it,
+    // which is decided on the device: for such a launch Main 10 and High are both profiles the outputs write.
+    const auto prefers = get_node(launch.configuration.values, "video_out.prefer_h264");
+    const bool preferred = prefers && prefers->IsScalar() && prefers->as<bool>();
+    // The sink's numbers: an H.265 profile of 1 is Main 10, an H.264 profile of 4 High.
+    constexpr int kMain10 = 1, kHigh = 4;
+    for (const auto& [name, type] : std::initializer_list<std::pair<const char*, int>>{
+             {"ENCODE_FILE", hm::sink_schema::kEncodeFile},
+             {"ENCODE_PROGRAM_4K_FILE", hm::sink_schema::kEncodeProgram4KFile},
+             {"ENCODE_PROGRAM_MOBILE_FILE", hm::sink_schema::kEncodeProgramMobileFile},
+             {"ENCODE_STITCHED_FILE", hm::sink_schema::kEncodeStitchedFile}}) {
+      if (!sinks.count(name))
+        continue;
+      for (const auto& entry : launch.configuration.values["pipeline"]) {
+        const auto section = entry.first.as<std::string>();
+        const YAML::Node sink = entry.second;
+        if (section.rfind("sink", 0) != 0 || !sink.IsMap() || !sink["type"] || sink["type"].as<int>() != type)
+          continue;
+        const std::string prefix = "pipeline." + section + ".";
+        if (rank(prefix + "container") > 0 && sink["container"].as<int>() != hm::sink_schema::kContainerMp4)
+          return "an archive in a container other than MP4 (" + prefix + "container)";
+        if (type == hm::sink_schema::kEncodeProgramMobileFile || rank(prefix + "profile") <= 0)
+          continue;
+        const int profile = sink["profile"].as<int>();
+        const bool program = type != hm::sink_schema::kEncodeStitchedFile;
+        const bool names_h264 = program && sink["codec"] && sink["codec"].as<int>() == hm::sink_schema::kCodecH264;
+        const bool may_be_h264 = names_h264 || (program && preferred);
+        if (!((!names_h264 && profile == kMain10) || (may_be_h264 && profile == kHigh)))
+          return "an archive's profile that the AMD outputs do not write (" + prefix + "profile)";
+      }
+    }
+  } catch (const std::exception& error) {
+    return std::string("a Program launch whose settings do not read: ") + error.what();
   }
   return std::nullopt;
 }

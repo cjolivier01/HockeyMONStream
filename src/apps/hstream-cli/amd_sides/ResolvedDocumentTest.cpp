@@ -5,14 +5,18 @@
 // detector is never compiled here: each case of an enabled detector ends before that, at its request, at
 // MIOpen's cache, or at an inference file the AMD launcher's own reading refuses
 // (amd_model_preparation_graph_test compiles one on a device).
-// docs/gpu-backend-one-application-plan.md, units 23 to 25.
+// The sinks' seam is asked for an instance's archives with a stage's context too (unit 26): each case of it
+// ends at something the context's document refuses, before the device's render node is looked for.
+// docs/gpu-backend-one-application-plan.md, units 23 to 26.
 #include <unistd.h>
 
 #include <atomic>
 #include <csignal>
+#include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <map>
 #include <memory>
@@ -25,9 +29,11 @@
 #include <gst/gst.h>
 
 #include "hstream/src/apps/apps-common/deepstream_config_yaml.h"
+#include "hstream/src/apps/apps-common/deepstream_sinks.h"
 #include "src/apps/hstream-cli/ApplicationPreview.h"
 #include "src/apps/hstream-cli/ModelPreparation.h"
 #include "src/apps/hstream-cli/PlayerFrameScan.h"
+#include "src/apps/hstream-cli/amd_sides/ArchiveLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/DetectorRequest.h"
 #include "src/apps/hstream-cli/amd_sides/ModelSteps.h"
 #include "src/apps/hstream-cli/amd_sides/PreparedDetector.h"
@@ -1153,6 +1159,77 @@ void TheDevice(const fs::path& games) {
   Expect(status.ok(), "the launch and its sections on device 1: " + status.ToString());
   document["runtime"]["amd"]["gpu_id"] = 0;
 }
+
+// What `call` writes to the standard error.
+std::string Said(const std::function<void()>& call) {
+  std::fflush(stderr);
+  FILE* const file = std::tmpfile();
+  const int saved = dup(STDERR_FILENO);
+  dup2(fileno(file), STDERR_FILENO);
+  call();
+  std::fflush(stderr);
+  dup2(saved, STDERR_FILENO);
+  close(saved);
+  std::string text;
+  std::rewind(file);
+  char buffer[4096];
+  for (size_t count; (count = std::fread(buffer, 1, sizeof buffer, file)) > 0;)
+    text.append(buffer, count);
+  std::fclose(file);
+  return text;
+}
+
+// The archives' sinks of a stage (unit 26). create_sink_bin makes an instance's archives from the context
+// its bin belongs to, and reads that context's document before it asks the device anything: the rink
+// map's settings, then the launch's own. Held here: that a bin of a stage's pipeline finds its context,
+// and each thing the document refuses, in its words. Every case ends at such a refusal, so the device's
+// render node is never looked for; what follows a document that reads is a launch's, on a device.
+void TheArchivesOfAStage(const fs::path& games) {
+  Application application;
+  const auto preview = application.MakePreview();
+  const auto context = Context(games, "archives");
+  application.stage_contexts[0].push_back(context);
+  YAML::Node document = Written(context);
+  NvDsSinkSubBinConfig sink{};
+  sink.enable = TRUE;
+  sink.type = NV_DS_SINK_ENCODE_PROGRAM_4K_FILE;
+  NvDsSinkBin* const place = &context->pipeline.instance_bins[0].sink_bin;
+  const auto refused = [&](const std::string& words, const std::string& why) {
+    gboolean made = TRUE;
+    const std::string said = Said([&] { made = create_sink_bin(1, &sink, place, 0); });
+    Expect(!made, why + ": no bin");
+    Expect(said == words, why + ": " + said);
+    Expect(!place->bin, why + ": nothing is made");
+  };
+  const std::string not_made = "The sinks' bin could not be made: ";
+  const YAML::Node shipped = YAML::Clone(document["output"]["rink-map"]);
+  // The rink map on an archive, by name. A bin outside every stage is refused in other words
+  // (amd_playing_sides_test): these are the words of a context that was found and read.
+  document["output"]["rink-map"]["enable"] = true;
+  refused(
+      "The AMD application does not yet support the rink map on an archive (output.rink-map) (create_sink_bin)\n",
+      "the rink map on an archive of a stage");
+  // Settings of the map that do not resolve: the resolver's words, with the map on and off.
+  const std::string unresolved =
+      not_made + "Invalid output.rink-map size, position or pool-frames (2..32) (create_sink_bin)\n";
+  document["output"]["rink-map"]["size"] = "huge";
+  refused(unresolved, "a rink map that does not resolve");
+  document["output"]["rink-map"]["enable"] = false;
+  refused(unresolved, "a rink map that is off and does not resolve");
+  document["output"]["rink-map"] = YAML::Clone(shipped);
+  // The map as shipped, off, and a launch whose own settings do not read: the words of their reader, which
+  // is asked after the map's.
+  const YAML::Node amd = YAML::Clone(document["runtime"]["amd"]);
+  document["runtime"]["amd"]["output"]["keyframe_interval"] = "often";
+  const auto unread = hm::application::amd::ReadArchiveLaunch(document);
+  Expect(!unread.ok(), "a keyframe interval that is no number does not read");
+  refused(
+      not_made + std::string(unread.status().message()) + " (create_sink_bin)\n",
+      "an archive of a launch whose settings do not read");
+  document["runtime"]["amd"] = YAML::Clone(amd);
+  const auto read = hm::application::amd::ReadArchiveLaunch(document);
+  Expect(read.ok(), "the launch's settings as shipped read: " + read.status().ToString());
+}
 } // namespace
 
 int main() {
@@ -1178,6 +1255,7 @@ int main() {
   TheSteps(games);
   ModelPreparation(games);
   TheDevice(games);
+  TheArchivesOfAStage(games);
   std::error_code ignored;
   fs::remove_all(root, ignored);
   std::cout << checked << " checks, " << failures << " failed" << std::endl;

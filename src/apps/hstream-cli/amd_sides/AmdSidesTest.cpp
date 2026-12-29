@@ -458,10 +458,13 @@ void ModelsPreviewAndGraph() {
   Returns("hm::application::ReportDetectionBenchmark", "the detection benchmark's record", [&] {
     return ReportDetectionBenchmark(YAML::Node(), path, "x");
   });
-  // The side reads nothing of the application it is handed: room for one is enough.
+  // The sides read nothing of the application they are handed but its stitcher bin, which is none here:
+  // room for one is enough.
   AppCtx* const app = static_cast<AppCtx*>(std::calloc(1, sizeof(AppCtx)));
   // AMD's detector prepares its own input on the launch's one device: with a detector or without, there
-  // is nothing to check, nothing is said, and no device is marked as checked (unit 25).
+  // is nothing to check, nothing is said, and no device is marked as checked (unit 25). A stage whose
+  // stitcher bin makes Program no copy of a ten-bit panorama has nothing to prepare either (unit 26;
+  // amd_panorama_copy_test holds a stage that has one).
   for (const gboolean detector : {gboolean(FALSE), gboolean(TRUE)}) {
     app->config.primary_gie_config.enable = detector;
     Silent("hm::application::CheckDetectorDevice", [&] {
@@ -597,9 +600,6 @@ void ModelsPreviewAndGraph() {
   for (const auto& [function, what, name] : std::vector<std::tuple<const char*, const char*, Name>>{
            {"hm::factories::SourceBatchDemux", "naming the demux behind its sources", hm::factories::SourceBatchDemux},
            {"hm::factories::FieldMask", "naming the field mask's element", hm::factories::FieldMask},
-           {"hm::factories::H264ArchiveEncoder",
-            "naming an archive's H.264 encoder",
-            hm::factories::H264ArchiveEncoder},
            {"hm::factories::SinkWithItsOwnWindow",
             "naming a sink that has a window of its own",
             hm::factories::SinkWithItsOwnWindow},
@@ -725,8 +725,17 @@ void SinksAndAudio() {
   Says("start_webrtc_signaling_for_sink", "signaling for a browser's sink", [] {
     return !start_webrtc_signaling_for_sink(nullptr, nullptr);
   });
-  Says("hm::query_encoder_dimensions", "asking an encoder for the sizes it takes", [] {
-    return !hm::query_encoder_dimensions(nullptr, true, 0);
+  // The encoder of an archive the configurator would write as H.264 (unit 26): the VA encoder of the
+  // launch's device by its factory's name, and the sizes its element names. Asked with no stage's context
+  // there is no launch to name a device, and asked of no element there are no sizes: nothing, and no word.
+  Silent("hm::factories::H264ArchiveEncoder", [] {
+    const char* name = hm::factories::H264ArchiveEncoder();
+    Expect(name != nullptr && *name == '\0', "no stage's context: no encoder is named");
+  });
+  Silent("hm::query_encoder_dimensions", [] {
+    Expect(
+        !hm::query_encoder_dimensions(nullptr, true, 0) && !hm::query_encoder_dimensions(nullptr, false, 0),
+        "no element: no sizes");
   });
 
   // The mask's bin is made from the configuration it is handed (unit 25): handed nothing it names itself,
@@ -748,18 +757,31 @@ void SinksAndAudio() {
   Says("create_hmaudio_bin", "the audio's branches", [] {
     return !create_hmaudio_bin(nullptr, nullptr, nullptr, nullptr, nullptr, nullptr);
   });
-  Says("hmaudio_bin_paced_outputs", "the audio's paced outputs", [] {
+  // What the application asks of an instance's audio bin (unit 26). No AMD instance has one, and each
+  // answers as the seam says for an instance without: nothing paces playback and nothing is appended,
+  // there is nothing to reset and nothing to seek, and no branch takes a mute.
+  Silent("hmaudio_bin_paced_outputs", [] {
     std::vector<GstElement*> devices, transports;
-    return !hmaudio_bin_paced_outputs(nullptr, FALSE, &devices, &transports) && devices.empty() && transports.empty();
+    NvDsHmAudioBin audio{};
+    Expect(
+        !hmaudio_bin_paced_outputs(nullptr, FALSE, &devices, &transports) &&
+            !hmaudio_bin_paced_outputs(&audio, TRUE, &devices, &transports) && devices.empty() && transports.empty(),
+        "nothing paces playback");
   });
-  Says("hmaudio_bin_reset_for_seek", "resetting the audio for a seek", [] {
-    return !hmaudio_bin_reset_for_seek(nullptr);
+  Silent("hmaudio_bin_reset_for_seek", [] {
+    NvDsHmAudioBin audio{};
+    Expect(hmaudio_bin_reset_for_seek(nullptr) && hmaudio_bin_reset_for_seek(&audio), "nothing to reset");
   });
-  Says("hmaudio_bin_seek_to_start", "seeking the audio to the launch's start", [] {
-    return !hmaudio_bin_seek_to_start(nullptr, 0);
+  Silent("hmaudio_bin_seek_to_start", [] {
+    NvDsHmAudioBin audio{};
+    Expect(
+        hmaudio_bin_seek_to_start(nullptr, 0) && hmaudio_bin_seek_to_start(&audio, 60'000'000'000), "nothing to seek");
   });
-  Says("hmaudio_bin_set_render_muted", "muting the audio it renders", [] {
-    return hmaudio_bin_set_render_muted(nullptr, TRUE) == 0;
+  Silent("hmaudio_bin_set_render_muted", [] {
+    NvDsHmAudioBin audio{};
+    Expect(
+        hmaudio_bin_set_render_muted(nullptr, TRUE) == 0 && hmaudio_bin_set_render_muted(&audio, FALSE) == 0,
+        "no branch takes a mute");
   });
 }
 } // namespace
