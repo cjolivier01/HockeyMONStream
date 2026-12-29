@@ -110,7 +110,8 @@ into the repository.
 ## What is built
 
 One entry for each of the 34 units, one for unit 21b, a cut that was
-added after unit 21, and one for unit 29c, which was planned beside unit 29
+added after unit 21, one for unit 25c, which was added after unit 25 on
+December 29, 2026, and one for unit 29c, which was planned beside unit 29
 on December 28, 2026, each under its number in
 [the order](#the-order). Unit 31 is four units since December 28, 2026,
 31a to 31d, each with a row there, and has an entry for each of the four.
@@ -380,6 +381,16 @@ hand.
   `amd_sides/ProgramLaunch.*`) opens a playback line only where the launcher
   would play it and the line names no setting of the calibration. Under one
   compiled detector the reference minute is the launcher's to the bit.
+
+- **Unit 25c** ([the converter's pass-through,
+  completed](#unit-25c-the-converters-pass-through-completed)) is built. The HIP
+  `dsxvideoconvert` passes a picture through where the caps on its two sides
+  say one picture: equal caps, as since unit 25, and caps that leave out
+  `interlace-mode` and `block-linear`, two fields the converter writes into
+  its own output caps (`hip/PassThroughCaps.h`). The play tracker says such
+  caps once the stitcher before it has sized its canvas and said its caps
+  again, and the cropper's converter refused them. Everything else is a
+  conversion, validated as before. It is no cut and has no seam.
 
 - **Unit 26** ([sinks and audio](#unit-26-sinks-and-audio)) is built. On AMD
   `hstream-cli-one` writes Program of a saved game into its four archives,
@@ -1486,6 +1497,7 @@ and 10 built, and a later unit does not bring its row up to date:
 [What is built](#what-is-built) says which units are built, and a built
 unit's own section below says what it did and where its row was wrong.
 Row 29c is the plan of December 28, 2026, the day its unit was planned.
+Row 25c is the plan of December 29, 2026, the day its unit was added.
 
 Rows 31a to 31d are of December 28, 2026: unit 31 became four units that
 day, each a pull request of its own, and its row of December 25 ("31. The
@@ -1520,6 +1532,7 @@ against the one application | 32") is those four.
 | 23. Configuration | The configurator runs on AMD to its resolved document. The cleans stay the launcher's `CleanStitching`, behind the start-up call | The same | The configurator comparison against NVIDIA's document for the reference game, every difference named; the launcher's clean cases | 24 |
 | 24. Sources | The self-driving stereo source behind the source functions; a sink side for `FAKE`, because every processing instance adds a sink bin; the launcher's two records; the AMD test scripts send `q` where they sent `@quit` | The same | Stitched playback of a saved game into `FAKE` on both Radeons; bounded runs hold `ceil(length × rate)` pairs | 25 |
 | 25. Detector, mask, tracker | The three bin builders and model preparation on AMD | The same | Program into `FAKE`; the 3,596 camera rectangles of the reference recording equal the launcher's | 26 |
+| 25c. The converter's pass-through, completed | The HIP `dsxvideoconvert` takes caps that differ only in the fields it adds itself as no conversion | The same | A converter given such caps after a first negotiation passes pictures through, on both Radeons; the launcher's reference pair holds on both | 30 |
 | 26. Sinks and audio | `create_sink_bin` over the bridge for the other sinks; the four archives; publication; the audio seam's functions | The same | The archive comparison; `clip_length_test`; a managed run publishes; a first reading of the frame-rate floor | 27 |
 | 27. Pause and commands | Pause accounting on AMD; the application's command handlers | The same | The lifecycle list's pause, property, tone and progress cases | 28 |
 | 28. Preview | `RENDER`, the desktop's channels, the layers, the capture, normal speed with sound | The same | The preview cases | 29 |
@@ -20077,7 +20090,9 @@ holds a `~` is refused, by the variable and the name.
 <a id="unit-25-the-croppers-converter"></a>**The cropper's converter.** The
 application's cropper bin always has a converter before its cropper. On AMD
 the play tracker hands that converter the frames it was given, in caps equal
-to the cropper's, and the HIP converter refused them: it validated a
+to the cropper's at a graph's first negotiation
+([unit 25c](#unit-25c-the-converters-pass-through-completed) has the caps it says
+after that), and the HIP converter refused them: it validated a
 conversion (a colorimetry, a pool's bound) that it was not going to make, and
 the graph stood still, with nothing on the bus. The converter now passes a
 picture through without validating, and asks for the validation where a
@@ -21047,6 +21062,335 @@ the rink map, the player analytics' models and the tracker's appearance
 model are with [unit 31](#unit-31-the-rest-of-what-the-launcher-has) or the
 unit that gives each a graph. The launcher still ships and the desktop still
 starts it: the cutover is [unit 32](#unit-32-cutover).
+
+### Unit 25c: the converter's pass-through, completed
+
+Built. It is not one of the plan's 34 units: it was added on December 29,
+2026, under a number that lets 26 to 34 keep theirs, and its row in
+[the order](#the-order) is of that day. It completes what
+[unit 25](#unit-25-the-croppers-converter) made of the HIP
+`dsxvideoconvert`: caps that leave out two fields the converter writes
+itself are no conversion either. It is no cut and has no seam. Files, all
+but one of `src/gst-plugins/gst-dsxvideoconvert`: `hip/PassThroughCaps.h`
+and `hip/PassThroughCaps.cpp`, new, with their rule in `hip/BUILD.bazel`;
+one line of `gstdsxvideoconvert.cpp` and one of `gstdsxvideoconvert.h`;
+`hip/PassThroughCapsTest.cpp` and `hip/PassThroughSetCapsTest.cpp`, new,
+with their rules; rows of `hip/PassThroughTest.cpp`; a comment of
+`hip/DsxVideoConvertHip.cpp`; and one case of
+`src/apps/hstream-cli/amd_sides/CropperBinGraphTest.cpp`.
+
+**For NVIDIA one source and one header change, and no output.** The unit
+changes no line of the application's four shared files, of a seam's header
+or of a source only NVIDIA's build compiles. It changes two files that
+NVIDIA's build of the converter compiles too: one line of
+`gstdsxvideoconvert.cpp`, line 1293, inside the `#ifdef HSTREAM_USE_HIP`
+block of lines 1282 to 1295, with the file's 1,348 lines as they were; and
+one include in the `#ifdef HSTREAM_USE_HIP` block of `gstdsxvideoconvert.h`,
+behind which an NVIDIA build has two macro definitions and no token. One
+build file both backends load changes, `hip/BUILD.bazel`: the plugin it
+changes and the three rules it adds are AMD-only, so an NVIDIA build gains
+no rule and no output. Every output of an x86-64 build of `//...` is the
+same bytes at the unit's base and at its head, so is every output of the
+Jetson's build of the converter's package, and NVIDIA's preprocessed text of
+the source is the same bytes at both, on both (the measure below).
+
+**For AMD the converter's plugin changes, and the launcher keeps its
+bytes.** The AMD launcher's two programs, `hstream-cli` and
+`hstream-cli-streaming`, and the eight objects of their own sources are the
+same bytes at the unit's base and at its head. What changes under the
+launcher is the HIP converter's plugin, which its shared graph loads. No
+path of the launcher reaches the changed line with caps it reads otherwise
+than before ([the launcher](#unit-25c-the-launcher), below), and the
+launcher's own timed pairs were made for the plugin on both Radeons (the
+measure below).
+
+**What was so.** The HIP converter writes four fields of its own into every
+output caps: its source template names `interlace-mode=progressive`, and
+the element adds `block-linear`, the memory type and the device from its
+settings. Since [unit 25](#unit-25-the-croppers-converter) it passes a
+picture through where the caps on its two sides are equal. A stage before
+it that fixes its caps with the converter's answer in hand names all four
+fields, and the caps are equal: that is every first negotiation of a graph.
+A stage that fixes its caps by itself does not. The play tracker's caps are
+a format, a size, a batch, a pixel shape and the input's rate, and it
+writes the memory type and the device into them when it fixes them
+(`gst_videoprep_transform_caps` and `gst_videoprep_fixate_caps` of
+`gst-videoprep/gstvideoprep.cpp`). At a first negotiation its size is not
+known, its caps are a range, and the base class intersects them with what
+the converter behind it answers, which is where `interlace-mode` and
+`block-linear` come from. Once its size is known its caps are fixed, the
+base class asks no peer for them, and they name neither.
+
+So in a graph whose stitcher sizes its canvas while the graph plays and then
+says its caps again (`update_runtime_output_caps`), with Program's stages
+behind it, the play tracker handed the cropper's converter the same
+picture's caps without the two fields. The converter found them unequal to
+its own, took a pass-through for a conversion, validated it, and refused it
+for the colorimetry the play tracker's caps do not name (`HIP resampling
+requires explicit full-range RGB colorimetry`). From then on no picture left
+the cropper's bin, and nothing was posted on the bus: the frames were taken
+and the launch played none. A playback, a calibration's pass and a graph
+that is built again reach the converter with one negotiation, and pass
+through. The other graph is the one application's, where a first-frame mask
+is made in the graph that then plays: that launch is [unit
+30](#unit-30-calibration)'s, and until then the application refuses a game
+it would calibrate first.
+
+**What is built.** `hip/PassThroughCaps.h` says which caps the converter has
+nothing to do for. `dsx_hip_same_picture(input, output)`: the two are
+equal, or they are fixed and equal once the input names
+`interlace-mode=progressive` and `block-linear=false` where it names none.
+`dsx_hip_read_as(input, output)`: the output, where the two differ and say
+one picture; the input for everything else, equal caps among it. The HIP
+`set_caps` of the element, a lambda in the class's HIP block, hands the
+shared `gst_dsx_video_convert_set_caps` what `dsx_hip_read_as` gives in the
+place of the input caps. The shared function then finds equal caps and does
+what it does for equal caps since unit 25: no validation, the backend
+configured, pass-through set. For every other caps it is called with the
+arguments it was called with before. The comparison is not in the shared
+function itself, because the lines that make it there (`same_caps`,
+`needs_transform` and the call that sets pass-through) are lines NVIDIA's
+build compiles. It runs when caps are set, never for a frame.
+
+Two fields and not four. Caps without `interlace-mode` are progressive, by
+GStreamer's reading of a picture's caps, and every surface of this backend
+is pitch-linear: an input that names neither says what an output says that
+names them `progressive` and `false`. Caps that name no memory type or no
+device do not say where the picture is, so they stay a conversion. So do
+either of the two fields with another value, a block-linear output asked
+for (`bl-output`), and an output that lacks a field its input names.
+
+**A conversion is validated as before**, by the lines of the head:
+
+- At `set_caps`. For caps that do not say one picture the shared function
+  gets the caps it got before, finds them unequal
+  (`gstdsxvideoconvert.cpp:784`, `:794-795`) and asks the validation
+  (`:797`), which is `conversion_refusal`
+  (`hip/DsxVideoConvertHip.cpp:66-82`): the colorimetry, progressive video,
+  the pool's bound, a block-linear output and the memory type.
+- With pass-through disabled, a crop or a flip. For caps that say one
+  picture the shared function is given the output's caps as its input. The
+  setting makes it a conversion (`:794-795`), and the validation reads the
+  structure of the caps it was given (`:752`), which names the format and
+  the colorimetry the input names: the two differ in `interlace-mode` and
+  `block-linear` alone. The refusals are those of equal caps.
+- With a crop or a flip set after the converter took such caps to pass
+  through. As unit 25's section says, the base class asks no `set_caps` for
+  unchanged caps: it asks for a pool (`:982`), where the HIP branch asks
+  `dsx_hip_pool_refusal` (`:993-998`): the bound, then the same validation
+  on the caps `set_caps` kept (`:792`;
+  `hip/DsxVideoConvertHip.cpp:100-109`), which for such caps are the
+  output's.
+- A surface of another device. A conversion reads its surfaces and refuses
+  one whose descriptor names another device or memory type
+  (`hip/DsxVideoConvertHip.cpp:40-43`, `:217-219`). A pass-through reads no
+  surface, before this unit and after. What this unit adds to a
+  pass-through is by caps, and caps that name another device, another
+  memory type or none of either are a conversion.
+
+<a id="unit-25c-the-launcher"></a>**The launcher.** The AMD launcher makes
+the converter in two places, and its shared graph has no converter before
+its cropper: the play tracker is linked to the cropper
+(`program/StreamingProgram.cpp`, where the graph is linked). The cameras'
+converters (`program/VaStereoSourceBin.cpp`) take VA pictures, which the HIP
+`set_caps` hands to the decode mode before the changed line is reached. The
+converter of the stitched archive's branch (`StreamingProgram.cpp`) takes
+the stitcher's blue-first ten-bit panorama and gives eight-bit RGBA: the
+changed line is reached, the formats differ, and the shared function gets
+the caps it got before. So no answer of the launcher's changes, and what
+moves for it is the plugin's bytes. With the head's plugin in its tree the
+launcher's own lifecycle cases pass on both Radeons: Program into the sink
+that discards on the shared graph, three cases, and eleven cases of the
+shared graph asked for by the runner's variable, the stitched archive's
+among them (`AmdProgramLifecycleTest.py` with `--program-fake` and with
+`--request-streaming`).
+
+**The tests.** Each is AMD-only. Two need no device and run in a ROCm build
+of `//...`; two need a Radeon and are manual, in `make test-amd-video`.
+
+| What | Its test |
+| --- | --- |
+| The comparison on caps as text: equal caps, in any order of their fields; caps without one or both of the two fields, the two caps GStreamer printed for the cropper's converter where it refused them among them; 38 rows of what stays a conversion; caps that are no one picture's; no reference taken, no copy of the caps left behind, and no call that GLib or GStreamer refuses | `pass_through_caps_test`: 243 checks |
+| The built plugin's `set_caps`, asked on a converter that is never started and whose backend refuses a setting before it starts a device: which caps are taken to pass through with nothing validated, which are taken for a conversion and refused for the colorimetry or the bound, that a conversion that lacks nothing passes the validation, and that a VA picture's caps go to the decode mode; no device file open at the end | `pass_through_set_caps_test`: 193 checks |
+| The element on a device: caps without the two fields pass through with no colorimetry and no bound; a converter that passes equal caps through and is then handed the same picture's caps without them takes them and hands each buffer on as it is; every conversion with the fields left out is refused as with them; a crop or a flip given afterwards is validated at the pool; a conversion refuses a surface whose descriptor names another device | `pass_through_test` (manual): 255 checks |
+| The application's play tracker and cropper bins: the stage before them says its caps again, the play tracker hands the converter caps without the two fields, the converter takes them and passes every buffer on, and the frames after them come out as Program pictures | `amd_cropper_bin_graph_test` (manual): 46 checks |
+
+With the base's plugin and sources under the head's two hardware tests, 51
+of the 255 checks and 5 of 38 fail on each Radeon: every one of the 51 is of
+a row of caps without the two fields, and in the application's bins the
+converter is offered such caps, says the colorimetry's words, and none of
+the four frames after them comes out, with no error on the bus.
+
+**Measure.** The unit's base is master `e95621ebe`. Its first commit,
+`7e2445f88`, is the converter with its tests, and everything the plugin is
+compiled from is that commit's; the four after it change tests alone: the
+cropper bin's case (`012ea161b`), the test that asks `set_caps` without a
+device (`ac571e0ec`), and two that add rows to the tests without a device
+(`7a28a1bb8`, `c525b657f`). The measures by hash are of the base against the
+last of them. Hosts: `ripper` (x86-64 and ROCm builds, and the Radeon RX
+9060 XT, every run on it inside a container that reaches no other GPU),
+`rocky` (ROCm, and the Radeon 780M) and `stubby` (the Jetson, natively).
+
+*For NVIDIA, on x86-64.* `//...` under CUDA, with the 19 rules tagged
+`manual` that reach a file the unit changes and that a CUDA build has, at
+the base and then at the head in one output root with no cache, every
+output hashed: the base's 9,826 outputs are the same bytes at the head, 0
+differ, and none exists at one side alone. The base was built from nothing;
+after it the one action that ran was the compile of the converter's source,
+at the unit's first commit, and its object is the same bytes. The 2,094
+compile command lines both have are identical. The target kinds hold at
+both: 1,501 rules at the base and 1,504 at the head, of which a CUDA build
+leaves out 205 and 208 as AMD-only.
+
+*For NVIDIA, on the Jetson.* The converter's package and its `hip/`
+directory, with their 11 rules tagged `manual` that are not AMD-only, built
+natively at the base from nothing and then at the head in one root with no
+cache: the base's 969 outputs are the same bytes at the head, 0 differ, and
+none exists at one side alone. The plugin and its eight objects are the same
+by `cmp`, and the 84 compile command lines both have are identical.
+
+*NVIDIA's preprocessed text.* The converter's source, which includes the
+header, preprocessed by Bazel's own compile command with `-E` in the place
+of `-c`, at the base and at the head: on x86-64 47,137 lines hold a token,
+97 of them from `gstdsxvideoconvert.h`, and on the Jetson 47,138 and 97;
+each is the same at both, with the file and the line it comes from, and the
+two texts are the same bytes on both.
+
+*The launcher, and AMD's outputs.* `//...`, the launcher's streaming program
+and the 42 rules tagged `manual` that reach a file the unit changes, under
+ROCm on `ripper`, at the base from nothing and then at the head in one
+output root with no cache, every output hashed. Of the base's 9,863 outputs
+9,854 are the same bytes at the head. Nine differ: the HIP converter's
+plugin with the object of the common source and the dependency files of its
+three compiles, and the two hardware tests the unit changes, each with its
+object. None exists at the base alone, and 23 exist only at the head, the
+outputs of the unit's library and its two tests. The launcher's two programs
+and the eight objects of its own sources are the same bytes at both, and so
+are `hstream-cli-one` and the capture program. The 2,044 compile command
+lines both have are identical, the plugin's three among them; six exist only
+at the head. The target kinds hold at both under ROCm as well: of the 1,501
+rules and 1,504 a ROCm build has 1,140 and 1,143, and leaves out 361 as
+NVIDIA-only at both.
+
+*The tests on the devices.* `pass_through_test` and
+`amd_cropper_bin_graph_test` on each Radeon, at the head and with the base's
+plugin and sources under the head's tests, as told above. The converter's
+three other hardware tests (`packed_resample_test`, `decode_element_test`,
+`va_stereo_mux_graph_test`) pass at the head on the RX 9060 XT. Each ran at
+the unit's second or third commit; no later commit changes a hardware test
+or anything the plugin is compiled from.
+
+*The launcher's timed pairs.* The launcher's shared graph loads the HIP
+converter's plugin, so the unit was measured with the launcher, as the
+commit that changed the converter in [unit
+25](#unit-25-detector-mask-tracker) was: the reference recording into `FAKE`
+with the play tracker's database named, which plays on the shared graph, in
+ONE launcher tree built at the base, the base's plugin and the head's put
+into it in turn and its SHA-256 read back before each run,
+`scripts/reference_run.py measure` for each run and `compare` over the
+pairs. The launcher is the same file for both sides. It and the two plugins
+of these readings, and of the lifecycle cases above, were built from the
+base's and the head's sources in the launcher's own tree, and are not the
+files the hash comparison lists.
+
+| | Frames a second, base and head, pair by pair | Peak card memory | Recordings |
+| --- | --- | --- | --- |
+| Radeon RX 9060 XT, the minute | 35.063 and 34.621; 36.648 and 36.685 (not counted) | 5,584 MiB in all four | 3,596 rectangles, 205,821 detections and 87,580 tracks in each; every head equal to the bit with its base, and the bases with each other |
+| Radeon 780M, twenty seconds | 7.292 and 7.268; 7.294 and 7.288; 7.294 and 7.280 | 1,900 to 1,905 MiB | 1,198 rectangles, 67,843 detections and 27,984 tracks in each; equal to the bit likewise |
+
+`compare` holds the head inside its budget, the larger of two per cent and
+the two noise floors, on each device. On the RX 9060 XT it does so over both
+pairs, and over the counted pair alone, read again from that pair's kept
+results, where the head is 1.3 per cent below the base.
+
+*The ROCm test set.* `//...` under ROCm on `rocky`, at the base and at the
+unit's last commit, compared by test id. The base has 531 tests: 429 pass
+and 102, which a ROCm build does not have, are skipped. The head has 533:
+431 pass and 102 are skipped. The two more are the unit's
+`pass_through_caps_test` and `pass_through_set_caps_test`. No test has
+another status at the head than at the base, and none fails at either.
+
+*Single edits.* 42 edits of the unit's lines, listed before any ran: every
+edit the tool's operators make of `hip/PassThroughCaps.cpp` (37) and of the
+HIP `set_caps` lambda (3), and two by hand of the changed line that no
+operator makes (the line as it was; the output's caps always). Each was
+built under ROCm at the unit's last commit and run against the two tests
+that need no device, every test inside a container without a GPU's device
+files. All 42 fail a test: 37 fail `pass_through_caps_test` first and 5
+`pass_through_set_caps_test`.
+
+*The merge of master.* The branch holds master `4a7ea71dd` by one merge,
+made after the measures above. Its tree is the one `git merge-tree` gives,
+and before the documents no path was changed by both sides. In the roots
+that stand, master against the merge: on x86-64 master's 9,836 outputs are
+the same bytes at the merge, none differs, and the 2,094 compile command
+lines both have are identical; under ROCm, of master's 9,945 outputs 9,936
+are the same bytes at the merge, the same nine differ and 23 exist only at
+the merge, the launcher's two programs and the eight objects of its own
+sources are the same bytes, and the 2,068 compile command lines both have
+are identical. The target kinds hold at both in both configurations, with
+1,507 rules at master and 1,510 at the merge. The two tests without a device
+pass at the merge, and the two tests that read the application's shared
+files (`application_words_test`, `application_sources_askers_test`) pass by
+hand on its tree.
+
+**The logs.** Each count above is a line of a log of the unit's evidence,
+which is not in the repository. By measure: x86-64,
+`shacmp-ripper-x86-base-c5.txt`, `cmdcmp-ripper-x86-base-c5.txt`, the
+builds' own summaries `snap-ripper-x86-base.build.log`, `-c2.build.log`,
+`-c3.build.log`, `-c4.build.log` and `-c5.build.log`, and
+`kinds-ripper-cuda-base.log` and `-c5.log`; the Jetson, `stubby-job-c5.out`,
+`shacmp-stubby-jetson-base-c5.txt` and `cmdcmp-stubby-jetson-base-c5.txt`;
+the preprocessed text, `pre-ripper-x86-base-c5.txt` and
+`pre-stubby-jetson-base-c5.txt`; ROCm, `shacmp-ripper-rocm-base-c5.txt`,
+`shipped-ripper-rocm-base-c5.txt`, `cmdcmp-ripper-rocm-base-c5.txt`, and
+`kinds-ripper-rocm-base.log` and `-c5.log`; the tests without a device,
+`free-ripper-g2-caps.log` and `free-ripper-g2-set-caps.log`, and what each
+opens of its host, `rocky-free-f1.out` with `trace-rocky-f1-caps-traced.txt`
+and `trace-rocky-f1-set-caps-traced.txt`; the tests on the devices,
+`hw-ripper-h1-base-pass.log`, `-head-pass.log`, `-base-cropper.log`,
+`-head-cropper.log`, the same four of `hw-rocky-a2-`, and
+`hw-ripper-h1-head-packed.log`, `-decode.log` and `-mux.log`, with the two
+hosts' GStreamer in `gstreamer-versions.txt`; the launcher's lifecycle
+cases, `harness-ripper-rx-fake.log`, `harness-ripper-rx-stream.log`,
+`harness-rocky-rk-fake.log` and `harness-rocky-rk-stream.log`; the
+launcher's pairs, `rx-pair1/pair.log` with `rx-pair1/compare-counted.txt`,
+and `rocky-pair1/pair.log`; the test set, `test-rocky-base-all.log`,
+`test-rocky-c5-all.log` and `suite-ids-rocky-base-c5.txt`; the single edits,
+`mutants.tsv`, `results.tsv` and `summary.txt`; the merge,
+`shacmp-ripper-x86-mst-m1.txt`, `cmdcmp-ripper-x86-mst-m1.txt`,
+`shacmp-ripper-rocm-mst-m1.txt`, `shipped-ripper-rocm-mst-m1.txt`,
+`cmdcmp-ripper-rocm-mst-m1.txt`, the `kinds-ripper-cuda-` and
+`kinds-ripper-rocm-` logs of `mst` and `m1`, and `free-ripper-m1-caps.log`
+and `free-ripper-m1-set-caps.log`.
+
+**What no check holds.**
+
+- That the one application's own graph then plays. No launch of a program of
+  this pull request reaches the path: the one application refuses a game it
+  would calibrate first. What the unit shows on a device is the
+  application's play tracker and cropper bins when the stage before them
+  says its caps again (`amd_cropper_bin_graph_test`, 46 checks, on the RX
+  9060 XT and on the Radeon 780M). The launch's case comes with [unit
+  30](#unit-30-calibration).
+- A refusal of a real conversion in the cropper's converter still posts
+  nothing on the bus, as [unit 25](#unit-25-the-croppers-converter) says.
+- What a pass-through hands on. A converter that passes through reads no
+  surface: a picture whose descriptor names another device passes where the
+  caps name the converter's own. The caps are what the converter goes by.
+- That a stage before the converter names the memory type and the device.
+  The play tracker does, by its own `fixate_caps`. A stage that named
+  neither would be refused as a conversion, in the colorimetry's words, as
+  before the unit; the tests hand such caps in by hand, and no test builds
+  such a stage.
+- `pass_through_set_caps_test` rests on the HIP backend refusing
+  `contiguous-buffers` when it is configured, before it starts its device
+  (`DsxVideoConvertBackend::configure`). Were that order changed, the test
+  would start a device where one is in reach; it holds only that no device
+  file is open when it ends.
+- GStreamer's base class decides when the element is asked for its caps
+  and when for a pool. The tests ran with GStreamer 1.24.2 on `ripper` and
+  1.28.2 on `rocky`, and with no other.
 
 ### Unit 26: sinks and audio
 
