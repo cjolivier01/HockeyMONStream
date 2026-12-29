@@ -192,6 +192,18 @@ void Rules() {
        "c"},
       {"two ons that touch are one shift", {}, {On(0, 10), On(10, 20)}, "1:0-20 added", "none", "cc"},
       {"the same on twice changes nothing the second time", {}, {On(0, 10), On(0, 10)}, "1:0-10 added", "none", "cs"},
+      {"an on inside the first of two shifts changes neither, whatever order they are kept in",
+       {{0, 60}, {100, 160}},
+       {On(10, 20)},
+       "1:0-60 detected, 2:100-160 detected",
+       "none",
+       "s"},
+      {"an on that joins two shifts of the list that lie over each other makes them one that is neither",
+       {{10, 20}, {10, 60}},
+       {On(12, 15)},
+       "1:10-60 edited",
+       "none",
+       "c"},
 
       // off, scope span
       {"an off in the middle of a shift leaves two",
@@ -231,6 +243,13 @@ void Rules() {
        "1:0-4 confirmed",
        "4-56",
        "sc"},
+      {"a short piece a person spoke for two fifths of goes", {{0, 60}}, {On(0, 2), Off(5, 60)}, "none", "5-60", "sc"},
+      {"what was said of a shift goes when the shift is dropped, and is not there for a later piece",
+       {{0, 60}},
+       {On(0, 60), Drop(0, 60), On(30, 60), Off(3, 60)},
+       "none",
+       "3-60",
+       "sccc"},
       {"an off beside a shift changes nothing", {{0, 60}}, {Off(60, 90)}, "1:0-60 detected", "60-90", "s"},
       {"an off over nothing changes nothing and is still off-time", {}, {Off(10, 20)}, "none", "10-20", "s"},
 
@@ -517,6 +536,24 @@ void States() {
   const EffectiveShift& dropped = FindPlayer(effective, {"home", "17"})->shifts[0];
   expect(
       dropped.state == ShiftState::kDropped && dropped.said_on_ms == 0 && dropped.confidence == 0.9, "A dropped shift");
+  // A word inside a dropped shift that takes less than half of it back stands beside it: the dropped shift
+  // still has no time spoken for, and the word's own shift all of its own.
+  effective = EffectiveShifts(List(listed), Of({Drop(0, 60), On(50, 55)}), kSettings);
+  const EffectivePlayer* beside = FindPlayer(effective, {"home", "17"});
+  same(
+      Shifts(beside),
+      "1:0-60 dropped, 2:50-55 confirmed, 3:100-160 detected, 4:200-260 detected",
+      "a word in a dropped shift");
+  expect(
+      beside->shifts[0].said_on_ms == 0 && beside->shifts[1].said_on_ms == 5000,
+      "No time of the dropped shift is spoken for; the five seconds beside it are");
+  // Two shifts of a list that lie over each other and that nothing touched each keep what is their own.
+  effective = EffectiveShifts(List({{0, 60, 0.9, false, 7}, {30, 90, 0.4, true, 2}}), Corrections{}, kSettings);
+  const EffectivePlayer* over = FindPlayer(effective, {"home", "17"});
+  expect(
+      over->shifts[0].confidence == 0.9 && !over->shifts[0].inferred && over->shifts[0].reads == 7 &&
+          over->shifts[1].confidence == 0.4 && over->shifts[1].inferred && over->shifts[1].reads == 2,
+      "Untouched shifts that overlap are each their own");
   // A shift put back exactly as it was by a person's word is not the list's untouched shift: a statement
   // moved its end, and an on lies in it.
   effective = EffectiveShifts(List(listed), Of({Off(40, 60), On(40, 60)}), kSettings);
@@ -571,6 +608,15 @@ void Players() {
   // A statement speaks of its own player alone.
   same(
       Shifts(FindPlayer(effective, {"home", "17"})), "1:0-60 detected", "the neighbour of the players statements name");
+  // Of two players only statements name, the home one stands first, whichever was named first and whatever
+  // their numbers.
+  Statement away = On(10, 20, "5");
+  away.side = "away";
+  const EffectiveList two = EffectiveShifts(List({}), Of({away, On(30, 40, "9")}), kSettings);
+  order.clear();
+  for (const EffectivePlayer& player : two.players)
+    order += player.side + ":" + player.number + " ";
+  same(order, "home:17 home:9 away:5 ", "home before away among the players statements name");
 }
 
 // The two settings: what share of a shift a drop has to cover, and how short a piece goes.
@@ -590,6 +636,25 @@ void Settings() {
        "cc"},
       strict);
   Check({"and three quarters do", {{0, 60}}, {Drop(0, 60), On(0, 45)}, "1:0-60 confirmed", "none", "cc"}, strict);
+  // A share of nothing still asks that the on reaches the dropped shift: a millisecond of it is enough, a
+  // word beside it is not.
+  const CorrectionSettings any{0.0, 6000};
+  Check(
+      {"no share asked, an on beside the dropped shift",
+       {{0, 60}},
+       {Drop(0, 60), On(100, 110)},
+       "1:0-60 dropped, 2:100-110 added",
+       "0-60",
+       "cc"},
+      any);
+  Check(
+      {"no share asked, an on over its last millisecond",
+       {{0, 60}},
+       {Drop(0, 60), Say(StatementKind::kOn, 59999, 70000)},
+       "1:0-70 edited",
+       "none",
+       "cc"},
+      any);
   const CorrectionSettings long_pieces{0.5, 30000};
   Check({"a shortest piece of half a minute", {{0, 60}}, {Off(29, 31)}, "none", "29-31", "c"}, long_pieces);
   Check(
