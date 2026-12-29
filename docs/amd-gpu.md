@@ -1868,38 +1868,52 @@ sound with its pipeline, and `r` lets them go on.
 
 What differs from the launcher's preview, and is kept:
 
-- The launch's channel is armed under request 2 and answered
-  `message=GPU preview branch re-armed`, where the launcher says request 1
-  and `GPU preview branch activated`. Every later request of a desktop is one
-  more than the launcher's.
+- The launch's channel is armed under request 2 and answered `GPU preview
+  branch re-armed`, where the launcher says request 1 and `activated`; every
+  later request of a desktop is one more than the launcher's. The
+  application's own.
 - A request sent before the first pair is answered once the graph plays.
-- `@set-preview-active` in a launch without the desktop's channels, and a
-  mute in a run that plays no sound, are answered with a line on stderr and
-  no record. The launcher answers `status=unavailable` and
-  `HSTREAM_RENDER_AUDIO muted=1 branches=0`.
+- A selection in a launch without the desktop's channels, and a mute in a
+  run without sound, are answered with an error line on stderr and no
+  record, where the launcher says `status=unavailable` and
+  `HSTREAM_RENDER_AUDIO muted=1 branches=0`. The application's own.
+- A selection counts from the channel's own next picture, where the launcher
+  counts from the next pair its source is given.
+- The application does not wait for the outputs to take what the source was
+  given before a capture, as the launcher does.
 - A capture of `main` in a launch without the desktop's channels is a
-  picture without an identity and without a receipt, as on NVIDIA. The
+  picture without an identity and without a receipt, as on NVIDIA, where the
   launcher says its three records under request 0.
-- The receipt's two camera frames are there only where the launch names
-  `--options=pipeline.hmstitcher.private-properties.emit-frame-pair-meta=1`,
-  as an NVIDIA launch does. The launcher asks its stitcher itself.
-- A selection counts from the channel's own next picture; the launcher
-  counts from the next pair its source is given. A capture is not held back
-  until the outputs have taken what the source was given.
-- A layer that names `width`, `height`, `sync` or `qos` of the render sink's
-  own section is refused by name at the start-up. The picture's size is
-  `desktop_preview`'s, the pace is `--render-realtime` or
-  `playback.realtime`, and what a preview does with a late picture is its
-  sink's rule. The launcher does not read that section.
-- A launch's three drawing switches are played. With the debug switch the
-  archive is the players' one, and with the moving boxes' switch the plain
-  one, as in the launcher: the play tracker's own drawing is shown by a
-  preview's Play layer alone.
+- A capture's receipt names the two camera frames only where the launch
+  names the stitcher's private property for them
+  (`--options=pipeline.hmstitcher.private-properties.emit-frame-pair-meta=1`),
+  as an NVIDIA launch does; the launcher asks its stitcher itself.
+- A layer that names the size, the clock or the lateness of a render sink by
+  the sink's own section (`width`, `height`, `sync`, `qos`) is refused. The
+  launcher never reads that section and plays such a launch.
+- A rink map that cannot be read is said on stderr, in the words NVIDIA's
+  builder says it with.
+- A window for a camera the graph has not is answered `unavailable` by the
+  builder, in NVIDIA's words.
+
+What the render sink's own section would name comes from elsewhere: the
+picture's size is `desktop_preview`'s, the pace is `--render-realtime` or
+`playback.realtime`, and what a preview does with a late picture is its
+sink's rule.
+
+A launch's three drawing switches are played. With the debug switch the
+archive is the players' one, and with the moving boxes' switch the plain
+one, as in the launcher: the play tracker's own drawing is shown by a
+preview's Play layer alone.
 
 Refused by name at the start-up, before the game is claimed: a stitched
 playback with the render sink (`--stitching-calibration-only`), which the
 launcher plays and
 [unit 29b](gpu-backend-one-application-plan.md#unit-29b-stitched-playback-under-a-window)
+opens; beside a preview, a recording's replay and a camera planned over it,
+a managed run (for the telemetry alone or into archives) and a recording the
+launch makes itself, each of which the launcher plays and
+[unit 31e](gpu-backend-one-application-plan.md#unit-31e-managed-runs-and-recordings-under-a-preview)
 opens; an `HSTREAM_AMD_PREVIEW_OFFSCREEN` that is neither 0 nor 1, a GL
 platform that is not EGL and, for a window the launch names, a window system
 that is not X11, each in the launcher's words. Refused as a launch: `--show`,

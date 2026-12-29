@@ -115,7 +115,8 @@ December 29, 2026, one for unit 29b, a unit that was added after unit 29,
 and one for unit 29c, which was planned beside unit 29 on December 28, 2026,
 each under its number in
 [the order](#the-order). Unit 31 is four units since December 28, 2026,
-31a to 31d, each with a row there, and has an entry for each of the four.
+31a to 31d, each with a row there, and has an entry for each of the four;
+unit 31e, whose row was added on December 29, 2026, has one too.
 This list says which units are built, and nothing
 else is kept up to date with them: `AGENTS.md`,
 [the parity design](gpu-backend-parity-design.md) and
@@ -419,10 +420,9 @@ hand.
   the layers, the rink map, the capture, and normal speed with the recorded
   sound. The preview's seam (`ApplicationPreview.h`, with `HmGpuPreview.h`;
   the side is `amd_sides/Preview.cpp` over `PreviewChannel.*`,
-  `PreviewOutputs.*`, `PreviewSettings.*`, `PreviewAttach.*`,
-  `PreviewBranch.*` and `MonitorSound.*`) makes a channel an element of its
-  own over the AMD launcher's outputs. Stitched playback under a window
-  became unit 29b.
+  `PreviewOutputs.*`, `PreviewSettings.*`, `PreviewAttach.*`, `PreviewBranch.*`
+  and `MonitorSound.*`) makes a channel an element of its own over the AMD
+  launcher's outputs. Stitched playback under a window became unit 29b.
 
 - **Unit 29** ([seek](#unit-29-seek)) is not built.
 
@@ -454,6 +454,9 @@ hand.
 - **Unit 31c** ([the player scan and the benchmarks](#unit-31c-the-player-scan-and-the-benchmarks)) is not built.
 
 - **Unit 31d** ([both lifecycle lists](#unit-31d-both-lifecycle-lists)) is not built.
+
+- **Unit 31e** ([managed runs and recordings under a
+  preview](#unit-31e-managed-runs-and-recordings-under-a-preview)) is not built.
 
 - **Unit 32** ([cutover](#unit-32-cutover)) is not built.
 
@@ -1521,6 +1524,11 @@ rest of what the launcher has | Telemetry, the rink map, rink framing, the
 player scan, the stitching benchmark | The same | Both lifecycle lists whole
 against the one application | 32") is those four.
 
+Row 31e was added on December 29, 2026: [unit 28](#unit-28-preview)'s
+preview and [unit 31a](#unit-31a-recordings)'s recordings were each played
+without the other, and what the launcher plays of the two together is that
+row's.
+
 | Unit | What it changes | Measure that NVIDIA is unchanged | AMD gate | Unblocks |
 | --- | --- | --- | --- | --- |
 | 1. Manifest and tools | The two manifest lines, the check, `scripts/application_residue.py`, the test's data | Deliverables hash-equal | The pin's three tests and the ROCm set on `rocky` | 2 to 7 |
@@ -1557,6 +1565,7 @@ against the one application | 32") is those four.
 | 29c. The seek's horizon | The lengths of a recording's chapters are remembered for the process, by the file's identity: a seek asked for the playback horizon twice and opened every chapter each time | The application gate, with every session equal and a seek's time on the reference recording before and after, on the RTX 4090 | The ROCm build by hash, the AMD launcher's bytes the same; the kinds; the ROCm set | 32 |
 | 30. Calibration | The application's stages on AMD; rotation during Play; the scoreboard's selection | The same | The calibration lifecycle; the saved-view edits; the rotation and selection cases | 31 |
 | 31a. Recordings | A recording's detections or tracks replayed; the look-ahead camera's plan; a managed run for the telemetry alone | The same | The telemetry, replay and look-ahead cases by role on both Radeons; the managed telemetry test by role | 31d |
+| 31e. Managed runs and recordings under a preview | Under a preview: a managed run into archives; a managed run for the telemetry alone; a recording the launch makes; a recording's replay, and a camera planned over it | The same | Their cases by role on both Radeons; the managed telemetry test's run under a window's sink by the one application | 31d |
 | 31b. The rink map, rink framing, the detector's interval | The rink map on an archive; a camera framed by the rink map; a detector that passes frames by; the launcher's bitrate key | The same | Their cases by role; the archives against the launcher's | 31d |
 | 31c. The player scan and the benchmarks | The scan's graph; the detection and decode benchmarks; the stitching driver's form for the one application; then the wrapped scan and the frames' materialization | The same | The scan's report equal to the launcher's under one compiled detector; the drivers' tables | 31d |
 | 31d. Both lifecycle lists | Every case of the launcher's two lists by its role; the scoreboard's own camera; a termination and the record a pair as listed answers | The same | Both lifecycle lists whole against the one application, on both Radeons | 32 |
@@ -23434,7 +23443,15 @@ says the record of a channel that was switched off. A selection counts from
 the channel's own next picture. Stitched's and a camera's first picture
 opens the output on the thread that brings it; one that cannot be opened is
 an error of the element, and a stand-in then takes the branch's pictures and
-drops them, so that the branch holds nobody up.
+drops them, on a thread of its own, so that the branch holds nobody up.
+Where that thread cannot be started the stand-in reads nothing and the
+channel takes its pictures off the stream at its entry instead, where the
+pad answers that each was taken. What the sink hands over is not ended for
+it: an ended sink answers each picture with its end, the queue hands that
+answer up, and a tee that is answered so by one branch stops them all. The
+side's test has that channel behind a tee, with the process's limit of
+threads at none while its first picture comes: the branch beside it takes
+every picture, and the stream's end reaches the pipeline.
 
 **The outputs.** `OpenPreviewOutput` opens the launcher's bridge for a
 channel from the run's first pair: `Create` with a preview's sink for
@@ -23473,9 +23490,8 @@ the source's pace where the launch asks for normal speed and holds the whole
 graph to it, so a hidden channel, or an archive beside the preview, has
 taken every picture that reached it, and its next one stands behind the
 paced one. The application's pause key waits five seconds for its pipeline
-to arrive and refuses the resume of one that has not, and the run then ends
-at its watchdog a minute after `p`: the case `key_pause_paced` found that of
-the side as `c3c9ebe9d` has it, and `bae7fda8c` is the change. NVIDIA's own
+to arrive and refuses the resume of one that has not: the case
+`key_pause_paced` holds the key at normal speed (`bae7fda8c`). NVIDIA's own
 preview sinks have the same setting. A bin without a render sink keeps its
 sinks as GStreamer makes them, as units 26 and 27 tested it. With a render
 sink beside them the archives are still whole and the end is still kept back
@@ -23520,10 +23536,11 @@ each hands a change to the state it has on to its children.
 change of state has, while its children change and while its output is asked
 to go on, with the pipeline's state lock held from PLAYING to the next wait
 so that no continuation gets in between, for a channel with an output of its
-own and for Program's. The test had failed in one of the four runs of the
-single edits' unedited phase at `d5e85e454`, at the check that an output
-stays paused while its pipeline waits; 312 more runs of it, made to find
-that again, all passed.
+own and for Program's. With the end's message let through, eleven of the
+test's 540 checks fail at `1e639a0ab`, in each of three runs, on GStreamer
+1.24.2 and on 1.28.2; with the start's let through, two. At `d5e85e454`,
+before the change, one run of four of the test failed at the check that an
+output stays paused while its pipeline waits, and 312 further runs passed.
 
 **An error is posted outside the pause's lock.**
 [Unit 27](#unit-27-pause-and-commands) found that a party of the run's pause
@@ -23549,22 +23566,20 @@ the handler still runs, and the error arrives once.
 **Going down.** A channel's element lets its output finish only where the
 sink the output reads from has handed it the stream's end, which the element
 learns from that sink's own end-of-stream message, as the sinks' bin does
-for its branches. Every other output is given up. As `655eff9d9` has it, an
-output was let finish where the end had passed the channel's entry, and on
-the Radeon 780M the outputs' hardware test, which pushes the end and takes
-its pipeline down at once, stood still there with every thread asleep: the
-pipeline's first step down had taken the sink out of PLAYING, a sink that
-does not play keeps an end until it plays again, the bridge's wait for its
-end has no deadline, and the element asked for that wait before its children
-went down. The application takes its pipeline down after at most five
-seconds of waiting for the end, so the same order could have stopped a
-launch. `eb3edf523` is the change. `amd_preview_channel_test` now forces it
-without a device (the sink alone taken out of PLAYING, the end pushed, the
-pipeline taken down on a thread of the test's), and the hardware test passes
-on both Radeons (324 checks). Program's output is the sinks' bin's, which
-finishes an output from its branch's end-of-stream message and was not
-affected; the capture waits for one draw against the output's deadline and
-for no end.
+for its branches (`eb3edf523`). Every other output is given up. An end that
+is still on its way through the channel when the pipeline goes down is such
+a one: the pipeline's first step down takes the sink out of PLAYING, a sink
+that does not play keeps an end until it plays again, and the bridge's wait
+for its end has no deadline, so an output asked to finish by that end would
+be waited for without one. The application takes its pipeline down after at
+most five seconds of waiting for the end, so a launch can come to that
+order. `amd_preview_channel_test` forces it without a device (the sink alone
+taken out of PLAYING, the end pushed, the pipeline taken down on a thread of
+the test's), and the outputs' hardware test, which pushes the end and takes
+its pipeline down at once, passes on both Radeons (324 checks). Program's
+output is the sinks' bin's, which finishes an output from its branch's
+end-of-stream message; the capture waits for one draw against the output's
+deadline and for no end.
 
 **Sound, pace and the mute.** `create_hmaudio_bin` puts nothing into the
 graph on AMD: it tells the instance which camera's recorded track its
@@ -23620,7 +23635,8 @@ program is the command's alone
 **The start-up.** A line is opened only where both option tables read it
 alike, which rows on both hold, and only what a case has played. Opened
 here: the render sink alone, beside the sink that discards, and beside the
-archives; `--ui-preview-windows` with `--ui-preview-active` (a window for
+archives, in a launch that is no managed run, replays no recording and makes
+none; `--ui-preview-windows` with `--ui-preview-active` (a window for
 `program` is required, each number plain decimal and not nought, no channel
 and no window twice, the first channel one of the windows or `none`);
 `--render-window-id` with a plain decimal number, without the desktop's
@@ -23641,6 +23657,18 @@ everything else as it was:
 | `HSTREAM_AMD_PREVIEW_OFFSCREEN` other than 0 or 1; a GL platform that is not EGL; for a window the launch names, a window system that is not X11 | The launcher's own three sentences | Never: the launcher refuses them too |
 | A setting the calibration is made from, on a preview's line as on any playback's | [Unit 25](#unit-25-detector-mask-tracker)'s rule | [Unit 30](#unit-30-calibration) |
 | A scoreboard in use, in any of its forms, on a line with a preview | [Unit 25](#unit-25-detector-mask-tracker)'s and [unit 26](#unit-26-sinks-and-audio)'s words | The unit that plays a board under a preview |
+| A recording's replay, of tracks or of detections, and a camera planned over one, on a line with the render sink | `a preview beside a recording's replay (telemetry.reuse.mode with the render sink)` | [Unit 31e](#unit-31e-managed-runs-and-recordings-under-a-preview) |
+| A managed run on a line with the render sink, where `HSTREAM_JOB_MANIFEST` names a manifest | `a preview in a managed run for the telemetry alone (HSTREAM_JOB_MANIFEST with the render sink)`; where the line writes archives, `a preview beside archives in a managed run`, with the same parenthesis | [Unit 31e](#unit-31e-managed-runs-and-recordings-under-a-preview) |
+| A recording the launch makes itself on a line with the render sink: the launcher's resolver gives the launch a directory | `a preview beside a recording the launch makes (a telemetry directory with the render sink)` | [Unit 31e](#unit-31e-managed-runs-and-recordings-under-a-preview) |
+
+The last three stand behind what the launcher refuses of the same launch,
+which is said in the launcher's words with a preview as without: a replay
+the line requires and no setting selects, and a managed run whose manifest
+is not of the line's kind. [Unit 31a](#unit-31a-recordings) plays each of
+the three on a line without the render sink, and the cases here play a
+preview in a launch that has none of them; no launch has played the two
+together, and the launcher plays them all. A desktop's launch whose own
+layer switches its recording off records nothing, and is opened.
 
 Refused as a launch, as before, because the two option tables were not shown
 to read it alike or because no case plays it: `--show` and `--show-scaled`,
@@ -23714,18 +23742,18 @@ program says, and those are the differences between the two:
 `amd_preview_case_test` plays every case in both roles against a stand-in
 program, and against the stand-in doing one thing wrong:
 94 cases, no device. `amd_preview_lifecycle_test` plays them against
-the launcher and `amd_preview_one_test` against the one application. Three
-of the cases found something:
+the launcher and `amd_preview_one_test` against the one application. Two of
+the cases hold more than their names say:
 
-- `key_pause_paced`: the pipeline that never arrived in PAUSED (above).
-- `player_drawing`: by the one application on the Radeon 780M one square
-  beside a box's own stroke was over the reading's level by one count, where
-  it is nought in the launcher's archive. Nothing is drawn away from a box.
-  An archive nobody names a bitrate for has each program's own, the two
-  differ by a part in three hundred, and the encoder carries a stroke a
-  pixel further in one. Every launch of the case now names one bitrate, and
-  both programs pass on both Radeons with the same numbers.
-- The outputs' hardware test: the end that stood in a sink (above).
+- `key_pause_paced`: the key `p` at normal speed, with a hidden channel
+  beside the preview: the pipeline arrives in PAUSED and plays again at `r`
+  (the bin's one setting, above).
+- `player_drawing`: every launch of the case names one bitrate. An archive
+  nobody names a bitrate for has each program's own, the two differ by a
+  part in three hundred, and the encoder carries a stroke a pixel further in
+  one, while the case reads how strong a stroke is on a box and beside it.
+  Nothing is drawn away from a box, and both programs pass on both Radeons
+  with the same numbers (the measure's table).
 
 **Where the plan was wrong.** [The row](#the-order) names "the preview
 cases" as the gate and lists the stitched playback under a window with the
@@ -23770,8 +23798,17 @@ fifth merge, `76982eb16`. Each step after it is measured on top, in the same
 roots: a comment's correction and one change of code with its rows,
 `1e639a0ab` (a channel's own state, above); a sixth merge, of master
 `e95621ebe`, which had moved twice, by native code for the Orin in a Jetson
-build (`98a9ccd78`) and by [unit 29c](#unit-29c-the-seeks-horizon); and
-these documents.
+build (`98a9ccd78`) and by [unit 29c](#unit-29c-the-seeks-horizon); these
+documents as they first stood; commits of tests alone (`639450e8e`,
+`77b8d6695`, `514458982` and `efb0a8009`); and one more change of the one
+application's code with its row, `1cc1a22d9` (a channel's element, above),
+which is measured against the commit before it, `77b8d6695`. Last comes a
+seventh merge, of master `4a7ea71dd`, which has [unit
+31a](#unit-31a-recordings): it is measured against that master, below. On it
+stand two commits of tests alone (`e41677806`, `fc689017b`) and an eighth
+merge, of master `bcc0b30d8`, which has [unit
+25c](#unit-25c-the-converters-pass-through-completed): no code met, and what
+it owes is measured below.
 
 *For NVIDIA, on x86-64.* `//...` under CUDA without the unit and then with
 it in one output root with no cache, every output hashed: the 9,806 outputs
@@ -23792,7 +23829,10 @@ tests that link its sources, by three lines of `PipelineApp.cpp` and the
 chapters' lengths; the two tests master changed; and the two it added, with
 their files. The 2,088 command lines both have are identical, and the target
 kinds hold there: 1,512 rules, of which a CUDA build leaves out 215 as
-AMD-only.
+AMD-only. At `1cc1a22d9`, against `77b8d6695` on top: the 9,834 outputs of
+each are the same bytes, none differs and none is new, the 2,094 compile
+command lines both have are identical, and the kinds are those of the merge
+at both.
 
 *For NVIDIA, on the Jetson.* The application, the runtime plugins, the
 libraries it links, the cut units' tests of the two packages and the
@@ -23802,12 +23842,15 @@ and then at the fifth merge in the root of unit 22's measure, with no cache:
 the files of the cases' twin. The 1,178 compile command lines are identical.
 Nothing of the unit after that merge changes an output of a CUDA build: on
 x86-64 the outputs at the fifth merge are the same bytes at `1e639a0ab`, and
-of what a Jetson rule names the unit's later commits change nothing: they
-change two of AMD's sides, AMD's tests and these documents. The pair was
-made before master's `98a9ccd78`, which builds native code for the Orin
-beside the PTX, and before unit 29c: the first changes every CUDA object of
-a Jetson build and the second the application, each at a base and at a head
-alike, and the pair was not made again.
+those of `77b8d6695` at `1cc1a22d9`, and of what a Jetson rule names the
+unit's later commits change nothing: they change three of AMD's sides
+(`PreviewChannel.*`, `Startup.cpp` and, with the seventh merge,
+`ProgramLaunch.*`), AMD's tests, two AMD-only rules of the package's build
+file, the Makefile's line of AMD's hardware tests and these documents. The
+pair was made before master's `98a9ccd78`, which builds native code for the
+Orin beside the PTX, and before unit 29c: the first changes every CUDA
+object of a Jetson build and the second the application, each at a base and
+at a head alike, and the pair was not made again.
 
 *The launcher, and AMD's outputs.* `//...` and the launcher's streaming
 program under ROCm without the unit and then with it in one output root with
@@ -23835,9 +23878,17 @@ programs, which compile `PipelineApp.cpp`, the licence check's stamps of the
 package's rules, the packaging policy's test, and master's two new tests
 with their files); the launcher's two programs and the eight objects of its
 own sources are the same bytes once more, and the 2,110 command lines both
-have are identical. The target kinds hold under ROCm at the fifth merge and
-at `1e639a0ab`: 1,510 rules, of which a ROCm build has 1,149 and leaves out
-361 as NVIDIA-only.
+have are identical. At `1cc1a22d9`, on top of `77b8d6695` in one root, 9,592
+of 9,606 outputs are the same bytes and 14 differ, each the one
+application's: the channel's object in its four compilations, the channel
+test's object and dependency file, the sides' two archives and two shared
+objects, and four programs (`hstream-cli-one`, `configurator_guard_one`,
+`amd_sides_capture_test`, `amd_preview_channel_test`). None is new; the
+launcher's two programs and the eight objects of its own sources are the
+same bytes, and the 2,116 command lines are identical. The target kinds hold
+under ROCm at the fifth merge and at `1e639a0ab`: 1,510 rules, of which a
+ROCm build has 1,149 and leaves out 361 as NVIDIA-only; and at the sixth
+merge: 1,512 and 1,151, with the same 361.
 
 *The ROCm set.* `//...` under ROCm on `rocky`, what `make test-rocm` runs,
 compared by test id: unit 27's own run at `37e67151e` on the same host,
@@ -23848,26 +23899,44 @@ are at the head alone. One status differs:
 and passes in the head's. At `1e639a0ab` the same 536: 433 pass and one
 fails, `//src/apps/hstream-ui:scoreboard_controls_test`, a test of the
 desktop that passes at the fifth merge and links nothing of the sides; run
-three times by itself at that commit it passes three times.
+three times by itself at that commit it passes three times. The set was not
+run again after that commit: what the commits after it change in a ROCm
+build is in `//src/apps/hstream-cli`, whose tests that need no device ran
+whole at the sixth merge and at `1cc1a22d9` (the next paragraph).
 
 *The package's tests without a device.* The 66 tests of
 `//src/apps/hstream-cli` that are not manual and not NVIDIA's, built on
 `ripper` and each run by hand in a container that reaches no GPU: 66 pass at
-the fifth merge and 66 at `1e639a0ab`, and the 67 of the sixth merge pass,
-master's `chapter_lengths_test` among them. The cases' twin plays 94 cases,
-none failed.
+the fifth merge and 66 at `1e639a0ab`, the 67 of the sixth merge pass,
+master's `chapter_lengths_test` among them, and the 67 pass at `1cc1a22d9`,
+where each test is given a proxy that is not there, so that a launch that
+went further than its test expects could fetch nothing. The cases' twin
+plays 94 cases at each of the four, none failed. `amd_preview_channel_test`
+was also run side by side with itself, 160 runs in eight loops on two
+processors: at `639450e8e` 38 of them fail, each at the row of a flush
+before any picture, which pushed the flush on its source's pad from the
+test's own thread, where the source's loop could meet it and stop; at
+`77b8d6695`, whose rows send the flush to the source, none of 160 fails.
+`amd_archive_sinks_test` ran side by side with itself the same way: 160 of
+160 runs pass at `514458982`, and 160 of 160 at `efb0a8009`, whose commit
+makes one row of that test, that an output is finished whatever another
+output said, wait for the finish, which the branch's end starts on a thread
+of its own.
 
-*Each commit by itself.* The unit's 29 commits before the sixth merge and
-these documents are 23 of code and tests, one of a comment, and five merges
-of unit 27's branch and of master. Each of the 24 is built under ROCm in a
-clone of its own with both programs, the unit's manual rules and the sides'
-tests that need no device, which then run contained; a merge is built and
-tested as the head it was, with the package's whole set of tests. As this is
-written 21 of the 24 and four of the five merges have run so, and every test
-passes at each. The fourth merge and the three commits before `1e639a0ab`
-are still to run by themselves: the two of them that change code or a test
-(`6f92f3723`, `ebabedb90`) passed the tests they change when they were made,
-and the third is a comment's correction (`d5e85e454`).
+*Each commit by itself.* Before these documents the unit has 23 commits of
+code and tests and one of a comment, the first documents, four commits of
+tests alone on top of them (`639450e8e`, `77b8d6695`, `514458982`,
+`efb0a8009`) and two more on the seventh merge (`e41677806`, `fc689017b`),
+one of code with its row between them (`1cc1a22d9`), and eight merges of
+unit 27's branch and of master. Each commit of code or of tests, and the
+fourth merge (`f398a8c0e`), is built under ROCm in a clone of its own with
+both programs, the unit's manual rules and the sides' tests that need no
+device, which then run contained; `1e639a0ab` and the other seven merges are
+built and tested as the heads they were, with the package's whole set of
+tests. Every one of them has run so, and every test passes at each but one:
+at `639450e8e` by itself `amd_preview_channel_test` fails 2 of its 613
+checks, at a row that `77b8d6695` changes (the rows that flush send the
+flush to their source).
 
 *The cases, on both Radeons.* The reference game's recording, with the
 calibration NVIDIA's build saved, each program on a private copy of the game
@@ -23899,7 +23968,11 @@ five cases that pause a preview, four by the process's pause
 `pauses_beside_preview`) and one by the pipeline's wait at the key `p`
 (`key_pause_paced`), were played against it again at that commit, on both
 Radeons: ten runs, each with status 0. The launcher's were not: its programs
-are the same bytes.
+are the same bytes. Nor were the cases played at `1cc1a22d9`: that commit
+changes what a channel does where its output cannot be opened and no thread
+can be started for what stands in its place, which no launch reaches, and
+the arguments of one rule; the outputs' hardware test and that rule ran at
+it on each Radeon (below).
 
 | | Radeon 780M | Radeon RX 9060 XT |
 | --- | --- | --- |
@@ -23919,23 +23992,35 @@ the picture its receipt names: Program's correlates with what its two camera
 frames give at 0.9959 to 0.9971, Stitched's at 0.9965 to 0.9978 and the
 camera's at 1.0. Under the baseline's own budget a picture is 3840x2160,
 3551x937 and 2432x1368 on the 780M and 1192x670, 1778x468 and 1192x670 on
-the RX 9060 XT, in both programs.
+the RX 9060 XT, in both programs. The rule `amd_preview_capture_one_test`
+itself, run by the build tool: it passes on the 780M at `1cc1a22d9` (69.9 s)
+and on the RX 9060 XT at `514458982`, whose two programs are the bytes of
+`1cc1a22d9` (71.5 s, the test inside the container that reaches no other
+GPU); its case is `program`, with the four captures above.
 
 *The hardware tests.* `amd_preview_outputs_graph_test` passes on both
-Radeons at the fifth merge and again at `1e639a0ab`: 324 checks, on the 780M
-as a child of a debugger that would have read every thread of a run that
-stood still, and did not have to. The launcher's own six hardware tests of a
-preview ran as a control at the fifth merge (`va_program_sink_test`,
-`va_program_paced_preview_test`, `va_program_preview_test`,
-`va_program_p010_preview_test`, `va_program_bridge_test`,
-`preview_capture_graph_test`): all six pass on the 780M, and five on the RX
-9060 XT. `va_program_sink_test` failed there in two of four runs, each time
-at its check that no surface is given while a paced sink holds a shown
-picture and one waiting for its time, a case whose own comment says a host
-that stalls fails it. The test program is the same bytes as at master (no
-source under `src/libs/program` is this unit's), and [unit
-26](#unit-26-sinks-and-audio) saw the same check fail once in five runs on
-that card.
+Radeons, built from the fifth merge and again from `1e639a0ab`: 324 checks
+each time. The test links the sides as a shared library, so its own program
+is the same bytes at both; each round's log names the commit its build stood
+at, beside the hashes of the two programs the cases of that round played. At
+`1cc1a22d9` one run on the 780M ended with two of the 324 checks failed,
+both of Stitched's channel and of one row of the test: the row gave the
+output one picture, a moment after the picture before it, and waited for the
+window to present it, and the launcher's output of such a channel leaves a
+picture out where every surface is still in use. The row now gives pictures
+until the window presents the one given last (`514458982`), and with it the
+test passes in 15 runs on the 780M and in one on the RX 9060 XT, 324 checks
+each; in those 16 runs on the Radeons no picture was left out. The
+launcher's own six hardware tests of a preview ran as a control at the fifth
+merge (`va_program_sink_test`, `va_program_paced_preview_test`,
+`va_program_preview_test`, `va_program_p010_preview_test`,
+`va_program_bridge_test`, `preview_capture_graph_test`): all six pass on the
+780M, and five on the RX 9060 XT. `va_program_sink_test` failed there in two
+of four runs, each time at its check that no surface is given while a paced
+sink holds a shown picture and one waiting for its time. The test program is
+the same bytes as at master (no source under `src/libs/program` is this
+unit's), and [unit 26](#unit-26-sinks-and-audio) saw the same check fail
+once in five runs on that card.
 
 *The archives with a render sink beside them.* [Unit
 26](#unit-26-sinks-and-audio)'s archive comparison, with its three settings
@@ -23972,6 +24057,98 @@ sound and not paced: the application's record of the run's completion comes
 780M, and the launcher's 0.26 to 0.29 and 0.58; each run ends with status 0
 and leaves nothing running.
 
+*The seventh merge.* Master `4a7ea71dd` has [unit
+31a](#unit-31a-recordings). Seven files met (`Startup.cpp`,
+`ProgramLaunch.cpp`, `PlayingSidesTest.cpp`, the package's build file,
+`AGENTS.md`, `docs/amd-gpu.md` and this plan), and both sides' hunks stay.
+In the start-up's condition of what is no playback line each side had taken
+options out, and the merged condition is the common ancestor's less both
+sides': a preview's window, channels and pace, and a recording's required
+replay and structural file. What the merged tree has that neither side has
+is the refusal beside a preview of what a launch has to do with a recording,
+above (`RecordingNotPlayedBesideAPreview`: 14 lines of `ProgramLaunch.h`, 21
+of `ProgramLaunch.cpp`, 4 of `Startup.cpp`), with its rows (76 lines of
+`PlayingSidesTest.cpp`, 35 of `OneApplicationLaunchTest.py`), and two
+paragraphs of `AGENTS.md` merged word by word. The merged tree builds under
+ROCm, and the package's 70 tests that need no device pass on it, each by
+hand in a container that reaches no GPU: `amd_playing_sides_test` 2,958
+checks, `one_application_launch_test` 693 launches,
+`amd_recording_launch_test` 167 checks, `amd_replay_tracker_test` 97,
+`amd_rest_case_test` 187 cases, the channel's test 648 checks and the cases'
+twin 94 cases. For NVIDIA, on x86-64, master and the merge in one output
+root: master's 9,834 outputs are the same bytes at the merge, none differs,
+and the merge has 10 more, the files of the cases' twin; the 2,094 compile
+command lines are identical and the two lists of manual rules the same. The
+kinds: under CUDA 1,507 rules at master and 1,518 at the merge, of which a
+CUDA build leaves out 210 and 220 as AMD-only; under ROCm 1,518 at the
+merge, of which a ROCm build leaves out 361 as NVIDIA-only; no problem in
+any. Under ROCm, in one root: of master's 9,530 outputs 9,381 are the same
+bytes at the merge and 149 differ, each the one application's (the sides'
+objects, archives and shared objects, the tests that link them with their
+manifests and the licence check's stamps, and its two programs); 125 are
+new, the unit's own; and the launcher's two programs and the eight objects
+of its own sources are the same bytes. Of the 2,068 compile command lines
+both have, 1,704 are identical and 364 differ by the unit's one dependency
+of the sides, one `-I` and two `-isystem` more on the sides' sources and
+their tests'; the merge has 72 more. On the RX 9060 XT, each run by the
+build tool: `preview_protocol` by the one application passes, and so does
+`replay_tracks`, a replay of a recording's tracks into the sink that
+discards: 60 frames, and the two programs' replays of the launcher's
+recording are the same to the bit.
+
+*At the seventh merge, on one Radeon.* On the RX 9060 XT, from one build of
+the merge (`533761a84`). The package's hardware tests that link the sides,
+each once by hand in the container: `amd_preview_outputs_graph_test` 324
+checks, `amd_archive_sinks_graph_test` 206, `amd_stitched_source_graph_test`
+626, `amd_cropper_bin_graph_test` 29 and `amd_program_bins_graph_test` 144,
+none failed; the sixth, `amd_model_preparation_graph_test`, ran at the
+eighth merge, below. And the one application's case sets, each by the build
+tool as its rule is written, a rule's cases over several runs of the rule:
+`amd_preview_one_test` (its nine cases and the two that only a device
+plays), `amd_preview_capture_one_test`, `amd_program_fake_one_test`,
+`amd_stitched_playback_one_test`, `amd_pause_commands_one_test` (fifteen
+cases), `amd_rest_one_test` (eight), `clip_length_one_test` (eight) and
+`amd_managed_telemetry_one_test`. Every run passes, with no claim left on
+its game and no line of `MIOpen Error`.
+
+*The eighth merge.* Master `bcc0b30d8` has [unit
+25c](#unit-25c-the-converters-pass-through-completed) and a mend of one row
+of `amd_model_preparation_graph_test`. No code met. Two documents met, and
+both units' text stays: `AGENTS.md`, in the sentence that counts the plan's
+lettered entries and in the paragraph on the one application, where each
+unit had added words of its own; and this plan, in the sentence that counts
+the entries and in the note above the order's table. The merged tree builds
+under ROCm, and the package's 70 tests that need no device pass on it, each
+by hand in a container that reaches no GPU and with a proxy that is not
+there: `amd_playing_sides_test` 2,981 checks, `one_application_launch_test`
+693 launches, `amd_program_launch_test` 869 checks, `amd_archive_sinks_test`
+1,020, `amd_archive_launch_test` 405, the channel's test 648, and the cases'
+twin 94 cases. The target kinds hold: 1,521 rules, of which a CUDA build
+leaves out 223 as AMD-only and a ROCm build 361 as NVIDIA-only (under ROCm
+on `rocky`); no problem in either. Under ROCm, with no cache and in one
+root, the launcher's two programs and the eight objects of its own sources
+are the same bytes at master and at the merge. For NVIDIA, on x86-64, master
+and the merge in one output root: master's 9,834 outputs are the same bytes
+at the merge, none differs, and the merge has 10 more, the files of the
+cases' twin; the 2,094 compile command lines both have are identical, and
+the two lists of manual rules are the same. On the RX 9060 XT, at the merge,
+each once by hand in the container: `amd_model_preparation_graph_test`
+passes, 76 checks, and `amd_cropper_bin_graph_test`, 46 checks. This unit's
+own case sets are played there again by the one application, each run by the
+build tool: `amd_preview_one_test`'s eleven cases over five runs of the
+rule, and `amd_preview_capture_one_test`. Each run passes, with no claim
+left on its game and no line of `MIOpen Error`. And
+`amd_stitched_source_graph_test` fails there: 12 of the 210 checks of its
+pass under the first of the VA import's three modes, after which the test
+ends. They are three checks in each of the four rows of the bin's converter
+(`TestTheBinsConverter`: that the graph fails to negotiate, that nothing is
+stitched, and that the converter says what it lacks), which expect a
+converter before the stitcher to refuse the mux's batch: the converter
+master has since unit 25c passes it through. The test's source and the
+converter are master's at the merge, this unit changes neither, and the
+test's 626 checks, under all three modes, pass at the seventh merge, before
+unit 25c.
+
 *The single edits.* The shared tool made single edits of the unit's C++
 lines: its seven sides whole (`PreviewSettings.cpp`, `PreviewChannel.cpp`,
 `PreviewOutputs.cpp`, `PreviewAttach.cpp`, `MonitorSound.cpp`,
@@ -23989,39 +24166,82 @@ unedited build's bytes is the same program.
 A first list, of the six sides `fa357e712` had, was of 498 edits, of which
 75 passed their tests; rows were written for those a test without a device
 can hold (`0bc94c83e`). The final list is of the sources as `1e639a0ab` has
-them: 2,380 edits. It has not run to its end as this is written: 956 of its
-edits have run, of which 797 fail a test, 19 were stopped by a time limit, 3
-leave the same program and 137 pass.
+them: 2,380 edits. One commit after it changes one of those sources:
+`1cc1a22d9` rewrote eight lines of `PreviewChannel.cpp`, which have a list
+of their own at that commit, of 12 edits: 11 fail a test and one passes, the
+stand-in's `Cancel()` before its thread is waited for, because a channel
+gives its output up before it lets go of it.
 
-| File | Edits | Run | Fail | Do not end | The same program | Pass |
-| --- | --- | --- | --- | --- | --- | --- |
-| `amd_sides/PreviewSettings.cpp` | 245 | 245 | 237 | 0 | 3 | 5 |
-| `amd_sides/PreviewChannel.cpp` | 828 | 711 | 560 | 19 | 0 | 132 |
-| `amd_sides/PreviewOutputs.cpp` | 146 | 0 | 0 | 0 | 0 | 0 |
-| `amd_sides/PreviewAttach.cpp` | 75 | 0 | 0 | 0 | 0 | 0 |
-| `amd_sides/MonitorSound.cpp` | 19 | 0 | 0 | 0 | 0 | 0 |
-| `amd_sides/PreviewBranch.cpp` | 21 | 0 | 0 | 0 | 0 | 0 |
-| `amd_sides/Preview.cpp` | 533 | 0 | 0 | 0 | 0 | 0 |
-| `amd_sides/ArchiveSinks.cpp` | 171 | 0 | 0 | 0 | 0 | 0 |
-| `amd_sides/ArchiveLaunch.cpp` | 121 | 0 | 0 | 0 | 0 | 0 |
-| `amd_sides/Sinks.cpp` | 54 | 0 | 0 | 0 | 0 | 0 |
-| `amd_sides/Startup.cpp` | 122 | 0 | 0 | 0 | 0 | 0 |
-| `amd_sides/ProgramLaunch.cpp` | 45 | 0 | 0 | 0 | 0 | 0 |
-| all | 2,380 | 956 | 797 | 19 | 3 | 137 |
+`Preview.cpp` is what a launch on a device goes through, and its edits were
+run function by function: the first ten of a function (all of them, where it
+has fewer), every edit of a function in which one of them fails a test, and
+no further edit of a function whose first ten pass, which no test without a
+device reaches and which the second table names with what goes through it on
+a Radeon.
 
-What passes so far is of three kinds. Some are rows that a test without a
-device can hold and `amd_preview_channel_test` does not have yet: what a
-channel keeps before its output opens, one layer at a time; an output that
-refuses to be shown at its opening; a newer request while the output is
-asked; going down while an opening is under way; an end said by another
-child than the sink; a flush before the first picture; a property set alone;
-a record of a channel with no `say`. Some are guards that are redundant,
-with the stand-in behind a failed channel or with each other. And some no
-row sees: a message or a reference that is not let go of, the class's
-descriptions, an answer read where there is none. The rows are commits of
-tests on top of these documents, and no code changes for them unless an edit
-shows a fault. This paragraph is completed, with a reason for each edit that
-still passes, when the list has run to its end.
+| File | Edits | Run | Fail | Do not end | The same program | Do not build | Pass | Not run |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `amd_sides/PreviewSettings.cpp` | 245 | 245 | 237 | 0 | 3 | 0 | 5 | 0 |
+| `amd_sides/PreviewChannel.cpp` | 828 | 828 | 713 | 21 | 0 | 0 | 94 | 0 |
+| `amd_sides/PreviewOutputs.cpp` | 146 | 146 | 123 | 0 | 1 | 0 | 22 | 0 |
+| `amd_sides/PreviewAttach.cpp` | 75 | 75 | 72 | 0 | 0 | 0 | 3 | 0 |
+| `amd_sides/MonitorSound.cpp` | 19 | 19 | 17 | 0 | 0 | 0 | 2 | 0 |
+| `amd_sides/PreviewBranch.cpp` | 21 | 21 | 19 | 0 | 0 | 0 | 2 | 0 |
+| `amd_sides/Preview.cpp` | 533 | 465 | 245 | 0 | 1 | 0 | 219 | 68 |
+| `amd_sides/ArchiveSinks.cpp` | 171 | 171 | 158 | 4 | 0 | 0 | 9 | 0 |
+| `amd_sides/ArchiveLaunch.cpp` | 121 | 121 | 107 | 0 | 0 | 2 | 12 | 0 |
+| `amd_sides/Sinks.cpp` | 54 | 54 | 15 | 0 | 0 | 0 | 39 | 0 |
+| `amd_sides/Startup.cpp` | 122 | 122 | 108 | 0 | 0 | 0 | 14 | 0 |
+| `amd_sides/ProgramLaunch.cpp` | 45 | 45 | 44 | 0 | 0 | 0 | 1 | 0 |
+| all | 2,380 | 2,312 | 1,858 | 25 | 5 | 2 | 422 | 68 |
+
+| Function of `Preview.cpp` | Lines | Edits | Run, each passes | Not run | What goes through it on a Radeon |
+| --- | --- | --- | --- | --- | --- |
+| `BuildCameras` | 481-501 | 15 | 10 | 5 | the first camera's channel: `preview_protocol` |
+| `Parts` | 505-561 | 57 | 10 | 47 | Stitched's and a camera's output at their first picture: `preview_protocol` |
+| `Publish` | 565-587 | 26 | 10 | 16 | a channel's route and record: `preview_protocol` |
+
+Of the 2,312 edits that ran, 1,858 fail a test, 25 do not let a test end, 5
+leave the same program, 2 do not build and 422 pass. Among the edits that
+fail are 94 that passed until a row was written for them (`efb0a8009`,
+`e41677806`, `fc689017b`): each was run again at the commit that has its row
+and fails there. One more edit with a row, in the sinks' bin, does not let
+that row's test end there: a pause of the process behind an output that
+could not be opened waits for an opening that is never counted over. What
+still passes is of five kinds. A failure no test can make: a bin that does
+not take a new element, a queue or the launcher's sink that is not made,
+GObject asking a class for a property it did not install. A guard that says
+what another says: behind the stand-in of a failed channel, which answers
+for itself; `GST_IS_BIN` of nothing; the watch's count of what it forgot
+beside its count of what armed it; a callable that the route graph and the
+channel take as none; and in the start-up what the launcher's parser made of
+a line, asked again behind the line's own reading, which takes none of the
+words those conditions ask about. A reference, a message or an object's
+memory that is not let go of, where no row counts it. A class's
+descriptions, an element's metadata and a first value that is always
+replaced. And code that only a launch on a device goes through: in
+`PreviewOutputs.cpp` what stands behind the launcher's output once it is
+made and a sound whose track reads (`amd_preview_outputs_graph_test` holds
+the pictures said to the channel, the Rink layer's record, the three kinds
+of output, the pause, the end, and the paced preview's sound, muted and
+heard; the rink map's case holds the map under each preview's own channel),
+in `Preview.cpp` the builder behind its four refusals, what a build reads
+for an output that opens later, the record of what each preview drew and the
+functions of the second table, and in `Sinks.cpp` the three places that
+begin by finding the launch's own context: the archives' sinks of the
+launch, the preview's sound and the mute, which the cases with a preview
+beside archives, with sound and with a mute go through. Two edits that pass
+are of none of these kinds. One reads a map's end where no instance is found
+(`InstanceOf` of `ArchiveLaunch.cpp`), which the language does not define,
+and passes the row that goes through it. The other removes the start-up's
+call that tells Xlib that threads use it: only a launch that draws into an
+X11 window could show that, and every launch here draws into none. The 25
+edits that do not let a test end are each a wait that then has no end, 21 of
+them in the channel and 4 in the sinks' bin: a cancel or a stop that is not
+kept, a wake that is not given, a lock that is not let go of, a count of
+openings or of finishes that never comes to its end, the end of a stream or
+a flush that is not taken. Each ran with every test of its source under a
+limit of 300 seconds for a test, and its test does not end within it.
 
 **The logs.** Each count above is a line of a log of the unit's evidence,
 which is not in the repository. By measure: x86-64,
@@ -24057,20 +24277,42 @@ comparer's `compare.log` under `runs/HOST-NAME-compare`; the controls,
 `cases-ripper-x1-pc-CASE.log` and `clip-ripper-x1-clip.log`; the readings,
 `cases-HOST-NAME-rl-READING.log` and `cases-HOST-NAME-ro-READING.log`; the
 single edits, the lists and their results, `mutants.tsv` and `results.tsv`,
-`mutants5.tsv` and `results5.tsv`, the four logs of the unedited phase in
-which the channel's test failed once, `sweep-unedited-c11/unedited-wN.log`,
-and the runs made to find that again, `stress-rocky-s1.txt` and
-`stress-ripper-s2.txt`.
+`mutants5.tsv` and `results5.tsv`, the edits that have a row `rows-ids.txt`,
+the lines the review's commit rewrote `mutants-k1.tsv` and `results-k1.tsv`,
+and the functions of `Preview.cpp` `preview-functions.tsv`; the channel's
+test side by side, `stress-ripper-c13-flush.txt` and
+`stress-ripper-t1-flush.txt`, and the archive sinks' test,
+`stress-rocky-t2-sinks.txt` and `stress-rocky-r1-sinks.txt`; the review's
+commit, `chain-ripper-k1.txt` with `shacmp-ripper-x86-t1-k1.txt`,
+`shacmp-ripper-rocm-t1-k1.txt`, `launcher-ripper-t1-k1.txt`,
+`tests-ripper-k1-all.log` and `twin-ripper-k1.log`, and on the Radeons
+`k-rocky-k1.txt`, `k-ripper-t2.txt`, `hwgdb-rocky-t2a-graph.log` to `t2c`,
+`graph-runs-rocky-t2r.txt` and `hw-ripper-t2-graph.log`; the seventh merge,
+`chain-ripper-x2.txt` with `tests-ripper-x2-all.log`, `twin-ripper-x2.log`,
+`shacmp-ripper-x86-mst2-x2.txt`, `cmdcmp-ripper-x86-mst2-x2.txt`,
+`kinds-ripper-cuda-mst2.log`, `kinds-ripper-cuda-x2.log`,
+`shacmp-ripper-rocm-mst2-x2.txt`, `launcher-ripper-mst2-x2.txt`,
+`kinds-rocky-rocm-x2.log`, and on the RX `rule-ripper-x2-rule-preview.log`
+and `rule-ripper-x2-rule-replay.log`; at the seventh merge on one Radeon,
+`head-ripper-h1.txt` with `hw-ripper-h1-TEST.log` and
+`rule-ripper-h1-JOB.log`; the eighth merge, `merge-ripper-x3.txt` with
+`tests-ripper-x3-all.log`, `twin-ripper-x3.log`, `kinds-ripper-cuda-x3.log`,
+`kinds-rocky-rocm-x3.log`, `launcher-ripper-mst3-x3.txt`,
+`shacmp-ripper-x86-mst3-x3.txt` and `cmdcmp-ripper-x86-mst3-x3.txt`, and on
+the RX `head-ripper-x3.txt` with `hw-ripper-x3-TEST.log`, and
+`rules-ripper-x3.txt` with `rule-ripper-x3-JOB.log`.
 
 **Changes of AMD behaviour**, each kept on purpose or until the unit named:
 
 - The launch's channel is armed under request 2 and answered `GPU preview
-  branch re-armed`, where the launcher says request 1 and `activated`. The
+  branch re-armed`, where the launcher says request 1 and `activated`; every
+  later request of a desktop is one more than the launcher's. The
   application's own.
+- A request sent before the first pair is answered once the graph plays.
 - A selection in a launch without the desktop's channels, and a mute in a
   run without sound, are answered with an error line on stderr and no
-  record. The application's own.
-- A request sent before the first pair is answered once the graph plays.
+  record, where the launcher says `status=unavailable` and
+  `HSTREAM_RENDER_AUDIO muted=1 branches=0`. The application's own.
 - A selection counts from the channel's own next picture, where the launcher
   counts from the next pair its source is given.
 - The application does not wait for the outputs to take what the source was
@@ -24078,9 +24320,13 @@ and the runs made to find that again, `stress-rocky-s1.txt` and
 - A capture of `main` in a launch without the desktop's channels is a
   picture without an identity and without a receipt, as on NVIDIA, where the
   launcher says its three records under request 0.
+- A capture's receipt names the two camera frames only where the launch
+  names the stitcher's private property for them
+  (`--options=pipeline.hmstitcher.private-properties.emit-frame-pair-meta=1`),
+  as an NVIDIA launch does; the launcher asks its stitcher itself.
 - A layer that names the size, the clock or the lateness of a render sink by
-  the sink's own section is refused. The launcher never reads that section
-  and plays such a launch.
+  the sink's own section (`width`, `height`, `sync`, `qos`) is refused. The
+  launcher never reads that section and plays such a launch.
 - A rink map that cannot be read is said on stderr, in the words NVIDIA's
   builder says it with.
 - A window for a camera the graph has not is answered `unavailable` by the
@@ -24090,7 +24336,10 @@ and the runs made to find that again, `stress-rocky-s1.txt` and
 
 - *A picture in a window.* Every case draws into none. A window's size, its
   closing, `--render-window-id` on a display and `@set-render-window` are
-  held by the side's test with a stand-in output, and by no launch.
+  held by the side's test with a stand-in output, and by no launch. That
+  Xlib is told that threads use it before a launch with a preview starts
+  GStreamer is held by nothing: the single edit that removes the call
+  passes.
 - *Sound that is heard, and pacing by a device that keeps time.* The cases
   play to ALSA's null device, which keeps none.
 - *The desktop.* It starts the build's `hstream-cli`, which is the launcher
@@ -24143,17 +24392,56 @@ and the runs made to find that again, `stress-rocky-s1.txt` and
   launch and by no test of this unit: unit 29's seek is the first to reach
   that branch, and what it does to a channel that stands is unit 29's to
   hold.
+- *A preview whose sound fails while it plays.* Read in the code, and played
+  by no case: the cases' device is ALSA's null device, which refuses
+  nothing. The output is the launcher's: its bridge ends what the branch
+  hands it with an error, the branch's sink posts `Program output branch
+  failed` with the bridge's reason under its own name,
+  `sink_sub_bin_sink<N>`, which is no preview's own, and answers its next
+  picture with the error. The application ends such a run as it ends one
+  whose archive fails.
+- *The stitcher's other private settings beside the one open key.* A line
+  that names `emit-frame-pair-meta` makes the stitcher's private settings a
+  map of the command line's own rank, and the configurator decides by a
+  setting's rank as well as by its value. No row reads the configurator's
+  document for the map's other keys in such a launch. Two runs hold them:
+  `frame_pairs`, in which the launch with the key leaves its game as the
+  launch without it does, and the capture by the one application, whose
+  launch names the key and whose Stitched picture is the one its two camera
+  frames give.
+- *More events than a sink keeps, behind a channel nothing reads.* A channel
+  whose output could not be opened, and whose stand-in's thread could not be
+  started either, has its pictures taken off the stream at its entry; the
+  stream's events still reach its sink, which keeps them for a reader up to
+  its bound, eight and the reader's queue. Past the bound the sink fails
+  with an error of its own and refuses what follows, the stream's end among
+  it. The row's stream has four events; no row sends more than the bound.
 - *A scoreboard under a preview.* The reference game has none, and the
   start-up refuses a board in use on a line with a preview.
+- *The cases on the Radeon 780M with the converter's pass-through.* The
+  eighth merge brings [unit 25c](#unit-25c-the-converters-pass-through-completed)'s
+  change of the HIP converter, which stands in the cropper's bin of every
+  Program graph the one application builds. The unit's cases were played
+  with it on the RX 9060 XT alone; on the 780M they were played before it.
 - *The second camera's channel on a device.* The cases name `source0`; the
   second camera's place at the first's tee is held without a device.
+- *A desktop's preview whose launch switches its recording off.* Where a
+  desktop's launch names a directory to record into and its own layer
+  switches the recording off, the launch records nothing and its preview is
+  opened: the step that takes the directory out of the play tracker's
+  settings was played without a preview by
+  [unit 31a](#unit-31a-recordings), and no launch has played it under one.
 
 **Not done here.** The stitched playback under a window
 ([unit 29b](#unit-29b-stitched-playback-under-a-window)); a seek under a
 preview, with the `ready` and the capture behind it
 ([unit 29](#unit-29-seek)); the paused picture for the scoreboard's layout,
 a rotation and the selector under a preview
-([unit 30](#unit-30-calibration)); a browser's session (milestone 11). The
+([unit 30](#unit-30-calibration)); under a preview, a managed run, a
+recording the launch makes, and a recording's replay with a camera planned
+over it
+([unit 31e](#unit-31e-managed-runs-and-recordings-under-a-preview)); a
+browser's session (milestone 11). The
 launcher still ships and the desktop still starts it: the cutover is
 [unit 32](#unit-32-cutover).
 
@@ -25151,6 +25439,10 @@ Not built. Its row is in [the order](#the-order).
 Not built. Its row is in [the order](#the-order).
 
 ### Unit 31d: both lifecycle lists
+
+Not built. Its row is in [the order](#the-order).
+
+### Unit 31e: managed runs and recordings under a preview
 
 Not built. Its row is in [the order](#the-order).
 
