@@ -10,6 +10,7 @@ extern "C" {
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <cerrno>
 #include <cstring>
 #include <new>
@@ -82,13 +83,12 @@ absl::StatusOr<std::unique_ptr<KeyframeReader>> KeyframeReader::Open(
     const std::filesystem::path& source,
     const Mp4Index& index) try {
   const Mp4SampleTable& video = index.video;
+  const auto absent = [&](uint32_t sample) { return sample >= video.samples(); };
   if (video.samples() == 0 || video.offset.size() != video.samples() ||
-      (!video.sync.empty() && video.sync.back() >= video.samples()) || index.codec_configuration.empty() ||
+      std::any_of(video.sync.begin(), video.sync.end(), absent) || index.codec_configuration.empty() ||
       index.width < 1 || index.height < 1)
     return absl::InvalidArgumentError("The index is not one that was read from a file");
-  auto state = std::make_unique<State>();
-  state->name = source.string();
-  const std::string& name = state->name;
+  const std::string name = source.string();
   if (int64_t{index.width} * index.height > kMaximumPicturePixels)
     return absl::FailedPreconditionError(
         name + " has pictures of " + std::to_string(index.width) + "x" + std::to_string(index.height) +
@@ -102,6 +102,8 @@ absl::StatusOr<std::unique_ptr<KeyframeReader>> KeyframeReader::Open(
         (others.empty() ? "it has no decoder for it at all" : "it has " + others + ", which decode on hardware") +
         "): the key-frame reader decodes on the CPU");
 
+  auto state = std::make_unique<State>();
+  state->name = name;
   state->fd = ::open(source.c_str(), O_RDONLY | O_CLOEXEC);
   if (state->fd < 0) {
     const int code = errno;
@@ -122,23 +124,21 @@ absl::StatusOr<std::unique_ptr<KeyframeReader>> KeyframeReader::Open(
   state->table.sync = video.sync;
   state->table.every_sample_syncs = video.every_sample_syncs;
 
-  // The picture the converter writes is laid out by libavutil, with room after each row: the
-  // converter in assembly writes whole blocks of eight pixels, past a row's end where the row
-  // leaves it the room, and leaves the row's last pixels unwritten where it does not.
   state->decoder = avcodec_alloc_context3(codec);
   state->packet = av_packet_alloc();
   state->frame = av_frame_alloc();
   state->rgb = av_frame_alloc();
+  if (!state->decoder || !state->packet || !state->frame || !state->rgb)
+    throw std::bad_alloc();
+  // The picture the converter writes is laid out by libavutil, with room after each row: the
+  // converter in assembly writes whole blocks of eight pixels, past a row's end where the row
+  // leaves it the room, and leaves the row's last pixels unwritten where it does not.
+  state->rgb->format = AV_PIX_FMT_RGB24;
+  state->rgb->width = index.width;
+  state->rgb->height = index.height;
   const size_t record = index.codec_configuration.size();
-  if (state->decoder)
-    state->decoder->extradata = static_cast<uint8_t*>(av_mallocz(record + AV_INPUT_BUFFER_PADDING_SIZE));
-  if (state->rgb) {
-    state->rgb->format = AV_PIX_FMT_RGB24;
-    state->rgb->width = index.width;
-    state->rgb->height = index.height;
-  }
-  if (!state->decoder || !state->packet || !state->frame || !state->rgb || !state->decoder->extradata ||
-      av_frame_get_buffer(state->rgb, 0) < 0)
+  state->decoder->extradata = static_cast<uint8_t*>(av_mallocz(record + AV_INPUT_BUFFER_PADDING_SIZE));
+  if (!state->decoder->extradata || av_frame_get_buffer(state->rgb, 0) < 0)
     throw std::bad_alloc();
   std::memcpy(state->decoder->extradata, index.codec_configuration.data(), record);
   state->decoder->extradata_size = static_cast<int>(record);
@@ -163,7 +163,8 @@ absl::StatusOr<std::unique_ptr<KeyframeReader>> KeyframeReader::Open(
 absl::StatusOr<RgbPicture> KeyframeReader::Read(int64_t sample) try {
   State& state = *state_;
   const std::string& name = state.name;
-  if (sample < 0 || static_cast<uint64_t>(sample) >= state.table.samples())
+  // A sample below zero is, without its sign, one far past the last.
+  if (static_cast<uint64_t>(sample) >= state.table.samples())
     return absl::InvalidArgumentError(
         name + " has no video sample " + std::to_string(sample) + ": it has " + std::to_string(state.table.samples()));
   const std::string which = name + ": video sample " + std::to_string(sample);
@@ -267,7 +268,6 @@ absl::StatusOr<RgbPicture> KeyframeReader::Read(int64_t sample) try {
     const uint8_t* from = state.rgb->data[0] + static_cast<ptrdiff_t>(row) * state.rgb->linesize[0];
     picture.pixels.insert(picture.pixels.end(), from, from + row_bytes);
   }
-  av_frame_unref(state.frame);
   return picture;
 } catch (const std::bad_alloc&) {
   return absl::ResourceExhaustedError("A picture of the key-frame reader does not fit in memory");

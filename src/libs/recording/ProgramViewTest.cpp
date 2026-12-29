@@ -1,6 +1,7 @@
 // The three routes of the Program mapping on views of the test's own, each answer worked out by hand:
-// a quarter turn left of the canvas's middle, a turn of thirty degrees the other way right of it, no
-// turn at the middle, the whole edge angle at an edge, and a view without a size.
+// a quarter turn left of the canvas's middle, a turn of thirty degrees the other way right of it,
+// which edge turns a box near the middle, no turn at the middle, the whole edge angle at an edge, a
+// view nobody filled in, and a view without a size.
 #include "hstream/src/libs/recording/ProgramView.h"
 
 #include <cmath>
@@ -62,6 +63,21 @@ int main() {
      (150 + across) / 300,
      "right of the middle, below");
 
+  // The side of the middle decides whose edge turns the box, the middle of the canvas and nothing
+  // else: a centre at four tenths of the width takes a fifth of the left edge's 90 degrees, and one
+  // at six tenths a fifth of the right edge's 45, the other way round.
+  const ProgramView nearly_left{1000, 400, 300, 100, 200, 120, 90, 45};
+  const double eighteen = 18 * M_PI / 180, nine = 9 * M_PI / 180;
+  Is(ProgramFraction(nearly_left, ProgramRoute::kProgram, 410, 160),
+     (100 + 10 * std::cos(eighteen)) / 200,
+     (60 + 10 * std::sin(eighteen)) / 120,
+     "a little left of the middle");
+  const ProgramView nearly_right{1000, 400, 500, 100, 200, 120, 90, 45};
+  Is(ProgramFraction(nearly_right, ProgramRoute::kProgram, 610, 160),
+     (100 + 10 * std::cos(nine)) / 200,
+     (60 - 10 * std::sin(nine)) / 120,
+     "a little right of the middle");
+
   // A box whose centre is the canvas's middle is not turned, whatever the edges say.
   const ProgramView middle{1000, 400, 400, 100, 200, 120, 45, 45};
   Is(ProgramFraction(middle, ProgramRoute::kProgram, 450, 130), 0.25, 0.25, "at the middle");
@@ -79,6 +95,14 @@ int main() {
      (150.0 - 100) / 120,
      "at the right edge");
 
+  // A view and a place that nobody filled in are zeros.
+  const ProgramView unset;
+  const Fraction origin;
+  if (unset.canvas_width != 0 || unset.canvas_height != 0 || unset.left != 0 || unset.top != 0 || unset.width != 0 ||
+      unset.height != 0 || unset.edge_left != 0 || unset.edge_right != 0 || origin.x != 0 || origin.y != 0) {
+    std::cerr << "A view or a place that nobody filled in is not zeros\n";
+    ++failures;
+  }
   // A view without a size has no answer, and says so with a number that is not finite.
   const Fraction nowhere = ProgramFraction(ProgramView{}, ProgramRoute::kProgram, 5, 5);
   const Fraction no_canvas = ProgramFraction(ProgramView{}, ProgramRoute::kStitched, 5, 5);

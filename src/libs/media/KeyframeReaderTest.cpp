@@ -17,6 +17,8 @@ extern "C" {
 #include <libswscale/swscale.h>
 }
 
+#include <fcntl.h>
+#include <malloc.h>
 #include <sys/resource.h>
 #include <unistd.h>
 
@@ -26,6 +28,7 @@ extern "C" {
 #include <cstring>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <memory>
 #include <sstream>
 #include <string>
@@ -165,6 +168,7 @@ int Apart(const std::string& one, const std::string& other) {
 struct Whole {
   int width = 0, height = 0;
   AVPixelFormat format = AV_PIX_FMT_NONE;
+  AVColorRange range = AVCOL_RANGE_UNSPECIFIED;
   std::vector<std::string> filtered; // every picture as the filter makes it, in the file's order
   std::vector<std::string> named; // and from the colours the test names, for eight-bit streams
 };
@@ -194,6 +198,7 @@ Whole DecodeWhole(const fs::path& path, const Colours& colours) {
       whole.width = frame->width;
       whole.height = frame->height;
       whole.format = static_cast<AVPixelFormat>(frame->format);
+      whole.range = frame->color_range;
       whole.filtered.push_back(Filtered(frame));
       if (frame->format == AV_PIX_FMT_YUV420P || frame->format == AV_PIX_FMT_YUVJ420P)
         whole.named.push_back(InFloatingPoint(frame, colours));
@@ -454,7 +459,11 @@ void Refusals(const fs::path& directory, const fs::path& source, const std::stri
   Mp4Index cut = index;
   cut.video.size[key] -= 5;
   auto of_cut = Opened(source, cut);
-  RefusedByDecoder(of_cut->Read(key).status(), lost, name + ": video sample 10 does not decode", "A sample cut short");
+  Refused(
+      of_cut->Read(key).status(),
+      lost,
+      name + ": video sample 10 does not decode (Invalid data found when processing input)",
+      "A sample cut short");
   Same(of_cut->Read(index.video.sync[2]), whole, index.video.sync[2], codec_name + ": after a sample cut short");
   // A sample of no bytes, one larger than a picture can be, and one that lies past the file's end.
   Mp4Index empty = index;
@@ -483,12 +492,14 @@ void Refusals(const fs::path& directory, const fs::path& source, const std::stri
       lost,
       name + " ends before the bytes its index names",
       "A sample that ends past the file's end");
-  beyond.video.offset[key] = index.file_size + 1;
-  Refused(
-      Opened(source, beyond)->Read(key).status(),
-      lost,
-      name + " ends before the bytes its index names",
-      "A sample that begins past the file's end");
+  for (const uint64_t offset : {index.file_size + 1, uint64_t{1} << 63, ~uint64_t{0}}) {
+    beyond.video.offset[key] = offset;
+    Refused(
+        Opened(source, beyond)->Read(key).status(),
+        lost,
+        name + " ends before the bytes its index names",
+        "A sample that begins past the file's end");
+  }
 
   // Bytes of the sample changed inside its slice, where its units still have their lengths. In H.264
   // the decoder finds the fault and would paint over it; the reader has no picture then. (HEVC's
@@ -534,10 +545,23 @@ void Refusals(const fs::path& directory, const fs::path& source, const std::stri
   shape.video.offset.pop_back();
   Refused(open(source, shape), invalid, not_an_index, "An index with an offset too few");
   shape = index;
+  shape.video.size.clear();
+  shape.video.offset.clear();
+  shape.video.sync.clear();
+  Refused(open(source, shape), invalid, not_an_index, "An index without a sample");
+  shape = index;
+  shape.video.size.resize(1);
+  shape.video.offset.resize(1);
+  shape.video.sync.resize(1);
+  Check(open(source, shape).ok(), "An index of one sample");
+  shape = index;
   shape.video.sync.back() = 90;
   Refused(open(source, shape), invalid, not_an_index, "An index with a sync sample it does not have");
   shape.video.sync.back() = 89;
   Check(open(source, shape).ok(), "An index whose last sample is a sync sample");
+  shape = index;
+  shape.video.sync[1] = 90;
+  Refused(open(source, shape), invalid, not_an_index, "An index with a sync sample it does not have, not its last");
   shape = index;
   shape.codec_configuration.clear();
   Refused(open(source, shape), invalid, not_an_index, "An index without a configuration record");
@@ -629,6 +653,33 @@ void Refusals(const fs::path& directory, const fs::path& source, const std::stri
   Same(outlives->Read(key), whole, key, codec_name + ": a reader whose index is gone");
 }
 
+// A reader decodes on its caller's thread and starts none; and its file can be any descriptor, 0 among
+// them, which it closes like any other.
+void OneThreadAnyDescriptor(const fs::path& source) {
+  const Mp4Index index = IndexOf(source);
+  const auto threads = [] {
+    return std::distance(fs::directory_iterator("/proc/self/task"), fs::directory_iterator());
+  };
+  const auto before = threads();
+  {
+    auto reader = Opened(source, index);
+    Check(reader->Read(0).ok() && threads() == before, "A reader started a thread");
+  }
+  const int kept = ::dup(STDIN_FILENO);
+  Check(kept > STDIN_FILENO && ::close(STDIN_FILENO) == 0, "Cannot set the test's standard input aside");
+  bool read = false, was_zero = false;
+  {
+    const auto reader = KeyframeReader::Open(source, index);
+    was_zero = ::fcntl(STDIN_FILENO, F_GETFD) != -1;
+    read = reader.ok() && (*reader)->Read(0).ok();
+  }
+  const bool closed = ::fcntl(STDIN_FILENO, F_GETFD) == -1;
+  Check(::dup2(kept, STDIN_FILENO) == STDIN_FILENO && ::close(kept) == 0, "Cannot put the test's standard input back");
+  Check(was_zero, "The reader's file was not descriptor 0");
+  Check(read, "A reader whose file is descriptor 0 does not read");
+  Check(closed, "A reader whose file was descriptor 0 left it open");
+}
+
 // What the decoder may allocate follows the size the index states: an index of far smaller pictures
 // than the stream's leaves the decoder no room for one. The index here states the smallest square
 // pictures whose two bytes a pixel still let the sample through.
@@ -653,8 +704,9 @@ auto Tight(uint64_t more, Call&& call) {
   uint64_t pages = 0;
   std::ifstream("/proc/self/statm") >> pages;
   Check(pages > 0, "Cannot read this process's size");
+  const uint64_t size = pages * static_cast<uint64_t>(::sysconf(_SC_PAGESIZE));
   const struct rlimit tight {
-    static_cast<rlim_t>(pages* static_cast<uint64_t>(::sysconf(_SC_PAGESIZE)) + more), before.rlim_max
+    static_cast<rlim_t>(size + more), before.rlim_max
   };
   Check(::setrlimit(RLIMIT_AS, &tight) == 0, "Cannot bound this process's size");
   auto result = call();
@@ -702,6 +754,56 @@ void NoRoom(const fs::path& directory, const fs::path& source) {
   Refused(Tight(room, [&] { return of_holed->Read(0).status(); }), exhausted, picture_words, "No room for a sample");
   // With room, the reader goes on to find that the hole is no picture.
   Check(of_holed->Read(0).status().code() != exhausted, "A sample of a hole, with room for it");
+}
+#endif
+
+#if defined(__GLIBC__) && !defined(__SANITIZE_ADDRESS__)
+// The bytes this process holds from its allocator, the ones it mapped by themselves included.
+size_t Held() {
+  const struct mallinfo2 now = ::mallinfo2();
+  return now.uordblks + now.hblkhd;
+}
+// Readers come and go and leave nothing behind: the ones that read, the ones that were refused when
+// they opened their file, and the ones whose sample was refused. After fifty rounds of them, each of
+// five readers, the process holds what it held before, to within what the allocator's own
+// bookkeeping moves by (some hundred bytes in hundreds of rounds, measured: a block given out again
+// for a smaller request). The least a reader could keep, one empty frame, is some hundred bytes each.
+void LeavesNothing(const fs::path& source, const fs::path& grown) {
+  const Mp4Index index = IndexOf(source);
+  const uint32_t key = index.video.sync[1];
+  Mp4Index listed = index, cut = index, other = index;
+  listed.video.sync.insert(listed.video.sync.begin() + 1, 3);
+  cut.video.size[key] -= 5;
+  other.codec_configuration = std::string("\x01\x02\x03", 3);
+  const auto round = [&] {
+    bool as_expected = true;
+    {
+      const auto reader = KeyframeReader::Open(source, index);
+      as_expected &= reader.ok() && (*reader)->Read(key).ok() && (*reader)->Read(key).ok() && (*reader)->Read(0).ok();
+    }
+    as_expected &= KeyframeReader::Open(grown, index).status().code() == absl::StatusCode::kAborted;
+    as_expected &= !KeyframeReader::Open(source, other).ok() || index.codec != Mp4Index::Codec::kH264;
+    {
+      const auto reader = KeyframeReader::Open(source, listed);
+      as_expected &= reader.ok() && !(*reader)->Read(3).ok() && (*reader)->Read(key).ok();
+    }
+    {
+      const auto reader = KeyframeReader::Open(source, cut);
+      as_expected &= reader.ok() && !(*reader)->Read(key).ok();
+    }
+    return as_expected;
+  };
+  // Twice first: what libavcodec and libswscale set up once for a process is set up.
+  Check(round() && round(), "A round of readers");
+  const size_t before = Held();
+  bool as_expected = true;
+  for (int i = 0; i < 50; ++i)
+    as_expected &= round();
+  const size_t after = Held();
+  Check(as_expected, "Fifty rounds of readers");
+  Check(
+      after <= before + 16384,
+      "Fifty rounds of readers left " + std::to_string(after - before) + " bytes behind in this process");
 }
 #endif
 
@@ -760,8 +862,12 @@ int main() {
       HeldToColours(working, kBt709, {kBt601, kBt709Full}, "H.264");
       Refusals(root.path, working, "h264");
       SmallerIndex(working, "H.264 under an index of smaller pictures");
+      OneThreadAnyDescriptor(working);
 #if !defined(__SANITIZE_ADDRESS__)
       NoRoom(root.path, working);
+#endif
+#if defined(__GLIBC__) && !defined(__SANITIZE_ADDRESS__)
+      LeavesNothing(working, root.path / "h264-grown.mp4");
 #endif
       // A stream that names no matrix is read as BT.601, and so is one that names RGB's; a stream
       // of full range as that.
@@ -829,6 +935,20 @@ int main() {
       Check(whole.format == AV_PIX_FMT_YUV420P10, "The ten-bit HEVC fixture is not ten bits");
     } else {
       std::cout << "SKIPPED: this host cannot make or cannot decode an HEVC file of ten bits; that case did not run\n";
+    }
+    // Ten bits of full range: no pixel format says so, the frame's range alone does.
+    const std::vector<std::string> deep_full = {
+        "-pix_fmt", "yuv420p10le", "-color_range", "pc", "-colorspace", "bt709"};
+    if (hevc && CanEncode(Hevc(deep_full))) {
+      const fs::path source = root.path / "hevc-ten-full.mp4";
+      Encode(source, Hevc(deep_full), "166x90", "1");
+      const Whole whole = EverySyncSample(source, kBt709Full, "HEVC of ten bits and full range");
+      Check(
+          whole.format == AV_PIX_FMT_YUV420P10 && whole.range == AVCOL_RANGE_JPEG,
+          "The ten-bit HEVC fixture of full range is not that");
+    } else {
+      std::cout << "SKIPPED: this host cannot make or cannot decode an HEVC file of ten bits and full range; that "
+                   "case did not run\n";
     }
     if (h264 && CanEncode(H264(deep))) {
       const fs::path source = root.path / "h264-ten.mp4";
