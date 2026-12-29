@@ -112,7 +112,9 @@ into the repository.
 One entry for each of the 34 units, one for unit 21b, a cut that was
 added after unit 21, and one for unit 29c, which was planned beside unit 29
 on December 28, 2026, each under its number in
-[the order](#the-order). This list says which units are built, and nothing
+[the order](#the-order). Unit 31 is four units since December 28, 2026,
+31a to 31d, each with a row there, and has an entry for each of the four.
+This list says which units are built, and nothing
 else is kept up to date with them: `AGENTS.md`,
 [the parity design](gpu-backend-parity-design.md) and
 [what the ROCm build does](amd-gpu.md) point here, and what the last two
@@ -133,7 +135,9 @@ which is units 8, 9 and 11 to 34, leaves them as they are and says what it
 has to say of them in its own section, where the plan was wrong included:
 
 - the opening's paragraph about the measured files;
-- the table under [the order](#the-order), its own row included;
+- the table under [the order](#the-order), its own row included, but for
+  the rows written on December 28, 2026, which the paragraph above the table
+  names;
 - the table of the seams and the list of their interfaces;
 - the paragraph "What unit 22 needs";
 - the table of the six differences, under choice 7 of
@@ -411,7 +415,21 @@ hand.
 
 - **Unit 30** ([calibration](#unit-30-calibration)) is not built.
 
-- **Unit 31** ([the rest of what the launcher has](#unit-31-the-rest-of-what-the-launcher-has)) is not built.
+- **Unit 31a** ([recordings](#unit-31a-recordings)) is built. On AMD
+  `hstream-cli-one` replays a recording's detections or tracks, plans its
+  camera over the replayed tracks, and is run by the finalizer for the
+  telemetry alone or to play a recorded game again into an archive. The
+  tracker's bin under a replay (`deepstream_tracker.h`; the side is
+  `amd_sides/Graph.cpp` over `ReplayTracker.*`) tracks the recording's
+  component; the start-up (`ApplicationStartup.h`) reads what a line asks of
+  a recording with `amd_sides/RecordingLaunch.*`. Both programs' replays of
+  one recording are the same to the bit.
+
+- **Unit 31b** ([the rink map, rink framing, the detector's interval](#unit-31b-the-rink-map-rink-framing-the-detectors-interval)) is not built.
+
+- **Unit 31c** ([the player scan and the benchmarks](#unit-31c-the-player-scan-and-the-benchmarks)) is not built.
+
+- **Unit 31d** ([both lifecycle lists](#unit-31d-both-lifecycle-lists)) is not built.
 
 - **Unit 32** ([cutover](#unit-32-cutover)) is not built.
 
@@ -1469,6 +1487,12 @@ and 10 built, and a later unit does not bring its row up to date:
 unit's own section below says what it did and where its row was wrong.
 Row 29c is the plan of December 28, 2026, the day its unit was planned.
 
+Rows 31a to 31d are of December 28, 2026: unit 31 became four units that
+day, each a pull request of its own, and its row of December 25 ("31. The
+rest of what the launcher has | Telemetry, the rink map, rink framing, the
+player scan, the stitching benchmark | The same | Both lifecycle lists whole
+against the one application | 32") is those four.
+
 | Unit | What it changes | Measure that NVIDIA is unchanged | AMD gate | Unblocks |
 | --- | --- | --- | --- | --- |
 | 1. Manifest and tools | The two manifest lines, the check, `scripts/application_residue.py`, the test's data | Deliverables hash-equal | The pin's three tests and the ROCm set on `rocky` | 2 to 7 |
@@ -1502,7 +1526,10 @@ Row 29c is the plan of December 28, 2026, the day its unit was planned.
 | 29. Seek | The six steps of the replacement over `VaStereoGraphSource::Seek`, handed to the reader's thread; answers to the fences, the arming and the positioning the shared seek calls; outputs that follow the pipeline to PAUSED and back; the first pair and its PTS. The AMD side admits a seek in any run that writes nothing, as the launcher does. Every other answer of the seek is the application's from here on: five that `seek_case` holds change, and the description lists each as a change of AMD behaviour | The same | The seek cases into `FAKE`, changed where they hold the launcher's own answers; the contracts' seek sequence; the desktop's seek check on both Radeons | 30 |
 | 29c. The seek's horizon | The lengths of a recording's chapters are remembered for the process, by the file's identity: a seek asked for the playback horizon twice and opened every chapter each time | The application gate, with every session equal and a seek's time on the reference recording before and after, on the RTX 4090 | The ROCm build by hash, the AMD launcher's bytes the same; the kinds; the ROCm set | 32 |
 | 30. Calibration | The application's stages on AMD; rotation during Play; the scoreboard's selection | The same | The calibration lifecycle; the saved-view edits; the rotation and selection cases | 31 |
-| 31. The rest of what the launcher has | Telemetry, the rink map, rink framing, the player scan, the stitching benchmark | The same | Both lifecycle lists whole against the one application | 32 |
+| 31a. Recordings | A recording's detections or tracks replayed; the look-ahead camera's plan; a managed run for the telemetry alone | The same | The telemetry, replay and look-ahead cases by role on both Radeons; the managed telemetry test by role | 31d |
+| 31b. The rink map, rink framing, the detector's interval | The rink map on an archive; a camera framed by the rink map; a detector that passes frames by; the launcher's bitrate key | The same | Their cases by role; the archives against the launcher's | 31d |
+| 31c. The player scan and the benchmarks | The scan's graph; the detection and decode benchmarks; the stitching driver's form for the one application; then the wrapped scan and the frames' materialization | The same | The scan's report equal to the launcher's under one compiled detector; the drivers' tables | 31d |
+| 31d. Both lifecycle lists | Every case of the launcher's two lists by its role; the scoreboard's own camera; a termination and the record a pair as listed answers | The same | Both lifecycle lists whole against the one application, on both Radeons | 32 |
 | 32. Cutover | In a ROCm build `hstream-cli` is the one application | The same | Every row the launcher has. The desktop's cases. No slower than 5.284 fps on the reference run, within the card's memory | 33, 34 |
 | 33. The AMD package | The package, its layout, `run.sh` | The NVIDIA package's tree equal | Installed: `--version`, a short run, a managed run that publishes; the scan for tagged files | |
 | 34. Retire the AMD launcher | 14,320 lines, their tests and documents | The same | The ROCm set | Milestones 10 and 11 |
@@ -23268,6 +23295,604 @@ Not built. Its row is in [the order](#the-order).
 
 ### Unit 31: the rest of what the launcher has
 
+Four units since December 28, 2026, each with its row in
+[the order](#the-order): [31a](#unit-31a-recordings), a recording replayed,
+the look-ahead camera's plan and a managed run for the telemetry alone;
+[31b](#unit-31b-the-rink-map-rink-framing-the-detectors-interval), the rink
+map on an archive, a camera framed by the rink map, a detector that passes
+frames by and the launcher's bitrate key;
+[31c](#unit-31c-the-player-scan-and-the-benchmarks), the player scan and the
+benchmarks; and [31d](#unit-31d-both-lifecycle-lists), both lifecycle lists
+whole, the scoreboard's own camera, and a termination and the launcher's
+record for each pair as listed answers. Where a section above leaves
+something to unit 31, it is the part's that this list names for it.
+
+### Unit 31a: recordings
+
+Built. On AMD the one application replays a recording's detections or
+tracks, plans its camera over a recording's replayed tracks, runs under a
+manifest for the telemetry alone, and plays a recorded game again under the
+finalizer into an archive, with the planned camera or without.
+
+```text
+--options=telemetry.reuse.mode=tracks|detections      HSTREAM_TELEMETRY_REPLAY mode=M run=RUN
+  --options=telemetry.reuse.database=NAME --options=telemetry.reuse.run_id=RUN
+  [--require-telemetry-replay]
+--options=rink.camera.look_ahead.enabled=true         HSTREAM_LOOK_AHEAD_CAMERA status=planned run=RUN ms=N
+-c FILE, --cfg-file FILE                              the one structural file, and no other
+hstream-finalize --telemetry-only -- hstream-cli-one ... --enable-sinks=FAKE
+hstream-finalize -- hstream-cli-one ... --enable-sinks=ENCODE_PROGRAM_4K_FILE, with a replay
+```
+
+A replay is the application's own: once it has claimed the game it opens the
+recording the settings select (`recording/TelemetryReplay`), switches its
+detector's section off, takes the recording's detector interval, switches
+the tracker's off under a replay of tracks, and puts the shared
+`hmtelemetryreplay` element in the detector's or the tracker's place. A
+recording that does not fit the launch is refused there, by the shared
+reader, as on NVIDIA and as in the AMD launcher. A camera planned over the
+recording is made in `configureInstances` from the same reader, and the
+application tells the play tracker that the run plans. None of that is an
+AMD side's.
+
+What the AMD sides add is in two new sources, each with a test of its own,
+and the smallest hunk that calls them in the files of the units before.
+
+- `amd_sides/ReplayTracker.*`. `create_tracking_bin` is asked under a replay
+  of detections alone. The bin is the launcher's tracker
+  (`BuildTrackerBin`) on the component the recording's detector had
+  (`TelemetryReplay::component_id`), after the launcher's own check, in its
+  words: `Recorded detector interval exceeds this tracker's lost-frame
+  budget` where the recording's detector passed as many frames by as the
+  tracker keeps a lost track (`runtime.amd.tracker.keep_lost_frames`). A
+  replay of tracks has no tracker's bin, and the launcher's last record
+  counts what leaves its tracker's place whatever stands there; so the AMD
+  side of `CheckDetectorDevice`, which the application asks once a stage's
+  bins stand, begins a count at the play tracker's bin's entry for a context
+  that replays tracks (`CountReplayedTracks`). The reference recording's
+  first second is 1,219 observations by either program, replayed as tracks
+  or tracked from replayed detections.
+- `amd_sides/RecordingLaunch.*`: what the start-up reads of a Program line
+  that has to do with a recording, before the game is claimed, each answer a
+  function. [What the start-up opens](#unit-31a-what-the-start-up-opens) has
+  them.
+
+The ROCm build's `hstream-cli` is still the AMD launcher, the same bytes as
+before the unit, and no package ships `hstream-cli-one`.
+
+**For NVIDIA nothing changes.** The unit changes no line of a shared file,
+of a seam's header or of an NVIDIA-only source, and no rule a CUDA build
+has; it adds one, the cases' twin, a portable Python test. On x86-64 and on
+the Jetson every output a CUDA build has without the unit is the same bytes
+with it: "Measure" below has the counts.
+
+**The launcher keeps its bytes.** Under ROCm on `ripper`, `//...` and
+the launcher's streaming program are built without the unit and then with it
+in one output root with no cache: the launcher's two programs and the eight
+objects of its own sources are the same bytes at both, at the unit's commits
+against the base and at its merge against master ("Measure" below).
+The unit changes no library the launcher links: not
+`program/StreamingProgram`, `ProgramTelemetryConfig`,
+`ProgramRunConfiguration`, `gst-telemetry-replay`,
+`recording/TelemetryReplay` or `gst-hmtracker`. The start-up asks
+`ProgramTelemetryConfig`'s resolver as it stands.
+
+<a id="unit-31a-what-the-start-up-opens"></a>
+**What the start-up opens.** The rule is the start-up's, as
+[unit 25](#unit-25-detector-mask-tracker) left it: a line is opened only for
+what a launch for real has shown, a key is one line of a table with its rows
+and a launch, and everything else is refused by name before the game is
+claimed. Each answer below is a function of `RecordingLaunch.h`, asked on the
+launch as the AMD launcher would resolve it, and none writes anything.
+
+| A line may now | The start-up asks | Refused before the claim, in these words | The launch for real |
+| --- | --- | --- | --- |
+| replay a recording (`telemetry.reuse.mode`, `database`, `run_id`), and require the replay (`--require-telemetry-replay`) | the shared `ReadReplaySelection`, as both programs do behind the claim | `a Program launch the AMD launcher refuses: Telemetry replay: ...` for a selection that does not read; `... Historical telemetry was required but no reuse mode was selected` for a flag no setting answers; the flag on a stitched playback's line | `replay_tracks`, `replay_detections` |
+| plan its camera over the replayed tracks (`rink.camera.look_ahead.enabled`) | the shared `ResolveLookAheadLaunch`, with what the selection replays; where the launch plans, the launcher's admission is asked about the launch without the key, which is the one thing that admission refuses and the application plays | `a camera planned over a recording: ` and the shared resolver's words: without a replay of tracks, beside rink framing, or with the play tracker's typed private string | `look_ahead`, `look_ahead_managed` |
+| record, or not | the AMD launcher's own resolver of a launch's recording (`program/ProgramTelemetryConfig.h`), for the kind of launch the environment makes it: a managed run, a desktop's, or neither | `a Program launch the AMD launcher refuses: ` and the resolver's words; `a telemetry directory set to null (...)`, by the key | `telemetry`, and the managed telemetry test's desktop launch |
+| run under a manifest for the telemetry alone, into the sink that discards | the manifest, read once, bounded and with no lock: its state and its `telemetry_only` | `a managed run the AMD launcher refuses: ` and the publication's words: `Telemetry-only publication cannot start a video archive`, `Archive publication requires a video sink`, `Publication requires telemetry capture`, `Managed pipeline requires a running manifest`; `a managed run whose manifest does not read (HSTREAM_JOB_MANIFEST): ...` | `telemetry_only_managed` |
+| replay under a manifest, into an archive | nothing more: the two rows above | theirs | `replay_managed`, `look_ahead_managed` |
+| name the structural file (`-c FILE`, `--cfg-file FILE`, `--cfg-file=FILE`) | whether FILE is the one both programs read for a line that names none, `ds_hockey_app_config.yaml` of the configuration's directory, by the file's identity and by its directory's | `a structural file of the launch's own (--cfg-file FILE): ...` for any other file; `a launch of N structural files (--cfg-file): ...` for two, the one file twice included | `telemetry_only_managed`, and every line of the managed telemetry test |
+
+A structural file's directory counts because its relative references are
+read from beside it: a link to the file from another directory is the same
+file and another launch. A game whose calibration is not complete is refused
+before any of these, as for every line, so no line opened here lets the
+shared configurator write to a game that an AMD side could still refuse.
+
+What a launch records was asked of nobody by the units before: a line that
+names a telemetry directory was opened as it stood. Asking the launcher's
+resolver closes three launches those units opened without knowing it, each
+refused now in the resolver's words before the claim: a job's choice that is
+no switch (`hstream_ui.job.capture_telemetry`), a managed run whose settings
+lack `telemetry.enabled`, and a directory the play tracker's settings cannot
+hold. It also closes a line into an archive under a manifest for the
+telemetry alone, which [unit 26](#unit-26-sinks-and-audio) opened and the
+publication fails at the run's end.
+
+**A recording that is switched off.** One answer of the launcher's is kept
+as a rule of the AMD side, and is no line of the application's: in a
+desktop's launch with no manifest, the launch's own layer can switch the
+recording off (`hstream_ui.job.capture_telemetry=false`), and the launcher
+then records nothing, whatever directory the game saved. The application's
+configurator reads that switch for a managed run and an encode job alone, so
+on NVIDIA such a launch records into the saved directory. On AMD the
+start-up keeps the launcher's answer for the launch it opens, and a step of
+model preparation, `DropSwitchedOffRecording`, takes the directory out of
+the play tracker's section before the bin is built, as `FitProgramSize`
+writes Program's size there, and says so in one line: `AMD session: this
+launch records no telemetry, as its own settings say
+(hstream_ui.job.capture_telemetry): the saved directory DIRECTORY is not
+written.` The launch for real is the managed telemetry test's: sixteen frames
+played, no database and no directory made, with either program.
+
+**The gate: both programs' replays of one recording.** A replay runs no
+detector, so no compiled detector stands between the two programs, which is
+what keeps their recordings of a detecting run apart
+([unit 25](#unit-25-detector-mask-tracker)). The launcher records two
+seconds of the reference game from second 60 into the game's directory; both
+programs replay the first second of that recording, each into a recording of
+its own; and the two recordings of the replay are the same to the bit
+(`amd_sides/CameraRectangles.py`: every sample, detection and track, the
+`program` and the `fast` rectangles), for a replay of tracks and for a
+replay of detections, on both Radeons. Each replay is also its recording's
+own first 60 samples to the bit, in either program, and so is each program's
+replay of a recording it made itself. The one application opens the
+launcher's recording as its own: what the shared reader compares of a launch
+with a recording (the cameras' files and offsets, the stitched output's
+generation, the detector's and the tracker's settings a replay depends on)
+is the same in both programs' resolved documents for this game.
+
+**A recorded game played again.** The same replay of tracks under the
+finalizer, into the 4K copy, by each program: the receipt is complete, the
+working directory is gone and no claim is left; the archive, its sidecar and
+the run's own recording are published under the game's next number
+(`GAME-program_4k_output-with-audio-N.mp4`, that name with
+`.hstream-archive.json`, `GAME_telemetry-N.db`); the published recording is
+the replayed one's first second to the bit; and the archive holds a picture
+for each pair, with the camera's sound. With the launcher given the bitrate
+the application says it writes at, by its own key
+(`runtime.amd.output.bitrate_kbps=29506`, which the application refuses
+until [unit 31b](#unit-31b-the-rink-map-rink-framing-the-detectors-interval)),
+the two published archives are equal by `amd_sides/ArchivePairs.py --kinds
+program-4k`, which has no tolerance, and the two published recordings are
+the same to the bit, on both Radeons. The comparer's own lines: the
+container's, the video's, the sound's and the track's facts equal, the
+rules of a bounded run hold in both, 60 pictures each at the same time, 60
+of 60 decode to the same picture, 96,256 sound samples each the same, and
+the encoded pictures and the encoded sound the same bytes, in files of
+2,119,117 bytes each on the RX 9060 XT and 3,521,995 on the Radeon 780M.
+The case then runs a managed run for the telemetry alone that replays the
+recording's detections into the sink that discards: it publishes its
+recording and nothing else, under the next number again, the same to the
+bit by either program. So each mode of a replay and each kind of manifest
+has its launch under a manifest.
+
+**The planned camera.** With `rink.camera.look_ahead.enabled` on a line that
+replays a recording's tracks, the application says
+`HSTREAM_LOOK_AHEAD_CAMERA status=planned run=RUN ms=N` once, with the run
+it replays, and records the planned frame as `program` and the follower's as
+`program-native`. On both Radeons the 59 frames of the reference second that
+have a planned box are the frames `//src/libs/recording:look_ahead_camera_plan`
+prints for the recording to within 0.000488 pixels, where the case allows a
+hundredth; the follower's frames beside them are the recording's own
+`program` frames to the bit; and the planned frame is not the follower's in
+every sample. Under the finalizer the same line publishes under the word a
+planned run has ([output labels](output-labels.md)):
+`GAME-program_4k_output-with-audio--lookahead-N.mp4`, its sidecar and
+`GAME_telemetry--lookahead-N.db`, with `planned_camera` in the receipt. The
+launcher refuses the key on either line by its admission (`AMD Program does
+not yet support the look-ahead camera; disable
+rink.camera.look_ahead.enabled`), with status 1, nothing played and nothing
+published, also through the finalizer. That is the row of the look-ahead
+camera at [unit 32's gate](#what-ships-on-amd-meanwhile), and it holds for
+`hstream-cli-one` on both Radeons.
+
+**What each program answers.** Each row is a change of AMD behaviour at the
+[cutover](#unit-32-cutover), or an answer that stays apart until then, with
+the launcher's answer beside the application's, each from a launch's own
+output on a Radeon. The cases hold each program to its own answer by its
+role (`ANSWERS` in `AmdRestCases.py` and in `AmdManagedTelemetryTest.py`).
+
+| What | The AMD launcher | The one application |
+| --- | --- | --- |
+| A camera planned over a recording | refuses the key by its admission's words, status 1, nothing played | plans, and under the finalizer publishes under `lookahead` |
+| What a recording stores of its launch (`hstream-run-configuration-v1`), beside what both store (`resolved`, `game-at-launch`, `referenced-files`, `source-files`, and of the launch its start, its stage and whether a desktop's preview is asked for) | the time of its first sample and the three configuration files the launch read (`launch.first-sample-time-ns`, `launch.configuration-files`); the layers `defaults`, `user`, `game` and `launch` | neither of those two; `launch.gpu-override`, the documents the configurator read (`input-documents`), and the layers `baseline`, `baseline-path`, `user` and `game`: the envelope NVIDIA's application writes |
+| A termination (SIGTERM) while a run records into an archive | cancels: status 143, the claim released, nothing under the archive's name, the database marked `failed` with the samples it had | no handler in a playing stage, as on NVIDIA: the process dies by the signal, the claim stays in the game, the archive's file stays as far as it was written, the database is `incomplete` with no sample committed |
+| The same under the finalizer, and a termination between the claim and the run | the finalizer ends with 143, the run `failed`, nothing published, no claim left | the finalizer ends with 143, the run `failed`, nothing published; the claim stays in the game |
+| A termination before the claim with the progress screen up | exits by the signal with the terminal put back | exits by the signal with the terminal as the screen left it |
+| A managed run's manifest between the claim and the run | takes the manifest's lock once it has claimed the game (`ValidatePipelineStart`) | reads the manifest before it claims, with no lock, and takes the lock where an output is registered |
+| A desktop's launch that switches its recording off over a saved directory | plays it with its default runner, whose record of a pair carries its detections and tracks; records nothing | one graph; records nothing, by the AMD side's rule above, and says so in one line |
+| The play tracker given a typed private string (`pipeline.ds-playtracker.properties.plugin-private-config`) | refuses the launch by its admission, status 1: `Streaming Program does not read pipeline.ds-playtracker.properties.plugin-private-config; set play tracker settings under private-properties` | refused by the start-up before the claim, status 78, in the admission's words (NVIDIA's application lets the string replace the private settings) |
+| A managed run whose settings hold no `telemetry.enabled` | refuses the launch, status 1 through the finalizer: `Effective baseline requires telemetry.enabled`; the run's record stays admitted, nothing is published | refused by the start-up before the claim, status 78 through the finalizer, in the launcher's words (NVIDIA's application takes the switch as on) |
+| A telemetry directory set to null by a layer of settings | takes it for unset: plays, and records nothing | refused by the start-up before the claim, by the key's name (NVIDIA's application takes the null's text for the directory's name) |
+| The structural file a line names (`-c FILE`) | reads the one file the line names, whichever it is, and refuses two | reads the bundled file alone, and refuses another, and two, by name |
+| The camera's roles under a replay (`rink.tracking.cam_ignore_referees`, `cam_ignore_goalies`) | the recording's: the launcher takes the recording's detector configuration in the place of the launch's, its roles with it | the recording's: the play tracker reads the role each replayed object's label names, which the replacement element writes from the recording |
+
+The last row is no change, and it was run: the launcher records the
+reference second with the roles detector
+(`config_infer_yolov8m_hockey_roles_fp16.yaml`) and both exclusions on, which
+holds one goalie's track, 59 observations beside 1,412 of 25 skaters; both
+programs replay its tracks on a line whose own detector has no roles. With
+the exclusions on each program's replay is the recording's to the bit; with
+them off each program's camera leaves the recording's from the sixteenth
+sample, 45 of 59 `program` rectangles, and the two programs' replays are
+still the same to the bit. On the Radeon 780M the counts and the answers
+are the same. The three rows above it are the telemetry's three answers
+that [the ROCm build's account](amd-gpu.md) lists as the launcher's own
+against NVIDIA's application: the one application gives none of NVIDIA's
+three yet, because the start-up refuses each before the claim, and a later
+unit that opens one changes AMD's answer to NVIDIA's.
+
+**Where the two Radeons differ.** By what a case showed, not by a rule: in
+no answer. The recordings have the same counts on both (120 frames and 2,504
+track observations in the two seconds the cases record, 60 and 1,219 in the
+second they replay), the planned frames lie within the same 0.000488 pixels
+of the plan's tool's, and the published names are the same. The archives
+differ in their bytes, as each device's encoder writes them: the 4K copy of
+the replayed second is 2,119,117 bytes on the RX 9060 XT and 3,521,995 on
+the Radeon 780M, at the same 29,506 kbit/s asked, the same bytes by either
+program on each.
+
+**Where the row was short.** The row names "the telemetry, replay and
+look-ahead cases by role" and "a managed run for the telemetry alone". Three
+things it does not name were needed and are here. A recorded game played
+again under the finalizer, into an archive, with the planned camera and
+without, is what a replay and the planned camera are used for, and the
+start-up opens nothing without its launch: the two cases `replay_managed` and
+`look_ahead_managed`, with the launcher's archive beside the application's.
+A termination while a run records (`telemetry_abort`) meets an answer that
+is the application's own; it is held by role here and written up with
+[unit 31d](#unit-31d-both-lifecycle-lists). And what a launch records had to
+be asked of the launcher's resolver at the start-up, for the desktop's
+launch that switches its recording off and for the manifest's kind. The row
+has no word of the structural file a line names; the managed telemetry test,
+which the gate names, names it on every line.
+
+**The tests.** Each is AMD-only but the cases' twin, which runs on either
+backend.
+
+| Test | What it holds |
+| --- | --- |
+| `amd_replay_tracker_test` | `ReplayedDetectionsComponent`: the recording's component, the launcher's bound on the recording's detector interval at the budget, below it and above it, in the launcher's words, and the refusal of a tracker beside replayed tracks by name. `BuildReplayTrackerBin` with frames through it: objects of the recording's component are tracked and counted, objects of another pass by. `CountReplayedTracks`: a count begun for a replay of tracks at the play tracker's bin's entry, and none for a replay of detections, for no replay or for no bin; no reference kept of the pad; a buffer without a batch; and the count begun through the AMD side of `CheckDetectorDevice`, as the application begins it. The recordings are the replay reader's own fixture |
+| `amd_recording_launch_test` | on a game of its own, with nothing written: `StructuralFilesNamed` and `StructuralFileNotRead` (the three forms, a relative name, a link to the directory, a link, a hard link and a copy elsewhere, two files, no configuration directory); `AsRecordingsArePlayed` (a selection that does not read, a planned camera with and without the replay of tracks, beside rink framing and with the typed private string, the admission asked without the key, the launch keeping its key); `LaunchersRecording` by the kind of launch; `ManifestIsForTelemetryAlone` (each state, a manifest that is no map, does not read, is not there, is a link); `RecordingLaunchNotPlayed` row by row, a null by an overlay and an option's `null`, a null in another setting, a managed replay by the manifest's kind, the manifest's bound; and model preparation's step, `DropSwitchedOffRecording`, for each spelling of the directory's key and for a section that is no map |
+| `amd_playing_sides_test`, its rows for this unit | `create_tracking_bin` through the application's own contexts: a replay of detections reaches the tracker, a recording whose detector passed too many frames by is refused in the launcher's words, a tracker beside replayed tracks by name; and the start-up's `Playback` for every row of the table above, through `StartUp` itself, with what the launch keeps for model preparation |
+| `amd_program_launch_test`, its rows for this unit | `ProgramLaunchNotPlayed`: a replay is played, a planned camera is played over replayed tracks and refused without them |
+| `amd_resolved_document_test`, its rows for this unit | `PrepareModels` takes the saved directory out of the play tracker's section for a launch whose recording is switched off, and leaves it for one that records |
+| `one_application_launch_test`, its rows for this unit | the built programs: each refusal above ends `hstream-cli-one` with status 78, its words, nothing made and the game as it was; the options' tables of the two programs read `--cfg-file` and `--require-telemetry-replay` alike |
+| `amd_rest_case_test` | the eight cases against a stand-in that records, replays, plans and is finalized as each of the two programs does, accepted in both roles and with the launcher beside the application; and against the same stand-in doing one thing wrong, 166 plays, each refused by the case named beside the fault for the reason named: 187 plays in all |
+| `amd_rest_lifecycle_test`, `amd_rest_one_test` (manual, on a Radeon) | the eight cases by the launcher on its shared graph, and by `hstream-cli-one` with the launcher beside it |
+| `amd_managed_telemetry_test`, `amd_managed_telemetry_one_test` (manual, on a Radeon) | the desktop's telemetry selections through each program and the finalizer, with the answers that are the launcher's own named for each program |
+
+**What a launch leaves in a game.** A recording or a replay by the one
+application changes in the game's saved state what its Program playback
+changes since [unit 25](#unit-25-detector-mask-tracker): the two journals,
+the inventory, the generation's identity, and the configurator's
+`config.yaml` and generated play tracker configuration, which the launcher
+does not write. A managed run adds the run's record
+(`hstream-job-RUN.yaml`) and the publication's lock file
+(`.hm-output-publication.lock`), with either program: both are the
+finalizer's. A managed run that the program refuses leaves that record in
+the state `admitted`, and its working directory, with either program. A run
+that is terminated leaves the application's claim, as above. No artifact of
+the calibration changes in any case; each case reads the game's state before
+and after and fails on a path it does not name.
+
+**The floors.** The launcher's own rate for what this unit plays is read
+as a floor, with the one application's beside it: the reference run's
+command (`docs/reference-run.md`: the configuration's own detector, Program
+into the 4K copy) by `scripts/reference_run.py`, twenty seconds from second
+60, three counted runs a program after one launch that is not counted, both
+programs one after the other. F1 is that command with a telemetry directory,
+which sends the launcher to its shared graph; F4 replays a recording's
+tracks and F5 its detections, the launcher asked for the shared graph.
+
+| Floor | Device | The launcher: frames a second | Median | Peak memory above the idle device | The one application: frames a second | Median | Peak memory above the idle device |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| F1, a telemetry directory | RX 9060 XT | 6.508, 6.406, 6.497 | 6.497 | 5,866 to 5,868 MiB | 5.855, 5.857, 5.855 | 5.855 | 5,359 to 5,360 MiB |
+| F1, a telemetry directory | Radeon 780M | 4.699, 4.704, 4.710 | 4.704 | 1,900 to 1,902 MiB | 5.203, 5.212, 5.212 | 5.212 | 1,809 to 1,901 MiB |
+| F4, a replay of tracks | Radeon 780M | 11.427, 11.397, 11.448 | 11.427 | 1,899 to 1,901 MiB | 13.598, 13.581, 13.556 | 13.581 | 1,901 to 1,903 MiB |
+| F5, a replay of detections | Radeon 780M | 11.329, 11.424, 11.495 | 11.424 | 1,899 to 1,906 MiB | 13.634, 13.582, 13.691 | 13.634 | 1,807 to 1,809 MiB |
+
+On F1 the one application reads 9.9% under the launcher on the RX 9060 XT,
+with 508 MiB less memory, and 10.8% above it on the Radeon 780M. Each is the
+difference [unit 25](#unit-25-detector-mask-tracker) read for Program on
+that card, "the slower by about nine per cent" on the one and "the faster
+by an eighth" on the other, by the settings the memory profile gives the
+application's stitcher ([unit 24](#unit-24-sources), "What a card gets from
+the memory profile"): the RX 9060 XT, a card of at most 8 GiB, gets the low
+profile, with one output buffer where the launcher has the structural
+file's two; the 780M, which reports more, gets the standard profile,
+without the compact workspace the launcher's own key gives it there.
+Whether that is all of F1's difference on the RX 9060 XT is one control
+reading, the application's F1 with
+`pipeline.hmstitcher.num-output-buffers=2`, which is not read yet. Nothing
+this unit adds is in what F1 times: its sides are asked at the start-up, at
+model preparation and under a replay.
+
+Under a replay the 780M reads the one application 18.9% above the launcher
+on F4 and 19.3% above it on F5, the same way round as on F1. The counted
+runs of F4 and F5 on the RX 9060 XT are not read yet. One run of each by
+each program there, made to size them and no floor: a replay of tracks at
+34.27 frames a second by the launcher and 34.32 by the application, a replay
+of detections at 34.36 and 34.26, with 5,565 MiB at the launcher's peak and
+4,984 and 4,938 at the application's.
+
+Each program's rate is taken between its first and its last progress record,
+which the launcher prints a pair and the application at its own period: over
+19.97 of the twenty seconds for the launcher; for the application over 19.5
+on F1, over 19.2 to 19.4 under a replay on the 780M and over 17 in the
+single runs on the RX 9060 XT. `hstream-cli-one` ships nowhere; it is held
+to the launcher's numbers at the cutover ([unit 32](#unit-32-cutover)).
+
+**Measure.**
+Master `0ea3a4237`, which holds [unit 27](#unit-27-pause-and-commands),
+against `2ef9b6ccb`, the unit's third commit; then master `e95621ebe`,
+which holds [unit 29c](#unit-29c-the-seeks-horizon), against the unit's
+merge of it, `77fed50d4`. After the merge stand one commit of test rows,
+`d1712a1a0`, and these documents. Hosts: `ripper` (x86-64 builds, AMD's
+outputs by hash, and the Radeon RX 9060 XT, every run on it inside a
+container that reaches no other GPU), `rocky` (ROCm's test set, and the
+Radeon 780M) and `stubby` (the Jetson, natively).
+
+*For NVIDIA, on x86-64.* `//...` under CUDA without the unit and then with
+it in one output root with no cache, every output hashed: the 9,800 outputs
+of the base are the same bytes at the unit's second commit, `89ae27b42`, 0
+differ, and 10 exist only at the head: the files of the cases' twin, which
+is a portable test. The 2,088 compile command lines both have are identical.
+The 27 rules tagged `manual` that are not AMD-only, of the package whose
+build file the unit changes, are the same list at both and are built with
+the rest; one of them links at neither side, with the same failure. The
+target kinds hold at both: 1,499 rules and 1,505, of which a CUDA build
+leaves out 205 and 210 as AMD-only. Of the six new rules five are AMD-only
+and the sixth is the twin, which passes in a CUDA build at the head. On top
+in the same root the counts are the same at the third commit, and for
+master against the merge: the 9,818 outputs of master are the same bytes at
+the merge, 0 differ, 10 exist only at the head; the 2,094 compile command
+lines are identical; the 27 manual rules are the same list; and the kinds
+hold at 1,501 rules and 1,507, with 205 and 210 left out as AMD-only. The
+commit after the merge changes the sources of three AMD-only tests, which a
+CUDA build does not compile.
+
+*For NVIDIA, on the Jetson.* The application, the runtime plugins, the
+libraries it links, the cut units' tests of the two packages and the
+portable tests that read the harness, built natively at master `e95621ebe`
+and then at the merge `77fed50d4` in the root of unit 22's measure, with no
+cache: the 4,134 outputs of the base are the same bytes at the head, 0
+differ, and 10 exist only at the head, the files of the cases' twin. The
+1,182 compile command lines are identical.
+
+*The launcher, and AMD's outputs.* `//...` and the launcher's streaming
+program under ROCm without the unit and then with it in one output root with
+no cache, every output hashed. Of the base's 9,464 outputs 9,341 are the
+same bytes at the unit's second commit. 123 differ, every one of them the
+one application's: the sides' library and its objects, `hstream-cli-one`,
+the capture program, and the tests that compile or link the sides. 49 exist
+only at the head: the objects of the unit's two new sources and the files of
+its three new tests that are not manual. The launcher's two programs and the
+eight objects of its own sources are the same bytes at both. Of the 2,038
+compile command lines both have, 1,702 are identical and 336 differ by one
+`-I` more, in the 23 targets that compile the sides or against them: the
+directory of the launcher's telemetry resolver, which the sides now ask;
+the head has 24 more, of its two new sources and its two new C++ tests. On
+top in the same root the counts are the same at the third commit, and for
+master against the merge: of master's 9,480 outputs 9,357 are the same
+bytes at the merge, 123 differ, files of the same kinds, and 49 exist only
+at the head; the launcher's two programs and the eight objects of its own
+sources are the same bytes at both, and the bytes they have at the base;
+of the 2,044 compile command lines both have, 1,704 are identical and 340
+differ by the same `-I`, in the same 23 targets, and the head has 24 more.
+The target kinds hold under ROCm at master and at the merge: 1,501 rules
+and 1,507, of which a ROCm build has 1,140 and 1,146 and leaves out 361 as
+NVIDIA-only.
+
+*The ROCm set.* `//...` under ROCm on `rocky`, what `make test-rocm` runs,
+compared by test: the base `0ea3a4237` against the unit's third commit,
+`2ef9b6ccb`. 529 tests and 532; 427 and 429 pass; 102 are skipped at each,
+NVIDIA's. Only the unit's three new tests that are not manual are at the
+head alone. One status differs: `//src/apps/hstream-ui:stitching_workflow_test`
+passes in the base's run and fails in the head's, at "Empty local output
+must not crowd managed stages". The unit changes nothing that test builds
+or starts; run three times by itself on that host, it passes three times
+at each commit.
+
+*Each commit by itself.* The unit's four commits and its merge of master
+(`d39f7ce02`, `89ae27b42`, `2ef9b6ccb`, `77fed50d4`, `d1712a1a0`), each
+built under ROCm in a clone of its own with both programs, the manual
+hardware tests and the sides' tests that need no device, which then ran
+contained: every test passes at each, and the launcher has the same bytes
+at all five in that root. At the last: `amd_replay_tracker_test` 94 checks,
+`amd_recording_launch_test` 148, the twin 187 plays, `amd_sides_test` 274,
+`amd_sides_capture_test` 275, `amd_playing_sides_test` 2,471,
+`amd_program_launch_test` 815, `amd_resolved_document_test` 273 and
+`amd_program_bins_test` 397.
+
+*The single edits.* The shared tool made single edits of the unit's C++
+lines: its two new sides whole (`RecordingLaunch.cpp`, `ReplayTracker.cpp`)
+and the lines the unit changed in the sides of other units. Each is one
+change of one place, by rule: the outcome of an `if` or of a `?:` replaced,
+an operand of `&&` or `||` dropped, a `!` dropped, a comparison turned, a
+`return`, a call or an assignment removed, a literal changed. The list is
+made before any of it is run, and each edit is built and run against the
+tests of its source that need no device, in a container that reaches no
+GPU. An edit after which every test passes and the sides' library has the
+unedited build's bytes is the same program.
+
+The list is of the sources as the first commit has them, which the head has
+unchanged: 344 edits. At that commit 298 failed a test, 44 passed and 2
+left the same program. Rows were written for the edits a test without a
+device can hold (`2ef9b6ccb`, `d1712a1a0`), and the 46 were run again at
+`d1712a1a0`, where 21 of them fail. Each edit's last result:
+
+| File | Edits | Fail | Do not end | The same program | Pass |
+| --- | --- | --- | --- | --- | --- |
+| `amd_sides/RecordingLaunch.cpp` | 247 | 233 | 0 | 0 | 14 |
+| `amd_sides/ReplayTracker.cpp` | 38 | 38 | 0 | 0 | 0 |
+| `amd_sides/Startup.cpp` | 51 | 40 | 0 | 2 | 9 |
+| `amd_sides/ProgramLaunch.cpp` | 3 | 3 | 0 | 0 | 0 |
+| `amd_sides/Graph.cpp` | 3 | 3 | 0 | 0 | 0 |
+| `amd_sides/Models.cpp` | 2 | 2 | 0 | 0 | 0 |
+| all | 344 | 319 | 0 | 2 | 23 |
+
+What passes, by what each is:
+
+- 9 are operands of [unit 24](#unit-24-sources)'s second reading of a
+  playback line, on lines this unit changed (`Startup.cpp`): each redundant
+  with the first reading on purpose.
+- 5 change nothing a caller can see: a key or a value of a map that is no
+  scalar reads as an empty text with its guard or without it (4), and a
+  launch that does not plan has the look-ahead key off, so the admission
+  asked about a copy without the key is asked the same (1).
+- 4 are guards of `StructuralFileNotRead` that are redundant with the check
+  after them: an error of the file system answers false, which the next
+  test refuses.
+- 4 are in the two catches around the start-up's readings
+  (`AsRecordingsArePlayed`, `RecordingLaunchNotPlayed`): each call inside
+  them answers with a status, and no input makes one throw.
+- 1 makes model preparation's step read a directory that is not there
+  (`DropSwitchedOffRecording`): the rows that ask for it pass by what that
+  memory holds, which nothing may rest on.
+
+The 2 that leave the same program give the structural file's letter its
+long name, which the reading uses only to count three other names.
+
+*The cases, on both Radeons.* The reference game's recording, with the
+calibration NVIDIA's build saved, each program on a private copy of the game
+with a home, settings, state, caches and a model store of its own, and one
+MIOpen kernel cache for both programs. Each case is a start of the cases'
+script by itself.
+
+At the merge, on the RX 9060 XT: the eight cases by the launcher on its
+shared graph, and the eight by `hstream-cli-one`, the five replay cases of
+them with the launcher beside it. Sixteen runs, each with status 0, none
+with a claim left on the game the cases copy, a process left running or a
+line of `MIOpen Error`. What the merge changes of the one application is the
+chapters' lengths a replay's end is reckoned through
+([unit 29c](#unit-29c-the-seeks-horizon)); the launcher's two programs are
+the same bytes before and after it.
+
+Before the merge the same roles ran on both Radeons, while the cases' script
+was completed, on one build of the two programs on each host, the one
+application as the unit's first commit makes it: on the RX 9060 XT the two
+programs built at the second commit in that root are the bytes the runs
+name, and on the 780M the sources of the build are the third commit's file
+for file but for the cases' three Python files and one test's source. On
+the 780M: the eight cases by the launcher, the eight by the one application,
+and the five replay cases with the launcher beside it, those five at the
+script as it is committed. On the RX 9060 XT: the eight by the launcher, six
+by the one application alone, and the five replay cases with the launcher
+beside it. The managed telemetry test ran in both roles on both Radeons, at
+its script as committed: ten cases by the launcher, nine by the one
+application, whose run under a window's sink is the preview's unit's.
+
+| | Radeon 780M | Radeon RX 9060 XT |
+| --- | --- | --- |
+| The recording of two seconds: frames and track observations | 120 and 2,504 | 120 and 2,504 |
+| Its replay of one second, by either program | 60 and 1,219 | 60 and 1,219 |
+| The planned frames, and the furthest one from the plan's tool's | 59, 0.000488 pixels | 59, 0.000488 pixels |
+| The published 4K copy of the replayed second, by either program | 3,521,995 bytes | 2,119,117 bytes |
+| The managed telemetry test's desktop launch that switches its recording off | 16 frames, no database | 16 frames, no database |
+
+*The launches that are no case.* For the table of what each program
+answers, each on a private copy of the game. The telemetry's three answers
+that are the launcher's own, by both programs, on both Radeons. The camera's
+roles under a replay, on both Radeons: the launcher's recording with the
+roles detector, 120 frames with 2,970 track observations on the RX 9060 XT
+and 2,965 on the 780M, and four replays of its first second, each program
+with the exclusions on and off. What each program's recording stores of its
+launch, on both Radeons: the names of what the stored configuration holds,
+from one recording by each program, the same names on each.
+
+**The logs.**
+Each count above is a line of a log of the unit's evidence, which is not in
+the repository. By measure: x86-64, `shacmp-ripper-x86-base-c2.txt` and
+`cmdcmp-ripper-x86-base-c2.txt` from nothing, the same two names with
+`base-c3`, and with `b1-m1` for master against the merge,
+`kinds-ripper-cuda-NAME.log` for `base`, `c2`, `b1` and `m1`, and the twin
+under CUDA `test-ripper-c2-twin-cuda.log`; the Jetson,
+`shacmp-stubby-jetson-b1-m1.txt` and `cmdcmp-stubby-jetson-b1-m1.txt`; ROCm,
+`shacmp-ripper-rocm-base-c2.txt`, `launcher-ripper-base-c2.txt` and
+`cmdcmp-ripper-rocm-base-c2.txt` from nothing, the same three names with
+`base-c3` and with `b1-m1`, and `kinds-ripper-rocm-NAME.log` for `base`,
+`c3`, `b1` and `m1`; the ROCm set, `test-rocky-base-all.log`,
+`test-rocky-c3-all.log` and `suite-ids-rocky-base-c3.txt`, and the one test
+by itself, `onetest-rocky-workflow-COMMIT.log`;
+each commit by itself, `tests-ripper-each-COMMIT.log`, and the merged tree,
+`tests-ripper-m1.log`; the cases at the merge, `cases-ripper-mg1.log`,
+`cases-ripper-mg2.log` and `cases-ripper-mg3.log`, and before it
+`cases-HOST-ctl*.log` for the launcher, `cases-HOST-one*.log` for the one
+application and `cases-HOST-held*.log` with the launcher beside it, with
+each launch's own output and the comparer's lines
+(`launch-HOST-NAME-archive-pairs-program-4k.log`) beside them; the managed
+telemetry test, `managed-HOST-m1-launcher.log` and `managed-HOST-m1-one.log`;
+the launches that are no case, `cases-HOST-ev1-answers.out.txt`,
+`cases-HOST-ev2-roles.out.txt`, `cases-HOST-st1-one-telemetry.out.txt` and
+`cases-HOST-st2-launcher-telemetry.out.txt`; the builds the cases ran,
+`sources-rocky-dev-c3.txt` and `programs-ripper-dev-c2.txt`; the floors,
+`floor.log` of `floor-f1`, `rocky-floor-f1`, `rocky-floor-f4`,
+`rocky-floor-f5`, `time-f4` and `time-f5`; the single edits, `mutants.tsv`
+and `results.tsv`.
+
+**What no check holds.**
+
+- A recording that does not fit its launch, by the one application on a
+  device: the refusal is the shared reader's, behind the claim, as in the
+  launcher and on NVIDIA, and `telemetry_replay_test` holds the reader; no
+  case launches the application with a recording of another game, another
+  calibration or other cameras.
+- The launcher's check of the recording's detector interval, on a device:
+  held by `amd_replay_tracker_test` and through the application's context in
+  `amd_playing_sides_test`. No recording of the reference game was made with
+  a detector that passes frames by: that detector is
+  [unit 31b](#unit-31b-the-rink-map-rink-framing-the-detectors-interval)'s.
+- A replay of detections into an archive, and a replay of tracks for the
+  telemetry alone, under a manifest: the start-up opens a managed replay by
+  the manifest's kind, and the launches are of tracks into the 4K copy and
+  of detections for the telemetry alone.
+- A replay into the Program archive, the mobile copy or the stitched
+  archive: the archives are [unit 26](#unit-26-sinks-and-audio)'s, and a
+  replay stands before the play tracker.
+- A planned camera's run that carries a label of its own, the scoreboard's
+  timeline of a planned run, and what `--symlink-plex` makes of a planned
+  run's names: the names are the finalizer's, shared with NVIDIA.
+- The desktop against the one application: its Recording version selector,
+  its planned camera's box and its DriveGPT box send the keys the cases
+  send; the desktop starts the launcher until the cutover.
+- A second stage: every launch here is of a saved game, whose one stage is
+  Program. The count of replayed tracks is begun for each stage's context
+  whose bins stand; a run whose application makes a second pipeline over the
+  same recording was not played.
+- The rate of the one application under a replay beside the launcher's
+  beyond the floors above, and its memory beyond their peak.
+
+**Not done here.** The rink map on an archive, a camera framed by the rink
+map, a detector that passes frames by and the launcher's bitrate key are
+[unit 31b](#unit-31b-the-rink-map-rink-framing-the-detectors-interval); the
+player scan and the benchmarks
+[unit 31c](#unit-31c-the-player-scan-and-the-benchmarks); both lifecycle
+lists whole, the scoreboard's own camera, and a termination and the
+launcher's record for each pair as listed answers
+[unit 31d](#unit-31d-both-lifecycle-lists). One thing is said here and not
+proved: Camera Experiments refuses to replay an AMD launcher's recording
+from the original cameras, by the launcher's launch envelope. A recording
+the one application makes carries the application's envelope, the
+configurator's, so that refusal does not meet it; whether the reason for the
+refusal is gone, which is what the envelope stood for, is one
+original-camera replay on NVIDIA of a recording `hstream-cli-one` made on a
+Radeon. That is a row of [unit 32](#unit-32-cutover)'s gate: such a
+recording is prepared and replayed from its cameras by Camera Experiments on
+NVIDIA, or refused by a reason that is named.
+
+### Unit 31b: the rink map, rink framing, the detector's interval
+
+Not built. Its row is in [the order](#the-order).
+
+### Unit 31c: the player scan and the benchmarks
+
+Not built. Its row is in [the order](#the-order).
+
+### Unit 31d: both lifecycle lists
+
 Not built. Its row is in [the order](#the-order).
 
 ### Unit 32: cutover
@@ -23347,7 +23972,7 @@ carries its AMD half, and its row at unit 32's gate:
 | Feature | Seam | Unit | Row at unit 32's gate |
 | --- | --- | --- | --- |
 | The scoreboard timeline (`rink.scoreboard.readings.record`, `docs/scoreboard-readings.md`) | The application takes the play cropper's `hstream-scoreboard-reading` messages in the bus's synchronous handler (`deepstream_app.cpp`), keeps them, writes one file when the run ends well and registers it for publication (`PipelineApp.cpp`); the configurator names the directory. The cropper's message, the file's format and the publication's `scoreboard` kind are shared and built for both | 26, with publication: built, and the row holds for `hstream-cli-one` on both Radeons ([unit 26](#unit-26-sinks-and-audio)) | A managed run with the key set publishes `<game-id>_scoreboard-N.jsonl` under its archives' number, holding the readings its `HSTREAM_SCOREBOARD_READING` records show |
-| The look-ahead camera (`rink.camera.look_ahead.enabled`, `docs/look-ahead-camera.md`) | The application asks the shared `ResolveLookAheadLaunch` whether the run plans, makes the plan once it has opened the recording the run replays, and tells the play tracker that the run plans (`PipelineApp.cpp`, `configureInstances`). The launch check, the planner, the reader's plan, the planned-camera metadata, the replacement tracking element and the play tracker's use of it are shared and built for both | 31, with telemetry and rink framing | A Program run that replays a recording's tracks with the key set prints `HSTREAM_LOOK_AHEAD_CAMERA status=planned`, and the `program` frames it records are, to a hundredth of a pixel, the ones `look_ahead_camera_plan` gives for that recording, where the run has the bundled baseline's look-ahead settings, which are the ones the tool plans with |
+| The look-ahead camera (`rink.camera.look_ahead.enabled`, `docs/look-ahead-camera.md`) | The application asks the shared `ResolveLookAheadLaunch` whether the run plans, makes the plan once it has opened the recording the run replays, and tells the play tracker that the run plans (`PipelineApp.cpp`, `configureInstances`). The launch check, the planner, the reader's plan, the planned-camera metadata, the replacement tracking element and the play tracker's use of it are shared and built for both | 31a, with a recording's replay: built, and the row holds for `hstream-cli-one` on both Radeons ([unit 31a](#unit-31a-recordings)) | A Program run that replays a recording's tracks with the key set prints `HSTREAM_LOOK_AHEAD_CAMERA status=planned`, and the `program` frames it records are, to a hundredth of a pixel, the ones `look_ahead_camera_plan` gives for that recording, where the run has the bundled baseline's look-ahead settings, which are the ones the tool plans with |
 
 No AMD package ships from the launcher before unit 33 (choice 9). Nothing
 in the plan needs one.
@@ -23379,7 +24004,7 @@ otherwise. One application removes 3, changes 11 and leaves 11.
 | 7 | Desktop cases on the shared graph | Changed. They are part of unit 32's gate, against the one application |
 | 8 | The AMD package and the installed comparison | Changed. Unit 33, from the one application |
 | 9 | Ten NVIDIA options and the typed tone transaction | Changed. The options exist from unit 22, each refused by name until its unit delivers it; the transaction is the application's handler at unit 27 |
-| 10 | Shared-graph recordings refused by original-camera replay | Changed. The one application writes the application's launch envelope. Unit 31 says whether the reason for the refusal is gone |
+| 10 | Shared-graph recordings refused by original-camera replay | Changed. The one application writes the application's launch envelope ([unit 31a](#unit-31a-recordings)). Whether the reason for the refusal is gone is one original-camera replay on NVIDIA of a recording the one application made: a row of unit 32's gate |
 | 11 | `review_sigint` and `review_sigterm` at the cutover gate | Changed. At unit 32's gate |
 | 12 | Detector BF16 and INT8 | Left |
 | 13 | The experiment task's GPU stages on a ROCm profile | Left |
