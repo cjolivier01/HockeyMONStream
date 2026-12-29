@@ -239,7 +239,10 @@ void Refusals() {
       "An undone mark that is no truth");
 
   // The document itself.
-  expect(absl::IsDataLoss(ParseCorrections("{").status()), "A text that is not JSON");
+  const absl::Status no_json = ParseCorrections("{").status();
+  expect(
+      absl::IsDataLoss(no_json) && no_json.message().find("is not JSON: ") == 0,
+      "A text that is not JSON: " + Said(no_json));
   expect(absl::IsDataLoss(ParseCorrections("").status()), "An empty text");
   expect(Refused("[]", "is not a game's corrections: it is not an object"), "A document that is no object");
   expect(
@@ -551,10 +554,12 @@ void Saves() {
       absl::IsInvalidArgument(refused.status()) &&
           refused.status().message() == "the corrections to save: statements must be a list",
       "A tree that is no document: " + Said(refused.status()));
-  expect(
-      absl::IsInvalidArgument(PrintCorrectionsForSave(*with_more, json::Node::Array()).status()),
-      "A tree that is no object");
-  expect(absl::IsInvalidArgument(PrintCorrectionsForSave(*with_more, json::Node()).status()), "No tree at all");
+  for (const json::Node& tree : {json::Node::Array(), json::Node()}) {
+    const absl::Status no_object = PrintCorrectionsForSave(*with_more, tree).status();
+    expect(
+        absl::IsInvalidArgument(no_object) && no_object.message() == "the corrections to save are not an object",
+        std::string(tree ? "A tree that is no object: " : "No tree at all: ") + Said(no_object));
+  }
   // A save that would pass the statement limit is refused before it is written.
   json::Node full = json::Node::Object();
   json::Node rows = json::Node::Array();
@@ -634,6 +639,10 @@ void Clocks() {
       absl::IsFailedPrecondition(differs) &&
           differs.message().find("and neither states a frame rate to allow for") != std::string::npos,
       "Without a frame rate an offset has to be equal: " + Said(differs));
+  corrections.right_offset_ns = *slow.right_offset_ns + 1;
+  expect(
+      absl::IsFailedPrecondition(CheckSameClock(corrections, slow, &compared)),
+      "Without a frame rate one nanosecond apart is another clock");
   corrections.right_offset_ns = slow.right_offset_ns;
   expect(CheckSameClock(corrections, slow, &compared).ok() && compared, "Equal offsets without a frame rate");
 
