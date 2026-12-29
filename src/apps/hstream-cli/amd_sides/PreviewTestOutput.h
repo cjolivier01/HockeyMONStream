@@ -31,6 +31,8 @@ struct Controls {
   // What the output answers.
   bool ready = false;
   absl::Status failure, visible, layers, muted, window, whole;
+  // Set by a test: the output cannot say whether it is ready, or what its window drew.
+  absl::Status cannot_say_ready, cannot_say_drawn;
   absl::StatusOr<bool> paused = true, resumed = true;
   // Set by a test: run on the thread that asks the output to pause (true) or to go on, before it answers.
   std::function<void(bool)> when_paused;
@@ -101,6 +103,8 @@ class StandIn final : public PreviewOutput {
       first();
     std::lock_guard<std::mutex> lock(controls_->mutex);
     ++controls_->readies;
+    if (!controls_->cannot_say_ready.ok())
+      return controls_->cannot_say_ready;
     return controls_->ready;
   }
   absl::Status Failure() override {
@@ -155,6 +159,8 @@ class StandIn final : public PreviewOutput {
   }
   absl::StatusOr<PreviewDraws> Drawn() override {
     std::lock_guard<std::mutex> lock(controls_->mutex);
+    if (!controls_->cannot_say_drawn.ok())
+      return controls_->cannot_say_drawn;
     return controls_->drawn;
   }
   absl::Status Finish() override {

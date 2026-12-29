@@ -25,6 +25,12 @@ using namespace hm::application::amd;
 
 int failures = 0;
 int checks = 0;
+// What GStreamer or GObject was asked and refused: nothing, in a test that passes.
+std::atomic<int> refusals{0};
+void CountRefused(const gchar* domain, GLogLevelFlags, const gchar* message, gpointer) {
+  ++refusals;
+  std::cerr << (domain ? domain : "") << ": " << (message ? message : "") << std::endl;
+}
 
 void Expect(bool ok, const std::string& what) {
   ++checks;
@@ -310,8 +316,10 @@ void TestTheThreeChannels() {
   const int with_one = graph.Elements();
   // The right camera's: one more branch of that tee, and no second tee.
   GstElement* second = Channel(Camera(1), &right);
+  const int tee_held = cameras ? GST_OBJECT_REFCOUNT_VALUE(cameras) : 0;
   Expect(AttachCameraPreview(graph.pipeline, graph.sources, second, nullptr).ok(), "the right camera's channel");
   Expect(graph.Named(kCameraPreviewTee) == cameras, "the same tee serves the second camera");
+  Expect(cameras && GST_OBJECT_REFCOUNT_VALUE(cameras) == tee_held, "and is let go of again once it is found");
   Expect(graph.Elements() == with_one + 1, "the second camera adds its channel and nothing else");
   if (cameras)
     Expect(
@@ -459,6 +467,24 @@ void TestWhatAFailedAttachmentLeaves() {
     Expect(
         absl::IsInvalidArgument(AttachCameraPreview(graph.pipeline, graph.sources, nullptr, nullptr)),
         "a camera without a channel");
+    // The words name what was to be attached: an element that is no channel by its own name, and nothing
+    // at all as nothing.
+    const absl::Status foreign = AttachStitchedPreview(nullptr, graph.tracked, gst_bin_new("other"), nullptr);
+    Expect(
+        absl::IsInvalidArgument(foreign) &&
+            foreign.message() ==
+                "Could not attach the preview of other: the graph has no element the tracked panorama leaves",
+        "an element that is no channel, by its own name: " + foreign.ToString());
+    const absl::Status nothing = AttachCameraPreview(nullptr, nullptr, nullptr, nullptr);
+    Expect(
+        absl::IsInvalidArgument(nothing) &&
+            nothing.message() == "Could not attach the preview of nothing: the graph has no sources",
+        "nothing at all: " + nothing.ToString());
+    // A graph that is no bin has no tee to look for.
+    Watched binless(Camera(0), &pictures);
+    Expect(
+        !AttachCameraPreview(graph.shown, graph.sources, binless.element, nullptr).ok() && !binless.alive,
+        "a camera's channel for a graph that is no bin");
     as_it_was(graph, "what was never attached");
   }
   {
@@ -487,15 +513,49 @@ void TestWhatAFailedAttachmentLeaves() {
     Graph graph;
     GstElement* named = gst_bin_new("stitched_gpu_preview_sink");
     gst_bin_add(GST_BIN(graph.pipeline), named);
+    const int held = GST_OBJECT_REFCOUNT_VALUE(named);
     Expect(!StandingPreviewChannel(graph.pipeline, kStitched), "an element with a channel's name alone");
+    Expect(GST_OBJECT_REFCOUNT_VALUE(named) == held, "which is let go of again");
     Expect(!StandingPreviewChannel(nullptr, kStitched), "no graph, no channel");
     Expect(!StandingPreviewChannel(graph.shown, kStitched), "an element that is no bin holds none");
+    Expect(!StandingPreviewChannel(graph.pipeline, Camera(0)), "nor a graph an element it has not");
   }
+  {
+    // A channel that stands under another channel's name is not that channel; and Program's is not found
+    // here, whatever stands by its name.
+    Graph graph;
+    std::atomic<int> none{0};
+    GstElement* cameras_under_stitched = Channel(Camera(0), &none);
+    gst_object_set_name(GST_OBJECT(cameras_under_stitched), "stitched_gpu_preview_sink");
+    GstElement* right_under_left = Channel(Camera(1), &none);
+    gst_object_set_name(GST_OBJECT(right_under_left), "source0_gpu_preview_sink");
+    gst_bin_add_many(GST_BIN(graph.pipeline), cameras_under_stitched, right_under_left, nullptr);
+    Expect(
+        !StandingPreviewChannel(graph.pipeline, kStitched),
+        "a camera's channel under Stitched's name is not Stitched's");
+    Expect(!StandingPreviewChannel(graph.pipeline, Camera(0)), "nor the right camera's the left's under its name");
+    PreviewChannelParts parts;
+    parts.channel = {PreviewPicture::kProgram, 0};
+    parts.pending_events = 4;
+    parts.say = [](const std::string&) {};
+    GstElement* programs = NewProgramPreviewChannel("program_gpu_preview_sink", std::move(parts));
+    Expect(programs != nullptr, "Program's channel is made");
+    if (programs) {
+      gst_bin_add(GST_BIN(graph.pipeline), programs);
+      Expect(
+          !StandingPreviewChannel(graph.pipeline, {PreviewPicture::kProgram, 0}),
+          "Program's channel is not one that stands here, whatever its element is called");
+    }
+  }
+  Expect(refusals == 0, "and GStreamer was asked nothing that it refuses: " + std::to_string(refusals.load()));
 }
 } // namespace
 
 int main(int argc, char** argv) {
   gst_init(&argc, &argv);
+  g_log_set_handler("GStreamer", G_LOG_LEVEL_CRITICAL, CountRefused, nullptr);
+  g_log_set_handler(
+      "GLib-GObject", static_cast<GLogLevelFlags>(G_LOG_LEVEL_CRITICAL | G_LOG_LEVEL_WARNING), CountRefused, nullptr);
   TestTheThreeChannels();
   TestWhatAFailedAttachmentLeaves();
   std::cout << checks << " checks, " << failures << " failed" << std::endl;

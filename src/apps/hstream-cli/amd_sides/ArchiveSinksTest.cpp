@@ -1568,8 +1568,9 @@ void TestAnOutputThatIsNotWhole() {
       "the end that was kept back is dropped, and nobody keeps it: " + std::to_string(end.References()));
   Expect(!graph.Ended(300), "and no end follows it");
   Expect(graph.asked->Ends() == 0, "nor is the end said out");
+  // The other output is finished on a thread of its own, which its branch's end starts.
   Expect(
-      graph.At(kProgram).Get<bool>([&] { return graph.At(kProgram).finishes == 1; }),
+      Until([&] { return graph.At(kProgram).Get<bool>([&] { return graph.At(kProgram).finishes == 1; }); }),
       "the other output was finished all the same");
   // The run has failed: the first panorama, which comes after it, opens nothing.
   Expect(graph.PushPictureNow(graph.panorama, 0) == GST_FLOW_OK, "a panorama comes after the failure");
