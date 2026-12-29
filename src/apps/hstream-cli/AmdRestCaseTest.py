@@ -7,6 +7,11 @@ at the launcher's own bitrate key: for the AMD launcher, and for the one applica
 holds the cases themselves: to a program that does each as each of the two does (AmdRestStandIn.py), which
 every case has to accept in both roles, and to the same program doing one thing wrong, which the case named
 beside each fault has to refuse, for the reason named.
+
+    AmdRestCaseTest.py [--settings]
+
+A start holds one of the script's two sets of cases, as the script's own rules play one each: the recording
+cases, or with `--settings` unit 31b's seven (amd_rest_case_test and amd_rest_settings_case_test).
 """
 
 import contextlib
@@ -120,14 +125,21 @@ def encoded_apart(one, other, kinds):
     return told
 
 
-def main():
+def main(arguments):
     module = cases()
     failures = []
+    # The set this start holds. Every row below names its case, and a row of the other set is passed by.
+    selected = module.SETTINGS_CASES if "--settings" in arguments else module.CASES
 
     def expect(condition, what):
         if not condition:
             failures.append(what)
             print("FAILED: " + what, flush=True)
+
+    def held_here(case):
+        """Whether this start holds a row's case. A case of neither set is a mistake of this file."""
+        expect(case in module.CASES or case in module.SETTINGS_CASES, "a row names a case of neither set: " + case)
+        return case in selected
 
     with tempfile.TemporaryDirectory(prefix="rest-case-") as scratch:
         scratch = Path(scratch)
@@ -172,12 +184,16 @@ def main():
             module.play_case(context, case)
 
         def accepted(case, application, what, **more):
+            if not held_here(case):
+                return
             try:
                 play(case, application, **more)
             except AssertionError as refused:
                 expect(False, "%s: %s is accepted: %s" % (what, case, str(refused)[:900]))
 
         def refused(fault, case, application, *named, **more):
+            if not held_here(case):
+                return
             role = "the one application" if application else "the launcher"
             try:
                 # A refused run is printed whole by its case: not here, where it is expected.
@@ -191,10 +207,12 @@ def main():
                 expect(False, "%s in %s's role: %s refuses it" % (fault, role, case))
 
         # A program that records and replays as each of the two does is accepted by every case.
-        for case in module.CASES:
+        for case in selected:
             accepted(case, False, "the launcher's role")
             accepted(case, True, "the one application's role")
-        expect(len(module.CASES) == 15, "fifteen cases")
+        expect(len(module.CASES) == 8, "eight cases")
+        expect(len(module.SETTINGS_CASES) == 7 and not set(module.SETTINGS_CASES) & set(module.CASES),
+               "seven cases of the settings, none of them a recording case")
         # The one application beside the launcher it is held to: the launcher records, both replay; and, for
         # unit 31b's cases, both make the launch and their archives and recordings are compared.
         for case in ("replay_tracks", "replay_detections", "look_ahead", "replay_managed", "look_ahead_managed",
@@ -436,9 +454,10 @@ def main():
     if failures:
         print("%d FAILED" % len(failures), flush=True)
         return 1
-    print("every expectation of the recording cases holds against the stand-in", flush=True)
+    print("every expectation of the %s cases holds against the stand-in" % (
+        "settings'" if selected is module.SETTINGS_CASES else "recording"), flush=True)
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(sys.argv[1:]))

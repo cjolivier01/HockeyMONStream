@@ -2,7 +2,8 @@
 """The recording cases of the AMD lifecycle list, and the cases of the rink map, of rink framing, of a
 detector's interval and of the launcher's bitrate key, for the AMD launcher and for the one application.
 
-    AmdRestCases.py CLI [--one] [--launcher=PATH] [--finalizer=PATH] [--plan=PATH] [--probe=PATH] [CASE...]
+    AmdRestCases.py CLI [--one] [--settings] [--launcher=PATH] [--finalizer=PATH] [--plan=PATH] [--probe=PATH]
+                    [CASE...]
 
 CLI is the program under test: the AMD launcher (`hstream-cli` of a ROCm build), asked for the shared graph by
 HSTREAM_AMD_PROGRAM_RUNNER as the desktop's case asks it, or, with `--one`, the one application
@@ -13,8 +14,10 @@ a replay of its detections, a camera planned over the recording, and the two a r
 by: a managed run that replays a recording's tracks into an archive, and the same run with the planned camera,
 each as a function of a program and its role.
 
-Seven more are the harness's `rink_map`, `rink_framing` and `detector_interval` by role, with what the harness
-has not: `rink_map` and `rink_map_unavailable` (the game's rink map on the archives of a launch, and the same
+A start that names no case plays those eight. With `--settings` it plays seven others, which have rules of their
+own in the build file so that each set stands inside its rule's time: the harness's `rink_map`, `rink_framing`
+and `detector_interval` by role, with what the harness has not. They are
+`rink_map` and `rink_map_unavailable` (the game's rink map on the archives of a launch, and the same
 launch of a game whose map's file is gone), `rink_map_managed` (the map on a managed run's published
 archive), `rink_framing` and `rink_framing_unmapped` (a camera framed by the rink map, and the framed launch
 of a game without a usable map), `detector_interval` (a detector that passes frames by) and `bitrate_key`
@@ -41,7 +44,8 @@ under HM_GAME_DIR, ffprobe and ffmpeg, and PyYAML. Every case plays a private co
 is HSTREAM_AMD_TEST_MODEL_CACHE where that is set, so that a second run compiles nothing. With
 HSTREAM_AMD_TEST_LOGS, a directory, what each launch printed is kept there, a file a launch.
 
-amd_rest_case_test plays every case against a stand-in program (AmdRestStandIn.py): no GPU.
+amd_rest_case_test plays every one of the eight against a stand-in program (AmdRestStandIn.py), and
+amd_rest_settings_case_test every one of the seven: no GPU.
 """
 
 import contextlib
@@ -86,11 +90,13 @@ def launches():
 
 
 CASES = ["telemetry", "telemetry_abort", "telemetry_only_managed", "replay_tracks", "replay_detections",
-         "look_ahead", "replay_managed", "look_ahead_managed",
-         # Unit 31b: the rink map on an archive, a camera framed by the rink map, a detector that passes frames
-         # by, an archive at the launcher's own bitrate key.
-         "rink_map", "rink_map_unavailable", "rink_map_managed", "rink_framing", "rink_framing_unmapped",
-         "detector_interval", "bitrate_key"]
+         "look_ahead", "replay_managed", "look_ahead_managed"]
+
+# Unit 31b's cases, which a start plays with `--settings` where it names none: the rink map on an archive, a
+# camera framed by the rink map, a detector that passes frames by, an archive at the launcher's own bitrate
+# key. Four settings of a launch; the build file gives their cases rules of their own.
+SETTINGS_CASES = ["rink_map", "rink_map_unavailable", "rink_map_managed", "rink_framing", "rink_framing_unmapped",
+                  "detector_interval", "bitrate_key"]
 
 # How long a recording is that a case makes to replay, and how much of it the replay plays, in seconds: the
 # replay ends inside the recording, which has to cover the replay's end.
@@ -1870,7 +1876,9 @@ def main(arguments):
         for option in ("--launcher=", "--finalizer=", "--plan=", "--probe="):
             if word.startswith(option):
                 named[option[2:-1]] = os.path.abspath(word[len(option):])
-    cases = [word for word in rest if word != "--one" and not word.startswith("--")] or CASES
+    cases = [word for word in rest if word != "--one" and not word.startswith("--")]
+    # A start that names no case plays the recording cases, or with `--settings` unit 31b's seven.
+    cases = cases or (SETTINGS_CASES if "--settings" in rest else CASES)
     game = os.environ["HSTREAM_AMD_TEST_GAME_ID"]
     start = os.environ["HSTREAM_AMD_TEST_START_SECONDS"]
     with tempfile.TemporaryDirectory(prefix="amd-rest-") as directory:

@@ -1425,11 +1425,8 @@ cc_test(
 # The recording cases (AmdRestCases.py): a run that records the play tracker's database, one that is
 # terminated while it records, a managed run for the telemetry alone, a replay of a recording's tracks and of
 # its detections, a camera planned over a recording, and a managed run that replays a recording's tracks
-# into an archive, with the planned camera and without. And unit 31b's: the rink map on the archives of a
-# launch and of a managed run, a game whose map is gone, a camera framed by the rink map, a detector that
-# passes frames by and an archive at the launcher's own bitrate key. By the AMD launcher asked for the shared
-# graph: what both programs are held to, and the launcher's own answers. Every case plays a private copy of
-# the game; unit 31b's need a game with a reviewed rink map.
+# into an archive, with the planned camera and without. By the AMD launcher asked for the shared graph: what
+# both programs are held to, and the launcher's own answers. Every case plays a private copy of the game.
 HSTREAM_AMD_REST_SRCS = [
     "AmdRestCases.py",
     "AmdPauseCommandCases.py",
@@ -1506,6 +1503,66 @@ py_test(
         "AmdRestCaseTest.py",
         "AmdRestStandIn.py",
     ],
+    data = ["//src/libs/recording:schema.sql"],
+    main = "AmdRestCaseTest.py",
+)
+
+# Unit 31b's cases of the same script, which it plays with `--settings`: the rink map on the archives of a
+# launch and of a managed run, a game whose map is gone, a camera framed by the rink map, a detector that
+# passes frames by and an archive at the launcher's own bitrate key. They have rules of their own, by role as
+# the recording cases have, so that each set stands inside its own rule's time. Every case plays a private
+# copy of the game, which has to have a reviewed rink map. First by the AMD launcher asked for the shared
+# graph.
+py_test(
+    name = "amd_rest_settings_lifecycle_test",
+    timeout = "long",
+    srcs = HSTREAM_AMD_REST_SRCS,
+    args = [
+        "$(location :hstream-cli)",
+        "--settings",
+        "--finalizer=$(location //src/apps/hstream-finalize:hstream-finalize)",
+        "--plan=$(location //src/libs/recording:look_ahead_camera_plan)",
+        "--probe=$(location //src/libs/media:clip_probe)",
+    ],
+    data = [":hstream-cli"] + HSTREAM_AMD_REST_TOOLS,
+    env_inherit = HSTREAM_AMD_REST_ENV,
+    main = "AmdRestCases.py",
+    tags = ["manual", "local", "gpu", "amd-only"],
+    target_compatible_with = AMD_ONLY,
+)
+
+# The same seven by the one application (`hstream-cli-one`) with the launcher beside it: each launch is made
+# by both programs under one compiled detector and at the same bitrates, and the application's archives are
+# held to the launcher's by the archive comparer and its recordings to the launcher's to the bit.
+py_test(
+    name = "amd_rest_settings_one_test",
+    timeout = "long",
+    srcs = HSTREAM_AMD_REST_SRCS,
+    args = [
+        "$(location :hstream-cli-one)",
+        "--one",
+        "--settings",
+        "--launcher=$(location :hstream-cli)",
+        "--finalizer=$(location //src/apps/hstream-finalize:hstream-finalize)",
+        "--plan=$(location //src/libs/recording:look_ahead_camera_plan)",
+        "--probe=$(location //src/libs/media:clip_probe)",
+    ],
+    data = [":hstream-cli", ":hstream-cli-one"] + HSTREAM_AMD_REST_TOOLS,
+    env_inherit = HSTREAM_AMD_REST_ENV,
+    main = "AmdRestCases.py",
+    tags = ["manual", "local", "gpu", "amd-only"],
+    target_compatible_with = AMD_ONLY,
+)
+
+# Those seven against the stand-in program, as amd_rest_case_test holds the recording cases: no GPU, no game
+# and no backend.
+py_test(
+    name = "amd_rest_settings_case_test",
+    srcs = HSTREAM_AMD_REST_SRCS + [
+        "AmdRestCaseTest.py",
+        "AmdRestStandIn.py",
+    ],
+    args = ["--settings"],
     data = ["//src/libs/recording:schema.sql"],
     main = "AmdRestCaseTest.py",
 )
