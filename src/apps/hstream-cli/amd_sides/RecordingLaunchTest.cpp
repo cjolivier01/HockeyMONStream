@@ -705,6 +705,21 @@ void TestBesideAPreview(const fs::path& root) {
   Expect(
       !say({"pipeline.ds-playtracker.private-properties.telemetry-game-id=game"}, true),
       "a private setting that names no directory is no recording");
+  // Private settings that are no map, in a section or a pipeline that is none, name no directory.
+  for (const char* path : {"private-properties", "ds-playtracker", "pipeline"}) {
+    amd::ProgramLaunch launch = Resolved();
+    YAML::Node pipeline = launch.configuration.values["pipeline"];
+    if (std::string(path) == "pipeline")
+      launch.configuration.values["pipeline"] = "a text";
+    else if (std::string(path) == "ds-playtracker")
+      pipeline["ds-playtracker"] = "a text";
+    else
+      pipeline["ds-playtracker"]["private-properties"] = "a text";
+    Expect(
+        !amd::RecordingNotPlayedBesideAPreview(launch, true),
+        std::string(path) +
+            " that is no map names no directory: " + Text(amd::RecordingNotPlayedBesideAPreview(launch, true)));
+  }
 
   // A desktop's launch whose own layer switches its recording off records nothing: played beside a preview
   // alone, and refused beside the sink that discards for the directory its settings name, which the
