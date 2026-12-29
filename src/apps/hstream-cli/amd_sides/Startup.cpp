@@ -623,6 +623,9 @@ std::optional<std::string> Playback(
     if (archives)
       if (const auto refused = hm::application::amd::ProgramArchivesNotWritten(*resolved, launch.sinks))
         return *refused;
+    if (renders)
+      if (const auto refused = hm::application::amd::ProgramPreviewNotShown(*resolved))
+        return *refused;
   } else if (const auto canvas = hm::application::amd::SavedMapsAreOfAnotherCanvas(*resolved)) {
     // The stitched line's share of that reading: the saved maps against the canvas the settings ask for.
     return *canvas;

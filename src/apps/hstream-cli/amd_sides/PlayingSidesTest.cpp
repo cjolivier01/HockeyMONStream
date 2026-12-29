@@ -2347,6 +2347,31 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
           preview("RENDER", {"--options=stitching.calibration_frame_count=3"}),
           naming("stitching.calibration_frame_count"),
           "a preview's line that names a frame count");
+      // A render sink's own size, clock or lateness, where a layer names one: the AMD preview has each by
+      // another rule, and the line is refused by name, with a preview alone and beside an archive. What
+      // names NVIDIA's device is passed over. A line without the render sink shows no preview and is not
+      // read for them.
+      for (const auto& [key, what] : std::vector<std::pair<std::string, std::string>>{
+               {"width", "size"}, {"height", "size"}, {"sync", "clock"}, {"qos", "lateness"}}) {
+        const std::string path = "pipeline.sink1." + key;
+        refused_for(
+            preview("RENDER", {"--options=" + path + "=1"}),
+            "a render sink's " + what + " by its own section (" + path + ")",
+            "a preview whose line names its sink's " + key);
+      }
+      refused_for(
+          preview("RENDER,ENCODE_FILE", {"--options=pipeline.sink1.sync=0"}),
+          "a render sink's clock by its own section (pipeline.sink1.sync)",
+          "a preview beside an archive whose line names the render sink's clock");
+      unprepared();
+      draws(
+          preview("RENDER", {"--options=pipeline.sink1.gpu-id=0"}),
+          "egl - -",
+          "a preview whose line names its sink's device");
+      unprepared();
+      opened(
+          program_with("--options=pipeline.sink1.sync=0"),
+          "Program into the sink that discards, with the render sink's clock named");
       unprepared();
     }
     // A scoreboard in use: this game's four corners at nought are none; the board's own camera is one, and

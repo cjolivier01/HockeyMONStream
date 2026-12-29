@@ -839,6 +839,79 @@ int main(int argc, char** argv) {
         "a container that is no number: " + Said(unread));
   }
   {
+    // The preview of a launch the one application plays (unit 28): shown, unless a layer names the size,
+    // the clock or the lateness of a render sink by the sink's own section, which the AMD preview has by
+    // other rules. The structural file's render sink is sink1, and its own `sync` is no layer's.
+    const auto shown_of = [&](const std::vector<std::string>& options) {
+      const auto launch = amd::ResolveProgramLaunch(Launch("game", options));
+      return launch.ok() ? amd::ProgramPreviewNotShown(*launch)
+                         : std::optional<std::string>(launch.status().ToString());
+    };
+    const auto its_own = [](const std::string& what, const std::string& path) {
+      return "a render sink's " + what + " by its own section (" + path + ")";
+    };
+    Expect(
+        !shown_of({}), "the preview of a launch that names nothing of its render sink is shown: " + Said(shown_of({})));
+    const std::vector<std::pair<std::string, std::string>> own{
+        {"width", "size"}, {"height", "size"}, {"sync", "clock"}, {"qos", "lateness"}};
+    for (const auto& [key, what] : own) {
+      const std::string path = "pipeline.sink1." + key;
+      // Whatever the value: the structural file's own, or another.
+      for (const char* value : {"0", "1", "640"})
+        Expect(
+            shown_of({path + "=" + value}) == its_own(what, path),
+            key + "=" + value + " of the render sink is refused by name: " + Said(shown_of({path + "=" + value})));
+    }
+    Expect(
+        shown_of({"pipeline.sink1.qos=1", "pipeline.sink1.width=640"}) == its_own("size", "pipeline.sink1.width"),
+        "two of them: the first in the order of the four is the one named");
+    // What names NVIDIA's device, its memory, its display plane or the instance's one source is passed over.
+    for (const char* key :
+         {"gpu-id",
+          "nvbuf-memory-type",
+          "color-range",
+          "conn-id",
+          "plane-id",
+          "set-mode",
+          "source-id",
+          "link-to-demux"})
+      Expect(
+          !shown_of({std::string("pipeline.sink1.") + key + "=0"}),
+          std::string(key) +
+              " of the render sink is passed over: " + Said(shown_of({std::string("pipeline.sink1.") + key + "=0"})));
+    // The same keys of a sink that is no render sink are that sink's: an archive's, a network sink's.
+    Expect(
+        !shown_of(
+            {"pipeline.sink2.sync=1",
+             "pipeline.sink2.width=1280",
+             "pipeline.sink2.height=720",
+             "pipeline.sink2.qos=1"}),
+        "an archive's own size and clock are no render sink's");
+    // A section a layer makes a render sink, of either type, is one.
+    Expect(
+        shown_of({"pipeline.sink9.type=2", "pipeline.sink9.height=360"}) == its_own("size", "pipeline.sink9.height"),
+        "a render sink a layer adds: " + Said(shown_of({"pipeline.sink9.type=2", "pipeline.sink9.height=360"})));
+    Expect(
+        shown_of({"pipeline.sink9.type=5", "pipeline.sink9.qos=1"}) == its_own("lateness", "pipeline.sink9.qos"),
+        "and one for a display plane: " + Said(shown_of({"pipeline.sink9.type=5", "pipeline.sink9.qos=1"})));
+    Expect(
+        !shown_of({"pipeline.sink9.enable=0", "pipeline.sink9.sync=0", "pipeline.sinks=1", "pipeline.source0.sync=0"}),
+        "a section without a type, a key that is no map and a source's section are no render sink's");
+    {
+      // In the game's own settings, which are a layer above the baseline too.
+      YAML::Node sized = YAML::Clone(saved);
+      sized["pipeline"]["sink1"]["sync"] = 0;
+      Write(settings, sized);
+      Expect(shown_of({}) == its_own("clock", "pipeline.sink1.sync"), "the clock in the game's settings");
+      Write(settings, saved);
+    }
+    // A type that does not read as a number: the reading's own words.
+    const auto unread = shown_of({"pipeline.sink1.type=egl"});
+    Expect(
+        unread && unread->rfind("a Program launch whose settings do not read: ", 0) == 0,
+        "a sink's type that is no number: " + Said(unread));
+  }
+  {
     // A launch that draws or reads the scoreboard, in a game nobody has chosen the corners of: the launcher
     // plays it, on the graph that has the selector; the one application has none yet.
     YAML::Node unselected = YAML::Clone(saved);

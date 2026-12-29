@@ -430,4 +430,35 @@ std::optional<std::string> ProgramArchivesNotWritten(const ProgramLaunch& launch
   return std::nullopt;
 }
 
+std::optional<std::string> ProgramPreviewNotShown(const ProgramLaunch& launch) {
+  try {
+    const auto named = [&](const std::string& path) {
+      const auto found = launch.configuration.ranks.find(path);
+      return found != launch.configuration.ranks.end() && found->second > 0;
+    };
+    // What an NVIDIA launch's render sink does by each key, which the AMD preview does by another rule.
+    static constexpr std::pair<const char*, const char*> kOwn[] = {
+        {"width", "size"}, {"height", "size"}, {"sync", "clock"}, {"qos", "lateness"}};
+    for (const auto& entry : launch.configuration.values["pipeline"]) {
+      const auto section = entry.first.as<std::string>();
+      const YAML::Node sink = entry.second;
+      // A render sink is one of two types, as the configurator's own test of a render sink has it; the
+      // sinks' bin makes the first and refuses the second by name.
+      if (section.rfind("sink", 0) != 0 || !sink.IsMap() || !sink["type"] || !sink["type"].IsScalar())
+        continue;
+      const int type = sink["type"].as<int>();
+      if (type != hm::sink_schema::kRender && type != hm::sink_schema::kRenderDrm)
+        continue;
+      for (const auto& [key, what] : kOwn) {
+        const std::string path = "pipeline." + section + "." + key;
+        if (named(path))
+          return std::string("a render sink's ") + what + " by its own section (" + path + ")";
+      }
+    }
+  } catch (const std::exception& error) {
+    return std::string("a Program launch whose settings do not read: ") + error.what();
+  }
+  return std::nullopt;
+}
+
 } // namespace hm::application::amd

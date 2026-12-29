@@ -876,6 +876,12 @@ def main():
                     HSTREAM_AMD_PREVIEW_OFFSCREEN="2")
     program_refused([], calibrating("no saved rink mask"), "a preview of a game without a rink mask", complete,
                     line=preview)
+    # A render sink's own size, clock or lateness, named by a layer: the AMD preview has each by another
+    # rule, and the launch is refused by name before the game is claimed, with everything as it was.
+    for key, what in (("width", "size"), ("height", "size"), ("sync", "clock"), ("qos", "lateness")):
+        program_refused([f"--options=pipeline.sink1.{key}=1"],
+                        f"a render sink's {what} by its own section (pipeline.sink1.{key})",
+                        f"a preview whose line names its sink's {key}", switched_off, line=preview)
     refused_at_the_start(PROGRAM, game=switched_off, HSTREAM_CALIBRATION_PENDING="1")
     refused_at_the_start(PROGRAM, game=switched_off, HSTREAM_JOB_MANIFEST=os.path.join(root, "no-manifest.yaml"))
 

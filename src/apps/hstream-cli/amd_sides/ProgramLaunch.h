@@ -253,4 +253,20 @@ bool PlaybackMayName(const std::string& path);
 // values of the two fields are no layer's: the outputs write MP4, Main 10 and High whatever they are.
 std::optional<std::string> ProgramArchivesNotWritten(const ProgramLaunch& launch, const std::set<std::string>& sinks);
 
+// Why the one application does not show the preview of a resolved Program launch whose line has the render
+// sink, as the words of a refusal; nothing where it shows it (unit 28).
+//
+// A render sink's own size, clock or lateness: `width`, `height`, `sync` or `qos` of a render sink's section
+// that a layer above the baseline names. An NVIDIA launch sizes the window its sink opens by the first two,
+// keeps the paced clock at a sink only where `sync` is on, and has the sink drop a late picture by `qos`. The
+// AMD preview's picture has the size `desktop_preview` allows, it keeps the source's pace where the launch
+// asks for normal speed and nowhere else, and what it does with a late picture is its own sink's rule: a
+// launch that names one of the four would be shown otherwise than it asks, without a word. The AMD launcher
+// reads none of them and plays such a launch; this refuses it by name. The structural file's own values are
+// no layer's. The section's other keys name NVIDIA's device, its memory and its display plane
+// (`gpu-id`, `nvbuf-memory-type`, `color-range`, `conn-id`, `plane-id`, `set-mode`) or the instance's one
+// source (`source-id`, `link-to-demux`), and are passed over: an AMD launch has one device
+// (runtime.amd.gpu_id), one source, and draws into the desktop's window or into none.
+std::optional<std::string> ProgramPreviewNotShown(const ProgramLaunch& launch);
+
 } // namespace hm::application::amd
