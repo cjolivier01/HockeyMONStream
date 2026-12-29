@@ -303,6 +303,12 @@ new MP4. Nothing is decoded: the pictures are the archive's own, no GPU is
 used, and twenty ranges of a 19 GB archive take seconds. Build it in a source
 checkout with `make hstream-shifts`. See [shift videos](docs/shift-videos.md).
 
+The same tool keeps a game's shift lists. `hstream-shifts import GAME --name
+NAME FILE --format table|times|list --clock game` makes a list from a table of
+shifts, from one player's times or from a detector's document, and
+`hstream-shifts list GAME` prints who has how many shifts and how long on the
+ice. A list holds sides and numbers and no names.
+
 ## Side-by-side video comparisons
 
 Create a comparison MP4 from two already synchronized videos using Python 3,

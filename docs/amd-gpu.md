@@ -4186,6 +4186,16 @@ differs for an archive an AMD run wrote: its key pictures are
 `runtime.amd.output.keyframe_interval` apart, 60 frames in the baseline, so a
 range cut from it begins up to a second before the wanted start, where a
 range of an NVIDIA run's HEVC archive begins up to half a second before it.
+
+A shift list's times are game time, and what ties them to a video is where
+the video's run begins. A run of the AMD application that records telemetry
+states that twice in the configuration its database archives
+(`program/ProgramRunConfiguration`): `launch.start-time-ns`, the start that
+was asked for, and `launch.first-sample-time-ns`, the game time of its first
+sample, which lies up to one frame after it. `hstream-shifts import --clock
+archive` reads the first sample's time where a run has it, so a list tied to
+an AMD run's archive counts from the run's first pair and not from the start
+that was asked for. An NVIDIA run records the start that was asked for alone.
 See `docs/shift-videos.md`.
 
 ### Scoreboard selection on AMD
