@@ -191,6 +191,7 @@
 #include "src/apps/hstream-cli/amd_sides/CalibrationLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/PreviewSettings.h"
 #include "src/apps/hstream-cli/amd_sides/ProgramLaunch.h"
+#include "src/apps/hstream-cli/amd_sides/RecordingLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/Refusal.h"
 #include "src/apps/hstream-cli/amd_sides/StartUpRecord.h"
 
@@ -454,11 +455,14 @@ bool IsAPlaybackLine(int argc, char* argv[]) {
     if (word.substr(0, 2) == "--") {
       name = word.substr(2, word.find('=') == std::string_view::npos ? word.npos : word.find('=') - 2);
       has_value = word.find('=') != std::string_view::npos;
-      bool flag = name == kPlaybackStage || name == kPreviewPace;
+      bool flag = name == kPlaybackStage || name == "benchmark-stitching-only" || name == kPreviewPace;
       for (const char* progress : kProgressFlags)
         flag = flag || name == progress;
       for (const char* calibration : kCalibrationFlags)
         flag = flag || name == calibration;
+      // A recording's replay may be required of a line, by a flag both tables take bare (RecordingLaunch.h).
+      for (const char* recording : hm::application::amd::kRecordingFlags)
+        flag = flag || name == recording;
       if (flag) {
         if (has_value)
           return false;
@@ -474,6 +478,9 @@ bool IsAPlaybackLine(int argc, char* argv[]) {
         known = known || name == value;
       for (const char* value : kCalibrationValues)
         known = known || name == value;
+      // The structural file a line may name, which both tables take as a file's name (RecordingLaunch.h).
+      for (const char* recording : hm::application::amd::kRecordingValues)
+        known = known || name == recording;
       if (!known)
         return false;
       if (number) {
@@ -489,6 +496,9 @@ bool IsAPlaybackLine(int argc, char* argv[]) {
       name = "start-time";
     } else if (word == "-t") {
       name = "time-limit";
+    } else if (word == "-c") {
+      // The structural file's letter, before its value (RecordingLaunch.h).
+      name = "cfg-file";
     } else if (word.substr(0, 3) == "-t=") {
       name = "time-limit";
       has_value = true;
@@ -608,7 +618,14 @@ std::optional<std::string> Playback(
     int argc,
     char* argv[],
     const absl::StatusOr<hm::program::AmdPipelineOptions>& read) {
-  if (!IsAPlaybackLine(argc, argv) || !read.ok())
+  if (!IsAPlaybackLine(argc, argv))
+    return std::nullopt;
+  // A structural file the line names is the one the launch reads anyway, or the line is refused by name:
+  // another file, and two files, which the launcher's parser turns down (RecordingLaunch.h).
+  if (const auto file =
+          hm::application::amd::StructuralFileNotRead(hm::application::amd::StructuralFilesNamed(argc, argv)))
+    return *file;
+  if (!read.ok())
     return std::nullopt;
   const hm::program::AmdPipelineOptions& launch = *read;
   // The launcher's reading: a playback into the sink that discards, alone, or Program into its archives
@@ -629,18 +646,21 @@ std::optional<std::string> Playback(
   // without the render sink. The four options of a line that calibrates are read below (unit 30a).
   if ((!discards && !archives && !alone) || launch.materialize_selected_frames || launch.player_scan_output ||
       launch.player_scan_reference || launch.player_scan_playback_start || launch.player_scan_interval_ms ||
-      launch.player_scan_frame_count || launch.benchmark_stitching || launch.benchmark_detection ||
-      launch.require_telemetry_replay || launch.show_scale || !launch.applications.empty())
+      launch.player_scan_frame_count || launch.benchmark_stitching || launch.benchmark_detection || launch.show_scale)
+    return std::nullopt;
+  // A replay is required of Program's line alone (RecordingLaunch.h): a stitched playback replays nothing.
+  if (launch.require_telemetry_replay && launch.calibration_only)
     return std::nullopt;
   // The environment. A calibration a desktop left pending is completed where the variable says 1; the
   // launcher takes that value alone for the request and the application anything but 0, so any other value
   // is no line. The calibration's owner in the environment is the launcher's fence and not the
   // application's, which takes the owner from its line alone and drops an inherited one: a line with the
   // variable is one both read alike only where `--clean-expected-invalidation-id` names the same owner, as
-  // a desktop's line does. A managed run publishes what it wrote: only where the launch writes archives,
-  // which are what such a run publishes. Nor is this launch one that names a runner of the launcher's: the
-  // launcher says a record of its own for the shared graph and refuses any other name
-  // (program/ProgramRunner.h), and the application has no runner to choose.
+  // a desktop's line does. A managed run publishes what it wrote and is Program's alone, which publishes
+  // its archives or, for the telemetry alone, its database (RecordingLaunch.h reads the run's manifest for
+  // which). Nor is this launch one that names a runner of the launcher's: the launcher says a record of
+  // its own for the shared graph and refuses any other name (program/ProgramRunner.h), and the application
+  // has no runner to choose.
   const char* pending = std::getenv("HSTREAM_CALIBRATION_PENDING");
   const bool completion_asked = pending && std::strcmp(pending, "1") == 0;
   if (pending && *pending && std::strcmp(pending, "0") != 0 && !completion_asked)
@@ -648,7 +668,7 @@ std::optional<std::string> Playback(
   if (const char* owner = std::getenv("HSTREAM_CALIBRATION_INVALIDATION_ID");
       owner && (!launch.expected_invalidation || *launch.expected_invalidation != owner))
     return std::nullopt;
-  if (std::getenv("HSTREAM_JOB_MANIFEST") && !archives)
+  if (std::getenv("HSTREAM_JOB_MANIFEST") && launch.calibration_only)
     return std::nullopt;
   // Nor one that is to leave the picture a paused run shows for the scoreboard's layout: for that the
   // application pauses its pipeline at a pause of the process and holds the frame its preview presents, and
@@ -744,6 +764,16 @@ std::optional<std::string> Playback(
         return *refused;
     if (renders)
       if (const auto refused = hm::application::amd::ProgramPreviewNotShown(*resolved))
+        return *refused;
+    // What the line asks of a recording (RecordingLaunch.h): a replay it requires, what the launch itself
+    // records, and a managed run's kind. What the launch's own layer says of its recording is kept there
+    // for model preparation.
+    if (const auto refused = hm::application::amd::RecordingLaunchNotPlayed(*resolved, launch, archives))
+      return *refused;
+    // Beside a preview, what no launch has played of a recording (ProgramLaunch.h): a replay, a managed run,
+    // and a recording the launch makes itself.
+    if (renders)
+      if (const auto refused = hm::application::amd::RecordingNotPlayedBesideAPreview(*resolved, launch.game, archives))
         return *refused;
   }
   // The launch's rotation against the game's saved output, for both lines: the application's configurator
@@ -849,8 +879,9 @@ std::optional<int> hm::application::StartUp(int argc, char* argv[]) {
   record = {};
   // The decode benchmark reads its own command line, as in the launcher.
   const bool decode_benchmark = argc >= 2 && std::strcmp(argv[1], "--benchmark-decode") == 0;
-  auto options = decode_benchmark ? absl::StatusOr<hm::program::AmdPipelineOptions>(absl::UnknownError(""))
-                                  : hm::program::ParseAmdPipelineOptions({argv, argv + argc}, /*help=*/false);
+  auto options = decode_benchmark
+      ? absl::StatusOr<hm::program::AmdPipelineOptions>(absl::UnknownError(""))
+      : hm::program::ParseAmdPipelineOptions({argv, argv + argc}, /*help=*/false, /*shared_application=*/true);
   const bool cleanup = options.ok() && options->clean != hm::program::AmdCleanMode::kNone;
   if (!cleanup) {
     // Before diagnostics, so that the process this may execute again owns the only report.

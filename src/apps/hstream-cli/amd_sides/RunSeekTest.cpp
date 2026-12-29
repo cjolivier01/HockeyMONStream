@@ -53,14 +53,13 @@ void ExpectAsked(Log& log, const Log& expected, const std::string& what) {
 // A party that writes down what it is asked, with the number it is asked under. `begins` says what its
 // beginnings answer, one letter a seek and the last letter from then on: `o` it began the seek, `f` it
 // could not.
-RunSeek::Party StandIn(const std::string& name, Log* log, std::string begins = "o", bool spared = false) {
+RunSeek::Party StandIn(const std::string& name, Log* log, std::string begins = "o") {
   struct Turns {
     std::string begins;
     size_t begin = 0;
   };
   auto turns = std::make_shared<Turns>(Turns{std::move(begins)});
   RunSeek::Party party;
-  party.spared = spared;
   party.begin = [=](uint32_t sequence) -> absl::Status {
     log->push_back("begin " + name + " under " + std::to_string(sequence));
     const char answer = turns->begins[std::min(turns->begin++, turns->begins.size() - 1)];
@@ -110,7 +109,7 @@ void TestAPartyThatFails() {
   RunSeek run;
   const uint64_t sound = run.Join(StandIn("sound", &log));
   const uint64_t stuck = run.Join(StandIn("stuck", &log, "f"));
-  const uint64_t spare = run.Join(StandIn("spare", &log, "f", true));
+  const uint64_t spare = run.Join(StandIn("spare", &log, "f"));
   const uint64_t after = run.Join(StandIn("after", &log));
   const std::vector<std::pair<std::string, uint64_t>> all{
       {"sound", sound}, {"stuck", stuck}, {"spare", spare}, {"after", after}};
@@ -118,7 +117,7 @@ void TestAPartyThatFails() {
   const absl::Status began = run.Begin(7);
   Expect(
       absl::IsDeadlineExceeded(began) && began.message() == "stuck could not begin the seek",
-      "the answer is the failure of the party the run does not go on without: " + began.ToString());
+      "the answer is the first failure, whatever a later party answered: " + began.ToString());
   ExpectAsked(
       log,
       {"begin sound under 7", "begin stuck under 7", "begin spare under 7", "begin after under 7"},
@@ -133,16 +132,18 @@ void TestAPartyThatFails() {
   run.Flushed();
   Expect(Taken(run, all) == "sound, after", "and is owed nothing at the next seek");
 
-  // The run goes on without a party that says so: its failure changes no answer.
-  RunSeek spared;
-  spared.Join(StandIn("spare", &log, "f", true));
-  spared.Join(StandIn("sound", &log));
-  Expect(spared.Begin(9).ok(), "a seek that only a spared party could not begin is begun");
-  ExpectAsked(log, {"begin spare under 9", "begin sound under 9"}, "the spared party was asked");
+  // No seek begins without a party, whichever it is: one failure among parties that began is the answer.
+  RunSeek last;
+  last.Join(StandIn("sound", &log));
+  last.Join(StandIn("late", &log, "f"));
+  Expect(
+      last.Begin(9).message() == "late could not begin the seek",
+      "a seek that only the last party could not begin does not begin");
+  ExpectAsked(log, {"begin sound under 9", "begin late under 9"}, "and every party was asked");
 
-  // The first failure is the answer, among those the run does not go on without.
+  // The first failure is the answer.
   RunSeek two;
-  two.Join(StandIn("spare", &log, "f", true));
+  two.Join(StandIn("sound", &log));
   two.Join(StandIn("one", &log, "f"));
   two.Join(StandIn("two", &log, "f"));
   Expect(two.Begin(10).message() == "one could not begin the seek", "the first failure is the answer");
@@ -157,6 +158,16 @@ void TestAPartyThatFails() {
   Expect(!later.Begin(12).ok(), "its second seek fails");
   later.Flushed();
   Expect(!later.TakeFirst(once), "and it is owed nothing for the seek it could not begin");
+  log.clear();
+
+  // The same where the first seek's flush was never said over, as where a step behind the flush failed: what
+  // the party began then is no beginning of the next seek.
+  RunSeek unended;
+  const uint64_t turned = unended.Join(StandIn("turned", &log, "of"));
+  Expect(unended.Begin(16).ok(), "a seek whose flush is never said over");
+  Expect(!unended.Begin(17).ok(), "the next seek, which the party cannot begin");
+  unended.Flushed();
+  Expect(!unended.TakeFirst(turned), "it is owed nothing for that seek, whatever it began before");
   log.clear();
 
   // A party with nothing to retire gives no function, and begins every seek.

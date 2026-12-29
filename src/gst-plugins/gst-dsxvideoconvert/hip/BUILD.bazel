@@ -1,6 +1,6 @@
 load("//bazel:backend.bzl", "AMD_ONLY")
 load("//buildfiles:gst_plugin.bzl", "gst_cc_plugin")
-load("@rules_cc//cc:defs.bzl", "cc_test")
+load("@rules_cc//cc:defs.bzl", "cc_library", "cc_test")
 
 PARENT = "//src/gst-plugins/gst-dsxvideoconvert:"
 
@@ -15,6 +15,7 @@ gst_cc_plugin(
         "//src/libs/dsbase:sdk_enum_code",
         "//src/libs/gpu/vaapi:va_camera_orientation",
         "//src/libs/gpu/vaapi:va_decode_conversion",
+        ":pass_through_caps",
     ],
     visibility = ["//src/apps/hstream-cli:__pkg__", "//src/libs/program:__pkg__"],
     additional_linker_inputs = [PARENT + "exports.map"],
@@ -22,6 +23,45 @@ gst_cc_plugin(
     linkopts = ["-Wl,--version-script=$(location " + PARENT + "exports.map)"],
     tags = ["amd-only"],
     target_compatible_with = AMD_ONLY,
+)
+
+# Which caps the converter has nothing to do for: equal ones, and ones that differ only in the two fields
+# of its own that a stage before it need not name. It needs GStreamer alone, so its test runs without a
+# device.
+cc_library(
+    name = "pass_through_caps",
+    srcs = ["PassThroughCaps.cpp"],
+    hdrs = ["PassThroughCaps.h"],
+    copts = ["-Wall", "-Wextra", "-Werror"],
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = ["@gstreamer"],
+)
+
+cc_test(
+    name = "pass_through_caps_test",
+    size = "small",
+    srcs = ["PassThroughCapsTest.cpp"],
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = [
+        ":pass_through_caps",
+        "@gstreamer",
+    ],
+)
+
+# What the element's `set_caps` makes of two caps, asked of the built plugin on a converter that is never
+# started and whose backend refuses its settings before it starts a device: which caps are taken to pass
+# through, and that everything else is validated. It needs no device.
+cc_test(
+    name = "pass_through_set_caps_test",
+    size = "small",
+    srcs = ["PassThroughSetCapsTest.cpp"],
+    args = ["$(location :libgstdsxvideoconvert.so)"],
+    data = [":libgstdsxvideoconvert.so"],
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = ["@gstreamer"],
 )
 
 ELEMENT = select({
@@ -48,8 +88,10 @@ cc_test(
     ],
 )
 
-# The converter with nothing to do to the picture: caps that are equal on both sides pass through with
-# no colorimetry named and no pool bound, and everything else is validated as before.
+# The converter with nothing to do to the picture: caps that are equal on both sides, or that differ only
+# in the two fields of its own a stage before it need not name, pass through with no colorimetry named and
+# no pool bound, also when they come after caps that named them, and everything else is validated as
+# before.
 cc_test(
     name = "pass_through_test",
     size = "small",

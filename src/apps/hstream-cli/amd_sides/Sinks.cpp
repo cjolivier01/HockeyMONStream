@@ -20,11 +20,15 @@
 // preview plays the recorded track the instance's audio names, on the device that block names
 // (MonitorSound.h), and the application's mute reaches it by the address of the instance's audio record.
 //
-// A seek runs under the sink that discards (unit 29), not while the process's pause stands, and not once
-// the stream's end has reached an output of the run, which shows its run once (RunSeek.h). An
-// instance's sound is its sources' own, whatever its sinks: with any other sound the application would
-// make its whole pipeline again at a seek, which no AMD side answers for, so the audio's builder refuses
-// such a sound for the instance that discards too.
+// A seek runs under the sink that discards and under the render sink (unit 29), and not while the
+// process's pause stands. Nor once the stream's end has reached an output that has a place in the run's
+// seek (RunSeek.h): the instance's sinks where they hold an output of the launcher's, and a channel. Such
+// an output shows its run once. The sink that discards is none: it is a sink of GStreamer's own kind,
+// which plays on behind a flush, its bin has no place in the run's seek (FakeSinks.h), and in a run into
+// that sink alone a seek behind its end is taken, the end it had said counting no longer (RunRecord.h,
+// Sought). An instance's sound is its sources' own, whatever its sinks: with any other sound the
+// application would make its whole pipeline again at a seek, which no AMD side answers for, so the
+// audio's builder refuses such a sound for the instance that discards too.
 //
 // Every other sink, the rink map on an archive, a sink bin behind a demux and a browser's transports are
 // refused by name. The mask's bin is made (unit 25).
@@ -223,9 +227,11 @@ gboolean sink_type_admits_seek(NvDsSinkType type, gboolean private_browser) {
     std::fputs("A seek is not taken while the process is paused: the cameras are held until it goes on\n", stderr);
     return FALSE;
   }
-  // Nor once the stream's end has reached an output of the run (RunSeek.h). The application takes a seek
-  // for as long as its pipeline plays, and the source ends its stream by itself; an output shows its run
-  // once, and a seek that began behind its end would fail a run that is ending in order.
+  // Nor once the stream's end has reached an output that has a place in the run's seek (RunSeek.h): one
+  // of the launcher's outputs, behind the instance's sinks or behind a channel. The application takes a
+  // seek for as long as its pipeline plays, and the source ends its stream by itself; such an output shows
+  // its run once, and a seek that began behind its end would fail a run that is ending in order. A run
+  // into the sink that discards alone has no such output, and a seek behind that sink's end is taken.
   if (hm::application::amd::RunSeek::OfTheRun().EndAtAParty()) {
     std::fputs("A seek is not taken once the stream's end has reached an output: the run is ending\n", stderr);
     return FALSE;
@@ -286,6 +292,10 @@ gboolean create_hmaudio_bin(
   // (AudioRoute.h), and here for every other instance, the one that discards among them. The application
   // replaces its sources at a seek only where every sound is the sources' own; with any other it makes its
   // whole pipeline again, which no AMD side answers for. So no launch that could ask for that seek is built.
+  // The application's rule takes a sound that is switched off for the sources' own, whatever source it
+  // names. Such a sound never comes here: the builder is asked for a sound that is switched on alone
+  // (create_pipeline of deepstream_app.cpp asks it under the section's `enable`), so `src` is all there is
+  // to read.
   if (config && config->src != SRC_SOURCE_BIN) {
     SayUnsupported(
         "create_hmaudio_bin",

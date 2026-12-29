@@ -1235,6 +1235,23 @@ void TestThePreview(const fs::path& scratch) {
         RouteLaunchAudio(Block(1), archive.bin.get(), Monitor("kept nowhere", true)).ok() &&
             MuteLaunchPreview(archive.bin.get(), true) == 0,
         "nor a branch that takes a mute, with sound or without");
+    // A sink that discards beside an archive is no render sink: it needs none of the three either.
+    Instance mixed(scratch / "preview-discard", {0, kCopy});
+    ArchiveRun plain = mixed.run.Functions();
+    plain.preview_channel = nullptr;
+    plain.preview = nullptr;
+    plain.open_preview = nullptr;
+    const absl::Status beside =
+        MakeLaunchArchiveSinks(mixed.sinks.size(), mixed.sinks.data(), mixed.bin.get(), 0, Launch(), plain);
+    Expect(
+        beside.message() != "The render sink was asked for without the run its preview opens from" &&
+            !HasLaunchPreview(mixed.bin.get()),
+        "a sink that discards beside an archive is no render sink: " + beside.ToString());
+    // Sinks that hold no archive have no preview, no channel and no branch to mute.
+    NvDsSinkBin unknown{};
+    Expect(
+        !HasLaunchPreview(&unknown) && !LaunchPreviewChannel(&unknown) && MuteLaunchPreview(&unknown, true) == 0,
+        "sinks that hold no archive have no preview");
   }
 }
 

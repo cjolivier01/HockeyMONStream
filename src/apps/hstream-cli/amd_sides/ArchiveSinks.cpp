@@ -99,7 +99,27 @@ class Sinks {
     {
       std::unique_lock<std::mutex> lock(mutex_);
       // No output opens from here until the flush is over; one that is being opened is waited for, as a
-      // pause waits for it: it has deadlines of its own.
+      // pause waits for it.
+      //
+      // What that wait lasts. An opening is one call of the launch's opener (ArchiveLaunch.cpp), made on
+      // the thread that brought the bin its picture, after the wait for a paused process is over (MayOpen).
+      // It waits for no picture, for no party and for nothing of the graph: the launcher's output is made
+      // in it (program::VaProgramBridge), whose own pipeline changes its state in the call that asks for
+      // it (program::VaProgramSink::Create; a change that does not complete in the call ends the output by
+      // name), with the window's display and the sound's device opened inside that change. So the wait
+      // here ends when those calls return, or when the bin goes down.
+      //
+      // Who could stand behind it. The caller holds the lock of the run's parties (RunSeek.h), which
+      // EndAtAParty(), Join() and Leave() take. None of them is asked while a seek begins. A seek begins
+      // on the application's worker (PipelineApplication::runtime_seek_recreation_worker, through the
+      // sources' steps). From before that worker starts (begin_pipeline_recreation in seek_runtime_impl)
+      // until its result is published (complete_runtime_seek_recreation, which joins it), the
+      // application's event timer reads no command (event_thread_func). So sink_type_admits_seek, the one
+      // caller of EndAtAParty(), is not asked: the application asks it where it takes a seek's command
+      // (seek_runtime_impl) and for a browser's session, which no AMD launch has. No instance's sinks are
+      // made (create_pipeline) and no stage ends, its teardown joining the worker first, so nothing joins
+      // or leaves from another thread; and the cameras' channels are published again by the worker itself,
+      // behind this step (seek_runtime_sources).
       seeking_ = true;
       changed_.wait(lock, [this] { return stopped_ || opening_ == 0; });
       if (stopped_ || failed_)

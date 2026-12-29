@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <charconv>
+#include <cstdlib>
 #include <fstream>
 #include <initializer_list>
 #include <iterator>
@@ -27,6 +28,7 @@
 #include "hstream/src/libs/stitching/GameConfig.h"
 #include "hstream/src/libs/stitching/TransactionState.h"
 #include "src/apps/hstream-cli/amd_sides/ProgramSize.h"
+#include "src/apps/hstream-cli/amd_sides/RecordingLaunch.h"
 
 namespace hm::application::amd {
 namespace {
@@ -208,12 +210,16 @@ std::optional<std::string> ProgramNotPlayedWhateverItsCalibration(const ProgramL
     const auto replay = hm::recording::ReadReplaySelection(launch.configuration.values);
     if (!replay.ok())
       return refused(replay.status());
-    if (replay->mode != hm::recording::ReplayMode::kOff)
-      return std::string("replaying a recording's detections or tracks");
+    // A replay of a recording is played, and a camera planned over it (RecordingLaunch.h): what is refused
+    // of either, and the launch as the launcher's admission is asked about it below, which for a launch
+    // that plans its camera is the launch without that key.
+    const RecordedLaunch recorded = AsRecordingsArePlayed(launch);
+    if (recorded.refused)
+      return *recorded.refused;
     // The launcher's admission, as the shared graph's launches are admitted: the one application's stages
     // are that graph's. What it refuses, no AMD program plays.
     if (const absl::Status admitted =
-            hm::program::ValidateAmdProgramAdmission(launch.configuration, true, true, true, true, true);
+            hm::program::ValidateAmdProgramAdmission(recorded.admitted, true, true, true, true, true);
         !admitted.ok())
       return "what the AMD launcher's admission refuses: " + std::string(admitted.message());
     // What the launcher's shared graph plays and the one application has not been shown to play yet: a
@@ -223,7 +229,7 @@ std::optional<std::string> ProgramNotPlayedWhateverItsCalibration(const ProgramL
     // a launch (unit 28), whose switches reach the cropper and the play tracker through the application's
     // own settings.
     if (const absl::Status played =
-            hm::program::ValidateAmdProgramAdmission(launch.configuration, true, false, true, false, false);
+            hm::program::ValidateAmdProgramAdmission(recorded.admitted, true, false, true, false, false);
         !played.ok())
       return "what the one application does not play yet: " + std::string(played.message());
     const auto unselected = hm::program::ProgramScoreboardUnselected(launch.configuration);
@@ -340,14 +346,8 @@ std::optional<std::string> SavedRotationLeftAuthorized(const ProgramLaunch& laun
 }
 
 bool PlaybackMayName(const std::string& path) {
-  bool inside = false, above = false;
-  for (const char* setting : kCalibrationSettings) {
-    inside = inside || IsOrBelow(path, setting);
-    above = above || IsOrBelow(setting, path);
-  }
-  if (!inside)
-    // A key that holds one of the calibration's settings below it names all of them.
-    return !above;
+  if (!hm::config::NamesCalibrationSetting(path))
+    return true;
   return std::any_of(std::begin(kOpenPlaybackSettings), std::end(kOpenPlaybackSettings), [&](const OpenSetting& open) {
     return IsOrBelow(path, open.key);
   });
@@ -476,6 +476,35 @@ std::optional<std::string> ProgramPreviewNotShown(const ProgramLaunch& launch) {
           return std::string("a render sink's ") + what + " by its own section (" + path + ")";
       }
     }
+  } catch (const std::exception& error) {
+    return std::string("a Program launch whose settings do not read: ") + error.what();
+  }
+  return std::nullopt;
+}
+
+std::optional<std::string> RecordingNotPlayedBesideAPreview(
+    const ProgramLaunch& launch,
+    const std::string& game_id,
+    bool into_archives) {
+  try {
+    const auto replay = hm::recording::ReadReplaySelection(launch.configuration.values);
+    if (!replay.ok())
+      return "a Program launch the AMD launcher refuses: " + std::string(replay.status().message());
+    if (replay->mode != hm::recording::ReplayMode::kOff)
+      return std::string("a preview beside a recording's replay (telemetry.reuse.mode with the render sink)");
+    // A managed run, as the publication reads its name: one that is empty is none.
+    const char* manifest = std::getenv("HSTREAM_JOB_MANIFEST");
+    if (manifest && *manifest)
+      return std::string(
+                 into_archives ? "a preview beside archives in a managed run"
+                               : "a preview in a managed run for the telemetry alone") +
+          " (HSTREAM_JOB_MANIFEST with the render sink)";
+    // What the launch records itself, by the AMD launcher's answer for the kind of launch it is.
+    const auto recording = LaunchersRecording(launch, game_id);
+    if (!recording.ok())
+      return "a Program launch the AMD launcher refuses: " + std::string(recording.status().message());
+    if (!recording->directory.empty())
+      return std::string("a preview beside a recording the launch makes (a telemetry directory with the render sink)");
   } catch (const std::exception& error) {
     return std::string("a Program launch whose settings do not read: ") + error.what();
   }

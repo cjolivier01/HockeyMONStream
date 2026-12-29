@@ -36,8 +36,10 @@
 // replacement, and what a pause of the pipeline pauses is not to be paused for that one.
 //
 // A party that cannot begin a seek has said why itself, where it says such things, and is left out from
-// then on: it is not asked at a later seek and is owed nothing. Begin() answers the first failure among the
-// parties the run does not go on without; a party the run goes on without changes no answer.
+// then on: it is not asked at a later seek and is owed nothing. Begin() answers the first failure, and the
+// seek does not begin without that party: the sources' side fails the seek on it (SeekSteps.h). An output
+// the run can go on without keeps such a failure to itself and answers that it began, as a Stitched or
+// camera preview of the AMD launcher's does (program/VaProgramBridge.h, BeginSeek).
 //
 // A party that joins while a seek is under way is not asked to begin it and is owed nothing: it holds
 // nothing of the old place, and its first picture is its own first. It is asked at the next seek. A party
@@ -65,10 +67,9 @@ namespace hm::application::amd {
 class RunSeek {
  public:
   struct Party {
-    // Whether the run goes on without the party where it cannot begin a seek.
-    bool spared = false;
     // Begins the seek for what the party has, under the number of the seek's flush. A status: it could
-    // not. A party that gives none has nothing to retire and begins every seek.
+    // not, and the seek does not begin. A party that gives none has nothing to retire and begins every
+    // seek.
     std::function<absl::Status(uint32_t sequence)> begin;
     // The flush of a seek the party began is over: nothing of the old place comes any more, and nothing
     // of the new one has come. A party that counts its pictures begins its count again here. One that
@@ -85,8 +86,8 @@ class RunSeek {
   void Leave(uint64_t party);
 
   // A seek begins, under the number its flush carries. Every party that has not failed is asked, in the
-  // order the parties joined and whatever another answered; the answer is the first failure among the
-  // parties the run does not go on without, or OK. What an earlier seek still owed is owed no more.
+  // order the parties joined and whatever another answered; the answer is the first failure, or OK. What
+  // an earlier seek still owed is owed no more.
   absl::Status Begin(uint32_t sequence);
   // The flush of the seek that began is over: each party that began it is told so, in the order the
   // parties joined, and is owed a first picture. Said again, or with no seek begun, it tells nobody and

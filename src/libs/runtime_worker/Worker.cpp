@@ -682,16 +682,17 @@ class Worker {
       const std::string name(entry->d_name);
       if (name == "." || name == "..")
         continue;
-      // Everything a stat holds is asked for, not the type and the size
-      // alone. On NFS the client first writes out what a task has written to
-      // the file, and the pass waits for that. The same wait is what puts
-      // those bytes on the file server once a pass, and a reader on another
-      // computer depends on it for a file its writer never synchronizes: a
-      // managed run's pipeline log, which the finalizer opens without
-      // O_DSYNC. Asked for the size alone, that log reached the other
-      // computer half a minute late.
-      struct stat info {};
-      if (::fstatat(::dirfd(stream), name.c_str(), &info, AT_SYMLINK_NOFOLLOW) != 0) {
+      // The type and the size alone are asked for: they are all the pass
+      // uses. Asked for a file's times as well, an NFS client first writes
+      // out what a task has written to the file and waits for all of it.
+      // About a file that a job wrote faster than the file server took it,
+      // 10 GiB from its file cache, one answer took over three minutes, to
+      // the end of the write, and no command is looked for meanwhile. So a
+      // pass writes nothing out, and nothing may rely on one to put a file
+      // on the file server: a log that another computer follows is
+      // synchronized by whoever opens it.
+      struct statx info {};
+      if (::statx(::dirfd(stream), name.c_str(), AT_SYMLINK_NOFOLLOW, STATX_TYPE | STATX_SIZE, &info) != 0) {
         if (errno == ENOENT)
           continue; // Native finalization and preview cleanup remove entries.
         if (errno == ESTALE) {
@@ -700,10 +701,13 @@ class Worker {
         }
         throw std::runtime_error("Cannot inspect workspace entry");
       }
-      if (S_ISREG(info.st_mode)) {
-        Require(info.st_size >= 0 && info.st_size <= max_bytes_ - walk_bytes_, "Workspace storage allowance exceeded");
-        walk_bytes_ += info.st_size;
-      } else if (S_ISDIR(info.st_mode)) {
+      Require(
+          (info.stx_mask & (STATX_TYPE | STATX_SIZE)) == (STATX_TYPE | STATX_SIZE), "Cannot inspect workspace entry");
+      if (S_ISREG(info.stx_mode)) {
+        const auto size = static_cast<int64_t>(info.stx_size);
+        Require(size >= 0 && size <= max_bytes_ - walk_bytes_, "Workspace storage allowance exceeded");
+        walk_bytes_ += size;
+      } else if (S_ISDIR(info.stx_mode)) {
         const int child = ::openat(::dirfd(stream), name.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
         if (child < 0 && errno == ENOENT)
           continue;
@@ -713,7 +717,7 @@ class Worker {
         }
         EnterDirectory(Fd(child), name);
       } else {
-        Require(S_ISLNK(info.st_mode), "Invalid workspace file type");
+        Require(S_ISLNK(info.stx_mode), "Invalid workspace file type");
       }
     } while (!walk_.empty() && Clock::now() < slice);
     return walk_.empty();

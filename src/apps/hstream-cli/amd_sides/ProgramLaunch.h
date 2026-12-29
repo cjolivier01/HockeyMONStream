@@ -176,18 +176,7 @@ std::optional<std::string> SavedRotationLeftAuthorized(const ProgramLaunch& laun
 // account's settings changes nothing for it.
 std::optional<std::string> LaunchNamesTheCalibration(const ProgramLaunch& launch);
 
-// The settings a stitching calibration is made from, as dotted paths: each names itself and every key
-// below it. What the configurator compares a launch with before it keeps a saved calibration, and what
-// holds the calibration's state.
-inline constexpr const char* kCalibrationSettings[] = {
-    "stitching",
-    "hstream_ui",
-    "game.videos",
-    "game.stitching",
-    "video_in.projection",
-    "video_in.rotate_degrees",
-    "pipeline.hmstitcher",
-};
+using hm::config::kCalibrationSettings;
 
 // One setting among them that a playback line's options and overlay may name: the key, with every key
 // below it, and why it is open.
@@ -294,5 +283,21 @@ std::optional<std::string> ProgramArchivesNotWritten(const ProgramLaunch& launch
 // source (`source-id`, `link-to-demux`), and are passed over: an AMD launch has one device
 // (runtime.amd.gpu_id), one source, and draws into the desktop's window or into none.
 std::optional<std::string> ProgramPreviewNotShown(const ProgramLaunch& launch);
+
+// Why the one application does not play what a resolved Program launch has to do with a recording beside a
+// preview, as the words of a refusal; nothing where the launch has nothing of that kind. `game_id` is the
+// line's and `into_archives` whether the line writes archives. Asked for a line that has the render sink,
+// after RecordingLaunchNotPlayed has said what the AMD launcher refuses of the same launch.
+//
+// What a launch asks of a recording is played by a line without the render sink (RecordingLaunch.h), and a
+// preview by a line that asks none of it: no launch has played the two together. Refused by name, each until
+// a unit plays it (unit 31e of the plan): a recording's replay, and with it a camera planned over one; a
+// managed run (`HSTREAM_JOB_MANIFEST`, where it names a manifest), for the telemetry alone or beside
+// archives; and a recording the launch makes itself, where the AMD launcher's resolver gives it a directory.
+// The AMD launcher plays each of them.
+std::optional<std::string> RecordingNotPlayedBesideAPreview(
+    const ProgramLaunch& launch,
+    const std::string& game_id,
+    bool into_archives);
 
 } // namespace hm::application::amd

@@ -16,6 +16,7 @@
 #include <gst/gst.h>
 #include <gst/video/video.h>
 
+#include <algorithm>
 #include <atomic>
 #include <condition_variable>
 #include <cstdlib>
@@ -599,10 +600,17 @@ void TestTheRoutes() {
   Expect(Selected(owner, "stitched", 14, &changed) == "activated: GPU preview branch activated", "shown once more");
   stitched.controls->ready = false;
   Expect(LookAtPreviewChannel(stitched.element) && records.Take().empty(), "its answer is owed");
-  stitched.controls->failure = absl::InternalError("the display\nwent away");
+  // An output that cannot say whether it is ready: the answer stays owed and nothing is said.
+  stitched.controls->cannot_say_ready = absl::UnavailableError("the window does not answer");
+  Expect(
+      LookAtPreviewChannel(stitched.element) && records.Take().empty(),
+      "an output that cannot say whether it is ready still owes its answer");
+  stitched.controls->cannot_say_ready = absl::OkStatus();
+  // A failure's text is said in one line, whichever way its lines end.
+  stitched.controls->failure = absl::InternalError("the display\r\nwent away");
   Expect(!LookAtPreviewChannel(stitched.element), "a failed channel owes nothing");
   Expect(
-      records.Take() == std::vector<std::string>{Failed("stitched", 14, "the display went away")},
+      records.Take() == std::vector<std::string>{Failed("stitched", 14, "the display  went away")},
       "the failure is said in one line, under the request the channel is shown under");
   Expect(!LookAtPreviewChannel(stitched.element) && records.Take().empty(), "and is said once");
   // An output that has failed refuses to be shown, as the launcher's does.
@@ -852,6 +860,12 @@ void TestTheCaptureAndTheRest() {
                 GST_VIDEO_INFO_FORMAT(&info) == GST_VIDEO_FORMAT_RGBA && GST_VIDEO_INFO_WIDTH(&info) == 2 &&
                 GST_VIDEO_INFO_HEIGHT(&info) == 1,
             "of the picture's format and size");
+        // A picture has no rate: its caps are a still's.
+        GstCaps* still = gst_caps_from_string("video/x-raw,format=RGBA,width=2,height=1,framerate=0/1");
+        Expect(
+            gst_sample_get_caps(sample) && gst_caps_is_equal(gst_sample_get_caps(sample), still),
+            "in the caps of a still picture");
+        gst_caps_unref(still);
         GstVideoFrame frame;
         const bool mapped = gst_video_frame_map(&frame, &info, gst_sample_get_buffer(sample), GST_MAP_READ);
         Expect(mapped, "which maps as a picture");
@@ -1204,6 +1218,32 @@ void TestASeek() {
       stitched.controls->Calls() == (std::vector<std::string>{"seek 18", "seek 19"}),
       "the output was asked under each seek's number: " + Joined(stitched.controls->Calls()));
   Expect(!place().ended(), "the stream's end has reached no channel whose sink has not said it");
+  // A Stitched or camera preview that has failed is not an output that cannot begin: the launcher's output
+  // keeps such a failure to itself and answers that it began (program/VaProgramBridge.h, BeginSeek). So
+  // the seek begins and the run goes on without that preview, as in the launcher; the channel, which is
+  // the one shown, says the failure once, under its request.
+  (void)LookAtPreviewChannel(stitched.element);
+  (void)records.Take();
+  stitched.controls->Clear();
+  stitched.controls->failure = absl::InternalError("its window is gone");
+  {
+    RunSeek run;
+    run.Join(place());
+    Expect(run.Begin(24).ok(), "a seek begins with a channel whose output has failed and keeps that to itself");
+  }
+  Expect(
+      stitched.controls->Calls() == std::vector<std::string>{"seek 24"},
+      "the output that has failed was asked to begin the seek: " + Joined(stitched.controls->Calls()));
+  Expect(!LookAtPreviewChannel(stitched.element), "a look at the channel, which is the one shown");
+  Expect(
+      records.Take() == std::vector<std::string>{Failed("stitched", 5, "its window is gone")},
+      "says the preview's failure once, under the request it is shown under");
+  Expect(!LookAtPreviewChannel(stitched.element) && records.Take().empty(), "and nothing more is owed for it");
+  // The place of an element that is no channel: it begins every seek, and no end has reached it.
+  GstElement* none = gst_element_factory_make("fakesink", nullptr);
+  const RunSeek::Party nobody =
+      PreviewChannelSeekParty(std::shared_ptr<GstElement>(GST_ELEMENT(gst_object_ref_sink(none)), gst_object_unref));
+  Expect(nobody.begin(20).ok() && !nobody.ended(), "an element that is no channel begins a seek and has had no end");
 }
 
 void Turn(GMainContext* context, int milliseconds) {
@@ -1291,6 +1331,22 @@ void TestTheWatch() {
         }),
         "is given by it");
     Expect(records.Take() == std::vector<std::string>{Ready("program", 6, "1192x670")}, "under its request");
+    // A seek owes the shown channel's answer again and tells the watch so: the timeout stands until the
+    // window has drawn the place the seek came to, and the answer is the watch's, under the request the
+    // channel is shown under.
+    program.controls->ready = false;
+    Expect(BeginPreviewChannelSeek(program.element, 31).ok(), "a seek begins at the channel that is shown");
+    Expect(watch.Standing(), "the watch stands again for the place a seek comes to");
+    program.controls->ready = true;
+    Expect(
+        Until([&] {
+          g_main_context_iteration(context, FALSE);
+          return !watch.Standing();
+        }),
+        "and goes once the window has drawn there");
+    Expect(
+        records.Take() == std::vector<std::string>{Ready("program", 6, "1192x670")},
+        "ready again behind the seek, said by the watch under the channel's request");
     // An element that is no channel is not watched.
     GstElement* other = gst_bin_new("other");
     watch.Add(other);
@@ -1311,6 +1367,59 @@ void TestTheWatch() {
     Expect(stitched.controls->readies == stitched_before, "a watch that is gone looks no more");
     owner.select_current("stitched", 8, {});
     Expect(stitched.controls->readies == stitched_before, "and its channel arms nothing");
+
+    // An answer that comes to be owed during a turn, at a channel the turn has looked at already: the
+    // timeout stands on for it, and a later turn gives it.
+    watch.Forget();
+    {
+      PreviewWatch late(context, 5);
+      late.Add(program.element);
+      Expect(!late.Standing(), "a channel that owes no answer does not arm the watch it is given to");
+      late.Add(stitched.element);
+      Expect(late.Standing(), "one that owes its answer does");
+      const auto programs = PreviewChannelRoute(program.element);
+      bool came = false;
+      {
+        std::lock_guard<std::mutex> lock(stitched.controls->mutex);
+        // While the turn asks Stitched's output, which it looks at after Program's, Program is selected; and
+        // Stitched gives its own answer in that look.
+        stitched.controls->when_asked_ready = [&] {
+          if (!std::exchange(came, true))
+            programs.prepare(9);
+        };
+        stitched.controls->ready = true;
+      }
+      Turn(context, 30);
+      {
+        std::lock_guard<std::mutex> lock(stitched.controls->mutex);
+        stitched.controls->when_asked_ready = nullptr;
+      }
+      Expect(came && late.Standing(), "the timeout stands on for an answer that came to be owed while it looked");
+      program.controls->ready = true;
+      Expect(
+          Until([&] {
+            g_main_context_iteration(context, FALSE);
+            return !late.Standing();
+          }),
+          "and goes once that answer is given");
+      const std::vector<std::string> said = records.Take();
+      Expect(!said.empty() && said.back() == Ready("program", 9, "1192x670"), "which a later turn gave");
+    }
+    // The timeout turns once in its period, and an answer that comes to be owed while it stands makes no
+    // second one: a watch of 50 ms looks a few times in 200.
+    {
+      PreviewWatch slow(context, 50);
+      slow.Add(program.element);
+      program.controls->ready = false;
+      const auto programs = PreviewChannelRoute(program.element);
+      programs.prepare(10);
+      programs.prepare(11);
+      Expect(slow.Standing(), "a slow watch stands for its channel");
+      const int before = program.controls->readies;
+      Turn(context, 200);
+      const int looks = program.controls->readies - before;
+      Expect(looks <= 5, "it looks once in its period, however often it was armed: " + std::to_string(looks));
+    }
     owner.forget_routes();
   }
   // Nothing of a watch is left on the context.
@@ -1625,11 +1734,15 @@ void TestAnEndAcrossASeek() {
     const char* name;
     // Whether the seek's flush begins before the sink says the end, and whether it ends after that.
     bool starts, stops;
+    // Whether the sink says the end before the seek begins, where the output begins the seek all the same:
+    // it had not read that end.
+    bool before = false;
   };
   for (const Row& row : {
            Row{"behind a seek's beginning", false, false},
            Row{"behind the start of the seek's flush", true, false},
            Row{"under the seek's flush, which then ends", true, true},
+           Row{"before a seek its output began", false, false, true},
        }) {
     Graph graph;
     graph.Play();
@@ -1642,14 +1755,18 @@ void TestAnEndAcrossASeek() {
       return;
     const RunSeek::Party place = PreviewChannelSeekParty(
         std::shared_ptr<GstElement>(GST_ELEMENT(gst_object_ref(graph.channel)), gst_object_unref));
+    const auto says = [&] { return gst_element_post_message(handoff, gst_message_new_eos(GST_OBJECT(handoff))); };
+    if (row.before) {
+      Expect(says(), "the sink says the stream's end before the seek, and hands none on");
+      Expect(place.ended(), "the stream's end has reached the channel: its sink has said it");
+    }
     Expect(BeginPreviewChannelSeek(graph.channel, 21).ok(), "the output begins a seek");
     // The flush's two events are sent to the source, which stops its own task for the start and starts it
     // again at the stop: pushed on its pad from this thread, they could meet that task on its way.
     if (row.starts)
       Expect(gst_element_send_event(graph.source, gst_event_new_flush_start()), "the seek's flush begins");
-    Expect(
-        gst_element_post_message(handoff, gst_message_new_eos(GST_OBJECT(handoff))),
-        "the sink says the stream's end, and hands none on");
+    if (!row.before)
+      Expect(says(), "the sink says the stream's end, and hands none on");
     Expect(!place.ended(), std::string("the stream's end has not reached the channel by an end said ") + row.name);
     if (row.stops)
       Expect(gst_element_send_event(graph.source, gst_event_new_flush_stop(TRUE)), "the flush ends");
@@ -1696,6 +1813,28 @@ void TestAnEndAcrossASeek() {
       "an end the sink says once the seek's flush is over is the output's to finish by: " +
           Joined(graph.controls->Calls()));
   Expect(graph.controls->finished && graph.controls->destroyed, "and it has finished and gone");
+
+  // An output that cannot begin a seek: no seek begins, so the channel awaits no flush of one at its entry,
+  // and the end its sink says from there is counted as any end: the output is let finish by it.
+  Graph refusing;
+  refusing.Play();
+  refusing.Push(2);
+  Expect(Until([&] { return refusing.controls->pictures == 2; }), "two pictures are taken");
+  refusing.controls->Clear();
+  refusing.controls->seek = absl::FailedPreconditionError("its timeline cannot start again");
+  const absl::Status refused = BeginPreviewChannelSeek(refusing.channel, 25);
+  Expect(
+      absl::IsFailedPrecondition(refused) && refused.message() == "its timeline cannot start again",
+      "an output that cannot begin a seek says why: " + refused.ToString());
+  const RunSeek::Party behind = PreviewChannelSeekParty(
+      std::shared_ptr<GstElement>(GST_ELEMENT(gst_object_ref(refusing.channel)), gst_object_unref));
+  refusing.End();
+  Expect(refusing.Message(GST_MESSAGE_EOS) == "eos", "the stream's end reaches the pipeline");
+  Expect(behind.ended(), "an end said behind a seek that the output could not begin has reached the channel");
+  gst_element_set_state(refusing.pipeline, GST_STATE_NULL);
+  Expect(
+      refusing.controls->Calls() == (std::vector<std::string>{"seek 25", "finish"}),
+      "and the output is let finish by it: " + Joined(refusing.controls->Calls()));
 }
 
 // What the routes do where no output stands yet, and what a channel that is shown from the start tells an
@@ -1834,6 +1973,7 @@ void TestAnOutputThatCannotBeOpened(bool none) {
   gst_element_set_state(graph.pipeline, GST_STATE_NULL);
   const auto drawn = PreviewChannelDrawn(graph.channel);
   Expect(drawn && drawn->pictures == 0 && drawn->cleared == 0, "it drew nothing");
+  Expect(!PreviewChannelSize(graph.channel), "and it has no preview's size: what stands in its place is given nothing");
   Expect(Until([&] { return graph.freed == graph.pushed; }), "every picture it took was let go of");
   owner.forget_routes();
 }
@@ -2509,6 +2649,66 @@ void TestAStandInThatCannotBeMade() {
   Expect(Until([&] { return graph.freed == graph.pushed; }), "every picture was let go of");
 }
 
+// An output that cannot say what its window drew when its element goes down: the channel keeps nothing of it.
+void TestAnOutputThatCannotSayWhatItDrew() {
+  Graph graph;
+  graph.Play();
+  graph.Push();
+  Expect(Until([&] { return graph.controls->pictures == 1; }), "a picture is taken");
+  {
+    std::lock_guard<std::mutex> lock(graph.controls->mutex);
+    graph.controls->cannot_say_drawn = absl::UnavailableError("the window is gone");
+  }
+  gst_element_set_state(graph.pipeline, GST_STATE_NULL);
+  Expect(!PreviewChannelDrawn(graph.channel), "nothing is kept of what an output could not say it drew");
+}
+
+// Program's channel goes down before its lender takes the output back, as the sinks' bin lets go of its
+// outputs after its children have gone down: what the output's window drew is kept all the same.
+void TestALentOutputTakenBackAfterItsElementWentDown() {
+  Records records;
+  Lent program(kProgram, &records);
+  program.Open();
+  program.controls->drawn.pictures = 7;
+  GstElement* pipeline = gst_pipeline_new("lent");
+  gst_bin_add(GST_BIN(pipeline), program.element);
+  Expect(
+      gst_element_set_state(pipeline, GST_STATE_PLAYING) != GST_STATE_CHANGE_FAILURE,
+      "Program's channel plays in a pipeline");
+  gst_element_set_state(pipeline, GST_STATE_NULL);
+  TakeBackPreviewOutput(program.element, program.output.get(), true);
+  program.output.reset();
+  const auto drawn = PreviewChannelDrawn(program.element);
+  Expect(
+      drawn && drawn->pictures == 7,
+      "what a lent output drew is kept where its element went down before the output was taken back");
+  gst_object_unref(pipeline);
+}
+
+// A look at a channel whose element has gone down, as the application's watch goes on looking until it
+// forgets its channels: nothing is owed, and the output, which went with the element, is asked nothing.
+void TestALookAfterTheElementWentDown() {
+  Graph graph;
+  ShowPreviewChannelFromTheStart(graph.channel, 1);
+  graph.Play();
+  graph.Push();
+  Expect(Until([&] { return graph.controls->pictures == 1; }), "a picture is taken");
+  gst_element_set_state(graph.pipeline, GST_STATE_NULL);
+  int asked = 0;
+  bool gone = false;
+  {
+    std::lock_guard<std::mutex> lock(graph.controls->mutex);
+    asked = graph.controls->readies + graph.controls->failures_asked;
+    gone = graph.controls->destroyed;
+  }
+  Expect(gone, "the output went with its element");
+  Expect(!LookAtPreviewChannel(graph.channel), "a channel that has gone down owes nothing");
+  std::lock_guard<std::mutex> lock(graph.controls->mutex);
+  Expect(
+      graph.controls->readies + graph.controls->failures_asked == asked,
+      "and its output, which is gone, is asked nothing");
+}
+
 // What GLib's print function was given while a test listened.
 std::string printed;
 
@@ -2702,6 +2902,77 @@ void TestGoingDownDuringAnOpening() {
   Expect(destroyed, "and it is gone when the element is down");
 }
 
+// A seek that begins before a channel has an output (unit 29), which is before its first picture. Until
+// the seek's flush is over at the channel's entry no output opens: a picture that comes there is the old
+// place's, and the flush takes it back. An output it opened would have begun no seek and would take that
+// picture as its timeline's first. The first picture behind the flush opens the output as any first. An
+// opening that is under way when the seek begins is waited for, and the output that opened begins the
+// seek.
+void TestASeekBeforeTheFirstPicture() {
+  // How many seeks the graph's output was asked to begin.
+  const auto began = [](Graph& graph) {
+    int seeks = 0;
+    for (const std::string& call : graph.controls->Calls())
+      seeks += call.rfind("seek ", 0) == 0;
+    return seeks;
+  };
+  {
+    Graph graph;
+    graph.CountAtTheEnd();
+    graph.Play();
+    Expect(BeginPreviewChannelSeek(graph.channel, 51).ok(), "a seek begins at a channel that has no output");
+    graph.Push();
+    Expect(
+        Until([&] { return graph.at_the_end == 1; }),
+        "a picture of the old place comes to the channel behind the seek's beginning");
+    Expect(graph.opened == 0, "and opens no output: the seek's flush is not over");
+    Expect(graph.Flush(), "the seek's flush passes, and takes the picture back");
+    Expect(graph.opened == 0, "no output was opened under the flush");
+    graph.Push();
+    Expect(Until([&] { return graph.controls->pictures == 1; }), "the first picture behind the flush is taken");
+    Expect(graph.opened == 1, "by the output it opened, as a run's first picture opens one");
+    Expect(began(graph) == 0, "an output that opened behind the flush has no seek to begin");
+    // The next seek finds the output and asks it.
+    Expect(BeginPreviewChannelSeek(graph.channel, 52).ok(), "the next seek begins");
+    Expect(began(graph) == 1, "at the output that stands");
+  }
+  {
+    Graph graph;
+    std::mutex gate;
+    std::condition_variable released;
+    bool open = false;
+    std::atomic<bool> at_the_opening{false};
+    graph.opening = [&] {
+      at_the_opening = true;
+      std::unique_lock<std::mutex> lock(gate);
+      released.wait(lock, [&] { return open; });
+    };
+    graph.Play();
+    graph.Push();
+    Expect(Until([&] { return at_the_opening.load(); }), "the first picture's opening is under way");
+    std::atomic<bool> answered{false};
+    absl::Status status;
+    std::thread seek([&] {
+      status = BeginPreviewChannelSeek(graph.channel, 53);
+      answered = true;
+    });
+    g_usleep(300 * G_TIME_SPAN_MILLISECOND);
+    Expect(!answered, "a seek waits for an opening that is under way");
+    Expect(began(graph) == 0, "and has asked nothing of an output that does not stand yet");
+    {
+      std::lock_guard<std::mutex> lock(gate);
+      open = true;
+    }
+    released.notify_all();
+    seek.join();
+    Expect(status.ok(), "the seek begins once the output stands: " + status.ToString());
+    const std::vector<std::string> calls = graph.controls->Calls();
+    Expect(
+        std::find(calls.begin(), calls.end(), "seek 53") != calls.end(),
+        "and the output that opened begins it: " + Joined(calls));
+  }
+}
+
 // The end of a stream that another child than the sink says is not the end the sink hands its reader: an
 // element that goes down after it gives its output up.
 void TestAnEndOfAnotherChild() {
@@ -2891,6 +3162,15 @@ void TestWhatIsNoChannel() {
       absl::IsInvalidArgument(captured.status()) &&
           captured.status().message() == "A presented picture was asked of an element that is no preview channel",
       "nor has it a picture: " + captured.status().ToString());
+  const absl::Status muted = MutePreviewChannel(other, true);
+  Expect(
+      absl::IsInvalidArgument(muted) && muted.message() == "A mute was asked of an element that is no preview channel",
+      "nor a sound to mute: " + muted.ToString());
+  const auto window = SetPreviewChannelWindow(other, 7);
+  Expect(
+      absl::IsInvalidArgument(window.status()) &&
+          window.status().message() == "A window was given to an element that is no preview channel",
+      "nor does it take a window: " + window.status().ToString());
   Expect(HoldPreviewChannelPicture(other, 1) == GST_CLOCK_TIME_NONE, "nor does it hold one");
   gst_object_unref(other);
 }
@@ -2942,6 +3222,10 @@ int main(int argc, char** argv) {
   // GObject says a property's number that a class does not take as a warning: none is expected either.
   g_log_set_handler(
       "GLib-GObject", static_cast<GLogLevelFlags>(G_LOG_LEVEL_CRITICAL | G_LOG_LEVEL_WARNING), CountRefused, nullptr);
+  // What is said under no domain is the sides' own, a property's number its class does not take among it,
+  // and the launcher's sink's: none is expected.
+  g_log_set_handler(
+      nullptr, static_cast<GLogLevelFlags>(G_LOG_LEVEL_CRITICAL | G_LOG_LEVEL_WARNING), CountRefused, nullptr);
   TestTheClass();
   TestTheRoutes();
   TestTheLayers();
@@ -2953,6 +3237,7 @@ int main(int argc, char** argv) {
   TestGoingDownWithItsEndOnTheWay();
   TestAFlushAfterTheEnd();
   TestAnEndAcrossASeek();
+  TestASeekBeforeTheFirstPicture();
   TestBeforeAnOutputIsOpen();
   TestGoingDownBeforeAPicture();
   TestAnOutputThatCannotBeOpened(false);
@@ -2971,6 +3256,9 @@ int main(int argc, char** argv) {
   TestTheFramesOfABatch();
   TestWhatIsNoChannel();
   TestAPictureThatLacksOneThing();
+  TestAnOutputThatCannotSayWhatItDrew();
+  TestALentOutputTakenBackAfterItsElementWentDown();
+  TestALookAfterTheElementWentDown();
   TestAStandInThatCannotBeMade();
   Expect(refused == 0, "no call of GLib's or GStreamer's was refused: " + std::to_string(refused.load()));
   std::cout << checks << " checks, " << failures << " failed" << std::endl;
