@@ -48,14 +48,47 @@ struct Instance {
 std::mutex instances_mutex;
 std::map<const NvDsSinkBin*, std::shared_ptr<Instance>> instances;
 
-// A launch that is turned down leaves nothing: a file this call made goes again, one it found stays. The
-// files close where the caller lets go of them.
-void Undo(const std::map<guint, Waiting>& opened) {
-  for (const auto& [place, archive] : opened)
-    if (archive.file.created()) {
-      std::error_code ignored;
-      std::filesystem::remove(archive.file.path(), ignored);
-    }
+// A launch that fails in a builder after its sinks never destroys them: the application's cleanup of a
+// pipeline is in place only once its main loop is made, so where create_pipeline fails it ends with the
+// pipeline as it stands, and destroy_sink_bin is not asked. What waits then is forgotten as the process
+// ends: a file the launch made that no output took goes, and nothing else. That is main's return, on the
+// application's main thread, of a pipeline that never played: no output has a file then, and nothing
+// writes. A process that ends without its exit handlers (a kill, an abort, _exit) leaves the empty file,
+// which the next launch takes. Defined behind the two it uses, so that it goes before them.
+struct AtTheProcessEnd {
+  ~AtTheProcessEnd() {
+    ForgetLaunchArchiveSinks();
+  }
+} at_the_process_end;
+
+// A file this launch made goes again where no output wrote into it, and one it found stays: a managed
+// run's reserved file is the application's.
+void Remove(const std::filesystem::path& made) {
+  std::error_code ignored;
+  std::filesystem::remove(made, ignored);
+}
+
+// The archives no output took: a launch that is turned down, or that ends before its first picture, leaves
+// no empty file of its own. The files close where the caller lets go of them.
+void Undo(const std::map<guint, Waiting>& unopened) {
+  for (const auto& [place, archive] : unopened)
+    if (archive.file.created())
+      Remove(archive.file.path());
+}
+
+// An output that could not be opened took its file with it, and has closed it: `made` is the path of one
+// this launch made, which goes again.
+absl::StatusOr<std::unique_ptr<ArchiveOutput>> Opened(
+    absl::StatusOr<std::unique_ptr<ArchiveOutput>> output,
+    const std::optional<std::filesystem::path>& made) {
+  if (!output.ok() && made)
+    Remove(*made);
+  return output;
+}
+
+// The path of a file this launch made; nothing for one it found.
+std::optional<std::filesystem::path> Made(const ArchiveFile& file) {
+  return file.created() ? std::optional<std::filesystem::path>(file.path()) : std::nullopt;
 }
 
 // The recorded track the instance's archives carry: the camera's chapters, and where its track stands at
@@ -100,16 +133,10 @@ absl::StatusOr<Opening> Begin(Instance& instance, guint place) {
   const ArchiveClock clock{
       instance.launch.program.rate_n, instance.launch.program.rate_d, first->cameras[0].colorimetry, first->time};
   std::optional<AudioRoute> route;
-  std::optional<Waiting> archive;
   {
     std::lock_guard<std::mutex> lock(instance.mutex);
     route = instance.route;
-    auto waited = instance.waiting.extract(place);
-    if (!waited.empty())
-      archive.emplace(std::move(waited.mapped()));
   }
-  if (!archive)
-    return absl::InternalError("No archive waits for the sink at place " + std::to_string(place));
   std::optional<ArchiveSound> sound;
   if (route) {
     auto track = Sound(instance, *route);
@@ -117,7 +144,13 @@ absl::StatusOr<Opening> Begin(Instance& instance, guint place) {
       return track.status();
     sound = std::move(*track);
   }
-  return Opening{clock, std::move(sound), std::move(*archive)};
+  // The archive leaves last, when nothing above can turn its opening down any more: one that stays waits
+  // on with its file, for the sinks' end.
+  std::lock_guard<std::mutex> lock(instance.mutex);
+  auto waited = instance.waiting.extract(place);
+  if (waited.empty())
+    return absl::InternalError("No archive waits for the sink at place " + std::to_string(place));
+  return Opening{clock, std::move(sound), std::move(waited.mapped())};
 }
 
 // The output of the Program archive at `place`, at the run's first picture.
@@ -129,14 +162,17 @@ absl::StatusOr<std::unique_ptr<ArchiveOutput>> Open(
   auto opening = Begin(instance, place);
   if (!opening.ok())
     return opening.status();
-  return instance.run.open_program(
-      opening->archive.settings,
-      std::move(opening->archive.file),
-      instance.launch.device,
-      opening->clock,
-      opening->sound,
-      handoff,
-      std::move(taken));
+  const auto made = Made(opening->archive.file);
+  return Opened(
+      instance.run.open_program(
+          opening->archive.settings,
+          std::move(opening->archive.file),
+          instance.launch.device,
+          opening->clock,
+          opening->sound,
+          handoff,
+          std::move(taken)),
+      made);
 }
 
 // The output of the stitched archive at `place`, at the run's first panorama, whose caps `caps` are.
@@ -170,18 +206,25 @@ absl::StatusOr<std::unique_ptr<ArchiveOutput>> OpenStitched(
       panorama.width, panorama.height, instance.launch.program.rate_n, instance.launch.program.rate_d};
   const auto settings =
       ResolveArchiveSettings(sink, source, instance.launch.encoders, instance.launch.default_keyframe_interval);
-  if (!settings.ok())
+  if (!settings.ok()) {
+    // No output is asked for: the archive waits on with its file, for the sinks' end.
+    std::lock_guard<std::mutex> lock(instance.mutex);
+    instance.waiting.emplace(place, std::move(opening->archive));
     return settings.status();
+  }
   g_print("%s\n", ArchiveRecord(*settings).c_str());
-  return instance.run.open_stitched(
-      *settings,
-      std::move(opening->archive.file),
-      instance.launch.device,
-      opening->clock,
-      opening->sound,
-      {panorama.width, panorama.height},
-      instance.launch.pending_events,
-      std::move(taken));
+  const auto made = Made(opening->archive.file);
+  return Opened(
+      instance.run.open_stitched(
+          *settings,
+          std::move(opening->archive.file),
+          instance.launch.device,
+          opening->clock,
+          opening->sound,
+          {panorama.width, panorama.height},
+          instance.launch.pending_events,
+          std::move(taken)),
+      made);
 }
 } // namespace
 
@@ -358,11 +401,12 @@ void ForgetLaunchArchiveSinks() {
   for (auto& [sinks, instance] : forgotten) {
     // The instance leaves the process's pause, and its sinks' element goes with the party's reference.
     RunPause::OfTheRun().Leave(instance->party);
-    // Closed as they are, where this map goes: a run that ended before its first picture wrote nothing
-    // into them.
+    // No output took these: a run that ended before its first picture wrote nothing into them. One the
+    // launch made goes again, and each is closed where this map goes.
     std::map<guint, Waiting> waiting;
     std::lock_guard<std::mutex> lock(instance->mutex);
     waiting.swap(instance->waiting);
+    Undo(waiting);
   }
 }
 

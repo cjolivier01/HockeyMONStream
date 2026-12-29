@@ -35,6 +35,15 @@
 // first: the archive is ten-bit HEVC, and an eight-bit panorama would be encoded without the precision its
 // stream claims (the AMD launcher's rule).
 // When the sinks are destroyed (destroy_sink_bin) what was kept is forgotten.
+//
+// A file the launch made that no output took goes again: where the sinks' own refusals turn the launch
+// down, where the sinks are forgotten before an output took it (a stop or an error before the first
+// picture), where the process ends with its sinks never destroyed (a launch that a later builder turns
+// down: the application then ends with its pipeline as it stands), and where its output cannot be opened.
+// A file the launch found, as a managed run's reserved file, is never removed. A file an output took stays
+// as that output left it: whole, or as far as it was written where the run is stopped. A process that
+// ends without its exit handlers (a kill, an abort, _exit) leaves the empty file a launch made, and the
+// next launch takes it.
 // docs/gpu-backend-one-application-plan.md, unit 26.
 namespace hm::application::amd {
 
@@ -123,8 +132,9 @@ bool HasLaunchArchiveSinks(const NvDsSinkBin* sinks);
 // AudioRoute.h refuses, a second block for the instance, and bounds that cannot be read.
 absl::Status RouteLaunchAudio(const NvDsHmAudioConfig& block, const NvDsSinkBin* sinks);
 
-// The sinks are destroyed: every instance is forgotten. A file no output took is closed as it is. The
-// outputs themselves are the bins' and go with them.
+// The sinks are destroyed: every instance is forgotten. A file no output took is closed, and removed where
+// this launch made it. The outputs themselves are the bins' and go with them. A process that ends with
+// instances it never forgot forgets them as it ends.
 void ForgetLaunchArchiveSinks();
 
 } // namespace hm::application::amd
