@@ -36,8 +36,8 @@ std::vector<int> AllowedCpus();
 
 // Those of `cpus` as `directory` describes them, which is /sys/devices/system/cpu on a host. A core is what
 // topology/thread_siblings_list says, never topology/core_id: boards exist where several cores of one package
-// share a core id. A cache domain is the shared_cpu_list of the data cache with the highest level. No places
-// where a CPU's core cannot be read.
+// share a core id. A cache domain is the shared_cpu_list of the data cache with the highest level, among
+// cache/index0 to index31. No places where the core of one of the CPUs cannot be read.
 CpuTopology ReadCpuTopology(const std::filesystem::path& directory, const std::vector<int>& cpus);
 
 struct ReaderCpus {

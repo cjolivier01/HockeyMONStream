@@ -64,6 +64,26 @@ char DigitOf(int token) {
   return static_cast<char>('0' + (token - kFirstDigitToken));
 }
 
+// A picture of 128 x 32 as three planes: red, green, blue, each row by row from the top.
+void ScalePlanes(const uint8_t* rows, ptrdiff_t row_bytes, float* planes) {
+  static const std::array<float, 256> scaled = [] {
+    std::array<float, 256> table{};
+    for (int byte = 0; byte < 256; ++byte)
+      table[byte] = ReaderScale(static_cast<uint8_t>(byte));
+    return table;
+  }();
+  const size_t plane = static_cast<size_t>(kReaderHeight) * kReaderWidth;
+  for (int y = 0; y < kReaderHeight; ++y) {
+    const uint8_t* row = rows + y * row_bytes;
+    float* written = planes + static_cast<size_t>(y) * kReaderWidth;
+    for (int x = 0; x < kReaderWidth; ++x) {
+      written[x] = scaled[row[x * 3]];
+      written[plane + x] = scaled[row[x * 3 + 1]];
+      written[2 * plane + x] = scaled[row[x * 3 + 2]];
+    }
+  }
+}
+
 class SessionReader final : public NumberReader {
  public:
   SessionReader(std::unique_ptr<hm::onnx::Session> session, int batch)
@@ -90,9 +110,9 @@ class SessionReader final : public NumberReader {
         return absl::CancelledError("The number reader was stopped");
       const size_t count = std::min(batch_, crops.size() - first);
       for (size_t index = 0; index < count; ++index) {
+        // A crop that passed the look above resizes to 128 x 32.
         const RgbCrop resized = ResizeForReader(crops[first + index].view());
-        if (!ScaleForReader(resized.view(), input.data() + index * kInputValues))
-          return absl::InternalError("A crop did not resize to the number reader's input");
+        ScalePlanes(resized.rgb.data(), static_cast<ptrdiff_t>(kReaderWidth) * 3, input.data() + index * kInputValues);
       }
       auto outputs = session_->RunFloat(
           kInputName,
@@ -143,8 +163,9 @@ std::optional<RgbCrop> CutRectangle(const RgbView& picture, const PixelRect& rec
     return std::nullopt;
   const int64_t width = static_cast<int64_t>(rectangle.right) - rectangle.left;
   const int64_t height = static_cast<int64_t>(rectangle.bottom) - rectangle.top;
-  if (width < 1 || height < 1 || width > kMaximumReaderCropSide || height > kMaximumReaderCropSide)
+  if (width > kMaximumReaderCropSide || height > kMaximumReaderCropSide)
     return std::nullopt;
+  // The part inside the picture. A rectangle without pixels has none either.
   const int left = std::max(rectangle.left, 0);
   const int top = std::max(rectangle.top, 0);
   const int right = std::min(rectangle.right, picture.width);
@@ -266,31 +287,13 @@ bool VerticalPassFirst(int width, int height) {
 }
 
 RgbCrop ResizeForReader(const RgbView& picture) {
-  if (!HasPixels(picture) || picture.width > kMaximumReaderCropSide || picture.height > kMaximumReaderCropSide)
+  if (picture.width > kMaximumReaderCropSide || picture.height > kMaximumReaderCropSide)
     return {};
-  const bool wide = picture.width != kReaderWidth;
-  const bool high = picture.height != kReaderHeight;
-  if (wide && high) {
-    if (VerticalPassFirst(picture.width, picture.height))
-      return ResampleHorizontal(ResampleVertical(picture, kReaderHeight).view(), kReaderWidth);
-    return ResampleVertical(ResampleHorizontal(picture, kReaderWidth).view(), kReaderHeight);
-  }
-  if (wide)
-    return ResampleHorizontal(picture, kReaderWidth);
-  if (high)
-    return ResampleVertical(picture, kReaderHeight);
-  RgbCrop same;
-  same.width = kReaderWidth;
-  same.height = kReaderHeight;
-  same.rgb.resize(static_cast<size_t>(kReaderWidth) * kReaderHeight * 3);
-  const ptrdiff_t row_bytes = RowBytes(picture);
-  for (int y = 0; y < kReaderHeight; ++y) {
-    std::memcpy(
-        same.rgb.data() + static_cast<size_t>(y) * kReaderWidth * 3,
-        picture.data + y * row_bytes,
-        static_cast<size_t>(kReaderWidth) * 3);
-  }
-  return same;
+  // A pass along an axis that already has its size gives back the bytes it was given, so both passes always
+  // run and only their order is chosen.
+  if (VerticalPassFirst(picture.width, picture.height))
+    return ResampleHorizontal(ResampleVertical(picture, kReaderHeight).view(), kReaderWidth);
+  return ResampleVertical(ResampleHorizontal(picture, kReaderWidth).view(), kReaderHeight);
 }
 
 float ReaderScale(uint8_t byte) {
@@ -301,23 +304,7 @@ float ReaderScale(uint8_t byte) {
 bool ScaleForReader(const RgbView& resized, float* planes) {
   if (resized.data == nullptr || resized.width != kReaderWidth || resized.height != kReaderHeight)
     return false;
-  static const std::array<float, 256> scaled = [] {
-    std::array<float, 256> table{};
-    for (int byte = 0; byte < 256; ++byte)
-      table[byte] = ReaderScale(static_cast<uint8_t>(byte));
-    return table;
-  }();
-  const ptrdiff_t row_bytes = RowBytes(resized);
-  const size_t plane = static_cast<size_t>(kReaderHeight) * kReaderWidth;
-  for (int y = 0; y < kReaderHeight; ++y) {
-    const uint8_t* row = resized.data + y * row_bytes;
-    float* written = planes + static_cast<size_t>(y) * kReaderWidth;
-    for (int x = 0; x < kReaderWidth; ++x) {
-      written[x] = scaled[row[x * 3]];
-      written[plane + x] = scaled[row[x * 3 + 1]];
-      written[2 * plane + x] = scaled[row[x * 3 + 2]];
-    }
-  }
+  ScalePlanes(resized.data, RowBytes(resized), planes);
   return true;
 }
 
@@ -366,8 +353,6 @@ const ReaderModelSource& ReleasedReaderModel() {
 }
 
 absl::StatusOr<ReaderModel> LocateReaderModel(const ReaderModelSource& source, const std::function<bool()>& cancelled) {
-  if (cancelled && cancelled())
-    return absl::CancelledError("The number reader was stopped");
   ReaderModel model;
   const char* named = source.override_variable.empty() ? nullptr : std::getenv(source.override_variable.c_str());
   if (named != nullptr && *named != '\0') {
@@ -388,12 +373,14 @@ absl::StatusOr<ReaderModel> LocateReaderModel(const ReaderModelSource& source, c
       return verified.status();
     model.path = verified->target;
   }
+  // Whichever file it is, its hash is of the bytes as they are just before they are loaded.
   const auto digest = hm::assets::AssetManager::Sha256(model.path, cancelled);
   if (!digest.ok()) {
-    if (!model.overridden || absl::IsCancelled(digest.status()))
-      return digest.status();
-    return absl::Status(
-        digest.status().code(), source.override_variable + " names a file that cannot be read: " + model.path.string());
+    if (model.overridden && absl::IsNotFound(digest.status())) {
+      return absl::NotFoundError(
+          source.override_variable + " names a file that cannot be read: " + model.path.string());
+    }
+    return digest.status();
   }
   model.sha256 = *digest;
   if (!model.overridden && model.sha256 != source.sha256)

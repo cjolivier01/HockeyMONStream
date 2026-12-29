@@ -66,6 +66,11 @@ RgbCrop Picture(int width, int height, std::vector<uint8_t> rgb) {
   return picture;
 }
 
+// A crop that is none: no size and no bytes.
+bool Nothing(const RgbCrop& crop) {
+  return crop.width == 0 && crop.height == 0 && crop.rgb.empty();
+}
+
 uint64_t HashOf(const RgbCrop& picture) {
   return Fnv1a64(picture.rgb.data(), picture.rgb.size());
 }
@@ -198,6 +203,10 @@ void Cuts() {
     Check(!CutRectangle(picture.view(), {3, 5, 6, 2}), rows + ": nothing of a rectangle from bottom to top");
   }
   const Numbered picture = MakeNumbered(9, 6, 0);
+  // A stride of zero says that the rows touch.
+  const auto unstrided = CutRectangle({picture.bytes.data(), 9, 6, 0}, {-1, 1, 7, 5});
+  const auto strided = CutRectangle(picture.view(), {-1, 1, 7, 5});
+  Check(unstrided && strided && unstrided->rgb == strided->rgb, "a stride of zero is three bytes a pixel");
   const auto widest = CutRectangle(picture.view(), {0, 0, kMaximumReaderCropSide, 1});
   Check(widest && widest->width == kMaximumReaderCropSide && widest->height == 1, "the widest rectangle is cut");
   const auto highest = CutRectangle(picture.view(), {0, 0, 1, kMaximumReaderCropSide});
@@ -342,16 +351,46 @@ void Resize() {
   Check(ResampleHorizontal(spare.view(), 20).rgb == ResampleHorizontal(tight.view(), 20).rgb, "nor by a pass across");
   Check(ResampleVertical(spare.view(), 20).rgb == ResampleVertical(tight.view(), 20).rgb, "nor by a pass down");
 
-  Check(ResizeForReader({nullptr, 4, 4, 0}).rgb.empty(), "a picture without bytes resizes to nothing");
-  Check(ResizeForReader({tight.bytes.data(), 0, 4, 0}).rgb.empty(), "a picture without width resizes to nothing");
-  Check(ResizeForReader({tight.bytes.data(), 4, 0, 0}).rgb.empty(), "a picture without height resizes to nothing");
-  Check(ResizeForReader({tight.bytes.data(), kMaximumReaderCropSide + 1, 1, 0}).rgb.empty(), "nor one too wide");
-  Check(ResizeForReader({tight.bytes.data(), 1, kMaximumReaderCropSide + 1, 0}).rgb.empty(), "nor one too high");
+  // A stride of zero says that the rows touch.
+  const RgbView unstrided{tight.bytes.data(), 53, 41, 0};
+  Check(ResizeForReader(unstrided).rgb == ResizeForReader(tight.view()).rgb, "a stride of zero resizes the same");
+  Check(ResampleHorizontal(unstrided, 20).rgb == ResampleHorizontal(tight.view(), 20).rgb, "across too");
+  Check(ResampleVertical(unstrided, 20).rgb == ResampleVertical(tight.view(), 20).rgb, "and down");
+  const Numbered sized_tight = MakeNumbered(kReaderWidth, kReaderHeight, 0);
   Check(
-      ResampleHorizontal(tight.view(), 0).rgb.empty() && ResampleVertical(tight.view(), 0).rgb.empty(),
+      ResizeForReader({sized_tight.bytes.data(), kReaderWidth, kReaderHeight, 0}).rgb == sized_tight.bytes,
+      "and a picture of 128 x 32 is copied");
+
+  for (const auto& [width, height] : std::vector<std::array<int, 2>>{{0, 4}, {4, 0}, {-4, 4}, {4, -4}}) {
+    const RgbView nothing{tight.bytes.data(), width, height, 0};
+    const std::string name = "a picture of " + std::to_string(width) + " x " + std::to_string(height);
+    Check(Nothing(ResampleHorizontal(nothing, 8)), name + " has nothing to pass across");
+    Check(Nothing(ResampleVertical(nothing, 8)), name + " has nothing to pass down");
+    Check(Nothing(ResizeForReader(nothing)), name + " resizes to nothing");
+  }
+  Check(
+      Nothing(ResampleHorizontal(tight.view(), -2)) && Nothing(ResampleVertical(tight.view(), -2)),
+      "a pass to a size below zero gives nothing");
+  Check(
+      ResampleCoefficients(-8, 3).first.empty() && ResampleCoefficients(8, -3).first.empty() &&
+          ResampleCoefficients(8, -3).taps.empty(),
+      "an axis of a size below zero has no coefficients");
+  const ResampleAxis one = ResampleCoefficients(1, 1);
+  Check(
+      one.first == std::vector<int32_t>{0} && one.count == std::vector<int32_t>{1} &&
+          one.taps == std::vector<int32_t>{1 << 22},
+      "one position from one is that one, whole");
+  Check(Nothing(ResizeForReader({nullptr, 4, 4, 0})), "a picture without bytes resizes to nothing");
+  Check(Nothing(ResizeForReader({nullptr, kReaderWidth, kReaderHeight, 0})), "also one that needs no resize");
+  Check(Nothing(ResizeForReader({tight.bytes.data(), 0, 4, 0})), "a picture without width resizes to nothing");
+  Check(Nothing(ResizeForReader({tight.bytes.data(), 4, 0, 0})), "a picture without height resizes to nothing");
+  Check(Nothing(ResizeForReader({tight.bytes.data(), kMaximumReaderCropSide + 1, 1, 0})), "nor one too wide");
+  Check(Nothing(ResizeForReader({tight.bytes.data(), 1, kMaximumReaderCropSide + 1, 0})), "nor one too high");
+  Check(
+      Nothing(ResampleHorizontal(tight.view(), 0)) && Nothing(ResampleVertical(tight.view(), 0)),
       "a pass to no size gives nothing");
   Check(
-      ResampleHorizontal({nullptr, 4, 4, 0}, 8).rgb.empty() && ResampleVertical({nullptr, 4, 4, 0}, 8).rgb.empty(),
+      Nothing(ResampleHorizontal({nullptr, 4, 4, 0}, 8)) && Nothing(ResampleVertical({nullptr, 4, 4, 0}, 8)),
       "a pass over no bytes gives nothing");
   Check(
       ResampleCoefficients(0, 8).first.empty() && ResampleCoefficients(8, 0).first.empty(),
@@ -445,6 +484,14 @@ void Scaling() {
     Check(placed, "planes of red, green and blue, each row by row from the top");
     Check(planes.back() == 77.0F, "and nothing past them");
   }
+  const Numbered touching = MakeNumbered(kReaderWidth, kReaderHeight, 0);
+  std::vector<float> with_stride(3 * kReaderHeight * kReaderWidth);
+  std::vector<float> without(3 * kReaderHeight * kReaderWidth);
+  Check(
+      ScaleForReader(touching.view(), with_stride.data()) &&
+          ScaleForReader({touching.bytes.data(), kReaderWidth, kReaderHeight, 0}, without.data()) &&
+          with_stride == without,
+      "a stride of zero scales the same");
   const Numbered narrow = MakeNumbered(kReaderWidth - 1, kReaderHeight, 0);
   const Numbered low = MakeNumbered(kReaderWidth, kReaderHeight - 1, 0);
   const Numbered wide = MakeNumbered(kReaderWidth + 1, kReaderHeight + 1, 0);
@@ -704,7 +751,12 @@ void Session() {
   flawed[13].rgb.pop_back();
   const auto short_picture = reader.Read(flawed);
   Check(absl::IsInvalidArgument(short_picture.status()), "a picture with a byte too few is refused");
-  Check(short_picture.status().message().find("Crop 13 ") != std::string::npos, "by its place among the pictures");
+  Check(
+      short_picture.status().message() == "Crop 13 for the number reader is 128 x 32 with 12287 bytes",
+      "by its place among the pictures: " + std::string(short_picture.status().message()));
+  flawed[13].rgb.push_back(0);
+  flawed[13].rgb.push_back(0);
+  Check(absl::IsInvalidArgument(reader.Read(flawed).status()), "a picture with a byte too many is refused");
   flawed = pictures;
   flawed[2] = Picture(0, 5, {});
   Check(absl::IsInvalidArgument(reader.Read(flawed).status()), "a picture without width is refused");
@@ -716,12 +768,33 @@ void Session() {
   Check(absl::IsInvalidArgument(reader.Read(flawed).status()), "a picture too high is refused");
   flawed[2] = Picture(kMaximumReaderCropSide, 1, std::vector<uint8_t>(kMaximumReaderCropSide * 3, 90));
   Check(reader.Read(flawed).ok(), "the widest picture is read");
+  flawed[2] = Picture(1, kMaximumReaderCropSide, std::vector<uint8_t>(kMaximumReaderCropSide * 3, 90));
+  Check(reader.Read(flawed).ok(), "the highest picture is read");
+  // The smallest pictures there are.
+  const std::vector<RgbCrop> smallest = {
+      Picture(1, 1, {200, 10, 90}),
+      Picture(1, 5, FormulaPicture(2, 3, 1, 5)),
+      Picture(5, 1, FormulaPicture(2, 4, 5, 1))};
+  const auto read_smallest = reader.Read(smallest);
+  Check(read_smallest.ok() && read_smallest->size() == 3, "pictures of one pixel a side are read");
+  for (size_t index = 0; read_smallest.ok() && index < read_smallest->size(); ++index)
+    Check(SameRead((*read_smallest)[index], Expected(smallest[index])), "smallest picture " + std::to_string(index));
 
   // Stopping: before anything, and between two batches. The caller's thread asks before each batch and
   // once in the session, so its third question is the second batch's.
   const auto stopped = reader.Read(pictures, [] { return true; });
   Check(absl::IsCancelled(stopped.status()), "a read that is stopped before it begins gives no reads");
+  Check(stopped.status().message() == "The number reader was stopped", "and says so");
   const std::thread::id caller = std::this_thread::get_id();
+  // The caller's second question is the session's own, before it runs: what the session answers is the
+  // read's answer.
+  std::atomic<int> asked_twice{0};
+  const auto in_session = reader.Read(pictures, [&] {
+    if (std::this_thread::get_id() == caller)
+      ++asked_twice;
+    return asked_twice.load() >= 2;
+  });
+  Check(absl::IsCancelled(in_session.status()) && asked_twice.load() == 2, "a read that is stopped in the session");
   std::atomic<int> asked{0};
   const auto midway = reader.Read(pictures, [&] {
     if (std::this_thread::get_id() == caller)
@@ -761,12 +834,17 @@ void Session() {
   Check(AllowedCpus() == cpus_before, "the reader leaves the calling thread's CPUs as they were");
 
   // What the caller has to name.
-  Check(absl::IsInvalidArgument(OpenNumberReader({0, 8}, {}, Named(good)).status()), "no thread is refused");
+  const auto no_thread = OpenNumberReader({0, 8}, {}, Named(good));
+  Check(absl::IsInvalidArgument(no_thread.status()), "no thread is refused");
+  Check(no_thread.status().message() == "The number reader needs at least one thread, not 0", "by its number");
   Check(absl::IsInvalidArgument(OpenNumberReader({-1, 8}, {}, Named(good)).status()), "fewer than none too");
-  Check(absl::IsInvalidArgument(OpenNumberReader({2, 0}, {}, Named(good)).status()), "a batch of nothing is refused");
-  Check(
-      absl::IsInvalidArgument(OpenNumberReader({2, kMaximumReaderBatch + 1}, {}, Named(good)).status()),
-      "a batch above the largest is refused");
+  const auto no_batch = OpenNumberReader({2, 0}, {}, Named(good));
+  Check(absl::IsInvalidArgument(no_batch.status()), "a batch of nothing is refused");
+  Check(no_batch.status().message() == "The number reader's batch is 1 to 64, not 0", "by its number");
+  const auto large_batch = OpenNumberReader({2, kMaximumReaderBatch + 1}, {}, Named(good));
+  Check(absl::IsInvalidArgument(large_batch.status()), "a batch above the largest is refused");
+  Check(large_batch.status().message() == "The number reader's batch is 1 to 64, not 65", "by its number");
+  Check(OpenNumberReader({2, 1}, {}, Named(good)).ok(), "a batch of one is taken");
   Check(OpenNumberReader({2, kMaximumReaderBatch}, {}, Named(good)).ok(), "the largest batch is taken");
   Check(
       absl::IsInvalidArgument(OpenNumberReader({0, 8}, {}, Named(scratch / "absent.onnx")).status()),
@@ -780,7 +858,10 @@ void Session() {
     Check(one.ok() && one->size() == 1 && SameRead(one->front(), expected[7]), "its answer for one picture is read");
     const auto two = few->reader->Read({pictures[7], pictures[8]});
     Check(absl::IsInternal(two.status()), "its answer for one picture of two is refused");
-    Check(two.status().message().find("the 2 it was given") != std::string::npos, "by the number it was given");
+    Check(
+        two.status().message() ==
+            "The number reader's model answered for another number of crops than the 2 it was given",
+        "by the number it was given");
   }
 
   // A graph with other tensors is not the reader's model.
@@ -858,7 +939,11 @@ void Model() {
   ::setenv(kTestVariable, (scratch / "graphs" / "gone.onnx").c_str(), 1);
   const auto gone = LocateReaderModel(cached);
   Check(absl::IsNotFound(gone.status()), "a variable that names no file is said");
-  Check(gone.status().message().find(kTestVariable) != std::string::npos, "by the variable's name");
+  Check(
+      gone.status().message() ==
+          std::string(kTestVariable) +
+              " names a file that cannot be read: " + (scratch / "graphs" / "gone.onnx").string(),
+      "by the variable's name and the file's: " + std::string(gone.status().message()));
   // An empty variable names nothing.
   ::setenv(kTestVariable, "", 1);
   const auto empty = LocateReaderModel(cached);
@@ -871,10 +956,16 @@ void Model() {
   ::unsetenv(kTestVariable);
 
   Check(absl::IsCancelled(LocateReaderModel(cached, [] { return true; }).status()), "a stopped search finds nothing");
+  ::setenv(kTestVariable, elsewhere.c_str(), 1);
+  const auto stopped_named = LocateReaderModel(cached, [] { return true; });
+  Check(absl::IsCancelled(stopped_named.status()), "nor does a stopped search for the variable's file");
+  ::unsetenv(kTestVariable);
   Check(
       absl::IsCancelled(OpenNumberReader({1, 8}, [] { return true; }, cached).status()), "nor does a stopped opening");
   ::unsetenv("HOME");
-  Check(absl::IsNotFound(LocateReaderModel(cached).status()), "without a home there is no cache");
+  const auto homeless = LocateReaderModel(cached);
+  Check(absl::IsNotFound(homeless.status()), "without a home there is no cache");
+  Check(homeless.status().message() == "HOME is unavailable for the number reader's model cache", "and that is said");
   ::setenv("HOME", "", 1);
   Check(absl::IsNotFound(LocateReaderModel(cached).status()), "nor with an empty one");
   ::setenv("HOME", home.c_str(), 1);

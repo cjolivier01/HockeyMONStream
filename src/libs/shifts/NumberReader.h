@@ -102,8 +102,8 @@ RgbCrop ResampleVertical(const RgbView& picture, int out_height);
 // what the width shrinks by. Each pass rounds, so the order is part of the result.
 bool VerticalPassFirst(int width, int height);
 
-// Both passes in that order; a pass whose axis already has its size is left out. An empty crop for a picture
-// without pixels or with a side above kMaximumReaderCropSide.
+// Both passes in that order. A pass along an axis that already has its size changes nothing. An empty crop for
+// a picture without pixels or with a side above kMaximumReaderCropSide.
 RgbCrop ResizeForReader(const RgbView& picture);
 
 // A byte as the recogniser takes it: byte / 127.5 - 1, both operations in single precision.
@@ -137,7 +137,8 @@ class NumberReader {
  public:
   virtual ~NumberReader() = default;
   // One read for each crop, in their order. A crop is a band as CutRectangle gives it. `cancelled` is asked
-  // before each batch and while the recogniser runs; a stopped read gives no reads. One call at a time.
+  // before each batch and, from another thread, while the recogniser runs; a stopped read gives no reads. One
+  // call at a time.
   virtual absl::StatusOr<std::vector<NumberRead>> Read(
       const std::vector<RgbCrop>& crops,
       const std::function<bool()>& cancelled = {}) = 0;
