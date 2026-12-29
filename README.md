@@ -309,6 +309,12 @@ shifts, from one player's times or from a detector's document, and
 `hstream-shifts list GAME` prints who has how many shifts and how long on the
 ice. A list holds sides and numbers and no names.
 
+`hstream-shifts video GAME --player home:17` cuts that player's video from a
+list: the clips of his shifts, copied out of the run's 4K archive into
+`GAME/shifts/` with a chapter a shift. `--team home` cuts a whole side and
+`--dry-run` prints the plan, its bytes and the free space without writing. A
+skater's video of a one-hour game is 6 to 42 minutes and 1 to 9 GB.
+
 ## Side-by-side video comparisons
 
 Create a comparison MP4 from two already synchronized videos using Python 3,
