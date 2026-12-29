@@ -467,6 +467,22 @@ void TestALaunch(const fs::path& root) {
   Expect(
       !say({named, off}) && amd::RecordingSwitchedOff(),
       "a desktop's launch that switches its recording off is kept as one");
+  // Why the launcher records nothing is kept with it: the step names the key where the launch's own layer
+  // is the reason, and only there.
+  const auto step_says = [] {
+    YAML::Node document = YAML::Load("ds-playtracker: {private-properties: {telemetry-db-dir: /named}}");
+    return Said([&] { amd::DropSwitchedOffRecording(document); });
+  };
+  const std::string by_the_key =
+      "AMD session: this launch records no telemetry, as its own settings say "
+      "(hstream_ui.job.capture_telemetry): the directory /named is not written.\n";
+  const std::string by_no_key = "AMD session: this launch records no telemetry: the directory /named is not written.\n";
+  Expect(step_says() == by_the_key, "and its own layer is kept as the reason: " + step_says());
+  Expect(!say({}) && amd::RecordingSwitchedOff(), "a desktop's launch that names no directory records nothing");
+  Expect(step_says() == by_no_key, "and no key is the reason for that: " + step_says());
+  Expect(
+      !say({off}) && amd::RecordingSwitchedOff() && step_says() == by_no_key,
+      "nor for one that switches off what it would not record anyway: " + step_says());
   // A launch that is refused keeps nothing, of itself or of the launch read before it.
   Expect(
       Text(say({named, "hstream_ui.job.capture_telemetry=later"}))
@@ -482,6 +498,9 @@ void TestALaunch(const fs::path& root) {
   unsetenv("HSTREAM_UI_PARENT_PID");
   unsetenv("HSTREAM_UI_PREVIEW_OVERLAYS");
   Expect(!say({named, off}) && !amd::RecordingSwitchedOff(), "outside a desktop the switch is not read");
+  Expect(
+      !say({}) && amd::RecordingSwitchedOff() && step_says() == by_no_key,
+      "and a launch of neither kind that names no directory has no key for its reason: " + step_says());
   // A null is a layer's to give: an option's value is a text. An overlay names it here.
   const fs::path nulled = root / "nulled.yaml";
   const auto with_overlay = [&](const std::string& text, bool archives = false) {
@@ -569,6 +588,45 @@ void TestALaunch(const fs::path& root) {
   const std::string with_manifest = Listing(root);
   Expect(!say({}) && !say({named}), "the first manifest again");
   Expect(Listing(root) == with_manifest, "and no reading of a managed run wrote anything");
+  {
+    // Nothing is made before the claim. The launcher's resolver makes a game's state directory for a managed
+    // run that captures into a directory inside the game: a game without one is not asked about.
+    const fs::path stateless = root / "stateless";
+    amd::ProgramLaunch launch = Resolved(
+        {"pipeline.ds-playtracker.private-properties.telemetry-db-dir=" + (stateless / "recordings").string()});
+    launch.game = stateless;
+    fs::create_directories(stateless);
+    const std::string held = Listing(root);
+    const std::string none = "a managed run of a game that has no state directory";
+    const auto recording = amd::LaunchersRecording(launch, "game");
+    Expect(
+        absl::IsFailedPrecondition(recording.status()) && recording.status().message() == none,
+        "a managed run of a game without its state directory is not asked about: " + recording.status().ToString());
+    const auto said = amd::RecordingLaunchNotPlayed(launch, Launch({}), false);
+    Expect(
+        said == none + " (" + (stateless / "_hockeymon").string() + ")",
+        "and is refused by name, with the directory: " + Text(said));
+    Expect(Listing(root) == held, "no state directory is made for it");
+    // With its state directory the same run is asked about, and the launcher's confinement makes nothing.
+    fs::create_directories(stateless / "_hockeymon");
+    const std::string stands = Listing(root);
+    const auto asked = amd::LaunchersRecording(launch, "game");
+    Expect(
+        asked.ok() && asked->directory == stateless / "_hockeymon" / "work" / "recordings",
+        "with its state directory the run is asked about, and its directory confined: " + asked.status().ToString());
+    Expect(!amd::RecordingLaunchNotPlayed(launch, Launch({}), false), "and opened");
+    Expect(Listing(root) == stands, "with nothing made");
+    fs::remove_all(stateless);
+  }
+  // A manifest's name that is empty names no managed run, as the launcher and the publication read it.
+  setenv("HSTREAM_JOB_MANIFEST", "", 1);
+  Expect(
+      !say({named}) && !amd::RecordingSwitchedOff(),
+      "an empty name of a manifest: the launch records as its line says");
+  Expect(
+      !say({}) && amd::RecordingSwitchedOff(), "and one that names no directory records nothing, as with no manifest");
+  Expect(!say({}, true), "nor is anything asked of its sinks");
+  Expect(Listing(root) == with_manifest, "and nothing is written for it");
   unsetenv("HSTREAM_JOB_MANIFEST");
   fs::remove_all(manifest.parent_path());
   amd::KeepRecordingSwitchedOff(false);
@@ -605,8 +663,21 @@ void TestTheStep() {
     Expect(
         said ==
             "AMD session: this launch records no telemetry, as its own settings say "
-            "(hstream_ui.job.capture_telemetry): the saved directory /saved is not written.\n",
+            "(hstream_ui.job.capture_telemetry): the directory /saved is not written.\n",
         std::string(key) + ": the launch says so in one line: " + said);
+  }
+  {
+    // The key is named where it is the reason: a launch the launcher records nothing of for another one says
+    // the directory alone.
+    amd::KeepRecordingSwitchedOff(true, false);
+    YAML::Node document = pipeline("    telemetry-db-dir: /saved\n");
+    std::optional<std::string> dropped;
+    const std::string said = Said([&] { dropped = amd::DropSwitchedOffRecording(document); });
+    Expect(
+        dropped == std::string("/saved") &&
+            said == "AMD session: this launch records no telemetry: the directory /saved is not written.\n",
+        "a launch whose own layer is not why names no key: " + said);
+    amd::KeepRecordingSwitchedOff(true);
   }
   {
     // Both spellings name one directory: the later entry is the one that would have been written.

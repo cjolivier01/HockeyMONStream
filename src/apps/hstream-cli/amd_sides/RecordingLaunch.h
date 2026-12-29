@@ -38,9 +38,9 @@
 //   for a directory of the null's name. And one answer of the
 //   launcher's that the application has not is kept as a rule of the AMD side: a desktop's launch whose own
 //   layer switches the recording off (`hstream_ui.job.capture_telemetry`) records nothing, whatever
-//   directory the game saved. The application's configurator reads that switch for a managed run and an
-//   encode job alone, so the answer is kept here and model preparation takes the directory out of the play
-//   tracker's section (DropSwitchedOffRecording).
+//   directory is named, the game's saved one or the line's own. The application's configurator reads that
+//   switch for a managed run and an encode job alone, so the answer is kept here and model preparation takes
+//   the directory out of the play tracker's section (DropSwitchedOffRecording).
 // - A MANAGED RUN (`HSTREAM_JOB_MANIFEST`) publishes what its manifest admits: archives, or, for a run that
 //   is for the telemetry alone, its database and no archive. The manifest is read once, bounded and with no
 //   lock; a line whose sinks are not the manifest's kind, and a run for the telemetry alone that records
@@ -88,8 +88,12 @@ RecordedLaunch AsRecordingsArePlayed(const ProgramLaunch& launch);
 // What the AMD launcher's resolver says a resolved Program launch records, for the kind of launch the
 // environment makes it, as the launcher's main decides that: a managed run where `HSTREAM_JOB_MANIFEST`
 // names a manifest, else a desktop's where `HSTREAM_UI_PARENT_PID` and `HSTREAM_UI_PREVIEW_OVERLAYS` are
-// both set, else a launch of neither. `game_id` is the line's. It is asked for a game whose state directory
-// exists, so the resolver's confinement of a directory inside the game creates nothing.
+// both set, else a launch of neither. `game_id` is the line's.
+//
+// Nothing is made: for a managed run this looks first. The launcher's resolver confines a managed run's
+// directory to the game, and for a directory inside the game it makes the game's state directory where that
+// is not there (game_storage::ConfineWorkDirectory). A managed run of a game without its state directory is
+// therefore not asked about: an error, "a managed run of a game that has no state directory".
 absl::StatusOr<hm::program::ProgramTelemetryConfig> LaunchersRecording(
     const ProgramLaunch& launch,
     const std::string& game_id);
@@ -107,11 +111,13 @@ absl::StatusOr<bool> ManifestIsForTelemetryAlone(const std::filesystem::path& ma
 // to null (...)" by the key; "a managed run the AMD launcher refuses: ..." for a line that writes an archive
 // under a manifest for the telemetry alone, one that writes none under a manifest that is not, and a run
 // for the telemetry alone that records nothing; "a managed run whose manifest does not read
-// (HSTREAM_JOB_MANIFEST): ..." for a manifest that cannot be read.
+// (HSTREAM_JOB_MANIFEST): ..." for a manifest that cannot be read; "a managed run of a game that has no state
+// directory (DIRECTORY)" for a game the launcher's resolver would make that directory in. A name of the
+// manifest that is empty is no managed run, as the launcher and the publication read it.
 //
-// Where the launch is opened, what its own layer says of its recording is kept for model preparation
-// (RecordingSwitchedOff): this is the one function of the start-up's reading that keeps something, and it
-// writes nothing.
+// Where the launch is opened, what the launcher records of it is kept for model preparation
+// (RecordingSwitchedOff), with whether the launch's own layer is the reason: this is the one function of the
+// start-up's reading that keeps something, and it writes nothing.
 std::optional<std::string> RecordingLaunchNotPlayed(
     const ProgramLaunch& launch,
     const hm::program::AmdPipelineOptions& options,
@@ -121,14 +127,16 @@ std::optional<std::string> RecordingLaunchNotPlayed(
 // run: a desktop's launch whose own layer switched the recording off, or a launch that names no directory.
 // False until the start-up has opened a Program launch.
 bool RecordingSwitchedOff();
-// For a test: the answer the start-up would keep.
-void KeepRecordingSwitchedOff(bool off);
+// For a test: the answer the start-up would keep, and whether the launch's own layer is its reason
+// (`hstream_ui.job.capture_telemetry`) or the launch names no directory to the launcher.
+void KeepRecordingSwitchedOff(bool off, bool by_layer = true);
 
 // Model preparation's step for it (ModelSteps.h): where RecordingSwitchedOff, every key of
 // `pipeline.ds-playtracker.private-properties` that names the telemetry directory (`telemetry-db-dir`,
 // `telemetry-csv-dir`, with `_` for `-`) is taken out, so that the application's play tracker records
 // nothing, as the launcher's does not. Returns the directory that was taken out, and says on stderr, in one
-// line, that the launch records nothing and why; nothing is returned or said where no directory was named
+// line, that the launch records nothing and that the directory is not written, with the key the launch's own
+// layer switched it off by where that is the reason; nothing is returned or said where no directory was named
 // or nothing is switched off. Settings that are no map are left as they are.
 std::optional<std::string> DropSwitchedOffRecording(YAML::Node pipeline);
 

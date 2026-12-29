@@ -1009,7 +1009,7 @@ void ModelPreparation(const fs::path& games) {
   TheDetectorAndProgramsSize(games, document, pipeline, preparation, PrepareModels);
 
   // A recording the launch's own layer switched off (unit 31a, RecordingLaunch.h): model preparation takes
-  // the saved directory out of the play tracker's section, and of such a launch alone.
+  // the directory out of the play tracker's section, and of such a launch alone.
   {
     const YAML::Node& sections = pipeline;
     const auto saved = [&] { return sections["ds-playtracker"]["private-properties"]["telemetry-db-dir"]; };

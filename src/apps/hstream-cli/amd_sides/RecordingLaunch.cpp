@@ -12,6 +12,7 @@
 
 #include "hstream/src/libs/common/BaselineConfig.h"
 #include "hstream/src/libs/common/ConfigPath.h"
+#include "hstream/src/libs/common/GameStorage.h"
 #include "hstream/src/libs/publication/Publication.h"
 #include "hstream/src/libs/recording/TelemetryReplay.h"
 #include "hstream/src/libs/stitching/TransactionState.h"
@@ -28,9 +29,32 @@ constexpr char kLaunchersWords[] = "a Program launch the AMD launcher refuses: "
 constexpr char kManagedWords[] = "a managed run the AMD launcher refuses: ";
 // The publication's words for a manifest whose run is not under way (publication/Publication.cpp).
 constexpr char kNotRunning[] = "Managed pipeline requires a running manifest";
+// A managed run the launcher's resolver is not asked about: it would make the game's state directory.
+constexpr char kNoStateDirectory[] = "a managed run of a game that has no state directory";
 
-// What the start-up keeps of the launch it opened, for model preparation.
+// What the start-up keeps of the launch it opened, for model preparation: whether the launcher records
+// nothing of it, and whether the launch's own layer is why.
 bool switched_off = false;
+bool by_its_layer = false;
+
+// The kind of launch the environment makes this one, as the launcher's main decides it.
+hm::program::TelemetryLaunch KindOfLaunch() {
+  using hm::program::TelemetryLaunch;
+  if (!hm::publication::EnvironmentManifest().empty())
+    return TelemetryLaunch::Managed;
+  // Other supervisors set the parent's number too: a desktop's Play also sends its overlay selection.
+  const bool desktop = std::getenv("HSTREAM_UI_PARENT_PID") && std::getenv("HSTREAM_UI_PREVIEW_OVERLAYS");
+  return desktop ? TelemetryLaunch::Desktop : TelemetryLaunch::Standalone;
+}
+
+// What the launcher's resolver says a launch of this kind records.
+absl::StatusOr<hm::program::ProgramTelemetryConfig> RecordingAs(
+    const ProgramLaunch& launch,
+    const std::string& game_id,
+    hm::program::TelemetryLaunch kind) {
+  return hm::program::ResolveProgramTelemetryConfig(
+      launch.configuration, launch.game, game_id, kind, hm::publication::EnvironmentWorkingDirectory());
+}
 
 // A setting's name as the play tracker reads it: `_` for `-`.
 std::string Dashed(std::string name) {
@@ -138,14 +162,16 @@ RecordedLaunch AsRecordingsArePlayed(const ProgramLaunch& launch) {
 absl::StatusOr<hm::program::ProgramTelemetryConfig> LaunchersRecording(
     const ProgramLaunch& launch,
     const std::string& game_id) {
-  using hm::program::TelemetryLaunch;
-  const bool managed = !hm::publication::EnvironmentManifest().empty();
-  // Other supervisors set the parent's number too: a desktop's Play also sends its overlay selection.
-  const bool desktop = std::getenv("HSTREAM_UI_PARENT_PID") && std::getenv("HSTREAM_UI_PREVIEW_OVERLAYS");
-  const TelemetryLaunch kind =
-      managed ? TelemetryLaunch::Managed : (desktop ? TelemetryLaunch::Desktop : TelemetryLaunch::Standalone);
-  return hm::program::ResolveProgramTelemetryConfig(
-      launch.configuration, launch.game, game_id, kind, hm::publication::EnvironmentWorkingDirectory());
+  const hm::program::TelemetryLaunch kind = KindOfLaunch();
+  // Nothing is made before the claim. For a managed run the launcher's resolver confines the run's directory
+  // to the game, and for a directory inside the game that makes the game's state directory where it is not
+  // there (game_storage::ConfineWorkDirectory): a managed run of a game without one is not asked about.
+  if (kind == hm::program::TelemetryLaunch::Managed) {
+    std::error_code failed;
+    if (!fs::is_directory(hm::game_storage::StateDirectory(launch.game), failed))
+      return absl::FailedPreconditionError(kNoStateDirectory);
+  }
+  return RecordingAs(launch, game_id, kind);
 }
 
 absl::StatusOr<bool> ManifestIsForTelemetryAlone(const fs::path& manifest) {
@@ -170,6 +196,7 @@ std::optional<std::string> RecordingLaunchNotPlayed(
     const hm::program::AmdPipelineOptions& options,
     bool into_archives) {
   switched_off = false;
+  by_its_layer = false;
   try {
     // A replay the line requires: both programs end a launch whose settings select none.
     const auto replay = hm::recording::ReadReplaySelection(launch.configuration.values);
@@ -183,12 +210,22 @@ std::optional<std::string> RecordingLaunchNotPlayed(
       return "a telemetry directory set to null (pipeline.ds-playtracker.private-properties." + *key +
           "): the AMD launcher takes it for unset, and the application for a directory of the null's name";
     const auto recording = LaunchersRecording(launch, options.game);
-    if (!recording.ok())
+    if (!recording.ok()) {
+      // The one answer here that is no refusal of the launcher's, which makes the directory.
+      if (recording.status().message() == kNoStateDirectory)
+        return std::string(kNoStateDirectory) + " (" + hm::game_storage::StateDirectory(launch.game).string() + ")";
       return kLaunchersWords + std::string(recording.status().message());
+    }
     const fs::path manifest = hm::publication::EnvironmentManifest();
     if (manifest.empty()) {
-      // No managed run: what the launcher records nothing of, the application does not record either.
+      // No managed run: what the launcher records nothing of, the application does not record either. The
+      // launch's own layer is why where a launch of neither kind with these settings would not record
+      // nothing: only a desktop's choice stands between the two answers of the launcher's resolver.
       switched_off = recording->directory.empty();
+      if (switched_off && KindOfLaunch() == hm::program::TelemetryLaunch::Desktop) {
+        const auto otherwise = RecordingAs(launch, options.game, hm::program::TelemetryLaunch::Standalone);
+        by_its_layer = !otherwise.ok() || !otherwise->directory.empty();
+      }
       return std::nullopt;
     }
     const auto alone = ManifestIsForTelemetryAlone(manifest);
@@ -215,8 +252,9 @@ bool RecordingSwitchedOff() {
   return switched_off;
 }
 
-void KeepRecordingSwitchedOff(bool off) {
+void KeepRecordingSwitchedOff(bool off, bool by_layer) {
   switched_off = off;
+  by_its_layer = off && by_layer;
 }
 
 std::optional<std::string> DropSwitchedOffRecording(YAML::Node pipeline) {
@@ -238,11 +276,11 @@ std::optional<std::string> DropSwitchedOffRecording(YAML::Node pipeline) {
     settings->remove(key);
   if (!directory || directory->empty())
     return std::nullopt;
-  // Said once, in one call: a launch that names a directory and writes none is asked why.
-  const std::string line =
-      "AMD session: this launch records no telemetry, as its own settings say "
-      "(hstream_ui.job.capture_telemetry): the saved directory " +
-      *directory + " is not written.\n";
+  // Said once, in one call: a launch that names a directory and writes none is asked why. The key is named
+  // where it is the reason, and the directory without whose it is: the game's saved one or the line's own.
+  const std::string line = "AMD session: this launch records no telemetry" +
+      std::string(by_its_layer ? ", as its own settings say (hstream_ui.job.capture_telemetry)" : "") +
+      ": the directory " + *directory + " is not written.\n";
   std::fputs(line.c_str(), stderr);
   return directory;
 }

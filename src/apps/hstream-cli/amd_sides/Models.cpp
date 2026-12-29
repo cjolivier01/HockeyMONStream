@@ -282,13 +282,14 @@ absl::Status CheckDetectorDevice(const _AppCtx& app, std::set<unsigned>&) {
   // detector always prepares its own input, on the one device the launch runs on, which model
   // preparation held every section to: there is nothing to check, and no device is marked as checked.
   //
+  // The tracks a recording's replay puts on a picture are counted for the run's last record from here on
+  // (ReplayTracker.h): a replay of tracks has no tracker's bin to count them. Once a bin, however often
+  // this is asked of it.
+  amd::CountReplayedTracks(app.telemetry_replay.get(), app.pipeline.dsplaytracker_bin.bin);
   // The application asks this of a stage's context once the stage's bins stand and before a picture
   // flows, and of AMD's sides it is the one asked then. Where the stitcher's bin makes Program a copy of
   // a ten-bit panorama, the copy's converter is given here what the shared builder does not give it
   // (PanoramaCopy.h, unit 26).
-  // The tracks a recording's replay puts on a picture are counted for the run's last record from here on
-  // (ReplayTracker.h): a replay of tracks has no tracker's bin to count them.
-  amd::CountReplayedTracks(app.telemetry_replay.get(), app.pipeline.dsplaytracker_bin.bin);
   return amd::PreparePanoramaCopy(app.pipeline.hmstitcher_bin);
 }
 

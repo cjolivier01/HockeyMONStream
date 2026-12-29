@@ -57,10 +57,11 @@ gulong CountTracksAt(GstPad* pad);
 // For a context whose recording's TRACKS are replayed: counts them where they reach the play tracker's bin,
 // its pad `sink`. `replay` is the context's recording (`_AppCtx::telemetry_replay`), null for a context that
 // replays none, and `play_tracker` its play tracker's bin (`dsplaytracker_bin.bin`), null where it has none.
-// True where a count was begun. Nothing is counted for any other context: one that replays nothing or a
-// recording's detections counts at its tracker's bin already, and a context without a play tracker's bin
+// True where the bin's tracks are counted. Nothing is counted for any other context: one that replays nothing
+// or a recording's detections counts at its tracker's bin already, and a context without a play tracker's bin
 // has nowhere to count. Asked once a stage's bins stand and before a picture flows (the AMD side of
-// CheckDetectorDevice, Models.cpp).
+// CheckDetectorDevice, Models.cpp). The count is begun once a bin, which keeps its probe: a stage whose bins
+// are kept is asked again, and the second ask adds nothing.
 bool CountReplayedTracks(const hm::recording::TelemetryReplay* replay, GstElement* play_tracker);
 
 } // namespace hm::application::amd

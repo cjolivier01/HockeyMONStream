@@ -2182,17 +2182,20 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
       opened(program_and({"-c", file}), "Program that names the one structural file by its letter");
       opened(program_and({"--cfg-file", file}), "by its long name");
       opened(with({"--cfg-file=" + file}), "a stitched playback that names it");
+      opened(with({"-c", file}), "a stitched playback that names it by its letter");
       const std::string another =
           "a structural file of the launch's own (--cfg-file x.yaml): the one application for AMD reads the "
           "bundled ds_hockey_app_config.yaml alone";
+      const std::string two =
+          "a launch of 2 structural files (--cfg-file): the one application for AMD reads one, the bundled "
+          "ds_hockey_app_config.yaml";
       refused_for(program_and({"-c", "x.yaml"}), another, "Program that names another structural file");
       refused_for(with({"--cfg-file", "x.yaml"}), another, "a stitched playback that names another");
-      refused_for(
-          program_and({"-c", file, "--cfg-file=" + file}),
-          "a launch of 2 structural files (--cfg-file): the one application for AMD reads one, the bundled "
-          "ds_hockey_app_config.yaml",
-          "two structural files, the one file twice");
+      refused_for(with({"-c", "x.yaml"}), another, "a stitched playback that names another by the letter");
+      refused_for(program_and({"-c", file, "--cfg-file=" + file}), two, "two structural files, the one file twice");
+      refused_for(with({"-c", file, "-c", file}), two, "a stitched playback that names two");
       refused(program_and({"-c"}), "the letter without its file");
+      refused(with({"-c"}), "the letter without its file on a stitched playback's line");
       // What the launch records: a desktop's launch that switches its recording off is kept as one for model
       // preparation, and no other.
       const std::vector<std::string> recorded{
@@ -2252,6 +2255,31 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
       }
       unsetenv("HSTREAM_JOB_MANIFEST");
       opened(program, "and the same line with no managed run");
+      // A name of a manifest that is empty is no managed run, as the launcher and the publication read it:
+      // Program's line is opened as with none. A stitched playback is refused under the variable whatever
+      // it holds, as before.
+      setenv("HSTREAM_JOB_MANIFEST", "", 1);
+      opened(program, "Program under a manifest's name that is empty");
+      opened(program_and(tracks), "and with a recording's tracks replayed");
+      refused(playback, "a stitched playback under a manifest's name that is empty");
+      // Nothing is made before the claim. The launcher's resolver of a launch's recording makes a game's
+      // state directory for a managed run that captures into the game (RecordingLaunch.h): a game without
+      // that directory is refused for its calibration before the resolver is asked, and none is made.
+      setenv("HSTREAM_JOB_MANIFEST", manifest.c_str(), 1);
+      std::ofstream(manifest) << "state: running\ntelemetry_only: true\n";
+      const std::vector<std::string> into_the_game = program_and(
+          {"--options=pipeline.ds-playtracker.private-properties.telemetry-db-dir=" + (game / "recordings").string()});
+      opened(into_the_game, "a managed run that captures into a directory inside its game");
+      const fs::path aside = games.parent_path() / "state-aside";
+      fs::rename(game / "_hockeymon", aside);
+      refused_for(
+          into_the_game,
+          "calibrating: the saved stitching calibration of saved is not complete (no saved settings)",
+          "the same run of a game without its state directory");
+      Expect(!fs::exists(fs::symlink_status(game / "_hockeymon")), "and no state directory is made for it");
+      fs::rename(aside, game / "_hockeymon");
+      fs::remove(manifest);
+      unsetenv("HSTREAM_JOB_MANIFEST");
     }
     // A scoreboard in use: this game's four corners at nought are none; the board's own camera is one, and
     // so are saved corners at which the board is drawn.

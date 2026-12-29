@@ -301,6 +301,9 @@ void TestTheCount(const fs::path& directory, const Game& game) {
     const gint held = GST_OBJECT_REFCOUNT_VALUE(in);
     Expect(CountReplayedTracks(tracks.get(), bin), "a context that replays tracks counts where they reach its bin");
     Expect(GST_OBJECT_REFCOUNT_VALUE(in) == held, "and keeps no reference of the pad it counts at");
+    // Asked again of the same bin, as of a stage whose bins are kept: the count stands, and is not begun twice.
+    Expect(CountReplayedTracks(tracks.get(), bin), "asked again, the bin's tracks are counted still");
+    Expect(GST_OBJECT_REFCOUNT_VALUE(in) == held, "and still no reference is kept");
     gst_object_unref(in);
     Graph graph({bin});
     Expect(graph.open, "the stand-in plays again: " + BusError(graph.pipeline));
@@ -328,6 +331,9 @@ void TestTheCount(const fs::path& directory, const Game& game) {
     Expect(
         hm::application::CheckDetectorDevice(*app, seen).ok() && seen.empty(),
         "the check of a stage that replays tracks passes, and marks no device");
+    Expect(
+        hm::application::CheckDetectorDevice(*app, seen).ok() && seen.empty(),
+        "and passes again for a stage whose bins are kept");
     Graph graph({bin});
     Expect(graph.open, "the stage's stand-in plays: " + BusError(graph.pipeline));
     const std::string counted = LastRecord([&] { Feed(game, graph.ends.feeder, 2, 3); });
