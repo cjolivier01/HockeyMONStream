@@ -80,18 +80,19 @@ absl::Status MakeArchiveSinksOfTheLaunch(guint count, NvDsSinkSubBinConfig* conf
     archives = archives ||
         (configs[at].enable && configs[at].source_id == index && !configs[at].link_to_demux &&
          ArchiveRouteOf(configs[at].type));
-  const auto rink_settings = hm::rink_map::ResolveSettings(document);
-  if (!rink_settings.ok())
-    return rink_settings.status();
   // The game's rink map, where the launch draws one on its archives: loaded once, here, and handed to every
   // output with what the launch gives them (ArchiveRinkMap.h, unit 31b). Only for an instance that writes
-  // archives, as the AMD launcher loads its archives' map only where it encodes.
+  // archives, as the AMD launcher loads its archives' map only where it encodes: the load resolves the map's
+  // settings itself, and loads nothing where they turn the map off. An instance that writes none loads no
+  // map; its settings are resolved alone, so that settings that do not resolve are refused there too.
   std::shared_ptr<const ArchiveRinkMap> rink_map;
-  if (rink_settings->enabled && archives) {
+  if (archives) {
     const auto loaded = LoadArchiveRinkMap(document);
     if (!loaded.ok())
       return loaded.status();
     rink_map = *loaded;
+  } else if (const auto rink_settings = hm::rink_map::ResolveSettings(document); !rink_settings.ok()) {
+    return rink_settings.status();
   }
   auto launch = ReadArchiveLaunch(document);
   if (!launch.ok())

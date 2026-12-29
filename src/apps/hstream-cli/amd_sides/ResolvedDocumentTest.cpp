@@ -1220,25 +1220,32 @@ void TheArchivesOfAStage(const fs::path& games) {
   sink.enable = TRUE;
   sink.type = NV_DS_SINK_ENCODE_PROGRAM_4K_FILE;
   NvDsSinkBin* const place = &context->pipeline.instance_bins[0].sink_bin;
-  const auto refused = [&](const std::string& words, const std::string& why) {
+  const auto refused_of = [&](NvDsSinkSubBinConfig* config, const std::string& words, const std::string& why) {
     gboolean made = TRUE;
-    const std::string said = Said([&] { made = create_sink_bin(1, &sink, place, 0); });
+    const std::string said = Said([&] { made = create_sink_bin(1, config, place, 0); });
     Expect(!made, why + ": no bin");
     Expect(said == words, why + ": " + said);
     Expect(!place->bin, why + ": nothing is made");
   };
+  const auto refused = [&](const std::string& words, const std::string& why) { refused_of(&sink, words, why); };
+  // An instance that writes no archive: a render sink alone (unit 28).
+  NvDsSinkSubBinConfig shown = sink;
+  shown.type = static_cast<NvDsSinkType>(hm::sink_schema::kRender);
   const std::string not_made = "The sinks' bin could not be made: ";
   const YAML::Node shipped = YAML::Clone(document["output"]["rink-map"]);
-  // Settings of the map that do not resolve: the resolver's words, with the map on and off. A bin outside
-  // every stage is refused in other words (amd_playing_sides_test): these are the words of a context that
-  // was found and read.
+  // Settings of the map that do not resolve: the resolver's words, once, with the map on and off. A bin
+  // outside every stage is refused in other words (amd_playing_sides_test): these are the words of a context
+  // that was found and read. For an instance that writes an archive the map's load resolves them; for one
+  // that writes none, which loads no map, they are resolved alone, and the words are the same.
   const std::string unresolved =
       not_made + "Invalid output.rink-map size, position or pool-frames (2..32) (create_sink_bin)\n";
   document["output"]["rink-map"]["enable"] = true;
   document["output"]["rink-map"]["size"] = "huge";
   refused(unresolved, "a rink map that does not resolve");
+  refused_of(&shown, unresolved, "a rink map that does not resolve, for a render sink alone");
   document["output"]["rink-map"]["enable"] = false;
   refused(unresolved, "a rink map that is off and does not resolve");
+  refused_of(&shown, unresolved, "a rink map that is off and does not resolve, for a render sink alone");
   document["output"]["rink-map"] = YAML::Clone(shipped);
   // The map as shipped, off, and a launch whose own settings do not read: the words of their reader, which
   // is asked after the map's.
@@ -1262,15 +1269,10 @@ void TheArchivesOfAStage(const fs::path& games) {
   // An instance that writes no archive has nothing to draw the map on: for a render sink alone no map is
   // loaded and none is said unavailable, as the AMD launcher loads its archives' map only where it encodes.
   // The settings that do not read are refused as before, with no line of the map's before them.
-  {
-    NvDsSinkSubBinConfig shown = sink;
-    shown.type = static_cast<NvDsSinkType>(hm::sink_schema::kRender);
-    gboolean made = TRUE;
-    const std::string said = Said([&] { made = create_sink_bin(1, &shown, place, 0); });
-    Expect(
-        !made && !place->bin && said == unread_words,
-        "the rink map named, for a render sink alone: no map is loaded and nothing is said of one: " + said);
-  }
+  refused_of(
+      &shown,
+      unread_words,
+      "the rink map named, for a render sink alone: no map is loaded and nothing is said of one");
   document["pipeline"]["ds-playtracker"]["private-properties"]["rink-camera-game-directory"] =
       (games / "archives").string();
   {
