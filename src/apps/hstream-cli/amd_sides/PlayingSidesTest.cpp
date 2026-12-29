@@ -46,10 +46,13 @@
 #include "src/apps/hstream-cli/ApplicationPreview.h"
 #include "src/apps/hstream-cli/ApplicationStartup.h"
 #include "src/apps/hstream-cli/PlayerFrameScan.h"
+#include "src/apps/hstream-cli/amd_sides/ArchiveLaunch.h"
+#include "src/apps/hstream-cli/amd_sides/PreviewAttach.h"
 #include "src/apps/hstream-cli/amd_sides/PreviewBranch.h"
 #include "src/apps/hstream-cli/amd_sides/ResolvedDocument.h"
 #include "src/apps/hstream-cli/amd_sides/RunPause.h"
 #include "src/apps/hstream-cli/amd_sides/RunRecord.h"
+#include "src/apps/hstream-cli/amd_sides/RunSeek.h"
 #include "src/apps/hstream-cli/deepstream_app.h"
 
 namespace {
@@ -186,6 +189,8 @@ struct Application {
   std::unique_ptr<hm::pipeline::PlayerFrameScan> scan;
   std::atomic<bool> recreation{false}, seek_blocks{false};
   std::mutex access;
+  // How often the builder ended with each of the application's two reconciliations of the overlays.
+  int applied = 0, updated = 0;
 
   // The launch's memory profile, as the preview's builder asks it of a context's configuration.
   static bool LowMemory(const YAML::Node&) {
@@ -193,11 +198,40 @@ struct Application {
   }
 
   std::unique_ptr<hm::application::Preview> MakePreview() {
-    return hm::application::MakePreview({windows, source_windows,   render_window,  routes,      channels,    overlays,
-                                         game,    rink_requested,   rink_active,    interrupted, layers,      {},
-                                         {},      stage_windows,    stage_contexts, stage,       quit,        loop,
-                                         scan,    scan_interrupted, recreation,     access,      seek_blocks, LowMemory,
-                                         nullptr, nullptr,          nullptr});
+    return hm::application::MakePreview(
+        {windows,
+         source_windows,
+         render_window,
+         routes,
+         channels,
+         overlays,
+         game,
+         rink_requested,
+         rink_active,
+         interrupted,
+         layers,
+         [this](const hm::pipeline_internal::PreviewOverlaySelection&, bool) {
+           ++applied;
+           return true;
+         },
+         [this] {
+           ++updated;
+           return true;
+         },
+         stage_windows,
+         stage_contexts,
+         stage,
+         quit,
+         loop,
+         scan,
+         scan_interrupted,
+         recreation,
+         access,
+         seek_blocks,
+         LowMemory,
+         nullptr,
+         nullptr,
+         nullptr});
   }
 };
 
@@ -1838,6 +1872,173 @@ void TheWindowsOfARenderSink(const fs::path& games, const Chapters& chapters) {
     Expect(made.empty(), "no window is made for an empty place or beside one");
   });
   unsetenv("HSTREAM_AMD_PREVIEW_OFFSCREEN");
+}
+
+// A launch's preview channels across a seek (Preview.cpp, unit 29), with sinks and sources that stand and
+// nothing playing. The builder attaches Program's channel and a channel a camera; Stitched's and a camera's
+// take a place in the process's pause and in the run's seek, and Program's takes none: its output is the
+// sinks'. Before the application replaces the sources it forgets the cameras' routes and records; the
+// cameras' channels stand outside the sources' element, and the builder, asked for the cameras alone
+// afterwards, finds each and publishes it again: its route and its record are back, and it has the one
+// place in the pause and in the seek it had.
+void ThePreviewsChannelsAcrossASeek(const fs::path& games, const Chapters& chapters) {
+  using namespace hm::sources;
+  using namespace hm::application::amd;
+  Application application;
+  const auto preview = application.MakePreview();
+  const auto context = Context(games, "channels", chapters);
+  application.stage_contexts[0] = {context};
+  const std::vector<std::shared_ptr<HmApp>> contexts{context};
+  NvDsConfig& config = context->config;
+  NvDsPipeline& pipeline = context->pipeline;
+  NvDsSrcParentBin& sources = pipeline.multi_src_bin;
+  NvDsSinkBin& sinks = pipeline.instance_bins[0].sink_bin;
+  pipeline.pipeline = gst_pipeline_new("channels");
+  // An instance's sinks with a render sink, made as the seam makes them but for the device's encoders,
+  // which a preview does not read: Program's channel is the application's own.
+  config.num_sink_sub_bins = 1;
+  config.sink_bin_sub_bin_config[0].enable = TRUE;
+  config.sink_bin_sub_bin_config[0].type = NV_DS_SINK_RENDER_EGL;
+  ArchiveLaunch launch;
+  launch.program = {3840, 2160, 25, 1};
+  launch.device = {0, 8, 30 * GST_SECOND, 100 * GST_MSECOND, 32u << 20};
+  launch.pending_events = 16;
+  launch.default_keyframe_interval = 60;
+  const size_t sought_before = RunSeek::OfTheRun().Parties();
+  const size_t paused_before = RunPause::OfTheRun().Parties(RunPause::Rank::kOutput);
+  absl::Status made;
+  Silent("the sinks of an instance with a render sink", [&] {
+    made = MakeLaunchArchiveSinks(1, config.sink_bin_sub_bin_config, &sinks, 0, launch, TheArchiveRun());
+  });
+  Expect(made.ok(), "the sinks with a render sink are made: " + made.ToString());
+  if (!made.ok())
+    return;
+  gst_bin_add(GST_BIN(pipeline.pipeline), sinks.bin);
+  Expect(
+      RunSeek::OfTheRun().Parties() == sought_before + 1 &&
+          RunPause::OfTheRun().Parties(RunPause::Rank::kOutput) == paused_before + 1,
+      "the instance's sinks have their place in the run's seek and in the process's pause");
+  SilentButForTheMux("the sources of a launch with channels", [&] {
+    Expect(create_multi_source_bin(2, config.multi_source_config, &sources), "the sources are made");
+  });
+  GstElement* behind = gst_element_factory_make("fakesink", "behind_the_sources");
+  if (!Element(&sources) || !behind)
+    return;
+  gst_bin_add_many(GST_BIN(pipeline.pipeline), Element(&sources), behind, nullptr);
+  Expect(gst_element_link(Element(&sources), behind), "something stands behind the sources");
+
+  application.windows["program"] = 41943047;
+  application.windows["source0"] = 41943048;
+  application.windows["source1"] = 41943049;
+  const auto names = [&] {
+    std::string text;
+    for (const auto& [name, channel] : application.channels)
+      text += (text.empty() ? "" : " ") + name;
+    return text;
+  };
+  const size_t sought = RunSeek::OfTheRun().Parties();
+  const size_t paused = RunPause::OfTheRun().Parties(RunPause::Rank::kOutput);
+  absl::Status built;
+  std::string printed = Written(STDOUT_FILENO, [&] { built = preview->Build(contexts, false, false); });
+  Expect(built.ok(), "the preview of Program and two cameras is built: " + built.ToString());
+  if (!built.ok())
+    return;
+  Expect(names() == "program source0 source1", "Program's channel and a channel a camera are recorded: " + names());
+  Expect(
+      printed.find(" routes=3\n") != std::string::npos && printed.find("status=unavailable") == std::string::npos,
+      "three routes, and no camera without a source: " + printed);
+  Expect(
+      RunPause::OfTheRun().Parties(RunPause::Rank::kOutput) == paused + 2,
+      "each camera's channel has a place in the process's pause, and Program's none of its own");
+  Expect(
+      RunSeek::OfTheRun().Parties() == sought + 2,
+      "each camera's channel has a place in the run's seek, and Program's none of its own");
+  GstElement* tee = gst_bin_get_by_name(GST_BIN(pipeline.pipeline), kCameraPreviewTee);
+  Expect(tee != nullptr, "the cameras' tee stands behind the sources");
+  std::map<std::string, GstElement*> elements;
+  for (const auto& [name, channel] : application.channels)
+    elements[name] = channel.sink;
+
+  // The application's seek, as far as the preview sees it: the cameras' routes and records are forgotten,
+  // the sources are replaced, and the builder is asked for the cameras alone.
+  for (auto channel = application.channels.begin(); channel != application.channels.end();) {
+    if (channel->first.rfind("source", 0) == 0) {
+      application.routes.forget_route(channel->first);
+      channel = application.channels.erase(channel);
+    } else {
+      ++channel;
+    }
+  }
+  Expect(names() == "program", "the application has forgotten the cameras' channels");
+  Silent("the sources go at a seek", [&] {
+    Expect(SeekRemove(&sources, pipeline.pipeline), "the sources are taken out");
+  });
+  SilentButForTheMux("the sources come at a seek", [&] {
+    Expect(
+        SeekCreate(&sources, pipeline.pipeline, 2, config.multi_source_config), "and new ones are made in their place");
+  });
+  if (tee && Element(&sources))
+    Expect(gst_element_link(Element(&sources), tee), "the new sources feed the cameras' tee, which stood");
+  printed = Written(STDOUT_FILENO, [&] { built = preview->Build(contexts, true, false); });
+  Expect(built.ok(), "the cameras alone are attached again: " + built.ToString());
+  Expect(names() == "program source0 source1", "the cameras' channels are recorded again: " + names());
+  bool same = true;
+  for (const auto& [name, channel] : application.channels)
+    same = same && elements.count(name) && elements[name] == channel.sink;
+  Expect(same, "each by the element that stood through the seek");
+  Expect(
+      RunPause::OfTheRun().Parties(RunPause::Rank::kOutput) == paused + 2,
+      "a camera's channel that is published again has the one place in the process's pause it had");
+  Expect(RunSeek::OfTheRun().Parties() == sought + 2, "and the one place in the run's seek");
+  // Its route is the owner's again.
+  Expect(
+      application.routes.select_current("source1", application.routes.operation_generation() + 1, {}).status ==
+          hm::preview::RouteOwner::Status::kActivated,
+      "a camera's route is taken again: the channel can be selected");
+  // A second seek: the same again, with no place added.
+  for (auto channel = application.channels.begin(); channel != application.channels.end();) {
+    if (channel->first.rfind("source", 0) == 0) {
+      application.routes.forget_route(channel->first);
+      channel = application.channels.erase(channel);
+    } else {
+      ++channel;
+    }
+  }
+  printed = Written(STDOUT_FILENO, [&] { built = preview->Build(contexts, true, false); });
+  Expect(
+      built.ok() && names() == "program source0 source1" &&
+          RunPause::OfTheRun().Parties(RunPause::Rank::kOutput) == paused + 2 &&
+          RunSeek::OfTheRun().Parties() == sought + 2,
+      "a second seek adds no place either");
+  Expect(
+      application.routes.selected_channel() == "source1",
+      "and the camera that was selected is still the selected one: " + application.routes.selected_channel());
+  // A seek begins at every party: no output is open, so there is nothing to retire.
+  Silent("a seek across channels with no output", [&] {
+    Expect(RunSeek::OfTheRun().Begin(7).ok(), "a seek begins across the channels");
+    RunSeek::OfTheRun().Flushed();
+    RunSeek::OfTheRun().End();
+  });
+  // The stage ends: the channels leave the pause and the seek, and the sinks when they are forgotten.
+  Written(STDOUT_FILENO, [&] { preview->EndWindows(0, nullptr); });
+  Expect(
+      RunPause::OfTheRun().Parties(RunPause::Rank::kOutput) == paused && RunSeek::OfTheRun().Parties() == sought,
+      "the channels have left the pause and the seek at the stage's end");
+  if (tee)
+    gst_object_unref(tee);
+  application.routes.forget_routes();
+  application.channels.clear();
+  Silent("the launch's sinks and sources go", [&] {
+    ForgetLaunchArchiveSinks();
+    release_uri_playlist_generation_state(&sources);
+  });
+  Expect(
+      RunSeek::OfTheRun().Parties() == sought_before &&
+          RunPause::OfTheRun().Parties(RunPause::Rank::kOutput) == paused_before,
+      "and the sinks with them");
+  gst_object_unref(pipeline.pipeline);
+  pipeline.pipeline = nullptr;
+  application.stage_contexts[0].clear();
 }
 
 // The preview's builder on a stage's pipeline, as far as nothing stands in the graph: what it refuses by
@@ -3566,6 +3767,7 @@ int main(int argc, char** argv) {
   WhatTheElementIsMadeFrom(games, root, chapters);
   TheSinks();
   TheWindowsOfARenderSink(games, chapters);
+  ThePreviewsChannelsAcrossASeek(games, chapters);
   ThePreviewOfAStage(games, chapters);
   TheLastRecordOfAStage(games, chapters);
   TheBuildersOfProgramsBins(games, chapters);

@@ -15,7 +15,9 @@
 // (HSTREAM_AMD_PREVIEW_OFFSCREEN=1), from the stage's first step to its last, which comes after its
 // pipelines are destroyed; the desktop's rink map, prepared once a build; the channels' elements, each by
 // a reference of the object's own, so that what a channel's window had drawn can be said when the stage
-// ends; the watch that says a selection's first picture; and the channels' place in the process's pause.
+// ends; the watch that says a selection's first picture; and the channels' place in the process's pause
+// and in the run's seek (unit 29): Stitched's and a camera's channel begin a seek themselves, and the run
+// goes on without one that cannot; Program's is begun by the sinks' bin.
 //
 // Refused by name: a window a camera for the older renderer (`--source-render-window-ids`), a stage of
 // more than one pipeline, the desktop's channels without Program's window or without a render sink, the
@@ -62,6 +64,7 @@
 #include "src/apps/hstream-cli/amd_sides/ResolvedDocument.h"
 #include "src/apps/hstream-cli/amd_sides/RunPause.h"
 #include "src/apps/hstream-cli/amd_sides/RunRecord.h"
+#include "src/apps/hstream-cli/amd_sides/RunSeek.h"
 #include "src/apps/hstream-cli/amd_sides/StartUpRecord.h"
 #include "src/apps/hstream-cli/configurator.h"
 
@@ -240,7 +243,8 @@ class AmdPreview final : public hm::application::Preview {
       std::lock_guard<std::mutex> lock(mutex_);
       program = program_;
     }
-    GstElement* picture = program ? hm::application::amd::NewPreviewChannelPicture(program.get()) : nullptr;
+    GstElement* picture =
+        program ? hm::application::amd::NewPreviewChannelPicture(program.get(), CaptureWait()) : nullptr;
     release = picture != nullptr;
     return picture;
   }
@@ -405,6 +409,24 @@ class AmdPreview final : public hm::application::Preview {
     return preview;
   }
 
+  // How long a capture that comes behind a seek waits for the first picture of the new place
+  // (CapturePreviewChannel): a quarter of the time the launch gives one operation of an output. Nothing
+  // where the launch's settings cannot be read: the capture then asks at once.
+  GstClockTime CaptureWait() {
+    std::shared_ptr<const Built> built;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      built = built_;
+    }
+    if (built)
+      return built->launch.operation_timeout / 4;
+    const auto document = hm::application::amd::ResolvedDocument();
+    if (!document.ok())
+      return 0;
+    const auto amd = hm::program::ResolveAmdProgramSettings(*document);
+    return amd.ok() ? static_cast<GstClockTime>(amd->operation_timeout_ns) / 4 : 0;
+  }
+
  private:
   static std::shared_ptr<GstElement> Held(GstElement* element) {
     return std::shared_ptr<GstElement>(
@@ -561,43 +583,67 @@ class AmdPreview final : public hm::application::Preview {
   }
 
   // A channel is attached: its route is the owner's, its record the application's, and the watch looks at
-  // it. Stitched's and a camera's take their place in the process's pause.
+  // it. Stitched's and a camera's take their place in the process's pause and in the run's seek.
+  //
+  // A camera's channel that stands is published again where a seek replaced the sources: the application
+  // forgot its route and its record before the replacement, and nothing else of it. It gets those two
+  // back, and keeps its place in the watch, in the pause and in the seek: joined again, it would be paused
+  // and begun twice.
   bool Publish(const std::string& name, GstElement* channel) {
     using namespace hm::application::amd;
     if (!channel || !application_.preview_routes.register_route(name, PreviewChannelRoute(channel)))
       return false;
     application_.ui_preview_channels[name] = hm::application::PreviewChannel{nullptr, nullptr, channel};
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      const auto standing = channels_.find(name);
+      if (standing != channels_.end() && standing->second.get() == channel && joined_.count(name))
+        return true;
+    }
     const std::shared_ptr<GstElement> held = Held(channel);
     if (!watch_)
       watch_ = std::make_unique<PreviewWatch>();
     watch_->Add(channel);
-    uint64_t party = 0;
+    uint64_t party = 0, seek = 0;
     if (name != "program") {
       RunPause::Party joined;
       joined.rank = RunPause::Rank::kOutput;
       joined.pause = [held] { return PausePreviewChannel(held.get(), true); };
       joined.resume = [held]() -> absl::Status { return PausePreviewChannel(held.get(), false).status(); };
       party = RunPause::OfTheRun().Join(std::move(joined));
+      // The run goes on without a Stitched or camera preview that cannot begin a seek: its output keeps
+      // such a failure to itself, as any other of its own.
+      RunSeek::Party seeks;
+      seeks.spared = true;
+      seeks.begin = [held](uint32_t sequence) { return BeginPreviewChannelSeek(held.get(), sequence); };
+      seek = RunSeek::OfTheRun().Join(std::move(seeks));
     }
     std::lock_guard<std::mutex> lock(mutex_);
     channels_[name] = held;
+    joined_.insert(name);
     if (party)
       parties_.push_back(party);
+    if (seek)
+      seek_parties_.push_back(seek);
     return true;
   }
 
-  // The routes are forgotten: the watch looks at no channel, and the channels leave the process's pause.
-  // The elements stay until the stage's end says what they drew.
+  // The routes are forgotten: the watch looks at no channel, and the channels leave the process's pause
+  // and the run's seek. The elements stay until the stage's end says what they drew.
   void ForgetChannels() {
     if (watch_)
       watch_->Forget();
-    std::vector<uint64_t> parties;
+    std::vector<uint64_t> parties, seeks;
     {
       std::lock_guard<std::mutex> lock(mutex_);
       parties.swap(parties_);
+      seeks.swap(seek_parties_);
+      joined_.clear();
     }
     for (const uint64_t party : parties)
       hm::application::amd::RunPause::OfTheRun().Leave(party);
+    for (const uint64_t party : seeks)
+      hm::application::amd::RunSeek::OfTheRun().Leave(party);
   }
 
   const hm::application::PreviewApplication application_;
@@ -609,7 +655,9 @@ class AmdPreview final : public hm::application::Preview {
   std::shared_ptr<const Built> built_;
   std::shared_ptr<GstElement> program_;
   std::map<std::string, std::shared_ptr<GstElement>> channels_;
-  std::vector<uint64_t> parties_;
+  // The channels that have their places in the watch, the pause and the seek, by name, and those places.
+  std::set<std::string> joined_;
+  std::vector<uint64_t> parties_, seek_parties_;
 };
 } // namespace
 
@@ -707,7 +755,8 @@ bool capture_presented_frame(
     std::optional<CapturedFrameIdentity>* identity) {
   if (identity)
     identity->reset();
-  auto captured = hm::application::amd::CapturePreviewChannel(sink, kMaximumPresentedFrameCaptureBytes);
+  auto captured = hm::application::amd::CapturePreviewChannel(
+      sink, kMaximumPresentedFrameCaptureBytes, application_preview ? application_preview->CaptureWait() : 0);
   if (!captured.ok()) {
     if (error)
       *error = std::string(captured.status().message());
