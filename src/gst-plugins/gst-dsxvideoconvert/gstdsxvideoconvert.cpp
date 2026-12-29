@@ -1290,7 +1290,7 @@ static void gst_dsx_video_convert_class_init(GstDsxVideoConvertClass* klass) {
   };
   transform_class->set_caps = [](GstBaseTransform* transform, GstCaps* input, GstCaps* output) {
     return dsx_is_dma_caps(input) ? dsx_set_decode_caps(GST_DSX_VIDEO_CONVERT(transform), input, output)
-                                  : gst_dsx_video_convert_set_caps(transform, input, output);
+                                  : gst_dsx_video_convert_set_caps(transform, dsx_hip_read_as(input, output), output);
   };
 #endif
 }

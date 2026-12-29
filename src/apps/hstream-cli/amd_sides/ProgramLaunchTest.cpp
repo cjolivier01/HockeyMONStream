@@ -601,13 +601,31 @@ int main(int argc, char** argv) {
                 "analytics; disable pipeline.player-analytics.pose.enable"),
         "what the launcher's admission refuses is refused in its words: " + Said(said));
   }
-  // What the launcher's shared graph plays and the one application has not been shown to play yet.
+  // What the launcher's shared graph plays and the one application has not been shown to play yet: a
+  // rotated stitched output, whose row is below. The diagnostic drawings are played since unit 28, a
+  // detector's interval and a camera framed by the rink map since unit 31b.
   const std::string yet = "what the one application does not play yet: ";
-  for (const auto& [option, words] : std::vector<std::pair<std::string, std::string>>{
-           {"plot.plot_moving_boxes=true",
-            "AMD Program does not yet support diagnostic drawing: pipeline.hmplaycropper.plot-play-tracking"}}) {
-    const auto said = said_of({option});
-    Expect(said == yet + words, option + " is named as what the one application does not play yet: " + Said(said));
+  // A launch's diagnostic drawings are played (unit 28): each of the three canonical switches, and all of
+  // them. What the launcher's own admission refuses of a cropper that draws is refused in its words.
+  for (const char* option :
+       {"plot.plot_individual_player_tracking=true", "plot.plot_moving_boxes=true", "plot.debug_play_tracker=true"})
+    Expect(
+        !said_of({option}), std::string(option) + " is a launch the one application plays: " + Said(said_of({option})));
+  Expect(
+      !said_of(
+          {"plot.plot_individual_player_tracking=true", "plot.plot_moving_boxes=true", "plot.debug_play_tracker=true"}),
+      "the three drawings together");
+  {
+    const auto said = said_of(
+        {"plot.plot_individual_player_tracking=true",
+         "pipeline.hmplaycropper.private-properties.player-drawing-layers=3"});
+    Expect(
+        said ==
+            std::string(
+                "what the AMD launcher's admission refuses: Streaming Program does not take "
+                "pipeline.hmplaycropper.private-properties.player-drawing-layers at launch; set "
+                "pipeline.hmplaycropper.plot-player-tracking"),
+        "a mask of the players' layers at the launch is the launcher's admission's to refuse: " + Said(said));
   }
   Expect(!said_of({"pipeline.primary-gie.interval=0"}), "an interval of nought is no interval");
   {
@@ -815,6 +833,90 @@ int main(int argc, char** argv) {
     Expect(
         unread && unread->rfind("a Program launch whose settings do not read: ", 0) == 0,
         "a container that is no number: " + Said(unread));
+  }
+  {
+    // The preview of a launch the one application plays (unit 28): shown, unless a layer names the size,
+    // the clock or the lateness of a render sink by the sink's own section, which the AMD preview has by
+    // other rules. The structural file's render sink is sink1, and its own `sync` is no layer's.
+    const auto shown_of = [&](const std::vector<std::string>& options) {
+      const auto launch = amd::ResolveProgramLaunch(Launch("game", options));
+      return launch.ok() ? amd::ProgramPreviewNotShown(*launch)
+                         : std::optional<std::string>(launch.status().ToString());
+    };
+    const auto its_own = [](const std::string& what, const std::string& path) {
+      return "a render sink's " + what + " by its own section (" + path + ")";
+    };
+    Expect(
+        !shown_of({}), "the preview of a launch that names nothing of its render sink is shown: " + Said(shown_of({})));
+    const std::vector<std::pair<std::string, std::string>> own{
+        {"width", "size"}, {"height", "size"}, {"sync", "clock"}, {"qos", "lateness"}};
+    for (const auto& [key, what] : own) {
+      const std::string path = "pipeline.sink1." + key;
+      // Whatever the value: the structural file's own, or another.
+      for (const char* value : {"0", "1", "640"})
+        Expect(
+            shown_of({path + "=" + value}) == its_own(what, path),
+            key + "=" + value + " of the render sink is refused by name: " + Said(shown_of({path + "=" + value})));
+    }
+    Expect(
+        shown_of({"pipeline.sink1.qos=1", "pipeline.sink1.width=640"}) == its_own("size", "pipeline.sink1.width"),
+        "two of them: the first in the order of the four is the one named");
+    // What names NVIDIA's device, its memory, its display plane or the instance's one source is passed over.
+    for (const char* key :
+         {"gpu-id",
+          "nvbuf-memory-type",
+          "color-range",
+          "conn-id",
+          "plane-id",
+          "set-mode",
+          "source-id",
+          "link-to-demux"})
+      Expect(
+          !shown_of({std::string("pipeline.sink1.") + key + "=0"}),
+          std::string(key) +
+              " of the render sink is passed over: " + Said(shown_of({std::string("pipeline.sink1.") + key + "=0"})));
+    // The same keys of a sink that is no render sink are that sink's: an archive's, a network sink's.
+    Expect(
+        !shown_of(
+            {"pipeline.sink2.sync=1",
+             "pipeline.sink2.width=1280",
+             "pipeline.sink2.height=720",
+             "pipeline.sink2.qos=1"}),
+        "an archive's own size and clock are no render sink's");
+    // A section a layer makes a render sink, of either type, is one.
+    Expect(
+        shown_of({"pipeline.sink9.type=2", "pipeline.sink9.height=360"}) == its_own("size", "pipeline.sink9.height"),
+        "a render sink a layer adds: " + Said(shown_of({"pipeline.sink9.type=2", "pipeline.sink9.height=360"})));
+    Expect(
+        shown_of({"pipeline.sink9.type=5", "pipeline.sink9.qos=1"}) == its_own("lateness", "pipeline.sink9.qos"),
+        "and one for a display plane: " + Said(shown_of({"pipeline.sink9.type=5", "pipeline.sink9.qos=1"})));
+    Expect(
+        !shown_of({"pipeline.sink9.enable=0", "pipeline.sink9.sync=0", "pipeline.sinks=1", "pipeline.source0.sync=0"}),
+        "a section without a type, a key that is no map and a source's section are no render sink's");
+    {
+      // A section that is no sink is none, whatever type it names; and a sink whose type is no number's place
+      // is no render sink.
+      const std::vector<std::string> screen{
+          "pipeline.screen.type=2", "pipeline.screen.sync=0", "pipeline.screen.width=640"};
+      Expect(
+          !shown_of(screen),
+          "a section that is no sink is no render sink, whatever its type: " + Said(shown_of(screen)));
+      const std::vector<std::string> placed{"pipeline.sink9.type.of=2", "pipeline.sink9.sync=0"};
+      Expect(!shown_of(placed), "a sink whose type is a map is no render sink: " + Said(shown_of(placed)));
+    }
+    {
+      // In the game's own settings, which are a layer above the baseline too.
+      YAML::Node sized = YAML::Clone(saved);
+      sized["pipeline"]["sink1"]["sync"] = 0;
+      Write(settings, sized);
+      Expect(shown_of({}) == its_own("clock", "pipeline.sink1.sync"), "the clock in the game's settings");
+      Write(settings, saved);
+    }
+    // A type that does not read as a number: the reading's own words.
+    const auto unread = shown_of({"pipeline.sink1.type=egl"});
+    Expect(
+        unread && unread->rfind("a Program launch whose settings do not read: ", 0) == 0,
+        "a sink's type that is no number: " + Said(unread));
   }
   {
     // A launch that draws or reads the scoreboard, in a game nobody has chosen the corners of: the launcher
@@ -1343,7 +1445,8 @@ int main(int argc, char** argv) {
         {"pipeline.hmstitcher.private-properties.stitch_rotate_degrees", "0"},
         {"pipeline.hmstitcher.gpu-id", "1"},
         {"pipeline.hmstitcher.num-output-buffers", "2"},
-        {"hstream_ui.job.capture_telemetry", "false"}};
+        {"hstream_ui.job.capture_telemetry", "false"},
+        {"pipeline.hmstitcher.private-properties.emit-frame-pair-meta", "1"}};
     std::set<std::string> opened;
     for (const amd::OpenSetting& open : amd::kOpenPlaybackSettings) {
       const std::string key = open.key;
@@ -1389,6 +1492,27 @@ int main(int argc, char** argv) {
     Write(emptied, YAML::Load("hstream_ui: {job: {capture_telemetry: false}}\n"));
     Expect(!named_of({}, emptied), "an overlay that names the telemetry choice alone: " + Said(named_of({}, emptied)));
     Expect(!amd::PlaybackMayName("hstream_ui.job"), "a line may not name `hstream_ui.job` whole");
+    // The stitcher's word for each frame's two camera frames is the one private property of the stitcher a
+    // line may name (unit 28): with either value, beside another option, and beside another private property,
+    // which is then the one named. The private properties whole, and every other one, stay refused.
+    const std::string pair = "pipeline.hmstitcher.private-properties.emit-frame-pair-meta";
+    Expect(!named_of({pair + "=0"}), "the frames' pairs, not asked for");
+    Expect(!named_of({pair + "=1", "stitching.blend_mode=gpu-hard-seam"}), "the frames' pairs beside the blend");
+    for (const char* other : {"high-bit-depth=0", "calibration-frame-count=3", "emit-frame-pair=1", "show=1"}) {
+      const std::string key = std::string("pipeline.hmstitcher.private-properties.") + other;
+      const std::string name = key.substr(0, key.find('='));
+      Expect(named_of({key}) == naming(name), "another private property of the stitcher: " + Said(named_of({key})));
+      Expect(named_of({pair + "=1", key}) == naming(name), "nor beside the frames' pairs: " + name);
+    }
+    Write(emptied, YAML::Load("pipeline: {hmstitcher: {private-properties: {}}}\n"));
+    Expect(
+        named_of({}, emptied) == naming("pipeline.hmstitcher.private-properties"),
+        "an overlay that names the stitcher's private properties whole");
+    Write(emptied, YAML::Load("pipeline: {hmstitcher: {private-properties: {emit-frame-pair-meta: 1}}}\n"));
+    Expect(!named_of({}, emptied), "an overlay that names the frames' pairs alone: " + Said(named_of({}, emptied)));
+    Expect(
+        !amd::PlaybackMayName("pipeline.hmstitcher.private-properties"),
+        "a line may not name the stitcher's private properties whole");
     Expect(!amd::PlaybackMayName("hstream_ui"), "nor `hstream_ui`");
     // The settings the calibration is made from, as the header lists them, are each refused whole.
     for (const char* setting : amd::kCalibrationSettings)

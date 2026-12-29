@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <atomic>
 #include <condition_variable>
+#include <functional>
 #include <mutex>
 #include <string>
 #include <system_error>
@@ -17,6 +18,7 @@
 #include "hstream/src/apps/apps-common/deepstream_common.h"
 #include "hstream/src/apps/apps-common/deepstream_config.h"
 #include "hstream/src/libs/program/ProgramHandoffSink.h"
+#include "hstream/src/libs/program/SinkSchema.h"
 #include "src/apps/hstream-cli/amd_sides/ArchiveRinkMap.h"
 #include "src/apps/hstream-cli/amd_sides/ArchiveSettings.h"
 #include "src/apps/hstream-cli/amd_sides/ElementError.h"
@@ -27,10 +29,10 @@ namespace {
 constexpr char kBuilder[] = "create_sink_bin";
 constexpr char kStitchedPad[] = "stitched_sink";
 
-enum class BranchKind { kProgram, kStitched, kDiscard };
+enum class BranchKind { kProgram, kStitched, kDiscard, kPreview };
 
-// One branch of a bin: a Program archive's, the stitched archive's, or the one that drops Program's
-// pictures where no Program archive is enabled.
+// One branch of a bin: a Program archive's, the stitched archive's, Program's preview's, or one that drops
+// Program's pictures: a sink that discards, or the one made where nothing else takes Program's pictures.
 struct Branch {
   BranchKind kind = BranchKind::kProgram;
   // The sink's place in the configuration.
@@ -101,16 +103,18 @@ class Sinks {
       return;
     if (!MayOpen())
       return;
-    const Opening opening{this};
+    Opening opening{this};
     for (size_t at = 0; at < branches_.size(); ++at) {
       Branch& branch = branches_[at];
-      if (branch.kind != BranchKind::kProgram)
+      if (branch.kind != BranchKind::kProgram && branch.kind != BranchKind::kPreview)
         continue;
       auto output = outputs_.open_program(branch.place, branch.handoff, TakenBy(at));
       if (!output.ok() || !*output) {
         Fail(
-            "An archive's output could not be opened: " +
-            (output.ok() ? std::string("its opener made none") : std::string(output.status().message())));
+            std::string(branch.kind == BranchKind::kPreview ? "Program's preview" : "An archive's output") +
+                " could not be opened: " +
+                (output.ok() ? std::string("its opener made none") : std::string(output.status().message())),
+            &opening);
         return;
       }
       Keep(&branch, std::move(*output));
@@ -143,7 +147,7 @@ class Sinks {
   bool AtPanorama(GstPad* pad, size_t at) {
     if (!MayOpen())
       return false;
-    const Opening opening{this};
+    Opening opening{this};
     Branch& branch = branches_[at];
     std::string why;
     std::unique_ptr<ArchiveOutput> output;
@@ -204,7 +208,7 @@ class Sinks {
     if (!why.empty()) {
       if (output)
         output->Cancel();
-      Fail("The stitched archive's output could not be opened: " + why);
+      Fail("The stitched archive's output could not be opened: " + why, &opening);
       return false;
     }
     {
@@ -329,16 +333,20 @@ class Sinks {
       ++asking_;
     }
     absl::Status failed;
+    const char* whose = "An archive's output";
     std::vector<size_t> ending;
     for (const size_t at : open) {
       const absl::StatusOr<bool> paused = branches_[at].output->SetPaused(true);
       std::lock_guard<std::mutex> lock(mutex_);
-      if (!paused.ok())
+      if (!paused.ok()) {
+        if (failed.ok())
+          whose = Whose(branches_[at]);
         failed.Update(paused.status());
-      else if (*paused)
+      } else if (*paused) {
         branches_[at].paused = true;
-      else
+      } else {
         ending.push_back(at);
+      }
     }
     Asked();
     if (!failed.ok()) {
@@ -347,7 +355,9 @@ class Sinks {
       (void)Resume(false);
       // Said from another thread: a pause is asked under the run's pause's lock (ElementError.h).
       SayResourceErrorFromAnotherThread(
-          bin_, GST_RESOURCE_ERROR_FAILED, "An archive's output could not be paused: " + std::string(failed.message()));
+          bin_,
+          GST_RESOURCE_ERROR_FAILED,
+          std::string(whose) + " could not be paused: " + std::string(failed.message()));
       return failed;
     }
     // An output that had nothing to pause has ended, or is ending: its stream's end came while the outputs
@@ -371,14 +381,19 @@ class Sinks {
       ++asking_;
     }
     absl::Status failed;
-    for (const size_t at : open)
-      failed.Update(branches_[at].output->SetPaused(false).status());
+    const char* whose = "An archive's output";
+    for (const size_t at : open) {
+      const absl::Status resumed = branches_[at].output->SetPaused(false).status();
+      if (!resumed.ok() && failed.ok())
+        whose = Whose(branches_[at]);
+      failed.Update(resumed);
+    }
     Asked();
     if (!failed.ok() && say)
       SayResourceErrorFromAnotherThread(
           bin_,
           GST_RESOURCE_ERROR_FAILED,
-          "An archive's output could not be resumed: " + std::string(failed.message()));
+          std::string(whose) + " could not be resumed: " + std::string(failed.message()));
     return failed;
   }
 
@@ -388,6 +403,11 @@ class Sinks {
   }
 
  private:
+  // Whose output a branch's is, where an error of the bin's names it.
+  static const char* Whose(const Branch& branch) {
+    return branch.kind == BranchKind::kPreview ? "Program's preview" : "An archive's output";
+  }
+
   // Whether every branch's end has gone on, in a run nothing failed in: the stream's end is out, and is
   // said once. With the lock held.
   bool AllOut() {
@@ -411,15 +431,22 @@ class Sinks {
     ++opening_;
     return true;
   }
-  // An opening that MayOpen let begin, until it is over: a pause waits for it.
+  // An opening that MayOpen let begin, until it is over: a pause waits for it. It is over once: where its
+  // scope ends, or before that where its failure is still to be said (Fail).
   struct Opening {
     Sinks* sinks;
-    ~Opening() {
+    void Over() {
+      if (!sinks)
+        return;
       {
         std::lock_guard<std::mutex> lock(sinks->mutex_);
         --sinks->opening_;
       }
       sinks->changed_.notify_all();
+      sinks = nullptr;
+    }
+    ~Opening() {
+      Over();
     }
   };
   // Whether an output is being finished, in a run nothing failed in. With the lock held.
@@ -465,7 +492,11 @@ class Sinks {
   // for its sinks fails on an error on its bus, so the application's wait for the first picture ends on
   // it as its main loop does; the application stops the run, and the bin gives up what is open when it
   // goes down. Nothing is ended here, and the pictures go on to the branches.
-  void Fail(const std::string& why) {
+  // `opening` is the opening the failure came from, where it came from one: it is over before the error
+  // is posted. A pause of the process waits for an opening under the run's pause's lock, and a posted
+  // message runs the application's synchronous handler on this thread (ElementError.h): posted inside the
+  // opening, the handler would run while that pause waits for it.
+  void Fail(const std::string& why, Opening* opening = nullptr) {
     {
       std::lock_guard<std::mutex> lock(mutex_);
       if (failed_)
@@ -474,6 +505,8 @@ class Sinks {
     }
     changed_.notify_all();
     DropEarly();
+    if (opening)
+      opening->Over();
     GST_ELEMENT_ERROR(bin_, RESOURCE, OPEN_WRITE, ("%s", why.c_str()), (nullptr));
   }
 
@@ -518,7 +551,11 @@ class Sinks {
       return;
     }
     if (say) {
-      const std::string broken = "An archive is not whole: " + std::string(whole.message());
+      // An archive that is not whole; a preview that did not draw what it was given to its end.
+      const std::string broken =
+          std::string(
+              branch.kind == BranchKind::kPreview ? "Program's preview did not end: " : "An archive is not whole: ") +
+          std::string(whole.message());
       GST_ELEMENT_ERROR(bin_, RESOURCE, WRITE, ("%s", broken.c_str()), (nullptr));
     }
     gst_message_unref(held);
@@ -708,13 +745,28 @@ struct Made {
 
 // A branch behind the tee: a queue of one picture and `sink`, in a bin of their own, named for the sink's
 // place. The branch is made whole before the bin takes it: a bin counts as a sink, for the end of a
-// stream, by the sinks it holds when it is added. Nothing where it could not be made.
-Made MakeBranch(GstElement* parent, GstElement* tee, guint place, GstElement* sink) {
+// stream, by the sinks it holds when it is added. `bin` makes the branch's bin by its name where it is not
+// a plain one, and what it hands over is the branch's from then on. Nothing where it could not be made.
+Made MakeBranch(
+    GstElement* parent,
+    GstElement* tee,
+    guint place,
+    GstElement* sink,
+    const std::function<GstElement*(const char* name)>& bin = {}) {
   const std::string number = std::to_string(place);
+  const std::string name = "sink_sub_bin" + number;
   Made made;
   if (sink)
     gst_object_set_name(GST_OBJECT(sink), ("sink_sub_bin_sink" + number).c_str());
-  GstElement* branch = gst_bin_new(("sink_sub_bin" + number).c_str());
+  GstElement* branch = bin ? bin(name.c_str()) : gst_bin_new(name.c_str());
+  if (!branch || !GST_IS_BIN(branch)) {
+    // Nothing takes the branch's sink: it is let go of here, and what was handed over that is no bin too.
+    if (sink)
+      gst_object_unref(gst_object_ref_sink(sink));
+    if (branch)
+      gst_object_unref(gst_object_ref_sink(branch));
+    return Made{};
+  }
   made.queue = Add(branch, gst_element_factory_make(NVDS_ELEM_QUEUE, ("sink_sub_bin_queue" + number).c_str()));
   made.sink = Add(branch, sink);
   bool whole = made.queue && made.sink;
@@ -739,27 +791,44 @@ absl::Status MakeArchiveSinks(
     ArchiveSinksOutputs outputs) {
   if (!configs || !bin)
     return absl::InvalidArgumentError("The archive sinks were asked for without their configuration or their place");
-  std::vector<guint> program;
-  int stitched = -1;
+  // What takes Program's pictures, by the sink's place and in the configuration's order: a Program
+  // archive, the render sink, which is Program's preview, or a sink that discards.
+  std::vector<std::pair<guint, BranchKind>> program;
+  int stitched = -1, preview = -1;
   for (guint at = 0; at < count && at < MAX_SINK_BINS; ++at) {
     const NvDsSinkSubBinConfig& config = configs[at];
     if (!config.enable || config.source_id != index || config.link_to_demux)
       continue;
+    const int type = static_cast<int>(config.type);
     const auto route = ArchiveRouteOf(config.type);
-    if (!route)
-      return Unsupported(kBuilder, ("a sink of type " + std::to_string(static_cast<int>(config.type))).c_str());
-    if (*route != ArchiveRoute::kStitched) {
-      program.push_back(at);
-      continue;
+    if (route && *route == ArchiveRoute::kStitched) {
+      if (stitched >= 0)
+        return Unsupported(kBuilder, "more than one stitched archive for a source");
+      stitched = static_cast<int>(at);
+    } else if (route) {
+      program.emplace_back(at, BranchKind::kProgram);
+    } else if (type == hm::sink_schema::kRender) {
+      if (preview >= 0)
+        return Unsupported(kBuilder, "more than one render sink for a source");
+      preview = static_cast<int>(at);
+      program.emplace_back(at, BranchKind::kPreview);
+    } else if (type == hm::sink_schema::kFake) {
+      program.emplace_back(at, BranchKind::kDiscard);
+    } else {
+      return Unsupported(kBuilder, ("a sink of type " + std::to_string(type)).c_str());
     }
-    if (stitched >= 0)
-      return Unsupported(kBuilder, "more than one stitched archive for a source");
-    stitched = static_cast<int>(at);
   }
+  // A sink that discards is this bin's beside a render sink alone: the launch that has one plays a preview
+  // with a discard beside it. Anywhere else it is refused by its type, as every type the bin does not make.
+  const bool discards = std::any_of(
+      program.begin(), program.end(), [](const auto& branch) { return branch.second == BranchKind::kDiscard; });
+  if (discards && preview < 0)
+    return Unsupported(kBuilder, ("a sink of type " + std::to_string(hm::sink_schema::kFake)).c_str());
+  // From here an output takes Program's pictures wherever a sink does.
   if (program.empty() && stitched < 0)
     return Unsupported(kBuilder, "a source without a sink");
   if ((!program.empty() && (!outputs.open_program || !outputs.pending_events)) ||
-      (stitched >= 0 && !outputs.open_stitched))
+      (stitched >= 0 && !outputs.open_stitched) || (preview >= 0 && !outputs.preview_branch))
     return absl::InvalidArgumentError(
         "The archive sinks were asked for without the outputs of the archives the configuration enables");
 
@@ -772,39 +841,62 @@ absl::Status MakeArchiveSinks(
     g_object_set(G_OBJECT(tee), "allow-not-linked", TRUE, nullptr);
     made = gst_element_link(queue, tee) && Ghost(parent, queue);
   }
-  // Each Program archive's branch, in the order of the configuration.
+  // A branch whose sink drops Program's pictures: every picture is still said, so that a pair is out when
+  // it has been dropped here and every output has taken it.
   std::vector<std::pair<guint, Made>> branches;
-  for (size_t at = 0; made && at < program.size(); ++at) {
-    const guint place = program[at];
-    GstElement* handoff = program::NewProgramHandoffSink(outputs.pending_events);
-    // The sink's `sync`, as NVIDIA's file sink takes it: whether the branch keeps the pipeline's clock.
-    g_object_set(G_OBJECT(handoff), "sync", configs[place].sync != 0, nullptr);
-    const Made branch = MakeBranch(parent, tee, place, handoff);
-    made = branch.bin != nullptr;
-    if (!made)
-      break;
-    branches.emplace_back(place, branch);
-    sinks->Add(Branch{BranchKind::kProgram, place, branch.bin, branch.sink});
-  }
-  // Without a Program archive, Program's pictures are dropped at a sink of their own, in the first place
-  // no archive of this source has: every picture is still said, so that a pair is out when it has been
-  // dropped here and the stitched archive has taken its panorama.
-  if (made && program.empty()) {
-    const guint place = stitched == 0 ? 1 : 0;
+  const auto discard_at = [&](guint place) {
     GstElement* discard = gst_element_factory_make(NVDS_ELEM_SINK_FAKESINK, nullptr);
     if (discard)
       g_object_set(
           G_OBJECT(discard), "enable-last-sample", FALSE, "sync", FALSE, "async", FALSE, "qos", FALSE, nullptr);
     const Made branch = MakeBranch(parent, tee, place, discard);
-    made = branch.bin != nullptr;
-    if (made) {
-      branches.emplace_back(place, branch);
-      const size_t at = sinks->Add(Branch{BranchKind::kDiscard, place, branch.bin, nullptr});
-      GstPad* input = gst_element_get_static_pad(branch.sink, "sink");
-      gst_pad_add_probe(input, GST_PAD_PROBE_TYPE_BUFFER, AtDiscard, new At{sinks, at}, FreeAt);
-      gst_object_unref(input);
+    if (!branch.bin)
+      return false;
+    branches.emplace_back(place, branch);
+    const size_t at = sinks->Add(Branch{BranchKind::kDiscard, place, branch.bin, nullptr});
+    GstPad* input = gst_element_get_static_pad(branch.sink, "sink");
+    gst_pad_add_probe(input, GST_PAD_PROBE_TYPE_BUFFER, AtDiscard, new At{sinks, at}, FreeAt);
+    gst_object_unref(input);
+    return true;
+  };
+  // Each branch that takes Program's pictures, in the order of the configuration.
+  for (size_t at = 0; made && at < program.size(); ++at) {
+    const auto [place, kind] = program[at];
+    if (kind == BranchKind::kDiscard) {
+      made = discard_at(place);
+      continue;
     }
+    GstElement* handoff = program::NewProgramHandoffSink(outputs.pending_events);
+    // An archive's `sync`, as NVIDIA's file sink takes it: whether the branch keeps the pipeline's clock.
+    // The preview's branch never does: its output keeps the run's pace itself.
+    // Beside a render sink no branch's sink waits for a picture at a change of state (ArchiveSinks.h): a
+    // preview that keeps the source's pace holds the graph to that pace, and a pipeline that is asked for
+    // PAUSED would wait at every other branch for a picture that stands behind the preview's.
+    g_object_set(
+        G_OBJECT(handoff),
+        "sync",
+        kind == BranchKind::kProgram && configs[place].sync != 0,
+        "async",
+        preview < 0,
+        nullptr);
+    const Made branch = kind == BranchKind::kPreview
+        ? MakeBranch(
+              parent,
+              tee,
+              place,
+              handoff,
+              [&outputs, place = place](const char* name) { return outputs.preview_branch(place, name); })
+        : MakeBranch(parent, tee, place, handoff);
+    made = branch.bin != nullptr;
+    if (!made)
+      break;
+    branches.emplace_back(place, branch);
+    sinks->Add(Branch{kind, place, branch.bin, branch.sink});
   }
+  // Where nothing takes Program's pictures they are dropped at a sink of their own, in the first place no
+  // sink of this source has.
+  if (made && program.empty())
+    made = discard_at(stitched == 0 ? 1 : 0);
   // The stitched archive's pad, without a target until the first panorama brings its element.
   if (made && stitched >= 0) {
     GstPad* pad = gst_ghost_pad_new_no_target(kStitchedPad, GST_PAD_SINK);
@@ -837,8 +929,9 @@ absl::Status MakeArchiveSinks(
     bin->sub_bins[place].queue = branch.queue;
     bin->sub_bins[place].sink = branch.sink;
   }
-  for (const guint place : program)
-    configs[place].encoder_config.sync = configs[place].sync;
+  for (const auto& [place, kind] : program)
+    if (kind == BranchKind::kProgram)
+      configs[place].encoder_config.sync = configs[place].sync;
   if (stitched >= 0)
     configs[stitched].encoder_config.sync = configs[stitched].sync;
   return absl::OkStatus();

@@ -815,21 +815,47 @@ void CopyTelemetrySnapshot(const fs::path& source, const fs::path& destination, 
   hm::recording::Statement games(input.get(), "SELECT DISTINCT game_id FROM runs");
   if (!games.Next() || (!game_id.empty() && games.Text(0) != game_id) || games.Next())
     fail("Telemetry game does not match publication");
-  hm::recording::Database output(destination.string(), true);
-  sqlite3_backup* backup = sqlite3_backup_init(output.get(), "main", input.get(), "main");
-  if (!backup)
-    fail("Cannot initialize database snapshot");
-  int code;
-  do {
-    code = sqlite3_backup_step(backup, 256);
-  } while (code == SQLITE_OK);
-  const int finished = sqlite3_backup_finish(backup);
-  if (code != SQLITE_DONE || finished != SQLITE_OK)
-    fail("Database snapshot failed");
-  output.Validate();
-  hm::recording::Statement check_db(output.get(), "PRAGMA quick_check");
-  if (!check_db.Next() || check_db.Text(0) != "ok")
-    fail("Database snapshot failed integrity check");
+  // The copy is written, and its tables are then checked, through connections that take none of SQLite's file
+  // locks (its "unix-none" VFS). The copy is this process's own file until it is published, so nothing else opens
+  // it. A lock taken on a file makes an NFS client drop the pages of that file it holds in its file cache, and
+  // SQLite's ordinary VFS takes one to write a database and one for every query. The check then has the file
+  // server send the copy again, page by page as it walks the tables: 177 s for a 488 MB copy on a compute host,
+  // and 0.7 s where no lock had been taken on the copy.
+  struct Unlocked {
+    Unlocked(const fs::path& path, int flags) {
+      if (sqlite3_open_v2(path.c_str(), &db, flags, "unix-none") != SQLITE_OK) {
+        const std::string error = db ? sqlite3_errmsg(db) : "Cannot allocate SQLite connection";
+        sqlite3_close(db);
+        fail(path.string() + ": " + error);
+      }
+    }
+    ~Unlocked() {
+      sqlite3_close_v2(db);
+    }
+    sqlite3* db = nullptr;
+  };
+  {
+    Unlocked output(destination, SQLITE_OPEN_READWRITE);
+    sqlite3_backup* backup = sqlite3_backup_init(output.db, "main", input.get(), "main");
+    if (!backup)
+      fail("Cannot initialize database snapshot");
+    int code;
+    do {
+      code = sqlite3_backup_step(backup, 256);
+    } while (code == SQLITE_OK);
+    const int finished = sqlite3_backup_finish(backup);
+    if (code != SQLITE_DONE || finished != SQLITE_OK)
+      fail("Database snapshot failed");
+  }
+  {
+    Unlocked snapshot(destination, SQLITE_OPEN_READONLY);
+    hm::recording::Statement check_db(snapshot.db, "PRAGMA quick_check");
+    if (!check_db.Next() || check_db.Text(0) != "ok")
+      fail("Database snapshot failed integrity check");
+  }
+  // The schema's identity is read last, through an ordinary connection: its lock costs the copy's cached pages,
+  // and the check above is what needed them.
+  hm::recording::Database(destination.string()).Validate();
 }
 
 std::vector<PublishedOutput> Finalize(const fs::path& manifest_or_receipt, const Progress& progress) {

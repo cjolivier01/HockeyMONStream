@@ -30,6 +30,7 @@
 
 #include "hstream/src/apps/apps-common/deepstream_config_yaml.h"
 #include "hstream/src/apps/apps-common/deepstream_sinks.h"
+#include "hstream/src/libs/program/SinkSchema.h"
 #include "src/apps/hstream-cli/ApplicationPreview.h"
 #include "src/apps/hstream-cli/ModelPreparation.h"
 #include "src/apps/hstream-cli/PlayerFrameScan.h"
@@ -1258,6 +1259,18 @@ void TheArchivesOfAStage(const fs::path& games) {
   refused(
       record + "The launch's settings name no game directory for its rink map\n" + unread_words,
       "the rink map on an archive of a stage whose document names no game");
+  // An instance that writes no archive has nothing to draw the map on: for a render sink alone no map is
+  // loaded and none is said unavailable, as the AMD launcher loads its archives' map only where it encodes.
+  // The settings that do not read are refused as before, with no line of the map's before them.
+  {
+    NvDsSinkSubBinConfig shown = sink;
+    shown.type = static_cast<NvDsSinkType>(hm::sink_schema::kRender);
+    gboolean made = TRUE;
+    const std::string said = Said([&] { made = create_sink_bin(1, &shown, place, 0); });
+    Expect(
+        !made && !place->bin && said == unread_words,
+        "the rink map named, for a render sink alone: no map is loaded and nothing is said of one: " + said);
+  }
   document["pipeline"]["ds-playtracker"]["private-properties"]["rink-camera-game-directory"] =
       (games / "archives").string();
   {

@@ -16,9 +16,14 @@
 // sizes are read from the element (EncoderLimits.h). Where the launch draws the game's rink map on its
 // archives, the map is loaded when the sinks are made and each output draws it (ArchiveRinkMap.h, unit 31b).
 //
+// An instance with a render sink has the same bin (unit 28): the render sink's branch is Program's preview
+// (PreviewBranch.h), one more of the launcher's outputs, and a sink that discards may stand beside it. The
+// preview plays the recorded track the instance's audio names, on the device that block names
+// (MonitorSound.h), and the application's mute reaches it by the address of the instance's audio record.
+//
 // Every other sink, a sink bin behind a demux and a browser's transports are refused by name. The mask's
 // bin is made (unit 25).
-// docs/gpu-backend-one-application-plan.md, units 22, 24, 25, 26 and 31b.
+// docs/gpu-backend-one-application-plan.md, units 22, 24, 25, 26, 28 and 31b.
 #include "hstream/src/apps/apps-common/deepstream_sinks.h"
 
 #include <atomic>
@@ -34,6 +39,8 @@
 #include "src/apps/hstream-cli/amd_sides/ArchiveRinkMap.h"
 #include "src/apps/hstream-cli/amd_sides/EncoderLimits.h"
 #include "src/apps/hstream-cli/amd_sides/FakeSinks.h"
+#include "src/apps/hstream-cli/amd_sides/MonitorSound.h"
+#include "src/apps/hstream-cli/amd_sides/PreviewSettings.h"
 #include "src/apps/hstream-cli/amd_sides/ProgramBins.h"
 #include "src/apps/hstream-cli/amd_sides/Refusal.h"
 #include "src/apps/hstream-cli/amd_sides/ResolvedDocument.h"
@@ -53,15 +60,30 @@ absl::Status MakeArchiveSinksOfTheLaunch(guint count, NvDsSinkSubBinConfig* conf
   if (!context)
     return absl::FailedPreconditionError("The archives' sinks were asked for outside the pipeline of a stage");
   const YAML::Node document = context->configurator().config();
+  // A rink map on an archive is drawn by the archive's output on its own picture (unit 31b). An instance
+  // that writes no archive has none to draw it on (unit 28).
+  bool archives = false;
+  for (guint at = 0; at < count && at < MAX_SINK_BINS; ++at)
+    archives = archives ||
+        (configs[at].enable && configs[at].source_id == index && !configs[at].link_to_demux &&
+         ArchiveRouteOf(configs[at].type));
+  const auto rink_settings = hm::rink_map::ResolveSettings(document);
+  if (!rink_settings.ok())
+    return rink_settings.status();
   // The game's rink map, where the launch draws one on its archives: loaded once, here, and handed to every
-  // output with what the launch gives them (ArchiveRinkMap.h, unit 31b).
-  const auto rink_map = LoadArchiveRinkMap(document);
-  if (!rink_map.ok())
-    return rink_map.status();
+  // output with what the launch gives them (ArchiveRinkMap.h, unit 31b). Only for an instance that writes
+  // archives, as the AMD launcher loads its archives' map only where it encodes.
+  std::shared_ptr<const ArchiveRinkMap> rink_map;
+  if (rink_settings->enabled && archives) {
+    const auto loaded = LoadArchiveRinkMap(document);
+    if (!loaded.ok())
+      return loaded.status();
+    rink_map = *loaded;
+  }
   auto launch = ReadArchiveLaunch(document);
   if (!launch.ok())
     return launch.status();
-  launch->device.rink_map = *rink_map;
+  launch->device.rink_map = rink_map;
   // Program's picture as the cropper makes it, at the rate the pairs are counted at.
   const HmPlayCropperConfig& cropper = context->config.hmplaycropper_config;
   const NvDsSourceConfig& camera = context->config.multi_source_config[0];
@@ -82,7 +104,7 @@ absl::Status MakeArchiveSinksOfTheLaunch(guint count, NvDsSinkSubBinConfig* conf
   const absl::Status made = MakeLaunchArchiveSinks(count, configs, bin, index, *launch, TheArchiveRun());
   // The map stays with the sinks' element, which installs its players as it goes up (unit 31b).
   if (made.ok())
-    KeepArchiveRinkMap(bin->bin, *rink_map, launch->device.device, TheRinkMapInstall(bin));
+    KeepArchiveRinkMap(bin->bin, rink_map, launch->device.device, TheRinkMapInstall(bin));
   return made;
 }
 } // namespace
@@ -204,11 +226,29 @@ gboolean create_hmaudio_bin(
     NvDsSrcParentBin*,
     const NvDsSinkSubBinConfig*,
     NvDsSinkBin* sinks) {
-  // An instance with archives: nothing goes into the graph, and the camera whose recorded track the
-  // archives carry is kept for their outputs.
-  if (config && sinks && hm::application::amd::HasLaunchArchiveSinks(sinks))
-    return hm::application::amd::Built(
-        "create_hmaudio_bin", "the archives' sound", hm::application::amd::RouteLaunchAudio(*config, sinks));
+  // An instance with archives or a preview: nothing goes into the graph, and the camera whose recorded
+  // track its outputs carry is kept for them. Program's preview plays that track: on the device this block
+  // names, by the document's bounds of paced playback, muted from the start where the environment says so.
+  if (config && sinks && hm::application::amd::HasLaunchArchiveSinks(sinks)) {
+    using namespace hm::application::amd;
+    std::optional<MonitorSound> monitor;
+    if (HasLaunchPreview(sinks)) {
+      HmApp* context = ContextOf(sinks);
+      if (!context)
+        return Built(
+            "create_hmaudio_bin",
+            "the preview's sound",
+            absl::FailedPreconditionError("The audio was asked for outside the pipeline of a stage"));
+      const auto environment = ReadPreviewEnvironment();
+      if (!environment.ok())
+        return Built("create_hmaudio_bin", "the preview's sound", environment.status());
+      auto sound = ReadMonitorSound(*config, context->configurator().config(), *environment);
+      if (!sound.ok())
+        return Built("create_hmaudio_bin", "the preview's sound", sound.status());
+      monitor = std::move(*sound);
+    }
+    return Built("create_hmaudio_bin", "the archives' sound", RouteLaunchAudio(*config, sinks, monitor));
+  }
   // The audio's branches end in the instance's sinks. Where every sink that was made discards its
   // pictures, none takes sound, and the branches are made of nothing.
   bool discards = sinks && sinks->bin;
@@ -247,7 +287,14 @@ gboolean hmaudio_bin_seek_to_start(NvDsHmAudioBin*, guint64) {
   return TRUE;
 }
 
-guint hmaudio_bin_set_render_muted(NvDsHmAudioBin*, gboolean) {
-  // The bin plays no sound on a device: no branch took it.
-  return 0;
+guint hmaudio_bin_set_render_muted(NvDsHmAudioBin* audio, gboolean muted) {
+  // The application asks by the address of an instance's audio record, which stands beside the
+  // instance's sinks: where those have Program's preview and it plays the instance's sound, that one
+  // branch takes the mute. No other AMD instance plays sound on a device.
+  using namespace hm::application::amd;
+  HmApp* context = ContextOf(audio);
+  if (!context)
+    return 0;
+  const NvDsSinkBin* sinks = SinksOfAudioRecord(context->pipeline, audio);
+  return sinks ? MuteLaunchPreview(sinks, muted != FALSE) : 0;
 }
