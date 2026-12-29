@@ -1035,9 +1035,34 @@ void Fitted() {
       same(Clips(plan->sidecar), "1@1000/0 3@5000/1", "and so is its shift");
       expect(plan->unstartable == 1 && plan->clips.clips.size() == 2, "It is counted");
     }
+    // Two shifts in one range, the first of them over before the first picture the range can begin on: that
+    // shift is left out and counted, and the other is cut from that picture and is shorter by what it lost.
+    VideoSettings joining = bare;
+    joining.merge_gap_ms = 30000;
+    SaveList(game, Imported({{11500, 20000}}));
+    WriteCorrections(game, {{"span", 8000, 10000}, {"on", 10000, 11000}}, 2);
+    plan = PlanOf(game, joining);
+    expect(plan.ok(), "A range whose first shift ends before a picture to begin on: " + Said(plan.status()));
+    if (plan.ok()) {
+      same(Ranges(plan->sidecar), "12000-20000@0", "the range begins on the IDR picture after the off-time");
+      same(Clips(plan->sidecar), "2@1/0", "the shift that has no picture of its own in it has no clip");
+      expect(plan->unstartable == 1 && plan->clips.shifts == 2, "It is counted as a shift that cannot be cut");
+      expect(
+          plan->clips.clips.size() == 1 && plan->clips.clips[0].start_ms == 12001 &&
+              plan->clips.clips[0].length_ms == 7999,
+          "The other shift is as long as what is left of it");
+    }
+    // A first shift that still has a picture in the range keeps its clip, from where the range begins.
+    WriteCorrections(game, {{"span", 8000, 10000}, {"on", 10000, 12100}}, 3);
+    SaveList(game, Imported({{12600, 20000}}));
+    plan = PlanOf(game, joining);
+    expect(
+        plan.ok() && Ranges(plan->sidecar) == "12000-20000@0" && Clips(plan->sidecar) == "1@1/0 2@600/0" &&
+            plan->unstartable == 0 && plan->clips.clips[0].length_ms == 99,
+        "A first shift with a tenth of a second left: " + (plan.ok() ? Clips(plan->sidecar) : Said(plan.status())));
     // Where that leaves nothing, the plan says why.
     SaveList(game, Imported({{10000, 11500}}));
-    WriteCorrections(game, {{"span", 9000, 10000}}, 2);
+    WriteCorrections(game, {{"span", 9000, 10000}}, 4);
     plan = PlanOf(game, bare);
     expect(plan.ok() && plan->clips.clips.empty(), "A player whose one range cannot be cut");
     if (plan.ok())

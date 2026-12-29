@@ -254,12 +254,17 @@ absl::Status Fit(const VideoSource& source, ClipPlan* plan, size_t* unstartable)
   std::vector<Clip> clips;
   for (Clip clip : plan->clips) {
     const int to = place[clip.range];
-    if (to < 0) {
+    // A shift goes with a range that is left out. It also goes where its range now begins after all that was
+    // cut for the shift alone: the range holds it with a shift that follows it, and none of its own pictures.
+    if (to < 0 || clip.start_ms + clip.length_ms <= fitted[static_cast<size_t>(to)].start_ms) {
       ++*unstartable;
       continue;
     }
     clip.range = static_cast<size_t>(to);
-    clip.start_ms = std::max(clip.start_ms, fitted[clip.range].start_ms);
+    if (const int64_t later = fitted[clip.range].start_ms - clip.start_ms; later > 0) {
+      clip.start_ms += later;
+      clip.length_ms -= later;
+    }
     clips.push_back(std::move(clip));
   }
   plan->ranges = std::move(fitted);
