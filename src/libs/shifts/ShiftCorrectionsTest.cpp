@@ -237,14 +237,25 @@ void Refusals() {
   expect(
       Refused(
           "{\"schema\": \"hstream-shift-corrections-v2\", \"statements\": []}",
-          "is not corrections this build reads: its schema is hstream-shift-corrections-v2, and this build reads "
-          "hstream-shift-corrections-v1"),
+          "is not a game's corrections this build reads: its schema is hstream-shift-corrections-v2, and this build "
+          "reads hstream-shift-corrections-v1"),
       "Another schema is refused by its name");
   expect(
       Refused("{\"statements\": []}", "is not a game's corrections: it has no schema"), "A document without a schema");
+  expect(Refused("{\"schema\": 1}", "is not a game's corrections: it has no schema"), "A schema that is a number");
+  // A schema's text is repeated only where it is a schema's name: small letters, digits and hyphens, 64 at most.
+  const std::string no_name = "is not a game's corrections: its schema is no schema's name";
+  const std::string longest(64, 'a');
+  expect(Refused("{\"schema\": \"SOMEBODY\"}", no_name), "A schema that is no schema's name is not repeated");
+  expect(Refused("{\"schema\": \"\"}", no_name), "An empty schema is no name");
+  expect(Refused("{\"schema\": \"some body-v1\"}", no_name), "A schema with a blank inside it");
+  expect(Refused("{\"schema\": \"Somebody-v1\"}", no_name), "A schema that begins with a capital");
+  expect(Refused("{\"schema\": \"" + longest + "a\"}", no_name), "A schema of 65 letters");
   expect(
-      Refused("{\"schema\": \"SOMEBODY\"}", "is not a game's corrections: its schema is no schema's name"),
-      "A schema that is no schema's name is not repeated");
+      Refused(
+          "{\"schema\": \"" + longest + "\"}",
+          "is not a game's corrections this build reads: its schema is " + longest + ", and this build reads"),
+      "A schema of 64 letters is repeated");
   expect(
       Refused("{\"schema\": \"hstream-shift-corrections-v1\", \"statements\": []}", "revision is missing"),
       "No revision");
@@ -307,6 +318,27 @@ void Refusals() {
   expect(
       Refused(two("1, \"void\": true", "1", "[1]"), "redo[0] must be an action whose statements are all undone"),
       "Nor one of which a statement is still applied");
+  expect(
+      Refused(two("1", "1, \"void\": true", "[1]"), "redo[0] must be an action whose statements are all undone"),
+      "Whichever of its statements that is");
+  // A count is at most two to the power of 40: a revision, an action, an action of the undone ones.
+  const std::string most = "1099511627776", over = "1099511627777";
+  expect(ParseCorrections(two(most, most, "[]")).ok(), "The highest action there is");
+  expect(
+      Refused(two("1", over, "[]"), "statements[1].action must be a whole number from 1 to " + most),
+      "An action past the highest");
+  expect(
+      Refused(two("1", "2", "[" + over + "]"), "redo[0] must be a whole number from 1 to " + most),
+      "An undone action past the highest");
+  expect(
+      ParseCorrections("{\"schema\": \"hstream-shift-corrections-v1\", \"revision\": " + most + ", \"statements\": []}")
+          .ok(),
+      "The highest revision there is");
+  expect(
+      Refused(
+          "{\"schema\": \"hstream-shift-corrections-v1\", \"revision\": " + over + ", \"statements\": []}",
+          "revision must be a whole number from 1 to " + most),
+      "A revision past the highest");
   expect(
       Refused(two("1", "2", "[3]"), "redo[0] must be an action whose statements are all undone"),
       "Nor one no statement has");
@@ -372,9 +404,15 @@ void Limits() {
   wrong.revision = 1;
   wrong.clock.origin_ns = 5;
   wrong.clock.origin_source = "person";
-  expect(
-      ValidateCorrections(wrong).message() == "clock states an origin, which is a run's and not the game's",
-      "A clock with an origin: " + Said(ValidateCorrections(wrong)));
+  const std::string origin = "clock states an origin, which is a run's and not the game's";
+  expect(ValidateCorrections(wrong).message() == origin, "A clock with an origin: " + Said(ValidateCorrections(wrong)));
+  wrong.clock.origin_source.clear();
+  expect(ValidateCorrections(wrong).message() == origin, "A clock with an origin and no word of where it is from");
+  wrong.clock.origin_ns.reset();
+  wrong.clock.origin_source = "person";
+  expect(ValidateCorrections(wrong).message() == origin, "A clock that says where an origin is from");
+  wrong.clock.origin_source.clear();
+  expect(ValidateCorrections(wrong).ok(), "A clock without either");
 }
 
 // What a save writes, and when a save is refused.
@@ -609,6 +647,8 @@ void Clocks() {
         "{\"GX010001.MP4\": 1.6, \"GX010002.MP4\": \"00:00:02\"}",
         "{\"GX010001.MP4\": \"1.5\", \"GX010002.MP4\": \"00:00:02\"}",
         "{\"GX010001.MP4\": 1.5, \"GX010009.MP4\": \"00:00:02\"}",
+        // A start that differs in its ninth digit is another start.
+        "{\"GX010001.MP4\": 1.50000001, \"GX010002.MP4\": \"00:00:02\"}",
         "{}"}) {
     corrections.input_start_times = *json::Parse(other);
     differs = CheckSameClock(corrections, list, &compared);

@@ -5,6 +5,7 @@
 #include <set>
 
 #include "hstream/src/libs/shifts/ShiftGrammar.h"
+#include "hstream/src/libs/shifts/ShiftRules.h"
 #include "hstream/src/libs/shifts/ShiftTime.h"
 
 namespace hm::shifts {
@@ -12,6 +13,8 @@ namespace {
 using namespace grammar;
 using json::Fields;
 using json::Node;
+using rules::At;
+using rules::Rules;
 
 constexpr int64_t kDayNs = kMaximumTimeMs * 1'000'000;
 // What a count may be at most: more than any run holds, and a whole number every reader of JSON keeps.
@@ -20,63 +23,6 @@ constexpr int64_t kMaximumCount = int64_t{1} << 40;
 constexpr size_t kMaximumTextBytes = 1024;
 constexpr size_t kMaximumInputStartTimes = 64;
 constexpr size_t kMaximumFirstChapters = 8;
-
-std::string At(const std::string& place, size_t index) {
-  return place + "[" + std::to_string(index) + "]";
-}
-
-// The rules, one fault kept: the first.
-class Rules {
- public:
-  absl::Status status() const {
-    return fault_;
-  }
-  void Require(bool holds, const std::string& place, const std::string& what) {
-    if (!holds && fault_.ok())
-      fault_ = absl::InvalidArgumentError(place + " " + what);
-  }
-  void Range(const std::string& place, int64_t value, int64_t low, int64_t high) {
-    Require(
-        value >= low && value <= high,
-        place,
-        "must be a whole number from " + std::to_string(low) + " to " + std::to_string(high));
-  }
-  void Range(const std::string& place, const std::optional<int64_t>& value, int64_t low, int64_t high) {
-    if (value)
-      Range(place, *value, low, high);
-  }
-  void Share(const std::string& place, double value, double high = 1.0) {
-    Require(value >= 0 && value <= high, place, "must be a number from 0 to " + std::to_string(static_cast<int>(high)));
-  }
-  void Share(const std::string& place, const std::optional<double>& value, double high = 1.0) {
-    if (value)
-      Share(place, *value, high);
-  }
-  // A span of game time inside a day that has a length.
-  void SpanOf(const std::string& place, int64_t start_ms, int64_t end_ms) {
-    Range(place + ".start_ms", start_ms, 0, kMaximumTimeMs);
-    Range(place + ".end_ms", end_ms, 0, kMaximumTimeMs);
-    Require(start_ms < end_ms, place + ".end_ms", "must be after " + place + ".start_ms");
-  }
-  void Limit(const std::string& place, size_t size, size_t maximum) {
-    Require(size <= maximum, place, "holds more than " + std::to_string(maximum) + " entries");
-  }
-  void Number(const std::string& place, const std::string& number) {
-    Require(IsPlayerNumber(number), place, "must be a player's number: one or two digits, or u1 to u9");
-  }
-  void Side(const std::string& place, const std::string& side) {
-    Require(IsSide(side), place, "must be home or away");
-  }
-  void Hash(const std::string& place, const std::string& hash) {
-    Require(IsHash(hash), place, "must be a SHA-256 as 64 hexadecimal digits");
-  }
-  void File(const std::string& place, const std::string& name) {
-    Require(IsFileName(name), place, "must be a file's name without a path");
-  }
-
- private:
-  absl::Status fault_;
-};
 
 void CheckClock(const Clock& clock, Rules* rules) {
   rules->Require(
@@ -546,20 +492,6 @@ Node BuildList(const ShiftList& list) {
   return root;
 }
 
-// What is said of a schema this build does not read. The schema's own text is repeated only where it is a
-// schema's name: letters, digits and hyphens.
-std::string OtherSchema(const Node& document) {
-  const Node schema = document.Member("schema");
-  const std::string reads = std::string("this build reads ") + kShiftListSchema;
-  if (!schema.IsText())
-    return "is not a shift list: it has no schema, and " + reads;
-  const std::string name = schema.text();
-  bool plain = !name.empty() && name.size() <= 64;
-  for (const char character : name)
-    plain = plain && (Small(character) || Digit(character) || character == '-');
-  return plain ? "is not a shift list this build reads: its schema is " + name + ", and " + reads
-               : "is not a shift list: its schema is no schema's name, and " + reads;
-}
 } // namespace
 
 bool IsSide(std::string_view text) {
@@ -626,7 +558,7 @@ json::Node BuildClock(const Clock& clock) {
 
 absl::Status ValidateShiftList(const ShiftList& list) {
   Rules rules;
-  rules.Require(IsUtcStamp(list.created_utc), "created_utc", "must be a time written YYYY-MM-DDTHH:MM:SSZ");
+  rules.Stamp("created_utc", list.created_utc);
   rules.Require(
       !list.game_id.empty() && list.game_id.size() <= 255 && IsLine(list.game_id, 255),
       "game_id",
@@ -728,10 +660,8 @@ absl::StatusOr<ShiftList> ParseShiftList(std::string_view text) {
   const auto document = json::Parse(text);
   if (!document.ok())
     return absl::DataLossError("is not JSON: " + std::string(document.status().message()));
-  if (!document->IsObject())
-    return absl::InvalidArgumentError("is not a shift list: it is not an object");
-  if (const Node schema = document->Member("schema"); !schema.IsText() || schema.text() != kShiftListSchema)
-    return absl::InvalidArgumentError(OtherSchema(*document));
+  if (const absl::Status schema = rules::CheckSchema(*document, "a shift list", kShiftListSchema); !schema.ok())
+    return schema;
 
   absl::Status fault;
   Fields top(*document, "", &fault);

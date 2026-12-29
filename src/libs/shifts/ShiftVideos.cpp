@@ -15,6 +15,7 @@
 #include "hstream/src/libs/recording/PublishedArchives.h"
 #include "hstream/src/libs/shifts/ShiftGrammar.h"
 #include "hstream/src/libs/shifts/ShiftJson.h"
+#include "hstream/src/libs/shifts/ShiftRules.h"
 #include "hstream/src/libs/shifts/ShiftTime.h"
 
 namespace hm::shifts {
@@ -23,6 +24,8 @@ namespace fs = std::filesystem;
 using namespace grammar;
 using json::Fields;
 using json::Node;
+using rules::At;
+using rules::Rules;
 
 constexpr int64_t kMillisecond = 1'000'000; // in nanoseconds
 constexpr int64_t kMaximumCount = int64_t{1} << 40;
@@ -45,10 +48,6 @@ struct Closing {
       ::close(fd);
   }
 };
-
-std::string At(const std::string& place, size_t index) {
-  return place + "[" + std::to_string(index) + "]";
-}
 
 // Nanoseconds to the nearest millisecond.
 int64_t Rounded(int64_t ns) {
@@ -272,32 +271,6 @@ absl::Status Fit(const VideoSource& source, ClipPlan* plan, size_t* unstartable)
   return absl::OkStatus();
 }
 
-// What is said of a schema this build does not read.
-std::string OtherSchema(const Node& document) {
-  const Node schema = document.Member("schema");
-  const std::string reads = std::string("this build reads ") + kVideoSidecarSchema;
-  if (!schema.IsText())
-    return std::string("is not ") + kWhat + ": it has no schema, and " + reads;
-  const std::string name = schema.text();
-  bool plain = !name.empty() && name.size() <= 64;
-  for (const char character : name)
-    plain = plain && (Small(character) || Digit(character) || character == '-');
-  return plain ? std::string("is not ") + kWhat + " this build reads: its schema is " + name + ", and " + reads
-               : std::string("is not ") + kWhat + ": its schema is no schema's name, and " + reads;
-}
-
-void Require(absl::Status* fault, bool holds, const std::string& place, const std::string& what) {
-  if (!holds && fault->ok())
-    *fault = absl::InvalidArgumentError(place + " " + what);
-}
-void Range(absl::Status* fault, const std::string& place, int64_t value, int64_t low, int64_t high) {
-  Require(
-      fault,
-      value >= low && value <= high,
-      place,
-      "must be a whole number from " + std::to_string(low) + " to " + std::to_string(high));
-}
-
 Node Whole(int64_t number) {
   return Node::Whole(number);
 }
@@ -383,24 +356,22 @@ int64_t HighestVersion(const std::vector<std::string>& entries, const std::strin
 }
 
 absl::Status ValidateVideoSidecar(const VideoSidecar& sidecar) {
-  absl::Status fault;
-  Require(&fault, IsSide(sidecar.side), "side", "must be home or away");
-  Require(
-      &fault, IsPlayerNumber(sidecar.number), "number", "must be a player's number: one or two digits, or u1 to u9");
-  Require(&fault, IsWord(sidecar.form, 16), "form", "must name what the video is: copy or review");
-  Require(&fault, IsUtcStamp(sidecar.created_utc), "created_utc", "must be a time written YYYY-MM-DDTHH:MM:SSZ");
-  Range(&fault, "duration_ms", sidecar.duration_ms, 1, kMaximumTimeMs);
-  Require(&fault, IsHash(sidecar.plan_sha256), "plan_sha256", "must be a SHA-256 as 64 hexadecimal digits");
-  Require(&fault, IsFileName(sidecar.archive_name), "archive.name", "must be a file's name without a path");
-  Range(&fault, "archive.size", sidecar.archive_size, 0, int64_t{1} << 53);
-  Range(&fault, "archive.frames", sidecar.archive_frames, 0, kMaximumCount);
-  Range(&fault, "archive.start_time_ms", sidecar.archive_start_time_ms, 0, kMaximumTimeMs);
-  Require(&fault, IsFileName(sidecar.list_name), "list.name", "must be a file's name without a path");
-  Require(&fault, IsHash(sidecar.list_sha256), "list.sha256", "must be a SHA-256 as 64 hexadecimal digits");
-  Range(&fault, "corrections_revision", sidecar.corrections_revision, 0, kMaximumCount);
+  Rules rules;
+  rules.Side("side", sidecar.side);
+  rules.Number("number", sidecar.number);
+  rules.Require(IsWord(sidecar.form, 16), "form", "must name what the video is: copy or review");
+  rules.Stamp("created_utc", sidecar.created_utc);
+  rules.Range("duration_ms", sidecar.duration_ms, 1, kMaximumTimeMs);
+  rules.Hash("plan_sha256", sidecar.plan_sha256);
+  rules.File("archive.name", sidecar.archive_name);
+  rules.Range("archive.size", sidecar.archive_size, 0, int64_t{1} << 53);
+  rules.Range("archive.frames", sidecar.archive_frames, 0, kMaximumCount);
+  rules.Range("archive.start_time_ms", sidecar.archive_start_time_ms, 0, kMaximumTimeMs);
+  rules.File("list.name", sidecar.list_name);
+  rules.Hash("list.sha256", sidecar.list_sha256);
+  rules.Range("corrections_revision", sidecar.corrections_revision, 0, kMaximumCount);
 
-  Require(
-      &fault,
+  rules.Require(
       !sidecar.ranges.empty() && sidecar.ranges.size() <= kMaximumVideoRanges,
       "ranges",
       "must hold from 1 to " + std::to_string(kMaximumVideoRanges) + " entries");
@@ -410,54 +381,43 @@ absl::Status ValidateVideoSidecar(const VideoSidecar& sidecar) {
   for (size_t i = 0; i < sidecar.ranges.size(); ++i) {
     const VideoRange& range = sidecar.ranges[i];
     const std::string row = At("ranges", i);
-    // A range's game time: what was copied can begin before the game does by no more than its first picture.
-    Range(&fault, row + ".start_ms", range.start_ms, 0, kMaximumTimeMs);
-    Range(&fault, row + ".end_ms", range.end_ms, 0, kMaximumTimeMs);
-    Require(&fault, range.start_ms < range.end_ms, row + ".end_ms", "must be after " + row + ".start_ms");
-    Require(
-        &fault,
+    rules.SpanOf(row, range.start_ms, range.end_ms);
+    rules.Require(
         range.at_ms == at,
         row + ".at_ms",
         i == 0 ? "must be 0: the first range begins the video" : "must be where the range before it ends in the video");
     at += range.end_ms - range.start_ms;
   }
-  Require(&fault, at == sidecar.duration_ms, "duration_ms", "must be the length of the ranges together");
+  rules.Require(at == sidecar.duration_ms, "duration_ms", "must be the length of the ranges together");
 
-  Require(
-      &fault,
-      sidecar.clips.size() <= kMaximumVideoClips,
-      "clips",
-      "holds more than " + std::to_string(kMaximumVideoClips) + " entries");
+  rules.Limit("clips", sidecar.clips.size(), kMaximumVideoClips);
   const std::string id = "shift:" + sidecar.side + ":" + sidecar.number + ":";
   for (size_t i = 0; i < sidecar.clips.size(); ++i) {
     const VideoClip& clip = sidecar.clips[i];
     const std::string row = At("clips", i);
-    Range(&fault, row + ".shift", clip.shift, 1, kMaximumCount);
-    Range(&fault, row + ".period", clip.period, 0, 99);
-    Range(&fault, row + ".stay_ms[0]", clip.stay_start_ms, 0, kMaximumTimeMs);
-    Range(&fault, row + ".stay_ms[1]", clip.stay_end_ms, 0, kMaximumTimeMs);
-    Require(&fault, clip.stay_start_ms < clip.stay_end_ms, row + ".stay_ms[1]", "must be after " + row + ".stay_ms[0]");
-    Require(
-        &fault,
+    rules.Range(row + ".shift", clip.shift, 1, kMaximumCount);
+    rules.Range(row + ".period", clip.period, 0, 99);
+    rules.Range(row + ".stay_ms[0]", clip.stay_start_ms, 0, kMaximumTimeMs);
+    rules.Range(row + ".stay_ms[1]", clip.stay_end_ms, 0, kMaximumTimeMs);
+    rules.Require(clip.stay_start_ms < clip.stay_end_ms, row + ".stay_ms[1]", "must be after " + row + ".stay_ms[0]");
+    rules.Require(
         clip.id == id + std::to_string(clip.stay_start_ms / 1000),
         row + ".id",
         "must be shift:SIDE:NUMBER:SECOND of the video's player and the second its stay begins in");
-    Range(&fault, row + ".range", clip.range, 0, static_cast<int64_t>(sidecar.ranges.size()) - 1);
-    if (fault.ok()) {
+    rules.Range(row + ".range", clip.range, 0, static_cast<int64_t>(sidecar.ranges.size()) - 1);
+    if (rules.status().ok()) {
       const VideoRange& range = sidecar.ranges[static_cast<size_t>(clip.range)];
-      Require(
-          &fault,
+      rules.Require(
           clip.at_ms >= range.at_ms && clip.at_ms < range.at_ms + (range.end_ms - range.start_ms),
           row + ".at_ms",
           "must lie in the clip's range");
     }
-    Require(
-        &fault,
+    rules.Require(
         !clip.title.empty() && clip.title.size() <= media::kMaximumSpliceChapterTitleBytes && IsLine(clip.title, 255),
         row + ".title",
         "must be a line of at most 255 bytes");
   }
-  return fault;
+  return rules.status();
 }
 
 absl::StatusOr<std::string> PrintVideoSidecar(const VideoSidecar& sidecar) {
@@ -523,10 +483,8 @@ absl::StatusOr<VideoSidecar> ParseVideoSidecar(std::string_view text) {
   const auto document = json::Parse(text);
   if (!document.ok())
     return absl::DataLossError("is not JSON: " + std::string(document.status().message()));
-  if (!document->IsObject())
-    return absl::InvalidArgumentError(std::string("is not ") + kWhat + ": it is not an object");
-  if (const Node schema = document->Member("schema"); !schema.IsText() || schema.text() != kVideoSidecarSchema)
-    return absl::InvalidArgumentError(OtherSchema(*document));
+  if (const absl::Status schema = rules::CheckSchema(*document, kWhat, kVideoSidecarSchema); !schema.ok())
+    return schema;
   absl::Status fault;
   Fields top(*document, "", &fault);
   VideoSidecar sidecar;

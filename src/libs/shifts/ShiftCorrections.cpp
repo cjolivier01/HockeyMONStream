@@ -8,6 +8,7 @@
 #include <utility>
 
 #include "hstream/src/libs/shifts/ShiftGrammar.h"
+#include "hstream/src/libs/shifts/ShiftRules.h"
 #include "hstream/src/libs/shifts/ShiftTime.h"
 
 namespace hm::shifts {
@@ -15,6 +16,8 @@ namespace {
 using namespace grammar;
 using json::Fields;
 using json::Node;
+using rules::At;
+using rules::Rules;
 
 // What a count may be at most: a whole number every reader of JSON keeps.
 constexpr int64_t kMaximumCount = int64_t{1} << 40;
@@ -30,10 +33,6 @@ bool IsPlainWord(std::string_view text) {
     if (!Small(character) && !Digit(character) && character != '-' && character != '_')
       return false;
   return true;
-}
-
-std::string At(const std::string& place, size_t index) {
-  return place + "[" + std::to_string(index) + "]";
 }
 
 // A kind or a scope this build does not know. The word is repeated where it is a word a program wrote: the
@@ -71,27 +70,10 @@ Statement ReadStatement(const Node& node, const std::string& place, absl::Status
   return statement;
 }
 
-// What is said of a schema this build does not read. The schema's own text is repeated only where it is a
-// schema's name: letters, digits and hyphens.
-std::string OtherSchema(const Node& document) {
-  const Node schema = document.Member("schema");
-  const std::string reads = std::string("this build reads ") + kCorrectionsSchema;
-  if (!schema.IsText())
-    return std::string("is not ") + kWhat + ": it has no schema, and " + reads;
-  const std::string name = schema.text();
-  bool plain = !name.empty() && name.size() <= 64;
-  for (const char character : name)
-    plain = plain && (Small(character) || Digit(character) || character == '-');
-  return plain ? "is not corrections this build reads: its schema is " + name + ", and " + reads
-               : std::string("is not ") + kWhat + ": its schema is no schema's name, and " + reads;
-}
-
 // The corrections of a document that is JSON.
 absl::StatusOr<Corrections> ReadDocument(const Node& document) {
-  if (!document.IsObject())
-    return absl::InvalidArgumentError(std::string("is not ") + kWhat + ": it is not an object");
-  if (const Node schema = document.Member("schema"); !schema.IsText() || schema.text() != kCorrectionsSchema)
-    return absl::InvalidArgumentError(OtherSchema(document));
+  if (const absl::Status schema = rules::CheckSchema(document, kWhat, kCorrectionsSchema); !schema.ok())
+    return schema;
   absl::Status fault;
   Fields top(document, "", &fault);
   Corrections corrections;
@@ -113,19 +95,6 @@ absl::StatusOr<Corrections> ReadDocument(const Node& document) {
   if (const absl::Status rules = ValidateCorrections(corrections); !rules.ok())
     return rules;
   return corrections;
-}
-
-// The first fault of a document's rules.
-void Require(absl::Status* fault, bool holds, const std::string& place, const std::string& what) {
-  if (!holds && fault->ok())
-    *fault = absl::InvalidArgumentError(place + " " + what);
-}
-void Range(absl::Status* fault, const std::string& place, int64_t value, int64_t low, int64_t high) {
-  Require(
-      fault,
-      value >= low && value <= high,
-      place,
-      "must be a whole number from " + std::to_string(low) + " to " + std::to_string(high));
 }
 
 // A length in nanoseconds as milliseconds with three decimals.
@@ -153,62 +122,46 @@ bool SameStarts(const Node& left, const Node& right) {
 } // namespace
 
 absl::Status ValidateCorrections(const Corrections& corrections) {
-  absl::Status fault;
-  Range(&fault, "revision", corrections.revision, 0, kMaximumCount);
-  Require(
-      &fault,
+  Rules rules;
+  rules.Range("revision", corrections.revision, 0, kMaximumCount);
+  rules.Require(
       !corrections.clock.origin_ns && corrections.clock.origin_source.empty(),
       "clock",
       "states an origin, which is a run's and not the game's");
-  if (fault.ok())
-    fault = ValidateClock(corrections.clock);
+  if (!rules.status().ok())
+    return rules.status();
+  if (const absl::Status clock = ValidateClock(corrections.clock); !clock.ok())
+    return clock;
 
-  Require(
-      &fault,
-      corrections.statements.size() <= kMaximumStatements,
-      "statements",
-      "holds more than " + std::to_string(kMaximumStatements) + " entries");
+  rules.Limit("statements", corrections.statements.size(), kMaximumStatements);
   // Which actions have a statement that is applied, and which have none but undone ones.
   std::map<int64_t, bool> all_undone;
   for (size_t i = 0; i < corrections.statements.size(); ++i) {
     const Statement& statement = corrections.statements[i];
     const std::string row = At("statements", i);
-    Range(&fault, row + ".action", statement.action, 1, kMaximumCount);
-    Require(
-        &fault,
+    rules.Range(row + ".action", statement.action, 1, kMaximumCount);
+    rules.Require(
         i == 0 || corrections.statements[i - 1].action <= statement.action,
         row + ".action",
         "must not be below the action before it");
-    Require(&fault, IsSide(statement.side), row + ".side", "must be home or away");
-    Require(
-        &fault,
-        IsPlayerNumber(statement.number),
-        row + ".number",
-        "must be a player's number: one or two digits, or u1 to u9");
-    Range(&fault, row + ".start_ms", statement.start_ms, 0, kMaximumTimeMs);
-    Range(&fault, row + ".end_ms", statement.end_ms, 0, kMaximumTimeMs);
-    Require(&fault, statement.start_ms < statement.end_ms, row + ".end_ms", "must be after " + row + ".start_ms");
-    Require(
-        &fault, IsUtcStamp(statement.created_utc), row + ".created_utc", "must be a time written YYYY-MM-DDTHH:MM:SSZ");
+    rules.Side(row + ".side", statement.side);
+    rules.Number(row + ".number", statement.number);
+    rules.SpanOf(row, statement.start_ms, statement.end_ms);
+    rules.Stamp(row + ".created_utc", statement.created_utc);
     const auto found = all_undone.emplace(statement.action, statement.undone);
     found.first->second = found.first->second && statement.undone;
   }
-  Require(
-      &fault,
-      corrections.redo.size() <= kMaximumStatements,
-      "redo",
-      "holds more than " + std::to_string(kMaximumStatements) + " entries");
+  rules.Limit("redo", corrections.redo.size(), kMaximumStatements);
   std::set<int64_t> undone;
   for (size_t i = 0; i < corrections.redo.size(); ++i) {
     const int64_t action = corrections.redo[i];
     const std::string row = At("redo", i);
-    Range(&fault, row, action, 1, kMaximumCount);
-    Require(&fault, undone.insert(action).second, row, "is an action the list of undone actions already holds");
+    rules.Range(row, action, 1, kMaximumCount);
+    rules.Require(undone.insert(action).second, row, "is an action the list of undone actions already holds");
     const auto found = all_undone.find(action);
-    Require(
-        &fault, found != all_undone.end() && found->second, row, "must be an action whose statements are all undone");
+    rules.Require(found != all_undone.end() && found->second, row, "must be an action whose statements are all undone");
   }
-  return fault;
+  return rules.status();
 }
 
 absl::StatusOr<Corrections> ParseCorrections(std::string_view text) {
