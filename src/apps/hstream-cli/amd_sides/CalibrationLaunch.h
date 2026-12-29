@@ -270,13 +270,18 @@ absl::StatusOr<SeenCalibration> SeeCalibration(
 //     alignment is a new stitched output, the configurator retires the corners saved for the one it
 //     replaces, and the launch would wait for its operator at the selector. A game without corners is
 //     refused by the question a playing line is asked (ProgramNotPlayedWhateverItsCalibration).
+//   - a managed run on a launch that calibrates (30b): a managed run publishes what its launch wrote, and
+//     the desktop's Play of a game it has still to calibrate is one; no launch of the one application has
+//     played a calibration under one.
 // A rotation is LaunchTurnsTheSavedOutput's to refuse (30c).
-// `writes_or_shows` says that the line has an archive or a render sink.
+// `writes_or_shows` says that the line has an archive or a render sink, `managed` that the launch is a
+// managed run (HSTREAM_JOB_MANIFEST).
 std::optional<std::string> CalibrationOfALaterPart(
     const ProgramLaunch& launch,
     const CalibratingLine& line,
     const SeenCalibration& seen,
-    bool writes_or_shows);
+    bool writes_or_shows,
+    bool managed = false);
 
 // Why a launch the start-up sees calibrate in the graph it asks for is not opened where the application
 // would keep that graph for the playback and Program's stages are in it; nothing where it is: the sources'

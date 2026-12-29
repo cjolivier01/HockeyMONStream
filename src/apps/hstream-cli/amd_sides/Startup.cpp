@@ -716,7 +716,8 @@ std::optional<std::string> Playback(
   if (!seen.ok())
     return std::string(launch.calibration_only ? "a stitched playback" : "a Program launch") +
         " whose settings do not resolve: " + std::string(seen.status().message());
-  if (const auto later = hm::application::amd::CalibrationOfALaterPart(*resolved, line, *seen, renders || archives))
+  if (const auto later = hm::application::amd::CalibrationOfALaterPart(
+          *resolved, line, *seen, renders || archives, std::getenv("HSTREAM_JOB_MANIFEST") != nullptr))
     return *later;
   // A graph that calibrates and is kept for the playback, with Program's stages in it, is not played yet:
   // refused here where the start-up sees the launch calibrate in the graph it asks for. The start is the

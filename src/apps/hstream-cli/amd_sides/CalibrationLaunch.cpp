@@ -552,7 +552,8 @@ std::optional<std::string> CalibrationOfALaterPart(
     const ProgramLaunch& launch,
     const CalibratingLine& line,
     const SeenCalibration& seen,
-    bool writes_or_shows) {
+    bool writes_or_shows,
+    bool managed) {
   const std::string name = launch.game.filename().string();
   try {
     // A saved request to frame the alignment again, or a calibration left pending at that stage.
@@ -576,6 +577,9 @@ std::optional<std::string> CalibrationOfALaterPart(
     if (seen.in_its_own_graph && writes_or_shows)
       return "calibrating in the graph that plays, with an archive or a preview on it: " + name +
           " would be calibrated in the launch's own graph (" + seen.why + ")";
+    if (managed)
+      return "calibrating in a managed run: " + name + " would be calibrated before the run that is published (" +
+          seen.why + ")";
     if (!line.calibration_only && seen.solves) {
       // A new alignment is a new stitched output, and the corners a game has saved are of the output it
       // replaces: the configurator retires them, and a launch that draws or reads the board then asks for

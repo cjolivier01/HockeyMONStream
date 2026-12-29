@@ -3679,18 +3679,31 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
   setenv("HSTREAM_JOB_MANIFEST", "/no/such/manifest.json", 1);
   refused(playback, "a managed run");
   // A managed run publishes archives: Program into its archives is Program's line under one (unit 26), and
-  // Program into the sink that discards is not.
-  program_of("ENCODE_PROGRAM_4K_FILE", "a managed run of Program into the 4K copy");
+  // Program into the sink that discards is not. The game here has no rink mask's file, so Program's line
+  // makes one first, and a calibration under a managed run is a later part's (unit 30a): the line is read
+  // as Program's and refused for that.
+  const std::string managed_calibration =
+      "calibrating in a managed run: saved would be calibrated before the run that is published (no saved rink mask)";
+  refused_for(
+      {"p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=ENCODE_PROGRAM_4K_FILE"},
+      managed_calibration,
+      "a managed run of Program into the 4K copy, of a game without its rink mask");
   refused(
       {"p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=FAKE"},
       "a managed run of Program into the sink that discards");
   setenv("HSTREAM_CALIBRATION_PENDING", "1", 1);
   refused_for(
       {"p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=ENCODE_PROGRAM_4K_FILE"},
+      managed_calibration,
+      "a calibration left pending for Program into an archive, under a managed run");
+  unsetenv("HSTREAM_JOB_MANIFEST");
+  // Without the managed run the same line goes on to Program's own questions: the launch draws the board
+  // and the game has no corners.
+  refused_for(
+      {"p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=ENCODE_PROGRAM_4K_FILE"},
       selecting,
       "a calibration left pending for Program into an archive is Program's line");
   unsetenv("HSTREAM_CALIBRATION_PENDING");
-  unsetenv("HSTREAM_JOB_MANIFEST");
   // The calibration's owner in the environment is the launcher's fence; the application takes the owner
   // from its line alone and drops an inherited one. A line with the variable is one both read alike only
   // where its option names the same owner, as a desktop's line does (unit 30a).
@@ -3796,6 +3809,21 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
   // A game whose calibration is pending, failed, without a status or not saved at all is calibrated (unit
   // 30a): its line goes on.
   calibrated(replaced("status: complete", "status: pending"), "a calibration that is pending");
+  // Not in a managed run: a calibration under one is a later part's. The game is the pending one.
+  {
+    setenv("HSTREAM_JOB_MANIFEST", "/no/such/manifest.json", 1);
+    std::optional<int> finished;
+    const std::string why = "a managed run of Program into the 4K copy, of a game that is calibrated first";
+    const std::string said = Says(why, [&] {
+      finished = Start({"p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=ENCODE_PROGRAM_4K_FILE"});
+    });
+    unsetenv("HSTREAM_JOB_MANIFEST");
+    Expect(finished && *finished == 78, why + ": refused with 78");
+    Expect(
+        said.find("calibrating in a managed run: saved would be calibrated before the run that is published (") !=
+            std::string::npos,
+        why + ": " + said);
+  }
   calibrated(replaced("status: complete", "status: failed"), "a calibration that failed");
   calibrated(without("    status: complete\n"), "a calibration without a status");
   calibrated("game:\n  videos:\n    left: [a.mp4]\n    right: [b.mp4]\n", "no calibration saved");

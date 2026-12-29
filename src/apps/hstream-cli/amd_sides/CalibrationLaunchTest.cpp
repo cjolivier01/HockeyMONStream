@@ -985,14 +985,15 @@ void TheSight(const fs::path& settings, const fs::path& state, const fs::path& h
   const auto later = [&](const std::vector<std::string>& options,
                          const amd::CalibratingLine& line,
                          bool writes_or_shows,
-                         bool asked = false) -> std::string {
+                         bool asked = false,
+                         bool managed = false) -> std::string {
     const auto launch = amd::ResolveProgramLaunch(Launch("game", options));
     if (!launch.ok())
       return "unresolved: " + launch.status().ToString();
     const auto seen = amd::SeeCalibration(*launch, line, asked);
     if (!seen.ok())
       return "unseen: " + std::string(seen.status().message());
-    return Said(amd::CalibrationOfALaterPart(*launch, line, *seen, writes_or_shows));
+    return Said(amd::CalibrationOfALaterPart(*launch, line, *seen, writes_or_shows, managed));
   };
   // The fixture's game switches its scoreboard off, and a launch of the baseline draws one: a line that
   // solves would leave the game without that, so these rows name the launch's own switch.
@@ -1016,6 +1017,20 @@ void TheSight(const fs::path& settings, const fs::path& state, const fs::path& h
       later({}, Program({"ENCODE_FILE"}), true, true),
       in_its_graph + "a completion the environment asks for (HSTREAM_CALIBRATION_PENDING))",
       "a completion asked of a calibrated game, into an archive");
+  // A managed run on a launch that calibrates, in passes too; and not on one that calibrates nothing.
+  row(
+      later({"stitching.rink_mask_frame_time=-2"}, Program({"ENCODE_FILE"}), true, false, true),
+      "calibrating in a managed run: game would be calibrated before the run that is published (" + other_time + ")",
+      "a managed run whose mask is made again, in passes, into an archive");
+  row(
+      later({undrawn}, forced(Panorama()), false, false, true),
+      "calibrating in a managed run: game would be calibrated before the run that is published (--force-reconfigure)",
+      "a managed run of a forced calibration");
+  row(later({}, Program({"ENCODE_FILE"}), true, false, true), "nothing", "a managed run of a calibrated game");
+  row(
+      later({"stitching.rink_mask_frame_time=-2"}, Program({"ENCODE_FILE"}), true, false, false),
+      "nothing",
+      "a mask made again in passes, into an archive, with no managed run");
   // A view edit: the saved request, and a calibration pending from the stage that frames.
   const std::string edit = "calibrating: the saved stitching calibration of game is not complete (a view edit is pending)";
   {
