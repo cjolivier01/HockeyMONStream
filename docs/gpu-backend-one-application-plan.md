@@ -24476,11 +24476,17 @@ ROCm build's `hstream-cli` is still the AMD launcher: the cutover is [unit
 
 **For NVIDIA nothing changes.** The unit changes no line of a shared file,
 of a seam's header or of a source that an NVIDIA build compiles; the measure
-is below. An NVIDIA build has two targets the unit touches, both tests that
-run on either backend: the twin of the seek cases (`amd_seek_case_test`),
-which is new, and [unit 28](#unit-28-preview)'s twin of the preview's cases
-(`amd_preview_case_test`), of which the unit changes three sources and whose
-time limit it makes long.
+is below. An NVIDIA build has four targets the unit touches, each a test.
+Three run on either backend: the twin of the seek cases
+(`amd_seek_case_test`), which is new; [unit 28](#unit-28-preview)'s twin of
+the preview's cases (`amd_preview_case_test`), of which the unit changes
+three sources and whose time limit it makes long; and [unit
+31a](#unit-31a-recordings)'s twin of the recordings' cases
+(`amd_rest_case_test`), of which the row of a seek in a replay changes three
+sources. The fourth is NVIDIA's own, `application_sources_askers_test`,
+which reads where the application's three files ask the sources' seam: the
+unit changes one line of its table, for a question that master's stitching
+benchmark asks; the measure's paragraph *At the head* has it.
 
 **The launcher keeps its bytes.** The launcher links none of the unit's
 sources. The stereo source element (`program/VaStereoSourceElement.*`),
@@ -25039,7 +25045,7 @@ paragraph above.
   stop before the first pair: the two paragraphs above have what each
   program answers there, and both answers are the stereo source element's.
 
-**The tests.** Each is AMD-only but the two cases' twins, which run on
+**The tests.** Each is AMD-only but the three cases' twins, which run on
 either backend.
 
 | What | Its test |
@@ -25093,7 +25099,7 @@ recording's end with the stitched frames of a graph without that converter,
 each with its pair's time, one frame of source 0, of the two cameras' frames
 of its pair, the calibration's canvas, and each camera's strip in that
 camera's colour, with every surface back: twenty checks a row, where a row
-had twelve. At the head the test says 902 checks, 0 failed, on the Radeon
+had twelve. At `7c1e0d3fb` the test says 902 checks, 0 failed, on the Radeon
 780M and on the Radeon RX 9060 XT. The comment of `amd_sides/Sources.cpp`
 that said AMD's converter cannot take the mux's batch says that one there
 would pass it through: one comment line for one, and the object keeps its
@@ -25106,26 +25112,29 @@ stitcher" and the row of its table of tests, which say what was so at unit
 **Measure.** [Unit 28](#unit-28-preview)'s branch against the unit's, three
 times, as the two moved while unit 28 was read; the unit's last commit of
 code against the commit before it; and, once unit 28 was on master, master
-against the unit's head. From nothing: the unit's `c35d3c3d4` against unit
-28's `1e639a0ab` with the master the unit held then (`98a9ccd78`), a commit
-of the measure's own on no branch, so that the two sides differ by the unit
-alone. On top, in the same roots: `cdff1acfd`, the unit's merge of master
-`e95621ebe` with [unit 29c](#unit-29c-the-seeks-horizon), against unit 28's
-`1e639a0ab` with that master; `187822191`, the unit's merge of unit 28's
-head `1cc1a22d9`, against that head; and `e0340df21`, the unit's last commit
-of code, against `b2820945a`. Between the last two stand rows of tests that
-only an AMD build compiles (`58c696ace`, `b2820945a`), the merge of unit
-28's later commit of a hardware test (`514458982`) and the documents, and on
-top of the last a row of one test that only an AMD build compiles
-(`7bd322731`) and documents. Last, master `30919a0cc`, which holds units 28,
-[31a](#unit-31a-recordings) and
-[25c](#unit-25c-the-converters-pass-through-completed), against `7c1e0d3fb`:
-the unit's merge of that master (`5a64d6297`) with two commits of tests on
-it, the row of the recordings' cases (`cc1a27063`) and the rows of the
-stitcher bin's own converter. Hosts: `ripper` (x86-64 builds, AMD's outputs
-by hash, and the Radeon RX 9060 XT, every run on it inside a container that
-reaches no other GPU), `rocky` (ROCm's test set, and the Radeon 780M) and
-`stubby` (the Jetson, natively).
+against the unit's head, at two commits of master. From nothing: the unit's
+`c35d3c3d4` against unit 28's `1e639a0ab` with the master the unit held then
+(`98a9ccd78`), a commit of the measure's own on no branch, so that the two
+sides differ by the unit alone. On top, in the same roots: `cdff1acfd`, the
+unit's merge of master `e95621ebe` with [unit
+29c](#unit-29c-the-seeks-horizon), against unit 28's `1e639a0ab` with that
+master; `187822191`, the unit's merge of unit 28's head `1cc1a22d9`, against
+that head; and `e0340df21`, the unit's last commit of code, against
+`b2820945a`. Between the last two stand rows of tests that only an AMD build
+compiles (`58c696ace`, `b2820945a`), the merge of unit 28's later commit of
+a hardware test (`514458982`) and the documents, and on top of the last a
+row of one test that only an AMD build compiles (`7bd322731`) and documents.
+Then master `30919a0cc`, which holds units 28, [31a](#unit-31a-recordings)
+and [25c](#unit-25c-the-converters-pass-through-completed), against
+`7c1e0d3fb`: the unit's merge of that master (`5a64d6297`) with two commits
+of tests on it, the row of the recordings' cases (`cc1a27063`) and the rows
+of the stitcher bin's own converter. Last, master `7ebbeaefb`, which holds
+the stitching benchmark on one repeated camera pair, against `92080f688`,
+the head: the unit's merge of that master (`5fe1b9cd2`) with one line of a
+test's table on it. Hosts: `ripper` (x86-64 builds, AMD's outputs by hash,
+and the Radeon RX 9060 XT, every run on it inside a container that reaches
+no other GPU), `rocky` (ROCm's test set, and the Radeon 780M) and `stubby`
+(the Jetson, natively).
 
 *For NVIDIA, on x86-64.* `//...` under CUDA without the unit and then with
 it in one output root with no cache, every output hashed: the 9,820 outputs
@@ -25156,9 +25165,11 @@ portable tests that read the harness, built natively at the base and then at
 are the same bytes, 0 differ, and 10 exist only at the head, the files of
 the twin. The 1,178 compile command lines are identical. What stands on that
 commit is compiled by no Jetson build or is master's own, at the base and at
-the head alike: the merge of master, whose x86-64 pair is above; the unit's
-commits since, which are of AMD's sides, their tests and the cases' scripts;
-the merges of unit 28's head; and these documents.
+the head alike: the merges of master, whose x86-64 pairs are above; the
+unit's commits since, which are of AMD's sides, their tests and the cases'
+scripts, and one line of the table of `application_sources_askers_test`, a
+test that reads the files' text; the merges of unit 28's head; and these
+documents.
 
 *The launcher, and AMD's outputs.* `//...` and the launcher's streaming
 program under ROCm without the unit and then with it in one output root with
@@ -25265,24 +25276,70 @@ steps' row that ends a source's waits while the last step waits for it, the
 interruption met the wait in every mode on both cards at each of the three
 commits.
 
-*At the head.* At `7c1e0d3fb`, on the Radeon 780M, each once. The seven
-hardware tests of the package and the stereo source element's, each under a
-debugger's watch and each with 0 failed: the seek steps' (783 checks), the
-stitched source's (902, with the rows of the bin's own converter as they are
-now), the preview outputs' (324), the archive sinks' (206), the cropper
-bin's (46), the program bins' (144), model preparation's (76) and the
-element's (843). And the one application's nine case sets, each by the build
-tool as its rule is written, each passed: `amd_program_fake_one_test`,
-`amd_stitched_playback_one_test`, `clip_length_one_test`,
-`amd_managed_telemetry_one_test`, `amd_rest_one_test`, `amd_seek_one_test`,
+*With units 28, 31a and 25c on master.* At `7c1e0d3fb`, on the Radeon 780M,
+each once. The seven hardware tests of the package and the stereo source
+element's, each under a debugger's watch and each with 0 failed: the seek
+steps' (783 checks), the stitched source's (902, with the rows of the bin's
+own converter as they are now), the preview outputs' (324), the archive
+sinks' (206), the cropper bin's (46), the program bins' (144), model
+preparation's (76) and the element's (843). And the one application's nine
+case sets, each by the build tool as its rule is written, each passed:
+`amd_program_fake_one_test`, `amd_stitched_playback_one_test`,
+`clip_length_one_test`, `amd_managed_telemetry_one_test`,
+`amd_rest_one_test`, `amd_seek_one_test`, `amd_pause_commands_one_test`,
+`amd_preview_one_test` and `amd_preview_capture_one_test`; with them the
+recordings' case `replay_tracks` in the launcher's role
+(`amd_rest_lifecycle_test`) and the preview's two cases that a device alone
+plays (`player_drawing`, `pauses_beside_preview`). When the build tool
+returns, nothing of a rule's test is left running, its copy of the game
+holds no claim, and no launch has said `MIOpen Error`. On the Radeon RX 9060
+XT the stitched source's test ran at the same commit: 902 checks, 0 failed.
+
+*At the head.* Master `7ebbeaefb` brought the stitching benchmark on one
+repeated camera pair (`make benchmark-stitching-only`): the application
+limits the playlist to one pair, the stitcher's bin repeats the converted
+batch, and on AMD the one application's start-up takes the benchmark's
+option on a stitched playback's line. The unit's branch took that master by
+a merge that git made alone (`5fe1b9cd2`): four files had changes on both
+sides, `AGENTS.md`, the `Makefile`, this plan and `amd_sides/Sources.cpp`,
+where master adds the record of the benchmark's device and the unit has one
+comment line. One commit of tests stands on the merge, `92080f688`, the
+head: one line of the table of `application_sources_askers_test`. At master
+`7ebbeaefb` that test says that `PipelineApplication::createPipelines` asks
+`ExactPair` three times where two are expected; the third question stands
+before the benchmark's limit of one pair, asks the seam and reads no member
+of the source bin. At the head the test says that 21 functions of 3 files
+ask the seam at 45 places and read no member of the source bin. The head was
+measured against that master as the pairs above were. On x86-64 9,859
+outputs are the same bytes, 0 differ and the seek twin's 10 exist only at
+the head; the 2,098 compile command lines are identical; the target kinds
+hold at both, 1,523 rules and 1,529, of which a CUDA build leaves out 223
+and 228 as AMD-only; and in that build of the head the three twins pass,
+with 149, 132 and 197 cases played, and so do the two tests that read the
+application's shared files, the askers' and `application_words_test`. Under
+ROCm 9,532 of the base's 9,695 outputs are the same bytes, 163 differ and 49
+exist only at the head, every one of them the one application's or the
+source element's, as before; the launcher's ten files are the same bytes;
+2,150 command lines are identical and the head has 24 more; the target kinds
+hold at both, 1,523 rules and 1,529, of which a ROCm build leaves out 361 as
+NVIDIA-only. Without a device, 73 rules of the application's package, each
+with status 0. On a Radeon, each once. On the Radeon RX 9060 XT the seven
+hardware tests of the package and the stereo source element's, each with 0
+failed and each with the count it has at `7c1e0d3fb`; and by the build tool,
+with eight minutes a job in place of a rule's fifteen,
+`amd_program_fake_one_test`, `amd_stitched_playback_one_test`,
+`clip_length_one_test` and `amd_managed_telemetry_one_test` whole and
+`amd_rest_one_test` in six jobs that play its eight cases between them, with
+the recordings' case `replay_tracks` in the launcher's role
+(`amd_rest_lifecycle_test`). On the Radeon 780M, each whole by the build
+tool as its rule is written, `amd_seek_one_test`,
 `amd_pause_commands_one_test`, `amd_preview_one_test` and
-`amd_preview_capture_one_test`; with them the recordings' case
-`replay_tracks` in the launcher's role (`amd_rest_lifecycle_test`) and the
-preview's two cases that a device alone plays (`player_drawing`,
-`pauses_beside_preview`). When the build tool returns, nothing of a rule's
-test is left running, its copy of the game holds no claim, and no launch has
-said `MIOpen Error`. On the Radeon RX 9060 XT the stitched source's test ran
-at the same commit: 902 checks, 0 failed.
+`amd_preview_capture_one_test`, with the preview's two cases that a device
+alone plays (`player_drawing`, `pauses_beside_preview`). Each passed; when
+the build tool returns, nothing of a rule's test is left running, its copy
+of the game holds no claim, and no launch has said `MIOpen Error`. The merge
+itself differs from the head by the line of the test's table alone, which no
+ROCm build reads, and was not built by itself.
 
 *The reference pair.* The base's one application against the unit's at the
 merge of master, in turn, five pairs. On the Radeon RX 9060 XT, twenty
@@ -25503,21 +25560,34 @@ the reference pair, `pair.log` of the runs `rp2` and `rp1`; the single
 edits, the three lists and their results, `mutants.tsv` and `results.tsv`,
 `mutants-c09.tsv` and `results-c09.tsv`, `mutants-c13.tsv` and
 `results-c13.tsv`, and `results-c14.tsv` for the one edit the last commit of
-tests holds. The merge of master and the head on it were measured on commits
-of their own trees, under names of the measure's: `merge-real-trees.txt`
-lists each with its tree, and `merge-real-measure.txt` has the merge against
-each parent and against git's own merge. Then `cpu-chain-reh15.txt` with
-`tests-ripper-reh15.log` for the device-free set;
-`shacmp-ripper-x86-u28w-reh15.txt`, `cmdcmp-ripper-x86-u28w-reh15.txt`,
-`kinds-ripper-cuda-u28w.log` and `kinds-ripper-cuda-reh15.log`;
-`shacmp-ripper-rocm-u28w-reh15.txt`, `launcher-ripper-u28w-reh15.txt`,
-`cmdcmp-ripper-rocm-u28w-reh15.txt`, `kinds-ripper-rocm-u28w.log` and
-`kinds-ripper-rocm-reh15.log`; the counts before the unit,
-`tests-ripper-u28w-tests.log`; each commit by itself, `each-all.txt`; the
-comment line's bytes, `conv-bytes-c17-c18.txt`; on the Radeon 780M
-`owed-rocky-g15.txt` with `hw-rocky-g15-TEST.log` and
+tests holds. The merge of master `30919a0cc` and the two commits of tests on
+it were measured on commits of their own trees, under names of the
+measure's: `merge-real-trees.txt` lists each with its tree, and
+`merge-real-measure.txt` has the merge against each parent and against git's
+own merge. Then `cpu-chain-reh15.txt` with `tests-ripper-reh15.log` for the
+device-free set; `shacmp-ripper-x86-u28w-reh15.txt`,
+`cmdcmp-ripper-x86-u28w-reh15.txt`, `kinds-ripper-cuda-u28w.log` and
+`kinds-ripper-cuda-reh15.log`; `shacmp-ripper-rocm-u28w-reh15.txt`,
+`launcher-ripper-u28w-reh15.txt`, `cmdcmp-ripper-rocm-u28w-reh15.txt`,
+`kinds-ripper-rocm-u28w.log` and `kinds-ripper-rocm-reh15.log`; the counts
+before the unit, `tests-ripper-u28w-tests.log`; each commit by itself,
+`each-all.txt`; the comment line's bytes, `conv-bytes-c17-c18.txt`; on the
+Radeon 780M `owed-rocky-g15.txt` with `hw-rocky-g15-TEST.log` and
 `rule-rocky-g15-RULE.log`; and on the Radeon RX 9060 XT
-`hw-ripper-t15-amd_stitched_source_graph_test.log`.
+`hw-ripper-t15-amd_stitched_source_graph_test.log`. The head on master
+`7ebbeaefb` was measured at its own commits: `cpu-chain-c20.txt` with
+`tests-ripper-c20.log` for the device-free set;
+`shacmp-ripper-x86-m7e-c20.txt`, `cmdcmp-ripper-x86-m7e-c20.txt`,
+`kinds-ripper-cuda-m7e.log` and `kinds-ripper-cuda-c20.log`; the twins and
+the reading tests under CUDA, `test-ripper-c20-TEST-cuda.log` and
+`test-ripper-c20-reading-cuda.log`, and the reading tests by hand at master,
+at the merge and at the head, `reading-tests-c20.txt`;
+`shacmp-ripper-rocm-m7e-c20.txt`, `launcher-ripper-m7e-c20.txt`,
+`cmdcmp-ripper-rocm-m7e-c20.txt`, `kinds-ripper-rocm-m7e.log` and
+`kinds-ripper-rocm-c20.log`; the counts at master,
+`tests-ripper-m7e-tests.log`; on the Radeon RX 9060 XT `owed-ripper-x20.txt`
+with `hw-ripper-x20-TEST.log` and `rule-ripper-x20-JOB.log`; and on the
+Radeon 780M `owed-rocky-g20.txt` with `rule-rocky-g20-RULE.log`.
 
 **What no check holds.**
 
@@ -25590,6 +25660,13 @@ comment line's bytes, `conv-bytes-c17-c18.txt`; on the Radeon 780M
 - The rate of the one application with a seek's look at each picture and
   party: the reference pair above, on both Radeons; the program ships
   nowhere and is held to the launcher's numbers at the cutover.
+- A seek sent into the stitching benchmark's run
+  (`--benchmark-stitching-only`), which the unit's last merge of master
+  brought. The application's admission of a seek has no word for that run on
+  either backend: by its lines the run takes a seek as any stitched playback
+  into the sink that discards does. No case sends one, the benchmark's
+  driver sends no command, and what the stitcher bin's repeater does across
+  a replacement of the sources is read nowhere.
 
 **Not done here.** Stitched playback under a window, with the desktop's
 sequence of commands on the stitched line and the capture's case for a
