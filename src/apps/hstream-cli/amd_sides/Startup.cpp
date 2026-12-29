@@ -147,6 +147,7 @@
 #include "src/apps/hstream-cli/PipelineRuntimePaths.h"
 #include "src/apps/hstream-cli/RunningExecutablePath.h"
 #include "src/apps/hstream-cli/StitcherOnePassConfig.h"
+#include "src/apps/hstream-cli/amd_sides/BenchmarkLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/ProgramLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/RecordingLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/Refusal.h"
@@ -390,6 +391,8 @@ bool IsAPlaybackLine(int argc, char* argv[]) {
       // A recording's replay may be required of a line, by a flag both tables take bare (RecordingLaunch.h).
       for (const char* recording : hm::application::amd::kRecordingFlags)
         flag = flag || name == recording;
+      // The detection benchmark's flag, which both tables take bare (BenchmarkLaunch.h, unit 31c).
+      flag = flag || name == hm::application::amd::kDetectionBenchmarkFlag;
       if (flag) {
         if (has_value)
           return false;
@@ -521,7 +524,12 @@ std::optional<std::string> Playback(
     return *file;
   if (!read.ok())
     return std::nullopt;
-  const hm::program::AmdPipelineOptions& launch = *read;
+  // A detection benchmark's line is read from here on as the stitched playback's, which is the stage the
+  // application plays for it, or is no line (BenchmarkLaunch.h, unit 31c).
+  const auto line = hm::application::amd::ReadAsItsPlayback(*read);
+  if (!line)
+    return std::nullopt;
+  const hm::program::AmdPipelineOptions& launch = *line;
   // The launcher's reading: a playback into the sink that discards, alone, or Program into its archives
   // (the Program archive, the 4K copy, the mobile copy, the stitched archive: any of them and no other
   // sink), with no window.
@@ -573,6 +581,10 @@ std::optional<std::string> Playback(
   if (!resolved.ok())
     return std::string(launch.calibration_only ? "a stitched playback" : "a Program launch") +
         " whose settings do not resolve: " + std::string(resolved.status().message());
+  // What the AMD launcher's own benchmark would end the launch for, in its words (BenchmarkLaunch.h).
+  if (read->benchmark_detection)
+    if (const auto refused = hm::application::amd::DetectionBenchmarkNotRun(*resolved))
+      return *refused;
   if (!launch.calibration_only) {
     if (const auto refused = hm::application::amd::ProgramLaunchNotPlayed(*resolved, archives))
       return *refused;
@@ -691,6 +703,9 @@ std::optional<int> hm::application::StartUp(int argc, char* argv[]) {
       amd::SayUnsupported("hm::application::StartUp", playback->c_str());
       return amd::kRefusedLaunch;
     }
+  } else {
+    // The decode benchmark ends here, as it ends in the launcher's main (BenchmarkLaunch.h, unit 31c).
+    return amd::FinishDecodeBenchmark(argc, argv, record.va_plugin);
   }
   std::string asked;
   for (int index = 1; index < argc; ++index)

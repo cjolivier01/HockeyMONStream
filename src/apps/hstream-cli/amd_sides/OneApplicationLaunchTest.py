@@ -42,6 +42,13 @@ line may hold are held to both programs' `--help`, which have to give each the s
 From unit 26 the start-up also opens Program into its archives (the Program archive, the 4K copy, the mobile
 copy, the stitched archive), in a managed run too. Those launches need a device as well; what is made here is
 what stays refused beside them: another sink among the archives, the rink map on an archive.
+
+From unit 31c the start-up opens the detection benchmark's line and finishes the decode benchmark itself, as
+the launcher's main does. The first needs a device; what is made here is what stays refused beside it, on a
+game that is complete, in the launcher's words where the launcher's own benchmark would refuse the launch.
+The decode benchmark is launched: it selects its runtime, starts its diagnostics and GStreamer, and in this
+environment, where GStreamer has no plugin to load, ends at the check of the VA plugin, with the launcher's
+line and status and the game as it was. LAUNCHER is asked the same and has to answer the same.
 """
 import hashlib
 import os
@@ -133,7 +140,7 @@ ALIGNMENT = ["hm_project.pto", "autooptimiser_out.pto", "mapping_0000.tif", "map
              "mapping_0000_y.tif", "mapping_0001.tif", "mapping_0001_x.tif", "mapping_0001_y.tif", "left.png",
              "right.png", "stitching_canvas_provenance", "seam_file.png"]
 # The line the start-up opens for such a game, and the options such a line may hold, with whether each
-# takes a value: twenty-one names, four of them with a letter. A rotation is not among them: the application
+# takes a value: twenty-two names, four of them with a letter. A rotation is not among them: the application
 # would drop a game's saved mask and corners for one that is not the saved output's.
 PLAYBACK = ["-g", "game", "--enable-sources=URI-MULTIPLE", "--enable-sinks=FAKE", "--stitching-calibration-only"]
 PLAYBACK_OPTIONS = {"--game-id": True, "--enable-sources": True, "--enable-sinks": True, "--start-time": True,
@@ -146,7 +153,9 @@ PLAYBACK_OPTIONS = {"--game-id": True, "--enable-sources": True, "--enable-sinks
                     "--progress-ui-refresh-ms": True, "--progress-ui-start-threshold": True,
                     # A recording (unit 31a): the structural file a line may name, which has to be the one
                     # the launch reads anyway, and the flag that requires a replay of Program's line.
-                    "--cfg-file": True, "--require-telemetry-replay": False}
+                    "--cfg-file": True, "--require-telemetry-replay": False,
+                    # The detection benchmark's flag (unit 31c).
+                    "--benchmark-detection": False}
 PLAYBACK_LETTERS = {"-g": "--game-id", "-s": "--start-time", "-t": "--time-limit", "-c": "--cfg-file"}
 # Unit 25: Program into the sink that discards is the playback's line without the stage's flag, for a game
 # that also has its rink mask, the frame the mask was made from and a record of its maps that reads.
@@ -355,6 +364,32 @@ def main():
         expect(run.logged("amd-error", [words]), f"{name}: the log holds the error: {run.held}")
         return run
 
+    def decoded(arguments, program=cli, **more):
+        """The decode benchmark's line: finished by the start-up as the launcher's main finishes it. The
+        runtime is selected, diagnostics start under the launcher's name, GStreamer starts, and the VA plugin
+        has to be there: in this environment GStreamer has no plugin to load, so the check ends the launch
+        with its own line and the launcher's status, before the benchmark reads its command line. Nothing is
+        printed, the game is as it was, and what is new is the launch's diagnostics, under its state home, and
+        at most what GStreamer keeps under its cache home."""
+        run = launch(*arguments, program=program, **more)
+        name = " ".join(arguments) + (" (the launcher)" if program == launcher else
+                                      " (the capture program)" if program == capture else "")
+        expect((run.status, run.out, run.err) ==
+               (1, "", "NOT_FOUND: GStreamer plugin va is missing from the registry\n"),
+               f"{name}: the check of the VA plugin ends the decode benchmark: {run.status} {run.out!r} {run.err!r}")
+        expect(run.noted(), f"{name}: the decode benchmark selected its runtime and has one log: {run.notes}")
+        game_untouched(run, name)
+        expect(run.session is not None and "-hstream-cli-" in run.session.name,
+               f"{name}: the diagnostics are kept under the launcher's name: {run.session}")
+        said = [f"HStream diagnostics: {run.session}"] + [note.rstrip("\n") for note in run.notes]
+        expect(run.logged("stderr", said), f"{name}: the log holds the lines the launch said through GLib: {run.held}")
+        places = {path.split("/")[0] for path in run.made}
+        expect("state" in places and places <= {"cache", "state"},
+               f"{name}: what is new is under the launch's state and cache alone: {sorted(places)} {run.made[:6]}")
+        expect(any(path.startswith("state/hstream/diagnostics/run-") for path in run.made),
+               f"{name}: the launch's diagnostics are under its state home: {run.made[:6]}")
+        return run
+
     def cleaned(arguments, game="game", more_words="", diagnostics=1, **more):
         """A valid cleanup: the launcher's cleaner, which selects no runtime. It finds no game in this home,
         and says so in the launcher's words."""
@@ -470,7 +505,6 @@ def main():
         refused_at_the_start(words, HSTREAM_CONFIGURATOR_GUARD_OUTPUT=os.path.join(root, "nowhere"))
     for words in (["-g", "game", "--enable-sinks=FAKE", "--label", "--clean"],
                   ["-g", "--clean-from-control-points", "--enable-sinks=FAKE"],
-                  ["--benchmark-decode", "game"],
                   # A capture that asks for the game to be configured anew would have the application clean
                   # the game by its own route: the capture program does not take it.
                   ["-g", "game", "--enable-sinks=FAKE", "--force-reconfigure"],
@@ -492,9 +526,27 @@ def main():
     expect(os.listdir(place) == [], "and nothing is captured of a launch the application refuses")
     run = launch("--benchmark-backend", program=capture)
     expect((run.status, run.out) == (0, "amd\n"), f"the capture program's backend: {run.out!r}")
-    for arguments in (["--benchmark-decode"], ["--benchmark-decode", "game"], ["--versions"],
-                      ["--tensorrt-runtime-info", "x"], ["--resolve-engine-path"]):
+    for arguments in (["--versions"], ["--tensorrt-runtime-info", "x"], ["--resolve-engine-path"]):
         refused_at_the_start(arguments)
+    # The decode benchmark (unit 31c) is finished by the start-up, whatever follows its word: the benchmark
+    # reads its own command line, and here the check of the VA plugin comes first. The capture program
+    # finishes it too, with the place for a document or without, and the launcher answers the same line the
+    # same way.
+    for arguments in (["--benchmark-decode"], ["--benchmark-decode", "game"],
+                      ["--benchmark-decode", "game", "--frames=5"], ["--benchmark-decode", "game", "--seconds=1"]):
+        ours = decoded(arguments)
+        theirs = decoded(arguments, program=launcher)
+        expect((ours.status, ours.out, ours.err) == (theirs.status, theirs.out, theirs.err),
+               f"{' '.join(arguments)}: the application answers as the launcher does")
+        decoded(arguments, program=capture)
+        decoded(arguments, program=capture, HSTREAM_CONFIGURATOR_GUARD_OUTPUT=os.path.join(root, "nowhere"))
+    # A runtime that is named and cannot be used ends the decode benchmark as it ends every launch: one line,
+    # the status of a launch that cannot be made, no diagnostics and nothing made.
+    run = launch("--benchmark-decode", "game", HSTREAM_AMD_VA_RUNTIME="/no-such-va-runtime")
+    expect((run.status, run.out, run.notes, run.diagnostics, run.made) == (78, "", [], 0, []) and
+           run.err == "hstream-cli runtime setup failed: FAILED_PRECONDITION: HSTREAM_AMD_VA_RUNTIME names an "
+           "unusable runtime, /no-such-va-runtime: it has no lib/libgstva-1.0.so.0\n",
+           f"the decode benchmark with an unusable runtime: {run.status} {run.err!r} {run.made}")
     # The launches above name a registry for GStreamer. Where none is named the runtime's selection makes
     # the directory of the one it selects, under the home, as in the AMD launcher: that is what a refused
     # launch leaves there, and all it leaves.
@@ -548,14 +600,15 @@ def main():
         refused_at_the_start(arguments)
 
     # A question word as the value of each option that takes one: by itself it is a launch; behind the
-    # decode benchmark's word, which main looks for before the option table is read, it is one too. In a
+    # decode benchmark's word, which main looks for before the option table is read, the line is the decode
+    # benchmark's, whatever its words (unit 31c): no question is answered. In a
     # clean of the game the line is the launcher's parser's: a valid cleanup where the launcher has the
     # option, the parser's refusal where it has not, and in neither case a question or a launch. A valid
     # one finds no game in a home that has none.
     for option in OPTIONS:
         if len(option) == 2:
             refused_at_the_start([option[0], "-v"])
-            refused_at_the_start(["--benchmark-decode", option[0], "-v"])
+            decoded(["--benchmark-decode", option[0], "-v"])
             arguments = ["-g", "game", "--clean", option[0], "-v"]
             run = launch(*arguments, game=False)
             expect(run.status == 1 and run.out == "" and run.err.startswith("hstream-cli: ") and
@@ -563,7 +616,7 @@ def main():
                    f"{' '.join(arguments)}: the launcher's parser or its cleaner ends it: {run.status} "
                    f"{run.out!r} {run.err!r} {run.notes}")
     for word in QUESTIONS:
-        refused_at_the_start(["--benchmark-decode", word])
+        decoded(["--benchmark-decode", word])
     expect(sum(len(option) == 2 for option in OPTIONS) == 37, "37 options take a value")
 
     # A command line of question words alone is a question.
@@ -633,7 +686,7 @@ def main():
             letters = [table.get(name, (None, None))[0] for table in tables]
             expect(letters[0] != letters[1] or letters == [None, None],
                    f"{name} has no letter both tables share: {letters}")
-    expect(len(PLAYBACK_OPTIONS) == 21, "twenty-one options")
+    expect(len(PLAYBACK_OPTIONS) == 22, "twenty-two options")
 
     complete = complete_game()
 
@@ -1195,6 +1248,84 @@ def main():
         program_refused(["--enable-sinks=" + sinks, "--options=rink.scoreboard.camera.enabled=true"],
                         not_yet + "a scoreboard from its own camera (rink.scoreboard.camera.enabled)",
                         f"Program into {sinks} with the scoreboard's own camera", switched_off, line=PROGRAM_OF)
+
+    # ---- Unit 31c: the detection benchmark's line, and every launch next to it that the start-up refuses ----
+
+    # The line the start-up opens: the benchmark's flag on a playback's line, with a time limit, into the
+    # sink that discards and without the stage's flag. It needs a device and is not made here. Next to it,
+    # on the complete game: a line that is none is refused as a launch, and what the AMD launcher's own
+    # benchmark would end a launch for is refused before the claim in the launcher's words; every one of
+    # them leaves the game and everything else as it was.
+    benchmark = ["--benchmark-detection", "-g", "game", "--enable-sources=URI-MULTIPLE", "--enable-sinks=FAKE",
+                 "--time-limit=86400"]
+    for words in (benchmark[:-1],
+                  [*benchmark[:-1], "--clip-end-time=0:03"],
+                  [*benchmark, "--stitching-calibration-only"],
+                  ["--benchmark-detection=1", *benchmark[1:]],
+                  ["--benchmark-detection", "-g", "game", "--enable-sources=URI-MULTIPLE",
+                   "--enable-sinks=ENCODE_FILE", "--time-limit=86400"],
+                  ["--benchmark-detection", "-g", "game", "--enable-sinks=FAKE", "--time-limit=86400"],
+                  [*benchmark, "--benchmark-stitching"],
+                  ["--benchmark-stitching", *benchmark[1:]],
+                  [*benchmark, "--require-telemetry-replay"],
+                  [*benchmark, "--stitch-rotate-degrees=0"],
+                  [*benchmark, "--gpu-id", "0"],
+                  [*benchmark, "--render-realtime"]):
+        refused_at_the_start(words, game=complete)
+    refused_at_the_start(benchmark, game=complete, HSTREAM_CALIBRATION_PENDING="1")
+    refused_at_the_start(benchmark, game=complete, HSTREAM_JOB_MANIFEST=os.path.join(root, "no-manifest.yaml"))
+    refused_at_the_start(benchmark, game=complete, HSTREAM_AMD_PROGRAM_RUNNER="streaming")
+
+    def benchmark_refused(arguments, words, name, game, **more):
+        run = launch(*benchmark, *arguments, game=game, **more)
+        expect(run.status == 78, f"{name}: refused with 78, not {run.status}")
+        expect(run.err == refusal("hm::application::StartUp", words), f"{name}: refused by name: {run.err!r}")
+        expect(run.out == "", f"{name}: a refused launch prints nothing: {run.out!r}")
+        expect(run.made == [], f"{name}: the game and everything else are as they were: {run.made}")
+        expect((run.notes, run.diagnostics) == ([], 0), f"{name}: a refused launch has no log: {run.notes}")
+
+    launchers = "a benchmark the AMD launcher refuses: "
+    turned = (launchers + "A benchmark measures the unrotated stitch: its settings rotate the stitched output "
+              "(stitching.post_stitch_rotate_degrees)")
+    replays = launchers + "The detection benchmark needs a detector: turn off historical telemetry reuse"
+    benchmark_refused(["--options=stitching.post_stitch_rotate_degrees=1.5"], turned,
+                      "a detection benchmark at a rotation", complete)
+    benchmark_refused([], turned, "a detection benchmark turned by the account's settings",
+                      dict(complete, **{"~/.hstream/hstream.yaml": "stitching:\n  post_stitch_rotate_degrees: 1.5\n"}))
+    # The saved output's own rotation, at which the stitched playback is opened, is refused of a benchmark.
+    benchmark_refused([], turned, "a detection benchmark of a game saved at a rotation",
+                      complete_game(COMPLETE_SETTINGS + "stitching:\n  post_stitch_rotate_degrees: 1.5\n"
+                                    "  generated_field_mask_post_stitch_rotate_degrees: 1.5\n"))
+    benchmark_refused([], launchers + "The detection benchmark measures stitched frames",
+                      "a detection benchmark of a game that is not stitched",
+                      complete_game(COMPLETE_SETTINGS + "stitching:\n  enabled: false\n"))
+    benchmark_refused(["--options=telemetry.reuse.mode=detections", "--options=telemetry.reuse.database=a.db"],
+                      replays, "a detection benchmark that replays a recording's detections", complete)
+    benchmark_refused(["--options=telemetry.reuse.mode=tracks", "--options=telemetry.reuse.database=a.db"],
+                      replays, "a detection benchmark that replays a recording's tracks", complete)
+    benchmark_refused(["--options=telemetry.reuse.mode=sometimes"],
+                      launchers + "Telemetry replay: unknown reuse mode: sometimes",
+                      "a detection benchmark whose replay's selection does not read", complete)
+    # The stitched playback's rules hold for the line: a setting of the calibration named, a game the
+    # application would calibrate first, a rotation left authorized, settings that do not resolve.
+    benchmark_refused(["--options=stitching.calibration_frame_count=3"],
+                      "calibrating: the launch's options or overlay name stitching.calibration_frame_count, a "
+                      "setting the stitching's calibration of game is made from, and a playback line names none "
+                      "of them", "a detection benchmark that names a setting of the calibration", complete)
+    benchmark_refused([], "calibrating: the saved stitching calibration of game is not complete (status pending)",
+                      "a detection benchmark of a game whose calibration is pending",
+                      complete_game(COMPLETE_SETTINGS.replace("status: complete", "status: pending")))
+    benchmark_refused([], "finishing a rotation of the stitched output: the saved settings of game hold "
+                      "rink.stitched_output_pending_generation, a rotation that was authorized while the game "
+                      "played and neither published nor taken back",
+                      "a detection benchmark of a game with a rotation left authorized",
+                      complete_game(COMPLETE_SETTINGS + "rink:\n  stitched_output_pending_generation: an-output\n"))
+    run = launch(*benchmark, "--settings-overlay=" + os.path.join(root, "no-overlay.yaml"), game=complete)
+    expect(run.status == 78 and run.out == "" and run.made == [] and
+           run.err.startswith("The AMD application does not yet support a stitched playback whose settings do "
+                              "not resolve: "),
+           f"a detection benchmark whose overlay is not there, in the stitched playback's words: {run.status} "
+           f"{run.err!r} {run.made}")
 
     # The reading of a log. One the writer finished is held to its records; one that says it dropped records
     # and one that was cut at the exit are not; and the launches above left logs the writer finished, so the

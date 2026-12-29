@@ -295,11 +295,12 @@ void StartupAndIdentity() {
   // A question word among other words asks nothing: an option takes it as its value, and the launch it
   // would be is refused like any launch, with every word of it in the line. Neither does a cleanup's word
   // that the launcher's parser reads as another option's value make a cleanup: the line is a launch too,
-  // and is not let through to a second reading even where a capture would be. The decode benchmark's
-  // line is read by nobody here, and is refused in the capture program as well. A cleanup's word is one of
+  // and is not let through to a second reading even where a capture would be. A cleanup's word is one of
   // the two, bare or given a value: a word that only begins as one, or that has its `=` where a cleanup's
   // would stand, names none. Neither does the capture program take a launch that asks for the game to be
   // configured anew, by the option's name or by its letter: the application would clean the game first.
+  // (The decode benchmark's line is finished by the start-up, in either program: unit 31c. It starts
+  // GStreamer, so the built program is asked: one_application_launch_test.)
   for (const std::vector<std::string>& launch : std::vector<std::vector<std::string>>{
            {"p", "--game-id", "g", "--version"},
            {"p", "-g", "game", "--enable-sinks=FAKE", "--label", "-v"},
@@ -309,8 +310,6 @@ void StartupAndIdentity() {
            {"p", "--version", "--label"},
            {"p", "-v", "x"},
            {"p", "x", "-?"},
-           {"p", "--benchmark-decode", "-v"},
-           {"p", "--benchmark-decode", "--help"},
            {"p", "-g", "--clean", "--enable-sinks=FAKE"},
            {"p", "-g", "game", "--enable-sinks=FAKE", "--label", "--clean"},
            {"p", "-g", "game", "--enable-sinks=FAKE", "--options", "--clean-from-control-points=1"},
@@ -337,12 +336,12 @@ void StartupAndIdentity() {
     }
     for (const char* place : {"", "/somewhere"}) {
       setenv("HSTREAM_CONFIGURATOR_GUARD_OUTPUT", place, 1);
-      [[maybe_unused]] const bool stays = cleanup_word || anew || launch[1] == "--benchmark-decode";
+      [[maybe_unused]] const bool stays = cleanup_word || anew;
       finished.reset();
       said = Written(STDERR_FILENO, [&] { finished = Start(launch); });
 #ifdef HSTREAM_CONFIGURATOR_GUARD
-      // The capture program takes a launch that has the place, but not one that holds a cleanup's word,
-      // not one that asks for the game to be configured anew, and not the decode benchmark's.
+      // The capture program takes a launch that has the place, but not one that holds a cleanup's word
+      // and not one that asks for the game to be configured anew.
       if (*place && !stays) {
         Expect(!finished && said.empty(), "a capture with a question's word as a value goes on: " + asked);
         continue;

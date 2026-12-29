@@ -617,6 +617,7 @@ HSTREAM_AMD_SIDES_SRCS = glob(
     "amd_sides/ReplayTracker.h",
     "amd_sides/RecordingLaunch.h",
     "amd_sides/DetectionBenchmark.h",
+    "amd_sides/BenchmarkLaunch.h",
 ]
 
 # What the sides need of the AMD launcher's own, behind the application's dependencies: its reading of a
@@ -1346,6 +1347,25 @@ cc_test(
     tags = ["amd-only"],
     target_compatible_with = AMD_ONLY,
     deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS,
+)
+
+# What the start-up does and says for a benchmark in the AMD launcher's words, read from both sources
+# (unit 31c): the statements it finishes the decode benchmark with, token by token against the launcher's
+# main, and the three sentences it refuses a detection benchmark with, each a string of the launcher's
+# source. It reads three files and runs nothing.
+py_test(
+    name = "amd_benchmark_text_test",
+    size = "small",
+    srcs = ["amd_sides/BenchmarkTextTest.py"],
+    args = [
+        "$(location AmdPipelineApp.cpp)",
+        "$(location amd_sides/BenchmarkLaunch.cpp)",
+        "$(location amd_sides/BenchmarkLaunch.h)",
+    ],
+    data = ["AmdPipelineApp.cpp", "amd_sides/BenchmarkLaunch.cpp", "amd_sides/BenchmarkLaunch.h"],
+    main = "amd_sides/BenchmarkTextTest.py",
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
 )
 
 # What the start-up reads of a launch that has to do with a recording, on a game of the test's own: the
