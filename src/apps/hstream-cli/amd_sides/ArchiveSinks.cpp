@@ -102,7 +102,7 @@ class Sinks {
       return;
     if (!MayOpen())
       return;
-    const Opening opening{this};
+    Opening opening{this};
     for (size_t at = 0; at < branches_.size(); ++at) {
       Branch& branch = branches_[at];
       if (branch.kind != BranchKind::kProgram && branch.kind != BranchKind::kPreview)
@@ -111,8 +111,9 @@ class Sinks {
       if (!output.ok() || !*output) {
         Fail(
             std::string(branch.kind == BranchKind::kPreview ? "Program's preview" : "An archive's output") +
-            " could not be opened: " +
-            (output.ok() ? std::string("its opener made none") : std::string(output.status().message())));
+                " could not be opened: " +
+                (output.ok() ? std::string("its opener made none") : std::string(output.status().message())),
+            &opening);
         return;
       }
       Keep(&branch, std::move(*output));
@@ -145,7 +146,7 @@ class Sinks {
   bool AtPanorama(GstPad* pad, size_t at) {
     if (!MayOpen())
       return false;
-    const Opening opening{this};
+    Opening opening{this};
     Branch& branch = branches_[at];
     std::string why;
     std::unique_ptr<ArchiveOutput> output;
@@ -206,7 +207,7 @@ class Sinks {
     if (!why.empty()) {
       if (output)
         output->Cancel();
-      Fail("The stitched archive's output could not be opened: " + why);
+      Fail("The stitched archive's output could not be opened: " + why, &opening);
       return false;
     }
     {
@@ -429,15 +430,22 @@ class Sinks {
     ++opening_;
     return true;
   }
-  // An opening that MayOpen let begin, until it is over: a pause waits for it.
+  // An opening that MayOpen let begin, until it is over: a pause waits for it. It is over once: where its
+  // scope ends, or before that where its failure is still to be said (Fail).
   struct Opening {
     Sinks* sinks;
-    ~Opening() {
+    void Over() {
+      if (!sinks)
+        return;
       {
         std::lock_guard<std::mutex> lock(sinks->mutex_);
         --sinks->opening_;
       }
       sinks->changed_.notify_all();
+      sinks = nullptr;
+    }
+    ~Opening() {
+      Over();
     }
   };
   // Whether an output is being finished, in a run nothing failed in. With the lock held.
@@ -483,7 +491,11 @@ class Sinks {
   // for its sinks fails on an error on its bus, so the application's wait for the first picture ends on
   // it as its main loop does; the application stops the run, and the bin gives up what is open when it
   // goes down. Nothing is ended here, and the pictures go on to the branches.
-  void Fail(const std::string& why) {
+  // `opening` is the opening the failure came from, where it came from one: it is over before the error
+  // is posted. A pause of the process waits for an opening under the run's pause's lock, and a posted
+  // message runs the application's synchronous handler on this thread (ElementError.h): posted inside the
+  // opening, the handler would run while that pause waits for it.
+  void Fail(const std::string& why, Opening* opening = nullptr) {
     {
       std::lock_guard<std::mutex> lock(mutex_);
       if (failed_)
@@ -492,6 +504,8 @@ class Sinks {
     }
     changed_.notify_all();
     DropEarly();
+    if (opening)
+      opening->Over();
     GST_ELEMENT_ERROR(bin_, RESOURCE, OPEN_WRITE, ("%s", why.c_str()), (nullptr));
   }
 
