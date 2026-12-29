@@ -162,8 +162,7 @@ uint64_t PairsOut(const NvDsSrcParentBin* bin) {
       stitcher = found->second.stitcher;
     }
   }
-  return hm::application::amd::calibration::PairsOut(
-      record, hm::application::amd::run::PicturesOut(), stitcher.get());
+  return hm::application::amd::calibration::PairsOut(record, hm::application::amd::run::PicturesOut(), stitcher.get());
 }
 
 // The first event a source sends down its pad, in a graph that prepares a calibration: the graph is built

@@ -2963,7 +2963,8 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
     // line goes on.
     WriteGame(
         game,
-        std::string(kCompleteSettings) + "rink:\n  scoreboard: {perspective_polygon: [[0, 0], [0, 0], [0, 0], [0, 0]]}\n");
+        std::string(kCompleteSettings) +
+            "rink:\n  scoreboard: {perspective_polygon: [[0, 0], [0, 0], [0, 0], [0, 0]]}\n");
     opened(
         {"p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=FAKE"},
         "Program of a game that has no rink mask: the mask is made");
@@ -3678,8 +3679,8 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
     const std::string said = Says("a tool that is not there", [&] { finished = Start(with({"--force-reconfigure"})); });
     Expect(
         finished && *finished == 78 &&
-            said.rfind("The AMD application does not yet support calibrating without Hugin's tools: HM_PANO_TRAFO", 0) ==
-                0,
+            said.rfind(
+                "The AMD application does not yet support calibrating without Hugin's tools: HM_PANO_TRAFO", 0) == 0,
         "a solve without a tool of Hugin's is refused before the game is claimed: " + said);
     opened(playback, "the same game played, which runs no tool");
     setenv("HM_PANO_TRAFO", "/bin/true", 1);

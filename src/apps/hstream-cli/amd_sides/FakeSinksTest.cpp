@@ -421,7 +421,8 @@ void TestRecords() {
     Graph silent;
     silent.Push(0);
     silent.Push(40 * GST_MSECOND);
-    Expect(silent.End() && run::PicturesOut() == 2, "a run that is not said counts its pictures, and its end comes out");
+    Expect(
+        silent.End() && run::PicturesOut() == 2, "a run that is not said counts its pictures, and its end comes out");
     Expect(silent_asks == 0, "and asks its source for no first pair to say them with");
     run::SayComplete(true);
     run::Begin({});

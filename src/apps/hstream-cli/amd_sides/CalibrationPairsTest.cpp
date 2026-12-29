@@ -219,8 +219,7 @@ void TestNothingToWatch() {
     Expect(
         StitcherPairs::Watch(element) == nullptr,
         std::string("an element without both pads is not watched: ") + factory);
-    Expect(
-        GST_OBJECT_REFCOUNT_VALUE(pad) == held, std::string("and its one pad is let go again: ") + factory);
+    Expect(GST_OBJECT_REFCOUNT_VALUE(pad) == held, std::string("and its one pad is let go again: ") + factory);
     gst_object_unref(pad);
     gst_object_unref(element);
   }

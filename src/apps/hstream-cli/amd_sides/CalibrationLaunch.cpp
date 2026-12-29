@@ -658,8 +658,8 @@ std::optional<std::string> CalibrationFrameOutsideRecording(
       return std::nullopt;
     // Source starts other than the ones the saved offsets were made for: the cameras are synchronized
     // again (GatherCalibrationPlaylists).
-    const auto asked = hm::stitching::ReadCameraSourceStarts(
-        get_node(document, "stitching.input_start_times").value_or(YAML::Node()));
+    const auto asked =
+        hm::stitching::ReadCameraSourceStarts(get_node(document, "stitching.input_start_times").value_or(YAML::Node()));
     const auto made = hm::stitching::ReadCameraSourceStarts(
         get_node(document, "game.stitching.input_start_times").value_or(YAML::Node()));
     if (!asked.ok() || !made.ok() || *asked != *made)
@@ -713,8 +713,8 @@ std::optional<std::string> CalibrationFrameOutsideRecording(
         return std::nullopt;
       cameras.push_back({std::move(files), *cut});
     }
-    const std::string of_the_game = " that the saved cameras of " + launch.game.filename().string() +
-        " have behind their saved offsets)";
+    const std::string of_the_game =
+        " that the saved cameras of " + launch.game.filename().string() + " have behind their saved offsets)";
     // The reference pair of a reference from the end (PipelineApplication::configureInstances).
     if (reference_ns < 0) {
       double duration = std::numeric_limits<double>::max(), interval = 0;

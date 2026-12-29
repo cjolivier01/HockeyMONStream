@@ -267,7 +267,8 @@ absl::StatusOr<Completed> RunPass(const Game& game, const Pass& pass, double sto
     if (stop_after >= 0) {
       if (!taken_at && pairs->Taken() > 0)
         taken_at = std::chrono::steady_clock::now();
-      if (taken_at && std::chrono::duration<double>(std::chrono::steady_clock::now() - *taken_at).count() >= stop_after) {
+      if (taken_at &&
+          std::chrono::duration<double>(std::chrono::steady_clock::now() - *taken_at).count() >= stop_after) {
         completed.stopped = true;
         status = absl::OkStatus();
         break;

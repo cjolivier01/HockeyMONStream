@@ -551,7 +551,8 @@ std::optional<std::string> CompleteWithoutOwner(const hm::application::amd::Prog
     const YAML::Node owner = calibration["invalidation_id"];
     hm::program::ProgramCalibrationRequest request;
     request.invalidation_id = owner.IsDefined() && owner.IsScalar() ? owner.as<std::string>() : std::string();
-    if (request.invalidation_id->empty() || !hm::program::ValidateProgramCalibrationSelection(launch.saved, request).ok())
+    if (request.invalidation_id->empty() ||
+        !hm::program::ValidateProgramCalibrationSelection(launch.saved, request).ok())
       return "calibrating: the saved stitching calibration of " + launch.game.filename().string() +
           " is not complete (no owner)";
   } catch (const std::exception&) {

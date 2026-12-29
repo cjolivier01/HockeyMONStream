@@ -94,9 +94,7 @@ void PictureOut(GstClockTime timestamp) {
     const auto pair = First();
     const GstClockTime from = pair ? pair->time : 0;
     g_print(
-        "HSTREAM_AMD_FRAME sequence=%" G_GUINT64_FORMAT " time-ns=%" G_GUINT64_FORMAT "\n",
-        sequence,
-        from + timestamp);
+        "HSTREAM_AMD_FRAME sequence=%" G_GUINT64_FORMAT " time-ns=%" G_GUINT64_FORMAT "\n", sequence, from + timestamp);
   }
   pictures.store(sequence + 1);
 }
