@@ -84,9 +84,9 @@ std::string row(const QJsonObject& value) {
 // an iostream, and a `fputs` of a string literal, which the compiler may turn
 // into `fwrite`); an unlock reached through the C library's internal names or
 // through a symbol looked up at run time is not seen; and on a stream set to
-// locking by the caller (`__fsetlocking`) the locks are held and keep no
-// other writer out. A write of the first kind adds bytes, which
-// a_record_begins_its_line refuses.
+// locking by the caller (`__fsetlocking`) the locks are held and keep out a
+// writer that takes the lock itself, and no other. A write of the first kind
+// adds bytes, which a_record_begins_its_line refuses.
 struct Pin {
   const char* record = nullptr; // the text watched; nothing is noted without one
   std::vector<std::string> calls;

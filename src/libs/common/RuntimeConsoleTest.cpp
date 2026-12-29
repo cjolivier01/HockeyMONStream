@@ -41,9 +41,10 @@ const char kTiming[] = "HSTREAM_TIMING scope=calibration step=feature-match ms=3
 // an iostream, and a `fputs` of a string literal, which the compiler may turn
 // into `fwrite`); an unlock reached through the C library's internal names or
 // through a symbol looked up at run time is not seen; and on a stream set to
-// locking by the caller (`__fsetlocking`) the locks are held and keep no
-// other writer out. A write of the first kind adds bytes, which
-// lines_are_whole refuses.
+// locking by the caller (`__fsetlocking`) the locks are held and keep out a
+// writer that takes the lock itself, and no other. A write of the first kind
+// adds bytes: records_are_framed refuses them in either form of the record,
+// and lines_are_whole in the caller's form.
 struct Pin {
   const char* record = nullptr; // the text watched; nothing is noted without one
   std::vector<std::string> calls;
@@ -87,7 +88,7 @@ void note(const std::string& call, bool ask) {
   const bool out = another_thread_can_lock(stdout), error = another_thread_can_lock(stderr);
   if (!out && !error)
     return;
-  // Two of the pinned calls are a flush of stdout and two its line end: the place tells them apart.
+  // A flush of stdout is pinned twice and, in the caller's ten calls, so is its line end: the place tells them apart.
   const std::string place = " at call " + std::to_string(pin.calls.size()) + " of the pinned sequence, " + call;
   pin.taken = (out && error ? "stdout and stderr" : out ? "stdout" : "stderr") + place;
 }
