@@ -63,6 +63,9 @@ class Tensor {
 class Session {
  public:
   // Large dynamic models can opt out of retaining temporary buffers in the CPU arena.
+  // `cpu_threads` is how many threads a CPU session computes with, the calling thread among them. Zero
+  // takes every CPU the calling thread may run on but one, at least one. A session that falls back to
+  // the CPU keeps the count it was given.
   static absl::StatusOr<std::unique_ptr<Session>> Create(
       const std::string& model_path,
       std::vector<TensorContract> inputs,
@@ -70,7 +73,8 @@ class Session {
       bool use_cpu_memory_arena = true,
       ExecutionProvider provider = ExecutionProvider::kCpu,
       const std::string& profile_prefix = {},
-      const CpuFallbackOptions& cpu_fallback = {});
+      const CpuFallbackOptions& cpu_fallback = {},
+      int cpu_threads = 0);
   static absl::StatusOr<std::unique_ptr<Session>> CreateFromBytes(
       const void* bytes,
       size_t byte_count,
@@ -105,6 +109,7 @@ class Session {
   std::vector<TensorContract> outputs_;
   ExecutionProvider provider_{ExecutionProvider::kCpu};
   bool use_cpu_memory_arena_{true};
+  int cpu_threads_{0};
   CpuFallbackOptions cpu_fallback_;
   absl::Status fallback_failure_;
 };
