@@ -1,5 +1,7 @@
 #include "src/apps/hstream-ui/WebJobSpec.h"
 
+#include "hstream/src/libs/common/RuntimeConsole.h"
+
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -83,6 +85,10 @@ void WriteObject(const fs::path& path, const QJsonObject& value) {
       "Cannot sync result document");
   require(output.commit(), "Cannot publish result document");
   sync_directory(path.parent_path());
+}
+void WriteRecord(const char* name, const QJsonObject& value) {
+  const QByteArray line = QByteArray(name) + ' ' + QJsonDocument(value).toJson(QJsonDocument::Compact);
+  hm::WriteRuntimeRecord(line.constData());
 }
 QJsonObject Capabilities() {
   const QJsonArray operations{
