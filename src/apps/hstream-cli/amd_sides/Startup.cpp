@@ -87,8 +87,8 @@
 //    other, under item 7's rules for the game and the launch, with two differences (ProgramLaunch.h). A
 //    scoreboard that is read with a layout or drawn at saved corners is played on such a line, whose run
 //    keeps the readings' timeline; its own camera is not. And what the outputs do not do as the launcher
-//    does is refused by name: a rink map on the archives, an archive the launcher would write at its own
-//    bitrate key, and a container or a profile the outputs do not write. Such a launch may be a managed
+//    does is refused by name: a container or a profile the outputs do not write. The game's rink map on
+//    the archives and the launcher's own bitrate key are played (unit 31b). Such a launch may be a managed
 //    run's: the application registers each archive and its supervisor publishes them. What the start-up
 //    cannot see meets the sinks' builder: what the application's own parse makes of a sink's settings (an
 //    encoder AMD has not, a size of its own), and a stitched archive whose stitch turns out not to be
