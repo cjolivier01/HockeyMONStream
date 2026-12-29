@@ -1933,10 +1933,52 @@ void Refusals() {
       Said(FreeBytes(game / "no-such-directory").status()),
       "UNKNOWN: cannot open " + (game / "no-such-directory").string() + ": No such file or directory",
       "the free space of a directory that is not there");
-  // After all of it the same plan is exported.
+  // A directory nothing can be made in, for one who is not the superuser: the staging directory under work/
+  // first, then GAME/shifts, where the cut is made and then cannot get its name. Each failure says what could
+  // not be made, and the second leaves no staged file behind.
+  if (::geteuid() != 0) {
+    const fs::path work = state / "shifts" / "work";
+    fs::create_directories(work);
+    fs::permissions(work, fs::perms::owner_read | fs::perms::owner_exec);
+    exported = ExportPlayerVideo(*source, *plan, How());
+    fs::permissions(work, fs::perms::owner_all);
+    same(
+        Said(exported.status()),
+        "UNKNOWN: cannot make a staging directory under " + work.string() + ": Permission denied",
+        "a work directory nothing can be made in");
+    expect(fs::is_empty(videos), "GAME/shifts was made and holds nothing");
+    fs::permissions(videos, fs::perms::owner_read | fs::perms::owner_exec);
+    exported = ExportPlayerVideo(*source, *plan, How());
+    fs::permissions(videos, fs::perms::owner_all);
+    same(
+        Said(exported.status()),
+        "UNKNOWN: cannot publish the video as " + (videos / "game-a-shifts-home-17-program_4k-3-v1.mp4").string() +
+            ": Permission denied",
+        "a video directory nothing can be linked into");
+    expect(fs::is_empty(videos) && fs::is_empty(work), "Neither a video nor a staged file is left");
+  }
+  // A sidecar that cannot get its name, here because a directory stands under it: the video is published, and
+  // what is said names it and what its sidecar lacks.
+  how = How();
+  how.before_publish = [&](const std::string& candidate) {
+    fs::create_directory(videos / (candidate + kVideoSidecarSuffix));
+  };
+  exported = ExportPlayerVideo(*source, *plan, how);
+  const fs::path first = videos / "game-a-shifts-home-17-program_4k-3-v1.mp4";
+  same(
+      Said(exported.status()),
+      "UNKNOWN: the video is published as " + first.string() + ", but its sidecar is not: cannot publish the sidecar " +
+          first.string() + kVideoSidecarSuffix + ": File exists",
+      "a sidecar whose name is taken");
+  expect(
+      fs::is_regular_file(first) && fs::is_empty(state / "shifts" / "work"), "The video is there, the staging is not");
+  // Such a video is nobody's plan: the same plan is cut again, as the next version, with its sidecar.
   exported = ExportPlayerVideo(*source, *plan, How());
   expect(
-      exported.ok() && exported->outcome == VideoOutcome::kWritten, "The export goes on: " + Said(exported.status()));
+      exported.ok() && exported->outcome == VideoOutcome::kWritten &&
+          exported->file == videos / "game-a-shifts-home-17-program_4k-3-v2.mp4" &&
+          ReadVideoSidecar(exported->file.string() + kVideoSidecarSuffix).ok(),
+      "The export goes on: " + Said(exported.status()));
 }
 
 void FirstState() {
