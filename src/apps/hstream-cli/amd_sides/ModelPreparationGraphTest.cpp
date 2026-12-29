@@ -17,9 +17,9 @@
 // - ReleasePreparedModels lets a detector go that no builder took;
 // - a launch whose MIOpen cannot keep its kernels is refused before anything is compiled, and one that is
 //   told to stop while its detector is compiled keeps nothing;
-// - the tracker's builder refuses a launch without the detector. What it makes of a launch that replays a
-//   recording's detections is read from the recording, and is held on recordings without a device
-//   (ReplayTrackerTest.cpp).
+// - the tracker's builder refuses a launch without the detector. Under a replay of detections it reads the
+//   recording, so it is asked with one where no device is needed: create_tracking_bin through the application's
+//   contexts in PlayingSidesTest.cpp, BuildReplayTrackerBin itself in ReplayTrackerTest.cpp.
 // docs/gpu-backend-one-application-plan.md, unit 25.
 #include <gst/gst.h>
 #include <unistd.h>
@@ -457,9 +457,9 @@ int main(int argc, char** argv) {
             stage.pipeline["primary-gie"]["config-file"].Scalar() == "detector.yaml",
         "keeps nothing and writes nothing");
   }
-  // What the tracker's builder refuses of a launch: one without the detector. A launch that replays a
-  // recording's detections is not refused: the builder reads the recording for its detector's component and
-  // interval (ReplayTracker.h), so it is asked with a recording, in ReplayTrackerTest.cpp.
+  // What the tracker's builder refuses of a launch: one without the detector. A launch that replays a recording's
+  // detections is not refused for replaying; it is refused where the recording's detector interval reaches the
+  // tracker's lost-frame budget (ReplayTracker.h). It is asked with a recording in the tests the head comment names.
   {
     Stage stage("seams", "");
     stage.context->config.primary_gie_config.enable = FALSE;
