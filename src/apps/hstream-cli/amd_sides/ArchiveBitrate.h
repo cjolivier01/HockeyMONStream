@@ -19,7 +19,11 @@
 // archives the line has, twice: with the key as the launch names it and with another number under the key.
 // Where the resolver's bitrate follows the number, the key decides the archive's bitrate, and the first
 // answer is the bitrate the launcher writes it at. The resolver makes nothing and takes no lock: it reads the
-// configuration it is handed.
+// configuration it is handed. It is asked without the cameras' bits a pixel, which the launcher hands it
+// (AmdPipelineApp.cpp): where a layer names the key the resolver takes the archive's own bitrate or the
+// key's and does not come to the cameras', whose branch stands behind the key's
+// (program/ProgramArchiveConfig.cpp), so the answer is the launcher's. A row holds the two answers to each
+// other.
 //
 // The ranks are the launch's as the AMD launcher resolves it, which only the start-up's reading has
 // (ProgramLaunch.h). So the number is kept there for the launch, as the start-up keeps what a launch records

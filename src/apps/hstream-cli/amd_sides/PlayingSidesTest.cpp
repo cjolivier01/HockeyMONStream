@@ -3410,6 +3410,21 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
           program_and({"--options=telemetry.reuse.mode=detections", "--options=telemetry.reuse.database=a.db"}),
           "Program that replays a recording's detections");
       opened(program_and(and_also(tracks, {"--require-telemetry-replay"})), "a replay the line requires");
+      // A replay of detections beside an interval of the launch's own that the admission refuses of a launch
+      // without the replay, below nought or of the tracker's lost-frame budget: opened, as the launcher's
+      // admission opens it, which asks nothing of the launch's interval under such a replay. The launch's
+      // interval gives way to the recording's: where the application opens the replay it switches the
+      // detector off and puts the recording's interval in the section's place (PipelineApp.cpp, behind
+      // TelemetryReplay::Open), before model preparation, and the replay's tracker holds that interval to its
+      // budget (ReplayTracker.cpp).
+      const std::vector<std::string> detections{
+          "--options=telemetry.reuse.mode=detections", "--options=telemetry.reuse.database=a.db"};
+      opened(
+          program_and(and_also(detections, {"--options=pipeline.primary-gie.interval=-1"})),
+          "a replay of detections beside an interval below nought");
+      opened(
+          program_and(and_also(detections, {"--options=pipeline.primary-gie.interval=30"})),
+          "a replay of detections beside an interval of the tracker's budget");
       refused_for(
           program_and({"--require-telemetry-replay"}),
           launchers + "Historical telemetry was required but no reuse mode was selected",

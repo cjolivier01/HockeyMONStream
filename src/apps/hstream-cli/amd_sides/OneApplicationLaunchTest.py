@@ -49,7 +49,8 @@ What is made here is what stays refused of each, in the launcher's words (a dete
 admission refuses, what the launcher's resolver refuses of the framing's settings, a framed launch of a game
 that has no rink map, what the launcher's resolver of its archives refuses of a line that names the key), and
 each opened line with a frame count named beside it, which is refused for the frame count: the last thing the
-start-up asks, so nothing before it refused the line.
+start-up asks, so nothing before it refused the line. On a line with the render sink each of the four is
+refused by its name, as no launch has played one beside a preview.
 """
 import hashlib
 import os
@@ -1044,6 +1045,29 @@ def main():
     program_refused(["--options=pipeline.ds-playtracker.private-properties.telemetry-db-dir=../home/recordings"],
                     "a preview beside a recording the launch makes (a telemetry directory with the render sink)",
                     "a preview whose launch records into a directory it names", switched_off, line=preview)
+    # Beside a preview, each of the four settings a line without the render sink plays since unit 31b is
+    # refused by its name (SettingsBesideAPreview.h): the rink map on an archive, a camera framed by the rink
+    # map, a detector that passes frames by, and an archive at the launcher's own bitrate key. The game has
+    # its map's file, so that a framed line is one the readings before this one play.
+    mapped = dict(switched_off)
+    mapped["_hockeymon/rink-map.yaml"] = "a map\n"
+
+    def beside(what, key):
+        return f"a preview beside {what} ({key} with the render sink)"
+
+    program_refused(["--enable-sinks=RENDER,ENCODE_FILE", "--options=output.rink-map.enable=true"],
+                    beside("the rink map on an archive", "output.rink-map.enable"),
+                    "a preview beside the rink map on an archive", mapped, line=PROGRAM_OF)
+    program_refused([framing],
+                    beside("a camera framed by the rink map",
+                           "pipeline.ds-playtracker.private-properties.rink-camera-enable"),
+                    "a preview beside a camera framed by the rink map", mapped, line=preview)
+    program_refused(["--options=pipeline.primary-gie.interval=1"],
+                    beside("a detector that passes frames by", "pipeline.primary-gie.interval"),
+                    "a preview beside a detector that passes frames by", mapped, line=preview)
+    program_refused(["--enable-sinks=RENDER,ENCODE_FILE", "--options=runtime.amd.output.bitrate_kbps=20000"],
+                    beside("an archive at the launcher's bitrate key", "runtime.amd.output.bitrate_kbps"),
+                    "a preview beside an archive at the launcher's bitrate key", mapped, line=PROGRAM_OF)
     refused_at_the_start(PROGRAM, game=switched_off, HSTREAM_CALIBRATION_PENDING="1")
 
     # A rotation of the stitched output that is not the one the game's saved output is of, for both lines.

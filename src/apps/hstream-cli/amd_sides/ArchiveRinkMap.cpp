@@ -120,11 +120,4 @@ bool InstallArchiveRinkMap(GstElement* sinks) {
   return true;
 }
 
-std::shared_ptr<const hm::stitching::PlaybackRinkMap> ArchiveRinkMapOf(GstElement* sinks) {
-  if (!sinks)
-    return nullptr;
-  const Kept* const kept = static_cast<const Kept*>(g_object_get_data(G_OBJECT(sinks), kKept));
-  return kept ? kept->map->map : nullptr;
-}
-
 } // namespace hm::application::amd

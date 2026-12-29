@@ -134,10 +134,14 @@ void TestAgainstTheLaunchersResolver(const Tree& tree) {
   // 21000 kbit/s here, a sink's own 30000, the canonical 25000, the structural file's for the copy, the
   // baseline's), so the launcher's number says which one it took.
   const std::string numbered = "runtime.amd.output.bitrate_kbps=21000";
+  // The cameras' bits a pixel, as the launcher would hand them: a density that gives neither archive one of
+  // the numbers above.
+  const hm::BitratePerPixel cameras{7, 2};
   const auto as_the_launcher = [&](const std::vector<std::string>& options,
                                    const std::string& why,
                                    const fs::path& overlay = {},
-                                   bool resolves = true) {
+                                   bool resolves = true,
+                                   bool unranked_follows_the_cameras = false) {
     const amd::ProgramLaunch launch = Resolved(options, overlay);
     const auto output = hm::program::ResolveProgramOutputConfig(launch.configuration);
     Expect(output.ok() == resolves, why + ": Program's output resolves, or does not: " + output.status().ToString());
@@ -166,9 +170,27 @@ void TestAgainstTheLaunchersResolver(const Tree& tree) {
           why + ", " + sink + ": the launcher writes at " +
               (resolved ? std::to_string(number) : "nothing (" + archives.status().ToString() + ")") +
               " and the start-up keeps: " + Kept(answer.kept) + "; " + Text(answer.refused));
+      // The launcher hands its resolver the cameras' bits a pixel, and the side hands it none
+      // (ArchiveBitrate.h). Where a layer names the key the resolver does not come to them: its answer is the
+      // same with them and without.
+      const auto beside_the_cameras =
+          hm::program::ResolveProgramArchives(launch.configuration, {sink}, *output, tree.root / "archives", cameras);
+      const unsigned with_them = beside_the_cameras.ok() && beside_the_cameras->size() == 1
+          ? beside_the_cameras->begin()->second.output.bitrate_kbps
+          : 0;
+      if (launch.configuration.ranks.count(amd::kLaunchersBitrateKey))
+        Expect(
+            resolved && with_them == number,
+            why + ", " + sink + ": where a layer names the key the launcher's resolver answers the same with the " +
+                "cameras' bitrate (" + std::to_string(with_them) + ") as without (" + std::to_string(number) + ")");
+      else if (unranked_follows_the_cameras)
+        Expect(
+            resolved && with_them != 0 && with_them != number,
+            why + ", " + sink + ": where no layer names a bitrate the cameras' decide (" + std::to_string(with_them) +
+                " against " + std::to_string(number) + "), so the bits handed here are ones the resolver reads");
     }
   };
-  as_the_launcher({}, "no option");
+  as_the_launcher({}, "no option", {}, true, true);
   as_the_launcher({kCanonical}, "the canonical bitrate alone");
   as_the_launcher({numbered}, "the key alone");
   as_the_launcher({numbered, kCopysOwn}, "the copy's own bitrate beside the key");

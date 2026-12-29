@@ -59,7 +59,9 @@ using RinkMapLoad =
 
 // The directory of the launch's game as its resolved document names it: the one the configurator gives the
 // play tracker for the same map (`pipeline.ds-playtracker.private-properties.rink-camera-game-directory`).
-// Nothing where the document names none.
+// The configurator gives it to a play tracker that is on, and every line that writes an archive has one: the
+// launcher's admission, which the start-up asks, refuses a Program line whose play tracker is off, and the
+// stitched playback's line writes no archive. Nothing where the document names none.
 std::optional<std::filesystem::path> RinkMapGameDirectory(const YAML::Node& document);
 
 // The map for the archives of a launch whose resolved document is `document`. Where `output.rink-map` is off
@@ -84,9 +86,9 @@ using RinkMapInstall = std::function<absl::Status(const hm::rink_map::Configurat
 // of the stage holds the address.
 RinkMapInstall TheRinkMapInstall(const void* member);
 
-// Keeps the launch's map with the element of its sinks, for the install and for whoever else draws the
-// game's map in the same launch: with the element, and forgotten with it. Nothing is kept for no element and
-// for no map. `device` is the launch's. Says whether a map was kept.
+// Keeps the launch's map with the element of its sinks, for the install: with the element, and forgotten
+// with it. Nothing is kept for no element and for no map. `device` is the launch's. Says whether a map was
+// kept.
 bool KeepArchiveRinkMap(
     GstElement* sinks,
     const std::shared_ptr<const ArchiveRinkMap>& map,
@@ -97,10 +99,5 @@ bool KeepArchiveRinkMap(
 // a bin. True where there was nothing to install, where it was installed, and where it had been. False
 // where the install failed: the failure is an error of the element's, said here, and the bin does not go up.
 bool InstallArchiveRinkMap(GstElement* sinks);
-
-// The map that was kept with the element of an instance's sinks: for another drawer of the game's map in the
-// same launch, a preview's, which takes this one where there is one and loads none of its own. Nothing for
-// an element that keeps none.
-std::shared_ptr<const hm::stitching::PlaybackRinkMap> ArchiveRinkMapOf(GstElement* sinks);
 
 } // namespace hm::application::amd
