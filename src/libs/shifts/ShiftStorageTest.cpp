@@ -1441,6 +1441,59 @@ void Bindings(const fs::path& root) {
           "NOT_FOUND: " + (game / "game-a_telemetry-4.db").string() + " is not there",
       "A database that is not there cannot bind");
 
+  // A run whose own launch states nothing is bound through the game's other sources, which need the game and
+  // its id: a receipt that names the database, and the sidecar of the run's archive.
+  const fs::path receipted = root / "binding-receipt";
+  Record(receipted / "game-a_telemetry-3.db", "run-a", "game-a", 300000, "");
+  Write(receipted / "_hockeymon" / "hstream-job-1.yaml", Receipt("complete", 372000, {"game-a_telemetry-3.db"}));
+  expect(
+      Said(CheckRunBinding(Detected("run-a", 300000, 372000000000), receipted, receipted / "game-a_telemetry-3.db")) ==
+          "OK",
+      "A run whose start a receipt states is bound: " +
+          Said(CheckRunBinding(
+              Detected("run-a", 300000, 372000000000), receipted, receipted / "game-a_telemetry-3.db")));
+  const fs::path sidecarred = root / "binding-sidecar";
+  Record(sidecarred / "game-a_telemetry-3.db", "run-a", "game-a", 300000, "");
+  Write(sidecarred / "game-a-program_4k_output-with-audio-3.mp4", "video");
+  Write(sidecarred / "game-a-program_4k_output-with-audio-3.mp4.hstream-archive.json", Sidecar(596000));
+  expect(
+      Said(CheckRunBinding(
+          Detected("run-a", 300000, 596000000000), sidecarred, sidecarred / "game-a_telemetry-3.db")) == "OK",
+      "A run whose start a sidecar states is bound: " +
+          Said(CheckRunBinding(
+              Detected("run-a", 300000, 596000000000), sidecarred, sidecarred / "game-a_telemetry-3.db")));
+  // A run that states no start anywhere, and a database that is none, bind nothing and say why.
+  const fs::path startless = root / "binding-startless";
+  Record(startless / "game-a_telemetry-3.db", "run-a", "game-a", 0, "");
+  const std::string of_startless =
+      Said(CheckRunBinding(Detected("run-a", 0, 0), startless, startless / "game-a_telemetry-3.db"));
+  expect(
+      of_startless.rfind(
+          "FAILED_PRECONDITION: the game time at which the run of game-a_telemetry-3.db begins is not ", 0) == 0,
+      "A run without a start binds no list: " + of_startless);
+  Write(startless / "game-a_telemetry-4.db", "this is no database");
+  const std::string of_broken =
+      Said(CheckRunBinding(Detected("run-a", 0, 0), startless, startless / "game-a_telemetry-4.db"));
+  expect(
+      of_broken.rfind(
+          "DATA_LOSS: " + (startless / "game-a_telemetry-4.db").string() + " cannot be read as a telemetry database: ",
+          0) == 0,
+      "A database that is none binds no list: " + of_broken);
+  // A list that states no number of samples is not the list of a run without samples.
+  Write(startless / "_hockeymon" / "hstream-job-1.yaml", Receipt("complete", 0, {"game-a_telemetry-3.db"}));
+  ShiftList countless = Detected("run-a", 0, 0);
+  expect(
+      Said(CheckRunBinding(countless, startless, startless / "game-a_telemetry-3.db")) == "OK",
+      "A run without samples and its list of none: " +
+          Said(CheckRunBinding(countless, startless, startless / "game-a_telemetry-3.db")));
+  countless.source.sample_count.reset();
+  expect(
+      Said(CheckRunBinding(countless, startless, startless / "game-a_telemetry-3.db")) ==
+          "FAILED_PRECONDITION: the run run-a of " + (startless / "game-a_telemetry-3.db").string() +
+              " has 0 samples, and the list was made from 0",
+      "A list without a number of samples: " +
+          Said(CheckRunBinding(countless, startless, startless / "game-a_telemetry-3.db")));
+
   // The list's own archive: its name and, where the list recorded one, its size.
   ShiftList list = Detected("run-a", 300000, 300000000000);
   expect(
@@ -1468,6 +1521,20 @@ void Bindings(const fs::path& root) {
       Said(CheckArchiveBinding(list, game)) ==
           "FAILED_PRECONDITION: " + (game / archive.name).string() + " is not a file",
       "A directory of the archive's name is no archive");
+  // A game that cannot be looked into is not a game without the archive.
+  Write(root / "binding-file", "a file where a game should be");
+  expect(
+      Said(CheckArchiveBinding(list, root / "binding-file")) ==
+          "UNKNOWN: cannot look at " + (root / "binding-file" / archive.name).string() + ": Not a directory",
+      "An archive that cannot be looked at: " + Said(CheckArchiveBinding(list, root / "binding-file")));
+  // A link of the archive's name is no archive either: the list's archive is a file of the game.
+  fs::remove_all(game / archive.name);
+  Write(game / "elsewhere.mp4", "12345");
+  fs::create_symlink(game / "elsewhere.mp4", game / archive.name);
+  expect(
+      Said(CheckArchiveBinding(list, game)) ==
+          "FAILED_PRECONDITION: " + (game / archive.name).string() + " is not a file",
+      "A link of the archive's name is no archive");
 }
 } // namespace
 
