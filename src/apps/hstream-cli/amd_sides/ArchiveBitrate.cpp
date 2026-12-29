@@ -2,6 +2,7 @@
 // docs/gpu-backend-one-application-plan.md, unit 31b.
 #include "src/apps/hstream-cli/amd_sides/ArchiveBitrate.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <utility>
 
@@ -15,7 +16,8 @@ constexpr char kLaunchersWords[] = "a Program launch the AMD launcher refuses: "
 // What the start-up kept for the launch it opened.
 LaunchersBitrates kept;
 
-// The launcher's bitrate for the one archive `sink` of a configuration, by its own resolver.
+// The launcher's bitrate for the one archive `sink` of a configuration, by its own resolver, which answers
+// for the sink it is asked about.
 absl::StatusOr<unsigned> Asked(
     const hm::config::ProgramConfiguration& configuration,
     const std::string& sink,
@@ -24,10 +26,7 @@ absl::StatusOr<unsigned> Asked(
   const auto archives = hm::program::ResolveProgramArchives(configuration, {sink}, program, directory, std::nullopt);
   if (!archives.ok())
     return archives.status();
-  const auto archive = archives->find(sink);
-  if (archive == archives->end())
-    return absl::InternalError("The launcher's resolver gave no archive for " + sink);
-  return archive->second.output.bitrate_kbps;
+  return archives->at(sink).output.bitrate_kbps;
 }
 } // namespace
 
@@ -45,35 +44,27 @@ absl::StatusOr<LaunchersBitrates> AskLaunchersBitrates(
     any = any || sinks.count(archive.first) != 0;
   if (!any)
     return decided;
-  try {
-    const auto program = hm::program::ResolveProgramOutputConfig(launch.configuration);
-    if (!program.ok())
-      return program.status();
-    // The same launch with another number under the key: where an archive's bitrate follows it, the key
-    // decides that bitrate. The number the launch names is read only to take another one.
-    hm::config::ProgramConfiguration moved = launch.configuration;
-    moved.values.reset(YAML::Clone(launch.configuration.values));
-    int64_t names = 0;
-    try {
-      names = launch.configuration.values["runtime"]["amd"]["output"]["bitrate_kbps"].as<int64_t>();
-    } catch (const YAML::Exception&) {
-      // A number the resolver cannot read is the resolver's to refuse, where it reads it.
-    }
-    moved.values["runtime"]["amd"]["output"]["bitrate_kbps"] = names == 1 ? 2 : 1;
-    for (const auto& [sink, bitrate] : archives) {
-      if (!sinks.count(sink))
-        continue;
-      const auto as_named = Asked(launch.configuration, sink, *program, launch.game);
-      if (!as_named.ok())
-        return as_named.status();
-      const auto as_moved = Asked(moved, sink, *program, launch.game);
-      if (!as_moved.ok())
-        return as_moved.status();
-      if (*as_named != *as_moved)
-        *bitrate = *as_named;
-    }
-  } catch (const std::exception& error) {
-    return absl::InvalidArgumentError(std::string("Program startup configuration: ") + error.what());
+  const auto program = hm::program::ResolveProgramOutputConfig(launch.configuration);
+  if (!program.ok())
+    return program.status();
+  // The same launch with another number under the key: where an archive's bitrate follows it, the key
+  // decides that bitrate. The number the launch names, which the resolver of Program's output has read by
+  // now, is read only to take another one.
+  hm::config::ProgramConfiguration moved = launch.configuration;
+  moved.values.reset(YAML::Clone(launch.configuration.values));
+  const int64_t names = launch.configuration.values["runtime"]["amd"]["output"]["bitrate_kbps"].as<int64_t>();
+  moved.values["runtime"]["amd"]["output"]["bitrate_kbps"] = names == 1 ? 2 : 1;
+  for (const auto& [sink, bitrate] : archives) {
+    if (!sinks.count(sink))
+      continue;
+    const auto as_named = Asked(launch.configuration, sink, *program, launch.game);
+    if (!as_named.ok())
+      return as_named.status();
+    const auto as_moved = Asked(moved, sink, *program, launch.game);
+    if (!as_moved.ok())
+      return as_moved.status();
+    if (*as_named != *as_moved)
+      *bitrate = *as_named;
   }
   return decided;
 }
@@ -109,10 +100,12 @@ absl::StatusOr<unsigned> WriteLaunchersBitrates(
         : sink.type == NV_DS_SINK_ENCODE_PROGRAM_4K_FILE ? kept.copy
                                                          : std::nullopt;
   };
+  // The sinks there are: none where there is no record of them, and no more than a bin holds.
+  const guint sinks = std::min<guint>(configs ? count : 0, MAX_SINK_BINS);
   // Every number first, so that a refusal leaves each sink as it was parsed. The encoder is the one the
   // archive's settings take for the sink's codec (ArchiveSettings.cpp); one the device has not is theirs to
   // refuse.
-  for (guint at = 0; configs && at < count && at < MAX_SINK_BINS; ++at) {
+  for (guint at = 0; at < sinks; ++at) {
     const auto bitrate = decided(configs[at]);
     if (!bitrate)
       continue;
@@ -121,7 +114,7 @@ absl::StatusOr<unsigned> WriteLaunchersBitrates(
       return absl::InvalidArgumentError(kBitrateTheEncoderRefuses);
   }
   unsigned written = 0;
-  for (guint at = 0; configs && at < count && at < MAX_SINK_BINS; ++at) {
+  for (guint at = 0; at < sinks; ++at) {
     NvDsSinkSubBinConfig& sink = configs[at];
     const auto bitrate = decided(sink);
     if (!bitrate)

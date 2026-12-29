@@ -86,8 +86,8 @@ RinkMapInstall TheRinkMapInstall(const void* member);
 
 // Keeps the launch's map with the element of its sinks, for the install and for whoever else draws the
 // game's map in the same launch: with the element, and forgotten with it. Nothing is kept for no element and
-// for no map. `device` is the launch's.
-void KeepArchiveRinkMap(
+// for no map. `device` is the launch's. Says whether a map was kept.
+bool KeepArchiveRinkMap(
     GstElement* sinks,
     const std::shared_ptr<const ArchiveRinkMap>& map,
     int device,

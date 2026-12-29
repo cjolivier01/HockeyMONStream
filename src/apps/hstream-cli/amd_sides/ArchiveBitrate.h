@@ -51,7 +51,8 @@ struct LaunchersBitrates {
 // What the launcher's key decides for the archives of a resolved Program launch whose line has `sinks`, by
 // the names its option takes. Nothing is asked, and nothing decided, where no layer above the baseline names
 // the key or the line has neither archive. An error where the launcher's resolver refuses the line, in its
-// words, and where Program's output does not resolve.
+// words, and where Program's output does not resolve. It throws what a setting throws that does not convert,
+// as the readings around it do: the start-up's reading of a line catches that (ProgramArchivesNotWritten).
 absl::StatusOr<LaunchersBitrates> AskLaunchersBitrates(const ProgramLaunch& launch, const std::set<std::string>& sinks);
 
 // Why a resolved Program launch into archives is not opened for the launcher's key; nothing where it is.

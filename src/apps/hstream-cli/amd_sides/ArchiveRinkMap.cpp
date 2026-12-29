@@ -30,13 +30,13 @@ void SayUnavailable(const std::string& why) {
 
 std::optional<std::filesystem::path> RinkMapGameDirectory(const YAML::Node& document) {
   try {
-    const YAML::Node directory =
-        document["pipeline"]["ds-playtracker"]["private-properties"]["rink-camera-game-directory"];
-    // A name, which a map and a list have none of.
-    if (directory.IsDefined() && !directory.Scalar().empty())
-      return std::filesystem::path(directory.Scalar());
+    // A name, which a map, a list and a null have none of. A document that has no such setting, or whose
+    // sections are no maps, has no node to ask: asking throws, and that names no game either.
+    const std::string directory =
+        document["pipeline"]["ds-playtracker"]["private-properties"]["rink-camera-game-directory"].Scalar();
+    if (!directory.empty())
+      return std::filesystem::path(directory);
   } catch (const YAML::Exception&) {
-    // A document whose sections are no maps names no game.
   }
   return std::nullopt;
 }
@@ -84,16 +84,17 @@ RinkMapInstall TheRinkMapInstall(const void* member) {
   };
 }
 
-void KeepArchiveRinkMap(
+bool KeepArchiveRinkMap(
     GstElement* sinks,
     const std::shared_ptr<const ArchiveRinkMap>& map,
     int device,
     RinkMapInstall install) {
   if (!sinks || !map || !map->map)
-    return;
+    return false;
   g_object_set_data_full(G_OBJECT(sinks), kKept, new Kept{map, device, std::move(install)}, [](gpointer kept) {
     delete static_cast<Kept*>(kept);
   });
+  return true;
 }
 
 bool InstallArchiveRinkMap(GstElement* sinks) {

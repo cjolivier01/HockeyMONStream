@@ -37,6 +37,15 @@ using Map = std::shared_ptr<const hm::stitching::PlaybackRinkMap>;
 int failures = 0;
 int checks = 0;
 
+// How many of GLib's own complaints the test has seen: a call on no object is answered with nothing and one
+// of these, so a side that asks GLib about no element is told apart from one that does not ask.
+int criticals = 0;
+GLogWriterOutput CountCriticals(GLogLevelFlags level, const GLogField* fields, gsize count, gpointer) {
+  if (level & G_LOG_LEVEL_CRITICAL)
+    ++criticals;
+  return g_log_writer_default(level, fields, count, nullptr);
+}
+
 void Expect(bool ok, const std::string& what) {
   ++checks;
   if (!ok) {
@@ -365,12 +374,15 @@ void TheInstall() {
   {
     Stage stage;
     int asked = 0;
-    KeepArchiveRinkMap(stage.Sinks().bin, Loaded(kOff), 0, [&](const hm::rink_map::Configuration&) {
+    const bool kept = KeepArchiveRinkMap(stage.Sinks().bin, Loaded(kOff), 0, [&](const hm::rink_map::Configuration&) {
       ++asked;
       return absl::OkStatus();
     });
-    KeepArchiveRinkMap(nullptr, map, 0, {});
-    KeepArchiveRinkMap(stage.Sinks().bin, nullptr, 0, {});
+    Expect(!kept, "a launch whose map is off keeps none");
+    const int complaints = criticals;
+    Expect(!KeepArchiveRinkMap(nullptr, map, 0, {}), "no element keeps no map");
+    Expect(criticals == complaints, "and nothing is asked of no element");
+    Expect(!KeepArchiveRinkMap(stage.Sinks().bin, nullptr, 0, {}), "nor is no launch's map kept");
     Expect(stage.Goes(GST_STATE_READY) && asked == 0, "a launch without a map installs nothing");
     Expect(!ArchiveRinkMapOf(stage.Sinks().bin), "and keeps none");
   }
@@ -381,11 +393,13 @@ void TheInstall() {
     AppCtx* const app = stage.app.get();
     int asked = 0;
     hm::rink_map::Configuration given{};
-    KeepArchiveRinkMap(stage.Sinks().bin, map, 3, [&, app](const hm::rink_map::Configuration& configuration) {
-      ++asked;
-      given = configuration;
-      return hm::InstallOutputRinkMap(*app, configuration);
-    });
+    const bool kept =
+        KeepArchiveRinkMap(stage.Sinks().bin, map, 3, [&, app](const hm::rink_map::Configuration& configuration) {
+          ++asked;
+          given = configuration;
+          return hm::InstallOutputRinkMap(*app, configuration);
+        });
+    Expect(kept, "a launch's map is kept with its sinks' bin");
     Expect(ArchiveRinkMapOf(stage.Sinks().bin) == map->map, "the bin keeps the launch's map for whoever draws it too");
     Expect(asked == 0 && !stage.Marked(), "nothing is installed before the bin goes up");
     const int elements = stage.Elements();
@@ -443,12 +457,15 @@ void TheInstall() {
         "the application's install outside a stage: " + std::string(outside.message()));
     Expect(!stage.Marked(), "and nothing is marked");
   }
+  const int complaints = criticals;
   Expect(InstallArchiveRinkMap(nullptr), "no element has nothing to install");
   Expect(!ArchiveRinkMapOf(nullptr), "and keeps no map");
+  Expect(criticals == complaints, "and neither asks GLib about no element");
 }
 } // namespace
 
 int main(int argc, char* argv[]) {
+  g_log_set_writer_func(CountCriticals, nullptr, nullptr);
   gst_init(&argc, &argv);
   if (argc != 3) {
     std::cerr << "ArchiveRinkMapTest OutputRinkMap.cpp AmdPipelineApp.cpp" << std::endl;
