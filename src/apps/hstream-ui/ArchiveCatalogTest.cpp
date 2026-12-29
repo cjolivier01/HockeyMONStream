@@ -178,8 +178,8 @@ int main() {
   const QVector<ArchiveEntry> upper = DiscoverArchives(directory.path(), "game-b");
   ok &= expect(
       upper.size() == 2 && upper.at(0).kind == "program_4k" && upper.at(0).generation == 3 &&
-          upper.at(0).path == path_for("game-b-program_4k_output-with-audio-3.MP4") &&
-          upper.at(1).kind == "stitched" && upper.at(1).generation == 3,
+          upper.at(0).path == path_for("game-b-program_4k_output-with-audio-3.MP4") && upper.at(1).kind == "stitched" &&
+          upper.at(1).generation == 3,
       "an archive named .MP4 must be discovered like one named .mp4");
 
   // A start that a writer spelled as a real number is the same start; one between two milliseconds is none.
