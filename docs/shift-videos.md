@@ -66,10 +66,9 @@ H.264 is the stricter of the two. A range of an H.264 source begins only on
 an IDR picture, because a picture that follows another kind of I picture may
 still refer to pictures before it. The 256 frames of the table are the
 distance between IDR pictures that the hardware encoder keeps unless it is
-told otherwise; only the mobile copy is told otherwise. A file that lists its
-other I pictures as key pictures, which a working file does before it is
-published, is cut on IDR pictures all the same: the tool reads what each
-candidate is.
+told otherwise, as it is for the mobile copy. A file that lists its other I
+pictures as key pictures, which a working file does before it is published,
+is cut on IDR pictures all the same: the tool reads what each candidate is.
 
 HEVC ranges begin on any key picture. The tool writes an end-of-sequence unit
 (six bytes) after the last picture of each HEVC range, which is what the codec
@@ -85,9 +84,11 @@ Neither changes a cut of an H.264 source.
 The sound is copied as whole AAC frames of 21 ms. For each range the tool
 takes the frames that keep the sound's length within half a frame of the
 video's, so the sound is never more than 11 ms from its picture and the
-difference does not grow from range to range. The first frame after a join is
-decoded without the frame that came before it in the source, which a decoder
-uses to smooth the start of a frame: there can be a click at a join.
+difference does not grow from range to range. That holds where the source has
+sound under all of a range's pictures, as the archives do; "What it cannot do"
+has the other case. The first frame after a join is decoded without the frame
+that came before it in the source, which a decoder uses to smooth the start of
+a frame: there can be a click at a join.
 
 The cut has one chapter a range, "Range 3 of 20, from 00:18:30.500", placed
 where the start you asked for lands. Players that show chapters step from
@@ -117,7 +118,9 @@ is the format of the `…_video_times.txt` lists.
 
 A range that reaches past the end of the video is cut at the end. A range
 that holds no picture at all, because it begins at or after the end, is
-refused with the video's length.
+refused with the video's length. In a file whose pictures begin some time
+into it, a range from before them begins with the first picture, and its line
+says `begins 0.500 s late`.
 
 ### What it takes and what it refuses
 
@@ -182,6 +185,11 @@ input do not stop a cut.
 - Draw anything: no title, no caption, no marker, no smaller size. Every
   picture is the source's.
 - Join ranges of two files, or of two sources with different encodings.
+- Leave silence where the source has no sound. The cut's sound has no gaps.
+  Where the source has no sound under some of a range's pictures, because its
+  sound begins late or ends early, the cut closes the gap with the sound that
+  follows, and that sound is heard early, under the pictures that had none.
+  The archives have sound under all of their video.
 - Cut a source with B frames, such as the H.264 copies some older tools made.
 - Promise that every player plays through the joins. A software decoder does,
   picture for picture; hardware decoders and phones have to be tried on a file
@@ -194,8 +202,8 @@ input do not stop a cut.
 
 ### Building it
 
-The tool needs neither a GPU nor Qt and builds on every platform the project
-builds on:
+The tool needs neither a GPU nor Qt. It builds for both GPU backends and on
+the Jetson:
 
 ```
 make hstream-shifts

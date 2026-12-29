@@ -29,6 +29,16 @@ struct SyntheticMp4 {
   // Presentation time less decode time, picture by picture and around again. None: no such table.
   std::vector<int32_t> composition_offsets;
   bool sound = true;
+  // A third track, which is neither pictures nor sound: its handler says so, and it has no tables.
+  bool other_track = false;
+  // How far into the movie the pictures begin: an empty edit of that length before the video's own.
+  uint32_t video_starts_ms = 0;
+  // The bytes of the length before each NAL unit: 4 as encoders write them, or 1 or 2.
+  int nal_length_size = 4;
+  // The NAL units that stand before a picture's slice, each a type and the length of its body. Without
+  // this, the first picture of an H.264 stream has a unit of supplemental information before its slice
+  // and no other picture has any.
+  std::function<std::vector<std::pair<int, size_t>>(uint32_t)> before;
 
   int SliceOf(uint32_t picture) const {
     if (slice)
@@ -66,8 +76,8 @@ inline std::string Filling(uint32_t seed, size_t count) {
   }
   return bytes;
 }
-inline std::string Unit(const std::string& header, const std::string& body) {
-  return Big(header.size() + body.size(), 4) + header + body;
+inline std::string Unit(int length_size, const std::string& header, const std::string& body) {
+  return Big(header.size() + body.size(), static_cast<size_t>(length_size)) + header + body;
 }
 } // namespace synthetic
 
@@ -86,10 +96,19 @@ inline std::string MakeSyntheticMp4(const SyntheticMp4& shape) {
     const std::string header = shape.hevc ? std::string{static_cast<char>(type << 1), 1}
                                           : std::string{static_cast<char>((key ? 0x60 : 0x40) | type)};
     std::string sample;
-    // The first picture of an H.264 stream brings a unit of supplemental information before its slice.
-    if (i == 0 && !shape.hevc)
-      sample += Unit(std::string{6}, Filling(7919, 23));
-    sample += Unit(header, Filling(i, key ? 300 + i * 13 % 97 : 60 + i * 29 % 151));
+    if (shape.before) {
+      for (const auto& [unit, body] : shape.before(i))
+        sample += Unit(
+            shape.nal_length_size,
+            shape.hevc ? std::string{static_cast<char>(unit << 1), 1} : std::string{static_cast<char>(unit)},
+            Filling(7919 + i * 64 + static_cast<uint32_t>(unit), body));
+    } else if (i == 0 && !shape.hevc) {
+      // The first picture of an H.264 stream brings a unit of supplemental information before its slice.
+      sample += Unit(shape.nal_length_size, std::string{6}, Filling(7919, 23));
+    }
+    // Key pictures are the larger ones, as far as a length of one byte lets them be.
+    const size_t body = key ? (shape.nal_length_size == 1 ? 100 : 300) + i * 13 % 97 : 60 + i * 29 % 151;
+    sample += Unit(shape.nal_length_size, header, Filling(i, body));
     pictures.push_back(sample);
   }
   for (uint32_t i = 0; i < frame_count; ++i)
@@ -146,7 +165,9 @@ inline std::string MakeSyntheticMp4(const SyntheticMp4& shape) {
     if (video && !shape.hevc) {
       // AVC configuration: version, profile, compatibility, level, four-byte lengths, one sequence
       // and one picture parameter set.
-      const std::string record = std::string{1, 0x42, 0, 0x1e, static_cast<char>(0xff), static_cast<char>(0xe1)} +
+      const std::string record =
+          std::string{
+              1, 0x42, 0, 0x1e, static_cast<char>(0xfc | (shape.nal_length_size - 1)), static_cast<char>(0xe1)} +
           Big(4, 2) + std::string{0x67, 0x42, 0, 0x1e} + std::string{1} + Big(2, 2) +
           std::string{0x68, static_cast<char>(0xce)};
       entry = Boxed(
@@ -159,7 +180,7 @@ inline std::string MakeSyntheticMp4(const SyntheticMp4& shape) {
       // picture parameter sets, an array each.
       std::string record(22, '\0');
       record[0] = 1;
-      record[21] = 3;
+      record[21] = static_cast<char>(shape.nal_length_size - 1);
       record += std::string{3};
       for (const int type : {32, 33, 34})
         record += std::string{static_cast<char>(0x80 | type)} + Big(1, 2) + Big(3, 2) +
@@ -206,9 +227,24 @@ inline std::string MakeSyntheticMp4(const SyntheticMp4& shape) {
             "tkhd",
             Words({3, 0, 0, video ? 1u : 2u, 0, video_ms, 0, 0}) + Big(0, 2) + Big(0, 2) + Big(video ? 0 : 0x100, 2) +
                 Big(0, 2) + matrix + Words({video ? 160u << 16 : 0, video ? 96u << 16 : 0})) +
-            Boxed("edts", Boxed("elst", Words({0, 1, video_ms, video ? 0u : frame_ticks, 0x10000}))) +
+            Boxed(
+                "edts",
+                Boxed(
+                    "elst",
+                    video && shape.video_starts_ms > 0
+                        ? Words({0, 2, shape.video_starts_ms, 0xffffffff, 0x10000, video_ms, 0, 0x10000})
+                        : Words({0, 1, video_ms, video ? 0u : frame_ticks, 0x10000}))) +
             Boxed("mdia", in_media));
   };
+  // A track of another kind, as a camera's timecode track is one: a header, a handler, nothing to read.
+  const std::string other = Boxed(
+      "trak",
+      Boxed("tkhd", Words({3, 0, 0, 3, 0, video_ms, 0, 0}) + Words({0, 0}) + matrix + Words({0, 0})) +
+          Boxed(
+              "mdia",
+              Boxed("mdhd", Words({0, 0, 0, 1000, video_ms}) + Big(0x55c4, 2) + Big(0, 2)) +
+                  Boxed("hdlr", Words({0, 0}) + "tmcd" + std::string(12, '\0') + "Handler" + '\0') +
+                  Boxed("minf", "")));
   const auto movie = [&](uint64_t media_at) {
     return Boxed(
         "moov",
@@ -216,7 +252,8 @@ inline std::string MakeSyntheticMp4(const SyntheticMp4& shape) {
             "mvhd",
             Words({0, 0, 0, 1000, video_ms, 0x10000}) + Big(0x100, 2) + std::string(10, '\0') + matrix +
                 std::string(24, '\0') + Words({3})) +
-            track(true, media_at) + (shape.sound ? track(false, media_at) : std::string()));
+            track(true, media_at) + (shape.sound ? track(false, media_at) : std::string()) +
+            (shape.other_track ? other : std::string()));
   };
   const std::string type =
       Boxed("ftyp", std::string("isom") + Big(0x200, 4) + "isomiso2" + (shape.hevc ? "hvc1" : "avc1") + "mp41");

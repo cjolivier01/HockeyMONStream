@@ -77,6 +77,10 @@ struct Mp4Index {
 // parameter sets. A file that is not there is NotFound; one that is not what its boxes say is DataLoss.
 absl::StatusOr<Mp4Index> ReadMp4Index(const std::filesystem::path& source);
 
+// A position as the splice's refusals print it, cut off after its milliseconds: HH:MM:SS.mmm, with as
+// many digits for the hours as they need.
+std::string SpliceClock(int64_t ns);
+
 // Positions on the source's timeline, in nanoseconds. The end is not part of the range.
 struct SpliceRange {
   int64_t start_ns = 0, end_ns = 0;

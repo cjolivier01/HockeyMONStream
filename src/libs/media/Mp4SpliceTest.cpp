@@ -15,12 +15,17 @@ extern "C" {
 }
 
 #include <fcntl.h>
+#include <pthread.h>
+#include <signal.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
+#include <sys/time.h>
 #include <unistd.h>
 
 #include <algorithm>
+#include <cerrno>
 #include <cmath>
+#include <csignal>
 #include <cstdint>
 #include <cstring>
 #include <fstream>
@@ -28,6 +33,7 @@ extern "C" {
 #include <map>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -86,9 +92,16 @@ bool HoldsBoxes(const std::string& type) {
 std::vector<Node> Nodes(const std::string& bytes) {
   std::vector<Node> nodes;
   for (size_t at = 0; at + 8 <= bytes.size();) {
-    const size_t size = Number(bytes, at, 4);
-    Check(size >= 8 && size <= bytes.size() - at, "A fixture holds a box the test cannot walk");
-    Node node{bytes.substr(at + 4, 4), bytes.substr(at + 8, size - 8), {}};
+    // A size of one is followed by the size in eight bytes; a size of none runs to the end.
+    size_t size = Number(bytes, at, 4), header = 8;
+    if (size == 1 && at + 16 <= bytes.size()) {
+      size = Number(bytes, at + 8, 8);
+      header = 16;
+    } else if (size == 0) {
+      size = bytes.size() - at;
+    }
+    Check(size >= header && size <= bytes.size() - at, "A fixture holds a box the test cannot walk");
+    Node node{bytes.substr(at + 4, 4), bytes.substr(at + header, size - header), {}};
     if (HoldsBoxes(node.type)) {
       node.inside = Nodes(node.payload);
       node.payload.clear();
@@ -127,7 +140,9 @@ struct Fixture {
 Fixture Load(const fs::path& path) {
   const std::string bytes = ReadFile(path);
   for (size_t at = 0; at + 8 <= bytes.size();) {
-    const size_t size = Number(bytes, at, 4);
+    uint64_t size = Number(bytes, at, 4);
+    if (size == 1)
+      size = Number(bytes, at + 8, 8);
     Check(size >= 8 && size <= bytes.size() - at, "A fixture holds a box the test cannot walk");
     if (bytes.substr(at + 4, 4) == "moov")
       return {bytes.substr(0, at), bytes.substr(at + size), Nodes(bytes.substr(at, size)).front()};
@@ -144,8 +159,18 @@ Node& TrackOf(Node& movie, const std::string& handler) {
       return child;
   throw std::runtime_error("A fixture has no " + handler + " track");
 }
+Node& Tables(Node& track) {
+  return In(In(In(track, "mdia"), "minf"), "stbl");
+}
 Node& Table(Node& track, const std::string& type) {
-  return In(In(In(In(track, "mdia"), "minf"), "stbl"), type);
+  return In(Tables(track), type);
+}
+// Numbers of four bytes each.
+std::string Words(const std::vector<uint64_t>& values) {
+  std::string bytes;
+  for (const uint64_t value : values)
+    bytes += Big(value, 4);
+  return bytes;
 }
 // Moves where every sample is said to lie, for a fixture whose bytes before the media grow or shrink.
 void MoveSamples(Node* movie, int64_t by) {
@@ -326,14 +351,16 @@ Mp4Index IndexOf(const fs::path& path) {
   Check(index.ok(), "The index of " + path.string() + ": " + index.status().ToString());
   return *index;
 }
-void Refused(const absl::Status& status, absl::StatusCode code, const std::string& words, const std::string& what) {
+// A call that was refused: with this code and this message, the whole of it.
+void Refused(const absl::Status& status, absl::StatusCode code, const std::string& message, const std::string& what) {
   Check(
-      status.code() == code && status.message().find(words) != std::string::npos,
-      what + ": wanted " + std::string(absl::StatusCodeToString(code)) + " with \"" + words + "\", got " +
+      status.code() == code && status.message() == message,
+      what + ": wanted " + std::string(absl::StatusCodeToString(code)) + " \"" + message + "\", got " +
           status.ToString());
 }
-void RefusedRead(const fs::path& path, absl::StatusCode code, const std::string& words, const std::string& what) {
-  Refused(ReadMp4Index(path).status(), code, words, what);
+// A file whose index is not read: `rest` is what the message says after the file's name.
+void RefusedRead(const fs::path& path, absl::StatusCode code, const std::string& rest, const std::string& what) {
+  Refused(ReadMp4Index(path).status(), code, path.string() + " " + rest, what);
 }
 
 struct Cut {
@@ -409,6 +436,51 @@ void SameToAPlayer(const Cut& cut, const Seen& source, const std::string& what) 
   for (size_t i = 1; i < seen.audio_dts.size(); ++i)
     Check(seen.audio_dts[i] > seen.audio_dts[i - 1], what + ": the sound's packet times do not increase");
 }
+// The sample tables of a cut's track as the splice writes them: the description, the durations, the
+// offsets where one is not zero, the sync samples where the source lists them, and where the samples
+// lie. Each is of version 0 without flags, but offsets with one below zero, which are of version 1;
+// and runs are as long as they can be, in the tables that have runs.
+void Tidy(Node& track, bool negative_offsets, const std::string& what) {
+  Node& tables = Tables(track);
+  std::string types;
+  for (const Node& table : tables.inside) {
+    types += table.type + " ";
+    if (table.type != "stsd")
+      Check(
+          Number(table.payload, 0, 4) == (table.type == "ctts" && negative_offsets ? 0x01000000u : 0u),
+          what + " has a " + table.type + " table of another version or with flags");
+  }
+  const std::string offsets = Find(tables, "ctts") ? "ctts " : "", sync = Find(tables, "stss") ? "stss " : "";
+  Check(types == "stsd stts " + offsets + sync + "stsc stsz co64 ", what + " has other tables: " + types);
+  for (const char* type : {"stts", "ctts"}) {
+    const Node* table = Find(tables, type);
+    if (!table)
+      continue;
+    const std::string& runs = table->payload;
+    const uint64_t count = Number(runs, 4, 4);
+    Check(runs.size() == 8 + 8 * count, what + " has a " + type + " table of another size than its runs");
+    for (uint64_t run = 0; run < count; ++run) {
+      Check(Number(runs, 8 + 8 * run, 4) > 0, what + " has an empty run in its " + type + " table");
+      Check(
+          run == 0 || Number(runs, 12 + 8 * run, 4) != Number(runs, 4 + 8 * run, 4),
+          what + " has two runs of one value in its " + type + " table");
+    }
+  }
+  const std::string& chunks = In(tables, "stsc").payload;
+  const uint64_t count = Number(chunks, 4, 4);
+  Check(chunks.size() == 8 + 12 * count && count > 0, what + " has a chunk table of another size than its runs");
+  for (uint64_t run = 0; run < count; ++run) {
+    const size_t at = 8 + 12 * run;
+    Check(Number(chunks, at + 8, 4) == 1, what + " names another sample description than its one");
+    Check(
+        run == 0 ? Number(chunks, at, 4) == 1 : Number(chunks, at, 4) > Number(chunks, at - 12, 4),
+        what + " lists its runs of chunks out of order");
+    Check(
+        run == 0 || Number(chunks, at + 4, 4) != Number(chunks, at - 8, 4),
+        what + " has two runs of chunks of one size");
+  }
+}
+
 // A cut holds what its plan says: every sample is its source's sample byte for byte, with the six
 // bytes that close an HEVC range behind the range's last picture and nowhere else; each keeps its
 // duration, its composition offset and whether it is a sync sample; and the file is its type box,
@@ -430,8 +502,9 @@ void Same(
       Check(picture < again.video.samples(), what + ": the cut holds fewer pictures than its plan");
       const auto copied = static_cast<size_t>(piece.video_first + i);
       std::string bytes = from.substr(index.video.offset[copied], index.video.size[copied]);
+      // The unit that closes an HEVC range: a length of two, then NAL unit type 36 in layer 0.
       if (piece.end_of_sequence && i + 1 == piece.video_count)
-        bytes += "\0\0\0\x02\x48\x01"s;
+        bytes += std::string(static_cast<size_t>(index.nal_length_size) - 1, '\0') + "\x02\x48\x01"s;
       const std::string which = what + ": picture " + std::to_string(picture) + " of the cut";
       Check(
           to.substr(again.video.offset[picture], again.video.size[picture]) == bytes,
@@ -453,6 +526,61 @@ void Same(
   Check(picture == again.video.samples(), what + ": the cut holds more pictures than its plan");
   Check(frame == (again.audio ? again.audio->samples() : 0), what + ": the cut holds more sound frames than its plan");
   Check(TopLevel(cut.path) == std::vector<std::string>({"ftyp", "moov", "mdat"}), what + ": not ftyp, moov, mdat");
+  // The boxes a cut takes over as they are, read here without the code under test: each track's handler,
+  // its media information but for the sample tables, and in those its sample description; and the three
+  // headers, in which only the duration is the cut's own.
+  Fixture from_boxes = Load(source), to_boxes = Load(cut.path);
+  const auto without_duration = [](std::string header, size_t narrow, size_t wide) {
+    const bool is_wide = header.at(0) == 1;
+    return header.replace(is_wide ? wide : narrow, is_wide ? 8 : 4, "");
+  };
+  const auto taken_over = [&](Node& track) {
+    Node& media = In(track, "mdia");
+    std::string bytes = without_duration(In(track, "tkhd").payload, 20, 28) + "|" +
+        without_duration(In(media, "mdhd").payload, 16, 24) + "|" + Bytes(In(media, "hdlr")) + "|";
+    for (const Node& box : In(media, "minf").inside)
+      bytes += box.type == "stbl" ? std::string() : Bytes(box);
+    return bytes + "|" + Bytes(Table(track, "stsd"));
+  };
+  Check(
+      without_duration(In(to_boxes.movie, "mvhd").payload, 16, 24) ==
+          without_duration(In(from_boxes.movie, "mvhd").payload, 16, 24),
+      what + ": the cut's movie header is not its source's");
+  // What the cut states anew: each track's length in its own ticks and, rounded up, in the movie's;
+  // the movie's, which is the longer track's; and one edit a track, which plays all of it: the video
+  // from where its first picture is presented, the sound from its first frame.
+  const auto stated = [](const std::string& header, size_t narrow, size_t wide) {
+    const bool is_wide = header.at(0) == 1;
+    return Number(header, is_wide ? wide : narrow, is_wide ? 8 : 4);
+  };
+  uint64_t longest = 0;
+  bool negative = false;
+  for (const size_t copied : Copied(cut.plan))
+    negative = negative || offset_of(index.video, copied) < 0;
+  for (const char* handler : {"vide", "soun"}) {
+    const bool is_video = handler == "vide"s;
+    if (!is_video && !again.audio)
+      continue;
+    Node& track = TrackOf(to_boxes.movie, handler);
+    Check(
+        taken_over(track) == taken_over(TrackOf(from_boxes.movie, handler)),
+        what + ": the cut's " + handler + " track does not take over its source's boxes");
+    const Mp4SampleTable& table = is_video ? again.video : *again.audio;
+    const uint64_t ticks = table.decode_time.back();
+    const uint64_t in_movie = (ticks * index.movie_timescale + table.timescale - 1) / table.timescale;
+    longest = std::max(longest, in_movie);
+    Check(stated(In(In(track, "mdia"), "mdhd").payload, 16, 24) == ticks, what + ": a track's length in its ticks");
+    Check(stated(In(track, "tkhd").payload, 20, 28) == in_movie, what + ": a track's length in the movie's ticks");
+    const auto first = static_cast<size_t>(cut.plan.pieces.front().video_first);
+    const auto begins = static_cast<uint64_t>(is_video ? offset_of(index.video, first) : 0);
+    Check(
+        In(In(track, "edts"), "elst").payload ==
+            (in_movie <= 0xffffffff ? Words({0, 1, in_movie, begins, 0x10000})
+                                    : Words({0x01000000, 1}) + Big(in_movie, 8) + Big(begins, 8) + Words({0x10000})),
+        what + ": the cut's " + handler + " track does not have its one edit");
+    Tidy(track, is_video && negative, what + ": the cut's " + handler + " track");
+  }
+  Check(stated(In(to_boxes.movie, "mvhd").payload, 16, 24) == longest, what + ": the movie's length");
   if (encoded && to_a_player)
     SameToAPlayer(cut, SeenOf(source), what);
 }
@@ -489,6 +617,19 @@ std::vector<std::pair<int64_t, std::string>> ChaptersOf(const fs::path& path) {
   return chapters;
 }
 
+// A header in its wide layout, version 1, from its narrow one: the creation and modification times and
+// the duration take eight bytes each. A movie header and a media header are laid out alike; a track
+// header has the track's number before its duration.
+std::string WideTimes(const std::string& narrow) {
+  return "\x01"s + narrow.substr(1, 3) + Big(0, 8) + Big(0, 8);
+}
+std::string WideMedia(const std::string& header) {
+  return WideTimes(header) + header.substr(12, 4) + Big(Number(header, 16, 4), 8) + header.substr(20);
+}
+std::string WideTrack(const std::string& header) {
+  return WideTimes(header) + header.substr(12, 8) + Big(Number(header, 20, 4), 8) + header.substr(24);
+}
+
 // A copy of a file with its movie box changed by hand.
 using Edit = std::function<void(Fixture&)>;
 fs::path Variant(const fs::path& directory, const fs::path& from, const std::string& name, const Edit& edit) {
@@ -497,12 +638,6 @@ fs::path Variant(const fs::path& directory, const fs::path& from, const std::str
   const fs::path path = directory / (name + ".mp4");
   Save(fixture, path);
   return path;
-}
-std::string Words(const std::vector<uint64_t>& values) {
-  std::string bytes;
-  for (const uint64_t value : values)
-    bytes += Big(value, 4);
-  return bytes;
 }
 // A table of (count, value) runs with one run a value, as stts and ctts are.
 std::string Runs(uint32_t version, const std::vector<uint32_t>& values) {
@@ -526,9 +661,6 @@ void SetInEntry(std::string* stsd, const std::string& type, const std::string& p
   const auto [at, size] = InEntry(*stsd, type);
   stsd->replace(at, size, Boxed(type, payload));
   Put(stsd, 8, stsd->size() - 8, 4);
-}
-Node& Tables(Node& track) {
-  return In(In(In(track, "mdia"), "minf"), "stbl");
 }
 void DropTrack(Fixture& fixture, const std::string& handler) {
   auto& boxes = fixture.movie.inside;
@@ -683,9 +815,93 @@ void Edges(const fs::path& published, const Mp4Index& index) {
   Refused(
       status,
       absl::StatusCode::kInvalidArgument,
-      "Range 1 (00:00:12.000 to 00:00:13.000) holds no picture",
+      "Range 1 (00:00:12.000 to 00:00:13.000) holds no picture: the video runs from 00:00:00.000 to 00:00:12.000",
       "after the end");
-  Check(status.message().find("from 00:00:00.000 to 00:00:12.000") != std::string::npos, "the refusal says the length");
+  // Times of an hour and more, and of a hundred hours, as the refusal writes them.
+  Refused(
+      PlanMp4Splice(published, index, {{3723004 * kMillisecond, 7384005 * kMillisecond}}, {}).status(),
+      absl::StatusCode::kInvalidArgument,
+      "Range 1 (01:02:03.004 to 02:03:04.005) holds no picture: the video runs from 00:00:00.000 to 00:00:12.000",
+      "hours and minutes");
+  Refused(
+      PlanMp4Splice(published, index, {{360000 * kSecond, 360001 * kSecond}}, {}).status(),
+      absl::StatusCode::kInvalidArgument,
+      "Range 1 (100:00:00.000 to 100:00:01.000) holds no picture: the video runs from 00:00:00.000 to 00:00:12.000",
+      "a hundred hours");
+}
+
+// A write that a signal interrupts is taken up where it stopped. The cut goes into a pipe that is full,
+// so the write waits; a timer interrupts it every few milliseconds, and the pipe's reader starts once
+// the timer has done so twenty times. What comes through the pipe is the cut, byte for byte.
+volatile sig_atomic_t interruptions = 0;
+int reader_may_start = -1;
+void Interrupt(int) {
+  if (++interruptions == 20) {
+    const char go = 1;
+    if (::write(reader_may_start, &go, 1) != 1)
+      ::_exit(86);
+  }
+}
+void Interrupted(const fs::path& source, const Mp4Index& index, const SplicePlan& plan, const std::string& cut) {
+  int ends[2], start[2];
+  Check(::pipe(ends) == 0 && ::pipe(start) == 0, "pipes");
+  // Fill the pipe to the last byte it takes.
+  Check(::fcntl(ends[1], F_SETFL, O_NONBLOCK) == 0, "A pipe that does not wait");
+  const std::string filling(4096, 'f');
+  size_t filled = 0;
+  for (;;) {
+    const auto put = ::write(ends[1], filling.data(), filling.size());
+    if (put < 0)
+      break;
+    filled += static_cast<size_t>(put);
+  }
+  Check(errno == EAGAIN && filled > 0, "The pipe did not fill");
+  Check(::fcntl(ends[1], F_SETFL, 0) == 0, "A pipe that waits");
+  // The reader does not take the timer's signal: it is this thread's write that is to be interrupted.
+  sigset_t timer, before;
+  sigemptyset(&timer);
+  sigaddset(&timer, SIGALRM);
+  Check(::pthread_sigmask(SIG_BLOCK, &timer, &before) == 0, "Cannot hold the timer's signal");
+  std::string received;
+  std::thread reader([&] {
+    char go = 0;
+    if (::read(start[0], &go, 1) != 1)
+      return;
+    char block[65536];
+    for (;;) {
+      const auto got = ::read(ends[0], block, sizeof(block));
+      if (got <= 0)
+        break;
+      received.append(block, static_cast<size_t>(got));
+    }
+  });
+  interruptions = 0;
+  reader_may_start = start[1];
+  struct sigaction action {};
+  action.sa_handler = Interrupt; // without SA_RESTART: the write returns
+  sigemptyset(&action.sa_mask);
+  Check(::sigaction(SIGALRM, &action, nullptr) == 0, "Cannot handle the timer's signal");
+  const struct itimerval every {
+    {0, 5000}, {
+      0, 5000
+    }
+  };
+  Check(::setitimer(ITIMER_REAL, &every, nullptr) == 0, "Cannot start the timer");
+  Check(::pthread_sigmask(SIG_SETMASK, &before, nullptr) == 0, "Cannot let the timer's signal in");
+  const auto status = SpliceMp4(source, index, plan, ends[1], {});
+  const struct itimerval none {};
+  ::setitimer(ITIMER_REAL, &none, nullptr);
+  ::signal(SIGALRM, SIG_IGN);
+  ::close(ends[1]);
+  // A write that failed left the reader waiting for its start.
+  const char go = 1;
+  Check(::write(start[1], &go, 1) == 1, "Cannot start the reader");
+  reader.join();
+  for (const int fd : {ends[0], start[0], start[1]})
+    ::close(fd);
+  Check(status.ok(), "A cut whose writes are interrupted: " + status.ToString());
+  Check(interruptions >= 20, "The timer did not interrupt the write");
+  Check(received.size() == filled + cut.size() && received.substr(filled) == cut, "An interrupted cut is another cut");
 }
 
 // What a plan and a write refuse of their own arguments.
@@ -696,10 +912,18 @@ void Arguments(const fs::path& directory, const fs::path& published) {
     return PlanMp4Splice(published, index, ranges, options);
   };
   Edges(published, index);
-  Refused(plan_of({}).status(), invalid, "no range to cut", "No range");
-  Refused(plan_of({{kSecond, kSecond}}).status(), invalid, "Range 1 (00:00:01.000 to 00:00:01.000) is empty", "Empty");
-  Refused(plan_of({{0, kSecond}, {2 * kSecond, kSecond}}).status(), invalid, "Range 2 (", "Reversed");
-  Refused(plan_of({{-1, kSecond}}).status(), invalid, "before the source's start", "A negative start");
+  Refused(plan_of({}).status(), invalid, "There is no range to cut", "No range");
+  Refused(
+      plan_of({{kSecond, kSecond}}).status(),
+      invalid,
+      "Range 1 (00:00:01.000 to 00:00:01.000) is empty or reversed",
+      "Empty");
+  Refused(
+      plan_of({{0, kSecond}, {2 * kSecond, kSecond}}).status(),
+      invalid,
+      "Range 2 (00:00:02.000 to 00:00:01.000) is empty or reversed",
+      "Reversed");
+  Refused(plan_of({{-1, kSecond}}).status(), invalid, "Range 1 begins before the source's start", "A negative start");
 
   // Chapters land where their pictures land, are refused outside every range, and come out in the cut's order.
   SpliceOptions options;
@@ -732,7 +956,11 @@ void Arguments(const fs::path& directory, const fs::path& published) {
   options.chapters.assign(kMaximumSpliceChapters, {kSecond, "one"});
   Check(plan_of({{kSecond, 2 * kSecond}}, options).ok(), "As many chapters as a list holds");
   options.chapters.push_back({kSecond, "one too many"});
-  Refused(plan_of({{kSecond, 2 * kSecond}}, options).status(), invalid, "255 chapters at most", "One chapter too many");
+  Refused(
+      plan_of({{kSecond, 2 * kSecond}}, options).status(),
+      invalid,
+      "A cut file's chapter list holds 255 chapters at most",
+      "One chapter too many");
   options.chapters = {{kSecond, std::string(kMaximumSpliceChapterTitleBytes, 'x')}};
   Check(plan_of({{kSecond, 2 * kSecond}}, options).ok(), "As long a title as a list holds");
   options.chapters = {{kSecond, "fine"}, {kSecond, std::string(kMaximumSpliceChapterTitleBytes + 1, 'x')}};
@@ -750,7 +978,7 @@ void Arguments(const fs::path& directory, const fs::path& published) {
     change(changed);
     return PlanMp4Splice(published, changed, {{kSecond, 2 * kSecond}}, {}).status();
   };
-  const char* not_read = "not one that was read from a file";
+  const char* not_read = "The index is not one that was read from a file";
   Refused(with_index([](Mp4Index& i) { i.video.duration.pop_back(); }), invalid, not_read, "A short duration table");
   Refused(with_index([](Mp4Index& i) { i.video.offset.pop_back(); }), invalid, not_read, "A short offset table");
   Refused(with_index([](Mp4Index& i) { i.video.decode_time.pop_back(); }), invalid, not_read, "A short time table");
@@ -767,7 +995,7 @@ void Arguments(const fs::path& directory, const fs::path& published) {
     Refused(
         with_index([&](Mp4Index& i) { i.nal_length_size = length; }),
         absl::StatusCode::kDataLoss,
-        "is not a sequence of NAL units",
+        published.string() + " has a video sample that is not a sequence of NAL units",
         "A NAL length the samples do not have");
   const auto emptied = [](Mp4Index& i) {
     i.video.offset.clear();
@@ -777,7 +1005,7 @@ void Arguments(const fs::path& directory, const fs::path& published) {
     i.video.decode_time.assign(1, 0);
   };
   Refused(with_index(emptied), invalid, not_read, "No pictures");
-  const char* no_headers = "does not hold the headers";
+  const char* no_headers = "The index does not hold the headers of the file it was read from";
   Refused(with_index([](Mp4Index& i) { i.video.track_header.clear(); }), invalid, no_headers, "No track header");
   Refused(
       with_index([](Mp4Index& i) { i.video.media_header.resize(19); }), invalid, no_headers, "A short media header");
@@ -785,50 +1013,125 @@ void Arguments(const fs::path& directory, const fs::path& published) {
   Check(with_index([](Mp4Index& i) { i.movie_header.resize(20); }).ok(), "A movie header that just holds its duration");
 
   const fs::path scratch = directory / "refused-write.mp4";
+  const auto write_of =
+      [&](const Mp4Index& of, const SplicePlan& plan, const std::function<bool()>& cancelled, int flags) {
+        fs::remove(scratch);
+        WriteFile(scratch, "");
+        const int fd = ::open(scratch.c_str(), flags | O_CLOEXEC);
+        Check(fd >= 0, "Cannot open the scratch output");
+        const auto status = SpliceMp4(published, of, plan, fd, cancelled);
+        ::close(fd);
+        return status;
+      };
   const auto write = [&](const SplicePlan& plan, const std::function<bool()>& cancelled, int flags = O_WRONLY) {
-    fs::remove(scratch);
-    WriteFile(scratch, "");
-    const int fd = ::open(scratch.c_str(), flags | O_CLOEXEC);
-    Check(fd >= 0, "Cannot open the scratch output");
-    const auto status = SpliceMp4(published, index, plan, fd, cancelled);
-    ::close(fd);
-    return status;
+    return write_of(index, plan, cancelled, flags);
   };
   const auto with_plan = [&](const std::function<void(SplicePlan&)>& change) {
     SplicePlan changed = *good;
     change(changed);
     return write(changed, {});
   };
-  const char* not_its = "does not belong to this index";
   Check(write(*good, {}).ok() && fs::file_size(scratch) == good->bytes, "A write without a way to stop it");
-  Refused(with_plan([](SplicePlan& p) { p.pieces.clear(); }), invalid, not_its, "No pieces");
-  Refused(with_plan([](SplicePlan& p) { p.pieces[0].video_count = 0; }), invalid, not_its, "A piece without pictures");
-  Refused(with_plan([](SplicePlan& p) { p.pieces[0].video_first = -1; }), invalid, not_its, "A piece before the start");
-  Refused(with_plan([](SplicePlan& p) { p.pieces[0].video_first = 331; }), invalid, not_its, "A piece past the end");
-  Refused(with_plan([](SplicePlan& p) { p.pieces[0].audio_first = -1; }), invalid, not_its, "Sound before the start");
-  Refused(with_plan([](SplicePlan& p) { p.pieces[0].audio_count = -1; }), invalid, not_its, "A negative sound count");
-  Refused(with_plan([](SplicePlan& p) { p.pieces[0].audio_first = 600; }), invalid, not_its, "Sound past the end");
+  const fs::path scratch_copy = directory / "good-write.mp4";
+  fs::copy_file(scratch, scratch_copy);
+  // The good plan holds pictures 30 to 59 and the sound under them. Each thing wrong with a plan has
+  // its name, and a plan that names what the index holds, but another file, is told by its size.
+  const SplicePlan::Piece& piece = good->pieces[0];
+  Check(piece.video_first == 30 && piece.video_count == 30 && piece.audio_count > 1, "The good plan");
+  const int64_t frames = static_cast<int64_t>(index.audio->samples());
+  const char* no_range = "The plan holds no range";
+  const char* no_pictures = "The plan names pictures the index does not hold";
+  const char* no_frames = "The plan names sound frames the index does not hold";
+  const char* other_size = "The plan states another size than its cut file has";
+  Refused(with_plan([](SplicePlan& p) { p.pieces.clear(); }), invalid, no_range, "No pieces");
+  Refused(
+      with_plan([](SplicePlan& p) { p.pieces[0].video_count = 0; }), invalid, no_pictures, "No pictures in a piece");
+  Refused(with_plan([](SplicePlan& p) { p.pieces[0].video_count = -1; }), invalid, no_pictures, "Fewer than none");
+  Refused(with_plan([](SplicePlan& p) { p.pieces[0].video_first = -1; }), invalid, no_pictures, "A piece before 0");
+  Refused(
+      with_plan([](SplicePlan& p) { p.pieces[0].video_first = 331; }), invalid, no_pictures, "A piece past the end");
+  Refused(
+      with_plan([](SplicePlan& p) { p.pieces[0].video_first = 330; }), invalid, other_size, "A piece up to the end");
+  Refused(with_plan([](SplicePlan& p) { p.pieces[0].audio_first = -1; }), invalid, no_frames, "Sound before the start");
+  Refused(with_plan([](SplicePlan& p) { p.pieces[0].audio_count = -1; }), invalid, no_frames, "A negative sound count");
+  Refused(
+      with_plan([&](SplicePlan& p) { p.pieces[0].audio_first = frames - p.pieces[0].audio_count + 1; }),
+      invalid,
+      no_frames,
+      "Sound past the end");
+  Refused(
+      with_plan([&](SplicePlan& p) { p.pieces[0].audio_first = frames - p.pieces[0].audio_count; }),
+      invalid,
+      other_size,
+      "Sound up to the end");
+  // A piece without sound names no frame, wherever it says the sound would begin: up to the sound's end.
+  Refused(
+      with_plan([&](SplicePlan& p) {
+        p.pieces[0].audio_first = frames + 1;
+        p.pieces[0].audio_count = 0;
+      }),
+      invalid,
+      no_frames,
+      "No sound, past the end");
+  Refused(
+      with_plan([&](SplicePlan& p) {
+        p.pieces[0].audio_first = frames;
+        p.pieces[0].audio_count = 0;
+      }),
+      invalid,
+      other_size,
+      "No sound, at the end");
   Refused(
       with_plan([](SplicePlan& p) { p.pieces[0].end_of_sequence = true; }),
       invalid,
-      not_its,
+      "The plan closes a range of a stream that is not HEVC",
       "An H.264 end of sequence");
   Refused(
       with_plan([](SplicePlan& p) { p.chapters.assign(256, {0, "x"}); }),
       invalid,
-      not_its,
+      "The plan holds more chapters than a chapter list takes",
       "Too many planned chapters");
+  Refused(with_plan([](SplicePlan& p) { p.chapters.assign(255, {0, "x"}); }), invalid, other_size, "255 chapters");
   Refused(
-      with_plan([](SplicePlan& p) { p.chapters = {{0, std::string(256, 'x')}}; }),
+      with_plan([](SplicePlan& p) { p.chapters = {{0, "fine"}, {0, std::string(256, 'x')}}; }),
       invalid,
-      not_its,
+      "The plan holds a chapter title longer than a chapter list takes",
       "A long planned title");
-  Refused(with_plan([](SplicePlan& p) { ++p.bytes; }), invalid, not_its, "Another size");
+  Refused(
+      with_plan([](SplicePlan& p) { p.chapters = {{0, std::string(255, 'x')}}; }),
+      invalid,
+      other_size,
+      "A planned title of 255 bytes");
+  Refused(with_plan([](SplicePlan& p) { ++p.bytes; }), invalid, other_size, "Another size");
+  // A write holds the index to its shape as a plan does, and sound that the index does not have is not there.
+  Mp4Index short_index = index;
+  short_index.video.duration.pop_back();
+  Refused(write_of(short_index, *good, {}, O_WRONLY), invalid, not_read, "A write with an index that was not read");
+  Mp4Index silent_index = index;
+  silent_index.audio.reset();
+  Refused(write_of(silent_index, *good, {}, O_WRONLY), invalid, no_frames, "A write of sound the index does not have");
+  // The most a cut holds is 16,777,216 samples a track, counted before anything is laid out: the whole
+  // stream 46,603 times and 136 pictures more is that many pictures, and one picture more is one too many.
+  // A piece that is wrong, after them, shows how far the count let the plan through.
+  const char* too_many = "The cut would hold more samples in a track than the splice takes";
+  const auto counted = [&](int64_t whole, const SplicePlan::Piece& all, const SplicePlan::Piece& rest) {
+    SplicePlan plan = *good;
+    plan.pieces.assign(static_cast<size_t>(whole), all);
+    plan.pieces.push_back(rest);
+    plan.pieces.push_back({-1, 1, 0, 0, false});
+    return write(plan, {});
+  };
+  Refused(counted(46603, {0, 360, 0, 0, false}, {0, 136, 0, 0, false}), invalid, no_pictures, "16,777,216 pictures");
+  Refused(counted(46603, {0, 360, 0, 0, false}, {0, 137, 0, 0, false}), invalid, too_many, "16,777,217 pictures");
+  Check(frames > 16 && (int64_t{1} << 24) / frames > 1, "The count of sound frames needs a stream of some length");
+  const int64_t times = (int64_t{1} << 24) / frames, left = (int64_t{1} << 24) % frames;
+  Refused(counted(times, {0, 1, 0, frames, false}, {0, 1, 0, left, false}), invalid, no_pictures, "16,777,216 frames");
+  Refused(counted(times, {0, 1, 0, frames, false}, {0, 1, 0, left + 1, false}), invalid, too_many, "16,777,217 frames");
 
   // Stopping: before anything is written, and between two reads.
-  Check(
-      absl::IsCancelled(write(*good, [] { return true; })) && fs::file_size(scratch) == 0,
-      "A stop before the first byte");
+  Refused(
+      write(*good, [] { return true; }), absl::StatusCode::kCancelled, "The cut was stopped", "A stop before a byte");
+  Check(fs::file_size(scratch) == 0, "A cut stopped before its first byte is no byte");
   int asked = 0;
   Check(absl::IsCancelled(write(*good, [&] { return ++asked == 3; })), "A stop at the third question");
   Check(asked == 3 && fs::file_size(scratch) > 0 && fs::file_size(scratch) < good->bytes, "A stopped cut is a part");
@@ -839,12 +1142,16 @@ void Arguments(const fs::path& directory, const fs::path& published) {
   WriteFile(scratch, "x");
   int fd = ::open(scratch.c_str(), O_WRONLY | O_CLOEXEC);
   Check(fd >= 0 && ::lseek(fd, 1, SEEK_SET) == 1, "Cannot place the scratch output");
-  Refused(SpliceMp4(published, index, *good, fd, {}), invalid, "written from its start", "An output in mid-file");
+  Refused(
+      SpliceMp4(published, index, *good, fd, {}),
+      invalid,
+      "The cut file has to be written from its start",
+      "An output in mid-file");
   ::close(fd);
   Refused(
       write(*good, {}, O_RDONLY),
       absl::StatusCode::kUnavailable,
-      "Cannot write the cut file",
+      "Cannot write the cut file: Bad file descriptor",
       "A descriptor that takes no bytes");
   // A pipe has no place and takes the file as it comes.
   const auto tiny = plan_of({{kSecond, kSecond + 50 * kMillisecond}});
@@ -857,6 +1164,7 @@ void Arguments(const fs::path& directory, const fs::path& published) {
   const auto got = ::read(ends[0], piped.data(), piped.size());
   ::close(ends[0]);
   Check(got == static_cast<ssize_t>(tiny->bytes) && piped.substr(4, 4) == "ftyp", "What came through the pipe");
+  Interrupted(published, index, *good, ReadFile(scratch_copy));
 
   // A source that changed after its index was read is not cut.
   const fs::path grown = directory / "grown.mp4";
@@ -869,13 +1177,13 @@ void Arguments(const fs::path& directory, const fs::path& published) {
   Refused(
       PlanMp4Splice(grown, before, {{kSecond, 2 * kSecond}}, {}).status(),
       aborted,
-      "changed since its index was read",
+      grown.string() + " changed since its index was read",
       "A plan of a changed file");
   fd = ::open(scratch.c_str(), O_WRONLY | O_TRUNC | O_CLOEXEC);
   Refused(
       SpliceMp4(grown, before, *planned, fd, {}),
       aborted,
-      "changed since its index was read",
+      grown.string() + " changed since its index was read",
       "A write of a changed file");
   ::close(fd);
   Check(fs::file_size(scratch) == 0, "Nothing is written of a changed file");
@@ -883,7 +1191,7 @@ void Arguments(const fs::path& directory, const fs::path& published) {
   Refused(
       PlanMp4Splice(grown, before, {{kSecond, 2 * kSecond}}, {}).status(),
       absl::StatusCode::kNotFound,
-      "is not there",
+      grown.string() + " is not there",
       "A plan of a file that went away");
 }
 
@@ -962,7 +1270,7 @@ void PresentationOffsets(const fs::path& directory, const fs::path& working) {
   Refused(
       PlanMp4Splice(signed_offsets, signed_index, {{0, kSecond}}, {}).status(),
       precondition,
-      "starts on a picture with a negative composition offset",
+      "Range 1 (00:00:00.000 to 00:00:01.000) starts on a picture with a negative composition offset, which an edit cannot state",
       "A cut that begins below zero");
   const int64_t above = signed_index.video.presentation_ns(30) + kMillisecond;
   const Cut below =
@@ -981,7 +1289,7 @@ void PresentationOffsets(const fs::path& directory, const fs::path& working) {
   Refused(
       SpliceMp4(signed_offsets, signed_index, made, fd, {}),
       absl::StatusCode::kInvalidArgument,
-      "does not belong",
+      "The plan begins on a picture with a negative composition offset",
       "A made plan below zero");
   ::close(fd);
 
@@ -997,7 +1305,7 @@ void PresentationOffsets(const fs::path& directory, const fs::path& working) {
   Refused(
       PlanMp4Splice(growing, growing_index, {{late, late + kSecond}, {early, early + kSecond}}, {}).status(),
       precondition,
-      "Range 2 (00:00:00.000 to 00:00:01.000) cannot follow the range before it",
+      "Range 2 (00:00:00.000 to 00:00:01.000) cannot follow the range before it: its first picture would be presented too early",
       "A join that would reorder");
   Check(
       PlanMp4Splice(growing, growing_index, {{early, early + kSecond}, {late, late + kSecond}}, {}).ok(),
@@ -1005,12 +1313,17 @@ void PresentationOffsets(const fs::path& directory, const fs::path& working) {
   // The least a join needs: the picture after it is presented one tick after the picture before it.
   for (const uint32_t offset : {511u, 512u}) {
     const fs::path edge = Variant(directory, working, "join-" + std::to_string(offset), [&](Fixture& fixture) {
+      // Pictures 59 to 62 have the offset; the first range ends with picture 62, and the picture after
+      // it, which is not the one a join is held to, has another.
       std::vector<uint32_t> offsets(360, 0);
-      std::fill(offsets.begin() + 59, offsets.end(), offset);
+      std::fill(offsets.begin() + 59, offsets.begin() + 63, offset);
+      std::fill(offsets.begin() + 63, offsets.end(), 1);
       Tables(TrackOf(fixture.movie, "vide")).inside.push_back({"ctts", Runs(0, offsets), {}});
     });
-    const auto joined = PlanMp4Splice(edge, IndexOf(edge), {{kSecond, 2100 * kMillisecond}, {0, kSecond / 10}}, {});
+    const auto joined =
+        PlanMp4Splice(edge, IndexOf(edge), {{kSecond, 2100 * kMillisecond + 50000}, {0, kSecond / 10}}, {});
     Check(joined.ok() == (offset == 511), "A join whose pictures are one tick apart, or none");
+    Check(!joined.ok() || joined->pieces[0].video_first + joined->pieces[0].video_count == 63, "where the join is");
   }
 }
 
@@ -1029,11 +1342,15 @@ void Refusals(const fs::path& directory, const fs::path& working, const fs::path
     };
     const fs::path reordered = directory / "encoded-reordered.mp4";
     Encode(reordered, {"-c:v", "libx264", "-preset", "ultrafast", "-bf", "2"}, "2");
-    RefusedRead(reordered, refused, "presents its pictures in another order than it decodes them", "B frames");
+    RefusedRead(
+        reordered,
+        refused,
+        "presents its pictures in another order than it decodes them (B frames): a splice takes a stream it can cut after any picture",
+        "B frames");
     RefusedRead(
         made("encoded-fragmented", {"-c", "copy", "-movflags", "+frag_keyframe+empty_moov"}),
         refused,
-        "is a fragmented MP4",
+        "is a fragmented MP4: a splice takes a file with one index",
         "A fragmented file");
     RefusedRead(
         made("encoded-two-videos", {"-map", "0:v", "-map", "0:v", "-map", "0:a", "-c", "copy"}),
@@ -1054,7 +1371,7 @@ void Refusals(const fs::path& directory, const fs::path& working, const fs::path
     RefusedRead(
         made("encoded-other-video", {"-c:v", "mpeg4", "-c:a", "copy"}),
         refused,
-        "has video of a kind the splice does not take (mp4v)",
+        "has video of a kind the splice does not take (mp4v): it takes HEVC and H.264",
         "MPEG-4 video");
   }
 
@@ -1069,7 +1386,7 @@ void Refusals(const fs::path& directory, const fs::path& working, const fs::path
   RefusedRead(
       file("moof-first", bytes.substr(0, 32) + Boxed("moof", "") + bytes.substr(32)),
       refused,
-      "is a fragmented MP4",
+      "is a fragmented MP4: a splice takes a file with one index",
       "A fragment before the index");
   RefusedRead(
       file("cut-in-index", index_first.substr(0, 200)), damaged, "ends inside its moov box", "A file cut in its index");
@@ -1095,8 +1412,21 @@ void Refusals(const fs::path& directory, const fs::path& working, const fs::path
   RefusedRead(
       file("unnamed-box", whole.before + Big(4, 4) + "\x01\x02\x03\x04"s),
       damaged,
-      "holds a box (0x01020304)",
+      "holds a box (0x01020304) smaller than its own header",
       "A box without a printable name");
+  // A box's name is shown as it is where every character of it prints, and as its four bytes otherwise.
+  for (const auto& [name, shown] : std::vector<std::pair<std::string, std::string>>{
+           {"~!bc", "~!bc"},
+           {"a bc", "0x61206263"},
+           {"a\x7f"
+            "bc",
+            "0x617f6263"},
+           {"\xff\xfe\x80\x90", "0xfffe8090"}})
+    RefusedRead(
+        file("box-" + shown, whole.before + Big(4, 4) + name),
+        damaged,
+        "holds a box (" + shown + ") smaller than its own header",
+        "A box named " + shown);
   RefusedRead(
       file("cut-in-media", bytes.substr(0, 5000)),
       damaged,
@@ -1110,13 +1440,23 @@ void Refusals(const fs::path& directory, const fs::path& working, const fs::path
   Check(to_the_end.substr(44, 4) == "mdat", "The working fixture's media box is not where the test expects it");
   RefusedRead(
       file("media-to-the-end", to_the_end), damaged, "holds no movie box", "A media box to the end of the file");
+  // A wide header that just fits the file's end is read: the box is empty and no index follows it.
+  RefusedRead(
+      file("wide-header-at-the-end", whole.before + Big(1, 4) + "free" + Big(16, 8)),
+      damaged,
+      "holds no movie box",
+      "A wide box of sixteen bytes at the end");
   RefusedRead(directory, refused, "is not a regular file", "A directory");
   RefusedRead(directory / "absent.mp4", absl::StatusCode::kNotFound, "is not there", "A file that is not there");
   RefusedRead(working / "below-a-file.mp4", absl::StatusCode::kNotFound, "is not there", "A path through a file");
   if (::geteuid() != 0) {
     const fs::path locked = file("locked", bytes);
     fs::permissions(locked, fs::perms::none);
-    RefusedRead(locked, absl::StatusCode::kUnavailable, "Cannot open", "A file that cannot be opened");
+    Refused(
+        ReadMp4Index(locked).status(),
+        absl::StatusCode::kUnavailable,
+        "Cannot open " + locked.string() + ": Permission denied",
+        "A file that cannot be opened");
   }
   // How many boxes are passed over before the index, and how large the first box may be.
   const auto with_front = [&](const std::string& name, const std::string& front) {
@@ -1167,11 +1507,11 @@ void Refusals(const fs::path& directory, const fs::path& working, const fs::path
   const std::vector<Case> cases = {
       {"fragments-declared",
        refused,
-       "is a fragmented MP4",
+       "is a fragmented MP4: a splice takes a file with one index",
        [](Fixture& f) { f.movie.inside.push_back({"mvex", "", {}}); }},
       {"reordered",
        refused,
-       "presents its pictures in another order than it decodes them",
+       "presents its pictures in another order than it decodes them (B frames): a splice takes a stream it can cut after any picture",
        [&](Fixture& f) {
          std::vector<uint32_t> offsets;
          for (int i = 0; i < 360; ++i)
@@ -1187,7 +1527,7 @@ void Refusals(const fs::path& directory, const fs::path& working, const fs::path
        [&](Fixture& f) { Table(sound(f), "stsd").payload.replace(12, 4, "ac-3"); }},
       {"other-video",
        refused,
-       "has video of a kind the splice does not take (mp4v)",
+       "has video of a kind the splice does not take (mp4v): it takes HEVC and H.264",
        [&](Fixture& f) { description(f).replace(12, 4, "mp4v"); }},
       {"two-edits",
        refused,
@@ -1207,7 +1547,7 @@ void Refusals(const fs::path& directory, const fs::path& working, const fs::path
        [&](Fixture& f) { edits(f) = Words({0, 1, 12000, 0xfffffffe, 0x10000}); }},
       {"edit-version",
        damaged,
-       "holds a elst box of a version the splice does not know",
+       "has an index that holds a elst box of a version the splice does not know",
        [&](Fixture& f) { edits(f)[0] = 2; }},
       {"two-descriptions",
        refused,
@@ -1256,7 +1596,7 @@ void Refusals(const fs::path& directory, const fs::path& working, const fs::path
        [&](Fixture& f) { description(f)[InEntry(description(f), "avcC").first + 8 + 4] = static_cast<char>(0xfe); }},
       {"no-configuration",
        damaged,
-       "lacks its avcC box",
+       "has an index that lacks its avcC box",
        [&](Fixture& f) { description(f).replace(InEntry(description(f), "avcC").first + 4, 4, "free"); }},
       {"too-many-samples",
        refused,
@@ -1272,6 +1612,13 @@ void Refusals(const fs::path& directory, const fs::path& working, const fs::path
        "presents two pictures at one time",
        [&](Fixture& f) { Table(video(f), "stts").payload = Words({0, 3, 10, 512, 1, 0, 349, 512}); }},
       {"sound-offsets",
+       refused,
+       "has sound with composition offsets",
+       [&](Fixture& f) {
+         const uint64_t frames = Number(Table(sound(f), "stsz").payload, 8, 4);
+         Tables(sound(f)).inside.push_back({"ctts", Words({0, 1, frames, 1}), {}});
+       }},
+      {"one-sound-offset",
        refused,
        "has sound with composition offsets",
        [&](Fixture& f) {
@@ -1322,6 +1669,14 @@ void Refusals(const fs::path& directory, const fs::path& working, const fs::path
        damaged,
        "places its samples in chunks that are out of order or empty",
        [&](Fixture& f) { Table(video(f), "stsc").payload = Words({0, 1, 0, 1, 1}); }},
+      // The chunk table names 36 chunks; the runs speak of 39. No chunk past the table is looked for.
+      {"chunks-past-the-table",
+       damaged,
+       "does not place every sample in a chunk",
+       [&](Fixture& f) {
+         Table(video(f), "stsc").payload = Words({0, 2, 1, 5, 1, 40, 5, 1});
+         Put(&Table(video(f), "stco").payload, 4, 36, 4);
+       }},
       {"unplaced-samples",
        damaged,
        "does not place every sample in a chunk",
@@ -1336,33 +1691,64 @@ void Refusals(const fs::path& directory, const fs::path& working, const fs::path
        [&](Fixture& f) { Put(&Table(sound(f), "stco").payload, 8, 0x7fffffff, 4); }},
       {"short-sizes",
        damaged,
-       "ends inside one of its boxes",
+       "has an index that ends inside one of its boxes",
        [&](Fixture& f) { Table(video(f), "stsz").payload.resize(12 + 4 * 359); }},
       {"short-track-header",
        damaged,
-       "ends inside one of its boxes",
+       "has an index that ends inside one of its boxes",
        [&](Fixture& f) { In(video(f), "tkhd").payload.resize(23); }},
       {"short-media-header",
        damaged,
-       "ends inside one of its boxes",
+       "has an index that ends inside one of its boxes",
        [&](Fixture& f) { In(In(video(f), "mdia"), "mdhd").payload.resize(19); }},
       {"short-movie-header",
        damaged,
-       "ends inside one of its boxes",
+       "has an index that ends inside one of its boxes",
        [](Fixture& f) { In(f.movie, "mvhd").payload.resize(19); }},
+      {"short-video-entry",
+       damaged,
+       "has an index that ends inside one of its boxes",
+       [&](Fixture& f) { description(f) = description(f).substr(0, 8) + Boxed("avc1", std::string(40, '\0')); }},
+      {"short-handler",
+       damaged,
+       "has an index that ends inside one of its boxes",
+       [&](Fixture& f) { In(In(video(f), "mdia"), "hdlr").payload.resize(10); }},
+      {"shorter-handler",
+       damaged,
+       "has an index that ends inside one of its boxes",
+       [&](Fixture& f) { In(In(video(f), "mdia"), "hdlr").payload.resize(6); }},
       {"box-past-its-parent",
        damaged,
-       "holds a box (elst) that does not fit the box around it",
+       "has an index that holds a box (elst) that does not fit the box around it",
        [&](Fixture& f) { In(video(f), "edts") = Node{"edts", Big(100, 4) + "elst" + Words({0, 0}), {}}; }},
       {"two-sample-tables",
        damaged,
-       "holds two stts boxes where one belongs",
+       "has an index that holds two stts boxes where one belongs",
        [&](Fixture& f) { Tables(video(f)).inside.push_back(Table(video(f), "stts")); }},
-      {"no-sizes", damaged, "lacks its stsz box", [&](Fixture& f) { Table(video(f), "stsz").type = "free"; }},
+      {"no-sizes",
+       damaged,
+       "has an index that lacks its stsz box",
+       [&](Fixture& f) { Table(video(f), "stsz").type = "free"; }},
       {"media-header-version",
        damaged,
-       "holds a mdhd box of a version the splice does not know",
+       "has an index that holds a mdhd box of a version the splice does not know",
        [&](Fixture& f) { In(In(video(f), "mdia"), "mdhd").payload[0] = 2; }},
+      {"track-header-version",
+       damaged,
+       "has an index that holds a tkhd box of a version the splice does not know",
+       [&](Fixture& f) { In(video(f), "tkhd").payload[0] = 2; }},
+      {"movie-header-version",
+       damaged,
+       "has an index that holds a mvhd box of a version the splice does not know",
+       [](Fixture& f) { In(f.movie, "mvhd").payload[0] = 2; }},
+      // A size no file could hold, where the place alone would pass.
+      {"sample-larger-than-the-file",
+       damaged,
+       "ends before the bytes its index names",
+       [&](Fixture& f) {
+         std::string& sizes = Table(video(f), "stsz").payload;
+         Put(&sizes, sizes.size() - 4, 0xffffffff, 4);
+       }},
       {"track-without-scale",
        damaged,
        "has a track without a time scale",
@@ -1382,14 +1768,65 @@ void Refusals(const fs::path& directory, const fs::path& working, const fs::path
   };
   for (const Case& one : cases)
     RefusedRead(Variant(directory, working, one.name, one.edit), one.code, one.words, one.name);
+  // Every file that is opened is closed again: more reads than this process may hold descriptors.
+  for (int i = 0; i < 200; ++i) {
+    Check(ReadMp4Index(published).ok(), "A file read two hundred times");
+    RefusedRead(directory, refused, "is not a regular file", "A directory read two hundred times");
+  }
+#if !defined(__SANITIZE_ADDRESS__)
+  // An index that does not fit in memory is an error, not the end of the process: here this process
+  // may grow by 32 MiB, and the sizes of 16,777,216 samples take 64.
+  {
+    const fs::path crowded = Variant(
+        directory, working, "no-room", [&](Fixture& f) { Table(video(f), "stsz").payload = Words({0, 1, 1u << 24}); });
+    struct rlimit before {};
+    Check(::getrlimit(RLIMIT_AS, &before) == 0, "Cannot read how far this process may grow");
+    uint64_t pages = 0;
+    std::ifstream("/proc/self/statm") >> pages;
+    Check(pages > 0, "Cannot read this process's size");
+    const struct rlimit tight {
+      static_cast<rlim_t>(pages* static_cast<uint64_t>(::sysconf(_SC_PAGESIZE)) + (uint64_t{32} << 20)), before.rlim_max
+    };
+    Check(::setrlimit(RLIMIT_AS, &tight) == 0, "Cannot bound this process's size");
+    const auto status = ReadMp4Index(crowded).status();
+    Check(::setrlimit(RLIMIT_AS, &before) == 0, "Cannot lift the bound on this process's size");
+    Refused(status, absl::StatusCode::kResourceExhausted, "The MP4 index does not fit in memory", "No room");
+  }
+#endif
+  // Samples of one size are read without a table of sizes, and a chunk said to hold more samples than
+  // the track has leaves the rest of its room unused. (No stream is so; the index is all that is read.)
+  const Mp4Index plain_index = IndexOf(working);
+  const size_t plain_pictures = plain_index.video.samples();
+  const fs::path uniform = Variant(directory, working, "uniform-sizes", [&](Fixture& f) {
+    const uint64_t frames = Number(Table(sound(f), "stsz").payload, 8, 4);
+    const uint64_t first_frame = Number(Table(sound(f), "stco").payload, 8, 4);
+    Table(sound(f), "stsz").payload = Words({0, 10, frames});
+    Table(sound(f), "stsc").payload = Words({0, 1, 1, frames, 1});
+    Table(sound(f), "stco").payload = Words({0, 1, first_frame});
+    const uint64_t first_picture = Number(Table(video(f), "stco").payload, 8, 4);
+    Table(video(f), "stsc").payload = Words({0, 1, 1, plain_pictures + 40, 1});
+    Table(video(f), "stco").payload = Words({0, 2, first_picture, first_picture + 1});
+  });
+  const Mp4Index uniform_index = IndexOf(uniform);
+  Check(
+      uniform_index.audio->samples() == plain_index.audio->samples() &&
+          uniform_index.audio->size == std::vector<uint32_t>(plain_index.audio->samples(), 10),
+      "sizes of one size");
+  for (size_t frame = 0; frame < uniform_index.audio->samples(); ++frame)
+    Check(
+        uniform_index.audio->offset[frame] == plain_index.audio->offset[0] + 10 * frame,
+        "where samples of one size lie");
+  Check(uniform_index.video.samples() == plain_pictures, "the pictures of one roomy chunk");
+  uint64_t expected_at = plain_index.video.offset[0];
+  for (size_t sample = 0; sample < plain_pictures; ++sample) {
+    Check(uniform_index.video.offset[sample] == expected_at, "where the pictures of one roomy chunk lie");
+    expected_at += plain_index.video.size[sample];
+  }
   // The headers in their wide layout are read as the narrow ones are.
   const fs::path wide_headers = Variant(directory, working, "wide-headers", [&](Fixture& f) {
-    // Version 1: the creation and modification times and the duration take eight bytes each.
-    const auto times = [](const std::string& narrow) { return "\x01"s + narrow.substr(1, 3) + Big(0, 8) + Big(0, 8); };
     for (std::string* header : {&In(f.movie, "mvhd").payload, &In(In(video(f), "mdia"), "mdhd").payload})
-      *header = times(*header) + header->substr(12, 4) + Big(Number(*header, 16, 4), 8) + header->substr(20);
-    std::string& track = In(video(f), "tkhd").payload;
-    track = times(track) + track.substr(12, 8) + Big(Number(track, 20, 4), 8) + track.substr(24);
+      *header = WideMedia(*header);
+    In(video(f), "tkhd").payload = WideTrack(In(video(f), "tkhd").payload);
   });
   const Mp4Index wide_index = IndexOf(wide_headers);
   Check(wide_index.movie_timescale == 1000 && wide_index.video.timescale == 15360, "time scales of wide headers");
@@ -1402,6 +1839,61 @@ void Refusals(const fs::path& directory, const fs::path& working, const fs::path
           Number(In(In(video(copy), "mdia"), "mdhd").payload, 24, 8) == 15360,
       "durations in wide headers");
   Same(wide_cut, wide_headers, wide_index, "A file with wide headers");
+
+  // The movie's header and a track's two are read as far as the durations a cut states anew: the
+  // shortest header that is taken ends with its duration, in either layout, and one a byte shorter is
+  // damage.
+  struct Length {
+    const char* name;
+    bool wide;
+    const char* box;
+    size_t bytes;
+    bool taken;
+  };
+  for (const Length& one : std::vector<Length>{
+           {"track-header-24", false, "tkhd", 24, true},
+           {"track-header-23", false, "tkhd", 23, false},
+           {"wide-track-header-36", true, "tkhd", 36, true},
+           {"wide-track-header-35", true, "tkhd", 35, false},
+           {"media-header-20", false, "mdhd", 20, true},
+           {"media-header-19", false, "mdhd", 19, false},
+           {"wide-media-header-32", true, "mdhd", 32, true},
+           {"wide-media-header-31", true, "mdhd", 31, false},
+           {"movie-header-20", false, "mvhd", 20, true},
+           {"movie-header-19", false, "mvhd", 19, false},
+           {"wide-movie-header-32", true, "mvhd", 32, true},
+           {"wide-movie-header-31", true, "mvhd", 31, false}}) {
+    const fs::path path = Variant(directory, working, one.name, [&](Fixture& f) {
+      const bool track = one.box == "tkhd"s;
+      std::string& header = track ? In(video(f), "tkhd").payload
+          : one.box == "mdhd"s    ? In(In(video(f), "mdia"), "mdhd").payload
+                                  : In(f.movie, "mvhd").payload;
+      if (one.wide)
+        header = track ? WideTrack(header) : WideMedia(header);
+      header.resize(one.bytes);
+    });
+    if (one.taken)
+      Check(IndexOf(path).video.samples() == plain_pictures, one.name);
+    else
+      RefusedRead(path, damaged, "has an index that ends inside one of its boxes", one.name);
+  }
+
+  // The same stream under the name that lets parameter sets travel in the stream: its description
+  // holds them all the same, and it is H.264.
+  const fs::path avc3 = Variant(directory, working, "avc3", [&](Fixture& f) { description(f).replace(12, 4, "avc3"); });
+  Check(IndexOf(avc3).codec == Mp4Index::Codec::kH264, "an avc3 sample entry");
+
+  // Sound whose composition offsets are all nothing has none: it is cut, and the cut states none.
+  const fs::path idle_offsets = Variant(directory, working, "idle-sound-offsets", [&](Fixture& f) {
+    const uint64_t frames = Number(Table(sound(f), "stsz").payload, 8, 4);
+    Tables(sound(f)).inside.push_back({"ctts", Words({0, 1, frames, 0}), {}});
+  });
+  const Mp4Index idle_index = IndexOf(idle_offsets);
+  const Cut idle_cut =
+      CutTo(idle_offsets, idle_index, {{kSecond, 2 * kSecond}}, {}, directory / "idle-sound-offsets-cut.mp4");
+  Same(idle_cut, idle_offsets, idle_index, "Sound with offsets of nothing");
+  Fixture idle_boxes = Load(idle_cut.path);
+  Check(Find(Tables(sound(idle_boxes)), "ctts") == nullptr, "a cut states no offsets where there are none");
 }
 
 // The first two values of an H.264 slice header, which are Exp-Golomb coded: the first macroblock and
@@ -1506,7 +1998,7 @@ void NotIdr(const fs::path& directory) {
   Refused(
       PlanMp4Splice(headless, IndexOf(headless), {{at, at + kSecond / 2}}, {}).status(),
       absl::StatusCode::kFailedPrecondition,
-      "has no IDR picture at or before its start",
+      "Range 1 (00:00:01.000 to 00:00:01.500) has no IDR picture at or before its start",
       "No IDR picture before a range");
   // A sample that is not a sequence of NAL units cannot be asked what it is.
   std::string broken = ReadFile(listed);
@@ -1515,7 +2007,7 @@ void NotIdr(const fs::path& directory) {
     WriteFile(garbled, broken);
     return PlanMp4Splice(garbled, IndexOf(garbled), {{at, at + kSecond / 2}}, {});
   };
-  const char* no_units = "has a video sample that is not a sequence of NAL units";
+  const std::string no_units = garbled.string() + " has a video sample that is not a sequence of NAL units";
   const auto data_loss = absl::StatusCode::kDataLoss;
   const size_t place = index.video.offset[30], size = index.video.size[30];
   Put(&broken, place, size - 3, 4);
@@ -1576,7 +2068,7 @@ void Shapes(const fs::path& directory, const fs::path& working) {
   // pictures under 562 or 563 sound frames; asked for often enough, first the frames are too many, and
   // without sound the pictures.
   if (!encoded) {
-    const char* too_many = "would hold more samples in a track than the splice takes";
+    const char* too_many = "The cut would hold more samples in a track than the splice takes";
     const std::vector<SpliceRange> often(46604, {0, 12 * kSecond});
     Refused(
         PlanMp4Splice(working, reference, {often.begin(), often.begin() + 30000}, {}).status(),
@@ -1621,11 +2113,13 @@ void Shapes(const fs::path& directory, const fs::path& working) {
       "a cut that got no sound has no sound track");
   Same(soundless, brief, brief_index, "A cut past the sound's end");
 
-  // A third track, here the sound's copy under another handler: it is counted and left out.
+  // A third track, here the sound's copy under another handler: it is counted and left out. Nothing
+  // but its handler is read, so it may lack what a track of pictures or of sound has to have.
   const fs::path third = Variant(directory, working, "third-track", [](Fixture& fixture) {
     Node other = TrackOf(fixture.movie, "soun");
     In(In(other, "mdia"), "hdlr").payload.replace(8, 4, "text");
     Put(&In(other, "tkhd").payload, 12, 3, 4);
+    In(In(other, "mdia"), "minf").inside.clear();
     fixture.movie.inside.push_back(other);
   });
   const Mp4Index third_index = IndexOf(third);
@@ -1653,13 +2147,13 @@ void Shapes(const fs::path& directory, const fs::path& working) {
   Refused(
       PlanMp4Splice(late, late_index, {{0, 400 * kMillisecond}}, {}).status(),
       absl::StatusCode::kInvalidArgument,
-      "holds no picture: the video runs from 00:00:00.500 to 00:00:12.500",
+      "Range 1 (00:00:00.000 to 00:00:00.400) holds no picture: the video runs from 00:00:00.500 to 00:00:12.500",
       "A range before a late start");
   Check(PlanMp4Splice(late, late_index, {{0, kSecond / 2 + 1}}, {}).ok(), "A range that just reaches a late start");
   Refused(
       PlanMp4Splice(late, late_index, {{0, kSecond / 2}}, {}).status(),
       absl::StatusCode::kInvalidArgument,
-      "holds no picture",
+      "Range 1 (00:00:00.000 to 00:00:00.500) holds no picture: the video runs from 00:00:00.500 to 00:00:12.500",
       "A range that ends where a late start begins");
   SpliceOptions options;
   options.chapters = {{0, "before the pictures"}};
@@ -1681,6 +2175,11 @@ void Shapes(const fs::path& directory, const fs::path& working) {
   });
   const Mp4Index no_edit_index = IndexOf(no_edit);
   Check(no_edit_index.video.timeline_origin == 0 && no_edit_index.audio->timeline_origin == 0, "no edits");
+  // Its sound plays from its first frame, so a range from the start takes that frame.
+  const auto from_start = PlanMp4Splice(no_edit, no_edit_index, {{0, kSecond}}, {});
+  Check(
+      from_start.ok() && from_start->pieces[0].audio_first == 0 && from_start->pieces[0].audio_count == 47,
+      "the sound of a file without edits, from its start");
   const fs::path no_list = Variant(directory, working, "no-edit-list", [](Fixture& fixture) {
     In(TrackOf(fixture.movie, "vide"), "edts") = Node{"edts", Boxed("free", ""), {}};
   });
@@ -1735,7 +2234,7 @@ void Shapes(const fs::path& directory, const fs::path& working) {
             In(TrackOf(fixture.movie, "vide"), "edts") = Node{"edts", Big(1, 4) + "elst" + Big(15, 8), {}};
           }),
       absl::StatusCode::kDataLoss,
-      "holds a box (elst) that does not fit the box around it",
+      "has an index that holds a box (elst) that does not fit the box around it",
       "A wide box of fifteen bytes inside");
 
   // A cut longer than the source's headers can state is refused: here pictures that last 19 hours each.
@@ -1748,8 +2247,144 @@ void Shapes(const fs::path& directory, const fs::path& working) {
   Refused(
       PlanMp4Splice(slow, slow_index, {{0, 4 * picture}}, {}).status(),
       absl::StatusCode::kInvalidArgument,
-      "longer than the source's headers can state",
+      "The cut is longer than the source's headers can state",
       "Four such pictures");
+  // Under wide headers a cut of any length is stated: a hundred such pictures are 81 days, which the
+  // video's media header takes in eight bytes, and the track's edit is a wide one.
+  const fs::path slow_wide = Variant(directory, slow, "slow-wide", [](Fixture& fixture) {
+    Node& video = TrackOf(fixture.movie, "vide");
+    for (std::string* header : {&In(fixture.movie, "mvhd").payload, &In(In(video, "mdia"), "mdhd").payload})
+      *header = WideMedia(*header);
+    In(video, "tkhd").payload = WideTrack(In(video, "tkhd").payload);
+  });
+  const Mp4Index slow_wide_index = IndexOf(slow_wide);
+  const Cut days = CutTo(slow_wide, slow_wide_index, {{0, 100 * picture}}, {}, directory / "slow-wide-cut.mp4");
+  Check(
+      days.plan.pieces[0].video_count == 100 && days.plan.duration_ns == slow_wide_index.video.presentation_ns(100),
+      "A cut of 81 days");
+  Fixture days_boxes = Load(days.path);
+  Check(
+      In(In(TrackOf(days_boxes.movie, "vide"), "edts"), "elst").payload.size() == 28 &&
+          In(In(TrackOf(days_boxes.movie, "soun"), "edts"), "elst").payload.size() == 20,
+      "A wide edit for the track that needs one");
+  // Byte for byte only: a player is not asked about pictures that last 19 hours.
+  Same(days, slow_wide, slow_wide_index, "A cut of 81 days", false);
+
+  // The lengths a cut states are its own, whatever its source's headers said: here they said the most.
+  const fs::path overlong = Variant(directory, working, "overlong", [](Fixture& fixture) {
+    Put(&In(fixture.movie, "mvhd").payload, 16, 0xffffffff, 4);
+    for (const char* handler : {"vide", "soun"}) {
+      Put(&In(TrackOf(fixture.movie, handler), "tkhd").payload, 20, 0xffffffff, 4);
+      Put(&In(In(TrackOf(fixture.movie, handler), "mdia"), "mdhd").payload, 16, 0xffffffff, 4);
+    }
+  });
+  const Mp4Index overlong_index = IndexOf(overlong);
+  Same(
+      CutTo(overlong, overlong_index, ranges, {}, directory / "overlong-cut.mp4"),
+      overlong,
+      overlong_index,
+      "Headers that state the longest length",
+      false);
+
+  // Sound that begins half a second into the movie. A cut's sound has no gap, so a range from the start
+  // gets a second of sound from where the sound begins, half a second ahead of its pictures; the range
+  // after it has its sound under its pictures again.
+  const fs::path late_sound = Variant(directory, working, "late-sound", [](Fixture& fixture) {
+    In(In(TrackOf(fixture.movie, "soun"), "edts"), "elst").payload =
+        Words({0, 2, 500, 0xffffffff, 0x10000, 12000, 1024, 0x10000});
+  });
+  const Mp4Index late_sound_index = IndexOf(late_sound);
+  Check(late_sound_index.audio->timeline_origin == 1024 - 24000, "sound that begins late");
+  const Cut ahead = CutTo(
+      late_sound, late_sound_index, {{0, kSecond}, {2 * kSecond, 3 * kSecond}}, {}, directory / "late-sound-cut.mp4");
+  Check(ahead.plan.pieces[0].audio_first == 0 && ahead.plan.pieces[0].audio_count == 47, "sound from where it begins");
+  // The picture at two seconds lands at one second; the sound of two seconds is frame 71.4 and lands at 1.003.
+  Check(
+      ahead.plan.pieces[1].audio_first == 71 && ahead.plan.pieces[1].audio_count == 47, "the sound of the next range");
+  Same(ahead, late_sound, late_sound_index, "Sound that begins late");
+
+  // Ranges of one picture each: the first gets two frames of sound and the second one.
+  const Cut single = CutTo(
+      working, reference, {{0, kSecond / 30}, {kSecond, kSecond + kSecond / 30}}, {}, directory / "single-cut.mp4");
+  Check(single.plan.pieces[0].video_count == 1 && single.plan.pieces[1].video_count == 1, "ranges of one picture");
+  Check(single.plan.pieces[0].audio_count == 2 && single.plan.pieces[1].audio_count == 1, "the sound of one picture");
+  Same(single, working, reference, "Ranges of one picture");
+
+  // Sound frames of one byte each: the second range's one frame is one byte, and is copied.
+  const fs::path tiny = Variant(directory, working, "one-byte-frames", [](Fixture& fixture) {
+    Node& sound = TrackOf(fixture.movie, "soun");
+    const uint64_t frames = Number(Table(sound, "stsz").payload, 8, 4);
+    const uint64_t first = Number(Table(sound, "stco").payload, 8, 4);
+    Table(sound, "stsz").payload = Words({0, 1, frames});
+    Table(sound, "stsc").payload = Words({0, 1, 1, frames, 1});
+    Table(sound, "stco").payload = Words({0, 1, first});
+  });
+  const Mp4Index tiny_index = IndexOf(tiny);
+  const Cut tiny_cut = CutTo(
+      tiny,
+      tiny_index,
+      {{0, kSecond / 30}, {kSecond, kSecond + kSecond / 30}},
+      {},
+      directory / "one-byte-frames-cut.mp4");
+  Check(tiny_cut.plan.pieces[1].audio_count == 1 && tiny_index.audio->size[0] == 1, "one frame of one byte");
+  Same(tiny_cut, tiny, tiny_index, "Sound frames of one byte", false);
+
+  // Samples that lie one after another are read as one stretch, 4 MiB at a time. Here four sound frames
+  // of 1.5 MiB each are such a stretch: their bytes stand in a box of their own before the index.
+  if (!encoded) {
+    const uint64_t frame_bytes = uint64_t{3} << 19;
+    Fixture bulky = Load(working);
+    const uint64_t bulk_at = bulky.before.size() + 8;
+    std::string bulk(5 * frame_bytes, '\0');
+    uint32_t state = 12345;
+    for (char& byte : bulk) {
+      state = state * 1664525u + 1013904223u;
+      byte = static_cast<char>(state >> 24);
+    }
+    bulky.before += Boxed("free", bulk);
+    Node& sound = TrackOf(bulky.movie, "soun");
+    Table(sound, "stts").payload = Words({0, 1, 5, 1024});
+    Table(sound, "stsz").payload = Words({0, frame_bytes, 5});
+    Table(sound, "stsc").payload = Words({0, 1, 1, 5, 1});
+    Table(sound, "stco").payload = Words({0, 1, bulk_at});
+    const fs::path stretched = directory / "long-stretch.mp4";
+    Save(bulky, stretched);
+    const Mp4Index stretched_index = IndexOf(stretched);
+    const Cut long_cut = CutTo(stretched, stretched_index, {{0, kSecond}}, {}, directory / "long-stretch-cut.mp4");
+    Check(
+        long_cut.plan.pieces[0].audio_first == 1 && long_cut.plan.pieces[0].audio_count == 4, "four frames of 1.5 MiB");
+    Same(long_cut, stretched, stretched_index, "A stretch longer than one read");
+  }
+
+  // How a cut is laid out: pictures up to the one that brings them to half a second, then the sound
+  // that begins under them, and so on; after a range's last pictures, the rest of its sound. A second
+  // of this stream is 15 pictures, the 24 frames that begin in their half second, 15 pictures, and 23.
+  const Cut second = CutTo(working, reference, {{kSecond, 2 * kSecond}}, {}, directory / "layout-cut.mp4");
+  Fixture laid = Load(second.path);
+  const auto chunks_of = [](Fixture& fixture, const char* handler) {
+    return Table(TrackOf(fixture.movie, handler), "stsc").payload;
+  };
+  Check(chunks_of(laid, "vide") == Words({0, 1, 1, 15, 1}), "pictures in chunks of half a second");
+  Check(chunks_of(laid, "soun") == Words({0, 2, 1, 24, 1, 2, 23, 1}), "sound in chunks under its pictures");
+  const Mp4Index laid_index = IndexOf(second.path);
+  const auto end_of = [](const Mp4SampleTable& table, size_t sample) {
+    return table.offset[sample] + table.size[sample];
+  };
+  Check(
+      laid_index.audio->offset[0] == end_of(laid_index.video, 14) &&
+          laid_index.video.offset[15] == end_of(*laid_index.audio, 23) &&
+          laid_index.audio->offset[24] == end_of(laid_index.video, 29) &&
+          end_of(*laid_index.audio, 46) == fs::file_size(second.path),
+      "pictures, their sound, pictures, their sound");
+  // A chunk ends with the picture that brings it to half a second, not before: here the fifteenth
+  // picture ends a tick short of it.
+  const fs::path short_tick = Variant(directory, working, "short-tick", [](Fixture& fixture) {
+    Table(TrackOf(fixture.movie, "vide"), "stts").payload = Words({0, 3, 14, 512, 1, 511, 345, 512});
+  });
+  const Cut edge = CutTo(short_tick, IndexOf(short_tick), {{0, kSecond}}, {}, directory / "short-tick-cut.mp4");
+  Fixture edge_boxes = Load(edge.path);
+  Check(edge.plan.pieces[0].video_count == 31, "A second of pictures that are a tick short");
+  Check(chunks_of(edge_boxes, "vide") == Words({0, 2, 1, 16, 1, 2, 15, 1}), "a chunk reaches half a second");
 }
 
 // HEVC: a stream of 360 pictures whose first key picture is an IDR picture.
@@ -1848,53 +2483,86 @@ void Hevc(const fs::path& directory, const fs::path& working, const fs::path& so
     Table(TrackOf(fixture.movie, "vide"), "stsd").payload.replace(12, 4, "hev1");
   });
   Check(IndexOf(renamed).codec == Mp4Index::Codec::kHevc, "an hev1 sample entry");
-  // Without its parameter sets in the description it is refused: here the record cut after some of them.
-  const auto without = [&](const std::string& name, int kept_arrays) {
+  // Without its parameter sets in the description it is refused. The record lists them in arrays, each
+  // a type and its units; here it is taken apart, changed and put together again.
+  struct Array {
+    char head;
+    std::vector<std::string> units;
+  };
+  const auto with_arrays = [&](const std::string& name, const std::function<void(std::vector<Array>&)>& edit) {
     return Variant(directory, working, name, [&](Fixture& fixture) {
       std::string& stsd = Table(TrackOf(fixture.movie, "vide"), "stsd").payload;
       const auto [place, size] = InEntry(stsd, "hvcC");
       const std::string record = stsd.substr(place + 8, size - 8);
-      size_t stop = 23;
-      for (int array = 0; array < kept_arrays; ++array) {
-        const size_t units = Number(record, stop + 1, 2);
-        stop += 3;
-        for (size_t unit_at = 0; unit_at < units; ++unit_at)
-          stop += 2 + Number(record, stop, 2);
+      std::vector<Array> arrays;
+      size_t next = 23;
+      for (uint64_t left = Number(record, 22, 1); left > 0; --left) {
+        Array array{record[next], {}};
+        const size_t units = Number(record, next + 1, 2);
+        next += 3;
+        for (size_t unit = 0; unit < units; ++unit) {
+          const size_t length = Number(record, next, 2);
+          array.units.push_back(record.substr(next + 2, length));
+          next += 2 + length;
+        }
+        arrays.push_back(array);
       }
-      std::string cut_record = record.substr(0, stop);
-      cut_record[22] = static_cast<char>(kept_arrays);
-      SetInEntry(&stsd, "hvcC", cut_record);
+      edit(arrays);
+      std::string rebuilt = record.substr(0, 22) + Big(arrays.size(), 1);
+      for (const Array& array : arrays) {
+        rebuilt += array.head + Big(array.units.size(), 2);
+        for (const std::string& unit : array.units)
+          rebuilt += Big(unit.size(), 2) + unit;
+      }
+      SetInEntry(&stsd, "hvcC", rebuilt + record.substr(next));
     });
   };
   const auto precondition = absl::StatusCode::kFailedPrecondition;
   const char* no_sets = "has video whose parameter sets are not in its sample description";
-  // The video, sequence and picture parameter sets come first in the record, in that order.
+  const auto type_of = [](const Array& array) { return array.head & 0x3f; };
+  // Taken apart and put together unchanged, the record is the fixture's, and holds the three sets.
+  const Mp4Index rebuilt_index = IndexOf(with_arrays("hevc-all-sets", [](std::vector<Array>&) {}));
+  Check(rebuilt_index.codec_configuration == index.codec_configuration, "The HEVC record as the test rebuilds it");
+  Check(rebuilt_index.video.samples() == 360, "HEVC with its three sets");
+  // In another order they are the same sets.
   Check(
-      Number(index.codec_configuration, 22, 1) >= 3 && (Number(index.codec_configuration, 23, 1) & 0x3f) == 32,
-      "The HEVC fixture's record does not begin with its parameter sets");
-  RefusedRead(without("hevc-no-sets", 0), precondition, no_sets, "HEVC without parameter sets");
-  RefusedRead(without("hevc-one-set", 1), precondition, no_sets, "HEVC with its video parameter set alone");
-  RefusedRead(without("hevc-two-sets", 2), precondition, no_sets, "HEVC without its picture parameter set");
-  Check(IndexOf(without("hevc-all-sets", 3)).video.samples() == 360, "HEVC with its three sets");
-  // An array that names a set and holds none does not count.
+      IndexOf(with_arrays(
+                  "hevc-sets-reversed", [](std::vector<Array>& arrays) { std::reverse(arrays.begin(), arrays.end()); }))
+              .video.samples() == 360,
+      "HEVC with its sets in another order");
   RefusedRead(
-      Variant(
-          directory,
-          working,
-          "hevc-empty-array",
-          [&](Fixture& fixture) {
-            std::string& stsd = Table(TrackOf(fixture.movie, "vide"), "stsd").payload;
-            const auto [place, size] = InEntry(stsd, "hvcC");
-            std::string record = stsd.substr(place + 8, size - 8);
-            // The first array is the video parameter set's: no unit in it, and its unit's bytes taken out.
-            const size_t unit = Number(record, 26, 2);
-            record.erase(26, 2 + unit);
-            Put(&record, 24, 0, 2);
-            SetInEntry(&stsd, "hvcC", record);
-          }),
+      with_arrays("hevc-no-sets", [](std::vector<Array>& arrays) { arrays.clear(); }),
       precondition,
       no_sets,
-      "HEVC with an empty array for a parameter set");
+      "HEVC without parameter sets");
+  // The video, the sequence and the picture parameter set: each has to be there, and an array that
+  // names one and holds none does not count.
+  for (const int type : {32, 33, 34}) {
+    const std::string name = "hevc-set-" + std::to_string(type);
+    RefusedRead(
+        with_arrays(
+            name + "-absent",
+            [&](std::vector<Array>& arrays) {
+              const auto absent =
+                  std::remove_if(arrays.begin(), arrays.end(), [&](const Array& a) { return type_of(a) == type; });
+              Check(absent != arrays.end(), "The HEVC fixture's record lacks a parameter set");
+              arrays.erase(absent, arrays.end());
+            }),
+        precondition,
+        no_sets,
+        "HEVC without parameter set " + std::to_string(type));
+    RefusedRead(
+        with_arrays(
+            name + "-empty",
+            [&](std::vector<Array>& arrays) {
+              for (Array& array : arrays)
+                if (type_of(array) == type)
+                  array.units.clear();
+            }),
+        precondition,
+        no_sets,
+        "HEVC with an empty array for parameter set " + std::to_string(type));
+  }
   RefusedRead(
       Variant(
           directory,
@@ -1918,15 +2586,174 @@ void Hevc(const fs::path& directory, const fs::path& working, const fs::path& so
   Refused(
       PlanMp4Splice(headless, headless_index, {{0, kSecond / 4}}, {}).status(),
       precondition,
-      "has no key frame at or before its start",
+      "Range 1 (00:00:00.000 to 00:00:00.250) has no key frame at or before its start",
       "No key picture before a range");
   Check(PlanMp4Splice(headless, headless_index, {{kSecond / 2, kSecond}}, {}).ok(), "A later range of the same file");
   if (has_cra)
     Refused(
         PlanMp4Splice(headless, headless_index, {{kSecond / 2, kSecond}}, idr).status(),
         precondition,
-        "has no IDR picture at or before its start",
+        "Range 1 (00:00:00.500 to 00:00:01.000) has no IDR picture at or before its start",
         "No IDR picture before a range");
+}
+
+// What a range may start on is read from a sample's first slice, behind whatever units stand before
+// it. Streams written by hand: no encoder here writes these shapes.
+void Units(const fs::path& directory) {
+  const auto precondition = absl::StatusCode::kFailedPrecondition;
+  using Before = std::vector<std::pair<int, size_t>>;
+  SpliceOptions idr;
+  idr.idr_only = true;
+  const auto made = [&](const std::string& name, const test::SyntheticMp4& shape) {
+    const fs::path path = directory / (name + ".mp4");
+    WriteFile(path, test::MakeSyntheticMp4(shape));
+    return path;
+  };
+  // The picture a range starts on that is wanted from a little after a picture.
+  const auto first_of = [&](const fs::path& path, size_t picture, const SpliceOptions& options) {
+    const Mp4Index index = IndexOf(path);
+    const int64_t at = index.video.presentation_ns(picture) + kMillisecond;
+    const auto plan = PlanMp4Splice(path, index, {{at, at + 100 * kMillisecond}}, options);
+    Check(plan.ok(), path.string() + ": " + plan.status().ToString());
+    return plan->pieces[0].video_first;
+  };
+
+  // H.264: an IDR slice every 30 pictures. The one at 30 stands behind an access unit delimiter, both
+  // parameter sets, supplemental information, a unit of the unspecified type 0 and filler data.
+  test::SyntheticMp4 h264;
+  h264.pictures = 90;
+  h264.sound = false;
+  h264.slice = [](uint32_t picture) { return picture % 30 == 0 ? 5 : 1; };
+  h264.before = [](uint32_t picture) {
+    return picture == 30 ? Before{{9, 1}, {7, 4}, {8, 2}, {6, 10}, {0, 3}, {12, 2}} : Before{};
+  };
+  const fs::path behind = made("units-h264", h264);
+  Check(
+      UnitTypes(behind, IndexOf(behind), 30) == std::vector<int>({9, 7, 8, 6, 0, 12, 5}),
+      "The units of the H.264 stream written by hand");
+  Check(first_of(behind, 35, {}) == 30 && first_of(behind, 65, {}) == 60, "An IDR slice behind other units");
+
+  // H.264 whose first sync sample is no IDR picture: before it there is nothing to go back to.
+  test::SyntheticMp4 headless;
+  headless.pictures = 90;
+  headless.sound = false;
+  headless.slice = [](uint32_t picture) { return picture == 30 ? 5 : 1; };
+  headless.sync = {0, 30};
+  const fs::path no_idr = made("units-h264-headless", headless);
+  Refused(
+      PlanMp4Splice(no_idr, IndexOf(no_idr), {{0, kSecond / 2}}, {}).status(),
+      precondition,
+      "Range 1 (00:00:00.000 to 00:00:00.500) has no IDR picture at or before its start",
+      "A first sync sample that is no IDR picture");
+  Check(first_of(no_idr, 40, {}) == 30, "The IDR picture after such a start");
+
+  // HEVC: IDR pictures of both kinds at 0, 100 and 200, clean random access pictures at the other tens.
+  // Before the slices at 0 and 100 stand an access unit delimiter, the three parameter sets and
+  // supplemental information, as in a stream that carries its sets; at 200 a unit that is its two
+  // header bytes and nothing more.
+  test::SyntheticMp4 hevc;
+  hevc.hevc = true;
+  hevc.pictures = 300;
+  hevc.sound = false;
+  hevc.slice = [](uint32_t picture) {
+    return picture % 10 != 0 ? 1 : picture == 0 || picture == 200 ? 19 : picture == 100 ? 20 : 21;
+  };
+  hevc.before = [](uint32_t picture) {
+    if (picture == 0 || picture == 100)
+      return Before{{35, 1}, {32, 3}, {33, 3}, {34, 3}, {39, 5}};
+    return picture == 200 ? Before{{41, 0}} : Before{};
+  };
+  const fs::path sets = made("units-hevc", hevc);
+  const Mp4Index sets_index = IndexOf(sets);
+  Check(
+      UnitTypes(sets, sets_index, 100) == std::vector<int>({35, 32, 33, 34, 39, 20}) &&
+          UnitTypes(sets, sets_index, 200) == std::vector<int>({41, 19}),
+      "The units of the HEVC stream written by hand");
+  Check(
+      first_of(sets, 55, idr) == 0 && first_of(sets, 155, idr) == 100 && first_of(sets, 255, idr) == 200,
+      "HEVC IDR pictures of both kinds, behind other units");
+  Check(first_of(sets, 55, {}) == 50 && first_of(sets, 155, {}) == 150, "HEVC's other key pictures");
+  // A unit of one byte is no HEVC unit: here the delimiter of picture 100 cut down to its first byte,
+  // with the parameter set after it made as much longer, so that the units still fill the sample.
+  std::string bytes = ReadFile(sets);
+  const size_t place = sets_index.video.offset[100];
+  Check(bytes.substr(place, 6) == "\0\0\0\x03\x46\x01"s, "The HEVC stream's picture 100 does not begin as expected");
+  bytes.replace(place, 16, "\0\0\0\x01\x46"s + "\0\0\0\x07\x40\x01"s + "filler"s.substr(0, 5));
+  const fs::path stub = directory / "units-hevc-one-byte.mp4";
+  WriteFile(stub, bytes);
+  const int64_t later = sets_index.video.presentation_ns(155);
+  Refused(
+      PlanMp4Splice(stub, IndexOf(stub), {{later, later + kSecond / 10}}, idr).status(),
+      absl::StatusCode::kDataLoss,
+      stub.string() + " has a video sample that is not a sequence of NAL units",
+      "An HEVC unit of one byte");
+
+  // HEVC without an IDR picture: its key pictures start ranges, and with idr_only nothing does.
+  test::SyntheticMp4 open;
+  open.hevc = true;
+  open.pictures = 90;
+  open.sound = false;
+  open.slice = [](uint32_t picture) { return picture % 10 == 0 ? 21 : 1; };
+  const fs::path cra = made("units-hevc-open", open);
+  Check(first_of(cra, 35, {}) == 30, "HEVC without an IDR picture starts on its key pictures");
+  Refused(
+      PlanMp4Splice(cra, IndexOf(cra), {{kSecond, 2 * kSecond}}, idr).status(),
+      precondition,
+      "Range 1 (00:00:01.000 to 00:00:02.000) has no IDR picture at or before its start",
+      "HEVC without an IDR picture, from IDR pictures alone");
+  // The same stream without its sync table, and with pictures that begin half a second into the movie:
+  // a range from the movie's start begins on the first picture, and one from inside a picture on that
+  // picture.
+  const fs::path every = Variant(directory, cra, "units-hevc-every", [](Fixture& fixture) {
+    Node& video = TrackOf(fixture.movie, "vide");
+    Table(video, "stss").type = "free";
+    In(In(video, "edts"), "elst").payload = Words({0, 2, 500, 0xffffffff, 0x10000, 3000, 0, 0x10000});
+  });
+  const Mp4Index every_index = IndexOf(every);
+  const auto early = PlanMp4Splice(every, every_index, {{0, kSecond}, {kSecond + kMillisecond, 2 * kSecond}}, {});
+  Check(early.ok(), early.status().ToString());
+  Check(early->pieces[0].video_first == 0 && early->pieces[0].video_count == 15, "From before the first picture");
+  Check(early->pieces[1].video_first == 15 && early->pieces[1].video_count == 30, "From inside a picture");
+}
+
+// Lengths of one and two bytes before the NAL units, which no encoder here writes: what a range starts
+// on is still read, and the unit that closes an HEVC range is as much shorter.
+void ShortLengths(const fs::path& directory) {
+  const std::vector<SpliceRange> ranges = {{1500 * kMillisecond, 2 * kSecond}, {kSecond / 2, kSecond}};
+  SpliceOptions open;
+  open.end_of_sequence = false;
+  for (const int size : {1, 2}) {
+    for (const bool hevc : {false, true}) {
+      test::SyntheticMp4 shape;
+      shape.hevc = hevc;
+      shape.nal_length_size = size;
+      if (!hevc) {
+        // Every tenth picture is listed as a sync sample, and one in three of those is an IDR picture.
+        shape.slice = [](uint32_t picture) { return picture % 30 == 0 ? 5 : 1; };
+        for (uint32_t picture = 0; picture < 360; picture += 10)
+          shape.sync.push_back(picture);
+      }
+      const std::string name = std::string(hevc ? "hevc" : "h264") + "-lengths-" + std::to_string(size);
+      const fs::path source = directory / (name + ".mp4");
+      WriteFile(source, test::MakeSyntheticMp4(shape));
+      const Mp4Index index = IndexOf(source);
+      Check(index.nal_length_size == size && index.video.sync.size() == 36, "the index of a stream with short lengths");
+      const Cut cut = CutTo(source, index, ranges, {}, directory / (name + "-cut.mp4"));
+      Check(cut.plan.pieces[0].video_first == (hevc ? 40 : 30), "where a range starts with short lengths");
+      Check(cut.plan.pieces[1].video_first == (hevc ? 10 : 0), "where another starts with short lengths");
+      Check(cut.plan.pieces[0].end_of_sequence == hevc, "which range is closed with short lengths");
+      Same(cut, source, index, "Short lengths");
+      const auto unclosed = PlanMp4Splice(source, index, ranges, open);
+      Check(
+          unclosed.ok() && cut.plan.bytes == unclosed->bytes + (hevc ? 2 * (static_cast<uint64_t>(size) + 2) : 0),
+          "what closing a range adds with short lengths");
+      if (hevc) {
+        // The cut's ranges are closed; cut again, the first is found closed.
+        const auto twice = PlanMp4Splice(cut.path, IndexOf(cut.path), {{0, cut.plan.range_at_ns[1]}}, {});
+        Check(twice.ok() && !twice->pieces[0].end_of_sequence, "a closed range is found closed with short lengths");
+      }
+    }
+  }
 }
 
 void H264(const fs::path& directory, const fs::path& working, const fs::path& published) {
@@ -1948,6 +2775,11 @@ int main() {
       rlim_t{3} << 30, rlim_t{3} << 30
     };
     Check(::setrlimit(RLIMIT_FSIZE, &largest_file) == 0, "Cannot bound the size of the test's files");
+    // And few descriptors, so that one left open at every read is noticed.
+    const struct rlimit descriptors {
+      128, 128
+    };
+    Check(::setrlimit(RLIMIT_NOFILE, &descriptors) == 0, "Cannot bound the test's descriptors");
     // Fixtures changed by hand make libavformat talk. What it reads of each file is held below.
     av_log_set_level(AV_LOG_FATAL);
     test::Directory root;
@@ -1966,6 +2798,8 @@ int main() {
       else
         H264(directory, working, published);
     }
+    ShortLengths(root.path);
+    Units(root.path);
     // Streams an encoder made, where this host's ffmpeg has one: these a decoder takes.
     encoded = true;
     if (CanEncode("libx264")) {

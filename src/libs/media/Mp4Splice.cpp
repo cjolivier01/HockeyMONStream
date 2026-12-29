@@ -6,11 +6,8 @@
 
 #include <algorithm>
 #include <cerrno>
-#include <cstdio>
-#include <cstdlib>
 #include <cstring>
 #include <limits>
-#include <map>
 #include <new>
 #include <utility>
 
@@ -36,6 +33,10 @@ constexpr char kEndOfSequence[2] = {0x48, 0x01};
 // Every way a call ends without its result.
 struct Failure {
   absl::Status status;
+};
+// What is wrong with a box of the index. ReadMp4Index says of which file.
+struct BadBox {
+  std::string what;
 };
 [[noreturn]] void Refuse(const std::string& message) {
   throw Failure{absl::FailedPreconditionError(message)};
@@ -83,36 +84,26 @@ int64_t TickAtOrAfter(int64_t ns, uint32_t timescale) {
   return -Floor(-Wide{ns} * timescale, kSecond);
 }
 
+std::string Digits(int64_t value, size_t width) {
+  const std::string text = std::to_string(value);
+  return text.size() < width ? std::string(width - text.size(), '0') + text : text;
+}
+// A time at or after zero as hours, minutes, seconds and milliseconds.
 std::string Clock(int64_t ns) {
-  const long long ms = std::llabs(Floor(ns, 1000000));
-  char text[48];
-  std::snprintf(
-      text,
-      sizeof(text),
-      "%s%02lld:%02lld:%02lld.%03lld",
-      ns < 0 ? "-" : "",
-      ms / 3600000,
-      ms / 60000 % 60,
-      ms / 1000 % 60,
-      ms % 1000);
-  return text;
+  const int64_t ms = ns / 1000000;
+  return Digits(ms / 3600000, 2) + ":" + Digits(ms / 60000 % 60, 2) + ":" + Digits(ms / 1000 % 60, 2) + "." +
+      Digits(ms % 1000, 3);
 }
 // A box's four characters as a message can show them.
 std::string Shown(const std::string& type) {
-  for (const unsigned char character : type)
-    if (character < 0x21 || character > 0x7e) {
-      char text[16];
-      std::snprintf(
-          text,
-          sizeof(text),
-          "0x%02x%02x%02x%02x",
-          static_cast<unsigned char>(type[0]),
-          static_cast<unsigned char>(type[1]),
-          static_cast<unsigned char>(type[2]),
-          static_cast<unsigned char>(type[3]));
-      return text;
-    }
-  return type;
+  std::string hexadecimal = "0x";
+  bool printable = true;
+  for (const unsigned char character : type) {
+    printable = printable && character > 0x20 && character < 0x7f;
+    hexadecimal += "0123456789abcdef"[character >> 4];
+    hexadecimal += "0123456789abcdef"[character & 15];
+  }
+  return printable ? type : hexadecimal;
 }
 
 // A bounded stretch of the index. A read past its end is a damaged file.
@@ -161,7 +152,7 @@ class View {
  private:
   void Need(size_t at, size_t count) const {
     if (at > size_ || count > size_ - at)
-      Damage("The MP4 index ends inside one of its boxes");
+      throw BadBox{"ends inside one of its boxes"};
   }
   const char* data_ = nullptr;
   size_t size_ = 0;
@@ -186,7 +177,7 @@ std::vector<Box> Children(View parent) {
       size = parent.size() - at;
     }
     if (size < header || size > parent.size() - at)
-      Damage("The MP4 index holds a box (" + Shown(type) + ") that does not fit the box around it");
+      throw BadBox{"holds a box (" + Shown(type) + ") that does not fit the box around it"};
     boxes.push_back({type, parent.part(at, size), parent.part(at + header, size - header)});
     at += size;
   }
@@ -198,7 +189,7 @@ const Box* Find(const std::vector<Box>& boxes, const char* type) {
   for (const auto& box : boxes)
     if (box.type == type) {
       if (found)
-        Damage(std::string("The MP4 index holds two ") + type + " boxes where one belongs");
+        throw BadBox{std::string("holds two ") + type + " boxes where one belongs"};
       found = &box;
     }
   return found;
@@ -206,14 +197,14 @@ const Box* Find(const std::vector<Box>& boxes, const char* type) {
 const Box& Need(const std::vector<Box>& boxes, const char* type) {
   const Box* found = Find(boxes, type);
   if (!found)
-    Damage(std::string("The MP4 index lacks its ") + type + " box");
+    throw BadBox{std::string("lacks its ") + type + " box"};
   return *found;
 }
 // Whether a box that begins with a version has the wide layout. The splice knows versions 0 and 1.
 bool IsWide(View payload, const char* type) {
   const uint32_t version = payload.u8(0);
   if (version > 1)
-    Damage(std::string("The MP4 index holds a ") + type + " box of a version the splice does not know");
+    throw BadBox{std::string("holds a ") + type + " box of a version the splice does not know"};
   return version == 1;
 }
 
@@ -228,9 +219,7 @@ uint64_t Number(const std::string& bytes) {
 class File {
  public:
   explicit File(const std::filesystem::path& path) : name_(path.string()) {
-    do
-      fd_ = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
-    while (fd_ < 0 && errno == EINTR);
+    fd_ = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
     if (fd_ < 0) {
       const int code = errno;
       if (code == ENOENT || code == ENOTDIR)
@@ -337,7 +326,6 @@ void ReadSamples(const std::vector<Box>& stbl, const std::string& name, Mp4Sampl
     table->size[i] = fixed ? fixed : sizes.u32(12 + size_t{4} * i);
 
   const View times = Need(stbl, "stts").payload;
-  table->duration.reserve(count);
   for (uint32_t entry = 0, entries = times.u32(4); entry < entries; ++entry) {
     const uint32_t run = times.u32(8 + size_t{8} * entry), delta = times.u32(12 + size_t{8} * entry);
     if (run > count - table->duration.size())
@@ -351,7 +339,6 @@ void ReadSamples(const std::vector<Box>& stbl, const std::string& name, Mp4Sampl
     table->decode_time[i + 1] = table->decode_time[i] + table->duration[i];
 
   if (const Box* offsets = Find(stbl, "ctts")) {
-    table->composition_offset.reserve(count);
     for (uint32_t entry = 0, entries = offsets->payload.u32(4); entry < entries; ++entry) {
       const uint32_t run = offsets->payload.u32(8 + size_t{8} * entry);
       // Signed in both versions of the box, as players read it.
@@ -368,7 +355,6 @@ void ReadSamples(const std::vector<Box>& stbl, const std::string& name, Mp4Sampl
     const uint32_t entries = sync->payload.u32(4);
     if (entries > count)
       Damage(name + " lists more sync samples than it has samples");
-    table->sync.reserve(entries);
     for (uint32_t entry = 0; entry < entries; ++entry) {
       const uint32_t number = sync->payload.u32(8 + size_t{4} * entry);
       if (number < 1 || number > count || (!table->sync.empty() && number - 1 <= table->sync.back()))
@@ -459,7 +445,8 @@ Track ReadTrack(const Box& trak, uint32_t movie_timescale, const std::string& na
     return track;
   // The two headers whose durations a cut file states anew: each has to hold its field.
   const View header = Need(in_track, "tkhd").payload;
-  header.part(IsWide(header, "tkhd") ? 28 : 20, IsWide(header, "tkhd") ? 8 : 4);
+  const bool wide_track = IsWide(header, "tkhd");
+  header.part(wide_track ? 28 : 20, wide_track ? 8 : 4);
   const View media_header = Need(in_media, "mdhd").payload;
   const bool wide = IsWide(media_header, "mdhd");
   media_header.part(wide ? 24 : 16, wide ? 8 : 4);
@@ -580,25 +567,21 @@ size_t FirstAtOrAfter(const Mp4SampleTable& table, int64_t ticks) {
   }
   return low;
 }
-// The sync sample at or before a sample; -1 where none is.
+// The sync sample at or before a sample; -1 where none is, as before the first sample.
 int64_t SyncAtOrBefore(const Mp4SampleTable& table, int64_t sample) {
-  if (sample < 0 || table.every_sample_syncs)
-    return sample < 0 ? -1 : sample;
+  if (table.every_sample_syncs || sample < 0)
+    return std::max<int64_t>(sample, -1);
   const auto after = std::upper_bound(table.sync.begin(), table.sync.end(), static_cast<uint32_t>(sample));
   return after == table.sync.begin() ? -1 : static_cast<int64_t>(*(after - 1));
 }
-// The boundary between two frames nearest a media time, from 0 to the frame count. Halfway between
-// two it is the later one.
+// The boundary between two frames nearest a media time, from 0 to the frame count: before the first
+// frame it is 0, after the last one the frame count, and halfway between two the later one.
 size_t NearestBoundary(const std::vector<uint64_t>& boundaries, int64_t ticks) {
-  if (ticks <= 0)
-    return 0;
-  const auto time = static_cast<uint64_t>(ticks);
-  const auto after = std::lower_bound(boundaries.begin(), boundaries.end(), time);
-  if (after == boundaries.end())
-    return boundaries.size() - 1;
-  if (after == boundaries.begin() || *after - time <= time - *(after - 1))
-    return static_cast<size_t>(after - boundaries.begin());
-  return static_cast<size_t>(after - boundaries.begin()) - 1;
+  const uint64_t time = std::min(static_cast<uint64_t>(std::max<int64_t>(ticks, 0)), boundaries.back());
+  // The first boundary at or after the time; the one before it may be nearer.
+  const auto after =
+      static_cast<size_t>(std::lower_bound(boundaries.begin(), boundaries.end(), time) - boundaries.begin());
+  return after > 0 && time - boundaries[after - 1] < boundaries[after] - time ? after - 1 : after;
 }
 
 // The NAL unit type of a video sample's first slice; -1 where it holds none.
@@ -671,9 +654,9 @@ class Out {
     return at;
   }
   void End(size_t at) {
-    const uint64_t size = bytes_.size() - at;
-    for (int i = 0; i < 4; ++i)
-      bytes_[at + i] = static_cast<char>(size >> (8 * (3 - i)));
+    Out size;
+    size.u32(bytes_.size() - at);
+    bytes_.replace(at, 4, size.bytes_);
   }
   void Whole(const char* type, const std::string& payload) {
     const size_t at = Begin(type);
@@ -697,15 +680,19 @@ class Out {
 
 // A header box's payload with its duration stated anew, in the layout the source wrote it in.
 std::string WithDuration(std::string payload, size_t narrow, size_t wide, uint64_t duration) {
-  const bool is_wide = !payload.empty() && payload[0] == 1;
+  // An empty payload reads as a zero here, and is then too short for either layout.
+  const bool is_wide = payload[0] == 1;
   const size_t at = is_wide ? wide : narrow, width = is_wide ? 8 : 4;
   if (payload.size() < at + width)
     Reject("The index does not hold the headers of the file it was read from");
   if (!is_wide && duration > kWidest32)
     Reject("The cut is longer than the source's headers can state");
-  for (size_t i = 0; i < width; ++i)
-    payload[at + i] = static_cast<char>(duration >> (8 * (width - 1 - i)));
-  return payload;
+  Out stated;
+  if (is_wide)
+    stated.u64(duration);
+  else
+    stated.u32(duration);
+  return payload.replace(at, width, stated.Take());
 }
 
 // A table of (count, value) runs, as stts and ctts are.
@@ -751,9 +738,10 @@ void WriteTrack(
     }
   };
   const uint64_t movie_ticks = MovieTicks(media_ticks, table.timescale, index.movie_timescale);
-  // One edit: all of the cut's media, from where its first picture is presented.
-  const int64_t media_time = video && !table.composition_offset.empty()
-      ? table.composition_offset[static_cast<size_t>(plan.pieces.front().video_first)]
+  // One edit: all of the cut's media. The video's begins where its first picture is presented, the
+  // sound's with its first frame.
+  const int64_t media_time = video && !index.video.composition_offset.empty()
+      ? index.video.composition_offset[static_cast<size_t>(plan.pieces.front().video_first)]
       : 0;
   const size_t trak = out->Begin("trak");
   out->Whole("tkhd", WithDuration(table.track_header, 20, 28, movie_ticks));
@@ -867,17 +855,13 @@ std::string WriteMovie(
     }
   }
   const bool has_sound = std::any_of(runs.begin(), runs.end(), [](const Run& run) { return !run.video; });
+  // The movie is as long as its longer track.
+  uint64_t movie_ticks = MovieTicks(video_ticks, video.timescale, index.movie_timescale);
+  if (has_sound)
+    movie_ticks = std::max(movie_ticks, MovieTicks(audio_ticks, index.audio->timescale, index.movie_timescale));
   Out out;
   const size_t movie = out.Begin("moov");
-  out.Whole(
-      "mvhd",
-      WithDuration(
-          index.movie_header,
-          16,
-          24,
-          std::max(
-              MovieTicks(video_ticks, video.timescale, index.movie_timescale),
-              has_sound ? MovieTicks(audio_ticks, index.audio->timescale, index.movie_timescale) : 0)));
+  out.Whole("mvhd", WithDuration(index.movie_header, 16, 24, movie_ticks));
   WriteTrack(&out, index, plan, runs, true, video_ticks, first_sample_at);
   if (has_sound)
     WriteTrack(&out, index, plan, runs, false, audio_ticks, first_sample_at);
@@ -899,47 +883,57 @@ std::string WriteMovie(
   return out.Take();
 }
 
-// Lays the planned file out. The plan may come from a caller, so it is held to the index first.
-Layout Lay(const Mp4Index& index, const SplicePlan& plan) {
+// Holds a plan to its index. A plan may come from a caller, and a write follows it sample by sample:
+// each thing that is wrong with one has its own name.
+void CheckPlan(const Mp4Index& index, const SplicePlan& plan) {
   CheckIndex(index);
   const Mp4SampleTable& video = index.video;
-  const Mp4SampleTable* audio = index.audio ? &*index.audio : nullptr;
-  const bool hevc = index.codec == Mp4Index::Codec::kHevc;
-  if (plan.pieces.empty() || plan.chapters.size() > kMaximumSpliceChapters)
-    Reject("The plan does not belong to this index");
+  const uint64_t frames_there = index.audio ? index.audio->samples() : 0;
+  if (plan.pieces.empty())
+    Reject("The plan holds no range");
+  if (plan.chapters.size() > kMaximumSpliceChapters)
+    Reject("The plan holds more chapters than a chapter list takes");
   for (const auto& chapter : plan.chapters)
     if (chapter.title.size() > kMaximumSpliceChapterTitleBytes)
-      Reject("The plan does not belong to this index");
-  Layout layout;
-  const uint64_t unit = EndOfSequenceUnit(index).size();
+      Reject("The plan holds a chapter title longer than a chapter list takes");
   uint64_t pictures = 0, frames = 0;
   for (const auto& piece : plan.pieces) {
     if (piece.video_first < 0 || piece.video_count < 1 ||
-        static_cast<uint64_t>(piece.video_first) + static_cast<uint64_t>(piece.video_count) > video.samples() ||
-        piece.audio_first < 0 || piece.audio_count < 0 ||
-        (piece.audio_count > 0 &&
-         (!audio ||
-          static_cast<uint64_t>(piece.audio_first) + static_cast<uint64_t>(piece.audio_count) > audio->samples())) ||
-        (piece.end_of_sequence && !hevc))
-      Reject("The plan does not belong to this index");
-    // The cut's one video edit begins where its first picture is presented, which an edit states unsigned.
-    if (pictures == 0 && !video.composition_offset.empty() &&
-        video.composition_offset[static_cast<size_t>(piece.video_first)] < 0)
-      Reject("The plan does not belong to this index");
+        static_cast<uint64_t>(piece.video_first) + static_cast<uint64_t>(piece.video_count) > video.samples())
+      Reject("The plan names pictures the index does not hold");
+    if (piece.audio_first < 0 || piece.audio_count < 0 ||
+        static_cast<uint64_t>(piece.audio_first) + static_cast<uint64_t>(piece.audio_count) > frames_there)
+      Reject("The plan names sound frames the index does not hold");
+    if (piece.end_of_sequence && index.codec != Mp4Index::Codec::kHevc)
+      Reject("The plan closes a range of a stream that is not HEVC");
     pictures += static_cast<uint64_t>(piece.video_count);
     frames += static_cast<uint64_t>(piece.audio_count);
     // A cut is no larger than a file the splice reads.
     if (pictures > kMaximumSamples || frames > kMaximumSamples)
       Reject("The cut would hold more samples in a track than the splice takes");
+  }
+  // The cut's one video edit begins where its first picture is presented, which an edit states unsigned.
+  if (!video.composition_offset.empty() &&
+      video.composition_offset[static_cast<size_t>(plan.pieces.front().video_first)] < 0)
+    Reject("The plan begins on a picture with a negative composition offset");
+}
+
+// Lays the planned file out, once the plan is held to the index.
+Layout Lay(const Mp4Index& index, const SplicePlan& plan) {
+  CheckPlan(index, plan);
+  const Mp4SampleTable& video = index.video;
+  Layout layout;
+  const uint64_t unit = EndOfSequenceUnit(index).size();
+  for (const auto& piece : plan.pieces) {
     auto picture = static_cast<size_t>(piece.video_first), frame = static_cast<size_t>(piece.audio_first);
     const size_t pictures_end = picture + static_cast<size_t>(piece.video_count);
     const size_t frames_end = frame + static_cast<size_t>(piece.audio_count);
     while (picture < pictures_end) {
-      // About half a second of pictures, then the sound that plays under them.
+      // Pictures up to the one that brings them to half a second, then the sound that plays under them.
       Run shown;
       shown.video = true;
       shown.first = picture;
-      for (uint64_t span = 0; picture < pictures_end && (shown.count == 0 || span * 2 < video.timescale); ++picture) {
+      for (uint64_t span = 0; picture < pictures_end && span * 2 < video.timescale; ++picture) {
         span += video.duration[picture];
         shown.bytes += video.size[picture];
         ++shown.count;
@@ -952,12 +946,14 @@ Layout Lay(const Mp4Index& index, const SplicePlan& plan) {
       Run heard;
       heard.first = frame;
       const uint64_t played = video.decode_time[picture] - video.decode_time[static_cast<size_t>(piece.video_first)];
-      while (frame < frames_end &&
-             (picture == pictures_end ||
-              Wide{audio->decode_time[frame] - audio->decode_time[static_cast<size_t>(piece.audio_first)]} *
-                      video.timescale <
-                  Wide{played} * audio->timescale)) {
-        heard.bytes += audio->size[frame];
+      // A frame goes with the pictures it begins under; after the range's last picture, all that is left.
+      const auto begins = [&](size_t sample) {
+        return index.audio->decode_time[sample] - index.audio->decode_time[static_cast<size_t>(piece.audio_first)];
+      };
+      while (
+          frame < frames_end &&
+          (picture == pictures_end || Wide{begins(frame)} * video.timescale < Wide{played} * index.audio->timescale)) {
+        heard.bytes += index.audio->size[frame];
         ++heard.count;
         ++frame;
       }
@@ -995,6 +991,10 @@ void Write(int fd, const char* data, size_t count) {
 }
 } // namespace
 
+std::string SpliceClock(int64_t ns) {
+  return Clock(ns);
+}
+
 int64_t Mp4SampleTable::presentation_ns(size_t sample) const {
   return Nanoseconds(presentation(sample) - timeline_origin, timescale);
 }
@@ -1002,57 +1002,68 @@ bool Mp4SampleTable::syncs(size_t sample) const {
   return every_sample_syncs || std::binary_search(sync.begin(), sync.end(), sample);
 }
 
+namespace {
+Mp4Index ReadIndex(const File& file) {
+  const std::string& name = file.name();
+  const TopLevel top = ReadTopLevel(file);
+  const auto whole = Children(View(top.movie.data(), top.movie.size()));
+  const auto in_movie = Children(whole.front().payload);
+  if (Find(in_movie, "mvex"))
+    Refuse(name + " is a fragmented MP4: a splice takes a file with one index");
+  const View movie_header = Need(in_movie, "mvhd").payload;
+  const bool wide = IsWide(movie_header, "mvhd");
+  movie_header.part(wide ? 24 : 16, wide ? 8 : 4);
+  Mp4Index index;
+  index.file_size = file.size();
+  index.file_type = top.file_type;
+  index.movie_header = movie_header.bytes();
+  index.movie_timescale = movie_header.u32(wide ? 20 : 12);
+  if (index.movie_timescale == 0)
+    Damage(name + " has no time scale");
+  bool has_video = false, has_sound = false;
+  for (const auto& box : in_movie) {
+    if (box.type != "trak")
+      continue;
+    Track track = ReadTrack(box, index.movie_timescale, name);
+    if (track.handler == "vide") {
+      if (has_video)
+        Refuse(name + " has more than one video track");
+      has_video = true;
+      ReadVideoDescription(track, name, &index);
+      index.video = std::move(track.table);
+    } else if (track.handler == "soun") {
+      if (has_sound)
+        Refuse(name + " has more than one sound track");
+      has_sound = true;
+      if (track.entry_type != "mp4a")
+        Refuse(name + " has sound that is not AAC (" + Shown(track.entry_type) + ")");
+      // A sound track without a frame is no sound.
+      if (track.table.samples() > 0)
+        index.audio = std::move(track.table);
+    } else {
+      ++index.other_tracks;
+    }
+  }
+  if (!has_video)
+    Refuse(name + " has no video track");
+  if (index.video.samples() == 0)
+    Damage(name + " has a video track without pictures");
+  CheckOrder(index, name);
+  CheckExtents(index.video, file.size(), name);
+  if (index.audio)
+    CheckExtents(*index.audio, file.size(), name);
+  return index;
+}
+} // namespace
+
 absl::StatusOr<Mp4Index> ReadMp4Index(const std::filesystem::path& source) {
   return Guarded([&]() -> absl::StatusOr<Mp4Index> {
     const File file(source);
-    const std::string& name = file.name();
-    const TopLevel top = ReadTopLevel(file);
-    const auto whole = Children(View(top.movie.data(), top.movie.size()));
-    const auto in_movie = Children(whole.front().payload);
-    if (Find(in_movie, "mvex"))
-      Refuse(name + " is a fragmented MP4: a splice takes a file with one index");
-    const View movie_header = Need(in_movie, "mvhd").payload;
-    const bool wide = IsWide(movie_header, "mvhd");
-    movie_header.part(wide ? 24 : 16, wide ? 8 : 4);
-    Mp4Index index;
-    index.file_size = file.size();
-    index.file_type = top.file_type;
-    index.movie_header = movie_header.bytes();
-    index.movie_timescale = movie_header.u32(wide ? 20 : 12);
-    if (index.movie_timescale == 0)
-      Damage(name + " has no time scale");
-    bool has_video = false;
-    for (const auto& box : in_movie) {
-      if (box.type != "trak")
-        continue;
-      Track track = ReadTrack(box, index.movie_timescale, name);
-      if (track.handler == "vide") {
-        if (has_video)
-          Refuse(name + " has more than one video track");
-        has_video = true;
-        ReadVideoDescription(track, name, &index);
-        index.video = std::move(track.table);
-      } else if (track.handler == "soun") {
-        if (index.audio)
-          Refuse(name + " has more than one sound track");
-        if (track.entry_type != "mp4a")
-          Refuse(name + " has sound that is not AAC (" + Shown(track.entry_type) + ")");
-        index.audio = std::move(track.table);
-      } else {
-        ++index.other_tracks;
-      }
+    try {
+      return ReadIndex(file);
+    } catch (const BadBox& box) {
+      Damage(file.name() + " has an index that " + box.what);
     }
-    if (!has_video)
-      Refuse(name + " has no video track");
-    if (index.video.samples() == 0)
-      Damage(name + " has a video track without pictures");
-    if (index.audio && index.audio->samples() == 0)
-      index.audio.reset();
-    CheckOrder(index, name);
-    CheckExtents(index.video, file.size(), name);
-    if (index.audio)
-      CheckExtents(*index.audio, file.size(), name);
-    return index;
   });
 }
 
@@ -1076,12 +1087,8 @@ absl::StatusOr<SplicePlan> PlanMp4Splice(
     // H.264 starts a range on an IDR picture alone: a picture after another kind of I picture may
     // refer to pictures before it. HEVC's other sync pictures are clean places to start.
     const bool on_idr = !hevc || options.idr_only;
-    std::map<int64_t, bool> looked_at;
     const auto is_idr = [&](int64_t sample) {
-      const auto found = looked_at.find(sample);
-      if (found != looked_at.end())
-        return found->second;
-      return looked_at[sample] = IsIdr(FirstSlice(file, index, static_cast<size_t>(sample)), hevc);
+      return IsIdr(FirstSlice(file, index, static_cast<size_t>(sample)), hevc);
     };
     const auto offset_of = [&](size_t sample) {
       return video.composition_offset.empty() ? 0 : video.composition_offset[sample];
@@ -1093,10 +1100,12 @@ absl::StatusOr<SplicePlan> PlanMp4Splice(
     int64_t video_ticks = 0, audio_ticks = 0, first_offset = 0;
     for (size_t number = 0; number < wanted.size(); ++number) {
       const SpliceRange& range = wanted[number];
+      if (range.start_ns < 0)
+        Reject("Range " + std::to_string(number + 1) + " begins before the source's start");
       const std::string label =
           "Range " + std::to_string(number + 1) + " (" + Clock(range.start_ns) + " to " + Clock(range.end_ns) + ")";
-      if (range.start_ns < 0 || range.end_ns <= range.start_ns)
-        Reject(label + " is empty, reversed or before the source's start");
+      if (range.end_ns <= range.start_ns)
+        Reject(label + " is empty or reversed");
       const int64_t from = TickAtOrBefore(range.start_ns, video.timescale) + video.timeline_origin;
       const int64_t to = TickAtOrAfter(range.end_ns, video.timescale) + video.timeline_origin;
       const size_t stop = FirstAtOrAfter(video, to);
@@ -1104,9 +1113,10 @@ absl::StatusOr<SplicePlan> PlanMp4Splice(
         Reject(
             label + " holds no picture: the video runs from " + Clock(video.presentation_ns(0)) + " to " +
             Clock(Nanoseconds(video_end - video.timeline_origin, video.timescale)));
-      // The picture on the screen at the range's start, then back to one a decoder can start on.
-      const size_t shown = FirstAtOrAfter(video, from + 1);
-      int64_t start = SyncAtOrBefore(video, shown == 0 ? 0 : static_cast<int64_t>(shown) - 1);
+      // The picture on the screen at the range's start, or the first one where the range begins before
+      // the pictures do; then back to one a decoder can start on.
+      const size_t after = std::max<size_t>(FirstAtOrAfter(video, from + 1), 1);
+      int64_t start = SyncAtOrBefore(video, static_cast<int64_t>(after) - 1);
       while (start >= 0 && on_idr && !is_idr(start))
         start = SyncAtOrBefore(video, start - 1);
       if (start < 0)
@@ -1145,10 +1155,8 @@ absl::StatusOr<SplicePlan> PlanMp4Splice(
             Nearest(Wide{source - at} * audio->timescale, video.timescale) + audio_ticks + audio->timeline_origin);
         // Then the frames that bring the sound's length nearest the video's after this range.
         const int64_t owed = Nearest(Wide{video_ticks + length} * audio->timescale, video.timescale) - audio_ticks;
-        const size_t end = owed <= 0
-            ? begin
-            : std::max(
-                  begin, NearestBoundary(audio->decode_time, static_cast<int64_t>(audio->decode_time[begin]) + owed));
+        const size_t end = std::max(
+            begin, NearestBoundary(audio->decode_time, static_cast<int64_t>(audio->decode_time[begin]) + owed));
         piece.audio_first = static_cast<int64_t>(begin);
         piece.audio_count = static_cast<int64_t>(end - begin);
         audio_ticks += static_cast<int64_t>(audio->decode_time[end] - audio->decode_time[begin]);
@@ -1189,7 +1197,7 @@ absl::Status SpliceMp4(
   return Guarded([&]() -> absl::Status {
     const Layout layout = Lay(index, plan);
     if (layout.head.size() + layout.media != plan.bytes)
-      Reject("The plan does not belong to this index");
+      Reject("The plan states another size than its cut file has");
     const File file(source);
     if (file.size() != index.file_size)
       throw Failure{absl::AbortedError(file.name() + " changed since its index was read")};

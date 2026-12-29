@@ -3,7 +3,6 @@
 #include <poll.h>
 #include <unistd.h>
 
-#include <cerrno>
 #include <csignal>
 #include <exception>
 #include <iostream>
@@ -35,34 +34,28 @@ void Stop(int signal) {
   stop_signal = signal;
 }
 
-// Reads what standard input holds now. A stop is a whole line `q` or `quit`, or the end of the input:
-// whoever started the command went away.
+// Reads what standard input holds now. A stop is a whole line `q` or `quit`, as either system ends its
+// lines, or the end of the input: whoever started the command went away. An input that cannot be read
+// is an input that ended.
 void ReadInput() {
   static std::string line;
   while (!input_stopped) {
-    struct pollfd input {
-      STDIN_FILENO, POLLIN, 0
-    };
-    if (::poll(&input, 1, 0) <= 0 || input.revents == 0)
+    struct pollfd input {};
+    input.fd = STDIN_FILENO;
+    input.events = POLLIN;
+    if (::poll(&input, 1, 0) <= 0)
       return;
     char buffer[4096];
     const auto count = ::read(STDIN_FILENO, buffer, sizeof(buffer));
-    if (count < 0 && (errno == EINTR || errno == EAGAIN))
-      return;
-    if (count <= 0) {
-      input_stopped = true;
-      return;
-    }
-    for (int i = 0; i < count; ++i) {
+    input_stopped = count <= 0;
+    for (ssize_t i = 0; i < count; ++i) {
       if (buffer[i] != '\n') {
         // No command is longer than this; a longer line only has to stay unequal to one.
         if (line.size() < 8)
           line.push_back(buffer[i]);
         continue;
       }
-      if (!line.empty() && line.back() == '\r')
-        line.pop_back();
-      input_stopped |= line == "q" || line == "quit";
+      input_stopped |= line == "q" || line == "quit" || line == "q\r" || line == "quit\r";
       line.clear();
     }
   }
@@ -78,15 +71,13 @@ void PrintUsage(std::ostream& out) {
 } // namespace
 
 bool StopRequested() {
-  if (follow_stdin && stop_signal == 0)
+  if (follow_stdin)
     ReadInput();
   return stop_signal != 0 || input_stopped;
 }
 
 int ExitStatusOf(const absl::Status& status) {
   switch (status.code()) {
-    case absl::StatusCode::kOk:
-      return kDone;
     case absl::StatusCode::kCancelled:
       return kStopped;
     case absl::StatusCode::kNotFound:
@@ -121,12 +112,16 @@ int main(int argc, char** argv) {
     PrintUsage(std::cerr);
     return kUsage;
   }
+  const std::string synopsis = std::string("Usage: hstream-shifts ") + command->synopsis + " [--follow-stdin]\n";
+  const auto complain = [&](const std::string& text) {
+    std::cerr << std::string("hstream-shifts ") + command->name + ": " + text + "\n";
+  };
   // What every command takes is read here; the rest is the command's. After `--` every word is a file.
   std::vector<std::string> arguments;
   bool options = true;
   for (size_t i = 1; i < words.size(); ++i) {
     if (options && (words[i] == "--help" || words[i] == "-h")) {
-      std::cout << "Usage: hstream-shifts " << command->synopsis << " [--follow-stdin]\n" << command->summary << "\n";
+      std::cout << synopsis + command->summary + "\n";
       return kDone;
     }
     if (options && words[i] == "--follow-stdin") {
@@ -147,11 +142,12 @@ int main(int argc, char** argv) {
   try {
     return command->run(arguments);
   } catch (const UsageError& error) {
-    std::cerr << "hstream-shifts " << command->name << ": " << error.message << "\nUsage: hstream-shifts "
-              << command->synopsis << " [--follow-stdin]\n";
+    complain(error.message);
+    std::cerr << synopsis;
     return kUsage;
   } catch (const std::exception& error) {
-    std::cerr << "hstream-shifts " << command->name << ": " << error.what() << "\n";
+    // Nothing a command does is known to throw. An error nobody foresaw still ends in a line and a status.
+    complain(error.what());
     return kFailed;
   }
 }

@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Runs the built hstream-shifts on MP4s written by hand (//src/libs/media:synthetic_mp4_file).
 
-`cut` end to end, each exit status the command can give, what stops it (a line `q` or `quit`, the end of
-its standard input under --follow-stdin, SIGINT, SIGTERM) and what it leaves behind: one file when it ends
-well, nothing otherwise. No encoder and no decoder is needed: whether a cut holds its source's pictures is
-//src/libs/media:mp4_splice_test's to say.
+`cut` end to end, each exit status the command can give with the line it says, what stops it (a line `q` or
+`quit`, the end of its standard input under --follow-stdin, SIGINT, SIGTERM) and what it leaves behind: one
+file when it ends well, nothing otherwise. No encoder and no decoder is needed: whether a cut holds its
+source's pictures is //src/libs/media:mp4_splice_test's to say.
 """
 
 import os
@@ -16,18 +16,32 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
 import traceback
 
 DONE, FAILED, USAGE, REFUSED, MISSING, STOPPED = 0, 1, 64, 65, 69, 130
 
+SYNOPSIS = ("Usage: hstream-shifts cut SOURCE.mp4 OUT.mp4 RANGES.txt [--idr-only] [--no-end-of-sequence]"
+            " [--follow-stdin]\n")
+SUMMARY = "Copies the time ranges RANGES.txt lists out of SOURCE.mp4 into the new file OUT.mp4, without decoding.\n"
+ALL = ("Usage: hstream-shifts COMMAND ... [--follow-stdin]\n"
+       "  hstream-shifts cut SOURCE.mp4 OUT.mp4 RANGES.txt [--idr-only] [--no-end-of-sequence]\n"
+       "      " + SUMMARY +
+       "A command stops on SIGINT and SIGTERM. With --follow-stdin it also stops on a line `q` or `quit`\n"
+       "and at the end of its standard input. docs/shift-videos.md has the details and the exit statuses.\n")
+NOT_A_RANGE = " is not `START END`: two times written as [[H:]MM:]SS[.mmm], such as 00:12:10 00:12:55"
+STOPPED_LINE = "hstream-shifts cut: stopped; no file was written\n"
 
-def written(maker, kind, path):
+
+def written(maker, kind, path, *words):
     """Four seconds at 30 pictures a second with sound, a key picture every ten, the index first.
 
     `kind` is h264, hevc (an IDR picture first, CRA pictures after it) or reordered (the H.264 file with
-    its pictures presented in another order than they are decoded).
+    its pictures presented in another order than they are decoded). `words` are the maker's other words:
+    silent, other-track (a third track that is neither pictures nor sound), late (pictures that begin half
+    a second into the movie).
     """
-    subprocess.run([str(maker), kind, str(path), "120", "index-first"], check=True, timeout=60)
+    subprocess.run([str(maker), kind, str(path), "120", "index-first", *words], check=True, timeout=60)
     return path
 
 
@@ -42,6 +56,14 @@ def boxes(path):
         at += size
     assert at == len(data), (path, at, len(data))
     return names
+
+
+def first_chapter(path):
+    """Where a cut's first chapter begins, in units of 100 ns, and its title."""
+    data = path.read_bytes()
+    at = data.index(b"chpl") + 4 + 8 + 1
+    length = data[at + 8]
+    return struct.unpack(">Q", data[at:at + 8])[0], data[at + 9:at + 9 + length].decode()
 
 
 def full_pipe():
@@ -64,6 +86,45 @@ def drain(read_end):
     os.close(read_end)
 
 
+def wait_until(holds, what):
+    for _ in range(6000):
+        if holds():
+            return
+        time.sleep(0.005)
+    raise AssertionError(f"waited half a minute for {what}")
+
+
+def close_input():
+    try:
+        os.close(0)
+    except OSError:
+        pass
+
+
+def handles(pid, number):
+    """Whether a process has a handler for a signal, as the kernel tells it."""
+    for line in Path(f"/proc/{pid}/status").read_text().splitlines():
+        if line.startswith("SigCgt:"):
+            return bool(int(line.split()[1], 16) & (1 << (number - 1)))
+    return False
+
+
+def holds_file_in(pid, directory):
+    """Whether a process has a file of a directory open, named or not."""
+    prefixes = {str(directory) + "/", os.path.realpath(directory) + "/"}
+    try:
+        for descriptor in os.listdir(f"/proc/{pid}/fd"):
+            try:
+                target = os.readlink(f"/proc/{pid}/fd/{descriptor}")
+            except OSError:
+                continue
+            if any(target.startswith(prefix) for prefix in prefixes):
+                return True
+    except OSError:
+        pass
+    return False
+
+
 class Case:
     """One run of the tool into a directory of its own, so that what it leaves can be listed."""
     count = 0
@@ -80,6 +141,11 @@ class Case:
         options.setdefault("stdout", subprocess.PIPE)
         options.setdefault("stderr", subprocess.PIPE)
         return subprocess.run([str(self.tool), *map(str, arguments)], text=True, timeout=60, **options)
+
+    def start(self, *arguments, **options):
+        options.setdefault("stdin", subprocess.DEVNULL)
+        options.setdefault("stderr", subprocess.PIPE)
+        return subprocess.Popen([str(self.tool), *map(str, arguments)], text=True, **options)
 
     def left(self):
         return sorted(os.listdir(self.directory))
@@ -98,6 +164,7 @@ def main(tool, maker):
         ranges.write_text("00:00:01 00:00:02\n# the second shift\n\n  \t\n00:02.5\t00:00:03\r\n3.25 3.5\n")
 
         cut_end_to_end(tool, root, source, ranges)
+        other_sources(tool, root, maker)
         usage(tool, root, source, ranges)
         refusals(tool, root, source, ranges, written(maker, "reordered", root / "reordered.mp4"))
         failures(tool, root, source, ranges)
@@ -112,15 +179,17 @@ def cut_end_to_end(tool, root, source, ranges):
     assert done.stderr == "", done.stderr
     size = case.out.stat().st_size
     # Where each range begins: on the key picture at or before its start, and one after the other in the cut.
-    assert done.stdout.splitlines() == [
-        "range 1: 00:00:01.000 to 00:00:02.000 begins 0.000 s early, at 00:00:00.000 of the cut",
-        "range 2: 00:00:02.500 to 00:00:03.000 begins 0.167 s early, at 00:00:01.000 of the cut",
-        "range 3: 00:00:03.250 to 00:00:03.500 begins 0.250 s early, at 00:00:01.666 of the cut",
-        f"HSTREAM_SHIFTS stage=cut done={size} total={size}",
-        f"cut 3 ranges into {case.out}: 00:00:02.166 of video, {size} bytes; the sound ends 0.009 s after the video",
-    ], done.stdout
+    assert done.stdout == (
+        "range 1: 00:00:01.000 to 00:00:02.000 begins 0.000 s early, at 00:00:00.000 of the cut\n"
+        "range 2: 00:00:02.500 to 00:00:03.000 begins 0.166 s early, at 00:00:01.000 of the cut\n"
+        "range 3: 00:00:03.250 to 00:00:03.500 begins 0.250 s early, at 00:00:01.666 of the cut\n"
+        f"HSTREAM_SHIFTS stage=cut done={size} total={size}\n"
+        f"cut 3 ranges into {case.out}: 00:00:02.166 of video, {size} bytes; the sound ends 0.009 s after the video\n"
+    ), done.stdout
     assert boxes(case.out) == ["ftyp", "moov", "mdat"], boxes(case.out)
     assert case.left() == ["cut.mp4"], case.left()
+    # One chapter a range, where its wanted start lands.
+    assert first_chapter(case.out) == (0, "Range 1 of 3, from 00:00:01.000"), first_chapter(case.out)
     # A new file as any other of this user's: not the private mode of the temporary it was written through.
     mask = os.umask(0)
     os.umask(mask)
@@ -135,9 +204,17 @@ def cut_end_to_end(tool, root, source, ranges):
         again = Case(tool, root)
         result = again.run("cut", *[again.out if word == "OUT" else word for word in arguments])
         assert result.returncode == DONE and again.out.read_bytes() == plain, (arguments, result)
+    # After `--` a word is a file: a switch of the command, a switch of the tool, a second `--`, a help.
+    for word in ("--no-end-of-sequence", "--idr-only", "--follow-stdin", "--", "--help", "-h"):
+        dashed = Case(tool, root)
+        result = dashed.run("cut", "--", source, dashed.out, word)
+        assert result.returncode == MISSING, (word, result)
+        assert result.stderr == f"hstream-shifts cut: {word} is not there\n" and result.stdout == "", (word, result)
+        assert dashed.left() == [], (word, dashed.left())
+    # A lone `-` is a file too, before `--` as after it.
     dashed = Case(tool, root)
-    result = dashed.run("cut", source, dashed.out, "--", "--no-end-of-sequence")
-    assert result.returncode == MISSING and "--no-end-of-sequence is not there" in result.stderr, result
+    result = dashed.run("cut", source, dashed.out, "-")
+    assert result.returncode == MISSING and result.stderr == "hstream-shifts cut: - is not there\n", result
 
     # Whoever reads the tool's output may go away: the cut is made all the same.
     deaf = Case(tool, root)
@@ -146,13 +223,18 @@ def cut_end_to_end(tool, root, source, ranges):
     result = deaf.run("cut", source, deaf.out, ranges, stdout=write_end)
     os.close(write_end)
     assert result.returncode == DONE and deaf.out.read_bytes() == plain, result
+    # With its standard input closed the tool's first file gets descriptor 0, and is a file like any other.
+    closed = Case(tool, root)
+    result = closed.run("cut", source, closed.out, ranges, stdin=None, preexec_fn=close_input)
+    assert result.returncode == DONE and closed.out.read_bytes() == plain, result
 
     # More ranges than a chapter list holds are cut without one, and the tool says so.
     many = root / "many.txt"
     many.write_text("00:00:01 00:00:01.1\n" * 256)
     crowded = Case(tool, root)
     result = crowded.run("cut", source, crowded.out, many)
-    assert result.returncode == DONE and "more than 255 ranges, so the cut has no chapter list" in result.stderr, result
+    assert result.returncode == DONE, result
+    assert result.stderr == "hstream-shifts cut: more than 255 ranges, so the cut has no chapter list\n", result.stderr
     assert b"chpl" not in crowded.out.read_bytes() and b"chpl" in plain
     many.write_text("00:00:01 00:00:01.1\n" * 255)
     listed = Case(tool, root)
@@ -160,54 +242,106 @@ def cut_end_to_end(tool, root, source, ranges):
     assert result.returncode == DONE and result.stderr == "" and b"chpl" in listed.out.read_bytes(), result
     assert b"Range 255 of 255, from 00:00:01.000" in listed.out.read_bytes()
 
+    # How the sound's end is told: before the video's, and at it. 31 pictures are 48.4 frames of sound, and
+    # the cut gets 48; 16 pictures are 25 frames to the tick.
+    for text, length, pictures, sound in (("1 2.03\n", "00:00:01.033", 31, "0.009 s before"),
+                                          ("1 1.52\n", "00:00:00.533", 16, "0.000 s after")):
+        listing = root / "sound.txt"
+        listing.write_text(text)
+        case = Case(tool, root)
+        result = case.run("cut", source, case.out, listing)
+        size = case.out.stat().st_size
+        assert result.returncode == DONE and result.stdout.splitlines()[-1] == (
+            f"cut 1 range into {case.out}: {length} of video, {size} bytes; the sound ends {sound} the video"), result
+
+
+def other_sources(tool, root, maker):
+    """Sources of other shapes: without sound, with a third track, with pictures that begin late."""
+    listing = root / "first-second.txt"
+    listing.write_text("0 1\n")
+
+    case = Case(tool, root)
+    result = case.run("cut", written(maker, "h264", root / "silent.mp4", "silent"), case.out, listing)
+    size = case.out.stat().st_size
+    assert result.returncode == DONE and result.stderr == "", result
+    assert result.stdout.splitlines()[-1] == f"cut 1 range into {case.out}: 00:00:01.000 of video, {size} bytes", result
+
+    case = Case(tool, root)
+    result = case.run("cut", written(maker, "h264", root / "other.mp4", "other-track"), case.out, listing)
+    assert result.returncode == DONE, result
+    assert result.stderr == ("hstream-shifts cut: the source's tracks that are neither its video nor its sound "
+                             "are not copied (1)\n"), result.stderr
+    assert case.left() == ["cut.mp4"], case.left()
+
+    # Pictures that begin half a second into the movie: a range from the start begins late, with the first
+    # picture, and its chapter stands where that picture lands.
+    case = Case(tool, root)
+    result = case.run("cut", written(maker, "h264", root / "late.mp4", "late"), case.out, listing)
+    assert result.returncode == DONE and result.stderr == "", result
+    assert result.stdout.splitlines()[0] == (
+        "range 1: 00:00:00.000 to 00:00:01.000 begins 0.500 s late, at 00:00:00.000 of the cut"), result.stdout
+    assert first_chapter(case.out) == (0, "Range 1 of 1, from 00:00:00.000"), first_chapter(case.out)
+
 
 def usage(tool, root, source, ranges):
     case = Case(tool, root)
-    for arguments in ((), ("slice",), ("cut",), ("cut", source, case.out), ("cut", source, case.out, ranges, ranges),
-                      ("cut", source, case.out, ranges, "--fast"), ("cut", "--follow-stdin"), ("--follow-stdin",)):
+    takes = "hstream-shifts cut: cut takes a source, an output and a list of ranges\n" + SYNOPSIS
+    unknown = "hstream-shifts: unknown command\n" + ALL
+    for arguments, said in (((), ALL),
+                            (("slice",), unknown),
+                            (("--follow-stdin",), unknown),
+                            (("cut",), takes),
+                            (("cut", source, case.out), takes),
+                            (("cut", source, case.out, ranges, ranges), takes),
+                            (("cut", "--follow-stdin"), takes),
+                            (("cut", source, case.out, ranges, "--fast"),
+                             "hstream-shifts cut: unknown option --fast\n" + SYNOPSIS),
+                            (("cut", source, case.out, ranges, "-x"),
+                             "hstream-shifts cut: unknown option -x\n" + SYNOPSIS)):
         result = case.run(*arguments)
         assert result.returncode == USAGE, (arguments, result)
-        assert "Usage: hstream-shifts" in result.stderr and result.stdout == "", (arguments, result)
+        assert result.stderr == said and result.stdout == "", (arguments, result)
         assert case.left() == [], (arguments, case.left())
-    assert "unknown option --fast" in case.run("cut", source, case.out, ranges, "--fast").stderr
-    assert "unknown command" in case.run("slice").stderr
-    for arguments in (("--help",), ("-h",), ("cut", "--help"), ("cut", source, "-h", case.out)):
+    for arguments, said in ((("--help",), ALL), (("-h",), ALL), (("cut", "--help"), SYNOPSIS + SUMMARY),
+                            (("cut", source, "-h", case.out), SYNOPSIS + SUMMARY)):
         result = case.run(*arguments)
         assert result.returncode == DONE and result.stderr == "", (arguments, result)
-        assert "cut SOURCE.mp4 OUT.mp4 RANGES.txt [--idr-only] [--no-end-of-sequence]" in result.stdout, result.stdout
+        assert result.stdout == said, (arguments, result.stdout)
     assert case.left() == [], case.left()
 
 
 def refusals(tool, root, source, ranges, reordered):
-    def refused(name, text, *words, status=REFUSED):
+    def refused(name, text, said, status=REFUSED):
         case = Case(tool, root)
         listing = root / f"{name}.txt"
-        if isinstance(text, bytes):
-            listing.write_bytes(text)
-        else:
-            listing.write_text(text)
+        listing.write_text(text)
         result = case.run("cut", source, case.out, listing)
         assert result.returncode == status, (name, result)
-        for word in words:
-            assert word in result.stderr, (name, word, result.stderr)
+        # What the tool says of a list begins with the list's name; what the splice says of a range does not.
+        line = f"hstream-shifts cut: {listing if said[0] == ' ' else ''}{said}\n"
+        assert result.stderr == line, (name, result.stderr)
         assert result.stdout == "" and case.left() == [], (name, result.stdout, case.left())
-        return result
 
     # A row that cannot be read is named by its line, and its text is not repeated: such lists come from
     # sheets whose cells hold more than times.
-    result = refused("words", "00:00:01 00:00:02\n\nSOMEBODY 00:00:03\n", "words.txt line 3 is not `START END`")
-    assert "SOMEBODY" not in result.stderr, result.stderr
-    refused("three-fields", "00:00:01 00:00:02 00:00:01.5\n", "line 1 is not `START END`")
-    refused("one-field", "# first\n00:00:01\n", "line 2 is not `START END`")
-    refused("comment-after", "00:00:01 00:00:02 # shift 1\n", "line 1 is not `START END`")
-    refused("reversed", "00:00:01 00:00:02\n00:00:03 00:00:02\n", "line 2 ends at or before its start")
-    refused("no-length", "1 1\n", "line 1 ends at or before its start")
-    refused("nothing", "# no ranges\n\n", "nothing.txt holds no range")
-    refused("empty", "", "empty.txt holds no range")
+    refused("words", "00:00:01 00:00:02\n\nSOMEBODY 00:00:03\n", " line 3" + NOT_A_RANGE)
+    refused("three-fields", "00:00:01 00:00:02 00:00:01.5\n", " line 1" + NOT_A_RANGE)
+    refused("one-field", "# first\n00:00:01\n", " line 2" + NOT_A_RANGE)
+    refused("comment-after", "00:00:01 00:00:02 # shift 1\n", " line 1" + NOT_A_RANGE)
+    refused("reversed", "00:00:01 00:00:02\n00:00:03 00:00:02\n", " line 2 ends at or before its start")
+    refused("no-length", "1 1\n", " line 1 ends at or before its start")
+    refused("no-length-at-the-start", "0 0\n", " line 1 ends at or before its start")
+    refused("nothing", "# no ranges\n\n", " holds no range")
+    refused("empty", "", " holds no range")
     refused("too-large", "# " + "x" * (1 << 20) + "\n00:00:01 00:00:02\n",
-            "too-large.txt is larger than a list of ranges")
-    refused("past-the-end", "00:00:01 00:00:02\n00:00:04 00:00:05\n",
-            "Range 2 (00:00:04.000 to 00:00:05.000) holds no picture: the video runs from 00:00:00.000 to 00:00:04.000")
+            " is larger than a list of ranges (1 MiB at most)")
+    past = "holds no picture: the video runs from 00:00:00.000 to 00:00:04.000"
+    refused("past-the-end", "00:00:01 00:00:02\n00:00:04 00:00:05\n", f"Range 2 (00:00:04.000 to 00:00:05.000) {past}")
+    # Minutes and hours are read as such: what the tool read is in what the splice says of the range.
+    refused("minutes", "1:15 1:02:03.5\n", f"Range 1 (00:01:15.000 to 01:02:03.500) {past}")
+    refused("hours", "100:00:00 123456:59:59.999\n", f"Range 1 (100:00:00.000 to 123456:59:59.999) {past}")
+    refused("fractions", "5.1 5.12\n", f"Range 1 (00:00:05.100 to 00:00:05.120) {past}")
+    refused("thousandths", "5.123 6.007\n", f"Range 1 (00:00:05.123 to 00:00:06.007) {past}")
     # The largest list that is taken: a megabyte to the byte.
     case = Case(tool, root)
     largest = root / "largest.txt"
@@ -216,7 +350,7 @@ def refusals(tool, root, source, ranges, reordered):
     assert largest.stat().st_size == 1 << 20
     assert case.run("cut", source, case.out, largest).returncode == DONE
 
-    # Times: what is one and what is not.
+    # Times: what is one and what is not, as a start and as an end.
     for good in ("0 1", "00:00:00.000 0:00:01", "59.999 60", "1:00 1:00.5", "000001 2", "0:59:59 1:00:00"):
         case = Case(tool, root)
         listing = root / "time.txt"
@@ -224,33 +358,58 @@ def refusals(tool, root, source, ranges, reordered):
         result = case.run("cut", source, case.out, listing)
         # Read as a time: the only refusal left is a range past the four seconds of the source.
         assert result.returncode == DONE or "holds no picture" in result.stderr, (good, result)
-    for bad in ("1: 2", ":01 2", "1:2 3", "0:60 0:61", "1:00:00:00 2:00:00:00", "1.0005 2", "1. 2", "-1 2", "1,5 2",
-                "0000001 2", "1e0 2", "+1 2", "1:60:00 2:00:00", "01:1 2", "1.5s 2"):
-        refused("bad-time", bad + "\n", "line 1 is not `START END`")
+    for bad in ("1:", ":01", "1:2", "0:60", "1:00:00:00", "1.0005", "1.", "-1", "1,5", "0000001", "1e0", "+1",
+                "1:60:00", "01:1", "1.5s", "1./", "1.+5", "/1", "x", "1:0x", "1 :2"):
+        refused("bad-start", f"{bad} 3\n", " line 1" + NOT_A_RANGE)
+        refused("bad-end", f"0 {bad}\n", " line 1" + NOT_A_RANGE)
 
     # A source the splice does not take is refused by what it is; one that is damaged is a failure.
     case = Case(tool, root)
     result = case.run("cut", reordered, case.out, ranges)
-    assert result.returncode == REFUSED and "in another order than it decodes them" in result.stderr, result
-    assert case.left() == [], case.left()
+    assert result.returncode == REFUSED, result
+    assert result.stderr == (
+        f"hstream-shifts cut: {reordered} presents its pictures in another order than it decodes them (B frames): "
+        "a splice takes a stream it can cut after any picture\n"), result.stderr
+    assert result.stdout == "" and case.left() == [], (result.stdout, case.left())
 
     # An output that exists is refused and stays as it is.
     case = Case(tool, root)
     case.out.write_text("kept")
+    exists = f"hstream-shifts cut: {case.out} exists, and cut does not replace a file\n"
     result = case.run("cut", source, case.out, ranges)
-    assert result.returncode == REFUSED, result
-    assert f"{case.out} exists, and cut does not replace a file" in result.stderr, result
+    assert result.returncode == REFUSED and result.stderr == exists and result.stdout == "", result
     assert case.out.read_text() == "kept" and case.left() == ["cut.mp4"], case.left()
-    # The source itself is such an output.
+    # So is a name that leads nowhere, and the source itself.
+    case = Case(tool, root)
+    case.out.symlink_to(case.directory / "nowhere.mp4")
+    result = case.run("cut", source, case.out, ranges)
+    assert result.returncode == REFUSED and case.left() == ["cut.mp4"] and case.out.is_symlink(), (result, case.left())
     result = case.run("cut", source, source, ranges)
-    assert result.returncode == REFUSED and "exists, and cut does not replace a file" in result.stderr, result
+    assert result.returncode == REFUSED, result
+    assert result.stderr == f"hstream-shifts cut: {source} exists, and cut does not replace a file\n", result.stderr
+    # An output that appears while the cut is made is not replaced either. The tool's output goes into a pipe
+    # that takes no more, so the tool waits where it says what it will cut: its temporary file is made, and
+    # the cut is not written.
+    case = Case(tool, root)
+    read_end, write_end = full_pipe()
+    process = case.start("cut", source, case.out, ranges, stdout=write_end)
+    os.close(write_end)
+    wait_until(lambda: holds_file_in(process.pid, case.directory), "the tool to make its temporary file")
+    case.out.write_text("theirs")
+    drain(read_end)
+    errors = process.stderr.read()
+    assert process.wait(timeout=60) == REFUSED, (process.returncode, errors)
+    assert errors == f"hstream-shifts cut: {case.out} exists, and cut does not replace a file\n", errors
+    assert case.out.read_text() == "theirs" and case.left() == ["cut.mp4"], case.left()
 
     # What is not there is not the same as what is refused.
     case = Case(tool, root)
-    result = case.run("cut", root / "absent.mp4", case.out, ranges)
-    assert result.returncode == MISSING and "absent.mp4 is not there" in result.stderr, result
-    result = case.run("cut", source, case.out, root / "absent.txt")
-    assert result.returncode == MISSING and "absent.txt is not there" in result.stderr, result
+    for absent in (root / "absent.mp4", source / "below-a-file.mp4"):
+        result = case.run("cut", absent, case.out, ranges)
+        assert result.returncode == MISSING and result.stderr == f"hstream-shifts cut: {absent} is not there\n", result
+    for absent in (root / "absent.txt", ranges / "below-a-file.txt"):
+        result = case.run("cut", source, case.out, absent)
+        assert result.returncode == MISSING and result.stderr == f"hstream-shifts cut: {absent} is not there\n", result
     assert case.left() == [], case.left()
 
 
@@ -259,11 +418,24 @@ def failures(tool, root, source, ranges):
     damaged = root / "damaged.mp4"
     damaged.write_bytes(source.read_bytes()[:200])
     result = case.run("cut", damaged, case.out, ranges)
-    assert result.returncode == FAILED and "ends inside its moov box" in result.stderr, result
-    result = case.run("cut", source, case.directory / "no-such-directory" / "cut.mp4", ranges)
-    assert result.returncode == FAILED and "cannot create" in result.stderr, result
+    assert result.returncode == FAILED, result
+    assert result.stderr == f"hstream-shifts cut: {damaged} ends inside its moov box\n", result.stderr
+    nowhere = case.directory / "no-such-directory" / "cut.mp4"
+    result = case.run("cut", source, nowhere, ranges)
+    assert result.returncode == FAILED and result.stdout == "", result
+    assert result.stderr == (f"hstream-shifts cut: cannot create {nowhere}: Cannot open Program output directory: "
+                             "No such file or directory\n"), result.stderr
+    # A list that is a directory can be opened and not read; one without permission cannot be opened.
     result = case.run("cut", source, case.out, case.directory)
-    assert result.returncode == FAILED and "cannot read" in result.stderr, result
+    assert result.returncode == FAILED, result
+    assert result.stderr == f"hstream-shifts cut: cannot read {case.directory}: Is a directory\n", result.stderr
+    if os.geteuid() != 0:
+        locked = root / "locked.txt"
+        locked.write_text(ranges.read_text())
+        locked.chmod(0)
+        result = case.run("cut", source, case.out, locked)
+        assert result.returncode == FAILED, result
+        assert result.stderr == f"hstream-shifts cut: cannot open {locked}: Permission denied\n", result.stderr
     assert case.left() == [], case.left()
 
     # A write that fails part of the way, here at a size limit of one page: no file, and nothing left.
@@ -272,18 +444,20 @@ def failures(tool, root, source, ranges):
         resource.setrlimit(resource.RLIMIT_FSIZE, (4096, 4096))
 
     result = case.run("cut", source, case.out, ranges, preexec_fn=limited)
-    assert result.returncode == FAILED and "Cannot write the cut file" in result.stderr, result
+    assert result.returncode == FAILED, result
+    assert result.stderr == "hstream-shifts cut: Cannot write the cut file: File too large\n", result.stderr
     assert case.left() == [], case.left()
 
 
 def stops(tool, root, source, ranges):
     def stopped(result, case):
         assert result.returncode == STOPPED, result
-        assert "stopped; no file was written" in result.stderr, result.stderr
+        assert result.stderr == STOPPED_LINE, result.stderr
         assert "HSTREAM_SHIFTS" not in result.stdout and case.left() == [], (result.stdout, case.left())
 
     # A line `q` or `quit` on standard input, with the input still open, stops a cut started with --follow-stdin.
-    for line in (b"q\n", b"quit\n", b"quit\r\n", b"wait\nq\n", b"a line that is far longer than any command\nq\n"):
+    for line in (b"q\n", b"quit\n", b"q\r\n", b"quit\r\n", b"wait\nq\n",
+                 b"a line that is far longer than any command\nq\n"):
         case = Case(tool, root)
         read_end, write_end = os.pipe()
         os.write(write_end, line)
@@ -304,7 +478,7 @@ def stops(tool, root, source, ranges):
     stopped(case.run("cut", source, case.out, ranges, "--follow-stdin", stdin=read_end), case)
     os.close(read_end)
     # Lines that are no command, with the input still open, stop nothing.
-    for line in (b"", b"x\nqq\nQ\nquit now\n q\nq \n", b"q", b"quit"):
+    for line in (b"", b"x\nqq\nQ\nquit now\n q\nq \n\rq\nq\r\r\nquitq\n", b"q", b"quit", b"x"):
         case = Case(tool, root)
         read_end, write_end = os.pipe()
         os.write(write_end, line)
@@ -332,8 +506,7 @@ def stops(tool, root, source, ranges):
         listing = root / f"ranges-{int(number)}.fifo"
         os.mkfifo(listing)
         read_end, write_end = full_pipe()
-        process = subprocess.Popen([str(tool), "cut", str(source), str(case.out), str(listing)],
-                                   stdin=subprocess.DEVNULL, stdout=write_end, stderr=subprocess.PIPE, text=True)
+        process = case.start("cut", source, case.out, listing, stdout=write_end)
         os.close(write_end)
         with open(listing, "w") as pipe:
             pipe.write(ranges.read_text())
@@ -341,16 +514,13 @@ def stops(tool, root, source, ranges):
         drain(read_end)
         errors = process.stderr.read()
         assert process.wait(timeout=60) == STOPPED, (number, process.returncode, errors)
-        assert "stopped; no file was written" in errors and case.left() == [], (errors, case.left())
+        assert errors == STOPPED_LINE and case.left() == [], (errors, case.left())
 
-    # A signal while the tool waits for its list: the wait ends. The signal is sent until the tool is gone,
-    # because one that arrives between two of the tool's steps interrupts nothing.
-    case = Case(tool, root)
-    listing = root / "ranges-never.fifo"
-    os.mkfifo(listing)
-    process = subprocess.Popen([str(tool), "cut", str(source), str(case.out), str(listing)],
-                               stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-    with open(listing, "w"):
+    # A signal while the tool waits for its list: the wait ends. First while it waits for the list's
+    # first byte, with the pipe's other end held open; then while it waits to open a pipe that nobody
+    # writes, once the kernel says its handlers are set. The signal is sent until the tool is gone, because
+    # one that arrives between two of the tool's steps interrupts nothing.
+    def signalled(process):
         for _ in range(3000):
             process.send_signal(signal.SIGTERM)
             try:
@@ -358,9 +528,23 @@ def stops(tool, root, source, ranges):
                 break
             except subprocess.TimeoutExpired:
                 pass
-    assert process.returncode == STOPPED and case.left() == [], (process.returncode, process.stderr.read())
-    process.stdout.close()
-    process.stderr.close()
+        errors = process.stderr.read()
+        process.stdout.close()
+        process.stderr.close()
+        return process.returncode, errors
+
+    case = Case(tool, root)
+    listing = root / "ranges-never.fifo"
+    os.mkfifo(listing)
+    process = case.start("cut", source, case.out, listing, stdout=subprocess.PIPE)
+    with open(listing, "w"):
+        assert signalled(process) == (STOPPED, STOPPED_LINE) and case.left() == [], case.left()
+    case = Case(tool, root)
+    listing = root / "ranges-unwritten.fifo"
+    os.mkfifo(listing)
+    process = case.start("cut", source, case.out, listing, stdout=subprocess.PIPE)
+    wait_until(lambda: handles(process.pid, signal.SIGTERM), "the tool to set its handlers")
+    assert signalled(process) == (STOPPED, STOPPED_LINE) and case.left() == [], case.left()
 
 
 def hevc(tool, root, ranges, source):
@@ -373,7 +557,7 @@ def hevc(tool, root, ranges, source):
         sizes[name] = case.out.stat().st_size
         early = [line.split(" begins ")[1].split(" s early")[0] for line in result.stdout.splitlines()[:3]]
         # The source's one IDR picture is its first; with --idr-only every range goes back to it.
-        assert early == (["1.000", "2.500", "3.250"] if name == "idr" else ["0.000", "0.167", "0.250"]), (name, early)
+        assert early == (["1.000", "2.500", "3.250"] if name == "idr" else ["0.000", "0.166", "0.250"]), (name, early)
     # Six bytes close each of the three ranges.
     assert sizes["closed"] == sizes["open"] + 18, sizes
 
