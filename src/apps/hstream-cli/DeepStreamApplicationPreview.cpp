@@ -327,14 +327,20 @@ absl::Status DeepStreamPreview::Build(
       hm::gpu_preview::set_overlay_reference_geometry(sink, reference.program_width, reference.program_height);
       const auto paced = hm::gst::PacedPlayback::Find(app_contexts.front()->pipeline.pipeline);
       const guint pool_frames = paced ? paced->settings().preview_frames : 1;
-      // Source drains retain their existing one-frame input queue before
-      // scaling; the other preview queues retain only scaled output frames.
+      // Every channel's queue holds the pacer's count: scaled pictures, or for a camera, whose queue
+      // stands before scaling, decoded camera frames. A camera's branch holds its decoder back, so its
+      // queue sets how far ahead of the picture being drawn the cameras are paired. The source lets
+      // audio out only up to the newest pair, and a picture gets its time once the audio through its
+      // end is in: for one picture in five of a 59.94 recording that audio packet reaches past the
+      // next picture, and needs the pair two ahead. Behind a queue of one that pair formed when the
+      // picture before was drawn, and the picture followed it by the device's lead and not by a frame
+      // time: 0.94 of the recording's rate at the bundled lead.
       g_object_set(
           G_OBJECT(queue),
           "leaky",
           realtime ? 0 : 2,
           "max-size-buffers",
-          channel.rfind("source", 0) == 0 ? 1U : pool_frames,
+          pool_frames,
           "max-size-bytes",
           0,
           "max-size-time",
