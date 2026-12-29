@@ -24282,7 +24282,7 @@ nine sentences. For the one application:
 | Flush-stop with the running time started again and the play tracker's word, before the first new buffer | `amd_seek_steps_graph_test` |
 | The tracker's stream reset before the first new batch | The application's own lines, shared; the cases read `HSTREAM_SEEK_TRACKER` |
 | The detector's first output after the seek belongs to an input after it | The application's own recovery, shared; no check of this unit |
-| The camera policy seeded for the place | The application's own lines, shared: `HSTREAM_SEEK_TRACKER source=last-position` in every case that seeks; a seed from a recording needs a run that replays one, [unit 31](#unit-31-the-rest-of-what-the-launcher-has) |
+| The camera policy seeded for the place | The application's own lines, shared: `HSTREAM_SEEK_TRACKER source=last-position` at a seek, and in `seek_camera`, which reads the line, the recording that fits the place (`source=recording`) or the reason it takes none; what the camera does behind a seed is read by no case, because a run that seeks records nothing |
 | The scoreboard camera's timeline rebound | Not reached: no launch of the one application draws a recorded scoreboard camera yet |
 | The first new pair is the first at or after the place, in a new segment from nought; `frame_num` restarts | `amd_seek_steps_graph_test`, and the cases' frame records |
 
@@ -24814,11 +24814,11 @@ sequence of commands on the stitched line and the capture's case for a
 calibration, is [unit 29b](#unit-29b-stitched-playback-under-a-window); a
 calibration, the settings of one that the desktop's line names, the selector
 and a rotation during Play, with what each answers a seek, are [unit
-30](#unit-30-calibration); a seek in a run that replays a recording, a
-termination and a seek's camera from a recording are [unit
-31](#unit-31-the-rest-of-what-the-launcher-has); the desktop against the one
-application, its own seek check among it, and the one application held to
-the launcher's seek time, are [unit 32](#unit-32-cutover).
+30](#unit-30-calibration); a seek in a run that replays a recording and a
+termination are [unit 31](#unit-31-the-rest-of-what-the-launcher-has); the
+desktop against the one application, its own seek check among it, and the
+one application held to the launcher's seek time, are [unit
+32](#unit-32-cutover).
 
 ### Unit 29b: stitched playback under a window
 
