@@ -8746,6 +8746,14 @@ absl::Status Configurator::validate_stitching_benchmark_settings() const {
       continue;
     return absl::InvalidArgumentError("The stitching benchmark cannot override a calibration setting: " + path);
   }
+  // Completion normally resumes a pending solve and may clean its artifacts.
+  // Check the saved state and the effective launch before allowing that step.
+  for (const auto& settings : {private_config_, config_}) {
+    const auto status = get_node(settings, "hstream_ui.stitching_calibration.status");
+    if (!status || !status->IsScalar() || status->Scalar() != "complete" ||
+        stitching::HasStitchingReframeIntent(settings))
+      return absl::FailedPreconditionError("Complete stitching calibration before the stitching benchmark");
+  }
   return absl::OkStatus();
 }
 

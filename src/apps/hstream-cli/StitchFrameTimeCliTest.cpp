@@ -231,6 +231,31 @@ int main(int argc, char** argv) {
       return 1;
     }
   }
+  // A pending solve normally cleans up its old artifacts when it resumes.
+  // A measurement must refuse the launch before touching those files.
+  const auto pending = game_root / "pending" / "_hockeymon";
+  fs::create_directories(pending);
+  std::ofstream(pending / "config.yaml") << "hstream_ui:\n  stitching_calibration:\n    status: pending\n"
+                                            "    invalidation_id: pending-owner\n    artifacts_invalidated: false\n";
+  std::ofstream(pending / "seam_file.png") << "preserve";
+  const auto [pending_code, pending_text] = run_and_capture(
+      argv[1],
+      {"--game-id=pending",
+       "--cfg-file=" + configured_pipeline_config.string(),
+       "--enable-sinks=FAKE",
+       "--benchmark-stitching-only",
+       "-t",
+       "5"},
+      game_root);
+  if (!pending_code ||
+      pending_text.find("Complete stitching calibration before the stitching benchmark") == std::string::npos ||
+      !fs::exists(pending / "seam_file.png") || fs::file_size(pending / "seam_file.png") != 8 ||
+      YAML::LoadFile((pending / "config.yaml").string())["hstream_ui"]["stitching_calibration"]["artifacts_invalidated"]
+          .as<bool>()) {
+    std::cerr << "FAIL: the benchmark must leave a pending calibration untouched: " << pending_text << '\n';
+    fs::remove_all(root);
+    return 1;
+  }
   const bool malformed_config_rejected = exits_with_argument_error(
       argv[1], {"--game-id=malformed-config", "--cfg-file=" + pipeline_config.string()}, game_root);
   if (!malformed_config_rejected) {

@@ -62,8 +62,10 @@ header. A run must last through the timed interval and log exactly one
 two outputs. A repeat record that arrives before the timed interrupt
 invalidates the run even if the process takes longer to exit.
 
-The shared application enforces one unpaced fake sink after applying the
-game's settings. It rejects command-line or overlay changes to calibration
+The game must have a saved calibration marked complete, with no pending
+view edit. The shared application checks this before it can resume a solve
+or clean its artifacts. It enforces one unpaced fake sink after applying
+the game's settings. It rejects command-line or overlay changes to calibration
 inputs, such as frame count or output rotation, before completing the
 configuration. The seam and stitcher choices affect rendering only.
 
