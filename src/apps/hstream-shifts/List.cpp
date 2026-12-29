@@ -37,6 +37,15 @@ struct Unnamed {
   int64_t length_ms = 0;
 };
 
+// What an imported list was imported from, by its format.
+const char* ImportedFrom(const std::string& format) {
+  if (format == "table")
+    return "a table";
+  if (format == "times")
+    return "a player's times";
+  return "a detector's list";
+}
+
 std::string Count(size_t count, const char* one, const char* many) {
   return std::to_string(count) + " " + (count == 1 ? one : many);
 }
@@ -156,7 +165,7 @@ int List(const std::vector<std::string>& words) {
 
   std::string text = chosen->name + ": game " + list.game_id + ", ";
   if (list.source.kind == "imported")
-    text += "imported from a " + list.source.format;
+    text += std::string("imported from ") + ImportedFrom(list.source.format);
   else
     text += "detected in run " + list.source.run_id + " of " + list.source.database;
   text += ", made " + list.created_utc + "\n";

@@ -835,6 +835,15 @@ def import_times(games):
     assert document["source"]["archive"] == {"name": ARCHIVE, "route": "program_4k", "size": 5,
                                              "start_time_ms": 302000}, document["source"]
     assert shifts_of(document) == [("home", "17", [(303000, 304000), (304500, 305000), (305250, 305500)])], document
+    # What `list` says of it: whose times they were, that an interval is a clip, and where the archive begins.
+    listed = games.run("list", game)
+    assert (listed.returncode, listed.stderr) == (DONE, ""), listed
+    assert listed.stdout == (
+        f"imported-seventeen: game game-a, imported from a player's times, made {document['created_utc']}\n"
+        "an interval is a clip, cut as it stands\n"
+        f"the archive {ARCHIVE} begins at 00:05:02.000 of the game (person)\n"
+        "home\n"
+        "  17  3 shifts, clips 00:00:01.750\n"), listed.stdout
     # The archive's sidecar states its start; and a word that agrees with it changes nothing.
     (game / (ARCHIVE + ".hstream-archive.json")).write_text('{"schema": 1, "start_time_ms": 300000}\n')
     assert imported() == (DONE, wrote + "00:05:00.000 of the game (sidecar)\n", ""), imported()
@@ -927,7 +936,7 @@ def import_a_document(games):
     listed = games.run("list", game)
     assert listed.returncode == DONE and listed.stderr == "", listed
     assert listed.stdout == (
-        f"imported-detected: game game-a, imported from a list, made {document['created_utc']}\n"
+        f"imported-detected: game game-a, imported from a detector's list, made {document['created_utc']}\n"
         "an interval is a stay on the ice\n"
         f"the archive {ARCHIVE} begins at 00:05:00.000 of the game (sidecar)\n"
         "home\n"
