@@ -1,6 +1,5 @@
 #include "hstream/src/libs/shifts/ShiftVideos.h"
 
-#include <dirent.h>
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
@@ -86,35 +85,26 @@ std::optional<recording::PublishedArchiveName> AsArchive(const std::string& game
   return recording::ParsePublishedArchiveName("g", "g-" + name);
 }
 
-// The names in a directory that is one, without following a link to it. Empty for anything else.
+// The names in a directory, as far as they can be read. None for what is no directory.
 std::vector<std::string> Entries(const fs::path& directory) {
   std::vector<std::string> names;
-  const int fd = ::open(directory.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
-  if (fd < 0)
-    return names;
-  DIR* listing = ::fdopendir(fd);
-  if (!listing) {
-    ::close(fd);
-    return names;
-  }
-  while (const dirent* entry = ::readdir(listing))
-    if (std::strcmp(entry->d_name, ".") != 0 && std::strcmp(entry->d_name, "..") != 0)
-      names.emplace_back(entry->d_name);
-  ::closedir(listing);
+  std::error_code error;
+  for (fs::directory_iterator entry(directory, error), end; !error && entry != end; entry.increment(error))
+    names.push_back(entry->path().filename().string());
   return names;
 }
 
-// The version of a name that is PREFIX-vK and then `rest`; 0 for any other name.
+// The version of a name that begins PREFIX-vK, K at most nine digits, with what follows them in `rest`; 0
+// for a name that begins otherwise or has no digit there. A caller holds `rest` to what a name may go on
+// with, which a tenth digit never is.
 int64_t VersionOf(const std::string& name, const std::string& prefix, std::string_view* rest) {
-  if (name.size() <= prefix.size() + 2 || name.compare(0, prefix.size(), prefix) != 0 ||
-      name.compare(prefix.size(), 2, "-v") != 0)
+  if (name.compare(0, prefix.size(), prefix) != 0 || name.compare(prefix.size(), 2, "-v") != 0)
     return 0;
+  // A name's element at its size is a zero character, which is no digit.
   size_t at = prefix.size() + 2;
   int64_t version = 0;
-  for (; at < name.size() && Digit(name[at]) && at - prefix.size() - 2 < 9; ++at)
+  for (; Digit(name[at]) && at - prefix.size() - 2 < 9; ++at)
     version = version * 10 + (name[at] - '0');
-  if (at == prefix.size() + 2 || (at < name.size() && Digit(name[at])))
-    return 0;
   *rest = std::string_view(name).substr(at);
   return version;
 }
@@ -128,12 +118,9 @@ std::string CurrentVideo(const fs::path& game, const std::string& prefix, const 
     std::string_view rest;
     const int64_t version = VersionOf(name, prefix, &rest);
     struct stat status {};
-    if (version > newest && rest == ".mp4" && ::lstat((directory / name).c_str(), &status) == 0 &&
-        S_ISREG(status.st_mode))
-      newest = version;
+    if (rest == ".mp4" && ::lstat((directory / name).c_str(), &status) == 0 && S_ISREG(status.st_mode))
+      newest = std::max(newest, version);
   }
-  if (newest == 0)
-    return {};
   const std::string name = VideoFileName(prefix, newest);
   const auto sidecar = ReadVideoSidecar(directory / (name + kVideoSidecarSuffix));
   return sidecar.ok() && sidecar->plan_sha256 == sha256 ? name : std::string();
@@ -151,7 +138,7 @@ std::string NothingToCut(const PlayerKey& player, const ClipPlan& plan, size_t u
                                          : "left out as uncertain, which --include-uncertain takes");
   add(plan.dropped, "dropped");
   add(plan.outside, "outside the archive");
-  add(unstartable, "that the archive has no picture to begin on after time a person removed");
+  add(unstartable, "with no picture in the archive that a cut can begin on");
   if (plan.shifts == 0)
     return PlayerName(player) + " has no shift";
   return PlayerName(player) + " has no shift to cut: of " + std::to_string(plan.shifts) +
@@ -225,14 +212,14 @@ absl::Status Fit(const VideoSource& source, ClipPlan* plan, size_t* unstartable)
       range.start_ms = ask_ms + origin;
     }
     if (source.index.reorder_depth > 0 && range.not_after_ms) {
-      // The cut runs on to the key picture after the range's last picture. Where that is past the off-time's
-      // start, the range ends at the last key picture before it.
+      // The cut runs on to the key picture after the range's last picture. Where that one lies past the
+      // off-time's start, the group of pictures the range ends in would show off-time: the range ends where
+      // that group begins.
       const int64_t ceiling_ns = (*range.not_after_ms - origin) * kMillisecond;
       size_t key = SampleAtOrAfter(video, end_ms * kMillisecond);
       while (key < video.samples() && !video.syncs(key))
         ++key;
       if ((key < video.samples() ? video.presentation_ns(key) : EndNs(video)) > ceiling_ns) {
-        key = SampleAtOrAfter(video, ceiling_ns + 1);
         while (key > 0 && !video.syncs(key - 1))
           --key;
         end_ms = key > 0 ? video.presentation_ns(key - 1) / kMillisecond : 0;
@@ -241,12 +228,12 @@ absl::Status Fit(const VideoSource& source, ClipPlan* plan, size_t* unstartable)
         range.end_ms = end_ms + origin;
       }
     }
-    if (!fitted.empty() && picture_ns <= fitted_end_ns) {
+    // A range whose cut would begin in the range before it is one range with it. No off-time lies between
+    // the two, or the cut would begin after it: the off-time after the one is the off-time after the other.
+    if (!fitted.empty() && picture_ns <= fitted_end_ns)
       fitted.back().end_ms = std::max(fitted.back().end_ms, range.end_ms);
-      fitted.back().not_after_ms = range.not_after_ms;
-    } else {
+    else
       fitted.push_back(range);
-    }
     place[i] = static_cast<int>(fitted.size()) - 1;
     fitted_end_ns = (fitted.back().end_ms - origin) * kMillisecond;
   }
@@ -260,10 +247,10 @@ absl::Status Fit(const VideoSource& source, ClipPlan* plan, size_t* unstartable)
       continue;
     }
     clip.range = static_cast<size_t>(to);
-    if (const int64_t later = fitted[clip.range].start_ms - clip.start_ms; later > 0) {
-      clip.start_ms += later;
-      clip.length_ms -= later;
-    }
+    // It begins with its range where the range was moved past its start, and is shorter by that.
+    const int64_t later = std::max<int64_t>(0, fitted[clip.range].start_ms - clip.start_ms);
+    clip.start_ms += later;
+    clip.length_ms -= later;
     clips.push_back(std::move(clip));
   }
   plan->ranges = std::move(fitted);

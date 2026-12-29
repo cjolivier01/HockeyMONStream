@@ -155,7 +155,8 @@ struct PlayerVideoPlan {
   std::string current;
   // The sidecar as it will be written; `created_utc` is set when it is.
   VideoSidecar sidecar;
-  // Shifts that cannot be cut without showing time a person removed, and so are left out.
+  // Shifts the archive has no picture to begin a cut on, and that are left out for it: after time a person
+  // removed, where the IDR picture before the range lies in that time, or before the archive's first one.
   size_t unstartable = 0;
   // Where no shift of his is left to cut, `clips.clips` is empty and this says how many shifts he has and why
   // each is left out; the plan then holds nothing to export.

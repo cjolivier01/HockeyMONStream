@@ -57,7 +57,7 @@ std::string Held(const shifts::PlayerVideoPlan& plan, shifts::Inclusion inclusio
   add(clips.not_taken, inclusion == shifts::Inclusion::kUncertain ? "in the player's video" : "left out as uncertain");
   add(clips.dropped, "dropped");
   add(clips.outside, "outside the archive");
-  add(plan.unstartable, "that cannot be cut without time a person removed");
+  add(plan.unstartable, "with no picture in the archive that a cut can begin on");
   return why.empty() ? text : text + ": " + why;
 }
 

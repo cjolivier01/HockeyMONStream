@@ -388,58 +388,79 @@ void Sidecars() {
   expect(
       !GameTimeAt(sidecar, 7000) && !GameTimeAt(sidecar, -1) && !GameTimeAt(sidecar, 1'000'000), "Outside the video");
 
-  // Each rule, by the member it names.
+  // Each rule, by the member it names and what it says the member has to be.
   struct Fault {
-    std::string member;
+    std::string says;
     void (*change)(VideoSidecar*);
   };
+  const std::string day = " must be a whole number from 0 to 86400000";
+  const std::string count = " must be a whole number from 0 to 1099511627776";
+  const std::string hash = " must be a SHA-256 as 64 hexadecimal digits";
+  const std::string file = " must be a file's name without a path";
+  const std::string form = "form must name what the video is: copy or review";
+  const std::string follows = " must be where the range before it ends in the video";
+  const std::string id = " must be shift:SIDE:NUMBER:SECOND of the video's player and the second its stay begins in";
+  const std::string inside = " must lie in the clip's range";
+  const std::string line = " must be a line of at most 255 bytes";
   const std::vector<Fault> faults = {
-      {"side", [](VideoSidecar* s) { s->side = "guest"; }},
-      {"number", [](VideoSidecar* s) { s->number = "117"; }},
-      {"form", [](VideoSidecar* s) { s->form = "A copy"; }},
-      {"form", [](VideoSidecar* s) { s->form.clear(); }},
-      {"created_utc", [](VideoSidecar* s) { s->created_utc = "yesterday"; }},
-      {"duration_ms", [](VideoSidecar* s) { s->duration_ms = 0; }},
-      {"duration_ms", [](VideoSidecar* s) { s->duration_ms = 7001; }},
-      {"plan_sha256", [](VideoSidecar* s) { s->plan_sha256 = "abc"; }},
-      {"archive.name", [](VideoSidecar* s) { s->archive_name = "a/b.mp4"; }},
-      {"archive.name", [](VideoSidecar* s) { s->archive_name.clear(); }},
-      {"archive.size", [](VideoSidecar* s) { s->archive_size = -1; }},
-      {"archive.frames", [](VideoSidecar* s) { s->archive_frames = -1; }},
-      {"archive.start_time_ms", [](VideoSidecar* s) { s->archive_start_time_ms = 86'400'001; }},
-      {"list.name", [](VideoSidecar* s) { s->list_name = ".."; }},
-      {"list.sha256", [](VideoSidecar* s) { s->list_sha256 = std::string(64, 'G'); }},
-      {"corrections_revision", [](VideoSidecar* s) { s->corrections_revision = -1; }},
-      {"ranges ", [](VideoSidecar* s) { s->ranges.clear(); }},
-      {"ranges[0].start_ms", [](VideoSidecar* s) { s->ranges[0].start_ms = -1; }},
-      {"ranges[1].end_ms", [](VideoSidecar* s) { s->ranges[1].end_ms = 900000; }},
-      {"ranges[1].end_ms", [](VideoSidecar* s) { s->ranges[1].end_ms = 86'400'001; }},
-      {"ranges[0].at_ms", [](VideoSidecar* s) { s->ranges[0].at_ms = 1; }},
-      {"ranges[1].at_ms", [](VideoSidecar* s) { s->ranges[1].at_ms = 4001; }},
-      {"ranges[1].at_ms", [](VideoSidecar* s) { s->ranges[1].at_ms = 3999; }},
-      {"clips[0].shift", [](VideoSidecar* s) { s->clips[0].shift = 0; }},
-      {"clips[0].period", [](VideoSidecar* s) { s->clips[0].period = 100; }},
-      {"clips[0].stay_ms[0]", [](VideoSidecar* s) { s->clips[0].stay_start_ms = -5; }},
-      {"clips[0].stay_ms[1]", [](VideoSidecar* s) { s->clips[0].stay_end_ms = 812500; }},
-      {"clips[0].id", [](VideoSidecar* s) { s->clips[0].id = "shift:home:17:813"; }},
-      {"clips[0].id", [](VideoSidecar* s) { s->clips[0].id = "shift:away:17:812"; }},
-      {"clips[1].id", [](VideoSidecar* s) { s->clips[1].id = "shift:home:71:901"; }},
-      {"clips[1].range", [](VideoSidecar* s) { s->clips[1].range = 2; }},
-      {"clips[1].range", [](VideoSidecar* s) { s->clips[1].range = -1; }},
-      {"clips[1].at_ms", [](VideoSidecar* s) { s->clips[1].at_ms = 3999; }},
-      {"clips[0].at_ms", [](VideoSidecar* s) { s->clips[0].at_ms = 4000; }},
-      {"clips[1].at_ms", [](VideoSidecar* s) { s->clips[1].at_ms = 7000; }},
-      {"clips[0].title", [](VideoSidecar* s) { s->clips[0].title.clear(); }},
-      {"clips[0].title", [](VideoSidecar* s) { s->clips[0].title = "two\nlines"; }},
-      {"clips[0].title", [](VideoSidecar* s) { s->clips[0].title = std::string(256, 'x'); }},
+      {"side must be home or away", [](VideoSidecar* s) { s->side = "guest"; }},
+      {"number must be a player's number: one or two digits, or u1 to u9", [](VideoSidecar* s) { s->number = "117"; }},
+      {form, [](VideoSidecar* s) { s->form = "A copy"; }},
+      {form, [](VideoSidecar* s) { s->form.clear(); }},
+      {form, [](VideoSidecar* s) { s->form = std::string(17, 'a'); }},
+      {"created_utc must be a time written YYYY-MM-DDTHH:MM:SSZ",
+       [](VideoSidecar* s) { s->created_utc = "yesterday"; }},
+      {"duration_ms must be a whole number from 1 to 86400000", [](VideoSidecar* s) { s->duration_ms = 0; }},
+      {"duration_ms must be the length of the ranges together", [](VideoSidecar* s) { s->duration_ms = 7001; }},
+      {"plan_sha256" + hash, [](VideoSidecar* s) { s->plan_sha256 = "abc"; }},
+      {"archive.name" + file, [](VideoSidecar* s) { s->archive_name = "a/b.mp4"; }},
+      {"archive.name" + file, [](VideoSidecar* s) { s->archive_name.clear(); }},
+      {"archive.size must be a whole number from 0 to 9007199254740992", [](VideoSidecar* s) { s->archive_size = -1; }},
+      {"archive.size must be a whole number from 0 to 9007199254740992",
+       [](VideoSidecar* s) { s->archive_size = (int64_t{1} << 53) + 1; }},
+      {"archive.frames" + count, [](VideoSidecar* s) { s->archive_frames = -1; }},
+      {"archive.start_time_ms" + day, [](VideoSidecar* s) { s->archive_start_time_ms = 86'400'001; }},
+      {"archive.start_time_ms" + day, [](VideoSidecar* s) { s->archive_start_time_ms = -1; }},
+      {"list.name" + file, [](VideoSidecar* s) { s->list_name = ".."; }},
+      {"list.sha256" + hash, [](VideoSidecar* s) { s->list_sha256 = std::string(64, 'G'); }},
+      {"corrections_revision" + count, [](VideoSidecar* s) { s->corrections_revision = -1; }},
+      {"ranges must hold from 1 to 4096 entries", [](VideoSidecar* s) { s->ranges.clear(); }},
+      {"ranges must hold from 1 to 4096 entries",
+       [](VideoSidecar* s) { s->ranges.assign(kMaximumVideoRanges + 1, s->ranges[0]); }},
+      {"ranges[0].start_ms" + day, [](VideoSidecar* s) { s->ranges[0].start_ms = -1; }},
+      {"ranges[1].end_ms must be after ranges[1].start_ms", [](VideoSidecar* s) { s->ranges[1].end_ms = 900000; }},
+      {"ranges[1].end_ms" + day, [](VideoSidecar* s) { s->ranges[1].end_ms = 86'400'001; }},
+      {"ranges[0].at_ms must be 0: the first range begins the video", [](VideoSidecar* s) { s->ranges[0].at_ms = 1; }},
+      {"ranges[1].at_ms" + follows, [](VideoSidecar* s) { s->ranges[1].at_ms = 4001; }},
+      {"ranges[1].at_ms" + follows, [](VideoSidecar* s) { s->ranges[1].at_ms = 3999; }},
+      {"clips holds more than 4096 entries",
+       [](VideoSidecar* s) { s->clips.assign(kMaximumVideoClips + 1, s->clips[0]); }},
+      {"clips[0].shift must be a whole number from 1 to 1099511627776", [](VideoSidecar* s) { s->clips[0].shift = 0; }},
+      {"clips[0].period must be a whole number from 0 to 99", [](VideoSidecar* s) { s->clips[0].period = 100; }},
+      {"clips[0].period must be a whole number from 0 to 99", [](VideoSidecar* s) { s->clips[0].period = -1; }},
+      {"clips[0].stay_ms[0]" + day, [](VideoSidecar* s) { s->clips[0].stay_start_ms = -5; }},
+      {"clips[0].stay_ms[1]" + day, [](VideoSidecar* s) { s->clips[0].stay_end_ms = 86'400'001; }},
+      {"clips[0].stay_ms[1] must be after clips[0].stay_ms[0]",
+       [](VideoSidecar* s) { s->clips[0].stay_end_ms = 812500; }},
+      {"clips[0].id" + id, [](VideoSidecar* s) { s->clips[0].id = "shift:home:17:813"; }},
+      {"clips[0].id" + id, [](VideoSidecar* s) { s->clips[0].id = "shift:away:17:812"; }},
+      {"clips[1].id" + id, [](VideoSidecar* s) { s->clips[1].id = "shift:home:71:901"; }},
+      {"clips[1].range must be a whole number from 0 to 1", [](VideoSidecar* s) { s->clips[1].range = 2; }},
+      {"clips[1].range must be a whole number from 0 to 1", [](VideoSidecar* s) { s->clips[1].range = -1; }},
+      {"clips[1].at_ms" + inside, [](VideoSidecar* s) { s->clips[1].at_ms = 3999; }},
+      {"clips[0].at_ms" + inside, [](VideoSidecar* s) { s->clips[0].at_ms = 4000; }},
+      {"clips[1].at_ms" + inside, [](VideoSidecar* s) { s->clips[1].at_ms = 7000; }},
+      {"clips[0].title" + line, [](VideoSidecar* s) { s->clips[0].title.clear(); }},
+      {"clips[0].title" + line, [](VideoSidecar* s) { s->clips[0].title = "two\nlines"; }},
+      {"clips[0].title" + line, [](VideoSidecar* s) { s->clips[0].title = std::string(256, 'x'); }},
   };
   for (const Fault& fault : faults) {
     VideoSidecar changed = sidecar;
     fault.change(&changed);
     const absl::Status rules = ValidateVideoSidecar(changed);
     expect(
-        absl::IsInvalidArgument(rules) && rules.message().substr(0, fault.member.size()) == fault.member,
-        "A sidecar that breaks a rule is refused by " + fault.member + ": " + Said(rules));
+        absl::IsInvalidArgument(rules) && rules.message() == fault.says,
+        "A sidecar that breaks a rule is refused with [" + fault.says + "]: " + Said(rules));
     expect(!PrintVideoSidecar(changed).ok(), "And is not written");
   }
   // The edges that hold.
@@ -451,30 +472,90 @@ void Sidecars() {
   edge.corrections_revision = 0;
   edge.form = "review";
   expect(ValidateVideoSidecar(edge).ok(), "The edges hold: " + Said(ValidateVideoSidecar(edge)));
+  // A form of sixteen letters, an archive of no byte and no picture or of two to the power of 53 bytes, a
+  // video of one millisecond that begins the game, a stay that ends with the day, the first period.
+  edge.form = std::string(16, 'a');
+  edge.archive_size = 0;
+  edge.archive_frames = 0;
+  edge.archive_start_time_ms = 0;
+  expect(ValidateVideoSidecar(edge).ok(), "More edges hold: " + Said(ValidateVideoSidecar(edge)));
+  edge.archive_size = int64_t{1} << 53;
+  edge.archive_start_time_ms = 86'400'000;
+  edge.clips[0].period = 0;
+  edge.clips[0].stay_end_ms = 86'400'000;
+  expect(ValidateVideoSidecar(edge).ok(), "And the upper ones: " + Said(ValidateVideoSidecar(edge)));
+  VideoSidecar least = sidecar;
+  least.duration_ms = 1;
+  least.ranges = {{0, 1, 0}};
+  least.clips.clear();
+  expect(ValidateVideoSidecar(least).ok(), "A video of a millisecond: " + Said(ValidateVideoSidecar(least)));
+  least.ranges = {{86'399'999, 86'400'000, 0}};
+  expect(ValidateVideoSidecar(least).ok(), "The last millisecond of a day: " + Said(ValidateVideoSidecar(least)));
   edge.clips.clear();
   expect(ValidateVideoSidecar(edge).ok(), "A sidecar may hold no clip");
 
-  // What is no sidecar.
+  // What is no sidecar, in the words a reader says it.
   expect(absl::IsDataLoss(ParseVideoSidecar("{").status()), "A text that is not JSON");
+  const auto refusal = [](const std::string& text) {
+    const auto read = ParseVideoSidecar(text);
+    return absl::IsInvalidArgument(read.status()) ? std::string(read.status().message()) : Said(read.status());
+  };
+  const std::string reads = ", and this build reads hstream-shift-video-v1";
+  same(refusal("[]"), "is not a shift video's sidecar: it is not an object", "a document that is no object");
+  same(
+      refusal("{\"schema\": \"hstream-shift-video-v2\"}"),
+      "is not a shift video's sidecar this build reads: its schema is hstream-shift-video-v2" + reads,
+      "another schema is refused by its name");
+  same(
+      refusal("{\"schema\": 1}"),
+      "is not a shift video's sidecar: it has no schema" + reads,
+      "a schema that is no text");
+  same(refusal("{}"), "is not a shift video's sidecar: it has no schema" + reads, "a document without a schema");
+  same(
+      refusal("{\"schema\": \"SOMEBODY's file\"}"),
+      "is not a shift video's sidecar: its schema is no schema's name" + reads,
+      "a schema that is no schema's name is not repeated");
+  // A count is at most two to the power of 40, and a text is read up to 1024 bytes before its rule is asked.
+  const int64_t most = int64_t{1} << 40;
+  VideoSidecar counts = sidecar;
+  counts.corrections_revision = counts.archive_frames = counts.clips[0].shift = most;
+  expect(ValidateVideoSidecar(counts).ok(), "The highest counts hold: " + Said(ValidateVideoSidecar(counts)));
+  counts.corrections_revision = most + 1;
+  same(
+      std::string(ValidateVideoSidecar(counts).message()),
+      "corrections_revision must be a whole number from 0 to 1099511627776",
+      "a revision past the highest");
+  counts.corrections_revision = most;
+  counts.archive_frames = most + 1;
+  same(
+      std::string(ValidateVideoSidecar(counts).message()),
+      "archive.frames must be a whole number from 0 to 1099511627776",
+      "more pictures than a count holds");
+  counts.archive_frames = most;
+  counts.clips[0].shift = most + 1;
+  same(
+      std::string(ValidateVideoSidecar(counts).message()),
+      "clips[0].shift must be a whole number from 1 to 1099511627776",
+      "a shift's number past the highest");
+  const auto with_title = [&](size_t bytes) {
+    std::string longer = *text;
+    const std::string title = "\"title\" : \"Shift 6 of 14\"";
+    longer.replace(longer.find(title), title.size(), "\"title\" : \"" + std::string(bytes, 'x') + "\"");
+    return refusal(longer);
+  };
+  same(with_title(1024), "clips[1].title must be a line of at most 255 bytes", "a title of 1024 bytes meets its rule");
+  same(with_title(1025), "clips[1].title must be text of at most 1024 bytes", "one of 1025 bytes is not read");
+  // A sidecar larger than a megabyte is not written: 4096 clips with titles of 255 bytes are.
+  VideoSidecar large = sidecar;
+  large.clips.assign(kMaximumVideoClips, sidecar.clips[0]);
+  for (VideoClip& clip : large.clips)
+    clip.title = std::string(255, 'x');
+  const auto too_large = PrintVideoSidecar(large);
   expect(
-      Holds(ParseVideoSidecar("[]").status(), absl::StatusCode::kInvalidArgument, "it is not an object"),
-      "A document that is no object");
-  expect(
-      Holds(
-          ParseVideoSidecar("{\"schema\": \"hstream-shift-video-v2\"}").status(),
-          absl::StatusCode::kInvalidArgument,
-          "its schema is hstream-shift-video-v2, and this build reads hstream-shift-video-v1"),
-      "Another schema is refused by its name: " +
-          Said(ParseVideoSidecar("{\"schema\": \"hstream-shift-video-v2\"}").status()));
-  expect(
-      Holds(ParseVideoSidecar("{\"schema\": 1}").status(), absl::StatusCode::kInvalidArgument, "it has no schema"),
-      "A schema that is no text");
-  expect(
-      Holds(
-          ParseVideoSidecar("{\"schema\": \"SOMEBODY's file\"}").status(),
-          absl::StatusCode::kInvalidArgument,
-          "its schema is no schema's name"),
-      "A schema that is no schema's name is not repeated");
+      absl::IsInvalidArgument(too_large.status()) &&
+          too_large.status().message() ==
+              "the sidecar is larger than a shift video's sidecar may be (1048576 bytes at most)",
+      "A sidecar of more than a megabyte: " + Said(too_large.status()));
   std::string missing = *text;
   missing.replace(missing.find("\"form\" : \"copy\","), 16, "");
   expect(
@@ -485,9 +566,10 @@ void Sidecars() {
   expect(
       Holds(ParseVideoSidecar(one_stay).status(), absl::StatusCode::kInvalidArgument, "clips[0].stay_ms"),
       "A stay of one number: " + Said(ParseVideoSidecar(one_stay).status()));
-  expect(
-      absl::IsInvalidArgument(ParseVideoSidecar(std::string(kMaximumVideoSidecarBytes + 1, ' ')).status()),
-      "A text larger than a sidecar");
+  same(
+      refusal(std::string(kMaximumVideoSidecarBytes + 1, ' ')),
+      "is larger than a shift video's sidecar (1048576 bytes at most)",
+      "a text larger than a sidecar");
   // Members this build does not know are passed over.
   std::string more = *text;
   more.replace(more.find("\"side\""), 0, "\"later\" : {\"a\": [1, 2]},\n  ");
@@ -985,6 +1067,16 @@ void Fitted() {
         apart.ok() && Ranges(apart->sidecar) == "3000-8900@0 9000-12000@5900",
         "A cut that begins after the range before: " + (apart.ok() ? Ranges(apart->sidecar) : Said(apart.status())));
   }
+  // An archive that is cut after any picture ends a range where the off-time begins, not on a group's edge.
+  {
+    const fs::path game = NewGame(Sparse());
+    SaveList(game, Imported({{1000, 20000}}));
+    WriteCorrections(game, {{"span", 8200, 10000}});
+    const auto plan = PlanOf(game, bare);
+    expect(
+        plan.ok() && Ranges(plan->sidecar) == "0-8200@0 12000-20000@8200",
+        "Off-time between two key pictures: " + (plan.ok() ? Ranges(plan->sidecar) : Said(plan.status())));
+  }
   // No video shows time a person removed: where the IDR picture before a range lies in the player's off-time,
   // the range begins on the first one after it.
   {
@@ -1068,9 +1160,69 @@ void Fitted() {
     if (plan.ok())
       same(
           plan->nothing,
-          "home:17 has no shift to cut: of 1 shift, 1 that the archive has no picture to begin on after time a person "
-          "removed",
+          "home:17 has no shift to cut: of 1 shift, 1 with no picture in the archive that a cut can begin on",
           "why nothing is cut");
+  }
+  // After off-time a range is moved to an IDR picture among the 32 key pictures that follow, and no further:
+  // an archive with a key picture every second and its next IDR picture 32 seconds on, or 33.
+  for (const uint32_t second : {32u, 33u}) {
+    media::test::SyntheticMp4 shape = Dense();
+    shape.hevc = true;
+    shape.slice = [second](uint32_t picture) {
+      return picture == 0 || picture == second * 30 ? 20 : picture % 30 == 0 ? 21 : 1;
+    };
+    const fs::path game = NewGame(shape);
+    SaveList(game, Imported({{600, 50000}}));
+    WriteCorrections(game, {{"span", 0, 600}});
+    const auto plan = PlanOf(game, bare);
+    expect(plan.ok(), "An archive whose next IDR picture is far: " + Said(plan.status()));
+    if (plan.ok() && second == 32)
+      expect(
+          Ranges(plan->sidecar) == "32000-50000@0" && plan->unstartable == 0,
+          "The 32nd key picture is still asked: " + Ranges(plan->sidecar));
+    if (plan.ok() && second == 33)
+      same(
+          plan->nothing,
+          "home:17 has no shift to cut: of 1 shift, 1 with no picture in the archive that a cut can begin on",
+          "the 33rd key picture is not asked any more");
+  }
+  // An archive whose first key picture is no IDR picture: a range before its first IDR picture begins on that
+  // one where it holds it, and is left out where it does not. Nothing is refused for it.
+  {
+    media::test::SyntheticMp4 shape = Dense();
+    shape.hevc = true;
+    shape.slice = [](uint32_t picture) {
+      return picture == 0 ? 21 : picture % 90 == 0 ? 20 : picture % 30 == 0 ? 21 : 1;
+    };
+    const fs::path game = NewGame(shape);
+    SaveList(game, Imported({{1000, 10000}}));
+    auto plan = PlanOf(game, bare);
+    expect(
+        plan.ok() && Ranges(plan->sidecar) == "3000-10000@0" && Clips(plan->sidecar) == "1@1/0" &&
+            plan->unstartable == 0,
+        "A range that holds the archive's first IDR picture: " +
+            (plan.ok() ? Ranges(plan->sidecar) + " " + Clips(plan->sidecar) : Said(plan.status())));
+    SaveList(game, Imported({{1000, 2000}, {20000, 30000}}));
+    plan = PlanOf(game, bare);
+    expect(
+        plan.ok() && Ranges(plan->sidecar) == "18000-30000@0" && Clips(plan->sidecar) == "2@2000/0" &&
+            plan->unstartable == 1,
+        "A range before the archive's first IDR picture: " +
+            (plan.ok() ? Ranges(plan->sidecar) + " " + Clips(plan->sidecar) : Said(plan.status())));
+  }
+  // An archive that changed after it was opened: the plan says so and is none.
+  {
+    const fs::path game = NewGame(Sparse());
+    SaveList(game, Imported({{10000, 20000}}));
+    const auto source = OpenVideoSource(Request(game));
+    expect(source.ok(), "A source to change: " + Said(source.status()));
+    std::ofstream(game / kArchive, std::ios::binary | std::ios::app) << "more";
+    if (source.ok()) {
+      const auto plan = PlanPlayerVideo(*source, kPlayer, bare, Inclusion::kCertain);
+      expect(
+          Holds(plan.status(), absl::StatusCode::kAborted, "changed since its index was read"),
+          "An archive that grew under the plan: " + Said(plan.status()));
+    }
   }
   // An archive with one IDR picture, its first: every range begins there, so all of them are one.
   {
@@ -1112,6 +1264,21 @@ void Fitted() {
         plan.ok() && Ranges(plan->sidecar) == "0-9000@0 11000-20000@9000",
         "A range ends with the group before the off-time: " +
             (plan.ok() ? Ranges(plan->sidecar) : Said(plan.status())));
+    // Off-time that lies past the group a range ends in changes nothing: the range ends with that group.
+    SaveList(game, Imported({{0, 9200}}));
+    WriteCorrections(game, {{"span", 11000, 12000}}, 5);
+    plan = PlanOf(game, bare);
+    expect(
+        plan.ok() && Ranges(plan->sidecar) == "0-9500@0" && plan->asked[0].end_ms == 9200,
+        "Off-time after the group a range ends in: " + (plan.ok() ? Ranges(plan->sidecar) : Said(plan.status())));
+    // A range that ends in the archive's last group, with off-time before that group's end: the group goes.
+    SaveList(game, Imported({{50000, 59800}}));
+    WriteCorrections(game, {{"span", 59900, 60000}}, 6);
+    plan = PlanOf(game, bare);
+    expect(
+        plan.ok() && Ranges(plan->sidecar) == "50000-59500@0" && plan->asked[0].end_ms == 59500,
+        "Off-time in the archive's last group: " + (plan.ok() ? Ranges(plan->sidecar) : Said(plan.status())));
+    SaveList(game, Imported({{0, 20000}}));
     // Off-time that begins on a group's edge costs nothing.
     WriteCorrections(game, {{"span", 9500, 11000}}, 2);
     plan = PlanOf(game, bare);
@@ -1242,11 +1409,31 @@ void Exports() {
   // under which a picture stands is passed over.
   Spit(videos / (name + "-v6.png"), "a picture");
   Spit(videos / (name + "-v7.mp4" + kVideoSidecarSuffix), "a sidecar whose video is gone");
+  // The newest video is still version 5, which is this plan's: a picture and a sidecar are no video.
+  plan = PlanPlayerVideo(*source, kPlayer, Video(), Inclusion::kCertain);
+  same(plan->current, name + "-v5.mp4", "the newest video under a picture and a lone sidecar");
   auto certain = PlanPlayerVideo(*source, kPlayer, Video(1000, 1000), Inclusion::kCertain);
   expect(certain->next_name == name + "-v8.mp4", "A picture and a lone sidecar each take a version");
   exported = ExportPlayerVideo(*source, *certain, How());
   expect(exported.ok() && exported->file == videos / (name + "-v8.mp4"), "The video is version 8");
   same(Slurp(videos / (name + "-v6.png")), "a picture", "the picture stays");
+  // A directory of a video's name is no video either, and takes its version all the same.
+  fs::create_directory(videos / (name + "-v9.mp4"));
+  certain = PlanPlayerVideo(*source, kPlayer, Video(1000, 1000), Inclusion::kCertain);
+  expect(
+      certain->current == name + "-v8.mp4" && certain->next_name == name + "-v10.mp4",
+      "A directory named as a video: " + certain->current + ", " + certain->next_name);
+  // A newest video without a sidecar is nobody's plan: nothing is current.
+  Spit(videos / (name + "-v10.mp4"), "a video without a sidecar");
+  certain = PlanPlayerVideo(*source, kPlayer, Video(1000, 1000), Inclusion::kCertain);
+  expect(
+      certain->current.empty() && certain->next_name == name + "-v11.mp4",
+      "A newest video without a sidecar: " + certain->current + ", " + certain->next_name);
+  // Nor one whose sidecar does not read.
+  Spit(videos / (name + "-v10.mp4" + kVideoSidecarSuffix), "{\"schema\": \"hstream-shift-video-v1\"}");
+  expect(
+      PlanPlayerVideo(*source, kPlayer, Video(1000, 1000), Inclusion::kCertain)->current.empty(),
+      "A newest video whose sidecar is no sidecar");
 
   // What a dead export left under work/ is removed by the next one.
   const fs::path work = game / "_hockeymon" / "shifts" / "work";
