@@ -3698,6 +3698,56 @@ void TheConfiguratorsCut(const char* source) {
 }
 } // namespace
 
+// The benchmark's device record (Sources.cpp, `HSTREAM_BENCHMARK_DEVICE name= node=`): the sources' side says
+// it for a launch that repeats one pair and for a detection benchmark's launch (unit 31c), and for no other.
+// The sources of a stitched playback, which is what a context here is, and of a launch that has Program's
+// stages on, are made with the mux's own line on the standard output and no record. A detection benchmark's
+// launch asks the device for it, and where the device does not answer, as on a host without one, no source
+// is made, in the side's words.
+// Called last: from its record on, the process is a detection benchmark's launch.
+void TheDeviceRecordOfABenchmark(const fs::path& games, const Chapters& chapters) {
+  Application application;
+  const auto preview = application.MakePreview();
+  const auto made_with = [&](const std::string& what, const std::function<void(HmApp&)>& change) {
+    const auto context = Context(games, "device", chapters);
+    application.stage_contexts[0] = {context};
+    change(*context);
+    NvDsSrcParentBin& bin = context->pipeline.multi_src_bin;
+    gboolean made = FALSE;
+    std::string errors;
+    const std::string printed = Written(STDOUT_FILENO, [&] {
+      errors =
+          Written(STDERR_FILENO, [&] { made = create_multi_source_bin(2, context->config.multi_source_config, &bin); });
+    });
+    if (made)
+      release_uri_playlist_generation_state(&bin);
+    application.stage_contexts[0].clear();
+    Expect(
+        printed.find("HSTREAM_BENCHMARK_DEVICE") == std::string::npos, what + ": no device record is said: " + printed);
+    return std::make_pair(made != FALSE, errors);
+  };
+  bool made = false;
+  std::string said;
+  std::tie(made, said) = made_with("a stitched playback", [](HmApp&) {});
+  Expect(made && said.empty(), "a stitched playback's sources are made, and say no device record: " + said);
+  std::tie(made, said) = made_with("a launch with Program's stages", [](HmApp& app) {
+    app.config.primary_gie_config.enable = TRUE;
+    app.config.tracker_config.enable = TRUE;
+  });
+  Expect(made && said.empty(), "an ordinary launch's sources are made, and say no device record: " + said);
+  // A detection benchmark's launch: the record is asked of the device before the sources are made.
+  Expect(!hm::application::amd::run::DetectionsReported(), "the process is no detection benchmark's launch yet");
+  hm::application::amd::run::ReportDetections();
+  std::tie(made, said) =
+      made_with("a detection benchmark on a host that does not answer for its device", [](HmApp&) {});
+  Expect(
+      !made &&
+          said ==
+              "The cameras' source could not be made: Cannot identify the benchmark GPU "
+              "(create_multi_source_bin)\n",
+      "a detection benchmark's launch asks the device for its record: " + said);
+}
+
 int main(int argc, char** argv) {
   gst_init(&argc, &argv);
   if (argc != 2) {
@@ -3737,6 +3787,8 @@ int main(int argc, char** argv) {
   TheCommandBytes();
   // Last: a launch that goes on changes what a converter's name answers for the rest of the process.
   TheLaunchTheStartUpOpens(games);
+  // And after it: from here on the process is a detection benchmark's launch.
+  TheDeviceRecordOfABenchmark(games, chapters);
   std::error_code ignored;
   fs::remove_all(root, ignored);
   std::cout << checked << " checks, " << failures << " failed" << std::endl;
