@@ -1316,7 +1316,7 @@ absl::Status PipelineApplication::configureInstances(
       // values still win over loaded subconfigs.
       HM_RETURN_IF_ERROR(apply_pipeline_options());
       if (benchmark_stitching_only_)
-        HM_RETURN_IF_ERROR(app_ctx->configurator().validate_stitching_benchmark_settings());
+        HM_RETURN_IF_ERROR(app_ctx->configurator().prepare_stitching_benchmark());
       if (!playback_defaults_resolved_ && !stage_playback_start_resolved) {
         const auto playback = app_ctx->configurator().config()["playback"];
         try {

@@ -63,11 +63,13 @@ two outputs. A repeat record that arrives before the timed interrupt
 invalidates the run even if the process takes longer to exit.
 
 The game must have a saved calibration marked complete, with no pending
-view edit. The shared application checks this before it can resume a solve
-or clean its artifacts. It enforces one unpaced fake sink after applying
-the game's settings. It rejects command-line or overlay changes to calibration
-inputs, such as frame count or output rotation, before completing the
-configuration. The seam and stitcher choices affect rendering only.
+view edit. The shared application validates the maps at the configured
+width and disables one-pass calibration. Missing or stale maps fail the
+run without starting a solve or clearing cached rink geometry. The
+benchmark enforces one unpaced fake sink after applying the game's
+settings. It rejects command-line or overlay changes to calibration
+inputs such as frame count or output rotation. The seam and stitcher
+choices affect rendering only.
 
 FPS measures completed panoramas. It includes the cost of scheduling,
 metadata and output handling. Reusing the same pixels can benefit GPU

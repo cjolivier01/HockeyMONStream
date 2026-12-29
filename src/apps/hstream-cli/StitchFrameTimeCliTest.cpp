@@ -256,6 +256,32 @@ int main(int argc, char** argv) {
     fs::remove_all(root);
     return 1;
   }
+  const auto lost = game_root / "lost-maps" / "_hockeymon";
+  fs::create_directories(lost);
+  const std::string saved =
+      "hstream_ui:\n  stitching_calibration:\n    status: complete\n    invalidation_id: saved-owner\n";
+  std::ofstream(lost / "config.yaml") << saved;
+  std::ofstream(lost / "rink_mask_0.png") << "preserve";
+  const auto one_pass = root / "one-pass.yaml";
+  std::ofstream(one_pass) << "application: {stage: 0, complete-configuration: 1}\n"
+                             "hmstitcher: {enable: 1, one-pass-mode: 1}\n";
+  const auto [lost_code, lost_text] = run_and_capture(
+      argv[1],
+      {"--game-id=lost-maps",
+       "--cfg-file=" + one_pass.string(),
+       "--enable-sinks=FAKE",
+       "--benchmark-stitching-only",
+       "-t",
+       "5"},
+      game_root);
+  std::ifstream settings(lost / "config.yaml");
+  const std::string after((std::istreambuf_iterator<char>(settings)), {});
+  if (!lost_code || lost_text.find("requires reusable saved maps") == std::string::npos || after != saved ||
+      !fs::exists(lost / "rink_mask_0.png")) {
+    std::cerr << "FAIL: missing maps must not let the benchmark claim a calibration: " << lost_text << '\n';
+    fs::remove_all(root);
+    return 1;
+  }
   const bool malformed_config_rejected = exits_with_argument_error(
       argv[1], {"--game-id=malformed-config", "--cfg-file=" + pipeline_config.string()}, game_root);
   if (!malformed_config_rejected) {
