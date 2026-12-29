@@ -237,7 +237,8 @@ class Bits {
     for (; count > 0; --count, ++at_) {
       if (at_ / 8 >= bytes_.size())
         throw BadBox{"holds a sequence parameter set that ends early"};
-      value = (value << 1) | ((bytes_[at_ / 8] >> (7 - at_ % 8)) & 1u);
+      // A checked read: what these bytes hold comes from a file.
+      value = (value << 1) | ((bytes_.at(at_ / 8) >> (7 - at_ % 8)) & 1u);
     }
     return value;
   }
