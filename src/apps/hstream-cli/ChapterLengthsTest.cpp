@@ -9,14 +9,18 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <cstdlib>
 #include <deque>
 #include <fstream>
 #include <iostream>
 #include <limits>
 #include <map>
+#include <mutex>
 #include <string>
 #include <thread>
 #include <vector>
@@ -316,6 +320,29 @@ void ByThePathAsked() {
       "A length was not remembered under the path it was asked for");
 }
 
+// One entry a path: what is remembered under a path is the file it last led to, and nothing of the files
+// before it. A file that is again what it was before the last one is read again.
+void OneEntryAPath() {
+  shown.clear();
+  const struct stat first = Regular();
+  struct stat second = Regular();
+  second.st_ino += 1;
+  Reader reader;
+  ChapterLengths lengths(reader.Function(), ShowFile);
+  Show("/game/chapter.mp4", {{first}});
+  lengths.Of("/game/chapter.mp4");
+  Show("/game/chapter.mp4", {{second}});
+  lengths.Of("/game/chapter.mp4");
+  Show("/game/chapter.mp4", {{first}});
+  const ChapterLength back = lengths.Of("/game/chapter.mp4");
+  Check(
+      reader.asked == 3 && Same(back, {25.0, 1002}),
+      "A path that leads again to the file before the last was not read again: more than one entry a path");
+  Check(
+      Same(lengths.Of("/game/chapter.mp4"), back) && reader.asked == 3,
+      "A path that leads again to the file before the last was not remembered as it is now");
+}
+
 // Threads that ask at once: each gets a length the reader gave, and a file is read no more than once a thread.
 void FromSeveralThreads() {
   shown.clear();
@@ -362,6 +389,67 @@ void FromSeveralThreads() {
   lengths.Of("/game/shared.mp4");
   lengths.Of("/game/0/0.mp4");
   Check(asked == settled && lengths.Reads() == static_cast<size_t>(settled), "A file was read again after the threads");
+}
+
+// The lock is not held while the reader reads. Two threads that ask for one chapter at once are both in the
+// reader at once: the first read waits for the second to begin, ten seconds at most, so a lock held across
+// a read fails the row and does not hold the test. And a reader that asks the same lengths for another
+// chapter from inside its read is answered, where a lock held across the read would stand still.
+void NotLockedWhileItReads() {
+  shown.clear();
+  Show("/game/chapter.mp4", {{Regular()}});
+  struct stat other = Regular();
+  other.st_ino += 1;
+  Show("/game/next.mp4", {{other}});
+  {
+    std::mutex gate;
+    std::condition_variable begun;
+    int reading = 0, most = 0;
+    std::atomic<int> asked{0};
+    ChapterLengths lengths(
+        [&](const std::string&) {
+          ++asked;
+          std::unique_lock<std::mutex> held(gate);
+          most = std::max(most, ++reading);
+          begun.notify_all();
+          begun.wait_for(held, std::chrono::seconds(10), [&] { return most >= 2; });
+          --reading;
+          return ChapterLength{25.0, 1000};
+        },
+        ShowFile);
+    std::thread second([&] { lengths.Of("/game/chapter.mp4"); });
+    lengths.Of("/game/chapter.mp4");
+    second.join();
+    Check(
+        most == 2 && asked == 2,
+        "Two threads that asked for one chapter at once were not both reading it: " + std::to_string(most) +
+            " at once in " + std::to_string(asked.load()) + " reads");
+    Check(
+        Same(lengths.Of("/game/chapter.mp4"), {25.0, 1000}) && asked == 2,
+        "What two threads read at once was not remembered");
+  }
+  {
+    int asked = 0;
+    ChapterLengths* same = nullptr;
+    ChapterLength inner{};
+    ChapterLengths lengths(
+        [&](const std::string& path) {
+          ++asked;
+          if (path == "/game/chapter.mp4")
+            inner = same->Of("/game/next.mp4");
+          return ChapterLength{25.0, path == "/game/chapter.mp4" ? size_t{1000} : size_t{2000}};
+        },
+        ShowFile);
+    same = &lengths;
+    const ChapterLength outer = lengths.Of("/game/chapter.mp4");
+    Check(
+        asked == 2 && Same(outer, {25.0, 1000}) && Same(inner, {25.0, 2000}),
+        "A read that asked the same lengths for another chapter was not answered");
+    Check(
+        Same(lengths.Of("/game/next.mp4"), {25.0, 2000}) && Same(lengths.Of("/game/chapter.mp4"), {25.0, 1000}) &&
+            asked == 2,
+        "A read, or what it asked for from inside, was not remembered");
+  }
 }
 
 // The look a ChapterLengths asks for unless it is given another: an open of the file, and the state of what
@@ -556,7 +644,9 @@ int main() {
   NoRegularFile();
   ChangedWhileRead();
   ByThePathAsked();
+  OneEntryAPath();
   FromSeveralThreads();
+  NotLockedWhileItReads();
   const char* given = std::getenv("TEST_TMPDIR");
   if (!given)
     given = std::getenv("TMPDIR");
@@ -573,6 +663,6 @@ int main() {
     std::cerr << failures << " checks failed\n";
     return 1;
   }
-  std::cout << "chapter lengths: 10 cases passed\n";
+  std::cout << "chapter lengths: 12 cases passed\n";
   return 0;
 }

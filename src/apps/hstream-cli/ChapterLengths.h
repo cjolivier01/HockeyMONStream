@@ -27,10 +27,13 @@ struct ChapterLength {
 using FileLook = int (*)(const char* path, struct stat* file);
 
 // The look a ChapterLengths asks for unless it is given another: the file is opened as a reader opens it, and
-// the state is the open file's own. On a network file system an open asks the server, where a stat() of the
-// path may answer from what this host remembers of the file, so the state is as fresh as the reader's own
-// open would find the file. The open is read-only and waits for nothing: a pipe that nobody writes to is
-// opened at once, and a terminal does not become the process's own.
+// the state is the open file's own. On a network file system an open asks the server, as a default mount has
+// it, where a stat() of the path may answer from what this host remembers of the file, so the state is as
+// fresh as the reader's own open would find the file. A mount with `nocto` answers an open from what the host
+// remembers too, the reader's own open like the look's. The open is read-only and waits for nothing: a pipe
+// that nobody writes to is opened at once, and a terminal does not become the process's own. For a path that
+// is no regular file the look is one open more than the reader's own: a pipe's writer that waits for a reader
+// is let through and loses that reader when the look closes, and a device is opened and released once more.
 inline int LookAtOpenedFile(const char* path, struct stat* file) {
   const int descriptor = ::open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOCTTY);
   if (descriptor < 0)
@@ -53,8 +56,12 @@ inline int LookAtOpenedFile(const char* path, struct stat* file) {
 // from a file which was the same after the read as before it. So a chapter that cannot be opened yet, or that
 // is being written, is read again at the next ask.
 //
-// What a look does not tell is not seen: a file rewritten in place, at the same size, within one tick of its
-// file system's clock.
+// What a look does not tell is not seen. A file rewritten in place, at the same size, within one tick of its
+// file system's clock. A store through a shared mapping into a page that is already dirty, which changes
+// neither the size nor a time until the page is written back. And a path that leads to another file for the
+// length of the read alone: the path is followed three times, by the look, by the reader and by the look
+// after it, so a directory or a link on the way that is exchanged for the read and put back gives the other
+// file's length under the looked-at file's identity. None of the three is a recording's life.
 //
 // One lock guards what is remembered. It is not held while the reader reads, so two threads that ask for one
 // chapter at once may both read it. There is one entry a path.
