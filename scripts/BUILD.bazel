@@ -100,6 +100,17 @@ sh_test(
     data = ["jetson_cuda_payload_listing.sh"],
 )
 
+sh_test(
+    name = "jetson_cuda_payload_check_test",
+    size = "small",
+    srcs = ["jetson_cuda_payload_check_test.sh"],
+    args = ["$(location jetson_cuda_payload_check.sh)"],
+    data = [
+        "jetson_cuda_payload_check.sh",
+        "jetson_cuda_payload_listing.sh",
+    ],
+)
+
 py_test(
     name = "workflow_graph_test",
     size = "small",
