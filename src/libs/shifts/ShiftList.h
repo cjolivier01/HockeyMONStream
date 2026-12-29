@@ -120,6 +120,13 @@ struct Clock {
   json::Node input_start_times; // an object as the run's configuration had it, or no node
   std::vector<std::string> first_chapters;
 };
+// A document's `clock` object, which a list and a game's corrections both have: read from its JSON, held to
+// its rules, and written. `ReadClock` keeps the first fault in `fault`, as the reads of `json::Fields` do; a
+// fault of either names the member as `clock.NAME`. `BuildClock` answers an object without members for a
+// clock that says nothing.
+Clock ReadClock(const json::Node& object, absl::Status* fault);
+absl::Status ValidateClock(const Clock& clock);
+json::Node BuildClock(const Clock& clock);
 
 // An archive by its name in the game directory, and what was known of it when the list was made.
 struct ArchiveRecord {

@@ -32,10 +32,18 @@ cc_library(
     visibility = ["//visibility:public"],
 )
 
+# The documents: a shift list, and a game's corrections of it.
 cc_library(
     name = "documents",
-    srcs = ["ShiftList.cpp"],
-    hdrs = ["ShiftList.h"],
+    srcs = [
+        "ShiftCorrections.cpp",
+        "ShiftList.cpp",
+    ],
+    hdrs = [
+        "ShiftCorrections.h",
+        "ShiftGrammar.h",
+        "ShiftList.h",
+    ],
     include_prefix = INCLUDE_PREFIX,
     visibility = ["//visibility:public"],
     deps = [
@@ -89,6 +97,17 @@ cc_test(
         "//src/libs/common:game_storage",
         "//src/libs/recording",
         "@yaml-cpp",
+    ],
+)
+
+cc_test(
+    name = "shift_corrections_test",
+    size = "small",
+    srcs = ["ShiftCorrectionsTest.cpp"],
+    deps = [
+        ":documents",
+        ":json",
+        ":storage",
     ],
 )
 

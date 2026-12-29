@@ -12,6 +12,7 @@
 
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
+#include "hstream/src/libs/shifts/ShiftCorrections.h"
 #include "hstream/src/libs/shifts/ShiftList.h"
 
 // Where a game keeps its shift documents and how they get there: the names under `_hockeymon/shifts/`, the
@@ -73,12 +74,28 @@ class ShiftLock {
   // written under this lock, so it is what a process that died left.
   absl::Status Save(const std::string& file_name, std::string_view bytes);
 
+  // `work/` of the shift directory, where everything is written before it gets its name: made where it is
+  // not there and emptied, directories and what they hold included, since what stands in it was written
+  // under this lock by a process that died. The descriptor is the caller's to close.
+  absl::StatusOr<int> OpenWork();
+
  private:
   ShiftLock(int directory, int lock, std::string place)
       : directory_(directory), lock_(lock), place_(std::move(place)) {}
   int directory_, lock_;
   std::string place_;
 };
+
+// A game's corrections: GAME/_hockeymon/shifts/corrections.json. `LoadCorrections` reads the file.
+std::filesystem::path CorrectionsPath(const std::filesystem::path& game);
+// Saves a game's corrections under the rule of a competing save. `loaded` is what the edit began from and
+// `edited` its tree with the edit applied. Under the lock the file is read again: Aborted, and nothing
+// written, where it is no longer what was loaded. The save gives the document its next revision.
+absl::Status SaveCorrections(
+    ShiftLock* lock,
+    const std::filesystem::path& game,
+    const LoadedCorrections& loaded,
+    const json::Node& edited);
 
 // Whether a command may write into the game now. It takes no claim of its own; it looks, once, before its
 // first write. Aborted where an operation owns the game, with the owner's record, and where the game's
