@@ -1,0 +1,191 @@
+"""The calibration's cases on a stand-in program: no GPU, no recording and no tool.
+
+AmdCalibrationCases.py is what says, on real hardware, that a launch calibrates a game that is new, pending or
+stale, and what it leaves there: for the AMD launcher, and for the one application in its own role. This holds
+the cases themselves: to a program that calibrates and plays as each of the two does
+(AmdCalibrationStandIn.py), which every case has to accept in both roles, and to the same program doing one
+thing wrong, which the case named beside each fault has to refuse, for the reason named.
+"""
+
+import contextlib
+import importlib.util
+import io
+import json
+import os
+from pathlib import Path
+import shlex
+import sys
+import tempfile
+
+START = "60"
+
+
+def cases():
+    here = str(Path(__file__).parent)
+    if here not in sys.path:
+        sys.path.insert(0, here)
+    spec = importlib.util.spec_from_file_location(
+        "calibration_cases", Path(__file__).with_name("AmdCalibrationCases.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def program(directory, name, answers, application, fault=None):
+    """A launcher for the stand-in in one role, with one fault or none."""
+    told = dict(application=application, fault=fault, pace=0.01, answers=answers)
+    path = directory / name
+    path.write_text("#!/bin/sh\nCALIBRATION_STAND_IN={} exec {} -B {} \"$@\"\n".format(
+        shlex.quote(json.dumps(told)), shlex.quote(sys.executable),
+        shlex.quote(str(Path(__file__).with_name("AmdCalibrationStandIn.py")))))
+    path.chmod(0o755)
+    return str(path)
+
+
+def main():
+    module = cases()
+    failures = []
+
+    def expect(condition, what):
+        if not condition:
+            failures.append(what)
+            print("FAILED: " + what, flush=True)
+
+    with tempfile.TemporaryDirectory(prefix="calibration-case-") as scratch:
+        scratch = Path(scratch)
+        # A game as far as the cases read it: the settings' list of the two cameras' recordings, and the
+        # recordings, which hold nothing.
+        source = scratch / "games" / "twin"
+        (source / "_hockeymon").mkdir(parents=True)
+        (source / "_hockeymon" / "config.yaml").write_text("game:\n  videos:\n    left: [a.mp4]\n    right: [b.mp4]\n")
+        for name in ("a.mp4", "b.mp4"):
+            (source / name).write_bytes(b"")
+        snapshot = scratch / "user-config.yaml"
+        snapshot.write_text('schema: 1\nsource_path: ""\nvalues: {}\n')
+        # What the launcher's own restart check reads beside the game: the detector's file it holds open, and
+        # an `ffmpeg` that gives it another mask.
+        configs = scratch / "configs"
+        configs.mkdir()
+        (configs / "config_infer_yolov8_hockey.yaml").write_text("property:\n  interval: 0\n")
+        tools = scratch / "tools"
+        tools.mkdir()
+        ffmpeg = tools / "ffmpeg"
+        ffmpeg.write_text('#!/bin/sh\nfor last; do :; done\ntr "a-z" "A-Z" < "$4" > "$last"\n')
+        ffmpeg.chmod(0o755)
+        os.environ["HM_CONFIG_ROOT"] = str(configs)
+        os.environ["PATH"] = str(tools) + os.pathsep + os.environ.get("PATH", "")
+        for name in ("HSTREAM_AMD_TEST_MODEL_CACHE", "HSTREAM_AMD_TEST_LOGS"):
+            os.environ.pop(name, None)
+        programs = scratch / "programs"
+        programs.mkdir()
+        count = [0]
+
+        def play(case, application, fault=None):
+            count[0] += 1
+            role = "one" if application else "launcher"
+            # What the stand-in reads of the role's answers: what it does with a stale game and with a pending
+            # calibration's owner. Its records are its role's.
+            answers = {key: module.ANSWERS[role][key] for key in ("stale", "pending_owner")}
+            cli = program(programs, "%s-%s-%d" % (role, fault or "plays", count[0]), answers, application, fault)
+            context = module.Context(cli, application, source, START, scratch / ("run-%d" % count[0]),
+                                     str(snapshot), patience=60)
+            with contextlib.redirect_stdout(io.StringIO()):
+                module.play_case(context, case)
+
+        def accepted(case, application, what, fault=None):
+            try:
+                play(case, application, fault)
+            except AssertionError as refused:
+                expect(False, "%s: %s is accepted: %s" % (what, case, str(refused)[:900]))
+
+        def refused(fault, case, application, *named):
+            role = "the one application" if application else "the launcher"
+            try:
+                play(case, application, fault)
+            except AssertionError as error:
+                said = str(error)
+                expect(all(word in said for word in named),
+                       "%s in %s's role: %s refuses it for %s: %s" % (fault, role, case, named, said[:600]))
+            else:
+                expect(False, "%s in %s's role: %s refuses it" % (fault, role, case))
+
+        # A program that calibrates and plays as each of the two does is accepted by every case that has the
+        # program's answers. One has not: what the application says of a game edited while its playback
+        # restarts is not written yet, and the case says so for that role.
+        unwritten = [("restart_edit", True)]
+        for case in module.CASES:
+            accepted(case, False, "the launcher's role")
+            if (case, True) not in unwritten:
+                accepted(case, True, "the one application's role")
+        refused(None, "restart_edit", True, "not played by this program yet")
+        expect(len(module.CASES) == 16, "sixteen cases")
+
+        for fault, case, application, named in (
+                # What every launch is held to.
+                ("claim_left", "fresh", False, ("claimed",)),
+                ("claim_left", "stopped", True, ("claimed",)),
+                ("leaves_a_process", "fresh", True, ("a process is left",)),
+                ("miopen_error", "mask_only", False, ("MIOpen could not keep its kernels",)),
+                ("status", "fresh", False, ("the status", "3")),
+                ("status", "retimed", True, ("the status", "3")),
+                # A launch that calibrates and plays.
+                ("fewer_pairs", "fresh", False, ("the pairs",)),
+                ("restart_twice", "fresh", True, ("the restart's records",)),
+                ("restart_twice", "restart", False, ("the restart's records",)),
+                ("pass_says_pairs", "fresh", True, ("a pair was reported before the calibration was complete",)),
+                ("pass_says_pairs", "kept", True, ("a pair was reported before the calibration was complete",)),
+                # A program that says the other program's records of the restart is held to its own.
+                ("others_restart", "fresh", False, ("the restart's records",)),
+                ("others_restart", "mask_only", True, ("the restart's records",)),
+                ("missing_stage", "fresh", False, ("the stages",)),
+                ("missing_stage", "forced", True, ("the stages",)),
+                ("left_pending", "pending", False, ("the saved state",)),
+                ("archive_written", "fresh", False, ("an archive was written",)),
+                ("tracks_in_panorama", "with_mask", True, ("the track observations",)),
+                # What a calibration keeps and what it replaces.
+                ("maps_kept", "pending", False, ("the maps were not made again",)),
+                ("maps_kept", "forced", True, ("the maps were not made again",)),
+                ("maps_kept", "desk_pending", False, ("the maps were not made again",)),
+                ("seam_missing", "missing_file", True, ("the seam is still missing",)),
+                ("mask_replaces_maps", "mask_only", False, ("the launch replaced the maps",)),
+                ("mask_replaces_maps", "retimed", True, ("the launch replaced the maps",)),
+                ("mask_solves", "mask_only", True, ("the stages of a mask alone",)),
+                ("owner_replaced", "mask_only", False, ("invalidation_id",)),
+                ("retime_ignored", "retimed", False, ("-00:00:01",)),
+                ("forced_keeps", "forced", False, ("the owner was kept",)),
+                ("reference_ignored", "reference", True, ("the reference",)),
+                # The owner a launch names.
+                ("wrong_owner_plays", "owner", False, ("another owner",)),
+                ("wrong_owner_writes", "owner", True, ("a launch of another owner changed the game",)),
+                # A stop.
+                ("stop_status", "stopped", False, ("the status", "0")),
+                ("failed_on_stop", "stopped", True, ("a failed record",)),
+                ("failed_on_stop", "owner_stopped", False, ("a failed record",)),
+                ("no_cancel_word", "owner_stopped", True, ("the stop is not said",)),
+                # A stale game is each program's own answer: the other program's is refused.
+                ("stale_other", "stale", False, ("stale",)),
+                ("stale_other", "stale", True, ("stale",)),
+                # The playback's restart reads the game again.
+                ("edit_unseen", "restart_edit", False, ())):
+            refused(fault, case, application, *named)
+
+        # A fault leaves the cases it has no part in alone: the refusals above are the fault's.
+        accepted("fresh", False, "a mask that solves, in a launch that solves", "mask_solves")
+        accepted("mask_only", True, "a forced launch that keeps its owner, in a launch that is not forced",
+                 "forced_keeps")
+        accepted("stopped", False, "a reference that is ignored, in a launch that is stopped", "reference_ignored")
+        # A case that is none.
+        for none in ("calibrated", "none"):
+            try:
+                play(none, False)
+            except AssertionError as error:
+                expect("no such case" in str(error), "%s: refused as no case: %s" % (none, error))
+            else:
+                expect(False, "%s: refused as no case" % none)
+
+    print("%d cases played, %d failed expectations" % (count[0], len(failures)))
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

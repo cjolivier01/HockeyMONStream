@@ -3420,3 +3420,39 @@ cc_test(
         "//src/libs/program:va_stereo_source_element",
     ],
 )
+
+# The calibration's cases (AmdCalibrationCases.py) by the AMD launcher, each on a game of its own that holds
+# the two cameras and nothing else: a game that is new, pending, stale or short of a file; a mask alone and
+# a mask of another time; a calibration stopped by an interrupt and by its owner; a first-frame mask, at
+# the recording's start and after it; a game edited while its playback restarts; a forced calibration, a
+# reference by the line, the owner a launch names, the panorama with its mask, and the desktop's two
+# variables. A case can be named alone.
+py_test(
+    name = "amd_calibration_cases_test",
+    srcs = ["AmdCalibrationCases.py", "AmdOnePassCalibrationTest.py", "AmdProgramLifecycleTest.py"],
+    main = "AmdCalibrationCases.py",
+    imports = ["."],
+    args = ["$(location :hstream-cli)", "$(location //scripts:reference_run_user_config.yaml)"],
+    data = [":hstream-cli", "//scripts:reference_run_user_config.yaml"],
+    env_inherit = ["HOME", "HM_CONFIG_ROOT", "HM_GAME_DIR", "LD_LIBRARY_PATH", "GST_PLUGIN_PATH_1_0",
+                   "HSTREAM_AMD_TEST_GAME_ID", "HSTREAM_AMD_TEST_START_SECONDS", "HSTREAM_AMD_TEST_MODEL_CACHE",
+                   "HSTREAM_AMD_TEST_LOGS", "MIOPEN_CUSTOM_CACHE_DIR"],
+    tags = ["manual", "local", "gpu", "amd-only"],
+    timeout = "long",
+    target_compatible_with = AMD_ONLY,
+)
+
+# Those cases themselves, played against a stand-in program that calibrates and plays as each of the two
+# programs does, and against the same program doing one thing wrong: no GPU, no recording and no backend.
+py_test(
+    name = "amd_calibration_case_test",
+    srcs = [
+        "AmdCalibrationCaseTest.py",
+        "AmdCalibrationCases.py",
+        "AmdCalibrationStandIn.py",
+        "AmdOnePassCalibrationTest.py",
+        "AmdProgramLifecycleTest.py",
+    ],
+    main = "AmdCalibrationCaseTest.py",
+    imports = ["."],
+)
