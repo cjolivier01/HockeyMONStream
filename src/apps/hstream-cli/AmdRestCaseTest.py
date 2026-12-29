@@ -278,6 +278,13 @@ def main(arguments):
                 ("replay_no_record", "replay_detections", both, ("the replay's record",)),
                 ("no_tracks", "replay_detections", both, ("replay_detections",)),
                 ("one_more", "replay_tracks", both, ("replay_tracks",)),
+                # A seek sent into a replay that records nothing: each program's own refusal, nothing more said
+                # of a seek, and the counts of the replay that was sent none.
+                ("seek_answered_ok", "replay_tracks", both, ("what the run says of the seek",)),
+                ("seek_of_the_other_role", "replay_tracks", both, ("what the run says of the seek",)),
+                ("seek_unanswered", "replay_tracks", both, ("what the run says of the seek",)),
+                ("seek_says_more", "replay_tracks", both, ("what the run says of the seek",)),
+                ("seek_other_counts", "replay_tracks", both, ("the last record's counts",)),
                 # A planned camera: the launcher refuses, the application plans.
                 ("launcher_plans", "look_ahead", (False,), ("the admission's refusal",)),
                 ("refusal_status", "look_ahead", (False,), ("the admission's refusal",)),

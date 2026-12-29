@@ -32,6 +32,15 @@ int main() {
       auto result = parse(extra);
       Check(result.ok() && result->limit == 2000000000 && !result->start, "Duration forms differ");
     }
+    std::vector<std::string> repeat{
+        "hstream-cli-one", "-g", "game", "--enable-sinks=FAKE", "--benchmark-stitching-only", "-t", "5"};
+    Check(!hm::program::ParseAmdPipelineOptions(repeat).ok(), "The launcher has no batch repeater");
+    const auto shared = hm::program::ParseAmdPipelineOptions(repeat, false, true);
+    Check(
+        shared.ok() && shared->calibration_only,
+        "The shared graph must admit the stitching benchmark as stitched playback");
+    repeat.push_back("--clean");
+    Check(!hm::program::ParseAmdPipelineOptions(repeat, false, true).ok(), "A benchmark cannot clean a game");
     auto benchmark = parse({"--benchmark-detection", "-t", "5"});
     Check(
         benchmark.ok() && benchmark->benchmark_detection && !benchmark->benchmark_stitching,

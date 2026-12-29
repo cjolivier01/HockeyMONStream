@@ -6,8 +6,10 @@
 // down with no end. A stand-in reads the element its branch ends in as an output of the AMD launcher's does,
 // on a thread of its own. The render sink's branch, which is Program's preview, and a sink that discards
 // beside it (unit 28): what they are made of, that the preview's output is one of the bin's, and the words
-// of an error that is the preview's. No device is needed.
-// docs/gpu-backend-one-application-plan.md, units 26 and 28.
+// of an error that is the preview's. A seek across the bin (unit 29): the outputs' beginning, every branch's
+// count from nought once the flush is over, the first picture of the new place, and no opening in between.
+// No device is needed.
+// docs/gpu-backend-one-application-plan.md, units 26, 28 and 29.
 #include <gst/app/gstappsrc.h>
 #include <gst/gst.h>
 #include <sys/resource.h>
@@ -33,8 +35,11 @@
 namespace {
 using hm::application::amd::ArchiveOutput;
 using hm::application::amd::ArchivePictureTaken;
+using hm::application::amd::ArchiveSinksEndSeen;
 using hm::application::amd::ArchiveSinksOutputs;
+using hm::application::amd::ArchiveSinksSeekFlushed;
 using hm::application::amd::ArchiveSinksTakeStitchedCanvas;
+using hm::application::amd::BeginArchiveSinksSeek;
 using hm::application::amd::MakeArchiveSinks;
 using hm::application::amd::PauseArchiveSinks;
 
@@ -155,6 +160,13 @@ struct Controls {
   // Set by the test: run once, when the output is first asked to pause, on the thread that pauses the
   // process and before the output answers.
   std::function<void()> at_pause;
+  // Set by the test: what the output answers where a seek begins, and at the first picture of the place a
+  // seek came to.
+  absl::Status seek_answer, first_answer;
+  // Read by the test: the numbers of the seeks the output was asked to begin, and how many pictures it had
+  // taken each time it was told of a new place's first picture.
+  std::vector<uint32_t> seeks;
+  std::vector<uint64_t> taken_at_first;
   // Read by the test.
   uint64_t taken = 0;
   int finishes = 0, cancels = 0, pauses = 0, resumes = 0;
@@ -241,6 +253,19 @@ class StandIn : public ArchiveOutput {
     controls_->changed.notify_all();
     return true;
   }
+  // The pictures it takes from here on are counted from 0 again, as an output of the launcher's counts
+  // them behind a seek.
+  absl::Status BeginSeek(uint32_t sequence) override {
+    std::lock_guard<std::mutex> lock(controls_->mutex);
+    controls_->seeks.push_back(sequence);
+    again_ = true;
+    return controls_->seek_answer;
+  }
+  absl::Status AtFirstPicture() override {
+    std::lock_guard<std::mutex> lock(controls_->mutex);
+    controls_->taken_at_first.push_back(controls_->taken);
+    return controls_->first_answer;
+  }
 
  private:
   void Stop() {
@@ -289,6 +314,8 @@ class StandIn : public ArchiveOutput {
             lock, [this] { return cancelled_ || (!controls_->hold_pictures && !controls_->paused); });
         if (cancelled_)
           break;
+        if (std::exchange(again_, false))
+          sequence = 0;
       }
       taken_(sequence++, timestamp);
       controls_->Set([&] {
@@ -305,6 +332,8 @@ class StandIn : public ArchiveOutput {
   const ArchivePictureTaken taken_;
   // With the controls' mutex. The stream's end has been read: the output ends, and has nothing to pause.
   bool cancelled_ = false, end_read_ = false;
+  // With the controls' mutex. A seek began: the next picture is counted as the first.
+  bool again_ = false;
   std::thread reader_;
 };
 
@@ -402,9 +431,14 @@ struct Graph {
   // What a test does while an error is posted, on the thread that posts it, as an application's
   // synchronous handler runs there.
   std::function<void()> while_an_error_is_posted;
+  // Set by the test: the next Program picture is the first of the place a seek came to. Asked for every
+  // Program picture: how often.
+  std::atomic<bool> first_of_a_place{false};
+  std::atomic<int> first_asked{0};
 
-  // `callbacks`: whether the bin is told where to say a pair and the end. `panorama_caps`: whether the
-  // panorama's stand-in source says what its pictures are.
+  // `callbacks`: whether the bin is told where to say a pair and the end, and whom to ask whether a
+  // picture is the first of the place a seek came to. `panorama_caps`: whether the panorama's stand-in
+  // source says what its pictures are.
   explicit Graph(std::initializer_list<guint> enabled, bool callbacks = true, bool panorama_caps = true)
       : sinks(Sinks(enabled)) {
     for (const guint place : enabled)
@@ -488,6 +522,10 @@ struct Graph {
       return gst_bin_new(name);
     };
     if (callbacks) {
+      outputs.first_of_a_place = [this] {
+        ++first_asked;
+        return first_of_a_place.exchange(false);
+      };
       outputs.pair_out = [asked = asked](uint64_t sequence, GstClockTime timestamp) {
         std::lock_guard<std::mutex> lock(asked->mutex);
         asked->pairs.emplace_back(sequence, timestamp);
@@ -1459,6 +1497,360 @@ void TestAPreview() {
 
 // An end that is no branch's, and a branch's end said again: the bin finishes an output once, for the end
 // of its own branch, and no end said again goes on to the pipeline.
+// A seek across the bin (BeginArchiveSinksSeek, ArchiveSinksSeekFlushed; unit 29): the open outputs begin
+// it under its number; once its flush is over every branch counts from nought, the branch that discards
+// among them, so the pairs that are out are numbered from 0 again; the first picture of the new place is
+// said to the outputs before it goes on; no output opens between the seek's beginning and the end of its
+// flush; and what an output that cannot begin a seek, or cannot take the new place up, comes to.
+void TestASeek() {
+  const auto pairs = [](Graph& graph) {
+    std::lock_guard<std::mutex> lock(graph.asked->mutex);
+    std::vector<uint64_t> numbers;
+    for (const auto& pair : graph.asked->pairs)
+      numbers.push_back(pair.first);
+    return numbers;
+  };
+  const auto seeks = [](Graph& graph, guint place) {
+    return graph.At(place).Get<std::vector<uint32_t>>([&] { return graph.At(place).seeks; });
+  };
+  const auto firsts = [](Graph& graph, guint place) {
+    return graph.At(place).Get<std::vector<uint64_t>>([&] { return graph.At(place).taken_at_first; });
+  };
+  {
+    // An element that is none of these sinks, and none at all.
+    GstElement* other = gst_element_factory_make("fakesink", nullptr);
+    Expect(
+        BeginArchiveSinksSeek(other, 3).ok() && BeginArchiveSinksSeek(nullptr, 3).ok(),
+        "an element that is no archive sinks has nothing to begin");
+    ArchiveSinksSeekFlushed(other);
+    ArchiveSinksSeekFlushed(nullptr);
+    gst_object_unref(gst_object_ref_sink(other));
+  }
+  {
+    // A preview beside a sink that discards: three pairs, a seek, two pairs of the new place.
+    Graph graph({0, kPreview});
+    if (!graph.made.ok() || !graph.Play())
+      return;
+    for (unsigned picture = 0; picture < 3; ++picture)
+      graph.Push(graph.program, picture * kFrame);
+    Expect(Until([&] { return graph.asked->Pairs() == 3; }), "three pairs are out before the seek");
+    Expect(graph.first_asked >= 3, "every Program picture asks whether it is the first of a new place");
+    Expect(firsts(graph, kPreview).empty(), "no output is told of a first picture in a run that has not sought");
+    Expect(BeginArchiveSinksSeek(graph.bin->bin, 41).ok(), "the seek begins at the bin");
+    Expect(
+        seeks(graph, kPreview) == std::vector<uint32_t>{41},
+        "the preview's output begins the seek under its number, once");
+    ArchiveSinksSeekFlushed(graph.bin->bin);
+    graph.first_of_a_place = true;
+    for (unsigned picture = 0; picture < 2; ++picture)
+      graph.Push(graph.program, (10 + picture) * kFrame);
+    Expect(Until([&] { return graph.asked->Pairs() == 5; }), "the new place's two pairs are out");
+    Expect(
+        pairs(graph) == (std::vector<uint64_t>{0, 1, 2, 0, 1}),
+        "the pairs of the new place are numbered from 0 again: every branch counts from nought, the one that "
+        "discards among them");
+    Expect(
+        firsts(graph, kPreview) == std::vector<uint64_t>{3},
+        "the output is told of the new place's first picture once, before it has taken that picture");
+    // A second seek: the same again.
+    Expect(BeginArchiveSinksSeek(graph.bin->bin, 42).ok(), "the second seek begins");
+    ArchiveSinksSeekFlushed(graph.bin->bin);
+    graph.first_of_a_place = true;
+    graph.Push(graph.program, 20 * kFrame);
+    Expect(Until([&] { return graph.asked->Pairs() == 6; }), "the third place's pair is out");
+    Expect(pairs(graph).back() == 0, "numbered from 0 again");
+    Expect(seeks(graph, kPreview) == (std::vector<uint32_t>{41, 42}), "the output began both seeks");
+    Expect(firsts(graph, kPreview) == (std::vector<uint64_t>{3, 5}), "and was told of both first pictures");
+    Expect(graph.Errors().empty(), "no error was said");
+
+    // An output that cannot begin a seek: the bin answers in its name, and says nothing on the bus.
+    graph.At(kPreview).Set([&] { graph.At(kPreview).seek_answer = absl::DeadlineExceededError("the window"); });
+    const absl::Status stuck = BeginArchiveSinksSeek(graph.bin->bin, 43);
+    Expect(
+        absl::IsDeadlineExceeded(stuck) && stuck.message() == "Program's preview could not begin a seek: the window",
+        "an output that cannot begin a seek: " + stuck.ToString());
+    Expect(graph.Errors().empty(), "which is the caller's to say: the bin posts nothing");
+    graph.At(kPreview).Set([&] { graph.At(kPreview).seek_answer = absl::OkStatus(); });
+    ArchiveSinksSeekFlushed(graph.bin->bin);
+
+    // An output that cannot take the new place up has failed the run: an error of the bin, once, on the
+    // thread that brings the picture.
+    Expect(BeginArchiveSinksSeek(graph.bin->bin, 44).ok(), "one more seek");
+    ArchiveSinksSeekFlushed(graph.bin->bin);
+    graph.At(kPreview).Set(
+        [&] { graph.At(kPreview).first_answer = absl::FailedPreconditionError("the first pair there is not known"); });
+    graph.first_of_a_place = true;
+    graph.Push(graph.program, 30 * kFrame);
+    Expect(Until([&] { return graph.Errors().size() == 1; }), "an error is said");
+    Expect(
+        graph.Errors() ==
+            std::vector<std::string>{"sink_bin: Program's preview could not take up the place a "
+                                     "seek came to: the first pair there is not known"},
+        "in the bin's name, with whose output it is and why");
+    Expect(
+        !graph.ErrorThreads().empty() && graph.ErrorThreads().front() != g_thread_self(),
+        "on the thread that brings the picture");
+
+    // The bin has failed, and its run is ending on that error: a seek that still comes asks no output to
+    // begin it, and the picture that comes as a place's first is said to none. The error stays the one.
+    Expect(BeginArchiveSinksSeek(graph.bin->bin, 45).ok(), "a seek at a bin that has failed has nothing to begin");
+    Expect(
+        seeks(graph, kPreview) == (std::vector<uint32_t>{41, 42, 43, 44}),
+        "and asks no output: the output began the four before the failure");
+    ArchiveSinksSeekFlushed(graph.bin->bin);
+    const std::vector<uint64_t> told = firsts(graph, kPreview);
+    const int asked = graph.first_asked;
+    graph.first_of_a_place = true;
+    graph.Push(graph.program, 31 * kFrame);
+    Expect(Until([&] { return graph.first_asked > asked; }), "the next picture asks whether it is a place's first");
+    g_usleep(100 * G_TIME_SPAN_MILLISECOND);
+    Expect(firsts(graph, kPreview) == told, "no output is told of a first picture at a bin that has failed");
+    Expect(graph.Errors().size() == 1, "and no error is said again");
+  }
+  {
+    // Two outputs, a preview and an archive beside it. Both are asked to begin a seek, in the branches'
+    // order, whatever the first answers, and the answer is the first refusal, in that output's name. The
+    // same for the new place's first picture: both are told, and the bin's error names the first.
+    Graph graph({kPreview, kProgram});
+    if (!graph.made.ok() || !graph.Play())
+      return;
+    graph.Push(graph.program, 0);
+    Expect(Until([&] { return graph.asked->Pairs() == 1; }), "a pair is out of both outputs");
+    graph.At(kPreview).Set([&] { graph.At(kPreview).seek_answer = absl::DeadlineExceededError("the window"); });
+    graph.At(kProgram).Set([&] { graph.At(kProgram).seek_answer = absl::AbortedError("its file"); });
+    const absl::Status both = BeginArchiveSinksSeek(graph.bin->bin, 101);
+    Expect(
+        absl::IsDeadlineExceeded(both) && both.message() == "Program's preview could not begin a seek: the window",
+        "two outputs that cannot begin a seek: the first refusal is the answer: " + both.ToString());
+    Expect(
+        seeks(graph, kPreview) == std::vector<uint32_t>{101} && seeks(graph, kProgram) == std::vector<uint32_t>{101},
+        "and both were asked");
+    ArchiveSinksSeekFlushed(graph.bin->bin);
+    graph.At(kProgram).Set([&] { graph.At(kProgram).seek_answer = absl::OkStatus(); });
+    const absl::Status first = BeginArchiveSinksSeek(graph.bin->bin, 102);
+    Expect(
+        absl::IsDeadlineExceeded(first) && first.message() == "Program's preview could not begin a seek: the window",
+        "an output that begins the seek behind one that cannot does not make the answer good: " + first.ToString());
+    ArchiveSinksSeekFlushed(graph.bin->bin);
+    graph.At(kPreview).Set([&] { graph.At(kPreview).seek_answer = absl::OkStatus(); });
+    graph.At(kProgram).Set([&] { graph.At(kProgram).seek_answer = absl::AbortedError("its file"); });
+    const absl::Status second = BeginArchiveSinksSeek(graph.bin->bin, 103);
+    Expect(
+        absl::IsAborted(second) && second.message() == "An archive's output could not begin a seek: its file",
+        "the second output's refusal behind a first that began: " + second.ToString());
+    Expect(
+        seeks(graph, kPreview) == (std::vector<uint32_t>{101, 102, 103}) &&
+            seeks(graph, kProgram) == (std::vector<uint32_t>{101, 102, 103}),
+        "each seek asked both outputs");
+    Expect(graph.Errors().empty(), "and the bin posted nothing: the answers are the caller's to say");
+    graph.At(kProgram).Set([&] { graph.At(kProgram).seek_answer = absl::OkStatus(); });
+    ArchiveSinksSeekFlushed(graph.bin->bin);
+    graph.At(kPreview).Set(
+        [&] { graph.At(kPreview).first_answer = absl::FailedPreconditionError("no pair of the window's"); });
+    graph.At(kProgram).Set(
+        [&] { graph.At(kProgram).first_answer = absl::FailedPreconditionError("no pair of the file's"); });
+    graph.first_of_a_place = true;
+    graph.Push(graph.program, 10 * kFrame);
+    Expect(
+        Until([&] { return graph.Errors().size() == 1; }), "two outputs that cannot take the new place up: an error");
+    Expect(
+        graph.Errors() ==
+            std::vector<std::string>{"sink_bin: Program's preview could not take up the place a "
+                                     "seek came to: no pair of the window's"},
+        "in the first output's name, once: " + (graph.Errors().empty() ? std::string("none") : graph.Errors().front()));
+    Expect(
+        firsts(graph, kPreview).size() == 1 && firsts(graph, kProgram).size() == 1,
+        "and both outputs were told of the picture");
+  }
+  {
+    // A seek before the first picture: nothing is open to begin it, and a picture that comes before its
+    // flush is over opens nothing: it is the old place's, and the flush takes it back. The first picture
+    // behind the flush opens the outputs.
+    Graph graph({0, kPreview});
+    if (!graph.made.ok() || !graph.Play())
+      return;
+    Expect(graph.Started("sink"), "the stream has started");
+    Expect(BeginArchiveSinksSeek(graph.bin->bin, 51).ok(), "a seek with no output open begins");
+    // The picture is through the bin's pad when the push returns: the bin's own queue takes it from there.
+    GstFlowReturn flow = graph.PushPictureNow(graph.program, 0);
+    Expect(flow == GST_FLOW_OK, std::string("a picture of the old place comes: ") + gst_flow_get_name(flow));
+    Expect(graph.ProgramAsked() == 0, "a picture between a seek's beginning and the end of its flush opens no output");
+    GstEvent* start = gst_event_new_flush_start();
+    gst_event_set_seqnum(start, 51);
+    Expect(graph.PushNow(graph.program, start), "the flush begins, and takes the picture back");
+    GstEvent* stop = gst_event_new_flush_stop(TRUE);
+    gst_event_set_seqnum(stop, 51);
+    Expect(graph.PushNow(graph.program, stop), "the flush ends");
+    Expect(graph.ProgramAsked() == 0, "no output was opened meanwhile");
+    ArchiveSinksSeekFlushed(graph.bin->bin);
+    flow = graph.PushPictureNow(graph.program, 5 * kFrame);
+    Expect(flow == GST_FLOW_OK, std::string("the first picture behind the flush goes on: ") + gst_flow_get_name(flow));
+    Expect(graph.ProgramAsked() == 1, "and opens the preview's output");
+    Expect(Until([&] { return graph.asked->Pairs() == 1; }), "its pair is out");
+    Expect(pairs(graph) == std::vector<uint64_t>{0} && seeks(graph, kPreview).empty(), "as a run's first pair");
+    Expect(graph.Errors().empty(), "no error was said");
+  }
+  {
+    // A seek that begins while an output is being opened waits for the opening, and the output begins the
+    // seek once it stands.
+    Graph graph({kPreview});
+    if (!graph.made.ok() || !graph.Play())
+      return;
+    graph.Hold(kPreview);
+    graph.Push(graph.program, 0);
+    Expect(Until([&] { return graph.ProgramAsked() == 1; }), "the output is being opened");
+    std::atomic<bool> begun{false};
+    absl::Status began;
+    std::thread seek([&] {
+      began = BeginArchiveSinksSeek(graph.bin->bin, 61);
+      begun = true;
+    });
+    g_usleep(300 * G_TIME_SPAN_MILLISECOND);
+    Expect(!begun, "a seek waits for an opening that is under way");
+    graph.LetGo();
+    seek.join();
+    Expect(began.ok() && seeks(graph, kPreview) == std::vector<uint32_t>{61}, "and the output that opened begins it");
+  }
+  {
+    // A bin that has gone down has nothing to begin.
+    Graph graph({kPreview});
+    if (!graph.made.ok() || !graph.Play())
+      return;
+    graph.Push(graph.program, 0);
+    Expect(Until([&] { return graph.asked->Pairs() == 1; }), "a pair is out");
+    gst_element_set_state(graph.pipeline, GST_STATE_NULL);
+    Expect(BeginArchiveSinksSeek(graph.bin->bin, 71).ok(), "a seek at a bin that has gone down");
+    Expect(seeks(graph, kPreview).empty(), "asks no output");
+    ArchiveSinksSeekFlushed(graph.bin->bin);
+  }
+  const auto finishes = [](Graph& graph, guint place) {
+    return graph.At(place).Get<int>([&] { return graph.At(place).finishes; });
+  };
+  {
+    // A seek and the stream's end. The application takes a seek for as long as its pipeline plays, and the
+    // source ends its stream by itself: the old place's end can come to a branch behind the seek's
+    // beginning. Each branch's end is said here as the branch's own bin says it. Until the seek's flush is
+    // over it is the old place's: it finishes no output, ends no branch, is not said out and goes no
+    // further. The branches then play the new place as any other: its first picture is said to the
+    // preview's output, the next seek asks that output, and the stream's end there finishes it, once.
+    Graph graph({0, kPreview});
+    if (!graph.made.ok() || !graph.Play())
+      return;
+    graph.Push(graph.program, 0);
+    Expect(Until([&] { return graph.asked->Pairs() == 1; }), "a pair is out before the seek");
+    Expect(!ArchiveSinksEndSeen(graph.bin->bin), "the stream's end has reached no branch of a run that plays");
+    Expect(BeginArchiveSinksSeek(graph.bin->bin, 81).ok(), "a seek begins");
+    for (const guint place : {kPreview, guint{0}}) {
+      const HeldEnd old(graph.bin->sub_bins[place].bin);
+      Expect(
+          gst_element_post_message(graph.bin->sub_bins[place].bin, old.Give()),
+          "a branch says the old place's end behind the seek's beginning");
+      Expect(old.References() == 1, "it is dropped, and nobody keeps it: " + std::to_string(old.References()));
+    }
+    Expect(!graph.Ended(200), "an end said before a seek's flush is over is no end to the pipeline");
+    Expect(
+        finishes(graph, kPreview) == 0 && graph.asked->Ends() == 0 && graph.Errors().empty(),
+        "it finishes no output and is not said out");
+    Expect(!ArchiveSinksEndSeen(graph.bin->bin), "and has reached no branch: it was the old place's");
+    ArchiveSinksSeekFlushed(graph.bin->bin);
+    graph.first_of_a_place = true;
+    graph.Push(graph.program, 10 * kFrame);
+    Expect(Until([&] { return graph.asked->Pairs() == 2; }), "the new place's pair is out");
+    Expect(pairs(graph) == (std::vector<uint64_t>{0, 0}), "numbered from 0, by both branches");
+    Expect(
+        firsts(graph, kPreview) == std::vector<uint64_t>{1},
+        "the output is told of the new place's first picture: its branch stands as open");
+    Expect(BeginArchiveSinksSeek(graph.bin->bin, 82).ok(), "the next seek begins");
+    Expect(seeks(graph, kPreview) == (std::vector<uint32_t>{81, 82}), "and asks the output again");
+    ArchiveSinksSeekFlushed(graph.bin->bin);
+    graph.End(graph.program);
+    Expect(graph.Ended(10000), "the stream's end behind the seeks is the pipeline's end");
+    Expect(
+        finishes(graph, kPreview) == 1 && graph.asked->Ends() == 1 && graph.Errors().empty(),
+        "it finishes the output once, and the end is said out once");
+  }
+  {
+    // The stream's end is at the bin before the seek: the preview's output is being finished by it. An
+    // output shows its run once, so the seek does not begin: the bin answers so and asks no output, and
+    // the run ends as it was ending. Once every branch has ended the answer is the same.
+    Graph graph({0, kPreview});
+    if (!graph.made.ok() || !graph.Play())
+      return;
+    graph.Push(graph.program, 0);
+    Expect(Until([&] { return graph.asked->Pairs() == 1; }), "a pair is out");
+    graph.At(kPreview).Set([&] { graph.At(kPreview).hold_finish = true; });
+    graph.End(graph.program);
+    Expect(Until([&] { return finishes(graph, kPreview) == 1; }), "the preview's output is asked to finish");
+    Expect(ArchiveSinksEndSeen(graph.bin->bin), "the stream's end has reached a branch: who takes a seek is told so");
+    const absl::Status ending = BeginArchiveSinksSeek(graph.bin->bin, 91);
+    Expect(
+        absl::IsFailedPrecondition(ending) && ending.message() == "The stream's end has reached the sinks",
+        "no seek begins while an output is finished by the stream's end: " + ending.ToString());
+    Expect(seeks(graph, kPreview).empty() && graph.Errors().empty(), "no output is asked, and nothing is posted");
+    graph.At(kPreview).Set([&] { graph.At(kPreview).hold_finish = false; });
+    Expect(graph.Ended(10000), "the run ends as it was ending");
+    Expect(graph.asked->Ends() == 1, "and its end is said out once");
+    const absl::Status ended = BeginArchiveSinksSeek(graph.bin->bin, 92);
+    Expect(
+        absl::IsFailedPrecondition(ended) && ended.message() == "The stream's end has reached the sinks",
+        "nor once every branch has ended: " + ended.ToString());
+    Expect(seeks(graph, kPreview).empty(), "no output is asked then either");
+    Expect(ArchiveSinksEndSeen(graph.bin->bin), "the end has reached the branches for good");
+    GstElement* other = gst_element_factory_make("fakesink", nullptr);
+    Expect(
+        !ArchiveSinksEndSeen(other) && !ArchiveSinksEndSeen(nullptr),
+        "an element that is no archive sinks, and none, have no branch an end can reach");
+    gst_object_unref(gst_object_ref_sink(other));
+  }
+  {
+    // The end has reached the branch that discards alone: that branch has no output and has said its end to
+    // the bin, which hears a branch's end once. No seek begins behind it either.
+    Graph graph({0, kPreview});
+    if (!graph.made.ok() || !graph.Play())
+      return;
+    graph.Push(graph.program, 0);
+    Expect(Until([&] { return graph.asked->Pairs() == 1; }), "a pair is out");
+    Expect(
+        gst_element_post_message(
+            graph.bin->sub_bins[0].bin, gst_message_new_eos(GST_OBJECT(graph.bin->sub_bins[0].bin))),
+        "the branch that discards says its end");
+    Expect(ArchiveSinksEndSeen(graph.bin->bin), "the end has reached a branch");
+    const absl::Status behind = BeginArchiveSinksSeek(graph.bin->bin, 95);
+    Expect(
+        absl::IsFailedPrecondition(behind) && behind.message() == "The stream's end has reached the sinks",
+        "no seek begins once a branch without an output has ended: " + behind.ToString());
+    Expect(seeks(graph, kPreview).empty(), "and the preview's output is not asked");
+    // The refusal changed nothing of the bin, and no seek is under way: the end the preview's branch says
+    // behind it is heard as any end, and its output is finished by it.
+    Expect(
+        gst_element_post_message(
+            graph.bin->sub_bins[kPreview].bin, gst_message_new_eos(GST_OBJECT(graph.bin->sub_bins[kPreview].bin))),
+        "the preview's branch says its end behind the refusal");
+    Expect(
+        Until([&] { return finishes(graph, kPreview) == 1; }),
+        "an end said behind a seek that did not begin finishes its output");
+  }
+  {
+    // A preview alone, which the stream's end is finishing: no branch has ended yet, and no seek begins.
+    Graph graph({kPreview});
+    if (!graph.made.ok() || !graph.Play())
+      return;
+    graph.Push(graph.program, 0);
+    Expect(Until([&] { return graph.asked->Pairs() == 1; }), "a pair is out");
+    graph.At(kPreview).Set([&] { graph.At(kPreview).hold_finish = true; });
+    graph.End(graph.program);
+    Expect(Until([&] { return finishes(graph, kPreview) == 1; }), "the preview's output is asked to finish");
+    Expect(ArchiveSinksEndSeen(graph.bin->bin), "the end has reached the one branch, which has not ended");
+    const absl::Status finishing = BeginArchiveSinksSeek(graph.bin->bin, 96);
+    Expect(
+        absl::IsFailedPrecondition(finishing) && finishing.message() == "The stream's end has reached the sinks",
+        "no seek begins while the one output is being finished: " + finishing.ToString());
+    Expect(seeks(graph, kPreview).empty(), "and that output is not asked");
+    graph.At(kPreview).Set([&] { graph.At(kPreview).hold_finish = false; });
+    Expect(graph.Ended(10000), "the run ends as it was ending");
+  }
+}
+
 void TestEndsSaidAgain() {
   // An end that names no element, while the stitched archive's branch has none yet: it is no branch's, and
   // the end is said out only when the panorama's stream has ended too.
@@ -1538,7 +1930,7 @@ void TestWithoutSomewhereToSay() {
   graph.Push(graph.panorama, 0);
   Expect(
       Until([&] { return graph.At(kProgram).Taken() == 1 && graph.At(kStitched).Taken() == 1; }),
-      "a pair is taken with nowhere to say it");
+      "a pair is taken with nowhere to say it, and with nobody to ask whether a picture is a place's first");
   graph.End(graph.panorama);
   graph.End(graph.program);
   Expect(graph.Ended(10000), "and the pipeline's end comes with nowhere to say the end");
@@ -2304,6 +2696,36 @@ void TestWhileTheOutputsAreGivenUp() {
         graph.ProgramAsked() == 0 && graph.Errors().empty(),
         "a first Program picture that comes while the outputs are given up opens nothing");
   }
+  // A seek, and the picture that comes as the first of its place: the preview's output is open and given
+  // up. The output is asked for neither: it is going.
+  {
+    Graph graph({kPreview});
+    if (!graph.made.ok() || !graph.Play())
+      return;
+    graph.Push(graph.program, 0);
+    Expect(Until([&] { return graph.asked->Pairs() == 1; }), "a pair is out");
+    absl::Status began = absl::UnknownError("no seek was begun");
+    GstFlowReturn flow = GST_FLOW_ERROR;
+    graph.At(kPreview).at_cancel = [&] {
+      began = BeginArchiveSinksSeek(graph.bin->bin, 121);
+      ArchiveSinksSeekFlushed(graph.bin->bin);
+      graph.first_of_a_place = true;
+      flow = graph.PushPictureNow(graph.program, kFrame);
+    };
+    Expect(gst_element_set_state(graph.pipeline, GST_STATE_READY) == GST_STATE_CHANGE_SUCCESS, "the graph goes down");
+    Expect(began.ok(), "a seek that begins while the outputs are given up has nothing to begin: " + began.ToString());
+    Expect(
+        graph.At(kPreview).Get<size_t>([&] { return graph.At(kPreview).seeks.size(); }) == 0,
+        "and asks no output to begin it");
+    Expect(
+        !graph.first_of_a_place,
+        std::string("the test sends a picture then, which asks whether it is a place's first: ") +
+            gst_flow_get_name(flow));
+    Expect(
+        graph.At(kPreview).Get<size_t>([&] { return graph.At(kPreview).taken_at_first.size(); }) == 0 &&
+            graph.Errors().empty(),
+        "an output that is given up is not told of a place's first picture");
+  }
   // An event and the first panorama: the Program archive's output is open and given up, and they come.
   {
     Graph graph({kProgram, kStitched});
@@ -2972,6 +3394,7 @@ int main(int argc, char** argv) {
   TestElementsThatCannotBeMade();
   TestTwoProgramArchives();
   TestAPreview();
+  TestASeek();
   TestEndsSaidAgain();
   TestWithoutSomewhereToSay();
   TestAnOutputThatIsNotWhole();

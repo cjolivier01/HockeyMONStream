@@ -1,0 +1,21 @@
+load("@rules_cc//cc:defs.bzl", "cc_library", "cc_test")
+
+cc_library(
+    name = "batch_repeat",
+    srcs = ["BatchRepeat.cpp"],
+    hdrs = ["BatchRepeat.h"],
+    include_prefix = "hstream/src/gst-plugins/gst-batch-repeat",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//src/libs/common:decoded_frame_sequence_meta",
+        "//src/libs/dsbase:deepstream",
+        "@gstreamer",
+    ],
+)
+
+cc_test(
+    name = "batch_repeat_test",
+    size = "small",
+    srcs = ["BatchRepeatTest.cpp"],
+    deps = [":batch_repeat"],
+)

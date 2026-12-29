@@ -619,6 +619,8 @@ HSTREAM_AMD_SIDES_SRCS = glob(
     "amd_sides/PreviewAttach.h",
     "amd_sides/MonitorSound.h",
     "amd_sides/PreviewBranch.h",
+    "amd_sides/RunSeek.h",
+    "amd_sides/SeekSteps.h",
     "amd_sides/ElementError.h",
     "amd_sides/ReplayTracker.h",
     "amd_sides/RecordingLaunch.h",
@@ -3540,9 +3542,11 @@ py_test(
 
 # Those cases themselves, played against a stand-in program that plays and answers as the AMD launcher
 # and as the one application does, and against the same program doing one thing wrong: no GPU, no game and
-# no backend.
+# no backend. A paced case's stand-in plays at the source's pace, so the cases at normal speed take their
+# own time, run after run: minutes in all.
 py_test(
     name = "amd_preview_case_test",
+    timeout = "long",
     srcs = [
         "AmdPauseCommandCases.py",
         "AmdPreviewCaseTest.py",
@@ -3551,4 +3555,100 @@ py_test(
         "AmdProgramLifecycleTest.py",
     ],
     main = "AmdPreviewCaseTest.py",
+)
+
+# ---- The seek on AMD (docs/gpu-backend-one-application-plan.md, unit 29) ----
+
+# A seek across the AMD sides, with stand-ins for the parties: who is asked to begin a seek, in which order
+# and under which number, parties that cannot begin one, the first picture each is owed once the flush is
+# over, parties that join and leave around a seek, and from when to when a seek is under way. Nothing is
+# sought: no GPU.
+cc_test(
+    name = "amd_run_seek_test",
+    size = "small",
+    srcs = ["amd_sides/RunSeekTest.cpp"] + HSTREAM_AMD_SIDES_TEST_SRCS,
+    copts = HSTREAM_CLI_COPTS,
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS,
+)
+
+# The nine steps by which an AMD source is replaced at a seek, asked over stand-ins: bins made by hand, pads
+# that keep the events they are sent, a sources' side of three functions and a run's outputs that write
+# down what they are told, and the mux both backends build. Nothing is decoded: no GPU.
+cc_test(
+    name = "amd_seek_steps_test",
+    size = "small",
+    srcs = ["amd_sides/SeekStepsTest.cpp"] + HSTREAM_AMD_SIDES_TEST_SRCS,
+    copts = HSTREAM_CLI_COPTS,
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS,
+)
+
+# The nine steps on the device: the stereo source element plays synthetic chapters into a sink that
+# discards and is replaced through the steps while its graph plays, in the application's order. What the
+# sources feed sees the flush's two events under one number around no pair, the first new pair is the place
+# asked for from time and count zero, and the old reader and its pools are gone before the new source is
+# made. It needs an AMD GPU.
+cc_test(
+    name = "amd_seek_steps_graph_test",
+    srcs = ["amd_sides/SeekStepsGraphTest.cpp"] + HSTREAM_AMD_SIDES_TEST_SRCS,
+    copts = HSTREAM_CLI_COPTS,
+    tags = ["manual", "gpu", "local", "amd-only"],
+    timeout = "moderate",
+    target_compatible_with = AMD_ONLY,
+    deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS + [
+        "//src/libs/gpu/vaapi:va_camera_test_file",
+        "//src/libs/gpu/vaapi:va_import_test_modes",
+        "//src/libs/media:test_mp4",
+        "//src/libs/program:amd_graph_plugins",
+        "//src/libs/program:va_stereo_source_element",
+    ],
+)
+
+# The seek cases of the lifecycle list (AmdSeekCases.py), by the AMD launcher asked for the shared graph:
+# three seeks under a time limit, a seek in a run that records and in one that writes an archive, a clip, a
+# generation that is not new, the process's pause before a seek and behind one, a seek that is in the input
+# at the launch, twenty seeks in one run, the camera a recording gives, the recording's last pair and its
+# end, a start where the recording has no pair, and a stop before the first pair and behind a seek. Every
+# case plays a private copy of the game.
+py_test(
+    name = "amd_seek_lifecycle_test",
+    srcs = ["AmdProgramLifecycleTest.py", "AmdSeekCases.py"],
+    main = "AmdSeekCases.py",
+    args = ["$(location :hstream-cli)"],
+    data = [":hstream-cli"],
+    env_inherit = ["HOME", "HM_CONFIG_ROOT", "HM_GAME_DIR", "LD_LIBRARY_PATH", "GST_PLUGIN_PATH_1_0",
+        "HSTREAM_AMD_TEST_GAME_ID", "HSTREAM_AMD_TEST_START_SECONDS", "HSTREAM_AMD_TEST_MODEL_CACHE",
+        "HSTREAM_AMD_TEST_LOGS", "MIOPEN_CUSTOM_CACHE_DIR"],
+    tags = ["manual", "local", "gpu", "amd-only"],
+    timeout = "long",
+    target_compatible_with = AMD_ONLY,
+)
+
+# The same cases by the one application (`hstream-cli-one`), in its own role: what both programs are held to
+# alike, and for each answer that is the launcher's own, what the application says in its place (the cases'
+# table). The launcher beside it says how long the recording is, for the case that starts at its end, and
+# its rule brings the configuration's files a launch under a test reads.
+py_test(
+    name = "amd_seek_one_test",
+    srcs = ["AmdProgramLifecycleTest.py", "AmdSeekCases.py"],
+    main = "AmdSeekCases.py",
+    args = ["$(location :hstream-cli-one)", "--one", "--launcher=$(location :hstream-cli)"],
+    data = [":hstream-cli", ":hstream-cli-one"],
+    env_inherit = ["HOME", "HM_CONFIG_ROOT", "HM_GAME_DIR", "LD_LIBRARY_PATH", "GST_PLUGIN_PATH_1_0",
+        "HSTREAM_AMD_TEST_GAME_ID", "HSTREAM_AMD_TEST_START_SECONDS", "HSTREAM_AMD_TEST_MODEL_CACHE",
+        "HSTREAM_AMD_TEST_LOGS", "MIOPEN_CUSTOM_CACHE_DIR"],
+    tags = ["manual", "local", "gpu", "amd-only"],
+    timeout = "long",
+    target_compatible_with = AMD_ONLY,
+)
+
+# Those cases themselves, played against a stand-in program that plays and answers a seek as each of the two
+# programs does, and against the same program doing one thing wrong: no GPU, no game and no backend.
+py_test(
+    name = "amd_seek_case_test",
+    srcs = ["AmdProgramLifecycleTest.py", "AmdSeekCaseTest.py", "AmdSeekCases.py", "AmdSeekStandIn.py"],
+    main = "AmdSeekCaseTest.py",
 )

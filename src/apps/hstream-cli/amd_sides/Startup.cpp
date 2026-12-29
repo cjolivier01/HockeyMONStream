@@ -424,7 +424,7 @@ bool IsAPlaybackLine(int argc, char* argv[]) {
     if (word.substr(0, 2) == "--") {
       name = word.substr(2, word.find('=') == std::string_view::npos ? word.npos : word.find('=') - 2);
       has_value = word.find('=') != std::string_view::npos;
-      bool flag = name == kPlaybackStage || name == kPreviewPace;
+      bool flag = name == kPlaybackStage || name == "benchmark-stitching-only" || name == kPreviewPace;
       for (const char* progress : kProgressFlags)
         flag = flag || name == progress;
       // A recording's replay may be required of a line, by a flag both tables take bare (RecordingLaunch.h).
@@ -760,8 +760,9 @@ std::optional<int> hm::application::StartUp(int argc, char* argv[]) {
   record = {};
   // The decode benchmark reads its own command line, as in the launcher.
   const bool decode_benchmark = argc >= 2 && std::strcmp(argv[1], "--benchmark-decode") == 0;
-  auto options = decode_benchmark ? absl::StatusOr<hm::program::AmdPipelineOptions>(absl::UnknownError(""))
-                                  : hm::program::ParseAmdPipelineOptions({argv, argv + argc}, /*help=*/false);
+  auto options = decode_benchmark
+      ? absl::StatusOr<hm::program::AmdPipelineOptions>(absl::UnknownError(""))
+      : hm::program::ParseAmdPipelineOptions({argv, argv + argc}, /*help=*/false, /*shared_application=*/true);
   const bool cleanup = options.ok() && options->clean != hm::program::AmdCleanMode::kNone;
   if (!cleanup) {
     // Before diagnostics, so that the process this may execute again owns the only report.

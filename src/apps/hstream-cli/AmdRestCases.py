@@ -12,7 +12,8 @@ HSTREAM_AMD_PROGRAM_RUNNER as the desktop's case asks it, or, with `--one`, the 
 telemetry alone (AmdManagedTelemetryTest.py), and five the harness has not: a replay of a recording's tracks,
 a replay of its detections, a camera planned over the recording, and the two a recorded game is played again
 by: a managed run that replays a recording's tracks into an archive, and the same run with the planned camera,
-each as a function of a program and its role.
+each as a function of a program and its role. The replay of a recording's tracks is also sent a seek, in a
+launch of its own that records nothing: neither program carries it out, and each says so in its own words.
 
 A start that names no case plays those eight. With `--settings` it plays seven others, which have rules of their
 own in the build file so that each set stands inside its rule's time: the harness's `rink_map`, `rink_framing`
@@ -126,6 +127,10 @@ REPLAYED = Fraction(1)
 #   encoder       a key's number that no encoder takes: the launcher ends the launch where it opens the archive,
 #                 the application where its sinks are made, each with its own status and its own line around
 #                 the launcher's sentence
+#   replay_seek   a seek sent into a replay that records nothing, which neither program carries out: the
+#                 launcher refuses it with its own reason for a run that replays; the application's admission
+#                 of a seek, the one NVIDIA has, takes none in a run that replays and answers as it does for
+#                 every run a seek is not local to
 LOOK_AHEAD_REFUSED = "AMD Program does not yet support the look-ahead camera; disable rink.camera.look_ahead.enabled"
 ENCODER_REFUSES = "Archive bitrate or key interval exceeds the selected encoder's limits"
 START_UP_REFUSES = "The AMD application does not yet support %s (hm::application::StartUp)\n"
@@ -138,7 +143,8 @@ ANSWERS = {
         stale_map=dict(code=1),
         container="AMD archives currently require Main10 HEVC in MP4",
         profile="AMD archives currently require Main10 HEVC in MP4",
-        encoder=dict(code=1, words="hstream-cli: INVALID_ARGUMENT: " + ENCODER_REFUSES)),
+        encoder=dict(code=1, words="hstream-cli: INVALID_ARGUMENT: " + ENCODER_REFUSES),
+        replay_seek="HSTREAM_SEEK status=failed generation=%d reason=historical-telemetry"),
     "one": dict(
         envelope=dict(first_sample=False, files=False, defaults=False, documents=True),
         terminated=dict(code=-signal.SIGTERM, archive=True, claimed=True, complete=0, outcome="incomplete"),
@@ -147,7 +153,8 @@ ANSWERS = {
         stale_map=dict(code=9),
         container="an archive in a container other than MP4 (pipeline.{}.container)",
         profile="an archive's profile that the AMD outputs do not write (pipeline.{}.profile)",
-        encoder=dict(code=13, words="The sinks' bin could not be made: " + ENCODER_REFUSES + " (create_sink_bin)")),
+        encoder=dict(code=13, words="The sinks' bin could not be made: " + ENCODER_REFUSES + " (create_sink_bin)"),
+        replay_seek="HSTREAM_SEEK status=rejected generation=%d reason=nonlocal-output-active"),
 }
 # What the application's start-up says before the words of a refusal that is the launcher's resolver's, and
 # before one that is the launcher's admission's.
@@ -168,6 +175,8 @@ LAUNCHERS_BITRATE = "--options=runtime.amd.output.bitrate_kbps="
 PLANNED_LABEL = "lookahead"
 REPLAY_RECORD = re.compile(r"^HSTREAM_TELEMETRY_REPLAY mode=(tracks|detections) run=([0-9a-f-]{36})$")
 PLANNED_RECORD = re.compile(r"^HSTREAM_LOOK_AHEAD_CAMERA status=planned run=([0-9a-f-]{36}) ms=\d+$")
+# The seek a replay is sent, half a second into the run, and its generation.
+REPLAY_SEEK, REPLAY_SEEK_GENERATION = "@seek 500000000 %d", 1
 
 
 def structural_file(cli):
@@ -666,21 +675,23 @@ class Replays:
             raise
         return database, held.run
 
-    def replay(self, database, run_id, mode, *more, cli=None, application=None, status=0):
+    def replay(self, database, run_id, mode, *more, cli=None, application=None, status=0, records=True, steps=()):
         """Program for REPLAYED seconds with the recording's detections or tracks in the detector's place,
-        recorded into a directory of its own. Returns the launch and where it recorded."""
+        recorded into a directory of its own, or, with `records` false, with no telemetry directory on its
+        line; `steps` are what the launch is sent (the launches' reader's). Returns the launch and where it
+        recorded."""
         case, context = self.case, self.case.context
         cli = self.cli if cli is None else cli
         application = self.application if application is None else application
         self.count += 1
         recordings = context.directory / ("%s-%s-replayed-%d" % (case.name, context.role, self.count))
         private = "--options=pipeline.ds-playtracker.private-properties."
+        recorded = [private + "telemetry-db-dir=" + str(recordings), private + "telemetry-game-id=" + context.game]
         run = case.launch(
             case.line(cli, "FAKE", "-t=%s" % REPLAYED, "--require-telemetry-replay",
                       "--options=telemetry.reuse.mode=" + mode, "--options=telemetry.reuse.database=" + database.name,
-                      "--options=telemetry.reuse.run_id=" + run_id, private + "telemetry-db-dir=" + str(recordings),
-                      private + "telemetry-game-id=" + context.game, *more),
-            application=application)
+                      "--options=telemetry.reuse.run_id=" + run_id, *(recorded if records else []), *more),
+            steps, application=application)
         return run, recordings
 
 
@@ -714,6 +725,49 @@ def replay_held(case, run, recordings, source, run_id, mode, what, planned=False
         raise
 
 
+def last_counts(run):
+    """The pictures and the track observations a launch's last record says; nothing where it says none."""
+    said = [re.fullmatch(r"HSTREAM_AMD_COMPLETE frames=(\d+) track-observations=(\d+)", line.strip())
+            for _, line in run.log if line.startswith("HSTREAM_AMD_COMPLETE ")]
+    return (int(said[-1].group(1)), int(said[-1].group(2))) if said and said[-1] else None
+
+
+def replay_seek_held(case, replays, source, run_id, plain):
+    """A seek sent into a replay that records nothing: neither program carries it out.
+
+    The recording's tracks are replayed once more for the same part, into the sink that discards and with no
+    telemetry directory on the line, and the launch is sent a seek at its fourth pair. The program answers
+    it once, in its own words (ANSWERS), and says nothing else of a seek. The run plays on as a replay that is
+    sent nothing does: its pairs from nought with no gap, each one period after the one before, to the end of
+    its part; the replay's record once; nothing asked of the model cache; no recording; and a last record
+    with the counts of `plain`, the replay of the same part that was sent no seek.
+    """
+    context, what = case.context, " (a seek in a replay that records nothing)"
+    name = case.name + what
+    seek = REPLAY_SEEK % REPLAY_SEEK_GENERATION
+    run, _ = replays.replay(source, run_id, "tracks", records=False, steps=[(4, seek)])
+    try:
+        case.held(run, REPLAYED, what)
+        text = text_of(run)
+        assert len(run.taken) == 1, (name, "the seek was not sent", run.taken)
+        seeks = [line.strip() for _, line in run.log if line.startswith("HSTREAM_SEEK")]
+        assert seeks == [context.answers["replay_seek"] % REPLAY_SEEK_GENERATION], (
+            name, "what the run says of the seek", seeks)
+        said = [REPLAY_RECORD.match(line.strip()) for _, line in run.log
+                if line.startswith("HSTREAM_TELEMETRY_REPLAY ")]
+        assert len(said) == 1 and said[0] and said[0].groups() == ("tracks", run_id), (
+            name, "the replay's record", [line for _, line in run.log if line.startswith("HSTREAM_TELEMETRY_REPLAY")])
+        assert "MIGraphX cache" not in text, (name, "a replay asked the model cache")
+        assert "HSTREAM_TELEMETRY manifest=" not in text, (name, "a recording by a launch that names no directory")
+        counts, unsought = last_counts(run), last_counts(plain)
+        assert counts and counts == unsought and counts[1] > 0, (
+            name, "the last record's counts and those of the replay that was sent no seek", counts, unsought)
+    except BaseException:
+        print(text_of(run), file=sys.stderr)
+        raise
+    return run
+
+
 def replay_case(context, name):
     """Program with a recording's tracks, or its detections, in the detector's place.
 
@@ -721,7 +775,8 @@ def replay_case(context, name):
     replays, compiles and loads no detector, and records the same samples, detections, tracks and camera
     rectangles as the recording holds for that part, to the bit. With the launcher beside the one application,
     the launcher records too and both programs replay its recording: their two recordings of the replay are
-    the same to the bit.
+    the same to the bit. The tracks are replayed a second time by the program itself with a seek sent into
+    the replay (replay_seek_held).
     """
     mode = "tracks" if name == "replay_tracks" else "detections"
     case = Case(context, name)
@@ -730,6 +785,9 @@ def replay_case(context, name):
     run, recordings = own.replay(source, run_id, mode)
     replayed = replay_held(case, run, recordings, source, run_id, mode, " (its own recording)")
     told = dict(case=name, role=context.role, exit=run.code, frames=len(recording(replayed).frames()))
+    if mode == "tracks":
+        replay_seek_held(case, own, source, run_id, run)
+        told["seek"] = context.answers["replay_seek"] % REPLAY_SEEK_GENERATION
     if context.application and context.launcher:
         # The launcher's recording takes the place of the application's under the game's name.
         source.unlink()

@@ -29,6 +29,11 @@ directory and replays it, says which run it replays and asks the model cache for
 the recording is the launcher's admission's to refuse; the application plans it, says so, and records the
 plan's frame as `program` and the follower's as `program-native`.
 
+A seek (`@seek PLACE GENERATION` as a line of its input) in a run that replays is carried out by neither
+program: the launcher refuses it with its reason for a run that records where the run records too, and with
+its reason for a run that replays otherwise; the application answers as for every run a seek is not local to.
+The run plays on. A replay that records nothing counts the recording's tracks in its last record all the same.
+
 A termination. The launcher cancels: status 143, nothing under an archive's name, the game unclaimed, the
 database marked failed. The application dies by the signal: its claim, what it wrote of its archive and its
 database are left as they were.
@@ -391,9 +396,12 @@ def program(words):
 
     claim.write_text("owner: stand-in\n")
 
+    saying = threading.Lock()
+
     def say(text):
-        sys.stdout.write("\n" + text + "\n")
-        sys.stdout.flush()
+        with saying:
+            sys.stdout.write("\n" + text + "\n")
+            sys.stdout.flush()
 
     # The recording a replay reads: in the game's directory, by its file's name and its run.
     source = None
@@ -516,6 +524,41 @@ def program(words):
         say("HSTREAM_TELEMETRY manifest=" + str(database))
         if fault == "announces_twice":
             say("HSTREAM_TELEMETRY manifest=" + str(database))
+
+    def input_lines():
+        # The input by its descriptor: a thread that waits in the interpreter's own reader holds that reader's
+        # lock, which the interpreter wants when the program ends.
+        kept = b""
+        while True:
+            try:
+                read = os.read(0, 4096)
+            except OSError:
+                return
+            if not read:
+                return
+            kept += read
+            while b"\n" in kept:
+                line, kept = kept.split(b"\n", 1)
+                yield line.decode("utf-8", "replace")
+
+    def answer_seeks():
+        # A seek in a run that replays: each program's own refusal, and nothing is carried out.
+        for line in input_lines():
+            words = line.split()
+            if len(words) != 3 or words[0] != "@seek" or mode == "off" or fault == "seek_unanswered":
+                continue
+            launchers = (not application) != (fault == "seek_of_the_other_role")
+            if fault == "seek_answered_ok":
+                say("HSTREAM_SEEK status=ok generation=%s position_ns=%s" % (words[2], words[1]))
+            elif launchers:
+                say("HSTREAM_SEEK status=failed generation=%s reason=%s" % (
+                    words[2], "recording-telemetry" if place else "historical-telemetry"))
+            else:
+                say("HSTREAM_SEEK status=rejected generation=%s reason=nonlocal-output-active" % words[2])
+            if fault == "seek_says_more":
+                say("HSTREAM_SEEK_TRACKER source=last-position")
+
+    threading.Thread(target=answer_seeks, daemon=True).start()
 
     terminated = threading.Event()
     if not application or fault == "application_cancels":
@@ -652,6 +695,12 @@ def program(words):
             held = json.loads(Path(manifest).read_text())
             held["outputs"].append(dict(path=str(database), kind="telemetry"))
             Path(manifest).write_text(json.dumps(held) + "\n")
+
+    if database is None and source is not None:
+        # A replay that records nothing observes the recording's tracks for the part it played all the same.
+        tracks = sum(1 for index, kept in enumerate(source[:samples])
+                     if (kept["track"] is not None if mode == "tracks" else index > 0))
+        tracks += 1 if fault == "seek_other_counts" else 0
 
     if fault == "other_picture" and pictures:
         pictures[-1] = pictures[-1] + [1]
