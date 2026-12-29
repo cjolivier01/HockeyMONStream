@@ -1,13 +1,16 @@
 // Program's preview as an output of the sinks' bin (PreviewBranch.h), with a stand-in for the output and
 // Program's own channel in front of it: that the output is lent to the channel while the branch stands and
 // taken back when it goes, what the channel keeps of it then, that its end is the output's and a pause goes
-// through the channel, and that each picture is said to the channel and to the bin. No device is needed.
-// docs/gpu-backend-one-application-plan.md, unit 28.
+// through the channel, and that each picture is said to the channel and to the bin; and a seek (unit 29):
+// its beginning goes through the channel, and the first picture of the place it came to gives the output
+// that place's first pair. No device is needed.
+// docs/gpu-backend-one-application-plan.md, units 28 and 29.
 #include <gst/gst.h>
 
 #include <cstdlib>
 #include <iostream>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -18,6 +21,7 @@
 
 namespace {
 using hm::application::amd::ArchiveOutput;
+using hm::application::amd::LookAtPreviewChannel;
 using hm::application::amd::MutePreviewChannel;
 using hm::application::amd::NewProgramPreviewChannel;
 using hm::application::amd::PreviewChannelDrawn;
@@ -175,6 +179,83 @@ void TestTheBranch() {
   }
 }
 
+// A seek at the branch: the bin's word that a seek begins goes to the channel, which begins it for the
+// output and for its own count of the output's timeline; and at the first picture of the place the seek
+// came to, the output is given that place's first pair's time.
+void TestASeek() {
+  Channel channel;
+  RouteOwner owner;
+  owner.initialize_selection("program", 1);
+  owner.register_route("program", PreviewChannelRoute(channel.element));
+  owner.reconcile_selection();
+  Expect(owner.select_current("program", 2, {}).reason == "GPU preview branch re-armed", "the channel is armed");
+  auto controls = std::make_shared<Controls>();
+  std::optional<GstClockTime> first_pair;
+  int asked = 0;
+  std::unique_ptr<ArchiveOutput> branch =
+      ProgramPreviewBranch(channel.element, std::make_unique<StandIn>(controls), [&] {
+        ++asked;
+        return first_pair;
+      });
+  const PreviewPictureTaken both = TakenByBoth(channel.element, {});
+  both(0, 1000);
+  both(1, 1100);
+  controls->ready = true;
+  Expect(!LookAtPreviewChannel(channel.element), "the armed channel answers");
+  Expect(channel.records == std::vector<std::string>{kReady}, "ready: " + Joined(channel.records));
+  channel.records.clear();
+  controls->Clear();
+
+  // The beginning: the output's, under the seek's number, and the channel's with it.
+  controls->ready = false;
+  Expect(branch->BeginSeek(77).ok(), "the branch begins a seek");
+  Expect(
+      controls->Calls() == std::vector<std::string>{"seek 77"}, "the output begins it: " + Joined(controls->Calls()));
+  Expect(
+      LookAtPreviewChannel(channel.element) && channel.records.empty(),
+      "and the channel owes its answer again: the seek went through it");
+  controls->ready = true;
+  Expect(!LookAtPreviewChannel(channel.element), "the new place is drawn");
+  Expect(channel.records == std::vector<std::string>{kReady}, "ready again: " + Joined(channel.records));
+  channel.records.clear();
+  controls->Clear();
+  controls->seek = absl::DeadlineExceededError("the device");
+  const absl::Status stuck = branch->BeginSeek(78);
+  Expect(!stuck.ok() && stuck.message() == "the device", "an output that cannot begin a seek: its status");
+  controls->seek = absl::OkStatus();
+  controls->Clear();
+
+  // The first picture of the new place: the first pair's time there, asked for then and not before.
+  Expect(asked == 0, "the first pair is not asked for before a first picture");
+  const absl::Status unknown = branch->AtFirstPicture();
+  Expect(
+      absl::IsFailedPrecondition(unknown) &&
+          unknown.message() == "the first pair there is not known at its first picture",
+      "a first picture whose first pair is not known: " + unknown.ToString());
+  Expect(controls->Calls().empty(), "gives the output nothing: " + Joined(controls->Calls()));
+  first_pair = 62010904171;
+  Expect(branch->AtFirstPicture().ok(), "a first picture whose first pair is known");
+  Expect(
+      controls->Calls() == std::vector<std::string>{"first pair 62010904171"},
+      "gives the output that pair's time: " + Joined(controls->Calls()));
+  Expect(asked == 2, "asked once a first picture");
+  controls->first_pair = absl::InvalidArgumentError("Invalid Program audio source offset");
+  const absl::Status refused = branch->AtFirstPicture();
+  Expect(
+      !refused.ok() && refused.message() == "Invalid Program audio source offset",
+      "an output that refuses the pair: its status");
+  controls->first_pair = absl::OkStatus();
+  branch.reset();
+
+  // A branch that is given no first pair has no place to tell its output.
+  auto plain = std::make_shared<Controls>();
+  branch = ProgramPreviewBranch(channel.element, std::make_unique<StandIn>(plain));
+  plain->Clear();
+  Expect(branch->AtFirstPicture().ok() && plain->Calls().empty(), "a branch without a first pair tells nothing");
+  branch.reset();
+  owner.forget_routes();
+}
+
 // What an output of the branch is opened with for its pictures: the channel first, then the bin.
 void TestThePictures() {
   Channel channel;
@@ -219,6 +300,7 @@ void TestThePictures() {
 int main(int argc, char** argv) {
   gst_init(&argc, &argv);
   TestTheBranch();
+  TestASeek();
   TestThePictures();
   std::cout << checks << " checks, " << failures << " failed" << std::endl;
   return failures ? 1 : 0;

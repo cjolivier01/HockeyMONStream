@@ -89,8 +89,18 @@ enum class VaStereoPairLimit {
 // owner counts the pictures that leave the graph (`pairs_out`) keeps its cameras open until every pair
 // it took is out, and queues the end then, whichever of the three ways the stream ends.
 //
+// A stream has a pair before its end. A source that is finished before it has handed a pair on, by
+// Finish() or by an end-of-stream event, hands its first pair on and ends the stream behind it, whether
+// it is held or not: the chain's mux sends the stream's end from a task that an input's first pair
+// starts, and the stages a graph puts behind a source start their own work with a first picture, so an
+// end with nothing before it reaches no sink in order.
+//
 // A failure of the reader or of the chain is posted as an error message of the element, once. An
-// interruption is none.
+// interruption is none. A source that finds no pair at its first look, because it was put at the
+// recording's end or behind its last pair, has nothing to play and fails so: "The requested start has no
+// complete stereo frame", the words the AMD launcher refuses that start with. It queues no end: the
+// chain's mux sends the stream's end from a task that an input's first pair starts, and the end of a
+// source that handed no pair on would not leave the element.
 //
 // A source can be held between two pairs: Hold(). A held source reads no pair and hands the chain none;
 // what it handed on before stays in the graph behind it. It is how its owner makes a run quiet before
@@ -135,6 +145,9 @@ class VaStereoSourceElement {
   // owner whose process is to be stopped starts no source in between.
   // True at once for an element that is no stereo source.
   static bool Hold(GstElement* element, bool held, GstClockTime wait);
+  // Whether the owner holds the source now: the last word Hold() was given. For an owner that has more
+  // than one reason to hold, and for its test.
+  static bool Held(GstElement* element);
 
   // The first pair. It is known from the moment the source has looked at it, which is before it hands
   // it to the chain: no picture leaves the source before this answers. That moment is on the source's

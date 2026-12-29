@@ -1654,9 +1654,9 @@ nothing on the application's path reads, the rink model the application's
 asset stage fetches into a home that lacks it, the settings file the
 application writes again with the same document at every playback, and a
 termination, which the application does not take: it dies by SIGTERM with
-its claim left on the game, where the launcher releases it. Seeking, a
-window, sound and every other sink are still refused by name, and a stage
-that runs a model is part of [Program](#the-one-applications-program) alone.
+its claim left on the game, where the launcher releases it. A window, sound
+and every other sink are still refused by name, and a stage that runs a
+model is part of [Program](#the-one-applications-program) alone.
 
 `amd_stitched_playback_one_test` plays the launch on a Radeon with both
 programs and holds the application to the launcher, and holds what a stale
@@ -1935,6 +1935,71 @@ MIOpen can write; and take a model cache to keep between runs in
 `HSTREAM_AMD_TEST_MODEL_CACHE`. `amd_preview_outputs_graph_test` opens the
 three kinds of output on a Radeon with made-up pictures, and is in
 `make test-amd-video`.
+
+#### A seek in the one application
+
+From [unit 29](gpu-backend-one-application-plan.md#unit-29-seek)
+`hstream-cli-one` takes `@seek` and `@seek-relative`: in stitched playback
+and in Program into the sink that discards, and in Program under a window.
+A run that writes an archive, records its telemetry or replays a recording
+refuses a seek, as the launcher's does, in the application's words.
+
+The application's seek replaces its sources. The stereo source element that
+stands is flushed behind, stopped and removed, and a new one is made at the
+place asked, with a reader of its own (`amd_sides/SeekSteps.h`); the
+launcher seeks its readers in place. The new source is held until the
+application has published the replacement, so that its first pair is the
+picture the seek completes on. The run's outputs retire their work on the
+old place when the flush begins (`amd_sides/RunSeek.h`), and none is paused
+while the pipeline waits in PAUSED for the new source. Each seek begins a
+new run of pairs: `HSTREAM_AMD_FRAME` counts from nought again, and
+`HSTREAM_AMD_COMPLETE` counts the pairs of every run of pairs.
+
+What the application answers is what NVIDIA gets from the same lines, and
+twenty-four of its answers are not the launcher's; [the plan's
+section](gpu-backend-one-application-plan.md#unit-29-seek) has the table.
+The ones a desktop or a script meets first: a seek past the run is moved to
+the last place a seek can go to, a second before the run's horizon, where
+the launcher refuses it; a seek sent before the answer of the one before it
+is `rejected ... seek-in-progress`, where the launcher carries both out; the
+answer comes once the application has seen the new place's first picture,
+in no fixed order with that picture's frame record, where the launcher
+answers first; under a time limit or a clip's end the run ends by its
+position, where the launcher counts the pairs of every run of pairs; and
+under the desktop's channels with none shown a seek is `rejected ...
+local-render-disabled`. No command is read while the sources are replaced.
+A seek that is asked once the stream's end has reached an output is
+`rejected ... nonlocal-output-active`, with a line that says why: an AMD
+output shows its run once, and the run ends as it was ending.
+
+On the Radeon RX 9060 XT the one application's seek takes longer than the
+launcher's in every kind of launch. At the median its first pair comes
+after 1.4 to 1.5 s and its answer after 1.4 to 1.6 s, where the launcher's
+first pair comes after 1.1 to 1.2 s and its answer after 1.0 to 1.1 s, and
+single seeks of the application took up to 4.6 s to the answer, the
+launcher's longest 1.4 s. On the Radeon 780M the two programs' ranges
+overlap: 1.9 to 2.0 s to the first pair against the launcher's 1.8 to
+2.3 s. The plan's section has the readings and their parts. No check holds
+a seek's time.
+
+Two answers that are no seek's are the stereo source element's from this
+unit on. A launch started where the recording has no pair, at its length or
+behind its last pair, is refused by name with the launcher's words; at
+master the one application does not end there. And a run that is stopped
+before its first pair plays that pair and ends in order with its last
+record; at master the one application waits five seconds for the stream's
+end and ends with no last record. The launcher plays no pair of a stitched
+playback stopped so, and cancels a Program launch.
+
+`amd_seek_one_test` plays the cases on a Radeon against `hstream-cli-one`,
+and `amd_seek_lifecycle_test` against the launcher on its shared graph; both
+are manual and need a saved game as the lifecycle tests do. Each case holds
+a program to its own answer where the two differ (`ANSWERS` in
+`AmdSeekCases.py`), and `amd_seek_case_test` holds the cases to a stand-in
+on either backend. `amd_seek_steps_graph_test` replaces a real source
+through the nine steps on a Radeon (manual, in `make test-amd-video`). The
+preview's cases (`AmdPreviewCases.py`) seek under a window: `seek_render`,
+`seek_paced` and `desktop_seeks`, the desktop's own sequence of commands.
 
 #### A recording in the one application
 

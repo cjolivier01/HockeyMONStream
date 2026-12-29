@@ -14,14 +14,19 @@
 //   timestamp and as its frame's, whichever camera's frame the stitcher names it by;
 // - a source that was given a number of pairs gives that many stitched frames and none after them, and
 //   a finish ends the stream behind them;
+// - a source that is finished before it has handed a pair on, by a finish or by an end-of-stream event,
+//   gives one stitched frame and the end, and the graph goes down in order (unit 29: a stop before the
+//   first pair, at a launch or behind a seek);
 // - a graph with pairs inside the stitcher stops at once and gives every surface back;
 // - the converter the bin puts before the stitcher where the cameras are not said to be converted on
-//   their own pads (`hmstitcher_conv0`, here AMD's `dsxvideoconvert`) refuses the mux's batch, with a
-//   pool bound and without, and nothing is stitched. The sources' side says of every camera that it is
-//   converted on its own pad, which it is, and the bin then has no such converter;
+//   their own pads (`hmstitcher_conv0`, here AMD's `dsxvideoconvert`) passes the mux's batch through,
+//   with a pool bound and without, and the stitched frames are those of a graph without it. The sources'
+//   side says of every camera that it is converted on its own pad, which it is, and the bin then has no
+//   such converter;
 // - whether the device is an integrated one (BackendIdentity.h), asked where no launch is configured, is
 //   what HIP says of the device, and what the host knows of its card where the runner says it.
-// docs/gpu-backend-one-application-plan.md, unit 24.
+// docs/gpu-backend-one-application-plan.md, units 24, 25c and 29.
+#include <gst/base/gstbasetransform.h>
 #include <gst/gst.h>
 #include <gstnvdsmeta.h>
 #include <nvbufsurface.h>
@@ -437,14 +442,20 @@ std::string Name(const Cameras& cameras, const Case& how) {
       (how.left_ahead ? ", the left camera " + std::to_string(how.left_ahead) + " ahead" : "") + ": ";
 }
 
-// A playback to the recording's end: every stitched frame is the pair of its number.
-void TestPlays(const Cameras& cameras, const Case& how) {
+// A playback to the recording's end: every stitched frame is the pair of its number. `also` is asked of
+// the graph once its stream has ended, while the graph stands.
+void TestPlays(
+    const Cameras& cameras,
+    const Case& how,
+    const std::function<void(Graph&, const std::string&)>& also = {}) {
   const std::string name = Name(cameras, how);
   const auto live = hm_dsbase_live_surfaces();
   const auto copies = hm_dsbase_descriptor_copies();
   {
     Graph graph(cameras, how);
     Expect(graph.Play() && graph.Ends(), name + "the stream ends at the recording's end");
+    if (also)
+      also(graph, name);
     const auto first = VaStereoSourceElement::FirstPairTime(graph.element);
     Expect(first && *first == 0, name + "the first pair's time is the start");
     std::lock_guard lock(graph.mutex);
@@ -478,35 +489,83 @@ void TestPlays(const Cameras& cameras, const Case& how) {
   Expect(hm_dsbase_live_surfaces() == live, name + "every surface of the graph is back");
 }
 
+// The caps a pad of `element` has now, as caps and as text; nothing where it has none.
+GstCaps* CapsAt(GstElement* element, const char* pad_name) {
+  GstPad* pad = element ? gst_element_get_static_pad(element, pad_name) : nullptr;
+  GstCaps* caps = pad ? gst_pad_get_current_caps(pad) : nullptr;
+  if (pad)
+    gst_object_unref(pad);
+  return caps;
+}
+
+std::string Said(const GstCaps* caps) {
+  if (!caps)
+    return "none";
+  gchar* text = gst_caps_to_string(caps);
+  std::string said = text ? text : "";
+  g_free(text);
+  return said;
+}
+
+// Whether `output` is `input` once `input` names the two fields the converter writes into every output
+// caps of its own, `interlace-mode` and `block-linear`, each with what a picture's caps mean without it
+// (hip/PassThroughCaps.h).
+bool OnePictureButForTheConvertersFields(const GstCaps* input, const GstCaps* output) {
+  if (!input || !output || !gst_caps_is_fixed(input) || !gst_caps_is_fixed(output))
+    return false;
+  GstCaps* named = gst_caps_copy(input);
+  GstStructure* fields = gst_caps_get_structure(named, 0);
+  if (!gst_structure_has_field(fields, "interlace-mode"))
+    gst_structure_set(fields, "interlace-mode", G_TYPE_STRING, "progressive", nullptr);
+  if (!gst_structure_has_field(fields, "block-linear"))
+    gst_structure_set(fields, "block-linear", G_TYPE_BOOLEAN, FALSE, nullptr);
+  const bool same = gst_caps_is_equal(named, output);
+  gst_caps_unref(named);
+  return same;
+}
+
 // The converter the bin puts before the stitcher where the cameras are not said to be converted on their
-// pads. AMD's converts one picture's caps to another's and asks for the colorimetry the caps name; the
-// mux's batch names none. It refuses the batch, with the pool bound a section's
-// `pre-converter-output-buffers` gives it and without one, and nothing is stitched.
+// pads: AMD's. The cameras are converted on their pads all the same, inside the source, so the mux's
+// batch is already the picture the stitcher takes. The caps the mux says for it are not the caps the
+// converter gives the stitcher: they leave out `interlace-mode`, which the converter writes into every
+// output caps of its own. The two say one picture all the same
+// (gst-dsxvideoconvert/hip/PassThroughCaps.h), and the converter has nothing to do to it. It passes every
+// batch through as it is, asks for no colorimetry, of which the mux's batch names none, and makes no pool,
+// with the pool bound a section's `pre-converter-output-buffers` gives it and without one. The graph
+// plays to the recording's end, and its stitched frames are what a graph without that converter gives.
 void TestTheBinsConverter(const Cameras& cameras, bool ten_bit, unsigned buffers) {
   Case how;
   how.ten_bit = ten_bit;
   how.converted_on_their_pads = false;
   how.converter_buffers = buffers;
-  // The mux takes every pair and reports nothing of its refused pushes; the queue behind it reports them
-  // when the stream's end reaches it. So this source queues its end behind its last pair.
-  how.counted = false;
-  const std::string name = Name(cameras, how);
   {
     std::lock_guard lock(logged_mutex);
     logged.clear();
   }
-  Graph graph(cameras, how);
-  const auto* factory = graph.bin.pre_conv ? gst_element_get_factory(graph.bin.pre_conv) : nullptr;
-  Expect(
-      factory && std::string(GST_OBJECT_NAME(factory)) == hm::deepstream::kDsxVideoConvertElement,
-      name + "the bin's converter is AMD's");
-  Expect(graph.Play(), name + "the graph starts");
-  const std::string error = graph.Error();
-  Expect(error.find("not-negotiated") != std::string::npos, name + "the graph fails to negotiate: " + error);
-  Expect(graph.Arrived() == 0, name + "nothing is stitched");
-  Expect(
-      Logged("converter configuration failed: HIP resampling requires explicit full-range RGB colorimetry"),
-      name + "the converter says what it lacks");
+  TestPlays(cameras, how, [](Graph& graph, const std::string& name) {
+    GstElement* converter = graph.bin.pre_conv;
+    const auto* factory = converter ? gst_element_get_factory(converter) : nullptr;
+    Expect(
+        factory && std::string(GST_OBJECT_NAME(factory)) == hm::deepstream::kDsxVideoConvertElement,
+        name + "the bin's converter is AMD's");
+    GstCaps* taken = CapsAt(converter, "sink");
+    GstCaps* given = CapsAt(converter, "src");
+    std::cout << name << "the converter's sink caps: " << Said(taken) << std::endl;
+    std::cout << name << "the converter's src caps:  " << Said(given) << std::endl;
+    Expect(
+        taken && given && !gst_caps_is_equal(taken, given) && OnePictureButForTheConvertersFields(taken, given),
+        name + "the mux's caps and the caps the converter gives the stitcher are other caps and one picture's: " +
+            Said(taken) + " | " + Said(given));
+    Expect(
+        converter && GST_IS_BASE_TRANSFORM(converter) &&
+            gst_base_transform_is_passthrough(GST_BASE_TRANSFORM(converter)),
+        name + "the converter passes the mux's batch through");
+    Expect(!Logged("converter configuration failed"), name + "the converter refuses nothing");
+    if (taken)
+      gst_caps_unref(taken);
+    if (given)
+      gst_caps_unref(given);
+  });
 }
 
 // What the count is for: a source that queues its end behind its last pair. The stream ends, and how
@@ -537,6 +596,44 @@ void TestBound(const Cameras& cameras) {
   Expect(graph.Ends() && graph.Arrived() == 5, name + "a finish ends the stream behind the five");
 }
 
+// A stop before the first pair: the source is finished, or sent an end-of-stream event, before it has
+// handed a pair on. It hands its first pair on and ends the stream behind it, so the stitcher's stage has
+// had a picture before its end: one stitched frame, the stream's end at the sink and on the bus, and the
+// graph goes down in order. The stage starts the thread that an end waits for at its first CAPS: an end
+// with no pair before it stood at the stage, and the graph's stop behind it.
+void TestFinishedBeforeItsFirstPair(const Cameras& cameras) {
+  const auto live = hm_dsbase_live_surfaces();
+  for (const bool by_event : {false, true}) {
+    const std::string name = std::string(cameras.name) +
+        (by_event ? ", an end-of-stream event before the first pair: " : ", finished before its first pair: ");
+    Graph graph(cameras, {});
+    Expect(VaStereoSourceElement::Hold(graph.element, true, 0), name + "a hold before the start");
+    Expect(graph.Play(), name + "the graph plays");
+    Expect(
+        graph.Quiet(300ms) && graph.Arrived() == 0 && VaStereoSourceElement::Pairs(graph.element) == 0,
+        name + "a held source hands no pair on, and nothing is stitched");
+    if (by_event)
+      Expect(gst_element_send_event(graph.pipeline, gst_event_new_eos()), name + "the event is taken");
+    else
+      VaStereoSourceElement::Finish(graph.element, 10 * GST_SECOND);
+    Expect(graph.Ends(), name + "the stream ends at the sink and on the bus");
+    {
+      std::lock_guard lock(graph.mutex);
+      Expect(
+          graph.stitched.size() == 1 && VaStereoSourceElement::Pairs(graph.element) == 1,
+          name + "one pair, and one stitched frame: " + std::to_string(graph.stitched.size()));
+      Expect(
+          graph.stitched.size() == 1 && graph.stitched[0].time == 0 && graph.stitched[0].frame_time == 0 &&
+              graph.stitched[0].paired && graph.stitched[0].left_sequence == 0 && graph.stitched[0].left_source == 0,
+          name + "the stitched frame is the first pair's");
+    }
+    Expect(graph.Stop() < 5000, name + "the graph goes down in order, at once");
+  }
+  Expect(
+      hm_dsbase_live_surfaces() == live,
+      std::string(cameras.name) + ", finished before its first pair: every surface of the graphs is back");
+}
+
 // A stop with pairs inside the stitcher and its sink held.
 void TestStops(const Cameras& cameras) {
   const std::string name = std::string(cameras.name) + ", a stop: ";
@@ -565,6 +662,7 @@ int Run(const std::array<Cameras, 2>& all) {
     ahead.left_ahead = 2;
     TestPlays(cameras, ahead);
     TestBound(cameras);
+    TestFinishedBeforeItsFirstPair(cameras);
     TestStops(cameras);
     TestWithoutTheCount(cameras);
   }

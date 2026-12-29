@@ -24,7 +24,7 @@
 // camera's recorded track where the instance has sound. While it stands it is lent to the branch's
 // channel, which gives it what the channel was asked for meanwhile: whether it is shown, the layers, the
 // mute. The channel also pauses it where the pipeline waits in PAUSED, so the process's pause, which the
-// bin asks of its outputs, goes to this one through its channel (PreviewChannel.h).
+// bin asks of its outputs, goes to this one through its channel (PreviewChannel.h). So does a seek.
 //
 // Its failure is the run's: the branch carries the pace and the sound, and its name has nothing of a
 // preview's own in it, so the application stops a run whose Program preview fails, as the AMD launcher does.
@@ -53,7 +53,16 @@ GstElement* ProgramPreviewChannelOfTheRun(const char* name);
 // One output of the sinks' bin made of Program's preview output. It is lent to `channel` from here until
 // it goes: what its window had drawn then stays with the channel. Finish returns once the output has
 // drawn what it was given, or with why it did not.
-std::unique_ptr<ArchiveOutput> ProgramPreviewBranch(GstElement* channel, std::unique_ptr<PreviewOutput> output);
+//
+// A seek reaches the output through its channel, as the process's pause does: the bin's word that a seek
+// begins goes to the channel, which begins it for the output and for itself (BeginPreviewChannelSeek), and
+// at the first picture of the place the seek came to the output is given that place's first pair's time,
+// which `first_pair` answers: the time of the first pair of the run of pairs that plays, or nothing while
+// it is not known. A branch that is given none has no place to tell its output.
+std::unique_ptr<ArchiveOutput> ProgramPreviewBranch(
+    GstElement* channel,
+    std::unique_ptr<PreviewOutput> output,
+    std::function<std::optional<GstClockTime>()> first_pair = {});
 
 // What an output of the branch is opened with for the pictures it takes: each is said to the channel,
 // which keeps the selection's count by it, and to the bin, which counts a pair by it.
