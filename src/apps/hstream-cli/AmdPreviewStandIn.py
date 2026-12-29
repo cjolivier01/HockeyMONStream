@@ -22,6 +22,9 @@ PREVIEW_STAND_IN is a JSON document:
                  them before its first pair)
     map_first    in the application's role, Program's output says that its rink map is drawn before the
                  launch's channel is armed: its first picture is converted as the graph starts to play
+    answer_in    in the application's role, how many pairs of the new place it reports before it answers a
+                 seek (8 where this is not given; the launcher answers before the new place's first pair),
+                 and it takes no further seek until then
     fault        the one thing it does wrong, or nothing (the names are the branches below)
 
 A launch that names the stitcher's word for each frame's camera pair plays as one that does not, and leaves the
@@ -187,11 +190,11 @@ def main():
             if fault == "wrong_size" and name == "stitched":
                 size = (size[0] + 2, size[1])
             channels[name] = dict(shown=not desktop, request=0, owed=False, again=False, pictures=0, cleared=0,
-                                  size=size, map=False, mask=False)
+                                  size=size, map=False, mask=False, drawn=0, captures=[])
     run = dict(at=first, end=first + count, sequence=0, pairs=0, paused=False, stopping=False, closed=False,
                operation=0, selected="", overlay=0, layers=[word in asked for word in ("players", "play", "rink")],
                pause=0, epoch=1, timeline_first=None, pictures_in_timeline=0, due=time.monotonic(),
-               first_moment=None, archived=0, waits=False, waited_from=None, burst=0)
+               first_moment=None, archived=0, waits=False, waited_from=None, burst=0, answer=None)
 
     lines = queue.Queue()
 
@@ -312,18 +315,83 @@ def main():
                     run["burst"] = int((time.monotonic() - run["waited_from"]) * rate)
                 run["waits"] = False
                 run["due"] = time.monotonic()
-        elif name == "@seek" and len(words) == 3 and not application:
+        elif name in ("@seek", "@seek-relative") and len(words) == 3:
+            if run["answer"] is not None:
+                # The application takes no seek until it has answered the one before.
+                say("HSTREAM_SEEK status=rejected generation=%s reason=seek-in-progress" % words[2])
+                return
+            # Under the desktop's channels with none shown, the application has no window to seek under;
+            # the launcher seeks in any run that writes nothing.
+            if desktop and not run["selected"] and (application != (fault == "hidden_seek_taken")
+                                                    or fault == "hidden_seek_refused"):
+                say("HSTREAM_SEEK status=rejected generation=%s reason=local-render-disabled" % words[2])
+                return
+            if name == "@seek-relative":
+                # A jump counts from where the run stands: the next pair's place. With `jump_forward` a jump
+                # back goes forward.
+                stands = int(round(phase + run["at"] * period) - origin)
+                delta = int(words[1])
+                words[1] = str(max(0, stands + (abs(delta) if fault == "jump_forward" else delta)))
             target = origin + int(words[1])
             run["at"] = max(0, math.ceil((target - phase) / period)) + (fault == "seek_elsewhere")
+            # With `ahead_after_seek` a paced run's first pairs of the new place come at once.
+            if fault == "ahead_after_seek" and paced:
+                run["burst"] = 45
+            # With `seek_extra_ready` a channel that is not shown answers for the new place as well.
+            if fault == "seek_extra_ready":
+                for other in sorted(channels):
+                    if other != run["selected"] and channels[other]["request"]:
+                        presented(other)
+                        break
             run["end"] = min(told["pairs"], run["at"] + count)
             run["sequence"], run["pictures_in_timeline"], run["timeline_first"] = 0, 0, None
             run["epoch"] += 1
+            for channel in channels.values():
+                channel["drawn"] = 0
             # A seek starts the previews' timelines again: the selection is ready again once it has drawn.
-            if run["selected"]:
+            # With `seek_no_ready` it is not.
+            if run["selected"] and fault != "seek_no_ready":
                 channels[run["selected"]]["owed"] = True
-            say("HSTREAM_SEEK status=ok generation=%s position_ns=%s" % (words[2], words[1]))
+            answered = "HSTREAM_SEEK status=ok generation=%s position_ns=%s" % (words[2], words[1])
+            if not application:
+                # The launcher answers before it reads a pair of the new place.
+                say(answered)
+            elif fault != "seek_unanswered":
+                # The application answers some pairs into the new place (`answer_in`), by when the window
+                # has drawn there.
+                run["answer"] = [answered, told.get("answer_in", 8)]
+                if run["answer"][1] <= 0:
+                    say(answered)
+                    run["answer"] = None
+        elif name == "@capture-preview-frame" and len(words) == 3:
+            # A picture of what a channel's window presents. A channel that is not shown has none. One that
+            # has drawn nothing on its timeline yet, as straight behind a seek, is answered at its next draw.
+            channel = "program" if words[1] == "main" else words[1]
+            if channel not in channels or not channels[channel]["shown"] or (
+                    fault == "capture_unavailable" and run["epoch"] > 1):
+                say("runtime preview frame unavailable channel=%s path=%s message=GPU preview has not presented "
+                    "a frame" % (words[1], words[2]))
+            elif channels[channel]["drawn"]:
+                captured(words[1], channel, words[2])
+            else:
+                channels[channel]["captures"].append((words[1], words[2]))
         else:
             complain("runtime command failed: unsupported or malformed command")
+
+    def captured(asked, name, path):
+        """A capture's records: the picture's size, and its identity, which is the request the channel is
+        shown under and the time of the newest picture on the preview's timeline. With `capture_stands` that
+        time is the first capture's for good; with `capture_carries_on` a seek does not start the timeline
+        again; with `capture_old_request` the request is the one before."""
+        channel = channels[name]
+        Path(path).write_bytes(b"picture\n")
+        at = run["pairs"] if fault == "capture_carries_on" else run["sequence"]
+        moment = round(max(0, at - 1) * period)
+        if fault == "capture_stands":
+            moment = run.setdefault("stood", moment)
+        say("runtime preview frame channel=%s path=%s width=%d height=%d" % ((asked, path) + channel["size"]))
+        say("runtime preview frame identity channel=%s path=%s generation=%d pipeline-pts-ns=%d" % (
+            asked, path, channel["request"] - (fault == "capture_old_request"), moment))
 
     def serve(until):
         """Takes the commands that come until the next pair is due; a paused run waits for its resume or
@@ -377,9 +445,14 @@ def main():
         return late
 
     def draws(name, late=None):
-        """The window draws a picture; the first of a selection is answered."""
+        """The window draws a picture; the first of a selection is answered, and so is a capture that waited
+        for the timeline's first picture."""
         channel = channels[name]
         channel["pictures"] += 1
+        channel["drawn"] += 1
+        for asked, path in channel["captures"]:
+            captured(asked, name, path)
+        channel["captures"] = []
         if channel["again"]:
             channel["again"] = False
             presented(name)
@@ -407,6 +480,12 @@ def main():
         run["at"] += 1
         run["sequence"] += 1
         run["pairs"] += 1
+        # The application's answer to a seek, some pairs into the new place.
+        if run["answer"] is not None:
+            run["answer"][1] -= 1
+            if run["answer"][1] <= 0:
+                say(run["answer"][0])
+                run["answer"] = None
         # Program's output takes every picture, and draws the ones its window shows.
         if "program" in channels:
             channel = channels["program"]

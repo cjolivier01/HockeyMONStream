@@ -798,18 +798,22 @@ void SinksAndAudio() {
   Says("create_demux_sink_bin", "a sink bin behind a demux", [] {
     return !create_demux_sink_bin(1, nullptr, nullptr, 0);
   });
-  // Which sinks a seek may run under (unit 29): the sink that discards; no other, the window's and the
-  // four archives' among them, and nothing of a browser's session. Each answer without a word.
+  // Which sinks a seek may run under (unit 29): the sink that discards and the render sink, in a run that
+  // writes nothing; no other, the four archives' and a sink that draws without a window system among them,
+  // and nothing of a browser's session. Each answer without a word.
   Silent("sink_type_admits_seek", [&] {
     Expect(sink_type_admits_seek(NV_DS_SINK_FAKE, FALSE), "a seek runs under the sink that discards");
+    Expect(sink_type_admits_seek(NV_DS_SINK_RENDER_EGL, FALSE), "and under a render sink");
     // Every other type a sink can be given, and a type that is none.
     for (int type = 0; type <= hm::sink_schema::kEncodeProgramMobileFile + 1; ++type) {
-      if (type != hm::sink_schema::kFake)
+      if (type != hm::sink_schema::kFake && type != hm::sink_schema::kRender)
         Expect(
             !sink_type_admits_seek(static_cast<NvDsSinkType>(type), FALSE),
             "no seek under sink type " + std::to_string(type));
     }
-    Expect(!sink_type_admits_seek(NV_DS_SINK_FAKE, TRUE), "no seek in a browser's session");
+    Expect(
+        !sink_type_admits_seek(NV_DS_SINK_FAKE, TRUE) && !sink_type_admits_seek(NV_DS_SINK_RENDER_EGL, TRUE),
+        "no seek in a browser's session");
   });
   // While the process's pause stands no seek is taken: the cameras are held, and a seek's new source with
   // them. The question has one answer for every reason, so this one is said on its own line.
@@ -820,13 +824,19 @@ void SinksAndAudio() {
         "sink_type_admits_seek",
         "A seek is not taken while the process is paused: the cameras are held until it goes on",
         [] { return !sink_type_admits_seek(NV_DS_SINK_FAKE, FALSE); });
+    Fails(
+        "sink_type_admits_seek",
+        "A seek is not taken while the process is paused: the cameras are held until it goes on",
+        [] { return !sink_type_admits_seek(NV_DS_SINK_RENDER_EGL, FALSE); });
     // A sink no seek runs under answers for itself, and says nothing of the pause.
     Silent("sink_type_admits_seek", [] {
       Expect(!sink_type_admits_seek(NV_DS_SINK_ENCODE_FILE, FALSE), "an archive's answer while the process is paused");
     });
     Expect(RunPause::OfTheRun().Process(false).ok() && !RunPause::OfTheRun().Paused(), "the process goes on");
     Silent("sink_type_admits_seek", [] {
-      Expect(sink_type_admits_seek(NV_DS_SINK_FAKE, FALSE), "a seek is taken once the process goes on");
+      Expect(
+          sink_type_admits_seek(NV_DS_SINK_FAKE, FALSE) && sink_type_admits_seek(NV_DS_SINK_RENDER_EGL, FALSE),
+          "a seek is taken once the process goes on");
     });
   }
   Says("start_webrtc_signaling_for_sink", "signaling for a browser's sink", [] {

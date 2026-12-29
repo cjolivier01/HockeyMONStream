@@ -184,9 +184,11 @@ GstElement* sink_bin_tee(const NvDsSinkBin* bin) {
 }
 
 gboolean sink_type_admits_seek(NvDsSinkType type, gboolean private_browser) {
-  // A seek runs under the sink that discards, as in the AMD launcher: NVIDIA's side admits no such sink,
-  // which is a difference the two backends keep. No browser's session is played on AMD.
-  if (private_browser || static_cast<int>(type) != hm::sink_schema::kFake)
+  // A seek runs in a run that writes nothing: under a render sink, as on NVIDIA, and under the sink that
+  // discards, as in the AMD launcher, which NVIDIA's side does not admit: a difference the two backends
+  // keep. No sink that encodes admits one, and no browser's session is played on AMD.
+  const int kind = static_cast<int>(type);
+  if (private_browser || (kind != hm::sink_schema::kFake && kind != hm::sink_schema::kRender))
     return FALSE;
   // While the process's pause stands the cameras are held, and a seek's new source would be held with
   // them until its seek ran out. This question is the one place a seek can be turned down, and its answer

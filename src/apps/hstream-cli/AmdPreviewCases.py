@@ -14,7 +14,11 @@ each frame's camera pair against the same launch without the word, by what each 
 `player_drawing`, the harness's launches with a launch's drawing switches, read by the harness's own reading.
 The last reads pictures and a recording. It and `pauses_beside_preview`, the archives' pause cases with the
 render sink beside their archives, are played on a device alone (DEVICE_CASES); each is named on the command
-line.
+line. Three cases are a seek's under a preview: `seek_render`, a seek under each of the desktop's channels,
+under none and in a window without channels; `seek_paced`, a seek forward and one back under a preview that
+keeps the source's pace with its sound; and `desktop_seeks`, the commands of the desktop's seek check on a
+Program launch that shows Stitched at normal speed: captures, a jump forward and one back, a pause, and the
+jumps kept during it sent as one seek at the resume.
 
 Every preview draws into no window (HSTREAM_AMD_PREVIEW_OFFSCREEN=1), so a case needs no display, and the
 recorded sound plays to a device the case defines for the run: ALSA's null device behind a wrapper that offers
@@ -61,7 +65,8 @@ def lifecycle():
 
 
 CASES = ["preview_protocol", "preview_realtime", "preview_rink_map", "preview_start", "preview_window",
-         "paced_audio", "key_pause_paced", "preview_archives", "frame_pairs"]
+         "paced_audio", "key_pause_paced", "preview_archives", "frame_pairs", "seek_render", "seek_paced",
+         "desktop_seeks"]
 # Cases that read pictures and a recording, which no stand-in makes: played on a device alone.
 DEVICE_CASES = ["player_drawing", "pauses_beside_preview"]
 
@@ -80,8 +85,6 @@ MAP_DRAWN = ("HSTREAM_RINK_MAP_FRAME channel=%s run=7 status=ready "
 #                own requests are numbered from there: each is the launcher's and `first - 1` more.
 #   armed        the words of that first answer: the launcher's selection is the channel's first, the
 #                application's arms a channel that is selected already
-#   seeks        whether a case's seeks are taken: the application's are another unit's, and its cases leave
-#                those steps out
 #   silent_mute  the mute in a run that plays no sound: the launcher answers with a record of no branch, the
 #                application refuses the command
 #   windowless   a selection in a launch without the desktop's channels: the launcher answers `unavailable`,
@@ -90,16 +93,21 @@ MAP_DRAWN = ("HSTREAM_RINK_MAP_FRAME channel=%s run=7 status=ready "
 #                first pair, and the launch's own channel before its first picture is converted: the launcher
 #                serves its commands and makes its selection before it reads a pair; the application reads
 #                its input and arms the launch's channel once its graph plays, by when pairs can have come
+#   hidden_seek  a seek while the desktop's channels show none: the launcher takes it, as it takes a seek in
+#                any run that writes nothing; the application rejects it, in the words it has on either
+#                backend for a window that shows nothing
 ANSWERS = {
     "launcher": dict(
-        first=1, armed="GPU preview branch activated", seeks=True,
+        first=1, armed="GPU preview branch activated",
         silent_mute="HSTREAM_RENDER_AUDIO muted=%d branches=0\n",
-        windowless="HSTREAM_PREVIEW channel=%s status=unavailable generation=%d ", at_launch=True),
+        windowless="HSTREAM_PREVIEW channel=%s status=unavailable generation=%d ", at_launch=True,
+        hidden_seek="HSTREAM_SEEK status=ok generation=%d position_ns="),
     "one": dict(
-        first=2, armed="GPU preview branch re-armed", seeks=False,
+        first=2, armed="GPU preview branch re-armed",
         silent_mute="runtime command failed: no local render-audio branch is active\n",
         windowless="runtime preview activation failed: GPU-native UI previews are not configured\n",
-        at_launch=False),
+        at_launch=False,
+        hidden_seek="HSTREAM_SEEK status=rejected generation=%d reason=local-render-disabled\n"),
 }
 
 # How a game and what a run leaves are read, where a stand-in's test gives readers of its own: the stitched
@@ -123,15 +131,18 @@ def layers(status, generation, players, play, rink, reason=""):
 
 
 class Each:
-    """A step's time: when a line has come for each of these beginnings, in whichever order."""
+    """A step's time: when a line has come for each of these beginnings, in whichever order. It keeps each
+    line by its beginning."""
 
     def __init__(self, *begins):
         self.left = list(begins)
+        self.lines = {}
 
     def __call__(self, line):
         found = next((text for text in self.left if line.startswith(text)), None)
         if found is not None:
             self.left.remove(found)
+            self.lines[found] = line
         return not self.left
 
 
@@ -290,8 +301,7 @@ def protocol_case(context, name):
 
     `preview_protocol` plays the recorded sound: the selections of Program, Stitched and the first camera, a
     camera without a window, the layers with the Rink layer's mask, an older selection of layers, a pause, a
-    seek where the program takes one, the shown channel asked for again, the same request once more, the mute,
-    and no channel.
+    seek, the shown channel asked for again, the same request once more, the mute, and no channel.
 
     `preview_realtime` paces the pictures to the source clock, as the desktop's normal-speed playback asks.
     Its first launch plays the recorded sound to the device that keeps no time and is paused, stopped and
@@ -377,14 +387,13 @@ def protocol_case(context, name):
         script.wait(answer("stitched", "activated", request(8)))
         script.wait(ready("stitched", request(8)), then="@process-pause 9")
         script.wait(base.prepared(9), then="@process-resume 9")
-        if said["seeks"]:
-            # A seek starts the previews' timelines again, and the selection is ready again once it has
-            # drawn, under the request that selected it.
-            script.wait(base.resumed(9), then="@seek 0 10")
-            script.wait("HSTREAM_SEEK status=ok generation=10 position_ns=")
-            script.wait(ready("stitched", request(8)), then=select("stitched", 11))
-        else:
-            script.wait(base.resumed(9), then=select("stitched", 11))
+        # A seek starts the previews' timelines again, and the selection is ready again once it has drawn,
+        # under the request that selected it. The two come in whichever order: the launcher answers a seek
+        # before the new place's first pair, and the application some pairs into it, by when the window can
+        # have drawn that place (AmdSeekCases.py holds each program to its own).
+        script.wait(base.resumed(9), then="@seek 0 10")
+        script.wait("HSTREAM_SEEK status=ok generation=10 position_ns=", ready("stitched", request(8)),
+                    then=select("stitched", 11))
         # The shown channel asked for again is armed again, and is ready again under the new request. The
         # same request once more is stale.
         script.wait(answer("stitched", "activated", request(11)))
@@ -407,7 +416,7 @@ def protocol_case(context, name):
         else:
             run = case.launch(case.line("RENDER", *words, "--ui-preview-active=program", SOUND), script.steps,
                               env=preview_environment(case))
-        stretches = held(case, run, len(script.steps), timelines=2 if said["seeks"] else 1)
+        stretches = held(case, run, len(script.steps), timelines=2)
         # Every answer about a channel, in the order the run gave them, is one the steps waited for, and no
         # other: the channel, what it answered, and the request it answered under.
         answered = answers_of(run)
@@ -866,6 +875,30 @@ class Timeline:
         return len(self.times) >= self.pairs and self.ready_at is not None
 
 
+class Sought(Timeline):
+    """The same for the timeline a seek starts, as a step that begins when the seek is sent. Its pairs count
+    from the new place's first one, which the frame records number 0: the pairs of the old place that are
+    still reported behind the command are not its own. The seek's answer has to have come as well, wherever
+    it comes: the launcher answers before the new place's first pair, the application some pairs into it."""
+
+    def __init__(self, pairs, drawn, generation):
+        super().__init__(pairs, drawn)
+        self.answer = "HSTREAM_SEEK status=ok generation=%d " % generation
+        self.answered = self.began = False
+
+    def __call__(self, line):
+        if line.startswith(self.answer):
+            self.answered = True
+        elif line.startswith("HSTREAM_AMD_FRAME "):
+            if " sequence=0 " in line:
+                self.began, self.times = True, []
+            if self.began:
+                self.times.append(pair_time(line))
+        elif line.startswith(self.drawn) and self.ready_at is None:
+            self.ready_at = len(self.times)
+        return self.answered and len(self.times) >= self.pairs and self.ready_at is not None
+
+
 def paced_audio_case(context, name):
     """A paced preview shows each picture with that picture's own sound, and an archive keeps the sound it had.
 
@@ -882,12 +915,9 @@ def paced_audio_case(context, name):
     own sound let it through. An output refuses sound that does not follow what it holds, so the run ends
     without an error only if the preview and the discard output beside it each took every sample once.
 
-    A program that takes a seek seeks five times in that launch, to five pair positions one after the other
-    two seconds into the run, and plays ten pairs at each: where the game's rates repeat every five pairs, at
-    least one of the five landed on a place whose first picture the nearest sample would have left short. A
-    program that takes none plays on to those five positions in its one timeline, which then holds pictures
-    of every position, the short ones among them, and the case works the short place out from the pairs'
-    times.
+    The launch seeks five times, to five pair positions one after the other two seconds into the run, and
+    plays ten pairs at each: where the game's rates repeat every five pairs, at least one of the five landed
+    on a place whose first picture the nearest sample would have left short.
 
     Two more launches write an archive of six pairs from that short place, where the sixth pair is short
     again: one alone, and one beside the paced preview, where the archive takes the sample the preview was
@@ -956,49 +986,33 @@ def paced_audio_case(context, name):
 
     try:
         mapping = context.directory / (name + "-" + context.role + "-mapping")
-        if said["seeks"]:
-            # Five places one pair apart, two seconds into the run. A seek goes to the first pair at or after
-            # its position, so each is asked for half a pair early. Each timeline plays ten pairs, so that
-            # its first pictures' sound has been admitted before the next seek flushes what is still on its
-            # way.
-            timelines = [Timeline(10, drawn) for _ in range(6)]
-            places = []
+        # Five places one pair apart, two seconds into the run. A seek goes to the first pair at or after its
+        # position, so each is asked for half a pair early. Each timeline plays ten pairs, so that its first
+        # pictures' sound has been admitted before the next seek flushes what is still on its way; and a seek
+        # is sent behind the answer of the one before it, which the application gives some pairs into the
+        # new place.
+        timelines = [Timeline(10, drawn)] + [Sought(10, drawn, number) for number in range(1, 6)]
+        places = []
 
-            def seek(number):
-                def act(_process, _found):
-                    places.append(timelines[0].times[0] + (119 + number) * period)
-                    return "@seek %d %d" % (round(places[-1] - period / 2 - origin), number)
-                return act
-            steps = []
-            for number in range(1, 6):
-                steps.append((timelines[number - 1], seek(number)))
-                steps.append(("HSTREAM_SEEK status=ok generation=%d " % number, None))
-            steps.append((timelines[5], "q"))
-            run = case.launch(case.line("RENDER,FAKE", "-t=60", *preview), steps, env=logged(mapping))
-            stretches = held(case, run, len(steps), timelines=6)
-            assert "HSTREAM_SEEK status=failed" not in base.text_of(run), (name, "a seek failed")
-            landed = [times[0] for times in stretches[1:]]
-            for number, (at, place) in enumerate(zip(landed, places)):
-                assert abs(at - place) < period / 4, (
-                    name, "the seek landed on another pair", number, at, float(place))
-            checked, short, began_short = let_through(reads.mapping(mapping), [stretches[0][0]] + landed, 3)
-            short_first = [index - 1 for index in began_short if index]
-            drawn_first = [timeline.ready_at < 2 for timeline in timelines[1:]]
-        else:
-            # One timeline, played on to the five positions: its pictures lie every way a pair can on the
-            # sample clock.
-            whole = Timeline(125, drawn)
-            steps = [(whole, "q")]
-            run = case.launch(case.line("RENDER,FAKE", "-t=60", *preview), steps, env=logged(mapping))
-            stretches = held(case, run, len(steps))
-            landed = stretches[0][120:125]
-            checked, short, _ = let_through(reads.mapping(mapping), [stretches[0][0]], 3)
-            # A run that starts on one of the five positions begins with a short picture where the nearest
-            # sample leaves that position's first picture short: the picture ends one period in.
-            short_first = [index for index, place in enumerate(landed) if short_of(place + track_start, int(period))]
-            drawn_first = []
-            if repeats and fractional:
-                assert short, (name, "none of the timeline's pictures was short", checked)
+        def seek(number):
+            def act(_process, _found):
+                places.append(timelines[0].times[0] + (119 + number) * period)
+                return "@seek %d %d" % (round(places[-1] - period / 2 - origin), number)
+            return act
+        steps = [(timelines[number - 1], seek(number)) for number in range(1, 6)]
+        steps.append((timelines[5], "q"))
+        run = case.launch(case.line("RENDER,FAKE", "-t=60", *preview), steps, env=logged(mapping))
+        stretches = held(case, run, len(steps), timelines=6)
+        text = base.text_of(run)
+        assert "HSTREAM_SEEK status=failed" not in text and "HSTREAM_SEEK status=rejected" not in text, (
+            name, "a seek failed")
+        landed = [times[0] for times in stretches[1:]]
+        for number, (at, place) in enumerate(zip(landed, places)):
+            assert abs(at - place) < period / 4, (
+                name, "the seek landed on another pair", number, at, float(place))
+        checked, short, began_short = let_through(reads.mapping(mapping), [stretches[0][0]] + landed, 3)
+        short_first = [index - 1 for index in began_short if index]
+        drawn_first = [timeline.ready_at < 2 for timeline in timelines[1:]]
         if repeats and fractional:
             assert short_first, (name, "none of five pair positions in a row was short", landed)
         result = dict(case=name, role=context.role, exit=run.code, pictures=checked, short=short,
@@ -1044,6 +1058,297 @@ def paced_audio_case(context, name):
         raise
 
 
+def sought(generation):
+    """The answer to a seek that was taken."""
+    return "HSTREAM_SEEK status=ok generation=%d position_ns=" % generation
+
+
+def ahead_in_timelines(run):
+    """How far a run played ahead of its source within each of its timelines, in seconds, at its most: the
+    video since a timeline's first pair less the time that passed since that pair was reported. A seek
+    starts a timeline, whose pairs count from nought again."""
+    first, ahead = None, None
+    for moment, line in run.log:
+        if not line.startswith("HSTREAM_AMD_FRAME "):
+            continue
+        at = pair_time(line)
+        if first is None or " sequence=0 " in line:
+            first = (moment, at)
+        ahead = max(ahead or 0.0, (at - first[1]) / 1e9 - (moment - first[0]))
+    return ahead
+
+
+def landed(context, name, stretches, places):
+    """Each seek that was taken landed on the first pair at or after its place: `places` are nanoseconds from
+    the run's start, one for each timeline behind the first."""
+    origin = Fraction(context.start) * 10**9
+    assert len(places) == len(stretches) - 1, (name, "the seeks that were taken", len(stretches) - 1, places)
+    for number, (times, place) in enumerate(zip(stretches[1:], places)):
+        assert 0 <= times[0] - (origin + place) < context.period, (
+            name, "the seek landed on another pair", number, times[0], float(origin + place))
+
+
+def seek_render_case(context, name):
+    """A seek under each of the desktop's channels, under none, and in a window without channels.
+
+    The first launch plays Program into a window under the desktop's channels with the recorded sound, not
+    paced. A seek is sent while Program is shown, while Stitched is, while the first camera is, while no
+    channel is, and once more under Program. Under a shown channel the seek is taken: a new run of pairs
+    begins at the first pair at or after the place, and the channel that is shown says `ready` again, under
+    the request that selected it, once its window has drawn that place; a channel that is not shown says
+    nothing. A camera's channel stands outside the sources a seek replaces, and answers as the others. With no
+    channel shown each program has its own answer (ANSWERS). The channels' answers of the whole run are the
+    steps' own, one for one: a seek adds the one `ready` and nothing else.
+
+    The second launch is a window without the desktop's channels: its seek is taken, its window draws on, and
+    it says no channel's answer, for nothing armed it.
+    """
+    base, said = commands(), context.preview
+    case = base.Case(context, name)
+    first = said["first"]
+    places = {1: 2 * 10**9, 2: 5 * 10**8, 3: 3 * 10**9, 4: 10**9, 5: 0}
+
+    def request(launcher):
+        return launcher + first - 1
+
+    def select(channel, launcher):
+        return "@set-preview-active %s %d" % (channel, request(launcher))
+
+    def seek(number):
+        return "@seek %d %d" % (places[number], number)
+
+    run = None
+    try:
+        script = Script()
+        script.wait("HSTREAM_PREVIEW_RUNTIME status=ready channel=program generation=%d\n" % first)
+        script.wait(answer("program", "activated", first) + "message=" + said["armed"] + "\n")
+        script.wait(ready("program", first), then=seek(1))
+        # The seek's answer and the shown channel's `ready` come in whichever order: the launcher answers a
+        # seek before the new place's first pair, the application some pairs into it.
+        script.wait(sought(1), ready("program", first), then=select("stitched", 2))
+        script.wait(answer("program", "deactivated", request(2)))
+        script.wait(answer("stitched", "activated", request(2)))
+        script.wait(ready("stitched", request(2)), then=seek(2))
+        script.wait(sought(2), ready("stitched", request(2)), then=select("source0", 3))
+        script.wait(answer("stitched", "deactivated", request(3)))
+        script.wait(answer("source0", "activated", request(3)))
+        script.wait(ready("source0", request(3)), then=seek(3))
+        script.wait(sought(3), ready("source0", request(3)), then=select("none", 4))
+        script.wait(answer("source0", "deactivated", request(4)))
+        script.wait(answer("none", "deactivated", request(4)), then=seek(4))
+        # No channel is shown: each program's own answer.
+        script.wait(said["hidden_seek"] % 4, then=select("program", 5))
+        script.wait(answer("program", "activated", request(5)))
+        script.wait(ready("program", request(5)), then=seek(5))
+        script.wait(sought(5), ready("program", request(5)))
+        script.pairs(6, then="q")
+        run = case.launch(case.line("RENDER", "-t=30", WINDOWS, *preview_words(), "--ui-preview-active=program",
+                                    SOUND), script.steps, env=preview_environment(case))
+        hidden = said["hidden_seek"].startswith("HSTREAM_SEEK status=ok")
+        taken = [places[number] for number in sorted(places) if number != 4 or hidden]
+        stretches = held(case, run, len(script.steps), timelines=1 + len(taken))
+        landed(context, name, stretches, taken)
+        answered = answers_of(run)
+        assert answered == script.answers, (
+            name, "the channels' answers are not the steps' own", answered, script.answers)
+        draws = draws_of(run)
+        assert set(draws) == {"program", "stitched", "source0"}, (name, "the draws", draws)
+        assert all(draws[channel][0] > 0 for channel in draws), (name, "a channel that was shown drew nothing", draws)
+        pairs = sum(map(len, stretches))
+        # A window without the desktop's channels.
+        steps = [(12, "@seek 2000000000 1"), (sought(1), None), (base.More(12), "q")]
+        run = case.launch(case.line("RENDER", "-t=30", *preview_words(), SOUND), steps,
+                          env=preview_environment(case))
+        stretches = held(case, run, len(steps), timelines=2)
+        landed(context, name, stretches, [2 * 10**9])
+        assert answers_of(run) == [], (name, "a window without channels said a channel's answer", answers_of(run))
+        window = draws_of(run)
+        assert set(window) == {"program"} and window["program"][0] > 0, (
+            name, "the window without channels drew nothing behind its seek", window)
+        changed = case.close()
+        print(json.dumps(dict(case=name, role=context.role, exit=run.code, pairs=pairs, seeks=len(taken),
+                              draws=draws, window=window, changed=changed)), flush=True)
+    except BaseException:
+        if run is not None:
+            printed_on_failure(run)
+        raise
+
+
+def seek_paced_case(context, name):
+    """A preview that keeps the source's pace, with its sound, across a seek forward and a seek back.
+
+    Program plays into a window at normal speed with the recorded sound, to the device that keeps no time.
+    After thirty pairs the run seeks five seconds in, plays thirty pairs there, seeks back to one second in
+    and plays thirty more. Each seek is taken and lands on the first pair at or after its place; the window
+    draws each place, which a paced preview does once the picture's own sound has come, so the channel says
+    `ready` again each time; and within each of the three timelines the run never plays more video than the
+    time that passed, but for the pictures an output holds ready: an output whose clock ran on while the
+    sources were replaced would find every picture of the new place late, and show each as it came.
+    """
+    base, said = commands(), context.preview
+    case = base.Case(context, name)
+    drawn = ready("program", said["first"])
+    places = [5 * 10**9, 10**9]
+    run = None
+    try:
+        timelines = [Timeline(30, drawn), Sought(30, drawn, 1), Sought(30, drawn, 2)]
+        steps = [(timelines[0], "@seek %d 1" % places[0]), (timelines[1], "@seek %d 2" % places[1]),
+                 (timelines[2], "q")]
+        run = case.launch(case.line("RENDER", "-t=60", "--ui-preview-windows=program:1001",
+                                    "--ui-preview-active=program", "--render-realtime", SOUND),
+                          steps, env=preview_environment(case))
+        stretches = held(case, run, len(steps), timelines=3)
+        text = base.text_of(run)
+        assert "HSTREAM_SEEK status=failed" not in text and "HSTREAM_SEEK status=rejected" not in text, (
+            name, "a seek failed")
+        assert "refused resume" not in text, (name, "the sound's device refused the resume")
+        landed(context, name, stretches, places)
+        ahead = ahead_in_timelines(run)
+        assert ahead is not None and ahead < 0.5, (name, "the run played ahead of the source by", ahead)
+        changed = case.close()
+        print(json.dumps(dict(case=name, role=context.role, exit=run.code, pairs=[len(times) for times in stretches],
+                              ahead=round(ahead, 3), changed=changed)), flush=True)
+    except BaseException:
+        if run is not None:
+            printed_on_failure(run)
+        raise
+
+
+class Captured:
+    """A step's time: when a capture of a channel's window, written to `path`, has been answered with its
+    identity. It keeps the request the picture was shown under and the picture's time on its preview's
+    timeline. A capture that is answered without a picture fails the case there."""
+
+    def __init__(self, name, channel, path):
+        self.name, self.named = name, " channel=%s path=%s" % (channel, path)
+        self.request = self.time = None
+
+    def __call__(self, line):
+        at = line.find("runtime preview frame ")
+        if at < 0 or self.named not in line:
+            return False
+        words = line[at:].split()
+        assert words[3] not in ("unavailable", "failed"), (self.name, "a capture has no picture", line.strip())
+        if words[3] != "identity":
+            return False
+        fields = dict(word.split("=", 1) for word in words[4:])
+        self.request, self.time = int(fields["generation"]), int(fields["pipeline-pts-ns"])
+        return True
+
+
+def desktop_seeks_case(context, name):
+    """The commands of the desktop's seek check, on a Program launch that shows Stitched.
+
+    The desktop's check plays at normal speed with sound, asks the runner for each displayed frame with
+    `@capture-preview-frame`, jumps ten seconds forward and back while the run plays, and during a pause keeps
+    its jumps and sends them as one seek once the resume is acknowledged. This case sends those commands, in
+    the desktop's words, to a Program launch under the desktop's channels with Stitched as the launch's own
+    channel:
+
+      two captures half a second apart; a jump of ten seconds forward (`@seek-relative`), its answer, and two
+      captures; a jump back, its answer, and two captures; a pause of the process, a second during which
+      the process is stopped, the resume, and then the two jumps of ten seconds that were kept, as one seek
+      to a place twenty seconds on (`@seek`), its answer, and two captures; the stop.
+
+    Held: every capture has a picture, under the request that showed the channel; the two captures of each
+    place are of two pictures, the later one later on the preview's timeline; a seek starts that timeline
+    again, so a capture's time lies within the pairs its timeline has reported and those under way; the
+    acknowledged position goes forward at the jump forward, back at the jump back, and the seek at the
+    resume lands on the first pair at or after its place; the channel is ready again behind each seek; and
+    within each timeline the run keeps the source's pace.
+    """
+    base, said = commands(), context.preview
+    case = base.Case(context, name)
+    first = said["first"]
+    jump = 10 * 10**9
+    shown = ready("stitched", first)
+    run = None
+    try:
+        pictures = context.directory / (name + "-" + context.role + "-captures")
+        pictures.mkdir()
+        captures = [Captured(name, "stitched", pictures / ("capture-%d.png" % number)) for number in range(8)]
+
+        def capture(number):
+            return "@capture-preview-frame stitched %s" % (pictures / ("capture-%d.png" % number))
+
+        answers = [Each(sought(number), shown) for number in (1, 2, 4)]
+        steps = [("HSTREAM_PREVIEW_RUNTIME status=ready channel=stitched generation=%d\n" % first, None),
+                 (answer("stitched", "activated", first) + "message=" + said["armed"] + "\n", None),
+                 (shown, capture(0)), (captures[0], None), (base.More(30), capture(1)),
+                 (captures[1], "@seek-relative %d 1" % jump),
+                 (answers[0], capture(2)), (captures[2], None), (base.More(30), capture(3)),
+                 (captures[3], "@seek-relative %d 2" % -jump),
+                 (answers[1], capture(4)), (captures[4], None), (base.More(30), capture(5)),
+                 (captures[5], "@process-pause 3")]
+
+        def stand(process, found):
+            base.stand_still(1)(process, found)
+            return "@process-resume 3"
+
+        def position(found):
+            return int(found.lines[sought(found.number)].split("position_ns=", 1)[1].split()[0])
+
+        for number, found in zip((1, 2, 4), answers):
+            found.number = number
+        target = []
+
+        def kept_jumps(_process, _found):
+            # The desktop adds a jump made during a pause to the place it holds, which is the last one the
+            # runner acknowledged, and sends the sum when the resume is acknowledged.
+            target.append(position(answers[1]) + 2 * jump)
+            return "@seek %d 4" % target[0]
+
+        steps += [(base.prepared(3), stand), (base.resumed(3), kept_jumps),
+                  (answers[2], capture(6)), (captures[6], None), (base.More(30), capture(7)),
+                  (captures[7], "q")]
+        run = case.launch(case.line("RENDER", "-t=120", WINDOWS, *preview_words(), "--ui-preview-active=stitched",
+                                    "--render-realtime", SOUND), steps, env=preview_environment(case))
+        stretches = held(case, run, len(steps), timelines=4)
+        text = base.text_of(run)
+        assert "HSTREAM_SEEK status=failed" not in text and "HSTREAM_SEEK status=rejected" not in text, (
+            name, "a seek failed")
+        assert "refused resume" not in text, (name, "the sound's device refused the resume")
+        times = [found.time for found in captures]
+        assert all(found.request == first for found in captures), (
+            name, "a capture is not under the request that showed the channel", [found.request for found in captures])
+        for early, late in ((0, 1), (2, 3), (4, 5), (6, 7)):
+            assert times[late] > times[early], (name, "the picture did not advance between two captures", times)
+        # A seek starts the preview's timeline again: a capture's time lies within the pairs its timeline
+        # had reported when the capture was answered, the first capture behind a seek as any other.
+        # Stitched's picture of a pair is drawn before that pair is out at the sinks, which is when its
+        # frame record is said: a capture can be the pairs under way ahead of the records, and no more
+        # than sixteen are under way in a paced run.
+        under_way = 16
+        for number, found in enumerate(captures):
+            step = next(index for index, (when, _) in enumerate(steps) if when is found)
+            reported = 0
+            for _, line in run.log[:run.taken[step][1]]:
+                if line.startswith("HSTREAM_AMD_FRAME "):
+                    reported = 1 if " sequence=0 " in line else reported + 1
+            assert times[number] <= (reported + under_way) * context.period, (
+                name, "a capture behind a seek is not of the new timeline", number, times[number], reported)
+        forward, back, resumed_at = (position(found) for found in answers)
+        assert forward >= jump, (name, "the jump forward went back", forward)
+        assert forward - jump <= back < forward, (name, "the jump back did not go back ten seconds", forward, back)
+        # The seek at the resume: its place as the desktop reckoned it, and where the run then stands.
+        assert 0 <= resumed_at - target[0] < context.period, (
+            name, "the seek at the resume was acknowledged at another place", resumed_at, target)
+        origin = Fraction(context.start) * 10**9
+        assert 0 <= stretches[3][0] - (origin + target[0]) < context.period, (
+            name, "the seek landed on another pair", stretches[3][0], float(origin + target[0]))
+        ahead = ahead_in_timelines(run)
+        assert ahead is not None and ahead < 0.5, (name, "the run played ahead of the source by", ahead)
+        changed = case.close()
+        print(json.dumps(dict(case=name, role=context.role, exit=run.code,
+                              pairs=[len(times_) for times_ in stretches], capture_times=times,
+                              positions=[forward, back, resumed_at], ahead=round(ahead, 3), changed=changed)),
+              flush=True)
+    except BaseException:
+        if run is not None:
+            printed_on_failure(run)
+        raise
+
+
 def play_case(context, name):
     if name in ("preview_protocol", "preview_realtime"):
         protocol_case(context, name)
@@ -1061,6 +1366,12 @@ def play_case(context, name):
         preview_archives_case(context, name)
     elif name == "frame_pairs":
         frame_pairs_case(context, name)
+    elif name == "seek_render":
+        seek_render_case(context, name)
+    elif name == "seek_paced":
+        seek_paced_case(context, name)
+    elif name == "desktop_seeks":
+        desktop_seeks_case(context, name)
     elif name == "player_drawing":
         player_drawing_case(context, name)
     elif name == "pauses_beside_preview":

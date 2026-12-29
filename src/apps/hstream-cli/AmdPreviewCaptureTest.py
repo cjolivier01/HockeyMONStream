@@ -10,7 +10,7 @@ the camera frames the receipt names are decoded here on the CPU, with the frames
 through the game's saved maps and the receipt's crop, and compared with the captured image. The picture must
 be the named frames', and no neighbour's. Video readback here is solely an offline output verifier.
 
-Cases, taken from the command line after the runner, or both by default:
+Cases, taken from the command line after the runner, or by default both, and with --one `program` alone:
   program      Program, and with --streaming also Stitched and the first camera; a seek with a capture
                straight behind it; a paused capture; the channels the runner refuses. Then a second launch
                without the desktop's channels, whose one preview is always shown: request zero.
@@ -18,7 +18,10 @@ Cases, taken from the command line after the runner, or both by default:
                channels and differs where the answer is its own: its launch names the stitcher's word for
                each frame's camera pair, which the launcher asks for itself; the launch's own channel is
                answered under request 2, and each later request is one more than the launcher's; a channel
-               it has no preview of is refused without a reason; it takes no seek yet; and a window without
+               it has no preview of is refused without a reason; it takes no command while a seek replaces
+               its sources and answers the seek some pairs into the new place, so its capture behind a seek
+               is taken once the replacement is published, waits for the new place's first picture and is
+               of a picture early on the new timeline, which is not always the first; and a window without
                the desktop's channels gives `main` a picture with no identity and no receipt, as the NVIDIA
                application's render sink does, and has no channel named `program`.
   calibration  --stitching-calibration-only: Stitched as the main channel, and a seek.
@@ -553,27 +556,39 @@ def program_case(cli, game, start, directory, streaming, verifier, report_only, 
         # the preview's new timeline, and its receipt names the frames ten seconds into the run. Then a second
         # seek at once, from a timeline that had hardly begun: its first picture has the time the last
         # timeline's first had, and the receipt names the frames of the new place, twelve seconds in.
+        #
+        # The one application takes no command while a seek replaces its sources: the capture is taken once
+        # the replacement is published, waits for the first picture of the new place, and is made while the
+        # run plays on. Its picture is early on the new timeline, a second at most, and its receipt names the
+        # frames of that time behind the new place. The seek is answered some pairs into the new place, which
+        # can be behind the capture, and the next seek is sent behind that answer: until then the application
+        # takes none.
         shown = (5 if streaming else 1) + more
         before = identity(run.capture("program", directory / "before-seek.png"), "program", shown, "before the seek")
-        moved = []
-        # The one application takes no seek yet: its capture behind one is another unit's.
-        for request, seconds in () if one else ((6, 10), (7, 12)):
+        moved, behind = [], []
+        for request, seconds in ((6, 10), (7, 12)):
             what = "after the seek to %d s" % seconds
             sought = run.capture("program", directory / ("after-seek-%d.png" % seconds),
                                  before=["@seek %d %d" % (seconds * 10**9, request)])
-            assert any("HSTREAM_SEEK status=ok generation=%d " % request in line for line in run.log), (
-                what, "the seek was not taken")
+            taken = "HSTREAM_SEEK status=ok generation=%d " % request
+            if one and not any(taken in line for line in run.log):
+                run.wait(taken)
+            assert any(taken in line for line in run.log), (what, "the seek was not taken")
             identity(sought, "program", shown, what)
             receipt(sought, what, pair=True, crop=True)
-            assert sought["pts"] == 0, (what, "the capture is not the new timeline's first picture", sought)
-            placed(sought, start, seconds * 10**9, what)
+            if one:
+                assert 0 <= sought["pts"] < 10**9, (what, "the capture is not early on the new timeline", sought)
+            else:
+                assert sought["pts"] == 0, (what, "the capture is not the new timeline's first picture", sought)
+            behind.append(sought["pts"])
+            placed(sought, start, seconds * 10**9 + sought["pts"], what)
             moved.append([int(sought["receipt"]["physicalSources"][side]["ptsNs"]) -
                           int(before["receipt"]["physicalSources"][side]["ptsNs"]) for side in (0, 1)])
             note(sought, "program-after-seek-%d" % seconds)
         code = run.finish()
         assert code == 0, ("the run did not end well", code, "".join(run.log[-30:]))
         print(json.dumps(dict(case="program", streaming=streaming, one=one, exit=code, seek_moved_ns=moved,
-                              paused_capture=cost)), flush=True)
+                              capture_behind_seek_ns=behind, paused_capture=cost)), flush=True)
     except BaseException:
         print("".join(run.log), file=sys.stderr)
         raise
@@ -724,7 +739,10 @@ if __name__ == "__main__":
     # The one application plays the shared graph, and has its channels.
     one = "--one" in sys.argv[2:]
     streaming = one or "--streaming" in sys.argv[2:]
-    cases = [arg for arg in sys.argv[2:] if arg not in ("--streaming", "--one")] or ["program", "calibration"]
+    # The one application opens no stitched playback into a window yet: without a case named it plays
+    # `program` alone.
+    cases = [arg for arg in sys.argv[2:] if arg not in ("--streaming", "--one")] or (
+        ["program"] if one else ["program", "calibration"])
     keep = os.environ.get("HSTREAM_AMD_CAPTURE_KEEP")
     # The numbers are printed either way. With this set, a picture that is not its frames' does not fail the
     # run: for a first look at a new game or a new host.
