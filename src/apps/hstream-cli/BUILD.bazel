@@ -3389,3 +3389,34 @@ cc_test(
     target_compatible_with = AMD_ONLY,
     deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS,
 )
+
+# The passes of a calibration behind the stereo source element, on the device and without the application:
+# the element, the application's own stitcher bin, the batch demux and a sink that discards, on a private
+# game of a real game's two cameras whose calibration is reserved as the AMD launcher's graph test reserves
+# one. A pass that solves from one pair, a pass that makes the mask of the recording's last pair, where the
+# source stands at the recording's end while the mask is made, and a pass that solves from three pairs and
+# makes a first-frame mask, where the stitcher takes pairs it does not hand on; two games in one process.
+# It needs HM_GAME_DIR, HSTREAM_AMD_TEST_GAME_ID and HSTREAM_AMD_TEST_START_SECONDS, Hugin's tools and the
+# rink model, and reads the recordings through the private VA runtime, under whose launcher it is run with
+# LD_LIBRARY_PATH and GST_PLUGIN_PATH_1_0 handed on, as `make test-amd-video` runs its tests.
+cc_test(
+    name = "amd_calibration_passes_graph_test",
+    srcs = ["amd_sides/CalibrationPassesGraphTest.cpp", "deepstream_app_config_parser_yaml.cpp"] +
+           HSTREAM_AMD_SIDES_TEST_SRCS,
+    args = ["$(location //configs:ds_hockey_app_config.yaml)"],
+    copts = HSTREAM_CLI_COPTS,
+    data = [
+        "//configs:baseline.yaml",
+        "//configs:ds_hockey_app_config.yaml",
+        "//src/gst-plugins/gst-videoprep:libgsthstreamvideoprep.so",
+    ],
+    tags = ["manual", "gpu", "local", "amd-only"],
+    timeout = "long",
+    target_compatible_with = AMD_ONLY,
+    deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS + [
+        "//src/libs/gpu/vaapi:va_stereo_video",
+        "//src/libs/program:amd_graph_plugins",
+        "//src/libs/program:calibration_generation",
+        "//src/libs/program:va_stereo_source_element",
+    ],
+)
