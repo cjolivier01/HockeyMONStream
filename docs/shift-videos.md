@@ -775,10 +775,17 @@ Three things follow, and `video` does them before it asks for the cut:
   range begins on the first IDR picture after that off-time instead. A range
   that holds no such picture cannot be cut without showing what a person
   removed: its shifts are left out and counted (`with no picture in the
-  archive that a cut can begin on`). A video never shows a moment of off-time.
+  archive that a cut can begin on`). So is a shift that lies before an
+  archive's first IDR picture, in a file that begins with another kind of key
+  picture.
 - A master of the older pipeline is cut in whole groups of pictures, which
   ends a range late. Before off-time such a range ends with the last whole
-  group instead.
+  group instead, and a short shift that lay in the group that goes is left
+  out with it.
+
+So no picture that begins in a player's off-time is in his video. A picture
+is on the screen for a sixtieth of a second: the last one before off-time
+begins is shown for as long as any other.
 
 ### Which archive it is cut from
 
