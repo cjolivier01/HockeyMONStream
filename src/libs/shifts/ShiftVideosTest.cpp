@@ -1530,12 +1530,22 @@ void Exports() {
 
   // A first export: the video and its sidecar under GAME/shifts, version 1, and nothing else new in the game.
   std::vector<std::pair<uint64_t, uint64_t>> progress;
+  std::string staged;
   VideoExport how = How();
-  how.progress = [&](uint64_t done, uint64_t total) { progress.emplace_back(done, total); };
+  how.progress = [&](uint64_t done, uint64_t total) {
+    progress.emplace_back(done, total);
+    // While it is cut the video stands under work/, in a directory of the export's own, and GAME/shifts is empty.
+    if (staged.empty())
+      staged = Tree(game / "_hockeymon" / "shifts" / "work") + "|" + Tree(videos);
+  };
   auto exported = ExportPlayerVideo(*source, *plan, how);
   expect(exported.ok(), "A video is exported: " + Said(exported.status()));
   if (!exported.ok())
     return;
+  expect(
+      staged.size() == 39 && staged.substr(0, 7) == "export-" && staged.substr(13, 8) == "\nexport-" &&
+          staged.substr(27) == "/video.mp4\n|" && staged.substr(7, 6) == staged.substr(21, 6),
+      "The video is staged as work/export-XXXXXX/video.mp4: [" + staged + "]");
   expect(exported->outcome == VideoOutcome::kWritten && exported->file == videos / (name + "-v1.mp4"), "As version 1");
   expect(fs::is_empty(game / "_hockeymon" / "shifts" / "work"), "The staging directory is gone");
   expect(Slurp(exported->file) == CutOf(*source, *plan), "The video is the cut of the plan, byte for byte");
