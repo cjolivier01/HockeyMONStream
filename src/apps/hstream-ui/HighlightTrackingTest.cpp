@@ -195,6 +195,21 @@ int main() {
         return 1;
       }
     }
+  // The whole turned canvas: the same rotation, measured against the canvas and not the camera's box.
+  if (!HighlightTrackingChoices(path, "run", "program-full", 1000, 0, &choices, &error))
+    return 1;
+  for (const auto& choice : choices)
+    if (choice.seek == 0) {
+      if (!CaptureHighlightTrack(&a, choice, "program-full", &error))
+        return 1;
+      const double radians = 4 * M_PI / 180;
+      const double across = (300 - 50 * std::cos(radians) + 100 * std::sin(radians)) / 1000;
+      const double down = (200 - 50 * std::sin(radians) - 100 * std::cos(radians)) / 500;
+      if (std::abs(a.positions[0].x - across) > 1e-8 || std::abs(a.positions[0].y - down) > 1e-8) {
+        std::cerr << "Full Program rotation mismatch\n";
+        return 1;
+      }
+    }
   if (HighlightTrackingChoices(path, "run", "stitched", 5000, 0, &choices, &error)) {
     std::cerr << "Missing time accepted\n";
     return 1;

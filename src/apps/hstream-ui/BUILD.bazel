@@ -1019,6 +1019,7 @@ cc_library(
     target_compatible_with = QT_UI_COMPATIBILITY,
     deps = [
         ":highlight_plan",
+        "//src/libs/recording:program_view",
         "//src/libs/recording:published_archives",
         "//src/libs/recording:recording",
         "@qt//:qt_core",
