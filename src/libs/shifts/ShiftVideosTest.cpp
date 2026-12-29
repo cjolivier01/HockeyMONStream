@@ -845,6 +845,31 @@ void Sources() {
     VideoSourceRequest request = Request(other);
     request.route = "program_4k";
     expect(absl::IsNotFound(OpenVideoSource(request).status()), "It is of no kind");
+    // The master without the game's id is found by its kind all the same.
+    request = Request(game);
+    request.route = "program";
+    same(OpenVideoSource(request)->archive_name, "tracking_output-with-audio-1.mp4", "an older master by its kind");
+    // A list whose archive is named as none is of no run: an archive without a number and without a label is
+    // not of its run. It is not taken among the routes, and named, it needs a start of its own.
+    const std::string unnumbered = "game-a-program_4k_output-with-audio.mp4";
+    fs::copy_file(other / "a recording.mp4", other / unnumbered);
+    same(OpenVideoSource(Request(other))->archive_name, "a recording.mp4", "the list's own archive, of no run");
+    request = Request(other);
+    request.archive = unnumbered;
+    expect(
+        Holds(
+            OpenVideoSource(request).status(),
+            absl::StatusCode::kFailedPrecondition,
+            "a video is cut only from an archive whose start is known"),
+        "An archive of no number beside a list of no run: " + Said(OpenVideoSource(request).status()));
+    // A directory is no archive's name, however it is written.
+    request.archive = other.string() + "/";
+    expect(
+        Holds(
+            OpenVideoSource(request).status(),
+            absl::StatusCode::kInvalidArgument,
+            "is not a file of the game directory"),
+        "An archive named as the game directory: " + Said(OpenVideoSource(request).status()));
   }
   // A detected list is of the run its name says.
   {
@@ -870,6 +895,38 @@ void Sources() {
     expect(OpenVideoSource(request).ok(), "The list of a run by the run's number");
     request.run = 9;
     expect(absl::IsNotFound(OpenVideoSource(request).status()), "A run without a list");
+    // A detection that was paired with an archive of another number is still of the run its name says: that
+    // run's other archives are its own.
+    ArchiveRecord paired;
+    paired.name = kArchive;
+    list.source.archive = paired;
+    SaveList(game, list, "shifts-8");
+    fs::copy_file(game / kArchive, game / "game-a-stitched_output-with-audio-8.mp4");
+    request = Request(game);
+    request.route = "stitched";
+    const auto stitched = OpenVideoSource(request);
+    expect(stitched.ok(), "A detection paired with another number's archive: " + Said(stitched.status()));
+    if (stitched.ok()) {
+      same(stitched->archive_name, "game-a-stitched_output-with-audio-8.mp4", "the stitched archive of the list's run");
+      expect(stitched->times.start_ms == 171000 && stitched->notes.empty(), "It begins where the run does");
+    }
+  }
+  // An import against the archive of a run with a label: the run is the label and the number, and its other
+  // archives are found by both.
+  {
+    const std::string labelled = "game-a-program_4k_output-with-audio--trial-3.mp4";
+    const fs::path game = NewGame(Dense(), labelled);
+    fs::copy_file(game / labelled, game / "game-a-stitched_output-with-audio--trial-3.mp4");
+    fs::copy_file(game / labelled, game / "game-a-stitched_output-with-audio-3.mp4");
+    SaveList(game, Imported({{10000, 25000}}, labelled, 300000));
+    VideoSourceRequest request = Request(game);
+    request.route = "stitched";
+    const auto source = OpenVideoSource(request);
+    expect(source.ok(), "A run with a label: " + Said(source.status()));
+    if (source.ok()) {
+      same(source->archive_name, "game-a-stitched_output-with-audio--trial-3.mp4", "the stitched archive of that run");
+      same(source->route + " " + std::to_string(source->generation), "stitched 3", "its route and number");
+    }
   }
   // The game's corrections: applied, and held to the list's clock.
   {

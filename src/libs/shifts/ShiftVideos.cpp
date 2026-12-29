@@ -586,7 +586,7 @@ absl::StatusOr<VideoSource> OpenVideoSource(const VideoSourceRequest& request) {
   bool run_known = !chosen->imported;
   std::string run_label = chosen->label;
   int64_t run_number = chosen->run;
-  if (chosen->imported && !own_archive.empty())
+  if (chosen->imported)
     if (const auto parsed = AsArchive(request.game_id, own_archive)) {
       run_known = true;
       run_label = parsed->label;
@@ -622,7 +622,7 @@ absl::StatusOr<VideoSource> OpenVideoSource(const VideoSourceRequest& request) {
           candidates.emplace_back(archive.kind, archive.name);
     const bool own_listed = std::any_of(
         candidates.begin(), candidates.end(), [&](const auto& candidate) { return candidate.second == own_archive; });
-    if (!own_archive.empty() && !own_listed && is_file(own_archive)) {
+    if (!own_listed && is_file(own_archive)) {
       const auto parsed = AsArchive(request.game_id, own_archive);
       candidates.emplace_back(parsed ? parsed->kind : std::string(), own_archive);
     }
