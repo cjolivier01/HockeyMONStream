@@ -1167,9 +1167,10 @@ void Plans() {
     same(PlanOf(odd)->prefix, "Game_B_2026-12-01-shifts-home-17-archive", "a directory's name cleaned");
     const fs::path nameless = NewGame(Dense(), kArchive, "...");
     SaveList(nameless, Imported({{10000, 25000}}));
-    expect(
-        Holds(PlanOf(nameless).status(), absl::StatusCode::kInvalidArgument, "gives a video no name"),
-        "A directory whose name holds no letter and no digit: " + Said(PlanOf(nameless).status()));
+    same(
+        Said(PlanOf(nameless).status()),
+        "INVALID_ARGUMENT: the name of the game directory gives a video no name: it holds no letter and no digit",
+        "a directory whose name holds no letter and no digit");
     // A game named through `.`: the directory's own name is found.
     const fs::path game = NewGame();
     SaveList(game, Imported({{10000, 25000}}));
@@ -1835,6 +1836,109 @@ void Stops() {
 }
 
 // A game without private state: the first export makes it, as the first document would.
+// What an export is refused for besides, each before a byte of a video is written, and in which order.
+void Refusals() {
+  const fs::path game = NewGame();
+  SaveList(game, Imported({{10000, 25000}}));
+  const fs::path state = game / "_hockeymon", videos = game / "shifts";
+  const fs::path list = ListPath(game, "imported-first");
+  const auto source = OpenVideoSource(Request(game));
+  const auto plan = PlanPlayerVideo(*source, kPlayer, Video(), Inclusion::kCertain);
+  expect(source.ok() && plan.ok(), "A game to export from");
+  const std::string owner =
+      "schema: 2\ngame_admission: exclusive\nkind: pipeline\nid: made-up-run\ntoken: a-token-nobody-reads\n"
+      "host: host-a\nboot_id: 00000000-0000-4000-8000-000000000000\nworkflow_directory: \"\"\nprocess_id: 4242\n"
+      "revision: 1\ncancel_requested: false\nstarted_unix_ms: 1798502400000\nprocess_start_ticks: 0\n";
+
+  // An owner is looked for before the shift lock is asked for: with both in the way, the owner is what is said.
+  const int lock = ::open((state / "shifts" / ".lock").c_str(), O_RDWR);
+  expect(lock >= 0 && ::flock(lock, LOCK_EX) == 0, "The shift lock is held");
+  Spit(state / "game-operation.yaml", owner);
+  VideoExport how = How();
+  how.waiting.wait = false;
+  auto exported = ExportPlayerVideo(*source, *plan, how);
+  expect(
+      Holds(exported.status(), absl::StatusCode::kAborted, "an operation owns this game: pipeline made-up-run"),
+      "An owner and a held lock: " + Said(exported.status()));
+  // And it is looked for again under the lock: an owner that came while the export waited for the lock.
+  fs::remove(state / "game-operation.yaml");
+  how.waiting.wait = true;
+  bool came = false;
+  how.waiting.told = [&] {
+    if (!came) {
+      Spit(state / "game-operation.yaml", owner);
+      ::flock(lock, LOCK_UN);
+    }
+    came = true;
+  };
+  exported = ExportPlayerVideo(*source, *plan, how);
+  expect(
+      came && Holds(exported.status(), absl::StatusCode::kAborted, "an operation owns this game: pipeline made-up-run"),
+      "An owner that came during the wait for the lock: " + Said(exported.status()));
+  expect(!fs::exists(videos), "Nothing is written into a game that got an owner");
+  ::close(lock);
+  fs::remove(state / "game-operation.yaml");
+
+  // A sidecar that could not be written is found before the video is cut: a time that is none.
+  how = How();
+  how.created_utc = "now";
+  exported = ExportPlayerVideo(*source, *plan, how);
+  same(
+      Said(exported.status()),
+      "INVALID_ARGUMENT: created_utc must be a time written YYYY-MM-DDTHH:MM:SSZ",
+      "an export without a time for its sidecar");
+  expect(!fs::exists(videos), "Nothing is made for it");
+
+  // The work directory is no directory: said in so many words.
+  fs::remove_all(state / "shifts" / "work");
+  Spit(state / "shifts" / "work", "a file");
+  exported = ExportPlayerVideo(*source, *plan, How());
+  expect(
+      Holds(
+          exported.status(),
+          absl::StatusCode::kFailedPrecondition,
+          (state / "shifts" / "work").string() + " is not a directory of the game"),
+      "A work directory that is a file: " + Said(exported.status()));
+  expect(!fs::exists(videos), "Nothing is made for that either");
+  fs::remove(state / "shifts" / "work");
+
+  // The list, and the game's corrections, when the export looks at them again under the lock: one that cannot
+  // be read is said by its file, and nothing is cut.
+  const std::string kept = Slurp(list);
+  Spit(list, std::string(kMaximumShiftListBytes + 1, ' '));
+  exported = ExportPlayerVideo(*source, *plan, How());
+  same(
+      Said(exported.status()),
+      "INVALID_ARGUMENT: " + list.string() + " is larger than a shift list (4194304 bytes at most)",
+      "a list that grew past a list's size under the plan");
+  Spit(list, kept);
+  Spit(CorrectionsPath(game), std::string(kMaximumCorrectionsBytes + 1, ' '));
+  exported = ExportPlayerVideo(*source, *plan, How());
+  same(
+      Said(exported.status()),
+      "INVALID_ARGUMENT: " + CorrectionsPath(game).string() +
+          " is larger than a game's corrections (1048576 bytes at most)",
+      "corrections past their size under the plan");
+  fs::remove(CorrectionsPath(game));
+  expect(!fs::exists(videos), "Nothing was cut meanwhile");
+
+  // A plan that holds nothing is none to export, and a directory that is not there has no free space to say.
+  PlayerVideoPlan empty;
+  empty.player = kPlayer;
+  same(
+      Said(ExportPlayerVideo(*source, empty, How()).status()),
+      "INVALID_ARGUMENT: the plan of home:17 holds nothing to cut",
+      "an export of an empty plan");
+  same(
+      Said(FreeBytes(game / "no-such-directory").status()),
+      "UNKNOWN: cannot open " + (game / "no-such-directory").string() + ": No such file or directory",
+      "the free space of a directory that is not there");
+  // After all of it the same plan is exported.
+  exported = ExportPlayerVideo(*source, *plan, How());
+  expect(
+      exported.ok() && exported->outcome == VideoOutcome::kWritten, "The export goes on: " + Said(exported.status()));
+}
+
 void FirstState() {
   const fs::path game = NewGame();
   // A list has to be there, so the state is; what an export adds is the admission's lock and its own.
@@ -1865,6 +1969,7 @@ int main() {
   OffTime();
   Exports();
   Stops();
+  Refusals();
   FirstState();
   if (ok)
     std::cout << "shift_videos_test passed\n";
