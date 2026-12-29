@@ -76,6 +76,20 @@ void Expect(bool ok, const std::string& what) {
   }
 }
 
+// The calls GLib and GStreamer refuse while the tests run: each is said as a critical message, on whichever
+// thread made the call, and none is expected of a channel. The first few are printed; under a sweep of
+// single edits the first one ends the test, where an edit can make a thread ask again and again.
+std::atomic<int> refused{0};
+
+void CountRefused(const gchar* domain, GLogLevelFlags, const gchar* message, gpointer) {
+  if (++refused <= 5)
+    std::cerr << "REFUSED: " << (domain ? domain : "") << ": " << (message ? message : "") << std::endl;
+  if (std::getenv("HSTREAM_TEST_ENDS_AT_FIRST_FAILURE")) {
+    std::cout << checks << " checks, a call was refused" << std::endl;
+    std::_Exit(1);
+  }
+}
+
 bool Until(const std::function<bool()>& holds, int milliseconds = 10000) {
   for (int waited = 0; waited < milliseconds && !holds(); waited += 5)
     g_usleep(5000);
@@ -1489,6 +1503,48 @@ void TestAFailedChannelGoingDownWithoutAnEnd() {
   Expect(handoff == nullptr, "nothing holds the element the output would have read");
 }
 
+// A failed channel goes on taking its branch's pictures through what wakes the reader of its sink with
+// nothing to read: a pipeline that waits in PAUSED and plays again, as the application's pause key makes
+// it, and a flush. Such a wake is no end, and nothing is asked of what it did not bring.
+void TestAFailedChannelThroughAWake() {
+  const int refused_before = refused.load();
+  Graph graph;
+  graph.cannot_open = absl::UnavailableError("no display");
+  graph.Play();
+  graph.Push(2);
+  Expect(
+      graph.Message(GST_MESSAGE_ERROR) == "The preview of stitched could not be opened: no display",
+      "the element says that its output could not be opened");
+  graph.Play();
+  Expect(Until([&] { return graph.freed == graph.pushed; }), "its pictures are taken and let go of");
+  Expect(
+      gst_element_set_state(graph.pipeline, GST_STATE_PAUSED) != GST_STATE_CHANGE_FAILURE &&
+          gst_element_get_state(graph.pipeline, nullptr, nullptr, 5 * GST_SECOND) == GST_STATE_CHANGE_SUCCESS,
+      "the pipeline waits in PAUSED");
+  graph.Play();
+  graph.Push(5);
+  Expect(
+      Until([&] { return graph.freed == graph.pushed; }, 5000),
+      "after its pipeline waited in PAUSED the branch's pictures are taken as before");
+  GstPad* out = gst_element_get_static_pad(graph.source, "src");
+  GstSegment segment;
+  gst_segment_init(&segment, GST_FORMAT_TIME);
+  Expect(
+      gst_pad_push_event(out, gst_event_new_flush_start()) && gst_pad_push_event(out, gst_event_new_flush_stop(TRUE)) &&
+          gst_pad_push_event(out, gst_event_new_segment(&segment)),
+      "a flush passes, and a segment after it");
+  gst_object_unref(out);
+  graph.Push(5);
+  Expect(Until([&] { return graph.freed == graph.pushed; }, 5000), "after a flush they are taken as before");
+  graph.End();
+  Expect(graph.Message(GST_MESSAGE_EOS) == "eos", "and the stream's end still reaches the pipeline");
+  gst_element_set_state(graph.pipeline, GST_STATE_NULL);
+  Expect(graph.pushed == 12 && graph.freed == graph.pushed, "twelve pictures were pushed, and none is held");
+  Expect(
+      refused == refused_before,
+      "no call of GLib's or GStreamer's was refused meanwhile: " + std::to_string(refused - refused_before));
+}
+
 // A paused process: no output opens until the resume; an open one is paused behind its picture.
 void TestAPausedProcess() {
   {
@@ -1856,6 +1912,8 @@ void TestAPausedPipeline() {
 
 int main(int argc, char** argv) {
   gst_init(&argc, &argv);
+  for (const char* domain : {"GStreamer", "GLib-GObject", "GLib"})
+    g_log_set_handler(domain, G_LOG_LEVEL_CRITICAL, CountRefused, nullptr);
   TestTheClass();
   TestTheRoutes();
   TestTheLayers();
@@ -1870,8 +1928,10 @@ int main(int argc, char** argv) {
   TestAnOutputThatCannotBeOpened(false);
   TestAnOutputThatCannotBeOpened(true);
   TestAFailedChannelGoingDownWithoutAnEnd();
+  TestAFailedChannelThroughAWake();
   TestAPausedProcess();
   TestAPausedPipeline();
+  Expect(refused == 0, "no call of GLib's or GStreamer's was refused: " + std::to_string(refused.load()));
   std::cout << checks << " checks, " << failures << " failed" << std::endl;
   return failures ? 1 : 0;
 }
