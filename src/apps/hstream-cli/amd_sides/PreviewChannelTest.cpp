@@ -1747,6 +1747,28 @@ void TestAnEndAcrossASeek() {
       "an end the sink says once the seek's flush is over is the output's to finish by: " +
           Joined(graph.controls->Calls()));
   Expect(graph.controls->finished && graph.controls->destroyed, "and it has finished and gone");
+
+  // An output that cannot begin a seek: no seek begins, so the channel awaits no flush of one at its entry,
+  // and the end its sink says from there is counted as any end: the output is let finish by it.
+  Graph refusing;
+  refusing.Play();
+  refusing.Push(2);
+  Expect(Until([&] { return refusing.controls->pictures == 2; }), "two pictures are taken");
+  refusing.controls->Clear();
+  refusing.controls->seek = absl::FailedPreconditionError("its timeline cannot start again");
+  const absl::Status refused = BeginPreviewChannelSeek(refusing.channel, 25);
+  Expect(
+      absl::IsFailedPrecondition(refused) && refused.message() == "its timeline cannot start again",
+      "an output that cannot begin a seek says why: " + refused.ToString());
+  const RunSeek::Party behind = PreviewChannelSeekParty(
+      std::shared_ptr<GstElement>(GST_ELEMENT(gst_object_ref(refusing.channel)), gst_object_unref));
+  refusing.End();
+  Expect(refusing.Message(GST_MESSAGE_EOS) == "eos", "the stream's end reaches the pipeline");
+  Expect(behind.ended(), "an end said behind a seek that the output could not begin has reached the channel");
+  gst_element_set_state(refusing.pipeline, GST_STATE_NULL);
+  Expect(
+      refusing.controls->Calls() == (std::vector<std::string>{"seek 25", "finish"}),
+      "and the output is let finish by it: " + Joined(refusing.controls->Calls()));
 }
 
 // What the routes do where no output stands yet, and what a channel that is shown from the start tells an
