@@ -231,6 +231,7 @@ class Bits {
       bytes_.push_back(static_cast<unsigned char>(byte));
     }
   }
+  // The next bits as a number: of more than 32 bits, which Skip passes over, the last 32.
   uint32_t Take(int count) {
     uint32_t value = 0;
     for (; count > 0; --count, ++at_) {
@@ -241,8 +242,6 @@ class Bits {
     return value;
   }
   void Skip(int count) {
-    for (; count > 32; count -= 32)
-      Take(32);
     Take(count);
   }
   // A number in the code that writes small ones short: as many zero bits as the number has bits after

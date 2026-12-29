@@ -255,6 +255,11 @@ def cut_end_to_end(tool, root, source, ranges):
         size = case.out.stat().st_size
         assert result.returncode == DONE and result.stdout.splitlines()[-1] == (
             f"cut 1 range into {case.out}: {length} of video, {size} bytes; the sound ends {sound} the video"), result
+        # A range ends with the last picture that begins before its end, which here ends after it: that is
+        # not a range that ends late.
+        assert result.stdout.splitlines()[0] == (
+            f"range 1: 00:00:01.000 to 00:00:0{text.split()[1]}0 begins 0.000 s early, "
+            "at 00:00:00.000 of the cut"), result.stdout
 
 
 def other_sources(tool, root, maker):
@@ -618,13 +623,16 @@ def whole_groups(tool, root, source):
         outputs.add(case.out.read_bytes())
     # Which key pictures may start a range is not asked of such a source: the two cuts are one.
     assert len(outputs) == 1
-    # A range that runs past the stream's end ends there, and is not said to end late.
-    listing.write_text("3.6 9\n")
+    # A range that runs past the stream's end ends there, and is not said to end late. One that ends a
+    # millisecond before its group does is.
+    listing.write_text("3.6 9\n0.6 0.999\n")
     case = Case(tool, root)
     result = case.run("cut", source, case.out, listing)
     assert result.returncode == DONE, result
-    assert result.stdout.splitlines()[0] == (
-        "range 1: 00:00:03.600 to 00:00:09.000 begins 0.100 s early, at 00:00:00.000 of the cut"), result.stdout
+    assert result.stdout.splitlines()[:2] == [
+        "range 1: 00:00:03.600 to 00:00:09.000 begins 0.100 s early, at 00:00:00.000 of the cut",
+        "range 2: 00:00:00.600 to 00:00:00.999 begins 0.100 s early and ends 0.001 s late, "
+        "at 00:00:00.500 of the cut"], result.stdout
 
 
 if __name__ == "__main__":

@@ -25,8 +25,10 @@ struct SyntheticSps {
   bool each_sub_layer = true;
   // The sub-layers below the highest that state a profile, and a level, of their own: bit i for sub-layer i.
   uint32_t sub_layer_profiles = 0, sub_layer_levels = 0;
-  // The profiles a decoder of this stream's profile also decodes, a bit each.
-  uint32_t compatibility = 0x60000000;
+  // The stream's profile, and the profiles a decoder of it also decodes, a bit each.
+  uint32_t profile = 1, compatibility = 0x60000000;
+  // Whether the sub-layers nest: the last bit of the set's first byte.
+  bool nesting = true;
   // A cropping window, and the chroma format: with 3 the set holds one flag more.
   bool conformance_window = false;
   uint32_t chroma_format = 1;
@@ -156,14 +158,14 @@ inline std::string MakeSyntheticSps(const SyntheticSps& sps) {
   // Profile, tier and level, as the stream's and as a sub-layer's own: the Main profile, 88 bits, and
   // a level.
   const auto profile = [&] {
-    fields.Put(1, 8); // no profile space, the main tier, profile 1
+    fields.Put(sps.profile, 8); // no profile space, the main tier, the profile
     fields.Put(sps.compatibility, 32);
     fields.Put(0x9, 4); // progressive frames
     fields.Put(0, 44);
   };
   fields.Put(0, 4); // the video parameter set's number
   fields.Put(highest, 3);
-  fields.Put(1, 1); // sub-layers nest
+  fields.Put(sps.nesting ? 1 : 0, 1);
   profile();
   fields.Put(93, 8); // level 3.1
   for (uint32_t layer = 0; layer < highest; ++layer) {
@@ -197,8 +199,9 @@ inline std::string MakeSyntheticSps(const SyntheticSps& sps) {
     fields.Counted(sps.reorder[layer]);
     fields.Counted(0); // no bound on how late a picture is shown
   }
-  // What follows in a set is not read by anything here.
-  fields.Put(0x2a5, 11);
+  // What follows in a set is not read by anything here. Read as more of the numbers before it, these
+  // bits would be a 0, a 30 and a 0.
+  fields.Put(0x43f, 11);
   const std::string header{
       static_cast<char>((33 << 1) | (sps.layer >> 5)), static_cast<char>(((sps.layer & 31) << 3) | 1)};
   return header + fields.Payload();

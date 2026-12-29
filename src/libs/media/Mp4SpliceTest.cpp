@@ -2892,7 +2892,7 @@ void HiddenOrder(const fs::path& directory) {
     // group, on a B picture, and at a group's end.
     const auto at = [&](size_t picture) { return index.video.presentation_ns(picture); };
     const std::vector<SpliceRange> ranges = {
-        {at(120) + kMillisecond, at(126)}, {at(30), at(42)}, {at(200), at(203)}, {at(300), at(315)}};
+        {at(120) + kMillisecond, at(126)}, {at(30), at(42)}, {at(200), at(204)}, {at(300), at(315)}};
     const Cut cut = CutTo(source, index, ranges, {}, directory / (name + "-cut.mp4"));
     Check(cut.plan.whole_groups, "A stream with hidden B pictures is cut in whole groups");
     const std::vector<std::pair<int64_t, int64_t>> whole = {{120, 15}, {30, 15}, {195, 15}, {300, 15}};
@@ -2926,6 +2926,8 @@ void ParameterSets(const fs::path& directory) {
     Check(depth(set) == held, "A set that lets " + std::to_string(held) + " pictures be held back");
   }
   // With sub-layers, the most any of them states; where the set states the highest alone, that one's.
+  set.reorder = {0, 5};
+  Check(depth(set) == 5, "The second of two sub-layers");
   set.reorder = {0, 2, 1};
   Check(depth(set) == 2, "The most of three sub-layers");
   set.reorder = {3, 0, 0};
@@ -2953,12 +2955,37 @@ void ParameterSets(const fs::path& directory) {
     set.chroma_format = chroma;
     Check(depth(set) == 2, "A set of chroma format " + std::to_string(chroma));
   }
-  // Two zero bytes and a 3 are payload too: the set then holds a 3 that is none, and the next 3 is its own.
+  // Between the sub-layers' flags and their profiles stand as many bits as fill the flags up to eight
+  // pairs. The numbers after them are in a code that falls back into step, so most sets read the same
+  // with a few bits more or fewer passed over; with the chroma format that has a flag of its own
+  // these do not.
+  for (const std::vector<uint32_t>& sub_layers : {std::vector<uint32_t>{0, 5}, std::vector<uint32_t>{0, 0, 4}}) {
+    set = {};
+    set.reorder = sub_layers;
+    set.chroma_format = 3;
+    Check(depth(set) == sub_layers.back(), "Sub-layers and planes of their own");
+  }
+  // A unit holds a 3 after two zero bytes that is no payload. A 3 elsewhere is payload: one that the
+  // payload has after two zero bytes, behind the 3 that guards them; after three zero bytes, of which
+  // the second is guarded; after one zero byte, at the set's start and later; and after none.
+  const auto with_bytes = [&](uint32_t held, const std::string& bytes, const std::string& what) {
+    set.reorder = {held};
+    Check(test::MakeSyntheticSps(set).find(bytes) != std::string::npos, "The fixture of " + what);
+    Check(depth(set) == held, what);
+  };
   set = {};
-  set.reorder = {6};
   set.compatibility = 0x60000003;
-  Check(test::MakeSyntheticSps(set).find("\x60\0\0\x03\x03\x90"s) != std::string::npos, "The set with a 3 of its own");
-  Check(depth(set) == 6, "A set whose payload holds two zero bytes and a 3");
+  with_bytes(6, "\x60\0\0\x03\x03\x90"s, "A set whose payload holds two zero bytes and a 3");
+  set.compatibility = 0x00000003;
+  with_bytes(5, "\x01\0\0\x03\0\x03\x90"s, "A set whose payload holds three zero bytes and a 3");
+  set.compatibility = 0x60ff0003;
+  with_bytes(4, "\x60\xff\0\x03\x90"s, "A set whose payload holds one zero byte and a 3");
+  set.compatibility = 0x60ff0300;
+  with_bytes(3, "\x60\xff\x03\0\x90"s, "A set whose payload holds a 3 after no zero byte");
+  set = {};
+  set.nesting = false;
+  set.profile = 3;
+  with_bytes(2, "\x42\x01\0\x03\x60"s, "A set that begins with a zero byte and a 3");
 
   // A set of another layer is not the stream a player decodes. Of several sets, the most counts.
   test::SyntheticSps one, three, other;

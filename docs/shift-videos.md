@@ -61,7 +61,8 @@ encoded:
 
 In the twenty ranges above the lead-in was 2.44 s on average and 4.25 s at
 most. A range ends where you asked: its last picture is the last one that
-begins before the end. The AMD row is what its encoder says of itself (an IDR
+begins before the end. (Not so in a master of the older pipeline, which has
+its own section below.) The AMD row is what its encoder says of itself (an IDR
 picture begins each of its groups of `key-int-max` frames): no archive of an
 AMD run was at hand to measure. The tool's own lines say how early each range
 of any source begins.
@@ -267,8 +268,8 @@ input do not stop a cut.
 - Cut a source whose index shows B frames, such as the H.264 copies some older
   tools made.
 - Promise that every player plays through the joins. The decoders named above
-  do, picture for picture. A phone, an Apple or a Windows player and a
-  browser's HEVC decoder were not tried.
+  took them. A phone, an Apple or a Windows player and a browser's HEVC
+  decoder were not tried.
 - Clean up after being killed outright (SIGKILL, a power cut) on a file
   system without unnamed temporary files, which a network share is: a hidden
   `.hstream-program-output-…` file and a `.hstream-program-cleanup-…`
