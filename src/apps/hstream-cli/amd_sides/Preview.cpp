@@ -1,61 +1,136 @@
 // Windows, previews and the browser session for AMD, in the one application (ApplicationPreview.h,
 // BrowserSession.h, HmGpuPreview.h, the stitcher's preview sink of deepstream_dsfieldmask.h). The
-// application makes its preview object in every launch, so there is one. A launch that named no window
-// and has no sink that takes one gets nothing of it, and nothing is said (unit 24); whatever else is asked
-// of it is refused by name. The object keeps the application's stages as it is given them, and the launch's
-// resolved document is read from them (ResolvedDocument.h). Nothing has to be prepared in the process
-// for AMD's display; what the start-up kept for the log is said where the application prepares it.
-// docs/gpu-backend-one-application-plan.md, units 22 and 23.
+// application makes its preview object in every launch, so there is one. The object keeps the application's
+// stages as it is given them, and the launch's resolved document is read from them (ResolvedDocument.h).
+//
+// The preview (unit 28). A launch's render sink is Program's preview: one output of the instance's sinks,
+// behind the branch the sinks' bin makes for it (PreviewBranch.h). Under the desktop's channels
+// (`--ui-preview-windows`) the builder attaches one element a channel to the graph (PreviewChannel.h,
+// PreviewAttach.h): Program's is that branch's bin, Stitched's stands behind the element the tracked
+// panorama leaves, and a camera's behind the sources. Behind each stands an output of the AMD launcher's
+// (PreviewOutputs.h). The application's route owner selects among them through each channel's route, and
+// its own lines set the layers on the channels' elements, capture a presented picture and hold one.
+//
+// What is the object's and outlives a pipeline: the display a launch that draws into no window draws with
+// (HSTREAM_AMD_PREVIEW_OFFSCREEN=1), from the stage's first step to its last, which comes after its
+// pipelines are destroyed; the desktop's rink map, prepared once a build; the channels' elements, each by
+// a reference of the object's own, so that what a channel's window had drawn can be said when the stage
+// ends; the watch that says a selection's first picture; and the channels' place in the process's pause.
+//
+// Refused by name: a window a camera for the older renderer (`--source-render-window-ids`), a stage of
+// more than one pipeline, the desktop's channels without Program's window or without a render sink, the
+// preview of a graph a calibration retires, a browser's session and the stitcher's own preview sink.
+// docs/gpu-backend-one-application-plan.md, units 22, 23 and 28.
 #include "src/apps/hstream-cli/ApplicationPreview.h"
 
+#include <algorithm>
 #include <cstdint>
+#include <cstdlib>
+#include <filesystem>
+#include <functional>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <set>
+#include <string>
+#include <utility>
+#include <vector>
 
 #include "hstream/src/apps/apps-common/HmGpuPreview.h"
+#include "hstream/src/apps/apps-common/PlayerAnalyticsRouting.h"
 #include "hstream/src/apps/apps-common/deepstream_dsfieldmask.h"
+#include "hstream/src/apps/apps-common/deepstream_sinks.h"
+#include "hstream/src/libs/common/UserConfig.h"
+#include "hstream/src/libs/gpu/AmdRuntime.h"
+#include "hstream/src/libs/gpu/vaapi/VaOutputPool.h"
+#include "hstream/src/libs/program/AmdProgramSettings.h"
 #include "hstream/src/libs/program/SinkSchema.h"
+#include "hstream/src/libs/program/VaOffscreenDisplay.h"
+#include "hstream/src/libs/stitching/ConfigureStitchingCore.h"
+#include "hstream/src/libs/stitching/PlaybackRinkMap.h"
+#include "src/apps/apps-common/ApplicationSources.h"
 #include "src/apps/hstream-cli/BrowserSession.h"
+#include "src/apps/hstream-cli/PreviewOverlayRuntime.h"
+#include "src/apps/hstream-cli/amd_sides/ArchiveLaunch.h"
+#include "src/apps/hstream-cli/amd_sides/PreviewAttach.h"
+#include "src/apps/hstream-cli/amd_sides/PreviewBranch.h"
+#include "src/apps/hstream-cli/amd_sides/PreviewChannel.h"
+#include "src/apps/hstream-cli/amd_sides/PreviewOutputs.h"
+#include "src/apps/hstream-cli/amd_sides/PreviewSettings.h"
 #include "src/apps/hstream-cli/amd_sides/Refusal.h"
 #include "src/apps/hstream-cli/amd_sides/ResolvedDocument.h"
+#include "src/apps/hstream-cli/amd_sides/RunPause.h"
+#include "src/apps/hstream-cli/amd_sides/RunRecord.h"
 #include "src/apps/hstream-cli/amd_sides/StartUpRecord.h"
+#include "src/apps/hstream-cli/configurator.h"
 
 namespace {
+using hm::application::amd::PreviewChannelName;
+using hm::application::amd::PreviewPicture;
 using hm::application::amd::SayUnsupported;
 using hm::application::amd::Unsupported;
+
+constexpr char kBuild[] = "hm::application::Preview::Build";
+const PreviewChannelName kProgramChannel{PreviewPicture::kProgram, 0};
+const PreviewChannelName kStitchedChannel{PreviewPicture::kStitched, 0};
+
+// The game's directory as the application names it (its configurator's own rule), read without the first
+// run's preferences: the application has read them by the time a preview is built.
+std::filesystem::path GameDirectory(const std::string& game) {
+  if (game.empty())
+    return {};
+  YAML::Node account(YAML::NodeType::Map);
+  if (const auto snapshot = hm::user_config::load_snapshot(); snapshot.ok())
+    account = snapshot->values;
+  const auto root = hm::user_config::game_root(account);
+  return (root.ok() ? *root : std::filesystem::path("/games")) / game;
+}
 
 class AmdPreview;
 // The application's preview object: one a process. The application makes it on its main thread before it
 // configures anything and destroys it after its last stage, so the sides that ask through it never meet a
 // change of this pointer.
-const AmdPreview* application_preview = nullptr;
+AmdPreview* application_preview = nullptr;
+
+// What a build of the preview keeps for the outputs that open after it: what the launch's settings give
+// every preview, the rink map, and the Rink layer's mask. The channels' openers hold it, so it lasts as
+// long as a channel of that build does.
+struct Built {
+  hm::application::amd::PreviewLaunch launch;
+  hm::application::amd::PreviewEnvironment environment;
+  std::optional<hm::application::amd::PreviewRinkMap> rink_map;
+  std::function<hm::application::amd::PreviewRinkMask()> rink_mask;
+  // The pair clock's rate.
+  int rate_n = 0, rate_d = 0;
+};
 
 class AmdPreview final : public hm::application::Preview {
  public:
-  explicit AmdPreview(const hm::application::PreviewApplication& application)
-      : stage_app_contexts(application.stage_app_contexts),
-        current_stage(application.current_stage),
-        ui_preview_window_ids(application.ui_preview_window_ids),
-        source_render_window_ids(application.source_render_window_ids) {
+  explicit AmdPreview(const hm::application::PreviewApplication& application) : application_(application) {
     application_preview = this;
   }
   ~AmdPreview() override {
+    ForgetChannels();
     if (application_preview == this)
       application_preview = nullptr;
   }
-  // The application's own members, which outlive this object: the contexts of every stage, and the stage
-  // the application is on.
-  const std::map<long, std::vector<std::shared_ptr<HmApp>>>& stage_app_contexts;
-  const long& current_stage;
-  // The windows the launch named for the desktop's channels and for the cameras' older renderer.
-  const std::map<std::string, guint64>& ui_preview_window_ids;
-  const std::vector<guint64>& source_render_window_ids;
+
+  const std::map<long, std::vector<std::shared_ptr<HmApp>>>& stages() const {
+    return application_.stage_app_contexts;
+  }
+  long stage() const {
+    return application_.current_stage;
+  }
 
   // Whether a context has a sink that takes a window from the application: a render sink that is enabled.
+  // A sink that draws without a window system is no sink of an AMD instance: where the sinks are made it
+  // is refused by its type.
   static bool TakesAWindow(const HmApp& context) {
     const NvDsConfig& config = context.config;
     for (guint sink = 0; sink < config.num_sink_sub_bins && sink < MAX_SINK_BINS; ++sink) {
       const NvDsSinkSubBinConfig& made = config.sink_bin_sub_bin_config[sink];
-      const int type = static_cast<int>(made.type);
-      if (made.enable && (type == hm::sink_schema::kRender || type == hm::sink_schema::kRenderDrm))
+      if (made.enable && static_cast<int>(made.type) == hm::sink_schema::kRender)
         return true;
     }
     return false;
@@ -67,43 +142,474 @@ class AmdPreview final : public hm::application::Preview {
     return false;
   }
 
-  absl::Status Build(const std::vector<std::shared_ptr<HmApp>>&, bool, bool) override {
-    // A launch that asked for no channel and no camera's window gets nothing.
-    if (ui_preview_window_ids.empty() && source_render_window_ids.empty())
+  absl::Status Build(const std::vector<std::shared_ptr<HmApp>>& contexts, bool sources_only, bool retiring) override {
+    using namespace hm::application::amd;
+    const auto& windows = application_.ui_preview_window_ids;
+    // A launch that asked for no channel and no camera's window gets nothing: its render sink, where it
+    // has one, is Program's preview by itself.
+    if (windows.empty() && application_.source_render_window_ids.empty())
       return absl::OkStatus();
-    return Unsupported("hm::application::Preview::Build", "the preview's sinks");
+    if (!application_.source_render_window_ids.empty())
+      return Unsupported(kBuild, "a window a camera for the older renderer (--source-render-window-ids)");
+    if (contexts.size() != 1 || !contexts.front())
+      return Unsupported(kBuild, "the desktop's preview on a stage that is not one pipeline");
+    if (retiring)
+      return Unsupported(kBuild, "the desktop's preview on a graph a calibration retires");
+    if (!sources_only) {
+      application_.preview_routes.forget_routes();
+      application_.ui_preview_channels.clear();
+      ForgetChannels();
+    }
+    HmApp& context = *contexts.front();
+    NvDsPipeline& pipeline = context.pipeline;
+    const YAML::Node document = context.configurator().config();
+    if (!sources_only) {
+      const absl::Status begun = Begin(context, document);
+      if (!begun.ok())
+        return begun;
+      // Program's channel is the render sink's branch of the instance's sinks.
+      if (!windows.count("program"))
+        return Unsupported(kBuild, "the desktop's channels without a window for Program");
+      GstElement* program = LaunchPreviewChannel(&pipeline.instance_bins[0].sink_bin);
+      if (!program)
+        return Unsupported(kBuild, "a window for Program without a render sink (RENDER)");
+      Publish("program", program);
+      gst_object_unref(program);
+      // Stitched's channel takes the tracked panorama.
+      if (windows.count("stitched")) {
+        GstElement* tracked = hm::gst::SelectTrackedPreviewSource(
+            pipeline.dsplaytracker_bin.bin,
+            pipeline.common_elements.player_analytics,
+            pipeline.common_elements.tracker_bin.bin);
+        GstElement* channel = MakePreviewChannel(Parts(kStitchedChannel));
+        const absl::Status attached =
+            AttachStitchedPreview(pipeline.pipeline, tracked, channel, [&] { return Publish("stitched", channel); });
+        if (!attached.ok())
+          return attached;
+      }
+    }
+    const absl::Status cameras = BuildCameras(pipeline);
+    if (!cameras.ok())
+      return cameras;
+    // A window for a camera the graph has not: said as NVIDIA's builder says it.
+    for (const auto& [name, window] : windows)
+      if (name.rfind("source", 0) == 0 && !application_.ui_preview_channels.count(name)) {
+        g_print(
+            "HSTREAM_PREVIEW channel=%s status=unavailable generation=%" G_GUINT64_FORMAT
+            " message=no active camera source for XID %" G_GUINT64_FORMAT "\n",
+            name.c_str(),
+            static_cast<guint64>(application_.preview_routes.operation_generation()),
+            window);
+      }
+    application_.preview_routes.reconcile_selection();
+    // The launch's own channel is shown from its first picture, with no answer owed until the application
+    // arms it.
+    if (!sources_only) {
+      const std::string selected = application_.preview_routes.selected_channel();
+      const auto shown = application_.ui_preview_channels.find(selected);
+      if (shown != application_.ui_preview_channels.end())
+        ShowPreviewChannelFromTheStart(shown->second.sink, application_.preview_routes.operation_generation());
+    }
+    const bool layered = std::any_of(
+        application_.ui_preview_channels.begin(), application_.ui_preview_channels.end(), [](const auto& channel) {
+          return hm::pipeline_internal::preview_overlay_channel_supports_diagnostics(channel.first);
+        });
+    if (layered && !application_.apply_preview_overlay_state(application_.preview_overlay_state.selection(), true))
+      return absl::InternalError("Could not apply the initial GPU preview overlay state");
+    if (!layered)
+      application_.update_preview_overlay_producers();
+    std::shared_ptr<const Built> built;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      built = built_;
+    }
+    if (built)
+      g_print(
+          "HSTREAM_PREVIEW_MEMORY per-route-budget-bytes=%" G_GUINT64_FORMAT " routes=%zu\n",
+          static_cast<guint64>(built->launch.resolution.max_gpu_bytes),
+          application_.ui_preview_channels.size());
+    return absl::OkStatus();
   }
-  GstElement* CaptureProgramSink(const std::vector<std::shared_ptr<HmApp>>&, bool&) override {
-    SayUnsupported("hm::application::Preview::CaptureProgramSink", "capturing the Program preview");
-    return nullptr;
+
+  GstElement* CaptureProgramSink(const std::vector<std::shared_ptr<HmApp>>&, bool& release) override {
+    // A window without the desktop's channels has no route over Program's preview. The application reads
+    // such a sink's retained sample, which a preview's element does not keep: it is handed an element whose
+    // sample is the picture Program's window presents, and lets go of it when it has read it.
+    std::shared_ptr<GstElement> program;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      program = program_;
+    }
+    GstElement* picture = program ? hm::application::amd::NewPreviewChannelPicture(program.get()) : nullptr;
+    release = picture != nullptr;
+    return picture;
   }
   GstElement* CaptureSourceSink(const std::vector<std::shared_ptr<HmApp>>&, guint64) override {
-    SayUnsupported("hm::application::Preview::CaptureSourceSink", "capturing a camera's preview");
+    // A camera has a preview only as a channel of the desktop's.
     return nullptr;
   }
-  size_t GiveRenderSinksWindow(const std::vector<std::shared_ptr<HmApp>>&, guint64) override {
-    SayUnsupported("hm::application::Preview::GiveRenderSinksWindow", "giving the render sinks a window");
-    return 0;
+  size_t GiveRenderSinksWindow(const std::vector<std::shared_ptr<HmApp>>&, guint64 window) override {
+    // Program's preview takes the window where its output stands; one that opens later takes the window
+    // the application has kept by then. Under the desktop's channels the render sink is the `program`
+    // channel, whose window is the desktop's: no sink takes a window of the launch's own there.
+    std::shared_ptr<GstElement> program;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      program = program_;
+    }
+    if (!program || !application_.ui_preview_window_ids.empty())
+      return 0;
+    const auto given = hm::application::amd::SetPreviewChannelWindow(program.get(), static_cast<uintptr_t>(window));
+    if (!given.ok()) {
+      g_printerr("The preview could not be given its window: %s\n", std::string(given.status().message()).c_str());
+      return 0;
+    }
+    return 1;
   }
-  // The windows the application makes itself are for its render sinks: contexts that have none need
-  // nothing opened, get no window, and leave none to end.
+
   absl::Status OpenWindows(const std::vector<std::shared_ptr<HmApp>>& contexts) override {
+    using namespace hm::application::amd;
     if (!TakeAWindow(contexts))
       return absl::OkStatus();
-    return Unsupported("hm::application::Preview::OpenWindows", "opening the display for its windows");
+    const auto environment = ReadPreviewEnvironment();
+    if (!environment.ok())
+      return environment.status();
+    // A launch that draws into no window draws with a display of its own, on the launch's device. Any
+    // other launch's sink opens the display itself.
+    if (!environment->offscreen || display_)
+      return absl::OkStatus();
+    const auto document = ResolvedDocument();
+    if (!document.ok())
+      return document.status();
+    const auto amd = hm::program::ResolveAmdProgramSettings(*document);
+    if (!amd.ok())
+      return amd.status();
+    const auto node = hm::gpu::VaOutputPool::RenderNodeForDevice(amd->gpu_id);
+    if (!node.ok())
+      return node.status();
+    auto display = hm::program::VaOffscreenDisplay::Create(*node);
+    if (!display.ok())
+      return display.status();
+    display_ = std::move(*display);
+    return absl::OkStatus();
   }
   void MakeWindows(
       const std::vector<std::shared_ptr<HmApp>>& contexts,
       guint context,
-      std::map<int, guintptr>&,
+      std::map<int, guintptr>& windows,
       const std::shared_ptr<std::set<guintptr>>&) override {
-    if (context < contexts.size() && contexts[context] && TakesAWindow(*contexts[context]))
-      SayUnsupported("hm::application::Preview::MakeWindows", "making windows for its sinks");
+    // The application makes no window on AMD: the preview's sink has one of its own, or the launch's. The
+    // launch's window is recorded as the first context's, in the words NVIDIA's side says it with.
+    if (context != 0 || context >= contexts.size() || !contexts[context] || !TakesAWindow(*contexts[context]))
+      return;
+    if (application_.render_window_id > 0) {
+      windows[static_cast<int>(context)] = static_cast<guintptr>(application_.render_window_id);
+      g_print("Using external render window id: %" G_GINT64_FORMAT "\n", application_.render_window_id);
+    }
   }
-  void EndWindows(long, const std::shared_ptr<std::set<guintptr>>& owned) override {
-    if (owned && !owned->empty())
-      SayUnsupported("hm::application::Preview::EndWindows", "ending its windows");
+  void EndWindows(long ended, const std::shared_ptr<std::set<guintptr>>&) override {
+    // The stage's pipelines are destroyed. A run that drew into no window says what each preview's draws
+    // did: how many let a picture be drawn and how many cleared the window instead.
+    std::map<std::string, std::shared_ptr<GstElement>> channels;
+    std::shared_ptr<GstElement> program;
+    {
+      // What the stage's build read goes with the stage: the outputs that opened from it keep their own.
+      std::lock_guard<std::mutex> lock(mutex_);
+      channels.swap(channels_);
+      program.swap(program_);
+      built_.reset();
+    }
+    if (program)
+      channels.emplace("program", program);
+    if (display_)
+      for (const auto& [name, element] : channels) {
+        const auto drawn = hm::application::amd::PreviewChannelDrawn(element.get());
+        g_print(
+            "HSTREAM_AMD_PREVIEW_DRAWN channel=%s pictures=%" G_GUINT64_FORMAT " cleared=%" G_GUINT64_FORMAT "\n",
+            name.c_str(),
+            static_cast<guint64>(drawn ? drawn->pictures : 0),
+            static_cast<guint64>(drawn ? drawn->cleared : 0));
+      }
+    channels.clear();
+    program.reset();
+    ForgetChannels();
+    // The display goes after every output that drew with it.
+    display_.reset();
+    const auto windows = application_.stage_windows.find(ended);
+    if (windows != application_.stage_windows.end())
+      for (auto& [context, window] : windows->second)
+        window = 0;
   }
+
+  // The element of Program's channel, by the name its branch has: made when the instance's sinks are, and
+  // kept so that a capture, a window and the stage's end find Program's preview.
+  GstElement* MakeProgramChannel(const char* name) {
+    using namespace hm::application::amd;
+    PreviewChannelParts parts;
+    parts.channel = kProgramChannel;
+    parts.rink_mask = [this] {
+      std::shared_ptr<const Built> built;
+      {
+        std::lock_guard<std::mutex> lock(mutex_);
+        built = built_;
+      }
+      return built && built->rink_mask ? built->rink_mask() : PreviewRinkMask{};
+    };
+    GstElement* element = NewProgramPreviewChannel(name, std::move(parts));
+    if (element) {
+      // A launch without the desktop's channels has nothing to select: its window shows Program from the
+      // first picture, under no request. With them every channel starts hidden, and the builder shows the
+      // launch's own.
+      if (application_.ui_preview_window_ids.empty())
+        ShowPreviewChannelFromTheStart(element, 0);
+      std::lock_guard<std::mutex> lock(mutex_);
+      program_ = Held(element);
+    }
+    return element;
+  }
+
+  // What Program's output is opened with, at the run's first Program picture.
+  absl::StatusOr<hm::application::amd::ProgramPreview> ProgramFacts() {
+    using namespace hm::application::amd;
+    std::shared_ptr<const Built> built;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      built = built_;
+    }
+    ProgramPreview preview;
+    PreviewEnvironment environment;
+    if (built) {
+      preview.launch = built->launch;
+      preview.rink_map = built->rink_map;
+      environment = built->environment;
+    } else {
+      // A window without the desktop's channels: nothing was built, and the launch's settings are read now.
+      const auto document = ResolvedDocument();
+      if (!document.ok())
+        return document.status();
+      const auto read = ReadPreviewEnvironment();
+      if (!read.ok())
+        return read.status();
+      environment = *read;
+      const auto launch =
+          ReadPreviewLaunch(*document, application_.low_gpu_memory_profile(*document), render_playback_realtime());
+      if (!launch.ok())
+        return launch.status();
+      preview.launch = *launch;
+    }
+    preview.window =
+        PreviewWindowOf(
+            application_.ui_preview_window_ids, application_.render_window_id, environment.offscreen, kProgramChannel)
+            .value_or(0);
+    preview.display = display_ ? display_->context() : nullptr;
+    return preview;
+  }
+
+ private:
+  static std::shared_ptr<GstElement> Held(GstElement* element) {
+    return std::shared_ptr<GstElement>(
+        GST_ELEMENT(gst_object_ref(element)), [](GstElement* held) { gst_object_unref(held); });
+  }
+
+  // What a build reads once: the launch's settings, the environment, the rink map and the Rink layer's
+  // mask. Refused in each reader's own words.
+  absl::Status Begin(HmApp& context, const YAML::Node& document) {
+    using namespace hm::application::amd;
+    auto built = std::make_shared<Built>();
+    const auto environment = ReadPreviewEnvironment();
+    if (!environment.ok())
+      return environment.status();
+    built->environment = *environment;
+    const auto launch =
+        ReadPreviewLaunch(document, application_.low_gpu_memory_profile(document), render_playback_realtime());
+    if (!launch.ok())
+      return launch.status();
+    built->launch = *launch;
+    const NvDsSourceConfig& camera = context.config.multi_source_config[0];
+    built->rate_n = camera.camera_fps_n;
+    built->rate_d = camera.camera_fps_d;
+    const std::filesystem::path directory =
+        GameDirectory(application_.game_id && *application_.game_id ? *application_.game_id : "");
+    // The desktop's rink map, where its checkbox asks for it: prepared before anything plays.
+    application_.rink_map_preview_active = false;
+    const auto choice = ResolvePreviewRinkMap(
+        document, built->environment, context.config.player_analytics_config.analytics.home_is_dark);
+    if (!choice.ok())
+      return choice.status();
+    if (application_.rink_map_preview_requested && *choice) {
+      auto prepared =
+          hm::stitching::LoadPlaybackRinkMap(directory, [this] { return g_atomic_int_get(&application_.cintr) != 0; });
+      if (prepared.ok()) {
+        built->rink_map = PreviewRinkMap{std::move(*prepared), **choice};
+        application_.rink_map_preview_active = true;
+        g_print("HSTREAM_RINK_MAP status=ready teams=unknown run=%s\n", (*choice)->run_text.c_str());
+      } else {
+        g_printerr(
+            "HSTREAM_RINK_MAP status=unavailable run=%s message=%s\n",
+            (*choice)->run_text.c_str(),
+            prepared.status().ToString().c_str());
+      }
+    }
+    // The Rink layer's mask is the saved one of the stitched output the launch plays, which the game's
+    // saved settings name with its size: read where the layer is first asked for.
+    PreviewRinkMaskSource mask;
+    mask.game = directory;
+    try {
+      const YAML::Node rink = document["rink"];
+      if (rink.IsMap() && rink["stitched_output_generation"].IsScalar())
+        mask.generation = rink["stitched_output_generation"].as<std::string>();
+    } catch (const YAML::Exception&) {
+      // Settings without the output's name have no mask to draw: the reader says so where it is asked.
+    }
+    if (const auto size = hm::stitching::stitched_output_generation_dimensions(mask.generation); size.ok()) {
+      mask.canvas_width = static_cast<int>(size->first);
+      mask.canvas_height = static_cast<int>(size->second);
+    }
+    if (const char* owner = std::getenv("HSTREAM_CALIBRATION_INVALIDATION_ID"))
+      mask.invalidation = owner;
+    for (const char* name : {"program", "stitched"})
+      if (application_.ui_preview_window_ids.count(name))
+        mask.channels.push_back(name);
+    built->rink_mask = ReadsPreviewRinkMask(std::move(mask));
+    std::lock_guard<std::mutex> lock(mutex_);
+    built_ = std::move(built);
+    return absl::OkStatus();
+  }
+
+  // The cameras' channels: each camera the launch names a window for and the graph has, behind the
+  // sources. One that stands already, as after a seek, is found and published again.
+  absl::Status BuildCameras(NvDsPipeline& pipeline) {
+    using namespace hm::application::amd;
+    const NvDsSrcParentBin& sources = pipeline.multi_src_bin;
+    for (guint camera = 0; camera < sources.num_bins; ++camera) {
+      const PreviewChannelName name{PreviewPicture::kCamera, camera};
+      const std::string text = PreviewChannelText(name);
+      if (!application_.ui_preview_window_ids.count(text))
+        continue;
+      if (GstElement* standing = StandingPreviewChannel(pipeline.pipeline, name)) {
+        Publish(text, standing);
+        gst_object_unref(standing);
+        continue;
+      }
+      GstElement* channel = MakePreviewChannel(Parts(name));
+      const absl::Status attached = AttachCameraPreview(
+          pipeline.pipeline, hm::sources::Element(&sources), channel, [&] { return Publish(text, channel); });
+      if (!attached.ok())
+        return attached;
+    }
+    return absl::OkStatus();
+  }
+
+  // What Stitched's or a camera's channel is made with: its output opens at the branch's first picture,
+  // from the run's first pair and what the build kept.
+  hm::application::amd::PreviewChannelParts Parts(const PreviewChannelName& name) {
+    using namespace hm::application::amd;
+    std::shared_ptr<const Built> built;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      built = built_;
+    }
+    PreviewChannelParts parts;
+    parts.channel = name;
+    parts.pending_events = built ? built->launch.pending_events : 0;
+    if (name.picture == PreviewPicture::kStitched && built)
+      parts.rink_mask = built->rink_mask;
+    parts.open = [this, built, name](const GstCaps* picture, GstElement* handoff, PreviewPictureTaken taken)
+        -> absl::StatusOr<std::unique_ptr<PreviewOutput>> {
+      if (!built)
+        return absl::InternalError("The preview was not built");
+      const auto first = run::First();
+      if (!first)
+        return absl::FailedPreconditionError("The run's first pair is not known at its first picture");
+      // Stitched's picture is the panorama its branch brings; a camera's is that camera's as it is decoded.
+      int width = 0, height = 0;
+      if (name.picture == PreviewPicture::kCamera) {
+        if (name.camera >= first->cameras.size())
+          return absl::InvalidArgumentError("The run has no camera " + std::to_string(name.camera));
+        width = GST_VIDEO_INFO_WIDTH(&first->cameras[name.camera]);
+        height = GST_VIDEO_INFO_HEIGHT(&first->cameras[name.camera]);
+      } else {
+        GstVideoInfo panorama;
+        gst_video_info_init(&panorama);
+        if (!picture || !gst_video_info_from_caps(&panorama, picture))
+          return absl::InvalidArgumentError("The panorama came with caps that are no picture's");
+        width = GST_VIDEO_INFO_WIDTH(&panorama);
+        height = GST_VIDEO_INFO_HEIGHT(&panorama);
+      }
+      const auto window = PreviewWindowOf(
+          application_.ui_preview_window_ids, application_.render_window_id, built->environment.offscreen, name);
+      const auto settings = ResolvePreviewOutput(
+          built->launch,
+          name,
+          width,
+          height,
+          built->rate_n,
+          built->rate_d,
+          window.value_or(0),
+          display_ ? display_->context() : nullptr);
+      if (!settings.ok())
+        return settings.status();
+      return OpenPreviewOutput(
+          *settings,
+          PreviewClock{first->cameras[0].colorimetry, first->time},
+          std::nullopt,
+          name.picture == PreviewPicture::kStitched ? built->rink_map : std::nullopt,
+          handoff,
+          std::move(taken));
+    };
+    return parts;
+  }
+
+  // A channel is attached: its route is the owner's, its record the application's, and the watch looks at
+  // it. Stitched's and a camera's take their place in the process's pause.
+  bool Publish(const std::string& name, GstElement* channel) {
+    using namespace hm::application::amd;
+    if (!channel || !application_.preview_routes.register_route(name, PreviewChannelRoute(channel)))
+      return false;
+    application_.ui_preview_channels[name] = hm::application::PreviewChannel{nullptr, nullptr, channel};
+    const std::shared_ptr<GstElement> held = Held(channel);
+    if (!watch_)
+      watch_ = std::make_unique<PreviewWatch>();
+    watch_->Add(channel);
+    uint64_t party = 0;
+    if (name != "program") {
+      RunPause::Party joined;
+      joined.rank = RunPause::Rank::kOutput;
+      joined.pause = [held] { return PausePreviewChannel(held.get(), true); };
+      joined.resume = [held]() -> absl::Status { return PausePreviewChannel(held.get(), false).status(); };
+      party = RunPause::OfTheRun().Join(std::move(joined));
+    }
+    std::lock_guard<std::mutex> lock(mutex_);
+    channels_[name] = held;
+    if (party)
+      parties_.push_back(party);
+    return true;
+  }
+
+  // The routes are forgotten: the watch looks at no channel, and the channels leave the process's pause.
+  // The elements stay until the stage's end says what they drew.
+  void ForgetChannels() {
+    if (watch_)
+      watch_->Forget();
+    std::vector<uint64_t> parties;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      parties.swap(parties_);
+    }
+    for (const uint64_t party : parties)
+      hm::application::amd::RunPause::OfTheRun().Leave(party);
+  }
+
+  const hm::application::PreviewApplication application_;
+  // The display of a launch that draws into no window, from a stage's first step to its last.
+  std::unique_ptr<hm::program::VaOffscreenDisplay> display_;
+  std::unique_ptr<hm::application::amd::PreviewWatch> watch_;
+  // The rest is asked from the threads that bring a branch's first picture as well.
+  std::mutex mutex_;
+  std::shared_ptr<const Built> built_;
+  std::shared_ptr<GstElement> program_;
+  std::map<std::string, std::shared_ptr<GstElement>> channels_;
+  std::vector<uint64_t> parties_;
 };
 } // namespace
 
@@ -111,12 +617,22 @@ std::unique_ptr<hm::application::Preview> hm::application::MakePreview(const Pre
   return std::make_unique<AmdPreview>(application);
 }
 
+absl::StatusOr<hm::application::amd::ProgramPreview> hm::application::amd::ProgramPreviewOfTheRun() {
+  if (!application_preview)
+    return absl::FailedPreconditionError("Program's preview was asked for where no application holds one");
+  return application_preview->ProgramFacts();
+}
+
+GstElement* hm::application::amd::ProgramPreviewChannelOfTheRun(const char* name) {
+  return application_preview ? application_preview->MakeProgramChannel(name) : nullptr;
+}
+
 absl::StatusOr<YAML::Node> hm::application::amd::ResolvedDocument() {
   if (!application_preview)
     return absl::FailedPreconditionError("The resolved document was asked for where no application holds one");
-  const long stage = application_preview->current_stage;
-  const auto contexts = application_preview->stage_app_contexts.find(stage);
-  if (contexts == application_preview->stage_app_contexts.end() || contexts->second.empty())
+  const long stage = application_preview->stage();
+  const auto contexts = application_preview->stages().find(stage);
+  if (contexts == application_preview->stages().end() || contexts->second.empty())
     return absl::FailedPreconditionError("Stage " + std::to_string(stage) + " has no configured pipeline");
   if (contexts->second.size() != 1)
     return Unsupported(
@@ -128,8 +644,8 @@ absl::StatusOr<YAML::Node> hm::application::amd::ResolvedDocument() {
 HmApp* hm::application::amd::ContextOf(const void* member) {
   if (!application_preview || !member)
     return nullptr;
-  const auto contexts = application_preview->stage_app_contexts.find(application_preview->current_stage);
-  if (contexts == application_preview->stage_app_contexts.end())
+  const auto contexts = application_preview->stages().find(application_preview->stage());
+  if (contexts == application_preview->stages().end())
     return nullptr;
   const auto address = reinterpret_cast<std::uintptr_t>(member);
   for (const auto& context : contexts->second) {
@@ -145,8 +661,8 @@ HmApp* hm::application::amd::ContextOf(const void* member) {
 bool hm::application::amd::StageEndedWell() {
   if (!application_preview)
     return true;
-  const auto contexts = application_preview->stage_app_contexts.find(application_preview->current_stage);
-  if (contexts == application_preview->stage_app_contexts.end())
+  const auto contexts = application_preview->stages().find(application_preview->stage());
+  if (contexts == application_preview->stages().end())
     return true;
   for (const auto& context : contexts->second)
     if (context && context->return_value != 0)
@@ -171,33 +687,46 @@ void initialize_process() {
 }
 
 bool register_elements() {
-  SayUnsupported("hm::gpu_preview::register_elements", "the desktop's preview elements");
-  return false;
+  // A channel's element is a class of this side's own, registered where the first is made; its output's
+  // sink is made of GStreamer's GL elements.
+  return hm::gpu::RequireAmdGstPlugin("opengl").ok();
 }
 
 bool renderer_available() {
-  SayUnsupported("hm::gpu_preview::renderer_available", "the desktop's preview renderer");
-  return false;
+  // The preview's sink imports its pictures through EGL, which the start-up selects for a launch it opens
+  // with a render sink, before GStreamer starts (Startup.cpp). No other launch has a renderer.
+  return hm::application::amd::StartUpKept().draws;
 }
 
 bool capture_presented_frame(
-    GstElement*,
-    std::vector<std::uint8_t>*,
-    unsigned*,
-    unsigned*,
+    GstElement* sink,
+    std::vector<std::uint8_t>* rgba,
+    unsigned* width,
+    unsigned* height,
     std::string* error,
-    std::optional<CapturedFrameIdentity>*) {
-  if (error)
-    *error = hm::application::amd::UnsupportedText(
-        "hm::gpu_preview::capture_presented_frame", "capturing a presented frame");
-  else
-    SayUnsupported("hm::gpu_preview::capture_presented_frame", "capturing a presented frame");
-  return false;
+    std::optional<CapturedFrameIdentity>* identity) {
+  if (identity)
+    identity->reset();
+  auto captured = hm::application::amd::CapturePreviewChannel(sink, kMaximumPresentedFrameCaptureBytes);
+  if (!captured.ok()) {
+    if (error)
+      *error = std::string(captured.status().message());
+    return false;
+  }
+  if (rgba)
+    *rgba = std::move(captured->rgba);
+  if (width)
+    *width = captured->width;
+  if (height)
+    *height = captured->height;
+  // A picture that is of the selection the channel shows has that selection's request and its own time.
+  if (identity && captured->identified)
+    *identity = CapturedFrameIdentity{captured->request, captured->time, std::move(captured->metadata)};
+  return true;
 }
 
-GstClockTime hold_presented_frame(GstElement*, std::optional<uint64_t>) {
-  SayUnsupported("hm::gpu_preview::hold_presented_frame", "holding a presented frame");
-  return GST_CLOCK_TIME_NONE;
+GstClockTime hold_presented_frame(GstElement* sink, std::optional<uint64_t> generation) {
+  return hm::application::amd::HoldPreviewChannelPicture(sink, generation);
 }
 } // namespace hm::gpu_preview
 

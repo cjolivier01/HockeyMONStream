@@ -100,7 +100,7 @@ private-amd-migraphx:
 	scripts/build_amd_migraphx.sh --ensure "$(or $(MIGRAPHX_PATH),$(ROCM_PATH))" "$(AMD_MIGRAPHX_PREFIX)" "$(AMD_GSTREAMER_BUILD_JOBS)"
 
 test-amd-video: private-amd-gstreamer
-	"$(AMD_GSTREAMER_PREFIX)/run" $(BAZEL) test --config=$(BUILD_CONFIG) --config=rocm $(ROCM_REPO_ENV) $(BAZEL_JOBS_FLAG) --local_test_jobs=1 --test_env=LD_LIBRARY_PATH --test_env=GST_PLUGIN_PATH_1_0 --test_output=errors //src/libs/gpu/vaapi:va_hip_frame_test //src/libs/gpu/vaapi:va_import_test //src/libs/gpu/vaapi:va_decode_conversion_test //src/libs/program:va_sink_conversion_test //src/libs/program:va_program_bridge_test //src/libs/program:va_camera_encode_graph_test //src/libs/program:saved_stitcher_graph_test //src/libs/program:amd_stitched_playback_test //src/libs/program:preview_capture_graph_test //src/gst-plugins/gst-videoprep/playcropper:scoreboard_camera_test //src/gst-plugins/gst-videoprep/playcropper:playcropper_player_overlay_test //src/libs/scoreboard:scoreboard_warp_cuda_test //src/libs/gpu/vaapi:va_video_reader_test //src/libs/gpu/vaapi:va_video_playlist_test //src/libs/gpu/vaapi:va_stereo_video_test //src/libs/media:stereo_frame_plan_test //src/libs/media:mp4_video_track_test //src/libs/gpu/vaapi:va_probe_descriptors_test //src/libs/detection:va_detector_image_test //src/libs/program:va_program_sink_test //src/libs/program:va_program_paced_preview_test //src/libs/program:va_program_output_test //src/libs/program:va_program_p010_output_test //src/libs/program:va_program_preview_test //src/libs/program:va_program_p010_preview_test //src/libs/program:encoded_colorimetry_test //src/gst-plugins/gst-dsxvideoconvert/hip:packed_resample_test //src/gst-plugins/gst-dsxvideoconvert/hip:decode_element_test //src/gst-plugins/gst-dsxvideoconvert/hip:va_stereo_mux_graph_test //src/libs/program:va_stereo_source_element_graph_test //src/apps/hstream-cli:amd_stitched_source_graph_test //src/gst-plugins/gst-dsxvideoconvert/hip:pass_through_test //src/apps/hstream-cli:amd_cropper_bin_graph_test //src/apps/hstream-cli:amd_archive_sinks_graph_test
+	"$(AMD_GSTREAMER_PREFIX)/run" $(BAZEL) test --config=$(BUILD_CONFIG) --config=rocm $(ROCM_REPO_ENV) $(BAZEL_JOBS_FLAG) --local_test_jobs=1 --test_env=LD_LIBRARY_PATH --test_env=GST_PLUGIN_PATH_1_0 --test_output=errors //src/libs/gpu/vaapi:va_hip_frame_test //src/libs/gpu/vaapi:va_import_test //src/libs/gpu/vaapi:va_decode_conversion_test //src/libs/program:va_sink_conversion_test //src/libs/program:va_program_bridge_test //src/libs/program:va_camera_encode_graph_test //src/libs/program:saved_stitcher_graph_test //src/libs/program:amd_stitched_playback_test //src/libs/program:preview_capture_graph_test //src/gst-plugins/gst-videoprep/playcropper:scoreboard_camera_test //src/gst-plugins/gst-videoprep/playcropper:playcropper_player_overlay_test //src/libs/scoreboard:scoreboard_warp_cuda_test //src/libs/gpu/vaapi:va_video_reader_test //src/libs/gpu/vaapi:va_video_playlist_test //src/libs/gpu/vaapi:va_stereo_video_test //src/libs/media:stereo_frame_plan_test //src/libs/media:mp4_video_track_test //src/libs/gpu/vaapi:va_probe_descriptors_test //src/libs/detection:va_detector_image_test //src/libs/program:va_program_sink_test //src/libs/program:va_program_paced_preview_test //src/libs/program:va_program_output_test //src/libs/program:va_program_p010_output_test //src/libs/program:va_program_preview_test //src/libs/program:va_program_p010_preview_test //src/libs/program:encoded_colorimetry_test //src/gst-plugins/gst-dsxvideoconvert/hip:packed_resample_test //src/gst-plugins/gst-dsxvideoconvert/hip:decode_element_test //src/gst-plugins/gst-dsxvideoconvert/hip:va_stereo_mux_graph_test //src/libs/program:va_stereo_source_element_graph_test //src/apps/hstream-cli:amd_stitched_source_graph_test //src/gst-plugins/gst-dsxvideoconvert/hip:pass_through_test //src/apps/hstream-cli:amd_cropper_bin_graph_test //src/apps/hstream-cli:amd_archive_sinks_graph_test //src/apps/hstream-cli:amd_preview_outputs_graph_test
 
 # The manual AMD hardware tests that import VA surfaces and are in no other
 # target: the rink map, which draws on its output frame, and the scoreboard
@@ -178,9 +178,9 @@ hstream-cli:
 # carries additional explicitly supplied flags.
 export GAME_ID GPU_TYPE BAZEL BAZEL_JOBS
 BENCHMARK_ARGS ?=
-.PHONY: benchmark-stitching benchmark-decode benchmark-detection
-benchmark-stitching benchmark-decode benchmark-detection: export ROCM_PATH := $(ROCM_PATH)
-benchmark-stitching benchmark-decode benchmark-detection: export MIGRAPHX_PATH := $(MIGRAPHX_PATH)
+.PHONY: benchmark-stitching benchmark-decode benchmark-detection benchmark-stitching-only
+benchmark-stitching benchmark-decode benchmark-detection benchmark-stitching-only: export ROCM_PATH := $(ROCM_PATH)
+benchmark-stitching benchmark-decode benchmark-detection benchmark-stitching-only: export MIGRAPHX_PATH := $(MIGRAPHX_PATH)
 benchmark-decode:
 	@test -n "$$GAME_ID" || { echo 'Usage: make benchmark-decode GAME_ID=<game> [GPU_TYPE=amd|nvidia]' >&2; exit 2; }
 	@python3 scripts/benchmark_decode.py --build --game-id "$$GAME_ID" $(BENCHMARK_ARGS)
@@ -188,6 +188,10 @@ benchmark-decode:
 benchmark-stitching:
 	@test -n "$$GAME_ID" || { echo 'Usage: make benchmark-stitching GAME_ID=<game>' >&2; exit 2; }
 	@python3 scripts/benchmark_stitching.py --build --game-id "$$GAME_ID" $(BENCHMARK_ARGS)
+
+benchmark-stitching-only:
+	@test -n "$$GAME_ID" || { echo 'Usage: make benchmark-stitching-only GAME_ID=<game> [GPU_TYPE=amd|nvidia]' >&2; exit 2; }
+	@python3 scripts/benchmark_stitching.py --build --stitching-only --game-id "$$GAME_ID" $(BENCHMARK_ARGS)
 
 benchmark-detection:
 	@test -n "$$GAME_ID" || { echo 'Usage: make benchmark-detection GAME_ID=<game> [GPU_TYPE=amd|nvidia]' >&2; exit 2; }
@@ -389,6 +393,7 @@ print_targets:
 		'benchmark-decode     Benchmark hardware decode for every selected camera: GAME_ID=<game>.' \
 		'benchmark-detection  Benchmark the hockey detectors at FP32, FP16, BF16 and INT8: GAME_ID=<game>.' \
 		'benchmark-stitching  Benchmark three seam modes on both stitchers plus decode: GAME_ID=<game>.' \
+		'benchmark-stitching-only  Benchmark both stitchers on one repeated GPU pair: GAME_ID=<game>.' \
 		'run-hstream-cli  Run hstream-cli with the canonical hockey config (RENDER sink).' \
 		'run-hstream-ui   Run the hstream-ui desktop control surface.' \
 		'run-video-player  Run video-player --help (smoke check).' \

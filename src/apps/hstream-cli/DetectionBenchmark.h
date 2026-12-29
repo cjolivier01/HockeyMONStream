@@ -17,19 +17,9 @@ namespace hm::pipeline_internal {
 inline void configure_detection_benchmark_pipeline(YAML::Node pipeline) {
   if (!pipeline || !pipeline.IsMap())
     return;
-  configure_stitching_calibration_pipeline(pipeline);
+  configure_stitching_benchmark_pipeline(pipeline);
   pipeline["primary-gie"]["enable"] = 1;
   pipeline["primary-gie"]["interval"] = 0;
-  use_only_fake_sink(pipeline);
-  // The measured graph is the cameras, the stitcher, the detector and that sink. A stage the
-  // stitching-only list does not name, such as a dewarper a launch switched on, stays out too.
-  for (const auto& entry : pipeline) {
-    if (!entry.first.IsScalar() || !entry.second.IsMap() || !entry.second["enable"].IsDefined())
-      continue;
-    const std::string name = entry.first.as<std::string>();
-    if (name.rfind("source", 0) != 0 && name != "hmstitcher" && name != "primary-gie" && name != "sink0")
-      pipeline[name]["enable"] = 0;
-  }
 }
 
 // Whether a pipeline section is switched on. `enable` is 0/1 in the structural files and may be

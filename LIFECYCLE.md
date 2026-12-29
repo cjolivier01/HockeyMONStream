@@ -173,6 +173,20 @@ legacy `HSTREAM_UI_FFMPEG` override is also accepted.
 Faststart is added during this remux, placing the MP4 index/header metadata ahead
 of the media payload for progressive playback.
 
+A telemetry snapshot is a copy made with SQLite's backup. The finalizer writes
+the copy, and then checks its tables (`PRAGMA quick_check`), through
+connections that take none of SQLite's file locks (the `unix-none` VFS): the
+copy is the finalizer's own file until it is published, and nothing else opens
+it. A lock taken on a file makes an NFS client drop the pages of that file it
+holds in its file cache, and SQLite's ordinary VFS takes one to write a
+database and one for every query, so the check had the file server send the
+copy again, page by page as it walked the tables. The schema's identity
+(`Validate`) is read last, through an ordinary connection, when nothing needs
+the cached pages any more. Measured in one job on a compute host whose
+workspace was on NFS, with a 488 MB copy: written without locks, the check
+took 0.7 s; after a query through the ordinary VFS had then taken a lock on
+that copy, 180 s; and of a copy written through the ordinary VFS, 177 s.
+
 The finalizer prepares video, validated SQLite telemetry snapshots, archive
 origin sidecars, and a copy of the run's scoreboard timeline where it kept one
 (`rink.scoreboard.readings.record`). It publishes each without overwriting

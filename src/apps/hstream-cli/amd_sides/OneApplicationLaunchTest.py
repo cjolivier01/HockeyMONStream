@@ -7,7 +7,7 @@ launch it refuses starts nothing.
 amd_sides_test holds each AMD side by itself. This holds them in the program that is built, with the
 application's own main and option table around them: the five words it answers (`--benchmark-backend` and
 `--program-batch-capabilities`, which main answers itself, `--help`, `--version`, `--version-all`), each of
-the application's 58 options given alone and given with a question word, a question word given as the value
+the application's 59 options given alone and given with a question word, a question word given as the value
 of each option that takes one, the command lines the desktop sends, and the three words main answers through
 a seam.
 
@@ -67,7 +67,7 @@ OPTIONS = [
     ("--require-telemetry-replay",), ("--output-label", "x"), ("--label", "x"), ("--version",), ("--show",),
     ("--encode-job",), ("--show-stitching", "1.0"), ("--show-playtracker", "1.0"), ("--show-scaled", "1.0"),
     ("--render-window-id", "5"), ("--headless-render-video",), ("--render-realtime",), ("--ui-preview-realtime",),
-    ("--stitching-calibration-only",), ("--benchmark-detection",), ("--stitching-calibration-with-ice-mask",),
+    ("--stitching-calibration-only",), ("--benchmark-detection",), ("--benchmark-stitching-only",), ("--stitching-calibration-with-ice-mask",),
     ("--stitching-materialize-selected-frames",), ("--stitching-player-scan-output", "x"),
     ("--stitching-player-scan-reference", "x"), ("--stitching-player-scan-playback-start", "x"),
     ("--int8-sample-output", "x"), ("--int8-sample-count", "1"), ("--int8-sample-width", "1"),
@@ -93,6 +93,8 @@ QUESTIONS = ["--help", "-h", "-?", "--help-all", "--help-gst", "--version", "-v"
 # Options that ask for a mode which needs more than itself: the application's own test of the command line
 # refuses them before the version is answered, in its own words, on either backend.
 NEEDS_MORE = {
+    "--benchmark-stitching-only": "The stitching benchmark needs a time limit and cannot run calibration, cleanup, "
+                                  "scans, previews, pacing or publication",
     "--benchmark-detection": "The detection benchmark needs a time limit and cannot run calibration, cleanup, scans, "
                              "previews, pacing or publication",
     "--stitching-calibration-with-ice-mask": "--stitching-calibration-with-ice-mask requires "
@@ -448,7 +450,7 @@ def main():
                          for line in run.out.splitlines() if line.startswith("  -"))
             expect(listed != (option[0] in HIDDEN), f"{word} lists {option[0]}: {listed}")
         expect("  -t, --time-limit=SECONDS|HH:MM:SS" in run.out, f"{word}: the time limit in AMD's form")
-    expect(len(OPTIONS) == 58 and len({option[0] for option in OPTIONS}) == 58, "the table has 58 options")
+    expect(len(OPTIONS) == 59 and len({option[0] for option in OPTIONS}) == 59, "the table has 59 options")
 
     # Each option alone: the two that ask the version are answered; the two that name a cleanup are the
     # launcher's parser's, which wants a game for one; every other launch is refused at the start-up, by
@@ -561,8 +563,9 @@ def main():
     # the option and answer the version, and with another option's value in the word's place it would not.
     # So the application refuses it at the start-up like any other. The capture program takes such a launch
     # where it is given the place for the document, and there the application's own table reads it: the
-    # table takes the option and the version is answered. One is refused there by the side it asks: preview
-    # windows ask for the desktop's renderer before the version. Six ask for a mode that needs more than the
+    # table takes the option and the version is answered. One the application refuses there itself: preview
+    # windows ask the side for the preview's renderer before the version, which the start-up selects for a
+    # launch it opens with a render sink and for no capture. Six ask for a mode that needs more than the
     # option, and the application says so itself. The two that name a cleanup are the launcher's parser's in
     # either program, and that parser has no `--version`.
     for option in OPTIONS:
@@ -584,9 +587,10 @@ def main():
                    (78, "", refusal("hm::application::StartUp", "starting a launch: --force-reconfigure --version")),
                    f"{option[0]} --version: {run.status} {run.out!r} {run.err!r}")
         elif option[0] == "--ui-preview-windows":
-            expect(run.status == 9 and run.out == "" and
-                   run.err.startswith(refusal("hm::gpu_preview::renderer_available", "the desktop's preview renderer")),
-                   f"{option[0]} --version: {run.status} {run.err!r}")
+            expect((run.status, run.out, run.err) ==
+                   (9, "", "FAILED_PRECONDITION: GPU-native embedded preview is unavailable on this platform; "
+                    "no CPU preview fallback was enabled\n"),
+                   f"{option[0]} --version: {run.status} {run.out!r} {run.err!r}")
         elif option[0] in NEEDS_MORE:
             expect((run.status, run.out, run.err) == (3, "", f"INVALID_ARGUMENT: {NEEDS_MORE[option[0]]}\n"),
                    f"{' '.join(option)} --version: {run.status} {run.out!r} {run.err!r}")
@@ -693,6 +697,8 @@ def main():
     # A game that is complete, and a line that is not the playback: refused as a launch, the game as it was.
     for words in (["-g", "game", "--enable-sinks=RENDER", "--stitching-calibration-only"],
                   ["-g", "game", "--enable-sinks=FAKE,RENDER", "--stitching-calibration-only"],
+                  ["-g", "game", "--enable-sources=URI-MULTIPLE", "--enable-sinks=RENDER,ENCODE_FILE",
+                   "--stitching-calibration-only"],
                   ["-g", "game", "--enable-sinks=ENCODE_FILE", "--stitching-calibration-only"],
                   ["-g", "game", "--enable-sources=URI", "--enable-sinks=FAKE", "--stitching-calibration-only"],
                   [*PLAYBACK, "-f"],
@@ -985,9 +991,77 @@ def main():
                   [*PROGRAM, "--stitching-calibration-with-ice-mask"], [*PROGRAM, "word"],
                   ["-g", "game", "--enable-sinks=FAKE,RENDER"], [*PROGRAM_OF, "--enable-sinks=ENCODE_FILE,FAKE"],
                   [*PROGRAM_OF, "--enable-sinks=ENCODE_STITCHED_FILE,FAKE"],
-                  [*PROGRAM_OF, "--enable-sinks=ENCODE_FILE,ENCODE_STITCHED_FILE,RENDER"],
+                  [*PROGRAM_OF, "--enable-sinks=ENCODE_FILE,ENCODE_STITCHED_FILE,RENDER,FAKE"],
+                  [*PROGRAM_OF, "--enable-sinks=RENDER", "--ui-preview-windows=program:41943047"],
+                  [*PROGRAM_OF, "--enable-sinks=RENDER", "--render-window-id=0x2800006"],
+                  [*PROGRAM_OF, "--enable-sinks=RENDER", "--show"],
                   ["-g", "game", "--enable-sources=URI", "--enable-sinks=FAKE"]):
         refused_at_the_start(words, game=switched_off)
+    # Program with a preview (unit 28) is read as Program's line: what the AMD launcher refuses of a
+    # preview's environment before it starts GStreamer is refused here by name, with everything as it was.
+    preview = [*PROGRAM_OF, "--enable-sinks=RENDER"]
+    refuses = "a Program launch the AMD launcher refuses: "
+    program_refused([], refuses + "AMD Program preview requires GST_GL_PLATFORM=egl",
+                    "a preview under a GL platform that is not EGL", switched_off, line=preview, GST_GL_PLATFORM="glx")
+    program_refused(["--render-window-id=41943046"],
+                    refuses + "AMD Program preview in an X11 window requires GST_GL_WINDOW=x11",
+                    "a preview in a named window under another window system", switched_off, line=preview,
+                    GST_GL_WINDOW="wayland")
+    program_refused(["--ui-preview-windows=program:41943047", "--ui-preview-active=program"],
+                    refuses + "HSTREAM_AMD_PREVIEW_OFFSCREEN is 0 or 1",
+                    "a preview whose environment says neither 0 nor 1", switched_off, line=preview,
+                    HSTREAM_AMD_PREVIEW_OFFSCREEN="2")
+    program_refused([], calibrating("no saved rink mask"), "a preview of a game without a rink mask", complete,
+                    line=preview)
+    # A render sink's own size, clock or lateness, named by a layer: the AMD preview has each by another
+    # rule, and the launch is refused by name before the game is claimed, with everything as it was.
+    for key, what in (("width", "size"), ("height", "size"), ("sync", "clock"), ("qos", "lateness")):
+        program_refused([f"--options=pipeline.sink1.{key}=1"],
+                        f"a render sink's {what} by its own section (pipeline.sink1.{key})",
+                        f"a preview whose line names its sink's {key}", switched_off, line=preview)
+    # Beside a preview, what a launch has to do with a recording is refused by name (ProgramLaunch.h,
+    # RecordingNotPlayedBesideAPreview): a replay, and a camera planned over it; a managed run of either kind;
+    # and a recording the launch makes itself. Each is played by a line without the render sink, and none
+    # under a preview by any launch.
+    replayed = "a preview beside a recording's replay (telemetry.reuse.mode with the render sink)"
+    tracks = ["--options=telemetry.reuse.mode=tracks", "--options=telemetry.reuse.database=game_telemetry-1.db",
+              "--options=telemetry.reuse.run_id=run"]
+    program_refused(tracks, replayed, "a preview beside a replay of a recording's tracks", switched_off,
+                    line=preview)
+    program_refused([*tracks, "--options=rink.camera.look_ahead.enabled=true"], replayed,
+                    "a preview beside a camera planned over replayed tracks", switched_off, line=preview)
+    program_refused(["--enable-sinks=RENDER,ENCODE_FILE", "--options=telemetry.reuse.mode=detections",
+                     "--options=telemetry.reuse.database=a.db"], replayed,
+                    "a preview beside an archive and a replay of a recording's detections", switched_off,
+                    line=PROGRAM_OF)
+    program_refused([*tracks, "--require-telemetry-replay"], replayed,
+                    "a preview beside a replay its line requires", switched_off, line=preview)
+    program_refused(["--require-telemetry-replay"],
+                    launchers + "Historical telemetry was required but no reuse mode was selected",
+                    "a preview whose line requires a replay no setting selects", switched_off, line=preview)
+    for state, sinks, words, name in (
+            ("state: running\ntelemetry_only: true\n", "RENDER",
+             "a preview in a managed run for the telemetry alone",
+             "a managed run for the telemetry alone under a preview"),
+            ("state: running\ntelemetry_only: true\n", "RENDER,FAKE",
+             "a preview in a managed run for the telemetry alone",
+             "the same run with the sink that discards beside the preview"),
+            ("state: running\ntelemetry_only: false\n", "RENDER,ENCODE_FILE",
+             "a preview beside archives in a managed run",
+             "a managed run into an archive with a preview beside it")):
+        run_of = dict(switched_off)
+        run_of["~/run.yaml"] = state
+        program_refused(["--enable-sinks=" + sinks], words + " (HSTREAM_JOB_MANIFEST with the render sink)", name,
+                        run_of, line=PROGRAM_OF, HSTREAM_JOB_MANIFEST="../home/run.yaml")
+    # What the launcher refuses of a managed run is said in its words, with a preview as without.
+    run_of = dict(switched_off)
+    run_of["~/run.yaml"] = "state: running\ntelemetry_only: false\n"
+    program_refused(["--enable-sinks=RENDER"], managed + "Archive publication requires a video sink",
+                    "a managed run into archives whose line has a preview alone", run_of, line=PROGRAM_OF,
+                    HSTREAM_JOB_MANIFEST="../home/run.yaml")
+    program_refused(["--options=pipeline.ds-playtracker.private-properties.telemetry-db-dir=../home/recordings"],
+                    "a preview beside a recording the launch makes (a telemetry directory with the render sink)",
+                    "a preview whose launch records into a directory it names", switched_off, line=preview)
     refused_at_the_start(PROGRAM, game=switched_off, HSTREAM_CALIBRATION_PENDING="1")
 
     # A rotation of the stitched output that is not the one the game's saved output is of, for both lines.
@@ -1003,6 +1077,24 @@ def main():
         run = launch(*PLAYBACK, *arguments, game=game, **more)
         expect(run.status == 78, f"{name}: refused with 78, not {run.status}")
         expect(run.err == refusal("hm::application::StartUp", words), f"{name}: refused by name: {run.err!r}")
+        expect(run.out == "", f"{name}: a refused launch prints nothing: {run.out!r}")
+        expect(run.made == [], f"{name}: the game and everything else are as they were: {run.made}")
+        expect((run.notes, run.diagnostics) == ([], 0), f"{name}: a refused launch has no log: {run.notes}")
+
+    # The stitched playback into a preview: its line with the render sink, alone or beside the sink that
+    # discards, is refused by name whatever the game, with everything as it was (unit 29b opens it).
+    unshown = "a stitched playback into a preview (the render sink with --stitching-calibration-only)"
+    for sinks, more, game, name in (
+            ("RENDER", [], complete, "a stitched playback into a preview"),
+            ("RENDER,FAKE", [], complete, "a stitched playback into a preview and the sink that discards"),
+            ("RENDER", ["--render-realtime"], complete, "a stitched playback at the source's pace"),
+            ("RENDER", ["--ui-preview-windows=stitched:41943048,source0:41943049", "--ui-preview-active=stitched"],
+             complete, "a stitched playback under the desktop's channels"),
+            ("RENDER", [], False, "a stitched playback into a preview of no game")):
+        run = launch("-g", "game", "--enable-sources=URI-MULTIPLE", "--enable-sinks=" + sinks,
+                     "--stitching-calibration-only", *more, game=game)
+        expect(run.status == 78, f"{name}: refused with 78, not {run.status}")
+        expect(run.err == refusal("hm::application::StartUp", unshown), f"{name}: refused by name: {run.err!r}")
         expect(run.out == "", f"{name}: a refused launch prints nothing: {run.out!r}")
         expect(run.made == [], f"{name}: the game and everything else are as they were: {run.made}")
         expect((run.notes, run.diagnostics) == ([], 0), f"{name}: a refused launch has no log: {run.notes}")

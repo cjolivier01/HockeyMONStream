@@ -6478,12 +6478,16 @@ absl::Status Configurator::gather_stitching_videos(
     std::vector<std::string>& left_files,
     std::vector<std::string>& right_files,
     YAML::Node& offsets) {
+  std::function<absl::Status()> persist;
+  if (!require_saved_stitching_)
+    persist = [&] { return save_private_config(private_config_, active_stitching_invalidation_id_); };
   return stitching::GatherCalibrationPlaylists(
-      game_dir, force,
-      {config_, private_config_, active_stitching_invalidation_id_,
-       [&] { return save_private_config(private_config_, active_stitching_invalidation_id_); }, {},
-       create_rink_inference_for_test_},
-      left_files, right_files, offsets);
+      game_dir,
+      force,
+      {config_, private_config_, active_stitching_invalidation_id_, persist, {}, create_rink_inference_for_test_},
+      left_files,
+      right_files,
+      offsets);
 }
 
 absl::Status Configurator::apply_frame_offsets_and_sizes(
@@ -8733,6 +8737,31 @@ bool Configurator::overlay_config(const std::string& node_name, const std::strin
   return true;
 }
 
+// Before completion can invalidate a calibration, check both --options and
+// the one-run overlay. The benchmark varies only how saved maps are rendered.
+absl::Status Configurator::prepare_stitching_benchmark() {
+  for (const auto& [path, rank] : explicit_value_ranks_) {
+    if (rank < 3 || !hm::config::NamesCalibrationSetting(path))
+      continue;
+    if (path == "stitching.enabled" || path == "stitching.blend_mode" || path == "stitching.blend_feather_fraction" ||
+        path == "stitching.use_cuda_pano_n" || path == "pipeline.hmstitcher.show" ||
+        path == "pipeline.hmstitcher.stitch-compute-precision" || path == "pipeline.hmstitcher.gpu-id" ||
+        path == "pipeline.hmstitcher.num-output-buffers")
+      continue;
+    return absl::InvalidArgumentError("The stitching benchmark cannot override a calibration setting: " + path);
+  }
+  // Completion normally resumes a pending solve and may clean its artifacts.
+  // Check the saved state and the effective launch before allowing that step.
+  for (const auto& settings : {private_config_, config_}) {
+    const auto status = get_node(settings, "hstream_ui.stitching_calibration.status");
+    if (!status || !status->IsScalar() || status->Scalar() != "complete" ||
+        stitching::HasStitchingReframeIntent(settings))
+      return absl::FailedPreconditionError("Complete stitching calibration before the stitching benchmark");
+  }
+  require_saved_stitching_ = true;
+  return absl::OkStatus();
+}
+
 absl::Status Configurator::apply_settings_overlay(const fs::path& path) {
   const auto document_values = hm::program::ReadRuntimeSettingsOverlay(path);
   if (!document_values.ok())
@@ -8933,6 +8962,10 @@ absl::Status Configurator::complete_configuration(
   if (!clean_requested)
     HM_RETURN_IF_ERROR(materialize_playtracker_config(pipeline, game_dir, pipeline_config_dir));
 
+  if (require_saved_stitching_ &&
+      (!complete_configuration_enabled || game_id_.empty() || clean_requested || force ||
+       !clean_expected_invalidation_id.empty()))
+    return absl::FailedPreconditionError("The stitching benchmark requires playback of a saved game");
   if (!complete_configuration_enabled || game_id_.empty()) {
     HM_RETURN_IF_ERROR(configure_archive_codecs(pipeline));
     // Raw/no-game and structurally incomplete launches still require the
@@ -8957,7 +8990,21 @@ absl::Status Configurator::complete_configuration(
         checked_stitch_frame_reference(persisted_private_config_, get_node(config_, "stitching.stitch_frame_time"))
             .status());
   }
-  if (!clean_requested && has_active_hmstitcher)
+  // A benchmark may only load the saved maps. Inspect them at the resolved
+  // width before the ordinary playback path can repair a view, invalidate
+  // caches or start a new solve. Keep the element in load-only mode too.
+  if (require_saved_stitching_) {
+    if (!has_active_hmstitcher)
+      return absl::FailedPreconditionError("The stitching benchmark requires an enabled stitcher");
+    int width = 0;
+    HM_ASSIGN_OR_RETURN(width, effective_hmstitcher_max_output_width(pipeline));
+    stitching::LockedStitchingArtifacts maps;
+    HM_ASSIGN_OR_RETURN(maps, stitching::lock_validated_stitching_artifacts(game_dir.string(), width));
+    if (!maps.artifact_lock)
+      return absl::FailedPreconditionError("The stitching benchmark requires reusable saved maps");
+  }
+  const bool may_calibrate = has_active_hmstitcher && !require_saved_stitching_;
+  if (!clean_requested && may_calibrate)
     HM_RETURN_IF_ERROR(reconcile_selected_frame_count_override(clean_expected_invalidation_id));
   if (has_stitching_cleanup_owner && (clean_requested || force) && stitching::HasStitchingReframeIntent(config_)) {
     // Explicit clean/force supersedes the view request. Clear it before any
@@ -8974,11 +9021,11 @@ absl::Status Configurator::complete_configuration(
   }
   // Resolve desired optics before comparing with the saved solver snapshot.
   // Changed metadata needs a new solve, even when this launch also edits the view.
-  if (!clean_requested && has_active_hmstitcher) {
+  if (!clean_requested && may_calibrate) {
     hm::ScopedStepTimer optics_timer("startup", "optics");
     HM_RETURN_IF_ERROR(resolve_effective_stitching_camera(force));
   }
-  if (!clean_requested && !force && has_active_hmstitcher &&
+  if (!clean_requested && !force && may_calibrate &&
       (get_node_value(private_config_, "hstream_ui.stitching_calibration.status", std::string()) == "complete" ||
        stitching::HasStitchingReframeIntent(config_))) {
     // Direct CLI geometry overrides need the same before-edit binding as the
@@ -9118,8 +9165,7 @@ absl::Status Configurator::complete_configuration(
     return owner;
   };
   std::optional<std::string> replaced_owner;
-  if (force && !clean_requested && has_active_hmstitcher && clean_expected_invalidation_id.empty() &&
-      !previous_owner.empty()) {
+  if (force && !clean_requested && may_calibrate && clean_expected_invalidation_id.empty() && !previous_owner.empty()) {
     HM_RETURN_IF_ERROR(stage_new_capture(false).status());
     replaced_owner = previous_owner;
   }
@@ -9128,7 +9174,7 @@ absl::Status Configurator::complete_configuration(
   const std::string loaded_status = get_node_value(config_, "hstream_ui.stitching_calibration.status", std::string());
   const std::string loaded_stale_from =
       get_node_value(config_, "hstream_ui.stitching_calibration.stale_from", std::string());
-  const bool resume_pending_invalidation = has_active_hmstitcher && clean_expected_invalidation_id.empty() &&
+  const bool resume_pending_invalidation = may_calibrate && clean_expected_invalidation_id.empty() &&
       loaded_status == "pending" && !loaded_invalidation_id.empty();
   const std::string effective_invalidation_id =
       resume_pending_invalidation ? loaded_invalidation_id : clean_expected_invalidation_id;
@@ -9137,8 +9183,8 @@ absl::Status Configurator::complete_configuration(
   bool control_points_environment_enforced = false;
   bool frame_count_environment_enforced = false;
   bool stitching_artifacts_precleaned = false;
-  const bool has_cleanup_owner = clean_requested ? has_stitching_cleanup_owner : has_active_hmstitcher;
-  const bool reframe_requested = has_active_hmstitcher && stitching::HasStitchingReframeIntent(config_);
+  const bool has_cleanup_owner = clean_requested ? has_stitching_cleanup_owner : may_calibrate;
+  const bool reframe_requested = may_calibrate && stitching::HasStitchingReframeIntent(config_);
   if (reframe_requested) {
     auto artifacts = stitching::HuginProject::RecoverAndLock(game_dir);
     if (!artifacts.ok())
@@ -9152,7 +9198,7 @@ absl::Status Configurator::complete_configuration(
     if (intent->desired_owner != effective_invalidation_id)
       return absl::AbortedError("The pending view edit belongs to a different calibration owner");
   }
-  if (!clean_requested && has_active_hmstitcher) {
+  if (!clean_requested && may_calibrate) {
     HM_RETURN_IF_ERROR(
         persist_effective_stitching_backend_choices(effective_invalidation_id, playback_start_ns, replaced_owner));
   }
@@ -9199,7 +9245,7 @@ absl::Status Configurator::complete_configuration(
       const YAML::Node current = YAML::LoadFile(private_config_file.string());
       HM_RETURN_IF_ERROR(
           checked_stitch_frame_reference(current, get_node(config_, "stitching.stitch_frame_time")).status());
-      if (!clean_requested && has_active_hmstitcher) {
+      if (!clean_requested && may_calibrate) {
         bool expected_run_autooptimizer = true;
         HM_ASSIGN_OR_RETURN(
             expected_run_autooptimizer, get_yaml_bool_value(config_, "stitching.run_autooptimizer", true));
@@ -9315,7 +9361,7 @@ absl::Status Configurator::complete_configuration(
   // cleaned before dependency inspection. This includes explicit guarded
   // launches: a direct CLI stitch-frame change can reuse the caller's owner
   // while still requiring a full input-stage invalidation.
-  const bool auto_clean_pending_invalidation = has_active_hmstitcher && loaded_status == "pending" &&
+  const bool auto_clean_pending_invalidation = may_calibrate && loaded_status == "pending" &&
       !effective_invalidation_id.empty() && !stitching_artifacts_precleaned && !reframe_requested;
   std::string retained_selection_fingerprint;
   if (has_cleanup_owner)
@@ -9379,7 +9425,7 @@ absl::Status Configurator::complete_configuration(
 
   bool pipeline_has_hmstitcher = has_active_hmstitcher;
   hm::ScopedStepTimer artifacts_timer("startup", "artifacts");
-  if (pipeline_has_hmstitcher && !reframe_requested) {
+  if (may_calibrate && !reframe_requested) {
     HM_RETURN_IF_ERROR(invalidate_rotation_dependent_cache_if_needed(game_dir));
     HM_RETURN_IF_ERROR(invalidate_canvas_dependent_cache_if_needed(game_dir));
   }
@@ -9391,6 +9437,8 @@ absl::Status Configurator::complete_configuration(
   const auto claim_runtime_calibration = [&]() -> absl::Status {
     if (!uses_calibration_position())
       return absl::OkStatus();
+    if (require_saved_stitching_)
+      return absl::FailedPreconditionError("The stitching benchmark cannot start a new calibration");
     const bool capture = stitching_calibration_start_stage_ == "input" && playback_start_ns.has_value();
     if (capture && !is_camera_source && loaded_invalidation_id.empty()) {
       int64_t reference;

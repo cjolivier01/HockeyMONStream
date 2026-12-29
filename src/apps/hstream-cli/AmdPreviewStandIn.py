@@ -1,0 +1,549 @@
+#!/usr/bin/env python3
+"""A program that behaves as a Program launch with a preview does, without a device.
+
+    AmdPreviewStandIn.py -g GAME --enable-sources=URI-MULTIPLE --enable-sinks=SINKS [--start-time=S] [-t=L]
+        [--ui-preview-windows=CHANNEL:WINDOW,...] [--ui-preview-active=CHANNEL] [--render-realtime]
+        [--options=KEY=VALUE[,KEY=VALUE]...]...
+
+It is what amd_preview_case_test plays the preview cases against (AmdPreviewCases.py): the cases' expectations
+are held to a program that meets them in either role, and to the same program doing one thing wrong.
+
+PREVIEW_STAND_IN is a JSON document:
+    rate         [numerator, denominator]: the pairs a second
+    phase_ns     the time of the recording's pair 0
+    pairs        how many pairs the recording holds
+    application  true: it answers as the one application does; false: as the AMD launcher does
+    pace         seconds between two pairs of a run that is not paced
+    canvas       [width, height] of the stitched panorama
+    camera       [width, height] of a camera's picture as it is displayed
+    sample_rate  of the recorded sound, whose track begins with the recording
+    plays_first  in the application's role, the pairs it reports before it reads its input: the application
+                 reads its commands once its graph plays (2 where this is not given; the launcher reads
+                 them before its first pair)
+    map_first    in the application's role, Program's output says that its rink map is drawn before the
+                 launch's channel is armed: its first picture is converted as the graph starts to play
+    fault        the one thing it does wrong, or nothing (the names are the branches below)
+
+A launch that names the stitcher's word for each frame's camera pair plays as one that does not, and leaves the
+game as that one leaves it.
+
+A pair K has the time phase_ns + K periods; a run plays the pairs from the first one at or after its start, and
+a bounded run ceil(length x rate) of them. A paced run reports a pair no sooner than a period after the one
+before it. A command is taken between two pairs, once its line has ended. In the application's role the key
+`p` makes the run wait and `r` lets it go on; in the launcher's each is a command it has not, and says so.
+
+The preview is the launcher's: a window launched with the desktop's channels has Program's, Stitched's and a
+camera's for each window it names; every channel starts hidden, and the route owner's rules select among them
+(a newer request only; the shown channel armed again; the channel that is left says that it is switched off;
+`none`; a channel without a window). Program's output takes every picture and draws the ones its window
+shows; Stitched's and a camera's convert only what they show. A channel answers `ready` at the first picture
+its window draws after it was selected or armed. A window launched without channels shows Program and has
+nothing to select. The run says at its end what each channel's draws did.
+
+A paced preview with sound writes the mapping's lines into the file GST_DEBUG_FILE names, where GST_DEBUG asks
+for them: each picture it was given, and the end of the sound it admitted for it, which is every sample that
+begins before the picture ends. An archive is a text here: how many pictures it holds, and its sound as the
+samples up to the one nearest its last picture's end, in packets. The game is claimed while the run plays and
+is left with what a playback writes.
+"""
+from decimal import Decimal
+from fractions import Fraction
+import json
+import math
+import os
+from pathlib import Path
+import queue
+import sys
+import threading
+import time
+
+MAP_DRAWN = ("HSTREAM_RINK_MAP_FRAME channel=%s run=%s status=ready "
+             "message=Mini-map drawing with matching playback geometry.")
+
+
+def say(text):
+    sys.stdout.write(text + "\n")
+    sys.stdout.flush()
+
+
+def complain(text):
+    print(text, file=sys.stderr, flush=True)
+
+
+def main():
+    told = json.loads(os.environ["PREVIEW_STAND_IN"])
+    fault, application = told.get("fault") or "", told["application"]
+    game, start, limit, sinks, options = None, Decimal(0), None, "", {}
+    windows, active, realtime, words = [], "program", False, sys.argv[1:]
+    while words:
+        word = words.pop(0)
+        if word == "-g":
+            game = words.pop(0)
+        elif word.startswith("--start-time="):
+            start = Decimal(word.split("=", 1)[1])
+        elif word.startswith("-t="):
+            limit = Fraction(word.split("=", 1)[1])
+        elif word.startswith("--enable-sinks="):
+            sinks = word.split("=", 1)[1]
+        elif word.startswith("--ui-preview-windows="):
+            windows = [named.split(":", 1)[0] for named in word.split("=", 1)[1].split(",")]
+        elif word.startswith("--ui-preview-active="):
+            active = word.split("=", 1)[1]
+        elif word == "--render-realtime":
+            realtime = True
+        elif word.startswith("--options="):
+            for assignment in word.split("=", 1)[1].split(","):
+                key, value = assignment.split("=", 1)
+                options[key] = value
+        elif word != "--enable-sources=URI-MULTIPLE":
+            complain(f"no Program launch: {word}")
+            return 78
+    kinds = set(sinks.split(","))
+    copies = {"ENCODE_PROGRAM_4K_FILE": "pipeline.sink6.output-file", "ENCODE_PROGRAM_MOBILE_FILE":
+              "pipeline.sink7.output-file", "ENCODE_STITCHED_FILE": "pipeline.sink5.output-file"}
+    if game is None or not sinks or not kinds <= {"RENDER", "FAKE", "ENCODE_FILE", *copies}:
+        complain("no Program launch")
+        return 78
+    if windows and ("RENDER" not in kinds or "program" not in windows):
+        complain("the desktop's channels need the render sink and Program's window")
+        return 78
+    if not application and os.environ.get("HSTREAM_AMD_PROGRAM_RUNNER") != "streaming":
+        complain("the launcher was not asked for the shared graph")
+        return 78
+    if application and "HSTREAM_AMD_PROGRAM_RUNNER" in os.environ:
+        complain("the application refuses a launch under a runner's name")
+        return 78
+    if "RENDER" in kinds and os.environ.get("HSTREAM_AMD_PREVIEW_OFFSCREEN") != "1":
+        complain("the stand-in has no window to draw into")
+        return 78
+
+    rate = Fraction(*told["rate"])
+    period = Fraction(10**9) / rate
+    phase = Fraction(told["phase_ns"])
+    origin = Fraction(start) * 10**9
+    first = max(0, math.ceil((origin - phase) / period))
+    if fault == "first_late":
+        first += 1
+    count = max(0, told["pairs"] - first)
+    if limit is not None:
+        count = min(count, math.ceil(limit * rate)) + (fault == "one_more")
+    sample_rate = told["sample_rate"]
+
+    def nearest(at):
+        return (at * sample_rate + 500000000) // 10**9
+
+    state = Path(os.environ["HM_GAME_DIR"]) / game / "_hockeymon"
+    claim = state / "game-operation.yaml"
+    claim.write_text("owner: stand-in\n")
+    if fault == "pairs_rewrite" and "pipeline.hmstitcher.private-properties.emit-frame-pair-meta" in options:
+        # A configurator that takes the stitcher's private properties at the line's rank for a change of the
+        # game's settings writes them again.
+        with open(state / "config.yaml", "a") as settings:
+            settings.write("# written again\n")
+    archive = options.get("video_out.output_video_path") if "ENCODE_FILE" in kinds else None
+    preview = "RENDER" in kinds
+    sound = preview and options.get("pipeline.hmaudio.enable") != "0"
+    paced = preview and realtime
+    desktop = bool(windows)
+    mask_file = state / "rink_mask_0.png"
+    rink_map = preview and os.environ.get("HSTREAM_UI_PREVIEW_RINK_MAP") == "1"
+    map_run = os.environ.get("HSTREAM_UI_PREVIEW_RINK_MAP_RUN", "0")
+    asked = os.environ.get("HSTREAM_UI_PREVIEW_OVERLAYS", "").split(",")
+
+    # The mapping's log, where the launch asked GStreamer for it: a paced preview with sound has a mapping.
+    mapping = None
+    if paced and sound and "paced-playback:6" in os.environ.get("GST_DEBUG", "") and "GST_DEBUG_FILE" in os.environ:
+        mapping = open(os.environ["GST_DEBUG_FILE"].replace("%p", str(os.getpid())), "w")
+
+    def native(picture):
+        """A picture as a preview shows it: in its own shape, as large as the launch's budget for one preview
+        allows, never enlarged, both sides even. A launch that names no budget has all it asks for."""
+        budget = int(options.get("desktop_preview.max_gpu_bytes", 2**62))
+        side = min(int(options.get("desktop_preview.max_width", 16384)),
+                   int(options.get("desktop_preview.max_height", 16384)))
+        pool = int(options.get("runtime.amd.output_pool_frames", 8))
+
+        def stored(width, height):
+            return ((width * 4 + 255) & ~255) * height * (pool + 2)
+        width, height = picture
+        scale = min(1.0, side / width, side / height)
+        size = max(2, int(width * scale) & ~1), max(2, int(height * scale) & ~1)
+        while stored(*size) > budget:
+            scale *= min(0.999, math.sqrt(budget / stored(*size)))
+            size = max(2, int(width * scale) & ~1), max(2, int(height * scale) & ~1)
+        return size
+
+    channels = {}
+    if preview:
+        pictures = {"stitched": tuple(told["canvas"]), "source0": tuple(told["camera"]),
+                    "source1": tuple(told["camera"])}
+        for name in (windows if desktop else ["program"]):
+            if name == "program":
+                picture = (int(options.get("runtime.amd.output.width", 3840)),
+                           int(options.get("runtime.amd.output.height", 2160)))
+            else:
+                picture = pictures[name]
+            size = native(picture)
+            if fault == "wrong_size" and name == "stitched":
+                size = (size[0] + 2, size[1])
+            channels[name] = dict(shown=not desktop, request=0, owed=False, again=False, pictures=0, cleared=0,
+                                  size=size, map=False, mask=False)
+    run = dict(at=first, end=first + count, sequence=0, pairs=0, paused=False, stopping=False, closed=False,
+               operation=0, selected="", overlay=0, layers=[word in asked for word in ("players", "play", "rink")],
+               pause=0, epoch=1, timeline_first=None, pictures_in_timeline=0, due=time.monotonic(),
+               first_moment=None, archived=0, waits=False, waited_from=None, burst=0)
+
+    lines = queue.Queue()
+
+    def read():
+        for line in sys.stdin:
+            lines.put(line.rstrip("\n"))
+        lines.put(None)
+
+    threading.Thread(target=read, daemon=True).start()
+
+    def answer(channel, status, request, message):
+        say("HSTREAM_PREVIEW channel=%s status=%s generation=%d message=%s" % (channel, status, request, message))
+
+    def presented(name):
+        """A channel answers that its window has drawn a picture of the selection."""
+        channel = channels[name]
+        request = channel["request"] - 1 if fault == "old_request" else channel["request"]
+        answer(name, "ready", request, "First GPU frame presented resolution=%dx%d" % channel["size"])
+
+    def select(name, request):
+        """The route owner's rules, with the launcher's records for the channel that is left."""
+        if not desktop:
+            if fault == "window_hidden" and name == "none":
+                channels["program"]["shown"] = False
+            if application:
+                complain("runtime preview activation failed: GPU-native UI previews are not configured")
+            if not application or fault == "window_records":
+                answer(name, "unavailable", request, "Desktop preview windows were not configured")
+            return
+        if request <= run["operation"] and fault != "stale_served":
+            answer(name, "stale", request, "activation generation is not newer than %d" % run["operation"])
+            return
+        previous = run["selected"]
+        if previous and previous == name:
+            run["operation"] = request
+            channels[name].update(request=request, owed=True)
+            if fault == "ready_first":
+                channels[name]["owed"] = False
+                presented(name)
+            answer(name, "activated", request, "GPU preview branch re-armed")
+            return
+        if previous:
+            channels[previous].update(shown=False, owed=False)
+            if fault != "no_deactivated":
+                answer(previous, "deactivated", request, "GPU preview hidden and idle")
+        run["selected"], run["operation"] = "", request
+        if name == "none":
+            answer(name, "deactivated", request, "all GPU preview branches are inactive")
+            return
+        if name not in channels:
+            if fault != "unavailable_shown":
+                answer(name, "unavailable", request, "the requested camera source is unavailable")
+            else:
+                answer(name, "activated", request, "GPU preview branch activated")
+            return
+        run["selected"] = name
+        channels[name].update(shown=True, request=request, owed=True)
+        if fault == "ready_first":
+            channels[name]["owed"] = False
+            presented(name)
+        answer(name, "activated", request, "GPU preview branch activated")
+
+    def command(line):
+        words = line.split()
+        if not words:
+            return
+        name = words[0]
+        if name == "q" and len(words) == 1:
+            run["stopping"] = True
+        elif name == "@set-preview-active" and len(words) == 3:
+            select(words[1], int(words[2]))
+        elif name == "@set-preview-overlays" and len(words) == 5:
+            generation, chosen = int(words[1]), [word == "1" for word in words[2:]]
+            shown = "players=%d play=%d rink=%d" % tuple(chosen)
+            if not desktop:
+                say("HSTREAM_PREVIEW_OVERLAYS status=failed generation=%d %s reason=preview-unavailable"
+                    % (generation, shown))
+            elif generation <= run["overlay"] and fault != "stale_layers_applied":
+                say("HSTREAM_PREVIEW_OVERLAYS status=failed generation=%d %s reason=stale-generation"
+                    % (generation, shown))
+            else:
+                run["overlay"], run["layers"] = generation, chosen
+                say("HSTREAM_PREVIEW_OVERLAYS status=applied generation=%d %s" % (generation, shown))
+        elif name == "@set-render-audio-muted" and len(words) == 2:
+            if sound and fault != "mute_no_branch":
+                say("HSTREAM_RENDER_AUDIO muted=%s branches=1" % words[1])
+            elif application:
+                complain("runtime command failed: no local render-audio branch is active")
+            else:
+                say("HSTREAM_RENDER_AUDIO muted=%s branches=0" % words[1])
+        elif name in ("@process-pause", "@process-resume") and len(words) == 2 and words[1].isdigit():
+            generation, pause = int(words[1]), name == "@process-pause"
+            if not ((pause and generation > run["pause"]) or (not pause and generation == run["pause"])):
+                say("runtime command ignored: stale process pause/resume generation=%d" % generation)
+                return
+            if not pause and fault == "refused_resume" and sound and paced and generation == 10:
+                complain("ERROR: Program audio device refused resume")
+                claim.unlink()
+                os._exit(1)
+            run["pause"], run["paused"] = generation, pause
+            if not pause:
+                run["due"] = time.monotonic()
+            say("HSTREAM_PROCESS_PAUSE status=%s generation=%d" % ("prepared" if pause else "resumed", generation))
+        elif name in ("p", "r") and len(words) == 1:
+            # The application's two keys: its pipeline waits in PAUSED, and plays again. The launcher has none.
+            if not application:
+                # With `key_unanswered` the launcher says nothing of a key it has not.
+                if fault != "key_unanswered":
+                    complain("runtime command failed: unsupported or malformed AMD Program command")
+            elif name == "p":
+                # With `key_plays_on` the pairs go on while the pipeline should wait.
+                run["waits"] = fault != "key_plays_on"
+                run["waited_from"] = time.monotonic()
+            else:
+                # With `key_late_pictures` the output's clock ran on while the pipeline waited: every picture
+                # it is given afterwards is late, and each is shown as it comes until the time is made up.
+                if fault == "key_late_pictures" and run["waited_from"] is not None:
+                    run["burst"] = int((time.monotonic() - run["waited_from"]) * rate)
+                run["waits"] = False
+                run["due"] = time.monotonic()
+        elif name == "@seek" and len(words) == 3 and not application:
+            target = origin + int(words[1])
+            run["at"] = max(0, math.ceil((target - phase) / period)) + (fault == "seek_elsewhere")
+            run["end"] = min(told["pairs"], run["at"] + count)
+            run["sequence"], run["pictures_in_timeline"], run["timeline_first"] = 0, 0, None
+            run["epoch"] += 1
+            # A seek starts the previews' timelines again: the selection is ready again once it has drawn.
+            if run["selected"]:
+                channels[run["selected"]]["owed"] = True
+            say("HSTREAM_SEEK status=ok generation=%s position_ns=%s" % (words[2], words[1]))
+        else:
+            complain("runtime command failed: unsupported or malformed command")
+
+    def serve(until):
+        """Takes the commands that come until the next pair is due; a paused run waits for its resume or
+        its stop."""
+        while not run["stopping"]:
+            wait = until - time.monotonic()
+            held = run["paused"] or run["waits"]
+            if run["closed"]:
+                if held:
+                    run["stopping"] = True
+                    return
+                if wait <= 0:
+                    return
+                time.sleep(wait)
+                continue
+            if held:
+                wait = 0.02
+            try:
+                line = lines.get(timeout=wait) if wait > 0 else lines.get_nowait()
+            except queue.Empty:
+                if wait <= 0 and not held:
+                    return
+                continue
+            if line is None:
+                run["closed"] = True
+            else:
+                command(line)
+
+    def converts(name):
+        """An output converts a picture: it says once that its map is drawn on it, and once, where the Rink
+        layer is asked for, that it has the layer's mask."""
+        channel = channels[name]
+        late = None
+        if rink_map and name in ("program", "stitched") and not channel["map"]:
+            channel["map"] = True
+            if fault == "one_pair_no_map" and name == "stitched" and count == 1:
+                pass
+            elif fault == "map_late" and name == "program":
+                late = MAP_DRAWN % (name, map_run)
+            else:
+                say(MAP_DRAWN % (name, map_run))
+                if fault == "map_twice" and name == "stitched" and count > 1:
+                    say(MAP_DRAWN % (name, map_run))
+        if desktop and run["layers"][2] and name in ("program", "stitched") and not channel["mask"]:
+            channel["mask"] = True
+            if not (fault == "mask_never" and name == "program"):
+                loaded = "HSTREAM_PREVIEW_OVERLAY channel=%s rink-mask=%s status=loaded" % (name, mask_file)
+                say(loaded)
+                if fault == "mask_twice" and name == "stitched":
+                    say(loaded)
+        return late
+
+    def draws(name, late=None):
+        """The window draws a picture; the first of a selection is answered."""
+        channel = channels[name]
+        channel["pictures"] += 1
+        if channel["again"]:
+            channel["again"] = False
+            presented(name)
+        if channel["owed"]:
+            channel["owed"] = False
+            presented(name)
+            channel["again"] = fault == "extra_ready" and name == "stitched"
+        if late:
+            say(late)
+
+    def pair():
+        if fault == "restarts" and run["pairs"] == 6:
+            run["sequence"] = 0
+        if fault == "pair_skipped" and run["sequence"] == 7:
+            run["at"] += 1
+        sequence = run["sequence"]
+        if fault == "gap" and sequence >= 5:
+            sequence += 1
+        moment = round(phase + run["at"] * period)
+        if run["first_moment"] is None:
+            run["first_moment"] = moment
+        if run["timeline_first"] is None:
+            run["timeline_first"] = moment
+        say("HSTREAM_AMD_FRAME sequence=%d time-ns=%d" % (sequence, moment))
+        run["at"] += 1
+        run["sequence"] += 1
+        run["pairs"] += 1
+        # Program's output takes every picture, and draws the ones its window shows.
+        if "program" in channels:
+            channel = channels["program"]
+            late = converts("program")
+            if channel["shown"] or fault == "draws_hidden":
+                draws("program", late)
+            else:
+                channel["cleared"] += 1
+                if late:
+                    say(late)
+        # Stitched's and a camera's convert what they show, and nothing else.
+        for name in ("stitched", "source0", "source1"):
+            if name not in channels:
+                continue
+            if channels[name]["shown"]:
+                draws(name, converts(name) if name == "stitched" else None)
+            elif fault == "camera_draws_hidden" and name == "source0":
+                channels[name]["pictures"] += 1
+        if mapping:
+            # The picture the paced preview is given, and the sound admitted for it: every sample that begins
+            # before the picture ends. With `nearest_sample`, the samples up to the one nearest that end.
+            index = run["pictures_in_timeline"]
+            run["pictures_in_timeline"] += 1
+            begins, ends = round(index * period), round((index + 1) * period)
+            if fault == "nearest_sample":
+                track = run["timeline_first"]
+                samples = nearest(track + ends) - nearest(track)
+            else:
+                samples = -(-ends * sample_rate // 10**9)
+            head = "0:00:00.000000000 %d 0x1 LOG paced-playback mapping.cpp:1:pace:<mapping>" % os.getpid()
+            if not (fault == "last_picture_unmapped" and limit is not None and run["at"] == run["end"]):
+                mapping.write("%s record epoch=%d start=%d end=%d\n" % (head, run["epoch"], begins, ends))
+                mapping.write("%s admit epoch=%d audio-end=%d\n" % (
+                    head, run["epoch"], samples * 10**9 // sample_rate))
+                mapping.flush()
+
+    # The start: the map, the announcement and the launch's own selection.
+    if rink_map and desktop:
+        say("HSTREAM_RINK_MAP status=ready teams=unknown run=%s" % map_run)
+    if desktop:
+        if application:
+            # The launch's channel is the route owner's under 1, without a word, and is announced and
+            # selected again once the graph is asked to play.
+            run["operation"] = 1
+            if active in channels:
+                run["selected"] = active
+                channels[active].update(shown=True, request=1)
+        first_request = 2 if application else 1
+        if fault != "no_runtime":
+            say("HSTREAM_PREVIEW_RUNTIME status=ready channel=%s generation=%d" % (active, first_request))
+        # The application converts its first picture as its graph starts to play, which is when it announces
+        # and arms the launch's channel too: Program's output can say its map before the channel is armed
+        # (`map_first`). The launcher selects before it reads a pair; with `map_before_armed` it does not.
+        if (told.get("map_first") and application) or fault == "map_before_armed":
+            converts("program")
+        select(active, first_request)
+    if not application:
+        # The launcher serves the commands it finds before it reads a pair.
+        time.sleep(0.05)
+        if fault != "window_answers_late":
+            serve(time.monotonic())
+    played_first = told.get("plays_first", 2) if application else (2 if fault == "window_answers_late" else 0)
+    pace = float(period) / 10**9 if paced else told["pace"]
+    # With `plays_ahead`, a paced run's first pairs come at once: three quarters of a second of video.
+    run["burst"] = 45 if fault == "plays_ahead" and paced else 0
+    while run["at"] < run["end"]:
+        if run["burst"] > 0:
+            run["burst"] -= 1
+            time.sleep(0.001)
+        elif played_first > 0:
+            played_first -= 1
+            time.sleep(pace)
+        else:
+            serve(run["due"])
+        if run["stopping"]:
+            break
+        pair()
+        run["due"] = max(run["due"], time.monotonic()) + pace
+
+    if mapping:
+        mapping.close()
+    if archive:
+        # The archive's sound: the samples from the one nearest its first pair to the one nearest its last
+        # picture's end, in packets of 1024. With `archive_covering`, beside a paced preview, it holds every
+        # sample that begins before that end; with `archive_packets` its last packet is another.
+        track, ends = run["first_moment"] or 0, round(run["pairs"] * period)
+        samples = nearest(track + ends) - nearest(track)
+        if fault == "archive_covering" and paced and sound:
+            samples = -(-ends * sample_rate // 10**9)
+        packets = [dict(pts=at, duration=min(1024, samples - at), size=64 + at % 7)
+                   for at in range(0, samples, 1024)]
+        if fault == "archive_packets" and paced and sound and packets:
+            packets[-1]["size"] += 1
+        pictures = run["pairs"] - (fault == "fewer_pictures")
+        written = json.dumps(dict(
+            frames=pictures, video=dict(duration="%.6f" % float(pictures * period / 10**9)),
+            audio=dict(sample_rate=str(sample_rate), duration_ts=samples, duration="%.6f" % (samples / sample_rate)),
+            packets=packets))
+        Path(archive).write_text(written)
+        # The other archives of the line, each at the path its sink names. With `copy_short` the last of them
+        # lacks the run's last picture: its output was not waited for.
+        named = [options[key] for kind, key in sorted(copies.items()) if kind in kinds and key in options]
+        for at, path in enumerate(named):
+            short = fault == "copy_short" and at == len(named) - 1
+            Path(path).write_text(json.dumps(dict(json.loads(written), frames=pictures - short)))
+    if preview:
+        for name in sorted(channels):
+            if fault == "no_drawn_record" and name == "stitched":
+                continue
+            drawn = 0 if fault == "drawn_zero" and name != "program" else channels[name]["pictures"]
+            say("HSTREAM_AMD_PREVIEW_DRAWN channel=%s pictures=%d cleared=%d" % (
+                name, drawn, channels[name]["cleared"]))
+    if fault == "error_line":
+        complain("ERROR from element hmstitcher0: Internal data stream error.")
+    if fault == "miopen_error":
+        complain("MIOpen Error: /cache/x.ukdb: unable to open database file")
+    if fault != "no_complete":
+        say("HSTREAM_AMD_COMPLETE frames=%d track-observations=%d" % (run["pairs"], 7 * run["pairs"]))
+
+    # What a playback leaves in the game.
+    for journal in (".hstream-rink-journal-v1", ".hstream-stitch-journal-v1"):
+        (state / journal).write_bytes(b"")
+    (state / "manifest.json").write_bytes((state / "manifest.json").read_bytes())
+    if application:
+        (state / "config.yaml").write_bytes((state / "config.yaml").read_bytes())
+    if fault == "stranger":
+        (state / "left-behind.txt").write_text("left\n")
+    if fault != "claim_left":
+        claim.unlink()
+    if fault == "leaves_a_process":
+        if os.fork() == 0:
+            for descriptor in (0, 1, 2):
+                os.close(descriptor)
+            time.sleep(4)
+            os._exit(0)
+    return 3 if fault == "status" else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

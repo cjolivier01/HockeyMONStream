@@ -34,4 +34,8 @@ std::optional<DecodedFrameSequence> decoded_frame_sequence(GstBuffer* buffer);
 /** Returns the decoder-output sequence copied by nvstreammux into this frame's user metadata, when present. */
 std::optional<DecodedFrameSequence> decoded_frame_sequence(const NvDsFrameMeta* frame_meta);
 
+// Advance a private copy of a repeated frame's logical sequence. The physical
+// chapter and its source PTS still identify the original decoded picture.
+bool advance_decoded_frame_sequence(NvDsFrameMeta* frame, guint64 offset);
+
 } // namespace hm
