@@ -2,11 +2,13 @@
 // from its six sources, an archive's start, and what ties a list to a run. Every game, run and number is made up.
 #include <fcntl.h>
 #include <sqlite3.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
 #include <atomic>
 #include <chrono>
+#include <csignal>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -483,6 +485,25 @@ void Locks(const fs::path& root) {
             Listed(closed / "_hockeymon").empty(),
         "Private state that cannot be opened: " + Said(of_closed));
   }
+  // Private state that takes no new entry: the shift directory cannot be made, which is said. And a shift
+  // directory that takes none: the lock cannot be.
+  if (::geteuid() != 0) {
+    const fs::path fixed = root / "fixed";
+    fs::create_directories(fixed / "_hockeymon");
+    ::chmod((fixed / "_hockeymon").c_str(), 0500);
+    const std::string of_fixed = Said(ShiftLock::Take(fixed, {}).status());
+    ::chmod((fixed / "_hockeymon").c_str(), 0700);
+    expect(
+        of_fixed == "UNKNOWN: cannot make " + ShiftDirectory(fixed).string() + ": Permission denied",
+        "A shift directory that cannot be made: " + of_fixed);
+    fs::create_directories(ShiftDirectory(fixed));
+    ::chmod(ShiftDirectory(fixed).c_str(), 0500);
+    const std::string of_lockless = Said(ShiftLock::Take(fixed, {}).status());
+    ::chmod(ShiftDirectory(fixed).c_str(), 0700);
+    expect(
+        of_lockless == "FAILED_PRECONDITION: cannot open the shift lock " + (ShiftDirectory(fixed) / ".lock").string(),
+        "A lock that cannot be made: " + of_lockless);
+  }
   // Nor is a pipe in the lock's place a lock: it is refused and let go.
   const fs::path piped = root / "piped";
   fs::create_directories(ShiftDirectory(piped));
@@ -566,6 +587,46 @@ void Saves(const fs::path& root) {
       (*lock)->Save("imported-c.json", "{}").code() == absl::StatusCode::kFailedPrecondition &&
           !fs::exists(shifts / "imported-c.json") && Listed(root / "outside").empty(),
       "A work directory that is a link is refused, and nothing is written through it");
+  fs::remove(shifts / "work");
+
+  // A document the file system takes four kilobytes of and no more: the save says that it could not write,
+  // and leaves neither the document nor its beginning.
+  struct rlimit unlimited {};
+  ::getrlimit(RLIMIT_FSIZE, &unlimited);
+  struct rlimit little = unlimited;
+  little.rlim_cur = 4096;
+  ::signal(SIGXFSZ, SIG_IGN);
+  ::setrlimit(RLIMIT_FSIZE, &little);
+  const absl::Status cut_short = (*lock)->Save("imported-d.json", large);
+  ::setrlimit(RLIMIT_FSIZE, &unlimited);
+  ::signal(SIGXFSZ, SIG_DFL);
+  expect(
+      Said(cut_short) ==
+              "UNKNOWN: cannot write " + (shifts / "work" / "imported-d.json.tmp").string() + ": File too large" &&
+          !fs::exists(shifts / "imported-d.json") && Listed(shifts / "work").empty(),
+      "A document that cannot be written whole is not saved: " + Said(cut_short));
+  expect(
+      (*lock)->Save("imported-d.json", large).ok() && Read(shifts / "imported-d.json") == large,
+      "And is saved whole once it can be");
+  // A work directory, and a shift directory, that take no new entry. (Whoever may write anywhere is not asked.)
+  if (::geteuid() != 0) {
+    ::chmod((shifts / "work").c_str(), 0500);
+    const absl::Status uncreated = (*lock)->Save("imported-e.json", "{}");
+    ::chmod((shifts / "work").c_str(), 0700);
+    expect(
+        Said(uncreated) ==
+                "UNKNOWN: cannot create " + (shifts / "work" / "imported-e.json.tmp").string() +
+                    ": Permission denied" &&
+            !fs::exists(shifts / "imported-e.json"),
+        "A document that cannot be begun is not saved: " + Said(uncreated));
+    fs::remove(shifts / "work");
+    ::chmod(shifts.c_str(), 0500);
+    const absl::Status unmade = (*lock)->Save("imported-e.json", "{}");
+    ::chmod(shifts.c_str(), 0700);
+    expect(
+        Said(unmade) == "UNKNOWN: cannot make " + (shifts / "work").string() + ": Permission denied",
+        "A work directory that cannot be made: " + Said(unmade));
+  }
 }
 
 void Owners(const fs::path& root) {

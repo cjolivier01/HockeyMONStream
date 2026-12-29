@@ -68,6 +68,21 @@ void Names() {
        "program_8k program [lookahead_Trial_2] 31"},
       {"game", "game-program_8k_output--first-8.mp4", "program_8k program [first] 8"},
       {"game", "game-program_8k_output-with-audio--first.mp4", "program_8k program [first] 0"},
+      // A label is letters of either case, digits and underscores, and nothing else.
+      {"game", "game-stitched_output--AZ_az_09-3.mp4", "stitched stitched [AZ_az_09] 3"},
+      {"game", "game-stitched_output--_-3.mp4", "stitched stitched [_] 3"},
+      {"game", "game-stitched_output--a{b-3.mp4", "no archive"},
+      {"game", "game-stitched_output--a[b-3.mp4", "no archive"},
+      {"game", "game-stitched_output--a@b-3.mp4", "no archive"},
+      {"game", "game-stitched_output--a`b-3.mp4", "no archive"},
+      {"game", "game-stitched_output--a/b-3.mp4", "no archive"},
+      {"game", "game-stitched_output--a:b-3.mp4", "no archive"},
+      {"game", "game-stitched_output--a.b-3.mp4", "no archive"},
+      {"game", "game-stitched_output--{-3.mp4", "no archive"},
+      {"game", "game-stitched_output-3:.mp4", "no archive"},
+      {"game", "game-stitched_output-/3.mp4", "no archive"},
+      {"game", "game-stitched_output-:.mp4", "no archive"},
+      {"game", "game-stitched_output-/.mp4", "no archive"},
       // A label can be digits; the number is then the one after it, or none.
       {"game", "game-stitched_output--12-3.mp4", "stitched stitched [12] 3"},
       {"game", "game-stitched_output--12.mp4", "stitched stitched [12] 0"},
@@ -154,6 +169,27 @@ void Names() {
         Parsed(row[0], row[1]) == row[2],
         "The name " + row[1] + " of game [" + row[0] + "] must read as " + row[2] + ", not as " +
             Parsed(row[0], row[1]));
+  // Each of the blanks by itself, before the id and after it.
+  const std::vector<std::string> blanks = {
+      "\t",           "\n",           "\v",           "\f",           "\r",           " ",
+      "\xc2\x85",     "\xc2\xa0",     "\xe1\x9a\x80", "\xe2\x80\x80", "\xe2\x80\x81", "\xe2\x80\x82",
+      "\xe2\x80\x83", "\xe2\x80\x84", "\xe2\x80\x85", "\xe2\x80\x86", "\xe2\x80\x87", "\xe2\x80\x88",
+      "\xe2\x80\x89", "\xe2\x80\x8a", "\xe2\x80\xa8", "\xe2\x80\xa9", "\xe2\x80\xaf", "\xe2\x81\x9f",
+      "\xe3\x80\x80",
+  };
+  for (size_t i = 0; i < blanks.size(); ++i)
+    expect(
+        Parsed(blanks[i] + "game", "game-tracking_output-1.mp4") == "tracking program [] 1" &&
+            Parsed("game" + blanks[i], "game-tracking_output-1.mp4") == "tracking program [] 1" &&
+            Parsed("ga" + blanks[i] + "me", "game-tracking_output-1.mp4") == "no archive",
+        "The blank number " + std::to_string(i) + " is taken from an id's two ends and from nowhere else");
+  // What stands next to a blank in the tables of characters is no blank: U+2010 after the spaces, U+00A1 after
+  // the no-break space, U+3001 after the wide space.
+  for (const std::string& near : std::vector<std::string>{"\xe2\x80\x90", "\xc2\xa1", "\xe3\x80\x81", "\xe2\x80\x8b"})
+    expect(
+        Parsed("game" + near, "game-tracking_output-1.mp4") == "no archive" &&
+            Parsed(near + "game", "game-tracking_output-1.mp4") == "no archive",
+        "What is no blank stays part of an id");
 }
 
 // What a sidecar gives, as one line; for a refusal its code and what it says.
