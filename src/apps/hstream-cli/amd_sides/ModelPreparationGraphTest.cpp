@@ -17,7 +17,9 @@
 // - ReleasePreparedModels lets a detector go that no builder took;
 // - a launch whose MIOpen cannot keep its kernels is refused before anything is compiled, and one that is
 //   told to stop while its detector is compiled keeps nothing;
-// - the tracker's builder refuses a launch that replays a recording and one without the detector.
+// - the tracker's builder refuses a launch without the detector. What it makes of a launch that replays a
+//   recording's detections is read from the recording, and is held on recordings without a device
+//   (ReplayTrackerTest.cpp).
 // docs/gpu-backend-one-application-plan.md, unit 25.
 #include <gst/gst.h>
 #include <unistd.h>
@@ -455,30 +457,20 @@ int main(int argc, char** argv) {
             stage.pipeline["primary-gie"]["config-file"].Scalar() == "detector.yaml",
         "keeps nothing and writes nothing");
   }
-  // What the tracker's builder refuses of a launch.
+  // What the tracker's builder refuses of a launch: one without the detector. A launch that replays a
+  // recording's detections is not refused: the builder reads the recording for its detector's component and
+  // interval (ReplayTracker.h), so it is asked with a recording, in ReplayTrackerTest.cpp.
   {
     Stage stage("seams", "");
-    stage.context->config.primary_gie_config.enable = TRUE;
+    stage.context->config.primary_gie_config.enable = FALSE;
     stage.context->config.tracker_config.enable = TRUE;
     NvDsTrackerBin& bin = stage.context->pipeline.common_elements.tracker_bin;
-    // A recording that is replayed: the pointer is only asked whether it is there.
-    stage.context->telemetry_replay = std::shared_ptr<hm::recording::TelemetryReplay>(
-        std::shared_ptr<void>(), reinterpret_cast<hm::recording::TelemetryReplay*>(&stage));
     gboolean made = TRUE;
-    std::string said = Said([&] { made = create_tracking_bin(&stage.context->config.tracker_config, &bin); });
-    Expect(
-        !made && !bin.bin &&
-            said ==
-                "The AMD application does not yet support tracking a recording's replayed detections "
-                "(create_tracking_bin)\n",
-        "a launch that replays a recording has no tracker's bin: " + said);
-    stage.context->telemetry_replay.reset();
-    stage.context->config.primary_gie_config.enable = FALSE;
-    said = Said([&] { made = create_tracking_bin(&stage.context->config.tracker_config, &bin); });
+    const std::string said = Said([&] { made = create_tracking_bin(&stage.context->config.tracker_config, &bin); });
     Expect(
         !made && !bin.bin &&
             said == "The AMD application does not yet support tracking without the detector (create_tracking_bin)\n",
-        "nor has one without the detector: " + said);
+        "a launch without the detector has no tracker's bin: " + said);
   }
   Expect(complaints == 0, "GLib and GStreamer complained of nothing: " + std::to_string(complaints));
   hm::application::ReleasePreparedModels();
