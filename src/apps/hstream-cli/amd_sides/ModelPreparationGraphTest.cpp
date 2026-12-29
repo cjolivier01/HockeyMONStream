@@ -13,6 +13,8 @@
 //   to: the section's component where it names one, the inference file's own where it names none;
 // - frames pass the three bins the seams made, the tracker's count is the run's record's
 //   `track-observations`, and nothing is checked of the detector's device;
+// - a section that names an interval is prepared as any other's, and its frames pass: the detector reads
+//   one and passes that many by (unit 31b);
 // - a pipeline that is built again with nothing kept makes its detector in the builder, which says so;
 // - ReleasePreparedModels lets a detector go that no builder took;
 // - a launch whose MIOpen cannot keep its kernels is refused before anything is compiled, and one that is
