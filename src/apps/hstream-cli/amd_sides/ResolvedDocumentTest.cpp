@@ -37,6 +37,7 @@
 #include "src/apps/hstream-cli/amd_sides/DetectorRequest.h"
 #include "src/apps/hstream-cli/amd_sides/ModelSteps.h"
 #include "src/apps/hstream-cli/amd_sides/PreparedDetector.h"
+#include "src/apps/hstream-cli/amd_sides/RecordingLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/ResolvedDocument.h"
 #include "src/apps/hstream-cli/deepstream_app.h"
 
@@ -1006,6 +1007,23 @@ void ModelPreparation(const fs::path& games) {
   }
 
   TheDetectorAndProgramsSize(games, document, pipeline, preparation, PrepareModels);
+
+  // A recording the launch's own layer switched off (unit 31a, RecordingLaunch.h): model preparation takes
+  // the saved directory out of the play tracker's section, and of such a launch alone.
+  {
+    const YAML::Node& sections = pipeline;
+    const auto saved = [&] { return sections["ds-playtracker"]["private-properties"]["telemetry-db-dir"]; };
+    pipeline["ds-playtracker"]["private-properties"]["telemetry-db-dir"] = (games / "recordings").string();
+    status = PrepareModels(pipeline, directory, preparation);
+    Expect(status.ok() && saved().IsDefined(), "a launch that records keeps its directory: " + status.ToString());
+    hm::application::amd::KeepRecordingSwitchedOff(true);
+    status = PrepareModels(pipeline, directory, preparation);
+    hm::application::amd::KeepRecordingSwitchedOff(false);
+    Expect(
+        status.ok() && !saved().IsDefined(),
+        "one whose recording is switched off has the directory taken out: " + status.ToString());
+    Expect(pipeline.remove("ds-playtracker"), "the play tracker's section is taken out again");
+  }
 
   // `runtime.amd` has to resolve before anything is prepared: the device, the pools, the model cache's
   // policy and the tracker's tuning, with the errors of their resolver.

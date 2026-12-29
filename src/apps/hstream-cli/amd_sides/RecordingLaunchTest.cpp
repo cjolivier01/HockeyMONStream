@@ -499,6 +499,16 @@ void TestALaunch(const fs::path& root) {
         std::string(key) + " set to null is refused by its name: " + Text(null));
   }
   Expect(
+      !with_overlay("pipeline: {ds-playtracker: {private-properties: {telemetry-game-id: ~}}}"),
+      "another setting of the play tracker's that is null is no directory");
+  {
+    // A document that has no pipeline has no directory either.
+    amd::ProgramLaunch bare = Resolved();
+    Expect(bare.configuration.values.remove("pipeline"), "the launch's document, without its pipeline");
+    const auto said = amd::RecordingLaunchNotPlayed(bare, Launch({}), false);
+    Expect(!said, "a document without a pipeline names none: " + Text(said));
+  }
+  Expect(
       !say({"pipeline.ds-playtracker.private-properties.telemetry-db-dir=null"}),
       "an option's `null` is a directory of that name, which both programs write");
   Expect(

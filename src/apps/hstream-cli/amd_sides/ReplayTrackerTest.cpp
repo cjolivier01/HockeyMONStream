@@ -9,19 +9,24 @@
 
 #include <atomic>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <functional>
 #include <iostream>
 #include <memory>
+#include <new>
+#include <set>
 #include <string>
 #include <vector>
 
 #include "hstream/src/libs/detection/PanoramaDetectionMeta.h"
 #include "hstream/src/libs/recording/TelemetryReplayFixture.h"
+#include "src/apps/hstream-cli/ModelPreparation.h"
 #include "src/apps/hstream-cli/amd_sides/ProgramBins.h"
 #include "src/apps/hstream-cli/amd_sides/ProgramBinsTestGraph.h"
 #include "src/apps/hstream-cli/amd_sides/ReplayTracker.h"
 #include "src/apps/hstream-cli/amd_sides/RunRecord.h"
+#include "src/apps/hstream-cli/deepstream_app.h"
 
 namespace {
 namespace fs = std::filesystem;
@@ -292,18 +297,45 @@ void TestTheCount(const fs::path& directory, const Game& game) {
   }
   {
     GstElement* bin = stand_in();
+    GstPad* in = gst_element_get_static_pad(bin, "sink");
+    const gint held = GST_OBJECT_REFCOUNT_VALUE(in);
     Expect(CountReplayedTracks(tracks.get(), bin), "a context that replays tracks counts where they reach its bin");
+    Expect(GST_OBJECT_REFCOUNT_VALUE(in) == held, "and keeps no reference of the pad it counts at");
+    gst_object_unref(in);
     Graph graph({bin});
     Expect(graph.open, "the stand-in plays again: " + BusError(graph.pipeline));
     const std::string counted = LastRecord([&] {
       Feed(game, graph.ends.feeder, 3, 2);
       Feed(game, graph.ends.feeder, 1, 0);
+      // A buffer that carries no batch counts nothing, and passes.
+      Expect(gst_pad_push(graph.ends.feeder, gst_buffer_new()) == GST_FLOW_OK, "a buffer without a batch passes");
       Feed(game, graph.ends.feeder, 2, 5);
     });
     Expect(
         counted == "HSTREAM_AMD_COMPLETE frames=0 track-observations=16\n",
         "the replayed tracks are in the run's last record, frame by frame: " + counted);
     Expect(BusError(graph.pipeline).empty(), "no element posted an error");
+  }
+  // The application begins the count where it asks the AMD side of CheckDetectorDevice of a stage's context,
+  // once the stage's bins stand (Models.cpp): of a context that replays tracks, at its play tracker's bin.
+  // The side reads the context's replay and two of its bins: room for a context is enough.
+  {
+    GstElement* bin = stand_in();
+    AppCtx* const app = static_cast<AppCtx*>(std::calloc(1, sizeof(AppCtx)));
+    new (&app->telemetry_replay) std::shared_ptr<TelemetryReplay>(tracks);
+    app->pipeline.dsplaytracker_bin.bin = bin;
+    std::set<unsigned> seen;
+    Expect(
+        hm::application::CheckDetectorDevice(*app, seen).ok() && seen.empty(),
+        "the check of a stage that replays tracks passes, and marks no device");
+    Graph graph({bin});
+    Expect(graph.open, "the stage's stand-in plays: " + BusError(graph.pipeline));
+    const std::string counted = LastRecord([&] { Feed(game, graph.ends.feeder, 2, 3); });
+    Expect(
+        counted == "HSTREAM_AMD_COMPLETE frames=0 track-observations=6\n",
+        "the stage's check begins the count of its replayed tracks: " + counted);
+    app->telemetry_replay.~shared_ptr();
+    std::free(app);
   }
   // A bin without the pad has nothing to count at.
   GstElement* bare = GST_ELEMENT(gst_object_ref_sink(gst_bin_new("bare")));
