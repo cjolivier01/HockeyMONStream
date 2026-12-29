@@ -1005,19 +1005,19 @@ void a_camera_runs_ahead(const fs::path& games) {
       kept.keeping = false;
     }
     kept.changed.notify_all();
-    camera.join();
-    {
-      std::unique_lock<std::mutex> lock(kept.mutex);
-      kept.changed.wait_until(lock, deadline, [&] { return kept.arrived == kPictures; });
-      expect(
-          taken.load() == kPictures && kept.arrived == kPictures,
-          name + ": every picture passes once the kept one goes: " + std::to_string(kept.arrived) + " of " +
-              std::to_string(kPictures));
-    }
+    std::unique_lock<std::mutex> lock(kept.mutex);
+    kept.changed.wait_until(lock, deadline, [&] { return kept.arrived == kPictures; });
+    expect(
+        kept.arrived == kPictures,
+        name + ": every picture passes once the kept one goes: " + std::to_string(kept.arrived) + " of " +
+            std::to_string(kPictures));
   }
-  // From the camera's end on, so that the queue's thread ends with nothing left to hand over.
-  for (auto pad = pads.rbegin(); pad != pads.rend(); ++pad)
-    gst_pad_set_active(*pad, FALSE);
+  // The far end first again, as a graph that stops: a push that still waited ends when the queue's pad goes,
+  // so the thread that pushes can be joined whatever the checks above found.
+  for (GstPad* pad : pads)
+    gst_pad_set_active(pad, FALSE);
+  if (camera.joinable())
+    camera.join();
   gst_pad_unlink(output, keeper);
   for (GstPad* pad : pads)
     gst_object_unref(pad);
