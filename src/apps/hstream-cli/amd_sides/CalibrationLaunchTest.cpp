@@ -1189,7 +1189,10 @@ void TheSight(const fs::path& settings, const fs::path& state, const fs::path& h
     const auto seen = amd::SeeCalibration(*launch, line, asked);
     if (!seen.ok())
       return "unseen: " + std::string(seen.status().message());
-    return Said(amd::CalibrationOfALaterPart(*launch, line, *seen, writes_or_shows, managed));
+    const std::string document = YAML::Dump(launch->configuration.values);
+    const std::string said = Said(amd::CalibrationOfALaterPart(*launch, line, *seen, writes_or_shows, managed));
+    Expect(YAML::Dump(launch->configuration.values) == document, "the question leaves the launch's document as it was");
+    return said;
   };
   // The fixture's game switches its scoreboard off, and a launch of the baseline draws one: a line that
   // solves would leave the game without that, so these rows name the launch's own switch.

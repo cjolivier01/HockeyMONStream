@@ -591,8 +591,10 @@ std::optional<std::string> CalibrationOfALaterPart(
       // asked of the launch with the saved corners and without them: a game without corners is refused by
       // that question's own words, as on a line that plays.
       const auto with = hm::program::ProgramScoreboardUnselected(launch.configuration);
+      // A copy of the document of its own: an assignment to the copied handle would give the launch's own
+      // document the copy's content, and what is taken out below would be gone from the launch.
       hm::config::ProgramConfiguration bare = launch.configuration;
-      bare.values = YAML::Clone(launch.configuration.values);
+      bare.values.reset(YAML::Clone(launch.configuration.values));
       if (bare.values["rink"].IsMap() && bare.values["rink"]["scoreboard"].IsMap())
         bare.values["rink"]["scoreboard"].remove("perspective_polygon");
       if (bare.values["pipeline"].IsMap() && bare.values["pipeline"]["hmplaycropper"].IsMap())
