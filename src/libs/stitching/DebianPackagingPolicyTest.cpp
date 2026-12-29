@@ -13,6 +13,15 @@ bool contains(const std::string& text, const std::string& token) {
   return text.find(token) != std::string::npos;
 }
 
+// How many lines of `text` after its first begin with `prefix`.
+int lines_beginning(const std::string& text, const std::string& prefix) {
+  const std::string token = "\n" + prefix;
+  int count = 0;
+  for (std::size_t at = text.find(token); at != std::string::npos; at = text.find(token, at + 1))
+    ++count;
+  return count;
+}
+
 bool expect(bool condition, const char* message) {
   if (!condition)
     std::cerr << "FAIL: " << message << '\n';
@@ -124,7 +133,12 @@ int main(int argc, char** argv) {
           !contains(installer, "install -m 0644 \"${combined_keyring}\" /usr/share/keyrings/cuda-archive-keyring.gpg"),
       "Ubuntu 26 installer must own its key and interruption-safely replace duplicate compatibility sources");
   ok &= expect(
-          contains(bazelrc, "build:deb_jetson --@rules_cuda//cuda:archs=compute_87") &&
+      contains(bazelrc, "\nbuild:deb_jetson --@rules_cuda//cuda:archs=sm_87;compute_87\n") &&
+          contains(bazelrc, "\nbuild:jetson --@rules_cuda//cuda:archs=sm_87;compute_87\n") &&
+          // One line begins with each of the two names and the flag, and none with the Qt build's name and the flag.
+          lines_beginning(bazelrc, "build:deb_jetson --@rules_cuda//cuda:archs") == 1 &&
+          lines_beginning(bazelrc, "build:jetson --@rules_cuda//cuda:archs") == 1 &&
+          lines_beginning(bazelrc, "build:jetson-qt --@rules_cuda//cuda:archs") == 0 &&
           contains(jetson_builder, "--config=opt --config=deb_jetson") &&
           contains(jetson_builder, "output_base=\"${persistent_cache_root}/output\"") &&
           contains(jetson_builder, "stale_repository_names") &&
@@ -133,8 +147,10 @@ int main(int argc, char** argv) {
           contains(jetson_builder, "--sandbox_base=\"${sandbox_base}\"") &&
           contains(jetson_builder, "--action_env=TMPDIR=/var/tmp") &&
           contains(jetson_builder, "--sandbox_tmpfs_path=/var/tmp") && contains(jetson_builder, "--list-elf") &&
-          contains(jetson_builder, "--list-ptx") && contains(jetson_builder, "apt-get -s install"),
-      "Jetson release packages must contain verified Orin PTX and pass an install simulation");
+          // The call as a whole line: nothing stands before it on that line and nothing after it.
+          contains(jetson_builder, "\nscripts/jetson_cuda_payload_check.sh \"${cuobjdump}\" \"${cuda_elfs[@]}\"\n") &&
+          contains(jetson_builder, "apt-get -s install"),
+      "Jetson release packages must contain verified native Orin code beside Orin PTX and pass an install simulation");
   ok &= expect(
       contains(packager, "nvidia-l4t-cuda | libcuda.so.1") &&
           contains(packager, "libopencv (>= %s), libopencv (<< %s)") &&

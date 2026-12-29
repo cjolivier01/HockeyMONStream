@@ -177,9 +177,9 @@ build:deb_ubuntu26 --linkopt=-Wl,--gc-sections
 build:deb_ubuntu26 --repo_env=CUDA_PATH=/usr/local/cuda-13.2
 build:deb_ubuntu26 --@rules_cuda//cuda:archs=sm_86;sm_89;sm_120;compute_75
 
-# Jetson packages JIT the same Orin PTX as Jetson source builds.
+# Jetson packages carry the same Orin code as Jetson source builds.
 build:deb_jetson --config=jetson
-build:deb_jetson --@rules_cuda//cuda:archs=compute_87
+build:deb_jetson --@rules_cuda//cuda:archs=sm_87;compute_87
 
 build:arm64 --define=target_platform=arm64
 build:arm64 --action_env=target_platform="arm64"
@@ -191,7 +191,9 @@ build:aarch64 --config=arm64
 
 
 build:jetson --define=target_platform=jetson
-build:jetson --@rules_cuda//cuda:archs=compute_87
+# Native Orin code, so that the driver compiles none of the build's kernels at
+# first use, and Orin PTX beside it for a later Jetson GPU. See docs/cuda-targets.md.
+build:jetson --@rules_cuda//cuda:archs=sm_87;compute_87
 build:jetson --action_env=target_platform="jetson"
 build:jetson --platforms=//platforms:jetson
 build:jetson --extra_toolchains=//toolchains/jetson:jetson_toolchain
