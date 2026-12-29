@@ -10,12 +10,19 @@
 // reads those members.
 //
 // No pipeline here has a source or plays a picture: the pipelines are empty, or hold one stand-in.
+// One case writes recordings of a few frames, which nothing plays: the application reads their
+// headers for their lengths.
 #include <sys/wait.h>
 #include <unistd.h>
 #include "gst-nvevent.h"
 #include "hstream/src/libs/common/Status.h"
+#include "hstream/src/libs/common/pipeline_utils.h"
 #include "src/apps/apps-common/ApplicationSources.h"
+#include "src/apps/hstream-cli/ChapterLengths.h"
 #include "src/apps/hstream-cli/PipelineApp.h"
+
+#include <opencv2/core.hpp>
+#include <opencv2/videoio.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -817,6 +824,141 @@ struct PipelineSeekStepsTestAccess {
     Check(scene.run.runtime_seek_is_local_render_only(), "A sink that is not enabled refused a seek");
     Check(sink_questions.size() == 2, "A sink that is not enabled was asked about: " + Joined(sink_questions));
   }
+
+  // playback_horizon_ns and seek_runtime_impl: the lengths of a recording's chapters come from what the
+  // process remembers of them (ChapterLengths.h). The answers are the reader's, and a chapter is opened once
+  // for as long as its file is the one that was read, however often its length is asked for.
+  static void Chapters() {
+    namespace fs = std::filesystem;
+    fs::create_directories(root / "chapters");
+    // A recording of a few frames: so many, at so many a second.
+    const auto record = [](const char* name, double fps, int frames) {
+      const std::string path = (root / "chapters" / name).string();
+      cv::VideoWriter writer(
+          path, cv::CAP_OPENCV_MJPEG, cv::VideoWriter::fourcc('M', 'J', 'P', 'G'), fps, cv::Size(64, 48));
+      Check(writer.isOpened(), "Cannot write a recording");
+      for (int frame = 0; frame < frames; ++frame)
+        writer.write(cv::Mat(48, 64, CV_8UC3, cv::Scalar::all(frame)));
+      return path;
+    };
+    const auto header = [](const std::string& path) {
+      const hm::Videoinfo info = hm::getVideoInfo(path);
+      Check(info.fps > 0.0 && info.frame_count > 0, "The reader gives no length of " + path);
+      return info;
+    };
+    // A chapter's length as the application reckons it from the header.
+    const auto length_ns = [&](const std::string& path) {
+      const hm::Videoinfo info = header(path);
+      return static_cast<uint64_t>(static_cast<double>(info.frame_count) / info.fps * static_cast<double>(GST_SECOND));
+    };
+    const auto uri = [](const std::string& path) {
+      gchar* made = g_filename_to_uri(path.c_str(), nullptr, nullptr);
+      const std::string text = made ? made : "";
+      g_free(made);
+      return text;
+    };
+    const auto opened = [] { return hm::application::RecordedChapterReads(); };
+    // A source's chapters for the length of a case: the list, or the one URI, as the configuration holds them.
+    struct Recorded {
+      NvDsSourceConfig& source;
+      gchar* const list;
+      gchar* const one;
+      Recorded(NvDsSourceConfig& config, const std::string& chapters, const std::string& chapter)
+          : source(config), list(config.uri_list), one(config.uri) {
+        source.enable = TRUE;
+        source.uri_list = chapters.empty() ? nullptr : g_strdup(chapters.c_str());
+        source.uri = chapter.empty() ? nullptr : g_strdup(chapter.c_str());
+      }
+      ~Recorded() {
+        g_free(source.uri_list);
+        g_free(source.uri);
+        source.uri_list = list;
+        source.uri = one;
+      }
+    };
+
+    const std::string first = record("first.avi", 25.0, 100), second = record("second.avi", 25.0, 50);
+    const uint64_t first_ns = length_ns(first), second_ns = length_ns(second);
+    Check(first_ns > second_ns && second_ns > 0, "The two recordings are not of two lengths");
+    {
+      // The horizon of two cameras that are no pair is the longer one's. The first camera has two chapters;
+      // the second is the first chapter again, under its one URI.
+      Scene scene;
+      scene.run.time_limit_ns_ = 0;
+      auto& config = scene.app->config;
+      config.hmsticher_config.enable = FALSE;
+      config.num_source_sub_bins = 2;
+      config.multi_source_config[1].type = NV_DS_SOURCE_URI;
+      Recorded left(config.multi_source_config[0], uri(first) + ";" + uri(second), "");
+      Recorded right(config.multi_source_config[1], "", uri(first));
+      const size_t before = opened();
+      Check(
+          scene.run.playback_horizon_ns(scene.app.get()) == first_ns + second_ns,
+          "The horizon is not the length of the longer camera's chapters");
+      Check(
+          opened() == before + 2,
+          "Three asks for two chapters opened " + std::to_string(opened() - before) + " chapters, not each once");
+      Check(
+          scene.run.playback_horizon_ns(scene.app.get()) == first_ns + second_ns && opened() == before + 2,
+          "A horizon asked for again is another, or opened a chapter");
+      // The second chapter is recorded again, longer: it is read again, and the first is not.
+      record("second.avi", 25.0, 75);
+      const uint64_t longer_ns = length_ns(second);
+      Check(longer_ns > second_ns, "The longer recording is not longer");
+      Check(
+          scene.run.playback_horizon_ns(scene.app.get()) == first_ns + longer_ns && opened() == before + 3,
+          "A chapter that was recorded again was not read again, alone");
+      // A camera whose one chapter is not there has no length, at every ask, and the horizon is the other's.
+      Recorded missing(config.multi_source_config[1], "", uri((root / "chapters" / "missing.avi").string()));
+      Check(
+          scene.run.playback_horizon_ns(scene.app.get()) == first_ns + longer_ns &&
+              scene.run.playback_horizon_ns(scene.app.get()) == first_ns + longer_ns && opened() == before + 5,
+          "A chapter that is not there was not asked for at each horizon");
+    }
+    {
+      // A seek leaves two frames before the end where a frame is longer than half a second, and asks every
+      // chapter for its frame's length where the camera's rate is not configured. The recording's first
+      // chapter is not there, so the recording has no length and the horizon is the limit; the seek, sent past
+      // the end, lands two of the second chapter's frames before it. Where it lands is read from the playback
+      // start at which its position no longer fits.
+      const std::string slow = record("slow.avi", 1.0, 3);
+      const hm::Videoinfo slow_header = header(slow);
+      const uint64_t frame_ns = static_cast<uint64_t>(static_cast<double>(GST_SECOND) / slow_header.fps);
+      Check(frame_ns > GST_SECOND / 2, "The slow recording's frames are not longer than half a second");
+      const uint64_t limit_ns = 60 * GST_SECOND, landed_ns = limit_ns - 2 * frame_ns;
+      const std::string chapters = uri((root / "chapters" / "missing.avi").string()) + ";" + uri(slow);
+      const auto seek = [&](uint64_t start_ns, uint64_t generation) {
+        Scene scene;
+        scene.run.time_limit_ns_ = limit_ns;
+        scene.run.start_time_ns_ = start_ns;
+        auto& source = scene.app->config.multi_source_config[0];
+        source.camera_fps_n = 0;
+        source.camera_fps_d = 0;
+        Recorded recorded(source, chapters, "");
+        g_setenv("HM_TEST_RUNTIME_SEEK_WORKER_UNAVAILABLE", "1", TRUE);
+        const bool begun = scene.run.seek_runtime(100 * GST_SECOND, generation);
+        g_unsetenv("HM_TEST_RUNTIME_SEEK_WORKER_UNAVAILABLE");
+        return begun;
+      };
+      const size_t before = opened();
+      Check(!seek(static_cast<uint64_t>(G_MAXINT64) - landed_ns, 21), "A seek whose worker cannot start began");
+      Check(
+          Has("HSTREAM_SEEK status=failed generation=21 reason=pipeline-recreate-worker-unavailable"),
+          "A seek past the end did not land two of the chapter's frames before it: " + output);
+      // The horizon asks the chapter that is not there; the frame's length asks it again, and the slow one.
+      Check(
+          opened() == before + 3,
+          "A seek's admission opened " + std::to_string(opened() - before) + " chapters, not three");
+      Check(!seek(static_cast<uint64_t>(G_MAXINT64) - landed_ns + 1, 22), "A seek that does not fit began");
+      Check(
+          Has("HSTREAM_SEEK status=failed generation=22 reason=position-overflow"),
+          "A seek past the end landed before two of the chapter's frames from it: " + output);
+      // The slow chapter is remembered; the one that is not there is asked for twice more.
+      Check(
+          opened() == before + 5,
+          "A second seek's admission opened " + std::to_string(opened() - before - 3) + " chapters, not two");
+    }
+  }
 };
 
 int main() {
@@ -859,6 +1001,7 @@ int main() {
   run("a relative seek and its sound", Cases::Admission);
   run("a completed seek's position", Cases::Completion);
   run("the sinks a seek may run under", Cases::Sinks);
+  run("the lengths of the chapters", Cases::Chapters);
   std::error_code ignored;
   fs::remove_all(root, ignored);
   // The cases rest on this program's definitions being the ones the application's library calls.
