@@ -93,6 +93,12 @@ class Reader final : public PreviewOutput {
   absl::StatusOr<PreviewDraws> Drawn() override {
     return PreviewDraws{};
   }
+  absl::Status BeginSeek(uint32_t) override {
+    return absl::OkStatus();
+  }
+  absl::Status SetFirstPair(GstClockTime) override {
+    return absl::OkStatus();
+  }
   absl::Status Finish() override {
     if (thread_.joinable())
       thread_.join();

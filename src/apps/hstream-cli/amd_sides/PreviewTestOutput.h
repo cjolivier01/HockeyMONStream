@@ -29,7 +29,7 @@ struct Controls {
   std::vector<std::string> calls;
   // What the output answers.
   bool ready = false;
-  absl::Status failure, visible, layers, muted, window, whole;
+  absl::Status failure, visible, layers, muted, window, whole, seek, first_pair;
   absl::StatusOr<bool> paused = true, resumed = true;
   absl::StatusOr<hm::program::PreviewFrameCapture> capture =
       absl::NotFoundError("GPU preview has not presented a frame");
@@ -138,6 +138,19 @@ class StandIn final : public PreviewOutput {
     std::lock_guard<std::mutex> lock(controls_->mutex);
     return controls_->drawn;
   }
+  // The pictures it reads from here on are counted from 0 again, as an output of the launcher's counts
+  // them behind a seek.
+  absl::Status BeginSeek(uint32_t sequence) override {
+    controls_->Called("seek " + std::to_string(sequence));
+    again_.store(true);
+    std::lock_guard<std::mutex> lock(controls_->mutex);
+    return controls_->seek;
+  }
+  absl::Status SetFirstPair(GstClockTime first_pair) override {
+    controls_->Called("first pair " + std::to_string(first_pair));
+    std::lock_guard<std::mutex> lock(controls_->mutex);
+    return controls_->first_pair;
+  }
   absl::Status Finish() override {
     controls_->Called("finish");
     if (thread_.joinable())
@@ -168,6 +181,8 @@ class StandIn final : public PreviewOutput {
       GstMiniObject* item = nullptr;
       const GstFlowReturn flow = hm::program::WaitProgramHandoff(handoff_, &item);
       if (item && GST_IS_BUFFER(item)) {
+        if (again_.exchange(false))
+          sequence = 0;
         if (taken_)
           taken_(sequence, GST_BUFFER_PTS(GST_BUFFER_CAST(item)));
         ++sequence;
@@ -189,6 +204,8 @@ class StandIn final : public PreviewOutput {
   GstElement* const handoff_;
   const PreviewPictureTaken taken_;
   std::atomic<bool> stopped_{false};
+  // A seek began: the next picture is counted as the first.
+  std::atomic<bool> again_{false};
   std::thread thread_;
 };
 

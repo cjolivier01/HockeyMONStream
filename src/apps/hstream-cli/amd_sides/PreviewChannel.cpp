@@ -10,6 +10,7 @@
 
 #include "hstream/src/apps/apps-common/HStreamBatchDemux.h"
 #include "hstream/src/libs/program/ProgramHandoffSink.h"
+#include "src/apps/hstream-cli/amd_sides/RunSeek.h"
 
 namespace hm::application::amd {
 namespace {
@@ -75,6 +76,14 @@ class Dropping final : public PreviewOutput {
   }
   absl::StatusOr<PreviewDraws> Drawn() override {
     return PreviewDraws{};
+  }
+  // It has no work to retire and no timeline: the flush passes through the element it reads, and it drops
+  // the new place's pictures as it dropped the old one's.
+  absl::Status BeginSeek(uint32_t) override {
+    return absl::OkStatus();
+  }
+  absl::Status SetFirstPair(GstClockTime) override {
+    return absl::OkStatus();
   }
   // It makes nothing that has to be whole: its thread ends with the stream, or when it is given up.
   absl::Status Finish() override {
@@ -194,7 +203,7 @@ class Channel {
       std::lock_guard<std::mutex> lock(mutex_);
       shown_ = visible;
       if (!visible)
-        owed_ = false;
+        owed_ = answers_ = false;
       if (failed_)
         return false;
       output = output_;
@@ -225,6 +234,7 @@ class Channel {
       std::lock_guard<std::mutex> lock(mutex_);
       request_ = request;
       owed_ = true;
+      answers_ = true;
       tell = armed_;
     }
     if (tell)
@@ -263,7 +273,19 @@ class Channel {
     return LookWithTheCalls();
   }
 
-  absl::StatusOr<PreviewChannelCapture> Capture(size_t maximum_bytes) {
+  absl::StatusOr<PreviewChannelCapture> Capture(size_t maximum_bytes, GstClockTime wait) {
+    // Behind a seek the window has nothing of the new place until its output has taken a picture there. A
+    // capture that comes first waits for that picture, for as long as its caller gives it, in place of
+    // answering that the window presents none; the output's own capture then waits for the picture to be
+    // drawn. The wait holds nothing: the picture it waits for comes to the output through calls that take
+    // the channel's lock (its first pair's time among them), and the output's thread says the picture
+    // without one. So it is a look every few milliseconds: a capture is asked for by a command, one at a
+    // time.
+    if (Output()) {
+      const gint64 until = g_get_monotonic_time() + static_cast<gint64>(wait / GST_USECOND);
+      while (awaited_.load() && g_get_monotonic_time() < until)
+        g_usleep(2 * G_TIME_SPAN_MILLISECOND);
+    }
     std::lock_guard<std::mutex> calls(calls_);
     PreviewOutput* output;
     uint64_t request;
@@ -381,6 +403,45 @@ class Channel {
     const std::string broken = (program() ? std::string("Program's preview") : "The preview of " + name_) +
         (paused ? " could not be paused: " : " could not be resumed: ") + std::string(held.status().message());
     GST_ELEMENT_ERROR(element_, RESOURCE, FAILED, ("%s", broken.c_str()), (nullptr));
+  }
+
+  // A seek begins (RunSeek.h): the output behind the channel, its own or one that is lent to it, begins
+  // it. The output's timeline begins again, and so does the channel's count of it, which the next
+  // selection counts from; a capture waits for the first picture of the new place; and a channel that was
+  // armed owes its answer again, for the window has to draw a picture of that place. A channel without an
+  // output has nothing to retire: its output opens at the new place's first picture as at any first.
+  // The output's own status where it could not begin: nothing of the channel's changes then.
+  absl::Status BeginSeek(uint32_t sequence) {
+    std::lock_guard<std::mutex> calls(calls_);
+    PreviewOutput* output = Output();
+    if (!output)
+      return absl::OkStatus();
+    const absl::Status began = output->BeginSeek(sequence);
+    if (!began.ok())
+      return began;
+    // The output has retired its work: it says no picture of the old place any more.
+    first_.store(GST_CLOCK_TIME_NONE);
+    last_.store(GST_CLOCK_TIME_NONE);
+    awaited_.store(true);
+    std::function<void()> tell;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      if (shown_ && answers_ && !failed_) {
+        owed_ = true;
+        tell = armed_;
+      }
+    }
+    if (tell)
+      tell();
+    return began;
+  }
+
+  // The first picture of the place a seek came to is about to reach the output: the first pair's time
+  // there, which the sound an output plays starts from.
+  absl::Status SetFirstPair(GstClockTime first_pair) {
+    std::lock_guard<std::mutex> calls(calls_);
+    PreviewOutput* output = Output();
+    return output ? output->SetFirstPair(first_pair) : absl::OkStatus();
   }
 
   std::optional<PreviewDraws> Drawn() {
@@ -603,6 +664,9 @@ class Channel {
       if (sequence == 0 || !GST_CLOCK_TIME_IS_VALID(first_.load()))
         first_.store(timestamp);
       last_.store(timestamp);
+      // The first picture behind a seek: a capture waits for it no longer.
+      if (awaited_.load(std::memory_order_relaxed))
+        awaited_.store(false);
     };
   }
 
@@ -733,8 +797,9 @@ class Channel {
   PreviewOutput* output_ = nullptr;
   std::unique_ptr<PreviewOutput> owned_;
   // Whether the channel is shown, whether the last showing took, the request it is shown under and
-  // whether a `ready` is owed for it.
-  bool shown_ = false, shown_took_ = true, owed_ = false;
+  // whether a `ready` is owed for it. Whether the showing answers at all: it does once the application has
+  // armed it, and then again for each place a seek comes to.
+  bool shown_ = false, shown_took_ = true, owed_ = false, answers_ = false;
   uint64_t request_ = 0;
   // Its output could not be opened; a failure of its output has been said.
   bool failed_ = false, failure_said_ = false;
@@ -757,6 +822,8 @@ class Channel {
   std::function<void()> armed_;
   // The timestamps of the first picture the output took and of the last: written on the output's thread.
   std::atomic<GstClockTime> first_{GST_CLOCK_TIME_NONE}, last_{GST_CLOCK_TIME_NONE};
+  // A seek began and the output has taken no picture of the new place yet.
+  std::atomic<bool> awaited_{false};
 };
 
 // The element's class: a bin with the four properties the application sets on a channel's sink.
@@ -827,7 +894,14 @@ void DispatchPropertiesChanged(GObject* object, guint count, GParamSpec** specs)
 // asked to wait in PAUSED, as the key `p` asks. A pipeline on its way down passes through PAUSED too, and
 // pauses nothing: its next step gives the outputs up. The pipeline is the element's outermost parent, and
 // what it was asked for is its target.
+//
+// A seek pauses nothing either (RunSeek.h). The application takes its pipeline to PAUSED while it replaces
+// the sources, after the outputs have begun the seek: an output then waits for the first picture of its
+// new timeline against no clock, and goes on reading the element its branch ends in, which the events of
+// the new sources pass before the pipeline plays again. Paused, it would read none of them.
 bool PausesItsOutput(GstElement* element) {
+  if (RunSeek::OfTheRun().UnderWay())
+    return false;
   GstObject* pipeline = GST_OBJECT(gst_object_ref(element));
   while (GstObject* parent = gst_object_get_parent(pipeline)) {
     gst_object_unref(pipeline);
@@ -1061,11 +1135,24 @@ bool LookAtPreviewChannel(GstElement* element) {
   return channel && channel->Look();
 }
 
-absl::StatusOr<PreviewChannelCapture> CapturePreviewChannel(GstElement* element, size_t maximum_bytes) {
+absl::StatusOr<PreviewChannelCapture> CapturePreviewChannel(
+    GstElement* element,
+    size_t maximum_bytes,
+    GstClockTime wait) {
   Channel* channel = ChannelOf(element);
   if (!channel)
     return absl::InvalidArgumentError("A presented picture was asked of an element that is no preview channel");
-  return channel->Capture(maximum_bytes);
+  return channel->Capture(maximum_bytes, wait);
+}
+
+absl::Status BeginPreviewChannelSeek(GstElement* element, uint32_t sequence) {
+  Channel* channel = ChannelOf(element);
+  return channel ? channel->BeginSeek(sequence) : absl::OkStatus();
+}
+
+absl::Status SetPreviewChannelFirstPair(GstElement* element, GstClockTime first_pair) {
+  Channel* channel = ChannelOf(element);
+  return channel ? channel->SetFirstPair(first_pair) : absl::OkStatus();
 }
 
 GstClockTime HoldPreviewChannelPicture(GstElement* element, std::optional<uint64_t> request) {
@@ -1079,6 +1166,8 @@ namespace {
 struct HmAmdPreviewPicture {
   GstElement parent;
   GstElement* channel;
+  // How long a capture behind a seek waits for the new place's first picture (CapturePreviewChannel).
+  GstClockTime wait;
 };
 struct HmAmdPreviewPictureClass {
   GstElementClass parent;
@@ -1094,7 +1183,8 @@ void GetPicture(GObject* object, guint property, GValue* value, GParamSpec* spec
   // The picture the channel's window presents, in host memory: rows from the top, four bytes a pixel, red
   // first. No sample where the window presents none.
   GstElement* channel = reinterpret_cast<HmAmdPreviewPicture*>(object)->channel;
-  auto captured = CapturePreviewChannel(channel, hm::program::kMaximumPreviewFrameCaptureBytes);
+  auto captured = CapturePreviewChannel(
+      channel, hm::program::kMaximumPreviewFrameCaptureBytes, reinterpret_cast<HmAmdPreviewPicture*>(object)->wait);
   if (!captured.ok() || captured->rgba.empty() || captured->width == 0 || captured->height == 0)
     return;
   GstBuffer* pixels = gst_buffer_new_allocate(nullptr, captured->rgba.size(), nullptr);
@@ -1148,11 +1238,12 @@ void hm_amd_preview_picture_class_init(HmAmdPreviewPictureClass* klass) {
 void hm_amd_preview_picture_init(HmAmdPreviewPicture*) {}
 } // namespace
 
-GstElement* NewPreviewChannelPicture(GstElement* element) {
+GstElement* NewPreviewChannelPicture(GstElement* element, GstClockTime wait) {
   if (!ChannelOf(element))
     return nullptr;
   auto* picture = static_cast<HmAmdPreviewPicture*>(g_object_new(hm_amd_preview_picture_get_type(), nullptr));
   picture->channel = GST_ELEMENT(gst_object_ref(element));
+  picture->wait = wait;
   return GST_ELEMENT(gst_object_ref_sink(picture));
 }
 
