@@ -21,7 +21,7 @@ struct Command {
 };
 const Command kCommands[] = {
     {"cut",
-     "cut SOURCE.mp4 OUT.mp4 RANGES.txt [--idr-only] [--no-end-of-sequence]",
+     "cut SOURCE.mp4 OUT.mp4 RANGES.txt [--any-key-picture]",
      "Copies the time ranges RANGES.txt lists out of SOURCE.mp4 into the new file OUT.mp4, without decoding.",
      Cut},
 };

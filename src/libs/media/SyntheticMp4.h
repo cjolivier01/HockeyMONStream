@@ -15,8 +15,31 @@
 // 48000 with one frame of priming that the sound's edit passes over.
 namespace hm::media::test {
 
+// The sequence parameter set of the hand-made HEVC stream: laid out as the codec lays one out, as far
+// as what it says of the pictures a decoder holds, and bits of no meaning after that.
+struct SyntheticSps {
+  // How many pictures a decoder may hold back to show them later, a sub-layer: the stream has as
+  // many sub-layers as this has numbers.
+  std::vector<uint32_t> reorder = {0};
+  // Whether the set states that number for each sub-layer, or for the highest alone.
+  bool each_sub_layer = true;
+  // The sub-layers below the highest that state a profile, and a level, of their own: bit i for sub-layer i.
+  uint32_t sub_layer_profiles = 0, sub_layer_levels = 0;
+  // The profiles a decoder of this stream's profile also decodes, a bit each.
+  uint32_t compatibility = 0x60000000;
+  // A cropping window, and the chroma format: with 3 the set holds one flag more.
+  bool conformance_window = false;
+  uint32_t chroma_format = 1;
+  // The layer the set is for. A player decodes layer 0.
+  uint32_t layer = 0;
+  // The set's bytes as they are, for a test that wants a set that is none. Empty: the set above.
+  std::string raw;
+};
+
 struct SyntheticMp4 {
   bool hevc = false;
+  // The sequence parameter sets of an HEVC stream's sample description: one, unless a test names more.
+  std::vector<SyntheticSps> sequence_sets = {SyntheticSps{}};
   // The movie box before the media, as in a published archive; after it, as in a working file.
   bool index_first = false;
   uint32_t pictures = 360;
@@ -79,7 +102,107 @@ inline std::string Filling(uint32_t seed, size_t count) {
 inline std::string Unit(int length_size, const std::string& header, const std::string& body) {
   return Big(header.size() + body.size(), static_cast<size_t>(length_size)) + header + body;
 }
+// The bits of a parameter set, written one field after the other.
+class Fields {
+ public:
+  void Put(uint64_t value, int count) {
+    for (int bit = count - 1; bit >= 0; --bit)
+      bits_.push_back(bit < 64 && ((value >> bit) & 1) != 0);
+  }
+  // The code that writes small numbers short: zero bits, as many as the number plus one has bits
+  // after its first, then the number plus one.
+  void Counted(uint32_t value) {
+    const uint64_t coded = uint64_t{value} + 1;
+    int after_first = 0;
+    while ((coded >> after_first) > 1)
+      ++after_first;
+    Put(0, after_first);
+    Put(coded, after_first + 1);
+  }
+  // The fields as a unit's payload: a one bit closes them, zero bits fill the last byte, and a byte
+  // of 3 stands after two bytes of zero wherever a byte of 0 to 3 would follow them.
+  std::string Payload() const {
+    std::vector<bool> bits = bits_;
+    bits.push_back(true);
+    while (bits.size() % 8 != 0)
+      bits.push_back(false);
+    std::string payload;
+    int zeros = 0;
+    for (size_t at = 0; at < bits.size(); at += 8) {
+      unsigned byte = 0;
+      for (size_t bit = 0; bit < 8; ++bit)
+        byte = (byte << 1) | (bits[at + bit] ? 1u : 0u);
+      if (zeros == 2 && byte <= 3) {
+        payload.push_back(3);
+        zeros = 0;
+      }
+      payload.push_back(static_cast<char>(byte));
+      zeros = byte == 0 ? zeros + 1 : 0;
+    }
+    return payload;
+  }
+
+ private:
+  std::vector<bool> bits_;
+};
 } // namespace synthetic
+
+// The set as a NAL unit: its two header bytes and its payload.
+inline std::string MakeSyntheticSps(const SyntheticSps& sps) {
+  if (!sps.raw.empty())
+    return sps.raw;
+  synthetic::Fields fields;
+  const auto highest = static_cast<uint32_t>(sps.reorder.size()) - 1;
+  // Profile, tier and level, as the stream's and as a sub-layer's own: the Main profile, 88 bits, and
+  // a level.
+  const auto profile = [&] {
+    fields.Put(1, 8); // no profile space, the main tier, profile 1
+    fields.Put(sps.compatibility, 32);
+    fields.Put(0x9, 4); // progressive frames
+    fields.Put(0, 44);
+  };
+  fields.Put(0, 4); // the video parameter set's number
+  fields.Put(highest, 3);
+  fields.Put(1, 1); // sub-layers nest
+  profile();
+  fields.Put(93, 8); // level 3.1
+  for (uint32_t layer = 0; layer < highest; ++layer) {
+    fields.Put((sps.sub_layer_profiles >> layer) & 1, 1);
+    fields.Put((sps.sub_layer_levels >> layer) & 1, 1);
+  }
+  if (highest > 0)
+    fields.Put(0, 2 * static_cast<int>(8 - highest));
+  for (uint32_t layer = 0; layer < highest; ++layer) {
+    if ((sps.sub_layer_profiles >> layer) & 1)
+      profile();
+    if ((sps.sub_layer_levels >> layer) & 1)
+      fields.Put(90, 8);
+  }
+  fields.Counted(0); // the set's number
+  fields.Counted(sps.chroma_format);
+  if (sps.chroma_format == 3)
+    fields.Put(0, 1);
+  fields.Counted(160);
+  fields.Counted(96);
+  fields.Put(sps.conformance_window ? 1 : 0, 1);
+  if (sps.conformance_window)
+    for (const uint32_t side : {0u, 1u, 0u, 9u})
+      fields.Counted(side);
+  fields.Counted(0); // eight bits of luma
+  fields.Counted(0); // and of chroma
+  fields.Counted(4); // the picture order count's low bits: eight
+  fields.Put(sps.each_sub_layer ? 1 : 0, 1);
+  for (uint32_t layer = sps.each_sub_layer ? 0 : highest; layer <= highest; ++layer) {
+    fields.Counted(sps.reorder[layer] + 3); // pictures in the decoder's buffer, less one
+    fields.Counted(sps.reorder[layer]);
+    fields.Counted(0); // no bound on how late a picture is shown
+  }
+  // What follows in a set is not read by anything here.
+  fields.Put(0x2a5, 11);
+  const std::string header{
+      static_cast<char>((33 << 1) | (sps.layer >> 5)), static_cast<char>(((sps.layer & 31) << 3) | 1)};
+  return header + fields.Payload();
+}
 
 inline std::string MakeSyntheticMp4(const SyntheticMp4& shape) {
   using namespace synthetic;
@@ -182,9 +305,19 @@ inline std::string MakeSyntheticMp4(const SyntheticMp4& shape) {
       record[0] = 1;
       record[21] = static_cast<char>(shape.nal_length_size - 1);
       record += std::string{3};
-      for (const int type : {32, 33, 34})
-        record += std::string{static_cast<char>(0x80 | type)} + Big(1, 2) + Big(3, 2) +
-            std::string{static_cast<char>(type << 1), 1, 0x55};
+      // The video and the picture parameter set are three bytes that nothing reads; the sequence
+      // parameter sets are ones a reader of their fields can read.
+      for (const int type : {32, 33, 34}) {
+        std::vector<std::string> sets;
+        if (type == 33)
+          for (const SyntheticSps& sps : shape.sequence_sets)
+            sets.push_back(MakeSyntheticSps(sps));
+        else
+          sets.push_back(std::string{static_cast<char>(type << 1), 1, 0x55});
+        record += std::string{static_cast<char>(0x80 | type)} + Big(sets.size(), 2);
+        for (const std::string& set : sets)
+          record += Big(set.size(), 2) + set;
+      }
       entry = Boxed(
           "hvc1",
           std::string(6, '\0') + Big(1, 2) + std::string(16, '\0') + Big(160, 2) + Big(96, 2) +
