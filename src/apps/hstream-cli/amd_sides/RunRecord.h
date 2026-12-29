@@ -105,8 +105,9 @@ void Detections(uint64_t more);
 // From here on the launch is a detection benchmark's (DetectionBenchmark.h): a run that says its last
 // record says the benchmark's after it, in the AMD launcher's words:
 //   HSTREAM_DETECTION_BENCHMARK_COMPLETE frames=N detections=M
-// with the pictures that came out and the objects counted since the run began. It holds for every run
-// of the process: the application asks for a benchmark's record once a launch, before a graph is made.
+// with the pictures that came out and the objects counted since the run began, a seek's runs of pairs
+// together, as the run's own record counts them. It holds for every run of the process: the application
+// asks for a benchmark's record once a launch, before a graph is made.
 void ReportDetections();
 // Whether the launch is a detection benchmark's. Any thread.
 bool DetectionsReported();

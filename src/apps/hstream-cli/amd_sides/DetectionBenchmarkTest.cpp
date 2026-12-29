@@ -340,6 +340,21 @@ struct Graph {
   }
 };
 
+// What a run said, without the pictures' own records.
+std::string WithoutPictures(const std::string& said) {
+  std::string last;
+  for (size_t at = 0; at < said.size();) {
+    const size_t end = said.find('\n', at);
+    const std::string line = said.substr(at, end == std::string::npos ? end : end - at + 1);
+    if (line.rfind("HSTREAM_AMD_FRAME ", 0) != 0)
+      last += line;
+    if (end == std::string::npos)
+      break;
+    at = end + 1;
+  }
+  return last;
+}
+
 // One run of three pictures through `middle`, which the graph takes: seven objects of the component 7 and
 // four of the component 9; with `bare`, a fourth picture between them that carries no metadata. What the run
 // says at its end; the pictures' own records are left out.
@@ -358,17 +373,7 @@ std::string RunThrough(GstElement* middle, bool bare = false) {
     run::EndOut();
     run::SayComplete(true);
   });
-  std::string last;
-  for (size_t at = 0; at < said.size();) {
-    const size_t end = said.find('\n', at);
-    const std::string line = said.substr(at, end == std::string::npos ? end : end - at + 1);
-    if (line.rfind("HSTREAM_AMD_FRAME ", 0) != 0)
-      last += line;
-    if (end == std::string::npos)
-      break;
-    at = end + 1;
-  }
-  return last;
+  return WithoutPictures(said);
 }
 
 // The detector's bin as the builder makes it (ProgramBins.h) around a stand-in the builder's maker hands
@@ -527,6 +532,24 @@ void TestReportAndCount(const fs::path& scratch) {
     run::SayComplete(true);
   });
   Expect(said.empty(), "no record of a run that failed or did not end: " + said);
+  // A run that was sought: both records count the pictures of every run of pairs, and the benchmark's the
+  // objects of them all.
+  said = Said([&] {
+    run::Begin(nullptr);
+    run::PictureOut(0);
+    run::PictureOut(40 * GST_MSECOND);
+    run::Detections(3);
+    run::Sought(nullptr);
+    run::PictureOut(0);
+    run::Detections(2);
+    run::EndOut();
+    run::SayComplete(true);
+  });
+  Expect(
+      WithoutPictures(said) ==
+          "HSTREAM_AMD_COMPLETE frames=3 track-observations=0\n"
+          "HSTREAM_DETECTION_BENCHMARK_COMPLETE frames=3 detections=5\n",
+      "a run that was sought says the pictures before the seek and behind it in both records: " + said);
   Expect(!benchmark::CountDetections(nullptr, 7), "no element, nothing counted, in a benchmark's launch either");
   // An element with no `src` pad is not counted.
   GstElement* sink = gst_element_factory_make("fakesink", nullptr);

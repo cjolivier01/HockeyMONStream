@@ -131,7 +131,7 @@ void SayComplete(bool ended_well) {
     if (detections_reported.load())
       g_print(
           "HSTREAM_DETECTION_BENCHMARK_COMPLETE frames=%" G_GUINT64_FORMAT " detections=%" G_GUINT64_FORMAT "\n",
-          pictures.load(),
+          earlier.load() + pictures.load(),
           detections.load());
   }
   std::lock_guard lock(mutex);
