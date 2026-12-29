@@ -579,17 +579,22 @@ void Saves(const fs::path& root) {
   // The work directory has to be the game's own directory.
   fs::remove(shifts / "work");
   Write(shifts / "work", "a file");
+  const absl::Status no_work = (*lock)->Save("imported-c.json", "{}");
   expect(
-      (*lock)->Save("imported-c.json", "{}").code() == absl::StatusCode::kFailedPrecondition &&
+      Said(no_work) ==
+              "FAILED_PRECONDITION: " + (shifts / "work").string() +
+                  " is not a directory of the game: Not a directory" &&
           !fs::exists(shifts / "imported-c.json"),
-      "A file in the work directory's place is refused");
+      "A file in the work directory's place is refused: " + Said(no_work));
   fs::remove(shifts / "work");
   fs::create_directories(root / "outside");
   fs::create_directory_symlink(root / "outside", shifts / "work");
+  const absl::Status linked_work = (*lock)->Save("imported-c.json", "{}");
   expect(
-      (*lock)->Save("imported-c.json", "{}").code() == absl::StatusCode::kFailedPrecondition &&
+      linked_work.code() == absl::StatusCode::kFailedPrecondition &&
+          linked_work.message().find((shifts / "work").string() + " is not a directory of the game: ") == 0 &&
           !fs::exists(shifts / "imported-c.json") && Listed(root / "outside").empty(),
-      "A work directory that is a link is refused, and nothing is written through it");
+      "A work directory that is a link is refused, and nothing is written through it: " + Said(linked_work));
   fs::remove(shifts / "work");
 
   // A document the file system takes four kilobytes of and no more: the save says that it could not write,
