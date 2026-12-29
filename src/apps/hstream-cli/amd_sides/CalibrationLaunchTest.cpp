@@ -15,6 +15,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <iterator>
 #include <map>
@@ -30,11 +31,15 @@
 #include "hstream/src/apps/apps-common/deepstream_config_yaml.h"
 #include "hstream/src/apps/apps-common/deepstream_sinks.h"
 #include "hstream/src/libs/media/TestMp4.h"
+#include "hstream/src/libs/program/CalibrationGraphSettings.h"
 #include "hstream/src/libs/program/ProgramOutputRotation.h"
+#include "hstream/src/libs/program/ProgramScoreboardConfig.h"
 #include "hstream/src/libs/stitching/CanvasConstraintCheck.h"
 #include "hstream/src/libs/stitching/ConfigureStitchingCore.h"
 #include "hstream/src/libs/stitching/StitchingAlgorithms.h"
 #include "hstream/src/libs/stitching/GameConfig.h"
+#include "hstream/src/libs/stitching/RinkMaskFrameTime.h"
+#include "hstream/src/libs/stitching/StitchFrameTimeOverride.h"
 #include "src/apps/hstream-cli/amd_sides/CalibrationLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/CalibrationRecord.h"
 #include "src/apps/hstream-cli/amd_sides/Refusal.h"
@@ -113,6 +118,22 @@ hm::program::AmdPipelineOptions Launch(const std::string& game, const std::vecto
   launch.game = game;
   launch.options = options;
   return launch;
+}
+
+// A launch of the game as it resolves, with one of its parts edited afterwards: what no layer resolves to
+// and a reader still has to refuse. Nothing where the game does not resolve.
+std::optional<amd::ProgramLaunch> Edited(const std::function<void(amd::ProgramLaunch&)>& edit) {
+  auto launch = amd::ResolveProgramLaunch(Launch("game"));
+  if (!launch.ok()) {
+    Expect(false, "the game resolves: " + launch.status().ToString());
+    return std::nullopt;
+  }
+  // Each part a handle of its own: an assignment to a handle would write through to what it stands for.
+  launch->configuration.values.reset(YAML::Clone(launch->configuration.values));
+  launch->saved.reset(YAML::Clone(launch->saved));
+  launch->lower.reset(YAML::Clone(launch->lower));
+  edit(*launch);
+  return *launch;
 }
 
 // The lines this test asks about.
@@ -393,6 +414,26 @@ void TheSources() {
           "source2: {enable: 1, type: 3, num-sources: 1, source-id: 2, uri: 'file:///tmp/right.mp4'}\n"),
       "");
   Expect(amd::SourcesRefusedIn(YAML::Node()).ok(), "no pipeline: nothing to ask");
+  {
+    const YAML::Node none = YAML::Load("{}");
+    Expect(amd::SourcesRefusedIn(none["pipeline"]).ok(), "a document without a pipeline: nothing to ask");
+    Expect(amd::SourcesRefusedIn(YAML::Load("5")).ok(), "a pipeline that is a number: nothing to ask");
+  }
+  // Shapes that are no section: the start-up's reading reads nothing of them. The application's parser is
+  // not asked here: what it makes of such a document is its own to say, behind the claim.
+  for (const auto& [what, more] : std::vector<std::pair<std::string, std::string>>{
+           {"a source's section that is a number", "source9: 5\n"},
+           {"a source's section that is a list", "source9: [1, 2]\n"},
+           {"a key of a source's section that is a list", "source9:\n  ? [a, b]\n  : 1\n"},
+           {"a dewarper's section that is a number", "dewarper0: 5\n"},
+           {"a dewarper's section that is a list", "dewarper0: [1]\n"},
+           {"a dewarper of a camera past every place", "dewarper999999: {enable: 1}\n"},
+           {"a dewarper of a camera below nought", "dewarper-1: {enable: 1}\n"},
+           {"tests that is a number", "tests: 5\n"},
+           {"tests that is a list", "tests: [1]\n"}}) {
+    const absl::Status said = amd::SourcesRefusedIn(Cameras(more));
+    Expect(said.ok(), what + ": the start-up's reading says nothing: " + Said(said));
+  }
 }
 
 // One tracker's section: the builder's answer for the application's parse of it and the start-up's
@@ -446,6 +487,25 @@ void TheTracker() {
       amd::TrackerRefusedIn(YAML::Load("primary-gie: {enable: 0}\ntracker: {enable: 0}\n")).ok(),
       "neither: nothing to build");
   Expect(amd::TrackerRefusedIn(YAML::Load("primary-gie: {enable: 1}\n")).ok(), "no tracker's section");
+  // What is no pipeline and no section; and a switch that is null, which is off as model preparation reads
+  // it (the application's parser does not take such a section, so the two readings are not compared).
+  {
+    const YAML::Node none = YAML::Load("{}");
+    Expect(amd::TrackerRefusedIn(none["pipeline"]).ok(), "a document without a pipeline: nothing to build");
+    Expect(amd::TrackerRefusedIn(YAML::Load("5")).ok(), "a pipeline that is a number: nothing to build");
+    Expect(
+        amd::TrackerRefusedIn(YAML::Load("primary-gie: {enable: 1}\ntracker: 5\n")).ok(),
+        "a tracker's section that is a number is no tracker");
+    Expect(
+        Said(amd::TrackerRefusedIn(YAML::Load("primary-gie: 5\ntracker: {enable: 1}\n"))) == without,
+        "a detector's section that is a number is no detector");
+    Expect(
+        amd::TrackerRefusedIn(YAML::Load("primary-gie: {enable: 1}\ntracker: {enable: ~, reid-enable: 1}\n")).ok(),
+        "a tracker whose switch is null is off");
+    Expect(
+        Said(amd::TrackerRefusedIn(YAML::Load("primary-gie: {enable: ~}\ntracker: {enable: 1}\n"))) == without,
+        "a detector whose switch is null is off");
+  }
 }
 
 // A context whose configurator has loaded the baseline and the game `name`, as the application loads one.
@@ -511,6 +571,12 @@ void TheShaping(const fs::path& configs) {
     const YAML::Node untimed = YAML::Load("stitching: {rink_mask_frame_time: soon}\npipeline: {sink0: {enable: 1}}\n");
     Expect(!amd::PipelinesOf(untimed, Program()).ok(), "a mask's time that does not read, where a mask is made");
     Expect(amd::PipelinesOf(untimed, Panorama()).ok(), "and where none is made it is not read");
+    // A section's type that is no number is no document the shaping reads.
+    const auto untyped = amd::PipelinesOf(
+        YAML::Load("stitching: {rink_mask_frame_time: auto}\npipeline: {sink0: {enable: 1, type: word}}\n"), Program());
+    Expect(
+        !untyped.ok() && untyped.status().message().rfind("The launch's pipeline does not read: ", 0) == 0,
+        "a sink's type that is a word: " + Said(untyped.status()));
   }
   const auto timed = amd::ResolveProgramLaunch(Launch("game"));
   const auto first = amd::ResolveProgramLaunch(Launch("game", {"stitching.rink_mask_frame_time=auto"}));
@@ -707,6 +773,41 @@ void TheSides(const fs::path& configs, const fs::path& root) {
       const auto said = asked({odd, std::string("pipeline.hmplaycropper.enable=") + on}, Program());
       Expect(Said(said) == words, std::string("the cropper switched on as ") + on + ": " + Said(said));
     }
+    // The switch is read here as model preparation reads it for the one device's rule, which this file
+    // writes a second time: where the cropper is in the graph for its device, it is there for its box.
+    for (const char* value : {"0", "false", "1", "true", "maybe"}) {
+      const std::string flag = std::string("pipeline.hmplaycropper.enable=") + value;
+      const bool boxed = asked({odd, flag}, Program()).has_value();
+      const bool placed = asked({"pipeline.hmplaycropper.gpu-id=1", flag}, Program()).has_value();
+      Expect(
+          boxed == placed,
+          std::string("the cropper's switch as ") + value + " is read alike for its box and for its device");
+    }
+  }
+  // A pipeline that is no map: the sides are asked nothing of it.
+  {
+    const auto launch = amd::ResolveProgramLaunch(Launch("game"));
+    Expect(
+        launch.ok() && !amd::SidesRefuse(launch->configuration.values, YAML::Load("5"), configs),
+        "a pipeline that is a number: the sides are asked nothing");
+  }
+  // The whole question says the launcher's refusal and a line that does not shape, each in its words.
+  {
+    const fs::path settings = root / "games" / "game" / "_hockeymon" / "config.yaml";
+    const YAML::Node saved = YAML::LoadFile(settings.string());
+    YAML::Node limited = YAML::Clone(saved);
+    limited["stitching"]["rink_mask_input"]["max_raw_bytes"] = 0;
+    std::ofstream(settings) << limited << '\n';
+    Expect(
+        Said(asked({}, Program())) ==
+            "a launch the AMD launcher refuses: stitching.rink_mask_input requires positive byte limits",
+        "the launcher's refusal, through the whole question: " + Said(asked({}, Program())));
+    std::ofstream(settings) << saved << '\n';
+    Expect(
+        Said(asked({}, Program({"FAKE", "NO-SUCH-SINK"}))) ==
+            "a launch whose settings do not resolve: The line's sink NO-SUCH-SINK is no sink type's name",
+        "a line's sink that is no type, through the whole question: " +
+            Said(asked({}, Program({"FAKE", "NO-SUCH-SINK"}))));
   }
   // Settings of `runtime.amd` that do not resolve are refused in the resolver's words.
   {
@@ -840,6 +941,36 @@ void TheLaunchersChecks(const fs::path& settings, const YAML::Node& saved) {
     amd::CalibratingLine forced = Program();
     forced.forced = true;
     Expect(Said(turned_down(unnamed, forced)) == words, "a forced launch is asked whatever the game holds");
+    // A game whose saved output is of that angle: no mask is made again for the angle, so it is not asked;
+    // and a forced launch, which makes one, is asked.
+    YAML::Node turned = YAML::Clone(saved);
+    const auto output =
+        hm::stitching::stitched_output_generation_id("hstream-stitch-generation-v2\ntoken=4f\n", angle, 2048, 1024);
+    Expect(output.ok(), "an output of that angle has a name: " + output.status().ToString());
+    if (output.ok()) {
+      turned["rink"]["stitched_output_generation"] = *output;
+      std::ofstream(settings) << turned << '\n';
+      Expect(
+          !turned_down(unnamed, Program()),
+          "the saved output is of the launch's angle: " + Said(turned_down(unnamed, Program())));
+      Expect(Said(turned_down(unnamed, forced)) == words, "and a forced launch of that game is asked all the same");
+      std::ofstream(settings) << saved << '\n';
+    }
+  }
+  // A document that holds what no layer resolves to, a mask's time that is none: the reader's own words.
+  {
+    auto launch = amd::ResolveProgramLaunch(Launch("game"));
+    Expect(launch.ok(), "the game resolves: " + launch.status().ToString());
+    if (launch.ok()) {
+      launch->configuration.values.reset(YAML::Clone(launch->configuration.values));
+      launch->configuration.values["stitching"]["rink_mask_frame_time"] = "soon";
+      const auto time = hm::stitching::read_rink_mask_frame_time(launch->configuration.values);
+      const auto said = amd::LauncherTurnsDown(*launch, Program());
+      Expect(
+          !time.ok() && Said(said) == refuses + std::string(time.status().message()),
+          "a mask's time that is no time, in the reader's words: " + Said(said));
+      Expect(!amd::LauncherTurnsDown(*launch, Panorama()), "and not where no mask is made");
+    }
   }
   // The mask's limits, for a mask of a selected time: the game's own settings name one no pass takes.
   {
@@ -1037,6 +1168,12 @@ void TheSight(const fs::path& settings, const fs::path& state, const fs::path& h
   row(see({}, Program()), "solves masks [the calibration is pending from the stage input]", "pending, no stage named");
   write(stated("pending", "rink-mask", "pending"));
   row(see({}, Program()), "masks [the rink mask is pending]", "pending from the mask's stage");
+  write(stated("pending", "rink-mask", "complete"));
+  row(
+      see({}, Program()),
+      "masks [the rink mask is pending]",
+      "pending from the mask's stage, whatever the mask's own status says");
+  write(stated("pending", "rink-mask", "pending"));
   row(see({}, Panorama()), "[]", "which the panorama alone does not make");
   row(see({}, Panorama(true)), "masks [the rink mask is pending]", "and the panorama with its mask does");
   write(stated("failed", "", "complete"));
@@ -1106,6 +1243,43 @@ void TheSight(const fs::path& settings, const fs::path& state, const fs::path& h
     Expect(
         unread.rfind("error: Rink mask frame time must be auto", 0) == 0 || unread.rfind("unresolved: ", 0) == 0,
         "a mask's time that is no time does not read: " + unread);
+  }
+  // What no layer resolves to, each in its reader's words: a mask's time that is none; a saved mask's time
+  // that is a list, where the launch's own is a time; a reference of the line that is no time; and, for a
+  // line that names a reference, a time of the layers below the game and one of the game's that is none.
+  write(saved);
+  {
+    const auto unread = [&](const std::function<void(amd::ProgramLaunch&)>& edit, const amd::CalibratingLine& line) {
+      const auto launch = Edited(edit);
+      return launch ? told(amd::SeeCalibration(*launch, line, false)) : std::string("unresolved");
+    };
+    const auto none = hm::stitching::ParseRinkMaskFrameTime("soon");
+    row(
+        unread([](amd::ProgramLaunch& launch) { launch.configuration.values["stitching"]["rink_mask_frame_time"] = "soon"; },
+               Program()),
+        "error: " + std::string(none.status().message()),
+        "a mask's time that is no time");
+    row(
+        unread([](amd::ProgramLaunch& launch) { launch.saved["stitching"]["rink_mask_frame_time"] = YAML::Load("[1]"); },
+               Program()),
+        "error: stitching.rink_mask_frame_time must be a time, auto or null",
+        "a saved mask's time that is a list");
+    row(
+        see({}, named(Program(), "soon")),
+        "error: Program startup configuration: Expected HH:MM:SS or HH:MM:SS.mmm: soon",
+        "a reference of the line that is no time");
+    const YAML::Node untimed = YAML::Load("stitching: {stitch_frame_time: soon}");
+    const auto no_time = hm::stitching::private_stitch_frame_time(untimed);
+    Expect(!no_time.ok() && !none.ok(), "the stitching library reads no time of the word");
+    row(
+        unread([&](amd::ProgramLaunch& launch) { launch.lower.reset(YAML::Clone(untimed)); }, named(Program(), "00:00:05")),
+        "error: " + std::string(no_time.status().message()),
+        "a time of the layers below the game that is none");
+    row(
+        unread([](amd::ProgramLaunch& launch) { launch.saved["stitching"]["stitch_frame_time"] = "soon"; },
+               named(Program(), "00:00:05")),
+        "error: " + std::string(no_time.status().message()),
+        "a time of the game's own that is none");
   }
   // A reference the line names: another time than the game's is a solve; the game's own is none. The game's
   // time is the layers' below it (the baseline's beginning) until the game saves one.
@@ -1275,7 +1449,47 @@ void TheSight(const fs::path& settings, const fs::path& state, const fs::path& h
     write(drawn);
     row(later({}, forced(Program()), false), retired, "a forced launch of a game whose board is drawn at its corners");
     row(later({undrawn}, forced(Program()), false), "nothing", "and with the board switched off by the launch");
+    // A scoreboard's settings the launcher's question does not read: its own words.
+    {
+      const auto launch = Edited([](amd::ProgramLaunch& edited) {
+        edited.configuration.values["rink"]["scoreboard"]["camera"]["enabled"] = "maybe";
+      });
+      amd::SeenCalibration solving;
+      solving.solves = solving.masks = true;
+      solving.why = "--force-reconfigure";
+      if (launch) {
+        const auto unselected = hm::program::ProgramScoreboardUnselected(launch->configuration);
+        Expect(!unselected.ok(), "the launcher's question does not read a camera's switch that is a word");
+        row(
+            Said(amd::CalibrationOfALaterPart(*launch, forced(Program()), solving, false, false)),
+            "a Program launch the AMD launcher refuses: " + std::string(unselected.status().message()),
+            "a scoreboard's settings the launcher's question does not read");
+      }
+    }
+    // The corners as the cropper's own setting in the game, the other key the configurator retires.
+    YAML::Node native = YAML::Clone(saved);
+    native["rink"]["scoreboard"].remove("perspective_polygon");
+    native["rink"]["stitched_output_generation"] = "an-output";
+    native["pipeline"]["hmplaycropper"]["scoreboard-perspective-polygon"] = "100,50,400,50,400,150,100,150";
+    write(native);
+    row(later({}, forced(Program()), false), retired, "a forced launch of a game whose corners are the cropper's own");
+    // A game that has no corners: the question a playing line is asked refuses it, and this one says nothing.
+    YAML::Node unselected = YAML::Clone(saved);
+    unselected["rink"]["scoreboard"].remove("perspective_polygon");
+    write(unselected);
+    row(later({}, forced(Program()), false), "nothing", "a forced launch of a game that has no corners");
     write(saved);
+  }
+  // A saved stage that is a list is no stage the question reads.
+  {
+    const auto launch = Edited([](amd::ProgramLaunch& edited) {
+      edited.saved["hstream_ui"]["stitching_calibration"]["stale_from"] = YAML::Load("[canvas]");
+    });
+    const auto said = launch ? amd::CalibrationOfALaterPart(*launch, Program(), amd::SeenCalibration(), false, false)
+                             : std::optional<std::string>();
+    Expect(
+        said && said->rfind("a launch the AMD launcher refuses: Program startup configuration: ", 0) == 0,
+        "a saved stage that is a list: " + Said(said));
   }
 
   // A graph that calibrates and is kept for the playback, with Program's stages in it.
@@ -1385,6 +1599,50 @@ void TheSight(const fs::path& settings, const fs::path& state, const fs::path& h
     }
     unsetenv("HM_MAX_CONTROL_POINTS");
   }
+  // Counts that no layer resolves to, each in its reader's words.
+  {
+    const auto uncounted = Edited([](amd::ProgramLaunch& edited) {
+      edited.configuration.values["stitching"]["calibration_frame_count"] = "many";
+    });
+    if (uncounted) {
+      const auto launchers = hm::program::ResolveCalibrationFrameCount(uncounted->configuration);
+      Expect(!launchers.ok(), "the launcher reads no count of a word");
+      row(
+          Said(amd::FrameCountReadTwoWays(*uncounted)),
+          refuses + std::string(launchers.status().message()),
+          "a count that is a word, where the two readings are compared");
+      row(
+          Said(amd::CalibrationVariablesConflict(*uncounted)),
+          refuses + std::string(launchers.status().message()),
+          "a count that is a word, where the variables are asked");
+    }
+    const auto unsaved = Edited([](amd::ProgramLaunch& edited) {
+      edited.configuration.values["hstream_ui"]["stitching_calibration"]["frame_count"] = "many";
+    });
+    if (unsaved) {
+      const auto launchers = hm::program::ResolveCalibrationFrameCount(unsaved->configuration);
+      const auto applications =
+          hm::stitching::saved_or_environment_stitching_calibration_frame_count(unsaved->configuration.values);
+      Expect(
+          launchers.ok() && !applications.ok(),
+          "a saved count that is a word: the launcher's reader passes it by and the application's does not read it");
+      row(
+          Said(amd::FrameCountReadTwoWays(*unsaved)),
+          "a calibration's frame count that does not read: " + std::string(applications.status().message()),
+          "a saved count that is a word");
+    }
+    const auto unlimited = Edited([](amd::ProgramLaunch& edited) {
+      edited.configuration.values["stitching"]["control_point_limit"] = "many";
+    });
+    if (unlimited) {
+      const auto points = hm::stitching::read_control_point_limit(unlimited->configuration.values);
+      Expect(!points.ok(), "no limit of control points is read of a word");
+      row(
+          Said(amd::CalibrationVariablesConflict(*unlimited)),
+          refuses + std::string(points.status().message()),
+          "a limit of control points that is a word");
+    }
+  }
   write(saved);
 }
 
@@ -1407,6 +1665,12 @@ void TheFrames(const fs::path& settings, const fs::path& game, const YAML::Node&
     const auto launch = amd::ResolveProgramLaunch(Launch("game", options));
     return launch.ok() ? Said(amd::CalibrationFrameOutsideRecording(*launch, line, seen))
                        : "unresolved: " + launch.status().ToString();
+  };
+  // The same of the game as it resolves, with a part of the launch edited afterwards.
+  const auto outside_of = [&](const std::function<void(amd::ProgramLaunch&)>& edit, const amd::CalibratingLine& line,
+                              const amd::SeenCalibration& seen) {
+    const auto launch = Edited(edit);
+    return launch ? Said(amd::CalibrationFrameOutsideRecording(*launch, line, seen)) : std::string("unresolved");
   };
   const auto row = [&](const std::string& got, const std::string& expected, const std::string& what) {
     Expect(got == expected, what + ": " + got);
@@ -1510,19 +1774,79 @@ void TheFrames(const fs::path& settings, const fs::path& game, const YAML::Node&
     started["stitching"]["input_start_times"]["left.mp4"] = 0.04;
     write(started);
     row(outside({}, Program(), masks), "nothing", "other source starts than the offsets were made for");
+    started["game"]["stitching"]["input_start_times"]["left.mp4"] = 0.04;
+    write(started);
+    row(outside({}, Program(), masks), mask_outside("-00:00:01"), "the source starts the offsets were made for");
     YAML::Node unsynchronized = YAML::Clone(cameras);
     unsynchronized["game"]["stitching"].remove("frame_offsets");
     write(unsynchronized);
     row(outside({}, Program(), masks), "nothing", "a game without saved offsets");
     write(cameras);
+    // Saved cameras that do not read as cameras: offsets that are a number, and an offset below nought,
+    // which the configurator refuses.
+    row(
+        outside_of(
+            [](amd::ProgramLaunch& launch) { launch.saved["game"]["stitching"]["frame_offsets"] = 5; }, Program(), masks),
+        "nothing",
+        "saved offsets that are a number");
+    row(
+        outside_of(
+            [](amd::ProgramLaunch& launch) { launch.saved["game"]["stitching"]["frame_offsets"]["left"] = -3; },
+            Program(),
+            masks),
+        "nothing",
+        "a saved offset below nought");
+    // Settings that do not read are another question's to refuse: the source starts, the settings'
+    // reference, and the mask's time.
+    row(
+        outside_of(
+            [](amd::ProgramLaunch& launch) { launch.configuration.values["stitching"]["input_start_times"] = 5; },
+            Program(),
+            masks),
+        "nothing",
+        "source starts of the launch that are a number");
+    row(
+        outside_of(
+            [](amd::ProgramLaunch& launch) {
+              launch.configuration.values["game"]["stitching"]["input_start_times"] = 5;
+            },
+            Program(),
+            masks),
+        "nothing",
+        "source starts of the offsets that are a number");
+    row(
+        outside_of(
+            [](amd::ProgramLaunch& launch) { launch.configuration.values["stitching"]["stitch_frame_time"] = "soon"; },
+            Program(),
+            masks),
+        "nothing",
+        "a reference of the settings that is no time");
+    row(
+        outside_of(
+            [](amd::ProgramLaunch& launch) {
+              launch.configuration.values["stitching"]["rink_mask_frame_time"] = YAML::Load("[1]");
+            },
+            Program(),
+            masks),
+        "nothing",
+        "a mask's time that is a list");
   }
-  // A chapter that does not read says nothing: the application says it.
+  // A chapter that does not read says nothing: the application says it. A camera's later chapter, at its
+  // length for the mask and at its window for the reference; and a camera's first chapter, at its header.
   {
     std::ofstream(game / "left-2.mp4", std::ios::trunc) << "no recording";
     row(outside({}, Program(), masks), "nothing", "a chapter that is no recording");
     row(outside({first_frame}, named(Program(), "-00:00:01"), solves), "nothing", "and for the reference");
     fs::remove(game / "left-2.mp4");
     row(outside({}, Program(), masks), "nothing", "a chapter that is not there");
+    row(outside({first_frame}, named(Program(), "-00:00:01"), solves), "nothing", "and for the reference");
+    hm::media::test::Chapter(game / "left-2.mp4", "green", "0");
+    std::ofstream(game / "right.mp4", std::ios::trunc) << "no recording";
+    row(outside({}, Program(), masks), "nothing", "a camera's first chapter that is no recording");
+    row(outside({first_frame}, named(Program(), "-00:00:01"), solves), "nothing", "and for the reference");
+    fs::remove(game / "right.mp4");
+    hm::media::test::Chapter(game / "right.mp4", "blue", "0");
+    fs::remove(game / "left-2.mp4");
   }
   // The offsets count: with the right camera's offset of four frames it has a frame of 0.04 s behind it.
   {
@@ -1535,6 +1859,37 @@ void TheFrames(const fs::path& settings, const fs::path& game, const YAML::Node&
         "synchronized recording (stitching.rink_mask_frame_time 00:00:00.100, in the 0.040 s" + of_the_game,
         "a mask a tenth after the start of a camera that has 0.04 s behind its offset");
     row(outside({"stitching.rink_mask_frame_time=0.02"}, Program(), masks), "nothing", "and one inside those");
+    // Half a frame behind the offset is no frame: a reference from the end is outside it, wherever it falls.
+    late["game"]["stitching"]["frame_offsets"]["right"] = 4.5;
+    write(late);
+    row(
+        outside({first_frame}, named(Program(), "-00:00:00.010"), solves),
+        "a calibration whose reference frame is outside the recording: First calibration frame is outside the "
+        "synchronized recording (--stitch-frame-time -00:00:00.010, counted from the end of the 0.020 s" +
+            of_the_game,
+        "a reference inside a recording that is shorter than a frame");
+    // An offset past the camera's end leaves nothing: no mask's time is in it, the beginning neither, and
+    // the stitching library says so of a recording that is empty.
+    late["game"]["stitching"]["frame_offsets"]["right"] = 10;
+    write(late);
+    for (const auto& [time, said] :
+         {std::pair<std::string, std::string>{"0.1", "00:00:00.100"}, {"0", "00:00:00"}})
+      row(outside({"stitching.rink_mask_frame_time=" + time}, Program(), masks),
+          "a calibration whose rink mask's frame is outside the recording: Rink mask frame time requires a known, "
+          "nonempty synchronized recording (stitching.rink_mask_frame_time " + said + ", in the 0.000 s" + of_the_game,
+          "a mask at " + time + " s of a camera whose offset is past its end");
+    // A chapter of one frame is a twenty-fifth of a second.
+    late["game"]["stitching"]["frame_offsets"]["right"] = 0;
+    write(late);
+    fs::remove(game / "right.mp4");
+    hm::media::test::Ffmpeg(
+        {"-f", "lavfi", "-i", "color=c=blue:s=384x192:r=25:d=0.04", "-c:v", "libx264", "-pix_fmt", "yuv420p",
+         (game / "right.mp4").string()});
+    row(outside({"stitching.rink_mask_frame_time=0.1"}, Program(), masks),
+        "a calibration whose rink mask's frame is outside the recording: Rink mask frame time is outside the "
+        "synchronized recording (stitching.rink_mask_frame_time 00:00:00.100, in the 0.040 s" + of_the_game,
+        "a mask a tenth after the start of a camera of one frame");
+    row(outside({"stitching.rink_mask_frame_time=0.02"}, Program(), masks), "nothing", "and one inside that frame");
   }
   for (const char* name : {"left.mp4", "left-2.mp4", "right.mp4"})
     fs::remove(game / name);

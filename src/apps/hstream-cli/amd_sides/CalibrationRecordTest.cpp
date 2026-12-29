@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <iostream>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "hstream/src/libs/common/utils.h"
@@ -221,6 +222,11 @@ void TestAPass() {
     Expect(
         expected < 0 ? !read.ok() : read.ok() && *read == (expected == 1),
         "mask-preparation: " + text + (read.ok() ? std::string(*read ? " is a pass" : " is no pass") : " is refused"));
+    if (expected < 0)
+      Expect(
+          read.status().message() ==
+              "pipeline.hmstitcher.private-properties.mask-preparation must be a number or a truth value",
+          "mask-preparation: " + text + " is refused by the key's name: " + std::string(read.status().message()));
   }
   read = calibration::PreparationPass(YAML::Load("{}"));
   Expect(read.ok() && !*read, "a document without a pipeline is no pass");
@@ -246,15 +252,21 @@ void TestTheReference() {
   Expect(read.ok() && *read == static_cast<int64_t>(30 * kSecond), "thirty seconds are thirty seconds");
   read = reference("stitching: {stitch_frame_time: \"-00:00:01\"}");
   Expect(read.ok() && *read == -static_cast<int64_t>(kSecond), "a second from the end is negative");
-  // What the application refuses.
-  for (const char* yaml :
-       {"stitching: {stitch_frame_time: [1]}",
-        "stitching: {stitch_frame_time: {a: 1}}",
-        "stitching: {stitch_frame_time: ~}",
-        "stitching: {stitch_frame_time: soon}",
-        "stitching: {stitch_frame_time: \"-00:01:00.5\"}"}) {
+  // What the application refuses: what is no scalar by the key's name, and a scalar that is no time in the
+  // shared reader's words.
+  const std::string scalar = "stitching.stitch_frame_time must be a scalar HH:MM:SS or HH:MM:SS.mmm value";
+  for (const auto& [yaml, words] : std::vector<std::pair<std::string, std::string>>{
+           {"stitching: {stitch_frame_time: [1]}", scalar},
+           {"stitching: {stitch_frame_time: {a: 1}}", scalar},
+           {"stitching: {stitch_frame_time: ~}", scalar},
+           {"stitching: {stitch_frame_time: soon}",
+            "Invalid stitching.stitch_frame_time: Expected HH:MM:SS or HH:MM:SS.mmm: soon"},
+           {"stitching: {stitch_frame_time: \"-00:01:00.5\"}",
+            "Invalid stitching.stitch_frame_time: Expected HH:MM:SS or HH:MM:SS.mmm: 00:01:00.5"}}) {
     read = reference(yaml);
-    Expect(!read.ok(), std::string("refused: ") + yaml);
+    Expect(
+        !read.ok() && read.status().message() == words,
+        "refused: " + yaml + ": " + (read.ok() ? std::string("read") : std::string(read.status().message())));
   }
 }
 
