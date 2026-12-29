@@ -23181,6 +23181,12 @@ with its tests; three later commits change the unit's test alone
   programs, byte for byte, where both are built with the host's cache. The
   last commit changes the test's source: two outputs differ, its object and
   its program, in both configurations.
+- *The provenance report.* `docs/gpu-backend-provenance.md` is its script's
+  output at this tree, which is its output at master `98a9ccd78`, byte for
+  byte: the unit changes nothing in it. Three rows differ from the file
+  master held, of files that other work put lines into since the report was
+  last made (`deepstream_sinks.h`, `deepstream_sink_bin.cpp`,
+  `deepstream_app.h`).
 
 **What no check holds.**
 
