@@ -800,7 +800,13 @@ cc_test(
     srcs = ["amd_sides/PlayingSidesTest.cpp", "configurator.cpp"] + HSTREAM_AMD_SIDES_TEST_SRCS,
     args = ["$(location configurator.cpp)"],
     copts = HSTREAM_CLI_COPTS,
-    data = ["configurator.cpp", "//configs:baseline.yaml", "//configs:ds_hockey_app_config.yaml"],
+    # The baseline's detector's file: the start-up reads it for every Program line it opens (unit 30a).
+    data = [
+        "configurator.cpp",
+        "//configs:baseline.yaml",
+        "//configs:config_infer_yolov8m_hockey_roles.yaml",
+        "//configs:ds_hockey_app_config.yaml",
+    ],
     tags = ["amd-only"],
     target_compatible_with = AMD_ONLY,
     deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS + [

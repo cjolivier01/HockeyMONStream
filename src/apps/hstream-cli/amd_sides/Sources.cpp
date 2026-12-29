@@ -12,9 +12,15 @@
 //
 // What a launch is refused for, by name, before anything is made: sources that are not two enabled
 // playlists of recorded chapters behind a stitcher; a recording that loops, a live source, smart
-// recording, a dewarper; a stage that has its stitching to calibrate or its rink mask to make (the
-// start-up refuses such a launch before the game is claimed where it can see it; this is for the launch
-// it could not see); a correction the cameras' converters do not have.
+// recording, a dewarper; a correction the cameras' converters do not have. The start-up asks the same
+// rules of a launch before its game is claimed (CalibrationLaunch.h).
+//
+// A stage that has its stitching to calibrate or its rink mask to make gets its sources as any other
+// (unit 30a): the calibration is the shared stitcher's own work behind them. What differs is the run's
+// record and the source's count (CalibrationRecord.h). A graph that prepares a calibration and is retired
+// for it says no picture and no end; and in every graph that prepares one, kept or not, the pairs that
+// have come out are the pictures at the sinks and the batches the stitcher took and does not hand on
+// (CalibrationPairs.h), which a watch at the stitcher's two pads counts from the source's first event on.
 //
 // What the application says that means "nothing can come out now, and that is no stall" (its pipeline is
 // paused, a stage is in a calibration phase or waits for its operator's selection, the process is about to
@@ -33,7 +39,7 @@
 //
 // A single playlist's start, sources that are added while the graph runs and the two test hooks are refused
 // by name where they are asked for.
-// docs/gpu-backend-one-application-plan.md, units 22 to 24, 27 and 29.
+// docs/gpu-backend-one-application-plan.md, units 22 to 24, 27, 29 and 30a.
 #include "src/apps/apps-common/ApplicationSources.h"
 
 #include <algorithm>
@@ -42,6 +48,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -57,6 +64,8 @@
 #include "hstream/src/libs/program/AmdProgramSettings.h"
 #include "hstream/src/libs/program/VaStereoSourceElement.h"
 #include "hstream/src/libs/stitching/Synchronization.h"
+#include "src/apps/hstream-cli/amd_sides/CalibrationPairs.h"
+#include "src/apps/hstream-cli/amd_sides/CalibrationRecord.h"
 #include "src/apps/hstream-cli/amd_sides/ElementError.h"
 #include "src/apps/hstream-cli/amd_sides/Refusal.h"
 #include "src/apps/hstream-cli/amd_sides/ResolvedDocument.h"
@@ -74,6 +83,8 @@ using hm::application::amd::RunSeek;
 using hm::application::amd::SayResourceErrorFromAnotherThread;
 using hm::application::amd::SayUnsupported;
 using hm::application::amd::Unsupported;
+using hm::application::amd::calibration::Record;
+using hm::application::amd::calibration::StitcherPairs;
 using hm::program::VaStereoSourceElement;
 
 struct Rate {
@@ -100,6 +111,13 @@ struct Kept {
   // How long one operation of the source may take (`runtime.amd.operation_timeout_ms`): the reader's own
   // bound, and so the bound of a seek's wait for the new source's reader.
   GstClockTime operation = 0;
+  // What the run's record says of the graph these sources feed (CalibrationRecord.h).
+  Record record = Record::kPlays;
+  // For a graph that prepares a calibration: where its stitcher's bin is, the context's own, which holds
+  // the element once the graph is built; and the watch at that element's two pads, from the source's first
+  // event on.
+  const HmStitcherBin* stitcher_bin = nullptr;
+  std::shared_ptr<StitcherPairs> stitcher;
 };
 
 // Asked from the thread that builds or destroys the graph, from the thread that dispatches the bus, and,
@@ -128,6 +146,63 @@ GstClockTime WaitTime(const NvDsSrcParentBin* bin) {
   const gint64 now = g_get_monotonic_time();
   const auto found = kept.find(bin);
   return static_cast<GstClockTime>(found == kept.end() ? now : found->second.reasons.Time(now)) * GST_USECOND;
+}
+
+// How many of the pairs the bin's source took have come out, for a graph that prepares a calibration: the
+// pictures at the sinks and the batches the stitcher took and does not hand on. Asked on the source's
+// thread.
+uint64_t PairsOut(const NvDsSrcParentBin* bin) {
+  Record record = Record::kPlays;
+  std::shared_ptr<StitcherPairs> stitcher;
+  {
+    std::lock_guard lock(kept_mutex);
+    const auto found = kept.find(bin);
+    if (found != kept.end()) {
+      record = found->second.record;
+      stitcher = found->second.stitcher;
+    }
+  }
+  return hm::application::amd::calibration::PairsOut(
+      record, hm::application::amd::run::PicturesOut(), stitcher.get());
+}
+
+// The first event a source sends down its pad, in a graph that prepares a calibration: the graph is built
+// by then, and no batch has left the source, so the watch at the stitcher's pads begins before the
+// stitcher takes its first. On the source's streaming thread, once.
+GstPadProbeReturn WatchTheStitcher(GstPad*, GstPadProbeInfo*, gpointer data) {
+  const auto* bin = static_cast<const NvDsSrcParentBin*>(data);
+  const HmStitcherBin* where = nullptr;
+  {
+    std::lock_guard lock(kept_mutex);
+    const auto found = kept.find(bin);
+    if (found != kept.end() && !found->second.stitcher)
+      where = found->second.stitcher_bin;
+  }
+  // Made with no lock held: it adds two probes. A graph without a stitcher's element has none to watch.
+  std::shared_ptr<StitcherPairs> watch = where ? StitcherPairs::Watch(where->elem_hmstitcher) : nullptr;
+  if (watch) {
+    std::lock_guard lock(kept_mutex);
+    const auto found = kept.find(bin);
+    if (found != kept.end() && found->second.stitcher_bin == where && !found->second.stitcher)
+      found->second.stitcher = std::move(watch);
+  }
+  // A watch that was not kept ends here, with no lock held.
+  return GST_PAD_PROBE_REMOVE;
+}
+
+// Where the launch plays from, as the application writes it for the stitcher of every graph it makes
+// (`calibration-playback-start-ns`, the last one written); nought where it wrote none or one that is no
+// number.
+uint64_t PlaybackStart(const HmStitcherConfig& stitcher) {
+  uint64_t start = 0;
+  for (const auto& property : stitcher.private_properties) {
+    if (property.name != "calibration-playback-start-ns")
+      continue;
+    char* end = nullptr;
+    const guint64 value = g_ascii_strtoull(property.value.c_str(), &end, 10);
+    start = end && end != property.value.c_str() && !*end ? value : 0;
+  }
+  return start;
 }
 
 // The process's reason for the bin's waits to stand, set or cleared; and the bin's element with a
@@ -306,26 +381,8 @@ absl::Status MakeSources(guint count, NvDsSourceConfig* configs, NvDsSrcParentBi
   HmApp* context = hm::application::amd::ContextOf(bin);
   if (!context)
     return absl::InternalError("The sources' bin is no part of a pipeline of the stage the application is on");
-  // The second line: a stage that calibrates. The start-up refuses the launch before its game is claimed
-  // where the saved game shows it. What it cannot see still comes here: a game that the configurator's own
-  // check finds stale (a file of the alignment older than what it was made from), an option or an overlay
-  // that asks for a calibration, and a game that became pending after the start-up read it. The refusal
-  // says what the configurator answers and no more: that a calibration of the stitching is required, and
-  // the stage it starts from. For a stale game the configurator has by then marked the game for that
-  // calibration in its claim and removed what the stale alignment had made, and the launch ends here: the
-  // one application makes no calibration on AMD until unit 30.
-  if (context->configurator().uses_calibration_position()) {
-    const auto& configurator = context->configurator();
-    if (configurator.stitching_calibration_required() && !configurator.stitching_calibration_start_stage().empty())
-      return Unsupported(
-          kFunction,
-          ("calibrating a game's stitching: a calibration is required, from the stage " +
-           configurator.stitching_calibration_start_stage())
-              .c_str());
-    return Unsupported(kFunction, "calibrating a game's stitching");
-  }
-  if (context->configurator().rink_mask_required())
-    return Unsupported(kFunction, "making a game's rink mask");
+  // A stage that calibrates its stitching or makes its rink mask is given its sources as any other: the
+  // stitcher behind them does that work (unit 30a). What such a graph's record says is decided below.
   if (!context->config.hmsticher_config.enable)
     return Unsupported(kFunction, "sources without a stitcher behind them");
   if (count != 2)
@@ -413,9 +470,30 @@ absl::Status MakeSources(guint count, NvDsSourceConfig* configs, NvDsSrcParentBi
   settings.reader_pool_frames = amd->graph_reader_pool_frames;
   settings.operation_timeout = amd->operation_timeout_ns;
   settings.cancellation_poll = amd->cancellation_poll_ns;
+  // Which record the graph has (CalibrationRecord.h), by the application's two words at its sinks, the
+  // document's mark of a pass and its reference, and where the launch plays from. A seek's sources are
+  // made in a graph that plays: the application takes a seek in no other.
+  Record kind = Record::kPlays;
+  if (!sought) {
+    const auto resolved = hm::application::amd::calibration::RecordOfTheGraphBeingMade(
+        context->configurator().config(), PlaybackStart(context->config.hmsticher_config));
+    if (!resolved.ok())
+      return resolved.status();
+    kind = *resolved;
+  }
+  // A graph that calibrates and is kept, with the cropper in it, is not played yet (CalibrationRecord.h).
+  // The start-up refuses its launch before the game is claimed where it sees it; this is the one it could
+  // not see, a game the configurator alone found stale.
+  if (kind == Record::kKept && context->config.hmplaycropper_config.enable)
+    return Unsupported(kFunction, hm::application::amd::calibration::kKeptGraphNotPlayed);
   // The cameras stay open until every pair has come out at the sinks (RunRecord.h), and that wait is
-  // measured on the bin's own clock, which stands while the application says nothing can come out.
-  settings.pairs_out = [] { return hm::application::amd::run::PicturesOut(); };
+  // measured on the bin's own clock, which stands while the application says nothing can come out. In a
+  // graph that prepares a calibration a pair has also come out where the stitcher took it and will not
+  // hand it on.
+  if (kind == Record::kPlays)
+    settings.pairs_out = [] { return hm::application::amd::run::PicturesOut(); };
+  else
+    settings.pairs_out = [bin] { return PairsOut(bin); };
   settings.wait_clock = [bin] { return WaitTime(bin); };
   const auto element = VaStereoSourceElement::Create(settings);
   if (!element.ok())
@@ -433,22 +511,30 @@ absl::Status MakeSources(guint count, NvDsSourceConfig* configs, NvDsSrcParentBi
       return std::nullopt;
     return hm::application::amd::run::FirstPair{first->time, first->cameras};
   };
-  // At a seek the record's function was let go before the element it named went (ReleaseSources).
-  if (sought)
+  // At a seek the record's function was let go before the element it named went (ReleaseSources). A graph
+  // that prepares a calibration and is retired for it says neither a picture nor its end. Which record the
+  // graph has is also said for the sides the application asks next of this pipeline (its sinks).
+  if (sought) {
     hm::application::amd::run::Sought(std::move(first_pair));
-  else
-    hm::application::amd::run::Begin(std::move(first_pair));
+    // A graph that took a seek plays: one that calibrated and was kept has its calibration behind it.
+    hm::application::amd::calibration::GraphBegan(Record::kPlays);
+  } else {
+    hm::application::amd::run::Begin(std::move(first_pair), hm::application::amd::calibration::SaysPictures(kind));
+    hm::application::amd::calibration::GraphBegan(kind);
+  }
   // The cameras' recordings, for a sink that reads a camera's sound itself.
   hm::application::amd::run::Recorded(
       {{settings.cameras[0].chapters, settings.cameras[1].chapters},
        {std::pair<int, int>{rates[0].numerator, rates[0].denominator},
         std::pair<int, int>{rates[1].numerator, rates[1].denominator}}});
   GstElement* replaced = nullptr;
+  std::shared_ptr<StitcherPairs> unwatched;
   uint64_t left = 0;
   {
     std::lock_guard lock(kept_mutex);
     Kept& record = kept[bin];
     replaced = record.element;
+    unwatched = std::move(record.stitcher);
     left = record.party;
     // A seek's source takes what the application said of the bin's waits (ReleaseSources); any other source
     // begins with nothing said. Not the process's pause, which the source before it may have left written
@@ -462,6 +548,19 @@ absl::Status MakeSources(guint count, NvDsSourceConfig* configs, NvDsSrcParentBi
     record.rate = rates;
     record.pair = pair;
     record.operation = settings.operation_timeout;
+    record.record = kind;
+    if (kind != Record::kPlays)
+      record.stitcher_bin = &context->pipeline.hmstitcher_bin;
+  }
+  // The watch of a source this one replaces ends here, with no lock held: it removes its probes.
+  unwatched.reset();
+  // In a graph that prepares a calibration the stitcher is watched from this source's first event on: the
+  // application builds the stitcher after its sources, and before anything flows.
+  if (kind != Record::kPlays) {
+    if (GstPad* out = gst_element_get_static_pad(made, "src")) {
+      gst_pad_add_probe(out, GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM, WatchTheStitcher, bin, nullptr);
+      gst_object_unref(out);
+    }
   }
   // The source takes its place in the process's pause: one that is made while the process is paused is
   // held from its start. Never with the lock above held: a party is asked under the pause's own.
@@ -503,6 +602,8 @@ absl::Status MakeSources(guint count, NvDsSourceConfig* configs, NvDsSrcParentBi
 // made (MakeSources).
 void ReleaseSources(NvDsSrcParentBin* bin, bool replaced) {
   GstElement* element = nullptr;
+  // A watch at the stitcher's pads ends when this returns, with no lock held: it removes its probes.
+  std::shared_ptr<StitcherPairs> unwatched;
   uint64_t party = 0;
   {
     std::lock_guard lock(kept_mutex);
@@ -510,6 +611,7 @@ void ReleaseSources(NvDsSrcParentBin* bin, bool replaced) {
     if (found == kept.end())
       return;
     element = found->second.element;
+    unwatched = std::move(found->second.stitcher);
     party = found->second.party;
     if (replaced) {
       const hm::application::amd::WaitReasons reasons = found->second.reasons;

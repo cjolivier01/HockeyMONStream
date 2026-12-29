@@ -407,6 +407,35 @@ void TestRecords() {
   });
   Expect(said == "HSTREAM_AMD_FRAME sequence=0 time-ns=0\n", "a run that failed says no last record: " + said);
 
+  // A run whose records are not said (unit 30a: a graph that prepares a stitching calibration and is
+  // retired for it): its pictures are counted, because its source waits for them, and neither a picture
+  // nor its end is said; nobody is asked for a first pair. The run after it says its own again.
+  int silent_asks = 0;
+  said = Said([&] {
+    run::Begin(
+        [&]() -> std::optional<run::FirstPair> {
+          ++silent_asks;
+          return run::FirstPair{kFirst, {}};
+        },
+        /*said=*/false);
+    Graph silent;
+    silent.Push(0);
+    silent.Push(40 * GST_MSECOND);
+    Expect(silent.End() && run::PicturesOut() == 2, "a run that is not said counts its pictures, and its end comes out");
+    Expect(silent_asks == 0, "and asks its source for no first pair to say them with");
+    run::SayComplete(true);
+    run::Begin({});
+    Graph spoken;
+    spoken.Push(0);
+    Expect(spoken.End() && run::PicturesOut() == 1, "the run after it counts from nought, and its end comes out");
+    run::SayComplete(true);
+  });
+  Expect(
+      said ==
+          "HSTREAM_AMD_FRAME sequence=0 time-ns=0\n"
+          "HSTREAM_AMD_COMPLETE frames=1 track-observations=0\n",
+      "a run that is not said says nothing, and the run after it says its own: " + said);
+
   // A run whose end reached the sinks and whose last record nobody asked for, and then a new run: the new
   // run says no last record before its own end.
   said = Said([&] {

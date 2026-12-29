@@ -75,6 +75,24 @@ absl::StatusOr<ProgramLaunch> ResolveProgramLaunch(const hm::program::AmdPipelin
 // on every line.
 std::optional<std::string> ProgramLaunchNotPlayed(const ProgramLaunch& launch, bool into_archives = false);
 
+// Whether the game's saved rink mask is the one the launch asks for: of the frame time the launch's settings
+// name. The launcher's loader decides this before it chooses the launch's stages (ProgramLaunchConfig.cpp,
+// CachedMaskMatchesLaunch), and this is that decision. An error where a time does not read.
+absl::StatusOr<bool> SavedMaskIsTheLaunchs(const ProgramLaunch& launch);
+
+// The two halves of that reading, for a start-up that opens a launch which calibrates first (unit 30a).
+//
+// Why the AMD launcher would calibrate the game before it plays Program, in a few words: no saved cameras,
+// a file of the alignment missing, no saved rink mask, a calibration or a mask that is pending or omitted,
+// maps of another canvas width, a mask of another frame time or of another rotation. Nothing where the
+// launcher would play at once. An error, in the launcher's words, where the launcher itself would end the
+// launch: a record of the maps that does not read, a rotation its settings do not resolve.
+absl::StatusOr<std::optional<std::string>> WhyProgramCalibratesFirst(const ProgramLaunch& launch);
+// What is refused of a Program launch whatever the state of its calibration: a replay, what the launcher's
+// admission refuses, what the one application does not play yet, the scoreboard's selector, a scoreboard in
+// use, and Program's size. ProgramLaunchNotPlayed is the first, said as "calibrating: ...", and then this.
+std::optional<std::string> ProgramNotPlayedWhateverItsCalibration(const ProgramLaunch& launch, bool into_archives);
+
 // Why a resolved launch of either playback line, the stitched panorama's or Program's, is not opened for its
 // rotation of the stitched output; nothing where it is.
 //

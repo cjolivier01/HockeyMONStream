@@ -2,6 +2,7 @@
 // docs/gpu-backend-one-application-plan.md, unit 30a.
 #include "src/apps/hstream-cli/amd_sides/CalibrationRecord.h"
 
+#include <atomic>
 #include <exception>
 #include <string>
 
@@ -10,6 +11,13 @@
 #include "src/apps/hstream-cli/StitchFrameTimePlan.h"
 
 namespace hm::application::amd::calibration {
+namespace {
+// The application's two words at the next graph's sinks.
+std::atomic<bool> said_paced{false};
+std::atomic<bool> said_preparing{false};
+// The record of the graph the sources' side last began.
+std::atomic<Record> begun{Record::kPlays};
+} // namespace
 
 Record RecordOf(const Graph& graph) {
   if (!graph.preparing)
@@ -26,6 +34,38 @@ Record RecordOf(const Graph& graph) {
 
 uint64_t PairsOut(Record record, uint64_t pictures, const StitcherPairs* stitcher) {
   return record == Record::kPlays || !stitcher ? pictures : pictures + stitcher->NotHandedOn();
+}
+
+void SinksWereTold(bool paced, bool preparing) {
+  said_paced.store(paced);
+  said_preparing.store(preparing);
+}
+
+absl::StatusOr<Record> RecordOfTheGraphBeingMade(const YAML::Node& document, uint64_t start_ns) {
+  Graph graph;
+  graph.paced = said_paced.load();
+  graph.preparing = said_preparing.load();
+  // A graph that prepares nothing plays whatever its document holds: nothing of it is read.
+  if (!graph.preparing)
+    return RecordOf(graph);
+  const auto pass = PreparationPass(document);
+  if (!pass.ok())
+    return pass.status();
+  const auto reference = ReferenceTime(document);
+  if (!reference.ok())
+    return reference.status();
+  graph.pass = *pass;
+  graph.start_ns = start_ns;
+  graph.reference_ns = *reference;
+  return RecordOf(graph);
+}
+
+void GraphBegan(Record record) {
+  begun.store(record);
+}
+
+Record RecordOfTheGraph() {
+  return begun.load();
 }
 
 absl::StatusOr<bool> PreparationPass(const YAML::Node& document) {

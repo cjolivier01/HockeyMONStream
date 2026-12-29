@@ -20,6 +20,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <gst/gst.h>
@@ -29,7 +30,10 @@
 #include "hstream/src/libs/program/ProgramOutputRotation.h"
 #include "hstream/src/libs/stitching/CanvasConstraintCheck.h"
 #include "hstream/src/libs/stitching/ConfigureStitchingCore.h"
+#include "hstream/src/libs/stitching/StitchingAlgorithms.h"
+#include "hstream/src/libs/stitching/GameConfig.h"
 #include "src/apps/hstream-cli/amd_sides/CalibrationLaunch.h"
+#include "src/apps/hstream-cli/amd_sides/CalibrationRecord.h"
 #include "src/apps/hstream-cli/amd_sides/Refusal.h"
 #include "src/apps/hstream-cli/deepstream_app.h"
 
@@ -133,16 +137,20 @@ void TheTable() {
     Expect(amd::CalibratingLineMayName(key + ".below"), "and a key below " + key);
     Expect(!amd::PlaybackMayName(key), "a playback line may not name " + key + ": the table opens it");
   }
-  Expect(keys.size() == 7, "the table has the seven of the AMD launcher's test line: " + std::to_string(keys.size()));
+  Expect(
+      keys.size() == 8,
+      "the table has the seven of the AMD launcher's test line and the count as the application reads it: " +
+          std::to_string(keys.size()));
   for (const char* key :
        {"stitching.control_point_matcher",
         "stitching.control_point_filtering.epipolar_ransac",
         "stitching.control_point_filtering.homography_consistency",
         "pipeline.hmstitcher.calibration-frame-count",
+        "stitching.calibration_frame_count",
         "stitching.max_output_width",
         "stitching.rink_mask_frame_time",
         "stitching.stitch_frame_time"})
-    Expect(keys.count(key) == 1, std::string(key) + " is one of the seven");
+    Expect(keys.count(key) == 1, std::string(key) + " is one of the eight");
   // What a playback line may name, such a line may name too.
   for (const amd::OpenSetting& open : amd::kOpenPlaybackSettings)
     Expect(amd::CalibratingLineMayName(open.key), std::string("what a playback line may name: ") + open.key);
@@ -756,24 +764,405 @@ void TheLaunchersChecks(const fs::path& settings, const YAML::Node& saved) {
   }
 }
 
-// The solve's first tool, found by the stitching library's rule.
+// The tools every solve of a launch's settings runs, each found by the stitching library's rule.
 void TheTools(const fs::path& root) {
-  const char* const kept = std::getenv("HM_PTO_GEN");
-  const std::string before = kept ? kept : "";
-  const fs::path tool = root / "pto-gen";
-  std::ofstream(tool) << "#!/bin/sh\nexit 0\n";
-  chmod(tool.c_str(), 0755);
-  setenv("HM_PTO_GEN", tool.c_str(), 1);
-  Expect(!amd::SolveToolMissing(), "a tool the variable names is found: " + Said(amd::SolveToolMissing()));
-  chmod(tool.c_str(), 0644);
+  struct Tool {
+    const char* variable;
+    // Whether a solve runs it: with the baseline's mapping and the in-process renderer, with that mapping
+    // and Hugin's renderer, and with a mapping that is not Hugin's.
+    bool native, hugin, other;
+  };
+  static constexpr Tool kTools[] = {
+      {"HM_PTO_GEN", true, true, true},        {"HM_AUTOOPTIMISER", true, true, false},
+      {"HM_PANO_MODIFY", true, true, false},   {"HM_PANO_TRAFO", true, false, false},
+      {"HM_NONA", false, true, false},         {"HM_ENBLEND", false, true, false},
+  };
+  std::map<std::string, std::optional<std::string>> kept;
+  for (const Tool& tool : kTools) {
+    const char* value = std::getenv(tool.variable);
+    kept[tool.variable] = value ? std::optional<std::string>(value) : std::nullopt;
+  }
+  const fs::path program = root / "a-tool", none = root / "no-tool";
+  std::ofstream(program) << "#!/bin/sh\nexit 0\n";
+  std::ofstream(none) << "#!/bin/sh\nexit 0\n";
+  chmod(program.c_str(), 0755);
+  chmod(none.c_str(), 0644);
+  const auto document = [](const std::string& mapping, const std::string& renderer) {
+    YAML::Node made;
+    made["stitching"]["mapping_backend"] = mapping;
+    made["stitching"]["canvas_renderer"] = renderer;
+    return made;
+  };
+  const std::string nona = hm::stitching::MappingBackendName(hm::stitching::MappingBackend::kNona);
+  const std::string magsac = hm::stitching::MappingBackendName(hm::stitching::MappingBackend::kOpenCvMagsac);
+  const YAML::Node native = document(nona, "native"), hugin = document(nona, "hugin"), other = document(magsac, "native");
+  for (const Tool& tool : kTools)
+    setenv(tool.variable, program.c_str(), 1);
+  for (const YAML::Node& launch : {native, hugin, other})
+    Expect(!amd::SolveToolMissing(launch), "every tool is found: " + Said(amd::SolveToolMissing(launch)));
+  for (const Tool& tool : kTools) {
+    setenv(tool.variable, none.c_str(), 1);
+    const std::string words =
+        std::string("calibrating without Hugin's tools: ") + tool.variable + " is not executable: " + none.string();
+    const struct {
+      const YAML::Node& launch;
+      bool runs;
+      const char* what;
+    } rows[] = {
+        {native, tool.native, "the in-process renderer"}, {hugin, tool.hugin, "Hugin's renderer"},
+        {other, tool.other, "a mapping that is not Hugin's"}};
+    for (const auto& row : rows) {
+      const auto said = amd::SolveToolMissing(row.launch);
+      Expect(
+          row.runs ? Said(said) == words : !said,
+          std::string(tool.variable) + " that is no program, with " + row.what + ": " + Said(said));
+    }
+    setenv(tool.variable, program.c_str(), 1);
+  }
+  // A mapping or a renderer that does not read is the solve's own to refuse: the first tool is still asked.
+  Expect(!amd::SolveToolMissing(document("no-such-mapping", "native")), "a mapping that is none");
+  Expect(!amd::SolveToolMissing(document(nona, "no-such-renderer")), "a renderer that is none");
+  setenv("HM_PTO_GEN", none.c_str(), 1);
+  Expect(amd::SolveToolMissing(document("no-such-mapping", "native")).has_value(), "the first tool, whatever the mapping");
+  for (const auto& [variable, value] : kept) {
+    if (value)
+      setenv(variable.c_str(), value->c_str(), 1);
+    else
+      unsetenv(variable.c_str());
+  }
+}
+
+// What the start-up sees of the calibration a launch makes, and what of it is a later part's, is not
+// played yet, or is refused for how the two programs read it.
+void TheSight(const fs::path& settings, const fs::path& state, const fs::path& home, const YAML::Node& saved) {
+  // A reading as text: what is made, whether in the launch's own graph, and why.
+  const auto told = [](const absl::StatusOr<amd::SeenCalibration>& seen) {
+    if (!seen.ok())
+      return "error: " + std::string(seen.status().message());
+    return std::string(seen->solves ? "solves " : "") + (seen->masks ? "masks " : "") +
+        (seen->in_its_own_graph ? "own " : "") + "[" + seen->why + "]";
+  };
+  const auto see = [&](const std::vector<std::string>& options, const amd::CalibratingLine& line, bool asked = false) {
+    const auto launch = amd::ResolveProgramLaunch(Launch("game", options));
+    return launch.ok() ? told(amd::SeeCalibration(*launch, line, asked)) : "unresolved: " + launch.status().ToString();
+  };
+  const auto row = [&](const std::string& got, const std::string& expected, const std::string& what) {
+    Expect(got == expected, what + ": " + got);
+  };
+  const auto write = [&](const YAML::Node& game) { std::ofstream(settings) << game << '\n'; };
+  // The game with its saved state changed: `status`, `stale_from` and the mask's status, each left out
+  // where it is empty.
+  const auto stated = [&](const std::string& status, const std::string& from, const std::string& mask) {
+    YAML::Node game = YAML::Clone(saved);
+    YAML::Node calibration = game["hstream_ui"]["stitching_calibration"];
+    for (const auto& [key, value] :
+         {std::pair<std::string, std::string>{"status", status}, {"stale_from", from}, {"rink_mask_status", mask}}) {
+      if (value.empty())
+        calibration.remove(key);
+      else
+        calibration[key] = value;
+    }
+    return game;
+  };
+  const auto forced = [](amd::CalibratingLine line) {
+    line.forced = true;
+    return line;
+  };
+  const auto named = [](amd::CalibratingLine line, const std::string& reference) {
+    line.reference = reference;
+    return line;
+  };
+  const std::string first_frame = "stitching.rink_mask_frame_time=auto";
+  const std::string other_time = "the saved rink mask is of another frame time";
+
+  // The game as it is saved: nothing is made, whatever the line.
+  for (const auto& line : {Program(), Panorama(), Panorama(true)})
+    row(see({}, line), "[]", "a calibrated game calibrates nothing");
+  // A forced launch makes the alignment, and the mask where the line makes one: in passes of their own
+  // where the mask is of a selected time, in the launch's own graph else.
+  row(see({}, forced(Program())), "solves masks [--force-reconfigure]", "a forced Program launch");
+  row(see({}, forced(Panorama())), "solves own [--force-reconfigure]", "a forced launch of the panorama alone");
+  row(see({}, forced(Panorama(true))), "solves masks [--force-reconfigure]", "a forced panorama with its mask");
+  row(
+      see({first_frame}, forced(Program())),
+      "solves masks own [--force-reconfigure]",
+      "a forced Program launch with a mask of the first frame");
+  // A completion a desktop asks for, of a game that needs none: in the launch's own graph.
+  row(
+      see({}, Program(), true),
+      "own [a completion the environment asks for (HSTREAM_CALIBRATION_PENDING)]",
+      "a completion asked of a calibrated game");
+  row(
+      see({}, forced(Program()), true),
+      "solves masks [--force-reconfigure]",
+      "a completion asked of a launch that solves in passes is made in the passes");
+  // A mask of another frame time than the saved one's: the mask alone.
+  row(see({"stitching.rink_mask_frame_time=-2"}, Program()), "masks [" + other_time + "]", "a mask of another time");
+  row(see({first_frame}, Program()), "masks own [" + other_time + "]", "a mask of the first frame over a timed one");
+  row(see({first_frame}, Panorama()), "[]", "the panorama alone makes no mask, whatever its time");
+  row(see({first_frame}, Panorama(true)), "masks own [" + other_time + "]", "the panorama with its mask does");
+  // The saved state, where the game has one.
+  write(stated("pending", "input", "pending"));
+  row(see({}, Program()), "solves masks [the calibration is pending from the stage input]", "pending from the input");
+  row(see({}, Panorama()), "solves own [the calibration is pending from the stage input]", "and for the panorama");
+  write(stated("pending", "features", "pending"));
+  row(see({}, Program()), "solves masks [the calibration is pending from the stage features]", "from the features");
+  write(stated("pending", "", "pending"));
+  row(see({}, Program()), "solves masks [the calibration is pending from the stage input]", "pending, no stage named");
+  write(stated("pending", "rink-mask", "pending"));
+  row(see({}, Program()), "masks [the rink mask is pending]", "pending from the mask's stage");
+  row(see({}, Panorama()), "[]", "which the panorama alone does not make");
+  row(see({}, Panorama(true)), "masks [the rink mask is pending]", "and the panorama with its mask does");
+  write(stated("failed", "", "complete"));
+  row(see({}, Program()), "solves masks [status failed]", "a calibration that failed");
+  write(stated("", "", "complete"));
+  row(see({}, Program()), "solves masks [status none]", "a saved state without a status");
+  write(stated("complete", "", "pending"));
+  row(see({}, Program()), "masks [the rink mask is pending]", "a complete calibration whose mask is pending");
+  write(stated("complete", "", "omitted"));
+  row(see({}, Program()), "masks [the rink mask is omitted]", "and one whose mask was omitted");
+  row(see({}, Panorama()), "[]", "neither is the panorama's to make");
+  {
+    YAML::Node list = YAML::Clone(saved);
+    list["hstream_ui"]["stitching_calibration"]["status"] = YAML::Load("[complete]");
+    write(list);
+    row(
+        see({}, Program()),
+        "error: hstream_ui.stitching_calibration.status must be text",
+        "a status that is a list does not read");
+  }
+  // A game without a saved state is calibrated by its files, as the application leaves one it calibrated
+  // without an owner.
+  {
+    YAML::Node unstated = YAML::Clone(saved);
+    unstated.remove("hstream_ui");
+    write(unstated);
+    for (const auto& line : {Program(), Panorama(), Panorama(true)})
+      row(see({}, line), "[]", "a game with its files and no saved state calibrates nothing");
+    fs::rename(state / "rink_mask_0.png", state / "rink_mask_0.kept");
+    row(see({}, Program()), "masks [no saved rink mask]", "the same game without its mask");
+    row(see({}, Panorama()), "[]", "which the panorama alone does not make");
+    fs::rename(state / "rink_mask_0.kept", state / "rink_mask_0.png");
+    fs::rename(state / "seam_file.png", state / "seam_file.kept");
+    row(see({}, Program()), "solves masks [a file of the alignment is missing]", "without a file of its alignment");
+    row(see({}, Panorama()), "solves own [a file of the alignment is missing]", "and for the panorama");
+    fs::rename(state / "seam_file.kept", state / "seam_file.png");
+    YAML::Node uncounted = YAML::Clone(unstated);
+    uncounted["game"]["stitching"].remove("frame_offsets");
+    write(uncounted);
+    row(see({}, Program()), "solves masks [no saved cameras]", "without its cameras' offsets");
+    write(YAML::Load("{}"));
+    row(see({}, Program()), "solves masks [no saved cameras]", "a game whose settings hold nothing");
+  }
+  // A reference the line names: another time than the game's is a solve; the game's own is none. The game's
+  // time is the layers' below it (the baseline's beginning) until the game saves one.
+  write(saved);
+  const std::string another = "the line's reference is another time than the calibration's (--stitch-frame-time)";
+  row(see({}, named(Program(), "00:00:05")), "solves masks [" + another + "]", "a reference the game does not have");
+  row(see({}, named(Panorama(), "00:00:05.000")), "solves own [" + another + "]", "and for the panorama");
+  row(see({}, named(Program(), "00:00:00")), "[]", "the reference the layers below the game give");
+  row(see({}, named(Program(), "00:00:00.000")), "[]", "the same time spelled otherwise");
+  {
+    YAML::Node timed = YAML::Clone(saved);
+    timed["stitching"]["stitch_frame_time"] = "00:00:05";
+    write(timed);
+    row(see({}, named(Program(), "00:00:05")), "[]", "the reference the game saved");
+    row(see({}, named(Program(), "00:00:00")), "solves masks [" + another + "]", "the beginning, over a saved one");
+    row(see({}, Program()), "[]", "and a line that names none");
+    write(saved);
+  }
+
+  // What is a later part's of the unit.
+  const auto later = [&](const std::vector<std::string>& options,
+                         const amd::CalibratingLine& line,
+                         bool writes_or_shows,
+                         bool asked = false) -> std::string {
+    const auto launch = amd::ResolveProgramLaunch(Launch("game", options));
+    if (!launch.ok())
+      return "unresolved: " + launch.status().ToString();
+    const auto seen = amd::SeeCalibration(*launch, line, asked);
+    if (!seen.ok())
+      return "unseen: " + std::string(seen.status().message());
+    return Said(amd::CalibrationOfALaterPart(*launch, line, *seen, writes_or_shows));
+  };
+  // The fixture's game switches its scoreboard off, and a launch of the baseline draws one: a line that
+  // solves would leave the game without that, so these rows name the launch's own switch.
+  const std::string undrawn = "pipeline.hmplaycropper.show-scoreboard=0";
+  row(later({}, Program(), false), "nothing", "a calibrated game into the sink that discards");
+  row(later({}, Program({"ENCODE_FILE"}), true), "nothing", "a calibrated game into an archive");
+  row(later({undrawn}, forced(Program()), false), "nothing", "a forced launch into the sink that discards");
+  row(later({undrawn}, forced(Program({"ENCODE_FILE"})), true), "nothing", "a forced launch in passes, into an archive");
+  const std::string in_its_graph = "calibrating in the graph that plays, with an archive or a preview on it: game "
+                                   "would be calibrated in the launch's own graph (";
+  row(
+      later({first_frame}, Program({"ENCODE_FILE"}), true),
+      in_its_graph + other_time + ")",
+      "a mask of the first frame, into an archive");
+  row(later({first_frame}, Program(), false), "nothing", "the same into the sink that discards");
+  row(
+      later({undrawn, first_frame}, forced(Program({"RENDER"})), true),
+      in_its_graph + "--force-reconfigure)",
+      "a forced launch with a mask of the first frame, into a preview");
+  row(
+      later({}, Program({"ENCODE_FILE"}), true, true),
+      in_its_graph + "a completion the environment asks for (HSTREAM_CALIBRATION_PENDING))",
+      "a completion asked of a calibrated game, into an archive");
+  // A view edit: the saved request, and a calibration pending from the stage that frames.
+  const std::string edit = "calibrating: the saved stitching calibration of game is not complete (a view edit is pending)";
+  {
+    YAML::Node requested = YAML::Clone(saved);
+    requested["hstream_ui"]["stitching_calibration"]["reframe"]["requested"] = true;
+    write(requested);
+    row(later({}, Program(), false), edit, "a saved request to frame the alignment again");
+    row(later({undrawn}, forced(Panorama()), false), edit, "which a forced launch does not pass either");
+    write(stated("pending", "canvas", "pending"));
+    row(later({}, Program(), false), edit, "a calibration pending from the stage that frames");
+    write(saved);
+  }
+  // Another canvas width, by the account's settings: a view request where the alignment is kept, and the
+  // launch's own canvas where it is made.
+  {
+    const fs::path account = home / ".hstream" / "hstream.yaml";
+    fs::create_directories(account.parent_path());
+    std::ofstream(account) << "stitching: {max_output_width: 1024}\n";
+    row(
+        later({}, Program(), false),
+        "calibrating: the AMD launcher would calibrate game before it plays Program (the saved maps are of another "
+        "canvas width)",
+        "a narrower canvas for Program");
+    row(
+        later({}, Panorama(), false),
+        "calibrating: the AMD launcher would calibrate game before it plays its stitched panorama (the saved maps "
+        "are of another canvas width)",
+        "and for the panorama");
+    row(later({undrawn}, forced(Program()), false), "nothing", "a launch that makes the alignment makes its canvas");
+    fs::remove(account);
+  }
+  // The scoreboard: a launch of Program that makes the alignment retires the corners the game has saved,
+  // the four at nought among them, and one that draws or reads the board would then ask for them.
+  const std::string retired = "selecting the scoreboard's corners: the launch draws or reads a scoreboard, and the "
+                              "new alignment of game retires the corners the game has saved (--force-reconfigure)";
+  row(later({}, forced(Program()), false), retired, "a forced launch of a game whose board is switched off");
+  row(later({}, forced(Panorama()), false), "nothing", "the panorama alone draws no board");
+  row(later({"stitching.rink_mask_frame_time=-2"}, Program(), false), "nothing", "a mask alone retires no corners");
+  {
+    YAML::Node drawn = YAML::Clone(saved);
+    drawn["rink"]["scoreboard"]["perspective_polygon"] = YAML::Load("[[100, 50], [400, 50], [400, 150], [100, 150]]");
+    drawn["rink"]["stitched_output_generation"] = "an-output";
+    write(drawn);
+    row(later({}, forced(Program()), false), retired, "a forced launch of a game whose board is drawn at its corners");
+    row(later({undrawn}, forced(Program()), false), "nothing", "and with the board switched off by the launch");
+    write(saved);
+  }
+
+  // A graph that calibrates and is kept for the playback, with Program's stages in it.
+  const auto kept = [&](const std::vector<std::string>& options,
+                        const amd::CalibratingLine& line,
+                        bool paced,
+                        uint64_t start_ns) -> std::string {
+    const auto launch = amd::ResolveProgramLaunch(Launch("game", options));
+    if (!launch.ok())
+      return "unresolved: " + launch.status().ToString();
+    const auto seen = amd::SeeCalibration(*launch, line, false);
+    if (!seen.ok())
+      return "unseen: " + std::string(seen.status().message());
+    return Said(amd::KeptGraphNotPlayed(*launch, line, *seen, paced, start_ns));
+  };
+  const std::string not_played =
+      "calibrating in the graph that goes on playing: the cropper's converter does not yet take the caps the "
+      "stitcher announces a second time (game would be calibrated in the launch's own graph, which is kept where "
+      "the launch plays unpaced from the recording's beginning: " +
+      other_time + ")";
   Expect(
-      Said(amd::SolveToolMissing()) ==
-          "calibrating without Hugin's tools: HM_PTO_GEN is not executable: " + tool.string(),
-      "a tool that is no program: " + Said(amd::SolveToolMissing()));
-  if (kept)
-    setenv("HM_PTO_GEN", before.c_str(), 1);
-  else
-    unsetenv("HM_PTO_GEN");
+      not_played.rfind(amd::calibration::kKeptGraphNotPlayed, 0) == 0,
+      "the start-up's words begin with the sources' side's");
+  row(kept({first_frame}, Program(), false, 0), not_played, "a mask of the first frame, from the beginning, unpaced");
+  row(kept({first_frame}, Program(), false, 1), "nothing", "the same from a nanosecond later: the graph is made again");
+  row(kept({first_frame}, Program(), true, 0), "nothing", "the same paced: the graph is made again");
+  row(kept({first_frame}, named(Program(), "00:00:00"), false, 0), not_played, "with the beginning named as reference");
+  row(kept({first_frame}, named(Program(), "00:00:05"), false, 0), "nothing", "with another reference: made again");
+  row(kept({}, Program(), false, 0), "nothing", "a launch that calibrates nothing");
+  row(kept({"stitching.rink_mask_frame_time=-2"}, Program(), false, 0), "nothing", "a mask of a selected time: in passes");
+  row(kept({first_frame}, Panorama(true), false, 0), "nothing", "the panorama with its mask: no cropper stands behind it");
+  {
+    // A reference that is not the beginning: the graph is made again, from the line or from the settings.
+    YAML::Node timed = YAML::Clone(saved);
+    timed["stitching"]["stitch_frame_time"] = "00:00:05";
+    write(timed);
+    row(kept({first_frame}, Program(), false, 0), "nothing", "a reference the game saved that is not the beginning");
+    write(saved);
+    const auto launch = amd::ResolveProgramLaunch(Launch("game", {first_frame}));
+    amd::SeenCalibration own;
+    own.masks = own.in_its_own_graph = true;
+    own.why = "why";
+    Expect(
+        launch.ok() && !amd::KeptGraphNotPlayed(*launch, named(Program(), "00:00:05"), own, false, 0) &&
+            !amd::KeptGraphNotPlayed(*launch, named(Program(), "-00:00:05"), own, false, 0) &&
+            amd::KeptGraphNotPlayed(*launch, named(Program(), "00:00:00.000"), own, false, 0).has_value(),
+        "a reference the line names decides: any but the beginning makes the graph again");
+  }
+
+  // The number of frame pairs a solve takes, as each program reads it.
+  const auto counted = [&](const std::vector<std::string>& options) -> std::string {
+    const auto launch = amd::ResolveProgramLaunch(Launch("game", options));
+    return launch.ok() ? Said(amd::FrameCountReadTwoWays(*launch)) : "unresolved: " + launch.status().ToString();
+  };
+  const auto two = [](int launchers, int applications) {
+    return "a calibration's frame count that the two programs read differently: the AMD launcher takes " +
+        std::to_string(launchers) + " and the application " + std::to_string(applications) +
+        " (the application takes the count from stitching.calibration_frame_count or the game's saved one, and the "
+        "stitcher's own key only against a saved frame plan)";
+  };
+  row(counted({}), "nothing", "a line that names no count");
+  row(counted({"stitching.calibration_frame_count=2"}), "nothing", "the count by the key both read");
+  row(counted({"pipeline.hmstitcher.calibration-frame-count=1"}), two(1, 4), "the count by the stitcher's own key");
+  row(
+      counted({"pipeline.hmstitcher.calibration-frame-count=1,stitching.calibration_frame_count=1"}),
+      "nothing",
+      "both keys with one number");
+  row(
+      counted({"pipeline.hmstitcher.calibration-frame-count=1,stitching.calibration_frame_count=2"}),
+      two(1, 2),
+      "both keys with two numbers");
+
+  // The two variables a desktop sets for a calibration.
+  const auto variables = [&]() -> std::string {
+    const auto launch = amd::ResolveProgramLaunch(Launch("game"));
+    return launch.ok() ? Said(amd::CalibrationVariablesConflict(*launch)) : "unresolved: " + launch.status().ToString();
+  };
+  const std::string refuses = "a launch the AMD launcher refuses: ";
+  unsetenv("HM_MAX_CONTROL_POINTS");
+  unsetenv("HM_STITCH_CALIBRATION_FRAME_COUNT");
+  row(variables(), "nothing", "neither variable set");
+  setenv("HM_STITCH_CALIBRATION_FRAME_COUNT", "4", 1);
+  row(variables(), "nothing", "the count the settings give");
+  setenv("HM_STITCH_CALIBRATION_FRAME_COUNT", "", 1);
+  row(variables(), "nothing", "a variable set to nothing");
+  for (const char* value : {"7", "04x", "-4", " 4"}) {
+    setenv("HM_STITCH_CALIBRATION_FRAME_COUNT", value, 1);
+    row(
+        variables(),
+        refuses + "HM_STITCH_CALIBRATION_FRAME_COUNT conflicts with the calibration settings",
+        std::string("the count's variable as [") + value + "]");
+  }
+  unsetenv("HM_STITCH_CALIBRATION_FRAME_COUNT");
+  {
+    const auto launch = amd::ResolveProgramLaunch(Launch("game"));
+    const auto points =
+        launch.ok() ? hm::stitching::read_control_point_limit(launch->configuration.values) : absl::StatusOr<int>(0);
+    Expect(launch.ok() && points.ok() && *points > 1, "the settings give a limit of control points");
+    if (points.ok()) {
+      setenv("HM_MAX_CONTROL_POINTS", std::to_string(*points).c_str(), 1);
+      row(variables(), "nothing", "the limit the settings give");
+      setenv("HM_MAX_CONTROL_POINTS", std::to_string(*points - 1).c_str(), 1);
+      row(
+          variables(),
+          refuses + "HM_MAX_CONTROL_POINTS conflicts with the calibration settings",
+          "another limit of control points");
+    }
+    unsetenv("HM_MAX_CONTROL_POINTS");
+  }
+  write(saved);
 }
 
 } // namespace
@@ -828,6 +1217,7 @@ int main(int argc, char** argv) {
   TheSources();
   TheTracker();
   TheLaunchersChecks(settings, saved);
+  TheSight(settings, state, home, saved);
   TheTools(root);
   TheSides(configs, root);
   // Last: a context's configurator is loaded here, which the readings above do without.

@@ -24,7 +24,7 @@
 //
 // It also holds what a sink's side needs of the sources and has no other way to: the run's first pair, with
 // each camera's video as it is decoded, where the cameras begin, and the cameras' recordings.
-// docs/gpu-backend-one-application-plan.md, units 24, 26 and 29.
+// docs/gpu-backend-one-application-plan.md, units 24, 26, 29 and 30a.
 namespace hm::application::amd::run {
 
 // The run's first pair: its time in the synchronized recording, and each camera's video as the decoder
@@ -55,7 +55,11 @@ struct Recordings {
 // A new run: nothing has come out, nothing has ended, nothing is said, no position is given. `first_pair`
 // answers the first pair once the source has looked at it, which is before any picture leaves the source,
 // and nothing before. The sources' side begins a run for each source it makes, before anything flows.
-void Begin(std::function<std::optional<FirstPair>()> first_pair);
+//
+// `said` is whether the run's two records are said at all. They are not for a graph that prepares a
+// stitching calibration and is retired for it (CalibrationRecord.h): its pictures are counted, because its
+// source waits for them, and neither a picture nor its end is said, as the AMD launcher's passes say none.
+void Begin(std::function<std::optional<FirstPair>()> first_pair, bool said = true);
 
 // A seek put a new source where the old one stood (SeekSteps.h): a new run of pairs. The frame records
 // count from nought again, and PicturesOut() with them: it is what the new source keeps its cameras open
@@ -89,8 +93,8 @@ std::optional<Positions> Positioned();
 void Recorded(Recordings recordings);
 std::optional<Recordings> Recording();
 
-// A picture reached the sinks, with this timestamp on its buffer: says its record, then counts it.
-// One sink says this; called on that sink's streaming thread.
+// A picture reached the sinks, with this timestamp on its buffer: says its record, where the run's records
+// are said, then counts it. One sink says this; called on that sink's streaming thread.
 void PictureOut(GstClockTime timestamp);
 // How many pictures have come out since the run began, or since the last seek's source was made. Any
 // thread.
@@ -102,8 +106,9 @@ void EndOut();
 
 // Says the last record, once, for a run that ended well and whose end reached the sinks, and lets the
 // source's function go. A run that did not end in order says nothing, and neither does one that failed,
-// whose end can reach the sinks all the same: the application ends the sources of a failed run too.
-// `ended_well` is the caller's word for the run. Called when the pipeline has stopped.
+// whose end can reach the sinks all the same: the application ends the sources of a failed run too. Nor
+// does a run whose records are not said. `ended_well` is the caller's word for the run. Called when the
+// pipeline has stopped.
 void SayComplete(bool ended_well);
 
 } // namespace hm::application::amd::run

@@ -69,6 +69,19 @@ struct Graph {
 // Which record a graph has.
 Record RecordOf(const Graph& graph);
 
+// A graph that calibrates and goes on playing (kKept) is not played yet where Program's stages stand
+// behind its stitcher. Once its canvas is known the stitcher announces its caps again; the play tracker
+// then hands the cropper's converter caps without two fields that converter's own output caps have; the
+// HIP converter takes that pass-through for a conversion and refuses it, and from then on the cropper's
+// queue turns every picture down without a word (the graph's own behaviour, on NVIDIA as here: the run
+// stands until the application's watchdog ends it). Refused by this name instead: by the start-up before
+// the game is claimed, where it sees the launch calibrate in the graph it asks for
+// (CalibrationLaunch.h, KeptGraphNotPlayed), and by the sources' side for a game the configurator alone
+// finds stale. It goes when the converter takes those caps.
+inline constexpr char kKeptGraphNotPlayed[] =
+    "calibrating in the graph that goes on playing: the cropper's converter does not yet take the caps the "
+    "stitcher announces a second time";
+
 // Whether a picture at the graph's sinks is said, and whether the graph's end is.
 constexpr bool SaysPictures(Record record) {
   return record != Record::kPrepares;
@@ -81,6 +94,26 @@ constexpr bool SaysTheEnd(Record record) {
 // that prepares a calibration, kept or not, the batches its stitcher will not hand on. `stitcher` may be
 // null: a graph whose stitcher is not watched has its pictures alone.
 uint64_t PairsOut(Record record, uint64_t pictures, const StitcherPairs* stitcher);
+
+// The application's two words at the sinks of the graph it makes next (set_render_playback_realtime: its
+// playback is paced, and it prepares a calibration), as the sinks' side was last told them. The application
+// says them on its main thread just before it makes a pipeline, and the sources' side, which is asked first
+// of that pipeline, reads them there: both on that thread.
+void SinksWereTold(bool paced, bool preparing);
+
+// The record of the graph the application is making, for the side that begins the graph's run: by the two
+// words last said at the sinks, by the pass's mark and the reference of the graph's resolved document, and
+// by where the launch plays from, `start_ns`, which the application writes for the stitcher of every graph
+// it makes (`calibration-playback-start-ns`). An error where the document's mark or its reference does
+// not read.
+absl::StatusOr<Record> RecordOfTheGraphBeingMade(const YAML::Node& document, uint64_t start_ns);
+
+// The record of the graph the application is making or running, as the sources' side said it when it began
+// that graph's run: the application asks for a pipeline's sources before it asks for anything else of the
+// pipeline, so the sides it asks next read it here. kPlays before any graph was begun. Said on the thread
+// that builds the graph; read on any.
+void GraphBegan(Record record);
+Record RecordOfTheGraph();
 
 // Whether the pipeline of a resolved document is a pass of a mask's preparation: the stitcher's private
 // `mask-preparation`, which the application writes into the pipeline it is about to parse. False where

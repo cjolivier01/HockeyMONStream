@@ -6,19 +6,31 @@
 #include "src/apps/hstream-cli/amd_sides/CalibrationLaunch.h"
 
 #include <algorithm>
+#include <cctype>
+#include <cstdlib>
+#include <cstring>
 #include <iterator>
 #include <limits>
 #include <string_view>
+#include <utility>
 
 #include "hstream/src/apps/apps-common/deepstream_sinks.h"
 #include "hstream/src/libs/common/ConfigPath.h"
+#include "hstream/src/libs/common/utils.h"
 #include "hstream/src/libs/program/AmdProgramSettings.h"
 #include "hstream/src/libs/program/CalibrationGraphSettings.h"
+#include "hstream/src/libs/program/ProgramLaunchConfig.h"
 #include "hstream/src/libs/program/ProgramOutputRotation.h"
+#include "hstream/src/libs/program/ProgramScoreboardConfig.h"
 #include "hstream/src/libs/stitching/GameConfig.h"
 #include "hstream/src/libs/stitching/HuginProject.h"
+#include "hstream/src/libs/stitching/RinkMaskFrameTime.h"
 #include "hstream/src/libs/stitching/RinkMaskInputStore.h"
+#include "hstream/src/libs/stitching/StitchFrameTimeOverride.h"
+#include "hstream/src/libs/stitching/StitchingAlgorithms.h"
+#include "hstream/src/libs/stitching/StitchingReframe.h"
 #include "src/apps/hstream-cli/StitchingCalibrationMode.h"
+#include "src/apps/hstream-cli/amd_sides/CalibrationRecord.h"
 #include "src/apps/hstream-cli/amd_sides/ModelSteps.h"
 #include "src/apps/hstream-cli/amd_sides/Refusal.h"
 
@@ -323,11 +335,293 @@ std::optional<std::string> LauncherTurnsDown(const ProgramLaunch& launch, const 
   return std::nullopt;
 }
 
-std::optional<std::string> SolveToolMissing() {
-  const auto found = hm::stitching::HuginProject::ResolveExecutable("HM_PTO_GEN", "pto_gen");
-  if (found.ok())
+std::optional<std::string> SolveToolMissing(const YAML::Node& document) {
+  const auto missing = [](const char* variable, const char* tool) -> std::optional<std::string> {
+    const auto found = hm::stitching::HuginProject::ResolveExecutable(variable, tool);
+    if (found.ok())
+      return std::nullopt;
+    return "calibrating without Hugin's tools: " + std::string(found.status().message());
+  };
+  if (const auto none = missing("HM_PTO_GEN", "pto_gen"))
+    return none;
+  try {
+    const auto backend =
+        hm::stitching::ParseMappingBackend(hm::get_node_value(document, "stitching.mapping_backend", std::string()));
+    // A mapping that does not read is the solve's own to refuse, in its words.
+    if (!backend.ok() || *backend != hm::stitching::MappingBackend::kNona)
+      return std::nullopt;
+    for (const auto& [variable, tool] :
+         {std::pair{"HM_AUTOOPTIMISER", "autooptimiser"}, std::pair{"HM_PANO_MODIFY", "pano_modify"}})
+      if (const auto none = missing(variable, tool))
+        return none;
+    const auto renderer = hm::stitching::read_canvas_renderer(document);
+    if (!renderer.ok())
+      return std::nullopt;
+    if (*renderer == hm::stitching::CanvasRenderer::kNative)
+      return missing("HM_PANO_TRAFO", "pano_trafo");
+    for (const auto& [variable, tool] : {std::pair{"HM_NONA", "nona"}, std::pair{"HM_ENBLEND", "enblend"}})
+      if (const auto none = missing(variable, tool))
+        return none;
+  } catch (const std::exception&) {
+    // Settings the solve cannot read are the solve's to refuse.
+  }
+  return std::nullopt;
+}
+
+absl::StatusOr<SeenCalibration> SeeCalibration(
+    const ProgramLaunch& launch,
+    const CalibratingLine& line,
+    bool completion_asked) {
+  SeenCalibration seen;
+  try {
+    const bool makes_mask = line.MakesMask();
+    const auto time = hm::stitching::read_rink_mask_frame_time(launch.configuration.values);
+    if (!time.ok())
+      return time.status();
+    const auto solve = [&](const std::string& why) {
+      seen.solves = true;
+      seen.masks = makes_mask;
+      seen.why = why;
+    };
+    const auto mask = [&](const std::string& why) {
+      seen.masks = true;
+      seen.why = why;
+    };
+    // The saved state of a calibration, where the game has one: a desktop and the AMD launcher write it,
+    // under an owner. The application, as on NVIDIA, writes none for a first solve of its own whose line
+    // names no owner and whose reference is the recording's beginning: such a game's calibration is its
+    // files.
+    const auto state = get_node(launch.saved, "hstream_ui.stitching_calibration");
+    if (state && !state->IsNull() && !state->IsMap())
+      return absl::InvalidArgumentError("hstream_ui.stitching_calibration must be a map");
+    const bool stated = state && state->IsMap();
+    const auto text = [&](const char* key) -> absl::StatusOr<std::string> {
+      if (!stated)
+        return std::string();
+      const YAML::Node value = (*state)[key];
+      if (!value.IsDefined() || value.IsNull())
+        return std::string();
+      if (!value.IsScalar())
+        return absl::InvalidArgumentError(std::string("hstream_ui.stitching_calibration.") + key + " must be text");
+      return value.as<std::string>();
+    };
+    const auto status = text("status"), from = text("stale_from"), mask_status = text("rink_mask_status");
+    for (const auto* read : {&status, &from, &mask_status})
+      if (!read->ok())
+        return read->status();
+    // Whether the line names a reference that is another time than the game's, with the readers the
+    // configurator has the game's time from, in its order: the reference a saved calibration is bound to,
+    // which decides alone where it is the line's; else the game's own key; else the layers below the game.
+    bool another_reference = false;
+    if (line.reference) {
+      const int64_t asked = hm::stitch_frame_time_to_nanoseconds(*line.reference);
+      const auto below = hm::stitching::private_stitch_frame_time(launch.lower);
+      if (!below.ok())
+        return below.status();
+      int64_t has = *below;
+      const auto bound = hm::stitching::checked_stitch_frame_reference(launch.saved);
+      if (!bound.ok())
+        return bound.status();
+      bool is_the_bound_one = false;
+      if (*bound) {
+        const auto time = hm::stitching::ParseCalibrationFrameTime(**bound);
+        if (!time.ok())
+          return time.status();
+        has = *time;
+        is_the_bound_one = has == asked;
+      }
+      if (!is_the_bound_one && get_node(launch.saved, "stitching.stitch_frame_time")) {
+        const auto own = hm::stitching::private_stitch_frame_time(launch.saved);
+        if (!own.ok())
+          return own.status();
+        has = *own;
+      }
+      another_reference = !is_the_bound_one && has != asked;
+    }
+    if (line.forced) {
+      solve("--force-reconfigure");
+    } else {
+      const auto inputs = hm::program::InspectSavedProgramCalibrationInputs(launch.game, launch.saved);
+      if (!inputs.ok())
+        return inputs.status();
+      if (!inputs->has_sources) {
+        solve("no saved cameras");
+      } else if (!inputs->has_alignment) {
+        solve("a file of the alignment is missing");
+      } else if (another_reference) {
+        solve("the line's reference is another time than the calibration's (--stitch-frame-time)");
+      } else if (stated && *status == "pending" && *from != "rink-mask") {
+        solve("the calibration is pending from the stage " + (from->empty() ? std::string("input") : *from));
+      } else if (stated && *status != "pending" && *status != "complete") {
+        solve("status " + (status->empty() ? std::string("none") : *status));
+      } else if (makes_mask) {
+        if (stated && *status == "pending") {
+          mask("the rink mask is pending");
+        } else if (!inputs->has_mask) {
+          mask("no saved rink mask");
+        } else if (*mask_status == "pending" || *mask_status == "omitted") {
+          mask("the rink mask is " + *mask_status);
+        } else {
+          const auto current = SavedMaskIsTheLaunchs(launch);
+          if (!current.ok())
+            return current.status();
+          if (!*current)
+            mask("the saved rink mask is of another frame time");
+        }
+      }
+    }
+    // A mask of a selected time is made in passes of their own, and so is the alignment before it.
+    const bool passes = seen.masks && *time != "auto";
+    seen.in_its_own_graph = seen.solves || seen.masks ? !passes : completion_asked;
+    if (seen.why.empty() && completion_asked)
+      seen.why = "a completion the environment asks for (HSTREAM_CALIBRATION_PENDING)";
+  } catch (const std::exception& error) {
+    return absl::InvalidArgumentError(std::string("Program startup configuration: ") + error.what());
+  }
+  return seen;
+}
+
+std::optional<std::string> FrameCountReadTwoWays(const ProgramLaunch& launch) {
+  const auto refused = [](const absl::Status& status) {
+    return "a launch the AMD launcher refuses: " + std::string(status.message());
+  };
+  try {
+    const auto launchers = hm::program::ResolveCalibrationFrameCount(launch.configuration);
+    if (!launchers.ok())
+      return refused(launchers.status());
+    const auto applications =
+        hm::stitching::saved_or_environment_stitching_calibration_frame_count(launch.configuration.values);
+    if (!applications.ok())
+      return "a calibration's frame count that does not read: " + std::string(applications.status().message());
+    if (*launchers != *applications)
+      return "a calibration's frame count that the two programs read differently: the AMD launcher takes " +
+          std::to_string(*launchers) + " and the application " + std::to_string(*applications) +
+          " (the application takes the count from stitching.calibration_frame_count or the game's saved one, " +
+          "and the stitcher's own key only against a saved frame plan)";
+  } catch (const std::exception& error) {
+    return refused(absl::InvalidArgumentError(std::string("Program startup configuration: ") + error.what()));
+  }
+  return std::nullopt;
+}
+
+std::optional<std::string> CalibrationVariablesConflict(const ProgramLaunch& launch) {
+  const auto refused = [](const absl::Status& status) {
+    return "a launch the AMD launcher refuses: " + std::string(status.message());
+  };
+  try {
+    const auto count = hm::program::ResolveCalibrationFrameCount(launch.configuration);
+    if (!count.ok())
+      return refused(count.status());
+    const auto points = hm::stitching::read_control_point_limit(launch.configuration.values);
+    if (!points.ok())
+      return refused(points.status());
+    const struct {
+      const char* name;
+      unsigned long long count;
+    } variables[] = {
+        {"HM_MAX_CONTROL_POINTS", static_cast<unsigned long long>(*points)},
+        {"HM_STITCH_CALIBRATION_FRAME_COUNT", static_cast<unsigned long long>(*count)}};
+    for (const auto& variable : variables) {
+      const char* set = std::getenv(variable.name);
+      if (!set || !*set)
+        continue;
+      char* end = nullptr;
+      const unsigned long long asked = std::strtoull(set, &end, 10);
+      const bool digits = std::all_of(set, set + std::strlen(set), [](unsigned char c) { return std::isdigit(c); });
+      if (!digits || !end || *end || asked != variable.count)
+        return refused(
+            absl::InvalidArgumentError(std::string(variable.name) + " conflicts with the calibration settings"));
+    }
+  } catch (const std::exception& error) {
+    return refused(absl::InvalidArgumentError(std::string("Program startup configuration: ") + error.what()));
+  }
+  return std::nullopt;
+}
+
+std::optional<std::string> CalibrationOfALaterPart(
+    const ProgramLaunch& launch,
+    const CalibratingLine& line,
+    const SeenCalibration& seen,
+    bool writes_or_shows) {
+  const std::string name = launch.game.filename().string();
+  try {
+    // A saved request to frame the alignment again, or a calibration left pending at that stage.
+    if (hm::stitching::HasStitchingReframeIntent(launch.saved) ||
+        hm::get_node_value(launch.saved, "hstream_ui.stitching_calibration.stale_from", std::string()) == "canvas")
+      return "calibrating: the saved stitching calibration of " + name + " is not complete (a view edit is pending)";
+    // Saved maps of another canvas width, where the alignment is kept: the configurator would publish a
+    // request to frame it again. A launch that makes the alignment makes its canvas.
+    if (!seen.solves) {
+      hm::program::ProgramLaunchConfig read;
+      read.game = launch.game;
+      read.configuration = launch.configuration;
+      const auto canvas = hm::program::SavedProgramCanvasMatchesLaunch(read);
+      if (canvas.ok() && !*canvas)
+        return "calibrating: the AMD launcher would calibrate " + name + " before it plays " +
+            (line.calibration_only ? "its stitched panorama" : "Program") +
+            " (the saved maps are of another canvas width)";
+    }
+    if (!seen.Calibrates())
+      return std::nullopt;
+    if (seen.in_its_own_graph && writes_or_shows)
+      return "calibrating in the graph that plays, with an archive or a preview on it: " + name +
+          " would be calibrated in the launch's own graph (" + seen.why + ")";
+    if (!line.calibration_only && seen.solves) {
+      // A new alignment is a new stitched output, and the corners a game has saved are of the output it
+      // replaces: the configurator retires them, and a launch that draws or reads the board then asks for
+      // them at its first picture. Whether the launch draws or reads a board is the launcher's own question,
+      // asked of the launch with the saved corners and without them: a game without corners is refused by
+      // that question's own words, as on a line that plays.
+      const auto with = hm::program::ProgramScoreboardUnselected(launch.configuration);
+      hm::config::ProgramConfiguration bare = launch.configuration;
+      bare.values = YAML::Clone(launch.configuration.values);
+      if (bare.values["rink"].IsMap() && bare.values["rink"]["scoreboard"].IsMap())
+        bare.values["rink"]["scoreboard"].remove("perspective_polygon");
+      if (bare.values["pipeline"].IsMap() && bare.values["pipeline"]["hmplaycropper"].IsMap())
+        bare.values["pipeline"]["hmplaycropper"].remove("scoreboard-perspective-polygon");
+      const auto without = hm::program::ProgramScoreboardUnselected(bare);
+      if (!with.ok() || !without.ok())
+        return "a Program launch the AMD launcher refuses: " +
+            std::string((with.ok() ? without : with).status().message());
+      if (*without && !*with)
+        return "selecting the scoreboard's corners: the launch draws or reads a scoreboard, and the new alignment of " +
+            name + " retires the corners the game has saved (" + seen.why + ")";
+    }
+  } catch (const std::exception& error) {
+    return "a launch the AMD launcher refuses: Program startup configuration: " + std::string(error.what());
+  }
+  return std::nullopt;
+}
+
+std::optional<std::string> KeptGraphNotPlayed(
+    const ProgramLaunch& launch,
+    const CalibratingLine& line,
+    const SeenCalibration& seen,
+    bool paced,
+    uint64_t start_ns) {
+  if (line.calibration_only || !seen.in_its_own_graph)
     return std::nullopt;
-  return "calibrating without Hugin's tools: " + std::string(found.status().message());
+  try {
+    calibration::Graph graph;
+    graph.paced = paced;
+    graph.preparing = true;
+    graph.start_ns = start_ns;
+    if (line.reference) {
+      graph.reference_ns = hm::stitch_frame_time_to_nanoseconds(*line.reference);
+    } else {
+      const auto reference = calibration::ReferenceTime(launch.configuration.values);
+      if (!reference.ok())
+        return "a launch whose settings do not resolve: " + std::string(reference.status().message());
+      graph.reference_ns = *reference;
+    }
+    if (calibration::RecordOf(graph) != calibration::Record::kKept)
+      return std::nullopt;
+  } catch (const std::exception& error) {
+    return "a launch whose settings do not resolve: " + std::string(error.what());
+  }
+  return std::string(calibration::kKeptGraphNotPlayed) + " (" + launch.game.filename().string() +
+      " would be calibrated in the launch's own graph, which is kept where the launch plays unpaced from the " +
+      "recording's beginning: " + seen.why + ")";
 }
 
 std::optional<std::string> CalibratingLaunchNotOpened(

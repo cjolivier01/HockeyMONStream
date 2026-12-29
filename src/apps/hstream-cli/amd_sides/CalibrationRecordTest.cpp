@@ -250,6 +250,83 @@ void TestTheReference() {
     Expect(!read.ok(), std::string("refused: ") + yaml);
   }
 }
+
+// The record of the graph the application is making: the two words it last said at the sinks, with the
+// document's pass and reference and the launch's start.
+void TestTheGraphBeingMade() {
+  const auto document = [](bool pass, const char* reference) {
+    YAML::Node made;
+    YAML::Node pipeline = Pipeline();
+    if (pass)
+      hm::pipeline_internal::configure_rink_mask_preparation_pipeline(pipeline, false);
+    made["pipeline"] = pipeline;
+    if (reference)
+      made["stitching"]["stitch_frame_time"] = reference;
+    return made;
+  };
+  const auto record = [&](bool paced, bool preparing, const YAML::Node& made, uint64_t start) {
+    calibration::SinksWereTold(paced, preparing);
+    return calibration::RecordOfTheGraphBeingMade(made, start);
+  };
+  struct Row {
+    bool paced, preparing, pass;
+    const char* reference;
+    uint64_t start;
+    Record record;
+    const char* what;
+  };
+  const std::vector<Row> rows = {
+      {false, false, false, "00:00:00", 0, Record::kPlays, "nothing is prepared"},
+      {true, false, true, "00:00:30", 60 * kSecond, Record::kPlays, "nothing is prepared, whatever the document holds"},
+      {false, true, true, "00:00:00", 0, Record::kPrepares, "a pass"},
+      {false, true, true, nullptr, 60 * kSecond, Record::kPrepares, "a pass of a launch that begins later"},
+      {false, true, false, "00:00:00", 0, Record::kKept, "one pass at the recording's beginning, not paced"},
+      {false, true, false, nullptr, 0, Record::kKept, "the same with no reference in the document"},
+      {true, true, false, "00:00:00", 0, Record::kPrepares, "the same, paced: made again"},
+      {false, true, false, "00:00:00", 60 * kSecond, Record::kPrepares, "one pass of a launch that begins later"},
+      {false, true, false, "00:00:00", 1, Record::kPrepares, "a nanosecond later"},
+      {false, true, false, "00:00:30", 0, Record::kPrepares, "one pass with a reference of its own"},
+      {false, true, false, "-00:00:01", 0, Record::kPrepares, "one pass with a reference from the end"},
+  };
+  for (const Row& row : rows) {
+    const auto read = record(row.paced, row.preparing, document(row.pass, row.reference), row.start);
+    Expect(
+        read.ok() && *read == row.record,
+        std::string("the graph being made, ") + row.what + ": " +
+            (read.ok() ? Name(*read) : std::string(read.status().message())));
+    // The same graph by its parts.
+    const auto pass = calibration::PreparationPass(document(row.pass, row.reference));
+    const auto reference = calibration::ReferenceTime(document(row.pass, row.reference));
+    Expect(
+        pass.ok() && reference.ok() && read.ok() &&
+            *read == calibration::RecordOf({row.paced, row.preparing, *pass, row.start, *reference}),
+        std::string("and it is RecordOf of its parts: ") + row.what);
+  }
+  // The words are the ones last said.
+  calibration::SinksWereTold(false, true);
+  calibration::SinksWereTold(false, false);
+  auto read = calibration::RecordOfTheGraphBeingMade(document(true, "00:00:00"), 0);
+  Expect(read.ok() && *read == Record::kPlays, "the words last said decide");
+  // A graph that prepares nothing reads nothing of its document; one that prepares refuses what does not read.
+  YAML::Node unread = document(false, nullptr);
+  unread["stitching"]["stitch_frame_time"] = "soon";
+  read = record(false, false, unread, 0);
+  Expect(read.ok() && *read == Record::kPlays, "a reference that is no time, where nothing is prepared");
+  read = record(false, true, unread, 0);
+  Expect(!read.ok(), "and where a calibration is prepared it is refused");
+  YAML::Node marked = document(false, "00:00:00");
+  marked["pipeline"]["hmstitcher"]["private-properties"]["mask-preparation"] = YAML::Load("[1]");
+  read = record(false, true, marked, 0);
+  Expect(!read.ok(), "a pass's mark that does not read is refused where a calibration is prepared");
+  calibration::SinksWereTold(false, false);
+
+  // The record of the graph the sources' side began, for the sides that are asked next.
+  Expect(calibration::RecordOfTheGraph() == Record::kPlays, "before any graph was begun: it plays");
+  for (const Record began : {Record::kPrepares, Record::kKept, Record::kPlays}) {
+    calibration::GraphBegan(began);
+    Expect(calibration::RecordOfTheGraph() == began, std::string("the graph that began: ") + Name(began));
+  }
+}
 } // namespace
 
 int main(int argc, char** argv) {
@@ -260,6 +337,7 @@ int main(int argc, char** argv) {
   TestThePairsThatCameOut();
   TestAPass();
   TestTheReference();
+  TestTheGraphBeingMade();
   std::cout << checks << " checks, " << failures << " failed" << std::endl;
   return failures ? 1 : 0;
 }

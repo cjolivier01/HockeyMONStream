@@ -50,12 +50,16 @@ namespace hm::application::amd {
 // launch for real with the game listed before and after.
 //
 // The first seven: the six the AMD launcher's own test line names (AmdOnePassCalibrationTest.py, `launch`)
-// and the reference its fresh game's launch names.
+// and the reference its fresh game's launch names. The eighth is the count as the application takes it:
+// the launcher's line names the stitcher's own key, which the application's configurator, as on NVIDIA,
+// writes over with `stitching.calibration_frame_count`, so a line both programs solve alike names both
+// with one number (FrameCountReadTwoWays refuses the line they would read as two).
 inline constexpr OpenSetting kOpenCalibrationSettings[] = {
     {"stitching.control_point_matcher", "which matcher finds the control points of the solve this launch makes"},
     {"stitching.control_point_filtering.epipolar_ransac", "a filter of the control points of that solve"},
     {"stitching.control_point_filtering.homography_consistency", "a filter of the control points of that solve"},
-    {"pipeline.hmstitcher.calibration-frame-count", "how many frame pairs that solve takes"},
+    {"pipeline.hmstitcher.calibration-frame-count", "how many frame pairs that solve takes, as the AMD launcher reads it"},
+    {"stitching.calibration_frame_count", "how many frame pairs that solve takes, as the application reads it"},
     {"stitching.max_output_width", "the canvas width that solve's maps are made for"},
     {"stitching.rink_mask_frame_time", "the frame the rink mask this launch makes is of"},
     {"stitching.stitch_frame_time", "the reference frame of that solve"},
@@ -81,6 +85,9 @@ struct CalibratingLine {
   bool forced = false;
   // The line's sinks, by the names its option takes.
   std::set<std::string> sinks;
+  // The time of the solve's reference frame, where the line names one (`--stitch-frame-time`), as it is
+  // written there.
+  std::optional<std::string> reference;
 
   // A launch of Program makes the rink mask; one of the panorama alone where it is asked for it.
   bool MakesMask() const {
@@ -176,13 +183,116 @@ std::optional<std::string> SidesRefuse(
 // and which any game's cameras have to be opened for.
 std::optional<std::string> LauncherTurnsDown(const ProgramLaunch& launch, const CalibratingLine& line);
 
-// Why a solve of this process would not begin, as the words of a refusal; nothing where it would: the
-// first tool every solve runs, Hugin's `pto_gen`, found by the stitching library's own rule (an executable
-// HM_PTO_GEN names, else the tool in /usr/bin, else on the PATH). For a launch the start-up sees solving.
-// Which of Hugin's other tools a solve runs (`autooptimiser`, `pano_modify`, `pano_trafo`, `nona`,
-// `enblend`) the stitching library decides as it goes, by the mapping, the view, the renderer and what the
-// in-process renderer declines: one of those that is missing fails the solve behind the claim.
-std::optional<std::string> SolveToolMissing();
+// Why a launch is not opened for the number of frame pairs its calibration is solved from, as the words of a
+// refusal; nothing where both programs take one number. The AMD launcher resolves the count by layers, and
+// in a layer the stitcher's own key (`pipeline.hmstitcher.calibration-frame-count`) wins
+// (hm::program::ResolveCalibrationFrameCount). The application's configurator, as on NVIDIA, takes it from
+// the game's saved calibration or from `stitching.calibration_frame_count`
+// (hm::stitching::saved_or_environment_stitching_calibration_frame_count), writes that over the stitcher's
+// key, and reads a line's own key only against a saved frame plan. A line the two would solve from another
+// number of pairs is refused, by both numbers: a launch the application played would have calibrated
+// otherwise than its line says, without a word. So is a count the application's reader refuses (a saved
+// one that conflicts with the settings'). For a launch the start-up sees solving.
+std::optional<std::string> FrameCountReadTwoWays(const ProgramLaunch& launch);
+
+// Why a launch that calibrates is not opened for one of the two variables a desktop sets for a calibration
+// (HM_MAX_CONTROL_POINTS, HM_STITCH_CALIBRATION_FRAME_COUNT), in the AMD launcher's words; nothing where
+// each is unset or is the number the launch's settings give. Both programs end a calibrating launch whose
+// environment names another number, the application once it holds the game. For a launch the start-up sees
+// calibrating.
+std::optional<std::string> CalibrationVariablesConflict(const ProgramLaunch& launch);
+
+// Why a solve of this process would not begin, as the words of a refusal; nothing where it would: a tool
+// of Hugin's that every solve of the launch's settings runs is not found, by the stitching library's own
+// rule for each (an executable its variable names, else the tool in /usr/bin, else on the PATH:
+// hm::stitching::HuginProject::ResolveExecutable). Every solve runs `pto_gen`. With the mapping the baseline
+// has (`stitching.mapping_backend: nona`) it also runs `autooptimiser` and `pano_modify`, and then renders:
+// with the in-process renderer (`stitching.canvas_renderer: native`) through `pano_trafo`, with Hugin's own
+// through `nona` and `enblend`. For a launch the start-up sees solving.
+//
+// Not asked, because nothing knows it before the solve: `nona` and `enblend` where the in-process renderer
+// declines a view; a tool that is there and fails.
+std::optional<std::string> SolveToolMissing(const YAML::Node& document);
+
+// What the start-up sees, before the game is claimed, of the calibration a launch makes: by the game's saved
+// state as it reads it without a lock, by the line and by the environment. It is a reading and no promise:
+// the application's configurator decides once it holds the game, and it alone finds a game stale (a file
+// of the alignment older than what it was made from).
+struct SeenCalibration {
+  // The alignment is made: the solve's stages run.
+  bool solves = false;
+  // A rink mask is made.
+  bool masks = false;
+  // The application calibrates in the graph the launch asks for, which it then keeps or makes again, and
+  // not in passes of their own before that graph: every calibration but one whose mask is of a selected
+  // time, and a completion a desktop asks for of a game that needs none.
+  bool in_its_own_graph = false;
+  // Why the launch calibrates, in a few words; empty where nothing shows that it does.
+  std::string why;
+
+  bool Calibrates() const {
+    return solves || masks || in_its_own_graph;
+  }
+};
+
+// Reads it. `completion_asked` is the desktop's word for a calibration it left pending
+// (HSTREAM_CALIBRATION_PENDING=1), under which the application calibrates in its own graph whatever the
+// game holds. An error where the saved state or the mask's time does not read.
+//
+// A game's calibration is its files first: the saved cameras with their offsets and the alignment's files
+// (hm::program::InspectSavedProgramCalibrationInputs). The state a desktop or the AMD launcher saves beside
+// them (`hstream_ui.stitching_calibration`) is read where the game has one; the application, as on NVIDIA,
+// saves none for a first solve of its own, so a game without one is not thereby uncalibrated.
+// The alignment is made for `--force-reconfigure`, for a game without its saved cameras or short of a file
+// of its alignment, for a reference the line names that is another time than the one the game's
+// calibration has, for a saved state that is pending from another stage than the mask's and for one that
+// is neither pending nor complete. Else, where the line makes a mask, the mask alone is made for a game
+// without one, with one whose saved state is pending or omitted, and with one of another frame time than
+// the launch's.
+//
+// The reference: the application's configurator publishes the calibration as pending from its input where
+// the line's time is another than the game's (Configurator::reconcile_stitch_frame_time_override). Which
+// time the game has is read with the stitching library's readers, as the configurator reads it: the
+// reference a saved calibration is bound to (checked_stitch_frame_reference), else the game's own
+// `stitching.stitch_frame_time`, else the one of the layers below the game (private_stitch_frame_time).
+absl::StatusOr<SeenCalibration> SeeCalibration(
+    const ProgramLaunch& launch,
+    const CalibratingLine& line,
+    bool completion_asked);
+
+// Why a launch is not opened yet for the calibration the start-up sees it make, as the words of a refusal;
+// nothing where this unit opens it. Each is a later part's of the plan's unit 30:
+//   - a view edit that is pending (the saved request, or a calibration pending from the stage `canvas`),
+//     and saved maps of another canvas width than the launch's settings ask for, for which the
+//     configurator publishes such a request (30b);
+//   - an archive or a preview on a launch that calibrates in the graph it asks for (30b): the passes of a
+//     mask of a selected time discard, and the launch's own graph is then a saved game's playback;
+//   - a scoreboard that is drawn or read at saved corners on a launch that makes the alignment (30d): a new
+//     alignment is a new stitched output, the configurator retires the corners saved for the one it
+//     replaces, and the launch would wait for its operator at the selector. A game without corners is
+//     refused by the question a playing line is asked (ProgramNotPlayedWhateverItsCalibration).
+// A rotation is LaunchTurnsTheSavedOutput's to refuse (30c).
+// `writes_or_shows` says that the line has an archive or a render sink.
+std::optional<std::string> CalibrationOfALaterPart(
+    const ProgramLaunch& launch,
+    const CalibratingLine& line,
+    const SeenCalibration& seen,
+    bool writes_or_shows);
+
+// Why a launch the start-up sees calibrate in the graph it asks for is not opened where the application
+// would keep that graph for the playback and Program's stages are in it; nothing where it is: the sources'
+// side's refusal of such a graph (CalibrationRecord.h, kKeptGraphNotPlayed), said here before the game is
+// claimed, with the game and why it calibrates. Whether the graph would be kept is the record's own rule
+// (calibration::RecordOf, which asks the application's): the launch is not paced and plays from the
+// recording's beginning, and its calibration's reference is that beginning. `paced` is the launch's pace
+// and `start_ns` where it plays from, as both programs read them; the reference is the line's where it
+// names one and the settings' else. A line of the panorama alone has no cropper, and is not refused.
+std::optional<std::string> KeptGraphNotPlayed(
+    const ProgramLaunch& launch,
+    const CalibratingLine& line,
+    const SeenCalibration& seen,
+    bool paced,
+    uint64_t start_ns);
 
 // Why a resolved launch that may calibrate is not opened, of everything above that every such line is
 // asked; nothing where it is: what its options and overlay name (CalibratingLineNamesMore), the launcher's

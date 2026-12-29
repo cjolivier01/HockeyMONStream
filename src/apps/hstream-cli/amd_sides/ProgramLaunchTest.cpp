@@ -299,9 +299,13 @@ int main(int argc, char** argv) {
   for (const char* name : {"XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "HSTREAM_JOB_MANAGED_RUNTIME"})
     unsetenv(name);
 
-  // A game no launch has settings for.
+  // A game no launch has settings for is a new game (unit 30a): it resolves, from the layers below a game,
+  // with nothing saved, and nothing is made for it.
   auto none = amd::ResolveProgramLaunch(Launch("game"));
-  Expect(!none.ok(), "a game without saved settings does not resolve: " + none.status().ToString());
+  Expect(none.ok(), "a game without saved settings resolves as a new game: " + none.status().ToString());
+  Expect(
+      none.ok() && none->saved.IsMap() && none->saved.size() == 0 && none->game == games / "game",
+      "with nothing saved, under the games' root");
   Expect(!fs::exists(settings) && !fs::exists(home / ".hstream"), "and nothing was made for it");
 
   // A calibrated game as the loader's own test makes one: saved cameras, the alignment's files, the maps'
