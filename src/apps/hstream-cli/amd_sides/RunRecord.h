@@ -93,9 +93,10 @@ void ReportDetections();
 bool DetectionsReported();
 
 // Says the last record, once, for a run that ended well and whose end reached the sinks, with a detection
-// benchmark's last record after it in a launch that is one's, and lets the source's function go. A run that did not end in order says nothing, and neither does one that failed,
-// whose end can reach the sinks all the same: the application ends the sources of a failed run too.
-// `ended_well` is the caller's word for the run. Called when the pipeline has stopped.
+// benchmark's last record after it in a launch that is one's, and lets the source's function go. A run that
+// did not end in order says nothing, and neither does one that failed, whose end can reach the sinks all the
+// same: the application ends the sources of a failed run too. `ended_well` is the caller's word for the
+// run. Called when the pipeline has stopped.
 void SayComplete(bool ended_well);
 
 } // namespace hm::application::amd::run

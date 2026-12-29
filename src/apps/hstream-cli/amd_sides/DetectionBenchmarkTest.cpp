@@ -15,6 +15,7 @@
 #include <gstnvdsmeta.h>
 #include <unistd.h>
 
+#include <atomic>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -43,6 +44,9 @@ using hm::application::amd::ReleaseDetector;
 
 int failures = 0;
 int checks = 0;
+// What GLib and GStreamer complained of while the test ran: a question asked of nothing is answered
+// without one.
+std::atomic<int> complaints{0};
 
 void Expect(bool ok, const std::string& what) {
   ++checks;
@@ -312,7 +316,13 @@ struct Graph {
     gst_object_unref(pipeline);
   }
   void Push(unsigned own, unsigned others) {
-    GstBuffer* buffer = Detected(own, others);
+    Take(Detected(own, others));
+  }
+  // A picture that carries no batch metadata at all.
+  void PushBare() {
+    Take(gst_buffer_new_allocate(nullptr, 16, nullptr));
+  }
+  void Take(GstBuffer* buffer) {
     GST_BUFFER_PTS(buffer) = taken++ * 40 * GST_MSECOND;
     Expect(gst_app_src_push_buffer(GST_APP_SRC(source), buffer) == GST_FLOW_OK, "a picture is taken");
   }
@@ -331,14 +341,17 @@ struct Graph {
 };
 
 // One run of three pictures through `middle`, which the graph takes: seven objects of the component 7 and
-// four of the component 9. What the run says at its end; the pictures' own records are left out.
-std::string RunThrough(GstElement* middle) {
+// four of the component 9; with `bare`, a fourth picture between them that carries no metadata. What the run
+// says at its end; the pictures' own records are left out.
+std::string RunThrough(GstElement* middle, bool bare = false) {
   const std::string said = Said([&] {
     run::Begin(nullptr);
     Graph graph(middle);
     if (!graph.made)
       return;
     graph.Push(2, 1);
+    if (bare)
+      graph.PushBare();
     graph.Push(0, 3);
     graph.Push(5, 0);
     Expect(graph.End(), "the stream ends");
@@ -471,6 +484,15 @@ void TestReportAndCount(const fs::path& scratch) {
           "HSTREAM_AMD_COMPLETE frames=3 track-observations=0\n"
           "HSTREAM_DETECTION_BENCHMARK_COMPLETE frames=3 detections=7\n",
       "seven objects of the component on three pictures, counted once: " + said);
+  // A picture without metadata passes a counted detector and adds nothing.
+  detector = gst_element_factory_make("identity", nullptr);
+  Expect(benchmark::CountDetections(detector, 7), "a detector is counted");
+  said = RunThrough(detector, /*bare=*/true);
+  Expect(
+      said ==
+          "HSTREAM_AMD_COMPLETE frames=4 track-observations=0\n"
+          "HSTREAM_DETECTION_BENCHMARK_COMPLETE frames=4 detections=7\n",
+      "a picture that carries no metadata counts as a picture and adds no object: " + said);
   // The component is the one it was first counted for.
   detector = gst_element_factory_make("identity", nullptr);
   Expect(benchmark::CountDetections(detector, 9) && benchmark::CountDetections(detector, 7), "counted for another");
@@ -606,6 +628,14 @@ int main(int argc, char** argv) {
     std::cerr << "usage: " << argv[0] << " CONFIGS/baseline.yaml" << std::endl;
     return 2;
   }
+  g_log_set_default_handler(
+      [](const gchar* domain, GLogLevelFlags level, const gchar* message, gpointer) {
+        if (level & (G_LOG_LEVEL_CRITICAL | G_LOG_LEVEL_WARNING | G_LOG_LEVEL_ERROR)) {
+          ++complaints;
+          std::cerr << "COMPLAINT: " << (domain ? domain : "") << ": " << message << std::endl;
+        }
+      },
+      nullptr);
   const char* tmp = std::getenv("TEST_TMPDIR");
   const fs::path scratch =
       fs::path(tmp && *tmp ? tmp : "/tmp") / ("amd-detection-benchmark-" + std::to_string(getpid()));
@@ -615,6 +645,7 @@ int main(int argc, char** argv) {
   TestTheRecord();
   TestReportAndCount(scratch);
   TestTheLaunchersRefusals();
+  Expect(complaints == 0, "GLib and GStreamer complained of nothing: " + std::to_string(complaints));
   fs::remove_all(scratch);
   std::cout << checks << " checks, " << failures << " failed" << std::endl;
   return failures ? 1 : 0;
