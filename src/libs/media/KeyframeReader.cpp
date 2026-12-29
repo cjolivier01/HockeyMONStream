@@ -24,8 +24,9 @@ namespace {
 constexpr int64_t kMaximumPicturePixels = 35651584;
 // A coded picture is its shown picture padded to whole coding blocks, of 64 samples at most a side.
 constexpr int kLargestCodingBlock = 64;
-// A coded picture is no larger than the picture is uncompressed: 4:2:0 at ten bits is 1.875 bytes a
-// pixel. Two bytes a pixel bound what a sample may ask the reader and its decoder to hold.
+// No encoder writes a picture in more bytes than the picture has uncompressed, and 4:2:0 at ten bits
+// is 1.875 bytes a pixel. Two bytes a pixel bound what a sample may ask the reader and its decoder
+// to hold, whatever an index says.
 constexpr int64_t kMostBytesAPixel = 2;
 
 std::string LibavError(int code) {
@@ -227,9 +228,7 @@ absl::StatusOr<RgbPicture> KeyframeReader::Read(int64_t sample) try {
   // The conversion ffmpeg's command makes when it is asked for rgb24 (its scale filter, FFmpeg 6.1):
   // libswscale with its default flags, and the frame's own matrix and range.
   if (state.scaler_format != frame.format) {
-    sws_freeContext(state.scaler);
-    state.scaler_format = AV_PIX_FMT_NONE;
-    state.scaler = sws_getContext(
+    SwsContext* scaler = sws_getContext(
         frame.width,
         frame.height,
         static_cast<AVPixelFormat>(frame.format),
@@ -240,8 +239,10 @@ absl::StatusOr<RgbPicture> KeyframeReader::Read(int64_t sample) try {
         nullptr,
         nullptr,
         nullptr);
-    if (!state.scaler)
+    if (!scaler)
       throw std::bad_alloc();
+    sws_freeContext(state.scaler);
+    state.scaler = scaler;
     state.scaler_format = frame.format;
   }
   int *inverse = nullptr, *forward = nullptr;
