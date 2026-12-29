@@ -942,8 +942,19 @@ GstStateChangeReturn ChangeState(GstElement* element, GstStateChange transition)
 }
 
 // A child's message on its way to the pipeline. The element reads one: the end-of-stream message of the
-// sink its output reads from. The bin then does with the message what a bin does.
+// sink its output reads from. Two go no further: the start and the end of an asynchronous change of state.
+// No child of a channel has such a change, and the sink says the end of one all the same: GstBaseSink
+// commits a state that is pending from its streaming thread, where a picture reaches it in the moment of
+// the change, and posts the message whatever `async` is. A bin that is not the pipeline takes that message,
+// on the way to PLAYING, for the end of its own change and leaves the rest to its parent: the channel would
+// stay in PAUSED under a pipeline that plays until the pipeline continued its own state on another thread,
+// and a wait of the pipeline's that came first would be no change from PLAYING for the channel, which
+// pauses its output at that change (ChangeState). The bin does with every other message what a bin does.
 void HandleMessage(GstBin* bin, GstMessage* message) {
+  if (GST_MESSAGE_TYPE(message) == GST_MESSAGE_ASYNC_START || GST_MESSAGE_TYPE(message) == GST_MESSAGE_ASYNC_DONE) {
+    gst_message_unref(message);
+    return;
+  }
   if (GST_MESSAGE_TYPE(message) == GST_MESSAGE_EOS)
     Of(bin)->EndSaidBy(GST_MESSAGE_SRC(message));
   GST_BIN_CLASS(hm_amd_preview_channel_parent_class)->handle_message(bin, message);

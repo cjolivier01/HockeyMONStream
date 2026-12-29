@@ -4,6 +4,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -31,6 +32,8 @@ struct Controls {
   bool ready = false;
   absl::Status failure, visible, layers, muted, window, whole, seek, first_pair;
   absl::StatusOr<bool> paused = true, resumed = true;
+  // Set by a test: run on the thread that asks the output to pause (true) or to go on, before it answers.
+  std::function<void(bool)> when_paused;
   absl::StatusOr<hm::program::PreviewFrameCapture> capture =
       absl::NotFoundError("GPU preview has not presented a frame");
   std::optional<hm::preview::CaptureMetadata> metadata;
@@ -126,6 +129,13 @@ class StandIn final : public PreviewOutput {
   }
   absl::StatusOr<bool> SetPaused(bool paused) override {
     controls_->Called("paused " + std::to_string(paused));
+    std::function<void(bool)> first;
+    {
+      std::lock_guard<std::mutex> lock(controls_->mutex);
+      first = controls_->when_paused;
+    }
+    if (first)
+      first(paused);
     std::lock_guard<std::mutex> lock(controls_->mutex);
     return paused ? controls_->paused : controls_->resumed;
   }

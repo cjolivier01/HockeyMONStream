@@ -2020,6 +2020,107 @@ void TestAPausedPipeline() {
         "and waits in PAUSED without another");
     Expect(gst_element_set_state(graph.pipeline, GST_STATE_PLAYING) == GST_STATE_CHANGE_SUCCESS, "and plays again");
   }
+  for (const bool while_the_children_change : {true, false}) {
+    // A sink that changes its state without waiting for a picture can still say that an asynchronous change
+    // of its state is done: GstBaseSink commits a state that is pending from its streaming thread, where a
+    // picture reaches the sink in the moment of the change, and posts the message whatever `async` is. A bin
+    // that is not the pipeline takes such a message, on the way to PLAYING, for the end of its own change:
+    // it lets go of the state it was going to and leaves the rest to its parent. The channel would then stay
+    // in PAUSED under a pipeline that plays, until the pipeline's continuation of its own state came by on
+    // another thread, and a wait of the pipeline's that came first would pause no output. The message is
+    // said here at the two places a channel's change of state has: while its children change (at the sink's
+    // own report that it plays, which is where a sink says it), and while its output is asked to go on.
+    // The pipeline's state lock is the test's from the moment the pipeline plays until it waits again, so
+    // that no continuation gets in between.
+    Graph graph;
+    graph.Play();
+    graph.Push();
+    Expect(Until([&] { return graph.controls->pictures == 1; }), "the output stands and has a picture");
+    GstElement* handoff = gst_bin_get_by_name(GST_BIN(graph.channel), "stitched_gpu_preview_handoff");
+    Expect(handoff != nullptr, "the sink the channel's output reads from");
+    if (!handoff)
+      continue;
+    graph.controls->Clear();
+    const auto done = [](GstElement* sink) {
+      gst_element_post_message(sink, gst_message_new_async_done(GST_OBJECT(sink), GST_CLOCK_TIME_NONE));
+    };
+    const auto state_of = [](GstElement* element) {
+      GstState state = GST_STATE_NULL;
+      const GstStateChangeReturn changed = gst_element_get_state(element, &state, nullptr, 0);
+      return std::string(gst_element_state_get_name(state)) + "/" + gst_element_state_change_return_get_name(changed);
+    };
+    Expect(waits(graph), "the pipeline waits");
+    Expect(
+        graph.controls->Calls() == std::vector<std::string>{"paused 1"},
+        "and the output with it: " + Joined(graph.controls->Calls()));
+    graph.controls->Clear();
+    gst_bus_set_flushing(graph.bus, TRUE);
+    gst_bus_set_flushing(graph.bus, FALSE);
+    static std::atomic<int> said_while_the_children_change{0};
+    said_while_the_children_change = 0;
+    if (while_the_children_change) {
+      gst_bus_set_sync_handler(
+          graph.bus,
+          +[](GstBus*, GstMessage* message, gpointer sink) -> GstBusSyncReply {
+            if (GST_MESSAGE_TYPE(message) != GST_MESSAGE_STATE_CHANGED || GST_MESSAGE_SRC(message) != GST_OBJECT(sink))
+              return GST_BUS_PASS;
+            GstState to = GST_STATE_NULL;
+            gst_message_parse_state_changed(message, nullptr, &to, nullptr);
+            if (to == GST_STATE_PLAYING && said_while_the_children_change.fetch_add(1) == 0)
+              gst_element_post_message(
+                  GST_ELEMENT(sink), gst_message_new_async_done(GST_OBJECT(sink), GST_CLOCK_TIME_NONE));
+            return GST_BUS_PASS;
+          },
+          handoff,
+          nullptr);
+    } else {
+      std::lock_guard<std::mutex> lock(graph.controls->mutex);
+      graph.controls->when_paused = [&](bool paused) {
+        if (!paused)
+          done(handoff);
+      };
+    }
+    GST_STATE_LOCK(graph.pipeline);
+    Expect(plays(graph), "the pipeline plays again, and the sink says an async-done meanwhile");
+    if (while_the_children_change) {
+      gst_bus_set_sync_handler(graph.bus, nullptr, nullptr, nullptr);
+      Expect(said_while_the_children_change == 1, "the sink said it while the channel's children changed");
+    }
+    {
+      std::lock_guard<std::mutex> lock(graph.controls->mutex);
+      graph.controls->when_paused = nullptr;
+    }
+    Expect(
+        state_of(graph.channel) == "PLAYING/SUCCESS",
+        "the channel plays, whatever its sink said: " + state_of(graph.channel));
+    Expect(
+        graph.controls->Calls() == std::vector<std::string>{"paused 0"},
+        "its output goes on, once: " + Joined(graph.controls->Calls()));
+    Expect(waits(graph), "the pipeline waits again, before anything could continue its state");
+    GST_STATE_UNLOCK(graph.pipeline);
+    Expect(
+        graph.controls->Calls() == (std::vector<std::string>{"paused 0", "paused 1"}),
+        "and the output is paused with it: " + Joined(graph.controls->Calls()));
+    GstMessage* said = gst_bus_pop_filtered(graph.bus, GST_MESSAGE_ASYNC_DONE);
+    Expect(said == nullptr, "the pipeline was told of no asynchronous change of state");
+    if (said)
+      gst_message_unref(said);
+    Expect(plays(graph), "the pipeline plays");
+    Expect(Until([&] { return graph.controls->pictures == 3; }), "with the pictures the pipeline waited with");
+    // The start of such a change is kept from the pipeline as well: a bin that is told of one while it
+    // plays takes its own state for lost and goes back to PAUSED until the end is said.
+    gst_element_post_message(handoff, gst_message_new_async_start(GST_OBJECT(handoff)));
+    Expect(
+        state_of(graph.channel) == "PLAYING/SUCCESS" && state_of(graph.pipeline) == "PLAYING/SUCCESS",
+        "a start of an asynchronous change, said by the sink, loses no state: the channel " + state_of(graph.channel) +
+            ", the pipeline " + state_of(graph.pipeline));
+    done(handoff);
+    said = gst_bus_pop_filtered(graph.bus, GstMessageType(GST_MESSAGE_ASYNC_START | GST_MESSAGE_ASYNC_DONE));
+    Expect(said == nullptr, "and neither message reaches the pipeline's bus");
+    if (said)
+      gst_message_unref(said);
+    gst_object_unref(handoff);
+  }
   for (const bool played : {false, true}) {
     // A pipeline that waits in PAUSED with no output behind its channel pauses nothing, whether it had
     // played before the wait or not: the output opens at the first picture, in a pipeline that waits, and
@@ -2134,6 +2235,54 @@ void TestAPausedPipeline() {
     asked = PauseLentPreviewOutput(other, true);
     Expect(asked.ok() && !*asked, "nor has an element that is no channel");
     gst_object_unref(gst_object_ref_sink(other));
+    gst_element_set_state(pipeline, GST_STATE_NULL);
+    gst_object_unref(bus);
+    gst_object_unref(pipeline);
+  }
+  {
+    // Program's channel is the bin of the render sink's branch, with the sink its lent output reads from
+    // inside it: what that sink says of an asynchronous change of state goes no further either, and the
+    // lent output is paused at the pipeline's next wait.
+    Records records;
+    Lent program(kProgram, &records);
+    GstElement* sink = gst_element_factory_make("fakesink", "sink_sub_bin_sink2");
+    g_object_set(sink, "async", FALSE, nullptr);
+    Expect(gst_bin_add(GST_BIN(program.element), sink), "Program's channel takes its branch's sink");
+    GstElement* pipeline = gst_pipeline_new("program");
+    gst_bin_add(GST_BIN(pipeline), program.element);
+    GstBus* bus = gst_element_get_bus(pipeline);
+    const auto to = [&](GstState state) { return gst_element_set_state(pipeline, state) == GST_STATE_CHANGE_SUCCESS; };
+    Expect(to(GST_STATE_PLAYING), "the pipeline plays");
+    program.Open();
+    Expect(to(GST_STATE_PAUSED), "the pipeline waits");
+    program.controls->Clear();
+    {
+      std::lock_guard<std::mutex> lock(program.controls->mutex);
+      program.controls->when_paused = [sink](bool paused) {
+        if (!paused)
+          gst_element_post_message(sink, gst_message_new_async_done(GST_OBJECT(sink), GST_CLOCK_TIME_NONE));
+      };
+    }
+    GST_STATE_LOCK(pipeline);
+    Expect(to(GST_STATE_PLAYING), "the pipeline plays again, and the branch's sink says an async-done meanwhile");
+    GstState state = GST_STATE_NULL;
+    const GstStateChangeReturn changed = gst_element_get_state(program.element, &state, nullptr, 0);
+    Expect(
+        changed == GST_STATE_CHANGE_SUCCESS && state == GST_STATE_PLAYING,
+        std::string("Program's channel plays, whatever its sink said: ") + gst_element_state_get_name(state));
+    Expect(to(GST_STATE_PAUSED), "the pipeline waits again, before anything could continue its state");
+    GST_STATE_UNLOCK(pipeline);
+    Expect(
+        program.controls->Calls() == (std::vector<std::string>{"paused 0", "paused 1"}),
+        "and the lent output is paused with it: " + Joined(program.controls->Calls()));
+    GstMessage* said = gst_bus_pop_filtered(bus, GST_MESSAGE_ASYNC_DONE);
+    Expect(said == nullptr, "the pipeline was told of no asynchronous change of state");
+    if (said)
+      gst_message_unref(said);
+    {
+      std::lock_guard<std::mutex> lock(program.controls->mutex);
+      program.controls->when_paused = nullptr;
+    }
     gst_element_set_state(pipeline, GST_STATE_NULL);
     gst_object_unref(bus);
     gst_object_unref(pipeline);
