@@ -1,27 +1,35 @@
 // What the AMD start-up reads of a launch that may calibrate, before the application claims its game
 // (CalibrationLaunch.h): the table of what such a line may name, the pipelines the launch can make as the
 // application shapes them, the sides' rules asked of those, and the AMD launcher's checks before its drop.
-// Nothing here writes anything, loads a plugin or opens a recording.
+// Nothing here writes anything or loads a plugin. One question opens a recording, to read its chapters'
+// headers: where a calibration's frames are (CalibrationFrameOutsideRecording).
 // docs/gpu-backend-one-application-plan.md, unit 30a.
 #include "src/apps/hstream-cli/amd_sides/CalibrationLaunch.h"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
+#include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <iterator>
 #include <limits>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include "hstream/src/apps/apps-common/deepstream_sinks.h"
 #include "hstream/src/libs/common/ConfigPath.h"
 #include "hstream/src/libs/common/utils.h"
+#include "hstream/src/libs/media/CutFrameOffset.h"
 #include "hstream/src/libs/program/AmdProgramSettings.h"
 #include "hstream/src/libs/program/CalibrationGraphSettings.h"
 #include "hstream/src/libs/program/ProgramLaunchConfig.h"
 #include "hstream/src/libs/program/ProgramOutputRotation.h"
 #include "hstream/src/libs/program/ProgramScoreboardConfig.h"
+#include "hstream/src/libs/stitching/CalibrationPlaylists.h"
+#include "hstream/src/libs/stitching/CameraSourceStart.h"
 #include "hstream/src/libs/stitching/GameConfig.h"
 #include "hstream/src/libs/stitching/HuginProject.h"
 #include "hstream/src/libs/stitching/RinkMaskFrameTime.h"
@@ -29,6 +37,8 @@
 #include "hstream/src/libs/stitching/StitchFrameTimeOverride.h"
 #include "hstream/src/libs/stitching/StitchingAlgorithms.h"
 #include "hstream/src/libs/stitching/StitchingReframe.h"
+#include "hstream/src/libs/stitching/Synchronization.h"
+#include "src/apps/hstream-cli/ChapterLengths.h"
 #include "src/apps/hstream-cli/StitchingCalibrationMode.h"
 #include "src/apps/hstream-cli/amd_sides/CalibrationRecord.h"
 #include "src/apps/hstream-cli/amd_sides/ModelSteps.h"
@@ -622,6 +632,148 @@ std::optional<std::string> KeptGraphNotPlayed(
   return std::string(calibration::kKeptGraphNotPlayed) + " (" + launch.game.filename().string() +
       " would be calibrated in the launch's own graph, which is kept where the launch plays unpaced from the " +
       "recording's beginning: " + seen.why + ")";
+}
+
+std::optional<std::string> CalibrationFrameOutsideRecording(
+    const ProgramLaunch& launch,
+    const CalibratingLine& line,
+    const SeenCalibration& seen) {
+  if (!seen.Calibrates() || line.forced)
+    return std::nullopt;
+  const auto seconds_of = [](double seconds) {
+    char text[48];
+    std::snprintf(text, sizeof text, "%.3f s", seconds);
+    return std::string(text);
+  };
+  try {
+    const YAML::Node& document = launch.configuration.values;
+    const auto saved = hm::program::HasSavedProgramCalibrationSources(launch.saved);
+    if (!saved.ok() || !*saved)
+      return std::nullopt;
+    // Source starts other than the ones the saved offsets were made for: the cameras are synchronized
+    // again (GatherCalibrationPlaylists).
+    const auto asked = hm::stitching::ReadCameraSourceStarts(
+        get_node(document, "stitching.input_start_times").value_or(YAML::Node()));
+    const auto made = hm::stitching::ReadCameraSourceStarts(
+        get_node(document, "game.stitching.input_start_times").value_or(YAML::Node()));
+    if (!asked.ok() || !made.ok() || *asked != *made)
+      return std::nullopt;
+    // The reference, as the application has it: the line's, else the settings'. And the time of a mask
+    // that is made, where it is a selected one.
+    int64_t reference_ns = 0;
+    std::string reference_text;
+    if (line.reference) {
+      reference_ns = hm::stitch_frame_time_to_nanoseconds(*line.reference);
+      reference_text = "--stitch-frame-time " + *line.reference;
+    } else {
+      const auto reference = calibration::ReferenceTime(document);
+      if (!reference.ok())
+        return std::nullopt;
+      reference_ns = *reference;
+      reference_text =
+          "stitching.stitch_frame_time " + hm::get_node_value(document, "stitching.stitch_frame_time", std::string());
+    }
+    std::optional<int64_t> mask_ns;
+    std::string mask_text;
+    if (seen.masks) {
+      const auto selection = hm::stitching::read_rink_mask_frame_time(document);
+      if (!selection.ok())
+        return std::nullopt;
+      const auto parsed = hm::stitching::ParseRinkMaskFrameTime(*selection);
+      if (!parsed.ok())
+        return std::nullopt;
+      mask_ns = *parsed;
+      mask_text = *selection;
+    }
+    if (reference_ns >= 0 && !mask_ns)
+      return std::nullopt;
+    // The cameras as they are saved: each one's chapters, every header read, and its offset cut at the
+    // rate of its first chapter, as the configurator cuts it.
+    struct Camera {
+      std::vector<std::string> files;
+      uint64_t offset_ns = 0;
+    };
+    std::array<Camera, 2> cameras;
+    YAML::Node copy = YAML::Clone(document);
+    const YAML::Node offsets = hm::stitching::ensure_game_frame_offsets_node(copy);
+    for (size_t index = 0; index < cameras.size(); ++index) {
+      const std::string side = index ? "right" : "left";
+      const auto chapters = get_node(document, "game.videos." + side);
+      if (!chapters || !chapters->IsSequence() || !chapters->size())
+        return std::nullopt;
+      Camera& camera = cameras[index];
+      for (const auto& chapter : *chapters) {
+        if (!chapter.IsScalar() || chapter.Scalar().empty())
+          return std::nullopt;
+        const std::filesystem::path path(chapter.Scalar());
+        camera.files.push_back((path.is_absolute() ? path : launch.game / path).string());
+      }
+      int fps_n = 0, fps_d = 0;
+      for (const std::string& file : camera.files) {
+        const auto format = hm::stitching::ReadCameraTrackFormat(file);
+        if (!format.ok())
+          return std::nullopt;
+        if (&file == &camera.files.front()) {
+          fps_n = format->fps_n;
+          fps_d = format->fps_d;
+        }
+      }
+      const auto cut =
+          hm::media::CutFrameOffset(hm::get_node_value<double>(offsets, side, 0.0), fps_n, fps_d);
+      if (!cut)
+        return std::nullopt;
+      camera.offset_ns = *cut;
+    }
+    const std::string of_the_game = " that the saved cameras of " + launch.game.filename().string() +
+        " have behind their saved offsets)";
+    // The reference pair of a reference from the end (PipelineApplication::configureInstances).
+    if (reference_ns < 0) {
+      double duration = std::numeric_limits<double>::max(), interval = 0;
+      bool read = true;
+      for (const Camera& camera : cameras) {
+        const auto recording = hm::stitching::CameraRecordingWindowAt(
+            camera.files, double(camera.offset_ns) / GST_SECOND, std::numeric_limits<double>::max());
+        if (!recording.ok()) {
+          read = false;
+          break;
+        }
+        duration = std::min(duration, recording->duration_seconds);
+        interval = std::max(interval, 1.0 / recording->fps);
+      }
+      if (read) {
+        const double reference = duration + double(reference_ns) / GST_SECOND;
+        if (reference < 0 || reference >= duration || duration < interval)
+          return "a calibration whose reference frame is outside the recording: First calibration frame is "
+                 "outside the synchronized recording (" +
+              reference_text + ", counted from the end of the " + seconds_of(duration) + of_the_game;
+      }
+    }
+    // The frame of a mask of a selected time (the same function, for the mask's pass).
+    if (mask_ns) {
+      uint64_t duration = GST_CLOCK_TIME_NONE;
+      for (const Camera& camera : cameras) {
+        uint64_t total_ns = 0;
+        for (const std::string& file : camera.files) {
+          const hm::application::ChapterLength info = hm::application::RecordedChapterLength(file);
+          if (info.fps <= 0.0 || info.frame_count == 0)
+            return std::nullopt;
+          const double seconds = static_cast<double>(info.frame_count) / info.fps;
+          if (!std::isfinite(seconds) || seconds <= 0.0)
+            return std::nullopt;
+          total_ns += static_cast<uint64_t>(seconds * static_cast<double>(GST_SECOND));
+        }
+        duration = std::min(duration, total_ns > camera.offset_ns ? total_ns - camera.offset_ns : 0);
+      }
+      const auto place = hm::stitching::ResolveRinkMaskFrameTime(*mask_ns, duration);
+      if (!place.ok())
+        return "a calibration whose rink mask's frame is outside the recording: " +
+            std::string(place.status().message()) + " (stitching.rink_mask_frame_time " + mask_text + ", in the " +
+            seconds_of(double(duration) / GST_SECOND) + of_the_game;
+    }
+  } catch (const std::exception&) {
+    // Settings that do not read are another question's to refuse.
+  }
+  return std::nullopt;
 }
 
 std::optional<std::string> CalibratingLaunchNotOpened(

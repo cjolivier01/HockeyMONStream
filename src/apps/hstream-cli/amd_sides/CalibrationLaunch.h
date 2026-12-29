@@ -178,9 +178,8 @@ std::optional<std::string> SidesRefuse(
 //     the launch is forced.
 //   - The mask's limits: a mask of a selected time keeps the frame it is made from, within byte limits
 //     that are the launch's own settings (hm::stitching::ReadRinkMaskInputLimits).
-// The positions of the reference pair and of the mask's frame are not asked here: the launcher plans them
-// from the cameras' synchronized length, which a new game has only once it is claimed and synchronized,
-// and which any game's cameras have to be opened for.
+// The places of the reference pair and of the mask's frame in the recording are not asked here, where no
+// recording is opened: CalibrationFrameOutsideRecording asks them, for a game whose cameras are saved.
 std::optional<std::string> LauncherTurnsDown(const ProgramLaunch& launch, const CalibratingLine& line);
 
 // Why a launch is not opened for the number of frame pairs its calibration is solved from, as the words of a
@@ -293,6 +292,65 @@ std::optional<std::string> KeptGraphNotPlayed(
     const SeenCalibration& seen,
     bool paced,
     uint64_t start_ns);
+
+// Why a launch the start-up sees calibrate is not opened for a frame its calibration is made from, as the
+// words of a refusal; nothing where the frames are in the recording, and nothing where that cannot be known
+// before the game is claimed.
+//
+// The application places two frames by the synchronized recording's length once it holds the game
+// (PipelineApplication::configureInstances): the reference pair of a calibration whose reference is
+// counted from the recording's end, and the frame a rink mask of a selected time is made from, in the
+// mask's own pass. A frame outside the recording ends the launch there: behind the claim, and the mask's
+// behind an alignment that was made first. The AMD launcher plans both before it drops anything of the game
+// (hm::program::PlanCalibrationPositions).
+//
+// Asked where the game's saved settings hold its cameras and their offsets
+// (hm::program::HasSavedProgramCalibrationSources) and the launch calibrates with them: not under
+// `--force-reconfigure` and not where the launch's source starts are other than the ones the saved offsets
+// were made for, because the cameras are then synchronized again. The recording is read with the
+// application's own readers, and what each reads of a chapter is remembered for the process, so the
+// application's own asks behind the claim open no chapter again:
+//   - every chapter's header (hm::stitching::ReadCameraTrackFormat). A chapter that does not read says
+//     nothing here: the application says it, and no other reader is given such a file;
+//   - each camera's offset in nanoseconds, cut at the rate of the camera's first chapter
+//     (hm::media::CutFrameOffset, which is the configurator's statement), from the offsets the
+//     configurator would take (hm::stitching::ensure_game_frame_offsets_node, on a copy);
+//   - for the reference, the window each camera has from its offset on
+//     (hm::stitching::CameraRecordingWindowAt), which is not remembered: a launch with a reference from
+//     the end opens its chapters' containers a second time;
+//   - for the mask, each chapter's length as the application remembers it
+//     (hm::application::RecordedChapterLength), and hm::stitching::ResolveRinkMaskFrameTime.
+// The two tests over those readings are the application's own statements, written here a second time:
+// kCalibrationFrameStatements names them, and amd_calibration_launch_test holds each to standing once in
+// PipelineApp.cpp, so that a change of one is seen as a change of the other.
+//
+// Not asked, because nothing knows it before the game is claimed: the frames of a new game, of a forced
+// calibration and of other source starts, whose cameras are found or synchronized only then; and those of
+// a game only the configurator finds stale.
+std::optional<std::string> CalibrationFrameOutsideRecording(
+    const ProgramLaunch& launch,
+    const CalibratingLine& line,
+    const SeenCalibration& seen);
+
+// The application's statements that CalibrationFrameOutsideRecording writes a second time, as they stand in
+// PipelineApp.cpp: the reference's place and its test, a chapter's length in nanoseconds, a camera's length
+// less its offset, and the mask's place.
+inline constexpr const char* kCalibrationFrameStatements[] = {
+    "double(hmstitcher_source_offset_ns(app->config.hmsticher_config, index)) / GST_SECOND,",
+    "duration = std::min(duration, recording.duration_seconds);",
+    "interval = std::max(interval, 1.0 / recording.fps);",
+    "const double reference = duration + double(stitch_frame_time_ns_) / GST_SECOND;",
+    "if (reference < 0 || reference >= duration || duration < interval)",
+    "return absl::OutOfRangeError(\"First calibration frame is outside the synchronized recording\");",
+    "if (info.fps <= 0.0 || info.frame_count == 0) {",
+    "const double seconds = static_cast<double>(info.frame_count) / info.fps;",
+    "if (!std::isfinite(seconds) || seconds <= 0.0) {",
+    "return static_cast<uint64_t>(seconds * static_cast<double>(GST_SECOND));",
+    "total_ns += duration_ns;",
+    "return duration_ns > offset_ns ? duration_ns - offset_ns : 0;",
+    "subtract_duration_ns(source_duration, hmstitcher_source_offset_ns(app->config.hmsticher_config, index)));",
+    "HM_ASSIGN_OR_RETURN(rink_mask_position_ns_, hm::stitching::ResolveRinkMaskFrameTime(*offset, duration));",
+};
 
 // Why a resolved launch that may calibrate is not opened, of everything above that every such line is
 // asked; nothing where it is: what its options and overlay name (CalibratingLineNamesMore), the launcher's

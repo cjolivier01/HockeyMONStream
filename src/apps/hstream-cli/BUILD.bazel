@@ -730,6 +730,7 @@ cc_binary(
 # What a test of AMD's sides compiles beside them: their headers, and the two sources of the application
 # that the start-up's side calls into, which a program has among its own.
 HSTREAM_AMD_SIDES_TEST_SRCS = [source for source in HSTREAM_AMD_SIDES_SRCS if source.endswith(".h")] + [
+    "ChapterLengths.cpp",
     "PipelineRuntimeEnvironment.cpp",
     "PipelineRuntimePaths.cpp",
 ] + HSTREAM_CLI_ONE_HDRS
@@ -749,8 +750,12 @@ cc_test(
 # given the place for the configurator's document goes on, and here alone.
 cc_test(
     name = "amd_sides_capture_test",
-    srcs = ["amd_sides/AmdSidesTest.cpp", "PipelineRuntimeEnvironment.cpp", "PipelineRuntimePaths.cpp"] +
-           HSTREAM_AMD_SIDES_SRCS + HSTREAM_CLI_ONE_HDRS,
+    srcs = [
+        "amd_sides/AmdSidesTest.cpp",
+        "ChapterLengths.cpp",
+        "PipelineRuntimeEnvironment.cpp",
+        "PipelineRuntimePaths.cpp",
+    ] + HSTREAM_AMD_SIDES_SRCS + HSTREAM_CLI_ONE_HDRS,
     copts = HSTREAM_CLI_COPTS + ["-DHSTREAM_CONFIGURATOR_GUARD"],
     linkopts = HSTREAM_AMD_SIDES_LINKOPTS,
     tags = ["amd-only"],
@@ -3384,10 +3389,13 @@ cc_test(
         "$(location //configs:play_tracker_config.yaml)",
         "$(location //configs:config_infer_yolov8m_hockey_roles.yaml)",
         "$(location //configs:config_infer_yolov8_hockey.yaml)",
+        "$(location PipelineApp.cpp)",
     ],
     copts = HSTREAM_CLI_COPTS,
     # The two inference files are the baseline's detector and the one the AMD launcher's test line names.
+    # The application's source is read for the statements the start-up writes a second time.
     data = [
+        "PipelineApp.cpp",
         "//configs:baseline.yaml",
         "//configs:config_infer_yolov8_hockey.yaml",
         "//configs:config_infer_yolov8m_hockey_roles.yaml",
@@ -3396,7 +3404,7 @@ cc_test(
     ],
     tags = ["amd-only"],
     target_compatible_with = AMD_ONLY,
-    deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS,
+    deps = [":amd_sides", ":player_frame_scan", "//src/libs/media:test_mp4"] + HSTREAM_CLI_ONE_DEPS,
 )
 
 # The passes of a calibration behind the stereo source element, on the device and without the application:

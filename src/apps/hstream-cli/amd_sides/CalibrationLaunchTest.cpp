@@ -4,8 +4,9 @@
 // document and of the start-up's reading of the same document; what the sides refuse of a resolved launch;
 // and the AMD launcher's checks before its drop.
 //
-// The game is this test's own, of files that hold nothing: no media is read, no GPU is asked, no launch is
-// made, and nothing asked here writes below the test's root.
+// The game is this test's own, of files that hold nothing: no GPU is asked, no launch is made, and nothing
+// asked here writes below the test's root. One part reads media: where a calibration's frames are in the
+// recording is asked of two cameras this test makes with FFmpeg, a fifth of a second a chapter.
 // docs/gpu-backend-one-application-plan.md, unit 30a.
 #include <sys/stat.h>
 #include <unistd.h>
@@ -15,6 +16,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <optional>
@@ -27,6 +29,7 @@
 
 #include "hstream/src/apps/apps-common/deepstream_config_yaml.h"
 #include "hstream/src/apps/apps-common/deepstream_sinks.h"
+#include "hstream/src/libs/media/TestMp4.h"
 #include "hstream/src/libs/program/ProgramOutputRotation.h"
 #include "hstream/src/libs/stitching/CanvasConstraintCheck.h"
 #include "hstream/src/libs/stitching/ConfigureStitchingCore.h"
@@ -1167,9 +1170,176 @@ void TheSight(const fs::path& settings, const fs::path& state, const fs::path& h
 
 } // namespace
 
+// Where a calibration's frames are in the recording (CalibrationFrameOutsideRecording). The game's cameras
+// are made here: the left of two chapters and the right of one, each chapter five frames at 25 a second;
+// with the left's saved offset of a frame and a quarter the cameras have 0.35 s and 0.2 s behind their
+// offsets, so the synchronized recording is a fifth of a second.
+void TheFrames(const fs::path& settings, const fs::path& game, const YAML::Node& saved) {
+  for (const auto& [name, color] :
+       {std::pair{"left.mp4", "red"}, std::pair{"left-2.mp4", "green"}, std::pair{"right.mp4", "blue"}})
+    hm::media::test::Chapter(game / name, color, "0");
+  YAML::Node cameras = YAML::Clone(saved);
+  cameras["game"]["videos"]["left"].push_back("left-2.mp4");
+  const auto write = [&](const YAML::Node& document) { std::ofstream(settings) << document << '\n'; };
+  write(cameras);
+  const auto outside = [&](const std::vector<std::string>& options, const amd::CalibratingLine& line,
+                           const amd::SeenCalibration& seen) {
+    const auto launch = amd::ResolveProgramLaunch(Launch("game", options));
+    return launch.ok() ? Said(amd::CalibrationFrameOutsideRecording(*launch, line, seen))
+                       : "unresolved: " + launch.status().ToString();
+  };
+  const auto row = [&](const std::string& got, const std::string& expected, const std::string& what) {
+    Expect(got == expected, what + ": " + got);
+  };
+  const auto named = [](amd::CalibratingLine line, const std::string& reference) {
+    line.reference = reference;
+    return line;
+  };
+  amd::SeenCalibration solves, masks, completes, plays;
+  solves.solves = solves.masks = true;
+  masks.masks = true;
+  completes.in_its_own_graph = true;
+  const std::string first_frame = "stitching.rink_mask_frame_time=auto";
+  const std::string of_the_game = " that the saved cameras of game have behind their saved offsets)";
+  const auto reference_outside = [&](const std::string& named_by) {
+    return "a calibration whose reference frame is outside the recording: First calibration frame is outside the "
+           "synchronized recording (" +
+        named_by + ", counted from the end of the 0.200 s" + of_the_game;
+  };
+  const auto mask_outside = [&](const std::string& time) {
+    return "a calibration whose rink mask's frame is outside the recording: Rink mask frame time is outside the "
+           "synchronized recording (stitching.rink_mask_frame_time " +
+        time + ", in the 0.200 s" + of_the_game;
+  };
+
+  // The reference, counted from the recording's end.
+  row(
+      outside({first_frame}, named(Program(), "-00:00:00.100"), solves),
+      "nothing",
+      "a reference a tenth of a second before the end is in the recording");
+  row(
+      outside({first_frame}, named(Program(), "-00:00:01"), solves),
+      reference_outside("--stitch-frame-time -00:00:01"),
+      "a reference a second before the end of a fifth of a second");
+  row(
+      outside({first_frame}, named(Program(), "-00:00:01"), masks),
+      reference_outside("--stitch-frame-time -00:00:01"),
+      "and where the mask alone is made: the application places the reference for every calibration");
+  row(
+      outside({first_frame}, named(Program(), "-00:00:01"), completes),
+      reference_outside("--stitch-frame-time -00:00:01"),
+      "and for a completion in the launch's own graph");
+  row(
+      outside({first_frame}, named(Panorama(), "-00:00:01"), solves),
+      reference_outside("--stitch-frame-time -00:00:01"),
+      "and on the panorama's line");
+  row(
+      outside({first_frame}, named(Program(), "-00:00:01"), plays),
+      "nothing",
+      "a launch that calibrates nothing places no frame");
+  row(
+      outside({first_frame}, named(Program(), "00:00:01"), solves),
+      "nothing",
+      "a reference from the beginning is the source's own to place");
+  {
+    // The settings' reference, where the line names none.
+    YAML::Node referred = YAML::Clone(cameras);
+    referred["stitching"]["stitch_frame_time"] = "-00:00:01";
+    write(referred);
+    row(
+        outside({first_frame}, Program(), solves),
+        reference_outside("stitching.stitch_frame_time -00:00:01"),
+        "the settings' reference from the end");
+    row(
+        outside({first_frame}, named(Program(), "-00:00:00.100"), solves),
+        "nothing",
+        "the line's reference stands before the settings'");
+    write(cameras);
+  }
+
+  // The frame of a mask of a selected time.
+  row(outside({"stitching.rink_mask_frame_time=-0.1"}, Program(), masks), "nothing", "a mask a tenth before the end");
+  row(outside({"stitching.rink_mask_frame_time=0.1"}, Program(), masks), "nothing", "a mask a tenth after the start");
+  row(outside({"stitching.rink_mask_frame_time=-1"}, Program(), masks), mask_outside("-00:00:01"), "a mask a second before the end");
+  row(outside({"stitching.rink_mask_frame_time=1"}, Program(), solves), mask_outside("00:00:01"), "a mask a second after the start");
+  row(
+      outside({"stitching.rink_mask_frame_time=0.2"}, Program(), masks),
+      mask_outside("00:00:00.200"),
+      "a mask at the recording's very end has no frame");
+  row(outside({}, Program(), masks), mask_outside("-00:00:01"), "the baseline's mask, a second before the end");
+  {
+    amd::SeenCalibration alignment;
+    alignment.solves = true;
+    row(
+        outside({"stitching.rink_mask_frame_time=-1"}, Panorama(), alignment),
+        "nothing",
+        "a launch that makes no mask places none");
+  }
+  row(
+      outside({"stitching.rink_mask_frame_time=-1"}, named(Program(), "-00:00:01"), solves),
+      reference_outside("--stitch-frame-time -00:00:01"),
+      "the reference is asked before the mask");
+
+  // What is not asked, because the cameras are found or synchronized again: a forced calibration, other
+  // source starts than the ones the offsets were made for, and a game without its saved cameras.
+  {
+    amd::CalibratingLine forced = named(Program(), "-00:00:01");
+    forced.forced = true;
+    row(outside({}, forced, solves), "nothing", "a forced calibration synchronizes again");
+    YAML::Node started = YAML::Clone(cameras);
+    started["stitching"]["input_start_times"]["left.mp4"] = 0.04;
+    write(started);
+    row(outside({}, Program(), masks), "nothing", "other source starts than the offsets were made for");
+    YAML::Node unsynchronized = YAML::Clone(cameras);
+    unsynchronized["game"]["stitching"].remove("frame_offsets");
+    write(unsynchronized);
+    row(outside({}, Program(), masks), "nothing", "a game without saved offsets");
+    write(cameras);
+  }
+  // A chapter that does not read says nothing: the application says it.
+  {
+    std::ofstream(game / "left-2.mp4", std::ios::trunc) << "no recording";
+    row(outside({}, Program(), masks), "nothing", "a chapter that is no recording");
+    row(outside({first_frame}, named(Program(), "-00:00:01"), solves), "nothing", "and for the reference");
+    fs::remove(game / "left-2.mp4");
+    row(outside({}, Program(), masks), "nothing", "a chapter that is not there");
+  }
+  // The offsets count: with the right camera's offset of four frames it has a frame of 0.04 s behind it.
+  {
+    hm::media::test::Chapter(game / "left-2.mp4", "green", "0");
+    YAML::Node late = YAML::Clone(cameras);
+    late["game"]["stitching"]["frame_offsets"]["right"] = 4;
+    write(late);
+    row(outside({"stitching.rink_mask_frame_time=0.1"}, Program(), masks),
+        "a calibration whose rink mask's frame is outside the recording: Rink mask frame time is outside the "
+        "synchronized recording (stitching.rink_mask_frame_time 00:00:00.100, in the 0.040 s" + of_the_game,
+        "a mask a tenth after the start of a camera that has 0.04 s behind its offset");
+    row(outside({"stitching.rink_mask_frame_time=0.02"}, Program(), masks), "nothing", "and one inside those");
+  }
+  for (const char* name : {"left.mp4", "left-2.mp4", "right.mp4"})
+    fs::remove(game / name);
+  write(saved);
+}
+
+// The application's statements that the question above writes a second time stand, each once, in the
+// application's source: a change of one is then a change of the other.
+void TheApplicationsStatements(const char* source) {
+  std::ifstream file(source);
+  const std::string code((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+  Expect(!code.empty(), std::string("the application's source is read: ") + source);
+  for (const char* statement : amd::kCalibrationFrameStatements) {
+    const size_t first = code.find(statement);
+    Expect(
+        first != std::string::npos && code.find(statement, first + 1) == std::string::npos,
+        std::string("the application's statement stands once: ") + statement);
+  }
+}
+
 int main(int argc, char** argv) {
-  if (argc != 6) {
-    std::cout << "expected the baseline, the application's file, the camera's and two inference files" << std::endl;
+  if (argc != 7) {
+    std::cout << "expected the baseline, the application's file, the camera's, two inference files and the "
+                 "application's source"
+              << std::endl;
     return 2;
   }
   const char* const scratch = std::getenv("TEST_TMPDIR");
@@ -1181,7 +1351,7 @@ int main(int argc, char** argv) {
   const fs::path state = games / "game" / "_hockeymon", settings = state / "config.yaml";
   for (const fs::path& directory : {configs, state, home, root / "tmp", root / "miopen"})
     fs::create_directories(directory);
-  for (int index = 1; index < argc; ++index)
+  for (int index = 1; index < 6; ++index)
     fs::copy_file(argv[index], configs / fs::path(argv[index]).filename());
   setenv("HOME", home.c_str(), 1);
   setenv("XDG_CONFIG_HOME", (home / "config").c_str(), 1);
@@ -1218,6 +1388,8 @@ int main(int argc, char** argv) {
   TheTracker();
   TheLaunchersChecks(settings, saved);
   TheSight(settings, state, home, saved);
+  TheFrames(settings, games / "game", saved);
+  TheApplicationsStatements(argv[6]);
   TheTools(root);
   TheSides(configs, root);
   // Last: a context's configurator is loaded here, which the readings above do without.

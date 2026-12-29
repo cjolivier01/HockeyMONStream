@@ -127,8 +127,10 @@
 //    in the graph that goes on playing with Program's stages in it (CalibrationRecord.h,
 //    kKeptGraphNotPlayed). What the start-up cannot know stays behind the claim, where a failure leaves the
 //    game pending for the next launch to calibrate: a game only the configurator finds stale that meets one
-//    of those refusals in a side; the positions of the reference frame and of the mask's frame in a new
-//    game's recording; a tool that is there and fails, and `nona` and `enblend` where the in-process
+//    of those refusals in a side; the places of the reference frame and of the mask's frame in the
+//    recording of a new game, of a forced calibration and of other source starts, whose cameras are found
+//    or synchronized only then (a saved game's are asked: CalibrationFrameOutsideRecording); a tool that
+//    is there and fails, and `nona` and `enblend` where the in-process
 //    renderer declines a view; a matcher's model that has to be fetched; the detector's compile; the
 //    graph's plugins; a chapter's header; the device's memory.
 // 11. Every other launch is refused by name, before diagnostics, before GStreamer and before a game is
@@ -771,6 +773,10 @@ std::optional<std::string> Playback(
         std::string(configs.status().message());
   if (const auto refused = hm::application::amd::CalibratingLaunchNotOpened(*resolved, line, *configs))
     return *refused;
+  // Where the calibration's frames are in the recording, for a game whose cameras are saved: the one
+  // question that opens the recording's chapters, so the last of them.
+  if (const auto outside = hm::application::amd::CalibrationFrameOutsideRecording(*resolved, line, *seen))
+    return *outside;
   // A preview: the process's environment as the launcher reads it before it starts GStreamer.
   if (renders)
     if (const auto unprepared = PreviewNotPrepared(launch))
