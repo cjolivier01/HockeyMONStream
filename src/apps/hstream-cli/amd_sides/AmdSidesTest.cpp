@@ -490,7 +490,8 @@ void ModelsPreviewAndGraph() {
   std::free(app);
 
   // The preview: an object in every launch. A launch that named no window and has no sink that takes one
-  // gets nothing of it and hears nothing (unit 24); whatever else is asked of it is refused.
+  // gets nothing of it and hears nothing (unit 24). What its builder does not build it refuses by name;
+  // every other question is answered, and thin where no preview stands (unit 28).
   std::map<std::string, guint64> windows;
   std::vector<guint64> source_windows;
   gint64 render_window = 0;
@@ -532,26 +533,40 @@ void ModelsPreviewAndGraph() {
   const std::vector<std::shared_ptr<HmApp>> contexts;
   Silent("hm::application::Preview::Build", [&] {
     Expect(preview->Build(contexts, false, false).ok(), "a launch that named no window gets no preview");
+    Expect(preview->Build(contexts, true, true).ok(), "nor after a seek, nor on a graph that is retired");
     Expect(channels.empty(), "and no channel");
   });
-  // A window for a channel, or for a camera's older renderer, asks for a preview.
+  // The desktop's channels are built on the one pipeline of a stage: a stage without one, which is what
+  // this application has, is refused by name. A window a camera for the older renderer is refused before
+  // anything else is looked at, with the desktop's channels beside it or without. What a stage's pipeline
+  // is refused for is amd_playing_sides_test's, which has contexts.
   windows["program"] = 7;
-  Returns(
-      "hm::application::Preview::Build", "the preview's sinks", [&] { return preview->Build(contexts, false, false); });
-  windows.clear();
+  Returns("hm::application::Preview::Build", "the desktop's preview on a stage that is not one pipeline", [&] {
+    return preview->Build(contexts, false, false);
+  });
   source_windows.push_back(9);
   Returns(
-      "hm::application::Preview::Build", "the preview's sinks", [&] { return preview->Build(contexts, true, false); });
+      "hm::application::Preview::Build", "a window a camera for the older renderer (--source-render-window-ids)", [&] {
+        return preview->Build(contexts, false, false);
+      });
+  windows.clear();
+  Returns(
+      "hm::application::Preview::Build", "a window a camera for the older renderer (--source-render-window-ids)", [&] {
+        return preview->Build(contexts, true, false);
+      });
   source_windows.clear();
-  Says("hm::application::Preview::CaptureProgramSink", "capturing the Program preview", [&] {
-    bool release = false;
-    return preview->CaptureProgramSink(contexts, release) == nullptr && !release;
+  Expect(channels.empty(), "a builder that refuses leaves no channel");
+  // No preview of Program stands: there is no sink to capture and none to release, no camera has one, and
+  // no sink takes a window. Nothing is said of any.
+  Silent("hm::application::Preview::CaptureProgramSink", [&] {
+    bool release = true;
+    Expect(preview->CaptureProgramSink(contexts, release) == nullptr && !release, "no sink of Program's to capture");
   });
-  Says("hm::application::Preview::CaptureSourceSink", "capturing a camera's preview", [&] {
-    return preview->CaptureSourceSink(contexts, 0) == nullptr;
+  Silent("hm::application::Preview::CaptureSourceSink", [&] {
+    Expect(preview->CaptureSourceSink(contexts, 0) == nullptr, "no sink of a camera's to capture");
   });
-  Says("hm::application::Preview::GiveRenderSinksWindow", "giving the render sinks a window", [&] {
-    return preview->GiveRenderSinksWindow(contexts, 1) == 0;
+  Silent("hm::application::Preview::GiveRenderSinksWindow", [&] {
+    Expect(preview->GiveRenderSinksWindow(contexts, 1) == 0, "no sink took the window");
   });
   // The windows of contexts that have no render sink: nothing to open, to make or to end. What a context
   // with a render sink gets is amd_playing_sides_test's, which has contexts.
@@ -562,34 +577,49 @@ void ModelsPreviewAndGraph() {
     preview->MakeWindows(contexts, 0, made, nullptr);
     Expect(made.empty(), "no window is made");
   });
+  // A stage that ends has its windows forgotten, whoever made them: the application gives a sink that is
+  // made again the window it finds there. Another stage's stay. A launch that drew into a window says
+  // nothing of its draws.
+  stage_windows[0] = {{0, 11}, {1, 12}};
+  stage_windows[1] = {{0, 13}};
   Silent("hm::application::Preview::EndWindows", [&] {
     preview->EndWindows(0, nullptr);
-    preview->EndWindows(0, std::make_shared<std::set<guintptr>>());
-  });
-  Says("hm::application::Preview::EndWindows", "ending its windows", [&] {
-    preview->EndWindows(0, std::make_shared<std::set<guintptr>>(std::set<guintptr>{11}));
-    return true;
+    Expect(
+        stage_windows[0] == (std::map<int, guintptr>{{0, 0}, {1, 0}}) &&
+            stage_windows[1] == (std::map<int, guintptr>{{0, 13}}),
+        "the ended stage's windows are forgotten, and no other's");
+    preview->EndWindows(1, std::make_shared<std::set<guintptr>>(std::set<guintptr>{13}));
+    Expect(stage_windows[1] == (std::map<int, guintptr>{{0, 0}}), "with the windows the stage owned or without");
+    preview->EndWindows(7, std::make_shared<std::set<guintptr>>());
+    Expect(stage_windows.size() == 2, "a stage that had no window gets no entry");
   });
 
-  Says("hm::gpu_preview::register_elements", "the desktop's preview elements", [] {
-    return !hm::gpu_preview::register_elements();
+  // The renderer is what the start-up selects for a launch it opens with a render sink: no start-up of
+  // this process opened one. The elements a preview is made of are GStreamer's, asked of its registry:
+  // amd_playing_sides_test asks, where GStreamer has started.
+  Silent("hm::gpu_preview::renderer_available", [] {
+    Expect(!hm::gpu_preview::renderer_available(), "no renderer where the start-up selected none");
   });
-  Says("hm::gpu_preview::renderer_available", "the desktop's preview renderer", [] {
-    return !hm::gpu_preview::renderer_available();
-  });
-  std::string error;
+  // An element that is no channel of the preview's has no picture to capture and none to hold.
+  std::string error = "kept";
+  std::optional<hm::gpu_preview::CapturedFrameIdentity> identity = hm::gpu_preview::CapturedFrameIdentity{};
   Silent("hm::gpu_preview::capture_presented_frame", [&] {
+    std::vector<std::uint8_t> rgba{1};
+    unsigned width = 3, height = 4;
     Expect(
-        !hm::gpu_preview::capture_presented_frame(nullptr, nullptr, nullptr, nullptr, &error), "no frame is captured");
+        !hm::gpu_preview::capture_presented_frame(nullptr, &rgba, &width, &height, &error, &identity),
+        "no frame is captured");
+    Expect(rgba == std::vector<std::uint8_t>{1} && width == 3 && height == 4, "and nothing is written for one");
+    Expect(
+        !hm::gpu_preview::capture_presented_frame(nullptr, nullptr, nullptr, nullptr, nullptr), "nor without places");
   });
   Expect(
-      error == Words("hm::gpu_preview::capture_presented_frame", "capturing a presented frame"),
-      "the capture's words are its error: " + error);
-  Says("hm::gpu_preview::capture_presented_frame", "capturing a presented frame", [] {
-    return !hm::gpu_preview::capture_presented_frame(nullptr, nullptr, nullptr, nullptr, nullptr);
-  });
-  Says("hm::gpu_preview::hold_presented_frame", "holding a presented frame", [] {
-    return hm::gpu_preview::hold_presented_frame(nullptr, {}) == GST_CLOCK_TIME_NONE;
+      error == "A presented picture was asked of an element that is no preview channel",
+      "the capture's error says why: " + error);
+  Expect(!identity, "a capture that fails names no picture");
+  Silent("hm::gpu_preview::hold_presented_frame", [] {
+    Expect(hm::gpu_preview::hold_presented_frame(nullptr, {}) == GST_CLOCK_TIME_NONE, "no picture is held");
+    Expect(hm::gpu_preview::hold_presented_frame(nullptr, 3) == GST_CLOCK_TIME_NONE, "under a request or without");
   });
   Says("create_hmstitcher_preview_sink", "the stitcher's preview sink", [] {
     return !create_hmstitcher_preview_sink(nullptr, nullptr);
