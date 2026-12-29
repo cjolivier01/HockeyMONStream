@@ -394,6 +394,20 @@ void TestTheSinksSide() {
       written(MAX_SINK_BINS, made.data(), 1) == 1 && at(made[kCopyAt], 21000000), "the other source's copy is its own");
   Expect(written(2, made.data(), 0) == 0, "a count that ends before the sinks reaches none");
   Expect(written(MAX_SINK_BINS, nullptr, 0) == 0, "no sinks are none");
+  // A sink at the first place is one like any other: its number is written, and looked at before it is.
+  {
+    std::vector<NvDsSinkSubBinConfig> first(MAX_SINK_BINS);
+    first[0] = Sink(NV_DS_SINK_ENCODE_FILE);
+    amd::KeepLaunchersBitrates({20000u, std::nullopt});
+    Expect(
+        written(MAX_SINK_BINS, first.data(), 0) == 1 && at(first[0], 20000000),
+        "a sink at the first place is written: " + std::to_string(first[0].encoder_config.bitrate));
+    first[0] = Sink(NV_DS_SINK_ENCODE_FILE);
+    amd::KeepLaunchersBitrates({2048001u, std::nullopt});
+    Expect(
+        written(MAX_SINK_BINS, first.data(), 0) == -1 && as_parsed(first[0]),
+        "and one above the encoder's highest there is refused, as parsed");
+  }
 
   // A number the encoder does not take: the launcher's output ends the launch in one sentence, and so does
   // the write, with every sink as it was parsed. At the encoder's highest the number is written.

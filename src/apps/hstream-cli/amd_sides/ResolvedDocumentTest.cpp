@@ -34,6 +34,7 @@
 #include "src/apps/hstream-cli/ModelPreparation.h"
 #include "src/apps/hstream-cli/PlayerFrameScan.h"
 #include "src/apps/hstream-cli/amd_sides/ArchiveLaunch.h"
+#include "src/apps/hstream-cli/amd_sides/ArchiveRinkMap.h"
 #include "src/apps/hstream-cli/amd_sides/DetectorRequest.h"
 #include "src/apps/hstream-cli/amd_sides/ModelSteps.h"
 #include "src/apps/hstream-cli/amd_sides/PreparedDetector.h"
@@ -1275,6 +1276,12 @@ void TheArchivesOfAStage(const fs::path& games) {
   document["runtime"]["amd"] = YAML::Clone(amd);
   const auto read = hm::application::amd::ReadArchiveLaunch(document);
   Expect(read.ok(), "the launch's settings as shipped read: " + read.status().ToString());
+  // The players' half of the map (unit 31b). The install the sinks' side keeps for a bin is the application's
+  // own, for the context whose pipeline holds the bin's record: asked for this stage's sinks it reaches
+  // hm::InstallOutputRinkMap, which makes nothing of a map that is off, with no error. The same asked for a
+  // record of no stage is a failed precondition (amd_archive_rink_map_test).
+  const absl::Status installed = hm::application::amd::TheRinkMapInstall(place)(hm::rink_map::Configuration{});
+  Expect(installed.ok(), "the install of a stage's sinks is the application's own: " + installed.ToString());
 }
 } // namespace
 

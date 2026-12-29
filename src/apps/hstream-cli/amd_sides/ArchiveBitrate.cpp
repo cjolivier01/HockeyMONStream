@@ -34,16 +34,11 @@ absl::StatusOr<LaunchersBitrates> AskLaunchersBitrates(
     const ProgramLaunch& launch,
     const std::set<std::string>& sinks) {
   LaunchersBitrates decided;
-  const auto named = launch.configuration.ranks.find(kLaunchersBitrateKey);
-  if (named == launch.configuration.ranks.end() || named->second <= 0)
+  // A layer names the key where the launch's ranks have it: the baseline's keys have no rank.
+  if (!launch.configuration.ranks.count(kLaunchersBitrateKey))
     return decided;
   const std::pair<const char*, std::optional<unsigned>*> archives[] = {
       {"ENCODE_FILE", &decided.program}, {"ENCODE_PROGRAM_4K_FILE", &decided.copy}};
-  bool any = false;
-  for (const auto& archive : archives)
-    any = any || sinks.count(archive.first) != 0;
-  if (!any)
-    return decided;
   const auto program = hm::program::ResolveProgramOutputConfig(launch.configuration);
   if (!program.ok())
     return program.status();
@@ -60,10 +55,10 @@ absl::StatusOr<LaunchersBitrates> AskLaunchersBitrates(
     const auto as_named = Asked(launch.configuration, sink, *program, launch.game);
     if (!as_named.ok())
       return as_named.status();
+    // The resolver refuses a line for what it asks and not for the key's number, which Program's output has
+    // validated: where it answered for the launch's number it answers for the other one.
     const auto as_moved = Asked(moved, sink, *program, launch.game);
-    if (!as_moved.ok())
-      return as_moved.status();
-    if (*as_named != *as_moved)
+    if (as_moved.ok() && *as_named != *as_moved)
       *bitrate = *as_named;
   }
   return decided;
@@ -103,14 +98,15 @@ absl::StatusOr<unsigned> WriteLaunchersBitrates(
   // The sinks there are: none where there is no record of them, and no more than a bin holds.
   const guint sinks = std::min<guint>(configs ? count : 0, MAX_SINK_BINS);
   // Every number first, so that a refusal leaves each sink as it was parsed. The encoder is the one the
-  // archive's settings take for the sink's codec (ArchiveSettings.cpp); one the device has not is theirs to
-  // refuse.
+  // archive's settings take for the sink's codec (ArchiveSettings.cpp). Its highest is nought where it states
+  // none, and for an encoder the device has not, which is those settings' to refuse.
   for (guint at = 0; at < sinks; ++at) {
     const auto bitrate = decided(configs[at]);
     if (!bitrate)
       continue;
     const auto& encoder = configs[at].encoder_config.codec == NV_DS_ENCODER_H265 ? encoders.hevc : encoders.h264;
-    if (encoder && encoder->maximum_bitrate_kbps && *bitrate > encoder->maximum_bitrate_kbps)
+    const unsigned most = encoder.value_or(ArchiveEncoder{}).maximum_bitrate_kbps;
+    if (most && *bitrate > most)
       return absl::InvalidArgumentError(kBitrateTheEncoderRefuses);
   }
   unsigned written = 0;

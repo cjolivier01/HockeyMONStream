@@ -15,11 +15,11 @@
 // The launcher writes its Program archive and its 4K copy at that number where a layer above the baseline
 // names the key and no bitrate of the archive's own outranks it; the rule is the launcher's resolver's
 // (program/ProgramArchiveConfig.h, ResolveProgramArchives), by the rank of each key, and is written nowhere
-// else: the start-up asks that resolver. It asks only where a layer names the key and the line has one of
-// the two archives, for that one archive, twice: with the key as the launch names it and with another
-// number under the key. Where the resolver's bitrate follows the number, the key decides the archive's
-// bitrate, and the first answer is the bitrate the launcher writes it at. The resolver makes nothing and
-// takes no lock: it reads the configuration it is handed.
+// else: the start-up asks that resolver. It asks only where a layer names the key, for each of the two
+// archives the line has, twice: with the key as the launch names it and with another number under the key.
+// Where the resolver's bitrate follows the number, the key decides the archive's bitrate, and the first
+// answer is the bitrate the launcher writes it at. The resolver makes nothing and takes no lock: it reads the
+// configuration it is handed.
 //
 // The ranks are the launch's as the AMD launcher resolves it, which only the start-up's reading has
 // (ProgramLaunch.h). So the number is kept there for the launch, as the start-up keeps what a launch records
@@ -50,9 +50,10 @@ struct LaunchersBitrates {
 
 // What the launcher's key decides for the archives of a resolved Program launch whose line has `sinks`, by
 // the names its option takes. Nothing is asked, and nothing decided, where no layer above the baseline names
-// the key or the line has neither archive. An error where the launcher's resolver refuses the line, in its
-// words, and where Program's output does not resolve. It throws what a setting throws that does not convert,
-// as the readings around it do: the start-up's reading of a line catches that (ProgramArchivesNotWritten).
+// the key; nothing is decided for an archive the line has not. An error where the launcher's resolver refuses
+// the line, in its words, and where Program's output does not resolve. It throws what a setting throws that
+// does not convert, as the readings around it do: the start-up's reading of a line catches that
+// (ProgramArchivesNotWritten).
 absl::StatusOr<LaunchersBitrates> AskLaunchersBitrates(const ProgramLaunch& launch, const std::set<std::string>& sinks);
 
 // Why a resolved Program launch into archives is not opened for the launcher's key; nothing where it is.
