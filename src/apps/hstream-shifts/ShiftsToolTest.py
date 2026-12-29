@@ -1760,6 +1760,12 @@ def videos(games, maker):
     assert {player for player, _, _ in progress} == {"home:4"} and progress[-1][1:] == (size, size), progress
     assert sorted(os.listdir(shifts)) == sorted([first.name, first.name + ".hstream-shift-video.json", four.name,
                                                  four.name + ".hstream-shift-video.json"]), os.listdir(shifts)
+    # A dry run of a team prints each player's plan and no line that sums up.
+    result = games.run("video", game, "--team", "home", "--dry-run")
+    assert result.returncode == DONE and result.stderr == "", result
+    assert result.stdout.count(": current: ") == 2 and " with nothing to cut\n" not in result.stdout, result.stdout
+    assert result.stdout.endswith("home:22 has no shift to cut: of 1 shift, 1 left out as uncertain, which "
+                                  "--include-uncertain takes\n"), result.stdout
     # The other side is another team.
     nine = shifts / "game-a-shifts-away-9-program_4k-3-v1.mp4"
     result = games.run("video", game, "--team", "away")
@@ -2223,6 +2229,40 @@ def video_stops(games, maker):
     sidecar = json.loads((again.parent / (again.name + ".hstream-shift-video.json")).read_text())
     assert sidecar["list"]["sha256"] == hashlib.sha256(changed).hexdigest(), sidecar["list"]
     assert sidecar["ranges"] == [{"start_ms": 327000, "end_ms": 345000, "at_ms": 0}], sidecar["ranges"]
+
+
+    # Another export wrote this very video while the command waited for the lock: under the lock it finds the
+    # video current and writes nothing.
+    game = video_game(games, maker)
+    twin = video_game(games, maker)
+    assert games.run("video", twin, "--player", "home:17").returncode == DONE
+    made = twin / "shifts" / video_name(17)
+    lock = os.open(game / "_hockeymon" / "shifts" / ".lock", os.O_RDWR)
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    waiting = games.start("video", game, "--player", "home:17")
+    time.sleep(1.5)
+    assert waiting.poll() is None, "the command waits for the shift lock"
+    (game / "shifts").mkdir()
+    for suffix in ("", ".hstream-shift-video.json"):
+        (game / "shifts" / (made.name + suffix)).write_bytes((twin / "shifts" / (made.name + suffix)).read_bytes())
+    fcntl.flock(lock, fcntl.LOCK_UN)
+    os.close(lock)
+    out, errors = waiting.communicate(timeout=60)
+    assert waiting.returncode == DONE and errors.replace(waiting_line, "") == "", (waiting.returncode, errors)
+    assert out == (INTRODUCED + "home:17: 2 of 3 shifts: 1 left out as uncertain\n"
+                   f"home:17: current: {game / 'shifts' / made.name}\n"), out
+    assert sorted(os.listdir(game / "shifts")) == [made.name, made.name + ".hstream-shift-video.json"]
+
+    # The videos are written and the game's inventory cannot be refreshed after them: said, and the status is a
+    # failure, with the videos where they are.
+    game = video_game(games, maker)
+    (game / "_hockeymon" / ".manifest.lock").unlink()
+    (game / "_hockeymon" / ".manifest.lock").mkdir()
+    result = games.run("video", game, "--player", "home:17")
+    assert result.returncode == FAILED and (game / "shifts" / video_name(17)).is_file(), result
+    assert result.stderr.startswith("hstream-shifts video: the videos are written, but the game's inventory could not "
+                                    "be refreshed: "), result.stderr
+    assert f"home:17: wrote {game / 'shifts' / video_name(17)}: " in result.stdout, result.stdout
 
 
 def video_configuration(games, maker):
