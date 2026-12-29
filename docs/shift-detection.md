@@ -27,8 +27,8 @@ where a sweater's number is). The caller names the bands; the library has none o
    `Image.resize((128, 32), Image.BICUBIC)`: an antialiased bicubic filter in two passes, one along each axis,
    each rounding its result to eight bits. Pillow 13 runs the vertical pass first when the height shrinks by
    more than twice what the width shrinks by, `(height - 32) > 0 and (height - 32) > 2 * (width - 128)`, and
-   the horizontal pass first otherwise. A band is narrower than 128 pixels and higher than 32 nearly always,
-   so nearly every band takes the vertical pass first.
+   the horizontal pass first otherwise. A band is mostly narrower than 128 pixels and higher than 32: of the
+   40,188 bands of one recorded game, 38,005 took the vertical pass first.
 3. **The scaling.** Each byte becomes `byte / 127.5 - 1` in single precision.
 4. **The recogniser** answers for three positions, each over 95 characters and an end mark.
 5. **The decode.** At each position the likeliest character is taken. A digit followed by the end mark is a
@@ -42,12 +42,13 @@ A read also keeps the two largest raw values of the first two positions, and say
 answer held a value that is not a finite number. Such an answer is no read, and it is a fault of the model or
 its runtime, not a picture without a number.
 
-**Why the pass order is written out.** Each pass rounds, so the two orders give other bytes. On the bands of
-one recorded game the order that every Pillow before 13 ran, and that the live jersey analytics' own kernel
-runs (`SemanticGpu.cu`), gives other bytes for 94 % of the bands, and at a confidence floor of 0.65 between
-two and three reads in a hundred appear or disappear. Neither order reads better. The thresholds a solver is
-tuned with belong to one order, and the reader's is Pillow 13's because the measurements behind shift
-detection were made with it. The live analytics keep their kernel; the two are not interchangeable.
+**Why the pass order is written out.** Each pass rounds, so the two orders give other bytes. The other order
+is the horizontal pass first, always: Pillow 10.2.0 runs it, and so does the live jersey analytics' own kernel
+(`SemanticGpu.cu`). On the bands of that game it gives other bytes for 37,858 of the 40,188, and at a
+confidence floor of 0.65 between two and three reads in a hundred appear or disappear. Neither order reads
+better. The thresholds a solver is tuned with belong to one order, and the reader's is Pillow 13's because the
+measurements behind shift detection were made with it. The live analytics keep their kernel; the two are not
+interchangeable.
 
 **No fused multiply-add.** The band's edges and the filter's coefficients are computed as separate IEEE
 operations (`-ffp-contract=off` on the library). A compiler that fuses a product into the sum after it keeps
@@ -58,9 +59,11 @@ the Jetson and on ARM64 the option is what keeps the bytes the same.
 ### The model, and its licence
 
 The recogniser is PARSeq, a scene text recogniser, with the weights its authors published
-(`parseq-bb5792a6.pt` of release v1.0.0 of https://github.com/baudm/parseq). Nothing was trained: it has
-never seen a hockey sweater, and it hardly ever invents a number where there is none, which is why it is
-used. The weights are converted, unchanged, into one ONNX file of 95.7 MB:
+(`parseq-bb5792a6.pt` of release v1.0.0 of https://github.com/baudm/parseq). Nothing was trained for this: the
+weights were made from pictures of text in scenes. It seldom reads a number that is not there, which is why
+it is used: over 20,094 looks at tracked players it gave, with a confidence of 0.8 or more, 169 numbers that
+are on neither team's roster, where the hockey reader of the player-model catalog gave 1,485. The weights are
+converted, unchanged, into one ONNX file of 95.7 MB:
 
 | | |
 | --- | --- |
@@ -92,38 +95,48 @@ failed.
 
 `HSTREAM_SHIFT_READER_ONNX=/path/to/file.onnx` makes the reader load that file instead, for a host without a
 network or for trying another export. Nothing compares that file's hash with anything: the reader hashes
-whatever file it loads and returns the SHA-256 to its caller, so that what was read can always be traced to
-the file that read it. A file whose tensors are not the two above is refused when it is opened.
+whatever file it loads and returns the SHA-256 to its caller, so that what was read can be traced to the file
+that read it. A file whose tensors are not the two above is refused when it is opened.
 
 ### What it costs
 
 The reader runs on the CPU, on every host, through ONNX Runtime. That is on purpose: the CPU provider is the
 one every build has, so a read means the same on an NVIDIA desktop, an AMD desktop and in a browser's job.
-Nothing uses a GPU, so it runs beside a GPU job.
+The reader uses no GPU, so it runs beside a GPU job.
 
 Its caller names two numbers, and the library has no default for either:
 
 - **threads**: how many threads the recogniser computes with. The reader has exactly that many, whatever CPUs
   the process may use.
 - **batch**: how many pictures go through the recogniser in one run, from 1 to 64. A picture's answer does not
-  depend on the batch it is in or on the batch's size; 8 is the fastest that was measured.
+  depend on the batch it is in or on the batch's size.
 
-Measured on a 16-core desktop (two cache domains of eight cores), reading stored bands, with other work on the
-host throughout, so the figures are ranges:
+Measured with the reader itself on a 16-core desktop whose cores are split over two last-level caches of
+eight (32 logical CPUs), reading 1,024 stored bands again and again for eight seconds after a warm-up, the
+resize included. Other work used three to four CPUs of the host throughout, so these are a shared host's
+figures:
 
-| threads | pictures a second, batch 8 |
-| --- | --- |
-| 1 | 22 |
-| 2 | 42 |
-| 4 | 78 to 82 |
-| 8, kept on eight cores that share a cache | 136 to 140 |
-| 8, free to move over all 32 logical CPUs | 90 to 95 |
-| 16 | 115 |
+| threads | batch | pictures a second, threads kept to cores of one cache | threads left free |
+| --- | --- | --- | --- |
+| 1 | 8 | 21.8 | |
+| 2 | 8 | 42.4 | |
+| 4 | 8 | 80.8 to 81.0 | 78.2 to 79.0 |
+| 8 | 8 | 141.2 to 142.1 | 87.9 to 91.8 |
+| 16 | 8 | 112.5 (every core, both caches) | 107.1 |
+| 4 | 64 | 72.4 | |
+| 8 | 64 | 122.0 | |
+| 4 | 1 | 59.7 | |
+| 8 | 1 | 79.3 | |
 
-Memory: about 325 MB for the process at batch 8, 620 MB at batch 64. The session loads in a third of a second.
+A whole set of 40,188 bands read at 141 a second on eight threads and at 81 on four. The process held 262 to
+272 MB at a batch of 8 and 572 to 577 MB at a batch of 64.
 
-So where the threads run matters at eight threads on a host whose cores are split over two last-level caches:
-free threads lose a third. `src/libs/shifts/ReaderCpus.*` chooses the CPUs:
+Three things follow. Of the three batches tried, 8 is the fastest. Eight threads left free lose more than a
+third, because the scheduler does not keep them on cores that share a cache; four threads lose two or three in
+a hundred. And sixteen threads are slower than eight kept together: past one cache's cores, more threads read
+less.
+
+`src/libs/shifts/ReaderCpus.*` chooses the CPUs for a number of threads:
 
 - as many cores as threads out of one last-level cache domain, one logical CPU of each, and of the domains
   that hold that many cores the last one;
@@ -138,9 +151,18 @@ changes where a thread may run. Two things to know. The thread that asks for a r
 it has to be kept to the same CPUs. And two readers on one host choose the same CPUs: a second scan beside the
 first should be given the other half by hand, or left free.
 
-Results across thread counts: the recogniser's raw values differ in their last digits between four and eight
-threads (by less than 0.00001), and no text differs. Two hosts with different thread counts give the same
-reads and not the same bits.
+On the Jetson (twelve cores in three caches of four, no second threads) the same reads ran at 17 a second on
+four threads and 32 on eight, kept together or free alike, in 270 MB. Those two figures were taken with the
+board's clocks left to its governor and are a first look, not a measurement.
+
+**The same reads everywhere.** The reader was held to the Python run its thresholds come from, on the 40,188
+bands of one recorded game: cut and resized by the reader, each band is byte for byte the input that run was
+given, and at the same thread count every text, every confidence and both kept values are the same to the bit.
+Between four and eight threads the recogniser's raw values differ in their last digits, the confidences by
+less than 0.000001, and no text differs. On the Jetson, whose ONNX Runtime is 1.32.0 where a desktop's is
+1.30.0, the first 4,096 of those bands gave the same 4,096 texts, with confidences within 0.00001. So two
+hosts give the same reads, and not always the same bits: reads are compared as texts, and confidences to
+within 0.0001.
 
 ### Tests, and making their tables again
 

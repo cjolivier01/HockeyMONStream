@@ -24,7 +24,7 @@ struct ResizeCase {
   int height;
   // Whether Pillow 13 runs the vertical pass first for this size.
   int vertical_first;
-  // FNV-1a over the 128 x 32 picture Pillow 13 makes, and over the one a Pillow before 13 makes.
+  // FNV-1a over the 128 x 32 picture Pillow 13 makes, and over the one the horizontal pass first makes.
   uint64_t pillow_13;
   uint64_t horizontal_first;
   // The first bytes of Pillow 13's picture, in hex.

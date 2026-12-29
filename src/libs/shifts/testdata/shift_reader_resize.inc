@@ -12,8 +12,8 @@
 //   Each hash is 64-bit FNV-1a over the 12,288 output bytes, rows top to bottom, R G B per pixel.
 //   pillow_13 is Image.resize((128, 32), Image.BICUBIC) of Pillow 13: the vertical pass first when
 //   (height - 32) > 0 and (height - 32) > 2 * (width - 128), which vertical_first says, else the
-//   horizontal pass first. horizontal_first is the same call in a Pillow before 13, which always ran
-//   the horizontal pass first. The two are equal where vertical_first is 0 or a pass is left out.
+//   horizontal pass first. horizontal_first is the same call in Pillow 10.2.0, which runs the
+//   horizontal pass first always. The two are equal where vertical_first is 0 or a pass is left out.
 //   prefix is the first 12 bytes of the pillow_13 output, in hex.
 // SHIFT_READER_RESIZE_TAPS(out, first, last, step, hash)
 //   One FNV-1a hash over the coefficients of the input sizes first, first + step, .. up to last for

@@ -134,7 +134,35 @@
       "any_logit_largest_difference": 0.00021839141845703125
     },
     "batch_size": "logits are bit-identical at batches of 1, 8 and 64",
-    "threads": "logits differ in their last bits between 4 and 8 threads; no text differs"
+    "threads": "logits differ in their last bits between 4 and 8 threads; no text differs",
+    "reader": {
+      "what": "The reader itself (src/libs/shifts/NumberReader.cpp through hm::onnx::Session) on the stitched archive's inputs of the same game, each cut again from its stored picture with the two crop rules and resized by the library, against the ONNX Runtime 1.30.0 run above.",
+      "inputs": 40188,
+      "resized_bytes_equal_to_the_inputs_pillow_13_made": 40188,
+      "vertical_pass_first": 38005,
+      "other_bytes_with_the_horizontal_pass_first": 37858,
+      "same_thread_count": {
+        "threads": [
+          4,
+          8
+        ],
+        "strings_equal": 40188,
+        "confidences_equal_to_the_bit": 40188,
+        "kept_logits_equal_to_the_bit": 40188
+      },
+      "four_threads_against_eight": {
+        "strings_equal": 40188,
+        "reads_at_floor_differ": 0,
+        "confidence_largest_difference": 8.94e-07
+      },
+      "onnxruntime_1_32_0_on_aarch64": {
+        "what": "the Jetson's runtime at 4 threads, on the first 4,096 of those inputs, against ONNX Runtime 1.30.0 on x86-64 at 4 threads",
+        "inputs": 4096,
+        "strings_equal": 4096,
+        "reads_at_floor_differ": 0,
+        "confidence_largest_difference": 6.45e-06
+      }
+    }
   },
   "licences": {
     "code": {

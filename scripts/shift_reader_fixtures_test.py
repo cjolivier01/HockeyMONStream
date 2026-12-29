@@ -2,9 +2,9 @@
 """Hold the four tables under src/libs/shifts/testdata to the script that makes them.
 
 Each table has to be, byte for byte, what shift_reader_fixtures.py writes today. What the script cannot make
-again in a test comes from the table itself and nothing else does: the two Pillow versions and the runtime
-its head names, and what the released model read. Where a Pillow is installed, the column of the resize
-table that such a Pillow makes is held to Pillow itself.
+again in a test is taken from the table itself: the two Pillow versions and the runtime its head names, and
+what the released model read. Where a Pillow is installed, the column of the resize table that such a Pillow
+makes is held to Pillow itself.
 """
 import re
 import unittest

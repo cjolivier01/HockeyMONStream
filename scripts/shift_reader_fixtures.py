@@ -6,8 +6,8 @@ to 128 x 32 as Pillow 13 does, scales it, runs a text recogniser and decodes its
 arithmetic written out in Python, which is the reference, and the makers of the tables:
 
   shift_reader_resize.inc   pictures made from a formula and the hash of what Pillow made of each, in the
-                            pass order of Pillow 13 and in the order every Pillow before it had; hashes of
-                            the coefficients; the hash of the 256 scaled values
+                            pass order of Pillow 13 and with the horizontal pass first, as Pillow 10.2.0
+                            runs it; hashes of the coefficients; the hash of the 256 scaled values
   shift_reader_decode.inc   made-up answers of the recogniser and what the decode makes of them
   shift_reader_smoke.inc    numbers drawn in a block font and what the released model reads in them
   shift_reader_stand_in.inc graphs of three nodes with the recogniser's tensors, or nearly: what a test opens
@@ -17,7 +17,8 @@ No table holds a picture: a picture is a formula's, and the table holds its hash
 
 What it needs
   Python 3 and NumPy for everything.
-  resize-run: Pillow. It is run twice, under Pillow 13 or later and under a Pillow before 13.
+  resize-run: Pillow. It is run twice, under Pillow 13 or later and under a Pillow before 13; a run stops
+              where its Pillow's bytes are not those of the order written out here for it.
   smoke: onnxruntime and the model file (docs/shift-number-reader.json says which).
   decode and stand-in need neither, and no NumPy.
 
@@ -134,8 +135,8 @@ def vertical_first(in_w, in_h):
 def resize(image, order=ORDER_PILLOW):
     """uint8 [H, W, 3] to uint8 [32, 128, 3]. A pass whose axis already has its size is left out.
 
-    ORDER_PILLOW is Pillow 13's order, ORDER_HORIZONTAL the horizontal pass first always, which every
-    Pillow before 13 ran. Each pass rounds to eight bits, so the two give other bytes."""
+    ORDER_PILLOW is Pillow 13's order, ORDER_HORIZONTAL the horizontal pass first always, which Pillow
+    10.2.0 runs. Each pass rounds to eight bits, so the two give other bytes."""
     import numpy as np
     image = np.ascontiguousarray(image, np.uint8)
     h, w, _ = image.shape
@@ -318,8 +319,8 @@ def resize_table(new, old):
         "//   Each hash is 64-bit FNV-1a over the 12,288 output bytes, rows top to bottom, R G B per pixel.",
         "//   pillow_13 is Image.resize((128, 32), Image.BICUBIC) of Pillow 13: the vertical pass first when",
         "//   (height - 32) > 0 and (height - 32) > 2 * (width - 128), which vertical_first says, else the",
-        "//   horizontal pass first. horizontal_first is the same call in a Pillow before 13, which always ran",
-        "//   the horizontal pass first. The two are equal where vertical_first is 0 or a pass is left out.",
+        f"//   horizontal pass first. horizontal_first is the same call in Pillow {old['pillow']}, which runs the",
+        "//   horizontal pass first always. The two are equal where vertical_first is 0 or a pass is left out.",
         f"//   prefix is the first {PREFIX} bytes of the pillow_13 output, in hex.",
         "// SHIFT_READER_RESIZE_TAPS(out, first, last, step, hash)",
         "//   One FNV-1a hash over the coefficients of the input sizes first, first + step, .. up to last for",

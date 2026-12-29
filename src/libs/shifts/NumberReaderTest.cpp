@@ -275,7 +275,7 @@ RgbCrop PassByHand(const RgbCrop& in, bool horizontal, int out_size, int* below,
   return out;
 }
 
-// The order every Pillow before 13 ran, made of the reader's own two passes.
+// The other order, the horizontal pass first whatever the size, made of the reader's own two passes.
 RgbCrop HorizontalFirst(const RgbCrop& picture) {
   RgbCrop current = picture;
   if (current.width != kReaderWidth)
@@ -736,8 +736,8 @@ void Session() {
   const auto none = reader.Read({});
   Check(none.ok() && none->empty(), "no picture gives no read");
 
-  // Every answer the stand-in can spell: one digit, a leading zero, a letter, an end at once, and values
-  // that tie.
+  // What the stand-in is made to spell here: one digit, a leading zero, a letter, an end at once, three
+  // digits, and values that tie.
   const std::vector<RgbCrop> spelled = {
       Spelled(8, 0, 50, 255, 0), // 7
       Spelled(1, 8, 0, 255, 0), // 07
