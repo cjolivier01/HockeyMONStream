@@ -217,6 +217,14 @@ inline constexpr OpenSetting kOpenPlaybackSettings[] = {
     // refused on a line until the unit that plays it.
     {"hstream_ui.job.capture_telemetry",
      "the job's telemetry choice, which the exporter and the desktop put on every line: no calibration reads it"},
+    // Unit 28, whose capture plays it (amd_preview_capture_one_test): asked so, the stitcher says on each
+    // frame which two camera frames it is of, and a preview's capture names them in its receipt. The AMD
+    // launcher asks its stitcher itself; an NVIDIA launch names the property on its line, and a launch of
+    // the one application does as that one does. The stitcher reads it as it plays, and no calibration's
+    // identity holds it. Every other private property of the stitcher stays refused on a line.
+    {"pipeline.hmstitcher.private-properties.emit-frame-pair-meta",
+     "whether the stitcher says each frame's two camera frames, which a capture's receipt names: no calibration "
+     "reads it"},
 };
 
 // Whether a playback line's options and overlay may name the setting at `path`, a dotted path as the

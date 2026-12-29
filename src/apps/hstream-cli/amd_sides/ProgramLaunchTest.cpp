@@ -1438,7 +1438,8 @@ int main(int argc, char** argv) {
         {"pipeline.hmstitcher.private-properties.stitch_rotate_degrees", "0"},
         {"pipeline.hmstitcher.gpu-id", "1"},
         {"pipeline.hmstitcher.num-output-buffers", "2"},
-        {"hstream_ui.job.capture_telemetry", "false"}};
+        {"hstream_ui.job.capture_telemetry", "false"},
+        {"pipeline.hmstitcher.private-properties.emit-frame-pair-meta", "1"}};
     std::set<std::string> opened;
     for (const amd::OpenSetting& open : amd::kOpenPlaybackSettings) {
       const std::string key = open.key;
@@ -1484,6 +1485,27 @@ int main(int argc, char** argv) {
     Write(emptied, YAML::Load("hstream_ui: {job: {capture_telemetry: false}}\n"));
     Expect(!named_of({}, emptied), "an overlay that names the telemetry choice alone: " + Said(named_of({}, emptied)));
     Expect(!amd::PlaybackMayName("hstream_ui.job"), "a line may not name `hstream_ui.job` whole");
+    // The stitcher's word for each frame's two camera frames is the one private property of the stitcher a
+    // line may name (unit 28): with either value, beside another option, and beside another private property,
+    // which is then the one named. The private properties whole, and every other one, stay refused.
+    const std::string pair = "pipeline.hmstitcher.private-properties.emit-frame-pair-meta";
+    Expect(!named_of({pair + "=0"}), "the frames' pairs, not asked for");
+    Expect(!named_of({pair + "=1", "stitching.blend_mode=gpu-hard-seam"}), "the frames' pairs beside the blend");
+    for (const char* other : {"high-bit-depth=0", "calibration-frame-count=3", "emit-frame-pair=1", "show=1"}) {
+      const std::string key = std::string("pipeline.hmstitcher.private-properties.") + other;
+      const std::string name = key.substr(0, key.find('='));
+      Expect(named_of({key}) == naming(name), "another private property of the stitcher: " + Said(named_of({key})));
+      Expect(named_of({pair + "=1", key}) == naming(name), "nor beside the frames' pairs: " + name);
+    }
+    Write(emptied, YAML::Load("pipeline: {hmstitcher: {private-properties: {}}}\n"));
+    Expect(
+        named_of({}, emptied) == naming("pipeline.hmstitcher.private-properties"),
+        "an overlay that names the stitcher's private properties whole");
+    Write(emptied, YAML::Load("pipeline: {hmstitcher: {private-properties: {emit-frame-pair-meta: 1}}}\n"));
+    Expect(!named_of({}, emptied), "an overlay that names the frames' pairs alone: " + Said(named_of({}, emptied)));
+    Expect(
+        !amd::PlaybackMayName("pipeline.hmstitcher.private-properties"),
+        "a line may not name the stitcher's private properties whole");
     Expect(!amd::PlaybackMayName("hstream_ui"), "nor `hstream_ui`");
     // The settings the calibration is made from, as the header lists them, are each refused whole.
     for (const char* setting : amd::kCalibrationSettings)

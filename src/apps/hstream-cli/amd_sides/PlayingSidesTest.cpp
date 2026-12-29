@@ -2059,8 +2059,16 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
            "--options=stitching.use_cuda_pano_n=true",
            "--options=stitching.canvas_renderer=hugin",
            "--options=pipeline.hmstitcher.num-output-buffers=2",
-           "--options=pipeline.hmstitcher.gpu-id=0"}),
+           "--options=pipeline.hmstitcher.gpu-id=0",
+           "--options=pipeline.hmstitcher.private-properties.emit-frame-pair-meta=1"}),
       "the settings a playback reads");
+  // Of the stitcher's private properties a line may name that one alone (unit 28).
+  refused_for(
+      with(
+          {"--options=pipeline.hmstitcher.private-properties.emit-frame-pair-meta=1",
+           "--options=pipeline.hmstitcher.private-properties.blend-mode=alpha"}),
+      naming("pipeline.hmstitcher.private-properties.blend-mode"),
+      "a stitched playback that names another private property of the stitcher");
   // The job's telemetry choice (unit 26): the exporter and the desktop put it on every line they write, and
   // it is open on a playback's line. The saved job's other keys are the desktop's and stay refused.
   opened(
@@ -2128,6 +2136,15 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
       refused_for(program_with(std::string("--options=") + option), naming(key), "Program that names " + key);
     }
     opened(program_with("--options=stitching.blend_mode=alpha"), "Program that names the stitcher's blend");
+    // The stitcher's word for each frame's two camera frames (unit 28), which a preview's capture names in
+    // its receipt: open on Program's line, as on the stitched playback's.
+    opened(
+        program_with("--options=pipeline.hmstitcher.private-properties.emit-frame-pair-meta=1"),
+        "Program that asks the stitcher for each frame's camera pair");
+    refused_for(
+        program_with("--options=pipeline.hmstitcher.private-properties.high-bit-depth=0"),
+        naming("pipeline.hmstitcher.private-properties.high-bit-depth"),
+        "Program that names another private property of the stitcher");
     // The mask's frame time: another than the saved mask's is the launcher's calibration first, as before;
     // the mask's own, named, is a setting of the calibration's named.
     refused_for(
