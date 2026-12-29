@@ -491,6 +491,18 @@ void Sidecars() {
   expect(ValidateVideoSidecar(least).ok(), "A video of a millisecond: " + Said(ValidateVideoSidecar(least)));
   least.ranges = {{86'399'999, 86'400'000, 0}};
   expect(ValidateVideoSidecar(least).ok(), "The last millisecond of a day: " + Said(ValidateVideoSidecar(least)));
+  // A stay that begins with the game, and a title of 255 bytes in letters of two.
+  least.ranges = {{0, 1, 0}};
+  std::string accented;
+  for (int i = 0; i < 127; ++i)
+    accented += "\xC3\xA9";
+  least.clips = {{1, "shift:home:17:0", 0, 0, 1, 0, 0, accented + "x"}};
+  expect(ValidateVideoSidecar(least).ok(), "A stay from the game's start: " + Said(ValidateVideoSidecar(least)));
+  least.clips[0].title = accented + "\xC3\xA9";
+  same(
+      std::string(ValidateVideoSidecar(least).message()),
+      "clips[0].title must be a line of at most 255 bytes",
+      "a title of 128 letters in 256 bytes");
   edge.clips.clear();
   expect(ValidateVideoSidecar(edge).ok(), "A sidecar may hold no clip");
 
@@ -556,16 +568,22 @@ void Sidecars() {
           too_large.status().message() ==
               "the sidecar is larger than a shift video's sidecar may be (1048576 bytes at most)",
       "A sidecar of more than a megabyte: " + Said(too_large.status()));
-  std::string missing = *text;
-  missing.replace(missing.find("\"form\" : \"copy\","), 16, "");
-  expect(
-      Holds(ParseVideoSidecar(missing).status(), absl::StatusCode::kInvalidArgument, "form is missing"),
-      "A member that is missing: " + Said(ParseVideoSidecar(missing).status()));
-  std::string one_stay = *text;
-  one_stay.replace(one_stay.find("        812500,\n"), 16, "");
-  expect(
-      Holds(ParseVideoSidecar(one_stay).status(), absl::StatusCode::kInvalidArgument, "clips[0].stay_ms"),
-      "A stay of one number: " + Said(ParseVideoSidecar(one_stay).status()));
+  // A member that is missing is named by its place in the document.
+  const auto without = [&](const std::string& member) {
+    std::string less = *text;
+    less.replace(less.find(member), member.size(), "");
+    return refusal(less);
+  };
+  same(without("\"form\" : \"copy\","), "form is missing", "a member of the document");
+  same(without("\"size\" : 16000000000,"), "archive.size is missing", "a member of the archive");
+  same(without("\"name\" : \"shifts-3.json\","), "list.name is missing", "a member of the list");
+  same(without("\"start_ms\" : 900000,"), "ranges[1].start_ms is missing", "a member of a range");
+  same(without("\"shift\" : 4,"), "clips[0].shift is missing", "a member of a clip");
+  same(without("        812500,\n"), "clips[0].stay_ms must be the stay's start and its end", "a stay of one number");
+  same(
+      Said(ParseVideoSidecar("{").status()).substr(0, 24),
+      "DATA_LOSS: is not JSON: ",
+      "what is said of what is not JSON");
   same(
       refusal(std::string(kMaximumVideoSidecarBytes + 1, ' ')),
       "is larger than a shift video's sidecar (1048576 bytes at most)",

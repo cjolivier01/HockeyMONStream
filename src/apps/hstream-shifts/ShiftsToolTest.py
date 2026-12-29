@@ -2160,6 +2160,32 @@ def video_stops(games, maker):
     os.close(admission)
     assert games.run("video", game, "--player", "home:4").returncode == DONE
 
+    # The list changes while the command waits for the lock: under the lock it finds that its plan is of
+    # another list, reads the documents again and cuts what they say now.
+    game = video_game(games, maker)
+    state = game / "_hockeymon"
+    other = video_game(games, maker, table="side,number,start,end\nhome,17,30,40\n")
+    changed = (other / "_hockeymon" / "shifts" / "imported-first.json").read_bytes()
+    lock = os.open(state / "shifts" / ".lock", os.O_RDWR)
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    waiting = games.start("video", game, "--player", "home:17", "--include-uncertain")
+    time.sleep(1.5)
+    assert waiting.poll() is None, "the command waits for the shift lock"
+    (state / "shifts" / "imported-first.json").write_bytes(changed)
+    fcntl.flock(lock, fcntl.LOCK_UN)
+    os.close(lock)
+    out, errors = waiting.communicate(timeout=60)
+    again = game / "shifts" / video_name(17)
+    assert waiting.returncode == DONE, (waiting.returncode, out, errors)
+    assert errors.replace(waiting_line, "") == (
+        "hstream-shifts video: the game's shift documents changed: reading them again\n"), errors
+    assert said_and_progress(out)[0] == (
+        INTRODUCED + "home:17: 3 of 3 shifts\n" + INTRODUCED + "home:17: 1 of 1 shift\n"
+        f"home:17: wrote {again}: 00:00:18.000 of video in 1 range, {again.stat().st_size} bytes{EARLY}\n"), out
+    sidecar = json.loads((again.parent / (again.name + ".hstream-shift-video.json")).read_text())
+    assert sidecar["list"]["sha256"] == hashlib.sha256(changed).hexdigest(), sidecar["list"]
+    assert sidecar["ranges"] == [{"start_ms": 327000, "end_ms": 345000, "at_ms": 0}], sidecar["ranges"]
+
 
 def video_configuration(games, maker):
     """Every value `video` uses is the baseline's: a key that is missing or malformed is refused by its name."""
