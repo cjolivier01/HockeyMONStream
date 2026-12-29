@@ -4182,11 +4182,16 @@ See `docs/look-ahead-camera.md`.
 `hstream-shifts` uses no GPU and is the same program in a ROCm build. No
 package is made for ROCm, so `make perf-rocm` builds it and an AMD host runs
 `bazel-bin/src/apps/hstream-shifts/hstream-shifts` of that build. One thing
-differs for an archive an AMD run wrote: its key pictures are
-`runtime.amd.output.keyframe_interval` apart, 60 frames in the baseline, so a
-range cut from it begins up to a second before the wanted start, where a
-range of an NVIDIA run's HEVC archive begins up to half a second before it.
-See `docs/shift-videos.md`.
+differs for an archive an AMD run wrote. A range begins on an IDR picture.
+The AMD encoder (`vah265enc`) makes every key picture one: set as a run sets
+it (`b-frames=0`, `key-int-max` from `runtime.amd.output.keyframe_interval`,
+60 frames in the baseline) on a Radeon 780M it wrote an IDR picture every 60
+frames and a parameter set that holds no picture back. So a range cut from
+such an archive begins up to a second before the wanted start. An NVIDIA
+run's HEVC archive has an IDR picture every 256 frames and other key pictures
+between them, so a range of it begins up to 4.3 s early. The encoder was
+measured by itself: no archive of an AMD run was at hand. See
+`docs/shift-videos.md`.
 
 ### Scoreboard selection on AMD
 

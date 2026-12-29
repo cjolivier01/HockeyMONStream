@@ -215,6 +215,101 @@ uint64_t Number(const std::string& bytes) {
   return value;
 }
 
+// The bits of a parameter set's payload. A unit holds a byte of 3 after two bytes of zero wherever
+// its payload would otherwise look like the start of a unit; those bytes are no payload.
+class Bits {
+ public:
+  explicit Bits(View payload) {
+    int zeros = 0;
+    for (size_t at = 0; at < payload.size(); ++at) {
+      const uint32_t byte = payload.u8(at);
+      if (zeros >= 2 && byte == 3) {
+        zeros = 0;
+        continue;
+      }
+      zeros = byte == 0 ? zeros + 1 : 0;
+      bytes_.push_back(static_cast<unsigned char>(byte));
+    }
+  }
+  // The next bits as a number: of more than 32 bits, which Skip passes over, the last 32.
+  uint32_t Take(int count) {
+    uint32_t value = 0;
+    for (; count > 0; --count, ++at_) {
+      if (at_ / 8 >= bytes_.size())
+        throw BadBox{"holds a sequence parameter set that ends early"};
+      // A checked read: what these bytes hold comes from a file.
+      value = (value << 1) | ((bytes_.at(at_ / 8) >> (7 - at_ % 8)) & 1u);
+    }
+    return value;
+  }
+  void Skip(int count) {
+    Take(count);
+  }
+  // A number in the code that writes small ones short: as many zero bits as the number plus one has
+  // bits after its first, then the number plus one.
+  uint32_t Counted() {
+    int zeros = 0;
+    while (Take(1) == 0)
+      if (++zeros > 31)
+        throw BadBox{"holds a sequence parameter set with a number the splice does not read"};
+    return (uint32_t{1} << zeros) - 1 + Take(zeros);
+  }
+
+ private:
+  std::vector<unsigned char> bytes_;
+  size_t at_ = 0;
+};
+
+// The reorder depth an HEVC sequence parameter set states: the most of its sps_max_num_reorder_pics.
+// `unit` is the whole NAL unit. A set of another layer than the first says nothing of the stream a
+// player decodes, and is laid out otherwise.
+uint32_t ReorderDepth(View unit) {
+  if (((unit.u16(0) >> 3) & 0x3f) != 0)
+    return 0;
+  Bits bits(unit.from(2));
+  bits.Skip(4); // sps_video_parameter_set_id
+  const uint32_t highest = bits.Take(3); // sps_max_sub_layers_minus1: the highest sub-layer's number
+  bits.Skip(1); // sps_temporal_id_nesting_flag
+  // The profile, tier and level: 88 bits of profile and tier and 8 of level for the stream as a
+  // whole, then for each sub-layer two flags that say which of the two it states for itself.
+  constexpr int kProfileBits = 88, kLevelBits = 8;
+  bits.Skip(kProfileBits + kLevelBits);
+  bool states_profile[8] = {}, states_level[8] = {};
+  for (uint32_t layer = 0; layer < highest; ++layer) {
+    states_profile[layer] = bits.Take(1) != 0;
+    states_level[layer] = bits.Take(1) != 0;
+  }
+  // With sub-layers the flags are filled up to eight pairs.
+  if (highest > 0)
+    bits.Skip(2 * static_cast<int>(8 - highest));
+  for (uint32_t layer = 0; layer < highest; ++layer) {
+    if (states_profile[layer])
+      bits.Skip(kProfileBits);
+    if (states_level[layer])
+      bits.Skip(kLevelBits);
+  }
+  bits.Counted(); // sps_seq_parameter_set_id
+  if (bits.Counted() == 3) // chroma_format_idc
+    bits.Skip(1); // separate_colour_plane_flag
+  bits.Counted(); // pic_width_in_luma_samples
+  bits.Counted(); // pic_height_in_luma_samples
+  if (bits.Take(1) != 0) // conformance_window_flag
+    for (int side = 0; side < 4; ++side)
+      bits.Counted();
+  bits.Counted(); // bit_depth_luma_minus8
+  bits.Counted(); // bit_depth_chroma_minus8
+  bits.Counted(); // log2_max_pic_order_cnt_lsb_minus4
+  // The buffering of each sub-layer, or of the highest alone, which then holds for all.
+  const bool each = bits.Take(1) != 0; // sps_sub_layer_ordering_info_present_flag
+  uint32_t depth = 0;
+  for (uint32_t layer = each ? 0 : highest; layer <= highest; ++layer) {
+    bits.Counted(); // sps_max_dec_pic_buffering_minus1
+    depth = std::max(depth, bits.Counted()); // sps_max_num_reorder_pics
+    bits.Counted(); // sps_max_latency_increase_plus1
+  }
+  return depth;
+}
+
 // The source, open for reading.
 class File {
  public:
@@ -504,8 +599,12 @@ void ReadVideoDescription(const Track& track, const std::string& name, Mp4Index*
     for (uint32_t arrays = record.u8(22); arrays > 0; --arrays) {
       const uint32_t type = record.u8(at) & 0x3f, units = record.u16(at + 1);
       at += 3;
-      for (uint32_t i = 0; i < units; ++i)
-        at += 2 + record.u16(at);
+      for (uint32_t i = 0; i < units; ++i) {
+        const uint32_t length = record.u16(at);
+        if (type == 33)
+          index->reorder_depth = std::max(index->reorder_depth, ReorderDepth(record.part(at + 2, length)));
+        at += 2 + length;
+      }
       video_set |= type == 32 && units > 0;
       sequence_set |= type == 33 && units > 0;
       picture_set |= type == 34 && units > 0;
@@ -518,15 +617,15 @@ void ReadVideoDescription(const Track& track, const std::string& name, Mp4Index*
     Refuse(name + " has video whose parameter sets are not in its sample description");
 }
 
-// A splice cuts after any picture, so presentation order has to be decode order.
+// The plan places pictures by their times, so the track's times have to rise with its samples. (What
+// the stream does beyond what the times say is `reorder_depth`.)
 void CheckOrder(const Mp4Index& index, const std::string& name) {
   const Mp4SampleTable& video = index.video;
   for (size_t sample = 1; sample < video.samples(); ++sample) {
     if (video.presentation(sample) < video.presentation(sample - 1))
       Refuse(
           name +
-          " presents its pictures in another order than it decodes them (B frames): a splice takes a "
-          "stream it can cut after any picture");
+          " presents its pictures in another order than it decodes them (B frames), which the splice does not take");
     if (video.presentation(sample) == video.presentation(sample - 1))
       Refuse(name + " presents two pictures at one time");
   }
@@ -573,6 +672,13 @@ int64_t SyncAtOrBefore(const Mp4SampleTable& table, int64_t sample) {
     return std::max<int64_t>(sample, -1);
   const auto after = std::upper_bound(table.sync.begin(), table.sync.end(), static_cast<uint32_t>(sample));
   return after == table.sync.begin() ? -1 : static_cast<int64_t>(*(after - 1));
+}
+// The first sync sample at or after a sample; the sample count where none is.
+size_t SyncAtOrAfter(const Mp4SampleTable& table, size_t sample) {
+  if (table.every_sample_syncs)
+    return sample;
+  const auto found = std::lower_bound(table.sync.begin(), table.sync.end(), sample);
+  return found == table.sync.end() ? table.samples() : *found;
 }
 // The boundary between two frames nearest a media time, from 0 to the frame count: before the first
 // frame it is 0, after the last one the frame count, and halfway between two the later one.
@@ -1084,9 +1190,14 @@ absl::StatusOr<SplicePlan> PlanMp4Splice(
     if (file.size() != index.file_size)
       throw Failure{absl::AbortedError(file.name() + " changed since its index was read")};
     const bool hevc = index.codec == Mp4Index::Codec::kHevc;
+    // A stream that may reorder is cut in whole groups of pictures: a range that ended after any
+    // other picture could lack one that is decoded after its last and shown before it.
+    const bool whole_groups = index.reorder_depth > 0;
     // H.264 starts a range on an IDR picture alone: a picture after another kind of I picture may
-    // refer to pictures before it. HEVC's other sync pictures are clean places to start.
-    const bool on_idr = !hevc || options.idr_only;
+    // refer to pictures before it. HEVC's other sync pictures are places to start by the codec's
+    // rules, but not for every decoder (SpliceOptions::idr_only); and in a stream that reorders,
+    // pictures decoded after such a picture may be shown before it and need what was cut away.
+    const bool on_idr = !hevc || options.idr_only || whole_groups;
     const auto is_idr = [&](int64_t sample) {
       return IsIdr(FirstSlice(file, index, static_cast<size_t>(sample)), hevc);
     };
@@ -1108,7 +1219,7 @@ absl::StatusOr<SplicePlan> PlanMp4Splice(
         Reject(label + " is empty or reversed");
       const int64_t from = TickAtOrBefore(range.start_ns, video.timescale) + video.timeline_origin;
       const int64_t to = TickAtOrAfter(range.end_ns, video.timescale) + video.timeline_origin;
-      const size_t stop = FirstAtOrAfter(video, to);
+      size_t stop = FirstAtOrAfter(video, to);
       if (stop == 0 || from >= video_end)
         Reject(
             label + " holds no picture: the video runs from " + Clock(video.presentation_ns(0)) + " to " +
@@ -1124,11 +1235,13 @@ absl::StatusOr<SplicePlan> PlanMp4Splice(
             label +
             (on_idr ? " has no IDR picture at or before its start" : " has no key frame at or before its start"));
       const auto first = static_cast<size_t>(start);
+      if (whole_groups)
+        stop = SyncAtOrAfter(video, stop);
       const size_t last = stop - 1;
       SplicePlan::Piece piece;
       piece.video_first = start;
       piece.video_count = static_cast<int64_t>(stop - first);
-      piece.end_of_sequence = hevc && options.end_of_sequence && !EndsSequence(file, index, last);
+      piece.end_of_sequence = hevc && !EndsSequence(file, index, last);
       if (plan.pieces.empty()) {
         if (offset_of(first) < 0)
           Refuse(label + " starts on a picture with a negative composition offset, which an edit cannot state");
@@ -1166,6 +1279,7 @@ absl::StatusOr<SplicePlan> PlanMp4Splice(
     }
     plan.duration_ns = Nanoseconds(video_ticks, video.timescale);
     plan.audio_duration_ns = audio ? Nanoseconds(audio_ticks, audio->timescale) : 0;
+    plan.whole_groups = whole_groups;
     for (size_t number = 0; number < options.chapters.size(); ++number) {
       const SpliceChapter& chapter = options.chapters[number];
       const std::string label = "Chapter " + std::to_string(number + 1);
