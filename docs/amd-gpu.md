@@ -1137,6 +1137,26 @@ when the caps carry other primaries. A downstream consumer of this element
 needs the caps to recover the complete colorimetry; behind the stitcher,
 whose caps name none, it has the colour each frame carries.
 
+A converter with nothing to do to the picture hands each buffer on as it is,
+makes no pool, and is asked for neither a colorimetry nor a pool bound. That
+is a converter with no crop and no flip, whose pass-through is not disabled,
+and whose caps say one picture on both of its sides
+(`hip/PassThroughCaps.h`): equal caps, or caps that leave out
+`interlace-mode`, `block-linear` or both where the converter's own output
+caps name them `progressive` and `false`. The converter writes those two
+fields, the memory type and the device into every output caps. A stage before
+it that fixes its caps with the converter's answer in hand names all four; the
+play tracker, once it knows its size, fixes its caps by itself and names only
+the last two. So the converter that the one application has before its
+Program cropper is handed such caps once the stitcher has sized its canvas and
+said its caps again. Caps that name no memory type or no device are a
+conversion, like everything else, and a crop or a flip that is set on a
+converter while it passes through is validated at its next buffer.
+`pass_through_caps_test` and `pass_through_set_caps_test` hold which caps pass
+through, with no device; `pass_through_test` and `amd_cropper_bin_graph_test`
+hold the element and the application's bins on a Radeon, under
+`make test-amd-video`.
+
 `//src/gst-plugins/gst-dsxvideoconvert/hip:packed_resample_test` loads the
 selected backend's actual module and checks both depths, partial batches,
 metadata, pixels outside the crop and color tags. For all seven `flip-method`
