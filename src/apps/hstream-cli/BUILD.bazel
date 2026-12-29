@@ -3448,6 +3448,31 @@ py_test(
     target_compatible_with = AMD_ONLY,
 )
 
+# The same cases by the one application (`hstream-cli-one`), in its own role: what both programs are held to
+# alike, and for each answer that is the launcher's own, what the application says in its place (the cases'
+# table). The cases that begin from a calibration saved under an owner are given the launcher for that game:
+# the application saves no state for a solve of its own without an owner. One case is not the application's
+# (a game edited while its playback restarts), and is not played here.
+py_test(
+    name = "amd_calibration_cases_one_test",
+    srcs = ["AmdCalibrationCases.py", "AmdOnePassCalibrationTest.py", "AmdProgramLifecycleTest.py"],
+    main = "AmdCalibrationCases.py",
+    imports = ["."],
+    args = [
+        "$(location :hstream-cli-one)",
+        "$(location //scripts:reference_run_user_config.yaml)",
+        "--one",
+        "--launcher=$(location :hstream-cli)",
+    ],
+    data = [":hstream-cli", ":hstream-cli-one", "//scripts:reference_run_user_config.yaml"],
+    env_inherit = ["HOME", "HM_CONFIG_ROOT", "HM_GAME_DIR", "LD_LIBRARY_PATH", "GST_PLUGIN_PATH_1_0",
+                   "HSTREAM_AMD_TEST_GAME_ID", "HSTREAM_AMD_TEST_START_SECONDS", "HSTREAM_AMD_TEST_MODEL_CACHE",
+                   "HSTREAM_AMD_TEST_LOGS", "MIOPEN_CUSTOM_CACHE_DIR"],
+    tags = ["manual", "local", "gpu", "amd-only"],
+    timeout = "long",
+    target_compatible_with = AMD_ONLY,
+)
+
 # Those cases themselves, played against a stand-in program that calibrates and plays as each of the two
 # programs does, and against the same program doing one thing wrong: no GPU, no recording and no backend.
 py_test(

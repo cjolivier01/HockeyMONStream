@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The calibration's cases, for the AMD launcher and for the one application.
 
-    AmdCalibrationCases.py CLI SNAPSHOT [--one] [CASE...]
+    AmdCalibrationCases.py CLI SNAPSHOT [--one --launcher=LAUNCHER] [CASE...]
 
 CLI is the program under test: the AMD launcher (`hstream-cli` of a ROCm build) or, with `--one`, the one
 application (`hstream-cli-one`). SNAPSHOT is the user configuration every launch is given
@@ -12,9 +12,15 @@ case can be played alone: a private recording that holds the two cameras and not
 What both programs are held to alike is written once. Where the answer is the launcher's own, the case names
 what each program says (ANSWERS): those are the differences between the two, and nothing else is.
 
+LAUNCHER is the AMD launcher, for the one application's cases that begin from a calibration saved under an
+owner. The application, as on NVIDIA, saves no state for a solve of its own whose line names no owner and
+whose reference is the recording's beginning, so such a game is made as the games a deployment holds were:
+by the launcher. A case that needs it and is not given it fails by name.
+
 It needs HM_GAME_DIR and HSTREAM_AMD_TEST_GAME_ID for a game whose saved settings list the two cameras'
 recordings (only that list is read), HSTREAM_AMD_TEST_START_SECONDS, Hugin's tools, the rink model, ffmpeg and
-PyYAML. With HSTREAM_AMD_TEST_LOGS, a directory, what each launch printed is kept there, a file a launch.
+PyYAML. With HSTREAM_AMD_TEST_LOGS, a directory, what each launch printed is kept there, a file a launch; with
+HSTREAM_AMD_TEST_KEEP, a directory, each case's game is kept there as far as its saved settings and a listing.
 Without a case's name every case is played, and the test fails at its end with the cases that failed.
 
 amd_calibration_case_test plays every case against a stand-in program (AmdCalibrationStandIn.py): no GPU.
@@ -46,27 +52,61 @@ CASES = ["fresh", "pending", "stale", "missing_file", "mask_only", "retimed", "s
 SOLVE = ["input", "orientation", "features", "matching", "optimizer", "projection", "canvas"]
 MASK = "rink-mask"
 
+# The one application's refusal of a graph that calibrates and goes on playing with Program's stages in it
+# (amd_sides/CalibrationRecord.h, kKeptGraphNotPlayed).
+KEPT_NOT_PLAYED = ("calibrating in the graph that goes on playing: the cropper's converter does not yet take the "
+                   "caps the stitcher announces a second time")
+
 # What each program says where the answer is the launcher's own.
+#   state          when a calibration is saved with a state of its own (`hstream_ui.stitching_calibration`:
+#                  status, owner, the mask's status): `always` for the launcher, which reserves an owner for
+#                  every calibration; `owned` for the application, which as on NVIDIA saves none for a solve
+#                  whose line names no owner and whose reference is the recording's beginning: such a game's
+#                  calibration is its files
 #   stale          a game whose project file is newer than the maps made from it: what the program does
 #                  (`refuses` with a status and words, or `calibrates`)
 #   pending_owner  whether a calibration left pending keeps its owner when a launch finishes it
 #   restart        the records of a calibration's end and of the playback that follows it, in their order: the
 #                  launcher says that its playback starts and that it has restarted; the application says the
 #                  second alone, as NVIDIA's does
+#   interrupted    the status of a launch whose calibration an interrupt stopped: the signal's for the
+#                  launcher, the application's own for the application
+#   mask_only      a game marked as pending from the mask's stage whose mask's file is still there: the
+#                  launcher goes by the saved state and makes the mask again (`masks`); the application goes by
+#                  the files, as on NVIDIA, plays the mask it finds and leaves the saved state as it was
+#                  (`plays`). With the file gone, as a desktop that marked the game leaves it, both make it.
+#   forced_owner   the owner after `--force-reconfigure`: a new one for the launcher (`new`); the application
+#                  stages none for a game that had none (`none`)
+#   kept           a first-frame mask from the recording's beginning: the launcher makes it in passes and
+#                  plays (`plays`); the application calibrates in the graph it then keeps, which is not played
+#                  yet with Program's stages in it: refused before the game is claimed
 #   restart_edit   who holds a game that is edited while its playback restarts: the launcher's own check of
 #                  its four edits (AmdOnePassCalibrationTest.check_db_restart_edit), which holds the launcher's
 #                  records and the words of its three refusals. What the application says of those edits is its
 #                  own lines' to say, and no launch of it has played them: nothing stands here until one has.
 ANSWERS = {
-    "launcher": dict(stale=("refuses", 1, "Program requires compatible saved stitching artifacts"),
+    "launcher": dict(state="always",
+                     stale=("refuses", 1, "Program requires compatible saved stitching artifacts"),
                      pending_owner="kept",
                      restart=[("calibration", "complete"), ("playback-restart", "started"),
                               ("playback-restart", "complete")],
+                     interrupted=128 + signal.SIGINT, mask_only="masks", forced_owner="new", kept=("plays",),
                      restart_edit=check_db_restart_edit),
-    "one": dict(stale=("calibrates",), pending_owner="kept",
+    "one": dict(state="owned", stale=("calibrates",), pending_owner="kept",
                 restart=[("calibration", "complete"), ("playback-restart", "complete")],
+                interrupted=1, mask_only="plays", forced_owner="none", kept=("refuses", 78, KEPT_NOT_PLAYED),
                 restart_edit=None),
 }
+
+# The cases a role does not play, each with why. Named by hand such a case fails with that sentence.
+NOT_PLAYED = {
+    "one": dict(restart_edit="the edits of a game while its playback restarts are the launcher's own check, made "
+                             "with a prompt's variable and a telemetry database: the application's answers to "
+                             "them are not written"),
+}
+
+# The maps a launch that makes the alignment writes: two of them tell a new solve by their times.
+MAPS = ["mapping_0000.tif", "mapping_0001.tif"]
 
 # What a launch says where it is given another owner than the pending calibration's: the stitching library's
 # words, which both programs' reservations end with.
@@ -132,8 +172,8 @@ class Context:
     """What the cases are played with: the program and its role, where the cameras' recordings are, the
     second a launch starts at, where to write, and the user configuration every launch is given."""
 
-    def __init__(self, cli, application, source, start, directory, snapshot, patience=900):
-        self.cli, self.application = cli, application
+    def __init__(self, cli, application, source, start, directory, snapshot, patience=900, launcher=None):
+        self.cli, self.application, self.launcher = cli, application, launcher
         self.role = "one" if application else "launcher"
         self.answers = ANSWERS[self.role]
         self.source, self.start, self.directory = Path(source), start, Path(directory)
@@ -171,9 +211,13 @@ class Case:
 
     def line(self, *extra, start=None, **more):
         """The launcher's own test line: Program into the sink that discards, a quarter of a second, a rink
-        mask of a selected time, on this case's game."""
+        mask of a selected time, on this case's game. That line names the solve's one frame pair by the
+        stitcher's own key, which the launcher reads and the application's configurator writes over, as on
+        NVIDIA; so the pair is named by the setting the application reads as well, and both programs solve
+        from one pair."""
         cache = os.environ.get("HSTREAM_AMD_TEST_MODEL_CACHE")
         named = ["--options=runtime.amd.model_cache.directory=" + cache] if cache else []
+        named.append("--options=stitching.calibration_frame_count=1")
         return launch(self.context.cli, self.game, self.context.start if start is None else start, *named, *extra,
                       **more)
 
@@ -194,8 +238,22 @@ class Case:
     def calibration(self):
         return self.saved()["hstream_ui"]["stitching_calibration"]
 
+    def state_saved(self):
+        """The saved state of the calibration, or nothing for a game that has none."""
+        return (self.saved().get("hstream_ui") or {}).get("stitching_calibration")
+
+    def owner(self):
+        """The saved calibration's owner, or nothing for a game without a saved state."""
+        return (self.state_saved() or {}).get("invalidation_id")
+
     def generation(self):
         return (self.state / "stitching_generation_id").read_bytes()
+
+    def maps(self):
+        """The maps as they stand, by their files' times: a launch that made the alignment again wrote them
+        again. (The identity beside them does not tell that for a solve without an owner: two such solves of
+        one pair of frames have one identity.)"""
+        return tuple((name, (self.state / name).stat().st_mtime_ns) for name in MAPS)
 
     def mark(self, **values):
         """Writes values of the saved calibration's state, each as text, every other byte of the settings as
@@ -205,12 +263,22 @@ class Case:
             text = set_saved_scalar(text, ["hstream_ui", "stitching_calibration", key], value)
         self.config.write_text(text)
 
-    def calibrated(self):
-        """This case's game calibrated by the program under test, with the launcher's own test line: where a
-        case begins from a saved calibration. Returns that launch's text."""
-        run = self.launch(self.line())
+    def calibrated(self, owned=False):
+        """This case's game calibrated with the launcher's own test line: where a case begins from a saved
+        calibration. By the program under test; where the case begins from a calibration saved under an owner
+        (`owned`) and that program saves none for a solve of its own, by the AMD launcher, as the games a
+        deployment holds were. Returns that launch's text."""
+        args, answers = self.line(), self.context.answers
+        if owned and answers["state"] != "always":
+            assert self.context.launcher, (self.name, "this case begins from a calibration saved under an owner, "
+                                           "which this program does not save for a solve of its own: name the "
+                                           "AMD launcher with --launcher=PATH")
+            args, answers = [self.context.launcher] + args[1:], ANSWERS["launcher"]
+        run = self.launch(args)
         self.ended_well(run, "the calibration the case begins from")
-        self.played(run, "the calibration the case begins from")
+        self.played(run, "the calibration the case begins from", answers=answers)
+        if owned:
+            assert self.owner(), (self.name, "the calibration the case begins from has no owner", self.state_saved())
         return text_of(run)
 
     def ended(self, run, code, what):
@@ -228,14 +296,16 @@ class Case:
         assert not re.search(r"^HSTREAM_CALIBRATION stage=\S+ status=failed", text, re.M), (
             self.name, what, "a failed record", text[-4000:])
 
-    def played(self, run, what, tracks=True):
+    def played(self, run, what, tracks=True, answers=None):
         """A launch that calibrated and then played: the records of a calibration's end and of the playback
         that follows, in their order and each once, as the program says them; no pair before the calibration is
-        complete; pairs, as many records as the last one counts; and a calibration that is saved as complete.
-        Returns the pairs."""
+        complete; pairs, as many records as the last one counts; and a calibration that is saved as complete,
+        or, for a program that saves no state for it, not saved as anything else. `answers` is the row of the
+        program that made the launch, where that is not the one under test. Returns the pairs."""
+        answers = answers or self.context.answers
         text = text_of(run)
         records = re.findall(r"^HSTREAM_CALIBRATION stage=(calibration|playback-restart) status=(\S+)", text, re.M)
-        assert records == self.context.answers["restart"], (self.name, what, "the restart's records", records)
+        assert records == answers["restart"], (self.name, what, "the restart's records", records)
         summary = re.search(r"^HSTREAM_AMD_COMPLETE frames=(\d+) track-observations=(\d+)$", text, re.M)
         assert summary, (self.name, what, "the last record", text[-3000:])
         counted, observed = int(summary[1]), int(summary[2])
@@ -246,7 +316,9 @@ class Case:
         assert first > complete, (self.name, what, "a pair was reported before the calibration was complete")
         frames = len(re.findall(r"^HSTREAM_AMD_FRAME ", text, re.M))
         assert frames == counted > 0, (self.name, what, "the pairs", frames, counted)
-        assert self.calibration()["status"] == "complete", (self.name, what, "the saved state", self.calibration())
+        state = self.state_saved()
+        assert state is not None or answers["state"] != "always", (self.name, what, "no saved state")
+        assert state is None or state["status"] == "complete", (self.name, what, "the saved state", state)
         return frames
 
     def stages(self, run):
@@ -277,21 +349,25 @@ def fresh(case):
     frames = case.played(run, "a new game")
     case.solved(run, "a new game")
     saved = case.saved()
-    calibration = saved["hstream_ui"]["stitching_calibration"]
-    assert calibration["rink_mask_status"] == "complete" and calibration["invalidation_id"], (case.name, calibration)
+    state = case.state_saved()
+    if case.context.answers["state"] == "always":
+        assert state["rink_mask_status"] == "complete" and state["invalidation_id"], (case.name, state)
+    else:
+        # A first solve whose line names no owner, from the recording's beginning: no state is saved.
+        assert state is None, (case.name, "a saved state", state)
     frame = saved["rink"]["mask_frame"]
     assert frame["selection"] == "-00:00:01" and len(frame["sources"]) == 2, (case.name, "the mask's frame", frame)
     assert case.generation(), (case.name, "the generation's identity")
     assert not any(path.suffix.lower() == ".mp4" and not path.is_symlink() for path in case.root.rglob("*")), (
         case.name, "an archive was written")
-    return dict(frames=frames, owner=calibration["invalidation_id"])
+    return dict(frames=frames, owner=case.owner())
 
 
 def pending(case):
     """A calibration that was left pending from its first stage, its files still there, as a desktop leaves one
     it has published and not cleaned yet: the launch removes that generation's files and makes it again."""
-    case.calibrated()
-    owner, generation = case.calibration()["invalidation_id"], case.generation()
+    case.calibrated(owned=True)
+    owner, maps = case.owner(), case.maps()
     case.mark(status="pending", rink_mask_status="pending", stale_from="input", artifacts_invalidated="false")
     run = case.launch(case.line())
     case.ended_well(run, "a pending game")
@@ -299,7 +375,7 @@ def pending(case):
     case.solved(run, "a pending game")
     calibration = case.calibration()
     assert calibration["rink_mask_status"] == "complete", (case.name, calibration)
-    assert case.generation() != generation, (case.name, "the maps were not made again")
+    assert case.maps() != maps, (case.name, "the maps were not made again")
     kept = calibration["invalidation_id"] == owner
     assert kept == (case.context.answers["pending_owner"] == "kept"), (
         case.name, "the owner", owner, calibration["invalidation_id"])
@@ -309,7 +385,7 @@ def pending(case):
 def stale(case):
     """A game whose project file is newer than the maps made from it."""
     case.calibrated()
-    named, generation = case.calibration()["invalidation_id"], case.generation()
+    named, maps = case.owner(), case.maps()
     with open(case.state / "hm_project.pto", "ab") as project:
         project.write(b"\n")
     run = case.launch(case.line())
@@ -322,65 +398,93 @@ def stale(case):
         case.ended(run, answer[1], "a stale game")
         assert answer[2] in text, (case.name, "the refusal's words", text[-3000:])
         assert "HSTREAM_AMD_FRAME " not in text and "HSTREAM_AMD_COMPLETE " not in text, (case.name, "a record")
-        assert case.generation() == generation and case.calibration()["invalidation_id"] == named, (
-            case.name, "the calibration was replaced")
+        assert case.maps() == maps and case.owner() == named, (case.name, "the calibration was replaced")
         return dict(frames=0, answer=answer[0])
     # The application: its configurator finds the game stale, and the application calibrates it.
     case.ended_well(run, "a stale game")
     frames = case.played(run, "a stale game")
     case.solved(run, "a stale game")
-    assert case.generation() != generation, (case.name, "the maps were not made again")
+    assert case.maps() != maps, (case.name, "the maps were not made again")
     return dict(frames=frames, answer=answer[0])
 
 
 def missing_file(case):
     """A game whose saved state says complete and whose alignment lacks a file is calibrated again."""
     case.calibrated()
-    generation = case.generation()
+    maps = case.maps()
     (case.state / "seam_file.png").unlink()
     run = case.launch(case.line())
     case.ended_well(run, "a missing file")
     frames = case.played(run, "a missing file")
     case.solved(run, "a missing file")
     assert (case.state / "seam_file.png").exists(), (case.name, "the seam is still missing")
-    assert case.generation() != generation, (case.name, "the maps were not made again")
+    assert case.maps() != maps, (case.name, "the maps were not made again")
     return dict(frames=frames)
 
 
 def mask_only(case):
-    """The desktop keeps a valid alignment when only the rink mask is stale: the mask alone is made."""
-    case.calibrated()
-    owner, generation = case.calibration()["invalidation_id"], case.generation()
-    case.mark(status="pending", rink_mask_status="pending", stale_from="rink-mask", artifacts_invalidated="true")
+    """The desktop keeps a valid alignment when only the rink mask is stale: the mask alone is made. First with
+    the mask's file still there, where the two programs differ; then with it gone, as a desktop that marked
+    the game leaves it, where both make the mask."""
+    case.calibrated(owned=True)
+    owner, maps = case.owner(), case.maps()
+    pending = dict(status="pending", rink_mask_status="pending", stale_from="rink-mask", artifacts_invalidated="true")
+    case.mark(**pending)
+    marked = case.state_saved()
     run = case.launch(case.line())
-    case.ended_well(run, "a pending mask")
-    frames = case.played(run, "a pending mask")
-    case.masked(run, "a pending mask")
+    answer = case.context.answers["mask_only"]
+    if answer == "masks":
+        case.ended_well(run, "a pending mask")
+        frames = case.played(run, "a pending mask")
+        case.masked(run, "a pending mask")
+        calibration = case.calibration()
+        assert calibration["rink_mask_status"] == "complete" and calibration["invalidation_id"] == owner, (
+            case.name, calibration)
+    else:
+        # The application goes by the files: the mask is there and is the launch's, so nothing is made, the
+        # game is played, and its saved state is left as it was marked.
+        case.ended_well(run, "a pending mask whose file is there")
+        text = text_of(run)
+        assert not re.search(r"^HSTREAM_CALIBRATION stage=", text, re.M), (case.name, "a record", text[-3000:])
+        summary = re.search(r"^HSTREAM_AMD_COMPLETE frames=(\d+) track-observations=(\d+)$", text, re.M)
+        assert summary and int(summary[1]) > 0, (case.name, "the game was not played", text[-3000:])
+        frames = int(summary[1])
+        assert case.state_saved() == marked, (case.name, "the saved state was written", case.state_saved())
+    assert case.maps() == maps, (case.name, "the launch replaced the maps")
+    # The mask's file gone: the mask alone is made by both, in the calibration's own owner.
+    case.mark(**pending)
+    (case.state / "rink_mask_0.png").unlink()
+    run = case.launch(case.line())
+    case.ended_well(run, "a pending mask whose file is gone")
+    frames = case.played(run, "a pending mask whose file is gone")
+    case.masked(run, "a pending mask whose file is gone")
     calibration = case.calibration()
     assert calibration["rink_mask_status"] == "complete" and calibration["invalidation_id"] == owner, (
         case.name, calibration)
-    assert case.generation() == generation, (case.name, "the launch replaced the maps")
-    return dict(frames=frames)
+    assert (case.state / "rink_mask_0.png").exists(), (case.name, "the mask is still missing")
+    assert case.maps() == maps, (case.name, "the launch replaced the maps")
+    return dict(frames=frames, answer=answer)
 
 
 def retimed(case):
     """An ordinary Play that changes only the frame the mask is made from keeps the solved alignment."""
     case.calibrated()
-    owner, generation = case.calibration()["invalidation_id"], case.generation()
+    owner, maps = case.owner(), case.maps()
     run = case.launch(case.line("--options=stitching.rink_mask_frame_time=-2"))
     case.ended_well(run, "a mask of another time")
     frames = case.played(run, "a mask of another time")
     case.masked(run, "a mask of another time")
     saved = case.saved()
     assert saved["rink"]["mask_frame"]["selection"] == "-00:00:02", (case.name, saved["rink"]["mask_frame"])
-    assert saved["hstream_ui"]["stitching_calibration"]["invalidation_id"] == owner, (case.name, "the owner")
-    assert case.generation() == generation, (case.name, "the launch replaced the maps")
+    assert case.owner() == owner, (case.name, "the owner", owner, case.owner())
+    assert case.maps() == maps, (case.name, "the launch replaced the maps")
     return dict(frames=frames)
 
 
 def stopped_at_first_record(case, by_owner):
     """A calibration that is stopped has not failed: no failed record, which a desktop would show as a
-    failure, and the signal's status, or 1 where the stop was the owner's and no signal came."""
+    failure. An interrupt ends the launcher with the signal's status and the application with its own; a stop
+    of the owner's, where no signal came, ends both with 1."""
     def stop(process):
         if by_owner:
             request_owner_stop(case.game)
@@ -390,7 +494,7 @@ def stopped_at_first_record(case, by_owner):
     run = case.launch(case.line(), [("HSTREAM_CALIBRATION stage=", stop)])
     text = text_of(run)
     assert "HSTREAM_CALIBRATION stage=" in text, (case.name, "the launch ended before a record", text[-4000:])
-    case.ended(run, 1 if by_owner else 128 + signal.SIGINT, "a stopped calibration")
+    case.ended(run, 1 if by_owner else case.context.answers["interrupted"], "a stopped calibration")
     assert not re.search(r"^HSTREAM_CALIBRATION stage=\S+ status=failed", text, re.M), (
         case.name, "a failed record", text[-4000:])
     assert "CANCELLED" in text, (case.name, "the stop is not said", text[-4000:])
@@ -417,7 +521,8 @@ def restart(case):
     case.solved(run, "a first-frame mask")
     saved = case.saved()
     assert saved["rink"]["mask_frame"]["selection"] == "auto", (case.name, saved["rink"]["mask_frame"])
-    assert saved["hstream_ui"]["stitching_calibration"]["rink_mask_status"] == "complete", (case.name, "the mask")
+    state = case.state_saved()
+    assert state is None or state["rink_mask_status"] == "complete", (case.name, "the mask", state)
     return dict(frames=frames)
 
 
@@ -425,17 +530,27 @@ def kept(case):
     """That pass where the launch begins at the recording's start and its reference is the start: the
     application keeps the graph that calibrated and plays on it."""
     run = case.launch(case.line("--options=stitching.rink_mask_frame_time=auto", start="0"))
+    answer = case.context.answers["kept"]
+    if answer[0] == "refuses":
+        # Not played yet with Program's stages in it: refused by name before the game is claimed, and the
+        # game is as it was, the two cameras and nothing else.
+        text = text_of(run)
+        case.ended(run, answer[1], "a first-frame mask at the start")
+        assert answer[2] in text, (case.name, "the refusal's words", text[-3000:])
+        assert "HSTREAM_CALIBRATION stage=" not in text and "HSTREAM_AMD_FRAME " not in text, (case.name, "a record")
+        assert not case.state.exists(), (case.name, "the game was written", sorted(case.state.rglob("*"))[:10])
+        return dict(frames=0, answer=answer[0])
     case.ended_well(run, "a first-frame mask at the start")
     frames = case.played(run, "a first-frame mask at the start")
     case.solved(run, "a first-frame mask at the start")
-    return dict(frames=frames)
+    return dict(frames=frames, answer=answer[0])
 
 
 def restart_edit(case):
     """What a playback's restart accepts of a game that is edited while it restarts: a camera, the mask's
     selection, the mask's picture, and nothing."""
     check = case.context.answers["restart_edit"]
-    assert check, (case.name, "not played by this program yet: its answers to the four edits are not written")
+    assert check, (case.name, "not played by this program: " + NOT_PLAYED[case.context.role]["restart_edit"])
     case.calibrated()
     before = case.config.read_text()
     check(case.context.cli, case.game, case.context.start, case.environment())
@@ -446,13 +561,17 @@ def restart_edit(case):
 def forced(case):
     """`--force-reconfigure` calibrates whatever the game holds: a new owner and new maps."""
     case.calibrated()
-    owner, generation = case.calibration()["invalidation_id"], case.generation()
+    owner, maps = case.owner(), case.maps()
     run = case.launch(case.line("--force-reconfigure"))
     case.ended_well(run, "a forced calibration")
     frames = case.played(run, "a forced calibration")
     case.solved(run, "a forced calibration")
-    assert case.calibration()["invalidation_id"] != owner, (case.name, "the owner was kept")
-    assert case.generation() != generation, (case.name, "the maps were not made again")
+    if case.context.answers["forced_owner"] == "new":
+        assert case.owner() and case.owner() != owner, (case.name, "the owner was kept", owner)
+    else:
+        # A game without an owner is given none by a forced calibration.
+        assert owner is None and case.owner() is None, (case.name, "an owner", owner, case.owner())
+    assert case.maps() != maps, (case.name, "the maps were not made again")
     return dict(frames=frames)
 
 
@@ -462,17 +581,26 @@ def reference(case):
     case.ended_well(run, "a reference by the line")
     frames = case.played(run, "a reference by the line")
     case.solved(run, "a reference by the line")
-    calibration = case.calibration()
-    assert calibration["backend_generation"]["stitch_frame_time"] == "00:00:00", (
-        case.name, "the reference", calibration["backend_generation"])
+    state = case.state_saved()
+    if state is not None:
+        assert state["backend_generation"]["stitch_frame_time"] == "00:00:00", (
+            case.name, "the reference", state["backend_generation"])
+    else:
+        # The line's reference is the one the layers below the game give, so the application publishes
+        # nothing for it; the settings' own, which the line took back, is not saved either.
+        assert case.context.answers["state"] != "always", (case.name, "no saved state")
+        assert (case.saved().get("stitching") or {}).get("stitch_frame_time") in (None, "00:00:00"), (
+            case.name, "the settings' reference was saved", case.saved().get("stitching"))
     return dict(frames=frames)
 
 
 def owner(case):
     """`--clean-expected-invalidation-id` names the owner a pending calibration has to have."""
-    case.calibrated()
-    named, generation = case.calibration()["invalidation_id"], case.generation()
+    case.calibrated(owned=True)
+    named, maps = case.owner(), case.maps()
     case.mark(status="pending", rink_mask_status="pending", stale_from="rink-mask", artifacts_invalidated="true")
+    # As a desktop that marked the mask stale leaves the game: without the mask's file.
+    (case.state / "rink_mask_0.png").unlink()
     before = case.config.read_text()
     refused = case.launch(case.line("--clean-expected-invalidation-id=another-owner"))
     text = text_of(refused)
@@ -480,14 +608,13 @@ def owner(case):
         case.name, "another owner", refused.code, text[-3000:])
     assert SUPERSEDED in text, (case.name, "another owner's refusal", text[-3000:])
     assert "HSTREAM_AMD_FRAME " not in text, (case.name, "a launch of another owner played")
-    assert case.config.read_text() == before and case.generation() == generation, (
+    assert case.config.read_text() == before and case.maps() == maps, (
         case.name, "a launch of another owner changed the game")
     run = case.launch(case.line("--clean-expected-invalidation-id=" + named))
     case.ended_well(run, "the pending calibration's owner")
     frames = case.played(run, "the pending calibration's owner")
     case.masked(run, "the pending calibration's owner")
-    assert case.calibration()["invalidation_id"] == named and case.generation() == generation, (
-        case.name, "the owner or the maps changed")
+    assert case.owner() == named and case.maps() == maps, (case.name, "the owner or the maps changed")
     return dict(frames=frames)
 
 
@@ -498,23 +625,42 @@ def with_mask(case):
     case.ended_well(run, "the panorama with its mask")
     frames = case.played(run, "the panorama with its mask", tracks=False)
     case.solved(run, "the panorama with its mask")
-    assert case.calibration()["rink_mask_status"] == "complete", (case.name, case.calibration())
+    state = case.state_saved()
+    assert state is None or state["rink_mask_status"] == "complete", (case.name, state)
+    assert (case.state / "rink_mask_0.png").exists(), (case.name, "no mask was made")
     return dict(frames=frames)
 
 
 def desk_pending(case):
     """A launch as the desktop makes one for a calibration it left pending: the two variables it sets."""
-    case.calibrated()
-    named, generation = case.calibration()["invalidation_id"], case.generation()
+    case.calibrated(owned=True)
+    named, maps = case.owner(), case.maps()
     case.mark(status="pending", rink_mask_status="pending", stale_from="input", artifacts_invalidated="false")
-    run = case.launch(case.line(), env=dict(HSTREAM_CALIBRATION_PENDING="1",
-                                             HSTREAM_CALIBRATION_INVALIDATION_ID=named))
+    # The desktop names the owner in the environment, which is the launcher's fence, and by the line's own
+    # option, which is the application's: a line with both is one both programs read alike.
+    run = case.launch(case.line("--clean-expected-invalidation-id=" + named),
+                      env=dict(HSTREAM_CALIBRATION_PENDING="1", HSTREAM_CALIBRATION_INVALIDATION_ID=named))
     case.ended_well(run, "the desktop's pending calibration")
     frames = case.played(run, "the desktop's pending calibration")
     case.solved(run, "the desktop's pending calibration")
-    assert case.calibration()["invalidation_id"] == named, (case.name, "the desktop's owner was replaced")
-    assert case.generation() != generation, (case.name, "the maps were not made again")
+    assert case.owner() == named, (case.name, "the desktop's owner was replaced")
+    assert case.maps() != maps, (case.name, "the maps were not made again")
     return dict(frames=frames)
+
+
+def keep_game(case):
+    """With HSTREAM_AMD_TEST_KEEP, a directory: what the case's game holds when the case is over, kept there
+    under the case's name and role: its saved settings, and a listing of its state directory."""
+    kept = os.environ.get("HSTREAM_AMD_TEST_KEEP")
+    if not kept:
+        return
+    place = Path(kept, case.root.name)
+    place.mkdir(parents=True, exist_ok=True)
+    if case.config.is_file():
+        (place / "config.yaml").write_bytes(case.config.read_bytes())
+    listing = sorted("%s %d" % (path.relative_to(case.state), path.stat().st_size)
+                     for path in case.state.rglob("*") if path.is_file()) if case.state.is_dir() else []
+    (place / "state.txt").write_text("".join(line + "\n" for line in listing))
 
 
 def play_case(context, name):
@@ -522,7 +668,10 @@ def play_case(context, name):
     assert name in CASES, ("no such case", name)
     case = Case(context, name)
     began = time.monotonic()
-    found = globals()[name](case)
+    try:
+        found = globals()[name](case)
+    finally:
+        keep_game(case)
     found.update(case=name, role=context.role, seconds=round(time.monotonic() - began, 1))
     print(json.dumps(found), flush=True)
     return found
@@ -531,13 +680,16 @@ def play_case(context, name):
 def main():
     arguments = sys.argv[1:]
     application = "--one" in arguments
-    arguments = [argument for argument in arguments if argument != "--one"]
+    launcher = next((a.split("=", 1)[1] for a in arguments if a.startswith("--launcher=")), None)
+    arguments = [a for a in arguments if a != "--one" and not a.startswith("--launcher=")]
     cli, snapshot = (str(Path(argument).resolve()) for argument in arguments[:2])
-    names = arguments[2:] or CASES
+    role = "one" if application else "launcher"
+    names = arguments[2:] or [name for name in CASES if name not in NOT_PLAYED.get(role, {})]
     source = Path(os.environ["HM_GAME_DIR"]) / os.environ["HSTREAM_AMD_TEST_GAME_ID"]
     failures = []
     with tempfile.TemporaryDirectory(prefix="amd-calibration-cases-") as scratch:
-        context = Context(cli, application, source, os.environ["HSTREAM_AMD_TEST_START_SECONDS"], scratch, snapshot)
+        context = Context(cli, application, source, os.environ["HSTREAM_AMD_TEST_START_SECONDS"], scratch, snapshot,
+                          launcher=str(Path(launcher).resolve()) if launcher else None)
         for name in names:
             try:
                 play_case(context, name)

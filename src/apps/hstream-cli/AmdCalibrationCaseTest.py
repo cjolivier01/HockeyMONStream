@@ -80,15 +80,22 @@ def main():
         programs.mkdir()
         count = [0]
 
+        # What the stand-in reads of a role's answers; its records of a restart are its role's.
+        read = ("state", "stale", "pending_owner", "interrupted", "mask_only", "forced_owner", "kept")
+
+        def answers_of(role):
+            return {key: module.ANSWERS[role][key] for key in read}
+
         def play(case, application, fault=None):
             count[0] += 1
             role = "one" if application else "launcher"
-            # What the stand-in reads of the role's answers: what it does with a stale game and with a pending
-            # calibration's owner. Its records are its role's.
-            answers = {key: module.ANSWERS[role][key] for key in ("stale", "pending_owner")}
-            cli = program(programs, "%s-%s-%d" % (role, fault or "plays", count[0]), answers, application, fault)
+            cli = program(programs, "%s-%s-%d" % (role, fault or "plays", count[0]), answers_of(role), application,
+                          fault)
+            # The one application's cases that begin from a calibration saved under an owner are given the
+            # launcher for that: the stand-in in the launcher's role, which does nothing wrong.
+            launcher = program(programs, "premise-%d" % count[0], answers_of("launcher"), False) if application else None
             context = module.Context(cli, application, source, START, scratch / ("run-%d" % count[0]),
-                                     str(snapshot), patience=60)
+                                     str(snapshot), patience=60, launcher=launcher)
             with contextlib.redirect_stdout(io.StringIO()):
                 module.play_case(context, case)
 
@@ -109,16 +116,29 @@ def main():
             else:
                 expect(False, "%s in %s's role: %s refuses it" % (fault, role, case))
 
-        # A program that calibrates and plays as each of the two does is accepted by every case that has the
-        # program's answers. One has not: what the application says of a game edited while its playback
-        # restarts is not written yet, and the case says so for that role.
-        unwritten = [("restart_edit", True)]
+        # A program that calibrates and plays as each of the two does is accepted by every case its role
+        # plays. One case is not the application's: what it says of a game edited while its playback restarts
+        # is not written, and the case says so for that role.
         for case in module.CASES:
             accepted(case, False, "the launcher's role")
-            if (case, True) not in unwritten:
+            if case not in module.NOT_PLAYED["one"]:
                 accepted(case, True, "the one application's role")
-        refused(None, "restart_edit", True, "not played by this program yet")
+        expect(list(module.NOT_PLAYED) == ["one"] and list(module.NOT_PLAYED["one"]) == ["restart_edit"],
+               "one case is not played by one role")
+        refused(None, "restart_edit", True, "not played by this program")
         expect(len(module.CASES) == 16, "sixteen cases")
+        # A case that begins from a calibration saved under an owner needs the launcher in the application's
+        # role, and says so by name where it is not given it.
+        count[0] += 1
+        alone = module.Context(program(programs, "one-alone", answers_of("one"), True), True, source, START,
+                               scratch / "run-alone", str(snapshot), patience=60)
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                module.play_case(alone, "pending")
+        except AssertionError as error:
+            expect("--launcher=PATH" in str(error), "a case without its launcher says what it needs: %s" % error)
+        else:
+            expect(False, "a case that needs the launcher fails without it")
 
         for fault, case, application, named in (
                 # What every launch is held to.
@@ -133,19 +153,23 @@ def main():
                 ("restart_twice", "fresh", True, ("the restart's records",)),
                 ("restart_twice", "restart", False, ("the restart's records",)),
                 ("pass_says_pairs", "fresh", True, ("a pair was reported before the calibration was complete",)),
-                ("pass_says_pairs", "kept", True, ("a pair was reported before the calibration was complete",)),
+                ("pass_says_pairs", "restart", True, ("a pair was reported before the calibration was complete",)),
                 # A program that says the other program's records of the restart is held to its own.
                 ("others_restart", "fresh", False, ("the restart's records",)),
                 ("others_restart", "mask_only", True, ("the restart's records",)),
                 ("missing_stage", "fresh", False, ("the stages",)),
                 ("missing_stage", "forced", True, ("the stages",)),
                 ("left_pending", "pending", False, ("the saved state",)),
+                ("left_pending", "pending", True, ("the saved state",)),
+                # A program that saves no state for a solve of its own, and one that saves it all the same.
+                ("state_written", "fresh", True, ("a saved state",)),
                 ("archive_written", "fresh", False, ("an archive was written",)),
                 ("tracks_in_panorama", "with_mask", True, ("the track observations",)),
                 # What a calibration keeps and what it replaces.
                 ("maps_kept", "pending", False, ("the maps were not made again",)),
                 ("maps_kept", "forced", True, ("the maps were not made again",)),
                 ("maps_kept", "desk_pending", False, ("the maps were not made again",)),
+                ("maps_kept", "stale", True, ("the maps were not made again",)),
                 ("seam_missing", "missing_file", True, ("the seam is still missing",)),
                 ("mask_replaces_maps", "mask_only", False, ("the launch replaced the maps",)),
                 ("mask_replaces_maps", "retimed", True, ("the launch replaced the maps",)),
@@ -153,12 +177,25 @@ def main():
                 ("owner_replaced", "mask_only", False, ("invalidation_id",)),
                 ("retime_ignored", "retimed", False, ("-00:00:01",)),
                 ("forced_keeps", "forced", False, ("the owner was kept",)),
+                ("forced_owns", "forced", True, ("an owner",)),
+                ("reference_ignored", "reference", False, ("the reference",)),
                 ("reference_ignored", "reference", True, ("the reference",)),
+                # A game marked as pending from the mask's stage, its mask's file still there: each program's
+                # own answer, and the other program's is refused.
+                ("mask_other", "mask_only", False, ("the restart's records",)),
+                ("mask_other", "mask_only", True, ("a record",)),
+                # A calibration in the graph that goes on playing: each program's own answer.
+                ("kept_other", "kept", False, ("the status",)),
+                ("kept_other", "kept", True, ("the status",)),
+                ("kept_writes", "kept", True, ("the game was written",)),
                 # The owner a launch names.
                 ("wrong_owner_plays", "owner", False, ("another owner",)),
+                ("wrong_owner_plays", "owner", True, ("another owner",)),
                 ("wrong_owner_writes", "owner", True, ("a launch of another owner changed the game",)),
-                # A stop.
+                # A stop: the status is each program's own.
                 ("stop_status", "stopped", False, ("the status", "0")),
+                ("stop_other", "stopped", False, ("the status", "1")),
+                ("stop_other", "stopped", True, ("the status", "130")),
                 ("failed_on_stop", "stopped", True, ("a failed record",)),
                 ("failed_on_stop", "owner_stopped", False, ("a failed record",)),
                 ("no_cancel_word", "owner_stopped", True, ("the stop is not said",)),
@@ -171,7 +208,7 @@ def main():
 
         # A fault leaves the cases it has no part in alone: the refusals above are the fault's.
         accepted("fresh", False, "a mask that solves, in a launch that solves", "mask_solves")
-        accepted("mask_only", True, "a forced launch that keeps its owner, in a launch that is not forced",
+        accepted("mask_only", False, "a forced launch that keeps its owner, in a launch that is not forced",
                  "forced_keeps")
         accepted("stopped", False, "a reference that is ignored, in a launch that is stopped", "reference_ignored")
         # A case that is none.

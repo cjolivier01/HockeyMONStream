@@ -8,6 +8,12 @@ launcher's, or the one application's), says the records of that, writes into the
 leaves there, and plays a quarter of a second of pairs. Told one fault, it does that one thing wrong: the
 cases' own test (AmdCalibrationCaseTest.py) holds each case to refusing the fault named beside it.
 
+The two roles differ as the cases' table says (AmdCalibrationCases.ANSWERS). The launcher goes by a game's
+saved state and reserves an owner for every calibration. The application goes by a game's files, saves a
+state only under an owner the game or its line has, refuses an owner that is not the saved one's and a
+calibration in the graph that goes on playing before it takes the game, and ends an interrupted calibration
+with a status of its own.
+
 CALIBRATION_STAND_IN is JSON: `application` (true: the one application's role), `fault` (a name or null),
 `pace` (seconds between two records), `answers` (the role's row of the cases' table).
 """
@@ -25,6 +31,8 @@ import yaml
 SOLVE = ["input", "orientation", "features", "matching", "optimizer", "projection", "canvas"]
 ALIGNMENT = ["hm_project.pto", "mapping_0000.tif", "mapping_0001.tif", "seam_file.png",
              "stitching_canvas_provenance"]
+MAPS = ["mapping_0000.tif", "mapping_0001.tif"]
+MASK = "rink_mask_0.png"
 PAIRS = 15
 
 
@@ -91,6 +99,20 @@ class Launch:
     def reference(self):
         return self.values.get("stitch-frame-time", self.options.get("stitching.stitch_frame_time", "00:00:00"))
 
+    def solved_reference(self):
+        """The reference a solve is made at: the line's, which a faulty program passes over for the
+        settings'."""
+        if self.fault == "reference_ignored":
+            return self.options.get("stitching.stitch_frame_time", "00:00:00")
+        return self.reference()
+
+    def kept_graph(self):
+        """Whether a calibration of this launch is made in the graph it asks for and that graph goes on
+        playing: Program with a mask of the first frame, from the recording's beginning, the reference that
+        beginning."""
+        return ("stitching-calibration-only" not in self.flags and self.mask_time() == "auto" and
+                float(self.values.get("start-time", "0")) == 0 and self.reference() == "00:00:00")
+
     def expected_owner(self):
         return (self.values.get("clean-expected-invalidation-id") or
                 os.environ.get("HSTREAM_CALIBRATION_INVALIDATION_ID"))
@@ -115,7 +137,11 @@ class Launch:
         """Between two records: the owner's stop and the interrupt are looked for, as a calibration looks."""
         time.sleep(self.pace)
         if self.interrupted:
-            raise Stopped(0 if self.fault == "stop_status" else 128 + signal.SIGINT)
+            # The signal's status for the launcher, the application's own for the application.
+            status = self.answers["interrupted"]
+            if self.fault == "stop_other":
+                status = 1 if status != 1 else 128 + signal.SIGINT
+            raise Stopped(0 if self.fault == "stop_status" else status)
         if self.claim.exists() and yaml.safe_load(self.claim.read_text()).get("cancel_requested"):
             raise Stopped(1)
 
@@ -132,20 +158,26 @@ class Launch:
                 self.record(stage, "started", "working again")
             self.record(stage, "complete", "done")
         width = self.options.get("stitching.max_output_width", "0")
+        kept = self.fault == "maps_kept" and self.had_maps
         for name in ALIGNMENT:
-            if not (self.fault == "seam_missing" and name == "seam_file.png" and self.had_maps):
-                (self.state / name).write_text("%s of %s\n" % (name, owner))
+            if self.fault == "seam_missing" and name == "seam_file.png" and self.had_maps:
+                continue
+            if kept and name in MAPS:
+                continue
+            (self.state / name).write_text("%s of %s\n" % (name, owner))
         (self.state / "stitching_canvas_provenance").write_text(
             "version=2\nmax-output-width=%s\ncanvas-width=%s\n" % (width, width))
-        if self.fault != "maps_kept" or not self.had_maps:
+        if not kept:
             (self.state / "stitching_generation_id").write_text(uuid.uuid4().hex)
-        calibration = saved.setdefault("hstream_ui", {}).setdefault("stitching_calibration", {})
-        calibration["invalidation_id"] = owner
-        calibration["backend_generation"] = dict(
-            stitch_frame_time="00:00:30" if self.fault == "reference_ignored" else self.reference())
         saved.setdefault("game", {})["videos"] = dict(left=["left.mp4"], right=["right.mp4"])
         saved["game"].setdefault("stitching", {})["frame_offsets"] = dict(left=1.25, right=0)
-        saved.setdefault("stitching", {})["stitch_frame_time"] = self.reference()
+        if owner is None:
+            # A solve without an owner saves no state, and its reference is the one the layers below give.
+            return
+        calibration = saved.setdefault("hstream_ui", {}).setdefault("stitching_calibration", {})
+        calibration["invalidation_id"] = owner
+        calibration["backend_generation"] = dict(stitch_frame_time=self.solved_reference())
+        saved.setdefault("stitching", {})["stitch_frame_time"] = self.solved_reference()
 
     def mask(self, saved):
         if self.fault == "mask_solves":
@@ -153,9 +185,9 @@ class Launch:
             self.record("canvas", "complete", "done")
         self.record("rink-mask", "started", "working")
         self.record("rink-mask", "complete", "done")
-        (self.state / "rink_mask_0.png").write_text("a mask of %s\n" % self.mask_time())
+        (self.state / MASK).write_text("a mask of %s\n" % self.mask_time())
         if self.fault == "mask_replaces_maps":
-            (self.state / "stitching_generation_id").write_text(uuid.uuid4().hex)
+            (self.state / MAPS[0]).write_text("%s of a mask\n" % MAPS[0])
         selection = "-00:00:01" if self.fault == "retime_ignored" else self.mask_time()
         saved.setdefault("rink", {})["mask_frame"] = dict(selection=selection, sources=["left", "right"])
 
@@ -165,37 +197,87 @@ class Launch:
         return project.exists() and identity.exists() and project.stat().st_mtime_ns > identity.stat().st_mtime_ns
 
     def plan(self, saved):
-        """What the launch makes: (`solve`, owner), (`mask`, owner), (`play`, owner) or (`refuse`, words)."""
-        calibration = saved.get("hstream_ui", {}).get("stitching_calibration", {})
+        """What the launch makes: (`solve`, owner), (`mask`, owner), (`play`, owner) or (`refuse`, (status,
+        words)). An owner of None is a calibration without a saved state: the application's, for a game that
+        has none and a line that names none."""
+        calibration = saved.get("hstream_ui", {}).get("stitching_calibration") or {}
         owner, expected = calibration.get("invalidation_id"), self.expected_owner()
         status = calibration.get("status")
-        if not status:
-            return "solve", str(uuid.uuid4())
-        if expected and expected != owner and self.fault != "wrong_owner_plays":
-            return "refuse", "ABORTED: Stitching invalidation was superseded"
-        if "force-reconfigure" in self.flags:
-            return "solve", owner if self.fault == "forced_keeps" else str(uuid.uuid4())
         present = all((self.state / name).exists() for name in ALIGNMENT)
-        if status == "pending":
-            if calibration.get("stale_from") == "rink-mask" and present:
-                return "mask", str(uuid.uuid4()) if self.fault == "owner_replaced" else owner
-            kept = self.answers["pending_owner"] == "kept"
-            return "solve", owner if kept else str(uuid.uuid4())
-        if not present:
-            return "solve", str(uuid.uuid4())
-        if self.stale():
-            answer = self.answers["stale"]
-            if self.fault == "stale_other":
-                answer = ["calibrates"] if answer[0] == "refuses" else [
-                    "refuses", 1, "Program requires compatible saved stitching artifacts"]
-            if answer[0] == "refuses":
-                return "refuse", "FAILED_PRECONDITION: " + answer[2]
-            return "solve", str(uuid.uuid4())
         frame = saved.get("rink", {}).get("mask_frame", {})
-        if self.makes_mask() and (calibration.get("rink_mask_status") != "complete" or
-                                  frame.get("selection") != self.mask_time()):
-            return "mask", owner
-        return "play", owner
+        current = (self.state / MASK).exists() and frame.get("selection") == self.mask_time()
+        pending_mask = status == "pending" and calibration.get("stale_from") == "rink-mask"
+        stale = self.answers["stale"]
+        if self.fault == "stale_other":
+            stale = ["calibrates"] if stale[0] == "refuses" else [
+                "refuses", 1, "Program requires compatible saved stitching artifacts"]
+        # Which of the two a game marked as pending from the mask's stage is read by: its saved state (the
+        # launcher: the mask is made) or its files (the application: a mask that is there is played).
+        by_state = (self.answers["mask_only"] == "masks") != (self.fault == "mask_other")
+        if self.answers["state"] == "always":
+            # The launcher: every calibration has an owner and a saved state, and the state decides.
+            if status and expected and expected != owner and self.fault != "wrong_owner_plays":
+                return "refuse", (1, "hstream-cli: ABORTED: Stitching invalidation was superseded")
+            if not status:
+                what, owner = "solve", str(uuid.uuid4())
+            elif "force-reconfigure" in self.flags:
+                what, owner = "solve", owner if self.fault == "forced_keeps" else str(uuid.uuid4())
+            elif status == "pending" and pending_mask and present:
+                if not by_state and current:
+                    what = "play"
+                else:
+                    what, owner = "mask", str(uuid.uuid4()) if self.fault == "owner_replaced" else owner
+            elif status == "pending":
+                kept = self.answers["pending_owner"] == "kept"
+                what, owner = "solve", owner if kept else str(uuid.uuid4())
+            elif not present:
+                what, owner = "solve", str(uuid.uuid4())
+            elif self.stale():
+                if stale[0] == "refuses":
+                    return "refuse", (stale[1], "hstream-cli: FAILED_PRECONDITION: " + stale[2])
+                what, owner = "solve", str(uuid.uuid4())
+            elif self.makes_mask() and (calibration.get("rink_mask_status") != "complete" or
+                                        frame.get("selection") != self.mask_time()):
+                what = "mask"
+            else:
+                what = "play"
+        else:
+            # The application: its start-up refuses an owner the line names that is not the saved one's
+            # before the game is claimed; then the game's files decide, and its saved state where it has one.
+            if expected and expected != owner and self.fault != "wrong_owner_plays":
+                return "refuse", (78, "The AMD application does not yet support a calibration another owner "
+                                      "holds: the line names the owner %s and the saved calibration of %s has %s "
+                                      "(Stitching invalidation was superseded) (hm::application::StartUp)" % (
+                                          expected, self.game.name, owner or "none"))
+            if self.fault == "forced_owns" and "force-reconfigure" in self.flags:
+                owner = str(uuid.uuid4())
+            if self.fault == "state_written" and owner is None:
+                owner = str(uuid.uuid4())
+            if owner is None and self.solved_reference() != "00:00:00":
+                # A reference that is not the layers' own is published under a new owner.
+                owner = str(uuid.uuid4())
+            if "force-reconfigure" in self.flags or not present:
+                what = "solve"
+            elif status == "pending" and not pending_mask:
+                what = "solve"
+            elif self.stale():
+                if stale[0] == "refuses":
+                    return "refuse", (stale[1], "hstream-cli: FAILED_PRECONDITION: " + stale[2])
+                what = "solve"
+            elif self.makes_mask() and (not current or (by_state and pending_mask)):
+                what = "mask"
+            else:
+                what = "play"
+        # A calibration in the graph that goes on playing.
+        answer = self.answers["kept"]
+        refuses = (answer[0] == "refuses") != (self.fault == "kept_other")
+        if what != "play" and self.kept_graph() and refuses:
+            if self.fault == "kept_writes":
+                self.state.mkdir(parents=True, exist_ok=True)
+            words = answer[2] if answer[0] == "refuses" else "calibrating in the graph that goes on playing"
+            return "refuse", (78, "The AMD application does not yet support %s (%s would be calibrated in the "
+                                  "launch's own graph) (hm::application::StartUp)" % (words, self.game.name))
+        return what, owner
 
     def restart(self, saved, before):
         """The playback's restart: the detector's file is opened, which a case can hold, and the game is read
@@ -207,7 +289,7 @@ class Launch:
         now = self.saved()
         offsets = lambda document: document.get("game", {}).get("stitching", {}).get("frame_offsets")
         frame = lambda document: document.get("rink", {}).get("mask_frame", {}).get("selection")
-        mask = self.state / "rink_mask_0.png"
+        mask = self.state / MASK
         if self.fault == "edit_unseen":
             return None
         if offsets(now) != offsets(saved):
@@ -220,11 +302,12 @@ class Launch:
         saved = self.saved()
         what, owner = self.plan(saved)
         if what == "refuse":
-            if self.fault == "wrong_owner_writes":
+            status, words = owner
+            if self.fault == "wrong_owner_writes" and "superseded" in words:
                 saved["hstream_ui"]["stitching_calibration"]["status"] = "complete"
                 self.write(saved)
-            say("hstream-cli: " + owner)
-            return 1
+            say(words)
+            return status
         if self.fault == "miopen_error":
             say("MIOpen Error: unable to open database file")
         self.take()
@@ -235,18 +318,19 @@ class Launch:
                 self.solve(saved, owner)
             if what in ("solve", "mask") and (self.makes_mask() or what == "mask"):
                 self.mask(saved)
-            calibration = saved.setdefault("hstream_ui", {}).setdefault("stitching_calibration", {})
             if what != "play" or os.environ.get("HSTREAM_CALIBRATION_PENDING") == "1":
                 if what != "play":
-                    calibration["status"] = "complete"
-                    calibration["rink_mask_status"] = "complete" if self.makes_mask() else "omitted"
-                    calibration["invalidation_id"] = owner
-                    for key in ("stale_from", "artifacts_invalidated"):
-                        calibration.pop(key, None)
-                    if self.fault == "left_pending" and self.had_maps:
-                        calibration["status"] = "pending"
+                    if owner is not None:
+                        calibration = saved.setdefault("hstream_ui", {}).setdefault("stitching_calibration", {})
+                        calibration["status"] = "complete"
+                        calibration["rink_mask_status"] = "complete" if self.makes_mask() else "omitted"
+                        calibration["invalidation_id"] = owner
+                        for key in ("stale_from", "artifacts_invalidated"):
+                            calibration.pop(key, None)
+                        if self.fault == "left_pending" and self.had_maps:
+                            calibration["status"] = "pending"
                     self.write(saved)
-                mask = self.state / "rink_mask_0.png"
+                mask = self.state / MASK
                 before = mask.read_bytes() if mask.exists() else b""
                 self.record("calibration", "complete", "Stitching calibration complete")
                 # The launcher says that its playback starts; the application does not.
