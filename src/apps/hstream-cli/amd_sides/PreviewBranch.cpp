@@ -10,8 +10,11 @@ namespace {
 
 class Branch final : public ArchiveOutput {
  public:
-  Branch(GstElement* channel, std::unique_ptr<PreviewOutput> output)
-      : channel_(GST_ELEMENT(gst_object_ref(channel))), output_(std::move(output)) {
+  Branch(
+      GstElement* channel,
+      std::unique_ptr<PreviewOutput> output,
+      std::function<std::optional<GstClockTime>()> first_pair)
+      : channel_(GST_ELEMENT(gst_object_ref(channel))), output_(std::move(output)), first_pair_(std::move(first_pair)) {
     LendPreviewOutput(channel_, output_.get());
   }
   ~Branch() override {
@@ -34,19 +37,37 @@ class Branch final : public ArchiveOutput {
     // asked once for the two.
     return PauseLentPreviewOutput(channel_, paused);
   }
+  absl::Status BeginSeek(uint32_t sequence) override {
+    // Through the channel, which begins the seek for the output and for what it keeps of the output's
+    // timeline, as it does for a channel's own output.
+    return BeginPreviewChannelSeek(channel_, sequence);
+  }
+  absl::Status AtFirstPicture() override {
+    if (!first_pair_)
+      return absl::OkStatus();
+    const std::optional<GstClockTime> first = first_pair_();
+    if (!first)
+      return absl::FailedPreconditionError("the first pair there is not known at its first picture");
+    return SetPreviewChannelFirstPair(channel_, *first);
+  }
 
  private:
   GstElement* const channel_;
   std::unique_ptr<PreviewOutput> output_;
+  // The time of the first pair of the run of pairs that plays.
+  const std::function<std::optional<GstClockTime>()> first_pair_;
   // Whether the output's stream ended in order: what its window had drawn is final then.
   std::atomic<bool> ended_{false};
 };
 } // namespace
 
-std::unique_ptr<ArchiveOutput> ProgramPreviewBranch(GstElement* channel, std::unique_ptr<PreviewOutput> output) {
+std::unique_ptr<ArchiveOutput> ProgramPreviewBranch(
+    GstElement* channel,
+    std::unique_ptr<PreviewOutput> output,
+    std::function<std::optional<GstClockTime>()> first_pair) {
   if (!channel || !output)
     return nullptr;
-  return std::make_unique<Branch>(channel, std::move(output));
+  return std::make_unique<Branch>(channel, std::move(output), std::move(first_pair));
 }
 
 PreviewPictureTaken TakenByBoth(GstElement* channel, ArchivePictureTaken bin) {

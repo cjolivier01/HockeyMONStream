@@ -68,7 +68,14 @@
 // is opened: the first Program picture, or the first panorama, waits at the bin until the resume, with no
 // clock, or until the bin goes down. The pictures behind a paused output wait in its branch, and so does
 // its stream's end: nothing there waits against a clock.
-// docs/gpu-backend-one-application-plan.md, units 26, 27 and 28.
+//
+// A seek (RunSeek.h, unit 29) reaches a bin with a render sink: the application seeks in a run that writes
+// nothing, so in no bin with an archive. Before the graph is flushed Program's preview begins the seek,
+// which retires its work on the old place. Once the flush is over every branch counts its pictures from
+// nought again: the preview's output does, a branch that discards is counted by the bin, and the pairs
+// that are out are then the new run of pairs'. The first picture of the new place is said to the preview's
+// output before it goes on, which starts its sound from that place's first pair.
+// docs/gpu-backend-one-application-plan.md, units 26 to 29.
 namespace hm::application::amd {
 
 // One output once it is open: what takes one branch's pictures and makes its file of them.
@@ -99,6 +106,19 @@ class ArchiveOutput {
   // Nothing for an output that reads an element the bin made.
   virtual GstElement* Element() {
     return nullptr;
+  }
+  // A seek begins (RunSeek.h), under the number the two events of its flush carry: the output retires its
+  // work on the old place and takes pictures again behind the end of the flush with that number, counted
+  // from 0 again. Program's preview meets a seek; an archive's output never does, because the application
+  // seeks in no run that writes, and has nothing to do.
+  virtual absl::Status BeginSeek(uint32_t sequence) {
+    (void)sequence;
+    return absl::OkStatus();
+  }
+  // The first picture of the place a seek came to is at the bin, about to go on to the branches: what the
+  // output needs before it takes that picture. On the thread that brings the picture.
+  virtual absl::Status AtFirstPicture() {
+    return absl::OkStatus();
   }
 };
 
@@ -134,6 +154,10 @@ struct ArchiveSinksOutputs {
   // it fills any branch. Asked once, while the sinks are made, for a configuration that enables a render
   // sink; such a configuration is refused where this is not given or hands over nothing.
   std::function<GstElement*(guint place, const char* name)> preview_branch;
+  // Whether the Program picture that is at the bin is the first of the place a seek came to: yes once a
+  // seek (RunSeek::TakeFirst for the bin's party). Asked for every Program picture, on the thread that
+  // brings it, before anything else; a bin that is given none meets no seek.
+  std::function<bool()> first_of_a_place;
 };
 
 // Fills `bin` for the archives, the render sink and the sinks that discard which the configuration enables
@@ -164,5 +188,16 @@ bool ArchiveSinksTakeStitchedCanvas(const NvDsSinkBin* bin);
 // failed the run: the status is its, an error of the bin says it once, and a pause is undone for the
 // other outputs.
 absl::StatusOr<bool> PauseArchiveSinks(GstElement* sinks, bool paused);
+
+// A seek across the element MakeArchiveSinks made (RunSeek.h; the bin's maker joins the run's seek with
+// these two). A seek begins, under the number of its flush: every open output begins it, once an opening
+// that is under way is over, and until the flush is over no output opens: a picture that comes meanwhile is
+// the old place's, which the flush takes back. The first output's failure, in the name of whose output it
+// is; OK for an element that is none of these sinks, has gone down or has failed.
+absl::Status BeginArchiveSinksSeek(GstElement* sinks, uint32_t sequence);
+// The seek's flush is over: nothing of the old place comes any more, and nothing of the new one has come.
+// Every branch counts its pictures from nought again, so the next pair that is out is the first of the
+// new run of pairs, and outputs open again.
+void ArchiveSinksSeekFlushed(GstElement* sinks);
 
 } // namespace hm::application::amd

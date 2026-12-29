@@ -37,6 +37,7 @@
 #include "src/apps/hstream-cli/amd_sides/PreviewTestOutput.h"
 #include "src/apps/hstream-cli/amd_sides/Refusal.h"
 #include "src/apps/hstream-cli/amd_sides/RunPause.h"
+#include "src/apps/hstream-cli/amd_sides/RunSeek.h"
 
 namespace {
 namespace fs = std::filesystem;
@@ -978,6 +979,84 @@ void TestThePreview(const fs::path& scratch) {
         !HasLaunchPreview(instance.bin.get()) && !LaunchPreviewChannel(instance.bin.get()),
         "forgotten sinks have no preview");
     Expect(MuteLaunchPreview(instance.bin.get(), true) == 0, "and nothing to mute");
+  }
+  {
+    // The instance's place in the run's seek (RunSeek.h, unit 29): a seek that begins reaches the preview's
+    // output through its channel; once the flush is over the bin counts from nought again; and the first
+    // picture of the place the seek came to gives the output the first pair's time there, which the run's
+    // record knows by then.
+    Instance instance(scratch / "preview-seek", {0, kPreview});
+    const size_t parties = RunSeek::OfTheRun().Parties();
+    Expect(instance.Make().ok(), "sinks with a render sink are made");
+    Expect(RunSeek::OfTheRun().Parties() == parties + 1, "the instance has its place in the run's seek");
+    instance.Start();
+    instance.Push(0);
+    instance.Push(1);
+    Expect(Until([&] { return instance.run.Pictures() == 2; }), "two pairs are out before the seek");
+    instance.run.controls->Clear();
+    Expect(RunSeek::OfTheRun().Begin(91).ok(), "a seek begins");
+    Expect(
+        instance.run.controls->Calls() == std::vector<std::string>{"seek 91"},
+        "the preview's output begins it, under its number");
+    RunSeek::OfTheRun().Flushed();
+    {
+      // The new run of pairs has a first pair of its own.
+      std::lock_guard<std::mutex> lock(instance.run.mutex);
+      instance.run.first->time = 75'000'000'000;
+    }
+    instance.run.controls->Clear();
+    instance.Push(2);
+    Expect(Until([&] { return instance.run.Pictures() == 3; }), "the new place's pair is out");
+    Expect(
+        instance.run.controls->Calls() == std::vector<std::string>{"first pair 75000000000"},
+        "its first picture gives the output the first pair's time there, once");
+    instance.Push(3);
+    Expect(Until([&] { return instance.run.Pictures() == 4; }), "the next pair is out");
+    Expect(
+        instance.run.controls->Calls() == std::vector<std::string>{"first pair 75000000000"},
+        "and no later picture does");
+    RunSeek::OfTheRun().End();
+    Expect(instance.Errors().empty(), "no error was said");
+    // A seek whose first pair is not known at its first picture has failed the run: the bin's error.
+    Expect(RunSeek::OfTheRun().Begin(92).ok(), "a second seek begins");
+    RunSeek::OfTheRun().Flushed();
+    RunSeek::OfTheRun().End();
+    {
+      std::lock_guard<std::mutex> lock(instance.run.mutex);
+      instance.run.first.reset();
+    }
+    instance.Push(4);
+    Expect(Until([&] { return instance.Errors().size() == 1; }), "an error is said");
+    Expect(
+        instance.Errors() ==
+            std::vector<std::string>{"Program's preview could not take up the place a seek came to: the first pair "
+                                     "there is not known at its first picture"},
+        "that the preview could not take the place up, and why");
+    gst_element_set_state(instance.pipeline, GST_STATE_NULL);
+    ForgetLaunchArchiveSinks();
+    Expect(RunSeek::OfTheRun().Parties() == parties, "forgotten sinks have left the run's seek");
+    Expect(RunSeek::OfTheRun().Begin(93).ok(), "a seek after that");
+    RunSeek::OfTheRun().Flushed();
+    RunSeek::OfTheRun().End();
+  }
+  {
+    // The run does not go on without Program's preview: a seek it cannot begin is answered with whose
+    // output it is and why, for the sources' side to say. Nothing is posted.
+    Instance instance(scratch / "preview-seek-stuck", {kPreview});
+    Expect(instance.Make().ok(), "sinks with a render sink are made");
+    instance.Start();
+    instance.Push(0);
+    Expect(Until([&] { return instance.run.Pictures() == 1; }), "a pair is out");
+    instance.run.controls->seek = absl::DeadlineExceededError("its timeline did not start again");
+    const absl::Status stuck = RunSeek::OfTheRun().Begin(94);
+    Expect(
+        absl::IsDeadlineExceeded(stuck) &&
+            stuck.message() == "Program's preview could not begin a seek: its timeline did not start again",
+        "a seek Program's preview cannot begin: " + stuck.ToString());
+    Expect(instance.Errors().empty(), "is answered, and no error is posted");
+    RunSeek::OfTheRun().End();
+    gst_element_set_state(instance.pipeline, GST_STATE_NULL);
+    ForgetLaunchArchiveSinks();
   }
   {
     // With an archive beside it and a camera's sound: the preview plays the track the archive carries, on
