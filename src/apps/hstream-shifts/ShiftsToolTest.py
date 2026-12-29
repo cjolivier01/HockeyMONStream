@@ -45,8 +45,9 @@ STOPPED_LINE = "hstream-shifts cut: stopped; no file was written\n"
 
 # Makes the calls on a cut's output wait or fail, and records them: see SlowFileShim.c.
 SHIM = Path(os.environ.get("HSTREAM_SLOW_FILE_SHIM", "src/apps/hstream-shifts/slow_file_shim.so")).resolve()
-# What a cut hands to the file system at a time, and the most the splice writes in one piece.
-STRIDE, PIECE = 16 << 20, 4 << 20
+# What a cut hands to the file system at a time. The hand-made files' samples lie a few kilobytes
+# together, so the splice writes them in pieces far smaller than this more.
+STRIDE, PIECE = 16 << 20, 1 << 16
 # sync_file_range's flags: start writing the stretch; and wait for what is being written, before and after.
 START, START_AND_WAIT = 2, 7
 
@@ -177,6 +178,17 @@ def handles(pid, number):
         if line.startswith("SigCgt:"):
             return bool(int(line.split()[1], 16) & (1 << (number - 1)))
     return False
+
+
+def descriptors_of(pid, path):
+    """How many descriptors of a process are open on a path itself."""
+    wanted, count = os.path.realpath(path), 0
+    for descriptor in os.listdir(f"/proc/{pid}/fd"):
+        try:
+            count += os.readlink(f"/proc/{pid}/fd/{descriptor}") == wanted
+        except OSError:
+            pass
+    return count
 
 
 def holds_file_in(pid, directory):
@@ -750,10 +762,30 @@ def waits(tool, root, source, ranges):
         for line in process.stdout:
             heard.append(line)
             if line == publish_line(size):
+                # While it waits the cut holds its output's directory open once: what looked at the
+                # output's name beforehand has let go.
+                assert descriptors_of(process.pid, case.directory) == 1, os.listdir(f"/proc/{process.pid}/fd")
                 process.send_signal(number)
         errors = process.stderr.read()
         assert process.wait(timeout=60) == STOPPED and errors == STOPPED_LINE, (number, process.returncode, errors)
         assert repeated(case, "".join(heard), "publish", 2) == said[:5], (heard, said)
+        assert case.left() == [], case.left()
+
+    def stopped_then_slow_to_discard(case):
+        # The seconds of a step count from that step: a commit that waited a second and a half and was
+        # stopped is followed by a removal whose lines begin at one again.
+        process = case.start("cut", source, case.out, ranges, stdout=subprocess.PIPE,
+                             env=slow(case, fsync=1500, close=2500))
+        heard = []
+        for line in process.stdout:
+            heard.append(line)
+            if line == publish_line(size):
+                process.send_signal(signal.SIGTERM)
+        errors = process.stderr.read()
+        assert process.wait(timeout=60) == STOPPED and errors == STOPPED_LINE, (process.returncode, errors)
+        text = "".join(heard)
+        assert repeated(case, text, "publish", 1) == said[:5] and repeated(case, text, "discard", 2) == said[:5], text
+        assert f"HSTREAM_SHIFTS stage=discard done={size} total={size} seconds=1\n" in text, text
         assert case.left() == [], case.left()
 
     def quit_in_commit(case):
@@ -829,14 +861,50 @@ def waits(tool, root, source, ranges):
         os.close(read_end)
         assert case.left() == [], case.left()
 
-    cases = [Case(tool, root) for _ in range(7)]
+    def reader_late(case):
+        # A reader that reads late hears each line once. The cut's output is a pipe of one page that
+        # the ranges' lines fill to the byte, so the copy's last line waits for the reader, past the
+        # second after which the thread that repeats has a line to say.
+        read_end, write_end = os.pipe()
+        room = fcntl.fcntl(write_end, fcntl.F_SETPIPE_SZ, 4096)
+        first = "".join(said[:3]).encode()
+        assert os.write(write_end, b"x" * (room - len(first))) == room - len(first)
+        process = case.start("cut", source, case.out, ranges, stdout=write_end)
+        os.close(write_end)
+        wait_until(lambda: fcntl.ioctl(read_end, termios.FIONREAD, bytes(4)) == struct.pack("i", room),
+                   "the ranges' lines")
+        time.sleep(1.5)
+        heard = b""
+        while True:
+            piece = os.read(read_end, 1 << 16)
+            if not piece:
+                break
+            heard += piece
+        os.close(read_end)
+        assert process.wait(timeout=60) == DONE and process.stderr.read() == "", process.returncode
+        assert lines(case, steady(heard[room - len(first):].decode())) == said, (heard, said)
+
+    cases = [Case(tool, root) for _ in range(9)]
     together(lambda: slow_commit(cases[0]),
              lambda: stopped_in_commit(cases[1], signal.SIGINT),
              lambda: stopped_in_commit(cases[2], signal.SIGTERM),
-             lambda: quit_in_commit(cases[3]),
-             lambda: slow_discard(cases[4]),
-             lambda: failed_discard(cases[5]),
-             lambda: reader_gone(cases[6]))
+             lambda: stopped_then_slow_to_discard(cases[3]),
+             lambda: quit_in_commit(cases[4]),
+             lambda: slow_discard(cases[5]),
+             lambda: failed_discard(cases[6]),
+             lambda: reader_gone(cases[7]),
+             lambda: reader_late(cases[8]))
+
+    # The thread that repeats is told when the cut is over: a cut does not wait out that thread's
+    # second. Five cuts, so that a busy host has to delay each of them to hide it.
+    fastest = None
+    for _ in range(5):
+        case = Case(tool, root)
+        began = time.monotonic()
+        assert case.run("cut", source, case.out, ranges).returncode == DONE
+        took = time.monotonic() - began
+        fastest = took if fastest is None else min(fastest, took)
+    assert fastest < 0.5, f"the fastest of five cuts of {size} bytes took {fastest:.2f} s"
 
     # The lines that are repeated come from a second thread. A process that may start none cuts all the
     # same and says what the working thread says: that the commit has begun, and nothing while it waits.
@@ -867,10 +935,15 @@ def writeback(tool, root, source):
     # Twenty-one ranges are three strides and a rest. The stretch just written is started on its way,
     # then the one before it is waited for. The stretches follow one another from the file's first
     # byte, each a stride and less than one piece more; the rest, less than a stride, is the commit's.
+    began = time.monotonic()
     case, result, calls = cut(21)
+    took = time.monotonic() - began
     assert result.returncode == DONE and result.stderr == "", result
     size = case.out.stat().st_size
     assert size > 3 * STRIDE, size
+    # The copy is said once a second and at its last byte, not at every write: there are thousands.
+    assert f"HSTREAM_SHIFTS stage=cut done={size} total={size}\n" in result.stdout, result.stdout
+    assert result.stdout.count("stage=cut ") <= 2 + int(took), (took, result.stdout)
     starts = [call for call in calls if call[2] == START]
     assert len(starts) == 3 and all(STRIDE <= count < STRIDE + PIECE for _, count, _ in starts), calls
     at, expected = 0, []
@@ -891,7 +964,8 @@ def writeback(tool, root, source):
         assert result.returncode == FAILED, (number, which, result)
         assert result.stderr == f"hstream-shifts cut: cannot write {case.out}: {text}\n", result.stderr
         assert calls == expected[:which] and case.left() == [], (calls, case.left())
-        assert "stage=publish" not in result.stdout, result.stdout
+        # The copy ends there: it is not written to its last byte first, and nothing is published.
+        assert f"done={size} " not in result.stdout and "stage=publish" not in result.stdout, result.stdout
 
     # A file system without the call, or an output that is no file, is written as before the call was
     # there: the cut is made, the same bytes, and the call is not tried again. Seven ranges are one

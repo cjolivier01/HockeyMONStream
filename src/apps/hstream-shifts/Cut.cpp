@@ -168,12 +168,12 @@ class Writeback {
 };
 
 // The progress lines of a cut, one a second whatever the cut is waiting for. The thread that works
-// says how far the copy is and which step has begun; a second thread says the line of the moment
-// every second, because the longest waits are single calls: a write the file system makes wait, the
-// synchronization inside a commit, the close of a temporary that is given up. That thread takes no
-// signal, so a stop still interrupts the thread that works. And it writes a line only where the
-// output takes it at once: a reader that has stopped reading is not waited for by a thread no signal
-// reaches, so the command can still be stopped.
+// says the copy's last byte and that the commit has begun; a second thread says the line of the
+// moment after every second of a step, because the longest waits are single calls: a write the file
+// system makes wait, the synchronization inside a commit, the close of a temporary that is given up.
+// That thread takes no signal, so a stop still interrupts the thread that works. And it writes a
+// line only where the output takes it at once: a reader that has stopped reading is not waited for
+// by a thread no signal reaches, so the command can still be stopped.
 class Progress {
  public:
   enum class Stage { kCut, kPublish, kDiscard };
@@ -221,12 +221,12 @@ class Progress {
  private:
   using Clock = std::chrono::steady_clock;
 
+  // The second thread is not woken: it wakes when the line before was due, and finds a later time.
   void Begin(Stage stage) {
     const std::lock_guard<std::mutex> lock(mutex_);
     stage_ = stage;
     began_ = Clock::now();
     next_ = began_ + kProgressInterval;
-    wake_.notify_one();
   }
   // The line of the moment. Under the lock.
   std::string Line() const {
@@ -241,18 +241,16 @@ class Progress {
   void Tell() {
     const std::lock_guard<std::mutex> lock(mutex_);
     std::cout << Line() << std::flush;
-    next_ = Clock::now() + kProgressInterval;
-    wake_.notify_one();
   }
-  // The second thread: the line of the moment whenever a second has passed without one.
+  // The second thread: the line of the moment after every second of a step.
   void Repeat() {
     std::unique_lock<std::mutex> lock(mutex_);
     while (!finished_) {
       const auto due = next_;
       if (wake_.wait_until(lock, due, [&] { return finished_ || next_ != due; }))
         continue;
-      next_ = std::max(due + kProgressInterval, Clock::now());
-      // While the copy runs there is a line to repeat only until its last byte, which is said at once.
+      next_ = Clock::now() + kProgressInterval;
+      // The copy's last byte has been said by the thread that works, or is being said: not twice.
       if (stage_ == Stage::kCut && done_.load(std::memory_order_relaxed) >= total_)
         continue;
       const std::string line = Line();
