@@ -7,8 +7,11 @@ is excluded. The three native targets require CUDA 12.8 or newer.
 
 This applies to direct Bazel invocations, `./bld`, `./perf` and Make targets,
 including CUDA dependencies built by Bazel. `--config=blackwell` remains a
-compatible alias for the same architecture list. Jetson source and package
-builds instead embed native `sm_87` code for Orin beside `compute_87` PTX.
+compatible alias for the same architecture list. Builds with a Jetson
+configuration (`--config=jetson`, as `make jetson` and the stitching benchmark
+on a Jetson give) and Jetson packages instead embed native `sm_87` code for
+Orin beside `compute_87` PTX. A build on a Jetson without that configuration,
+such as `./perf`, takes the list above; an Orin runs its `sm_86` code.
 Desktop packages use the pinned CUDA 13.2 toolkit and the same three native
 targets plus Turing PTX. Package validation checks both native and PTX
 payloads. Imported SDK binaries retain their vendor-supplied kernels;
@@ -32,20 +35,25 @@ cache directory; `CUDA_CACHE_MAXSIZE` controls its size, and
 `CUDA_CACHE_DISABLE=1` disables it. This is separate from HStream's TensorRT
 engine cache. No application-managed compilation or cache is needed.
 
-An Orin runs the native `sm_87` code of a Jetson build and compiles nothing.
-Before that code was added, Jetson builds embedded the PTX alone, and an Orin
-compiled each kernel module at its first use, and again once the cache had
-dropped it. That takes long on a small Jetson: an 8 GB Orin NX in its 20 W
-power mode spent 65 seconds between the first batch and the first frame of
-hm-cupano's N-camera stitcher. A run with a time limit stops after 60 seconds
-without video progress, so the stitching benchmark failed there at its first
-N-camera case. A compilation that is still running when its process exits
-leaves nothing in the cache, and the next run starts it again. With the
-native code the first frame follows the first batch within two seconds and
-the cache stays empty. The native code costs build time and size: on that
-Orin NX the CUDA compilations of `hstream-cli` take 15% longer, and the eight
-binaries of the Jetson package that carry CUDA code grow by 13.8 MB in all,
-11% (December 2026). The PTX stays for a Jetson GPU newer than Orin.
+An Orin runs the native `sm_87` code of a Jetson build and compiles none of
+the build's kernels. Before that code was added, Jetson builds embedded the
+PTX alone, and an Orin compiled each kernel module at its first use, and
+again once the cache had dropped it. That takes long on a small Jetson: an
+8 GB Orin NX in its 20 W power mode spent 65 seconds between the first batch
+and the first frame of hm-cupano's N-camera stitcher. A run with a time limit
+stops after 60 seconds without video progress, so the stitching benchmark
+failed there at its first N-camera case. A compilation that is still running
+when its process exits leaves nothing in the cache, and the next run starts
+it again. With the native code the first frame follows the first batch
+within two seconds and the benchmark leaves the cache empty. The native code
+costs build time and size: on that Orin NX the CUDA compilations in a build
+of `hstream-cli` take 15% longer, and the eight binaries of the Jetson
+package that carry CUDA code grow by 13.8 MB in all, 11% (December 2026).
+The PTX stays for a Jetson GPU newer than Orin.
+
+DeepStream's own libraries are not part of the build. Its inference and
+on-screen display libraries carry Turing code and Turing PTX alone, so an
+Orin still compiles their kernel modules at first use.
 
 The driver must understand the PTX ISA emitted by the build toolkit.
 Selecting an older compute target does **not** emit an older PTX ISA.
@@ -95,12 +103,17 @@ Inspect both executables and loaded plugins with the build toolkit's
 alone does not establish the contents of a separately loaded plugin.
 Run GPU tests with `CUDA_DISABLE_PTX_JIT=1` and `CUDA_CACHE_DISABLE=1` to
 verify native coverage. The first alone proves nothing once the cache is
-warm: on Jetson Linux 39.2 the driver still loads a module it compiled
-earlier, and tests of a build without native code pass. With both, a kernel
-without native code fails to load: `PTX JIT compilation was disabled`.
+warm: the driver still loads a module it compiled earlier, on Jetson Linux
+39.2 and on x86 with driver 595, and tests of a build without native code
+pass. With both, a kernel without native code for the GPU fails to load:
+`PTX JIT compilation was disabled`. Use them on tests of the build's own
+kernels, not on a Program launch: DeepStream's inference library has no
+native code for an Orin either.
 On a driver that supports the toolkit's PTX, `CUDA_FORCE_PTX_JIT=1` can
 exercise the fallback. It compiles every module again, whatever the build
-and the cache hold, and on the Jetson it also changes what NPP computes:
-`resample_test` and `cropper_prep_test`, which compare with NPP's resize,
-fail under it with or without native code in the build. Unset these
-diagnostic overrides for normal use.
+and the cache hold, and it sets aside the native code of every other library
+as well. NPP 13.1 on the Jetson carries PTX for `sm_121` alone, which an Orin
+cannot compile: its resize then returns without an error and writes nothing,
+and `resample_test` and `cropper_prep_test`, which call it, fail with or
+without native code in the build. Unset these diagnostic overrides for
+normal use.

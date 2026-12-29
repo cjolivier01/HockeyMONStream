@@ -191,8 +191,8 @@ build:aarch64 --config=arm64
 
 
 build:jetson --define=target_platform=jetson
-# Native Orin code, so that the driver compiles nothing at a kernel's first
-# use, and Orin PTX beside it for a later Jetson GPU. See docs/cuda-targets.md.
+# Native Orin code, so that the driver compiles none of the build's kernels at
+# first use, and Orin PTX beside it for a later Jetson GPU. See docs/cuda-targets.md.
 build:jetson --@rules_cuda//cuda:archs=sm_87;compute_87
 build:jetson --action_env=target_platform="jetson"
 build:jetson --platforms=//platforms:jetson

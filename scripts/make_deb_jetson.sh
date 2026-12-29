@@ -350,7 +350,7 @@ if [[ "${jetson_qt}" == 1 ]]; then
     bazel-bin/src/apps/hstream-ui/hstream-web-job
   )
 fi
-# Native Orin code and Orin PTX in each binary that carries CUDA code, and no other target.
+# Native Orin code and Orin PTX for each kernel module of a binary that carries CUDA code, and no other target.
 scripts/jetson_cuda_payload_check.sh "${cuobjdump}" "${cuda_elfs[@]}"
 
 HSTREAM_IMMUTABLE_SOURCE=1 \

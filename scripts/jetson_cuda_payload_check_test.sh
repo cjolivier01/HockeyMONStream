@@ -5,7 +5,10 @@ check_script=$1
 test_root=$(mktemp -d "${TEST_TMPDIR:-/tmp}/cuda-payload-check-test.XXXXXX")
 trap 'rm -rf "${test_root}"' EXIT
 inspector=${test_root}/cuobjdump
-# A stand-in for cuobjdump that answers by the file's name, in the SDK's own words.
+# A stand-in for cuobjdump that answers by the file's name. The listings, the two
+# "No ... file found" lines and the answers for a host-only, a missing and a
+# damaged file are cuobjdump 13.2's, each with its status. host-only-quiet and the
+# two unlisted names are not answers of that tool.
 cat > "${inspector}" <<'INSPECTOR'
 #!/usr/bin/env bash
 mode=$1
@@ -25,26 +28,34 @@ listing() {  # listing "NATIVE TARGETS" "PTX TARGETS"
   fi
 }
 case "${elf}" in
-  orin | orin-plugin) listing 'sm_87 sm_87' 'sm_87 sm_87' ;;
+  orin | orin-plugin | 'a directory/orin') listing 'sm_87 sm_87' 'sm_87 sm_87' ;;
   ptx-only) listing '' 'sm_87' ;;
   native-only) listing 'sm_87' '' ;;
-  other-native) listing 'sm_87 sm_72' 'sm_87' ;;
+  other-native) listing 'sm_87 sm_72' 'sm_87 sm_87' ;;
   wrong-native) listing 'sm_72' 'sm_87' ;;
-  other-ptx) listing 'sm_87' 'sm_87 sm_75' ;;
+  near-native) listing 'sm_87 sm_88' 'sm_87 sm_87' ;;
+  desktop) listing 'sm_86 sm_89 sm_120' 'sm_75' ;;
+  other-ptx) listing 'sm_87 sm_87' 'sm_87 sm_75' ;;
   wrong-ptx) listing 'sm_87' 'sm_75' ;;
+  near-ptx) listing 'sm_87 sm_87' 'sm_87 sm_88' ;;
+  # A file's own name can hold what a sound line ends with.
+  named.sm_87.cubin) listing 'sm_87 sm_72' 'sm_87 sm_87' ;;
+  named.sm_87.ptx) listing 'sm_87 sm_87' 'sm_87 sm_75' ;;
+  one-native-of-three) listing 'sm_87' 'sm_87 sm_87 sm_87' ;;
+  one-ptx-of-three) listing 'sm_87 sm_87 sm_87' 'sm_87' ;;
   host-only)
     echo "cuobjdump info    : File '${elf}' does not contain device code" >&2
-    ;;
-  host-only-fatal)
-    echo "cuobjdump fatal   : File '${elf}' does not contain device code" >&2
     exit 255
+    ;;
+  host-only-quiet)  # the same words from a tool that succeeds, which the listing helper takes as well
+    echo "cuobjdump info    : File '${elf}' does not contain device code" >&2
     ;;
   missing)
     echo "cuobjdump fatal   : Could not open input file '${elf}'" >&2
-    exit 255
+    exit 1
     ;;
   broken)
-    echo "cuobjdump fatal   : Invalid ELF file '${elf}'" >&2
+    echo "cuobjdump fatal   : Invalid fatbin header in '${elf}'" >&2
     exit 1
     ;;
   unlisted-native | unlisted-ptx)  # one of the two listings fails; the other is a sound binary's
@@ -88,25 +99,51 @@ refused() {  # refused MESSAGE ELF...
   fi
 }
 
+shown() {  # shown LINE...: the refusal just made printed these lines of the listing it refused
+  local line
+  for line in "$@"; do
+    if ! grep -qxF -- "${line}" "${test_root}/err"; then
+      echo "Refused without showing '${line}'" >&2
+      cat "${test_root}/err" >&2
+      exit 1
+    fi
+  done
+}
+
 accepted 'Jetson CUDA payloads: 1 of 1 binaries carry native sm_87 code and compute_87 PTX' orin
 accepted 'Jetson CUDA payloads: 2 of 4 binaries carry native sm_87 code and compute_87 PTX' \
-  host-only orin host-only-fatal orin-plugin
+  host-only orin host-only-quiet orin-plugin
+accepted 'Jetson CUDA payloads: 1 of 1 binaries carry native sm_87 code and compute_87 PTX' 'a directory/orin'
 
 native='ERROR: Jetson release ELF lacks native sm_87-only CUDA code: '
 fallback='ERROR: Jetson release ELF lacks a compute_87-only PTX payload: '
 refused "${native}ptx-only" ptx-only
 refused "${native}other-native" other-native
+shown 'ELF file    1: other-native.1.sm_87.cubin' 'ELF file    2: other-native.2.sm_72.cubin'
 refused "${native}wrong-native" wrong-native
+refused "${native}near-native" near-native
+refused "${native}desktop" desktop
+refused "${native}named.sm_87.cubin" named.sm_87.cubin
 refused "${fallback}native-only" native-only
 refused "${fallback}other-ptx" other-ptx
+shown 'PTX file    1: other-ptx.1.sm_87.ptx' 'PTX file    2: other-ptx.2.sm_75.ptx'
 refused "${fallback}wrong-ptx" wrong-ptx
+refused "${fallback}near-ptx" near-ptx
+refused "${fallback}named.sm_87.ptx" named.sm_87.ptx
+# Every kernel module of a binary carries both.
+modules='ERROR: Jetson release ELF lacks native sm_87 code or compute_87 PTX for a kernel module: '
+refused "${modules}one-native-of-three" one-native-of-three
+shown 'ELF file    1: one-native-of-three.1.sm_87.cubin' 'PTX file    3: one-native-of-three.3.sm_87.ptx'
+refused "${modules}one-ptx-of-three" one-ptx-of-three
+shown 'ELF file    3: one-ptx-of-three.3.sm_87.cubin' 'PTX file    1: one-ptx-of-three.1.sm_87.ptx'
 # Every binary is looked at, wherever it stands in the list.
 refused "${native}ptx-only" orin ptx-only
 refused "${fallback}native-only" host-only orin native-only orin-plugin
 refused "${native}ptx-only" ptx-only orin
+refused "${modules}one-native-of-three" orin one-native-of-three
 
 none='ERROR: no CUDA payloads were found in the Jetson release binaries.'
-refused "${none}" host-only host-only-fatal
+refused "${none}" host-only host-only-quiet
 refused "${none}"
 
 stopped() {  # stopped MESSAGE ELF...: the inspector failed, and the check ended there without a verdict of its own
@@ -119,7 +156,7 @@ stopped() {  # stopped MESSAGE ELF...: the inspector failed, and the check ended
 }
 
 stopped "Could not open input file 'missing'" orin missing
-stopped "Invalid ELF file 'broken'" broken orin
+stopped "Invalid fatbin header in 'broken'" broken orin
 stopped "Could not list 'unlisted-native'" unlisted-native
 stopped "Could not list 'unlisted-ptx'" orin unlisted-ptx
-echo 'CUDA payload check takes native Orin code beside Orin PTX and refuses every other payload'
+echo 'CUDA payload check takes native Orin code beside Orin PTX for each kernel module and refuses every other payload'
