@@ -5,7 +5,8 @@
 // the workspace a layer chooses (unit 25b); the detector is compiled, kept for the builder of its bin and
 // written into the document (unit 25); and the graph's plugins are loaded. The compile is the launch's
 // `models` stage: a stop interrupts it, and a detector the AMD build cannot run ends the launch before a
-// graph exists. What was kept and not taken is let go when the application releases what was prepared.
+// graph exists. The kept detector is let go when the application releases what was prepared and no bin
+// has it: a pipeline that is built again is given the same element (PreparedDetector.h).
 // The low-memory profile keeps the detector in force: on AMD a detector's precision is its inference
 // file's own. No frame is sampled yet.
 // docs/gpu-backend-one-application-plan.md, units 22 to 25 and 25b.
@@ -266,7 +267,9 @@ absl::Status PrepareModels(
 }
 
 void ReleasePreparedModels() {
-  // A detector no builder took: its last reference frees the model.
+  // The kept detector, where it is free: one no builder took, at the application's first call, and at
+  // the pass's end the one whose pipeline is gone. Its last reference frees the model. One that stands in
+  // a bin stays kept for a pipeline that is made again (PreparedDetector.h).
   amd::ReleaseDetector();
 }
 

@@ -690,6 +690,23 @@ void TheDetectorAndProgramsSize(
     amd::KeepDetector(*request, gst_element_factory_make("identity", nullptr));
     hm::application::ReleasePreparedModels();
     Expect(amd::TakeDetector(*request) == nullptr, "a detector no builder took is let go with the prepared models");
+    // One that a builder housed in its bin stays kept through the release the application makes once its
+    // pipeline has its models, and is let go by the release behind the pipeline's destruction (unit 25b).
+    GstElement* kept = gst_element_factory_make("identity", nullptr);
+    amd::KeepDetector(*request, kept);
+    GstElement* shared = amd::ShareDetector(*request);
+    GstElement* bin = gst_bin_new(nullptr);
+    Expect(shared == kept && gst_bin_add(GST_BIN(bin), shared), "a builder houses the kept detector in its bin");
+    gst_object_unref(shared);
+    amd::DetectorHoused(shared);
+    hm::application::ReleasePreparedModels();
+    Expect(
+        GST_OBJECT_REFCOUNT_VALUE(kept) == 2 && amd::ShareDetector(*request) == nullptr,
+        "a detector in a bin stays kept through a release, and is no other builder's");
+    gst_object_unref(bin);
+    Expect(GST_OBJECT_REFCOUNT_VALUE(kept) == 1, "it outlives its bin");
+    hm::application::ReleasePreparedModels();
+    Expect(amd::TakeDetector(*request) == nullptr, "and is let go by the release that finds it in no bin");
   }
   unsetenv("MIOPEN_CUSTOM_CACHE_DIR");
   detector["enable"] = 0;

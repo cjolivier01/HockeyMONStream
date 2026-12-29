@@ -311,7 +311,9 @@ int main(int argc, char** argv) {
     const DetectorMaker make = PanoramaDetectorMaker(kIoBytes, std::nullopt, {});
     ReleaseDetector();
 
-    // Model preparation's way: the detector is made and kept, and the builder takes it and says nothing.
+    // Model preparation's way: the detector is made and kept, and the builder is given it and says nothing.
+    // The slot keeps it beside the bin (unit 25b): it outlives a bin that is never played, and ends with
+    // the release that finds it free.
     {
       Section section(inference);
       auto made = make(section.request());
@@ -324,14 +326,17 @@ int main(int argc, char** argv) {
         const std::string said = Said([&] { status = BuildDetectorBin(&section.config, make, &bin); });
         Expect(
             status.ok() && bin.primary_gie == kept && said.empty(),
-            "the builder takes the kept detector and says nothing: " + status.ToString() + said);
-        Expect(TakeDetector(section.request()) == nullptr, "the slot is empty after it");
+            "the builder is given the kept detector and says nothing: " + status.ToString() + said);
         if (bin.bin) {
           ended = 0;
           Watched(bin.primary_gie);
+          ReleaseDetector();
           gst_object_unref(bin.bin);
-          Expect(ended == 1, "a detector whose bin is never played ends with the bin");
+          Expect(ended == 0, "a kept detector outlives a release while its bin stands, and the bin");
+          ReleaseDetector();
+          Expect(ended == 1, "and ends with the release that finds it in no bin");
         }
+        Expect(TakeDetector(section.request()) == nullptr, "the slot is empty after it");
       }
     }
     // The builder's own way: nothing is kept, so it makes the detector and says so; then the frames.
