@@ -5,7 +5,8 @@
 // and the AMD launcher's checks before its drop.
 //
 // The game is this test's own, of files that hold nothing: no GPU is asked, no launch is made, and nothing
-// asked here writes below the test's root. One part reads media: where a calibration's frames are in the
+// asked here writes below the test's root, or into the launch it is asked of: each question is asked through
+// `asking`, which holds the launch's documents to the same text before and after. One part reads media: where a calibration's frames are in the
 // recording is asked of two cameras this test makes with FFmpeg, a fifth of a second a chapter.
 // docs/gpu-backend-one-application-plan.md, unit 30a.
 #include <sys/stat.h>
@@ -16,6 +17,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <initializer_list>
 #include <iostream>
 #include <iterator>
 #include <map>
@@ -135,6 +137,119 @@ std::optional<amd::ProgramLaunch> Edited(const std::function<void(amd::ProgramLa
   edit(*launch);
   return *launch;
 }
+
+// The start-up's questions as this test asks them. A question reads: the launch's settings with their
+// layers, the saved game and the layers below it are the same text after each ask as before it, and so is
+// a document or a pipeline a question is handed by itself.
+namespace asking {
+std::string Text(const YAML::Node& node) {
+  return node.IsDefined() ? YAML::Dump(node) : std::string("(not there)");
+}
+
+std::string Documents(const amd::ProgramLaunch& launch) {
+  std::string all = Text(launch.configuration.values) + "\n--- saved\n" + Text(launch.saved) + "\n--- below\n" +
+      Text(launch.lower);
+  for (const YAML::Node& layer : launch.configuration.layers)
+    all += "\n--- layer\n" + Text(layer);
+  return all;
+}
+
+template <typename Ask>
+auto OfALaunch(const amd::ProgramLaunch& launch, const char* question, Ask ask) {
+  const std::string before = Documents(launch);
+  auto answer = ask();
+  Expect(Documents(launch) == before, std::string(question) + " leaves the launch's documents as they were");
+  return answer;
+}
+
+template <typename Ask>
+auto OfNodes(std::initializer_list<const YAML::Node*> nodes, const char* question, Ask ask) {
+  std::string before;
+  for (const YAML::Node* node : nodes)
+    before += Text(*node) + "\n---\n";
+  auto answer = ask();
+  std::string after;
+  for (const YAML::Node* node : nodes)
+    after += Text(*node) + "\n---\n";
+  Expect(after == before, std::string(question) + " leaves what it is handed as it was");
+  return answer;
+}
+
+absl::StatusOr<amd::SeenCalibration> SeeCalibration(
+    const amd::ProgramLaunch& launch,
+    const amd::CalibratingLine& line,
+    bool completion_asked) {
+  return OfALaunch(launch, "SeeCalibration", [&] { return amd::SeeCalibration(launch, line, completion_asked); });
+}
+std::optional<std::string> LauncherTurnsDown(const amd::ProgramLaunch& launch, const amd::CalibratingLine& line) {
+  return OfALaunch(launch, "LauncherTurnsDown", [&] { return amd::LauncherTurnsDown(launch, line); });
+}
+std::optional<std::string> CalibratingLaunchNotOpened(
+    const amd::ProgramLaunch& launch,
+    const amd::CalibratingLine& line,
+    const fs::path& config_directory) {
+  return OfALaunch(launch, "CalibratingLaunchNotOpened", [&] {
+    return amd::CalibratingLaunchNotOpened(launch, line, config_directory);
+  });
+}
+std::optional<std::string> CalibrationOfALaterPart(
+    const amd::ProgramLaunch& launch,
+    const amd::CalibratingLine& line,
+    const amd::SeenCalibration& seen,
+    bool writes_or_shows,
+    bool managed) {
+  return OfALaunch(launch, "CalibrationOfALaterPart", [&] {
+    return amd::CalibrationOfALaterPart(launch, line, seen, writes_or_shows, managed);
+  });
+}
+std::optional<std::string> KeptGraphNotPlayed(
+    const amd::ProgramLaunch& launch,
+    const amd::CalibratingLine& line,
+    const amd::SeenCalibration& seen,
+    bool paced,
+    uint64_t start_ns) {
+  return OfALaunch(launch, "KeptGraphNotPlayed", [&] {
+    return amd::KeptGraphNotPlayed(launch, line, seen, paced, start_ns);
+  });
+}
+std::optional<std::string> FrameCountReadTwoWays(const amd::ProgramLaunch& launch) {
+  return OfALaunch(launch, "FrameCountReadTwoWays", [&] { return amd::FrameCountReadTwoWays(launch); });
+}
+std::optional<std::string> CalibrationVariablesConflict(const amd::ProgramLaunch& launch) {
+  return OfALaunch(launch, "CalibrationVariablesConflict", [&] { return amd::CalibrationVariablesConflict(launch); });
+}
+std::optional<std::string> CalibrationFrameOutsideRecording(
+    const amd::ProgramLaunch& launch,
+    const amd::CalibratingLine& line,
+    const amd::SeenCalibration& seen) {
+  return OfALaunch(launch, "CalibrationFrameOutsideRecording", [&] {
+    return amd::CalibrationFrameOutsideRecording(launch, line, seen);
+  });
+}
+std::optional<std::string> CalibratingLineNamesMore(const amd::ProgramLaunch& launch) {
+  return OfALaunch(launch, "CalibratingLineNamesMore", [&] { return amd::CalibratingLineNamesMore(launch); });
+}
+absl::StatusOr<std::vector<amd::LaunchPipeline>> PipelinesOf(const YAML::Node& document, const amd::CalibratingLine& line) {
+  return OfNodes({&document}, "PipelinesOf", [&] { return amd::PipelinesOf(document, line); });
+}
+std::optional<std::string> SidesRefuse(
+    const YAML::Node& document,
+    const YAML::Node& pipeline,
+    const fs::path& config_directory) {
+  return OfNodes({&document, &pipeline}, "SidesRefuse", [&] {
+    return amd::SidesRefuse(document, pipeline, config_directory);
+  });
+}
+std::optional<std::string> SolveToolMissing(const YAML::Node& document) {
+  return OfNodes({&document}, "SolveToolMissing", [&] { return amd::SolveToolMissing(document); });
+}
+absl::Status SourcesRefusedIn(const YAML::Node& pipeline) {
+  return OfNodes({&pipeline}, "SourcesRefusedIn", [&] { return amd::SourcesRefusedIn(pipeline); });
+}
+absl::Status TrackerRefusedIn(const YAML::Node& pipeline) {
+  return OfNodes({&pipeline}, "TrackerRefusedIn", [&] { return amd::TrackerRefusedIn(pipeline); });
+}
+} // namespace asking
 
 // The lines this test asks about.
 amd::CalibratingLine Program(std::set<std::string> sinks = {"FAKE"}) {
@@ -299,7 +414,7 @@ absl::Status ApplicationsSources(const YAML::Node& pipeline) {
 // are one answer, and it is `expected` (empty: the sources are played).
 void SourcesOf(const std::string& what, const YAML::Node& pipeline, const std::string& expected) {
   const absl::Status applications = ApplicationsSources(pipeline);
-  const absl::Status startups = amd::SourcesRefusedIn(pipeline);
+  const absl::Status startups = asking::SourcesRefusedIn(pipeline);
   Expect(
       applications.code() == startups.code() && applications.message() == startups.message(),
       what + ": the start-up's reading says what the builder says of the application's parse: " + Said(startups) +
@@ -353,10 +468,10 @@ void TheSources() {
   // A rest that begins with no number ends the application's own parse of the document (its std::stoi
   // throws), so the two readings are not compared: the start-up's reads nothing of such a section.
   Expect(
-      amd::SourcesRefusedIn(Cameras("dewarper: {enable: 1}\n")).ok(),
+      asking::SourcesRefusedIn(Cameras("dewarper: {enable: 1}\n")).ok(),
       "a dewarper's section with no number: the start-up's reading says nothing");
   Expect(
-      amd::SourcesRefusedIn(Cameras("dewarperx: {enable: 1}\n")).ok(),
+      asking::SourcesRefusedIn(Cameras("dewarperx: {enable: 1}\n")).ok(),
       "a dewarper named by a letter: the start-up's reading says nothing");
   // A third source that is switched off is no camera of the launch, whatever it names.
   SourcesOf(
@@ -413,11 +528,11 @@ void TheSources() {
           "source1: {enable: 1, type: 3, num-sources: 1, source-id: 1, smart-record: 0, uri: 'file:///tmp/left.mp4'}\n"
           "source2: {enable: 1, type: 3, num-sources: 1, source-id: 2, uri: 'file:///tmp/right.mp4'}\n"),
       "");
-  Expect(amd::SourcesRefusedIn(YAML::Node()).ok(), "no pipeline: nothing to ask");
+  Expect(asking::SourcesRefusedIn(YAML::Node()).ok(), "no pipeline: nothing to ask");
   {
     const YAML::Node none = YAML::Load("{}");
-    Expect(amd::SourcesRefusedIn(none["pipeline"]).ok(), "a document without a pipeline: nothing to ask");
-    Expect(amd::SourcesRefusedIn(YAML::Load("5")).ok(), "a pipeline that is a number: nothing to ask");
+    Expect(asking::SourcesRefusedIn(none["pipeline"]).ok(), "a document without a pipeline: nothing to ask");
+    Expect(asking::SourcesRefusedIn(YAML::Load("5")).ok(), "a pipeline that is a number: nothing to ask");
   }
   // Shapes that are no section: the start-up's reading reads nothing of them. The application's parser is
   // not asked here: what it makes of such a document is its own to say, behind the claim.
@@ -431,7 +546,7 @@ void TheSources() {
            {"a dewarper of a camera below nought", "dewarper-1: {enable: 1}\n"},
            {"tests that is a number", "tests: 5\n"},
            {"tests that is a list", "tests: [1]\n"}}) {
-    const absl::Status said = amd::SourcesRefusedIn(Cameras(more));
+    const absl::Status said = asking::SourcesRefusedIn(Cameras(more));
     Expect(said.ok(), what + ": the start-up's reading says nothing: " + Said(said));
   }
 }
@@ -446,7 +561,7 @@ void TrackerOf(const std::string& what, const std::string& section, const std::s
     applications = absl::InternalError("the application's parser did not take the section");
   else if (parsed.enable)
     applications = amd::TrackerRefused(parsed);
-  const absl::Status startups = amd::TrackerRefusedIn(pipeline);
+  const absl::Status startups = asking::TrackerRefusedIn(pipeline);
   Expect(
       applications.code() == startups.code() && applications.message() == startups.message(),
       what + ": the start-up's reading says what the builder says of the application's parse: " + Said(startups) +
@@ -477,33 +592,33 @@ void TheTracker() {
   // Tracking without the detector is the builder's side's own line (Graph.cpp), said before the rules.
   const std::string without = Tracker("tracking without the detector");
   Expect(
-      Said(amd::TrackerRefusedIn(YAML::Load("tracker: {enable: 1}\n"))) == without,
+      Said(asking::TrackerRefusedIn(YAML::Load("tracker: {enable: 1}\n"))) == without,
       "a tracker and no detector's section");
   Expect(
-      Said(amd::TrackerRefusedIn(YAML::Load("primary-gie: {enable: 0}\ntracker: {enable: 1, reid-enable: 1}\n"))) ==
+      Said(asking::TrackerRefusedIn(YAML::Load("primary-gie: {enable: 0}\ntracker: {enable: 1, reid-enable: 1}\n"))) ==
           without,
       "a tracker and a detector that is off, said before the tracker's own");
   Expect(
-      amd::TrackerRefusedIn(YAML::Load("primary-gie: {enable: 0}\ntracker: {enable: 0}\n")).ok(),
+      asking::TrackerRefusedIn(YAML::Load("primary-gie: {enable: 0}\ntracker: {enable: 0}\n")).ok(),
       "neither: nothing to build");
-  Expect(amd::TrackerRefusedIn(YAML::Load("primary-gie: {enable: 1}\n")).ok(), "no tracker's section");
+  Expect(asking::TrackerRefusedIn(YAML::Load("primary-gie: {enable: 1}\n")).ok(), "no tracker's section");
   // What is no pipeline and no section; and a switch that is null, which is off as model preparation reads
   // it (the application's parser does not take such a section, so the two readings are not compared).
   {
     const YAML::Node none = YAML::Load("{}");
-    Expect(amd::TrackerRefusedIn(none["pipeline"]).ok(), "a document without a pipeline: nothing to build");
-    Expect(amd::TrackerRefusedIn(YAML::Load("5")).ok(), "a pipeline that is a number: nothing to build");
+    Expect(asking::TrackerRefusedIn(none["pipeline"]).ok(), "a document without a pipeline: nothing to build");
+    Expect(asking::TrackerRefusedIn(YAML::Load("5")).ok(), "a pipeline that is a number: nothing to build");
     Expect(
-        amd::TrackerRefusedIn(YAML::Load("primary-gie: {enable: 1}\ntracker: 5\n")).ok(),
+        asking::TrackerRefusedIn(YAML::Load("primary-gie: {enable: 1}\ntracker: 5\n")).ok(),
         "a tracker's section that is a number is no tracker");
     Expect(
-        Said(amd::TrackerRefusedIn(YAML::Load("primary-gie: 5\ntracker: {enable: 1}\n"))) == without,
+        Said(asking::TrackerRefusedIn(YAML::Load("primary-gie: 5\ntracker: {enable: 1}\n"))) == without,
         "a detector's section that is a number is no detector");
     Expect(
-        amd::TrackerRefusedIn(YAML::Load("primary-gie: {enable: 1}\ntracker: {enable: ~, reid-enable: 1}\n")).ok(),
+        asking::TrackerRefusedIn(YAML::Load("primary-gie: {enable: 1}\ntracker: {enable: ~, reid-enable: 1}\n")).ok(),
         "a tracker whose switch is null is off");
     Expect(
-        Said(amd::TrackerRefusedIn(YAML::Load("primary-gie: {enable: ~}\ntracker: {enable: 1}\n"))) == without,
+        Said(asking::TrackerRefusedIn(YAML::Load("primary-gie: {enable: ~}\ntracker: {enable: 1}\n"))) == without,
         "a detector whose switch is null is off");
   }
 }
@@ -524,7 +639,7 @@ std::vector<amd::LaunchPipeline> Pipelines(
     const amd::CalibratingLine& line,
     const std::string& what) {
   const std::string before = YAML::Dump(launch.configuration.values);
-  auto made = amd::PipelinesOf(launch.configuration.values, line);
+  auto made = asking::PipelinesOf(launch.configuration.values, line);
   Expect(made.ok(), what + ": the pipelines are made: " + made.status().ToString());
   Expect(YAML::Dump(launch.configuration.values) == before, what + ": the launch's document is not written");
   return made.ok() ? *made : std::vector<amd::LaunchPipeline>();
@@ -548,13 +663,13 @@ void TheShaping(const fs::path& configs) {
         all += Switch(graph, name) + " ";
       return all + (graph["hmstitcher"].IsDefined() ? "stitcher" : "no stitcher");
     };
-    const auto named = amd::PipelinesOf(document, Program());
+    const auto named = asking::PipelinesOf(document, Program());
     Expect(named.ok() && named->size() == 1, "the test's document is shaped: " + named.status().ToString());
     if (named.ok() && named->size() == 1)
       Expect(
           switches((*named)[0].pipeline) == "1 0 1 1 0 1 no stitcher",
           "a line that names the sink that discards: " + switches((*named)[0].pipeline));
-    const auto unnamed = amd::PipelinesOf(document, Program({}));
+    const auto unnamed = asking::PipelinesOf(document, Program({}));
     Expect(unnamed.ok() && unnamed->size() == 1, "and on a line that names no sink: " + unnamed.status().ToString());
     if (unnamed.ok() && unnamed->size() == 1)
       Expect(
@@ -562,17 +677,17 @@ void TheShaping(const fs::path& configs) {
           "a line that names no sink leaves the sinks as they are: " + switches((*unnamed)[0].pipeline));
     // A pipeline that is no map, a mask's time that does not read where a mask is made, and not where none is.
     Expect(
-        Said(amd::PipelinesOf(YAML::Load("pipeline: 5\n"), Program()).status()) ==
+        Said(asking::PipelinesOf(YAML::Load("pipeline: 5\n"), Program()).status()) ==
             "The launch's settings hold no pipeline",
         "a pipeline that is no map");
     Expect(
-        Said(amd::PipelinesOf(YAML::Load("{}"), Program()).status()) == "The launch's settings hold no pipeline",
+        Said(asking::PipelinesOf(YAML::Load("{}"), Program()).status()) == "The launch's settings hold no pipeline",
         "a document without a pipeline");
     const YAML::Node untimed = YAML::Load("stitching: {rink_mask_frame_time: soon}\npipeline: {sink0: {enable: 1}}\n");
-    Expect(!amd::PipelinesOf(untimed, Program()).ok(), "a mask's time that does not read, where a mask is made");
-    Expect(amd::PipelinesOf(untimed, Panorama()).ok(), "and where none is made it is not read");
+    Expect(!asking::PipelinesOf(untimed, Program()).ok(), "a mask's time that does not read, where a mask is made");
+    Expect(asking::PipelinesOf(untimed, Panorama()).ok(), "and where none is made it is not read");
     // A section's type that is no number is no document the shaping reads.
-    const auto untyped = amd::PipelinesOf(
+    const auto untyped = asking::PipelinesOf(
         YAML::Load("stitching: {rink_mask_frame_time: auto}\npipeline: {sink0: {enable: 1, type: word}}\n"), Program());
     Expect(
         !untyped.ok() && untyped.status().message().rfind("The launch's pipeline does not read: ", 0) == 0,
@@ -668,11 +783,11 @@ void TheShaping(const fs::path& configs) {
   }
   // What is no line and no document.
   {
-    const auto unknown = amd::PipelinesOf(timed->configuration.values, Program({"FAKE", "NO-SUCH-SINK"}));
+    const auto unknown = asking::PipelinesOf(timed->configuration.values, Program({"FAKE", "NO-SUCH-SINK"}));
     Expect(
         !unknown.ok() && unknown.status().message() == "The line's sink NO-SUCH-SINK is no sink type's name",
         "a sink that is no type's name: " + unknown.status().ToString());
-    const auto none = amd::PipelinesOf(YAML::Load("stitching: {rink_mask_frame_time: auto}\n"), Program());
+    const auto none = asking::PipelinesOf(YAML::Load("stitching: {rink_mask_frame_time: auto}\n"), Program());
     Expect(
         !none.ok() && none.status().message() == "The launch's settings hold no pipeline",
         "a document without a pipeline: " + none.status().ToString());
@@ -719,7 +834,7 @@ void TheSides(const fs::path& configs, const fs::path& root) {
   const auto asked = [&](const std::vector<std::string>& options, const amd::CalibratingLine& line) {
     const std::string before = Listing(root);
     const auto launch = amd::ResolveProgramLaunch(Launch("game", options));
-    std::optional<std::string> said = launch.ok() ? amd::CalibratingLaunchNotOpened(*launch, line, configs)
+    std::optional<std::string> said = launch.ok() ? asking::CalibratingLaunchNotOpened(*launch, line, configs)
                                                   : std::optional<std::string>(launch.status().ToString());
     Expect(Listing(root) == before, "the question writes nothing (" + (options.empty() ? "" : options.front()) + ")");
     return said;
@@ -747,7 +862,7 @@ void TheSides(const fs::path& configs, const fs::path& root) {
     // The playback's rule refuses that line, by its first such key; this one's table opens it.
     const auto launch = amd::ResolveProgramLaunch(Launch("game", test_line));
     Expect(
-        launch.ok() && amd::LaunchNamesTheCalibration(*launch).has_value() && !amd::CalibratingLineNamesMore(*launch),
+        launch.ok() && amd::LaunchNamesTheCalibration(*launch).has_value() && !asking::CalibratingLineNamesMore(*launch),
         "the playback's rule refuses the test line and the table opens it");
   }
   // A setting of the calibration that the table does not open.
@@ -788,7 +903,7 @@ void TheSides(const fs::path& configs, const fs::path& root) {
   {
     const auto launch = amd::ResolveProgramLaunch(Launch("game"));
     Expect(
-        launch.ok() && !amd::SidesRefuse(launch->configuration.values, YAML::Load("5"), configs),
+        launch.ok() && !asking::SidesRefuse(launch->configuration.values, YAML::Load("5"), configs),
         "a pipeline that is a number: the sides are asked nothing");
   }
   // The whole question says the launcher's refusal and a line that does not shape, each in its words.
@@ -915,7 +1030,7 @@ void TheLaunchersChecks(const fs::path& settings, const YAML::Node& saved) {
   const std::string refuses = "a launch the AMD launcher refuses: ";
   const auto turned_down = [&](const std::vector<std::string>& options, const amd::CalibratingLine& line) {
     const auto launch = amd::ResolveProgramLaunch(Launch("game", options));
-    return launch.ok() ? amd::LauncherTurnsDown(*launch, line) : std::optional<std::string>(launch.status().ToString());
+    return launch.ok() ? asking::LauncherTurnsDown(*launch, line) : std::optional<std::string>(launch.status().ToString());
   };
   Expect(!turned_down({}, Program()), "a launch that names nothing goes on: " + Said(turned_down({}, Program())));
   // A rotation named where the stitcher would not be given it: the resolver's refusal, for every line.
@@ -965,11 +1080,11 @@ void TheLaunchersChecks(const fs::path& settings, const YAML::Node& saved) {
       launch->configuration.values.reset(YAML::Clone(launch->configuration.values));
       launch->configuration.values["stitching"]["rink_mask_frame_time"] = "soon";
       const auto time = hm::stitching::read_rink_mask_frame_time(launch->configuration.values);
-      const auto said = amd::LauncherTurnsDown(*launch, Program());
+      const auto said = asking::LauncherTurnsDown(*launch, Program());
       Expect(
           !time.ok() && Said(said) == refuses + std::string(time.status().message()),
           "a mask's time that is no time, in the reader's words: " + Said(said));
-      Expect(!amd::LauncherTurnsDown(*launch, Panorama()), "and not where no mask is made");
+      Expect(!asking::LauncherTurnsDown(*launch, Panorama()), "and not where no mask is made");
     }
   }
   // The mask's limits, for a mask of a selected time: the game's own settings name one no pass takes.
@@ -1033,7 +1148,7 @@ void TheTools(const fs::path& root) {
   for (const Tool& tool : kTools)
     setenv(tool.variable, program.c_str(), 1);
   for (const YAML::Node& launch : {native, hugin, other})
-    Expect(!amd::SolveToolMissing(launch), "every tool is found: " + Said(amd::SolveToolMissing(launch)));
+    Expect(!asking::SolveToolMissing(launch), "every tool is found: " + Said(asking::SolveToolMissing(launch)));
   for (const Tool& tool : kTools) {
     setenv(tool.variable, none.c_str(), 1);
     const std::string words =
@@ -1046,7 +1161,7 @@ void TheTools(const fs::path& root) {
         {native, tool.native, "the in-process renderer"}, {hugin, tool.hugin, "Hugin's renderer"},
         {other, tool.other, "a mapping that is not Hugin's"}};
     for (const auto& row : rows) {
-      const auto said = amd::SolveToolMissing(row.launch);
+      const auto said = asking::SolveToolMissing(row.launch);
       Expect(
           row.runs ? Said(said) == words : !said,
           std::string(tool.variable) + " that is no program, with " + row.what + ": " + Said(said));
@@ -1069,18 +1184,18 @@ void TheTools(const fs::path& root) {
       unsetenv(tool.variable);
       for (const YAML::Node& launch : {native, hugin, other})
         Expect(
-            !amd::SolveToolMissing(launch),
+            !asking::SolveToolMissing(launch),
             std::string(tool.variable) + " not set: the tool is found by its name: " +
-                Said(amd::SolveToolMissing(launch)));
+                Said(asking::SolveToolMissing(launch)));
       setenv(tool.variable, program.c_str(), 1);
     }
     setenv("PATH", before.c_str(), 1);
   }
   // A mapping or a renderer that does not read is the solve's own to refuse: the first tool is still asked.
-  Expect(!amd::SolveToolMissing(document("no-such-mapping", "native")), "a mapping that is none");
-  Expect(!amd::SolveToolMissing(document(nona, "no-such-renderer")), "a renderer that is none");
+  Expect(!asking::SolveToolMissing(document("no-such-mapping", "native")), "a mapping that is none");
+  Expect(!asking::SolveToolMissing(document(nona, "no-such-renderer")), "a renderer that is none");
   setenv("HM_PTO_GEN", none.c_str(), 1);
-  Expect(amd::SolveToolMissing(document("no-such-mapping", "native")).has_value(), "the first tool, whatever the mapping");
+  Expect(asking::SolveToolMissing(document("no-such-mapping", "native")).has_value(), "the first tool, whatever the mapping");
   for (const auto& [variable, value] : kept) {
     if (value)
       setenv(variable.c_str(), value->c_str(), 1);
@@ -1101,7 +1216,7 @@ void TheSight(const fs::path& settings, const fs::path& state, const fs::path& h
   };
   const auto see = [&](const std::vector<std::string>& options, const amd::CalibratingLine& line, bool asked = false) {
     const auto launch = amd::ResolveProgramLaunch(Launch("game", options));
-    return launch.ok() ? told(amd::SeeCalibration(*launch, line, asked)) : "unresolved: " + launch.status().ToString();
+    return launch.ok() ? told(asking::SeeCalibration(*launch, line, asked)) : "unresolved: " + launch.status().ToString();
   };
   const auto row = [&](const std::string& got, const std::string& expected, const std::string& what) {
     Expect(got == expected, what + ": " + got);
@@ -1251,7 +1366,7 @@ void TheSight(const fs::path& settings, const fs::path& state, const fs::path& h
   {
     const auto unread = [&](const std::function<void(amd::ProgramLaunch&)>& edit, const amd::CalibratingLine& line) {
       const auto launch = Edited(edit);
-      return launch ? told(amd::SeeCalibration(*launch, line, false)) : std::string("unresolved");
+      return launch ? told(asking::SeeCalibration(*launch, line, false)) : std::string("unresolved");
     };
     const auto none = hm::stitching::ParseRinkMaskFrameTime("soon");
     row(
@@ -1360,13 +1475,10 @@ void TheSight(const fs::path& settings, const fs::path& state, const fs::path& h
     const auto launch = amd::ResolveProgramLaunch(Launch("game", options));
     if (!launch.ok())
       return "unresolved: " + launch.status().ToString();
-    const auto seen = amd::SeeCalibration(*launch, line, asked);
+    const auto seen = asking::SeeCalibration(*launch, line, asked);
     if (!seen.ok())
       return "unseen: " + std::string(seen.status().message());
-    const std::string document = YAML::Dump(launch->configuration.values);
-    const std::string said = Said(amd::CalibrationOfALaterPart(*launch, line, *seen, writes_or_shows, managed));
-    Expect(YAML::Dump(launch->configuration.values) == document, "the question leaves the launch's document as it was");
-    return said;
+    return Said(asking::CalibrationOfALaterPart(*launch, line, *seen, writes_or_shows, managed));
   };
   // The fixture's game switches its scoreboard off, and a launch of the baseline draws one: a line that
   // solves would leave the game without that, so these rows name the launch's own switch.
@@ -1461,7 +1573,7 @@ void TheSight(const fs::path& settings, const fs::path& state, const fs::path& h
         const auto unselected = hm::program::ProgramScoreboardUnselected(launch->configuration);
         Expect(!unselected.ok(), "the launcher's question does not read a camera's switch that is a word");
         row(
-            Said(amd::CalibrationOfALaterPart(*launch, forced(Program()), solving, false, false)),
+            Said(asking::CalibrationOfALaterPart(*launch, forced(Program()), solving, false, false)),
             "a Program launch the AMD launcher refuses: " + std::string(unselected.status().message()),
             "a scoreboard's settings the launcher's question does not read");
       }
@@ -1485,7 +1597,7 @@ void TheSight(const fs::path& settings, const fs::path& state, const fs::path& h
     const auto launch = Edited([](amd::ProgramLaunch& edited) {
       edited.saved["hstream_ui"]["stitching_calibration"]["stale_from"] = YAML::Load("[canvas]");
     });
-    const auto said = launch ? amd::CalibrationOfALaterPart(*launch, Program(), amd::SeenCalibration(), false, false)
+    const auto said = launch ? asking::CalibrationOfALaterPart(*launch, Program(), amd::SeenCalibration(), false, false)
                              : std::optional<std::string>();
     Expect(
         said && said->rfind("a launch the AMD launcher refuses: Program startup configuration: ", 0) == 0,
@@ -1500,10 +1612,10 @@ void TheSight(const fs::path& settings, const fs::path& state, const fs::path& h
     const auto launch = amd::ResolveProgramLaunch(Launch("game", options));
     if (!launch.ok())
       return "unresolved: " + launch.status().ToString();
-    const auto seen = amd::SeeCalibration(*launch, line, false);
+    const auto seen = asking::SeeCalibration(*launch, line, false);
     if (!seen.ok())
       return "unseen: " + std::string(seen.status().message());
-    return Said(amd::KeptGraphNotPlayed(*launch, line, *seen, paced, start_ns));
+    return Said(asking::KeptGraphNotPlayed(*launch, line, *seen, paced, start_ns));
   };
   const std::string not_played =
       "calibrating in the graph that goes on playing: the cropper's converter does not yet take the caps the "
@@ -1533,16 +1645,16 @@ void TheSight(const fs::path& settings, const fs::path& state, const fs::path& h
     own.masks = own.in_its_own_graph = true;
     own.why = "why";
     Expect(
-        launch.ok() && !amd::KeptGraphNotPlayed(*launch, named(Program(), "00:00:05"), own, false, 0) &&
-            !amd::KeptGraphNotPlayed(*launch, named(Program(), "-00:00:05"), own, false, 0) &&
-            amd::KeptGraphNotPlayed(*launch, named(Program(), "00:00:00.000"), own, false, 0).has_value(),
+        launch.ok() && !asking::KeptGraphNotPlayed(*launch, named(Program(), "00:00:05"), own, false, 0) &&
+            !asking::KeptGraphNotPlayed(*launch, named(Program(), "-00:00:05"), own, false, 0) &&
+            asking::KeptGraphNotPlayed(*launch, named(Program(), "00:00:00.000"), own, false, 0).has_value(),
         "a reference the line names decides: any but the beginning makes the graph again");
   }
 
   // The number of frame pairs a solve takes, as each program reads it.
   const auto counted = [&](const std::vector<std::string>& options) -> std::string {
     const auto launch = amd::ResolveProgramLaunch(Launch("game", options));
-    return launch.ok() ? Said(amd::FrameCountReadTwoWays(*launch)) : "unresolved: " + launch.status().ToString();
+    return launch.ok() ? Said(asking::FrameCountReadTwoWays(*launch)) : "unresolved: " + launch.status().ToString();
   };
   const auto two = [](int launchers, int applications) {
     return "a calibration's frame count that the two programs read differently: the AMD launcher takes " +
@@ -1565,7 +1677,7 @@ void TheSight(const fs::path& settings, const fs::path& state, const fs::path& h
   // The two variables a desktop sets for a calibration.
   const auto variables = [&]() -> std::string {
     const auto launch = amd::ResolveProgramLaunch(Launch("game"));
-    return launch.ok() ? Said(amd::CalibrationVariablesConflict(*launch)) : "unresolved: " + launch.status().ToString();
+    return launch.ok() ? Said(asking::CalibrationVariablesConflict(*launch)) : "unresolved: " + launch.status().ToString();
   };
   const std::string refuses = "a launch the AMD launcher refuses: ";
   unsetenv("HM_MAX_CONTROL_POINTS");
@@ -1608,11 +1720,11 @@ void TheSight(const fs::path& settings, const fs::path& state, const fs::path& h
       const auto launchers = hm::program::ResolveCalibrationFrameCount(uncounted->configuration);
       Expect(!launchers.ok(), "the launcher reads no count of a word");
       row(
-          Said(amd::FrameCountReadTwoWays(*uncounted)),
+          Said(asking::FrameCountReadTwoWays(*uncounted)),
           refuses + std::string(launchers.status().message()),
           "a count that is a word, where the two readings are compared");
       row(
-          Said(amd::CalibrationVariablesConflict(*uncounted)),
+          Said(asking::CalibrationVariablesConflict(*uncounted)),
           refuses + std::string(launchers.status().message()),
           "a count that is a word, where the variables are asked");
     }
@@ -1627,7 +1739,7 @@ void TheSight(const fs::path& settings, const fs::path& state, const fs::path& h
           launchers.ok() && !applications.ok(),
           "a saved count that is a word: the launcher's reader passes it by and the application's does not read it");
       row(
-          Said(amd::FrameCountReadTwoWays(*unsaved)),
+          Said(asking::FrameCountReadTwoWays(*unsaved)),
           "a calibration's frame count that does not read: " + std::string(applications.status().message()),
           "a saved count that is a word");
     }
@@ -1638,7 +1750,7 @@ void TheSight(const fs::path& settings, const fs::path& state, const fs::path& h
       const auto points = hm::stitching::read_control_point_limit(unlimited->configuration.values);
       Expect(!points.ok(), "no limit of control points is read of a word");
       row(
-          Said(amd::CalibrationVariablesConflict(*unlimited)),
+          Said(asking::CalibrationVariablesConflict(*unlimited)),
           refuses + std::string(points.status().message()),
           "a limit of control points that is a word");
     }
@@ -1663,14 +1775,14 @@ void TheFrames(const fs::path& settings, const fs::path& game, const YAML::Node&
   const auto outside = [&](const std::vector<std::string>& options, const amd::CalibratingLine& line,
                            const amd::SeenCalibration& seen) {
     const auto launch = amd::ResolveProgramLaunch(Launch("game", options));
-    return launch.ok() ? Said(amd::CalibrationFrameOutsideRecording(*launch, line, seen))
+    return launch.ok() ? Said(asking::CalibrationFrameOutsideRecording(*launch, line, seen))
                        : "unresolved: " + launch.status().ToString();
   };
   // The same of the game as it resolves, with a part of the launch edited afterwards.
   const auto outside_of = [&](const std::function<void(amd::ProgramLaunch&)>& edit, const amd::CalibratingLine& line,
                               const amd::SeenCalibration& seen) {
     const auto launch = Edited(edit);
-    return launch ? Said(amd::CalibrationFrameOutsideRecording(*launch, line, seen)) : std::string("unresolved");
+    return launch ? Said(asking::CalibrationFrameOutsideRecording(*launch, line, seen)) : std::string("unresolved");
   };
   const auto row = [&](const std::string& got, const std::string& expected, const std::string& what) {
     Expect(got == expected, what + ": " + got);
