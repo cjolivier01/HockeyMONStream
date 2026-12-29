@@ -25,8 +25,9 @@
 // made, one after another, to the last pair, behind which the stream ends, to the recording's end and
 // behind its last pair, where the new element has nothing to play and says so, and past the end, which is
 // the new element's error too; that a sought source plays on to the recording's end and ends the stream
-// there; that the pipeline's bus is told that the start can be asked for; and that every surface is back
-// when the graphs are gone.
+// there; that a new source which is finished while it is held, before its first pair, hands that pair on
+// and ends the stream behind it; that the pipeline's bus is told that the start can be asked for; and
+// that every surface is back when the graphs are gone.
 // docs/gpu-backend-one-application-plan.md, unit 29.
 #include <gst/gst.h>
 #include <gstnvdsmeta.h>
@@ -302,7 +303,9 @@ struct Graph {
   }
 
   // A seek to `target`, as the application makes one: the nine steps with its own work between them.
-  Sought Seek(GstClockTime target) {
+  // `held`: the new source is held before it starts, as the sources' side holds it until the application
+  // has published the replacement; LetGo() is then the application's question for the start positions.
+  Sought Seek(GstClockTime target, bool held = false) {
     Sought sought;
     const auto failed = [&](const char* step) {
       sought.failed = step;
@@ -336,13 +339,21 @@ struct Graph {
       return failed("the link");
     if (!VaStereoSourceElement::Position(sources->bin, target, {0, 0}).ok())
       return failed("the new source's place");
+    if (held && !VaStereoSourceElement::Hold(sources->bin, true, 0))
+      return failed("the hold");
     gst_element_set_start_time(pipeline, 0);
     if (!steps->Start(sources.get()))
       return failed("the start");
-    outputs.End();
+    if (!held)
+      outputs.End();
     if (gst_element_set_state(pipeline, GST_STATE_PLAYING) == GST_STATE_CHANGE_FAILURE)
       return failed("the pipeline's play");
     return sought;
+  }
+  // Lets a held source go: the seek is over for the run's outputs, and the new place's pairs come.
+  void LetGo() {
+    VaStereoSourceElement::Hold(sources->bin, false, 0);
+    outputs.End();
   }
 
   void Hold() {
@@ -648,6 +659,31 @@ void TestToTheEnd(const Files& files) {
   }
 }
 
+// A stop behind a seek: the new source is finished while it is held for the publication, before it has
+// handed a pair on. A stream has a pair before its end: the source hands the new place's first pair on,
+// held as it is, and ends the stream behind it.
+void TestFinishedWhileHeld(const Files& files) {
+  Graph graph(files);
+  Expect(graph.Start(0), "the graph plays");
+  Expect(graph.Until([&] { return graph.Count(Arrival::kPair) >= 2; }), "pairs of the start arrive");
+  const Sought sought = graph.Seek(12 * kFrame, /*held=*/true);
+  Expect(sought.failed.empty(), "the seek with its new source held failed at " + sought.failed);
+  std::this_thread::sleep_for(300ms);
+  Expect(
+      graph.Count(Arrival::kPair) == 0 && VaStereoSourceElement::Pairs(graph.sources->bin) == 0,
+      "a held source hands no pair of the new place on");
+  VaStereoSourceElement::Finish(graph.sources->bin, 5 * GST_SECOND);
+  Expect(graph.Ends(), "a new source finished while it is held ends the stream");
+  const auto since = graph.SinceTheFlush();
+  size_t first = 2;
+  while (first < since.size() && since[first].kind == Arrival::kSegment)
+    ++first;
+  Expect(
+      graph.Count(Arrival::kPair) == 1 && graph.Count(Arrival::kEnd) == 1 && first + 1 < since.size() &&
+          IsThePair(since[first], 12, 0) && since.back().kind == Arrival::kEnd,
+      "the new place's first pair, and one end behind it: " + Describe(since));
+}
+
 // Past the recording's end: the steps go through, and the new element says why it plays nothing.
 void TestPastTheEnd(const Files& files) {
   Graph graph(files);
@@ -672,6 +708,7 @@ int Run(const Files& files) {
   TestOneAfterAnother(files);
   TestToTheLastPair(files);
   TestToTheEnd(files);
+  TestFinishedWhileHeld(files);
   TestPastTheEnd(files);
   Expect(hm_dsbase_live_surfaces() == live, "every surface of the graphs is back");
   Expect(OpenChapters(files) == 0, "no chapter is left open");

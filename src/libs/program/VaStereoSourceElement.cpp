@@ -113,11 +113,17 @@ absl::Status Play(Source& source) {
   for (;;) {
     {
       std::unique_lock lock(source.mutex);
-      if (source.finish)
+      // A finish is taken behind the first pair. A stream has a pair before its end: the chain's mux
+      // sends the stream's end from a task that an input's first pair starts, and a graph's stages start
+      // their own work with a first picture; an end with nothing before it reaches no sink in order. So
+      // a source that is finished before it has handed a pair on hands its first on, held or not.
+      if (source.finish && source.pairs)
         break;
       // Held by its owner, or every pair of a bounded source taken: no pair is read. The owner lets the
       // hold go or finishes the stream; no end is queued before.
-      const auto stands = [&] { return source.held || (source.limit && source.pairs >= source.limit); };
+      const auto stands = [&] {
+        return (source.held && !source.finish) || (source.limit && source.pairs >= source.limit);
+      };
       if (stands()) {
         source.standing = true;
         source.changed.notify_all();

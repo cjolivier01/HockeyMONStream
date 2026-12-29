@@ -11,8 +11,10 @@ record says it. The cases are the lifecycle harness's
 (AmdProgramLifecycleTest.py: the three launches of `seek_discard`, `seek_clip`, `seek_camera`, the queued seek
 to the recording's end, and the seek an archive's run refuses) and four it does not have (twenty seeks in one
 run, a seek under a generation that is not new, a seek while the process is paused, a seek to the last pair
-as a case of its own), as functions of a program and its role. One case seeks nothing: `start_at_end`
-launches a run where the recording has no pair, which no seek can ask for and a launch can.
+as a case of its own), as functions of a program and its role. Two cases seek nothing: `start_at_end`
+launches a run where the recording has no pair, which no seek can ask for and a launch can, and
+`quit_at_launch` stops a run before its cameras have handed a pair on. `seek_then_quit` is the same stop
+behind a seek, which finds the new place's source before its first pair.
 
 What both programs are held to alike is written once. Where the answer is the launcher's own, the case names
 what each program says (ANSWERS): those are the differences between the two at a seek, and nothing else is.
@@ -59,7 +61,8 @@ def lifecycle():
 
 
 CASES = ["seek_discard", "seek_recording", "seek_clip", "seek_archive", "seek_stale", "seek_paused",
-         "seek_twenty", "seek_camera", "seek_last_pair", "seek_end", "start_at_end"]
+         "seek_twenty", "seek_camera", "seek_last_pair", "seek_end", "start_at_end", "quit_at_launch",
+         "seek_then_quit"]
 
 DETECTOR = "--options=pipeline.primary-gie.config-file=config_infer_yolov8_hockey_fp16.yaml"
 
@@ -90,6 +93,16 @@ DETECTOR = "--options=pipeline.primary-gie.config-file=config_infer_yolov8_hocke
 #   no_pair       what a launch says of a start at the recording's end or behind its last pair, where no
 #                 pair is, and its status: the launcher's own line; the application's is its source's error
 #   past_end      the same for a start past the recording's end
+#   stopped_program  a Program launch that is given its stop with the launch: the launcher's shared graph
+#                 cancels it, with a line and a status of its own, and plays nothing; the application ends
+#                 in order behind the pairs it has played, which are one at least
+#   stopped_seek  the answer of a seek that a stop in the same write came behind: the launcher carries the
+#                 seek out and answers it; the application says that its pipeline was stopped. Both show
+#                 one pair of the new place and end in order
+#   stopped_first a stitched playback that is stopped before its first pair: how many pairs it plays, and
+#                 what it says beside its last record. The launcher plays none and says that its playback
+#                 did not start. The application's source ends no stream before its first pair: it plays
+#                 one, and says, as of any run that ended in order, that it was successful
 REFUSED = "HSTREAM_SEEK status=%s generation=%%d reason=%s\n"
 ANSWERS = {
     "launcher": dict(
@@ -99,7 +112,10 @@ ANSWERS = {
         stale=REFUSED % ("failed", "stale-generation"), before="it began after the position", phases=False,
         board=True,
         no_pair=("hstream-cli: FAILED_PRECONDITION: The requested start has no complete stereo frame\n", 1),
-        past_end=("hstream-cli: OUT_OF_RANGE: Seek exceeds the synchronized video duration\n", 1)),
+        past_end=("hstream-cli: OUT_OF_RANGE: Seek exceeds the synchronized video duration\n", 1),
+        stopped_first=(0, "HSTREAM_CALIBRATION stage=playback-restart status=failed message=Playback did not start\n"),
+        stopped_program=("hstream-cli: CANCELLED: Program stopped before its first completed frame\n", 130),
+        stopped_seek=None),
     "one": dict(
         past="moved", margin=10**9, in_turn=False, position="asked", limit="position", answer_first=None,
         at_launch=False, recording=REFUSED % ("rejected", "telemetry-capture-active"),
@@ -107,7 +123,9 @@ ANSWERS = {
         paused=REFUSED % ("rejected", "nonlocal-output-active"), stale=None, before="seek precedes recording",
         phases=True, board=False,
         no_pair=("ERROR from multi_src_bin: The requested start has no complete stereo frame\n", 13),
-        past_end=("ERROR from multi_src_bin: Seek exceeds the synchronized video duration\n", 13)),
+        past_end=("ERROR from multi_src_bin: Seek exceeds the synchronized video duration\n", 13),
+        stopped_first=(1, "App run successful\n"), stopped_program=("App run successful\n", 0),
+        stopped_seek="HSTREAM_SEEK status=failed generation=%d reason=pipeline-stopped"),
 }
 # The cases that are the launcher's alone: a seek to the last pair and one to the recording's end cannot be
 # asked of the application, whose last place lies `margin` before the horizon.
@@ -307,6 +325,12 @@ class Case:
         return [context.cli, "-g", context.game, "--enable-sources=URI-MULTIPLE", "--enable-sinks=" + sinks,
                 "--start-time=" + (context.start if start is None else start), DETECTOR,
                 "--options=runtime.amd.model_cache.directory=" + str(context.cache), *more]
+
+    def stitched(self, start=None):
+        """A stitched playback into the sink that discards: no detector, so nothing to make ready."""
+        context = self.context
+        return [context.cli, "-g", context.game, "--enable-sources=URI-MULTIPLE", "--enable-sinks=FAKE",
+                "--stitching-calibration-only", "--start-time=" + (context.start if start is None else start)]
 
     def environment(self):
         env = lifecycle().clean_environment()
@@ -910,12 +934,117 @@ def start_at_end_case(context, name):
                           changed=changed)), flush=True)
 
 
+def quit_at_launch_case(context, name):
+    """A stop given with the launch: `q` and a line end in the input of a stitched playback into the sink
+    that discards. Such a launch has no model to make ready, so the run reads the stop before its cameras
+    have handed a pair on: the place a stop behind a seek finds a new source in. The run ends in order
+    and by itself: the pairs its program plays at such a stop (none in the launcher, the first in the
+    application, whose source ends no stream before its first pair), one last record with their number,
+    the program's own word beside it, and nothing that says the stream's end did not come. The launcher is
+    asked for no runner here.
+
+    Then the same stop given with a Program launch. The launcher's shared graph cancels such a launch: its
+    own line and status, no pair and no last record. The application ends in order behind the pairs it has
+    played: one where the stop is read before the first, more where pairs were under way by then.
+    """
+    case = Case(context, name)
+    env = case.environment()
+    env.pop("HSTREAM_AMD_PROGRAM_RUNNER", None)
+    runs = [play(case.stitched(), env, (), context.patience, "q\n")]
+    case.keep(text_of(runs[0]))
+    try:
+        pairs = case.held(runs[0], timelines=None, first=False)
+        text = text_of(runs[0])
+        assert not stood_at_its_end(text), (name, "the stream's end did not come", text[-2000:])
+        frames = sum(len(times) for times in pairs)
+        played, word = context.answers["stopped_first"]
+        assert frames == played, (name, "the pairs of a run stopped before its first pair", frames, played)
+        assert word in [line for _, line in runs[0].log], (
+            name, "the program's word for a run stopped before its first pair", text[-2000:])
+        runs.append(case.launch(case.line("FAKE"), first="q\n"))
+        word, status = context.answers["stopped_program"]
+        text = text_of(runs[1])
+        if status:
+            case.refused(runs[1], word, status, "a Program launch given its stop with the launch")
+            program = 0
+        else:
+            program = sum(len(times) for times in case.held(runs[1], timelines=None, first=False))
+            assert program >= 1, (name, "a stream has a pair before its end", program, text[-2000:])
+            assert word in [line for _, line in runs[1].log] and not stood_at_its_end(text), (
+                name, "the stream's end did not come", text[-2000:])
+        changed = case.close()
+    except BaseException:
+        for run in runs:
+            print(text_of(run), file=sys.stderr)
+        raise
+    print(json.dumps(dict(case=name, role=context.role, exit=[run.code for run in runs], frames=frames,
+                          program_frames=program, changed=changed)), flush=True)
+
+
+def stood_at_its_end(text):
+    """Whether a run says that its stream's end did not come, or that its stop stood."""
+    return any(words in text for words in ("did not post EOS", "finalization timed out", "shutdown is wedged"))
+
+
+def seek_then_quit_case(context, name):
+    """A stop behind a seek: after thirty pairs a seek two seconds into the run, and `q` where the new
+    place's source stands before its first pair, in a Program launch and in a stitched playback, both into
+    the sink that discards. The launcher serves a seek and then looks at the new place before it reads on,
+    so its stop is written with the seek. The application is sent its stop when it says that the
+    replacement is published: its new source then stands made, and its first pair is a reader's opening
+    away. (A stop that reaches the application while the sources are still being replaced is another path:
+    the application then discards its pipeline without an end, and the case does not send one there.)
+
+    Either program shows one pair of the new place, the first at or after it, and ends in order with one
+    last record of every pair. The seek's answer is its program's: the launcher carries the seek out and
+    answers with the place of that pair, and the application says that its pipeline was stopped.
+    """
+    case, answers = Case(context, name), context.answers
+    place = 2 * 10**9
+    runs, shown = [], {}
+    try:
+        for kind in ("Program", "stitched"):
+            env = case.environment()
+            line = case.line("FAKE")
+            if kind == "stitched":
+                env.pop("HSTREAM_AMD_PROGRAM_RUNNER", None)
+                line = case.stitched()
+            if context.application:
+                steps = [(30, "@seek %d 1" % place), ("HSTREAM_SEEK_RECREATION status=published generation=1\n", "q")]
+            else:
+                steps = [(30, "@seek %d 1\nq" % place)]
+            runs.append(play(line, env, steps, context.patience))
+            case.keep(text_of(runs[-1]))
+            pairs = case.held(runs[-1], steps=len(steps), timelines=2)
+            text = text_of(runs[-1])
+            assert not stood_at_its_end(text), (name, kind, "the stream's end did not come", text[-2000:])
+            assert len(pairs[0]) >= 30 and len(pairs[1]) == 1, (
+                name, kind, "one pair of the new place", [len(times) for times in pairs])
+            low, high = at_or_after(context, place)
+            assert low <= pairs[1][0] < high, (name, kind, "the pair after the seek", pairs[1][0], float(low))
+            if answers["stopped_seek"]:
+                assert answer_of(name, runs[-1], 1) == answers["stopped_seek"] % 1, (
+                    name, kind, "the answer of a seek that a stop came behind", answers_of(runs[-1]))
+            else:
+                assert moved_to(name, runs[-1], 1) == pairs[1][0] - context.origin, (
+                    name, kind, "the answer of a seek that a stop came behind", answers_of(runs[-1]), pairs[1][0])
+            case.phases(runs[-1], 1)
+            shown[kind] = [len(times) for times in pairs]
+        changed = case.close()
+    except BaseException:
+        for run in runs:
+            print(text_of(run), file=sys.stderr)
+        raise
+    print(json.dumps(dict(case=name, role=context.role, runs=shown, changed=changed)), flush=True)
+
+
 def play_case(context, name):
     played = {"seek_discard": seek_discard_case, "seek_recording": seek_recording_case,
               "seek_clip": seek_clip_case, "seek_archive": seek_archive_case, "seek_stale": seek_stale_case,
               "seek_paused": seek_paused_case, "seek_twenty": seek_twenty_case, "seek_camera": seek_camera_case,
               "seek_last_pair": seek_last_pair_case, "seek_end": seek_end_case,
-              "start_at_end": start_at_end_case}
+              "start_at_end": start_at_end_case, "quit_at_launch": quit_at_launch_case,
+              "seek_then_quit": seek_then_quit_case}
     if name not in played:
         raise AssertionError(("seeks", "no such case", name))
     if context.application and name in LAUNCHER_ONLY:

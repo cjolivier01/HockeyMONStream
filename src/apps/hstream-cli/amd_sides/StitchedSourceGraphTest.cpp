@@ -14,6 +14,9 @@
 //   timestamp and as its frame's, whichever camera's frame the stitcher names it by;
 // - a source that was given a number of pairs gives that many stitched frames and none after them, and
 //   a finish ends the stream behind them;
+// - a source that is finished before it has handed a pair on, by a finish or by an end-of-stream event,
+//   gives one stitched frame and the end, and the graph goes down in order (unit 29: a stop before the
+//   first pair, at a launch or behind a seek);
 // - a graph with pairs inside the stitcher stops at once and gives every surface back;
 // - the converter the bin puts before the stitcher where the cameras are not said to be converted on
 //   their own pads (`hmstitcher_conv0`, here AMD's `dsxvideoconvert`) refuses the mux's batch, with a
@@ -21,7 +24,7 @@
 //   converted on its own pad, which it is, and the bin then has no such converter;
 // - whether the device is an integrated one (BackendIdentity.h), asked where no launch is configured, is
 //   what HIP says of the device, and what the host knows of its card where the runner says it.
-// docs/gpu-backend-one-application-plan.md, unit 24.
+// docs/gpu-backend-one-application-plan.md, units 24 and 29.
 #include <gst/gst.h>
 #include <gstnvdsmeta.h>
 #include <nvbufsurface.h>
@@ -537,6 +540,44 @@ void TestBound(const Cameras& cameras) {
   Expect(graph.Ends() && graph.Arrived() == 5, name + "a finish ends the stream behind the five");
 }
 
+// A stop before the first pair: the source is finished, or sent an end-of-stream event, before it has
+// handed a pair on. It hands its first pair on and ends the stream behind it, so the stitcher's stage has
+// had a picture before its end: one stitched frame, the stream's end at the sink and on the bus, and the
+// graph goes down in order. The stage starts the thread that an end waits for at its first CAPS: an end
+// with no pair before it stood at the stage, and the graph's stop behind it.
+void TestFinishedBeforeItsFirstPair(const Cameras& cameras) {
+  const auto live = hm_dsbase_live_surfaces();
+  for (const bool by_event : {false, true}) {
+    const std::string name = std::string(cameras.name) +
+        (by_event ? ", an end-of-stream event before the first pair: " : ", finished before its first pair: ");
+    Graph graph(cameras, {});
+    Expect(VaStereoSourceElement::Hold(graph.element, true, 0), name + "a hold before the start");
+    Expect(graph.Play(), name + "the graph plays");
+    Expect(
+        graph.Quiet(300ms) && graph.Arrived() == 0 && VaStereoSourceElement::Pairs(graph.element) == 0,
+        name + "a held source hands no pair on, and nothing is stitched");
+    if (by_event)
+      Expect(gst_element_send_event(graph.pipeline, gst_event_new_eos()), name + "the event is taken");
+    else
+      VaStereoSourceElement::Finish(graph.element, 10 * GST_SECOND);
+    Expect(graph.Ends(), name + "the stream ends at the sink and on the bus");
+    {
+      std::lock_guard lock(graph.mutex);
+      Expect(
+          graph.stitched.size() == 1 && VaStereoSourceElement::Pairs(graph.element) == 1,
+          name + "one pair, and one stitched frame: " + std::to_string(graph.stitched.size()));
+      Expect(
+          graph.stitched.size() == 1 && graph.stitched[0].time == 0 && graph.stitched[0].frame_time == 0 &&
+              graph.stitched[0].paired && graph.stitched[0].left_sequence == 0 && graph.stitched[0].left_source == 0,
+          name + "the stitched frame is the first pair's");
+    }
+    Expect(graph.Stop() < 5000, name + "the graph goes down in order, at once");
+  }
+  Expect(
+      hm_dsbase_live_surfaces() == live,
+      std::string(cameras.name) + ", finished before its first pair: every surface of the graphs is back");
+}
+
 // A stop with pairs inside the stitcher and its sink held.
 void TestStops(const Cameras& cameras) {
   const std::string name = std::string(cameras.name) + ", a stop: ";
@@ -565,6 +606,7 @@ int Run(const std::array<Cameras, 2>& all) {
     ahead.left_ahead = 2;
     TestPlays(cameras, ahead);
     TestBound(cameras);
+    TestFinishedBeforeItsFirstPair(cameras);
     TestStops(cameras);
     TestWithoutTheCount(cameras);
   }

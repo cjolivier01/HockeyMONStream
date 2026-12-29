@@ -89,6 +89,12 @@ enum class VaStereoPairLimit {
 // owner counts the pictures that leave the graph (`pairs_out`) keeps its cameras open until every pair
 // it took is out, and queues the end then, whichever of the three ways the stream ends.
 //
+// A stream has a pair before its end. A source that is finished before it has handed a pair on, by
+// Finish() or by an end-of-stream event, hands its first pair on and ends the stream behind it, whether
+// it is held or not: the chain's mux sends the stream's end from a task that an input's first pair
+// starts, and the stages a graph puts behind a source start their own work with a first picture, so an
+// end with nothing before it reaches no sink in order.
+//
 // A failure of the reader or of the chain is posted as an error message of the element, once. An
 // interruption is none. A source that finds no pair at its first look, because it was put at the
 // recording's end or behind its last pair, has nothing to play and fails so: "The requested start has no

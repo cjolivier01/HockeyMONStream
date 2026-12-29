@@ -130,7 +130,7 @@ def main():
             accepted(case, False, "the launcher's role")
         for case in module.cases_of(True):
             accepted(case, True, "the one application's role")
-        expect(len(module.cases_of(False)) == 11 and len(module.cases_of(True)) == 9, "eleven cases, and nine")
+        expect(len(module.cases_of(False)) == 13 and len(module.cases_of(True)) == 11, "thirteen cases, and eleven")
         # Beside the one application the recording's length is the launcher's to say: with one named, the
         # case asks it, and plays the same.
         accepted("start_at_end", True, "the one application with a launcher beside it", launcher=True)
@@ -215,7 +215,31 @@ def main():
                 ("start_plays", "start_at_end", False, ("a start with no pair played",)),
                 ("start_plays", "start_at_end", True, ("a start with no pair played",)),
                 ("claim_left", "start_at_end", True, ("claimed",)),
-                ("leaves_a_process", "start_at_end", False, ("a process is left",))):
+                ("leaves_a_process", "start_at_end", False, ("a process is left",)),
+                # A stop before the first pair.
+                ("quit_no_record", "quit_at_launch", True, ("the last record",)),
+                ("quit_no_record", "quit_at_launch", False, ("the last record",)),
+                ("quit_waits", "quit_at_launch", True, ("the stream's end did not come",)),
+                ("quit_waits", "quit_at_launch", False, ("the stream's end did not come",)),
+                ("quit_other_word", "quit_at_launch", True, ("the program's word",)),
+                ("quit_other_word", "quit_at_launch", False, ("the program's word",)),
+                ("quit_other_pairs", "quit_at_launch", True, ("the pairs of a run stopped before its first pair",)),
+                ("quit_other_pairs", "quit_at_launch", False, ("the pairs of a run stopped before its first pair",)),
+                ("wrong_last_record", "quit_at_launch", True, ("the last record",)),
+                ("status", "quit_at_launch", False, ("the status", "3")),
+                ("claim_left", "quit_at_launch", False, ("claimed",)),
+                ("leaves_a_process", "quit_at_launch", True, ("a process is left",)),
+                ("cancel_clean", "quit_at_launch", False, ("a Program launch given its stop", "the words")),
+                # A stop behind a seek.
+                ("stopped_seek_answered", "seek_then_quit", True, ("the answer of a seek that a stop came behind",)),
+                ("stopped_seek_no_pair", "seek_then_quit", True, ("the runs of pairs",)),
+                ("stopped_seek_two_pairs", "seek_then_quit", False, ("one pair of the new place",)),
+                ("no_answer", "seek_then_quit", False, ("the answers",)),
+                ("lands_early", "seek_then_quit", False, ("the pair after the seek",)),
+                ("lands_early", "seek_then_quit", True, ("the pair after the seek",)),
+                ("wrong_last_record", "seek_then_quit", True, ("the last record",)),
+                ("phases_missing", "seek_then_quit", True, (stopped,)),
+                ("claim_left", "seek_then_quit", True, ("claimed",))):
             refused(fault, case, application, *named)
         # A start with no pair that neither plays nor ends, as a source did that queued an end which never
         # left it: the case gives it its patience, here three seconds, and refuses it.

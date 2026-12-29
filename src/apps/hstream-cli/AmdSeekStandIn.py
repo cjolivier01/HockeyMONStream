@@ -12,12 +12,18 @@ of pairs and a clip ends at its last place; commands in the input at the launch 
 pair; and a run that a seek put where no pair is ends before it reads its next command.
 
 The application's role: the input is read once the first pairs have come; a seek takes a while, in which a
-second one is refused; the pairs under way are dropped; the answer names the place asked for, moved to the
-last place a seek can go to, and comes after the first pair of the new place; and after a seek the run ends
-where its position reaches its limit or its clip's end.
+second one is refused; the pairs under way are dropped; the new place's first pair comes a moment after
+the seek is said to be published, and the input is read meanwhile; the answer names the place asked for,
+moved to the last place a seek can go to, and comes after the first pair of the new place; and after a seek
+the run ends where its position reaches its limit or its clip's end.
 
 Either role: a launch whose start has no pair (the recording's end, the time behind its last pair, a place
-past the end) plays nothing and says why in its program's words, with its program's status.
+past the end) plays nothing and says why in its program's words, with its program's status. A stitched
+playback reads its input from the start. One that is stopped before its first pair plays no pair in the
+launcher's role and its first pair in the application's, and says its last record with its program's own
+word beside it. A Program launch that is stopped before its first pair is cancelled in the launcher's role,
+with its line and status 130. A stop behind a seek shows one pair of the new place in either role; the
+application then answers the seek as stopped.
 
 A fault makes it do one thing wrong: amd_seek_case_test names, beside each, the case that has to refuse it.
 """
@@ -52,6 +58,8 @@ def main():
     arguments = sys.argv[1:]
     game = arguments[arguments.index("-g") + 1]
     options, start, limit, clip, sinks = {}, None, None, None, ""
+    # A stitched playback has no model to make ready: either program reads its input from the start.
+    stitched = "--stitching-calibration-only" in arguments
     for word in arguments:
         if word.startswith("--options="):
             for setting in word[len("--options="):].split(","):
@@ -250,6 +258,8 @@ def main():
             state["late_answer"] = ["HSTREAM_SEEK_TIMING generation=%d elapsed_ms=3 source_pts_ns=0" % generation] * (
                 fault != "phases_missing") + answer
             state["busy"] = 3
+            # The new place's first pair is a reader's opening away: the input is read meanwhile.
+            state["opening"] = time.monotonic() + told.get("opening", 0.15)
             if not more_to_deliver():
                 for line in state["late_answer"]:
                     say(line)
@@ -341,7 +351,7 @@ def main():
         say("MIOpen Error: the kernel cache could not be written")
     # A launch takes a moment, in which what was written to its input at the launch has arrived.
     time.sleep(0.1)
-    reads_first = 0 if not application else told.get("plays_first", 2)
+    reads_first = 0 if stitched or not application else told.get("plays_first", 2)
     paused_since = None
     while not state["quit"]:
         # The run looks for its next pair before it reads its input: where there is none, it ends.
@@ -358,6 +368,12 @@ def main():
                 continue
         if state["quit"]:
             break
+        if state.get("opening"):
+            if time.monotonic() < state["opening"]:
+                serve_all()
+                time.sleep(pace)
+                continue
+            state["opening"] = None
         if state["paused"]:
             # A paused run that is told nothing for two seconds ends: a case that has stopped does not hang.
             paused_since = paused_since or time.monotonic()
@@ -367,9 +383,13 @@ def main():
             time.sleep(pace)
             continue
         paused_since = None
+        looked = state["look_first"]
         state["look_first"] = False
         time.sleep(pace)
         deliver()
+        if looked and fault == "stopped_seek_two_pairs" and more_to_deliver():
+            # One pair more of the new place than the launcher shows before it reads on.
+            deliver()
         if state["busy"]:
             state["busy"] -= 1
         if time.monotonic() - said_progress[0] >= told.get("interval", 0.05):
@@ -377,12 +397,44 @@ def main():
             say("HSTREAM_PROGRESS processed_ns=%d total_ns=%d remaining_ns=0 eta_ns=0 speed_x=1 fps=1 fps_avg=1 "
                 "fraction=0 stage=0 instance=0 instances=1 generation=0" % (
                     stands(), int(phase + length * period) - start_ns))
+    if state["quit"] and application and state["late_answer"] is not None:
+        # A stop behind a seek that was not answered yet: the application says that its pipeline was
+        # stopped, and its new source, which ends no stream before its first pair, hands that pair on.
+        for line in state["late_answer"]:
+            if line.startswith("HSTREAM_SEEK_TIMING") or fault == "stopped_seek_answered":
+                say(line)
+        if fault != "stopped_seek_answered":
+            say("HSTREAM_SEEK status=failed generation=%d reason=pipeline-stopped" % state["generation"])
+        state["late_answer"] = None
+        if fault != "stopped_seek_no_pair" and more_to_deliver():
+            deliver()
     if state["late_answer"]:
         for line in state["late_answer"]:
             say(line)
     if clip is not None and fault != "no_clip_result":
         say("HSTREAM_CLIP_RESULT reason=end-boundary")
     total = state["total"]
+    if state["quit"] and not total and not application and not stitched and fault != "cancel_clean":
+        # The launcher's shared graph cancels a Program launch that is stopped before its first pair.
+        say("hstream-cli: CANCELLED: Program stopped before its first completed frame")
+        ended(130)
+    if state["quit"] and not total:
+        # Stopped before its first pair. The launcher plays none. The application's source ends no stream
+        # before its first pair: it plays one. Either run ends in order.
+        if fault in ("quit_no_record", "quit_waits"):
+            # A source whose end never left it: the application gave the end its time and went on without.
+            time.sleep(0.5)
+            say("Display-only pipeline did not post EOS before shutdown; stopping without output finalization")
+        if fault == "quit_no_record":
+            say("App run successful")
+            ended(0)
+        if application == (fault != "quit_other_pairs") and more_to_deliver():
+            deliver()
+            total = state["total"]
+        if not application and fault != "quit_other_word":
+            say("HSTREAM_CALIBRATION stage=playback-restart status=failed message=Playback did not start")
+    if application and fault != "quit_other_word":
+        say("App run successful")
     say("HSTREAM_AMD_COMPLETE frames=%d track-observations=0" % (total - (1 if fault == "wrong_last_record" else 0)))
     if recordings:
         Path(recordings).mkdir(parents=True, exist_ok=True)
