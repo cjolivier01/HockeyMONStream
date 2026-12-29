@@ -241,13 +241,17 @@ std::string Links(const SeekRecord& record) {
   return all.empty() ? "none" : all;
 }
 
-// The sources' side as the steps know it: three functions that write down what they are asked. What it
+// The sources' side as the steps know it: four functions that write down what they are asked. What it
 // makes is the stand-in above, kept by a reference of the side's own as the real side keeps its element.
 struct Side {
   Log* log;
   // The element made last, with the side's reference, and whether the next making fails.
   GstElement* made = nullptr;
   bool cannot_make = false;
+  // What the side answers where it is asked whether a started source is ready: nothing is ready.
+  std::string not_ready;
+  // A side that gives no such question.
+  bool asks_nothing = false;
   // What the last making was asked with.
   guint count = 0;
   NvDsSourceConfig* configs = nullptr;
@@ -277,6 +281,15 @@ struct Side {
     owner.interrupt = [this](NvDsSrcParentBin* sources) {
       log->push_back(std::string("interrupt") + (sources->bin ? "" : " of no element"));
     };
+    if (!asks_nothing) {
+      owner.ready = [this](NvDsSrcParentBin* sources) -> absl::Status {
+        // The state the element has when the side is asked: it was started before.
+        GstState state = GST_STATE_NULL;
+        gst_element_get_state(sources->bin, &state, nullptr, 0);
+        log->push_back(std::string("ready in ") + gst_element_state_get_name(state));
+        return not_ready.empty() ? absl::OkStatus() : absl::DeadlineExceededError(not_ready);
+      };
+    }
     return owner;
   }
 };
@@ -832,6 +845,19 @@ bool StartCanBeAskedFor(GstElement* pipeline, GstElement* from) {
   return found;
 }
 
+// A pipeline in READY that holds the sources' element, which has not followed it: the element is still
+// stopped, as a new source is before its start.
+GstElement* ReadyPipelineOf(Sources& sources) {
+  GstElement* pipeline = gst_pipeline_new(nullptr);
+  gst_bin_add(GST_BIN(pipeline), sources->bin);
+  gst_element_set_locked_state(sources->bin, TRUE);
+  Expect(
+      gst_element_set_state(pipeline, GST_STATE_READY) == GST_STATE_CHANGE_SUCCESS,
+      "a stand-in's pipeline did not reach READY");
+  gst_element_set_locked_state(sources->bin, FALSE);
+  return pipeline;
+}
+
 void TestStart() {
   Log log;
   Side side{&log};
@@ -857,7 +883,47 @@ void TestStart() {
   Expect(StateOf(sources->bin) == GST_STATE_READY, "the source did not take its pipeline's state");
   Expect(StartCanBeAskedFor(pipeline, sources->bin), "the pipeline's bus was not told that the start can be asked for");
   Expect(complained.empty(), "a start said: " + complained);
-  ExpectTold(log, {}, "the start tells neither the outputs nor the side anything");
+  // The side is asked once whether the source is ready, when the element has taken its pipeline's state.
+  ExpectTold(log, {"ready in READY"}, "the start asks the side whether the started source is ready");
+  // A source that is not ready in the side's time: the step fails with what the side says did not stand,
+  // and the bus is not told that a start can be asked for.
+  {
+    Log late;
+    Side slow{&late};
+    slow.not_ready = "its reader was not made and at its place within 7 ms";
+    SeekSteps waiting(slow.Owner(), &outputs);
+    Sources second = Pictures();
+    GstElement* own = ReadyPipelineOf(second);
+    complained.clear();
+    Expect(!waiting.Start(second.get()), "a source that was not ready in time was reported started");
+    Expect(
+        complained ==
+            "Source seek's new cameras' source is not ready: its reader was not made and at its place within 7 "
+            "ms\n",
+        "a source that was not ready in time said: " + complained);
+    Expect(StateOf(second->bin) == GST_STATE_READY, "the source that was not ready was not started first");
+    Expect(!StartCanBeAskedFor(own, second->bin), "the bus was told of a source that is not ready");
+    ExpectTold(late, {"ready in READY"}, "a source that is not ready was asked for once");
+    gst_element_set_state(own, GST_STATE_NULL);
+    gst_object_unref(own);
+  }
+  // A side that gives no such question is not waited for: the start is the element's state and the word
+  // on the bus.
+  {
+    Log none_asked;
+    Side plain{&none_asked};
+    plain.asks_nothing = true;
+    SeekSteps unasked(plain.Owner(), &outputs);
+    Sources third = Pictures();
+    GstElement* own = ReadyPipelineOf(third);
+    complained.clear();
+    Expect(unasked.Start(third.get()), "a source of a side that asks nothing was not started");
+    Expect(StartCanBeAskedFor(own, third->bin), "the bus was not told of a source nothing is asked of");
+    Expect(complained.empty(), "a start with nothing asked said: " + complained);
+    ExpectTold(none_asked, {}, "a side that gives no question was asked one");
+    gst_element_set_state(own, GST_STATE_NULL);
+    gst_object_unref(own);
+  }
   // Sources that were never made.
   Sources none;
   complained.clear();
@@ -911,7 +977,8 @@ void TestAWholeSeek() {
          "interrupt",
          "release out of its pipeline",
          "make",
-         "pictures flush-stop reset preserve linked" + Under(number)},
+         "pictures flush-stop reset preserve linked" + Under(number),
+         "ready in READY"},
         which);
     Expect(sources->bin == side.made && sources->bin != old, which + ": the bin does not name the new element");
     Expect(

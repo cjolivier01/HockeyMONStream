@@ -25,10 +25,11 @@
 //
 // A seek replaces the element (SeekSteps.h): the nine steps of the application's seek are asked of that
 // file's steps, with what only this side can do for them: make a source for a run that goes on, let go of
-// what is kept of one, and end its waits. The new source is held before it starts, so that no pair of the
-// new place leaves it before the application has published the replacement, and is let go when the
-// application asks for the sources' start positions, which it does on its main context after that. The run's
-// outputs meet the seek in RunSeek.h.
+// what is kept of one, end its waits, and wait for the new one's reader. The new source is held before it
+// starts, so that no pair of the new place leaves it before the application has published the replacement;
+// the worker's last step waits until it stands in that hold, its reader made and at its place; and it is
+// let go when the application asks for the sources' start positions, which it does on its main context
+// after the publication. The run's outputs meet the seek in RunSeek.h.
 //
 // A single playlist's start, sources that are added while the graph runs and the two test hooks are refused
 // by name where they are asked for.
@@ -94,6 +95,9 @@ struct Kept {
   // Who holds the source between two pairs: the process's pause, and a seek, whose new source is held
   // until the application has published it. The element has one hold: it stands while either asks.
   bool held_for_pause = false, held_for_publication = false;
+  // How long one operation of the source may take (`runtime.amd.operation_timeout_ms`): the reader's own
+  // bound, and so the bound of a seek's wait for the new source's reader.
+  GstClockTime operation = 0;
 };
 
 // Asked from the thread that builds or destroys the graph, from the thread that dispatches the bus, and,
@@ -171,6 +175,34 @@ bool HeldForPublication(const NvDsSrcParentBin* bin) {
   std::lock_guard lock(kept_mutex);
   const auto found = kept.find(bin);
   return found != kept.end() && found->second.held_for_publication;
+}
+
+// A seek's new source, held for the publication and just started, stands in its hold: its thread has made
+// its reader and put it at its place. Waited for as long as one operation of the reader may take, on the
+// seek's worker, so that the reader's making is part of the replacement and the application publishes a
+// source that has only to be let go: its allowance for the first picture then holds that picture's way
+// alone. A source that nothing holds for a publication is not waited for.
+//
+// A thread that has ended ends the wait too, and at once. One that failed says so itself, as its element's
+// error, which is on the pipeline's bus when this returns: the application ends the run on it where it
+// next looks at its bus, which is at the publication. One whose waits the application ended (it ends them
+// on the thread that posts any error, and at a stop) reports nothing: the application knows what it
+// stopped for. Neither is this step's failure. The step fails where the bound passes and the source still
+// does not stand.
+absl::Status AwaitStanding(const NvDsSrcParentBin* bin) {
+  GstClockTime bound = 0;
+  {
+    std::lock_guard lock(kept_mutex);
+    const auto found = kept.find(bin);
+    if (found == kept.end() || !found->second.element || !found->second.held_for_publication)
+      return absl::OkStatus();
+    bound = found->second.operation;
+  }
+  // The publication's own asker asks again, with time to wait: the hold is as it was.
+  if (HoldSource(bin, HoldFor::kPublication, true, bound))
+    return absl::OkStatus();
+  return absl::DeadlineExceededError(
+      "its reader was not made and at its place within " + std::to_string(bound / GST_MSECOND) + " ms");
 }
 
 // The source's part in a pause of the process (RunPause.h): its waits stand, and its cameras read no
@@ -426,6 +458,7 @@ absl::Status MakeSources(guint count, NvDsSourceConfig* configs, NvDsSrcParentBi
     record.element = made;
     record.rate = rates;
     record.pair = pair;
+    record.operation = settings.operation_timeout;
   }
   // The source takes its place in the process's pause: one that is made while the process is paused is
   // held from its start. Never with the lock above held: a party is asked under the pause's own.
@@ -502,7 +535,7 @@ gboolean Made(const absl::Status& made) {
 // The nine steps of a seek over this side's sources (SeekSteps.h), with what only this side can do for
 // them. A seek's source is made for a run that goes on. Before a source goes, the run's record lets go of
 // the function that names it: the record holds no reference, and at a seek nothing else ends the function
-// before the element.
+// before the element. The last step waits until the new source stands in the hold the arming put it in.
 hm::application::amd::SeekSteps& Steps() {
   static auto* const steps = new hm::application::amd::SeekSteps(
       {[](guint count, NvDsSourceConfig* configs, NvDsSrcParentBin* bin) -> gboolean {
@@ -512,7 +545,8 @@ hm::application::amd::SeekSteps& Steps() {
          hm::application::amd::run::ForgetSource();
          ReleaseSources(bin, /*replaced=*/true);
        },
-       [](NvDsSrcParentBin* bin) { cancel_uri_playlist_frame_barrier(bin); }},
+       [](NvDsSrcParentBin* bin) { cancel_uri_playlist_frame_barrier(bin); },
+       [](NvDsSrcParentBin* bin) { return AwaitStanding(bin); }},
       &RunSeek::OfTheRun());
   return *steps;
 }

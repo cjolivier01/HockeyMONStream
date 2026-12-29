@@ -165,6 +165,14 @@ gboolean SeekSteps::Start(NvDsSrcParentBin* sources) {
     g_printerr("Source seek could not start the new cameras' source\n");
     return FALSE;
   }
+  // The element's thread has started and makes its reader. The step waits for it here, where the sources'
+  // side holds the source back, so that the application publishes a source that has only to be let go.
+  if (owner_.ready) {
+    if (const absl::Status stands = owner_.ready(sources); !stands.ok()) {
+      g_printerr("Source seek's new cameras' source is not ready: %s\n", std::string(stands.message()).c_str());
+      return FALSE;
+    }
+  }
   gst_element_post_message(
       sources->bin,
       gst_message_new_application(

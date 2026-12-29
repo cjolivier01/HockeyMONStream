@@ -16,7 +16,10 @@
 // that stands is flushed behind, stopped, unlinked and removed, and a new one is made as a start makes it,
 // linked where the old one was and started. The reader's whole life stays on its element's own thread: no
 // step touches a reader. Stopping the old element joins its thread, which destroys its reader; starting
-// the new one starts the thread that makes the next.
+// the new one starts the thread that makes the next. The last step waits for that thread where the
+// sources' side holds the new source back: until the source stands in its hold, its reader made and at its
+// place. So the reader's making is part of the replacement, as the making of NVIDIA's decoders is, and what
+// the application then waits for, under an allowance of its own, is the first picture's way alone.
 //
 // What the steps add to NVIDIA's is what an AMD run's outputs need. Each output plays in a pipeline of its
 // own behind the graph, so the flush is announced to them first (RunSeek.h): one number is made for the
@@ -24,7 +27,7 @@
 // two has been sent, the outputs are told that the flush is over.
 //
 // Each step is a function of the bin the application hands the seam, which the sources' side fills as
-// NVIDIA's does: `bin`, the element, and `streammux`, its mux. The sources' side gives the three things
+// NVIDIA's does: `bin`, the element, and `streammux`, its mux. The sources' side gives the four things
 // only it can do (SeekOwner). The steps are called in the application's order, on its seek worker, one seek
 // at a time: nothing here is guarded for more. A step that returns FALSE has failed, has said why on the
 // standard error and has undone nothing; the application then ends the run.
@@ -45,6 +48,11 @@ struct SeekOwner {
   std::function<void(NvDsSrcParentBin* sources)> release;
   // Ends every wait of the bin's sources. They deliver nothing more.
   std::function<void(NvDsSrcParentBin* sources)> interrupt;
+  // Waits until the bin's new source, which has just been started, is ready to be let go: where the side
+  // holds it back, until it stands in that hold. OK: it stands, nothing holds it, or its thread has ended,
+  // which a source that failed has said itself by then, as its element's error. A status: it does not stand
+  // after as long as the side gives it, with what did not stand. A side that gives none is not waited for.
+  std::function<absl::Status(NvDsSrcParentBin* sources)> ready;
 };
 
 class SeekSteps {
@@ -89,9 +97,11 @@ class SeekSteps {
   // tracker follows stays. Then the run's outputs are told that the flush is over.
   gboolean Link(NvDsSrcParentBin* sources, const hm::sources::SeekRecord& record);
 
-  // Step 6: the new element takes its pipeline's state, and says on the pipeline's bus that its start can
-  // be asked for, in the application message NVIDIA's sources say it with: the application asks the
-  // sources' pending question for that message whatever else it waits for.
+  // Step 6: the new element takes its pipeline's state, which starts its thread; the step waits until the
+  // sources' side says the source is ready; and the element then says on the pipeline's bus that its start
+  // can be asked for, in the application message NVIDIA's sources say it with: the application asks the
+  // sources' pending question for that message whatever else it waits for. FALSE where the element cannot
+  // be started, and where it is not ready in the side's time: nothing is said on the bus then.
   gboolean Start(NvDsSrcParentBin* sources);
 
   // The number of the seek whose flush Flush() started last, and GST_SEQNUM_INVALID before any.

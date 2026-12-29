@@ -26,10 +26,13 @@
 // behind its last pair, where the new element has nothing to play and says so, and past the end, which is
 // the new element's error too; that a sought source plays on to the recording's end and ends the stream
 // there; that a new source which is held before it starts, as the sources' side holds it until the
-// application has published the replacement, makes its reader and hands no pair on until it is let go, and
-// then begins with the first pair at or after the place; that a new source which is finished while it is
-// held, before its first pair, hands that pair on and ends the stream behind it; that the pipeline's bus is
-// told that the start can be asked for; and that every surface is back when the graphs are gone.
+// application has published the replacement, stands in its hold with its reader made where the steps
+// return, hands no pair on until it is let go, and then begins with the first pair at or after the place;
+// that the last step's wait fails the step at its bound, and ends at once, as no failure of the step,
+// where the reader fails, which the element says on the bus before the pipeline plays again, and where the
+// source's waits are ended; that a new source which is finished while it is held, before its first pair,
+// hands that pair on and ends the stream behind it; that the pipeline's bus is told that the start can be
+// asked for; and that every surface is back when the graphs are gone.
 // docs/gpu-backend-one-application-plan.md, unit 29.
 #include <gst/gst.h>
 #include <gstnvdsmeta.h>
@@ -171,6 +174,12 @@ struct Graph {
   // What a making found before it made anything: the surfaces alive and the chapters open.
   unsigned long live_at_make = 0;
   int chapters_at_make = -1;
+  // How long a seek's last step waits for a new source that is held back to stand in its hold.
+  GstClockTime ready_bound = 30 * GST_SECOND;
+  // The new source's element once a seek has made it, and whether the last step's wait has begun: for a
+  // thread that ends the source's waits while another makes the seek.
+  std::atomic<GstElement*> made{nullptr};
+  std::atomic<bool> waiting{false};
   // What the bus said since the last seek emptied it: the stream's end, that the start of the element
   // that stands can be asked for, and the first error.
   struct Said {
@@ -191,6 +200,7 @@ struct Graph {
         return FALSE;
       }
       kept = GST_ELEMENT(gst_object_ref_sink(*made));
+      this->made.store(kept);
       bin->bin = kept;
       bin->streammux = VaStereoSourceElement::Mux(kept);
       bin->num_bins = 2;
@@ -205,6 +215,17 @@ struct Graph {
       kept = nullptr;
     };
     owner.interrupt = [](NvDsSrcParentBin* bin) { VaStereoSourceElement::Interrupt(bin->bin); };
+    // As the sources' side: a new source that is held back is waited for until it stands in its hold, for
+    // as long as one operation may take; one that nothing holds is not.
+    owner.ready = [this](NvDsSrcParentBin* bin) -> absl::Status {
+      if (!VaStereoSourceElement::Held(bin->bin))
+        return absl::OkStatus();
+      waiting.store(true);
+      const bool stands = VaStereoSourceElement::Hold(bin->bin, true, ready_bound);
+      waiting.store(false);
+      return stands ? absl::OkStatus()
+                    : absl::DeadlineExceededError("its reader was not made and at its place in time");
+    };
     steps = std::make_unique<SeekSteps>(owner, &outputs);
     g_object_set(sink, "sync", FALSE, "async", FALSE, "enable-last-sample", FALSE, nullptr);
     gst_bin_add(GST_BIN(pipeline), sink);
@@ -307,7 +328,9 @@ struct Graph {
   // A seek to `target`, as the application makes one: the nine steps with its own work between them.
   // `held`: the new source is held before it starts, as the sources' side holds it until the application
   // has published the replacement; LetGo() is then the application's question for the start positions.
-  Sought Seek(GstClockTime target, bool held = false) {
+  // `publish`: the pipeline plays again, as it does where the application publishes the replacement;
+  // without it the seek ends where the worker's steps end, and Publish() is the rest.
+  Sought Seek(GstClockTime target, bool held = false, bool publish = true) {
     Sought sought;
     const auto failed = [&](const char* step) {
       sought.failed = step;
@@ -348,9 +371,12 @@ struct Graph {
       return failed("the start");
     if (!held)
       outputs.End();
-    if (gst_element_set_state(pipeline, GST_STATE_PLAYING) == GST_STATE_CHANGE_FAILURE)
+    if (publish && !Publish())
       return failed("the pipeline's play");
     return sought;
+  }
+  bool Publish() {
+    return gst_element_set_state(pipeline, GST_STATE_PLAYING) != GST_STATE_CHANGE_FAILURE;
   }
   // Lets a held source go: the seek is over for the run's outputs, and the new place's pairs come.
   void LetGo() {
@@ -671,14 +697,16 @@ void TestHeldForThePublication(const Files& files) {
     Graph graph(files);
     Expect(graph.Start(0), "the graph plays");
     Expect(graph.Until([&] { return graph.Count(Arrival::kPair) >= 2; }), "pairs of the start arrive");
-    const Sought sought = graph.Seek(9 * kFrame, /*held=*/true);
+    const Sought sought = graph.Seek(9 * kFrame, /*held=*/true, /*publish=*/false);
     Expect(sought.failed.empty(), "the seek with its new source held failed at " + sought.failed);
+    // The worker's last step waited for the source: where the steps return it stands in its hold, its
+    // reader made, and the bus has been told. Nothing here waits for it.
     Expect(
-        graph.Until([&] { return graph.StartCanBeAskedFor(); }, 5s),
-        "the bus is told that a held source's start can be asked for");
-    Expect(
-        graph.Until([&] { return OpenChapters(files) > 0; }, 5s),
-        "a held source makes its reader: its chapters are open");
+        VaStereoSourceElement::Hold(graph.sources->bin, true, 0),
+        "where the steps return, a held source stands in its hold");
+    Expect(OpenChapters(files) > 0, "and has made its reader: its chapters are open");
+    Expect(graph.StartCanBeAskedFor(), "and the bus is told that its start can be asked for");
+    Expect(graph.Publish(), "the pipeline plays again");
     std::this_thread::sleep_for(400ms);
     const auto held = graph.SinceTheFlush();
     Expect(
@@ -713,6 +741,79 @@ void TestHeldForThePublication(const Files& files) {
       std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - began).count();
   Expect(took < 15000, "a graph whose source is still held goes down: " + std::to_string(took) + " ms in all");
   Expect(OpenChapters(files) == 0, "and leaves no chapter open");
+}
+
+// The last step's wait, where it does not end with a source that stands.
+void TestTheWaitForAHeldSource(const Files& files) {
+  // Its bound: a source that does not stand in the time it is given fails the step, which says what did
+  // not stand, and the bus is not told that a start can be asked for. The graph then goes down.
+  {
+    Graph graph(files);
+    Expect(graph.Start(0), "the graph plays");
+    Expect(graph.Until([&] { return graph.Count(Arrival::kPair) >= 2; }), "pairs of the start arrive");
+    graph.ready_bound = 0;
+    const Sought sought = graph.Seek(7 * kFrame, /*held=*/true, /*publish=*/false);
+    Expect(sought.failed == "the start", "a source given no time to stand fails the start: " + sought.failed);
+    Expect(!graph.StartCanBeAskedFor(), "and the bus is not told that its start can be asked for");
+    Expect(graph.Count(Arrival::kPair) == 0, "and no pair of the new place came");
+  }
+  // A reader that fails ends the wait: where the steps return the source's thread has ended, and its
+  // error, the element's own, is on the bus before the pipeline plays again.
+  {
+    Graph graph(files);
+    Expect(graph.Start(0), "the graph plays");
+    Expect(graph.Until([&] { return graph.Count(Arrival::kPair) >= 2; }), "pairs of the start arrive");
+    const auto began = std::chrono::steady_clock::now();
+    const Sought sought = graph.Seek((kPairs + 1) * kFrame, /*held=*/true, /*publish=*/false);
+    const auto took =
+        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - began).count();
+    Expect(sought.failed.empty(), "the seek whose reader fails failed a step: " + sought.failed);
+    Expect(
+        VaStereoSourceElement::Hold(graph.sources->bin, true, 0),
+        "where the steps return, the source whose reader failed is at work no longer");
+    Expect(
+        took < 15000, "a reader that fails ends the wait, and not the wait's bound: " + std::to_string(took) + " ms");
+    const std::string error = graph.Error(2s);
+    Expect(
+        error.find("exceeds the synchronized video duration") != std::string::npos &&
+            error.find("not the element's") == std::string::npos,
+        "the element's error is on the bus before the pipeline plays again: " + error);
+    Expect(graph.Count(Arrival::kPair) == 0 && graph.Count(Arrival::kEnd) == 0, "no pair and no end follow it");
+  }
+  // The source's waits are ended while the step waits, as the application ends them on the thread that
+  // posts any error, and at a stop: the wait ends at once, the step is no failure, the source says no
+  // error of its own, and let go it delivers nothing.
+  {
+    Graph graph(files);
+    Expect(graph.Start(0), "the graph plays");
+    Expect(graph.Until([&] { return graph.Count(Arrival::kPair) >= 2; }), "pairs of the start arrive");
+    GstElement* const before = graph.made.load();
+    Sought sought;
+    std::chrono::steady_clock::time_point ended;
+    std::thread worker([&] {
+      sought = graph.Seek(6 * kFrame, /*held=*/true, /*publish=*/false);
+      ended = std::chrono::steady_clock::now();
+    });
+    // The new source has been made and the last step's wait has begun.
+    Expect(
+        graph.Until([&] { return graph.made.load() != before && graph.waiting.load(); }, 10s),
+        "the last step waits for the new source");
+    const auto interrupted = std::chrono::steady_clock::now();
+    VaStereoSourceElement::Interrupt(graph.made.load());
+    worker.join();
+    const auto took = std::chrono::duration_cast<std::chrono::milliseconds>(ended - interrupted).count();
+    Expect(sought.failed.empty(), "a wait that the source's interruption ended failed a step: " + sought.failed);
+    Expect(took < 2000, "the interruption ends the wait at once: " + std::to_string(took) + " ms");
+    Expect(graph.Publish(), "the pipeline plays again");
+    graph.LetGo();
+    std::this_thread::sleep_for(300ms);
+    graph.Listen(0ms);
+    Expect(
+        graph.Count(Arrival::kPair) == 0 && graph.Count(Arrival::kEnd) == 0,
+        "an interrupted source delivers nothing where it is let go");
+    Expect(graph.said.error.empty(), "and says no error of its own: " + graph.said.error);
+  }
+  Expect(OpenChapters(files) == 0, "the three graphs leave no chapter open");
 }
 
 // A stop behind a seek: the new source is finished while it is held for the publication, before it has
@@ -765,6 +866,7 @@ int Run(const Files& files) {
   TestToTheLastPair(files);
   TestToTheEnd(files);
   TestHeldForThePublication(files);
+  TestTheWaitForAHeldSource(files);
   TestFinishedWhileHeld(files);
   TestPastTheEnd(files);
   Expect(hm_dsbase_live_surfaces() == live, "every surface of the graphs is back");

@@ -1278,6 +1278,55 @@ void TheSourcesASeekReplaces(const fs::path& games, const Chapters& chapters) {
     runs("after the two askers");
   }
 
+  // The worker's last step waits until a source that is held for its publication stands in its hold
+  // (SeekSteps.h). A source that is not at work stands already: the step waits for nothing, the pipeline's
+  // bus is told that the start can be asked for, and the source is as held as the arming left it.
+  Silent("the last step over a held source that is not at work", [&] {
+    Expect(arm_uri_playlist_initial_seeks(&bin, TRUE) && InitialSeekPending(&bin), "the new source is armed");
+    const gint64 began = g_get_monotonic_time();
+    Expect(SeekStart(&bin), "the last step goes through");
+    Expect(g_get_monotonic_time() - began < G_USEC_PER_SEC, "and waits for nothing");
+    bool told = false;
+    GstBus* bus = gst_element_get_bus(pipeline);
+    while (GstMessage* message = gst_bus_pop_filtered(bus, GST_MESSAGE_APPLICATION)) {
+      told = told ||
+          (gst_message_has_name(message, "hstream-uri-playlist-initial-seek-ready") &&
+           GST_MESSAGE_SRC(message) == GST_OBJECT(Element(&bin)));
+      gst_message_unref(message);
+    }
+    gst_object_unref(bus);
+    Expect(told, "the bus is told that the source's start can be asked for");
+    Expect(
+        InitialSeekPending(&bin) && VaStereoSourceElement::Held(Element(&bin)),
+        "the source is still held for its publication");
+    // The wait is asked of the element itself, as the publication's hold with time to wait: a hold the
+    // element was let out of behind the side's back is asked of it again.
+    Expect(
+        VaStereoSourceElement::Hold(Element(&bin), false, 0) && !VaStereoSourceElement::Held(Element(&bin)),
+        "the element is let go behind the side's back");
+    Expect(
+        SeekStart(&bin) && VaStereoSourceElement::Held(Element(&bin)),
+        "the last step asks the element for the publication's hold");
+    Expect(
+        seek_uri_playlist_initial_positions(&bin) && !InitialSeekPending(&bin) &&
+            !VaStereoSourceElement::Held(Element(&bin)),
+        "and the start positions let it go");
+  });
+  // The same step over a source that nothing holds: the side is asked and waits for nothing.
+  Silent("the last step over a source that is not held", [&] {
+    const gint64 began = g_get_monotonic_time();
+    Expect(SeekStart(&bin) && g_get_monotonic_time() - began < G_USEC_PER_SEC, "the last step goes through at once");
+    Expect(!VaStereoSourceElement::Held(Element(&bin)), "and holds nothing");
+  });
+  // The step's word waits on the bus for the application's watch, and a message keeps its element: nobody
+  // watches this pipeline's bus, so the words are taken off it before the element is replaced below.
+  {
+    GstBus* bus = gst_element_get_bus(pipeline);
+    gst_bus_set_flushing(bus, TRUE);
+    gst_bus_set_flushing(bus, FALSE);
+    gst_object_unref(bus);
+  }
+
   // A hold for a publication is the hold of the source it was armed for: it goes with that source.
   Silent("a publication's hold", [&] {
     Expect(arm_uri_playlist_initial_seeks(&bin, TRUE) && InitialSeekPending(&bin), "a seek's arming is pending");
