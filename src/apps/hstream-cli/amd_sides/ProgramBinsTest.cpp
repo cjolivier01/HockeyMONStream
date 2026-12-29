@@ -963,9 +963,10 @@ void TestTheBorder(const Game& game) {
 // What leaves a detector's bin whose stand-in adds two detections as `component`: how many of them carry
 // the border, and how many are as the writer left them. `section` is the component the bin's section
 // names, or 0 for a section that names none. With `shared` a second reference to the buffer is held while
-// it passes, so that nothing may write it.
+// it passes, so that nothing may write it. `probes` is how many probes the detector's own `src` pad has
+// once its bin is built: the one that gives the border, or none.
 struct Left {
-  int bordered = -1, bare = -1;
+  int bordered = -1, bare = -1, probes = -1;
 };
 Left LeavesTheDetectorsBin(const Game& game, const fs::path& directory, int section, int component, bool shared) {
   DetectorCase detector(directory);
@@ -985,6 +986,11 @@ Left LeavesTheDetectorsBin(const Game& game, const fs::path& directory, int sect
   Expect(status.ok(), "the detector's bin is built: " + status.ToString());
   if (!status.ok())
     return {};
+  int probes = -1;
+  if (GstPad* pad = gst_element_get_static_pad(bin.primary_gie, "src")) {
+    probes = static_cast<int>(GST_PAD(pad)->num_probes);
+    gst_object_unref(pad);
+  }
   Graph graph({bin.bin});
   Expect(graph.open, "the detector's bin plays: " + BusError(graph.pipeline));
   GstBuffer* buffer = gst_buffer_new();
@@ -1006,6 +1012,7 @@ Left LeavesTheDetectorsBin(const Game& game, const fs::path& directory, int sect
       left.bare += Bare(*object);
     }
   }
+  left.probes = probes;
   if (second)
     gst_buffer_unref(second);
   return left;
@@ -1014,6 +1021,7 @@ Left LeavesTheDetectorsBin(const Game& game, const fs::path& directory, int sect
 void TestTheBinsBorder(const Game& game, const fs::path& directory) {
   Left left = LeavesTheDetectorsBin(game, directory, 5, 5, false);
   Expect(left.bordered == 2 && left.bare == 0, "what leaves the detector's bin carries the detector's border");
+  Expect(left.probes == 1, "its pad has the one probe that gives it: " + std::to_string(left.probes));
   left = LeavesTheDetectorsBin(game, directory, 5, 5, true);
   Expect(
       left.bordered == 2 && left.bare == 0,
@@ -1024,6 +1032,7 @@ void TestTheBinsBorder(const Game& game, const fs::path& directory) {
   Expect(
       left.bordered == 0 && left.bare == 2,
       "an element that is no panorama detector, in a section that names no component: nothing is given");
+  Expect(left.probes == 0, "and no probe is put on its pad: " + std::to_string(left.probes));
 }
 
 // What leaves the tracker's bin on a frame the detector passed by is the tracker's own object, and it

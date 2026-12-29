@@ -484,9 +484,9 @@ void TestTheStep() {
                 "(pipeline.hmstitcher.num-output-buffers), in place of none (GPU memory profile: low)\n" &&
             pipeline["hmstitcher"]["num-output-buffers"].Scalar() == "2",
         "a count that is no number: " + given.printed);
-    // What is no count of digits is none: an empty text, a number of more digits than a count has, a
-    // negative one, one with a point.
-    for (const std::string text : {"\"\"", "12345678901", "-2", "2.0", "0x2", "[2]", "{two: 2}"}) {
+    // What is no count of digits is none: an empty text, a number of more digits than a count has (ten
+    // digits are one too many), a negative one, one with a point.
+    for (const std::string text : {"\"\"", "1234567890", "12345678901", "-2", "2.0", "0x2", "[2]", "{two: 2}"}) {
       pipeline = YAML::Load(
           "hmstitcher: {enable: 1, num-output-buffers: " + text +
           ", private-properties: {compact-workspace: \"true\"}}\n");
