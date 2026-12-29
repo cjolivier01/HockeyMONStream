@@ -389,18 +389,23 @@ void HiddenChannel(GstContext* display, bool panorama) {
         feed.channel, "show-player-tracking", FALSE, "show-play-tracking", FALSE, "show-rink-mask", FALSE, nullptr);
   }
 
-  // A pause of the process: the output is paused behind the picture it has, whose time the hold says.
-  Expect(push("turned", "by-this", true), channel + ": one more picture");
-  const GstClockTime last = static_cast<GstClockTime>(pushed - 1) * 40 * GST_MSECOND;
-  Expect(
-      Until(
-          [&] {
-            const auto presented =
-                CapturePreviewChannel(feed.channel, hm::gpu_preview::kMaximumPresentedFrameCaptureBytes);
-            return presented.ok() && presented->time == last;
-          },
-          5000),
-      channel + ": the window presents that picture");
+  // A pause of the process: the output is paused behind the picture it has, whose time the hold says. The
+  // launcher's output of such a channel does not wait for its window: a picture that comes while every
+  // surface is still in use is left out. So pictures are given until the window presents the one given last.
+  GstClockTime last = GST_CLOCK_TIME_NONE;
+  bool presents = false;
+  for (int tries = 0; tries < 25 && !presents; ++tries) {
+    Expect(push("turned", "by-this", true), channel + ": one more picture");
+    last = static_cast<GstClockTime>(pushed - 1) * 40 * GST_MSECOND;
+    presents = Until(
+        [&] {
+          const auto presented =
+              CapturePreviewChannel(feed.channel, hm::gpu_preview::kMaximumPresentedFrameCaptureBytes);
+          return presented.ok() && presented->time == last;
+        },
+        400);
+  }
+  Expect(presents, channel + ": the window presents the picture it was given last");
   const auto paused = PausePreviewChannel(feed.channel, true);
   Expect(paused.ok() && *paused, channel + ": the pause: " + paused.status().ToString());
   const GstClockTime held = HoldPreviewChannelPicture(feed.channel, 2);
