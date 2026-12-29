@@ -221,7 +221,6 @@ std::vector<double> FillNan(std::vector<double> x) {
 // value behind: sums[i] is the sum of the first i of them, each added to the sum before it.
 std::vector<double> RunningSums(const std::vector<double>& x, size_t before, size_t after) {
   std::vector<double> sums;
-  sums.reserve(x.size() + before + after + 1);
   double sum = 0.0;
   sums.push_back(sum);
   for (size_t i = 0; i < before; ++i)
@@ -552,8 +551,7 @@ absl::StatusOr<PlayGrid> SelectPlayGrid(const PlayModel& model, const std::vecto
   for (size_t last = 0;;) {
     const int64_t place = pts_ns[last] + model.period_ns;
     // The first sample at or after the place, and the one before it: the nearer of the two.
-    const size_t after = static_cast<size_t>(
-        std::lower_bound(pts_ns.begin() + static_cast<std::ptrdiff_t>(last), pts_ns.end(), place) - pts_ns.begin());
+    const size_t after = static_cast<size_t>(std::lower_bound(pts_ns.begin(), pts_ns.end(), place) - pts_ns.begin());
     size_t taken = after;
     if (after == n) {
       // The run ends before the place. Its last sample stands there only within half a frame of it:
@@ -708,7 +706,6 @@ absl::StatusOr<std::vector<double>> ComputePlayInputs(const PlayModel& model, co
     crowd[i] = signals.count[i] / (usual > 1.0 ? usual : 1.0);
 
   std::vector<std::vector<double>> columns;
-  columns.reserve(kPlayInputs);
   // speed: the median speed at four time scales, its rise, its largest value ahead and behind
   const std::vector<double> v1 = Box(v, 1.0, dt), v3 = Box(v, 3.0, dt);
   columns.push_back(v1);
@@ -823,14 +820,14 @@ std::vector<double> PlayLogOdds(const PlayModel& model, const std::vector<double
 std::vector<bool> DecodePlay(const PlayModel& model, const std::vector<double>& log_odds) {
   const size_t n = log_odds.size();
   std::vector<bool> play(n);
-  if (n == 0)
-    return play;
   const double dt = Seconds(model), penalty = model.decode.switch_penalty;
   // The path through stoppage (0) and play (1) with the largest sum of half the log-odds, counted for play
   // and against stoppage, less the penalty for each change. `from[i][s]`: the state before state s at i.
+  // The first sample is reached from two paths of nothing, which weigh the same: with a penalty of nothing
+  // or more it weighs what it says itself, half for play and half against stoppage.
   std::vector<std::array<bool, 2>> from(n);
-  double stoppage = -0.5 * log_odds[0], playing = 0.5 * log_odds[0];
-  for (size_t i = 1; i < n; ++i) {
+  double stoppage = 0.0, playing = 0.0;
+  for (size_t i = 0; i < n; ++i) {
     const double half = 0.5 * log_odds[i];
     const double stay_stopped = stoppage, stop = playing - penalty;
     const double stay_playing = playing, start = stoppage - penalty;

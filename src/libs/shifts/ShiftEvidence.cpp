@@ -146,36 +146,29 @@ absl::Status Exec(sqlite3* db, const char* sql, std::string_view what) {
   const int code = sqlite3_exec(db, sql, nullptr, nullptr, nullptr);
   return code == SQLITE_OK ? absl::OkStatus() : SqliteStatus(db, code, what);
 }
-// The one number or text a statement answers. Each statement asked here answers a row.
-absl::Status QueryInteger(sqlite3* db, const char* sql, std::string_view what, int64_t* value) {
+// Runs a statement that answers one row and hands the row to `read`. Each statement asked here answers one.
+template <class Read>
+absl::Status Query(sqlite3* db, const char* sql, std::string_view what, Read read) {
   sqlite3_stmt* statement = nullptr;
   int code = sqlite3_prepare_v2(db, sql, -1, &statement, nullptr);
-  if (code == SQLITE_OK) {
+  if (code == SQLITE_OK)
     code = sqlite3_step(statement);
-    if (code == SQLITE_ROW) {
-      *value = sqlite3_column_int64(statement, 0);
-      code = SQLITE_OK;
-    }
+  if (code == SQLITE_ROW) {
+    read(statement);
+    code = SQLITE_OK;
   }
   const absl::Status status = code == SQLITE_OK ? absl::OkStatus() : SqliteStatus(db, code, what);
   sqlite3_finalize(statement);
   return status;
 }
+absl::Status QueryInteger(sqlite3* db, const char* sql, std::string_view what, int64_t* value) {
+  return Query(db, sql, what, [value](sqlite3_stmt* row) { *value = sqlite3_column_int64(row, 0); });
+}
 absl::Status QueryText(sqlite3* db, const char* sql, std::string_view what, std::string* value) {
-  sqlite3_stmt* statement = nullptr;
-  int code = sqlite3_prepare_v2(db, sql, -1, &statement, nullptr);
-  if (code == SQLITE_OK) {
-    code = sqlite3_step(statement);
-    if (code == SQLITE_ROW) {
-      const auto* text = sqlite3_column_text(statement, 0);
-      value->assign(
-          text ? reinterpret_cast<const char*>(text) : "", static_cast<size_t>(sqlite3_column_bytes(statement, 0)));
-      code = SQLITE_OK;
-    }
-  }
-  const absl::Status status = code == SQLITE_OK ? absl::OkStatus() : SqliteStatus(db, code, what);
-  sqlite3_finalize(statement);
-  return status;
+  return Query(db, sql, what, [value](sqlite3_stmt* row) {
+    const auto* text = sqlite3_column_text(row, 0);
+    value->assign(text ? reinterpret_cast<const char*>(text) : "", static_cast<size_t>(sqlite3_column_bytes(row, 0)));
+  });
 }
 
 std::string Named(const fs::path& file) {
@@ -453,9 +446,8 @@ absl::Status CopyAndSync(const fs::path& from, const fs::path& to) {
   absl::Status status;
   std::vector<char> buffer(1 << 20);
   while (status.ok()) {
+    // The work file is a file on a disk: a read of it waits for nothing a signal could end.
     const ssize_t got = ::read(in, buffer.data(), buffer.size());
-    if (got < 0 && errno == EINTR)
-      continue;
     if (got < 0)
       status = absl::ErrnoToStatus(errno, "Cannot read " + Named(from));
     if (got <= 0)
@@ -532,7 +524,6 @@ struct EvidenceWriter::State {
       insert->Finalize();
     sqlite3_close(db);
     db = nullptr;
-    in_transaction = false;
   }
   absl::Status Usable() const {
     if (!db)
@@ -735,7 +726,6 @@ absl::Status EvidenceWriter::AppendInstant(
   if (state.reads + static_cast<int64_t>(reads.size()) > limits.reads)
     return refused(absl::StrCat("an evidence file holds at most ", limits.reads, " reads"));
   std::vector<int64_t> ordinals;
-  ordinals.reserve(looks.size());
   for (const EvidenceLook& look : looks) {
     if (look.k != instant.k)
       return refused(absl::StrCat("a look of instant ", look.k, " came with it"));
