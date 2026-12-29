@@ -4243,6 +4243,15 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
         said.find("calibrating in a managed run: saved would be calibrated before the run that is published (") !=
             std::string::npos,
         why + ": " + said);
+    // A manifest's name that is empty names no managed run: the same line is not refused as one.
+    setenv("HSTREAM_JOB_MANIFEST", "", 1);
+    const std::string unnamed = Says(why + ", the manifest's name empty", [&] {
+      (void)Start({"p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=ENCODE_PROGRAM_4K_FILE"});
+    });
+    unsetenv("HSTREAM_JOB_MANIFEST");
+    Expect(
+        unnamed.find("calibrating in a managed run") == std::string::npos,
+        "a manifest whose name is empty is no managed run: " + unnamed);
   }
   calibrated(replaced("status: complete", "status: failed"), "a calibration that failed");
   calibrated(without("    status: complete\n"), "a calibration without a status");
@@ -4267,6 +4276,22 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
     WriteGame(game, kCompleteSettings);
     opened(benchmark, "the stitching benchmark of a calibrated game");
   }
+  // Where the calibration's frames are in the recording is the last thing asked of an opened line
+  // (CalibrationLaunch.h). The game's cameras are recordings here, with a fifth of a second behind their
+  // offsets: a reference a second before their end is before their beginning.
+  {
+    WriteGame(game, kCompleteSettings);
+    hm::gpu::test::WriteMain10Camera(game / "GX010107.MP4", 384, 192, 25, 5, 96);
+    hm::gpu::test::WriteMain10Camera(game / "GX020107.MP4", 384, 192, 25, 5, 80);
+    hm::gpu::test::WriteMain10Camera(game / "GX010106.MP4", 384, 192, 25, 5, 120);
+    refused_for(
+        with({"--stitch-frame-time=-00:00:01"}),
+        "a calibration whose reference frame is outside the recording: First calibration frame is outside the "
+        "synchronized recording (--stitch-frame-time -00:00:01, counted from the end of the 0.200 s that the saved "
+        "cameras of saved have behind their saved offsets)",
+        "a reference a second before the end of cameras that have a fifth of a second");
+    opened(with({"--stitch-frame-time=-00:00:00.100"}), "a reference a tenth of a second before their end");
+  }
   // Parts of the saved state that are of another kind than the one read do not resolve, in the reader's
   // words.
   const auto unresolved = [&](const std::string& settings, const std::string& words, const std::string& why) {
@@ -4286,6 +4311,18 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
       replaced("status: complete", "status: [complete]"),
       "hstream_ui.stitching_calibration.status must be text",
       "a calibration whose status is a list");
+  // The same of Program's line, in its own name.
+  refused_for(
+      {"p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=FAKE"},
+      "a Program launch whose settings do not resolve: hstream_ui.stitching_calibration.status must be text",
+      "a calibration whose status is a list, on Program's line");
+  // An owner the line names for a game whose calibration has none: a game that has no calibration yet.
+  WriteGame(game, "game:\n  videos:\n    left: [a.mp4]\n    right: [b.mp4]\n");
+  refused_for(
+      with({"--clean-expected-invalidation-id=another"}),
+      "a calibration another owner holds: the line names the owner another and the saved calibration of saved has "
+      "none (Stitching invalidation was superseded)",
+      "an owner named for a game whose calibration has none");
   uncalibrated(
       replaced(
           "invalidation_id: 8829c680-ca2d-4a48-90ac-4c39669a597e",

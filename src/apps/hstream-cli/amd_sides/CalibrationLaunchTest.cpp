@@ -452,6 +452,9 @@ void TheSources() {
   SourcesOf("the second camera's dewarper", Cameras("dewarper1: {enable: 1}\n"), "a dewarper");
   SourcesOf("a dewarper that is off", Cameras("dewarper0: {enable: 0}\ndewarper1: {enable: 0}\n"), "");
   SourcesOf("a dewarper of no camera", Cameras("dewarper2: {enable: 1}\n"), "");
+  // Only a section whose name begins with the word is a dewarper's, whatever number stands where a
+  // dewarper's would.
+  SourcesOf("a section of another name with a camera's number there", Cameras("sections0: {enable: 1}\n"), "");
   // The number in a dewarper's name is what the application's parser makes of the name's rest: the number
   // it begins with, of any length.
   SourcesOf("the first camera's dewarper, by four digits", Cameras("dewarper0000: {enable: 1}\n"), "a dewarper");
@@ -900,6 +903,28 @@ void TheSides(const fs::path& configs, const fs::path& root) {
     Expect(
         launch.ok() && !asking::SidesRefuse(launch->configuration.values, YAML::Load("5"), configs),
         "a pipeline that is a number: the sides are asked nothing");
+  }
+  // A pipeline without a cropper's section, and one whose cropper's section is a number: no cropper is in
+  // the graph, its box is not asked for, and what is asked after it is asked as of any pipeline.
+  {
+    const auto launch = amd::ResolveProgramLaunch(Launch("game"));
+    Expect(launch.ok(), "the game resolves: " + launch.status().ToString());
+    if (launch.ok()) {
+      const auto pipelines = asking::PipelinesOf(launch->configuration.values, Program());
+      Expect(pipelines.ok() && !pipelines->empty(), "the launch makes a pipeline: " + pipelines.status().ToString());
+      if (pipelines.ok()) {
+        for (const amd::LaunchPipeline& made : *pipelines) {
+          YAML::Node without = YAML::Clone(made.pipeline);
+          Expect(without.remove("hmplaycropper"), "the pipeline had a cropper's section (" + made.what + ")");
+          const auto none = asking::SidesRefuse(launch->configuration.values, without, configs);
+          Expect(!none, "a pipeline without a cropper's section (" + made.what + "): " + Said(none));
+          YAML::Node number = YAML::Clone(made.pipeline);
+          number["hmplaycropper"] = 5;
+          const auto five = asking::SidesRefuse(launch->configuration.values, number, configs);
+          Expect(!five, "a pipeline whose cropper's section is a number (" + made.what + "): " + Said(five));
+        }
+      }
+    }
   }
   // The whole question says the launcher's refusal and a line that does not shape, each in its words.
   {
@@ -1376,6 +1401,13 @@ void TheSight(const fs::path& settings, const fs::path& state, const fs::path& h
             Program()),
         "error: " + std::string(none.status().message()),
         "a mask's time that is no time");
+    row(unread(
+            [](amd::ProgramLaunch& launch) {
+              launch.configuration.values["stitching"]["rink_mask_frame_time"] = "soon";
+            },
+            Panorama()),
+        "error: " + std::string(none.status().message()),
+        "and on a line that makes no mask");
     row(unread(
             [](amd::ProgramLaunch& launch) { launch.saved["stitching"]["rink_mask_frame_time"] = YAML::Load("[1]"); },
             Program()),
@@ -1875,6 +1907,15 @@ void TheFrames(const fs::path& settings, const fs::path& game, const YAML::Node&
             masks),
         "nothing",
         "a saved offset below nought");
+    // An offset past the clock is the configurator's to refuse where it cuts it (media/CutFrameOffset.h):
+    // nothing is said of the frames behind it, where the game's mask is outside the recording as it stands.
+    row(outside({}, Program(), masks), mask_outside("-00:00:01"), "the game's mask with its offsets as they are");
+    row(outside_of(
+            [](amd::ProgramLaunch& launch) { launch.saved["game"]["stitching"]["frame_offsets"]["left"] = 1e13; },
+            Program(),
+            masks),
+        "nothing",
+        "a saved offset past the clock");
     // Settings that do not read are another question's to refuse: the source starts, the settings'
     // reference, and the mask's time.
     row(outside_of(
@@ -1993,6 +2034,98 @@ void TheApplicationsStatements(const char* source) {
   }
 }
 
+// Documents no layer resolves to, as the launch's settings, as the saved game and as the layers below it,
+// and a pipeline with a section of an odd shape: each question answers, in a reader's words or with
+// nothing, and none ends the program. Four of the questions end in a catch that no document here reaches,
+// because each of their readers answers by a status: the catch is there so that what a reader lets through
+// is a refusal before the claim. A reader that begins to throw is seen here, by the catch's words, and its
+// row can then be written.
+void TheShapes(const fs::path& configs) {
+  const std::vector<std::string> shapes{
+      "5",
+      "[1]",
+      "~",
+      "{}",
+      "{stitching: 5}",
+      "{stitching: [1]}",
+      "{pipeline: 5}",
+      "{pipeline: {hmstitcher: 5}}",
+      "{pipeline: {hmstitcher: {private-properties: 5}}}",
+      "{pipeline: {hmstitcher: {properties: [1]}}}",
+      "{hstream_ui: 5}",
+      "{hstream_ui: {stitching_calibration: 5}}",
+      "{runtime: 5}",
+      "{runtime: {amd: 5}}",
+      "{rink: 5}",
+      "{game: 5}"};
+  const std::string launchers_catch = "a launch the AMD launcher refuses: Program startup configuration: ";
+  const std::string sides_catch = "The launch's pipeline does not read: ";
+  amd::CalibratingLine forced = Program();
+  forced.forced = true;
+  for (const std::string& shape : shapes) {
+    for (const std::string part : {"the settings", "the saved game", "the layers below"}) {
+      const auto launch = Edited([&](amd::ProgramLaunch& edited) {
+        if (part == "the settings")
+          edited.configuration.values.reset(YAML::Load(shape));
+        else if (part == "the saved game")
+          edited.saved.reset(YAML::Load(shape));
+        else
+          edited.lower.reset(YAML::Load(shape));
+      });
+      if (!launch)
+        continue;
+      const std::string of = part + " as " + shape;
+      for (const auto& [question, said] : std::vector<std::pair<std::string, std::string>>{
+               {"the launcher's checks", Said(asking::LauncherTurnsDown(*launch, Program()))},
+               {"the launcher's checks of a forced line", Said(asking::LauncherTurnsDown(*launch, forced))},
+               {"the two counts of frames", Said(asking::FrameCountReadTwoWays(*launch))},
+               {"the two variables", Said(asking::CalibrationVariablesConflict(*launch))}})
+        Expect(said.rfind(launchers_catch, 0) != 0, question + " of " + of + " answer by a reader: " + said);
+      // These answer too; what each says of such a document is its readers' own.
+      (void)asking::SeeCalibration(*launch, Program(), false);
+      (void)asking::SolveToolMissing(launch->configuration.values);
+      (void)asking::CalibratingLineNamesMore(*launch);
+      (void)asking::PipelinesOf(launch->configuration.values, Program());
+    }
+  }
+  const auto launch = amd::ResolveProgramLaunch(Launch("game"));
+  Expect(launch.ok(), "the game resolves: " + launch.status().ToString());
+  if (!launch.ok())
+    return;
+  const auto pipelines = asking::PipelinesOf(launch->configuration.values, Program());
+  Expect(pipelines.ok() && !pipelines->empty(), "the launch makes a pipeline: " + pipelines.status().ToString());
+  if (!pipelines.ok() || pipelines->empty())
+    return;
+  for (const auto& [section, shape] : std::vector<std::pair<std::string, std::string>>{
+           {"hmplaycropper", "{enable: [1]}"},
+           {"hmplaycropper", "{enable: {a: 1}}"},
+           {"primary-gie", "{enable: 1, config-file: [1]}"},
+           {"primary-gie", "{enable: [1]}"},
+           {"primary-gie", "{enable: 1, config-file: 5, interval: [1]}"},
+           {"tracker", "{enable: 1, sub-batches: [1]}"},
+           {"tracker", "{enable: [1]}"},
+           {"tracker", "{enable: 1, reid-enable: [1]}"},
+           {"source0", "{enable: [1]}"},
+           {"source0", "{enable: 1, camera-input-flip: [1]}"},
+           {"tests", "{file-loop: [1]}"},
+           {"dewarper0", "{enable: [1]}"},
+           {"streammux", "{gpu-id: [1]}"},
+           {"player-analytics", "{pose: {enable: [1]}}"},
+           {"secondary-gie0", "{enable: [1]}"}}) {
+    YAML::Node pipeline = YAML::Clone(pipelines->back().pipeline);
+    pipeline[section] = YAML::Load(shape);
+    const std::string said = Said(asking::SidesRefuse(launch->configuration.values, pipeline, configs));
+    Expect(
+        said.rfind(sides_catch, 0) != 0,
+        "the sides of a pipeline whose " + section + " is " + shape + " answer by a reader: " + said);
+  }
+  for (const std::string& shape : shapes) {
+    const YAML::Node document = YAML::Load(shape);
+    const std::string said = Said(asking::SidesRefuse(document, pipelines->back().pipeline, configs));
+    Expect(said.rfind(sides_catch, 0) != 0, "the sides of settings that are " + shape + " answer by a reader: " + said);
+  }
+}
+
 int main(int argc, char** argv) {
   if (argc != 7) {
     std::cout << "expected the baseline, the application's file, the camera's, two inference files and the "
@@ -2050,6 +2183,7 @@ int main(int argc, char** argv) {
   TheApplicationsStatements(argv[6]);
   TheTools(root);
   TheSides(configs, root);
+  TheShapes(configs);
   // Last: a context's configurator is loaded here, which the readings above do without.
   TheShaping(configs);
 
