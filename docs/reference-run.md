@@ -218,6 +218,29 @@ GPUs are of different classes, and the table under
 [Configuration](#configuration) lists what the two applications do
 differently with the same inputs.
 
+As recorded on December 28, 2026, with unit 26 of [the
+plan](gpu-backend-one-application-plan.md#unit-26-sinks-and-audio), which
+gives the one application its archives on AMD. The command above was read for
+three AMD programs: the launcher as it ships, whose default runner is the
+program of the AMD column above; the launcher asked for the shared graph
+(`HSTREAM_AMD_PROGRAM_RUNNER=streaming`); and `hstream-cli-one`, which no
+package ships, as it is and with Program's box at 7680 by 4320
+(`runtime.amd.output.width`, `.height`), where Program is the configurator's
+size for this game, 5792 by 3258. The window is not the reference window:
+twenty seconds from second 60 on the RX 9060 XT and ten on the Radeon 780M,
+because a minute of video is eleven minutes a run on the RX 9060 XT. Three
+runs a program.
+
+| Program | RX 9060 XT: frames a second | Median | Peak memory above the idle device | Radeon 780M: frames a second | Median | Peak memory above the idle device |
+| --- | --- | --- | --- | --- | --- | --- |
+| The launcher, its default runner | 6.062, 6.059, 6.054 | 6.059 | 5,395 MiB | 5.022, 5.026, 5.009 | 5.022 | 1,900 to 1,903 MiB |
+| The launcher, the shared graph | 5.974, 5.963, 6.000 | 5.974 | 5,867 to 5,868 MiB | 4.849, 4.858, 4.874 | 4.858 | 1,901 to 1,902 MiB |
+| The one application | 5.836, 5.840, 5.835 | 5.836 | 5,359 to 5,360 MiB | 5.197, 5.187, 5.206 | 5.197 | 1,810 to 1,902 MiB |
+| The one application, Program at 5792 by 3258 | 5.865, 5.860, 5.860 | 5.860 | 5,401 to 5,402 MiB | 5.074, 5.103, 5.083 | 5.083 | 1,716 to 1,902 MiB |
+
+These numbers are a first reading of where the one application stands and
+no comparison with the table above, whose window is a minute.
+
 ## Stereo source memory during a seek
 
 `//src/libs/program:va_stereo_seek_reference` measures the streaming AMD
@@ -467,6 +490,14 @@ writes as the configurator's size fitted inside AMD's Program box (5792 by
 3258 on NVIDIA, 3840 by 2160 on AMD). The stitching launches' documents are
 the ones of the record above. AMD's report on the Radeon 780M differs from
 NVIDIA's in the same 27 places by the same nine rules.
+
+As recorded on December 28, 2026, with unit 26 of [the
+plan](gpu-backend-one-application-plan.md#unit-26-sinks-and-audio): AMD's
+capture program is that unit's, whose accepted launch plays Program into the
+4K copy, and the two questions the configurator asks of the encoders while it
+resolves a document are answered from the device's encoders. For the
+reference game the answers change nothing: on each Radeon AMD's report
+differs from NVIDIA's in the same 27 places, by the same nine rules.
 
 Neither report is in the repository. `//scripts:configurator_guard_capture_test`
 runs the guard whole against a stand-in for either backend's capture program,

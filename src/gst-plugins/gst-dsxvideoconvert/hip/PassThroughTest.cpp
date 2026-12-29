@@ -16,6 +16,10 @@
 // - a converter that passes through and is then given a crop is validated at its next buffer, where the
 //   base class asks it for a pool and not for its caps again: without a bound it is refused for the
 //   bound, with one for the colorimetry, and with both it converts;
+// - the stitcher's blue-first ten-bit panorama is the one conversion whose caps need name no colorimetry,
+//   because the stitcher's caps name none: with a bound it becomes RGBA of its own size, in a buffer of
+//   the converter's pool; without a bound it is refused for the bound; and caps of it that do name a
+//   colorimetry are held to the rule, so one that is not full-range RGB is refused;
 // - a converter for a device that is not there does not start.
 #include <gst/base/gstbasetransform.h>
 #include <gst/gst.h>
@@ -79,12 +83,12 @@ bool Has(const std::string& text, const char* words) {
 // The caps of a packed picture in device memory. `own_fields` adds the three fields the converter
 // writes into its own output caps, with the values it writes for the test's settings: the stage before a
 // converter fixes its caps with them where the converter is the element behind it.
-GstCaps* Picture(int width, int height, const char* colorimetry, bool own_fields = true) {
+GstCaps* Picture(int width, int height, const char* colorimetry, bool own_fields = true, const char* format = "RGBA") {
   GstCaps* caps = gst_caps_new_simple(
       "video/x-raw",
       "format",
       G_TYPE_STRING,
-      "RGBA",
+      format,
       "width",
       G_TYPE_INT,
       width,
@@ -127,12 +131,12 @@ GstCaps* Picture(int width, int height, const char* colorimetry, bool own_fields
 }
 
 // A buffer over a packed picture in the device's memory.
-GstBuffer* Frame() {
+GstBuffer* Frame(NvBufSurfaceColorFormat format = NVBUF_COLOR_FORMAT_RGBA) {
   NvBufSurfaceCreateParams params{};
   params.gpuId = 0;
   params.width = kWidth;
   params.height = kHeight;
-  params.colorFormat = NVBUF_COLOR_FORMAT_RGBA;
+  params.colorFormat = format;
   params.memType = NVBUF_MEM_CUDA_DEVICE;
   params.layout = NVBUF_LAYOUT_PITCH;
   NvBufSurface* surface = nullptr;
@@ -369,6 +373,62 @@ void IsGivenACrop(const char* told, const char* colorimetry, guint bound, const 
   gst_buffer_unref(frame);
 }
 
+// The stitcher's ten-bit panorama, blue first, into the RGBA the element behind takes. `words` is what
+// the converter refuses it with, or null where it converts.
+void TakesThePanorama(const char* told, const char* colorimetry, guint bound, const char* words) {
+  const std::string say = std::string(told) + ": ";
+  Stand stand;
+  if (bound)
+    g_object_set(stand.converter, "output-buffers", bound, nullptr);
+  // The element behind names the format and no size, as the application's caps filter does.
+  stand.takes = gst_caps_new_simple("video/x-raw", "format", G_TYPE_STRING, "RGBA", nullptr);
+  gst_caps_set_features(stand.takes, 0, gst_caps_features_new("memory:NVMM", nullptr));
+  Expect(stand.Start(), say + "the converter starts");
+  TakeLogged();
+  const bool taken = stand.Open(Picture(kWidth, kHeight, colorimetry, true, "BGR10A2_LE"));
+  GstBuffer* frame = Frame(NVBUF_COLOR_FORMAT_BGRA_10_10_10_2_709);
+  gst_buffer_ref(frame);
+  const GstFlowReturn flow = gst_pad_push(stand.feeder, frame);
+  const std::string errors = TakeLogged();
+  if (words) {
+    Expect(!taken, say + "the caps are refused");
+    Expect(Has(errors, words), say + "in the converter's words for it: " + errors);
+    Expect(
+        flow == GST_FLOW_NOT_NEGOTIATED && stand.received.empty(),
+        say + "and no buffer passes: " + gst_flow_get_name(flow));
+  } else {
+    Expect(taken && !stand.PassesThrough(), say + "the caps are taken for a conversion");
+    Expect(flow == GST_FLOW_OK && errors.empty(), say + "a buffer is converted: " + gst_flow_get_name(flow) + errors);
+    Expect(stand.received.size() == 1 && stand.received.front() != frame, say + "what comes out is another buffer");
+    if (stand.received.size() == 1) {
+      GstMapInfo map = GST_MAP_INFO_INIT;
+      const bool mapped = gst_buffer_map(stand.received.front(), &map, GST_MAP_READ);
+      const auto* surface =
+          mapped && map.size == sizeof(NvBufSurface) ? reinterpret_cast<const NvBufSurface*>(map.data) : nullptr;
+      Expect(
+          surface && surface->numFilled == 1 && surface->surfaceList[0].width == guint(kWidth) &&
+              surface->surfaceList[0].height == guint(kHeight) &&
+              surface->surfaceList[0].colorFormat == NVBUF_COLOR_FORMAT_RGBA,
+          say + "RGBA of the panorama's own size");
+      if (mapped)
+        gst_buffer_unmap(stand.received.front(), &map);
+    }
+    Expect(stand.HasPool(), say + "from the converter's pool");
+    // What the converter says of its output names the colorimetry that was named to it, and none where
+    // none was: it invents no colour for a panorama whose frames carry their own.
+    GstPad* out = gst_element_get_static_pad(stand.converter, "src");
+    GstCaps* said = gst_pad_get_current_caps(out);
+    const gchar* named = said ? gst_structure_get_string(gst_caps_get_structure(said, 0), "colorimetry") : nullptr;
+    Expect(
+        said && (colorimetry ? named && g_str_equal(named, colorimetry) : !named),
+        say + "its output's caps name the colorimetry it was given, or none: " + (named ? named : "none"));
+    gst_clear_caps(&said);
+    gst_object_unref(out);
+  }
+  gst_buffer_unref(frame);
+  TakeLogged();
+}
+
 void DoesNotStart() {
   Stand stand;
   g_object_set(stand.converter, "gpu-id", 97u, nullptr);
@@ -429,6 +489,10 @@ int main(int argc, char** argv) {
   IsGivenACrop("a passing converter with no colorimetry and a bound, given a crop", nullptr, 2, kColour);
   IsGivenACrop("a passing converter with a colorimetry and no bound, given a crop", "sRGB", 0, kPool);
   IsGivenACrop("a passing converter with a colorimetry and a bound, given a crop", "sRGB", 2, nullptr);
+  TakesThePanorama("the ten-bit panorama, no colorimetry, a bound", nullptr, 1, nullptr);
+  TakesThePanorama("the ten-bit panorama with a colorimetry and a bound", "sRGB", 1, nullptr);
+  TakesThePanorama("the ten-bit panorama, no colorimetry, no bound", nullptr, 0, kBound);
+  TakesThePanorama("the ten-bit panorama with a limited-range colorimetry", "bt709", 1, kColour);
   DoesNotStart();
 
   gst_object_unref(plugin);

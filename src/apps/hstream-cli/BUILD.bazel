@@ -604,6 +604,13 @@ HSTREAM_AMD_SIDES_SRCS = glob(
     "amd_sides/ProgramBins.h",
     "amd_sides/ProgramLaunch.h",
     "amd_sides/ProgramSize.h",
+    "amd_sides/ArchiveSettings.h",
+    "amd_sides/AudioRoute.h",
+    "amd_sides/EncoderLimits.h",
+    "amd_sides/ArchiveSinks.h",
+    "amd_sides/ArchiveOutputs.h",
+    "amd_sides/ArchiveLaunch.h",
+    "amd_sides/PanoramaCopy.h",
 ]
 
 # What the sides need of the AMD launcher's own, behind the application's dependencies: its reading of a
@@ -640,6 +647,17 @@ HSTREAM_AMD_SIDES_DEPS = [
     "//src/libs/program:calibration_graph_settings",
     "//src/libs/program:output_rotation",
     "//src/libs/program:scoreboard_config",
+] + [
+    # What the sinks' side makes an instance's archives with (unit 26): the VA encoders of a device by
+    # their render node, the element an output reads and the AMD launcher's output behind it, the
+    # launcher's branch for the stitched archive, the device's render node, and the rink map's settings,
+    # which an archive refuses.
+    "//src/libs/gpu/vaapi:va_element",
+    "//src/libs/program:program_handoff_sink",
+    "//src/libs/program:va_program_bridge",
+    "//src/libs/program:va_stitched_archive_branch",
+    "//src/libs/gpu/vaapi:va_output_pool",
+    "//src/gst-plugins/gst-rink-map:config",
 ]
 
 # The plugins a graph of the one application is made with, which a program finds beside itself: the
@@ -971,7 +989,8 @@ cc_test(
     ],
     tags = ["amd-only"],
     target_compatible_with = AMD_ONLY,
-    deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS,
+    # The launcher's archive resolver is asked beside the start-up's reading of an archive's bitrate.
+    deps = [":amd_sides", ":player_frame_scan", "//src/libs/program:archive_config"] + HSTREAM_CLI_ONE_DEPS,
 )
 
 # MIOpen's kernel cache as model preparation looks at it: which directory the environment gives MIOpen, what
@@ -1013,6 +1032,168 @@ cc_binary(
     tags = ["manual", "amd-only"],
     target_compatible_with = AMD_ONLY,
     deps = HSTREAM_AMD_CLI_DEPS,
+)
+
+# The sinks and the audio of the one application for AMD (docs/gpu-backend-one-application-plan.md, unit
+# 26). Their sources are sides like the others, taken by the glob of HSTREAM_AMD_SIDES_SRCS; each has a
+# test of its own here.
+
+# One archive's settings from the application's parse of its sink: what is taken, what is named and
+# changes nothing, what is passed over, and each refusal's words. The encoders' sizes are the test's own:
+# no GPU.
+cc_test(
+    name = "amd_archive_settings_test",
+    size = "small",
+    srcs = ["amd_sides/ArchiveSettingsTest.cpp"] + HSTREAM_AMD_SIDES_TEST_SRCS,
+    copts = HSTREAM_CLI_COPTS,
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS,
+)
+
+# The sound of an AMD launch's archives: the route a block of the configuration asks for and what it
+# refuses, what an instance is told block by block, where the track stands at the pair clock's zero, and
+# the bounds of the document's runtime.amd.audio, the shipped baseline's among them. No GPU.
+cc_test(
+    name = "amd_audio_route_test",
+    size = "small",
+    srcs = ["amd_sides/AudioRouteTest.cpp"] + HSTREAM_AMD_SIDES_TEST_SRCS,
+    args = ["$(location //configs:baseline.yaml)"],
+    copts = HSTREAM_CLI_COPTS,
+    data = ["//configs:baseline.yaml"],
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS,
+)
+
+# What an AMD side reads of an encoder element: the factory that made it, the sizes its sink pad's caps
+# name for one format, the top of its bitrate's range. The elements are stand-ins with caps and properties
+# of the test's own, and no VA element is made (making one opens its device): no GPU.
+cc_test(
+    name = "amd_encoder_limits_test",
+    size = "small",
+    srcs = ["amd_sides/EncoderLimitsTest.cpp"] + HSTREAM_AMD_SIDES_TEST_SRCS,
+    copts = HSTREAM_CLI_COPTS,
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS,
+)
+
+# The sinks' bin of an instance with archives, with stand-ins for its outputs: what it is made of and
+# refuses, when the outputs open, the pair said once the last output has its picture, the end kept back
+# until every output is whole and the error in its place, a stitched picture alone, the element a stitched
+# output brings into a playing pipeline, and a stop with no end. No GPU.
+cc_test(
+    name = "amd_archive_sinks_test",
+    size = "small",
+    srcs = ["amd_sides/ArchiveSinksTest.cpp"] + HSTREAM_AMD_SIDES_TEST_SRCS,
+    copts = HSTREAM_CLI_COPTS,
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS,
+)
+
+# The outputs of the Program archives as far as no device is asked: the file an archive is written into,
+# in place, and what an opener turns down before it reaches an encoder. No GPU.
+cc_test(
+    name = "amd_archive_outputs_test",
+    size = "small",
+    srcs = ["amd_sides/ArchiveOutputsTest.cpp"] + HSTREAM_AMD_SIDES_TEST_SRCS,
+    copts = HSTREAM_CLI_COPTS,
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS,
+)
+
+# Program's copy of a ten-bit panorama (amd_sides/PanoramaCopy.h) on a stand-in for the stitcher bin's
+# converter: the pool bound it is given, the pipeline size a frame leaves its caps filter with, what is
+# left alone and what is refused. No GPU.
+cc_test(
+    name = "amd_panorama_copy_test",
+    size = "small",
+    srcs = ["amd_sides/PanoramaCopyTest.cpp"] + HSTREAM_AMD_SIDES_TEST_SRCS,
+    copts = HSTREAM_CLI_COPTS,
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS,
+)
+
+# The archives of an instance from the launch to the outputs (amd_sides/ArchiveLaunch.h), with stand-ins
+# for the run's record and for the launcher's outputs: what the document gives a launch, what is said and
+# opened when the sinks are made, what each output is opened with at the first picture, what is refused and
+# that a refused launch leaves nothing. No GPU.
+cc_test(
+    name = "amd_archive_launch_test",
+    size = "small",
+    srcs = ["amd_sides/ArchiveLaunchTest.cpp"] + HSTREAM_AMD_SIDES_TEST_SRCS,
+    args = ["$(location //configs:baseline.yaml)"],
+    copts = HSTREAM_CLI_COPTS,
+    data = ["//configs:baseline.yaml"],
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS,
+)
+
+# The sinks' bin with the AMD launcher's outputs behind it, on the device: synthetic Program pictures in
+# at the bin's pad, the three Program archives out as files that are read back, with a camera's sound; what
+# the device's own encoders take; a pipeline taken down with no end; an output that cannot be made. Run
+# it on AMD hardware: `bazelisk test --config=opt --config=rocm
+# //src/apps/hstream-cli:amd_archive_sinks_graph_test`.
+cc_test(
+    name = "amd_archive_sinks_graph_test",
+    srcs = ["amd_sides/ArchiveSinksGraphTest.cpp"] + HSTREAM_AMD_SIDES_TEST_SRCS,
+    copts = HSTREAM_CLI_COPTS,
+    tags = ["manual", "gpu", "local", "amd-only"],
+    timeout = "moderate",
+    target_compatible_with = AMD_ONLY,
+    deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS + [
+        "//src/libs/gpu/vaapi:va_import_test_modes",
+        "//src/libs/gpu/vaapi:va_output_pool",
+        "//src/libs/media:test_mp4",
+        "//src/libs/program:va_stitched_archive_branch",
+    ],
+)
+
+# The archive comparer (amd_sides/ArchivePairs.py: the archives two launches of one command wrote, kind by
+# kind) on clips ffmpeg makes: what it finds equal, each difference it names, what a caller's floor and
+# bound accept, and what it refuses to compare. No GPU.
+py_test(
+    name = "amd_archive_pairs_test",
+    size = "medium",
+    srcs = ["amd_sides/ArchivePairs.py", "amd_sides/ArchivePairsTest.py"],
+    args = ["$(location //src/libs/media:clip_probe)"],
+    data = ["//src/libs/media:clip_probe"],
+    imports = ["amd_sides"],
+    main = "amd_sides/ArchivePairsTest.py",
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+)
+
+# The frames a bounded run of the one application publishes on AMD (ClipLengthTest.py, as clip_length_test
+# and clip_length_streaming_test run it for the launcher's two runners): managed runs through the finalizer
+# into the Program archives and the stitched one, read back with media/Mp4VideoTrack and the audio reader.
+# It publishes into the game it is given: HSTREAM_CLIP_TEST_GAME_ID under HM_GAME_DIR, a private copy.
+py_test(
+    name = "clip_length_one_test",
+    srcs = ["ClipLengthTest.py"],
+    main = "ClipLengthTest.py",
+    args = [
+        "$(location :hstream-cli-one)",
+        "$(location //src/apps/hstream-finalize:hstream-finalize)",
+        "$(location //src/libs/media:clip_probe)",
+    ],
+    # Under a test the configuration root is the files named here alone, and hstream-cli-one's rule names
+    # none: the files the AMD launcher's rule names for the same reason, which are what a Program launch
+    # reads there (the structural file, the play tracker's file, the detector's files).
+    data = [":hstream-cli-one", "//src/apps/hstream-finalize:hstream-finalize", "//src/libs/media:clip_probe",
+        "//configs:baseline.yaml", "//configs:ds_hockey_app_config.yaml", "//configs:play_tracker_config.yaml",
+        "//configs:config_infer_yolov8_hockey.yaml", "//configs:config_infer_yolov8_hockey_fp16.yaml",
+        "//configs:config_infer_yolov8m_hockey_roles.yaml"],
+    env_inherit = ["HOME", "HM_CONFIG_ROOT", "HM_GAME_DIR", "LD_LIBRARY_PATH", "GST_PLUGIN_PATH_1_0",
+        "HSTREAM_CLIP_TEST_GAME_ID", "HSTREAM_CLIP_TEST_START_SECONDS", "HSTREAM_USER_CONFIG_SNAPSHOT"],
+    tags = ["manual", "local", "gpu", "amd-only"],
+    timeout = "long",
+    target_compatible_with = AMD_ONLY,
 )
 
 cc_test(

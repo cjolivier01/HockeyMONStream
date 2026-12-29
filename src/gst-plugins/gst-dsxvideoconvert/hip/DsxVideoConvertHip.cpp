@@ -56,12 +56,21 @@ bool matches(const NvBufSurfaceParams& entry, const GstVideoInfo& info) {
 
 // What a conversion needs of its caps and of the element's settings, as the words that refuse it; null
 // where it has them. `input` is the structure that names the packed picture's colorimetry.
+//
+// The stitcher's blue-first ten-bit panorama is the one picture that needs no colorimetry named. The
+// stitcher's caps name none on this backend, because a batch's caps do not establish the cameras'
+// transfer and primaries: each frame carries its colour, and the converter hands that on with the frame.
+// The NVIDIA application's builder puts this converter behind the stitcher with the device and the
+// memory type as its only settings, so there is nothing between the two that could name one. A
+// colorimetry such caps do name is held to the rule like any other.
 const gchar* conversion_refusal(const GstDsxVideoConvert* self, const GstStructure* input) {
+  const gchar* format = gst_structure_get_string(input, "format");
+  const bool panorama = format && g_str_equal(format, "BGR10A2_LE") && !gst_structure_has_field(input, "colorimetry");
   GstVideoColorimetry color{};
   const gchar* color_name = gst_structure_get_string(input, "colorimetry");
-  if (!color_name || !gst_video_colorimetry_from_string(&color, color_name) ||
-      !hm::valid_video_colorimetry(color) || color.matrix != GST_VIDEO_COLOR_MATRIX_RGB ||
-      color.range != GST_VIDEO_COLOR_RANGE_0_255)
+  if (!panorama &&
+      (!color_name || !gst_video_colorimetry_from_string(&color, color_name) || !hm::valid_video_colorimetry(color) ||
+       color.matrix != GST_VIDEO_COLOR_MATRIX_RGB || color.range != GST_VIDEO_COLOR_RANGE_0_255))
     return "HIP resampling requires explicit full-range RGB colorimetry";
   if (self->input_info.interlace_mode != GST_VIDEO_INTERLACE_MODE_PROGRESSIVE ||
       self->output_info.interlace_mode != GST_VIDEO_INTERLACE_MODE_PROGRESSIVE)

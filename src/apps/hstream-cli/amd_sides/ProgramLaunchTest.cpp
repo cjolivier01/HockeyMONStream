@@ -7,6 +7,14 @@
 // read and no GPU is asked. Given `--game ID [OPTION...]` and the environment of a launch, the comparison
 // is made on that game instead: a private copy of a real one, on a host that has it.
 //
+// Two things stand between the start-up's document and the one the loader returns. An account that has no
+// preferences yet: the loader makes the first-run file and the start-up does not, and the row of that
+// account says by what the two then differ. And the one step of the loader's that writes into the
+// document it resolved, the play tracker's edge angles (ProgramTrackerEdgeAngles.h): for a game leveled
+// under the NONA backend the loader's own `rink.camera.fixed_edge_rotation_angle` is nought once it
+// returns, whatever it resolved. So the two documents are compared after that step, which is applied to
+// the start-up's as well (Compared); given `--game`, the test says of which value the comparison was.
+//
 // The settings a playback line may not name are held to the lists the calibration's own code keeps: the
 // members of the calibration's claim, which the stitching library writes for this test; and, read from the
 // two sources' text, which the test is given, the solve's inputs and the view's keys of the request to
@@ -33,8 +41,11 @@
 #include <vector>
 
 #include "hstream/src/libs/common/BaselineConfig.h"
+#include "hstream/src/libs/common/ConfigPath.h"
+#include "hstream/src/libs/program/ProgramArchiveConfig.h"
 #include "hstream/src/libs/program/ProgramLaunchConfig.h"
 #include "hstream/src/libs/program/ProgramOutputConfig.h"
+#include "hstream/src/libs/program/ProgramTrackerEdgeAngles.h"
 #include "hstream/src/libs/stitching/CanvasConstraintCheck.h"
 #include "hstream/src/libs/stitching/ConfigureStitchingCore.h"
 #include "hstream/src/libs/stitching/GameConfig.h"
@@ -48,6 +59,9 @@ using hm::program::LaunchStages;
 
 int failures = 0;
 int checked = 0;
+// Of the last two configurations Compared held to each other: the leaf the loader's angle step writes, as
+// the start-up resolved it and as it stands in both documents after that step. Empty where none were.
+std::string compared_after;
 
 void Expect(bool condition, const std::string& what) {
   ++checked;
@@ -115,6 +129,15 @@ std::string Said(const std::optional<std::string>& refused) {
 // first and may write nothing below `watched`. Where the loader chooses to play Program, the two
 // configurations are the same; where it chooses to calibrate first, the start-up says so too. Returns
 // what the start-up says of the launch: nothing where the one application plays it.
+//
+// The two configurations are compared at one point: after the loader's angle step. The loader returns its
+// document once it has resolved the play tracker's edge angles, and that step writes. It assigns the
+// canonical angle's node into its copy of the play tracker's section, which in yaml-cpp makes the two
+// one node; for a game leveled under the NONA backend it then sets the section's angles to nought, and
+// `rink.camera.fixed_edge_rotation_angle` of the document it was given with them. The start-up resolves
+// that step for nobody and decides nothing by that leaf, so its document keeps what was resolved. The
+// step is applied to it here, by the loader's own function, before the two are compared: whatever the
+// step writes, it writes into both.
 std::optional<std::string> Compared(
     const std::string& game,
     const fs::path& application,
@@ -155,9 +178,20 @@ std::optional<std::string> Compared(
           " and the start-up says: " + (refused ? *refused : "it plays"));
   Expect(mine->game == loaders->game, what + ": the game's directory");
   Expect(YAML::Dump(mine->saved) == YAML::Dump(loaders->saved_game), what + ": the saved settings as they were read");
+  compared_after.clear();
   if (!calibrates) {
+    const auto angle = [&] {
+      const auto leaf = hm::get_node(mine->configuration.values, "rink.camera.fixed_edge_rotation_angle");
+      return leaf ? YAML::Dump(*leaf) : std::string("not there");
+    };
+    const std::string resolved = angle();
+    const auto baseline = hm::baseline_config::load();
+    const bool stepped =
+        baseline.ok() && hm::program::ResolveProgramTrackerEdgeAngles(mine->configuration, baseline->values).ok();
+    compared_after = "rink.camera.fixed_edge_rotation_angle was " + resolved + " as the start-up resolved it and is " +
+        angle() + " after that step";
     Expect(
-        YAML::Dump(mine->configuration.values) == YAML::Dump(loaders->configuration.values),
+        stepped && YAML::Dump(mine->configuration.values) == YAML::Dump(loaders->configuration.values),
         what + ": the resolved configuration is the loader's");
     bool layers = mine->configuration.layers.size() == loaders->configuration.layers.size();
     for (size_t index = 0; layers && index < mine->configuration.layers.size(); ++index)
@@ -224,6 +258,11 @@ int OnAGame(const std::string& game, const std::vector<std::string>& options) {
   // The game's own state, and its directory's entries: a file of more than 64 MiB by its size and time.
   const auto said =
       Compared(game, *root / "ds_hockey_app_config.yaml", options, {}, resolved->game, 64ull << 20, "the game " + game);
+  std::cout << "the game " << game << ": "
+            << (compared_after.empty()
+                    ? std::string("the two configurations were not compared: the loader does not play Program")
+                    : "the two configurations were compared after the loader's angle step: " + compared_after)
+            << std::endl;
   std::cout << "the start-up says of the launch: " << Said(said) << std::endl;
   std::cout << checked << " checks, " << failures << " failed" << std::endl;
   return failures == 0 ? 0 : 1;
@@ -323,6 +362,23 @@ int main(int argc, char** argv) {
   compared("a calibrated game");
   const auto plays = compared("a calibrated game, asked again");
   Expect(!plays, "the one application plays Program of a calibrated game: " + Said(plays));
+
+  // A game leveled under the NONA backend, as a real game is once its rink was leveled: its saved framing
+  // turns the panorama about two axes. The loader plays Program of it, and its angle step writes the
+  // canonical edge angle of the document it returns (Compared). The two documents are the same after that
+  // step; the start-up's as it was resolved is not the loader's as it is returned.
+  {
+    YAML::Node leveled = YAML::Clone(saved);
+    leveled["stitching"]["mapping_backend"] = "nona";
+    leveled["stitching"]["projection_framing"]["rotation_degrees"] = YAML::Load("[0, -33.968, 4.298]");
+    Write(settings, leveled);
+    const auto said = compared("a game leveled under NONA");
+    Expect(!said, "the one application plays Program of a game leveled under NONA: " + Said(said));
+    Expect(
+        !compared_after.empty(),
+        "and its two configurations were compared after the loader's angle step: " + compared_after);
+    Write(settings, saved);
+  }
 
   // The launch's options and its overlay are layers of the loader's, in the loader's order.
   const fs::path overlay = root / "run,settings=1.yaml";
@@ -565,6 +621,259 @@ int main(int argc, char** argv) {
     Write(settings, saved);
   }
   {
+    // The archives of a launch the one application plays (unit 26): written, unless the launch asks for the
+    // rink map on them, which the launcher draws in each archive's output; settings of the map that do not
+    // resolve are the resolver's own refusal.
+    const std::set<std::string> program{"ENCODE_FILE"}, copy{"ENCODE_PROGRAM_4K_FILE"};
+    const std::set<std::string> four{
+        "ENCODE_FILE", "ENCODE_PROGRAM_4K_FILE", "ENCODE_PROGRAM_MOBILE_FILE", "ENCODE_STITCHED_FILE"};
+    const auto written_of = [&](const std::vector<std::string>& options, const std::set<std::string>& sinks) {
+      const auto launch = amd::ResolveProgramLaunch(Launch("game", options));
+      return launch.ok() ? amd::ProgramArchivesNotWritten(*launch, sinks)
+                         : std::optional<std::string>(launch.status().ToString());
+    };
+    Expect(!written_of({}, four), "the archives of a launch that is played are written: " + Said(written_of({}, four)));
+    Expect(!written_of({"output.rink-map.enable=false"}, four), "and with the rink map named off");
+    const auto mapped = written_of({"output.rink-map.enable=true"}, four);
+    Expect(
+        mapped == std::string("the rink map on an archive (output.rink-map)"),
+        "the rink map on an archive is named: " + Said(mapped));
+    const auto unsized = written_of({"output.rink-map.size=huge"}, four);
+    Expect(
+        unsized ==
+            std::string(
+                "a Program launch the AMD launcher refuses: Invalid output.rink-map size, position or "
+                "pool-frames (2..32)"),
+        "a rink map that does not resolve is refused in the resolver's words: " + Said(unsized));
+
+    // The launcher's own bitrate, `runtime.amd.output.bitrate_kbps`: refused where the launcher would write
+    // an archive of the line at it, and nowhere else. The launcher reads the key for its Program archive and
+    // its 4K copy, where a layer names it and no bitrate of the archive's sink outranks it.
+    const std::string by_key = "an archive's bitrate by the AMD launcher's own key (runtime.amd.output.bitrate_kbps)";
+    const std::string key = "runtime.amd.output.bitrate_kbps=20000";
+    Expect(written_of({key}, copy) == by_key, "the 4K copy at the launcher's key: " + Said(written_of({key}, copy)));
+    Expect(written_of({key}, program) == by_key, "the Program archive at it: " + Said(written_of({key}, program)));
+    Expect(written_of({key}, four) == by_key, "and the four archives: " + Said(written_of({key}, four)));
+    const std::set<std::string> others{"ENCODE_PROGRAM_MOBILE_FILE", "ENCODE_STITCHED_FILE"};
+    Expect(
+        !written_of({key}, others),
+        "the launcher reads the key for neither the mobile copy nor the stitched archive: " +
+            Said(written_of({key}, others)));
+    // A bitrate of the archive's own sink named at the key's layer outranks it: the launcher writes that one.
+    const std::string copys_own = "pipeline.sink6.bitrate=30000000", programs_own = "pipeline.sink2.bitrate=30000000";
+    Expect(
+        !written_of({key, copys_own}, copy),
+        "the 4K copy's own bitrate beside the key: " + Said(written_of({key, copys_own}, copy)));
+    Expect(!written_of({key, programs_own}, program), "the Program archive's own beside the key");
+    Expect(written_of({key, copys_own}, program) == by_key, "the copy's bitrate is not the Program archive's");
+    Expect(written_of({key, programs_own}, copy) == by_key, "nor the Program archive's the copy's");
+    Expect(written_of({key, copys_own, programs_own}, others) == std::nullopt, "and neither is asked of the others");
+    Expect(
+        written_of({key, "pipeline.sink6.bitrate=null"}, copy) == by_key, "a bitrate named as none outranks nothing");
+    // The canonical bitrate at the key's own layer does not outrank it, for either archive.
+    Expect(
+        written_of({key, "video_out.bit_rate=25000000"}, program) == by_key,
+        "the canonical bitrate at the key's layer");
+    {
+      // The key in the game's own settings, below the launch's options. An option that names the sink's bitrate
+      // outranks it; the canonical bitrate outranks it for the Program archive and never for the copy; and with
+      // neither, the launcher writes at the key.
+      YAML::Node keyed = YAML::Clone(saved);
+      keyed["runtime"]["amd"]["output"]["bitrate_kbps"] = 20000;
+      Write(settings, keyed);
+      Expect(written_of({}, copy) == by_key, "the key in the game's settings, the copy: " + Said(written_of({}, copy)));
+      Expect(written_of({}, program) == by_key, "and the Program archive");
+      Expect(!written_of({}, others), "and not the others");
+      Expect(!written_of({copys_own}, copy), "an option's bitrate for the copy outranks the game's key");
+      Expect(!written_of({programs_own}, program), "and one for the Program archive");
+      const std::string canonical = "video_out.bit_rate=25000000";
+      Expect(
+          !written_of({canonical}, program),
+          "the canonical bitrate above the key is the Program archive's: " + Said(written_of({canonical}, program)));
+      Expect(written_of({canonical}, copy) == by_key, "and never the copy's");
+      // The other way round: the sink's bitrate in the game's settings and the key in an option above it.
+      YAML::Node sunk = YAML::Clone(saved);
+      sunk["pipeline"]["sink6"]["bitrate"] = 30000000;
+      Write(settings, sunk);
+      Expect(!written_of({}, copy), "a sink's bitrate in the game's settings and no key");
+      Expect(written_of({key}, copy) == by_key, "the key in an option above the game's bitrate for the sink");
+      Write(settings, saved);
+    }
+    {
+      // The launcher's own resolver, asked for the same lines: the start-up refuses a line for the key
+      // exactly where the launcher's archive is written at the key's number. The numbers all differ (the
+      // key's 21000 kbit/s here, a sink's own 30000, the canonical 25000, the structural file's 45000 for
+      // the copy, the baseline's 20000), so the launcher's number says which one it took.
+      const std::string numbered = "runtime.amd.output.bitrate_kbps=21000";
+      const std::string canonical = "video_out.bit_rate=25000000";
+      const auto as_the_launcher = [&](const std::vector<std::string>& options,
+                                       const std::string& why,
+                                       const fs::path& overlay = {}) {
+        const auto launch = amd::ResolveProgramLaunch(Launch("game", options, overlay));
+        Expect(launch.ok(), why + ": the launch resolves: " + launch.status().ToString());
+        if (!launch.ok())
+          return;
+        const auto output = hm::program::ResolveProgramOutputConfig(launch->configuration);
+        if (!output.ok()) {
+          // The launcher ends such a launch where it reads Program's output, before it resolves an archive,
+          // and the start-up's reading of Program's line refuses it there too: the archives are not asked.
+          const auto ended = amd::ProgramLaunchNotPlayed(*launch);
+          Expect(
+              ended.has_value(),
+              why + ": the launcher ends the launch at Program's output (" + std::string(output.status().message()) +
+                  "), and the start-up before the archives are asked: " + Said(ended));
+          return;
+        }
+        for (const char* sink : {"ENCODE_FILE", "ENCODE_PROGRAM_4K_FILE"}) {
+          const auto archives = hm::program::ResolveProgramArchives(
+              launch->configuration, {sink}, *output, root / "archives", std::nullopt);
+          const bool resolved = archives.ok() && archives->size() == 1;
+          const unsigned number = resolved ? archives->begin()->second.output.bitrate_kbps : 0;
+          const auto refused = amd::ProgramArchivesNotWritten(*launch, {sink});
+          Expect(
+              resolved && (refused == by_key || !refused) && (number == 21000) == (refused == by_key),
+              why + ", " + sink + ": the launcher writes at " +
+                  (resolved ? std::to_string(number) : "nothing (" + archives.status().ToString() + ")") +
+                  " and the start-up says: " + Said(refused));
+        }
+      };
+      as_the_launcher({}, "no option");
+      as_the_launcher({canonical}, "the canonical bitrate alone");
+      as_the_launcher({numbered}, "the key alone");
+      as_the_launcher({numbered, copys_own}, "the copy's own bitrate beside the key");
+      as_the_launcher({numbered, programs_own}, "the Program archive's own beside the key");
+      as_the_launcher({numbered, copys_own, programs_own}, "both sinks' own beside the key");
+      as_the_launcher({numbered, canonical}, "the canonical bitrate beside the key");
+      as_the_launcher({numbered, canonical, copys_own}, "the canonical bitrate and the copy's own beside the key");
+      as_the_launcher({numbered, "pipeline.sink6.bitrate=null"}, "the copy's bitrate named as none beside the key");
+      as_the_launcher({numbered, "pipeline.sink6.bitrate=~"}, "the copy's bitrate named as a tilde beside the key");
+      as_the_launcher({numbered, "video_out.bit_rate=null"}, "the canonical bitrate named as none beside the key");
+      // The key in the game's own settings, below the launch's options, and nothing a file can hold of none.
+      YAML::Node keyed = YAML::Clone(saved);
+      keyed["runtime"]["amd"]["output"]["bitrate_kbps"] = 21000;
+      Write(settings, keyed);
+      as_the_launcher({}, "the key in the game's settings");
+      as_the_launcher({copys_own}, "the copy's own bitrate above the game's key");
+      as_the_launcher({programs_own}, "the Program archive's own above the game's key");
+      as_the_launcher({canonical}, "the canonical bitrate above the game's key");
+      as_the_launcher({"video_out.bit_rate=null"}, "the canonical bitrate named as none above the game's key");
+      keyed["pipeline"]["sink6"]["bitrate"] = YAML::Node(YAML::NodeType::Null);
+      keyed["pipeline"]["sink2"]["bitrate"] = "~";
+      Write(settings, keyed);
+      as_the_launcher({}, "the key and both sinks' bitrates as none, in the game's settings");
+      keyed["pipeline"]["sink6"]["bitrate"] = 30000000;
+      keyed["pipeline"]["sink2"]["bitrate"] = 30000000;
+      keyed["video_out"]["bit_rate"] = 25000000;
+      Write(settings, keyed);
+      as_the_launcher({}, "the key, both sinks' bitrates and the canonical one, in the game's settings");
+      as_the_launcher({numbered}, "and the key again in an option above them");
+      keyed["video_out"]["bit_rate"] = YAML::Node(YAML::NodeType::Null);
+      Write(settings, keyed);
+      as_the_launcher({canonical}, "the canonical bitrate above the game's key and its sinks' bitrates");
+      // The canonical bitrate named as none by an overlay, above the game's key and at the layer of each
+      // sink's own bitrate: it outranks the key and not the sink, so it is not the Program archive's.
+      YAML::Node below = YAML::Clone(saved);
+      below["runtime"]["amd"]["output"]["bitrate_kbps"] = 21000;
+      Write(settings, below);
+      const fs::path above = root / "above.yaml";
+      Write(
+          above,
+          YAML::Load("video_out: {bit_rate: ~}\npipeline: {sink2: {bitrate: 30000000}, sink6: {bitrate: 30000000}}\n"));
+      as_the_launcher({}, "the canonical bitrate as none and both sinks' own, by an overlay above the key", above);
+      Write(above, YAML::Load("video_out: {bit_rate: 25000000}\npipeline: {sink6: {bitrate: ~}}\n"));
+      as_the_launcher({}, "the canonical bitrate and the copy's as none, by an overlay above the key", above);
+      Write(settings, saved);
+    }
+    // A section named like a sink that names no type, and a key named like one that is no map, are no
+    // archive's sink: the line is read past them, for the bitrate and for the container and the profile.
+    Expect(
+        !written_of({key, copys_own, "pipeline.sink9.enable=0", "pipeline.sinks=1"}, copy),
+        "a sink's section without a type and a key that is no map: " +
+            Said(written_of({key, copys_own, "pipeline.sink9.enable=0", "pipeline.sinks=1"}, copy)));
+    Expect(
+        !written_of({"pipeline.sink6.container=1", "pipeline.sink9.enable=0", "pipeline.sinks=1"}, copy),
+        "and for a container that is named");
+
+    // A container or a profile that a layer names for the sink of one of the line's archives and that the AMD
+    // outputs do not write. The structural file's own values are no layer's (the launches above name none and
+    // are written). The sinks are the structural file's: 2 the Program archive's, 5 the stitched archive's, 6
+    // the 4K copy's, 7 the mobile copy's.
+    const std::set<std::string> stitched{"ENCODE_STITCHED_FILE"}, mobile{"ENCODE_PROGRAM_MOBILE_FILE"};
+    const auto in_a_container = [](int sink) {
+      return std::string("an archive in a container other than MP4 (pipeline.sink") + std::to_string(sink) +
+          ".container)";
+    };
+    Expect(written_of({"pipeline.sink6.container=2"}, copy) == in_a_container(6), "Matroska for the 4K copy");
+    Expect(written_of({"pipeline.sink2.container=2"}, program) == in_a_container(2), "for the Program archive");
+    Expect(written_of({"pipeline.sink5.container=2"}, stitched) == in_a_container(5), "for the stitched archive");
+    Expect(written_of({"pipeline.sink7.container=2"}, mobile) == in_a_container(7), "and for the mobile copy");
+    Expect(!written_of({"pipeline.sink6.container=1"}, copy), "MP4 named for the 4K copy is what is written");
+    Expect(
+        !written_of({"pipeline.sink6.container=2"}, program),
+        "the container of a sink the line does not write into is not the line's");
+    const auto of_a_profile = [](int sink) {
+      return std::string("an archive's profile that the AMD outputs do not write (pipeline.sink") +
+          std::to_string(sink) + ".profile)";
+    };
+    Expect(written_of({"pipeline.sink6.profile=0"}, copy) == of_a_profile(6), "HEVC Main for the 4K copy");
+    Expect(!written_of({"pipeline.sink6.profile=1"}, copy), "Main 10 for an HEVC archive is what is written");
+    Expect(written_of({"pipeline.sink6.profile=4"}, copy) == of_a_profile(6), "High for an archive that is HEVC");
+    Expect(
+        !written_of({"pipeline.sink6.profile=4", "video_out.prefer_h264=true"}, copy),
+        "High for an archive of a launch that prefers H.264");
+    Expect(
+        !written_of({"pipeline.sink6.profile=1", "video_out.prefer_h264=true"}, copy),
+        "and Main 10 for it: the configurator settles the codec on the device");
+    Expect(
+        written_of({"pipeline.sink6.profile=2", "video_out.prefer_h264=true"}, copy) == of_a_profile(6),
+        "H.264 Main for it is written by neither");
+    Expect(
+        !written_of({"pipeline.sink6.profile=4", "pipeline.sink6.codec=1"}, copy),
+        "High for an archive whose sink names H.264");
+    Expect(
+        written_of({"pipeline.sink6.profile=1", "pipeline.sink6.codec=1"}, copy) == of_a_profile(6),
+        "Main 10 for an archive whose sink names H.264");
+    Expect(written_of({"pipeline.sink2.profile=0"}, program) == of_a_profile(2), "HEVC Main for the Program archive");
+    Expect(written_of({"pipeline.sink5.profile=0"}, stitched) == of_a_profile(5), "and for the stitched archive");
+    Expect(
+        written_of({"pipeline.sink5.profile=4", "video_out.prefer_h264=true"}, stitched) == of_a_profile(5),
+        "the stitched archive is HEVC whatever the launch prefers");
+    Expect(!written_of({"pipeline.sink5.profile=1"}, stitched), "Main 10 for the stitched archive");
+    Expect(!written_of({"pipeline.sink7.profile=0"}, mobile), "no profile is asked of the mobile copy");
+    Expect(
+        !written_of({"pipeline.sink2.profile=0"}, copy),
+        "the profile of a sink the line does not write into is not the line's");
+    {
+      // In the game's own settings, which are a layer above the baseline too.
+      YAML::Node contained = YAML::Clone(saved);
+      contained["pipeline"]["sink2"]["container"] = 2;
+      contained["pipeline"]["sink6"]["profile"] = 0;
+      Write(settings, contained);
+      Expect(written_of({}, program) == in_a_container(2), "a container in the game's settings");
+      Expect(written_of({}, copy) == of_a_profile(6), "and a profile there");
+      Expect(!written_of({}, mobile), "and neither for an archive of another sink");
+      Write(settings, saved);
+    }
+    // A section that is no sink's and names a type that is an archive's number (a camera's source of type 3,
+    // the Program archive's number): its keys are no archive's.
+    Expect(
+        !written_of({"pipeline.source0.container=2", "pipeline.source0.profile=0"}, program),
+        "a source's section is no sink's: " +
+            Said(written_of({"pipeline.source0.container=2", "pipeline.source0.profile=0"}, program)));
+    // The stitched archive is HEVC whatever codec its sink names: Main 10 is what is written, High is not.
+    Expect(
+        !written_of({"pipeline.sink5.codec=1", "pipeline.sink5.profile=1"}, stitched),
+        "Main 10 for a stitched sink that names H.264");
+    Expect(
+        written_of({"pipeline.sink5.codec=1", "pipeline.sink5.profile=4"}, stitched) == of_a_profile(5),
+        "High for a stitched sink that names H.264");
+    // A setting that does not read as what it is: the reading's own words.
+    const auto unread = written_of({"pipeline.sink6.container=mp4"}, copy);
+    Expect(
+        unread && unread->rfind("a Program launch whose settings do not read: ", 0) == 0,
+        "a container that is no number: " + Said(unread));
+  }
+  {
     // A launch that draws or reads the scoreboard, in a game nobody has chosen the corners of: the launcher
     // plays it, on the graph that has the selector; the one application has none yet.
     YAML::Node unselected = YAML::Clone(saved);
@@ -722,6 +1031,56 @@ int main(int argc, char** argv) {
           said && said->rfind("a Program launch the AMD launcher refuses: ", 0) == 0,
           std::string(option) + " is the launcher's own refusal: " + Said(said));
     }
+  }
+  // A scoreboard in use on a line into archives (unit 26): a reading layout in use and saved corners at which
+  // the board is drawn are played there, each and both, and a run with an archive keeps the readings'
+  // timeline. Into the sink that discards both stay refused (the rows above), and the board's own camera
+  // stays refused on a line into archives too, with what the launcher itself refuses of a scoreboard.
+  {
+    const auto archived_of = [&](const std::vector<std::string>& options) {
+      const auto launch = amd::ResolveProgramLaunch(Launch("game", options));
+      return launch.ok() ? amd::ProgramLaunchNotPlayed(*launch, true)
+                         : std::optional<std::string>(launch.status().ToString());
+    };
+    const std::string layout = "rink.scoreboard.readings.layout=vallco";
+    const std::string filmed = yet + "a scoreboard from its own camera (rink.scoreboard.camera.enabled)";
+    Expect(!archived_of({}), "no scoreboard, into archives: " + Said(archived_of({})));
+    Expect(!archived_of({layout}), "a layout in use, into archives: " + Said(archived_of({layout})));
+    Expect(said_of({layout}).has_value(), "and into the sink that discards it is refused");
+    const auto chosen_on =
+        hm::stitching::stitched_output_generation_id("hstream-stitch-generation-v2\ntoken=4f\n", 0., 2048, 1024);
+    YAML::Node board = YAML::Clone(saved);
+    board["rink"]["scoreboard"]["perspective_polygon"] = YAML::Load("[[100, 50], [400, 50], [400, 150], [100, 150]]");
+    board["rink"]["stitched_output_generation"] = chosen_on.ok() ? *chosen_on : std::string();
+    Write(settings, board);
+    Expect(!archived_of({}), "saved corners at which the board is drawn, into archives: " + Said(archived_of({})));
+    Expect(said_of({}).has_value(), "and into the sink that discards they are refused");
+    Expect(!archived_of({layout}), "saved corners read with a layout, into archives: " + Said(archived_of({layout})));
+    Expect(
+        !archived_of({layout, "pipeline.hmplaycropper.show-scoreboard=0"}),
+        "a board that is read and not shown, into archives");
+    for (const std::vector<std::string>& options : std::vector<std::vector<std::string>>{
+             {"rink.scoreboard.camera.enabled=true"}, {"rink.scoreboard.camera.enabled=true", layout}}) {
+      const auto said = archived_of(options);
+      Expect(said == filmed, "the scoreboard's own camera, into archives, with " + options.back() + ": " + Said(said));
+    }
+    // What the launcher itself refuses of a scoreboard is refused into archives as into the other sink.
+    for (const char* option :
+         {"rink.scoreboard.readings.per_second=0", "rink.scoreboard.readings.layout=no-such-layout"}) {
+      const auto said = archived_of({option});
+      Expect(
+          said && said->rfind("a Program launch the AMD launcher refuses: ", 0) == 0,
+          std::string(option) + ", into archives, is the launcher's own refusal: " + Said(said));
+    }
+    board["rink"].remove("stitched_output_generation");
+    Write(settings, board);
+    Expect(
+        archived_of({}) ==
+            std::string(
+                "a Program launch the AMD launcher refuses: Scoreboard requires a saved output-generation "
+                "identity"),
+        "saved corners without the output they were chosen on, into archives: " + Said(archived_of({})));
+    Write(settings, saved);
   }
   // Program's size: the launcher's, by its own resolver and the launch's layers, against the size the one
   // application's step gives from the resolved document, which has no layers (ProgramSize.h). Where they
@@ -1040,7 +1399,8 @@ int main(int argc, char** argv) {
         {"pipeline.hmstitcher.private-properties.stitch-rotate-degrees", "0"},
         {"pipeline.hmstitcher.private-properties.stitch_rotate_degrees", "0"},
         {"pipeline.hmstitcher.gpu-id", "1"},
-        {"pipeline.hmstitcher.num-output-buffers", "2"}};
+        {"pipeline.hmstitcher.num-output-buffers", "2"},
+        {"hstream_ui.job.capture_telemetry", "false"}};
     std::set<std::string> opened;
     for (const amd::OpenSetting& open : amd::kOpenPlaybackSettings) {
       const std::string key = open.key;
@@ -1062,6 +1422,31 @@ int main(int argc, char** argv) {
     }
     for (const auto& [key, value] : rows)
       Expect(opened.count(key) == 1, "the row for " + key + " has a line in the table");
+    // The job's telemetry choice is the one key of `hstream_ui` a line may name (unit 26): the exporter and
+    // the desktop put it on every line they write. With either value, beside another option, and beside a
+    // key that is refused, which is then the one named. The saved job's other keys, and the job whole, are
+    // the desktop's and stay refused.
+    Expect(!named_of({"hstream_ui.job.capture_telemetry=true"}), "the job's telemetry choice, on");
+    Expect(
+        !named_of({"telemetry.enabled=0", "hstream_ui.job.capture_telemetry=0", "playback.start_seconds=60"}),
+        "the two telemetry switches of a managed run's line");
+    Expect(
+        named_of({"hstream_ui.job.capture_telemetry=false", "hstream_ui.stitching_calibration.status=pending"}) ==
+            naming("hstream_ui.stitching_calibration.status"),
+        "the telemetry choice beside a key of the calibration's state: the state's key is named");
+    Expect(
+        named_of({"hstream_ui.job.arguments=x"}) == naming("hstream_ui.job.arguments"),
+        "the saved job's arguments are no line's to name: " + Said(named_of({"hstream_ui.job.arguments=x"})));
+    Expect(
+        named_of({"hstream_ui.job.capture_telemetry=false", "hstream_ui.job.arguments=x"}) ==
+            naming("hstream_ui.job.arguments"),
+        "nor beside the telemetry choice");
+    Write(emptied, YAML::Load("hstream_ui: {job: {}}\n"));
+    Expect(named_of({}, emptied) == naming("hstream_ui.job"), "an overlay that names the saved job whole");
+    Write(emptied, YAML::Load("hstream_ui: {job: {capture_telemetry: false}}\n"));
+    Expect(!named_of({}, emptied), "an overlay that names the telemetry choice alone: " + Said(named_of({}, emptied)));
+    Expect(!amd::PlaybackMayName("hstream_ui.job"), "a line may not name `hstream_ui.job` whole");
+    Expect(!amd::PlaybackMayName("hstream_ui"), "nor `hstream_ui`");
     // The settings the calibration is made from, as the header lists them, are each refused whole.
     for (const char* setting : amd::kCalibrationSettings)
       Expect(!amd::PlaybackMayName(setting), std::string("a line may not name `") + setting + "` whole");

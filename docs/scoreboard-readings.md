@@ -889,8 +889,9 @@ The AMD launcher keeps no timeline, on either of its runners, and says so in
 every launch that reads a board with the key on, as the baseline has it.
 With the key on it also warns when recording an archive with the layout
 editor available, even if the first layout is selected during playback. That
-half is the one application's; `docs/gpu-backend-one-application-plan.md` has
-its row.
+half is the one application's, which keeps the timeline on AMD since unit 26
+of `docs/gpu-backend-one-application-plan.md`; the plan has its row at the
+cutover's gate.
 
 ### What the timeline says happened
 

@@ -6,9 +6,18 @@
 // An instance whose one sink discards (`FAKE`) has its sinks' bin (FakeSinks.h, unit 24): the bin is made,
 // what the application asks of a made bin is answered from it, and the run's last record is said when the
 // sinks are destroyed (RunRecord.h). Such an instance takes no sound, so its audio's branches are made of
-// nothing. Every other sink, a sink bin behind a demux, sound for a sink that takes it and a browser's
-// transports are refused by name. The mask's bin is made (unit 25).
-// docs/gpu-backend-one-application-plan.md, units 22, 24 and 25.
+// nothing.
+//
+// An instance with archives (the Program archive, the 4K copy, the mobile copy, the stitched archive) has
+// the archives' bin (ArchiveLaunch.h, unit 26): each archive is one of the AMD launcher's outputs behind
+// the bin, opened at the run's first picture, or for the stitched archive at its first panorama, and the
+// instance's audio puts nothing into the graph: it says which camera's recorded track the archives carry.
+// The encoder the configurator asks for by name is the VA H.264 encoder of the launch's device, and its
+// sizes are read from the element (EncoderLimits.h).
+//
+// Every other sink, the rink map on an archive, a sink bin behind a demux and a browser's transports are
+// refused by name. The mask's bin is made (unit 25).
+// docs/gpu-backend-one-application-plan.md, units 22, 24, 25 and 26.
 #include "hstream/src/apps/apps-common/deepstream_sinks.h"
 
 #include <atomic>
@@ -18,16 +27,54 @@
 
 #include "hstream/src/apps/apps-common/EncoderDimensions.h"
 #include "hstream/src/apps/apps-common/deepstream_dsfieldmask.h"
+#include "hstream/src/gst-plugins/gst-rink-map/RinkMapOverlay.h"
+#include "hstream/src/libs/gpu/vaapi/VaOutputPool.h"
+#include "src/apps/hstream-cli/amd_sides/ArchiveLaunch.h"
+#include "src/apps/hstream-cli/amd_sides/EncoderLimits.h"
 #include "src/apps/hstream-cli/amd_sides/FakeSinks.h"
 #include "src/apps/hstream-cli/amd_sides/ProgramBins.h"
 #include "src/apps/hstream-cli/amd_sides/Refusal.h"
 #include "src/apps/hstream-cli/amd_sides/ResolvedDocument.h"
 #include "src/apps/hstream-cli/amd_sides/RunRecord.h"
+#include "src/apps/hstream-cli/deepstream_app.h"
 
 using hm::application::amd::SayUnsupported;
 
 namespace {
 std::atomic<bool> realtime_render_playback{false};
+
+// The sinks of an instance with archives: what the launch gives them is read from the context the bin
+// belongs to, that context's resolved document and the launch's device.
+absl::Status MakeArchiveSinksOfTheLaunch(guint count, NvDsSinkSubBinConfig* configs, NvDsSinkBin* bin, guint index) {
+  using namespace hm::application::amd;
+  HmApp* context = ContextOf(bin);
+  if (!context)
+    return absl::FailedPreconditionError("The archives' sinks were asked for outside the pipeline of a stage");
+  const YAML::Node document = context->configurator().config();
+  // A rink map on an archive is drawn by the archive's output on its own picture, and no output has been
+  // given the map yet: nothing the bin could put into its record makes the shared lines draw one.
+  const auto rink_map = hm::rink_map::ResolveSettings(document);
+  if (!rink_map.ok())
+    return rink_map.status();
+  if (rink_map->enabled)
+    return Unsupported("create_sink_bin", "the rink map on an archive (output.rink-map)");
+  auto launch = ReadArchiveLaunch(document);
+  if (!launch.ok())
+    return launch.status();
+  // Program's picture as the cropper makes it, at the rate the pairs are counted at.
+  const HmPlayCropperConfig& cropper = context->config.hmplaycropper_config;
+  const NvDsSourceConfig& camera = context->config.multi_source_config[0];
+  launch->program = {
+      static_cast<int>(cropper.output_width),
+      static_cast<int>(cropper.output_height),
+      camera.camera_fps_n,
+      camera.camera_fps_d};
+  const auto node = hm::gpu::VaOutputPool::RenderNodeForDevice(launch->device.device);
+  if (!node.ok())
+    return node.status();
+  launch->encoders = DeviceArchiveEncoders(*node);
+  return MakeLaunchArchiveSinks(count, configs, bin, index, *launch, TheArchiveRun());
+}
 } // namespace
 
 void set_local_render_video(LocalRenderVideo) {}
@@ -45,8 +92,10 @@ void prefer_render_sink_for_window(gint64) {}
 void destroy_sink_bin(void) {
   // The pipeline has stopped: a run whose end reached the sinks says its last record, once, where the
   // stage has not failed. The application stops a failed stage's sources as it stops any other's
-  // (stop_pipeline_gracefully), and their end can come out before the pipeline is down.
+  // (stop_pipeline_gracefully), and their end can come out before the pipeline is down. What was kept of
+  // an instance's archives is forgotten. Nothing here can fail a run: its status is said already.
   hm::application::amd::run::SayComplete(hm::application::amd::StageEndedWell());
+  hm::application::amd::ForgetLaunchArchiveSinks();
 }
 
 gboolean create_demux_sink_bin(guint, NvDsSinkSubBinConfig*, NvDsSinkBin*, guint) {
@@ -55,7 +104,11 @@ gboolean create_demux_sink_bin(guint, NvDsSinkSubBinConfig*, NvDsSinkBin*, guint
 }
 
 gboolean create_sink_bin(guint count, NvDsSinkSubBinConfig* configs, NvDsSinkBin* bin, guint index) {
-  const absl::Status made = hm::application::amd::MakeFakeSinks(count, configs, bin, index);
+  // An instance with an archive is the archives'; any other is the sink's that discards, which refuses
+  // every other type by name.
+  const absl::Status made = bin && hm::application::amd::HasArchiveSink(count, configs, index)
+      ? MakeArchiveSinksOfTheLaunch(count, configs, bin, index)
+      : hm::application::amd::MakeFakeSinks(count, configs, bin, index);
   if (made.ok())
     return TRUE;
   // A refusal is its own sentence; anything else names the function it stopped.
@@ -101,9 +154,9 @@ GstPad* sink_bin_first_input_pad(const NvDsSinkBin* bin) {
   return nullptr;
 }
 
-gboolean sink_bin_takes_stitched_canvas(const NvDsSinkBin*) {
-  // A sink that discards takes Program's picture alone.
-  return FALSE;
+gboolean sink_bin_takes_stitched_canvas(const NvDsSinkBin* bin) {
+  // A sink that discards takes Program's picture alone; the archives' bin says whether it has the pad.
+  return hm::application::amd::ArchiveSinksTakeStitchedCanvas(bin);
 }
 
 GstElement* sink_bin_tee(const NvDsSinkBin* bin) {
@@ -120,9 +173,11 @@ gboolean start_webrtc_signaling_for_sink(GstElement*, const NvDsSinkEncoderConfi
   return FALSE;
 }
 
-std::optional<hm::EncoderDimensionLimits> hm::query_encoder_dimensions(GstElement*, bool, guint) {
-  SayUnsupported("hm::query_encoder_dimensions", "asking an encoder for the sizes it takes");
-  return std::nullopt;
+std::optional<hm::EncoderDimensionLimits> hm::query_encoder_dimensions(GstElement* encoder, bool hevc, guint) {
+  // The element is the launch's device's own (hm::factories::H264ArchiveEncoder names it by its render
+  // node), so the device's number is not asked again. An archive's encoder takes DMA buffers of NV12, and
+  // of P010 for HEVC, which is written at ten bits. Nothing for an element that names no such size.
+  return hm::application::amd::EncoderSizes(encoder, hevc);
 }
 
 gboolean create_dsfieldmask_bin(const NvDsDsFieldMaskConfig* config, NvDsDsFieldMaskBin* bin) {
@@ -134,14 +189,18 @@ gboolean create_dsfieldmask_bin(const NvDsDsFieldMaskConfig* config, NvDsDsField
 
 gboolean create_hmaudio_bin(
     GstBin*,
-    const NvDsHmAudioConfig*,
+    const NvDsHmAudioConfig* config,
     NvDsHmAudioBin*,
     NvDsSrcParentBin*,
     const NvDsSinkSubBinConfig*,
     NvDsSinkBin* sinks) {
+  // An instance with archives: nothing goes into the graph, and the camera whose recorded track the
+  // archives carry is kept for their outputs.
+  if (config && sinks && hm::application::amd::HasLaunchArchiveSinks(sinks))
+    return hm::application::amd::Built(
+        "create_hmaudio_bin", "the archives' sound", hm::application::amd::RouteLaunchAudio(*config, sinks));
   // The audio's branches end in the instance's sinks. Where every sink that was made discards its
-  // pictures, none takes sound, and the branches are made of nothing. Sound for a sink that takes it is not
-  // made yet.
+  // pictures, none takes sound, and the branches are made of nothing.
   bool discards = sinks && sinks->bin;
   for (guint branch = 0; discards && branch < MAX_SINK_BINS; ++branch) {
     GstElement* sink = sinks->sub_bins[branch].sink;
@@ -156,26 +215,29 @@ gboolean create_hmaudio_bin(
   return FALSE;
 }
 
+// What the application asks of an instance's audio bin. No AMD instance has one: the builder puts nothing
+// into the graph, and each answers as the seam says for an instance without an audio bin. An archive's
+// sound is read by the archive's own output, beside the graph.
 gboolean hmaudio_bin_paced_outputs(
     const NvDsHmAudioBin*,
     gboolean,
     std::vector<GstElement*>*,
     std::vector<GstElement*>*) {
-  SayUnsupported("hmaudio_bin_paced_outputs", "the audio's paced outputs");
+  // Nothing in the bin plays on a device or feeds a browser: nothing is appended.
   return FALSE;
 }
 
 gboolean hmaudio_bin_reset_for_seek(NvDsHmAudioBin*) {
-  SayUnsupported("hmaudio_bin_reset_for_seek", "resetting the audio for a seek");
-  return FALSE;
+  // Nothing to reset.
+  return TRUE;
 }
 
 gboolean hmaudio_bin_seek_to_start(NvDsHmAudioBin*, guint64) {
-  SayUnsupported("hmaudio_bin_seek_to_start", "seeking the audio to the launch's start");
-  return FALSE;
+  // Nothing to seek: an archive's output starts its track where the cameras begin (AudioRoute.h).
+  return TRUE;
 }
 
 guint hmaudio_bin_set_render_muted(NvDsHmAudioBin*, gboolean) {
-  SayUnsupported("hmaudio_bin_set_render_muted", "muting the audio it renders");
+  // The bin plays no sound on a device: no branch took it.
   return 0;
 }

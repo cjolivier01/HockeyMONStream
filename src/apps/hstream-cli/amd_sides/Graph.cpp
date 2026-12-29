@@ -8,15 +8,22 @@
 // context its bin belongs to (ResolvedDocument.h).
 //
 // No element of a graph is named by a factory's name here: such a name is refused where it is asked for,
-// and what is handed back is a name no factory has. One name is asked while a launch is configured and
-// is answered: the converter of a launch whose configuration names none.
-// docs/gpu-backend-one-application-plan.md, units 22, 23 and 25.
+// and what is handed back is a name no factory has. Two names are asked while a launch is configured and
+// are answered: the converter of a launch whose configuration names none, and the H.264 encoder of an
+// archive the configurator would write as H.264 (unit 26).
+// docs/gpu-backend-one-application-plan.md, units 22, 23, 25 and 26.
 #include "src/apps/apps-common/FactoryTable.h"
 
+#include <filesystem>
+#include <mutex>
+#include <string>
+
+#include "hstream/src/libs/gpu/vaapi/VaOutputPool.h"
 #include "hstream/src/libs/program/AmdProgramSettings.h"
 #include "hstream/src/libs/program/VideoConverter.h"
 #include "src/apps/hstream-cli/DeepStreamPlayerFrameScan.h"
 #include "src/apps/hstream-cli/amd_sides/DetectorRequest.h"
+#include "src/apps/hstream-cli/amd_sides/EncoderLimits.h"
 #include "src/apps/hstream-cli/amd_sides/PreparedDetector.h"
 #include "src/apps/hstream-cli/amd_sides/ProgramBins.h"
 #include "src/apps/hstream-cli/amd_sides/Refusal.h"
@@ -77,8 +84,25 @@ const char* FieldMask() {
 }
 
 const char* H264ArchiveEncoder() {
-  SayUnsupported("hm::factories::H264ArchiveEncoder", "naming an archive's H.264 encoder");
-  return "";
+  // The VA H.264 encoder of the launch's device, `runtime.amd.gpu_id`: a VA factory is bound to one render
+  // node, so the name is that device's own. The configurator asks while it completes the configuration,
+  // where the document holds the layers' `runtime.amd` already. A name that was found is kept for the
+  // process, whose launches have one device. Where there is no stage to ask, or the device has no such
+  // encoder, the name is one no factory has, and the configurator ends the launch by it.
+  static std::mutex mutex;
+  static std::string name;
+  std::lock_guard<std::mutex> lock(mutex);
+  if (name.empty()) {
+    const auto document = hm::application::amd::ResolvedDocument();
+    const auto amd = document.ok() ? hm::program::ResolveAmdProgramSettings(*document)
+                                   : absl::StatusOr<hm::program::AmdProgramSettings>(document.status());
+    const auto node = amd.ok() ? hm::gpu::VaOutputPool::RenderNodeForDevice(amd->gpu_id)
+                               : absl::StatusOr<std::filesystem::path>(amd.status());
+    if (node.ok())
+      name = hm::application::amd::VaEncoderFactory(false, *node);
+  }
+  // Once a name is kept it is never written again, so its text stays where it is.
+  return name.empty() ? "" : name.c_str();
 }
 
 const char* SinkWithItsOwnWindow() {
