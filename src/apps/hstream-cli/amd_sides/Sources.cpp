@@ -416,8 +416,9 @@ absl::Status MakeSources(guint count, NvDsSourceConfig* configs, NvDsSrcParentBi
     replaced = record.element;
     left = record.party;
     // A seek's source takes what the application said of the bin's waits (ReleaseSources); any other source
-    // begins with nothing said. The process's pause reaches either through its place in the run's pause,
-    // below.
+    // begins with nothing said. Not the process's pause, which the source before it may have left written
+    // there: that is the run's, and reaches this source through its place in the run's pause, below, as it
+    // stands now. Kept, a pause that ended while the bin had no source would never end for this one.
     hm::application::amd::WaitReasons reasons = sought ? record.reasons : hm::application::amd::WaitReasons();
     reasons.PauseProcess(false, g_get_monotonic_time());
     record = {};
@@ -461,10 +462,9 @@ absl::Status MakeSources(guint count, NvDsSourceConfig* configs, NvDsSrcParentBi
 // phases once each, when one begins and when it ends, of the bin and not of a source: one that holds while
 // the source is replaced holds for the new source too, with its depth and with the time the last
 // calibration phase ended, and its end is still to come. One that is said while the bin has no source is
-// kept the same way. The process's pause is not kept here. It is the run's (RunPause.h): the source that
-// goes leaves it without being resumed, and the source that comes joins it, and is paused as it joins
-// where the process is paused then. Kept here, a pause that ended while the bin had no source would never
-// end for the new one.
+// kept the same way. The process's pause is the run's (RunPause.h) and no part of this: the source that
+// goes leaves it without being resumed, and what its place wrote here is dropped where the next source is
+// made (MakeSources).
 void ReleaseSources(NvDsSrcParentBin* bin, bool replaced) {
   GstElement* element = nullptr;
   uint64_t party = 0;
@@ -476,8 +476,7 @@ void ReleaseSources(NvDsSrcParentBin* bin, bool replaced) {
     element = found->second.element;
     party = found->second.party;
     if (replaced) {
-      hm::application::amd::WaitReasons reasons = found->second.reasons;
-      reasons.PauseProcess(false, g_get_monotonic_time());
+      const hm::application::amd::WaitReasons reasons = found->second.reasons;
       found->second = {};
       found->second.reasons = reasons;
     } else {
