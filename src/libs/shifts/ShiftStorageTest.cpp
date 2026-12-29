@@ -543,6 +543,8 @@ void Saves(const fs::path& root) {
       "A save replaces the document before it");
   expect(
       (*lock)->Save("empty.json", "").ok() && fs::file_size(shifts / "empty.json") == 0, "An empty document is saved");
+  expect((*lock)->Save("one.json", "x").ok() && Read(shifts / "one.json") == "x", "A document of one byte is saved");
+  fs::remove(shifts / "one.json");
   const std::string large(3 << 20, 'x');
   expect(
       (*lock)->Save("large.json", large).ok() && Read(shifts / "large.json") == large,
@@ -679,6 +681,21 @@ void Owners(const fs::path& root) {
     expect(freed.ok(), "An admission let go inside the patience leaves the game free: " + Said(freed));
   }
 
+  // An owner's record that cannot be read leaves a game neither free nor busy: what the look found is said at
+  // once, and a command writes nothing.
+  const fs::path unread = root / "owner-unread";
+  Write(unread / "_hockeymon" / "game-operation.yaml", "");
+  const auto asked_at = std::chrono::steady_clock::now();
+  const absl::Status of_unread = CheckGameIsFree(unread, std::chrono::seconds(2), {});
+  expect(
+      Said(of_unread) == "FAILED_PRECONDITION: Game operation owner is not a bounded regular file" &&
+          std::chrono::steady_clock::now() - asked_at < std::chrono::milliseconds(1500),
+      "An owner's record that cannot be read is said at once: " + Said(of_unread));
+  expect(
+      Said(WriteDocument(unread, "imported-a.json", "{}", std::chrono::seconds(2), {})) == Said(of_unread) &&
+          !fs::exists(ShiftDirectory(unread)),
+      "And nothing is written beside it");
+
   // An operation that owns the game stops a write at once, with its record and where it is released; its
   // token is nobody's to read.
   const auto token = operation::NewToken();
@@ -767,9 +784,27 @@ void Documents(const fs::path& root) {
   Waiting stopped;
   stopped.cancelled = [] { return true; };
   expect(
-      WriteDocument(game, "imported-c.json", "{}", patience, stopped).code() == absl::StatusCode::kCancelled &&
+      Said(WriteDocument(game, "imported-c.json", "{}", patience, stopped)) ==
+              "CANCELLED: stopped before anything was written" &&
           !fs::exists(ListPath(game, "imported-c")),
-      "A stopped command writes nothing");
+      "A stopped command writes nothing: " + Said(WriteDocument(game, "imported-c.json", "{}", patience, stopped)));
+  // A document that cannot be saved is said as the save says it, and the inventory is left as it was.
+  const std::string listed_before = Inventory(game);
+  expect(
+      Said(WriteDocument(game, ".hidden.json", "{}", patience, {})) ==
+              "INVALID_ARGUMENT: a shift document has a plain file name" &&
+          Inventory(game) == listed_before,
+      "A document that is not saved is not listed");
+  // A document that is saved where the inventory cannot be refreshed: both are said.
+  const fs::path unlisted = root / "unlisted";
+  fs::create_directories(unlisted / "_hockeymon" / ".manifest.lock");
+  const absl::Status of_unlisted = WriteDocument(unlisted, "imported-a.json", "{}", patience, {});
+  expect(
+      of_unlisted.code() == absl::StatusCode::kUnknown &&
+          of_unlisted.message().find("imported-a.json is saved, but the game's inventory could not be refreshed: ") ==
+              0 &&
+          Read(ListPath(unlisted, "imported-a")) == "{}",
+      "A saved document whose inventory could not be refreshed: " + Said(of_unlisted));
   auto held = ShiftLock::Take(game, {});
   Waiting no_wait;
   no_wait.wait = false;
@@ -815,6 +850,17 @@ void Origins(const fs::path& root) {
   expect(
       origin(both, "game-a_telemetry-3.db") == "300016683333 launch.first-sample-time-ns",
       "The first sample's own time is the origin: " + origin(both, "game-a_telemetry-3.db"));
+  // An origin read from a database names the run it is the origin of and how many samples the run has.
+  {
+    RunOriginRequest request;
+    request.game = both;
+    request.game_id = "game-a";
+    request.database = both / "game-a_telemetry-3.db";
+    const auto of_run = FindRunOrigin(request);
+    expect(
+        of_run.ok() && of_run->run_id == "run-a" && of_run->sample_count == 300000,
+        "An origin names its run and the run's samples");
+  }
   const fs::path asked = root / "origin-asked";
   Record(
       asked / "game-a_telemetry-3.db", "run-a", "game-a", 300000, "launch: {start-time-ns: 300000000000}\n" + argued);
@@ -1124,6 +1170,14 @@ void Origins(const fs::path& root) {
   expect(Found(FindRunOrigin(alone)) == "300000000000 launch.start-time-ns", "A database alone states its launch");
   alone.database = receipt / "game-a_telemetry-3.db";
   expect(!FindRunOrigin(alone).ok(), "Without a game no receipt is read");
+  // Nor is the directory the process stands in a game: standing in one whose receipt names the database, a
+  // request without a game still reads no receipt.
+  const fs::path stood = fs::current_path();
+  fs::current_path(receipt);
+  alone.database = "game-a_telemetry-3.db";
+  const std::string of_alone = Found(FindRunOrigin(alone));
+  fs::current_path(stood);
+  expect(of_alone == none, "Without a game the directory the process stands in is not asked: " + of_alone);
 
   // Which run: the database's one completed run of the game, or the one that is named.
   const fs::path runs = root / "origin-runs";
@@ -1236,6 +1290,16 @@ void Archives(const fs::path& root) {
   expect(
       start(game, archive) == "300000000000 launch.start-time-ns",
       "The run of the paired database states the start: " + start(game, archive));
+  // What the receipts could not say is kept beside what the database says.
+  Write(game / "_hockeymon" / "hstream-job-1.yaml", Receipt("complete", 372000, {archive}));
+  Write(game / "_hockeymon" / "hstream-job-2.yaml", Receipt("complete", 373000, {archive}));
+  expect(
+      start(game, archive) ==
+          "300000000000 launch.start-time-ns | completed receipts name " + archive +
+              " with 2 different starts: none of them is used",
+      "Receipts that disagree are said beside the database's start: " + start(game, archive));
+  fs::remove(game / "_hockeymon" / "hstream-job-1.yaml");
+  fs::remove(game / "_hockeymon" / "hstream-job-2.yaml");
   // The pairing is by name, the labelled database before the one without the label, and the first that is there.
   const std::string labelled = "game-a-program_4k_output-with-audio--trial-3.mp4";
   expect(
