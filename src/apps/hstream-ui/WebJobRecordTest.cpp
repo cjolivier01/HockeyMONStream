@@ -8,7 +8,6 @@
 #include <cctype>
 #include <cerrno>
 #include <cstdio>
-#include <cstring>
 #include <fstream>
 #include <iostream>
 #include <iterator>
@@ -17,10 +16,16 @@
 #include <thread>
 #include <unordered_set>
 
+// The four calls a record goes out through, as the linker hands them on.
+extern "C" int __real_fputs(const char* text, std::FILE* stream);
+extern "C" int __real_fputc(int character, std::FILE* stream);
+extern "C" int __real_fflush(std::FILE* stream);
+extern "C" void __real_funlockfile(std::FILE* stream);
+
 // What is held of hm::web::WriteRecord, and how:
 // - exactly, by its bytes: a record begins a line of its own;
-// - exactly, asked at each call that carries it to stdout (`fputs` and
-//   `fputc` are wrapped at link time): both streams are locked meanwhile;
+// - exactly, asked of the calls it goes out through, which are wrapped at
+//   link time: both streams are locked from its first call to its flush;
 // - as a race: records written beside a thread that prints stay whole, which
 //   shows the two above at work and holds nothing by itself;
 // - as text: WebJobMain.cpp publishes its sessions' records through it.
@@ -61,15 +66,23 @@ std::string row(const QJsonObject& value) {
   return std::string(kName) + " " + QJsonDocument(value).toJson(QJsonDocument::Compact).toStdString();
 }
 
-// What the streams' locks are at each stdio call that carries a watched
-// record to stdout: every such call asks, from a thread of its own, whether
-// either stream's lock can be taken.
+// What is asked of a record on its way to stdout. `fputs`, `fputc`, `fflush`
+// and `funlockfile` are wrapped at link time (BUILD.bazel). While a record is
+// watched, from its first `fputs` or `fputc` on stdout to the `fflush` of
+// stdout that follows its text:
+// - at each of those calls, that flush included, a second thread tries both
+//   streams' locks and must get neither;
+// - neither stream is unlocked in between.
+// Nothing here depends on when a thread runs. It sees a record only where its
+// writer is linked into the test statically and writes with these calls.
 struct WatchedRecord {
   std::string text;
   bool on = false;
   int calls = 0; // fputs and fputc on stdout
   int with_text = 0; // of them, the fputs that carried the text
-  int unlocked = 0; // of them, those that found a stream another thread could take
+  int flushes = 0; // fflush of stdout once the text is written
+  int unlocked = 0; // calls and flushes at which another thread could take a stream
+  int released = 0; // funlockfile of either stream between the first call and that flush
 };
 WatchedRecord watched;
 
@@ -78,20 +91,36 @@ bool another_thread_can_lock(std::FILE* stream) {
   std::thread([&] {
     if (::ftrylockfile(stream) == 0) {
       taken = true;
-      ::funlockfile(stream);
+      __real_funlockfile(stream);
     }
   }).join();
   return taken;
 }
 
-void watch_call(std::FILE* stream, const char* text) {
+void ask_the_locks() {
+  // Both are asked: one answer must not hide the other.
+  const bool out = another_thread_can_lock(stdout), error = another_thread_can_lock(stderr);
+  watched.unlocked += out || error;
+}
+
+void watch_write(std::FILE* stream, const char* text) {
   if (!watched.on || stream != stdout)
     return;
   ++watched.calls;
   watched.with_text += text && watched.text == text;
-  // Both are asked: one answer must not hide the other.
-  const bool out = another_thread_can_lock(stdout), error = another_thread_can_lock(stderr);
-  watched.unlocked += out || error;
+  ask_the_locks();
+}
+
+void watch_flush(std::FILE* stream) {
+  if (!watched.on || stream != stdout || !watched.with_text)
+    return;
+  ++watched.flushes;
+  ask_the_locks();
+}
+
+void watch_release(std::FILE* stream) {
+  if (watched.on && watched.calls && !watched.flushes && (stream == stdout || stream == stderr))
+    ++watched.released;
 }
 
 bool read_all(int descriptor, std::string* text) {
@@ -160,21 +189,28 @@ int a_record_begins_its_line() {
   return 0;
 }
 
-// What keeps another writer's line out of a record: at every call that
-// carries the record to stdout, its line ends included, no other thread can
-// take stdout's lock or stderr's. The SDK's line behind a record's name is a
-// line that begins with the name and holds no JSON, and the web supervisor
-// ends the run on it. Exact: nothing here depends on when a thread runs.
+// What keeps another writer's line out of a record: both streams are locked
+// from the record's first call to its flush (see WatchedRecord for what is
+// asked). The SDK's line behind a record's name is a line that begins with
+// the name and holds no JSON, and the web supervisor ends the run on it.
+// Exact: nothing here depends on when a thread runs.
 int a_record_is_written_with_both_streams_locked() {
   watched = WatchedRecord{row(state(1)), true};
   hm::web::WriteRecord(kName, state(1));
   const WatchedRecord seen = watched;
   watched = WatchedRecord{};
-  // At least the line start and the text.
-  if (seen.with_text != 1 || seen.calls < 2 || seen.unlocked) {
-    std::cerr << "A record was not written with both streams locked: " << seen.calls << " calls on stdout, "
-              << seen.with_text << " with the record's text, " << seen.unlocked
-              << " at which another thread could take a stream\n";
+  if (!seen.calls) {
+    std::cerr << "The record reached no fputs or fputc of this test, so its locks cannot be asked: the test sees "
+                 "only a writer that is linked into it statically and writes with those calls\n";
+    return 1;
+  }
+  // The line start, the text and the line end, then one flush.
+  if (seen.calls != 3 || seen.with_text != 1 || seen.flushes != 1 || seen.unlocked || seen.released) {
+    std::cerr << "A record was not written with both streams locked from its first call to its flush: " << seen.calls
+              << " calls on stdout (3 expected), " << seen.with_text << " with the record's text, " << seen.flushes
+              << " flushes after it, " << seen.unlocked
+              << " calls or flushes at which another thread could take a stream, " << seen.released
+              << " unlocks before the flush\n";
     return 1;
   }
   return 0;
@@ -241,10 +277,40 @@ int records_stay_whole_beside_a_decoder() {
   return 0;
 }
 
+// A source's code: its comments dropped, and its white space outside
+// literals.
+std::string code_of(const std::string& source) {
+  std::string code;
+  for (size_t at = 0; at < source.size();) {
+    const char c = source[at];
+    if (c == '"' || c == '\'') {
+      const size_t begin = at++;
+      while (at < source.size() && source[at] != c)
+        at += source[at] == '\\' ? 2 : 1;
+      at = std::min(at + 1, source.size());
+      code.append(source, begin, at - begin);
+    } else if (source.compare(at, 2, "//") == 0) {
+      at = std::min(source.find('\n', at), source.size());
+    } else if (source.compare(at, 2, "/*") == 0) {
+      const size_t end = source.find("*/", at + 2);
+      at = end == std::string::npos ? source.size() : end + 2;
+    } else {
+      if (!std::isspace(static_cast<unsigned char>(c)))
+        code += c;
+      ++at;
+    }
+  }
+  return code;
+}
+
 // The sessions that publish these records need a GPU, so their statements are
-// held as text: in WebJobMain.cpp every literal that begins with a session's
-// name is the first argument of a WriteRecord call, and no record is inserted
-// into std::cout.
+// held as text: in the code of WebJobMain.cpp every literal that begins with
+// a session's name is the first argument of a WriteRecord call, and no
+// literal that begins with HSTREAM_ is inserted into std::cout. That refuses
+// a statement put back as it was. It does not hold a record of another name
+// written another way (through printf, through a constant, into a reference
+// to std::cout), and the Camera session's statement is in another file,
+// WebCameraExperiment.cpp.
 int the_sessions_publish_through_it(const char* path) {
   std::string source;
   if (path) {
@@ -255,11 +321,10 @@ int the_sessions_publish_through_it(const char* path) {
     std::cerr << "The test is given WebJobMain.cpp, the source of the sessions\n";
     return 1;
   }
-  source.erase(
-      std::remove_if(source.begin(), source.end(), [](unsigned char c) { return std::isspace(c) != 0; }), source.end());
+  const std::string code = code_of(source);
   const auto count = [&](const std::string& words) {
     int found = 0;
-    for (size_t at = source.find(words); at != std::string::npos; at = source.find(words, at + 1))
+    for (size_t at = code.find(words); at != std::string::npos; at = code.find(words, at + 1))
       ++found;
     return found;
   };
@@ -267,13 +332,13 @@ int the_sessions_publish_through_it(const char* path) {
     const std::string literal = std::string("\"") + name;
     const int named = count(literal), published = count("WriteRecord(" + literal + "\",");
     if (!named || named != published) {
-      std::cerr << "WebJobMain.cpp names " << name << " " << named << " times and publishes it through WriteRecord "
-                << published << " times\n";
+      std::cerr << "WebJobMain.cpp has " << named << " literals that begin with " << name << " and " << published
+                << " calls of WriteRecord with that name first: each literal has to be such a call\n";
       return 1;
     }
   }
   if (count("std::cout<<\"HSTREAM_")) {
-    std::cerr << "WebJobMain.cpp inserts a record into std::cout\n";
+    std::cerr << "WebJobMain.cpp inserts a literal that begins with HSTREAM_ into std::cout\n";
     return 1;
   }
   return 0;
@@ -281,15 +346,21 @@ int the_sessions_publish_through_it(const char* path) {
 
 } // namespace
 
-extern "C" int __real_fputs(const char* text, std::FILE* stream);
-extern "C" int __real_fputc(int character, std::FILE* stream);
 extern "C" int __wrap_fputs(const char* text, std::FILE* stream) {
-  watch_call(stream, text);
+  watch_write(stream, text);
   return __real_fputs(text, stream);
 }
 extern "C" int __wrap_fputc(int character, std::FILE* stream) {
-  watch_call(stream, nullptr);
+  watch_write(stream, nullptr);
   return __real_fputc(character, stream);
+}
+extern "C" int __wrap_fflush(std::FILE* stream) {
+  watch_flush(stream);
+  return __real_fflush(stream);
+}
+extern "C" void __wrap_funlockfile(std::FILE* stream) {
+  watch_release(stream);
+  __real_funlockfile(stream);
 }
 
 int main(int argc, char** argv) {

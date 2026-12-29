@@ -78,17 +78,12 @@ the existing detector/tracker plugins. See `docs/telemetry-reuse.md`.
   and `std::clog` text until its line ends and writes it in one call. It does
   not cover a line that C stdio writes in several calls: write such a line
   with one call. The AMD CLI main does not make one yet.
-  `hstream-web-job` installs neither the handlers nor `WholeLineStreams`. A
+  `hstream-web-job` installs neither the handlers nor `WholeLineStreams`: a
   record the program writes itself for its supervisor goes through
-  `hm::web::WriteRecord` (`WebJobSpec`) or `WriteRuntimeRecord` itself, never
-  into `std::cout` in pieces: an authored reel's threads open devices that
-  the SDK announces on stdout, a source camera's event that starts no line of
-  its own can begin inside another thread's diagnostic, and the web service
-  ends a run on a line that begins with a record's name and does not parse
-  and passes over a record that begins elsewhere. `web_job_record_test` reads
-  `WebJobMain.cpp` for those statements. What the program relays for a child
-  keeps `forward_job_output`'s framing. See "Live authored reel" in
-  `docs/web-workflows.md`.
+  `hm::web::WriteRecord` (`WebJobSpec`) or `WriteRuntimeRecord`, never into
+  `std::cout` in pieces, and `web_job_record_test` reads `WebJobMain.cpp` for
+  it. The reasons are in `docs/web-workflows.md`, under "Live authored reel"
+  and the source camera's events.
 
 ## Project Structure & Modules
 - Code: `src/` with libraries in `src/libs/*`, apps in `src/apps`, optional plugins in `src/gst-plugins`.

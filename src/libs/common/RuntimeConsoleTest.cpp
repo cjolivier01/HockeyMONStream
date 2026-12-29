@@ -12,19 +12,32 @@
 #include <string>
 #include <thread>
 
+// The four calls a record goes out through, as the linker hands them on.
+extern "C" int __real_fputs(const char* text, std::FILE* stream);
+extern "C" int __real_fputc(int character, std::FILE* stream);
+extern "C" int __real_fflush(std::FILE* stream);
+extern "C" void __real_funlockfile(std::FILE* stream);
+
 namespace {
 
 const char kTiming[] = "HSTREAM_TIMING scope=calibration step=feature-match ms=378.3 detail=pair 3";
 
-// What the streams' locks are at each stdio call that carries a record to
-// stdout. `fputs` and `fputc` are wrapped at link time (BUILD.bazel), and
-// while a record is watched every such call asks, from a thread of its own,
-// whether either stream's lock can be taken.
+// What is asked of a record on its way to stdout. `fputs`, `fputc`, `fflush`
+// and `funlockfile` are wrapped at link time (BUILD.bazel). While a record is
+// watched, from its first `fputs` or `fputc` on stdout to the `fflush` of
+// stdout that follows its text:
+// - at each of those calls, that flush included, a second thread tries both
+//   streams' locks and must get neither;
+// - neither stream is unlocked in between.
+// Nothing here depends on when a thread runs. It sees a record only where its
+// writer is linked into the test statically and writes with these calls.
 struct WatchedRecord {
   const char* text = nullptr;
   int calls = 0; // fputs and fputc on stdout
   int with_text = 0; // of them, the fputs that carried the text
-  int unlocked = 0; // of them, those that found a stream another thread could take
+  int flushes = 0; // fflush of stdout once the text is written
+  int unlocked = 0; // calls and flushes at which another thread could take a stream
+  int released = 0; // funlockfile of either stream between the first call and that flush
 };
 WatchedRecord watched;
 
@@ -33,20 +46,55 @@ bool another_thread_can_lock(std::FILE* stream) {
   std::thread([&] {
     if (::ftrylockfile(stream) == 0) {
       taken = true;
-      ::funlockfile(stream);
+      __real_funlockfile(stream);
     }
   }).join();
   return taken;
 }
 
-void watch_call(std::FILE* stream, const char* text) {
+void ask_the_locks() {
+  // Both are asked: one answer must not hide the other.
+  const bool out = another_thread_can_lock(stdout), error = another_thread_can_lock(stderr);
+  watched.unlocked += out || error;
+}
+
+void watch_write(std::FILE* stream, const char* text) {
   if (!watched.text || stream != stdout)
     return;
   ++watched.calls;
   watched.with_text += text && std::strcmp(text, watched.text) == 0;
-  // Both are asked: one answer must not hide the other.
-  const bool out = another_thread_can_lock(stdout), error = another_thread_can_lock(stderr);
-  watched.unlocked += out || error;
+  ask_the_locks();
+}
+
+void watch_flush(std::FILE* stream) {
+  if (!watched.text || stream != stdout || !watched.with_text)
+    return;
+  ++watched.flushes;
+  ask_the_locks();
+}
+
+void watch_release(std::FILE* stream) {
+  if (watched.text && watched.calls && !watched.flushes && (stream == stdout || stream == stderr))
+    ++watched.released;
+}
+
+// Whether the record went out as the helper writes it: `calls` times through
+// `fputs` and `fputc`, once with its text, then one flush, and all of it with
+// both streams locked.
+bool written_locked(const WatchedRecord& seen, int calls) {
+  if (!seen.calls) {
+    std::cerr << "The record reached no fputs or fputc of this test, so its locks cannot be asked: the test sees "
+                 "only a writer that is linked into it statically and writes with those calls\n";
+    return false;
+  }
+  if (seen.calls == calls && seen.with_text == 1 && seen.flushes == 1 && !seen.unlocked && !seen.released)
+    return true;
+  std::cerr << "A record was not written with both streams locked from its first call to its flush: " << seen.calls
+            << " calls on stdout (" << calls << " expected), " << seen.with_text << " with the record's text, "
+            << seen.flushes << " flushes after it, " << seen.unlocked
+            << " calls or flushes at which another thread could take a stream, " << seen.released
+            << " unlocks before the flush\n";
+  return false;
 }
 
 // A piece of a line that has another thread write a record before the next
@@ -239,14 +287,12 @@ int lines_are_whole() {
   return 0;
 }
 
-// What keeps another writer's text out of a record, held without a race: at
-// every call that carries a record to stdout, its line ends included, no
-// other thread can take stdout's lock or stderr's. The records written beside
-// other writers below, and in the web job's test, can lose that only by
-// timing.
+// What keeps another writer's text out of a record, held without a race: see
+// WatchedRecord for what is asked. The records written beside other writers
+// below, and in the web job's test, can lose that only by timing.
 int a_record_is_written_with_both_streams_locked() {
   // As a caller passes a record, and as the GLib handler receives one, with
-  // its line end.
+  // its line end: the line start, the text, and the line end the first lacks.
   const std::string with_end = std::string(kTiming) + "\n";
   for (const bool handler : {false, true}) {
     watched = WatchedRecord{handler ? with_end.c_str() : kTiming};
@@ -256,28 +302,29 @@ int a_record_is_written_with_both_streams_locked() {
       hm::WriteRuntimeRecord(kTiming);
     const WatchedRecord seen = watched;
     watched = WatchedRecord{};
-    // At least the line start and the text.
-    if (seen.with_text != 1 || seen.calls < 2 || seen.unlocked) {
-      std::cerr << "A record was not written with both streams locked: " << seen.calls << " calls on stdout, "
-                << seen.with_text << " with the record's text, " << seen.unlocked
-                << " at which another thread could take a stream\n";
+    if (!written_locked(seen, handler ? 2 : 3))
       return 1;
-    }
   }
   return 0;
 }
 
 } // namespace
 
-extern "C" int __real_fputs(const char* text, std::FILE* stream);
-extern "C" int __real_fputc(int character, std::FILE* stream);
 extern "C" int __wrap_fputs(const char* text, std::FILE* stream) {
-  watch_call(stream, text);
+  watch_write(stream, text);
   return __real_fputs(text, stream);
 }
 extern "C" int __wrap_fputc(int character, std::FILE* stream) {
-  watch_call(stream, nullptr);
+  watch_write(stream, nullptr);
   return __real_fputc(character, stream);
+}
+extern "C" int __wrap_fflush(std::FILE* stream) {
+  watch_flush(stream);
+  return __real_fflush(stream);
+}
+extern "C" void __wrap_funlockfile(std::FILE* stream) {
+  watch_release(stream);
+  __real_funlockfile(stream);
 }
 
 int records_are_framed() {

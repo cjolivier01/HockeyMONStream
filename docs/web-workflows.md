@@ -355,14 +355,16 @@ and line end can take that line behind its name, and the web service, which
 parses every line that begins with the name, ends the run as failed on one it
 cannot parse.
 
-Two tests hold this without a race. `runtime_console_test` asks, at each call
-that carries a record to stdout, whether another thread can take either
-stream's lock (`fputs` and `fputc` are wrapped at link time). `web_job_record_test`
-asks the same of `WriteRecord`, holds by its exact bytes that a record begins
-a line of its own, and reads `WebJobMain.cpp` as text for the statements that
-publish through it, because the sessions need a GPU. Its records written
-beside a thread that prints are a race: they show the failure as a run met it
-and hold nothing by themselves.
+Two tests hold this without a race. `runtime_console_test` wraps the four
+calls a record goes out through (`fputs`, `fputc`, `fflush`, `funlockfile`) at
+link time. From a record's first call on stdout to the flush that follows its
+text it asks, at each call and at that flush, whether another thread can take
+either stream's lock, and that neither stream is unlocked in between.
+`web_job_record_test` asks the same of `WriteRecord`, holds by its exact bytes
+that a record begins a line of its own, and reads the code of `WebJobMain.cpp`
+as text for the statements that publish through it, because the sessions need
+a GPU. Its records written beside a thread that prints are a race: they show
+the failure as a run met it and hold nothing by themselves.
 
 Run `scripts/test_hstream_highlight_preview.py --native-root PATH --web-root PATH
 --artifacts /tmp/highlight-preview-check` with NVIDIA hardware, Chromium and

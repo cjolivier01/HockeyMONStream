@@ -2009,16 +2009,22 @@ cc_test(
 )
 
 # A live session's record beside the other writers of the run's log. Linked
-# statically with `fputs` and `fputc` wrapped, to ask what the streams' locks
-# are while a record is written; the sessions' source is read as text, for
-# the statements that publish through it.
+# statically with the four calls a record goes out through wrapped, to ask
+# what the streams' locks are from its first call to its flush; the sessions'
+# source is read as text, for the statements that publish through it.
 cc_test(
     name = "web_job_record_test",
     srcs = ["WebJobRecordTest.cpp"],
     args = ["$(location WebJobMain.cpp)"],
     copts = COMMON_COPTS,
     data = ["WebJobMain.cpp"],
-    linkopts = ["-pthread", "-Wl,--wrap=fputs", "-Wl,--wrap=fputc"],
+    linkopts = [
+        "-pthread",
+        "-Wl,--wrap=fputs",
+        "-Wl,--wrap=fputc",
+        "-Wl,--wrap=fflush",
+        "-Wl,--wrap=funlockfile",
+    ],
     linkstatic = True,
     target_compatible_with = QT_UI_COMPATIBILITY,
     deps = [":web_job_spec", "@qt//:qt_core"],
