@@ -30,7 +30,7 @@ import traceback
 
 DONE, FAILED, USAGE, REFUSED, MISSING, TRY_LATER, CONFIGURATION, STOPPED = 0, 1, 64, 65, 69, 75, 78, 130
 
-SYNOPSIS = ("Usage: hstream-shifts cut SOURCE.mp4 OUT.mp4 RANGES.txt [--idr-only] [--no-end-of-sequence]"
+SYNOPSIS = ("Usage: hstream-shifts cut SOURCE.mp4 OUT.mp4 RANGES.txt [--any-key-picture]"
             " [--no-wait] [--follow-stdin]\n")
 SUMMARY = "Copies the time ranges RANGES.txt lists out of SOURCE.mp4 into the new file OUT.mp4, without decoding.\n"
 IMPORT = ("import GAME --name NAME FILE --format table|times|list [--player SIDE:NUMBER]\n"
@@ -42,7 +42,7 @@ LIST = "list GAME [--shifts NAME | --run N] [--json]"
 LIST_SUMMARY = ("Prints who has how many shifts in a list of the game, on the ice and in play, and what was left "
                 "unnamed.\n")
 ALL = ("Usage: hstream-shifts COMMAND ... [--no-wait] [--follow-stdin]\n"
-       "  hstream-shifts cut SOURCE.mp4 OUT.mp4 RANGES.txt [--idr-only] [--no-end-of-sequence]\n"
+       "  hstream-shifts cut SOURCE.mp4 OUT.mp4 RANGES.txt [--any-key-picture]\n"
        "      " + SUMMARY +
        "  hstream-shifts " + IMPORT + "\n      " + IMPORT_SUMMARY +
        "  hstream-shifts " + LIST + "\n      " + LIST_SUMMARY +
@@ -57,8 +57,10 @@ STOPPED_LINE = "hstream-shifts cut: stopped; no file was written\n"
 def written(maker, kind, path, *words):
     """Four seconds at 30 pictures a second with sound, a key picture every ten, the index first.
 
-    `kind` is h264, hevc (an IDR picture first, CRA pictures after it) or reordered (the H.264 file with
-    its pictures presented in another order than they are decoded). `words` are the maker's other words:
+    `kind` is h264, hevc (an IDR picture first, CRA pictures after it), reordered (the H.264 file with its
+    pictures presented in another order than they are decoded) or hevc-reordering (an IDR picture every 15
+    pictures, times in the samples' order, and a parameter set that lets a decoder hold a picture back, as
+    the masters of an older pipeline are). `words` are the maker's other words:
     silent, other-track (a third track that is neither pictures nor sound), late (pictures that begin half
     a second into the movie).
     """
@@ -191,6 +193,7 @@ def main(tool, maker, baseline, schema):
         failures(tool, root, source, ranges)
         stops(tool, root, source, ranges)
         hevc(tool, root, ranges, written(maker, "hevc", root / "hevc.mp4"))
+        whole_groups(tool, root, written(maker, "hevc-reordering", root / "master.mp4"))
 
         games = Games(tool, root, baseline, schema)
         import_a_table(games)
@@ -227,12 +230,12 @@ def cut_end_to_end(tool, root, source, ranges):
     os.umask(mask)
     assert stat.S_IMODE(case.out.stat().st_mode) == 0o666 & ~mask, oct(case.out.stat().st_mode)
 
-    # The two switches are taken for an H.264 source too, where neither changes the cut, and so are words
+    # The switch is taken for an H.264 source too, where it does not change the cut, and so are words
     # after `--`, which are files whatever they look like.
     plain = case.out.read_bytes()
-    for arguments in (("--idr-only", "--no-end-of-sequence", source, "OUT", ranges),
+    for arguments in (("--any-key-picture", source, "OUT", ranges),
                       ("--", source, "OUT", ranges),
-                      (source, "--idr-only", "OUT", "--", ranges)):
+                      (source, "--any-key-picture", "OUT", "--", ranges)):
         again = Case(tool, root)
         result = again.run("cut", *[again.out if word == "OUT" else word for word in arguments])
         assert result.returncode == DONE and again.out.read_bytes() == plain, (arguments, result)
@@ -241,7 +244,7 @@ def cut_end_to_end(tool, root, source, ranges):
     result = hurried.run("cut", "--no-wait", source, hurried.out, ranges)
     assert result.returncode == DONE and hurried.out.read_bytes() == plain, result
     # After `--` a word is a file: a switch of the command, a switch of the tool, a second `--`, a help.
-    for word in ("--no-end-of-sequence", "--idr-only", "--follow-stdin", "--no-wait", "--", "--help", "-h"):
+    for word in ("--any-key-picture", "--follow-stdin", "--no-wait", "--", "--help", "-h"):
         dashed = Case(tool, root)
         result = dashed.run("cut", "--", source, dashed.out, word)
         assert result.returncode == MISSING, (word, result)
@@ -289,6 +292,11 @@ def cut_end_to_end(tool, root, source, ranges):
         size = case.out.stat().st_size
         assert result.returncode == DONE and result.stdout.splitlines()[-1] == (
             f"cut 1 range into {case.out}: {length} of video, {size} bytes; the sound ends {sound} the video"), result
+        # A range ends with the last picture that begins before its end, which here ends after it: that is
+        # not a range that ends late.
+        assert result.stdout.splitlines()[0] == (
+            f"range 1: 00:00:01.000 to 00:00:0{text.split()[1]}0 begins 0.000 s early, "
+            "at 00:00:00.000 of the cut"), result.stdout
 
 
 def other_sources(tool, root, maker):
@@ -332,6 +340,12 @@ def usage(tool, root, source, ranges):
                             (("cut", "--follow-stdin"), takes),
                             (("cut", source, case.out, ranges, "--fast"),
                              "hstream-shifts cut: unknown option --fast\n" + SYNOPSIS),
+                            # Two switches of an earlier day: a range begins on an IDR picture without being
+                            # asked to, and there is no cut without the unit that closes a range.
+                            (("cut", source, case.out, ranges, "--idr-only"),
+                             "hstream-shifts cut: unknown option --idr-only\n" + SYNOPSIS),
+                            (("cut", source, case.out, ranges, "--no-end-of-sequence"),
+                             "hstream-shifts cut: unknown option --no-end-of-sequence\n" + SYNOPSIS),
                             (("cut", source, case.out, ranges, "-x"),
                              "hstream-shifts cut: unknown option -x\n" + SYNOPSIS)):
         result = case.run(*arguments)
@@ -404,8 +418,8 @@ def refusals(tool, root, source, ranges, reordered):
     result = case.run("cut", reordered, case.out, ranges)
     assert result.returncode == REFUSED, result
     assert result.stderr == (
-        f"hstream-shifts cut: {reordered} presents its pictures in another order than it decodes them (B frames): "
-        "a splice takes a stream it can cut after any picture\n"), result.stderr
+        f"hstream-shifts cut: {reordered} presents its pictures in another order than it decodes them (B frames), "
+        "which the splice does not take\n"), result.stderr
     assert result.stdout == "" and case.left() == [], (result.stdout, case.left())
 
     # An output that exists is refused and stays as it is.
@@ -583,19 +597,79 @@ def stops(tool, root, source, ranges):
     assert signalled(process) == (STOPPED, STOPPED_LINE) and case.left() == [], case.left()
 
 
+def media(path):
+    """The bytes of a cut's samples: what its last box, the media, holds."""
+    data, at = path.read_bytes(), 0
+    while at + 8 <= len(data):
+        size, name = struct.unpack(">I4s", data[at:at + 8])
+        header = 8
+        if size == 1:
+            size, header = struct.unpack(">Q", data[at + 8:at + 16])[0], 16
+        if name == b"mdat":
+            return data[at + header:at + size]
+        at += size
+    raise AssertionError(f"{path} has no media box")
+
+
+# The unit that closes an HEVC range: a length of two, then the end of sequence. No sample of the
+# hand-made files holds a zero byte but in its lengths, so in a cut's media these six bytes are that unit.
+END_OF_SEQUENCE = bytes((0, 0, 0, 2, 0x48, 1))
+
+
 def hevc(tool, root, ranges, source):
-    """The two switches reach the splice: with an HEVC source each changes the cut."""
-    sizes = {}
-    for name, flags in (("closed", ()), ("open", ("--no-end-of-sequence",)), ("idr", ("--idr-only",))):
+    """A range of an HEVC source begins on an IDR picture; --any-key-picture reaches the splice and changes that."""
+    for name, flags in (("idr", ()), ("any", ("--any-key-picture",))):
         case = Case(tool, root)
         result = case.run("cut", source, case.out, ranges, *flags)
         assert result.returncode == DONE and result.stderr == "", (name, result)
-        sizes[name] = case.out.stat().st_size
         early = [line.split(" begins ")[1].split(" s early")[0] for line in result.stdout.splitlines()[:3]]
-        # The source's one IDR picture is its first; with --idr-only every range goes back to it.
+        # The source's one IDR picture is its first: every range goes back to it, unless any key picture
+        # may start one.
         assert early == (["1.000", "2.500", "3.250"] if name == "idr" else ["0.000", "0.166", "0.250"]), (name, early)
-    # Six bytes close each of the three ranges.
-    assert sizes["closed"] == sizes["open"] + 18, sizes
+        assert " late" not in result.stdout, (name, result.stdout)
+        # One unit closes each of the three ranges, whichever picture it began on.
+        assert media(case.out).count(END_OF_SEQUENCE) == 3, (name, media(case.out).count(END_OF_SEQUENCE))
+
+
+def whole_groups(tool, root, source):
+    """A source whose parameter set lets a decoder hold a picture back is cut in whole groups, and the tool says so.
+
+    Four seconds with an IDR picture every half second. The first range lies inside a group, the second is
+    two groups to the picture, the third begins in a group and ends in the stream's last.
+    """
+    listing = root / "groups.txt"
+    listing.write_text("0.6 0.7\n1 2\n3.2 3.9\n")
+    outputs = set()
+    for flags in ((), ("--any-key-picture",)):
+        case = Case(tool, root)
+        result = case.run("cut", source, case.out, listing, *flags)
+        assert result.returncode == DONE, result
+        assert result.stderr == ("hstream-shifts cut: the source may show its pictures in another order than it stores "
+                                 "them, so each range ends with a whole group of pictures\n"), result.stderr
+        size = case.out.stat().st_size
+        assert result.stdout == (
+            "range 1: 00:00:00.600 to 00:00:00.700 begins 0.100 s early and ends 0.300 s late, "
+            "at 00:00:00.000 of the cut\n"
+            "range 2: 00:00:01.000 to 00:00:02.000 begins 0.000 s early, at 00:00:00.500 of the cut\n"
+            "range 3: 00:00:03.200 to 00:00:03.900 begins 0.200 s early and ends 0.100 s late, "
+            "at 00:00:01.500 of the cut\n"
+            f"HSTREAM_SHIFTS stage=cut done={size} total={size}\n"
+            f"cut 3 ranges into {case.out}: 00:00:02.500 of video, {size} bytes; "
+            "the sound ends 0.004 s before the video\n"), result.stdout
+        assert media(case.out).count(END_OF_SEQUENCE) == 3, media(case.out).count(END_OF_SEQUENCE)
+        outputs.add(case.out.read_bytes())
+    # Which key pictures may start a range is not asked of such a source: the two cuts are one.
+    assert len(outputs) == 1
+    # A range that runs past the stream's end ends there, and is not said to end late. One that ends a
+    # millisecond before its group does is.
+    listing.write_text("3.6 9\n0.6 0.999\n")
+    case = Case(tool, root)
+    result = case.run("cut", source, case.out, listing)
+    assert result.returncode == DONE, result
+    assert result.stdout.splitlines()[:2] == [
+        "range 1: 00:00:03.600 to 00:00:09.000 begins 0.100 s early, at 00:00:00.000 of the cut",
+        "range 2: 00:00:00.600 to 00:00:00.999 begins 0.100 s early and ends 0.001 s late, "
+        "at 00:00:00.500 of the cut"], result.stdout
 
 
 # A table as a sheet exports it: a column of names that is not read, a quoted cell that holds a comma.

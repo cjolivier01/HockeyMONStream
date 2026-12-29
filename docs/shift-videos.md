@@ -15,7 +15,7 @@ player from a list are later commands of the same tool and are not built yet.
 ## Cut ranges out of a video
 
 ```
-hstream-shifts cut SOURCE.mp4 OUT.mp4 RANGES.txt [--idr-only] [--no-end-of-sequence] [--follow-stdin]
+hstream-shifts cut SOURCE.mp4 OUT.mp4 RANGES.txt [--any-key-picture] [--follow-stdin]
 ```
 
 `RANGES.txt` lists the ranges, one a line, as positions in `SOURCE.mp4`:
@@ -31,12 +31,12 @@ hstream-shifts cut SOURCE.mp4 OUT.mp4 RANGES.txt [--idr-only] [--no-end-of-seque
 range begins and then one progress line a second:
 
 ```
-range 1: 00:12:10.000 to 00:12:55.000 begins 0.370 s early, at 00:00:00.000 of the cut
-range 2: 00:15:02.000 to 00:15:41.000 begins 0.093 s early, at 00:00:45.371 of the cut
-range 3: 00:18:30.500 to 00:19:04.000 begins 0.049 s early, at 00:01:24.465 of the cut
-HSTREAM_SHIFTS stage=cut done=56500600 total=412513832
-HSTREAM_SHIFTS stage=cut done=412513832 total=412513832
-cut 3 ranges into OUT.mp4: 00:01:58.015 of video, 412513832 bytes; the sound ends 0.002 s after the video
+range 1: 00:12:10.000 to 00:12:55.000 begins 2.286 s early, at 00:00:00.000 of the cut
+range 2: 00:15:02.000 to 00:15:41.000 begins 4.010 s early, at 00:00:47.297 of the cut
+range 3: 00:18:30.500 to 00:19:04.000 begins 1.463 s early, at 00:01:30.324 of the cut
+HSTREAM_SHIFTS stage=cut done=56500600 total=438204992
+HSTREAM_SHIFTS stage=cut done=438204992 total=438204992
+cut 3 ranges into OUT.mp4: 00:02:05.287 of video, 438204992 bytes; the sound ends 0.002 s after the video
 ```
 
 `done` and `total` are bytes of `OUT.mp4`.
@@ -48,45 +48,69 @@ pictures and its sound as they are and writes a new index for them. So the
 pictures of the cut are the source's pictures bit for bit, no GPU is used, and
 the time a cut takes is the time it takes to read the ranges and write them.
 Twenty ranges of 8 to 12 seconds out of a 19 GB 4K archive on a network share,
-205 seconds and 759 MB in all, were cut in 13 seconds with 27 MB of memory,
+249 seconds and 918 MB in all, were cut in 16 seconds with 26 MB of memory,
 and in half a second when asked for again while the system still held those
-ranges in memory. Each of the cut's 12,292 pictures decoded to the same
+ranges in memory. Each of the cut's 14,919 pictures decoded to the same
 picture as the source's at that place.
 
 Because nothing is encoded, a range can only begin on a picture a decoder can
-start on, a key picture. Each range begins on the key picture at or before
-the start you asked for, so it begins a little early. How early depends on
-how the source was encoded:
+start on. Each range begins on the IDR picture at or before the start you
+asked for, so it begins early. How early depends on how the source was
+encoded:
 
-| Source | A key picture every | A range begins at most |
+| Source | An IDR picture every | A range begins at most |
 | --- | --- | --- |
-| HEVC archive of an NVIDIA run (the master, the 4K copy, the stitched archive) | 30 frames | 0.5 s early at 59.94 frames a second |
+| HEVC archive of an NVIDIA run (the master, the 4K copy, the stitched archive) | 256 frames | 4.3 s early at 59.94 frames a second |
 | HEVC archive of an AMD run | 60 frames (`runtime.amd.output.keyframe_interval`) | 1 s early |
 | The mobile copy (H.264) | `video_out.program_mobile.keyframe_interval_seconds`, 2 s | 2 s early |
 | Another H.264 archive | 256 frames | 4.3 s early |
 
-In the twenty ranges above the lead-in was 0.25 s on average and 0.47 s at
+In the twenty ranges above the lead-in was 2.44 s on average and 4.25 s at
 most. A range ends where you asked: its last picture is the last one that
-begins before the end.
+begins before the end. (Not so in a master of the older pipeline, which has
+its own section below.) The AMD row is what its encoder says of itself (an IDR
+picture begins each of its groups of `key-int-max` frames): no archive of an
+AMD run was at hand to measure. The tool's own lines say how early each range
+of any source begins.
 
-H.264 is the stricter of the two. A range of an H.264 source begins only on
-an IDR picture, because a picture that follows another kind of I picture may
-still refer to pictures before it. The 256 frames of the table are the
-distance between IDR pictures that the hardware encoder keeps unless it is
-told otherwise, as it is for the mobile copy. A file that lists its other I
+An IDR picture is the one place every decoder tried takes a join at. An HEVC
+archive has other key pictures between its IDR pictures, in an NVIDIA run's
+archives one every 30 frames, and by the codec's rules a range could begin on
+any of them. FFmpeg 8 does not decode that at every join. Where the first
+picture of such a range has the picture order count of one of the last
+pictures of the range before, its decoder drops the range's first four
+pictures and shows the 26 after them wrong: half a second. In a file of one
+player's 16 shifts that was one join of the 15; by that rule it is 2 of the
+166 joins in the 13 videos of one team's skaters. FFmpeg 6.1, NVIDIA's
+decoders and GStreamer's decoded the same file right. The same shifts cut
+from IDR pictures (22 minutes, 4.9 GB, 80,214 pictures) decoded picture for
+picture to the source's in FFmpeg 6.1 in software and in NVIDIA's hardware
+decoders, through FFmpeg and through GStreamer, and FFmpeg 8 gave all 80,214
+pictures without a message. On shorter cuts from IDR pictures FFmpeg 8, the
+Jetson's decoder and VA-API on an AMD GPU gave the source's pictures too.
+
+`--any-key-picture` begins HEVC ranges on the key picture at or before the
+start, whatever its kind: at most 0.5 s early in an NVIDIA run's archive,
+0.28 s on average over that team's 179 ranges, where IDR pictures gave 2.07 s
+on average. It is for a source whose IDR pictures are too far apart, and for
+a player that is known to take such joins; what it risks is the half second
+above in a player built on FFmpeg 8. A stream whose only IDR picture is its
+first is such a source: without the switch every range of it begins at the
+start of the file, and the tool's lines say so.
+
+H.264 has no such choice. A range of an H.264 source begins only on an IDR
+picture, because a picture that follows another kind of I picture may still
+refer to pictures before it. The 256 frames of the table are the distance
+between IDR pictures that the hardware encoder keeps unless it is told
+otherwise, as it is for the mobile copy. A file that lists its other I
 pictures as key pictures, which a working file does before it is published,
 is cut on IDR pictures all the same: the tool reads what each candidate is.
+The switch does not change a cut of an H.264 source.
 
-HEVC ranges begin on any key picture. The tool writes an end-of-sequence unit
-(six bytes) after the last picture of each HEVC range, which is what the codec
-asks for before a picture that follows a cut. Two switches change that, for a
-player that turns out to need it:
-
-- `--idr-only` begins HEVC ranges on IDR pictures alone. In an NVIDIA run's
-  archives those are 256 frames apart, so a range begins up to 4.3 s early.
-- `--no-end-of-sequence` writes no such unit.
-
-Neither changes a cut of an H.264 source.
+The tool writes an end-of-sequence unit (six bytes) after the last picture of
+each HEVC range. FFmpeg 6.1 needs it at a join onto a key picture that is no
+IDR picture: without it that decoder fails as FFmpeg 8 does. No decoder tried
+was troubled by it.
 
 The sound is copied as whole AAC frames of 21 ms. For each range the tool
 takes the frames that keep the sound's length within half a frame of the
@@ -139,10 +163,10 @@ what it is:
 - a fragmented MP4;
 - a file with no video track, with two, or with video of another codec;
 - a second sound track, or sound that is not AAC;
-- video whose pictures are presented in another order than they are decoded,
-  which is what B frames do: a cut after any picture is only right without
-  them. The archives have none. An older master whose pictures are each
-  presented one frame after they are decoded is in order and is taken;
+- video whose index presents its pictures in another order than it stores
+  them, which is what B frames do where the index says so. The archives have
+  none. A master whose index hides such an order is another matter: see
+  "Masters of the older pipeline";
 - two pictures presented at one time;
 - a track with more than one sample description, with more than one edit, or
   with an edit that changes the speed;
@@ -162,12 +186,61 @@ A track that is neither the video nor the sound, such as a camera's timecode
 track, is left out of the cut, and the tool says how many were.
 
 A file that is not what its own index says (it ends early, a table is
-shorter than it claims) is not refused but failed: see the exit statuses.
+shorter than it claims, an HEVC parameter set ends before what the tool reads
+of it) is not refused but failed: see the exit statuses.
 
 `OUT.mp4` must not exist. The tool writes through a temporary file in the
 same directory and gives it its name only when the cut is complete, so a cut
 that is stopped or fails leaves no `OUT.mp4`. The source can be on a share or
 read-only; it is opened for reading and nothing else.
+
+### Masters of the older pipeline
+
+HEVC masters of an older pipeline (`tracking_output-with-audio-N.mp4`, most
+at 29.97 frames a second with a key picture every 15 frames) have B pictures:
+every second picture is stored after the picture that follows it on the
+screen. Their indexes do not say so. The times in them rise with the stored
+order, in some files with a composition offset on every picture and in others
+with none at all, so nothing in the index tells such a file from one without
+B pictures. A decoder shows the pictures in the stream's order whatever the
+index says. A range cut after any picture could therefore end with a picture
+whose neighbour, shown just before it, is stored after it: the cut then
+skipped one picture before its last.
+
+So for HEVC the tool asks the stream. The sequence parameter set in the
+sample description states how many pictures a decoder may hold back to show
+them later (`sps_max_num_reorder_pics`). Where that is not zero, a range is
+cut in whole groups of pictures: it begins on an IDR picture, as every range
+does, and runs on to the picture before the next key picture. The tool says
+so, and how late each range ends:
+
+```
+hstream-shifts cut: the source may show its pictures in another order than it stores them, so each range ends with a whole group of pictures
+range 1: 00:05:00.000 to 00:05:14.000 begins 0.200 s early and ends 0.315 s late, at 00:00:00.000 of the cut
+range 2: 00:20:00.000 to 00:20:14.000 begins 0.301 s early and ends 0.214 s late, at 00:00:14.515 of the cut
+```
+
+With a key picture every 15 frames a range ends up to half a second late.
+Five ranges of 14 seconds out of such a master, 2,160 pictures of 7694 by
+4328: every picture a decoder showed of the cut was the picture it showed of
+the source at that place. Cut after any picture, the same five ranges had two
+pictures out of place.
+
+What this does not mend:
+
+- The positions are the index's. In such a file a time can be one picture off
+  the picture a player shows at it. A range's edges and its chapter are as
+  exact as that.
+- `--any-key-picture` changes nothing for such a source: where pictures are
+  reordered, the ones stored after a key picture that is no IDR picture can be
+  shown before it and need pictures the cut left out.
+- For H.264 the tool reads no parameter set: it goes by the index alone. An
+  H.264 file whose index hid B pictures in this way would be cut after any
+  picture, with a picture out of place at the end of a range. No such file is
+  known; the H.264 copies of that pipeline have indexes that show their order,
+  and are refused.
+- The archives of the current pipeline are not affected: their parameter sets
+  state that no picture is held back, and they are cut after any picture.
 
 ### Stopping it and what it returns
 
@@ -189,7 +262,8 @@ input do not stop a cut.
 
 ### What it cannot do
 
-- Begin a range exactly where asked. It begins on the key picture before.
+- Begin a range exactly where asked. It begins on the IDR picture before,
+  seconds early where those are far apart.
 - Draw anything: no title, no caption, no marker, no smaller size. Every
   picture is the source's.
 - Join ranges of two files, or of two sources with different encodings.
@@ -197,11 +271,11 @@ input do not stop a cut.
   Where the source has no sound under some of a range's pictures, because its
   sound begins late or ends early, the cut closes the gap with the sound that
   follows, and that sound is heard early, under the pictures that had none.
-- Cut a source with B frames, such as the H.264 copies some older tools made.
-- Promise that every player plays through the joins. A software decoder does,
-  picture for picture; hardware decoders and phones have to be tried on a file
-  cut from a real archive, and `--idr-only` and `--no-end-of-sequence` are
-  there for the one that does not.
+- Cut a source whose index shows B frames, such as the H.264 copies some older
+  tools made.
+- Promise that every player plays through the joins. The decoders named above
+  took them. A phone, an Apple or a Windows player and a browser's HEVC
+  decoder were not tried.
 - Clean up after being killed outright (SIGKILL, a power cut) on a file
   system without unnamed temporary files, which a network share is: a hidden
   `.hstream-program-output-…` file and a `.hstream-program-cleanup-…`
@@ -594,6 +668,14 @@ every host. On files ffmpeg encodes, libavformat reads each cut and libavcodec
 decodes it, and each picture has to be the source's picture at its place; that
 part prints `SKIPPED` on a host whose ffmpeg cannot encode from a generated
 source, which the Jetson's cannot, and for HEVC on a host without libx265.
+
+The decoder is the host's, and that is part of the test. Two of its HEVC
+cases exist for what a decoder does at a join: ranges that begin again at a
+key picture the range before them has just left, which FFmpeg 8 only takes on
+an IDR picture, and a stream with B pictures behind an index rewritten to hide
+them, as the older masters have it. A host with FFmpeg 8, such as Ubuntu
+26.04, runs them against the decoder that drops pictures; the hand-made half
+holds the same rules on every host by where each range begins and ends.
 
 `src/libs/shifts/` holds the documents, without Qt and without a GPU:
 

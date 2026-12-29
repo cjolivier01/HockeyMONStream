@@ -24,6 +24,7 @@ namespace {
 constexpr size_t kMaximumRangeFileBytes = size_t{1} << 20;
 // One progress line a second, the tool's rule for every long command.
 constexpr auto kProgressInterval = std::chrono::seconds(1);
+constexpr int64_t kMillisecond = 1000000;
 
 // A length in seconds and milliseconds, cut off after them: 0.370.
 std::string Seconds(int64_t ns) {
@@ -123,10 +124,8 @@ int Cut(const std::vector<std::string>& arguments) {
   for (const std::string& argument : arguments) {
     if (flags && argument == "--")
       flags = false;
-    else if (flags && argument == "--idr-only")
-      options.idr_only = true;
-    else if (flags && argument == "--no-end-of-sequence")
-      options.end_of_sequence = false;
+    else if (flags && argument == "--any-key-picture")
+      options.idr_only = false;
     else if (flags && argument.size() > 1 && argument[0] == '-')
       throw UsageError{"unknown option " + argument};
     else
@@ -174,13 +173,19 @@ int Cut(const std::vector<std::string>& arguments) {
         std::to_string(index->other_tracks) + ")");
   if (!chapters)
     Say("more than " + std::to_string(media::kMaximumSpliceChapters) + " ranges, so the cut has no chapter list");
+  if (plan->whole_groups)
+    Say("the source may show its pictures in another order than it stores them, so each range ends with a whole "
+        "group of pictures");
   std::string lines;
   for (size_t i = 0; i < ranges->size(); ++i) {
     // A range begins early by its lead-in. It begins late where the source's pictures begin after it.
     const int64_t early = (*ranges)[i].start_ns - plan->ranges[i].start_ns;
+    // A range cut in whole groups also ends late: with its group's last picture, not where it was asked to.
+    const int64_t late = plan->whole_groups ? plan->ranges[i].end_ns - (*ranges)[i].end_ns : 0;
     lines += "range " + std::to_string(i + 1) + ": " + media::SpliceClock((*ranges)[i].start_ns) + " to " +
         media::SpliceClock((*ranges)[i].end_ns) + " begins " + Seconds(std::llabs(early)) +
-        (early < 0 ? " s late" : " s early") + ", at " + media::SpliceClock(plan->range_at_ns[i]) + " of the cut\n";
+        (early < 0 ? " s late" : " s early") + (late >= kMillisecond ? " and ends " + Seconds(late) + " s late" : "") +
+        ", at " + media::SpliceClock(plan->range_at_ns[i]) + " of the cut\n";
   }
   std::cout << lines << std::flush;
 

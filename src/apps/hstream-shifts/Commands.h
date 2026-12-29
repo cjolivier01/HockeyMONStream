@@ -62,7 +62,7 @@ class Arguments {
   std::vector<std::string> flags_, plain_;
 };
 
-// cut SOURCE.mp4 OUT.mp4 RANGES.txt [--idr-only] [--no-end-of-sequence]
+// cut SOURCE.mp4 OUT.mp4 RANGES.txt [--any-key-picture]
 int Cut(const std::vector<std::string>& arguments);
 // import GAME --name NAME FILE --format table|times|list ...
 int Import(const std::vector<std::string>& arguments);
