@@ -1228,10 +1228,10 @@ temporary directory, with telemetry databases written from the recording
 schema and archives written by hand. It needs no ffmpeg. A local disk answers
 at once where a share makes a cut wait, so the test preloads
 `slow_file_shim.so` (`SlowFileShim.c`) into the tool for those cases: it makes
-`fsync` and `close` of the cut's output wait, records the `sync_file_range`
-calls the cut hands its output over with, and fails one of them where a case
-asks for a write the file system did not take. The libraries have
-`shift_documents_test`, `shift_storage_test`, `shift_import_test`,
+`fsync`, `close` and `sync_file_range` of the cut's output wait, records the
+`sync_file_range` calls the cut hands its output over with, and fails one of
+them where a case asks for a write the file system did not take. The libraries
+have `shift_documents_test`, `shift_storage_test`, `shift_import_test`,
 `shift_settings_test`, `shift_corrections_test`, `effective_shifts_test`,
 `shift_clips_test`, `shift_videos_test` and `published_archives_test`.
 

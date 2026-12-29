@@ -48,7 +48,8 @@ cc_binary(
 # imported and printed, each exit status the commands can give, what stops them and what they leave.
 py_test(
     name = "shifts_tool_test",
-    size = "small",
+    # Seconds of it are waits the shim makes, and every cut synchronizes a file on the host's disk.
+    size = "medium",
     srcs = ["ShiftsToolTest.py"],
     args = [
         "$(location :hstream-shifts)",

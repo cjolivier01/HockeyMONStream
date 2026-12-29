@@ -134,11 +134,12 @@ def publish_line(size, seconds=0):
 def slow(case, **settings):
     """The environment of a cut whose output is slow: the shim, for the files of the case's directory.
 
-    fsync=N and close=N are milliseconds each such call waits; log=FILE records the cut's sync_file_range
-    calls; error="E:K" fails the K-th of them with errno E.
+    fsync=N, close=N and stride=N are milliseconds each fsync, close and sync_file_range waits; log=FILE
+    records the cut's sync_file_range calls; error="E:K" fails the K-th of them with errno E.
     """
     assert SHIM.is_file(), f"{SHIM} is not built: the test's data names it"
-    names = {"fsync": "HSTREAM_SLOW_FSYNC_MS", "close": "HSTREAM_SLOW_CLOSE_MS", "log": "HSTREAM_SYNC_RANGE_LOG",
+    names = {"fsync": "HSTREAM_SLOW_FSYNC_MS", "close": "HSTREAM_SLOW_CLOSE_MS",
+             "stride": "HSTREAM_SLOW_SYNC_RANGE_MS", "log": "HSTREAM_SYNC_RANGE_LOG",
              "error": "HSTREAM_SYNC_RANGE_ERROR"}
     environment = {**os.environ, "LD_PRELOAD": str(SHIM),
                    "HSTREAM_SLOW_FILES_IN": os.path.realpath(case.directory)}
@@ -282,8 +283,9 @@ def main(tool, maker, baseline, schema):
         refusals(tool, root, source, ranges, written(maker, "reordered", root / "reordered.mp4"))
         failures(tool, root, source, ranges)
         stops(tool, root, source, ranges)
-        waits(tool, root, source, ranges)
-        writeback(tool, root, written(maker, "h264", root / "long.mp4", "6000"))
+        long = written(maker, "h264", root / "long.mp4", "6000")
+        waits(tool, root, source, ranges, long)
+        writeback(tool, root, long)
         hevc(tool, root, ranges, written(maker, "hevc", root / "hevc.mp4"))
         whole_groups(tool, root, written(maker, "hevc-reordering", root / "master.mp4"))
 
@@ -774,8 +776,11 @@ def together(*cases):
     assert not failed, "\n".join(failed)
 
 
-def waits(tool, root, source, ranges):
-    """What a cut says while one call on its output waits, as on a network share, and how it is stopped then."""
+def waits(tool, root, source, ranges, long):
+    """What a cut says while one call on its output waits, as on a network share, and how it is stopped then.
+
+    `long` is a source of 200 seconds, 2.7 MB: twenty-one ranges of all of it are three strides and a rest.
+    """
     plain = Case(tool, root)
     said = steady(plain.run("cut", source, plain.out, ranges).stdout).splitlines(keepends=True)
     size = plain.out.stat().st_size
@@ -824,10 +829,10 @@ def waits(tool, root, source, ranges):
         assert case.left() == [], case.left()
 
     def stopped_then_slow_to_discard(case):
-        # The seconds of a step count from that step: a commit that waited a second and a half and was
-        # stopped is followed by a removal whose lines begin at one again.
+        # The seconds of a step count from that step: a commit that waited two seconds and was stopped
+        # is followed by a removal whose first line comes a second into it and says one.
         process = case.start("cut", source, case.out, ranges, stdout=subprocess.PIPE,
-                             env=slow(case, fsync=1500, close=2500))
+                             env=slow(case, fsync=2100, close=1500))
         heard = []
         for line in process.stdout:
             heard.append(line)
@@ -936,8 +941,24 @@ def waits(tool, root, source, ranges):
         assert process.wait(timeout=60) == DONE and process.stderr.read() == "", process.returncode
         assert lines(case, steady(heard[room - len(first):].decode())) == said, (heard, said)
 
-    cases = [Case(tool, root) for _ in range(9)]
-    together(lambda: slow_commit(cases[0]),
+    def slow_copy(case):
+        # While the copy waits for the file system the cut says how far it is, after each second: here
+        # each of the five calls that hand a stride over waits 700 ms. What is said is a count the copy
+        # had reached, a stride at least, and never the last byte, which the working thread says.
+        listing = root / "slow-copy.txt"
+        listing.write_text("0 200\n" * 21)
+        began = time.monotonic()
+        result = case.run("cut", long, case.out, listing, env=slow(case, stride=700))
+        took = time.monotonic() - began
+        assert result.returncode == DONE and result.stderr == "" and took >= 3.5, (took, result)
+        whole = case.out.stat().st_size
+        copied = [int(line.split()[2].split("=")[1]) for line in result.stdout.splitlines() if "stage=cut " in line]
+        assert copied[-1] == whole and copied == sorted(copied), copied
+        assert 2 <= len(copied) - 1 <= int(took) and all(STRIDE <= done < whole for done in copied[:-1]), (took, copied)
+
+    cases = [Case(tool, root) for _ in range(10)]
+    together(lambda: slow_copy(cases[9]),
+             lambda: slow_commit(cases[0]),
              lambda: stopped_in_commit(cases[1], signal.SIGINT),
              lambda: stopped_in_commit(cases[2], signal.SIGTERM),
              lambda: stopped_then_slow_to_discard(cases[3]),
@@ -993,9 +1014,10 @@ def writeback(tool, root, source):
     assert result.returncode == DONE and result.stderr == "", result
     size = case.out.stat().st_size
     assert size > 3 * STRIDE, size
-    # The copy is said once a second and at its last byte, not at every write: there are thousands.
+    # The copy is said after each second of it and at its last byte: not at its start, and not at every
+    # write, of which there are thousands.
     assert f"HSTREAM_SHIFTS stage=cut done={size} total={size}\n" in result.stdout, result.stdout
-    assert result.stdout.count("stage=cut ") <= 2 + int(took), (took, result.stdout)
+    assert result.stdout.count("stage=cut ") <= 1 + int(took), (took, result.stdout)
     starts = [call for call in calls if call[2] == START]
     assert len(starts) == 3 and all(STRIDE <= count < STRIDE + PIECE for _, count, _ in starts), calls
     at, expected = 0, []
