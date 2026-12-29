@@ -7,6 +7,14 @@
 // read and no GPU is asked. Given `--game ID [OPTION...]` and the environment of a launch, the comparison
 // is made on that game instead: a private copy of a real one, on a host that has it.
 //
+// Two things stand between the start-up's document and the one the loader returns. An account that has no
+// preferences yet: the loader makes the first-run file and the start-up does not, and the row of that
+// account says by what the two then differ. And the one step of the loader's that writes into the
+// document it resolved, the play tracker's edge angles (ProgramTrackerEdgeAngles.h): for a game leveled
+// under the NONA backend the loader's own `rink.camera.fixed_edge_rotation_angle` is nought once it
+// returns, whatever it resolved. So the two documents are compared after that step, which is applied to
+// the start-up's as well (Compared); given `--game`, the test says of which value the comparison was.
+//
 // The settings a playback line may not name are held to the lists the calibration's own code keeps: the
 // members of the calibration's claim, which the stitching library writes for this test; and, read from the
 // two sources' text, which the test is given, the solve's inputs and the view's keys of the request to
@@ -33,9 +41,11 @@
 #include <vector>
 
 #include "hstream/src/libs/common/BaselineConfig.h"
+#include "hstream/src/libs/common/ConfigPath.h"
 #include "hstream/src/libs/program/ProgramArchiveConfig.h"
 #include "hstream/src/libs/program/ProgramLaunchConfig.h"
 #include "hstream/src/libs/program/ProgramOutputConfig.h"
+#include "hstream/src/libs/program/ProgramTrackerEdgeAngles.h"
 #include "hstream/src/libs/stitching/CanvasConstraintCheck.h"
 #include "hstream/src/libs/stitching/ConfigureStitchingCore.h"
 #include "hstream/src/libs/stitching/GameConfig.h"
@@ -49,6 +59,9 @@ using hm::program::LaunchStages;
 
 int failures = 0;
 int checked = 0;
+// Of the last two configurations Compared held to each other: the leaf the loader's angle step writes, as
+// the start-up resolved it and as it stands in both documents after that step. Empty where none were.
+std::string compared_after;
 
 void Expect(bool condition, const std::string& what) {
   ++checked;
@@ -116,6 +129,15 @@ std::string Said(const std::optional<std::string>& refused) {
 // first and may write nothing below `watched`. Where the loader chooses to play Program, the two
 // configurations are the same; where it chooses to calibrate first, the start-up says so too. Returns
 // what the start-up says of the launch: nothing where the one application plays it.
+//
+// The two configurations are compared at one point: after the loader's angle step. The loader returns its
+// document once it has resolved the play tracker's edge angles, and that step writes. It assigns the
+// canonical angle's node into its copy of the play tracker's section, which in yaml-cpp makes the two
+// one node; for a game leveled under the NONA backend it then sets the section's angles to nought, and
+// `rink.camera.fixed_edge_rotation_angle` of the document it was given with them. The start-up resolves
+// that step for nobody and decides nothing by that leaf, so its document keeps what was resolved. The
+// step is applied to it here, by the loader's own function, before the two are compared: whatever the
+// step writes, it writes into both.
 std::optional<std::string> Compared(
     const std::string& game,
     const fs::path& application,
@@ -156,9 +178,20 @@ std::optional<std::string> Compared(
           " and the start-up says: " + (refused ? *refused : "it plays"));
   Expect(mine->game == loaders->game, what + ": the game's directory");
   Expect(YAML::Dump(mine->saved) == YAML::Dump(loaders->saved_game), what + ": the saved settings as they were read");
+  compared_after.clear();
   if (!calibrates) {
+    const auto angle = [&] {
+      const auto leaf = hm::get_node(mine->configuration.values, "rink.camera.fixed_edge_rotation_angle");
+      return leaf ? YAML::Dump(*leaf) : std::string("not there");
+    };
+    const std::string resolved = angle();
+    const auto baseline = hm::baseline_config::load();
+    const bool stepped =
+        baseline.ok() && hm::program::ResolveProgramTrackerEdgeAngles(mine->configuration, baseline->values).ok();
+    compared_after = "rink.camera.fixed_edge_rotation_angle was " + resolved + " as the start-up resolved it and is " +
+        angle() + " after that step";
     Expect(
-        YAML::Dump(mine->configuration.values) == YAML::Dump(loaders->configuration.values),
+        stepped && YAML::Dump(mine->configuration.values) == YAML::Dump(loaders->configuration.values),
         what + ": the resolved configuration is the loader's");
     bool layers = mine->configuration.layers.size() == loaders->configuration.layers.size();
     for (size_t index = 0; layers && index < mine->configuration.layers.size(); ++index)
@@ -225,6 +258,11 @@ int OnAGame(const std::string& game, const std::vector<std::string>& options) {
   // The game's own state, and its directory's entries: a file of more than 64 MiB by its size and time.
   const auto said =
       Compared(game, *root / "ds_hockey_app_config.yaml", options, {}, resolved->game, 64ull << 20, "the game " + game);
+  std::cout << "the game " << game << ": "
+            << (compared_after.empty()
+                    ? std::string("the two configurations were not compared: the loader does not play Program")
+                    : "the two configurations were compared after the loader's angle step: " + compared_after)
+            << std::endl;
   std::cout << "the start-up says of the launch: " << Said(said) << std::endl;
   std::cout << checked << " checks, " << failures << " failed" << std::endl;
   return failures == 0 ? 0 : 1;
@@ -324,6 +362,23 @@ int main(int argc, char** argv) {
   compared("a calibrated game");
   const auto plays = compared("a calibrated game, asked again");
   Expect(!plays, "the one application plays Program of a calibrated game: " + Said(plays));
+
+  // A game leveled under the NONA backend, as a real game is once its rink was leveled: its saved framing
+  // turns the panorama about two axes. The loader plays Program of it, and its angle step writes the
+  // canonical edge angle of the document it returns (Compared). The two documents are the same after that
+  // step; the start-up's as it was resolved is not the loader's as it is returned.
+  {
+    YAML::Node leveled = YAML::Clone(saved);
+    leveled["stitching"]["mapping_backend"] = "nona";
+    leveled["stitching"]["projection_framing"]["rotation_degrees"] = YAML::Load("[0, -33.968, 4.298]");
+    Write(settings, leveled);
+    const auto said = compared("a game leveled under NONA");
+    Expect(!said, "the one application plays Program of a game leveled under NONA: " + Said(said));
+    Expect(
+        !compared_after.empty(),
+        "and its two configurations were compared after the loader's angle step: " + compared_after);
+    Write(settings, saved);
+  }
 
   // The launch's options and its overlay are layers of the loader's, in the loader's order.
   const fs::path overlay = root / "run,settings=1.yaml";
@@ -544,11 +599,31 @@ int main(int argc, char** argv) {
            {"pipeline.primary-gie.interval=2", "AMD Program currently requires pipeline.primary-gie.interval=0"},
            {"pipeline.ds-playtracker.private-properties.rink-camera-enable=1",
             "AMD Program does not yet support rink framing; disable "
-            "pipeline.ds-playtracker.private-properties.rink-camera-enable"},
-           {"plot.plot_moving_boxes=true",
-            "AMD Program does not yet support diagnostic drawing: pipeline.hmplaycropper.plot-play-tracking"}}) {
+            "pipeline.ds-playtracker.private-properties.rink-camera-enable"}}) {
     const auto said = said_of({option});
     Expect(said == yet + words, option + " is named as what the one application does not play yet: " + Said(said));
+  }
+  // A launch's diagnostic drawings are played (unit 28): each of the three canonical switches, and all of
+  // them. What the launcher's own admission refuses of a cropper that draws is refused in its words.
+  for (const char* option :
+       {"plot.plot_individual_player_tracking=true", "plot.plot_moving_boxes=true", "plot.debug_play_tracker=true"})
+    Expect(
+        !said_of({option}), std::string(option) + " is a launch the one application plays: " + Said(said_of({option})));
+  Expect(
+      !said_of(
+          {"plot.plot_individual_player_tracking=true", "plot.plot_moving_boxes=true", "plot.debug_play_tracker=true"}),
+      "the three drawings together");
+  {
+    const auto said = said_of(
+        {"plot.plot_individual_player_tracking=true",
+         "pipeline.hmplaycropper.private-properties.player-drawing-layers=3"});
+    Expect(
+        said ==
+            std::string(
+                "what the AMD launcher's admission refuses: Streaming Program does not take "
+                "pipeline.hmplaycropper.private-properties.player-drawing-layers at launch; set "
+                "pipeline.hmplaycropper.plot-player-tracking"),
+        "a mask of the players' layers at the launch is the launcher's admission's to refuse: " + Said(said));
   }
   Expect(!said_of({"pipeline.primary-gie.interval=0"}), "an interval of nought is no interval");
   {
@@ -817,6 +892,79 @@ int main(int argc, char** argv) {
     Expect(
         unread && unread->rfind("a Program launch whose settings do not read: ", 0) == 0,
         "a container that is no number: " + Said(unread));
+  }
+  {
+    // The preview of a launch the one application plays (unit 28): shown, unless a layer names the size,
+    // the clock or the lateness of a render sink by the sink's own section, which the AMD preview has by
+    // other rules. The structural file's render sink is sink1, and its own `sync` is no layer's.
+    const auto shown_of = [&](const std::vector<std::string>& options) {
+      const auto launch = amd::ResolveProgramLaunch(Launch("game", options));
+      return launch.ok() ? amd::ProgramPreviewNotShown(*launch)
+                         : std::optional<std::string>(launch.status().ToString());
+    };
+    const auto its_own = [](const std::string& what, const std::string& path) {
+      return "a render sink's " + what + " by its own section (" + path + ")";
+    };
+    Expect(
+        !shown_of({}), "the preview of a launch that names nothing of its render sink is shown: " + Said(shown_of({})));
+    const std::vector<std::pair<std::string, std::string>> own{
+        {"width", "size"}, {"height", "size"}, {"sync", "clock"}, {"qos", "lateness"}};
+    for (const auto& [key, what] : own) {
+      const std::string path = "pipeline.sink1." + key;
+      // Whatever the value: the structural file's own, or another.
+      for (const char* value : {"0", "1", "640"})
+        Expect(
+            shown_of({path + "=" + value}) == its_own(what, path),
+            key + "=" + value + " of the render sink is refused by name: " + Said(shown_of({path + "=" + value})));
+    }
+    Expect(
+        shown_of({"pipeline.sink1.qos=1", "pipeline.sink1.width=640"}) == its_own("size", "pipeline.sink1.width"),
+        "two of them: the first in the order of the four is the one named");
+    // What names NVIDIA's device, its memory, its display plane or the instance's one source is passed over.
+    for (const char* key :
+         {"gpu-id",
+          "nvbuf-memory-type",
+          "color-range",
+          "conn-id",
+          "plane-id",
+          "set-mode",
+          "source-id",
+          "link-to-demux"})
+      Expect(
+          !shown_of({std::string("pipeline.sink1.") + key + "=0"}),
+          std::string(key) +
+              " of the render sink is passed over: " + Said(shown_of({std::string("pipeline.sink1.") + key + "=0"})));
+    // The same keys of a sink that is no render sink are that sink's: an archive's, a network sink's.
+    Expect(
+        !shown_of(
+            {"pipeline.sink2.sync=1",
+             "pipeline.sink2.width=1280",
+             "pipeline.sink2.height=720",
+             "pipeline.sink2.qos=1"}),
+        "an archive's own size and clock are no render sink's");
+    // A section a layer makes a render sink, of either type, is one.
+    Expect(
+        shown_of({"pipeline.sink9.type=2", "pipeline.sink9.height=360"}) == its_own("size", "pipeline.sink9.height"),
+        "a render sink a layer adds: " + Said(shown_of({"pipeline.sink9.type=2", "pipeline.sink9.height=360"})));
+    Expect(
+        shown_of({"pipeline.sink9.type=5", "pipeline.sink9.qos=1"}) == its_own("lateness", "pipeline.sink9.qos"),
+        "and one for a display plane: " + Said(shown_of({"pipeline.sink9.type=5", "pipeline.sink9.qos=1"})));
+    Expect(
+        !shown_of({"pipeline.sink9.enable=0", "pipeline.sink9.sync=0", "pipeline.sinks=1", "pipeline.source0.sync=0"}),
+        "a section without a type, a key that is no map and a source's section are no render sink's");
+    {
+      // In the game's own settings, which are a layer above the baseline too.
+      YAML::Node sized = YAML::Clone(saved);
+      sized["pipeline"]["sink1"]["sync"] = 0;
+      Write(settings, sized);
+      Expect(shown_of({}) == its_own("clock", "pipeline.sink1.sync"), "the clock in the game's settings");
+      Write(settings, saved);
+    }
+    // A type that does not read as a number: the reading's own words.
+    const auto unread = shown_of({"pipeline.sink1.type=egl"});
+    Expect(
+        unread && unread->rfind("a Program launch whose settings do not read: ", 0) == 0,
+        "a sink's type that is no number: " + Said(unread));
   }
   {
     // A launch that draws or reads the scoreboard, in a game nobody has chosen the corners of: the launcher
@@ -1345,7 +1493,8 @@ int main(int argc, char** argv) {
         {"pipeline.hmstitcher.private-properties.stitch_rotate_degrees", "0"},
         {"pipeline.hmstitcher.gpu-id", "1"},
         {"pipeline.hmstitcher.num-output-buffers", "2"},
-        {"hstream_ui.job.capture_telemetry", "false"}};
+        {"hstream_ui.job.capture_telemetry", "false"},
+        {"pipeline.hmstitcher.private-properties.emit-frame-pair-meta", "1"}};
     std::set<std::string> opened;
     for (const amd::OpenSetting& open : amd::kOpenPlaybackSettings) {
       const std::string key = open.key;
@@ -1391,6 +1540,27 @@ int main(int argc, char** argv) {
     Write(emptied, YAML::Load("hstream_ui: {job: {capture_telemetry: false}}\n"));
     Expect(!named_of({}, emptied), "an overlay that names the telemetry choice alone: " + Said(named_of({}, emptied)));
     Expect(!amd::PlaybackMayName("hstream_ui.job"), "a line may not name `hstream_ui.job` whole");
+    // The stitcher's word for each frame's two camera frames is the one private property of the stitcher a
+    // line may name (unit 28): with either value, beside another option, and beside another private property,
+    // which is then the one named. The private properties whole, and every other one, stay refused.
+    const std::string pair = "pipeline.hmstitcher.private-properties.emit-frame-pair-meta";
+    Expect(!named_of({pair + "=0"}), "the frames' pairs, not asked for");
+    Expect(!named_of({pair + "=1", "stitching.blend_mode=gpu-hard-seam"}), "the frames' pairs beside the blend");
+    for (const char* other : {"high-bit-depth=0", "calibration-frame-count=3", "emit-frame-pair=1", "show=1"}) {
+      const std::string key = std::string("pipeline.hmstitcher.private-properties.") + other;
+      const std::string name = key.substr(0, key.find('='));
+      Expect(named_of({key}) == naming(name), "another private property of the stitcher: " + Said(named_of({key})));
+      Expect(named_of({pair + "=1", key}) == naming(name), "nor beside the frames' pairs: " + name);
+    }
+    Write(emptied, YAML::Load("pipeline: {hmstitcher: {private-properties: {}}}\n"));
+    Expect(
+        named_of({}, emptied) == naming("pipeline.hmstitcher.private-properties"),
+        "an overlay that names the stitcher's private properties whole");
+    Write(emptied, YAML::Load("pipeline: {hmstitcher: {private-properties: {emit-frame-pair-meta: 1}}}\n"));
+    Expect(!named_of({}, emptied), "an overlay that names the frames' pairs alone: " + Said(named_of({}, emptied)));
+    Expect(
+        !amd::PlaybackMayName("pipeline.hmstitcher.private-properties"),
+        "a line may not name the stitcher's private properties whole");
     Expect(!amd::PlaybackMayName("hstream_ui"), "nor `hstream_ui`");
     // The settings the calibration is made from, as the header lists them, are each refused whole.
     for (const char* setting : amd::kCalibrationSettings)

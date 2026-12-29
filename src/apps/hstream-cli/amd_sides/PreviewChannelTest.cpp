@@ -10,6 +10,7 @@
 // docs/gpu-backend-one-application-plan.md, unit 28.
 #include <gst/app/gstappsrc.h>
 #include <gst/gst.h>
+#include <gst/video/video.h>
 
 #include <atomic>
 #include <condition_variable>
@@ -35,6 +36,7 @@ using hm::application::amd::LendPreviewOutput;
 using hm::application::amd::LookAtPreviewChannel;
 using hm::application::amd::MakePreviewChannel;
 using hm::application::amd::MutePreviewChannel;
+using hm::application::amd::NewPreviewChannelPicture;
 using hm::application::amd::NewProgramPreviewChannel;
 using hm::application::amd::PauseLentPreviewOutput;
 using hm::application::amd::PausePreviewChannel;
@@ -71,6 +73,20 @@ void Expect(bool ok, const std::string& what) {
       std::cout << checks << " checks, " << failures << " failed" << std::endl;
       std::_Exit(1);
     }
+  }
+}
+
+// The calls GLib and GStreamer refuse while the tests run: each is said as a critical message, on whichever
+// thread made the call, and none is expected of a channel. The first few are printed; under a sweep of
+// single edits the first one ends the test, where an edit can make a thread ask again and again.
+std::atomic<int> refused{0};
+
+void CountRefused(const gchar* domain, GLogLevelFlags, const gchar* message, gpointer) {
+  if (++refused <= 5)
+    std::cerr << "REFUSED: " << (domain ? domain : "") << ": " << (message ? message : "") << std::endl;
+  if (std::getenv("HSTREAM_TEST_ENDS_AT_FIRST_FAILURE")) {
+    std::cout << checks << " checks, a call was refused" << std::endl;
+    std::_Exit(1);
   }
 }
 
@@ -792,6 +808,75 @@ void TestTheCaptureAndTheRest() {
   program.controls->capture = picture;
   const auto timeless = CapturePreviewChannel(program.element, 100);
   Expect(timeless.ok() && !timeless->identified, "nor has a picture without a time");
+
+  {
+    // The element that hands the application a presented picture where a window has no channels: one
+    // property, `last-sample`, read as the application reads a render sink's (PipelineApp.cpp,
+    // save_preview_frame): a sample of RGBA in host memory, of the picture's size.
+    const int asked_before = program.controls->captures;
+    Expect(!NewPreviewChannelPicture(nullptr), "no picture's element without a channel");
+    GstElement* no_channel = gst_bin_new(nullptr);
+    Expect(!NewPreviewChannelPicture(no_channel), "nor for an element that is no channel");
+    gst_object_unref(gst_object_ref_sink(no_channel));
+    const int kept = GST_OBJECT_REFCOUNT_VALUE(program.element);
+    GstElement* handed = NewPreviewChannelPicture(program.element);
+    Expect(handed != nullptr, "a channel's picture as an element");
+    if (handed) {
+      Expect(
+          !g_object_is_floating(handed) && GST_OBJECT_REFCOUNT_VALUE(handed) == 1 &&
+              GST_OBJECT_REFCOUNT_VALUE(program.element) == kept + 1,
+          "which is the caller's own, and keeps its channel");
+      GParamSpec* spec = g_object_class_find_property(G_OBJECT_GET_CLASS(handed), "last-sample");
+      Expect(
+          spec && spec->value_type == GST_TYPE_SAMPLE && (spec->flags & G_PARAM_READABLE) &&
+              !(spec->flags & G_PARAM_WRITABLE),
+          "with a sample to read, and nothing to write");
+      GstSample* sample = nullptr;
+      g_object_get(handed, "last-sample", &sample, nullptr);
+      Expect(sample != nullptr, "the sample is the picture the window presents");
+      if (sample) {
+        GstVideoInfo info;
+        gst_video_info_init(&info);
+        Expect(
+            gst_sample_get_caps(sample) && gst_video_info_from_caps(&info, gst_sample_get_caps(sample)) &&
+                GST_VIDEO_INFO_FORMAT(&info) == GST_VIDEO_FORMAT_RGBA && GST_VIDEO_INFO_WIDTH(&info) == 2 &&
+                GST_VIDEO_INFO_HEIGHT(&info) == 1,
+            "of the picture's format and size");
+        GstVideoFrame frame;
+        const bool mapped = gst_video_frame_map(&frame, &info, gst_sample_get_buffer(sample), GST_MAP_READ);
+        Expect(mapped, "which maps as a picture");
+        if (mapped) {
+          const uint8_t expected[] = {1, 2, 3, 4, 5, 6, 7, 8};
+          Expect(
+              GST_VIDEO_FRAME_PLANE_STRIDE(&frame, 0) == 8 &&
+                  std::memcmp(GST_VIDEO_FRAME_PLANE_DATA(&frame, 0), expected, sizeof expected) == 0,
+              "with the picture's bytes");
+          gst_video_frame_unmap(&frame);
+        }
+        gst_sample_unref(sample);
+      }
+      Expect(
+          program.controls->captures == asked_before + 1 && program.controls->capture_bytes == 32u * 1024u * 1024u,
+          "one capture a read, of at most what a capture may read back");
+      // No picture: no sample.
+      program.controls->capture = absl::NotFoundError("GPU preview has not presented a frame");
+      sample = reinterpret_cast<GstSample*>(1);
+      g_object_get(handed, "last-sample", &sample, nullptr);
+      Expect(sample == nullptr, "a window that presents no picture has no sample");
+      hm::program::PreviewFrameCapture sizeless = picture;
+      sizeless.rgba.clear();
+      sizeless.width = sizeless.height = 0;
+      program.controls->capture = sizeless;
+      sample = reinterpret_cast<GstSample*>(1);
+      g_object_get(handed, "last-sample", &sample, nullptr);
+      Expect(sample == nullptr, "nor has a picture without a size");
+      gst_object_unref(handed);
+      Expect(GST_OBJECT_REFCOUNT_VALUE(program.element) == kept, "the element lets go of its channel when it goes");
+    }
+    // The rows below count the output's captures from where the rows above left them.
+    program.controls->captures = asked_before;
+    program.controls->capture = picture;
+  }
   // Without the frame's metadata the identity stands alone.
   picture.time = 9;
   program.controls->capture = picture;
@@ -1176,6 +1261,78 @@ void TestGoingDownWithoutAnEnd() {
   Expect(graph.records.Take().empty(), "and nothing is said");
 }
 
+// A pipeline taken down while the stream's end is on its way through the channel. The sink the output reads
+// from does not play when the end comes, as no sink does after a pipeline's first step down, and keeps it:
+// the output has no end to finish by, and is given up. An output asked to finish there would be waited for
+// by a pipeline that lets the end go only after the wait.
+void TestGoingDownWithItsEndOnTheWay() {
+  Graph graph;
+  graph.Play();
+  graph.Push(2);
+  Expect(Until([&] { return graph.controls->pictures == 2; }), "two pictures are taken");
+  graph.controls->Clear();
+  GstElement* handoff = gst_bin_get_by_name(GST_BIN(graph.channel), "stitched_gpu_preview_handoff");
+  Expect(handoff != nullptr, "the sink the channel's output reads from");
+  if (!handoff)
+    return;
+  // The sink alone waits in PAUSED: the channel and its pipeline play on, and the end is pushed into them.
+  gst_element_set_locked_state(handoff, TRUE);
+  Expect(
+      gst_element_set_state(handoff, GST_STATE_PAUSED) == GST_STATE_CHANGE_SUCCESS, "the sink is taken out of PLAYING");
+  graph.End();
+  Expect(
+      graph.Message(GST_MESSAGE_EOS, 500).empty(),
+      "an end that comes to a sink that does not play stays there: none reaches the pipeline");
+  gst_element_set_locked_state(handoff, FALSE);
+  graph.controls->drawn = PreviewDraws{2, 0, 2};
+  // The pipeline is taken down on a thread of the test's: an element that waited here for its output
+  // would not come down, and the test says so and lets the wait go, where it would stand for ever.
+  std::atomic<bool> down{false};
+  std::thread taking([&] {
+    gst_element_set_state(graph.pipeline, GST_STATE_NULL);
+    down.store(true);
+  });
+  const bool came_down = Until([&] { return down.load(); }, 5000);
+  Expect(came_down, "the pipeline comes down while the end stands in the sink");
+  if (!came_down)
+    hm::program::EndProgramHandoff(handoff, GST_FLOW_EOS);
+  taking.join();
+  gst_object_unref(handoff);
+  Expect(
+      graph.controls->Calls() == std::vector<std::string>{"cancel"},
+      "going down with its end kept in the sink the output is given up, not asked to finish: " +
+          Joined(graph.controls->Calls()));
+  Expect(!graph.controls->finished && graph.controls->destroyed, "it is not waited for, and has gone");
+  const auto drawn = PreviewChannelDrawn(graph.channel);
+  Expect(drawn && drawn->pictures == 2, "what its window had drawn is kept");
+  Expect(graph.records.Take().empty(), "and nothing is said");
+}
+
+// An end the sink handed on, and then a flush: the flush takes the end back, and going down the output is
+// given up.
+void TestAFlushAfterTheEnd() {
+  for (const bool whole : {false, true}) {
+    // Half a flush, which still stands at the sink when the pipeline goes down; and a whole one.
+    Graph graph;
+    graph.Play();
+    graph.Push();
+    Expect(Until([&] { return graph.controls->pictures == 1; }), "a picture is taken");
+    graph.End();
+    Expect(graph.Message(GST_MESSAGE_EOS) == "eos", "the stream's end reaches the pipeline");
+    graph.controls->Clear();
+    GstPad* out = gst_element_get_static_pad(graph.source, "src");
+    Expect(gst_pad_push_event(out, gst_event_new_flush_start()), "a flush begins");
+    if (whole)
+      Expect(gst_pad_push_event(out, gst_event_new_flush_stop(TRUE)), "and ends");
+    gst_object_unref(out);
+    gst_element_set_state(graph.pipeline, GST_STATE_NULL);
+    Expect(
+        graph.controls->Calls() == std::vector<std::string>{"cancel"},
+        std::string(whole ? "after a flush" : "under a flush") +
+            " the output is given up, whatever end it had been handed: " + Joined(graph.controls->Calls()));
+  }
+}
+
 // What the routes do where no output stands yet, and what a channel that is shown from the start tells an
 // output that stands already.
 void TestBeforeAnOutputIsOpen() {
@@ -1344,6 +1501,48 @@ void TestAFailedChannelGoingDownWithoutAnEnd() {
   }
   Expect(pushed == 13, "thirteen pictures were pushed");
   Expect(handoff == nullptr, "nothing holds the element the output would have read");
+}
+
+// A failed channel goes on taking its branch's pictures through what wakes the reader of its sink with
+// nothing to read: a pipeline that waits in PAUSED and plays again, as the application's pause key makes
+// it, and a flush. Such a wake is no end, and nothing is asked of what it did not bring.
+void TestAFailedChannelThroughAWake() {
+  const int refused_before = refused.load();
+  Graph graph;
+  graph.cannot_open = absl::UnavailableError("no display");
+  graph.Play();
+  graph.Push(2);
+  Expect(
+      graph.Message(GST_MESSAGE_ERROR) == "The preview of stitched could not be opened: no display",
+      "the element says that its output could not be opened");
+  graph.Play();
+  Expect(Until([&] { return graph.freed == graph.pushed; }), "its pictures are taken and let go of");
+  Expect(
+      gst_element_set_state(graph.pipeline, GST_STATE_PAUSED) != GST_STATE_CHANGE_FAILURE &&
+          gst_element_get_state(graph.pipeline, nullptr, nullptr, 5 * GST_SECOND) == GST_STATE_CHANGE_SUCCESS,
+      "the pipeline waits in PAUSED");
+  graph.Play();
+  graph.Push(5);
+  Expect(
+      Until([&] { return graph.freed == graph.pushed; }, 5000),
+      "after its pipeline waited in PAUSED the branch's pictures are taken as before");
+  GstPad* out = gst_element_get_static_pad(graph.source, "src");
+  GstSegment segment;
+  gst_segment_init(&segment, GST_FORMAT_TIME);
+  Expect(
+      gst_pad_push_event(out, gst_event_new_flush_start()) && gst_pad_push_event(out, gst_event_new_flush_stop(TRUE)) &&
+          gst_pad_push_event(out, gst_event_new_segment(&segment)),
+      "a flush passes, and a segment after it");
+  gst_object_unref(out);
+  graph.Push(5);
+  Expect(Until([&] { return graph.freed == graph.pushed; }, 5000), "after a flush they are taken as before");
+  graph.End();
+  Expect(graph.Message(GST_MESSAGE_EOS) == "eos", "and the stream's end still reaches the pipeline");
+  gst_element_set_state(graph.pipeline, GST_STATE_NULL);
+  Expect(graph.pushed == 12 && graph.freed == graph.pushed, "twelve pictures were pushed, and none is held");
+  Expect(
+      refused == refused_before,
+      "no call of GLib's or GStreamer's was refused meanwhile: " + std::to_string(refused - refused_before));
 }
 
 // A paused process: no output opens until the resume; an open one is paused behind its picture.
@@ -1568,15 +1767,37 @@ void TestAPausedPipeline() {
             from == "stitched_gpu_preview_sink",
         "an output that cannot go on with its pipeline is the element's error");
   }
-  for (const bool asked_to_play : {false, true}) {
-    // A pipeline that waits in PAUSED before it has played pauses nothing, whether it was asked to play
-    // before the wait or not: the output opens at the first picture, in a pipeline that waits, and is not
-    // paused. From then on it follows its pipeline.
+  {
+    // The element its output reads changes its state without waiting for a picture: a pipeline that is
+    // asked to wait in PAUSED has waited at once, with no picture on its way to the channel.
     Graph graph;
-    if (asked_to_play)
+    GstElement* handoff = gst_bin_get_by_name(GST_BIN(graph.channel), "stitched_gpu_preview_handoff");
+    Expect(handoff != nullptr, "the channel's element for its output");
+    if (handoff) {
+      gboolean waits_for_a_picture = TRUE;
+      g_object_get(handoff, "async", &waits_for_a_picture, nullptr);
+      Expect(!waits_for_a_picture, "which does not wait for a picture at a change of state");
+      gst_object_unref(handoff);
+    }
+    Expect(
+        gst_element_set_state(graph.pipeline, GST_STATE_PLAYING) == GST_STATE_CHANGE_SUCCESS,
+        "a pipeline with a channel plays without a picture");
+    graph.Push();
+    Expect(Until([&] { return graph.controls->pictures == 1; }), "the output stands and has a picture");
+    Expect(
+        gst_element_set_state(graph.pipeline, GST_STATE_PAUSED) == GST_STATE_CHANGE_SUCCESS,
+        "and waits in PAUSED without another");
+    Expect(gst_element_set_state(graph.pipeline, GST_STATE_PLAYING) == GST_STATE_CHANGE_SUCCESS, "and plays again");
+  }
+  for (const bool played : {false, true}) {
+    // A pipeline that waits in PAUSED with no output behind its channel pauses nothing, whether it had
+    // played before the wait or not: the output opens at the first picture, in a pipeline that waits, and
+    // is not paused. From then on it follows its pipeline.
+    Graph graph;
+    if (played)
       graph.Play();
-    Expect(waits(graph), "a pipeline waits with its first picture");
-    Expect(graph.opened == 1, "which opened the output");
+    Expect(waits(graph), "a pipeline waits, and its first picture comes");
+    Expect(Until([&] { return graph.opened == 1; }), "which opens the output");
     Expect(plays(graph), "the pipeline plays");
     Expect(Until([&] { return graph.controls->pictures == 1; }), "and the output takes the picture");
     Expect(
@@ -1691,6 +1912,8 @@ void TestAPausedPipeline() {
 
 int main(int argc, char** argv) {
   gst_init(&argc, &argv);
+  for (const char* domain : {"GStreamer", "GLib-GObject", "GLib"})
+    g_log_set_handler(domain, G_LOG_LEVEL_CRITICAL, CountRefused, nullptr);
   TestTheClass();
   TestTheRoutes();
   TestTheLayers();
@@ -1698,13 +1921,17 @@ int main(int argc, char** argv) {
   TestTheWatch();
   TestAWholeChannel();
   TestGoingDownWithoutAnEnd();
+  TestGoingDownWithItsEndOnTheWay();
+  TestAFlushAfterTheEnd();
   TestBeforeAnOutputIsOpen();
   TestGoingDownBeforeAPicture();
   TestAnOutputThatCannotBeOpened(false);
   TestAnOutputThatCannotBeOpened(true);
   TestAFailedChannelGoingDownWithoutAnEnd();
+  TestAFailedChannelThroughAWake();
   TestAPausedProcess();
   TestAPausedPipeline();
+  Expect(refused == 0, "no call of GLib's or GStreamer's was refused: " + std::to_string(refused.load()));
   std::cout << checks << " checks, " << failures << " failed" << std::endl;
   return failures ? 1 : 0;
 }

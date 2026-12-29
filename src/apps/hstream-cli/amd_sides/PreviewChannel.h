@@ -58,10 +58,24 @@
 // first picture opens its output on the thread that brings it. A picture that finds the process paused waits
 // there for the resume, with no clock: no output opens while the process is paused. An output that cannot
 // be opened is an error of the element, and the channel has failed: a stand-in then takes the branch's
-// pictures and drops them, so that the branch holds nobody up. Going down, the element lets an output whose
-// branch has ended in order finish, which its own deadlines bound, and gives up one whose branch has not.
-// Its name has `gpu_preview` in it: the application's bus handlers tell by that that an error is a
-// preview's own and leave the run alone.
+// pictures and drops them, so that the branch holds nobody up. Its name has `gpu_preview` in it: the
+// application's bus handlers tell by that that an error is a preview's own and leave the run alone.
+//
+// Going down, the element lets its output finish only where the sink the output reads from has handed it
+// the stream's end, which the element learns from that sink's own end-of-stream message. The output then
+// has no more to do than show what it holds, each picture against its own deadline. Every other output is
+// given up, and so is one whose end is still on its way through the channel when the pipeline goes down.
+// That one cannot be waited for. The output's wait for its stream's end has no deadline (the bridge's
+// Wait(), program/VaProgramBridge.h: its caller is to have driven the end through in PLAYING), a sink that
+// does not play keeps an end until it plays again, and the pipeline's first step down takes the sink out
+// of PLAYING before the element's second step asks the output anything. A flush takes an end back: an
+// output whose sink is flushed after its end is given up too.
+//
+// The sink a channel's output reads from changes its state without waiting for a picture (`async` off), as
+// the preview sinks of the NVIDIA application do. A pipeline that is asked for PAUSED has arrived when every
+// sink that waits for a picture has one. A preview that keeps the source's pace holds the whole graph to
+// that pace: a channel beside it has taken every picture that reached it, its next one stands behind the
+// paced one, and the pipeline of the application's pause key would never arrive.
 //
 // Program's channel is the render sink's branch of the sinks' bin, which makes the element, fills it, and
 // owns the output: the bin opens it with its other outputs, keeps the stream's end back for it and gives
@@ -200,6 +214,13 @@ struct PreviewChannelCapture {
 };
 // Not found where the channel has no output yet or shows no picture; the output's own words otherwise.
 absl::StatusOr<PreviewChannelCapture> CapturePreviewChannel(GstElement* channel, size_t maximum_bytes);
+
+// An element that hands the application the picture a channel's window presents, for a launch whose window
+// has no channels: the application reads a render sink's `last-sample` there, a sample of pictures in host
+// memory, and a channel's element keeps none. The element has that one property, which makes one capture
+// each time it is read and answers no sample where the window presents no picture. It keeps the channel,
+// stands in no pipeline, and is the caller's own reference; null for an element that is no channel.
+GstElement* NewPreviewChannelPicture(GstElement* channel);
 
 // The time of the picture a paused channel's window shows, on its branch's clock, where the channel is
 // shown under `request`; none otherwise (hold_presented_frame of HmGpuPreview.h). Without a request: none,

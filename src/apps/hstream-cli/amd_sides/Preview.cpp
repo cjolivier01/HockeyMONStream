@@ -232,10 +232,17 @@ class AmdPreview final : public hm::application::Preview {
   }
 
   GstElement* CaptureProgramSink(const std::vector<std::shared_ptr<HmApp>>&, bool& release) override {
-    // A window without the desktop's channels has no route over Program's preview, and the application
-    // reads such a sink's retained sample, which a preview's element does not keep: there is none to hand.
-    release = false;
-    return nullptr;
+    // A window without the desktop's channels has no route over Program's preview. The application reads
+    // such a sink's retained sample, which a preview's element does not keep: it is handed an element whose
+    // sample is the picture Program's window presents, and lets go of it when it has read it.
+    std::shared_ptr<GstElement> program;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      program = program_;
+    }
+    GstElement* picture = program ? hm::application::amd::NewPreviewChannelPicture(program.get()) : nullptr;
+    release = picture != nullptr;
+    return picture;
   }
   GstElement* CaptureSourceSink(const std::vector<std::shared_ptr<HmApp>>&, guint64) override {
     // A camera has a preview only as a channel of the desktop's.
@@ -243,13 +250,14 @@ class AmdPreview final : public hm::application::Preview {
   }
   size_t GiveRenderSinksWindow(const std::vector<std::shared_ptr<HmApp>>&, guint64 window) override {
     // Program's preview takes the window where its output stands; one that opens later takes the window
-    // the application has kept by then.
+    // the application has kept by then. Under the desktop's channels the render sink is the `program`
+    // channel, whose window is the desktop's: no sink takes a window of the launch's own there.
     std::shared_ptr<GstElement> program;
     {
       std::lock_guard<std::mutex> lock(mutex_);
       program = program_;
     }
-    if (!program)
+    if (!program || !application_.ui_preview_window_ids.empty())
       return 0;
     const auto given = hm::application::amd::SetPreviewChannelWindow(program.get(), static_cast<uintptr_t>(window));
     if (!given.ok()) {
@@ -305,9 +313,11 @@ class AmdPreview final : public hm::application::Preview {
     std::map<std::string, std::shared_ptr<GstElement>> channels;
     std::shared_ptr<GstElement> program;
     {
+      // What the stage's build read goes with the stage: the outputs that opened from it keep their own.
       std::lock_guard<std::mutex> lock(mutex_);
       channels.swap(channels_);
       program.swap(program_);
+      built_.reset();
     }
     if (program)
       channels.emplace("program", program);
@@ -347,6 +357,11 @@ class AmdPreview final : public hm::application::Preview {
     };
     GstElement* element = NewProgramPreviewChannel(name, std::move(parts));
     if (element) {
+      // A launch without the desktop's channels has nothing to select: its window shows Program from the
+      // first picture, under no request. With them every channel starts hidden, and the builder shows the
+      // launch's own.
+      if (application_.ui_preview_window_ids.empty())
+        ShowPreviewChannelFromTheStart(element, 0);
       std::lock_guard<std::mutex> lock(mutex_);
       program_ = Held(element);
     }

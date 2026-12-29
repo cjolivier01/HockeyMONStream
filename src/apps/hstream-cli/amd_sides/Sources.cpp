@@ -57,6 +57,7 @@
 #include "hstream/src/libs/program/AmdProgramSettings.h"
 #include "hstream/src/libs/program/VaStereoSourceElement.h"
 #include "hstream/src/libs/stitching/Synchronization.h"
+#include "src/apps/hstream-cli/amd_sides/ElementError.h"
 #include "src/apps/hstream-cli/amd_sides/Refusal.h"
 #include "src/apps/hstream-cli/amd_sides/ResolvedDocument.h"
 #include "src/apps/hstream-cli/amd_sides/RunPause.h"
@@ -70,6 +71,7 @@
 namespace {
 using hm::application::amd::RunPause;
 using hm::application::amd::RunSeek;
+using hm::application::amd::SayResourceErrorFromAnotherThread;
 using hm::application::amd::SayUnsupported;
 using hm::application::amd::Unsupported;
 using hm::program::VaStereoSourceElement;
@@ -221,8 +223,9 @@ RunPause::Party PauseParty(const NvDsSrcParentBin* bin, GstClockTime timeout) {
       HoldSource(bin, HoldFor::kPause, false, 0);
       if (GstElement* again = ProcessPaused(bin, false))
         gst_object_unref(again);
-      GST_ELEMENT_ERROR(
-          element, RESOURCE, READ, ("The cameras could not be held for the pause of the process"), (nullptr));
+      // Said from another thread: this runs under the pause's lock (ElementError.h).
+      SayResourceErrorFromAnotherThread(
+          element, GST_RESOURCE_ERROR_READ, "The cameras could not be held for the pause of the process");
     }
     gst_object_unref(element);
     if (!stands)

@@ -170,7 +170,9 @@ def main():
                 ("gap", "pause_quit", False, ("pause_quit",)),
                 ("no_complete", "pause_quit", False, ("the last record",)),
                 ("first_late", "pause_quit", True, ("pause_quit",)),
-                # The commands.
+                # The commands. A program that says the other program's precision record is held to its own.
+                ("others_precision", "controls", False, (stopped,)),
+                ("others_precision", "controls", True, (stopped,)),
                 ("batch_partial", "controls", False, ("exposure",)),
                 ("set_ignored", "controls", True, ("exposure",)),
                 ("text_property_shown", "controls", False, ("controls",)),

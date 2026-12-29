@@ -398,6 +398,10 @@ struct Graph {
   std::mutex said_mutex;
   std::vector<std::string> states;
   std::vector<std::string> errors;
+  std::vector<GThread*> error_threads;
+  // What a test does while an error is posted, on the thread that posts it, as an application's
+  // synchronous handler runs there.
+  std::function<void()> while_an_error_is_posted;
 
   // `callbacks`: whether the bin is told where to say a pair and the end. `panorama_caps`: whether the
   // panorama's stand-in source says what its pictures are.
@@ -584,19 +588,32 @@ struct Graph {
 
   static GstBusSyncReply Said(GstBus*, GstMessage* message, gpointer data) {
     Graph* graph = static_cast<Graph*>(data);
-    std::lock_guard<std::mutex> lock(graph->said_mutex);
-    if (GST_MESSAGE_TYPE(message) == GST_MESSAGE_STATE_CHANGED &&
-        GST_MESSAGE_SRC(message) == GST_OBJECT(graph->pipeline)) {
-      GstState from, to;
-      gst_message_parse_state_changed(message, &from, &to, nullptr);
-      graph->states.push_back(std::string(gst_element_state_get_name(from)) + ">" + gst_element_state_get_name(to));
-    } else if (GST_MESSAGE_TYPE(message) == GST_MESSAGE_ERROR) {
-      GError* error = nullptr;
-      gst_message_parse_error(message, &error, nullptr);
-      graph->errors.push_back(Name(GST_MESSAGE_SRC(message)) + ": " + (error ? error->message : ""));
-      g_clear_error(&error);
+    bool an_error = false;
+    {
+      std::lock_guard<std::mutex> lock(graph->said_mutex);
+      if (GST_MESSAGE_TYPE(message) == GST_MESSAGE_STATE_CHANGED &&
+          GST_MESSAGE_SRC(message) == GST_OBJECT(graph->pipeline)) {
+        GstState from, to;
+        gst_message_parse_state_changed(message, &from, &to, nullptr);
+        graph->states.push_back(std::string(gst_element_state_get_name(from)) + ">" + gst_element_state_get_name(to));
+      } else if (GST_MESSAGE_TYPE(message) == GST_MESSAGE_ERROR) {
+        GError* error = nullptr;
+        gst_message_parse_error(message, &error, nullptr);
+        graph->errors.push_back(Name(GST_MESSAGE_SRC(message)) + ": " + (error ? error->message : ""));
+        // A synchronous handler runs on the thread that posts.
+        graph->error_threads.push_back(g_thread_self());
+        g_clear_error(&error);
+        an_error = true;
+      }
     }
+    if (an_error && graph->while_an_error_is_posted)
+      graph->while_an_error_is_posted();
     return GST_BUS_PASS;
+  }
+  // The thread each error was posted on.
+  std::vector<GThread*> ErrorThreads() {
+    std::lock_guard<std::mutex> lock(said_mutex);
+    return error_threads;
   }
   std::vector<std::string> States() {
     std::lock_guard<std::mutex> lock(said_mutex);
@@ -789,6 +806,9 @@ void TestTheBin() {
             !branch.codecparse && !branch.mux && !branch.rtppay_or_flvmux && !branch.watch_playout,
         "the branch has no encoder in the graph");
     Expect(Property<gboolean>(branch.sink, "sync") == FALSE, "a sink whose sync is 0 keeps no clock");
+    Expect(
+        Property<gboolean>(branch.sink, "async") == TRUE,
+        "an archive's element of a bin without a render sink waits for its first picture, as GStreamer's sinks do");
   }
   // The stitched archive's place has no branch until a panorama comes; nor has a place that is not this bin's.
   for (const guint place : {0u, kStitched, 8u, 9u})
@@ -1192,6 +1212,11 @@ void TestAPreview() {
         Expect(
             Property<gboolean>(branch.sink, "sync") == FALSE,
             "the preview's branch keeps no clock, whatever its sink's sync says");
+        // No branch beside a render sink waits for a picture when the pipeline changes its state.
+        Expect(
+            Property<gboolean>(branch.sink, "async") == FALSE &&
+                Property<gboolean>(bin->sub_bins[kProgram].sink, "async") == FALSE,
+            "neither the preview's element nor an archive's beside it waits for a picture at a change of state");
       }
       Expect(
           sinks[kPreview].encoder_config.sync == 0 && sinks[0].encoder_config.sync == 0,
@@ -1282,6 +1307,30 @@ void TestAPreview() {
     graph.At(kPreview).Set([&] { graph.At(kPreview).hold_finish = false; });
     Expect(graph.Ended(10000), "and comes once it has");
     Expect(graph.asked->Ends() == 1 && graph.Errors().empty(), "the end is said out once, and no error");
+  }
+  {
+    // A pipeline that is asked to wait in PAUSED while the preview holds the graph back: the archive beside
+    // it has taken every picture that reached it, and no other comes. The pipeline has waited at once, and
+    // plays again.
+    Graph graph({kPreview, kProgram});
+    if (!graph.made.ok() || !graph.Play())
+      return;
+    graph.Push(graph.program, 0);
+    Expect(Until([&] { return graph.asked->Pairs() == 1; }), "a pair is out");
+    graph.At(kPreview).Set([&] { graph.At(kPreview).hold_pictures = true; });
+    Expect(
+        gst_element_set_state(graph.pipeline, GST_STATE_PAUSED) == GST_STATE_CHANGE_SUCCESS,
+        "a pipeline whose sinks' bin has a render sink waits in PAUSED without a new picture");
+    GstState state = GST_STATE_NULL;
+    Expect(
+        gst_element_get_state(graph.pipeline, &state, nullptr, 0) == GST_STATE_CHANGE_SUCCESS &&
+            state == GST_STATE_PAUSED,
+        "and has changed its state");
+    Expect(gst_element_set_state(graph.pipeline, GST_STATE_PLAYING) == GST_STATE_CHANGE_SUCCESS, "it plays again");
+    graph.At(kPreview).Set([&] { graph.At(kPreview).hold_pictures = false; });
+    graph.Push(graph.program, kFrame);
+    Expect(Until([&] { return graph.asked->Pairs() == 2; }), "and the next pair is out");
+    Expect(graph.Errors().empty(), "no error was said");
   }
   // An error that is the preview's names it.
   {
@@ -2338,6 +2387,57 @@ struct Pausing {
   }
 };
 
+// An opening that fails, and a pause of the process asked while its error is posted. A pause waits for an
+// opening that is under way, and it is asked under the run's pause's lock; a posted error runs the
+// application's synchronous handler on the thread that posts it. So the error is posted once the opening it
+// came from is over: a pause asked from inside the handler returns while the handler still runs. Posted
+// inside the opening, that pause would wait for the handler's own thread.
+void TestAFailedOpeningAndAPause() {
+  for (const bool stitched : {false, true}) {
+    // The second Program archive's opener fails, with the first one's output open; or the stitched
+    // archive's does, with nothing open.
+    Graph graph(stitched ? std::initializer_list<guint>{kStitched} : std::initializer_list<guint>{kProgram, kCopy});
+    if (!graph.made.ok())
+      continue;
+    const guint failing = stitched ? kStitched : kCopy;
+    graph.refused[failing] = absl::UnavailableError("no encoder takes it");
+    std::atomic<bool> asked{false}, in_time{false};
+    std::unique_ptr<Pausing> pausing;
+    graph.while_an_error_is_posted = [&] {
+      pausing = std::make_unique<Pausing>(graph.bin->bin);
+      in_time = Until([&] { return pausing->returned.load(); }, 3000);
+      asked = true;
+    };
+    if (!graph.Play())
+      continue;
+    graph.Push(stitched ? graph.panorama : graph.program, 0);
+    const std::string which = stitched ? "the stitched archive's opening: " : "a Program archive's opening: ";
+    Expect(Until([&] { return asked.load(); }), which + "its failure is posted, and the test's handler has run");
+    if (!asked)
+      continue;
+    Expect(
+        in_time.load(),
+        which +
+            "a pause asked while the error is posted returns while the handler still runs: it does not wait "
+            "for the opening that failed");
+    Expect(Until([&] { return pausing->returned.load(); }), which + "the pause returns");
+    Expect(pausing->answer.ok() && *pausing->answer, which + "and is made: " + pausing->answer.status().ToString());
+    const auto errors = graph.Errors();
+    Expect(
+        errors.size() == 1 &&
+            errors[0] ==
+                std::string(stitched ? "sink_bin: The stitched archive's output" : "sink_bin: An archive's output") +
+                    " could not be opened: no encoder takes it",
+        which + "the error arrives once, in the bin's words: " + (errors.empty() ? std::string("none") : errors[0]));
+    if (!stitched)
+      Expect(
+          graph.At(kProgram).Get<bool>([&] { return graph.At(kProgram).cancels == 0; }),
+          "the output that had opened is paused with the process, not given up");
+    Expect(PauseArchiveSinks(graph.bin->bin, false).ok(), which + "the resume");
+    graph.while_an_error_is_posted = nullptr;
+  }
+}
+
 void TestAPausedProcess() {
   {
     // Two outputs that play: paused, they take no picture and no pair is out; resumed, they go on.
@@ -2678,10 +2778,17 @@ void TestAPausedProcess() {
     Expect(
         absl::IsInternal(paused.status()) && paused.status().message() == "its encoder is gone",
         "an output that cannot be paused: " + paused.status().ToString());
+    Expect(Until([&] { return graph.Errors().size() == 1; }), "the bin says an error");
+    g_usleep(200000);
     Expect(
-        Until([&] { return graph.Errors().size() == 1; }) &&
+        graph.Errors().size() == 1 &&
             graph.Errors()[0].find("An archive's output could not be paused: its encoder is gone") != std::string::npos,
         "the bin says it, once");
+    // A pause is asked under the run's pause's lock, and a post runs the application's synchronous handler
+    // on the posting thread: the error is said from another thread than the one that asked.
+    Expect(
+        graph.ErrorThreads().size() == 1 && graph.ErrorThreads()[0] != g_thread_self(),
+        "from another thread than the one that asked for the pause");
     Expect(
         PausesOf(graph, kProgram) == std::make_pair(1, 1) && PausesOf(graph, kCopy) == std::make_pair(1, 0),
         "the output that was paused is resumed, and the one that could not be is asked no more");
@@ -2699,10 +2806,15 @@ void TestAPausedProcess() {
     Expect(PauseArchiveSinks(graph.bin->bin, true).ok(), "the pause");
     const absl::StatusOr<bool> resumed = PauseArchiveSinks(graph.bin->bin, false);
     Expect(absl::IsInternal(resumed.status()), "an output that cannot be resumed: " + resumed.status().ToString());
+    Expect(Until([&] { return graph.Errors().size() == 1; }), "the bin says an error");
+    g_usleep(200000);
     Expect(
-        Until([&] { return graph.Errors().size() == 1; }) &&
+        graph.Errors().size() == 1 &&
             graph.Errors()[0].find("An archive's output could not be resumed: its clock is gone") != std::string::npos,
         "the bin says it, once");
+    Expect(
+        graph.ErrorThreads().size() == 1 && graph.ErrorThreads()[0] != g_thread_self(),
+        "from another thread than the one that asked for the resume");
   }
   {
     // One output cannot be paused, and the other, which was, cannot be resumed when the pause is undone:
@@ -2854,6 +2966,7 @@ int main(int argc, char** argv) {
   TestAnEndThatCannotBeFinished();
   TestWhileTheOutputsAreGivenUp();
   TestWhatAGraphLeaves();
+  TestAFailedOpeningAndAPause();
   TestAPausedProcess();
   TestAPipelineThatPrerolls();
   std::cout << checks << " checks, " << failures << " failed" << std::endl;

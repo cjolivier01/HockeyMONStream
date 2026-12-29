@@ -416,7 +416,10 @@ void HiddenChannel(GstContext* display, bool panorama) {
   const auto after = CapturePreviewChannel(feed.channel, hm::gpu_preview::kMaximumPresentedFrameCaptureBytes);
   Expect(!after.ok(), channel + ": and presents none: " + after.status().ToString());
 
-  // The stream ends: going down the output finishes, and what its window drew stays with the channel.
+  // The stream ends and the pipeline goes down at once, with the end on its way through the channel or
+  // already at the output, as the device has it: the output finishes where its sink had handed it the end
+  // and is given up where it had not, the pipeline comes down either way, and what the window drew stays
+  // with the channel.
   feed.End();
   gst_element_set_state(feed.pipeline, GST_STATE_NULL);
   const auto drawn = PreviewChannelDrawn(feed.channel);

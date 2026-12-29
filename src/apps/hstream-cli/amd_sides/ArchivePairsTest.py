@@ -4,8 +4,9 @@
     ArchivePairsTest.py CLIP_PROBE
 
 Each case is two directories of small clips under the names a launch gives its archives, and the comparer run
-on them as a launch's are compared: its status, the line of each thing it compares, and what a caller's floor
-and bound accept. The clips are H.264 with AAC, every picture a key picture at one quantizer, so that a clip
+on them as a launch's are compared: its status, the line of each thing it compares, what a caller's floor and
+bound accept, and what is no comparison: a directory or a file against itself, and what the caller asked for
+that neither side holds. The clips are H.264 with AAC, every picture a key picture at one quantizer, so that a clip
 changed in one picture or one stream differs from its original in that and in nothing else. No GPU, no game.
 docs/gpu-backend-one-application-plan.md, unit 26.
 """
@@ -18,7 +19,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from ArchivePairs import archives, Unreadable
+from ArchivePairs import archives, held, Unreadable
 
 FFMPEG = os.environ.get("HSTREAM_TEST_FFMPEG", "/usr/bin/ffmpeg")
 checks = 0
@@ -81,7 +82,9 @@ def main():
     tool = Path(__file__).resolve().parent / "ArchivePairs.py"
     with tempfile.TemporaryDirectory(prefix="archive-pairs-") as scratch:
         scratch = Path(scratch)
-        compare = lambda a, b, *options: Comparison(tool, probe, scratch / a, scratch / b, *options)
+        # The kinds asked for are the 4K copy alone where a case names no others.
+        compare = lambda a, b, *options, kinds="program-4k": Comparison(
+            tool, probe, scratch / a, scratch / b, "--kinds", kinds, *options)
         original = clip(scratch / "clips" / "original.mp4")
 
         def pair(name, kind="program_4k_output", other=None, **changed):
@@ -128,18 +131,60 @@ def main():
         for name in ("program_8k_output", "program_4k_output", "program_mobile_output"):
             shutil.copyfile(original, scratch / "three-a" / (name + "-with-audio.mkv"))
             shutil.copyfile(original, scratch / "three-b" / ("game-" + name + "-with-audio-3.mp4"))
-        three = compare("three-a", "three-b")
+        three = compare("three-a", "three-b", kinds="program-mobile,program,program-4k")
         expect(three.status == 0 and three.line("kinds: ") == "kinds: program, program-4k, program-mobile in both"
                and len([line for line in three.lines if line.endswith(" pictures: 8 of 8 decode to the same picture")])
                == 3, "three kinds, each compared: " + three.said())
         # A kind only one directory has.
         shutil.copyfile(original, scratch / "three-b" / "stitched_output.mp4")
         os.remove(scratch / "three-b" / "game-program_mobile_output-with-audio-3.mp4")
-        kinds = compare("three-a", "three-b")
+        # A kind that was not asked for is no comparison, whichever directory holds it.
+        refused_kind = compare("three-a", "three-b", kinds="program,program-4k,program-mobile")
+        expect(refused_kind.status == 2 and not refused_kind.lines and refused_kind.error == "ArchivePairs: %s holds "
+               "the stitched archive, which was not asked for (--kinds program,program-4k,program-mobile)"
+               % (scratch / "three-b"), "a kind that was not asked for: " + refused_kind.said())
+        refused_kind = compare("three-a", "three-b", kinds="program,program-4k,stitched")
+        expect(refused_kind.status == 2 and not refused_kind.lines and refused_kind.error == "ArchivePairs: %s holds "
+               "the program-mobile archive, which was not asked for (--kinds program,program-4k,stitched)"
+               % (scratch / "three-a"), "a kind that was not asked for, in A: " + refused_kind.said())
+        kinds = compare("three-a", "three-b", kinds="program,program-4k,program-mobile,stitched")
         expect(kinds.status == 1 and kinds.differs() == [
             "DIFFERS kinds: only A has program-mobile; only B has stitched"] and kinds.lines[-1] == "1 differences"
             and kinds.line("program pictures: ") and kinds.line("program-4k pictures: "),
             "a kind one directory lacks is a difference, and the others are compared: " + kinds.said())
+        expect(kinds.lines[0] == "kinds: program, program-4k in both", "and the kinds compared are said first: "
+               + kinds.said())
+        # A kind that was asked for and neither holds: no comparison, where it was equal in the rest.
+        neither = compare("same-a", "same-b", kinds="program-4k,stitched")
+        expect(neither.status == 2 and not neither.lines and neither.error == "ArchivePairs: neither %s nor %s "
+               "holds the stitched archive, which was asked for" % (scratch / "same-a", scratch / "same-b"),
+               "a kind neither directory holds: " + neither.said())
+        # The kinds as they are named: one that is no kind, one named twice, none.
+        for named in ("program-4k,sound", "program-4k,program-4k", ""):
+            run = compare("same-a", "same-b", kinds=named)
+            expect(run.status == 2 and not run.lines and run.error == "ArchivePairs: --kinds names %s: it names one "
+                   "or more of program, program-4k, program-mobile, stitched, each once" % (named or "nothing"),
+                   "kinds named %r: %s" % (named, run.said()))
+
+        # A directory against itself, by its name, by another name that leads to it, and by a name of its own
+        # with the same file in it: each was equal, and is no comparison.
+        itself = compare("same-a", "same-a")
+        expect(itself.status == 2 and not itself.lines and itself.error == "ArchivePairs: A and B are one directory "
+               "(%s): a comparison is of two launches' archives" % (scratch / "same-a"),
+               "a directory against itself: " + itself.said())
+        os.symlink(scratch / "same-a", scratch / "same-link")
+        linked = compare("same-link", "same-a")
+        expect(linked.status == 2 and not linked.lines and linked.error.startswith(
+            "ArchivePairs: A and B are one directory ("), "a directory against a link to it: " + linked.said())
+        for name, make in (("hard", os.link), ("soft", os.symlink)):
+            (scratch / (name + "-b")).mkdir()
+            make(scratch / "same-a" / "program_4k_output-with-audio.mkv",
+                 scratch / (name + "-b") / "program_4k_output.mp4")
+            one = compare("same-a", name + "-b")
+            expect(one.status == 2 and not one.lines and one.error == "ArchivePairs: A's and B's program-4k archive "
+                   "are one file (%s and %s)" % (scratch / "same-a" / "program_4k_output-with-audio.mkv",
+                                                 scratch / (name + "-b") / "program_4k_output.mp4"),
+                   "one file under two directories, by a %s link: %s" % (name, one.said()))
 
         # One picture changed: that picture alone decodes to another, and it is measured.
         marked = "drawbox=enable='eq(n,5)':x=40:y=40:w=120:h=60:color=white:t=fill"
@@ -239,11 +284,20 @@ def main():
         for name in ("silent-a", "silent-b"):
             (scratch / name).mkdir()
             shutil.copyfile(silent, scratch / name / "stitched_output.mp4")
-        quiet = compare("silent-a", "silent-b")
+        quiet = compare("silent-a", "silent-b", "--no-sound", kinds="stitched")
         expect(quiet.status == 0 and quiet.line("stitched sound: ") == "stitched sound: neither has any"
                and not quiet.line("stitched sound samples: ") and quiet.line("stitched stated: ").endswith(
                    "the encoded pictures are the same bytes"), "two archives without sound: " + quiet.said())
-        one = compare(*pair("one", kind="stitched_output", other=silent))
+        # Sound that was asked for and neither has is no comparison; nor is sound where none was asked for.
+        asked = compare("silent-a", "silent-b", kinds="stitched")
+        expect(asked.status == 2 and not asked.lines and asked.error == "ArchivePairs: neither A's nor B's stitched "
+               "archive has sound, which was asked for: --no-sound compares archives that carry none",
+               "two archives without sound where sound was asked for: " + asked.said())
+        loud = compare("same-a", "same-b", "--no-sound")
+        expect(loud.status == 2 and not loud.lines and loud.error == "ArchivePairs: A's program-4k archive has "
+               "sound, and the comparison was asked for archives that carry none (--no-sound)",
+               "two archives with sound where none was asked for: " + loud.said())
+        one = compare(*pair("one", kind="stitched_output", other=silent), kinds="stitched")
         expect(one.status == 1 and one.line("DIFFERS stitched sound: ") == "DIFFERS stitched sound: only A has sound"
                and "streams A=video audio B=video" in one.line("DIFFERS stitched container: "),
                "sound in one of two: " + one.said())
@@ -253,6 +307,8 @@ def main():
         written = compare("picture-a", "picture-b", "--json", str(numbers))
         read = json.loads(numbers.read_text())
         kind = read["kinds"]["program-4k"]
+        expect(read["kinds_asked"] == ["program-4k"] and read["sound_asked"] is True, "what was asked for is "
+               "written with the numbers: " + json.dumps(read)[:200])
         expect(written.status == 1 and read["differences"] == written.differs() and read["lines"] == written.lines[:-1]
                and kind["pictures_the_same"] == 7 and kind["psnr"][:5] == [None] * 5 and kind["psnr"][5] is not None
                and abs(kind["psnr"][5] - level) < 0.01 and kind["psnr_least"] == kind["psnr"][5]
@@ -280,7 +336,7 @@ def main():
         (scratch / "text").mkdir()
         (scratch / "text" / "program_4k_output.mp4").write_text("no archive\n")
         refused("text", "ffprobe exits ")
-        run = Comparison(tool, scratch / "no-probe", scratch / "same-a", scratch / "same-b")
+        run = Comparison(tool, scratch / "no-probe", scratch / "same-a", scratch / "same-b", "--kinds", "program-4k")
         expect(run.status == 2 and not run.lines and run.error.startswith("ArchivePairs: "),
                "a probe that is not there: " + run.said())
 
@@ -298,6 +354,24 @@ def main():
             expect(False, "a file is no directory")
         except Unreadable:
             expect(True, "")
+
+        # What was asked for of a kind and neither archive holds, on readings: a picture, and the sound.
+        def absent(a, b, sound):
+            try:
+                held("program", a, b, sound)
+                return ""
+            except Unreadable as error:
+                return str(error)
+
+        empty, silent_one, whole = ({"pictures": [], "sound": None}, {"pictures": ["a"], "sound": None},
+                                    {"pictures": ["a"], "sound": {"codec_name": "aac"}})
+        expect(absent(empty, empty, False) == "neither A's nor B's program archive holds a picture",
+               "two archives without a picture: " + absent(empty, empty, False))
+        expect(absent(whole, empty, True) == "" and absent(empty, whole, True) == "" and absent(whole, whole, True) == ""
+               and absent(silent_one, silent_one, False) == "" and absent(whole, silent_one, True) == "",
+               "what one of the two holds is the comparison's to say")
+        expect(absent(silent_one, whole, False) == "B's program archive has sound, and the comparison was asked for "
+               "archives that carry none (--no-sound)", "sound in B where none was asked for")
 
     print("%d checks, %d failed" % (checks, len(failures)))
     return 1 if failures else 0

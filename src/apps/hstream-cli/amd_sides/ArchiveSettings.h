@@ -17,12 +17,11 @@
 // output's own encoder and picture decide: the size, the bitrate in the encoder's unit, and what AMD's
 // outputs do not do.
 //
-// Of the sink (NvDsSinkSubBinConfig) and its encoder's settings (NvDsSinkEncoderConfig):
+// The sink's own `type` (which archive), `sink_id` and `sync` are taken. Of NvDsSinkEncoderConfig's members:
 //
-//   Taken: `type` (which archive), `sink_id`, `sync`, `codec`, `output_file_path`, `bitrate`,
-//   `bitrate_per_pixel_numerator` and `_denominator`, `interpolation_method` where
-//   `interpolation_method_set`, `max_output_width` and `max_output_height` (the mobile copy), `iframeinterval`
-//   where `iframeinterval_set`, and `width` and `height` of the Program archive.
+//   Taken: `codec`, `output_file_path`, `bitrate`, `bitrate_per_pixel_numerator` and `_denominator`,
+//   `interpolation_method` where `interpolation_method_set`, `max_output_width` and `max_output_height` (the
+//   mobile copy), `iframeinterval` where `iframeinterval_set`, and `width` and `height` of the Program archive.
 //
 //   Not read: `profile` and `container`. An HEVC archive here is Main 10 (ten bits, P010), an H.264 one
 //   High (eight bits, NV12), and the output writes MP4 into the file as it is named. A launch whose layers
@@ -35,9 +34,10 @@
 //   `preview_endpoint`), a size of its own (`width`, `height`) for the 4K copy, the mobile copy or the
 //   stitched archive, a Program archive of another shape than Program's, and an archive without a bitrate.
 //
-//   Passed over: `gpu_id` (an AMD launch has one device, runtime.amd.gpu_id, and its outputs are made on
-//   that one), `compute_hw`, `copy_meta`, `output_io_mode`, `sw_preset`, and what only a network sink reads
-//   (the ports, the watch settings, the STUN server, `udp_buffer_size`).
+//   Passed over: its own `type` (the sink's names the archive) and `sync` (the bin's builder writes the
+//   sink's into it, as NVIDIA's does, and nothing reads it), `gpu_id` (one device, runtime.amd.gpu_id),
+//   `compute_hw`, `copy_meta`, `output_io_mode`, `sw_preset`, and the network sinks' members (the ports, the
+//   watch settings, the STUN server, `udp_buffer_size`).
 //
 // docs/gpu-backend-one-application-plan.md, unit 26.
 namespace hm::application::amd {

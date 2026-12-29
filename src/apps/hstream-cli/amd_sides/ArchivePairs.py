@@ -1,13 +1,22 @@
 #!/usr/bin/env python3
 """The archives two launches of one command wrote, compared kind by kind.
 
-    ArchivePairs.py --probe CLIP_PROBE [--pictures-at-least DB] [--sound-within LEVELS] [--json FILE] A B
+    ArchivePairs.py --probe CLIP_PROBE --kinds KIND[,KIND...] [--no-sound] [--pictures-at-least DB]
+                    [--sound-within LEVELS] [--json FILE] A B
 
 A and B are directories, each with the archives of one launch under the names a launch gives them: the Program
 archive (`program_8k_output`), the 4K copy (`program_4k_output`), the mobile copy (`program_mobile_output`) and
 the stitched archive (`stitched_output`), as MP4 whatever the name ends in. The one application's archives on
 AMD are compared with the AMD launcher's this way, and first the launcher's with its own of a second run
 (docs/gpu-backend-one-application-plan.md, unit 26).
+
+The caller names what its launches wrote: the archives by kind (`--kinds`, of `program`, `program-4k`,
+`program-mobile` and `stitched`), and that they carry no sound where they carry none (`--no-sound`). What is
+compared is what was asked for, and nothing is equal by being absent from both: a kind that was asked for and
+neither directory holds, a kind a directory holds that was not asked for, an archive neither side has a picture
+of, and sound that neither has where it was asked for, or that one has where it was asked without, are each no
+comparison. Nor are A and B that are one directory, or a kind's two archives that are one file, by where the
+names lead or by the file's identity: a file is equal to itself. The first line says which kinds were compared.
 
 What is compared, for each kind both directories hold:
 
@@ -32,13 +41,14 @@ The comparison has no tolerance of its own: whatever differs is a line that begi
 1. A caller that has seen what two runs of one program differ by can state a floor for the pictures
 (`--pictures-at-least`, the PSNR in dB every picture has to reach) and a bound for the sound (`--sound-within`,
 in 16-bit levels); what stays inside them is then said and not counted. Status 0 is equal, 1 is different, 2 is
-a directory or a file that cannot be read as asked.
+no comparison, with one line that says why: a directory or a file that cannot be read, or one of the cases above.
 
 Where two archives of a kind differ in size, B's pictures are scaled to A's before they are measured, and the
 line says so; the sizes are a difference of their own.
 """
 import argparse
 import json
+import os
 import statistics
 import subprocess
 import sys
@@ -100,6 +110,38 @@ def archives(directory):
     if not found:
         raise Unreadable("%s holds no archive" % directory)
     return found
+
+
+def one_file(a, b):
+    """Whether two names are one file or one directory: by where they lead, and by the file's identity."""
+    try:
+        return Path(a).resolve() == Path(b).resolve() or os.path.samefile(a, b)
+    except OSError as error:
+        raise Unreadable("%s and %s cannot be told apart: %s" % (a, b, error))
+
+
+def asked_kinds(kinds):
+    """The kinds a caller names, in the order of KINDS. A name that is no kind, a kind named twice and no name
+    at all are refused."""
+    order = [kind for kind, _ in KINDS]
+    asked = [word.strip() for word in kinds.split(",")] if isinstance(kinds, str) else list(kinds)
+    if not asked or len(set(asked)) != len(asked) or any(kind not in order for kind in asked):
+        raise Unreadable("--kinds names %s: it names one or more of %s, each once"
+                         % (",".join(asked) or "nothing", ", ".join(order)))
+    return sorted(asked, key=order.index)
+
+
+def held(kind, a, b, sound):
+    """What was asked for of a kind has to be there in one of its two archives at least: a picture, and sound
+    unless the caller says the archives carry none. What neither holds would be equal by being absent."""
+    if not a["pictures"] and not b["pictures"]:
+        raise Unreadable("neither A's nor B's %s archive holds a picture" % kind)
+    if sound and not a["sound"] and not b["sound"]:
+        raise Unreadable("neither A's nor B's %s archive has sound, which was asked for: --no-sound compares "
+                         "archives that carry none" % kind)
+    if not sound and (a["sound"] or b["sound"]):
+        raise Unreadable("%s's %s archive has sound, and the comparison was asked for archives that carry none "
+                         "(--no-sound)" % ("A" if a["sound"] else "B", kind))
 
 
 def decoded_hashes(path):
@@ -336,24 +378,38 @@ def compare_kind(kind, a, b, pictures_at_least, sound_within):
     return lines, differences, numbers
 
 
-def compare(directory_a, directory_b, probe, pictures_at_least=None, sound_within=None):
-    """The comparison's lines, its differences, and its numbers by kind."""
+def compare(directory_a, directory_b, probe, kinds, sound=True, pictures_at_least=None, sound_within=None):
+    """The comparison's lines, its differences, and its numbers by kind, of the kinds the caller names."""
+    asked = asked_kinds(kinds)
     found_a, found_b = archives(directory_a), archives(directory_b)
+    if one_file(directory_a, directory_b):
+        raise Unreadable("A and B are one directory (%s): a comparison is of two launches' archives" % directory_a)
+    for directory, found in ((directory_a, found_a), (directory_b, found_b)):
+        for kind in found:
+            if kind not in asked:
+                raise Unreadable("%s holds the %s archive, which was not asked for (--kinds %s)"
+                                 % (directory, kind, ",".join(asked)))
+    for kind in asked:
+        if kind not in found_a and kind not in found_b:
+            raise Unreadable("neither %s nor %s holds the %s archive, which was asked for"
+                             % (directory_a, directory_b, kind))
+    both = [kind for kind in asked if kind in found_a and kind in found_b]
+    for kind in both:
+        if one_file(found_a[kind], found_b[kind]):
+            raise Unreadable("A's and B's %s archive are one file (%s and %s)" % (kind, found_a[kind], found_b[kind]))
     lines, differences, numbers = [], [], {}
-    order = [kind for kind, _ in KINDS]
-    both = sorted(set(found_a) & set(found_b), key=order.index)
-    alone_a = sorted(set(found_a) - set(found_b), key=order.index)
-    alone_b = sorted(set(found_b) - set(found_a), key=order.index)
+    alone_a = [kind for kind in asked if kind in found_a and kind not in found_b]
+    alone_b = [kind for kind in asked if kind in found_b and kind not in found_a]
+    lines.append("kinds: %s in both" % (", ".join(both) or "none"))
     if alone_a or alone_b:
         line = "DIFFERS kinds: only A has %s; only B has %s" % (
             ", ".join(alone_a) or "none", ", ".join(alone_b) or "none")
         differences.append(line)
         lines.append(line)
-    else:
-        lines.append("kinds: %s in both" % ", ".join(both))
     for kind in both:
-        kind_lines, kind_differences, numbers[kind] = compare_kind(
-            kind, read(found_a[kind], probe), read(found_b[kind], probe), pictures_at_least, sound_within)
+        a, b = read(found_a[kind], probe), read(found_b[kind], probe)
+        held(kind, a, b, sound)
+        kind_lines, kind_differences, numbers[kind] = compare_kind(kind, a, b, pictures_at_least, sound_within)
         lines += kind_lines
         differences += kind_differences
     return lines, differences, numbers
@@ -362,6 +418,9 @@ def compare(directory_a, directory_b, probe, pictures_at_least=None, sound_withi
 def main(arguments=None):
     parser = argparse.ArgumentParser(description="Compare the archives two launches of one command wrote.")
     parser.add_argument("--probe", required=True, help="the built //src/libs/media:clip_probe")
+    parser.add_argument("--kinds", required=True, metavar="KIND[,KIND...]",
+                        help="the archives the launches wrote: of %s" % ", ".join(kind for kind, _ in KINDS))
+    parser.add_argument("--no-sound", action="store_true", help="the archives carry no sound")
     parser.add_argument("--pictures-at-least", type=float, metavar="DB",
                         help="pictures that are not the same count as equal when each reaches this PSNR")
     parser.add_argument("--sound-within", type=int, metavar="LEVELS",
@@ -371,8 +430,8 @@ def main(arguments=None):
     parser.add_argument("b")
     asked = parser.parse_args(arguments)
     try:
-        lines, differences, numbers = compare(asked.a, asked.b, asked.probe, asked.pictures_at_least,
-                                              asked.sound_within)
+        lines, differences, numbers = compare(asked.a, asked.b, asked.probe, asked.kinds, not asked.no_sound,
+                                              asked.pictures_at_least, asked.sound_within)
     except Unreadable as error:
         print("ArchivePairs: %s" % error, file=sys.stderr)
         return 2
@@ -382,6 +441,7 @@ def main(arguments=None):
     if asked.json:
         Path(asked.json).write_text(json.dumps(
             {"a": str(asked.a), "b": str(asked.b), "differences": differences, "kinds": numbers,
+             "kinds_asked": asked_kinds(asked.kinds), "sound_asked": not asked.no_sound,
              "pictures_at_least": asked.pictures_at_least, "sound_within": asked.sound_within, "lines": lines},
             indent=1, sort_keys=True) + "\n")
     return 1 if differences else 0

@@ -1089,6 +1089,32 @@ also missed the low-memory NVIDIA hockey-roles FP16 reference in both modes.
 The structures both write are the SDK's own, from the same header on both
 backends, so there is no second definition to keep in step.
 
+What the application's two bins hand on. The NVIDIA application reads an
+object's border behind its detector's and its tracker's bin: the Program
+cropper draws a player's box in the colour the player's object carries. An
+object that leaves the SDK's detector element carries a border of width 3,
+red and opaque, and no background, where the model's configuration names no
+colour; an object the SDK's tracker element adds itself, on a frame the
+detector passed by, leaves it with the border its class's detected objects
+have (the two plugins' sources in NVIDIA's public repository at the pinned
+commit: `src/gst-plugins/gst-nvinfer/gstnvinfer_meta_utils.cpp`,
+`src/gst-plugins/gst-nvtracker/nvtracker_proc.cpp`).
+
+- `hminfer` and `hmtracker` give an object no border.
+- In the one application the AMD side's detector bin and tracker bin give
+  every object of the detector's component that border as the buffer leaves
+  the element (`GiveDetectionBorders`, `amd_sides/ProgramBins.h`), under the
+  batch's lock, in the metadata every reference of the buffer shares. So
+  what each of the two bins hands on carries it on both backends. No launch
+  of the one application reaches the tracker's own objects yet: its
+  start-up refuses a detector that passes frames by, so only
+  `amd_program_bins_test` holds the border on them.
+- The AMD launcher's graph has the two elements without the bins: there an
+  object has no border until the play tracker colours it, which the launcher
+  asks for whenever it draws the players.
+- Not read on AMD: a colour the model's configuration names (`border-color`,
+  `bg-color`). No shipped configuration names one.
+
 ## 10. Which code an AMD process runs
 
 A host with both SDKs must not run NVIDIA code in an AMD pipeline unnoticed.

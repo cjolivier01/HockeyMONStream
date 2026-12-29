@@ -20,6 +20,7 @@
 #include "hstream/src/libs/program/ProgramHandoffSink.h"
 #include "hstream/src/libs/program/SinkSchema.h"
 #include "src/apps/hstream-cli/amd_sides/ArchiveSettings.h"
+#include "src/apps/hstream-cli/amd_sides/ElementError.h"
 #include "src/apps/hstream-cli/amd_sides/Refusal.h"
 
 namespace hm::application::amd {
@@ -101,7 +102,7 @@ class Sinks {
       return;
     if (!MayOpen())
       return;
-    const Opening opening{this};
+    Opening opening{this};
     for (size_t at = 0; at < branches_.size(); ++at) {
       Branch& branch = branches_[at];
       if (branch.kind != BranchKind::kProgram && branch.kind != BranchKind::kPreview)
@@ -110,8 +111,9 @@ class Sinks {
       if (!output.ok() || !*output) {
         Fail(
             std::string(branch.kind == BranchKind::kPreview ? "Program's preview" : "An archive's output") +
-            " could not be opened: " +
-            (output.ok() ? std::string("its opener made none") : std::string(output.status().message())));
+                " could not be opened: " +
+                (output.ok() ? std::string("its opener made none") : std::string(output.status().message())),
+            &opening);
         return;
       }
       Keep(&branch, std::move(*output));
@@ -144,7 +146,7 @@ class Sinks {
   bool AtPanorama(GstPad* pad, size_t at) {
     if (!MayOpen())
       return false;
-    const Opening opening{this};
+    Opening opening{this};
     Branch& branch = branches_[at];
     std::string why;
     std::unique_ptr<ArchiveOutput> output;
@@ -205,7 +207,7 @@ class Sinks {
     if (!why.empty()) {
       if (output)
         output->Cancel();
-      Fail("The stitched archive's output could not be opened: " + why);
+      Fail("The stitched archive's output could not be opened: " + why, &opening);
       return false;
     }
     {
@@ -350,8 +352,11 @@ class Sinks {
       // An output that cannot be paused has failed the run. The pause is undone for the others, so that
       // the run can end, and the error is the bin's, once.
       (void)Resume(false);
-      const std::string broken = std::string(whose) + " could not be paused: " + std::string(failed.message());
-      GST_ELEMENT_ERROR(bin_, RESOURCE, FAILED, ("%s", broken.c_str()), (nullptr));
+      // Said from another thread: a pause is asked under the run's pause's lock (ElementError.h).
+      SayResourceErrorFromAnotherThread(
+          bin_,
+          GST_RESOURCE_ERROR_FAILED,
+          std::string(whose) + " could not be paused: " + std::string(failed.message()));
       return failed;
     }
     // An output that had nothing to pause has ended, or is ending: its stream's end came while the outputs
@@ -383,10 +388,11 @@ class Sinks {
       failed.Update(resumed);
     }
     Asked();
-    if (!failed.ok() && say) {
-      const std::string broken = std::string(whose) + " could not be resumed: " + std::string(failed.message());
-      GST_ELEMENT_ERROR(bin_, RESOURCE, FAILED, ("%s", broken.c_str()), (nullptr));
-    }
+    if (!failed.ok() && say)
+      SayResourceErrorFromAnotherThread(
+          bin_,
+          GST_RESOURCE_ERROR_FAILED,
+          std::string(whose) + " could not be resumed: " + std::string(failed.message()));
     return failed;
   }
 
@@ -424,15 +430,22 @@ class Sinks {
     ++opening_;
     return true;
   }
-  // An opening that MayOpen let begin, until it is over: a pause waits for it.
+  // An opening that MayOpen let begin, until it is over: a pause waits for it. It is over once: where its
+  // scope ends, or before that where its failure is still to be said (Fail).
   struct Opening {
     Sinks* sinks;
-    ~Opening() {
+    void Over() {
+      if (!sinks)
+        return;
       {
         std::lock_guard<std::mutex> lock(sinks->mutex_);
         --sinks->opening_;
       }
       sinks->changed_.notify_all();
+      sinks = nullptr;
+    }
+    ~Opening() {
+      Over();
     }
   };
   // Whether an output is being finished, in a run nothing failed in. With the lock held.
@@ -478,7 +491,11 @@ class Sinks {
   // for its sinks fails on an error on its bus, so the application's wait for the first picture ends on
   // it as its main loop does; the application stops the run, and the bin gives up what is open when it
   // goes down. Nothing is ended here, and the pictures go on to the branches.
-  void Fail(const std::string& why) {
+  // `opening` is the opening the failure came from, where it came from one: it is over before the error
+  // is posted. A pause of the process waits for an opening under the run's pause's lock, and a posted
+  // message runs the application's synchronous handler on this thread (ElementError.h): posted inside the
+  // opening, the handler would run while that pause waits for it.
+  void Fail(const std::string& why, Opening* opening = nullptr) {
     {
       std::lock_guard<std::mutex> lock(mutex_);
       if (failed_)
@@ -487,6 +504,8 @@ class Sinks {
     }
     changed_.notify_all();
     DropEarly();
+    if (opening)
+      opening->Over();
     GST_ELEMENT_ERROR(bin_, RESOURCE, OPEN_WRITE, ("%s", why.c_str()), (nullptr));
   }
 
@@ -845,7 +864,16 @@ absl::Status MakeArchiveSinks(
     GstElement* handoff = program::NewProgramHandoffSink(outputs.pending_events);
     // An archive's `sync`, as NVIDIA's file sink takes it: whether the branch keeps the pipeline's clock.
     // The preview's branch never does: its output keeps the run's pace itself.
-    g_object_set(G_OBJECT(handoff), "sync", kind == BranchKind::kProgram && configs[place].sync != 0, nullptr);
+    // Beside a render sink no branch's sink waits for a picture at a change of state (ArchiveSinks.h): a
+    // preview that keeps the source's pace holds the graph to that pace, and a pipeline that is asked for
+    // PAUSED would wait at every other branch for a picture that stands behind the preview's.
+    g_object_set(
+        G_OBJECT(handoff),
+        "sync",
+        kind == BranchKind::kProgram && configs[place].sync != 0,
+        "async",
+        preview < 0,
+        nullptr);
     const Made branch = kind == BranchKind::kPreview
         ? MakeBranch(
               parent,

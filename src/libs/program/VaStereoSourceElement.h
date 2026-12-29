@@ -140,7 +140,9 @@ class VaStereoSourceElement {
   // stands: in the hold, behind the last pair of a bounded source, past its last pair, or not at work at
   // all; that is at most the read of one pair later. False where `wait` passes first: the source is
   // held from then on all the same. A held source takes Finish() and Interrupt() as any other: one that
-  // is finished goes on to wait for its last pairs. A source held before it starts stands from its start.
+  // is finished goes on to wait for its last pairs. A source held before it starts opens its cameras and
+  // takes its position when it starts, and stands before its first pair: its start still reads, so an
+  // owner whose process is to be stopped starts no source in between.
   // True at once for an element that is no stereo source.
   static bool Hold(GstElement* element, bool held, GstClockTime wait);
   // Whether the owner holds the source now: the last word Hold() was given. For an owner that has more
