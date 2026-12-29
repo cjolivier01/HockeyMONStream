@@ -1424,8 +1424,11 @@ cc_test(
 # The recording cases (AmdRestCases.py): a run that records the play tracker's database, one that is
 # terminated while it records, a managed run for the telemetry alone, a replay of a recording's tracks and of
 # its detections, a camera planned over a recording, and a managed run that replays a recording's tracks
-# into an archive, with the planned camera and without. By the AMD launcher asked for the shared graph: what
-# both programs are held to, and the launcher's own answers. Every case plays a private copy of the game.
+# into an archive, with the planned camera and without. And unit 31b's: the rink map on the archives of a
+# launch and of a managed run, a game whose map is gone, a camera framed by the rink map, a detector that
+# passes frames by and an archive at the launcher's own bitrate key. By the AMD launcher asked for the shared
+# graph: what both programs are held to, and the launcher's own answers. Every case plays a private copy of
+# the game; unit 31b's need a game with a reviewed rink map.
 HSTREAM_AMD_REST_SRCS = [
     "AmdRestCases.py",
     "AmdPauseCommandCases.py",
