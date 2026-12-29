@@ -1372,6 +1372,7 @@ cc_test(
 HSTREAM_AMD_REST_SRCS = [
     "AmdRestCases.py",
     "AmdPauseCommandCases.py",
+    "AmdPreviewCases.py",
     "AmdProgramLifecycleTest.py",
     "amd_sides/ArchivePairs.py",
     "amd_sides/CameraRectangles.py",
@@ -1445,6 +1446,70 @@ py_test(
         "AmdRestCaseTest.py",
         "AmdRestStandIn.py",
     ],
+    data = ["//src/libs/recording:schema.sql"],
+    main = "AmdRestCaseTest.py",
+)
+
+# The recording cases beside a preview (AmdRestCases.py, `--preview`): the same launches with the render sink
+# on their line, as the desktop's Play makes them: a recording the launch makes, a replay in either mode and
+# at the source's pace, a replay that is stopped and one that is paused, a planned camera, a replay of a
+# recording that ends before the cameras do, a desktop's launch whose recording is switched off, the managed
+# runs (for the telemetry alone, into the 4K copy, a recorded game played again), runs that are stopped at the
+# source's pace, a seek sent into a replay and into a run that records, and a recording beside a preview and
+# the sink that discards. By the AMD launcher asked for the shared graph. Every preview draws into no window
+# and plays to a device that plays nothing; a case can be named as an argument of the test's own.
+py_test(
+    name = "amd_rest_preview_lifecycle_test",
+    timeout = "eternal",
+    srcs = HSTREAM_AMD_REST_SRCS,
+    args = [
+        "$(location :hstream-cli)",
+        "--finalizer=$(location //src/apps/hstream-finalize:hstream-finalize)",
+        "--plan=$(location //src/libs/recording:look_ahead_camera_plan)",
+        "--probe=$(location //src/libs/media:clip_probe)",
+        "--preview",
+    ],
+    data = [":hstream-cli"] + HSTREAM_AMD_REST_TOOLS,
+    env_inherit = HSTREAM_AMD_REST_ENV,
+    main = "AmdRestCases.py",
+    tags = ["manual", "local", "gpu", "amd-only"],
+    target_compatible_with = AMD_ONLY,
+)
+
+# The same cases by the one application (`hstream-cli-one`), in its own role, with the launcher beside it:
+# both programs replay the launcher's recording beside their previews, and the two replays have to be the
+# same to the bit; under the finalizer the two published archives have to be the same as well, by the
+# archive comparer, for a recorded game played again and, under one compiled detector, for a run that detects.
+py_test(
+    name = "amd_rest_preview_one_test",
+    timeout = "eternal",
+    srcs = HSTREAM_AMD_REST_SRCS,
+    args = [
+        "$(location :hstream-cli-one)",
+        "--one",
+        "--launcher=$(location :hstream-cli)",
+        "--finalizer=$(location //src/apps/hstream-finalize:hstream-finalize)",
+        "--plan=$(location //src/libs/recording:look_ahead_camera_plan)",
+        "--probe=$(location //src/libs/media:clip_probe)",
+        "--preview",
+    ],
+    data = [":hstream-cli", ":hstream-cli-one"] + HSTREAM_AMD_REST_TOOLS,
+    env_inherit = HSTREAM_AMD_REST_ENV,
+    main = "AmdRestCases.py",
+    tags = ["manual", "local", "gpu", "amd-only"],
+    target_compatible_with = AMD_ONLY,
+)
+
+# Those cases themselves against the stand-in program, which shows a preview's records and takes what a run
+# is told from its input, and against the same program doing one thing wrong: no GPU, no game and no backend.
+py_test(
+    name = "amd_rest_preview_case_test",
+    timeout = "long",
+    srcs = HSTREAM_AMD_REST_SRCS + [
+        "AmdRestCaseTest.py",
+        "AmdRestStandIn.py",
+    ],
+    args = ["preview"],
     data = ["//src/libs/recording:schema.sql"],
     main = "AmdRestCaseTest.py",
 )
@@ -2933,7 +2998,7 @@ py_test(
 
 # The same selections by the one application (`hstream-cli-one`), in its own role: what both programs are
 # held to alike, and for each answer that is the launcher's own, what the application says in its place
-# (the test's table). The run under a window's sink is the preview's unit's.
+# (the test's table). The run under a window's sink is played by both.
 py_test(
     name = "amd_managed_telemetry_one_test",
     srcs = ["AmdManagedTelemetryTest.py", "AmdProgramLifecycleTest.py"],

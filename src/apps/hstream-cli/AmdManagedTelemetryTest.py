@@ -38,7 +38,8 @@ from AmdProgramLifecycleTest import clean_environment, telemetry_run, verify_cli
 #                    is left in the game, where the next launch is refused by it until it is reviewed or removed
 #   aborted          what a terminated run's database says of its run: the launcher marks it failed; the
 #                    application's is as its writer left it
-#   render           the run under a window's sink, which the one application has not until its preview
+#   render           whether the program plays the run under a window's sink: both do, the one application
+#                    since it plays a managed run under its preview
 #   manifest_lock    a managed run's admission: the launcher takes its run's manifest's lock once it has claimed
 #                    the game, to mark what the run must produce; the application reads the manifest before it
 #                    claims and takes that lock only where it registers an output
@@ -46,7 +47,7 @@ SWITCHED_OFF = "AMD session: this launch records no telemetry, as its own settin
 ANSWERS = {
     "launcher": dict(legacy_frames=True, restores_screen=True, claim_left=False, aborted="failed", render=True,
                      manifest_lock=True),
-    "one": dict(legacy_frames=False, restores_screen=False, claim_left=True, aborted="incomplete", render=False,
+    "one": dict(legacy_frames=False, restores_screen=False, claim_left=True, aborted="incomplete", render=True,
                 manifest_lock=False),
 }
 answers = ANSWERS["launcher"]
