@@ -137,7 +137,7 @@ What follows:
 - Of the three batches tried, 8 is the fastest.
 - Eight threads kept to the cores of one cache read 137 to 142 pictures a second in each of their six runs.
   Left free they read 88 to 131, fewer in each of theirs, and more than a third fewer while the host was busy:
-  the scheduler does not keep them on cores that share a cache.
+  nothing keeps free threads on cores that share a cache.
 - Four threads read 78 to 82 a second kept or free. Where four threads run did not matter.
 - Sixteen threads, on every core of both caches, read fewer than eight kept together.
 
@@ -160,7 +160,7 @@ whatever else runs there.
 Keeping threads together has paid on one host so far, which is why it is the caller's choice and not the
 reader's habit:
 
-- the desktop above, at eight threads, where threads left free end up on both caches;
+- the desktop above, at eight threads, where threads left free may run on cores of both caches;
 - on the Jetson (twelve cores in three caches of four, no second threads) kept threads read a little less
   than free ones in every run beside which other work used at most one and a half CPUs: 16.9 to 17.0 pictures
   a second against 17.5 to 17.7 on four threads, and 31.6 to 31.9 against 32.3 to 32.6 on eight, where eight
