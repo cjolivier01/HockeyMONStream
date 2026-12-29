@@ -11,7 +11,8 @@
 // sets on them; how they are linked; what it registers with the route owner and records in the table; what
 // it prints; what the rate limit's probe does with the pictures and caps pushed through a channel's gate;
 // what it leaves when an attachment fails; what a pacer on the pipeline changes, and that a channel's elements
-// go with the graph; the older renderer's branches, and with a window sink of the test's
+// go with the graph; how many pictures a camera's branch then takes behind the one its sink has, pushed through
+// its gates and its queue; the older renderer's branches, and with a window sink of the test's
 // own which window each camera's sink is given; the sinks a capture
 // reads; the render sinks a command gives a window; and the windows' three steps as far as they go without
 // an X server. The windows the side makes on a display, and the thread that takes their events, are held by
@@ -37,6 +38,8 @@
 #include <unistd.h>
 
 #include <atomic>
+#include <chrono>
+#include <condition_variable>
 #include <cstdlib>
 #include <filesystem>
 #include <functional>
@@ -47,6 +50,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -780,8 +784,8 @@ void program_and_tracked_stitched(const fs::path& games, bool realtime) {
 }
 
 // Normal speed with the pacer on the pipeline, as the application attaches it before the builder runs. The
-// pacer's count of preview frames is then each channel's pool: its converter's pictures, and its queue's
-// unless the channel is a camera's, whose queue keeps its one picture. Each sink is attached to the pacer,
+// pacer's count of preview frames is then each channel's pool: its converter's pictures and its queue's, a
+// camera's queue of decoded frames among them. Each sink is attached to the pacer,
 // which gives the sink its processing deadline. And what the builder made goes with the graph: each channel's
 // sink and gates are finalized when the pipeline is, so no reference to one is left behind (the rate limit's
 // probe holds one to its sink until its pad goes).
@@ -829,7 +833,7 @@ void paced(const fs::path& games) {
   const Branch branches[] = {
       {"program", graph->output, child(graph->output, "program_gpu_preview_queue"), 3},
       {"stitched", graph->pipeline, child(graph->pipeline, "stitched_gpu_preview_queue"), 3},
-      {"source0", graph->camera_bins[0], graph->camera_queues[0], 1},
+      {"source0", graph->camera_bins[0], graph->camera_queues[0], 3},
   };
   finalized = 0;
   int watched = 0;
@@ -870,6 +874,164 @@ void paced(const fs::path& games) {
       watched == 9 && finalized == watched,
       name + ": each channel's sink and two gates go with the graph, " + std::to_string(watched) + " of them, and " +
           std::to_string(finalized) + " went");
+}
+
+// How far a camera's branch lets its camera run ahead of the picture its sink has, at normal speed with the
+// pacer on the pipeline. The pads of the branch's two gates and of its queue are made active, and where the
+// converter stood a pad of the test's takes the pictures and keeps the first, as the sink keeps a picture
+// until its time. A thread of the test's then pushes pictures into the ingress gate, as the camera's tee
+// does. The queue takes the pacer's count behind the picture that is kept, and the push after those waits.
+//
+// What rests on that and is not held here: in the application the camera's tee gives each picture to the
+// Program path before it gives it to this branch, so the Program path has by then been handed two pictures
+// more than the count and gets no other until the kept one goes; the barrier that pairs the two cameras
+// stands before that tee; and the source lets out the audio a picture's time waits for only up to the
+// newest pair. Neither the tee's order, the barrier, the audio's gate nor the rate a run plays at is this
+// case's: the rate needs the decoders, a sound device that keeps time and the preview's window.
+struct KeptPicture {
+  std::mutex mutex;
+  std::condition_variable changed;
+  bool keeping{true};
+  int arrived{0};
+};
+void a_camera_runs_ahead(const fs::path& games) {
+  const std::string name = "a camera runs ahead";
+  constexpr guint kCount = 3;
+  constexpr int kPictures = kCount + 4;
+  constexpr auto kHostDeadline = std::chrono::seconds(30);
+  auto graph = make_graph(games, true, 1);
+  hm::gst::PacedPlaybackSettings settings{};
+  settings.device_buffer_us = 200000;
+  settings.device_period_us = 10000;
+  settings.history_frames = 4;
+  settings.mapping_timeout_ns = GST_SECOND;
+  settings.audio_queue_buffers = 4;
+  settings.audio_queue_bytes = 4096;
+  settings.preview_frames = kCount;
+  settings.pause_timeout_ns = GST_SECOND;
+  GstPad* recorded = gst_element_get_static_pad(graph->tracker, "sink");
+  const bool attached = hm::gst::PacedPlayback::Create(graph->pipeline, recorded, settings) != nullptr;
+  gst_object_unref(recorded);
+  expect(attached, name + ": the test's pacer is attached to the pipeline");
+  if (!attached)
+    return;
+  Owner owner;
+  owner.ui_preview_window_ids = {{"source0", 103}};
+  owner.preview_routes.initialize_selection("source0", 2);
+  set_render_playback_realtime(TRUE);
+  const absl::Status status = owner.preview->Build({graph->context}, false, false);
+  set_render_playback_realtime(FALSE);
+  take(printed);
+  expect(status.ok(), name + ": the build succeeds: " + status.ToString());
+  if (!status.ok())
+    return;
+  const hm::application::PreviewChannel channel = owner.ui_preview_channels["source0"];
+  GstElement* queue = graph->camera_queues[0];
+  GstPad* input = gst_element_get_static_pad(channel.ingress_isolation, "sink");
+  GstPad* output = gst_element_get_static_pad(channel.isolation, "src");
+  GstPad* converter = gst_pad_get_peer(output);
+  KeptPicture kept;
+  GstPad* keeper = gst_pad_new("keeper", GST_PAD_SINK);
+  gst_pad_set_element_private(keeper, &kept);
+  gst_pad_set_chain_function(
+      keeper, +[](GstPad* pad, GstObject*, GstBuffer* picture) -> GstFlowReturn {
+        auto& kept = *static_cast<KeptPicture*>(gst_pad_get_element_private(pad));
+        std::unique_lock<std::mutex> lock(kept.mutex);
+        ++kept.arrived;
+        kept.changed.notify_all();
+        kept.changed.wait(lock, [&] { return !kept.keeping; });
+        gst_buffer_unref(picture);
+        return GST_FLOW_OK;
+      });
+  gst_pad_set_event_function(
+      keeper, +[](GstPad*, GstObject*, GstEvent* event) -> gboolean {
+        gst_event_unref(event);
+        return TRUE;
+      });
+  gst_pad_set_query_function(
+      keeper, +[](GstPad* pad, GstObject* parent, GstQuery* query) -> gboolean {
+        if (GST_QUERY_TYPE(query) == GST_QUERY_ACCEPT_CAPS) {
+          gst_query_set_accept_caps_result(query, TRUE);
+          return TRUE;
+        }
+        return gst_pad_query_default(pad, parent, query);
+      });
+  // From the far end back, as a graph that starts makes its pads active.
+  std::vector<GstPad*> pads{keeper};
+  for (GstElement* element : {channel.isolation, queue, channel.ingress_isolation})
+    for (const char* pad : {"src", "sink"})
+      pads.push_back(gst_element_get_static_pad(element, pad));
+  bool stands = converter && gst_pad_unlink(output, converter);
+  for (GstPad* pad : pads)
+    stands = gst_pad_set_active(pad, TRUE) && stands;
+  stands = stands && gst_pad_link(output, keeper) == GST_PAD_LINK_OK;
+  GstSegment segment;
+  gst_segment_init(&segment, GST_FORMAT_TIME);
+  GstCaps* caps = gst_caps_from_string("video/x-raw, width=(int)16, height=(int)16");
+  stands = stands && gst_pad_send_event(input, gst_event_new_stream_start("a-camera")) &&
+      gst_pad_send_event(input, gst_event_new_caps(caps)) && gst_pad_send_event(input, gst_event_new_segment(&segment));
+  gst_caps_unref(caps);
+  expect(stands, name + ": the camera's branch takes pictures up to the test's pad");
+  std::atomic<int> taken{0};
+  std::thread camera;
+  if (stands) {
+    camera = std::thread([&] {
+      for (int index = 0; index < kPictures; ++index) {
+        GstBuffer* picture = gst_buffer_new();
+        GST_BUFFER_PTS(picture) = gst_util_uint64_scale(index, GST_SECOND * 1001, 60000);
+        if (gst_pad_chain(input, picture) != GST_FLOW_OK)
+          return;
+        ++taken;
+      }
+    });
+    // Until the queue is full behind the kept picture and the thread that pushes has counted the push that
+    // filled it, however long the host takes over that. Then long enough to see that the next push waits: a
+    // thread the host held back all that time could only hide a push that should not have been taken.
+    const auto deadline = std::chrono::steady_clock::now() + kHostDeadline;
+    const auto full = [&] {
+      std::lock_guard<std::mutex> lock(kept.mutex);
+      return kept.arrived == 1 &&
+          number_property(queue, "current-level-buffers") >= number_property(queue, "max-size-buffers");
+    };
+    const int filling = int(number_property(queue, "max-size-buffers")) + 1;
+    while (!(full() && taken.load() >= filling) && std::chrono::steady_clock::now() < deadline)
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    const int ahead = taken.load();
+    expect(
+        full() && number_property(queue, "current-level-buffers") == kCount,
+        name + ": the queue holds the pacer's count of pictures behind the one that is kept, and holds " +
+            std::to_string(number_property(queue, "current-level-buffers")));
+    expect(
+        ahead == int(kCount) + 1,
+        name + ": the branch takes the kept picture and the pacer's count, and the push after them waits: it took " +
+            std::to_string(ahead));
+    {
+      std::lock_guard<std::mutex> lock(kept.mutex);
+      kept.keeping = false;
+    }
+    kept.changed.notify_all();
+    std::unique_lock<std::mutex> lock(kept.mutex);
+    kept.changed.wait_until(lock, deadline, [&] { return kept.arrived == kPictures; });
+    expect(
+        kept.arrived == kPictures,
+        name + ": every picture passes once the kept one goes: " + std::to_string(kept.arrived) + " of " +
+            std::to_string(kPictures));
+  }
+  // The far end first again, as a graph that stops: a push that still waited ends when the queue's pad goes,
+  // so the thread that pushes can be joined whatever the checks above found.
+  for (GstPad* pad : pads)
+    gst_pad_set_active(pad, FALSE);
+  if (camera.joinable())
+    camera.join();
+  gst_pad_unlink(output, keeper);
+  for (GstPad* pad : pads)
+    gst_object_unref(pad);
+  for (GstPad* pad : {input, output, converter})
+    if (pad)
+      gst_object_unref(pad);
+  owner.preview_routes.forget_routes();
+  owner.ui_preview_channels.clear();
 }
 
 // The rate limit's probe is the one function the builder makes that runs for a picture. It stands on the
@@ -2004,6 +2166,7 @@ int main(int argc, char* argv[]) {
   quietly(
       "Program and tracked Stitched, normal speed", [&] { program_and_tracked_stitched(games, /*realtime=*/true); });
   quietly("paced", [&] { paced(games); });
+  quietly("a camera runs ahead", [&] { a_camera_runs_ahead(games); });
   quietly("the rate limit", [&] { the_rate_limit(games); });
   quietly("gates apart", [&] { gates_apart(games); });
   quietly("untracked Stitched", [&] { untracked_stitched(games); });
