@@ -117,3 +117,84 @@ cc_test(
         ":json",
     ],
 )
+
+# ---- The number reader: a band of a tracked box, resized as Pillow 13 resizes and read by a text recogniser on
+# the CPU. docs/shift-detection.md.
+
+cc_library(
+    name = "number_reader",
+    srcs = ["NumberReader.cpp"],
+    hdrs = ["NumberReader.h"],
+    # The band's edges and the resize's coefficients must come out as the Python that made the reference
+    # results computes them: separate IEEE operations, never a fused multiply-add. number_reader_test has four
+    # bands that land a pixel off when one is fused.
+    copts = ["-ffp-contract=off"],
+    include_prefix = "hstream/src/libs/shifts",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//src/libs/assets:asset_manager",
+        "//src/libs/onnx:session",
+        "@com_google_absl//absl/status:status",
+        "@com_google_absl//absl/status:statusor",
+    ],
+)
+
+# Which CPUs a reader's threads are kept to. Its caller calls it; the reader does not.
+cc_library(
+    name = "reader_cpus",
+    srcs = ["ReaderCpus.cpp"],
+    hdrs = ["ReaderCpus.h"],
+    include_prefix = "hstream/src/libs/shifts",
+    visibility = ["//visibility:public"],
+    deps = ["@com_google_absl//absl/status:status"],
+)
+
+# What the reader's tests are held to. scripts/shift_reader_fixtures.py makes the four tables, and
+# //scripts:shift_reader_fixtures_test holds them to that script.
+filegroup(
+    name = "number_reader_tables",
+    srcs = glob(["testdata/shift_reader_*.inc"]),
+    visibility = ["//scripts:__pkg__"],
+)
+
+cc_library(
+    name = "number_reader_fixtures",
+    testonly = True,
+    hdrs = ["testdata/ShiftReaderFixtures.h"],
+    textual_hdrs = [":number_reader_tables"],
+)
+
+cc_test(
+    name = "number_reader_test",
+    size = "small",
+    srcs = ["NumberReaderTest.cpp"],
+    deps = [
+        ":number_reader",
+        ":number_reader_fixtures",
+        ":reader_cpus",
+    ],
+)
+
+cc_test(
+    name = "reader_cpus_test",
+    size = "small",
+    srcs = ["ReaderCpusTest.cpp"],
+    deps = [":reader_cpus"],
+)
+
+# The released model reads numbers drawn by formula as drawn. It runs where HSTREAM_SHIFT_READER_ONNX names the
+# model's file; elsewhere it says that it has none and passes, unless HM_REQUIRE_ONNX_MODEL_TESTS=1 asks for one.
+cc_test(
+    name = "number_reader_smoke_test",
+    size = "small",
+    srcs = ["NumberReaderSmokeTest.cpp"],
+    env_inherit = [
+        "HM_REQUIRE_ONNX_MODEL_TESTS",
+        "HSTREAM_SHIFT_READER_ONNX",
+        "HSTREAM_SHIFT_READER_SMOKE_THREADS",
+    ],
+    deps = [
+        ":number_reader",
+        ":number_reader_fixtures",
+    ],
+)
