@@ -16,6 +16,7 @@
 #include <gst/gst.h>
 #include <gst/video/video.h>
 
+#include <algorithm>
 #include <atomic>
 #include <condition_variable>
 #include <cstdlib>
@@ -1204,6 +1205,27 @@ void TestASeek() {
       stitched.controls->Calls() == (std::vector<std::string>{"seek 18", "seek 19"}),
       "the output was asked under each seek's number: " + Joined(stitched.controls->Calls()));
   Expect(!place().ended(), "the stream's end has reached no channel whose sink has not said it");
+  // A Stitched or camera preview that has failed is not an output that cannot begin: the launcher's output
+  // keeps such a failure to itself and answers that it began (program/VaProgramBridge.h, BeginSeek). So
+  // the seek begins and the run goes on without that preview, as in the launcher; the channel, which is
+  // the one shown, says the failure once, under its request.
+  (void)LookAtPreviewChannel(stitched.element);
+  (void)records.Take();
+  stitched.controls->Clear();
+  stitched.controls->failure = absl::InternalError("its window is gone");
+  {
+    RunSeek run;
+    run.Join(place());
+    Expect(run.Begin(24).ok(), "a seek begins with a channel whose output has failed and keeps that to itself");
+  }
+  Expect(
+      stitched.controls->Calls() == std::vector<std::string>{"seek 24"},
+      "the output that has failed was asked to begin the seek: " + Joined(stitched.controls->Calls()));
+  Expect(!LookAtPreviewChannel(stitched.element), "a look at the channel, which is the one shown");
+  Expect(
+      records.Take() == std::vector<std::string>{Failed("stitched", 5, "its window is gone")},
+      "says the preview's failure once, under the request it is shown under");
+  Expect(!LookAtPreviewChannel(stitched.element) && records.Take().empty(), "and nothing more is owed for it");
   // The place of an element that is no channel: it begins every seek, and no end has reached it.
   GstElement* none = gst_element_factory_make("fakesink", nullptr);
   const RunSeek::Party nobody =
@@ -2731,6 +2753,77 @@ void TestGoingDownDuringAnOpening() {
   Expect(destroyed, "and it is gone when the element is down");
 }
 
+// A seek that begins before a channel has an output (unit 29), which is before its first picture. Until
+// the seek's flush is over at the channel's entry no output opens: a picture that comes there is the old
+// place's, and the flush takes it back. An output it opened would have begun no seek and would take that
+// picture as its timeline's first. The first picture behind the flush opens the output as any first. An
+// opening that is under way when the seek begins is waited for, and the output that opened begins the
+// seek.
+void TestASeekBeforeTheFirstPicture() {
+  // How many seeks the graph's output was asked to begin.
+  const auto began = [](Graph& graph) {
+    int seeks = 0;
+    for (const std::string& call : graph.controls->Calls())
+      seeks += call.rfind("seek ", 0) == 0;
+    return seeks;
+  };
+  {
+    Graph graph;
+    graph.CountAtTheEnd();
+    graph.Play();
+    Expect(BeginPreviewChannelSeek(graph.channel, 51).ok(), "a seek begins at a channel that has no output");
+    graph.Push();
+    Expect(
+        Until([&] { return graph.at_the_end == 1; }),
+        "a picture of the old place comes to the channel behind the seek's beginning");
+    Expect(graph.opened == 0, "and opens no output: the seek's flush is not over");
+    Expect(graph.Flush(), "the seek's flush passes, and takes the picture back");
+    Expect(graph.opened == 0, "no output was opened under the flush");
+    graph.Push();
+    Expect(Until([&] { return graph.controls->pictures == 1; }), "the first picture behind the flush is taken");
+    Expect(graph.opened == 1, "by the output it opened, as a run's first picture opens one");
+    Expect(began(graph) == 0, "an output that opened behind the flush has no seek to begin");
+    // The next seek finds the output and asks it.
+    Expect(BeginPreviewChannelSeek(graph.channel, 52).ok(), "the next seek begins");
+    Expect(began(graph) == 1, "at the output that stands");
+  }
+  {
+    Graph graph;
+    std::mutex gate;
+    std::condition_variable released;
+    bool open = false;
+    std::atomic<bool> at_the_opening{false};
+    graph.opening = [&] {
+      at_the_opening = true;
+      std::unique_lock<std::mutex> lock(gate);
+      released.wait(lock, [&] { return open; });
+    };
+    graph.Play();
+    graph.Push();
+    Expect(Until([&] { return at_the_opening.load(); }), "the first picture's opening is under way");
+    std::atomic<bool> answered{false};
+    absl::Status status;
+    std::thread seek([&] {
+      status = BeginPreviewChannelSeek(graph.channel, 53);
+      answered = true;
+    });
+    g_usleep(300 * G_TIME_SPAN_MILLISECOND);
+    Expect(!answered, "a seek waits for an opening that is under way");
+    Expect(began(graph) == 0, "and has asked nothing of an output that does not stand yet");
+    {
+      std::lock_guard<std::mutex> lock(gate);
+      open = true;
+    }
+    released.notify_all();
+    seek.join();
+    Expect(status.ok(), "the seek begins once the output stands: " + status.ToString());
+    const std::vector<std::string> calls = graph.controls->Calls();
+    Expect(
+        std::find(calls.begin(), calls.end(), "seek 53") != calls.end(),
+        "and the output that opened begins it: " + Joined(calls));
+  }
+}
+
 // The end of a stream that another child than the sink says is not the end the sink hands its reader: an
 // element that goes down after it gives its output up.
 void TestAnEndOfAnotherChild() {
@@ -2982,6 +3075,7 @@ int main(int argc, char** argv) {
   TestGoingDownWithItsEndOnTheWay();
   TestAFlushAfterTheEnd();
   TestAnEndAcrossASeek();
+  TestASeekBeforeTheFirstPicture();
   TestBeforeAnOutputIsOpen();
   TestGoingDownBeforeAPicture();
   TestAnOutputThatCannotBeOpened(false);

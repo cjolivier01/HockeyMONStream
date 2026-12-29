@@ -298,9 +298,8 @@ struct Side {
   }
 };
 
-RunSeek::Party Output(const std::string& name, Log* log, bool begins = true, bool spared = false) {
+RunSeek::Party Output(const std::string& name, Log* log, bool begins = true) {
   RunSeek::Party party;
-  party.spared = spared;
   party.begin = [=](uint32_t sequence) -> absl::Status {
     log->push_back(name + " begins" + Under(sequence));
     return begins ? absl::OkStatus() : absl::DeadlineExceededError(name + " kept its old pictures");
@@ -454,8 +453,8 @@ void TestFlushAndStop() {
     gst_object_unref(pipeline);
     Drop(pictures);
   }
-  // An output the run does not go on without cannot begin: said once, the flush is made all the same,
-  // and the stop fails for it without touching the element.
+  // An output cannot begin, and no seek begins without it: said once, the flush is made all the same, and
+  // the stop fails for it without touching the element.
   {
     RunSeek outputs;
     outputs.Join(Output("stuck output", &log, false));
@@ -511,24 +510,6 @@ void TestFlushAndStop() {
     log.clear();
     gst_element_set_state(pipeline, GST_STATE_NULL);
     gst_object_unref(pipeline);
-    Drop(pictures);
-  }
-  // An output the run goes on without cannot begin: nothing is said here, and the stop is made.
-  {
-    RunSeek outputs;
-    outputs.Join(Output("spared output", &log, false, true));
-    SeekSteps steps(side.Owner(), &outputs);
-    Sources sources = Pictures();
-    auto pictures = MakePeer("pictures", &log);
-    Expect(Feed(sources, "src", *pictures), "the stand-in was not linked");
-    SeekRecord record;
-    Expect(steps.Begin(sources.get(), SkipsNothing, nullptr, &record), "the stand-in was refused");
-    complained.clear();
-    steps.Flush(sources.get(), record);
-    Expect(complained.empty(), "a spared output's failure was said by the step: " + complained);
-    Expect(steps.Stop(sources.get()), "the stop failed for an output the run goes on without");
-    log.clear();
-    gst_object_unref(sources->bin);
     Drop(pictures);
   }
   // A flush with no output and nothing recorded still ends the source's waits.

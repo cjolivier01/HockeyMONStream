@@ -16,8 +16,11 @@
 // pipelines are destroyed; the desktop's rink map, prepared once a build; the channels' elements, each by
 // a reference of the object's own, so that what a channel's window had drawn can be said when the stage
 // ends; the watch that says a selection's first picture; and the channels' place in the process's pause
-// and in the run's seek (unit 29): Stitched's and a camera's channel begin a seek themselves, and the run
-// goes on without one that cannot; Program's is begun by the sinks' bin.
+// and in the run's seek (unit 29): Stitched's and a camera's channel begin a seek themselves, and
+// Program's is begun by the sinks' bin. No seek begins without a channel whose output cannot begin it,
+// which is one whose stream has ended (PreviewChannel.h, PreviewChannelSeekParty). A Stitched or camera
+// preview that has failed is not such a one: its output keeps the failure and begins the seek, so the run
+// goes on without that preview, as in the AMD launcher.
 //
 // Refused by name: a window a camera for the older renderer (`--source-render-window-ids`), a stage of
 // more than one pipeline, the desktop's channels without Program's window or without a render sink, the
@@ -411,7 +414,9 @@ class AmdPreview final : public hm::application::Preview {
 
   // How long a capture that comes behind a seek waits for the first picture of the new place
   // (CapturePreviewChannel): a quarter of the time the launch gives one operation of an output. Nothing
-  // where the launch's settings cannot be read: the capture then asks at once.
+  // where the launch's settings cannot be read: the capture then asks at once. The wait is made on the
+  // application's main context and cannot hold the seek's new source back, which that context lets go:
+  // the application lets it go before it reads the capture's command (PreviewChannel.cpp, at the wait).
   GstClockTime CaptureWait() {
     std::shared_ptr<const Built> built;
     {
@@ -611,8 +616,9 @@ class AmdPreview final : public hm::application::Preview {
       joined.pause = [held] { return PausePreviewChannel(held.get(), true); };
       joined.resume = [held]() -> absl::Status { return PausePreviewChannel(held.get(), false).status(); };
       party = RunPause::OfTheRun().Join(std::move(joined));
-      // And in the run's seek: its output begins a seek, and no seek begins without it
-      // (PreviewChannelSeekParty).
+      // And in the run's seek: its output begins a seek, and no seek begins without a channel whose output
+      // cannot, which is one whose stream has ended; an output that has failed keeps that to itself and
+      // begins (PreviewChannelSeekParty).
       seek = RunSeek::OfTheRun().Join(PreviewChannelSeekParty(held));
     }
     std::lock_guard<std::mutex> lock(mutex_);

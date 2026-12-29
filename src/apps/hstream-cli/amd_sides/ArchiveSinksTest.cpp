@@ -1634,10 +1634,12 @@ void TestASeek() {
         [&] { graph.At(kProgram).first_answer = absl::FailedPreconditionError("no pair of the file's"); });
     graph.first_of_a_place = true;
     graph.Push(graph.program, 10 * kFrame);
-    Expect(Until([&] { return graph.Errors().size() == 1; }), "two outputs that cannot take the new place up: an error");
     Expect(
-        graph.Errors() == std::vector<std::string>{"sink_bin: Program's preview could not take up the place a "
-                                                   "seek came to: no pair of the window's"},
+        Until([&] { return graph.Errors().size() == 1; }), "two outputs that cannot take the new place up: an error");
+    Expect(
+        graph.Errors() ==
+            std::vector<std::string>{"sink_bin: Program's preview could not take up the place a "
+                                     "seek came to: no pair of the window's"},
         "in the first output's name, once: " + (graph.Errors().empty() ? std::string("none") : graph.Errors().front()));
     Expect(
         firsts(graph, kPreview).size() == 1 && firsts(graph, kProgram).size() == 1,

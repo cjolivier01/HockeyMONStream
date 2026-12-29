@@ -289,6 +289,16 @@ class Channel {
     // the channel's lock (its first pair's time among them), and the output's thread says the picture
     // without one. So it is a look every few milliseconds: a capture is asked for by a command, one at a
     // time.
+    //
+    // The wait runs on the thread that takes the command, the application's main context, which is also
+    // the thread that lets the seek's held source go (the sources' side, seek_uri_playlist_initial_positions).
+    // It cannot hold that letting go back. The application's event timer (PipelineApplication::
+    // event_thread_func) calls advance_runtime_seek before it reads a command in the same turn: that
+    // publishes the replacement and reaches position_initial_sources_if_ready, which lets the source go;
+    // and the timer reads no command while the replacement is not published. So a capture's command is
+    // read behind the letting go, and the picture it waits for is on its way. Played on a Radeon by the
+    // capture's test (AmdPreviewCaptureTest.py, `capture_behind_seek_ns`): a capture sent with a seek is
+    // made, of the new place, within a second of its timeline's start.
     if (Output()) {
       const gint64 until = g_get_monotonic_time() + static_cast<gint64>(wait / GST_USECOND);
       while (awaited_.load() && g_get_monotonic_time() < until)
@@ -420,13 +430,32 @@ class Channel {
   // output has nothing to retire: its output opens at the new place's first picture as at any first.
   // The output's own status where it could not begin: nothing of the channel's changes then.
   absl::Status BeginSeek(uint32_t sequence) {
+    {
+      // A channel that opens its own output opens none from here until the seek's flush is over at its
+      // entry (AtPicture): a picture that comes until then is the old place's, and the flush takes it
+      // back. An output it opened would take that picture as the first of its timeline, having begun no
+      // seek, and the new place's pictures, which are timed from nought again, would predate it. An
+      // opening that is under way is waited for, as the instance's sinks wait for theirs
+      // (ArchiveSinks.cpp, BeginSeek, which also says what such a wait lasts and why nobody stands behind
+      // it), and the output that opened begins the seek below. An end the channel's sink says from here
+      // until the flush is over is not counted (EndSaidBy), whether the channel has an output or none.
+      std::unique_lock<std::mutex> lock(mutex_);
+      if (handoff_) {
+        seek_flushing_ = true;
+        changed_.wait(lock, [this] { return stopped_ || opening_ == 0; });
+      }
+    }
     std::lock_guard<std::mutex> calls(calls_);
     PreviewOutput* output = Output();
     if (!output)
       return absl::OkStatus();
     const absl::Status began = output->BeginSeek(sequence);
-    if (!began.ok())
+    if (!began.ok()) {
+      // No seek begins without this output, so no flush of a seek is awaited at the entry.
+      std::lock_guard<std::mutex> lock(mutex_);
+      seek_flushing_ = false;
       return began;
+    }
     // The output has retired its work: it says no picture of the old place any more.
     first_.store(GST_CLOCK_TIME_NONE);
     last_.store(GST_CLOCK_TIME_NONE);
@@ -438,10 +467,8 @@ class Channel {
       // reads no end before the seek's flush is over, and the flush takes back what the sink holds. One its
       // sink says until then is not counted (EndSaidBy). Program's channel has no sink: the end of the
       // output that is lent to it is its lender's to see.
-      if (handoff_) {
-        seek_flushing_ = true;
+      if (handoff_)
         handed_ = false;
-      }
       if (shown_ && answers_ && !failed_) {
         owed_ = true;
         tell = armed_;
@@ -514,6 +541,11 @@ class Channel {
       std::unique_lock<std::mutex> lock(mutex_);
       changed_.wait(lock, [this] { return !process_paused_ || stopped_; });
       if (stopped_)
+        return;
+      // Nor between a seek's beginning and the end of its flush (BeginSeek): the picture that asks is the
+      // old place's, and the flush takes it back. It goes on to the sink, where no output reads, and
+      // waits there for the flush's start.
+      if (seek_flushing_)
         return;
       ++opening_;
     }
@@ -1450,6 +1482,12 @@ bool PreviewWatch::Standing() const {
   return state_->source != nullptr;
 }
 
+// One turn of the timeout. The channels are copied under the watch's lock and looked at without it: a look
+// asks a channel's output whether it has failed and whether its window has drawn, which can take that
+// output's time, and whoever arms the watch takes the watch's lock (State::Arm). A seek's beginning arms it
+// with the lock of the run's parties held (Channel::BeginSeek, RunSeek.h), so that lock never waits for a
+// look. A look writes a record to the standard output where it has an answer to say; it posts no message
+// of an element and calls nothing of the application.
 gboolean PreviewWatch::Turn(gpointer held) {
   const std::shared_ptr<State> state = *static_cast<std::shared_ptr<State>*>(held);
   std::vector<GstElement*> channels;

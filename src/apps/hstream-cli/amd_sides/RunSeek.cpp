@@ -48,8 +48,7 @@ absl::Status RunSeek::Begin(uint32_t sequence) {
       continue;
     }
     joined.failed = true;
-    if (!joined.party.spared)
-      first.Update(began);
+    first.Update(began);
   }
   return first;
 }
