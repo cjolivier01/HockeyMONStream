@@ -228,16 +228,20 @@ absl::Status SourcesRefusedIn(const YAML::Node& pipeline) {
       places.emplace_back();
   }
   const unsigned count = static_cast<unsigned>(places.size() - 1);
-  // `dewarperN` is read into the Nth place, whatever is there.
+  // `dewarperN` is read into the Nth place, whatever is there. N is what the application's parser makes of
+  // the name's rest (std::stoi: the number it begins with). A rest that begins with none ends the
+  // application's parse, which is not a side's to say: nothing is read of such a section here.
   for (const auto& entry : pipeline) {
     static constexpr std::string_view kDewarper = "dewarper";
     if (!entry.first.IsScalar() || entry.first.Scalar().rfind(kDewarper, 0) != 0 || !entry.second.IsMap())
       continue;
-    const std::string number = entry.first.Scalar().substr(kDewarper.size());
-    if (number.empty() || number.find_first_not_of("0123456789") != std::string::npos || number.size() > 3)
+    int at = -1;
+    try {
+      at = std::stoi(entry.first.Scalar().substr(kDewarper.size()));
+    } catch (const std::exception&) {
       continue;
-    const unsigned at = static_cast<unsigned>(std::stoi(number));
-    if (at < count)
+    }
+    if (at >= 0 && static_cast<unsigned>(at) < count)
       Read(entry.second["enable"], &places[at].dewarper_config.enable);
   }
   // A launch whose `tests.file-loop` is on tells every source to loop (create_pipeline).

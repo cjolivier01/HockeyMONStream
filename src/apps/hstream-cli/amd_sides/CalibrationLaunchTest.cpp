@@ -324,6 +324,19 @@ void TheSources() {
   SourcesOf("the second camera's dewarper", Cameras("dewarper1: {enable: 1}\n"), "a dewarper");
   SourcesOf("a dewarper that is off", Cameras("dewarper0: {enable: 0}\ndewarper1: {enable: 0}\n"), "");
   SourcesOf("a dewarper of no camera", Cameras("dewarper2: {enable: 1}\n"), "");
+  // The number in a dewarper's name is what the application's parser makes of the name's rest: the number
+  // it begins with, of any length.
+  SourcesOf("the first camera's dewarper, by four digits", Cameras("dewarper0000: {enable: 1}\n"), "a dewarper");
+  SourcesOf("the second camera's, by a number and a letter", Cameras("dewarper1x: {enable: 1}\n"), "a dewarper");
+  SourcesOf("no camera's, by a number and a letter", Cameras("dewarper2x: {enable: 1}\n"), "");
+  // A rest that begins with no number ends the application's own parse of the document (its std::stoi
+  // throws), so the two readings are not compared: the start-up's reads nothing of such a section.
+  Expect(
+      amd::SourcesRefusedIn(Cameras("dewarper: {enable: 1}\n")).ok(),
+      "a dewarper's section with no number: the start-up's reading says nothing");
+  Expect(
+      amd::SourcesRefusedIn(Cameras("dewarperx: {enable: 1}\n")).ok(),
+      "a dewarper named by a letter: the start-up's reading says nothing");
   // The first camera is asked first, and of a camera the loop first.
   SourcesOf(
       "the first camera's refusal is said", Cameras("dewarper0: {enable: 1}\ntests: {file-loop: 0}\n"), "a dewarper");
