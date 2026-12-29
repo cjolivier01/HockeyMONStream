@@ -240,6 +240,8 @@ struct HmStitcherConfig : public NvDsHmVideoPrepConfig {
   // Runtime-only routing decision. This is derived from enabled sink types,
   // not parsed as a user-facing stitcher option.
   gboolean archive_stitched;
+  // Set together only when the graph repeats one converted camera pair.
+  gint repeat_fps_n{0}, repeat_fps_d{0};
 };
 
 // Struct to store references to the bin and elements

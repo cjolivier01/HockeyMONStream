@@ -24,15 +24,30 @@ import benchmark_stitching as bench
 # Stands in for run.sh and hstream-cli in a whole suite: it checks what every launch is
 # given and prints what a stitching-only run prints.
 SUITE_RUNTIME = '''#!/usr/bin/env python3
-import os, sys, time
+import os, signal, sys, time
 args = sys.argv[1:]
 if args == ["--benchmark-backend"]:
-    print("nvidia"); sys.exit(0)
+    print(os.environ["GPU_TYPE"]); sys.exit(0)
 # Every launch runs on the suite's private copy, leaves the end of the run to the runner
 # and may not create the account's preferences.
 assert os.environ["HM_GAME_DIR"] == os.environ["FIXTURE_GAMES"], os.environ["HM_GAME_DIR"]
 assert os.environ["HSTREAM_JOB_MANAGED_RUNTIME"] == "1"
-assert "--stitching-calibration-only" in args and "--time-limit=86400" in args, args
+repeat = "--benchmark-stitching-only" in args
+assert ("--stitching-calibration-only" in args) != repeat and "--time-limit=86400" in args, args
+if repeat:
+    stopped = False
+    def stop(*_):
+        global stopped
+        stopped = True
+    signal.signal(signal.SIGINT, stop)
+    amd = os.environ["GPU_TYPE"] == "amd"
+    if amd:
+        assert sys.argv[0].endswith("/hstream-cli-one") and "--enable-sources=URI-MULTIPLE" in args
+        assert "--options=runtime.amd.gpu_id=0" in args
+    key = "--options=stitching.blend_mode=" if amd else "--stitcher-blend-mode="
+    mode = next(arg[len(key):] for arg in args if arg.startswith(key))
+    if mode != "laplacian":
+        print("hmstitcher: blend mode " + mode)
 with open(os.environ["FIXTURE_LOG"], "a") as log:
     log.write(" ".join(args) + "\\n")
 if os.environ.get("FIXTURE_CREATE_PREFERENCES"):
@@ -55,6 +70,11 @@ for value in (rate, rate + 1, rate + 2, rate + 3, 1):
     columns = "%d.00 (%d.00)" % (value, rate)
     print("**PERF: " + (columns + " " + columns if decode else columns), flush=True)
     time.sleep(0.03)
+if repeat:
+    if not os.environ.get("FIXTURE_EARLY_EOS"):
+        while not stopped:
+            time.sleep(0.01)
+    print("HSTREAM_BATCH_REPEAT inputs=1 sources=2 outputs=42")
 print("App run successful", flush=True)
 '''
 
@@ -720,7 +740,7 @@ Missing plugins
             lines = [COLOUR.sub('', line) for line in terminal_lines(stream.getvalue())]
         # Three quarters of a second after the run's first frame the text behind its bar is `1/8 s`, and the
         # heading gives a run the same eight seconds.
-        self.assertEqual(lines[3], '1 repetitions · each run 8 s from its first frame, the first quarter (2 s) warmup')
+        self.assertEqual(lines[3], '1 repetition · each run 8 s from its first frame, the first quarter (2 s) warmup')
         self.assertEqual([line.split()[-3:] for line in lines if line.split()[1:2] == ['Run']],
                          [['1/8', 's', '│']])
 
@@ -1455,7 +1475,8 @@ Missing plugins
     def suite(self, root):
         """A fake build and a calibrated game for whole-suite runs."""
         build = root / 'build'
-        for tool in (build / 'run.sh', build / 'bazel-bin/src/apps/hstream-cli/hstream-cli'):
+        for tool in (build / 'run.sh', build / 'bazel-bin/src/apps/hstream-cli/hstream-cli',
+                     build / 'bazel-bin/src/apps/hstream-cli/hstream-cli-one'):
             tool.parent.mkdir(parents=True, exist_ok=True)
             tool.write_text(SUITE_RUNTIME)
             tool.chmod(0o755)
@@ -1496,6 +1517,56 @@ Missing plugins
             except ValueError as error:
                 return error, stream.getvalue()
         return None, stream.getvalue()
+
+    def test_stitching_only_uses_one_pair_and_times_the_shared_graph(self):
+        for backend in ("nvidia", "amd"):
+            with self.subTest(backend=backend), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                environment, argv = self.suite(root)
+                environment["GPU_TYPE"] = backend
+                error, text = self.run_suite(environment, argv + [
+                    "--stitching-only", "--seconds=0.3", "--repetitions=1", "--start-time=00:04:30"])
+                self.assertIsNone(error, text)
+                output = root / "output"
+                summary = json.loads((output / "summary.json").read_text())
+                self.assertEqual(list(summary["summary"]), [case.name for case in bench.cases()[1:]])
+                self.assertTrue(all("bottleneck" not in row for row in summary["summary"].values()))
+                self.assertFalse((output / "decode.yaml").exists())
+                self.assertEqual(len(summary["runs"]), 6)
+                for run in summary["runs"]:
+                    self.assertTrue(run["valid"] and run["finish_requested"] > 0)
+                    self.assertIn("--benchmark-stitching-only", run["command"])
+                    self.assertIn("--start-time=00:04:30", run["command"])
+                    self.assertIn("--enable-sinks=FAKE", run["command"])
+                    self.assertGreater(run["fps_per_pair"], 0)
+                self.assertIn("Completed 6/6 runs", text)
+                for display in (text, (output / "REPORT.md").read_text()):
+                    self.assertIn("REPEAT (one GPU pair)", display)
+                    self.assertNotIn("Source/decode baseline", display)
+                    self.assertNotIn("% of source baseline", display)
+
+    def test_stitching_only_rejects_early_eos(self):
+        with tempfile.TemporaryDirectory() as directory:
+            environment, argv = self.suite(Path(directory))
+            environment["FIXTURE_EARLY_EOS"] = "1"
+            error, _ = self.run_suite(environment, argv + ["--stitching-only", "--seconds=2", "--repetitions=1"])
+            self.assertIn("stopped before the timed run finished", str(error))
+
+    def test_stitching_only_requires_one_repeated_pair_and_the_requested_seam(self):
+        log = ("HSTREAM_PIPELINE_MODE mode=stitching-calibration-only\nEnabled bins: \n"
+               "  hmstitcher\n  source0\n  source1\n  sink0\nHSTREAM_STITCHER class=CudaStitchPano cameras=2\n"
+               "hmstitcher: blend mode alpha\nApp run successful\n")
+        record = "HSTREAM_BATCH_REPEAT inputs=1 sources=2 outputs=42\n"
+        case = bench.Case("alpha")
+        bench.validate_log(log + record, case, stitching_only=True)
+        for bad in ("", record * 2, record.replace("inputs=1", "inputs=2"), record.replace("42", "1"),
+                    record.replace("sources=2", "sources=1")):
+            with self.assertRaisesRegex(ValueError, "one camera pair"):
+                bench.validate_log(log + bad, case, stitching_only=True)
+        with self.assertRaisesRegex(ValueError, "requested seam"):
+            bench.validate_log(log + record, bench.Case("laplacian"), stitching_only=True)
+        with self.assertRaisesRegex(ValueError, "Unexpected repeated input"):
+            bench.validate_log(log + record, case)
 
     def test_whole_suite_measures_every_case_on_the_private_copy(self):
         with tempfile.TemporaryDirectory() as directory:

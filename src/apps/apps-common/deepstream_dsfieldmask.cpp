@@ -31,6 +31,7 @@
 #include "hstream/src/apps/apps-common/deepstream_common.h"
 #include "hstream/src/apps/apps-common/deepstream_config.h"
 #include "hstream/src/apps/apps-common/deepstream_sinks.h"
+#include "hstream/src/gst-plugins/gst-batch-repeat/BatchRepeat.h"
 #include "hstream/src/libs/program/RotationControls.h"
 
 #include <glib-2.0/glib.h>
@@ -333,7 +334,20 @@ gboolean create_hmstitcher_bin(
 #endif
   }
   }
-  NVGSTDS_LINK_ELEMENT(bin->cap_filter, bin->elem_hmstitcher);
+  if (config->repeat_fps_n) {
+    GstElement* repeat =
+        hm::gst::CreateBatchRepeat("stitch_input_repeat", 2, config->repeat_fps_n, config->repeat_fps_d);
+    if (!repeat || !gst_bin_add(GST_BIN(bin->bin), repeat)) {
+      if (repeat)
+        gst_object_unref(repeat);
+      NVGSTDS_ERR_MSG_V("Failed to create the stitch input repeater");
+      goto done;
+    }
+    NVGSTDS_LINK_ELEMENT(bin->cap_filter, repeat);
+    NVGSTDS_LINK_ELEMENT(repeat, bin->elem_hmstitcher);
+  } else {
+    NVGSTDS_LINK_ELEMENT(bin->cap_filter, bin->elem_hmstitcher);
+  }
   NVGSTDS_BIN_ADD_GHOST_PAD(bin->bin, bin->queue, "sink");
   high_bit_depth_output = high_bit_depth && config->archive_stitched;
   g_object_set(G_OBJECT(bin->elem_hmstitcher), "high-bit-depth-output", high_bit_depth_output, NULL);

@@ -102,6 +102,19 @@ int main(int argc, char** argv) {
     }
   }
 
+  for (const std::vector<std::string>& arguments : std::vector<std::vector<std::string>>{
+           {"--benchmark-stitching-only"},
+           {"--benchmark-stitching-only", "-t", "5", "--render-realtime"},
+           {"--benchmark-stitching-only", "-t", "5", "--stitching-calibration-only"},
+           {"--benchmark-stitching-only", "-t", "5", "--encode-job"},
+           {"--benchmark-stitching-only", "-t", "5", "--benchmark-detection"},
+       }) {
+    const auto [code, text] = run_and_capture(argv[1], arguments);
+    if (code != 3 || text.find("benchmark needs a time limit") == std::string::npos) {
+      std::cerr << "FAIL: the stitching benchmark accepted an incompatible launch: " << arguments.back() << '\n';
+      return 1;
+    }
+  }
   // The detection benchmark is a bounded measurement of a saved calibration:
   // it is refused before any game is opened when a launch asks for more.
   const std::string benchmark_refusal = "The detection benchmark needs a time limit";
