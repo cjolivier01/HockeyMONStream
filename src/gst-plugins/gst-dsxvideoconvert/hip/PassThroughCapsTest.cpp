@@ -13,7 +13,8 @@
 //   and other memory;
 // - caps that are no one picture's are none: a list, a range, two structures, an output of two equal
 //   structures, any caps, no caps, and nothing at all;
-// - neither function takes a reference, and neither makes a call that GLib or GStreamer refuses.
+// - neither function takes a reference, neither leaves a copy of the caps behind, and neither makes a call
+//   that GLib or GStreamer refuses.
 // It needs no device and loads no plugin: GStreamer is started with a registry of the test's own and no
 // directory to look for plugins in.
 #include <gst/gst.h>
@@ -110,6 +111,43 @@ void Holds(const std::string& told, const std::string& input_text, const std::st
   }
   gst_clear_caps(&input);
   gst_clear_caps(&output);
+}
+
+// The comparison completes a copy of the input's caps. A value that counts its references tells whether
+// that copy is let go: a buffer in a field of both caps is held once more by every copy of either.
+void LetsItsCopyGo(const std::string& told, const std::string& input_text, const std::string& output_text, bool one) {
+  GstCaps* input = gst_caps_from_string(input_text.c_str());
+  GstCaps* output = gst_caps_from_string(output_text.c_str());
+  GstBuffer* counted = gst_buffer_new_allocate(nullptr, 4, nullptr);
+  Expect(input && output && counted, told + ", with a buffer in both caps: the caps are read from their text");
+  if (input && output && counted) {
+    gst_buffer_memset(counted, 0, 0, 4);
+    gst_caps_set_simple(input, "codec_data", GST_TYPE_BUFFER, counted, nullptr);
+    gst_caps_set_simple(output, "codec_data", GST_TYPE_BUFFER, counted, nullptr);
+    const int references = GST_MINI_OBJECT_REFCOUNT_VALUE(counted);
+    Expect(references == 3, told + ", with a buffer in both caps: each caps holds the buffer once");
+    Expect(
+        dsx_hip_same_picture(input, output) == one,
+        told + ", with a buffer in both caps: " + (one ? "one picture" : "a conversion"));
+    Expect(
+        GST_MINI_OBJECT_REFCOUNT_VALUE(counted) == references,
+        told + ": the comparison leaves no copy of the caps behind");
+    const GstCaps* as = dsx_hip_read_as(input, output);
+    Expect(as == input || as == output, told + ", with a buffer in both caps: read as one of the two");
+    Expect(
+        GST_MINI_OBJECT_REFCOUNT_VALUE(counted) == references,
+        told + ": the reading leaves no copy of the caps behind");
+    // That a copy left behind would be seen here.
+    GstCaps* copy = gst_caps_copy(input);
+    Expect(
+        GST_MINI_OBJECT_REFCOUNT_VALUE(counted) == references + 1,
+        told + ": a copy of the caps holds the buffer once more");
+    gst_caps_unref(copy);
+  }
+  gst_clear_caps(&input);
+  gst_clear_caps(&output);
+  if (counted)
+    gst_buffer_unref(counted);
 }
 
 // GStreamer with nothing of the host's: a registry file of the test's own, which is not there to be read,
@@ -283,6 +321,12 @@ int main() {
       With(kOutput, "format=(string)RGBA", "format=(string){ RGBA, RGB10A2_LE }"),
       With(kOutput, "format=(string)RGBA", "format=(string){ RGBA, RGB10A2_LE }"),
       Read::kEqual);
+
+  // No copy of the caps is left behind: where the two say one picture, where they do not, and where they are
+  // equal and none is made.
+  LetsItsCopyGo("caps without interlace-mode and block-linear", kPicture + kWhere, kOutput, true);
+  LetsItsCopyGo("another width", With(input, "width=(int)7680", "width=(int)3840"), kOutput, false);
+  LetsItsCopyGo("equal caps", kOutput, kOutput, true);
 
   // Nothing at all.
   {
