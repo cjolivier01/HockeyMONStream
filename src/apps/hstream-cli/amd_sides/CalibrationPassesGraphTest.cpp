@@ -17,8 +17,13 @@
 //   which is the one a graph that prepares a calibration has (CalibrationRecord.h, CalibrationPairs.h), is
 //   the pictures at the sink and the batches the stitcher took and did not hand on;
 // - at each pass's end: every batch the stitcher took is handed on, not handed on or still inside; every
-//   picture at the sink is a batch the stitcher handed on; and the graph stops at once.
-// What the stops in a pass are held to waits for the source that ends no stream before its first pair.
+//   picture at the sink is a batch the stitcher handed on; and the graph stops at once;
+// - a stop in a pass, as the application and the sources' side make one (the stitcher is told to let its
+//   work go, the source to finish, and the graph is taken down): in the pass that solves, once the stitcher
+//   has taken its pair and its worker is at work; and in the pass of the mask, where the source stands at
+//   the recording's end behind a pair that has not come out. The graph is down at once, no element says a
+//   failure, nothing of the game's calibration is published, and the same pass then completes on the same
+//   game.
 //
 // It needs HM_GAME_DIR and HSTREAM_AMD_TEST_GAME_ID for a game whose saved settings list the two cameras'
 // recordings and their synchronization, HSTREAM_AMD_TEST_START_SECONDS, Hugin's tools and the rink model;
@@ -37,6 +42,7 @@
 #include <fstream>
 #include <iostream>
 #include <memory>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -119,6 +125,9 @@ struct Completed {
   uint64_t pairs_out = 0;
   bool ended = false;
   double seconds = 0;
+  // The pass was stopped, and how long its graph then took to be down.
+  bool stopped = false;
+  double stop_seconds = 0;
 };
 
 // What the passes of one game share.
@@ -172,7 +181,9 @@ std::string Section(const Game& game, const Pass& pass) {
 }
 
 // One pass's graph: the element, the application's stitcher bin, the demux and a sink that discards.
-absl::StatusOr<Completed> RunPass(const Game& game, const Pass& pass) {
+// `stop_after`, where it is not negative: the pass is stopped that many seconds after the stitcher took its
+// first batch, as the application stops a graph that calibrates.
+absl::StatusOr<Completed> RunPass(const Game& game, const Pass& pass, double stop_after = -1) {
   const auto began = std::chrono::steady_clock::now();
   GstElement* pipeline = gst_pipeline_new(nullptr);
   GstElement* demux = gst_element_factory_make("hstreambatchdemux", "demuxer");
@@ -251,7 +262,17 @@ absl::StatusOr<Completed> RunPass(const Game& game, const Pass& pass) {
   absl::Status status = absl::DeadlineExceededError("The stitcher did not say that its calibration is complete");
   Completed completed;
   const auto deadline = began + std::chrono::seconds(240);
+  std::optional<std::chrono::steady_clock::time_point> taken_at;
   while (std::chrono::steady_clock::now() < deadline) {
+    if (stop_after >= 0) {
+      if (!taken_at && pairs->Taken() > 0)
+        taken_at = std::chrono::steady_clock::now();
+      if (taken_at && std::chrono::duration<double>(std::chrono::steady_clock::now() - *taken_at).count() >= stop_after) {
+        completed.stopped = true;
+        status = absl::OkStatus();
+        break;
+      }
+    }
     GstMessage* message =
         gst_bus_timed_pop_filtered(bus, 50 * GST_MSECOND, GstMessageType(GST_MESSAGE_ELEMENT | GST_MESSAGE_ERROR));
     if (!message)
@@ -302,14 +323,36 @@ absl::StatusOr<Completed> RunPass(const Game& game, const Pass& pass) {
   completed.pairs = VaStereoSourceElement::Pairs(element);
   completed.pairs_out = calibration::PairsOut(record, completed.pictures, pairs.get());
   completed.ended = end_at_sink.load();
-  // The pass is over: the source delivers nothing more, the stitcher lets go of what it holds, and the
-  // graph stops.
-  VaStereoSourceElement::Interrupt(element);
-  g_object_set(bin.elem_hmstitcher, "cancel-pending-work", TRUE, nullptr);
   const auto stopping = std::chrono::steady_clock::now();
+  if (completed.stopped) {
+    // A stop, in the application's order: the stitcher is told to let its work go (PipelineApp.cpp, where a
+    // stop finds a calibration unfinished), then the sources' side is asked to stop them, which finishes the
+    // element; no end is sent to a graph that calibrates, and the pipeline is taken down.
+    g_object_set(bin.elem_hmstitcher, "cancel-pending-work", TRUE, nullptr);
+    VaStereoSourceElement::Finish(element, 0);
+  } else {
+    // The pass is over: the source delivers nothing more, the stitcher lets go of what it holds, and the
+    // graph stops.
+    VaStereoSourceElement::Interrupt(element);
+    g_object_set(bin.elem_hmstitcher, "cancel-pending-work", TRUE, nullptr);
+  }
   gst_element_set_state(pipeline, GST_STATE_NULL);
   const double stopped = std::chrono::duration<double>(std::chrono::steady_clock::now() - stopping).count();
   Expect(stopped < 10, "the pass's graph stops at once: " + std::to_string(stopped) + " s");
+  completed.stop_seconds = stopped;
+  if (completed.stopped) {
+    // A stop is no failure: no element said one, before the stop or while the graph came down.
+    while (GstMessage* message = gst_bus_pop_filtered(bus, GST_MESSAGE_ERROR)) {
+      GError* error = nullptr;
+      gst_message_parse_error(message, &error, nullptr);
+      Expect(
+          false,
+          std::string("a stopped pass says no failure: ") + GST_OBJECT_NAME(GST_MESSAGE_SRC(message)) + ": " +
+              (error ? error->message : "an error"));
+      g_clear_error(&error);
+      gst_message_unref(message);
+    }
+  }
   completed.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
   pairs.reset();
   gst_object_unref(bus);
@@ -323,7 +366,8 @@ void Said(const std::string& what, const Completed& pass) {
   std::cout << "AMD_CALIBRATION_PASS " << what << " seconds=" << pass.seconds << " pairs=" << pass.pairs
             << " taken=" << pass.taken << " handed-on=" << pass.handed_on << " not-handed-on=" << pass.not_handed_on
             << " inside=" << pass.inside << " pictures=" << pass.pictures << " pairs-out=" << pass.pairs_out
-            << " end-at-sink=" << pass.ended << std::endl;
+            << " end-at-sink=" << pass.ended << " stopped=" << pass.stopped << " down-in=" << pass.stop_seconds
+            << std::endl;
   Expect(
       pass.taken == pass.handed_on + pass.not_handed_on + pass.inside,
       what + ": every batch the stitcher took is handed on, not handed on or inside");
@@ -474,6 +518,23 @@ void Run(const char* application, bool automatic_mask, unsigned frames) {
   alignment.mask_time = mask_time;
   alignment.position = alignment.seek = position;
   alignment.playback_start = playback_start;
+  // A stop in the solve, half a second after the stitcher took its pair: the worker is at work on it.
+  {
+    Pass stopped = alignment;
+    stopped.run_generation = "alignment-stopped";
+    const auto run = RunPass(game, stopped, 0.5);
+    Expect(run.ok() && run->stopped, name + ": the pass that solves is stopped: " + run.status().ToString());
+    if (run.ok()) {
+      Said(name + ", the pass that solves, stopped", *run);
+      Expect(run->pictures == 0 && !run->ended, name + ": a stopped solve hands the sink no picture and no end");
+    }
+    Expect(
+        !fs::exists(game_storage::StatePath(directory, "stitching_generation_id")),
+        name + ": a stopped solve publishes no generation");
+    Expect(
+        read_saved()["hstream_ui"]["stitching_calibration"]["status"].as<std::string>("") == "pending",
+        name + ": and leaves the calibration pending under its owner");
+  }
   const auto solved = RunPass(game, alignment);
   Expect(solved.ok(), name + ": the pass that solves completes: " + solved.status().ToString());
   if (!solved.ok())
@@ -513,6 +574,21 @@ void Run(const char* application, bool automatic_mask, unsigned frames) {
   mask.seek = std::min(mask.position, last_pair);
   mask.playback_start = playback_start;
   mask.expected_hugin_generation = solved->hugin_generation;
+  // A stop in the mask's pass, a second after the stitcher took the recording's last pair: the source has
+  // no further pair to read and stands at the recording's end behind the one it took, which is inside the
+  // stitcher while its worker makes the mask.
+  {
+    Pass stopped = mask;
+    stopped.run_generation = "mask-stopped";
+    const auto run = RunPass(game, stopped, 1.0);
+    Expect(run.ok() && run->stopped, name + ": the pass that makes the mask is stopped: " + run.status().ToString());
+    if (run.ok()) {
+      Said(name + ", the pass that makes the mask, stopped", *run);
+      Expect(run->pairs == 1, name + ": the source had taken the recording's last pair and stood at its end");
+      Expect(run->pictures == 0 && !run->ended, name + ": a stopped mask hands the sink no picture and no end");
+    }
+    Expect(!read_saved()["rink"]["mask_frame"].IsDefined(), name + ": a stopped mask publishes no mask");
+  }
   const auto masked = RunPass(game, mask);
   Expect(masked.ok(), name + ": the pass that makes the mask completes: " + masked.status().ToString());
   if (!masked.ok())

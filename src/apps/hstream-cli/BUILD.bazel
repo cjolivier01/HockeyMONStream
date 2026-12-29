@@ -3413,6 +3413,8 @@ cc_test(
 # one. A pass that solves from one pair, a pass that makes the mask of the recording's last pair, where the
 # source stands at the recording's end while the mask is made, and a pass that solves from three pairs and
 # makes a first-frame mask, where the stitcher takes pairs it does not hand on; two games in one process.
+# Each pass is first stopped as the application stops a graph that calibrates, with the stitcher's worker
+# at work, and then run on the same game.
 # It needs HM_GAME_DIR, HSTREAM_AMD_TEST_GAME_ID and HSTREAM_AMD_TEST_START_SECONDS, Hugin's tools and the
 # rink model, and reads the recordings through the private VA runtime, under whose launcher it is run with
 # LD_LIBRARY_PATH and GST_PLUGIN_PATH_1_0 handed on, as `make test-amd-video` runs its tests.
