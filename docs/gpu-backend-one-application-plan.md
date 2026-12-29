@@ -23160,10 +23160,10 @@ with its tests; three later commits change the unit's test alone
   `factory_table_launch_test`, `model_preparation_launch_test`), once a side
   on the device: four of four pass at master and at the branch.
 - *ROCm's test set* on `rocky`: 427 of 529 tests pass at the base, 428 of
-  530 at the unit's head before the merge and 429 of 531 at the merge
-  (`a9a17ba2e`); 102 are skipped at each. By test no status differs: the one
-  more is the unit's test, and then master's new one. The commit after the
-  merge changes one row of that test.
+  530 at the unit's head before the merge, and 429 of 531 at the merge and
+  at `3e471d47a`; 102 are skipped at each. By test no status differs: the
+  one more is the unit's test, and then master's new one. The unit's test
+  passes ten times there at `3e471d47a`.
 - *Single edits.* The shared tool's 38 of `ChapterLengths.h` and 26 by hand,
   of the header, of `ChapterLengths.cpp` and of the three lines of
   `PipelineApp.cpp`, listed with what each was expected to come to before
