@@ -291,21 +291,6 @@ std::optional<std::string> CalibrationOfALaterPart(
     bool writes_or_shows,
     bool managed = false);
 
-// Why a launch the start-up sees calibrate in the graph it asks for is not opened where the application
-// would keep that graph for the playback and Program's stages are in it; nothing where it is: the sources'
-// side's refusal of such a graph (CalibrationRecord.h, kKeptGraphNotPlayed), said here before the game is
-// claimed, with the game and why it calibrates. Whether the graph would be kept is the record's own rule
-// (calibration::RecordOf, which asks the application's): the launch is not paced and plays from the
-// recording's beginning, and its calibration's reference is that beginning. `paced` is the launch's pace
-// and `start_ns` where it plays from, as both programs read them; the reference is the line's where it
-// names one and the settings' else. A line of the panorama alone has no cropper, and is not refused.
-std::optional<std::string> KeptGraphNotPlayed(
-    const ProgramLaunch& launch,
-    const CalibratingLine& line,
-    const SeenCalibration& seen,
-    bool paced,
-    uint64_t start_ns);
-
 // Why a launch the start-up sees calibrate is not opened for a frame its calibration is made from, as the
 // words of a refusal; nothing where the frames are in the recording, and nothing where that cannot be known
 // before the game is claimed.

@@ -85,7 +85,7 @@ def main():
         count = [0]
 
         # What the stand-in reads of a role's answers; its records of a restart are its role's.
-        read = ("state", "stale", "pending_owner", "interrupted", "mask_only", "forced_owner", "kept", "completed")
+        read = ("state", "stale", "pending_owner", "interrupted", "mask_only", "forced_owner", "completed")
 
         def answers_of(role):
             return {key: module.ANSWERS[role][key] for key in read}
@@ -200,10 +200,9 @@ def main():
                 ("completed_other", "completed", True, ("the stages of a completion",)),
                 ("completion_masks", "completed", False, ("the launch replaced the mask",)),
                 ("restart_twice", "completed", True, ("the restart's records",)),
-                # A calibration in the graph that goes on playing: each program's own answer.
-                ("kept_other", "kept", False, ("the status",)),
-                ("kept_other", "kept", True, ("the status",)),
-                ("kept_writes", "kept", True, ("the game was written",)),
+                # A calibration in the graph that goes on playing is played by both programs.
+                ("kept_refused", "kept", False, ("the status",)),
+                ("kept_refused", "kept", True, ("the status",)),
                 # An archive or a preview on the line of a game that is calibrated in passes first.
                 ("archive_missing", "archive", False, ("the archives written",)),
                 ("archive_missing", "archive", True, ("the archives written",)),

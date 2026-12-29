@@ -432,18 +432,12 @@ void WhatTheBuilderRefuses(const fs::path& games, const Chapters& chapters) {
       "no stitcher",
       [](HmApp& app) { app.config.hmsticher_config.enable = FALSE; },
       unsupported("sources without a stitcher behind them"));
-  // A graph that calibrates and is kept for the playback (unit 30a): the application says at the sinks
-  // that it prepares a calibration, unpaced, and the launch plays from the recording's beginning, which is
-  // its calibration's reference too. With the cropper behind the stitcher it is not played yet, and is
-  // refused by name before anything is made; without the cropper, as for the panorama alone, and where the
-  // playback is paced, which makes the graph again, the sources are made.
+  // A graph that calibrates (unit 30a): the application says at the sinks that it prepares a calibration.
+  // Unpaced, with the launch playing from the recording's beginning, which is its calibration's reference
+  // too, the graph is kept for the playback; paced, it is made again. The sources are made for either, with
+  // the cropper behind the stitcher and without it, as for a graph that plays.
   {
-    using hm::application::amd::calibration::kKeptGraphNotPlayed;
     set_render_playback_realtime(FALSE, TRUE);
-    refused(
-        "a graph that calibrates and is kept, with the cropper in it",
-        [](HmApp& app) { app.config.hmplaycropper_config.enable = TRUE; },
-        unsupported(kKeptGraphNotPlayed));
     // What a graph's sources leave for the sides the application asks next: which record the graph has, and
     // whether a picture at its sinks is said, which it is not in a graph that prepares a calibration and is
     // retired for it. `starts` is where the launch plays from, as the application writes it for the stitcher
@@ -471,6 +465,7 @@ void WhatTheBuilderRefuses(const fs::path& games, const Chapters& chapters) {
       application.stage_contexts[0].clear();
     };
     const char* const kStart = "calibration-playback-start-ns";
+    made("a graph that calibrates and is kept, with the cropper in it", true, Record::kKept);
     made("a graph that calibrates and is kept, without the cropper", false, Record::kKept);
     made("the same with the launch's start written as nought", false, Record::kKept, {{kStart, "0"}});
     made("the same from a nanosecond into the recording: made again", false, Record::kPrepares, {{kStart, "1"}});
@@ -3110,23 +3105,19 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
     // The mask's frame time (unit 30a): another than the saved mask's makes the mask again, in passes of
     // their own where it is a time; the mask's own, named, makes nothing. A mask of the first frame is made
     // in the launch's own graph: made again where the launch is paced or plays from elsewhere than the
-    // recording's beginning, and kept where it plays from there unpaced, which is not played yet.
+    // recording's beginning, and kept where it plays from there unpaced.
     opened(program_with("--options=stitching.rink_mask_frame_time=-2"), "Program at another frame time of the mask");
     opened(program_with("--options=stitching.rink_mask_frame_time=-1"), "Program that names the mask's own frame time");
     const std::string first_frame = "--options=stitching.rink_mask_frame_time=auto";
     const std::string other_time = "the saved rink mask is of another frame time";
-    const std::string kept =
-        "calibrating in the graph that goes on playing: the cropper's converter does not yet take the caps the "
-        "stitcher announces a second time (saved would be calibrated in the launch's own graph, which is kept "
-        "where the launch plays unpaced from the recording's beginning: ";
-    refused_for(program_with(first_frame), kept + other_time + ")", "Program with a mask of the first frame");
+    opened(program_with(first_frame), "Program with a mask of the first frame: the graph is kept");
     {
       std::vector<std::string> later = program_with(first_frame);
       later.push_back("--start-time=1");
       opened(later, "the same from a second into the recording: the graph is made again");
       std::vector<std::string> from_start = program_with(first_frame);
       from_start.push_back("--start-time=0");
-      refused_for(from_start, kept + other_time + ")", "the same with the beginning named");
+      opened(from_start, "the same with the beginning named");
       // A reference the game does not have is a solve, which retires the corners the game saved: the
       // launch switches its board off.
       std::vector<std::string> referenced = program_with(first_frame);

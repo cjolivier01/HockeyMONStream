@@ -53,11 +53,6 @@ CASES = ["fresh", "pending", "stale", "missing_file", "mask_only", "retimed", "s
 SOLVE = ["input", "orientation", "features", "matching", "optimizer", "projection", "canvas"]
 MASK = "rink-mask"
 
-# The one application's refusal of a graph that calibrates and goes on playing with Program's stages in it
-# (amd_sides/CalibrationRecord.h, kKeptGraphNotPlayed).
-KEPT_NOT_PLAYED = ("calibrating in the graph that goes on playing: the cropper's converter does not yet take the "
-                   "caps the stitcher announces a second time")
-
 # What each program says where the answer is the launcher's own.
 #   state          when a calibration is saved with a state of its own (`hstream_ui.stitching_calibration`:
 #                  status, owner, the mask's status): `always` for the launcher, which reserves an owner for
@@ -78,9 +73,6 @@ KEPT_NOT_PLAYED = ("calibrating in the graph that goes on playing: the cropper's
 #                  (`plays`). With the file gone, as a desktop that marked the game leaves it, both make it.
 #   forced_owner   the owner after `--force-reconfigure`: a new one for the launcher (`new`); the application
 #                  stages none for a game that had none (`none`)
-#   kept           a first-frame mask from the recording's beginning: the launcher makes it in passes and
-#                  plays (`plays`); the application calibrates in the graph it then keeps, which is not played
-#                  yet with Program's stages in it: refused before the game is claimed
 #   completed      the stages a launch says, each with its last status, where a desktop asks for the
 #                  completion of a calibration that is complete already: none for the launcher; the
 #                  application's stitcher finds the mask and says that stage complete, with no start
@@ -94,11 +86,11 @@ ANSWERS = {
                      pending_owner="kept",
                      restart=[("calibration", "complete"), ("playback-restart", "started"),
                               ("playback-restart", "complete")],
-                     interrupted=128 + signal.SIGINT, mask_only="masks", forced_owner="new", kept=("plays",),
+                     interrupted=128 + signal.SIGINT, mask_only="masks", forced_owner="new",
                      completed={}, restart_edit=check_db_restart_edit),
     "one": dict(state="owned", stale=("calibrates",), pending_owner="kept",
                 restart=[("calibration", "complete"), ("playback-restart", "complete")],
-                interrupted=1, mask_only="plays", forced_owner="none", kept=("refuses", 78, KEPT_NOT_PLAYED),
+                interrupted=1, mask_only="plays", forced_owner="none",
                 completed={MASK: "complete"}, restart_edit=None),
 }
 
@@ -546,22 +538,13 @@ def restart(case):
 
 def kept(case):
     """That pass where the launch begins at the recording's start and its reference is the start: the
-    application keeps the graph that calibrated and plays on it."""
+    launcher makes it in passes and plays; the application keeps the graph that calibrated and plays on it,
+    and says its pairs from the stitcher's first output on."""
     run = case.launch(case.line("--options=stitching.rink_mask_frame_time=auto", start="0"))
-    answer = case.context.answers["kept"]
-    if answer[0] == "refuses":
-        # Not played yet with Program's stages in it: refused by name before the game is claimed, and the
-        # game is as it was, the two cameras and nothing else.
-        text = text_of(run)
-        case.ended(run, answer[1], "a first-frame mask at the start")
-        assert answer[2] in text, (case.name, "the refusal's words", text[-3000:])
-        assert "HSTREAM_CALIBRATION stage=" not in text and "HSTREAM_AMD_FRAME " not in text, (case.name, "a record")
-        assert not case.state.exists(), (case.name, "the game was written", sorted(case.state.rglob("*"))[:10])
-        return dict(frames=0, answer=answer[0])
     case.ended_well(run, "a first-frame mask at the start")
     frames = case.played(run, "a first-frame mask at the start")
     case.solved(run, "a first-frame mask at the start")
-    return dict(frames=frames, answer=answer[0])
+    return dict(frames=frames)
 
 
 def restart_edit(case):

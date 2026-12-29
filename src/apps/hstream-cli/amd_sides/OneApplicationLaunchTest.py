@@ -913,15 +913,10 @@ def main():
                         program_game(program_settings("rink_mask_status: complete", f"rink_mask_status: {state}")))
     program_refused(["--options=stitching.rink_mask_frame_time=-2"], selector, "Program with a mask of another time",
                     program)
-    # A mask of the first frame is made in the launch's own graph. The application keeps that graph for the
-    # playback where the launch plays unpaced from the recording's beginning, and with Program's stages in it
-    # such a graph is not played yet: refused by name before the game is claimed. From elsewhere the graph is
-    # made again, and the launch would go on to the selector.
-    kept = ("calibrating in the graph that goes on playing: the cropper's converter does not yet take the caps the "
-            "stitcher announces a second time (game would be calibrated in the launch's own graph, which is kept "
-            "where the launch plays unpaced from the recording's beginning: {})")
-    program_refused(["--options=stitching.rink_mask_frame_time=auto"],
-                    kept.format("the saved rink mask is of another frame time"),
+    # A mask of the first frame is made in the launch's own graph, which the application keeps for the
+    # playback where the launch plays unpaced from the recording's beginning and makes again from elsewhere:
+    # either launch would go on to the selector.
+    program_refused(["--options=stitching.rink_mask_frame_time=auto"], selector,
                     "Program with a mask of the first frame, from the recording's beginning", program)
     program_refused(["--options=stitching.rink_mask_frame_time=auto", "--start-time=1"], selector,
                     "the same from a second into the recording", program)
@@ -1105,10 +1100,6 @@ def main():
                     "calibrated in the launch's own graph (a completion the environment asks for "
                     "(HSTREAM_CALIBRATION_PENDING))")
     program_refused([], in_its_graph, "a preview of a calibration left pending", switched_off, line=preview,
-                    HSTREAM_CALIBRATION_PENDING="1")
-    # Into the sink that discards from the recording's beginning that graph is kept, which is not played yet.
-    program_refused([], kept.format("a completion the environment asks for (HSTREAM_CALIBRATION_PENDING)"),
-                    "a calibration left pending, from the recording's beginning", switched_off,
                     HSTREAM_CALIBRATION_PENDING="1")
     refused_at_the_start(PROGRAM, game=switched_off, HSTREAM_CALIBRATION_PENDING="2")
 

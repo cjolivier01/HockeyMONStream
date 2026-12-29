@@ -621,37 +621,6 @@ std::optional<std::string> CalibrationOfALaterPart(
   return std::nullopt;
 }
 
-std::optional<std::string> KeptGraphNotPlayed(
-    const ProgramLaunch& launch,
-    const CalibratingLine& line,
-    const SeenCalibration& seen,
-    bool paced,
-    uint64_t start_ns) {
-  if (line.calibration_only || !seen.in_its_own_graph)
-    return std::nullopt;
-  try {
-    calibration::Graph graph;
-    graph.paced = paced;
-    graph.preparing = true;
-    graph.start_ns = start_ns;
-    if (line.reference) {
-      graph.reference_ns = hm::stitch_frame_time_to_nanoseconds(*line.reference);
-    } else {
-      const auto reference = calibration::ReferenceTime(launch.configuration.values);
-      if (!reference.ok())
-        return "a launch whose settings do not resolve: " + std::string(reference.status().message());
-      graph.reference_ns = *reference;
-    }
-    if (calibration::RecordOf(graph) != calibration::Record::kKept)
-      return std::nullopt;
-  } catch (const std::exception& error) {
-    return "a launch whose settings do not resolve: " + std::string(error.what());
-  }
-  return std::string(calibration::kKeptGraphNotPlayed) + " (" + launch.game.filename().string() +
-      " would be calibrated in the launch's own graph, which is kept where the launch plays unpaced from the " +
-      "recording's beginning: " + seen.why + ")";
-}
-
 std::optional<std::string> CalibrationFrameOutsideRecording(
     const ProgramLaunch& launch,
     const CalibratingLine& line,

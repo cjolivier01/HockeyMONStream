@@ -123,11 +123,11 @@
 //    tools and for one number of frame pairs that both programs read alike, a calibration for the two
 //    variables a desktop sets. And what of a calibration is not played yet is refused by name: a view edit
 //    that is pending and saved maps of another canvas; an archive or a preview on a launch that calibrates
-//    in the graph it asks for; a scoreboard whose saved corners a new alignment retires; and a calibration
-//    in the graph that goes on playing with Program's stages in it (CalibrationRecord.h,
-//    kKeptGraphNotPlayed). What the start-up cannot know stays behind the claim, where a failure leaves the
-//    game pending for the next launch to calibrate: a game only the configurator finds stale that meets one
-//    of those refusals in a side; the places of the reference frame and of the mask's frame in the
+//    in the graph it asks for; a managed run and a recording's replay on a launch that calibrates; and a
+//    scoreboard whose saved corners a new alignment retires. What the start-up cannot know stays behind the
+//    claim, where a failure leaves the game pending for the next launch to calibrate: a game only the
+//    configurator finds stale that meets one of those refusals in a side; the places of the reference frame
+//    and of the mask's frame in the
 //    recording of a new game, of a forced calibration and of other source starts, whose cameras are found
 //    or synchronized only then (a saved game's are asked: CalibrationFrameOutsideRecording); a tool that
 //    is there and fails, and `nona` and `enblend` where the in-process
@@ -764,17 +764,6 @@ std::optional<std::string> Playback(
   if (const auto later = hm::application::amd::CalibrationOfALaterPart(
           *resolved, line, *seen, renders || archives, manifest && *manifest))
     return *later;
-  // A graph that calibrates and is kept for the playback, with Program's stages in it, is not played yet:
-  // refused here where the start-up sees the launch calibrate in the graph it asks for. The start is the
-  // line's, else the settings', as the launcher takes it.
-  if (seen->in_its_own_graph && !launch.calibration_only) {
-    const auto start = hm::program::ResolveProgramPlaybackStart(resolved->configuration);
-    if (!start.ok())
-      return "a Program launch whose settings do not resolve: " + std::string(start.status().message());
-    if (const auto kept = hm::application::amd::KeptGraphNotPlayed(
-            *resolved, line, *seen, launch.realtime, launch.start.value_or(*start)))
-      return *kept;
-  }
   if (!launch.calibration_only) {
     // What is refused of a Program launch whatever the state of its calibration. The two forms of a
     // scoreboard that a line into archives plays are played into archives alone: with a preview beside

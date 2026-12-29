@@ -491,11 +491,6 @@ absl::Status MakeSources(guint count, NvDsSourceConfig* configs, NvDsSrcParentBi
       return resolved.status();
     kind = *resolved;
   }
-  // A graph that calibrates and is kept, with the cropper in it, is not played yet (CalibrationRecord.h).
-  // The start-up refuses its launch before the game is claimed where it sees it; this is the one it could
-  // not see, a game the configurator alone found stale.
-  if (kind == Record::kKept && context->config.hmplaycropper_config.enable)
-    return Unsupported(kFunction, hm::application::amd::calibration::kKeptGraphNotPlayed);
   // The cameras stay open until every pair has come out at the sinks (RunRecord.h), and that wait is
   // measured on the bin's own clock, which stands while the application says nothing can come out. In a
   // graph that prepares a calibration a pair has also come out where the stitcher took it and will not

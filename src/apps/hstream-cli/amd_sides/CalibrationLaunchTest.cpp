@@ -203,15 +203,6 @@ std::optional<std::string> CalibrationOfALaterPart(
     return amd::CalibrationOfALaterPart(launch, line, seen, writes_or_shows, managed);
   });
 }
-std::optional<std::string> KeptGraphNotPlayed(
-    const amd::ProgramLaunch& launch,
-    const amd::CalibratingLine& line,
-    const amd::SeenCalibration& seen,
-    bool paced,
-    uint64_t start_ns) {
-  return OfALaunch(
-      launch, "KeptGraphNotPlayed", [&] { return amd::KeptGraphNotPlayed(launch, line, seen, paced, start_ns); });
-}
 std::optional<std::string> FrameCountReadTwoWays(const amd::ProgramLaunch& launch) {
   return OfALaunch(launch, "FrameCountReadTwoWays", [&] { return amd::FrameCountReadTwoWays(launch); });
 }
@@ -1640,57 +1631,6 @@ void TheSight(const fs::path& settings, const fs::path& state, const fs::path& h
     Expect(
         said && said->rfind("a launch the AMD launcher refuses: Program startup configuration: ", 0) == 0,
         "a saved stage that is a list: " + Said(said));
-  }
-
-  // A graph that calibrates and is kept for the playback, with Program's stages in it.
-  const auto kept = [&](const std::vector<std::string>& options,
-                        const amd::CalibratingLine& line,
-                        bool paced,
-                        uint64_t start_ns) -> std::string {
-    const auto launch = amd::ResolveProgramLaunch(Launch("game", options));
-    if (!launch.ok())
-      return "unresolved: " + launch.status().ToString();
-    const auto seen = asking::SeeCalibration(*launch, line, false);
-    if (!seen.ok())
-      return "unseen: " + std::string(seen.status().message());
-    return Said(asking::KeptGraphNotPlayed(*launch, line, *seen, paced, start_ns));
-  };
-  const std::string not_played =
-      "calibrating in the graph that goes on playing: the cropper's converter does not yet take the caps the "
-      "stitcher announces a second time (game would be calibrated in the launch's own graph, which is kept where "
-      "the launch plays unpaced from the recording's beginning: " +
-      other_time + ")";
-  Expect(
-      not_played.rfind(amd::calibration::kKeptGraphNotPlayed, 0) == 0,
-      "the start-up's words begin with the sources' side's");
-  row(kept({first_frame}, Program(), false, 0), not_played, "a mask of the first frame, from the beginning, unpaced");
-  row(kept({first_frame}, Program(), false, 1), "nothing", "the same from a nanosecond later: the graph is made again");
-  row(kept({first_frame}, Program(), true, 0), "nothing", "the same paced: the graph is made again");
-  row(kept({first_frame}, named(Program(), "00:00:00"), false, 0), not_played, "with the beginning named as reference");
-  row(kept({first_frame}, named(Program(), "00:00:05"), false, 0), "nothing", "with another reference: made again");
-  row(kept({}, Program(), false, 0), "nothing", "a launch that calibrates nothing");
-  row(kept({"stitching.rink_mask_frame_time=-2"}, Program(), false, 0),
-      "nothing",
-      "a mask of a selected time: in passes");
-  row(kept({first_frame}, Panorama(true), false, 0),
-      "nothing",
-      "the panorama with its mask: no cropper stands behind it");
-  {
-    // A reference that is not the beginning: the graph is made again, from the line or from the settings.
-    YAML::Node timed = YAML::Clone(saved);
-    timed["stitching"]["stitch_frame_time"] = "00:00:05";
-    write(timed);
-    row(kept({first_frame}, Program(), false, 0), "nothing", "a reference the game saved that is not the beginning");
-    write(saved);
-    const auto launch = amd::ResolveProgramLaunch(Launch("game", {first_frame}));
-    amd::SeenCalibration own;
-    own.masks = own.in_its_own_graph = true;
-    own.why = "why";
-    Expect(
-        launch.ok() && !asking::KeptGraphNotPlayed(*launch, named(Program(), "00:00:05"), own, false, 0) &&
-            !asking::KeptGraphNotPlayed(*launch, named(Program(), "-00:00:05"), own, false, 0) &&
-            asking::KeptGraphNotPlayed(*launch, named(Program(), "00:00:00.000"), own, false, 0).has_value(),
-        "a reference the line names decides: any but the beginning makes the graph again");
   }
 
   // The number of frame pairs a solve takes, as each program reads it.

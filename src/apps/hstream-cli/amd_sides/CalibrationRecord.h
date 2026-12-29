@@ -69,19 +69,6 @@ struct Graph {
 // Which record a graph has.
 Record RecordOf(const Graph& graph);
 
-// A graph that calibrates and goes on playing (kKept) is not played yet where Program's stages stand
-// behind its stitcher. Once its canvas is known the stitcher announces its caps again; the play tracker
-// then hands the cropper's converter caps without two fields that converter's own output caps have; the
-// HIP converter takes that pass-through for a conversion and refuses it, and from then on the cropper's
-// queue turns every picture down without a word (the graph's own behaviour, on NVIDIA as here: the run
-// stands until the application's watchdog ends it). Refused by this name instead: by the start-up before
-// the game is claimed, where it sees the launch calibrate in the graph it asks for
-// (CalibrationLaunch.h, KeptGraphNotPlayed), and by the sources' side for a game the configurator alone
-// finds stale. It goes when the converter takes those caps.
-inline constexpr char kKeptGraphNotPlayed[] =
-    "calibrating in the graph that goes on playing: the cropper's converter does not yet take the caps the "
-    "stitcher announces a second time";
-
 // Whether a picture at the graph's sinks is said, and whether the graph's end is.
 constexpr bool SaysPictures(Record record) {
   return record != Record::kPrepares;

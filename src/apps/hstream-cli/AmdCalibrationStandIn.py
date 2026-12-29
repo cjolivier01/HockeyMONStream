@@ -10,9 +10,8 @@ cases' own test (AmdCalibrationCaseTest.py) holds each case to refusing the faul
 
 The two roles differ as the cases' table says (AmdCalibrationCases.ANSWERS). The launcher goes by a game's
 saved state and reserves an owner for every calibration. The application goes by a game's files, saves a
-state only under an owner the game or its line has, refuses an owner that is not the saved one's and a
-calibration in the graph that goes on playing before it takes the game, and ends an interrupted calibration
-with a status of its own.
+state only under an owner the game or its line has, refuses an owner that is not the saved one's before it
+takes the game, and ends an interrupted calibration with a status of its own.
 
 CALIBRATION_STAND_IN is JSON: `application` (true: the one application's role), `fault` (a name or null),
 `pace` (seconds between two records), `answers` (the role's row of the cases' table).
@@ -272,15 +271,11 @@ class Launch:
                 what = "mask"
             else:
                 what = "play"
-        # A calibration in the graph that goes on playing.
-        answer = self.answers["kept"]
-        refuses = (answer[0] == "refuses") != (self.fault == "kept_other")
-        if what != "play" and self.kept_graph() and refuses:
-            if self.fault == "kept_writes":
-                self.state.mkdir(parents=True, exist_ok=True)
-            words = answer[2] if answer[0] == "refuses" else "calibrating in the graph that goes on playing"
-            return "refuse", (78, "The AMD application does not yet support %s (%s would be calibrated in the "
-                                  "launch's own graph) (hm::application::StartUp)" % (words, self.game.name))
+        # A calibration in the graph that goes on playing is played; the fault refuses it.
+        if what != "play" and self.kept_graph() and self.fault == "kept_refused":
+            return "refuse", (78, "The AMD application does not yet support calibrating in the graph that goes "
+                                  "on playing (%s would be calibrated in the launch's own graph) "
+                                  "(hm::application::StartUp)" % self.game.name)
         return what, owner
 
     def restart(self, saved, before):
