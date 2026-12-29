@@ -617,14 +617,15 @@ RgbCrop Spelled(int t0, int t1, int t2, uint8_t high, uint8_t low) {
   return picture;
 }
 
-// What the stand-in answers for a picture, and what the decode makes of that: 16 times the scaled bytes of
-// the first 95 columns of the top row of what the reader's resize gives.
-NumberRead Expected(const RgbCrop& picture) {
+// What a stand-in answers for a picture, and what the decode makes of that: 16 times the scaled bytes of
+// the first 95 columns of one row of what the reader's resize gives, the top row unless another is named.
+NumberRead Expected(const RgbCrop& picture, int row = 0) {
   const RgbCrop resized = ResizeForReader(picture.view());
   std::vector<float> logits(3 * 95);
   for (int position = 0; position < 3; ++position) {
     for (int token = 0; token < 95; ++token) {
-      const float scaled = static_cast<float>(resized.rgb[static_cast<size_t>(token) * 3 + position]) / 127.5F - 1.0F;
+      const size_t at = (static_cast<size_t>(row) * kReaderWidth + token) * 3 + position;
+      const float scaled = static_cast<float>(resized.rgb[at]) / 127.5F - 1.0F;
       logits[static_cast<size_t>(position) * 95 + token] = kStandInGain * scaled;
     }
   }
@@ -746,6 +747,24 @@ void Session() {
   }
   Check(other_order > 0, "the older order would have given other reads for some of them");
 
+  // The rows under the top one reach the model as well: a graph that answers from the bottom row.
+  auto bottom = OpenNumberReader({1, 8}, {}, Named(WriteStandIn("bottom_row", scratch / "graphs" / "bottom_row.onnx")));
+  Check(bottom.ok(), "a graph that answers from the bottom row opens: " + bottom.status().ToString());
+  if (bottom.ok()) {
+    std::vector<RgbCrop> both = sized;
+    both.insert(both.end(), pictures.begin(), pictures.end());
+    const auto read_bottom = bottom->reader->Read(both);
+    Check(read_bottom.ok() && read_bottom->size() == both.size(), "and reads");
+    int other_row = 0;
+    for (size_t index = 0; read_bottom.ok() && index < read_bottom->size(); ++index) {
+      Check(
+          SameRead((*read_bottom)[index], Expected(both[index], kReaderHeight - 1)),
+          "bottom row of picture " + std::to_string(index));
+      other_row += !SameRead((*read_bottom)[index], Expected(both[index])) ? 1 : 0;
+    }
+    Check(other_row > 0, "the bottom row says something else than the top one");
+  }
+
   // A picture the reader cannot take is the caller's fault, said with its place, and nothing is read.
   std::vector<RgbCrop> flawed = pictures;
   flawed[13].rgb.pop_back();
@@ -757,6 +776,12 @@ void Session() {
   flawed[13].rgb.push_back(0);
   flawed[13].rgb.push_back(0);
   Check(absl::IsInvalidArgument(reader.Read(flawed).status()), "a picture with a byte too many is refused");
+  flawed = pictures;
+  flawed[0].rgb.pop_back();
+  Check(absl::IsInvalidArgument(reader.Read(flawed).status()), "also when it is the first picture");
+  flawed = pictures;
+  flawed.back().rgb.pop_back();
+  Check(absl::IsInvalidArgument(reader.Read(flawed).status()), "and when it is the last");
   flawed = pictures;
   flawed[2] = Picture(0, 5, {});
   Check(absl::IsInvalidArgument(reader.Read(flawed).status()), "a picture without width is refused");

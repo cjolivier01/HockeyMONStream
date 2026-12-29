@@ -628,18 +628,18 @@ def _float_value(name, dims):
     return _text(1, name) + _bytes(2, _bytes(1, _number(1, 1) + _bytes(2, shape)))
 
 
-def stand_in_model(input_name="image", output_name="logits", tokens=TOKENS, answers=None):
-    """A graph with the recogniser's tensors and three nodes: the first `tokens` values of each plane's top
-    row, times 16. So a picture says by its top row what the answer is: the red plane is position 0, the
-    green position 1, the blue position 2, and a column is a token.
+def stand_in_model(input_name="image", output_name="logits", tokens=TOKENS, answers=None, row=0):
+    """A graph with the recogniser's tensors and three nodes: the first `tokens` values of one row of each
+    plane, times 16. So a picture says by that row what the answer is: the red plane is position 0, the green
+    position 1, the blue position 2, and a column is a token. The row is the top one unless `row` names another.
 
-        image float32 [batch, 3, 32, 128]  ->  Slice rows 0..1, columns 0..tokens  ->  Squeeze the row
+        image float32 [batch, 3, 32, 128]  ->  Slice the row, columns 0..tokens  ->  Squeeze the row
                                             ->  Mul by 16  ->  logits float32 [batch, 3, tokens]
 
     With `answers` the graph answers for the first that many pictures only, however many it is given.
     """
     int64s = lambda *values: struct.pack(f"<{len(values)}q", *values)  # noqa: E731
-    starts, ends, axes = [0, 0], [1, tokens], [2, 3]
+    starts, ends, axes = [row, 0], [row + 1, tokens], [2, 3]
     if answers is not None:
         starts, ends, axes = [0] + starts, [answers] + ends, [0] + axes
     graph = b"".join([
@@ -667,6 +667,7 @@ STAND_INS = [
     ("other_input_name", {"input_name": "picture"}, "the input under another name"),
     ("fewer_tokens", {"tokens": TOKENS - 1}, "94 tokens a position"),
     ("one_answer", {"answers": 1}, "an answer for the first picture of a batch and for no other"),
+    ("bottom_row", {"row": OUT_H - 1}, "the recogniser's tensors, read from each plane's bottom row"),
 ]
 
 
@@ -674,7 +675,7 @@ def stand_in_table():
     """The stand-in graphs as a table of bytes."""
     lines = [
         f"// Made by {GENERATOR}: do not edit. ONNX graphs of three nodes that stand in for the reader's",
-        "// model in a test: the first values of each plane's top row, times 16.",
+        "// model in a test: the first values of one row of each plane, the top one or the bottom one, times 16.",
         "// SHIFT_READER_STAND_IN(name, sha256, size, bytes)",
         "//   name says how the graph's tensors differ from the recogniser's, sha256 and size are the file's,",
         "//   bytes is the file as string literals in octal.",

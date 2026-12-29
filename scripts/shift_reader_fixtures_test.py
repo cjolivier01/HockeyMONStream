@@ -76,7 +76,8 @@ class StandInTable(unittest.TestCase):
         self.assertNotIn(b"image", fixtures.stand_in_model(input_name="picture"))
         self.assertNotEqual(reader, fixtures.stand_in_model(tokens=fixtures.TOKENS - 1))
         self.assertNotEqual(reader, fixtures.stand_in_model(answers=1))
-        self.assertEqual(len(fixtures.STAND_INS), 5)
+        self.assertNotEqual(reader, fixtures.stand_in_model(row=31))
+        self.assertEqual(len(fixtures.STAND_INS), 6)
         self.assertEqual(len({fixtures.stand_in_model(**changes) for _, changes, _ in fixtures.STAND_INS}),
                          len(fixtures.STAND_INS))
 
