@@ -86,6 +86,14 @@ void Times() {
         "1:2:3", "1:23:4", "12:345", "0x10", "1_0",  "1\n",   "\t1",     "１"})
     expect(!ParseTime(text), "What is no time must not read as one: [" + text + "]");
   expect(!ParseTime(std::string("1\0", 2)) && !ParseTime(std::string("\0001", 2)), "A NUL is no part of a time");
+  // A time is the text it is given and nothing behind it: a piece of a longer text ends where the piece ends.
+  const std::string_view longer = "12345:30.567";
+  expect(
+      ParseTime(longer.substr(0, 2)) == 12000 && ParseTime(longer.substr(0, 5)) == 12345000 &&
+          ParseTime(longer.substr(0, 8)) == 740730000 && ParseTime(longer.substr(6, 2)) == 30000 &&
+          ParseTime(longer.substr(6, 4)) == 30500 && ParseTime(longer.substr(6, 5)) == 30560 &&
+          ParseTime(longer.substr(4, 1)) == 5000 && !ParseTime(longer.substr(0, 6)) && !ParseTime(longer.substr(0, 9)),
+      "A piece of a longer text is read to its own end");
 
   for (const auto& [milliseconds, text] : std::vector<std::pair<int64_t, std::string>>{
            {0, "00:00:00.000"},

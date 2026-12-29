@@ -966,6 +966,11 @@ def import_a_document(games):
     assert summary["unnamed"] == [{"side": "home", "stretches": 1, "length_ms": 19000},
                                   {"side": "away", "stretches": 1, "length_ms": 30000},
                                   {"stretches": 1, "length_ms": 60000}], summary["unnamed"]
+    assert {key: value for key, value in summary.items() if key not in ("players", "unnamed")} == {
+        "schema": "hstream-shifts-summary-v1", "list": "imported-detected", "game_id": "game-a",
+        "created_utc": document["created_utc"], "source": "imported", "bounds": "stay", "warnings": []}, summary
+    assert list(summary) == ["schema", "list", "game_id", "created_utc", "source", "bounds", "players", "unnamed",
+                             "warnings"], list(summary)
 
     # The other way round the same players are the other side's; and the clock the document declares has to be
     # the clock the command states.
@@ -1019,6 +1024,10 @@ def lists(games):
         DONE, "imported-a"), listed("--shifts", "imported-b")
     assert listed("--shifts", "imported-c") == (MISSING, "hstream-shifts list: the game has no list imported-c\n")
     assert listed("--run", "3") == (MISSING, "hstream-shifts list: the game has no list of run 3\n"), listed("--run", "3")
+    assert listed("--run", "123456789012345678") == (
+        MISSING, "hstream-shifts list: the game has no list of run 123456789012345678\n"), listed("--run", "1" * 18)
+    assert listed("--run", "0") == (MISSING, "hstream-shifts list: the game has no list of run 0\n")
+    assert listed("--run", "9") == (MISSING, "hstream-shifts list: the game has no list of run 9\n")
     assert listed("--shifts", "../../notes") == (
         REFUSED, "hstream-shifts list: a list is named imported-NAME, or shifts with its run's label and number, such "
         "as shifts-3; what was given is neither\n"), listed("--shifts", "../../notes")
@@ -1042,7 +1051,9 @@ def lists(games):
         "  07  1 shift, on ice 00:01:00.000\n"
         "read often and on no roster: 23 (away), 4\n"
         "warning: key frames once a second: fewer looks than the reader was measured with\n"), result.stdout
-    assert json.loads(games.run("list", game, "--json").stdout)["warnings"] == detected["warnings"]
+    summary = json.loads(games.run("list", game, "--json").stdout)
+    assert summary["warnings"] == detected["warnings"] and summary["source"] == "detected" and (
+        summary["list"] == "shifts-3"), summary
     assert listed("--run", "3") == (DONE, "shifts-3") and listed("--run=3") == (DONE, "shifts-3")
     assert listed("--shifts", "shifts-3") == (DONE, "shifts-3") and listed("--shifts", "imported-a") == (DONE, "imported-a")
 
@@ -1070,6 +1081,9 @@ def lists(games):
                             ((game, "--run", "three"), "--run is a run's number"),
                             ((game, "--run", "-3"), "--run is a run's number"),
                             ((game, "--run", ""), "--run is a run's number"),
+                            ((game, "--run", "1234567890123456789"), "--run is a run's number"),
+                            ((game, "--run", "3/"), "--run is a run's number"),
+                            ((game, "--run", ":3"), "--run is a run's number"),
                             ((game, "--run"), "--run needs a value"),
                             ((game, "--shifts"), "--shifts needs a value"),
                             ((game, "--json=yes"), "--json takes no value"),

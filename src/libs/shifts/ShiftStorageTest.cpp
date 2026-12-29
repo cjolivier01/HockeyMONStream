@@ -405,14 +405,15 @@ void Locks(const fs::path& root) {
         Said(second.status()) ==
             "ABORTED: another shift command holds this game's shift lock, " + (ShiftDirectory(game) / ".lock").string(),
         "A held lock is refused at once without a wait: " + Said(second.status()));
+    // The wait is past a second here and nobody asked to be told of it: a waiter need not be.
     int checks = 0;
     Waiting stopped;
-    stopped.cancelled = [&] { return ++checks >= 3; };
+    stopped.cancelled = [&] { return ++checks >= 24; };
     const auto began = std::chrono::steady_clock::now();
     const auto given_up = ShiftLock::Take(game, stopped);
     expect(
-        Said(given_up.status()) == "CANCELLED: stopped while waiting for the shift lock" && checks == 3 &&
-            std::chrono::steady_clock::now() - began >= std::chrono::milliseconds(100),
+        Said(given_up.status()) == "CANCELLED: stopped while waiting for the shift lock" && checks == 24 &&
+            std::chrono::steady_clock::now() - began >= std::chrono::milliseconds(1100),
         "A wait for the lock ends when the command is stopped: " + Said(given_up.status()));
   }
   // Let go, it is taken again; and a waiter gets it when the holder lets go, having said that it waits.
