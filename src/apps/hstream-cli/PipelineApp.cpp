@@ -54,6 +54,7 @@
 #include "ApplicationStartup.h"
 #include "AssetConfigPath.h"
 #include "BackendIdentity.h"
+#include "ChapterLengths.h"
 #include "DeepStreamPlayerFrameScan.h"
 #include "DetectionBenchmark.h"
 #include "PipelineApp.h"
@@ -895,7 +896,7 @@ uint64_t duration_for_file_uri_ns(const char* uri) {
   if (!path) {
     return GST_CLOCK_TIME_NONE;
   }
-  hm::Videoinfo info = hm::getVideoInfo(*path);
+  hm::application::ChapterLength info = hm::application::RecordedChapterLength(*path);
   if (info.fps <= 0.0 || info.frame_count == 0) {
     return GST_CLOCK_TIME_NONE;
   }
@@ -937,7 +938,7 @@ uint64_t frame_duration_for_source_ns(const NvDsSourceConfig& source_config) {
     if (!path) {
       continue;
     }
-    const hm::Videoinfo info = hm::getVideoInfo(*path);
+    const hm::application::ChapterLength info = hm::application::RecordedChapterLength(*path);
     if (!std::isfinite(info.fps) || info.fps <= 0.0) {
       continue;
     }
