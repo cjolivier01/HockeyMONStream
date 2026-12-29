@@ -63,6 +63,10 @@ void TestTheDirectory(const fs::path& scratch) {
   g_unsetenv("HOME");
   Expect(
       MiopenKernelCache() == fs::path(g_get_home_dir()) / ".cache" / "miopen", "and the account's where it names none");
+  g_setenv("HOME", "", TRUE);
+  Expect(
+      MiopenKernelCache() == fs::path(g_get_home_dir()) / ".cache" / "miopen" && MiopenKernelCache().is_absolute(),
+      "or names an empty one: " + MiopenKernelCache().string());
   g_setenv("HOME", home.c_str(), TRUE);
 }
 
@@ -94,10 +98,18 @@ void TestWhatCanBeWritten(const fs::path& scratch) {
     Expect(Why(there) == "it cannot be written", "a directory that takes no new entry: " + Why(there));
     chmod(there.c_str(), 0200);
     Expect(Why(there) == "it cannot be written", "nor one that cannot be searched: " + Why(there));
+    // One that takes an entry and cannot be listed: its databases cannot be looked at.
+    chmod(there.c_str(), 0300);
+    Expect(Why(there) == "it cannot be read", "a directory that cannot be listed: " + Why(there));
     chmod(there.c_str(), 0700);
   }
   fs::create_directories(there / "data.ukdb");
   Expect(Why(there) == "it can", "a directory with a database's name is none");
+  if (!root) {
+    chmod((there / "data.ukdb").c_str(), 0500);
+    Expect(Why(there) == "it can", "whether it can be written or not: " + Why(there));
+    chmod((there / "data.ukdb").c_str(), 0700);
+  }
 
   // A directory in it that is named for a version of the library holds a database too.
   const fs::path versions = scratch / "versions";
@@ -119,13 +131,20 @@ void TestWhatCanBeWritten(const fs::path& scratch) {
     Expect(
         Why(versions) == "its directory 3.6.2.8faffed0f cannot be written",
         "a version's directory that takes no new entry: " + Why(versions));
+    chmod((versions / "3.6.2.8faffed0f").c_str(), 0300);
+    Expect(
+        Why(versions) == "its directory 3.6.2.8faffed0f/ cannot be read",
+        "a version's directory that cannot be listed: " + Why(versions));
     chmod((versions / "3.6.2.8faffed0f").c_str(), 0700);
-    // A directory that is not named as a version is not MIOpen's: what it holds is not looked at.
+    // A directory that is not named as a version is not MIOpen's: what it holds is not looked at. A name
+    // with a part that holds no digit, or with another mark than a dot between its parts, is none.
     chmod((versions / "another" / "gfx1200_16.ukdb").c_str(), 0400);
-    for (const char* name : {"another", "3.x.1", "12.0"})
+    for (const char* name : {".1.2", "3..1", "3x6x2"})
+      fs::create_directories(versions / name);
+    for (const char* name : {"another", "3.x.1", "12.0", ".1.2", "3..1", "3x6x2"})
       chmod((versions / name).c_str(), 0500);
     Expect(Why(versions) == "it can", "directories of other names are not looked into: " + Why(versions));
-    for (const char* name : {"another", "3.x.1", "12.0"})
+    for (const char* name : {"another", "3.x.1", "12.0", ".1.2", "3..1", "3x6x2"})
       chmod((versions / name).c_str(), 0700);
     // A version's name with nothing behind its third number, and a file of such a name.
     fs::create_directories(versions / "3.6.2");

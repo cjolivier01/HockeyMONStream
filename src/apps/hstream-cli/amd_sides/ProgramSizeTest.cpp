@@ -168,6 +168,7 @@ void TestTheBox() {
         Bad{"{width: wide, height: 2160}", "runtime.amd.output.width is not a positive even number"},
         Bad{"{width: 3840.0, height: 2160}", "runtime.amd.output.width is not a positive even number"},
         Bad{"{width: 12345678901, height: 2160}", "runtime.amd.output.width is not a positive even number"},
+        Bad{"{width: \"\", height: 2160}", "runtime.amd.output.width is not a positive even number"},
         Bad{"null", "runtime.amd.output.width is not a positive even number"}}) {
     const auto box = LauncherProgramBox(Document(bad.output));
     Expect(
@@ -181,6 +182,20 @@ void TestTheBox() {
       "a document without runtime.amd is refused by the key it lacks");
   const auto empty = LauncherProgramBox(YAML::Node());
   Expect(!empty.ok(), "and so is no document");
+  // A section that is written as a text holds no key: the box's own key is what is missing.
+  const std::string automatic = "video_out: {output_width: auto, output_height: auto}\n";
+  for (const char* runtime : {"runtime: text\n", "runtime: {amd: text}\n", "runtime: {amd: {output: text}}\n"}) {
+    const auto box = LauncherProgramBox(YAML::Load(runtime + automatic));
+    Expect(
+        !box.ok() && box.status().message() == "runtime.amd.output.width is not a positive even number",
+        std::string(runtime) + "a section written as a text is refused by the key it does not hold: " +
+            std::string(box.status().message()));
+  }
+  const auto video =
+      LauncherProgramBox(YAML::Load("runtime: {amd: {output: {width: 3840, height: 2160}}}\nvideo_out: text\n"));
+  Expect(
+      !video.ok() && video.status().message() == "video_out.output_width is missing",
+      "a `video_out` written as a text holds neither number: " + std::string(video.status().message()));
 }
 
 void TestTheFit() {
@@ -268,6 +283,10 @@ void TestTheFit() {
     Expect(FitProgramSize(Document(), nothing).ok(), "no pipeline is nothing to fit");
     YAML::Node list = YAML::Load("hmplaycropper: [1, 2]\n");
     Expect(FitProgramSize(Document(), list).ok(), "a cropper's section that is no map is left to the parser");
+    YAML::Node text = YAML::Load("hmplaycropper: text\n");
+    Expect(
+        FitProgramSize(Document(), text).ok() && Text(text) == "hmplaycropper: text",
+        "and so is one that is written as a text: " + Text(text));
   }
 
   // What is refused.
