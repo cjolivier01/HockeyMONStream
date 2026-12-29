@@ -149,9 +149,12 @@ ClipPlan PlanClips(
         }
         pieces.push_back({cut.start_ms, cut.end_ms, static_cast<int>(clips.size())});
       }
-    if (pieces.size() == first_piece)
-      // All of it is time a person removed, which a list whose shifts overlap can come to: nothing to show.
+    if (pieces.size() == first_piece) {
+      // All of it is time a person removed, which a list whose shifts overlap can come to: there is nothing
+      // of it to show, and it is counted with the shifts he dropped.
+      ++plan.dropped;
       continue;
+    }
     // Two stays this close are one stay that was found in two parts, unless he sat out a whole stretch of
     // play between them. What lies between the two clips is then shown too, but never time a person removed.
     const int64_t joins_from = pieces_end, joins_to = pieces[first_piece].start;

@@ -74,8 +74,8 @@ struct Clip {
 struct ClipPlan {
   std::vector<ClipRange> ranges; // ascending and apart
   std::vector<Clip> clips; // one a shift the video holds, in the order of the game
-  // All of the player's shifts, and why one is not in the video: a person dropped it, the inclusion that was
-  // asked for leaves it out, or the archive has no picture of it.
+  // All of the player's shifts, and why one is not in the video: a person dropped it or removed all of its
+  // time, the inclusion that was asked for leaves it out, or the archive has no picture of it.
   size_t shifts = 0, dropped = 0, not_taken = 0, outside = 0;
 };
 

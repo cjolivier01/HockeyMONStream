@@ -215,10 +215,16 @@ void LongStoppages() {
   settings.tail_ms = 15000;
   // A stoppage of 30 s that tail and lead-in fill is not cut, however short the most: nothing would go.
   Check({"a stoppage the tail and the lead-in fill is kept", {{300, 500}}, play, {}, "280-515", ""}, settings);
+  expect(
+      Plan(List({{300, 500}}, play), {}, settings).clips[0].length_ms == 235000,
+      "And the clip is as long as its one range: nothing is counted twice");
   // Without the trim the stay keeps its edges, and a long stoppage inside it is still cut.
   settings = Video();
   settings.trim_to_play = false;
   Check({"without the trim a long stoppage is still cut", {{90, 410}}, play, {}, "87-205, 297-415", ""}, settings);
+  // But not one the untrimmed stay begins in, or ends in: only a stoppage with play of the stay on both sides.
+  Check({"an untrimmed stay that begins in a long stoppage", {{250, 410}}, play, {}, "247-415", ""}, settings);
+  Check({"an untrimmed stay that ends in a long stoppage", {{90, 250}}, play, {}, "87-255", ""}, settings);
   // A list without play knows no stoppage.
   Check({"a list without play has no stoppage to cut", {{100, 400}}, {}, {}, "97-405", ""});
 }
@@ -339,9 +345,14 @@ void OffTime() {
   // Off-time that a later on took back is none.
   Check({"an off a later on took back", {{100, 200}}, play, {Off(140, 160), On(100, 200)}, "97-205", "1@97/0"});
   // A list whose shifts overlap can leave a shift under another's dropped time: nothing of it is shown.
-  const ClipPlan under = Plan(List({{100, 160}, {158, 161}}), {Drop(101, 159)});
+  const ClipPlan under = Plan(List({{100, 160}, {150, 158}}), {Drop(100, 140)});
   same(Ranges(under), "none", "a shift that lies under another shift's dropped time");
-  expect(under.clips.empty() && under.dropped == 1 && under.outside == 0, "It is no clip");
+  expect(under.clips.empty() && under.shifts == 2 && under.dropped == 2 && under.outside == 0, "It is no clip");
+  // Or under a part of it: that part is cut out of the shift, and its lead-in stops at the edge.
+  const ClipPlan partly = Plan(List({{0, 60}, {50, 100}}), {Drop(0, 40)});
+  same(Ranges(partly), "60-105", "a shift that lies partly under another shift's dropped time");
+  same(Clips(partly), "2@60/0", "it is shown from where that time ends");
+  expect(partly.shifts == 2 && partly.dropped == 1, "And only the dropped shift is counted as dropped");
 }
 
 // Rule 6: a range is cut off where the archive's pictures begin and end.
@@ -385,6 +396,9 @@ void ClipBounds() {
   // Nothing is joined across twenty seconds, and nothing trimmed to the play.
   const ClipPlan apart = Plan(List({{90, 110}, {130, 150}}, {{100, 400}}, "clip"));
   same(Ranges(apart), "90-110, 130-150", "two clips twenty seconds apart");
+  // Nor is a long stoppage cut out of a clip.
+  const ClipPlan whole = Plan(List({{100, 400}}, {{100, 200}, {300, 400}}, "clip"));
+  same(Ranges(whole), "100-400", "a clip with a long stoppage inside it");
 }
 
 void Inclusion_() {
@@ -500,6 +514,9 @@ void Titles() {
   ShiftList late = List({{40000, 40060, 0.125}});
   plan = Plan(late, {}, Video(), Inclusion::kUncertain, {0, 0, 86'400'000});
   same(plan.clips[0].title, "Shift 1 of 1 \xC2\xB7 11:06:37 \xC2\xB7 0.12", "past ten hours, without a period");
+  // The first second of the second hour.
+  plan = Plan(List({{3603, 3660, 0.3}}), {}, Video(), Inclusion::kUncertain, {0, 0, 86'400'000});
+  same(plan.clips[0].title, "Shift 1 of 1 \xC2\xB7 01:00:00 \xC2\xB7 0.30", "an hour into the archive");
 }
 
 void Hash() {
