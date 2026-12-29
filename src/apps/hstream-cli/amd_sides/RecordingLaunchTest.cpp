@@ -483,6 +483,11 @@ void TestALaunch(const fs::path& root) {
   Expect(
       !say({off}) && amd::RecordingSwitchedOff() && step_says() == by_no_key,
       "nor for one that switches off what it would not record anyway: " + step_says());
+  // A directory the resolver would refuse of a launch of neither kind is switched off by the layer all the same.
+  Expect(
+      !say({"pipeline.ds-playtracker.private-properties.telemetry-db-dir=a;b", off}) && amd::RecordingSwitchedOff() &&
+          step_says() == by_the_key,
+      "a desktop's launch that switches off a directory its settings cannot hold: " + step_says());
   // A launch that is refused keeps nothing, of itself or of the launch read before it.
   Expect(
       Text(say({named, "hstream_ui.job.capture_telemetry=later"}))
@@ -607,6 +612,14 @@ void TestALaunch(const fs::path& root) {
         said == none + " (" + (stateless / "_hockeymon").string() + ")",
         "and is refused by name, with the directory: " + Text(said));
     Expect(Listing(root) == held, "no state directory is made for it");
+    // A launch that is no managed run is asked about whatever stands in its game: nothing is confined for it.
+    unsetenv("HSTREAM_JOB_MANIFEST");
+    const auto unmanaged = amd::LaunchersRecording(launch, "game");
+    Expect(
+        unmanaged.ok() && unmanaged->directory == stateless / "recordings",
+        "the same launch with no manifest is asked about, state directory or none: " + unmanaged.status().ToString());
+    Expect(Listing(root) == held, "and nothing is made for that either");
+    setenv("HSTREAM_JOB_MANIFEST", manifest.c_str(), 1);
     // With its state directory the same run is asked about, and the launcher's confinement makes nothing.
     fs::create_directories(stateless / "_hockeymon");
     const std::string stands = Listing(root);
