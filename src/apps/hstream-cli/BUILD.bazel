@@ -2929,7 +2929,8 @@ py_test(
 # The same launches by the one application (`hstream-cli-one`), held to the launcher: each launch is made by
 # the launcher too, and under one compiled detector the two recordings have to be the same to the bit: the
 # samples, the `program` and the `fast` rectangles, the detections and the tracks. Two cases more: a launch
-# model preparation refuses, and a game the configurator invalidates.
+# model preparation would refuse, which is refused before the game is claimed, and a game the configurator
+# invalidates, whose calibration then ends behind the claim.
 py_test(
     name = "amd_program_fake_one_test",
     srcs = ["AmdProgramLifecycleTest.py", "amd_sides/CameraRectangles.py"],

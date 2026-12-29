@@ -32,9 +32,10 @@ track for each sample but the first; two detections for each sample. A `q` is a 
 stopped run ends after the pair it is in, with its recording complete. The game is claimed while it plays and
 left with what a playback writes.
 
-In the application's role a field mask named on another device than the launch's ends the launch at model
-preparation, before the model cache is asked, with status 13; and a game whose project file is newer than its
-maps is invalidated and refused at the sources' side, with no detector prepared.
+In the application's role a field mask named on another device than the launch's is refused before the game
+is claimed, with status 78 and the game as it was; and a game whose project file is newer than its maps is
+invalidated, and its calibration ends where the solve looks for the frames its plan retained, with no detector
+prepared.
 """
 from decimal import Decimal
 from fractions import Fraction
@@ -86,6 +87,23 @@ def main():
 
     state = Path(os.environ["HM_GAME_DIR"]) / game / "_hockeymon"
     claim = state / "game-operation.yaml"
+    # A stage named on another device than the launch's, in the application's role: what model preparation
+    # would refuse is refused before the game is claimed, and nothing of the game is written. A faulty program
+    # refuses it where model preparation did, with the game claimed and written as a playback writes it.
+    device = options.get("pipeline.ds-fieldmask.gpu-id")
+    words = (f"pipeline.ds-fieldmask.gpu-id is {device} and runtime.amd.gpu_id is 0: an AMD launch runs on one "
+             "device (hm::application::PrepareModels)")
+    if application and device not in (None, "0") and fault not in ("refused_plays", "refused_late"):
+        if fault == "refused_asks_cache":
+            print("MIGraphX cache miss: " + told["key"], file=sys.stderr)
+        if fault == "refused_stranger":
+            (state / "left-behind.txt").write_text("left\n")
+        if fault == "refused_claim":
+            claim.write_text("owner: stand-in\n")
+        if fault != "refused_silent":
+            print("The AMD application does not yet support what an AMD side refuses once the game is claimed "
+                  f"(the launch's own graph): {words} (hm::application::StartUp)", file=sys.stderr)
+        return 0 if fault == "refused_status" else 78
     claim.write_text("owner: stand-in\n")
 
     def written_by_a_playback():
@@ -98,20 +116,12 @@ def main():
             (state / "hstream-runtime").mkdir(exist_ok=True)
             (state / "hstream-runtime" / "play_tracker_config-e32c484523e4ee9.yaml").write_text("camera: {}\n")
 
-    # Model preparation's refusal of a stage on another device: before anything is compiled.
-    device = options.get("pipeline.ds-fieldmask.gpu-id")
-    if application and device not in (None, "0") and fault != "refused_plays":
+    # The faulty program's refusal where model preparation made it: the game claimed and written first.
+    if application and device not in (None, "0") and fault == "refused_late":
         written_by_a_playback()
-        if fault == "refused_asks_cache":
-            print("MIGraphX cache miss: " + told["key"], file=sys.stderr)
-        if fault == "refused_stranger":
-            (state / "left-behind.txt").write_text("left\n")
-        if fault != "refused_claim":
-            claim.unlink()
-        if fault != "refused_silent":
-            print(f"INVALID_ARGUMENT: pipeline.ds-fieldmask.gpu-id is {device} and runtime.amd.gpu_id is 0: an AMD "
-                  "launch runs on one device (hm::application::PrepareModels)", file=sys.stderr)
-        return 0 if fault == "refused_status" else 13
+        claim.unlink()
+        print(f"INVALID_ARGUMENT: {words}", file=sys.stderr)
+        return 13
 
     stop = threading.Event()
     signal.signal(signal.SIGINT, lambda *_: stop.set())

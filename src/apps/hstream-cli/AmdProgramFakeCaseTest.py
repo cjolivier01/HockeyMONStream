@@ -155,7 +155,8 @@ def main():
         # A case that is none.
         refused("program_fake_none", launcher, None, "no such case", "no such case")
 
-        # The launch model preparation refuses: the one application's fourth case.
+        # The launch a side would refuse, refused before the game is claimed: the one application's fourth
+        # case.
         def turned_down(cli, what, *named):
             count[0] += 1
             try:
@@ -167,8 +168,9 @@ def main():
             else:
                 expect(not named, f"{what}: the refused launch's case refuses it")
 
-        turned_down(one, "a program that refuses the launch at model preparation")
+        turned_down(one, "a program that refuses the launch before the game is claimed")
         for fault, named in (("refused_plays", ("the status", "0")),
+                             ("refused_late", ("the status", "13")),
                              ("refused_status", ("the status", "0")),
                              ("refused_silent", ("the refusal's words",)),
                              ("refused_asks_cache", ("the model cache was asked",)),
