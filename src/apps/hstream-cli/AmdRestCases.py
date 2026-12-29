@@ -1330,8 +1330,10 @@ def rink_map_case(context, name):
     if held_to_launcher:
         # The launcher first: its compiled detector is the one both are compared under.
         their_mapped, theirs, _ = mapped_run(context.launcher, False, "launcher-on")
+        aside = context.directory / ("%s-%s-key-archives" % (name, context.role))
+        aside.mkdir()
         one_detector(case, theirs, case.line(context.cli, sinks_of(kinds), "-t=" + spelled(limit),
-                                              *archive_words(context.directory, kinds)))
+                                              *archive_words(aside, kinds)))
     plain, _, _ = run(context.cli, context.application, "off", False)
     mapped, on, _ = mapped_run(context.cli, context.application, "on")
     for kind in kinds:
@@ -1409,8 +1411,12 @@ def rink_map_managed_case(context, name):
                 for match in (lifecycle().MODEL_CACHE_LINE.match(line) for line in printed.lines()) if match]
         if context.compiles:
             assert keys, (name, "the launcher said no key of its compiled detector")
+            # The launch that says the application's key names its archive's file, as every launch here does.
+            aside = context.directory / ("%s-%s-key-archives" % (name, context.role))
+            aside.mkdir()
             lifecycle().one_compiled_detector(
-                context.cache, keys[0], case.line(context.cli, MANAGED_SINK, "-t=" + spelled(limit)),
+                context.cache, keys[0],
+                case.line(context.cli, MANAGED_SINK, "-t=" + spelled(limit), *archive_words(aside, [MANAGED_KIND])),
                 case.environment(True), context.game, context.directory / ("%s-%s-key" % (name, context.role)))
     plain, _, left, _, _ = managed(context.cli, context.application, False)
     leaves += left
@@ -1749,7 +1755,12 @@ def bitrate_key_case(context, name):
         their_high = play(context.launcher, False, "launcher-high", high)
         assert their_high[3] == [high, high], (name, "the launcher's archives at four times the key", their_high[3])
         at_two_keys(their, their_high, "the launcher")
-        one_detector(case, their[1], case.line(context.cli, sinks_of(kinds), "-t=" + spelled(limit)))
+        # The launch that says the application's key names its archives' files too, as every launch here does:
+        # a line that names none writes below the account's own output directory.
+        aside = context.directory / ("%s-%s-key-archives" % (name, context.role))
+        aside.mkdir()
+        one_detector(case, their[1], case.line(context.cli, sinks_of(kinds), "-t=" + spelled(limit),
+                                               *archive_words(aside, kinds, bitrates=False)))
     first = play(context.cli, context.application, "low", low)
     assert first[3] == [low, low], (name, "both archives are opened at the key's number", first[3], low)
     second = play(context.cli, context.application, "high", high)
