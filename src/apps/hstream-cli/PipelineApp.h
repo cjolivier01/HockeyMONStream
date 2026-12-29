@@ -358,6 +358,7 @@ class PipelineApplication {
   gboolean stitching_calibration_only_{FALSE};
   // Stitched frames through the detector into a fake sink, nothing downstream.
   gboolean benchmark_detection_{FALSE};
+  gboolean benchmark_stitching_only_{FALSE};
   gboolean stitching_materialize_selected_frames_{FALSE};
   bool stitching_frames_materialized_{false};
   gboolean stitching_calibration_with_ice_mask_{FALSE};
