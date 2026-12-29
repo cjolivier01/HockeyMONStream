@@ -181,18 +181,19 @@ Its corners are files changed by SQL behind the library's back and a disk that d
 instant that states another number of looks than it has; a read of a look that is not in the file, where the
 next look has the read's number in another instant, another number in the read's instant, or is not there; a
 journal beside a finished file, empty and not; either byte of the header's journal mode by itself; a file cut
-at its header's last byte and one byte before it; a work file that is no SQLite file, one without a table,
-one whose binding names a row it lacks; a copy that a limit on a file's size cuts short, which is removed
-while the destination stays as it was; a destination that is a directory; a directory that takes the file
-and cannot be opened to be synced. A disk that refuses is made of a directory that takes no change and of a
-limit on a file's size: an instant, the tracks, a meta row and the file's mark that SQLite cannot journal are
-not added and the writer goes on afterwards; a commit whose journal cannot be removed, and an instant whose
-journal cannot be written, leave a writer that takes nothing more, and the next writer finds what was
-committed before. Those cases need a user other than root and are not run for root. Two writers of one file:
-the second is told that the file is locked. A staging name that is a pipe with a slow reader, under a signal
-every millisecond: the copy's writes are interrupted and go on with what is left, the reader gets the work
-file's bytes, and the pipe, which cannot be synced, is removed and nothing is published. The test also counts the descriptors the process holds before
-and after two rounds of writing, publishing, reading and being refused, and the two counts are the same.
+at its header's last byte and one byte before it; a work file that is no SQLite file, one without a table, one
+whose binding names a row it lacks; a copy that a limit on a file's size cuts short, which is removed while
+the destination stays as it was; a destination that is a directory; a directory that takes the file and cannot
+be opened to be synced. A disk that refuses is made of a directory that takes no change and of a limit on a
+file's size: an instant, the tracks, a meta row and the file's mark that SQLite cannot journal are not added
+and the writer goes on afterwards; a commit whose journal cannot be removed, and an instant whose journal
+cannot be written, leave a writer that takes nothing more, and the next writer finds what was committed
+before. Those cases need a user other than root and are not run for root. Two writers of one file: the second
+is told that the file is locked. A staging name that is a pipe with a slow reader, under a signal every
+millisecond: the copy's writes are interrupted and go on with what is left, the reader gets the work file's
+bytes, and the pipe, which cannot be synced, is removed and nothing is published. The test also counts the
+descriptors the process holds before and after two rounds of writing, publishing, reading and being refused,
+and the two counts are the same.
 
 ## Play and periods
 
@@ -400,8 +401,8 @@ Python answer into `testdata/play_arithmetic_cases.inc`: 22 lists of numbers who
 numpy adds in (one after the other below eight, eight running sums up to 128, halves above), six pairs of
 speeds whose quartile, median or ninth decile depends on which end numpy interpolates from, and three runs
 whose number of periods depends on the last place of Python's compensated sum of the stretches' lengths. The
-script names the simpler ways it tells apart and stops if a row tells none. It needs numpy and Python 3.12
-or later, which is why no test runs it:
+script names the simpler ways it tells apart and stops if one of them is told apart by no row. It needs numpy
+and Python 3.12 or later, which is why no test runs it:
 
 ```
 python3 src/libs/shifts/testdata/play_arithmetic_cases.py > src/libs/shifts/testdata/play_arithmetic_cases.inc
