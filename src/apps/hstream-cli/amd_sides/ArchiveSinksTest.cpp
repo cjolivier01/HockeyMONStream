@@ -789,6 +789,9 @@ void TestTheBin() {
             !branch.codecparse && !branch.mux && !branch.rtppay_or_flvmux && !branch.watch_playout,
         "the branch has no encoder in the graph");
     Expect(Property<gboolean>(branch.sink, "sync") == FALSE, "a sink whose sync is 0 keeps no clock");
+    Expect(
+        Property<gboolean>(branch.sink, "async") == TRUE,
+        "an archive's element of a bin without a render sink waits for its first picture, as GStreamer's sinks do");
   }
   // The stitched archive's place has no branch until a panorama comes; nor has a place that is not this bin's.
   for (const guint place : {0u, kStitched, 8u, 9u})
@@ -1192,6 +1195,11 @@ void TestAPreview() {
         Expect(
             Property<gboolean>(branch.sink, "sync") == FALSE,
             "the preview's branch keeps no clock, whatever its sink's sync says");
+        // No branch beside a render sink waits for a picture when the pipeline changes its state.
+        Expect(
+            Property<gboolean>(branch.sink, "async") == FALSE &&
+                Property<gboolean>(bin->sub_bins[kProgram].sink, "async") == FALSE,
+            "neither the preview's element nor an archive's beside it waits for a picture at a change of state");
       }
       Expect(
           sinks[kPreview].encoder_config.sync == 0 && sinks[0].encoder_config.sync == 0,
@@ -1282,6 +1290,30 @@ void TestAPreview() {
     graph.At(kPreview).Set([&] { graph.At(kPreview).hold_finish = false; });
     Expect(graph.Ended(10000), "and comes once it has");
     Expect(graph.asked->Ends() == 1 && graph.Errors().empty(), "the end is said out once, and no error");
+  }
+  {
+    // A pipeline that is asked to wait in PAUSED while the preview holds the graph back: the archive beside
+    // it has taken every picture that reached it, and no other comes. The pipeline has waited at once, and
+    // plays again.
+    Graph graph({kPreview, kProgram});
+    if (!graph.made.ok() || !graph.Play())
+      return;
+    graph.Push(graph.program, 0);
+    Expect(Until([&] { return graph.asked->Pairs() == 1; }), "a pair is out");
+    graph.At(kPreview).Set([&] { graph.At(kPreview).hold_pictures = true; });
+    Expect(
+        gst_element_set_state(graph.pipeline, GST_STATE_PAUSED) == GST_STATE_CHANGE_SUCCESS,
+        "a pipeline whose sinks' bin has a render sink waits in PAUSED without a new picture");
+    GstState state = GST_STATE_NULL;
+    Expect(
+        gst_element_get_state(graph.pipeline, &state, nullptr, 0) == GST_STATE_CHANGE_SUCCESS &&
+            state == GST_STATE_PAUSED,
+        "and has changed its state");
+    Expect(gst_element_set_state(graph.pipeline, GST_STATE_PLAYING) == GST_STATE_CHANGE_SUCCESS, "it plays again");
+    graph.At(kPreview).Set([&] { graph.At(kPreview).hold_pictures = false; });
+    graph.Push(graph.program, kFrame);
+    Expect(Until([&] { return graph.asked->Pairs() == 2; }), "and the next pair is out");
+    Expect(graph.Errors().empty(), "no error was said");
   }
   // An error that is the preview's names it.
   {

@@ -27,6 +27,13 @@
 // first free place. The encoders and the window are not in the graph: each branch ends where an output of the AMD
 // launcher's takes its pictures on a thread of its own.
 //
+// In a bin with a render sink no branch's sink waits for a picture when the pipeline changes its state
+// (`async` off). Program's preview keeps the source's pace where the launch asks for normal speed, and so
+// holds the whole graph to that pace: every other branch has then taken all that reached it. A pipeline that
+// is asked for PAUSED, as the application's pause key asks, has arrived when every sink that waits for a
+// picture has one, and at those branches the next picture stands behind the preview's: the pipeline would
+// never arrive. A bin without a render sink keeps its sinks as GStreamer makes them.
+//
 // What is the bin's own, and why it is a class of its own:
 //
 // The outputs open at the run's first picture, not when the bin is made. An output needs the cameras'

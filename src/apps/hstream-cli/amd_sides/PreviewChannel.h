@@ -63,6 +63,12 @@
 // Its name has `gpu_preview` in it: the application's bus handlers tell by that that an error is a
 // preview's own and leave the run alone.
 //
+// The sink a channel's output reads from changes its state without waiting for a picture (`async` off), as
+// the preview sinks of the NVIDIA application do. A pipeline that is asked for PAUSED has arrived when every
+// sink that waits for a picture has one. A preview that keeps the source's pace holds the whole graph to
+// that pace: a channel beside it has taken every picture that reached it, its next one stands behind the
+// paced one, and the pipeline of the application's pause key would never arrive.
+//
 // Program's channel is the render sink's branch of the sinks' bin, which makes the element, fills it, and
 // owns the output: the bin opens it with its other outputs, keeps the stream's end back for it and gives
 // it up. The output is lent to the channel while it stands.

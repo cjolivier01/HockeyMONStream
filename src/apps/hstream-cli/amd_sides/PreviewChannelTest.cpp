@@ -1568,15 +1568,37 @@ void TestAPausedPipeline() {
             from == "stitched_gpu_preview_sink",
         "an output that cannot go on with its pipeline is the element's error");
   }
-  for (const bool asked_to_play : {false, true}) {
-    // A pipeline that waits in PAUSED before it has played pauses nothing, whether it was asked to play
-    // before the wait or not: the output opens at the first picture, in a pipeline that waits, and is not
-    // paused. From then on it follows its pipeline.
+  {
+    // The element its output reads changes its state without waiting for a picture: a pipeline that is
+    // asked to wait in PAUSED has waited at once, with no picture on its way to the channel.
     Graph graph;
-    if (asked_to_play)
+    GstElement* handoff = gst_bin_get_by_name(GST_BIN(graph.channel), "stitched_gpu_preview_handoff");
+    Expect(handoff != nullptr, "the channel's element for its output");
+    if (handoff) {
+      gboolean waits_for_a_picture = TRUE;
+      g_object_get(handoff, "async", &waits_for_a_picture, nullptr);
+      Expect(!waits_for_a_picture, "which does not wait for a picture at a change of state");
+      gst_object_unref(handoff);
+    }
+    Expect(
+        gst_element_set_state(graph.pipeline, GST_STATE_PLAYING) == GST_STATE_CHANGE_SUCCESS,
+        "a pipeline with a channel plays without a picture");
+    graph.Push();
+    Expect(Until([&] { return graph.controls->pictures == 1; }), "the output stands and has a picture");
+    Expect(
+        gst_element_set_state(graph.pipeline, GST_STATE_PAUSED) == GST_STATE_CHANGE_SUCCESS,
+        "and waits in PAUSED without another");
+    Expect(gst_element_set_state(graph.pipeline, GST_STATE_PLAYING) == GST_STATE_CHANGE_SUCCESS, "and plays again");
+  }
+  for (const bool played : {false, true}) {
+    // A pipeline that waits in PAUSED with no output behind its channel pauses nothing, whether it had
+    // played before the wait or not: the output opens at the first picture, in a pipeline that waits, and
+    // is not paused. From then on it follows its pipeline.
+    Graph graph;
+    if (played)
       graph.Play();
-    Expect(waits(graph), "a pipeline waits with its first picture");
-    Expect(graph.opened == 1, "which opened the output");
+    Expect(waits(graph), "a pipeline waits, and its first picture comes");
+    Expect(Until([&] { return graph.opened == 1; }), "which opens the output");
     Expect(plays(graph), "the pipeline plays");
     Expect(Until([&] { return graph.controls->pictures == 1; }), "and the output takes the picture");
     Expect(

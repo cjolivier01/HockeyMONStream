@@ -945,8 +945,12 @@ GstElement* MakePreviewChannel(PreviewChannelParts parts) {
   GstElement* frames =
       Add(element, parts.frames ? parts.frames(&frame) : FrameOfTheBatch(parts.channel, frames_name, &frame));
   GstElement* handoff = hm::program::NewProgramHandoffSink(parts.pending_events);
-  if (handoff)
+  if (handoff) {
     gst_object_set_name(GST_OBJECT(handoff), (prefix + "handoff").c_str());
+    // It changes its state without waiting for a picture (PreviewChannel.h): a channel holds up neither
+    // the run nor its pipeline's change of state.
+    g_object_set(G_OBJECT(handoff), "async", FALSE, nullptr);
+  }
   handoff = Add(element, handoff);
   bool made = queue && frames && handoff && frame;
   if (made) {
