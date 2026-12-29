@@ -50,6 +50,20 @@ cc_test(
     ],
 )
 
+# What the element's `set_caps` makes of two caps, asked of the built plugin on a converter that is never
+# started and whose backend refuses its settings before it starts a device: which caps are taken to pass
+# through, and that everything else is validated. It needs no device.
+cc_test(
+    name = "pass_through_set_caps_test",
+    size = "small",
+    srcs = ["PassThroughSetCapsTest.cpp"],
+    args = ["$(location :libgstdsxvideoconvert.so)"],
+    data = [":libgstdsxvideoconvert.so"],
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = ["@gstreamer"],
+)
+
 ELEMENT = select({
     "//:use_hip": [":libgstdsxvideoconvert.so"],
     "//conditions:default": [PARENT + "libgstdsxvideoconvert.so"],
