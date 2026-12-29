@@ -660,10 +660,10 @@ std::optional<std::string> Playback(
     // for model preparation.
     if (const auto refused = hm::application::amd::RecordingLaunchNotPlayed(*resolved, launch, archives))
       return *refused;
-    // Beside a preview, what no launch has played of a recording (ProgramLaunch.h): a replay, a managed run,
-    // and a recording the launch makes itself.
+    // Beside a preview and the sink that discards, what no launch has played of a recording
+    // (RecordingLaunch.h): a replay, a managed run, and a telemetry directory the launch names.
     if (renders)
-      if (const auto refused = hm::application::amd::RecordingNotPlayedBesideAPreview(*resolved, launch.game, archives))
+      if (const auto refused = hm::application::amd::RecordingNotPlayedBesideAPreview(*resolved, discards))
         return *refused;
   } else if (const auto canvas = hm::application::amd::SavedMapsAreOfAnotherCanvas(*resolved)) {
     // The stitched line's share of that reading: the saved maps against the canvas the settings ask for.

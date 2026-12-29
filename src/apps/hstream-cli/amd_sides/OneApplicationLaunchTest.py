@@ -280,6 +280,10 @@ class Launch:
             "GST_PLUGIN_SYSTEM_PATH_1_0": str(places["plugins"]),
             "GST_REGISTRY_1_0": str(places["cache"] / "registry.bin"),
             "GST_REGISTRY_FORK": "no",
+            # A launch that goes further than its row expects fetches nothing: its proxy is not there.
+            **{name: "http://127.0.0.1:9" for name in ("http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY",
+                                                       "ALL_PROXY")},
+            "no_proxy": "127.0.0.1,localhost",
         }
         environment.update(more or {})
         # A variable given as None is one the launch does not have.
@@ -964,49 +968,55 @@ def main():
         program_refused([f"--options=pipeline.sink1.{key}=1"],
                         f"a render sink's {what} by its own section (pipeline.sink1.{key})",
                         f"a preview whose line names its sink's {key}", switched_off, line=preview)
-    # Beside a preview, what a launch has to do with a recording is refused by name (ProgramLaunch.h,
-    # RecordingNotPlayedBesideAPreview): a replay, and a camera planned over it; a managed run of either kind;
-    # and a recording the launch makes itself. Each is played by a line without the render sink, and none
-    # under a preview by any launch.
-    replayed = "a preview beside a recording's replay (telemetry.reuse.mode with the render sink)"
+    # What a launch has to do with a recording is played beside a preview that stands alone or beside archives
+    # (unit 31e): such a line goes on past the start-up and is launched by no row here. Beside a preview and
+    # the sink that discards each kind is refused by name (RecordingLaunch.h, RecordingNotPlayedBesideAPreview):
+    # a replay, and a camera planned over it; a managed run; and a telemetry directory the launch names. What
+    # the launcher refuses of a recording is said in its words with a preview as without.
+    discarded = [*PROGRAM_OF, "--enable-sinks=RENDER,FAKE"]
+    beside = "a preview and the sink that discards "
+    replayed = beside + "beside a recording's replay (telemetry.reuse.mode with RENDER and FAKE)"
     tracks = ["--options=telemetry.reuse.mode=tracks", "--options=telemetry.reuse.database=game_telemetry-1.db",
               "--options=telemetry.reuse.run_id=run"]
-    program_refused(tracks, replayed, "a preview beside a replay of a recording's tracks", switched_off,
-                    line=preview)
+    program_refused(tracks, replayed, "a preview and the sink that discards beside a replay of a recording's tracks",
+                    switched_off, line=discarded)
     program_refused([*tracks, "--options=rink.camera.look_ahead.enabled=true"], replayed,
-                    "a preview beside a camera planned over replayed tracks", switched_off, line=preview)
-    program_refused(["--enable-sinks=RENDER,ENCODE_FILE", "--options=telemetry.reuse.mode=detections",
-                     "--options=telemetry.reuse.database=a.db"], replayed,
-                    "a preview beside an archive and a replay of a recording's detections", switched_off,
-                    line=PROGRAM_OF)
-    program_refused([*tracks, "--require-telemetry-replay"], replayed,
-                    "a preview beside a replay its line requires", switched_off, line=preview)
+                    "a preview and the sink that discards beside a camera planned over replayed tracks", switched_off,
+                    line=discarded)
+    program_refused(["--enable-sinks=FAKE,RENDER", "--options=telemetry.reuse.mode=detections",
+                     "--options=telemetry.reuse.database=a.db", "--require-telemetry-replay"], replayed,
+                    "the two sinks the other way round, beside a replay of detections its line requires",
+                    switched_off, line=PROGRAM_OF)
     program_refused(["--require-telemetry-replay"],
                     launchers + "Historical telemetry was required but no reuse mode was selected",
                     "a preview whose line requires a replay no setting selects", switched_off, line=preview)
-    for state, sinks, words, name in (
-            ("state: running\ntelemetry_only: true\n", "RENDER",
-             "a preview in a managed run for the telemetry alone",
-             "a managed run for the telemetry alone under a preview"),
-            ("state: running\ntelemetry_only: true\n", "RENDER,FAKE",
-             "a preview in a managed run for the telemetry alone",
-             "the same run with the sink that discards beside the preview"),
-            ("state: running\ntelemetry_only: false\n", "RENDER,ENCODE_FILE",
-             "a preview beside archives in a managed run",
-             "a managed run into an archive with a preview beside it")):
-        run_of = dict(switched_off)
-        run_of["~/run.yaml"] = state
-        program_refused(["--enable-sinks=" + sinks], words + " (HSTREAM_JOB_MANIFEST with the render sink)", name,
-                        run_of, line=PROGRAM_OF, HSTREAM_JOB_MANIFEST="../home/run.yaml")
+    program_refused(["--options=rink.camera.look_ahead.enabled=true"], needs_tracks,
+                    "a preview with a planned camera and no replay", switched_off, line=preview)
+    run_of = dict(switched_off)
+    run_of["~/run.yaml"] = "state: running\ntelemetry_only: true\n"
+    program_refused([], beside + "in a managed run (HSTREAM_JOB_MANIFEST with RENDER and FAKE)",
+                    "a managed run for the telemetry alone under a preview and the sink that discards", run_of,
+                    line=discarded, HSTREAM_JOB_MANIFEST="../home/run.yaml")
     # What the launcher refuses of a managed run is said in its words, with a preview as without.
+    program_refused(["--enable-sinks=RENDER,ENCODE_FILE"],
+                    managed + "Telemetry-only publication cannot start a video archive",
+                    "a managed run for the telemetry alone with an archive beside its preview", run_of,
+                    line=PROGRAM_OF, HSTREAM_JOB_MANIFEST="../home/run.yaml")
     run_of = dict(switched_off)
     run_of["~/run.yaml"] = "state: running\ntelemetry_only: false\n"
     program_refused(["--enable-sinks=RENDER"], managed + "Archive publication requires a video sink",
                     "a managed run into archives whose line has a preview alone", run_of, line=PROGRAM_OF,
                     HSTREAM_JOB_MANIFEST="../home/run.yaml")
-    program_refused(["--options=pipeline.ds-playtracker.private-properties.telemetry-db-dir=../home/recordings"],
-                    "a preview beside a recording the launch makes (a telemetry directory with the render sink)",
-                    "a preview whose launch records into a directory it names", switched_off, line=preview)
+    recorded = beside + "beside a recording the launch names (a telemetry directory with RENDER and FAKE)"
+    named = "--options=pipeline.ds-playtracker.private-properties.telemetry-db-dir=../home/recordings"
+    program_refused([named], recorded,
+                    "a preview and the sink that discards in a launch that records into a directory it names",
+                    switched_off, line=discarded)
+    # A desktop's launch whose own layer switches its recording off records nothing, and names the directory
+    # all the same. The desktop's number is this test's, which is the launch's parent.
+    program_refused([named, "--options=hstream_ui.job.capture_telemetry=false"], recorded,
+                    "the same line of a desktop's launch that switches its recording off", switched_off,
+                    line=discarded, HSTREAM_UI_PARENT_PID=str(os.getpid()), HSTREAM_UI_PREVIEW_OVERLAYS="")
     refused_at_the_start(PROGRAM, game=switched_off, HSTREAM_CALIBRATION_PENDING="1")
 
     # A rotation of the stitched output that is not the one the game's saved output is of, for both lines.
