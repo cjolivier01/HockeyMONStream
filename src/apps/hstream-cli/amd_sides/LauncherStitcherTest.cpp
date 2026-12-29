@@ -161,6 +161,26 @@ void TestTheReading() {
   Expect(
       Read(Resolved("{pipeline: {hmstitcher: {properties: {compact-workspace: 1}}}}")) == "2 compact",
       "nor is a typed property of that name");
+  // The one private property of the stitcher a playback line may name, its word for each frame's two
+  // camera frames (unit 28), is such a property: a line or an overlay that names it names its own leaf,
+  // and neither the count nor the workspace. Beside it the launcher's key and the stitcher's own property
+  // are named as without it.
+  const std::string pairs = "pipeline.hmstitcher.private-properties.emit-frame-pair-meta=1";
+  const std::string pairs_layer = "pipeline: {hmstitcher: {private-properties: {emit-frame-pair-meta: 1}}}";
+  Expect(
+      Read(Resolved("{}", "{}", {pairs})) == "2 compact",
+      "a line that asks for the frames' pairs names neither: " + Read(Resolved("{}", "{}", {pairs})));
+  Expect(
+      Read(Resolved("{}", "{}", {}, pairs_layer)) == "2 compact",
+      "nor does an overlay that asks for them: " + Read(Resolved("{}", "{}", {}, pairs_layer)));
+  Expect(
+      Read(Resolved("{}", "{}", {pairs, "runtime.amd.compact_stitch_workspace=false"})) == "2 plain key",
+      "the frames' pairs beside the key switched off: the key is what is named");
+  Expect(Read(Resolved(off, "{}", {pairs})) == "2 plain key", "the frames' pairs beside the account's key: the same");
+  Expect(
+      Read(Resolved("{pipeline: {hmstitcher: {private-properties: {compact-workspace: 0}}}}", "{}", {pairs})) ==
+          "2 compact named",
+      "the frames' pairs beside the account's word for the workspace: the workspace is what is named");
 
   // What the launcher itself could not read is an error, and keeps nothing.
   Expect(
@@ -313,6 +333,39 @@ void TestTheStep() {
     Expect(
         again.returned.empty() && again.printed.empty() && again.section == given.section,
         "a second call says nothing: " + again.printed);
+  }
+  {
+    // A line that asks the stitcher for each frame's two camera frames (unit 28) has that private property
+    // beside the profile's. The step does with such a section what it does without the property: the count
+    // is the launcher's again, said in the same words, and the private properties are as they were, the
+    // workspace among them. A launch whose layer switches the launcher's key off has the workspace written
+    // off there too, and the frames' pairs stay.
+    const std::string with_pairs =
+        "hmstitcher:\n  enable: 1\n  gpu-id: 0\n  num-output-buffers: 1\n  pre-converter-output-buffers: 1\n"
+        "  properties: {output-pool-extra-buffers: 0}\n"
+        "  private-properties: {emit-frame-pair-meta: 1, rink-mask-input-max-raw-bytes: 5, "
+        "compact-workspace: \"true\"}\n"
+        "hmplaycropper: {enable: 1, num-output-buffers: 1}\n";
+    YAML::Node pipeline = YAML::Load(with_pairs);
+    const std::string properties = Text(pipeline["hmstitcher"]["private-properties"]);
+    const Given given = Give(pipeline, shipped, "low");
+    Expect(
+        given.returned == kBuffers && given.printed == kBuffers,
+        "the count is said in the same words beside the frames' pairs: " + given.printed);
+    Expect(
+        pipeline["hmstitcher"]["num-output-buffers"].Scalar() == "2" &&
+            Text(pipeline["hmstitcher"]["private-properties"]) == properties,
+        "the count is two and the private properties are as they were: " + given.section);
+    pipeline = YAML::Load(with_pairs);
+    const Given off = Give(pipeline, key_off, "low");
+    const YAML::Node own = pipeline["hmstitcher"]["private-properties"];
+    Expect(
+        off.returned == std::string(kBuffers) + kPlain && off.printed == off.returned,
+        "a key a layer switches off, beside the frames' pairs: both lines, as without them: " + off.printed);
+    Expect(
+        own["compact-workspace"].Scalar() == "false" && own["emit-frame-pair-meta"].Scalar() == "1" &&
+            own["rink-mask-input-max-raw-bytes"].Scalar() == "5" && own.size() == 3,
+        "the workspace is written off and the frames' pairs stay: " + off.section);
   }
   {
     // The standard profile: the count was the file's, and the workspace is the profile's, none. The

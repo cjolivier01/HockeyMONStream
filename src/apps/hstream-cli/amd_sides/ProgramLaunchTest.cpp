@@ -433,6 +433,18 @@ int main(int argc, char** argv) {
       "the workspace's key named by an option with the baseline's value",
       {"runtime.amd.compact_stitch_workspace=true"});
   Expect(kept_stitcher == "2 compact key", "an option that says what the baseline says names it too: " + kept_stitcher);
+  // The one private property of the stitcher a line may name (unit 28), its word for each frame's two camera
+  // frames, names its own leaf: what the reading keeps for the stitcher is what it keeps without it, alone
+  // and beside the key.
+  const std::string pairs = "pipeline.hmstitcher.private-properties.emit-frame-pair-meta=1";
+  compared("a line that asks for the frames' pairs, for its stitcher", {pairs});
+  Expect(
+      kept_stitcher == "2 compact",
+      "the frames' pairs name nothing of the stitcher's pool or workspace: " + kept_stitcher);
+  compared(
+      "the frames' pairs beside the workspace's key switched off",
+      {pairs, "runtime.amd.compact_stitch_workspace=false"});
+  Expect(kept_stitcher == "2 plain key", "and beside them the key is named as without them: " + kept_stitcher);
   {
     YAML::Node named = YAML::Clone(user);
     named["runtime"]["amd"]["compact_stitch_workspace"] = false;
