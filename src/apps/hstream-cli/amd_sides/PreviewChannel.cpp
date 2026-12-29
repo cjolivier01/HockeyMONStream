@@ -1073,6 +1073,89 @@ GstClockTime HoldPreviewChannelPicture(GstElement* element, std::optional<uint64
   return channel ? channel->Hold(request) : GST_CLOCK_TIME_NONE;
 }
 
+namespace {
+// An element with one property, `last-sample`, which the application reads of a render sink for a picture
+// of a window that has no channels (PreviewChannel.h). It stands in no pipeline.
+struct HmAmdPreviewPicture {
+  GstElement parent;
+  GstElement* channel;
+};
+struct HmAmdPreviewPictureClass {
+  GstElementClass parent;
+};
+
+G_DEFINE_TYPE(HmAmdPreviewPicture, hm_amd_preview_picture, GST_TYPE_ELEMENT)
+
+void GetPicture(GObject* object, guint property, GValue* value, GParamSpec* spec) {
+  if (property != 1) {
+    G_OBJECT_WARN_INVALID_PROPERTY_ID(object, property, spec);
+    return;
+  }
+  // The picture the channel's window presents, in host memory: rows from the top, four bytes a pixel, red
+  // first. No sample where the window presents none.
+  GstElement* channel = reinterpret_cast<HmAmdPreviewPicture*>(object)->channel;
+  auto captured = CapturePreviewChannel(channel, hm::program::kMaximumPreviewFrameCaptureBytes);
+  if (!captured.ok() || captured->rgba.empty() || captured->width == 0 || captured->height == 0)
+    return;
+  GstBuffer* pixels = gst_buffer_new_allocate(nullptr, captured->rgba.size(), nullptr);
+  gst_buffer_fill(pixels, 0, captured->rgba.data(), captured->rgba.size());
+  GstCaps* caps = gst_caps_new_simple(
+      "video/x-raw",
+      "format",
+      G_TYPE_STRING,
+      "RGBA",
+      "width",
+      G_TYPE_INT,
+      static_cast<gint>(captured->width),
+      "height",
+      G_TYPE_INT,
+      static_cast<gint>(captured->height),
+      "framerate",
+      GST_TYPE_FRACTION,
+      0,
+      1,
+      nullptr);
+  gst_value_take_sample(value, gst_sample_new(pixels, caps, nullptr, nullptr));
+  gst_caps_unref(caps);
+  gst_buffer_unref(pixels);
+}
+
+void FinalizePicture(GObject* object) {
+  gst_object_unref(reinterpret_cast<HmAmdPreviewPicture*>(object)->channel);
+  G_OBJECT_CLASS(hm_amd_preview_picture_parent_class)->finalize(object);
+}
+
+void hm_amd_preview_picture_class_init(HmAmdPreviewPictureClass* klass) {
+  gst_element_class_set_static_metadata(
+      GST_ELEMENT_CLASS(klass),
+      "AMD preview picture",
+      "Generic",
+      "Hands on the picture a preview channel's window presents",
+      "HStream");
+  G_OBJECT_CLASS(klass)->get_property = GetPicture;
+  G_OBJECT_CLASS(klass)->finalize = FinalizePicture;
+  g_object_class_install_property(
+      G_OBJECT_CLASS(klass),
+      1,
+      g_param_spec_boxed(
+          "last-sample",
+          "Last sample",
+          "The picture the channel's window presents",
+          GST_TYPE_SAMPLE,
+          static_cast<GParamFlags>(G_PARAM_READABLE | G_PARAM_STATIC_STRINGS)));
+}
+
+void hm_amd_preview_picture_init(HmAmdPreviewPicture*) {}
+} // namespace
+
+GstElement* NewPreviewChannelPicture(GstElement* element) {
+  if (!ChannelOf(element))
+    return nullptr;
+  auto* picture = static_cast<HmAmdPreviewPicture*>(g_object_new(hm_amd_preview_picture_get_type(), nullptr));
+  picture->channel = GST_ELEMENT(gst_object_ref(element));
+  return GST_ELEMENT(gst_object_ref_sink(picture));
+}
+
 absl::Status MutePreviewChannel(GstElement* element, bool muted) {
   Channel* channel = ChannelOf(element);
   if (!channel)

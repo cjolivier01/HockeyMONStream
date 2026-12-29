@@ -215,6 +215,13 @@ struct PreviewChannelCapture {
 // Not found where the channel has no output yet or shows no picture; the output's own words otherwise.
 absl::StatusOr<PreviewChannelCapture> CapturePreviewChannel(GstElement* channel, size_t maximum_bytes);
 
+// An element that hands the application the picture a channel's window presents, for a launch whose window
+// has no channels: the application reads a render sink's `last-sample` there, a sample of pictures in host
+// memory, and a channel's element keeps none. The element has that one property, which makes one capture
+// each time it is read and answers no sample where the window presents no picture. It keeps the channel,
+// stands in no pipeline, and is the caller's own reference; null for an element that is no channel.
+GstElement* NewPreviewChannelPicture(GstElement* channel);
+
 // The time of the picture a paused channel's window shows, on its branch's clock, where the channel is
 // shown under `request`; none otherwise (hold_presented_frame of HmGpuPreview.h). Without a request: none,
 // and nothing is held: a paused output holds its picture by itself.

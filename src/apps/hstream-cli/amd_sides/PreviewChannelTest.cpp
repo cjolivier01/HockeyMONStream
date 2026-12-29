@@ -10,6 +10,7 @@
 // docs/gpu-backend-one-application-plan.md, unit 28.
 #include <gst/app/gstappsrc.h>
 #include <gst/gst.h>
+#include <gst/video/video.h>
 
 #include <atomic>
 #include <condition_variable>
@@ -35,6 +36,7 @@ using hm::application::amd::LendPreviewOutput;
 using hm::application::amd::LookAtPreviewChannel;
 using hm::application::amd::MakePreviewChannel;
 using hm::application::amd::MutePreviewChannel;
+using hm::application::amd::NewPreviewChannelPicture;
 using hm::application::amd::NewProgramPreviewChannel;
 using hm::application::amd::PauseLentPreviewOutput;
 using hm::application::amd::PausePreviewChannel;
@@ -792,6 +794,75 @@ void TestTheCaptureAndTheRest() {
   program.controls->capture = picture;
   const auto timeless = CapturePreviewChannel(program.element, 100);
   Expect(timeless.ok() && !timeless->identified, "nor has a picture without a time");
+
+  {
+    // The element that hands the application a presented picture where a window has no channels: one
+    // property, `last-sample`, read as the application reads a render sink's (PipelineApp.cpp,
+    // save_preview_frame): a sample of RGBA in host memory, of the picture's size.
+    const int asked_before = program.controls->captures;
+    Expect(!NewPreviewChannelPicture(nullptr), "no picture's element without a channel");
+    GstElement* no_channel = gst_bin_new(nullptr);
+    Expect(!NewPreviewChannelPicture(no_channel), "nor for an element that is no channel");
+    gst_object_unref(gst_object_ref_sink(no_channel));
+    const int kept = GST_OBJECT_REFCOUNT_VALUE(program.element);
+    GstElement* handed = NewPreviewChannelPicture(program.element);
+    Expect(handed != nullptr, "a channel's picture as an element");
+    if (handed) {
+      Expect(
+          !g_object_is_floating(handed) && GST_OBJECT_REFCOUNT_VALUE(handed) == 1 &&
+              GST_OBJECT_REFCOUNT_VALUE(program.element) == kept + 1,
+          "which is the caller's own, and keeps its channel");
+      GParamSpec* spec = g_object_class_find_property(G_OBJECT_GET_CLASS(handed), "last-sample");
+      Expect(
+          spec && spec->value_type == GST_TYPE_SAMPLE && (spec->flags & G_PARAM_READABLE) &&
+              !(spec->flags & G_PARAM_WRITABLE),
+          "with a sample to read, and nothing to write");
+      GstSample* sample = nullptr;
+      g_object_get(handed, "last-sample", &sample, nullptr);
+      Expect(sample != nullptr, "the sample is the picture the window presents");
+      if (sample) {
+        GstVideoInfo info;
+        gst_video_info_init(&info);
+        Expect(
+            gst_sample_get_caps(sample) && gst_video_info_from_caps(&info, gst_sample_get_caps(sample)) &&
+                GST_VIDEO_INFO_FORMAT(&info) == GST_VIDEO_FORMAT_RGBA && GST_VIDEO_INFO_WIDTH(&info) == 2 &&
+                GST_VIDEO_INFO_HEIGHT(&info) == 1,
+            "of the picture's format and size");
+        GstVideoFrame frame;
+        const bool mapped = gst_video_frame_map(&frame, &info, gst_sample_get_buffer(sample), GST_MAP_READ);
+        Expect(mapped, "which maps as a picture");
+        if (mapped) {
+          const uint8_t expected[] = {1, 2, 3, 4, 5, 6, 7, 8};
+          Expect(
+              GST_VIDEO_FRAME_PLANE_STRIDE(&frame, 0) == 8 &&
+                  std::memcmp(GST_VIDEO_FRAME_PLANE_DATA(&frame, 0), expected, sizeof expected) == 0,
+              "with the picture's bytes");
+          gst_video_frame_unmap(&frame);
+        }
+        gst_sample_unref(sample);
+      }
+      Expect(
+          program.controls->captures == asked_before + 1 && program.controls->capture_bytes == 32u * 1024u * 1024u,
+          "one capture a read, of at most what a capture may read back");
+      // No picture: no sample.
+      program.controls->capture = absl::NotFoundError("GPU preview has not presented a frame");
+      sample = reinterpret_cast<GstSample*>(1);
+      g_object_get(handed, "last-sample", &sample, nullptr);
+      Expect(sample == nullptr, "a window that presents no picture has no sample");
+      hm::program::PreviewFrameCapture sizeless = picture;
+      sizeless.rgba.clear();
+      sizeless.width = sizeless.height = 0;
+      program.controls->capture = sizeless;
+      sample = reinterpret_cast<GstSample*>(1);
+      g_object_get(handed, "last-sample", &sample, nullptr);
+      Expect(sample == nullptr, "nor has a picture without a size");
+      gst_object_unref(handed);
+      Expect(GST_OBJECT_REFCOUNT_VALUE(program.element) == kept, "the element lets go of its channel when it goes");
+    }
+    // The rows below count the output's captures from where the rows above left them.
+    program.controls->captures = asked_before;
+    program.controls->capture = picture;
+  }
   // Without the frame's metadata the identity stands alone.
   picture.time = 9;
   program.controls->capture = picture;

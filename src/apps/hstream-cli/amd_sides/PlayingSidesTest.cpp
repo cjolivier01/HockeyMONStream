@@ -45,6 +45,7 @@
 #include "src/apps/hstream-cli/ApplicationPreview.h"
 #include "src/apps/hstream-cli/ApplicationStartup.h"
 #include "src/apps/hstream-cli/PlayerFrameScan.h"
+#include "src/apps/hstream-cli/amd_sides/PreviewBranch.h"
 #include "src/apps/hstream-cli/amd_sides/ResolvedDocument.h"
 #include "src/apps/hstream-cli/amd_sides/RunPause.h"
 #include "src/apps/hstream-cli/amd_sides/RunRecord.h"
@@ -1514,6 +1515,90 @@ void ThePreviewOfAStage(const fs::path& games, const Chapters& chapters) {
   Silent("the renderer of a launch no start-up opened", [] {
     Expect(!hm::gpu_preview::renderer_available(), "no renderer where the start-up selected none");
   });
+  // Program's channel, as the launch's sinks ask the preview for it: an element of the channel's class
+  // under the name its branch has. With the desktop's channels it starts hidden; in a launch without them
+  // there is nothing to select, and the window shows Program from the first picture.
+  namespace amd = hm::application::amd;
+  for (const bool desktop : {true, false}) {
+    if (!desktop)
+      application.windows.clear();
+    GstElement* channel = nullptr;
+    Silent("Program's channel", [&] { channel = amd::ProgramPreviewChannelOfTheRun("sink_sub_bin1"); });
+    Expect(channel != nullptr, "the preview makes Program's channel");
+    if (!channel)
+      continue;
+    gst_object_ref_sink(channel);
+    const auto name = amd::ChannelOfPreviewElement(channel);
+    Expect(
+        name && name->picture == amd::PreviewPicture::kProgram &&
+            std::string(GST_OBJECT_NAME(channel)) == "sink_sub_bin1",
+        "which is Program's, under its branch's name");
+    Expect(
+        amd::PreviewChannelRoute(channel).active() == !desktop,
+        desktop ? "with the desktop's channels it starts hidden" : "without them it is shown from the start");
+    // The window the output is opened with: the desktop's for Program, or the launch's own; none where the
+    // launch draws into no window.
+    application.render_window = desktop ? 0 : 41943046;
+    absl::StatusOr<amd::ProgramPreview> facts = absl::UnknownError("not asked");
+    Silent("what Program's output is opened with", [&] { facts = amd::ProgramPreviewOfTheRun(); });
+    Expect(facts.ok(), "the launch's preview answers for Program's output: " + facts.status().ToString());
+    if (facts.ok()) {
+      Expect(
+          facts->window == (desktop ? 41943047u : 41943046u) && !facts->display && !facts->rink_map,
+          "the window is the desktop's for Program, or the launch's own: " + std::to_string(facts->window));
+      Expect(
+          facts->launch.pool_frames > 0 && facts->launch.pending_events > 8 && facts->launch.resolution.max_width > 0,
+          "with the launch's settings for a preview, read from the stage's document");
+    }
+    // What the environment says of a preview is read once: by the builder, where the desktop's channels
+    // were built, and else when Program's output asks.
+    setenv("HSTREAM_AMD_PREVIEW_OFFSCREEN", "1", 1);
+    Silent("the window of a launch that draws into none", [&] { facts = amd::ProgramPreviewOfTheRun(); });
+    Expect(
+        facts.ok() && facts->window == (desktop ? 41943047u : 0u),
+        desktop ? "a preview that was built keeps what the build read of the environment"
+                : "a launch that draws into no window names none");
+    setenv("HSTREAM_AMD_PREVIEW_OFFSCREEN", "2", 1);
+    Silent("an environment the preview does not take", [&] { facts = amd::ProgramPreviewOfTheRun(); });
+    Expect(
+        desktop ? facts.ok() : absl::IsInvalidArgument(facts.status()),
+        desktop ? "a preview that was built answers with what the build read"
+                : "one that was not reads the environment when it is asked");
+    unsetenv("HSTREAM_AMD_PREVIEW_OFFSCREEN");
+    application.render_window = 0;
+    // A window given by a command is Program's preview's where the launch has no channels of the
+    // desktop's: the output that opens takes the one the application keeps. Under the desktop's channels
+    // the render sink is the `program` channel, and no sink takes a window of the launch's own.
+    Silent("a window for Program's preview", [&] {
+      Expect(
+          preview->GiveRenderSinksWindow(contexts, 41943050) == (desktop ? 0u : 1u),
+          desktop ? "no sink takes the launch's window under the desktop's channels"
+                  : "Program's preview takes the launch's window");
+    });
+    // The application's capture of a window that has no channels reads a render sink's retained sample:
+    // it is handed an element of its own to let go of, whose sample is the picture Program's window
+    // presents. No output stands here, so there is no sample.
+    Silent("the sink a capture of Program's window reads", [&] {
+      bool release = false;
+      GstElement* sink = preview->CaptureProgramSink(contexts, release);
+      Expect(sink != nullptr && sink != channel && release, "an element of the caller's own");
+      if (sink) {
+        Expect(
+            g_object_class_find_property(G_OBJECT_GET_CLASS(sink), "last-sample") != nullptr,
+            "with the sample the application reads");
+        GstSample* sample = reinterpret_cast<GstSample*>(1);
+        g_object_get(sink, "last-sample", &sample, nullptr);
+        Expect(sample == nullptr, "which is none while Program's output does not stand");
+        gst_object_unref(sink);
+      }
+    });
+    // The element is kept until the stage ends, and no longer.
+    const int kept = GST_OBJECT_REFCOUNT_VALUE(channel);
+    Silent("the stage's end", [&] { preview->EndWindows(0, nullptr); });
+    Expect(
+        GST_OBJECT_REFCOUNT_VALUE(channel) == kept - 1, "the preview lets go of Program's channel when the stage ends");
+    gst_object_unref(channel);
+  }
 }
 
 // The last record is said for a stage that has not failed. The application ends the sources of a failed
