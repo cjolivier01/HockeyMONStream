@@ -10,6 +10,7 @@
 #include <iostream>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "src/apps/hstream-cli/amd_sides/CalibrationPairs.h"
@@ -210,10 +211,19 @@ constexpr GstClockTime kFrame = 16683333;
 
 void TestNothingToWatch() {
   Expect(StitcherPairs::Watch(nullptr) == nullptr, "no element, no watch");
-  // An element with one pad alone.
-  GstElement* sink = GST_ELEMENT(gst_object_ref_sink(gst_element_factory_make("fakesink", nullptr)));
-  Expect(StitcherPairs::Watch(sink) == nullptr, "an element without both pads is not watched");
-  gst_object_unref(sink);
+  // An element with one pad alone, either one: it is not watched, and its pad is held no more than before.
+  for (const auto& [factory, pad_name] : {std::pair{"fakesink", "sink"}, std::pair{"fakesrc", "src"}}) {
+    GstElement* element = GST_ELEMENT(gst_object_ref_sink(gst_element_factory_make(factory, nullptr)));
+    GstPad* pad = gst_element_get_static_pad(element, pad_name);
+    const int held = GST_OBJECT_REFCOUNT_VALUE(pad);
+    Expect(
+        StitcherPairs::Watch(element) == nullptr,
+        std::string("an element without both pads is not watched: ") + factory);
+    Expect(
+        GST_OBJECT_REFCOUNT_VALUE(pad) == held, std::string("and its one pad is let go again: ") + factory);
+    gst_object_unref(pad);
+    gst_object_unref(element);
+  }
 }
 
 void TestEveryBatchHandedOn() {
@@ -352,12 +362,37 @@ void TestALists() {
   Expect(graph.collected == 2, "the list went on");
 }
 
+// How many probes a pad has.
+int Probes(GstPad* pad) {
+  GST_OBJECT_LOCK(pad);
+  const int probes = pad->num_probes;
+  GST_OBJECT_UNLOCK(pad);
+  return probes;
+}
+
 void TestTheWatchEnds() {
   Graph graph;
+  const int sink = GST_OBJECT_REFCOUNT_VALUE(graph.stitcher->sink);
+  const int source = GST_OBJECT_REFCOUNT_VALUE(graph.stitcher->source);
+  const int sink_probes = Probes(graph.stitcher->sink), source_probes = Probes(graph.stitcher->source);
   auto pairs = StitcherPairs::Watch(GST_ELEMENT(graph.stitcher));
+  Expect(
+      GST_OBJECT_REFCOUNT_VALUE(graph.stitcher->sink) == sink + 1 &&
+          GST_OBJECT_REFCOUNT_VALUE(graph.stitcher->source) == source + 1,
+      "a watch holds each pad once");
+  Expect(
+      Probes(graph.stitcher->sink) == sink_probes + 1 && Probes(graph.stitcher->source) == source_probes + 1,
+      "and has one probe at each");
   graph.Give(0);
   ExpectCounts(*pairs, 1, 0, 0, 1, "a watch that stands");
   pairs.reset();
+  Expect(
+      GST_OBJECT_REFCOUNT_VALUE(graph.stitcher->sink) == sink &&
+          GST_OBJECT_REFCOUNT_VALUE(graph.stitcher->source) == source,
+      "it lets both pads go when it ends");
+  Expect(
+      Probes(graph.stitcher->sink) == sink_probes && Probes(graph.stitcher->source) == source_probes,
+      "and takes its probes away");
   // No probe is left: batches flow, and a second watch begins at nothing.
   graph.HandOn();
   graph.Give(kFrame);
@@ -421,6 +456,9 @@ void TestTwoThreads() {
 
 int main(int argc, char** argv) {
   gst_init(&argc, &argv);
+  // A critical of GLib's or of GStreamer's ends this test: a probe that takes an event for a batch, and a
+  // pad that is none handed to GStreamer, say nothing else.
+  g_log_set_always_fatal(static_cast<GLogLevelFlags>(G_LOG_FATAL_MASK | G_LOG_LEVEL_CRITICAL));
   TestNothingToWatch();
   TestEveryBatchHandedOn();
   TestCalibration();
