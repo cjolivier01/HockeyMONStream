@@ -68,16 +68,7 @@ int List(const std::vector<std::string>& words) {
   if (const auto text = arguments.Value("--run")) {
     if (!named.empty())
       throw UsageError{"--shifts names a list and --run a run's: one of the two"};
-    // A run's number as a game's files have it: digits.
-    int64_t number = 0;
-    bool digits = !text->empty() && text->size() <= 18;
-    for (const char digit : *text) {
-      digits = digits && digit >= '0' && digit <= '9';
-      number = number * 10 + (digit - '0');
-    }
-    if (!digits)
-      throw UsageError{"--run is a run's number"};
-    run = number;
+    run = RunNumber(*text);
   }
   std::error_code error;
   if (!fs::is_directory(game, error))

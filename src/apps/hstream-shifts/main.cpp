@@ -1,10 +1,11 @@
-// hstream-shifts: cuts archives, keeps the lists of a game's shifts and, with later commands, finds and
-// corrects them.
+// hstream-shifts: cuts archives, keeps the lists of a game's shifts, cuts a video a player from a list and,
+// with later commands, finds and corrects shifts.
 // docs/shift-videos.md describes what a person does with it.
 #include <poll.h>
 #include <unistd.h>
 
 #include <csignal>
+#include <ctime>
 #include <exception>
 #include <initializer_list>
 #include <iostream>
@@ -38,6 +39,11 @@ const Command kCommands[] = {
      "list GAME [--shifts NAME | --run N] [--json]",
      "Prints who has how many shifts in a list of the game, on the ice and in play, and what was left unnamed.",
      List},
+    {"video",
+     "video GAME (--player SIDE:NUMBER ... | --team SIDE) [--shifts NAME | --run N] [--route KIND | --archive FILE]\n"
+     "      [--include-uncertain | --only-uncertain] [--no-trim] [--dry-run] [--game-id ID]",
+     "Cuts one video a player out of an archive of the game: the clips of his shifts, into GAME/shifts/.",
+     Video},
 };
 
 volatile sig_atomic_t stop_signal = 0;
@@ -145,6 +151,64 @@ std::optional<std::string> Arguments::Value(const std::string& name) const {
     if (option == name)
       return value;
   return std::nullopt;
+}
+
+std::string NowUtc() {
+  const std::time_t now = std::time(nullptr);
+  struct tm parts {};
+  char text[32] = "";
+  if (::gmtime_r(&now, &parts))
+    std::strftime(text, sizeof(text), "%Y-%m-%dT%H:%M:%SZ", &parts);
+  return text;
+}
+
+std::string GameIdOf(const std::filesystem::path& game, const std::optional<std::string>& stated) {
+  // A game is its directory, and its id the directory's name unless the command says otherwise.
+  const std::filesystem::path normal = game.lexically_normal();
+  const std::string id =
+      stated.value_or((normal.filename().empty() ? normal.parent_path().filename() : normal.filename()).string());
+  if (id.empty() || id == "." || id == "..")
+    throw UsageError{"the game's id cannot be read from its directory: give --game-id"};
+  return id;
+}
+
+int64_t RunNumber(const std::string& text) {
+  int64_t number = 0;
+  bool digits = !text.empty() && text.size() <= 18;
+  for (const char digit : text) {
+    digits = digits && digit >= '0' && digit <= '9';
+    number = number * 10 + (digit - '0');
+  }
+  if (!digits)
+    throw UsageError{"--run is a run's number"};
+  return number;
+}
+
+std::optional<std::chrono::milliseconds> AdmissionPatience(
+    const baseline_config::BaselineConfig& baseline,
+    std::string* fault) {
+  int64_t interval = 0;
+  bool usable = false;
+  try {
+    const YAML::Node workflow = baseline.values["workflow"];
+    const YAML::Node node = workflow.IsMap() ? workflow["poll_interval_ms"] : YAML::Node(YAML::NodeType::Undefined);
+    if (node.IsDefined() && node.IsScalar()) {
+      const std::string& text = node.Scalar();
+      usable = !text.empty() && text.size() <= 5;
+      for (const char digit : text) {
+        usable = usable && digit >= '0' && digit <= '9';
+        interval = interval * 10 + (digit - '0');
+      }
+    }
+  } catch (const YAML::Exception&) {
+    usable = false;
+  }
+  if (!usable || interval < 1 || interval > 60000) {
+    *fault = "workflow.poll_interval_ms of the baseline (" + baseline.path.string() +
+        ") must be a whole number of milliseconds from 1 to 60000";
+    return std::nullopt;
+  }
+  return std::chrono::milliseconds(interval);
 }
 
 bool StopRequested() {
