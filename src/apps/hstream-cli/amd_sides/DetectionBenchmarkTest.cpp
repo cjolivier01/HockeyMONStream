@@ -3,7 +3,9 @@
 // what the reading refuses, in the words spelled out here; that a question leaves the section it reads as
 // it was; the record's line; that a record is said only where a detector is kept that says what it runs,
 // and that nothing counts before one is said; and the count: once an element, the detector's component
-// alone, and the benchmark's last record after the run's.
+// alone, and the benchmark's last record after the run's. And what the start-up refuses of a benchmark's
+// resolved launch in the AMD launcher's words (BenchmarkLaunch.h), on launches made here, with the launch's
+// documents as they were after each question.
 // No device is needed: the detector is an element of GStreamer's own, and the kept detector's model is a
 // stand-in's word. What a prepared detector says of itself is asked on a device
 // (amd_model_preparation_graph_test).
@@ -22,6 +24,7 @@
 #include <string>
 #include <vector>
 
+#include "src/apps/hstream-cli/amd_sides/BenchmarkLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/DetectionBenchmark.h"
 #include "src/apps/hstream-cli/amd_sides/DetectorRequest.h"
 #include "src/apps/hstream-cli/amd_sides/PreparedDetector.h"
@@ -508,6 +511,93 @@ void TestReportAndCount(const fs::path& scratch) {
   Expect(!benchmark::CountDetections(sink, 7), "an element nothing leaves is not counted");
   gst_object_unref(sink);
 }
+
+// What the AMD launcher's own benchmark would end a launch for (BenchmarkLaunch.h), asked of launches whose
+// resolved settings are written here: nothing for a stitched launch that neither turns its output nor replays
+// a recording; else the launcher's sentence, or the reader's own words where a setting does not read. The
+// questions are asked in the launcher's order: the rotation, the stitching, the replay. Asking writes
+// nothing into the launch's three documents.
+void TestTheLaunchersRefusals() {
+  using hm::application::amd::DetectionBenchmarkNotRun;
+  using hm::application::amd::ProgramLaunch;
+  const std::string refuses = "a benchmark the AMD launcher refuses: ";
+  const std::string unrotated = refuses +
+      "A benchmark measures the unrotated stitch: its settings rotate the stitched output "
+      "(stitching.post_stitch_rotate_degrees)";
+  const std::string stitched = refuses + "The detection benchmark measures stitched frames";
+  const std::string detector =
+      refuses + "The detection benchmark needs a detector: turn off historical telemetry reuse";
+  const std::string off = "telemetry:\n  reuse:\n    mode: \"off\"\n    database: \"\"\n    run_id: \"\"\n";
+  const auto replays = [](const std::string& mode) {
+    return "telemetry:\n  reuse:\n    mode: " + mode + "\n    database: game.db\n    run_id: \"\"\n";
+  };
+  struct Row {
+    std::string what, settings;
+    // Empty: the launch is run. Else the refusal, whole, or its beginning where `begins` is set.
+    std::string refused;
+    bool begins = false;
+  };
+  const std::vector<Row> rows{
+      {"a stitched launch that turns nothing and replays nothing", "stitching:\n  enabled: true\n" + off, ""},
+      {"a rotation of nought is none", "stitching:\n  enabled: true\n  post_stitch_rotate_degrees: 0\n" + off, ""},
+      {"a rotation that is cleared is none",
+       "stitching:\n  enabled: true\n  post_stitch_rotate_degrees: ~\n" + off,
+       ""},
+      {"a rotation", "stitching:\n  enabled: true\n  post_stitch_rotate_degrees: 1.5\n" + off, unrotated},
+      {"a rotation the other way",
+       "stitching:\n  enabled: true\n  post_stitch_rotate_degrees: -0.25\n" + off,
+       unrotated},
+      {"a rotation by the stitcher's own key",
+       "stitching:\n  enabled: true\npipeline:\n  hmstitcher:\n    post-stitch-rotate-degrees: 2\n" + off,
+       unrotated},
+      {"a rotation that is no number",
+       "stitching:\n  enabled: true\n  post_stitch_rotate_degrees: sideways\n" + off,
+       refuses + "Invalid stitching.post_stitch_rotate_degrees: ",
+       true},
+      {"stitching that is off", "stitching:\n  enabled: false\n" + off, stitched},
+      {"stitching that is not said", "stitching:\n  blend_mode: alpha\n" + off, stitched},
+      {"no stitching settings at all", off, stitched},
+      {"stitching that is no switch",
+       "stitching:\n  enabled: sometimes\n" + off,
+       refuses + "Program startup configuration: ",
+       true},
+      {"a replay of detections", "stitching:\n  enabled: true\n" + replays("detections"), detector},
+      {"a replay of tracks", "stitching:\n  enabled: true\n" + replays("tracks"), detector},
+      {"a replay's selection that names no such mode",
+       "stitching:\n  enabled: true\n" + replays("sometimes"),
+       refuses + "Telemetry replay: unknown reuse mode: sometimes"},
+      {"no replay's selection at all", "stitching:\n  enabled: true\n", refuses, true},
+      // The launcher's order: the rotation before the stitching, the stitching before the replay.
+      {"a rotation of a launch that is not stitched",
+       "stitching:\n  enabled: false\n  post_stitch_rotate_degrees: 1.5\n" + replays("tracks"),
+       unrotated},
+      {"a launch that is not stitched and replays", "stitching:\n  enabled: false\n" + replays("tracks"), stitched},
+  };
+  for (const Row& row : rows) {
+    ProgramLaunch launch;
+    launch.game = "/games/saved";
+    launch.configuration.values = YAML::Load(row.settings);
+    launch.saved = YAML::Load(row.settings);
+    launch.lower = YAML::Load(row.settings);
+    const std::string before = YAML::Dump(launch.configuration.values) + "\n--\n" + YAML::Dump(launch.saved) +
+        "\n--\n" + YAML::Dump(launch.lower);
+    const auto refused = DetectionBenchmarkNotRun(launch);
+    const std::string said = refused ? *refused : std::string();
+    if (row.refused.empty())
+      Expect(!refused, row.what + " is run: " + said);
+    else if (row.begins)
+      Expect(
+          refused && said.size() > row.refused.size() && said.compare(0, row.refused.size(), row.refused) == 0,
+          row.what + " is refused in the reader's words: " + said);
+    else
+      Expect(refused && said == row.refused, row.what + " is refused: " + said);
+    Expect(
+        YAML::Dump(launch.configuration.values) + "\n--\n" + YAML::Dump(launch.saved) + "\n--\n" +
+                YAML::Dump(launch.lower) ==
+            before,
+        row.what + ": the question leaves the launch's documents as they were");
+  }
+}
 } // namespace
 
 int main(int argc, char** argv) {
@@ -524,6 +614,7 @@ int main(int argc, char** argv) {
   TestTheReading(scratch);
   TestTheRecord();
   TestReportAndCount(scratch);
+  TestTheLaunchersRefusals();
   fs::remove_all(scratch);
   std::cout << checks << " checks, " << failures << " failed" << std::endl;
   return failures ? 1 : 0;
