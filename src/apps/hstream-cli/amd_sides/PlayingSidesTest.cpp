@@ -38,11 +38,13 @@
 #include "hstream/src/libs/media/CutFrameOffset.h"
 #include "hstream/src/libs/program/VaStereoSourceElement.h"
 #include "hstream/src/libs/program/VideoConverter.h"
+#include "hstream/src/libs/recording/TelemetryReplayFixture.h"
 #include "src/apps/apps-common/ApplicationSources.h"
 #include "src/apps/hstream-cli/AmdPipelineOptions.h"
 #include "src/apps/hstream-cli/ApplicationPreview.h"
 #include "src/apps/hstream-cli/ApplicationStartup.h"
 #include "src/apps/hstream-cli/PlayerFrameScan.h"
+#include "src/apps/hstream-cli/amd_sides/RecordingLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/ResolvedDocument.h"
 #include "src/apps/hstream-cli/amd_sides/RunPause.h"
 #include "src/apps/hstream-cli/amd_sides/RunRecord.h"
@@ -1513,17 +1515,42 @@ void TheBuildersOfProgramsBins(const fs::path& games, const Chapters& chapters) 
   std::string said = tracker_says("the inference file's component", reassociating);
   Expect(said == reached, "a component the inference file names takes the builder to its tracker: " + said);
 
-  // A launch that replays a recording, and one without the detector: refused by name, before the component.
-  static int replayed;
-  said = tracker_says("a replay", [&](HmApp& app) {
-    reassociating(app);
-    // A replay that is there; the builder asks whether it is, and nothing of it.
-    app.telemetry_replay = std::shared_ptr<hm::recording::TelemetryReplay>(
-        std::shared_ptr<int>(), reinterpret_cast<hm::recording::TelemetryReplay*>(&replayed));
-  });
+  // A launch that replays a recording's detections (unit 31a, ReplayTracker.h): the application has switched
+  // its detector's section off, and the builder takes the recording's component to its tracker. The
+  // recordings are the replay reader's own fixture; the lost-frame budget is the baseline's.
+  const auto recording = [&](const char* name, hm::recording::ReplayMode mode, uint64_t interval) {
+    const fs::path directory = games / name;
+    fs::create_directories(directory);
+    YAML::Node configuration = hm::recording::testing::Configuration();
+    configuration["pipeline"]["primary-gie"]["interval"] = interval;
+    hm::recording::testing::Fixture(directory / "recording.db", configuration);
+    auto opened = hm::recording::TelemetryReplay::Open(
+        {{mode, "recording.db", "run"}, directory, "game", configuration, 1000000000, {}});
+    Expect(opened.ok(), std::string(name) + ": the fixture's recording opens: " + opened.status().ToString());
+    return opened.ok() ? *opened : nullptr;
+  };
+  const auto replaying = [&](std::shared_ptr<hm::recording::TelemetryReplay> replay) {
+    return [&, replay](HmApp& app) {
+      reassociating(app);
+      app.config.primary_gie_config.enable = FALSE;
+      app.telemetry_replay = replay;
+    };
+  };
+  said = tracker_says(
+      "a replay of detections", replaying(recording("replayed", hm::recording::ReplayMode::kDetections, 1)));
+  Expect(said == reached, "a replay of detections takes the builder to its tracker, with no detector: " + said);
+  said = tracker_says(
+      "a replay the tracker cannot follow",
+      replaying(recording("too-slow", hm::recording::ReplayMode::kDetections, 100000)));
   Expect(
-      said == Refusal("create_tracking_bin", "tracking a recording's replayed detections"),
-      "a launch that replays a recording: " + said);
+      said ==
+          tracker_not_made + "INVALID_ARGUMENT: Recorded detector interval exceeds this tracker's lost-frame budget\n",
+      "a recording whose detector passed more frames by than a lost track is kept, in the launcher's words: " + said);
+  said = tracker_says("a replay of tracks", replaying(recording("tracks", hm::recording::ReplayMode::kTracks, 1)));
+  Expect(
+      said == Refusal("create_tracking_bin", "a tracker beside a recording's replayed tracks"),
+      "a tracker beside replayed tracks, which the application never asks for: " + said);
+  // A launch without the detector that replays nothing: refused by name, before the component.
   said = tracker_says("no detector", [&](HmApp& app) {
     reassociating(app);
     app.config.primary_gie_config.enable = FALSE;
@@ -2109,6 +2136,123 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
         "Program of a game with a rotation left authorized");
     masked("");
     opened(program, "and the same game without it");
+    // A recording on Program's line (unit 31a, RecordingLaunch.h): a replay, a camera planned over it, what
+    // the launch records, a managed run for the telemetry alone, and the structural file a line may name.
+    {
+      namespace amd = hm::application::amd;
+      const std::string launchers = "a Program launch the AMD launcher refuses: ";
+      const std::string managed = "a managed run the AMD launcher refuses: ";
+      const auto program_and = [&](const std::vector<std::string>& more) {
+        std::vector<std::string> line = program;
+        line.insert(line.end(), more.begin(), more.end());
+        return line;
+      };
+      const auto and_also = [](std::vector<std::string> words, const std::vector<std::string>& more) {
+        words.insert(words.end(), more.begin(), more.end());
+        return words;
+      };
+      const std::vector<std::string> tracks{
+          "--options=telemetry.reuse.mode=tracks",
+          "--options=telemetry.reuse.database=saved_telemetry-1.db",
+          "--options=telemetry.reuse.run_id=run"};
+      opened(program_and(tracks), "Program that replays a recording's tracks");
+      opened(
+          program_and({"--options=telemetry.reuse.mode=detections", "--options=telemetry.reuse.database=a.db"}),
+          "Program that replays a recording's detections");
+      opened(program_and(and_also(tracks, {"--require-telemetry-replay"})), "a replay the line requires");
+      refused_for(
+          program_and({"--require-telemetry-replay"}),
+          launchers + "Historical telemetry was required but no reuse mode was selected",
+          "a replay the line requires and no setting selects");
+      refused(with({"--require-telemetry-replay"}), "a replay required of a stitched playback");
+      refused(with(and_also(tracks, {"--require-telemetry-replay"})), "and one that its settings select all the same");
+      refused(program_and({"--require-telemetry-replay=1"}), "the flag given a value");
+      // A camera planned over the recording: played over replayed tracks, refused in the shared words elsewhere.
+      const std::string plan = "--options=rink.camera.look_ahead.enabled=true";
+      opened(program_and(and_also(tracks, {plan})), "a camera planned over replayed tracks");
+      refused_for(
+          program_and({plan}),
+          "a camera planned over a recording: rink.camera.look_ahead.enabled plans the camera over a recorded run: "
+          "record the game's telemetry, then set telemetry.reuse.mode to tracks and select that recording",
+          "a planned camera without a replay of tracks");
+      // The structural file a line names: the one both programs read anyway, on either line.
+      const auto bundled = hm::baseline_config::resolve_root();
+      Expect(bundled.ok(), "the configuration's directory is found for the structural file");
+      const std::string file = bundled.ok() ? (*bundled / "ds_hockey_app_config.yaml").string() : std::string();
+      opened(program_and({"-c", file}), "Program that names the one structural file by its letter");
+      opened(program_and({"--cfg-file", file}), "by its long name");
+      opened(with({"--cfg-file=" + file}), "a stitched playback that names it");
+      const std::string another =
+          "a structural file of the launch's own (--cfg-file x.yaml): the one application for AMD reads the "
+          "bundled ds_hockey_app_config.yaml alone";
+      refused_for(program_and({"-c", "x.yaml"}), another, "Program that names another structural file");
+      refused_for(with({"--cfg-file", "x.yaml"}), another, "a stitched playback that names another");
+      refused_for(
+          program_and({"-c", file, "--cfg-file=" + file}),
+          "a launch of 2 structural files (--cfg-file): the one application for AMD reads one, the bundled "
+          "ds_hockey_app_config.yaml",
+          "two structural files, the one file twice");
+      refused(program_and({"-c"}), "the letter without its file");
+      // What the launch records: a desktop's launch that switches its recording off is kept as one for model
+      // preparation, and no other.
+      const std::vector<std::string> recorded{
+          "--options=pipeline.ds-playtracker.private-properties.telemetry-db-dir=/recordings",
+          "--options=hstream_ui.job.capture_telemetry=false"};
+      opened(program_and(recorded), "a launch that names a directory and its job's choice");
+      Expect(!amd::RecordingSwitchedOff(), "outside a desktop the recording is not switched off");
+      setenv("HSTREAM_UI_PARENT_PID", "1", 1);
+      setenv("HSTREAM_UI_PREVIEW_OVERLAYS", "", 1);
+      opened(program_and(recorded), "a desktop's launch that switches its recording off");
+      Expect(amd::RecordingSwitchedOff(), "its answer is kept for model preparation");
+      opened(program_and({recorded.front()}), "a desktop's launch that records");
+      Expect(!amd::RecordingSwitchedOff(), "and the answer is the last launch's");
+      unsetenv("HSTREAM_UI_PARENT_PID");
+      unsetenv("HSTREAM_UI_PREVIEW_OVERLAYS");
+      std::ofstream(games.parent_path() / "nulled.yaml")
+          << "pipeline: {ds-playtracker: {private-properties: {telemetry-db-dir: ~}}}\n";
+      refused_for(
+          program_and({"--settings-overlay", (games.parent_path() / "nulled.yaml").string()}),
+          "a telemetry directory set to null (pipeline.ds-playtracker.private-properties.telemetry-db-dir): the AMD "
+          "launcher takes it for unset, and the application for a directory of the null's name",
+          "a telemetry directory an overlay sets to null");
+      // A managed run: its manifest's kind against the line's sinks.
+      const fs::path manifest = games.parent_path() / "run.yaml";
+      setenv("HSTREAM_JOB_MANIFEST", manifest.c_str(), 1);
+      const std::vector<std::string> archived{
+          "p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=ENCODE_PROGRAM_4K_FILE"};
+      std::ofstream(manifest) << "state: running\ntelemetry_only: true\n";
+      opened(program, "a managed run of Program for the telemetry alone");
+      opened(program_and(tracks), "a managed run for the telemetry alone that replays a recording");
+      refused_for(
+          archived,
+          managed + "Telemetry-only publication cannot start a video archive",
+          "the same run with an archive on its line");
+      refused_for(
+          program_and({"--options=hstream_ui.job.capture_telemetry=false"}),
+          managed + "Publication requires telemetry capture",
+          "a run for the telemetry alone whose job records none");
+      std::ofstream(manifest) << "state: running\ntelemetry_only: false\n";
+      opened(archived, "a managed run of Program into an archive");
+      opened(and_also(archived, tracks), "the same run with a recording's tracks replayed");
+      opened(and_also(archived, and_also(tracks, {plan})), "and with a camera planned over them");
+      refused_for(program, managed + "Archive publication requires a video sink", "the same run with no archive");
+      std::ofstream(manifest) << "state: created\n";
+      refused_for(program, managed + "Managed pipeline requires a running manifest", "a run that is not under way");
+      fs::remove(manifest);
+      {
+        std::optional<int> finished;
+        const std::string said = Says("a manifest that is not there", [&] { finished = Start(program); });
+        Expect(
+            finished && *finished == 78 &&
+                said.rfind(
+                    "The AMD application does not yet support a managed run whose manifest does not read "
+                    "(HSTREAM_JOB_MANIFEST): ",
+                    0) == 0,
+            "a managed run whose manifest is not there: " + said);
+      }
+      unsetenv("HSTREAM_JOB_MANIFEST");
+      opened(program, "and the same line with no managed run");
+    }
     // A scoreboard in use: this game's four corners at nought are none; the board's own camera is one, and
     // so are saved corners at which the board is drawn.
     const std::string not_yet = "what the one application does not play yet: ";
@@ -2396,8 +2540,6 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
            {"--show-scaled", "0.5"},
            {"--render-realtime"},
            {"--render-window-id", "5"},
-           {"--cfg-file", "x.yaml"},
-           {"-c", "x.yaml"},
            {"--gpu-id", "0"},
            {"-p", "a=b"},
            {"-o", "a=b"},
@@ -2455,9 +2597,9 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
   // A managed run publishes archives: Program into its archives is Program's line under one (unit 26), and
   // Program into the sink that discards is not.
   program_of("ENCODE_PROGRAM_4K_FILE", "a managed run of Program into the 4K copy");
-  refused(
-      {"p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=FAKE"},
-      "a managed run of Program into the sink that discards");
+  // Program into the sink that discards is Program's line under one too (unit 31a): a run for the telemetry
+  // alone. What its manifest has to say is read once the launch resolves; this game has no rink mask.
+  program_of("FAKE", "a managed run of Program into the sink that discards");
   setenv("HSTREAM_CALIBRATION_PENDING", "1", 1);
   refused(
       {"p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=ENCODE_PROGRAM_4K_FILE"},
