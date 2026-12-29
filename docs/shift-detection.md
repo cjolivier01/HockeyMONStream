@@ -30,7 +30,7 @@ where a sweater's number is). The caller names the bands; the library has none o
    the horizontal pass first otherwise. A band is mostly narrower than 128 pixels and higher than 32: of the
    40,188 bands of one recorded game, 38,005 took the vertical pass first.
 3. **The scaling.** Each byte becomes `byte / 127.5 - 1` in single precision.
-4. **The recogniser** answers for three positions, each over 95 characters and an end mark.
+4. **The recogniser** answers for three positions, each over 94 characters and an end mark.
 5. **The decode.** At each position the likeliest character is taken. A digit followed by the end mark is a
    one-digit number, two digits followed by the end mark a two-digit number, and anything else is no number:
    the end mark first, a letter, a third digit. A leading zero is kept, so `07`, `7` and `00` are three
@@ -112,29 +112,34 @@ Its caller names two numbers, and the library has no default for either:
   depend on the batch it is in or on the batch's size.
 
 Measured with the reader itself on a 16-core desktop whose cores are split over two last-level caches of
-eight (32 logical CPUs), reading 1,024 stored bands again and again for eight seconds after a warm-up, the
-resize included. Other work used three to four CPUs of the host throughout, so these are a shared host's
-figures:
+eight (32 logical CPUs). A run reads 1,024 stored bands again and again for eight seconds after a warm-up, the
+resize included. The runs were made twice: during the first set other work kept three to four CPUs of the host
+busy (hardly any during one run, the four threads at a batch of 64), during the second about one.
 
-| threads | batch | pictures a second, threads kept to cores of one cache | threads left free |
-| --- | --- | --- | --- |
-| 1 | 8 | 21.8 | |
-| 2 | 8 | 42.4 | |
-| 4 | 8 | 80.8 to 81.0 | 78.2 to 79.0 |
-| 8 | 8 | 141.2 to 142.1 | 87.9 to 91.8 |
-| 16 | 8 | 112.5 (every core, both caches) | 107.1 |
-| 4 | 64 | 72.4 | |
-| 8 | 64 | 122.0 | |
-| 4 | 1 | 59.7 | |
-| 8 | 1 | 79.3 | |
+| threads | batch | kept to one cache's cores, first set | left free, first set | kept, second set | left free, second set |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 8 | 21.8 | | 23.7 | |
+| 2 | 8 | 42.4 | | 44.5 | |
+| 4 | 8 | 80.8 to 81.0 | 78.2 to 79.0 | 78.7 to 81.7 | 81.3 to 81.8 |
+| 8 | 8 | 141.2 to 142.1 | 87.9 to 91.8 | 137.3 to 137.7 | 98.0 to 130.8 |
+| 16, every core of both caches | 8 | 112.5 | 107.1 | 117.0 | 113.4 |
+| 4 | 64 | 72.4 | | 71.7 | |
+| 8 | 64 | 122.0 | | 121.9 | |
+| 4 | 1 | 59.7 | | 61.6 | |
+| 8 | 1 | 79.3 | | 91.2 | |
 
-A whole set of 40,188 bands read at 141 a second on eight threads and at 81 on four. The process held 262 to
-272 MB at a batch of 8 and 572 to 577 MB at a batch of 64.
+Pictures a second; a range is three runs. A whole set of 40,188 bands read at 140 to 141 a second on eight
+threads and at 81 on four. The process held 262 to 272 MB at a batch of 8, 569 to 577 MB at a batch of 64 and
+231 to 233 MB at a batch of 1.
 
-Three things follow. Of the three batches tried, 8 is the fastest. Eight threads left free lose more than a
-third, because the scheduler does not keep them on cores that share a cache; four threads lose two or three in
-a hundred. And sixteen threads are slower than eight kept together: past one cache's cores, more threads read
-less.
+What follows:
+
+- Of the three batches tried, 8 is the fastest.
+- Eight threads kept to the cores of one cache read 137 to 142 pictures a second in each of their six runs.
+  Left free they read 88 to 131, fewer in each of theirs, and more than a third fewer while the host was busy:
+  the scheduler does not keep them on cores that share a cache.
+- Four threads read 78 to 82 a second kept or free. Where four threads run did not matter.
+- Sixteen threads, on every core of both caches, read fewer than eight kept together.
 
 `src/libs/shifts/ReaderCpus.*` chooses the CPUs for a number of threads:
 
@@ -147,13 +152,15 @@ less.
 It answers with the CPUs and one line that says what it chose and why, for a log:
 `8 reader threads on CPUs 8-15: 8 cores of one cache domain`. The choice is the caller's to apply
 (`PinCallingThread`), before it opens the reader and before it starts threads of its own: the reader never
-changes where a thread may run. Two things to know. The thread that asks for a read computes a share of it, so
-it has to be kept to the same CPUs. And two readers on one host choose the same CPUs: a second scan beside the
-first should be given the other half by hand, or left free.
+changes where a thread may run. Three things to know. The thread that asks for a read computes a share of it,
+so it has to be kept to the same CPUs. Two readers on one host choose the same CPUs: a second scan beside the
+first should be given the other half by hand, or left free. And a thread that is kept to CPUs stays on them
+whatever else runs there.
 
-On the Jetson (twelve cores in three caches of four, no second threads) the same reads ran at 17 a second on
-four threads and 32 on eight, kept together or free alike, in 270 MB. Those two figures were taken with the
-board's clocks left to its governor and are a first look, not a measurement.
+On the Jetson (twelve cores in three caches of four, no second threads) the same runs gave 17 pictures a
+second on four threads and 32 on eight, kept or free alike, in 270 MB; eight threads there span two caches
+either way. The board's clocks were left to its governor and other work ran beside some of the runs: a first
+look, not a measurement.
 
 **The same reads everywhere.** The reader was held to the Python run its thresholds come from, on the 40,188
 bands of one recorded game: cut and resized by the reader, each band is byte for byte the input that run was
