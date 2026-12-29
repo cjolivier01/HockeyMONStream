@@ -544,11 +544,31 @@ int main(int argc, char** argv) {
            {"pipeline.primary-gie.interval=2", "AMD Program currently requires pipeline.primary-gie.interval=0"},
            {"pipeline.ds-playtracker.private-properties.rink-camera-enable=1",
             "AMD Program does not yet support rink framing; disable "
-            "pipeline.ds-playtracker.private-properties.rink-camera-enable"},
-           {"plot.plot_moving_boxes=true",
-            "AMD Program does not yet support diagnostic drawing: pipeline.hmplaycropper.plot-play-tracking"}}) {
+            "pipeline.ds-playtracker.private-properties.rink-camera-enable"}}) {
     const auto said = said_of({option});
     Expect(said == yet + words, option + " is named as what the one application does not play yet: " + Said(said));
+  }
+  // A launch's diagnostic drawings are played (unit 28): each of the three canonical switches, and all of
+  // them. What the launcher's own admission refuses of a cropper that draws is refused in its words.
+  for (const char* option :
+       {"plot.plot_individual_player_tracking=true", "plot.plot_moving_boxes=true", "plot.debug_play_tracker=true"})
+    Expect(
+        !said_of({option}), std::string(option) + " is a launch the one application plays: " + Said(said_of({option})));
+  Expect(
+      !said_of(
+          {"plot.plot_individual_player_tracking=true", "plot.plot_moving_boxes=true", "plot.debug_play_tracker=true"}),
+      "the three drawings together");
+  {
+    const auto said = said_of(
+        {"plot.plot_individual_player_tracking=true",
+         "pipeline.hmplaycropper.private-properties.player-drawing-layers=3"});
+    Expect(
+        said ==
+            std::string(
+                "what the AMD launcher's admission refuses: Streaming Program does not take "
+                "pipeline.hmplaycropper.private-properties.player-drawing-layers at launch; set "
+                "pipeline.hmplaycropper.plot-player-tracking"),
+        "a mask of the players' layers at the launch is the launcher's admission's to refuse: " + Said(said));
   }
   Expect(!said_of({"pipeline.primary-gie.interval=0"}), "an interval of nought is no interval");
   {

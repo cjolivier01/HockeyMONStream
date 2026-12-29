@@ -196,11 +196,13 @@ std::optional<std::string> ProgramLaunchNotPlayed(const ProgramLaunch& launch, b
         !admitted.ok())
       return "what the AMD launcher's admission refuses: " + std::string(admitted.message());
     // What the launcher's shared graph plays and the one application has not been shown to play yet: a
-    // camera framed by the rink map, the diagnostic drawings, a detector that passes frames by, a stitched
-    // output that is rotated. The admission of a runner that has none of them names each; a play tracker
-    // that records into the directory the launch names is the one thing of the shared graph asked for.
+    // camera framed by the rink map, a detector that passes frames by, a stitched output that is rotated.
+    // The admission of a runner that has none of them names each. Two things of the shared graph are asked
+    // for: a play tracker that records into the directory the launch names, and the diagnostic drawings of
+    // a launch (unit 28), whose switches reach the cropper and the play tracker through the application's
+    // own settings.
     if (const absl::Status played =
-            hm::program::ValidateAmdProgramAdmission(launch.configuration, true, false, false, false, false);
+            hm::program::ValidateAmdProgramAdmission(launch.configuration, true, false, true, false, false);
         !played.ok())
       return "what the one application does not play yet: " + std::string(played.message());
     const auto unselected = hm::program::ProgramScoreboardUnselected(launch.configuration);

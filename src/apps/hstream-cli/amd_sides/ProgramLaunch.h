@@ -30,10 +30,11 @@
 // the one application for AMD does not calibrate yet, and the application's configurator would drop a
 // saved mask before an AMD side could refuse. So is a launch that replays a recording, one the launcher's
 // admission refuses, one that asks for what the launcher's shared graph plays and the one application has
-// not been shown to play yet (a camera framed by the rink map, the diagnostic drawings, a detector that
-// passes frames by, a rotated stitched output), one that needs the scoreboard's selector, and one whose
-// scoreboard is in use at all: no launch of the one application has played a scoreboard.
-// docs/gpu-backend-one-application-plan.md, unit 25.
+// not been shown to play yet (a camera framed by the rink map, a detector that passes frames by, a rotated
+// stitched output), one that needs the scoreboard's selector, and one whose scoreboard is in use at all:
+// no launch of the one application has played a scoreboard. A launch's diagnostic drawings are played
+// (unit 28): the players' boxes, the play tracker's drawing and the cropper's play tracking.
+// docs/gpu-backend-one-application-plan.md, units 25 and 28.
 namespace hm::application::amd {
 
 // A Program launch as the start-up resolved it.
