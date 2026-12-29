@@ -1137,6 +1137,26 @@ when the caps carry other primaries. A downstream consumer of this element
 needs the caps to recover the complete colorimetry; behind the stitcher,
 whose caps name none, it has the colour each frame carries.
 
+A converter with nothing to do to the picture hands each buffer on as it is,
+makes no pool, and is asked for neither a colorimetry nor a pool bound. That
+is a converter with no crop and no flip, whose pass-through is not disabled,
+and whose caps say one picture on both of its sides
+(`hip/PassThroughCaps.h`): equal caps, or caps that leave out
+`interlace-mode`, `block-linear` or both where the converter's own output
+caps name them `progressive` and `false`. The converter writes those two
+fields, the memory type and the device into every output caps. A stage before
+it that fixes its caps with the converter's answer in hand names all four; the
+play tracker, once it knows its size, fixes its caps by itself and names only
+the last two. So the converter that the one application has before its
+Program cropper is handed such caps once the stitcher has sized its canvas and
+said its caps again. Caps that name no memory type or no device are a
+conversion, like everything else, and a crop or a flip that is set on a
+converter while it passes through is validated at its next buffer.
+`pass_through_caps_test` and `pass_through_set_caps_test` hold which caps pass
+through, with no device; `pass_through_test` and `amd_cropper_bin_graph_test`
+hold the element and the application's bins on a Radeon, under
+`make test-amd-video`.
+
 `//src/gst-plugins/gst-dsxvideoconvert/hip:packed_resample_test` loads the
 selected backend's actual module and checks both depths, partial batches,
 metadata, pixels outside the crop and color tags. For all seven `flip-method`
@@ -1672,9 +1692,9 @@ built, through the launch's model cache, and keeps it for its bin.
 The start-up lets such a launch on only where the AMD launcher would play it
 without calibrating first, and decides that before the game is claimed, from a
 reading of the launch that writes nothing. Every other Program launch is
-refused by what it asks for: a game the launcher would calibrate first, a
-replay of a recording's detections or tracks, what the launcher's admission
-refuses, a scoreboard whose corners nobody has chosen, a scoreboard in use
+refused by what it asks for: a game the launcher would calibrate first, what
+the launcher's admission refuses, a scoreboard whose corners nobody has
+chosen, a scoreboard in use
 (the board's own camera, a reading layout, saved corners at which the board
 is drawn), a size that the launcher's layers and the resolved settings give
 two ways, a setting of the calibration named on the line (as for the
@@ -1848,38 +1868,52 @@ sound with its pipeline, and `r` lets them go on.
 
 What differs from the launcher's preview, and is kept:
 
-- The launch's channel is armed under request 2 and answered
-  `message=GPU preview branch re-armed`, where the launcher says request 1
-  and `GPU preview branch activated`. Every later request of a desktop is one
-  more than the launcher's.
+- The launch's channel is armed under request 2 and answered `GPU preview
+  branch re-armed`, where the launcher says request 1 and `activated`; every
+  later request of a desktop is one more than the launcher's. The
+  application's own.
 - A request sent before the first pair is answered once the graph plays.
-- `@set-preview-active` in a launch without the desktop's channels, and a
-  mute in a run that plays no sound, are answered with a line on stderr and
-  no record. The launcher answers `status=unavailable` and
-  `HSTREAM_RENDER_AUDIO muted=1 branches=0`.
+- A selection in a launch without the desktop's channels, and a mute in a
+  run without sound, are answered with an error line on stderr and no
+  record, where the launcher says `status=unavailable` and
+  `HSTREAM_RENDER_AUDIO muted=1 branches=0`. The application's own.
+- A selection counts from the channel's own next picture, where the launcher
+  counts from the next pair its source is given.
+- The application does not wait for the outputs to take what the source was
+  given before a capture, as the launcher does.
 - A capture of `main` in a launch without the desktop's channels is a
-  picture without an identity and without a receipt, as on NVIDIA. The
+  picture without an identity and without a receipt, as on NVIDIA, where the
   launcher says its three records under request 0.
-- The receipt's two camera frames are there only where the launch names
-  `--options=pipeline.hmstitcher.private-properties.emit-frame-pair-meta=1`,
-  as an NVIDIA launch does. The launcher asks its stitcher itself.
-- A selection counts from the channel's own next picture; the launcher
-  counts from the next pair its source is given. A capture is not held back
-  until the outputs have taken what the source was given.
-- A layer that names `width`, `height`, `sync` or `qos` of the render sink's
-  own section is refused by name at the start-up. The picture's size is
-  `desktop_preview`'s, the pace is `--render-realtime` or
-  `playback.realtime`, and what a preview does with a late picture is its
-  sink's rule. The launcher does not read that section.
-- A launch's three drawing switches are played. With the debug switch the
-  archive is the players' one, and with the moving boxes' switch the plain
-  one, as in the launcher: the play tracker's own drawing is shown by a
-  preview's Play layer alone.
+- A capture's receipt names the two camera frames only where the launch
+  names the stitcher's private property for them
+  (`--options=pipeline.hmstitcher.private-properties.emit-frame-pair-meta=1`),
+  as an NVIDIA launch does; the launcher asks its stitcher itself.
+- A layer that names the size, the clock or the lateness of a render sink by
+  the sink's own section (`width`, `height`, `sync`, `qos`) is refused. The
+  launcher never reads that section and plays such a launch.
+- A rink map that cannot be read is said on stderr, in the words NVIDIA's
+  builder says it with.
+- A window for a camera the graph has not is answered `unavailable` by the
+  builder, in NVIDIA's words.
+
+What the render sink's own section would name comes from elsewhere: the
+picture's size is `desktop_preview`'s, the pace is `--render-realtime` or
+`playback.realtime`, and what a preview does with a late picture is its
+sink's rule.
+
+A launch's three drawing switches are played. With the debug switch the
+archive is the players' one, and with the moving boxes' switch the plain
+one, as in the launcher: the play tracker's own drawing is shown by a
+preview's Play layer alone.
 
 Refused by name at the start-up, before the game is claimed: a stitched
 playback with the render sink (`--stitching-calibration-only`), which the
 launcher plays and
 [unit 29b](gpu-backend-one-application-plan.md#unit-29b-stitched-playback-under-a-window)
+opens; beside a preview, a recording's replay and a camera planned over it,
+a managed run (for the telemetry alone or into archives) and a recording the
+launch makes itself, each of which the launcher plays and
+[unit 31e](gpu-backend-one-application-plan.md#unit-31e-managed-runs-and-recordings-under-a-preview)
 opens; an `HSTREAM_AMD_PREVIEW_OFFSCREEN` that is neither 0 nor 1, a GL
 platform that is not EGL and, for a window the launch names, a window system
 that is not X11, each in the launcher's words. Refused as a launch: `--show`,
@@ -1966,6 +2000,88 @@ on either backend. `amd_seek_steps_graph_test` replaces a real source
 through the nine steps on a Radeon (manual, in `make test-amd-video`). The
 preview's cases (`AmdPreviewCases.py`) seek under a window: `seek_render`,
 `seek_paced` and `desktop_seeks`, the desktop's own sequence of commands.
+
+#### A recording in the one application
+
+From [unit 31a](gpu-backend-one-application-plan.md#unit-31a-recordings)
+`hstream-cli-one` replays a recording, plans its camera over one, and is run
+by the finalizer for the telemetry alone or to play a recorded game again
+into its archives.
+
+```sh
+hstream-cli-one -g GAME --enable-sources=URI-MULTIPLE --enable-sinks=FAKE \
+  --start-time=60 -t=1 --require-telemetry-replay \
+  --options=telemetry.reuse.mode=tracks \
+  --options=telemetry.reuse.database=GAME_telemetry-1.db \
+  --options=telemetry.reuse.run_id=RUN
+```
+
+The replay is the NVIDIA application's own code: it opens the recording once
+it has claimed the game, switches its detector off and puts the shared
+`hmtelemetryreplay` element in the detector's place, or in the tracker's for
+a replay of tracks, and says `HSTREAM_TELEMETRY_REPLAY mode=tracks run=RUN`.
+Under a replay of detections the tracker is the launcher's `hmtracker` on
+the component the recording's detector had, after the launcher's own check
+that the recording's detector did not pass more frames by than the tracker
+keeps a lost track. No detector is compiled or loaded. What a replay records
+is the recording's own for the part it plays, to the bit, and both programs'
+replays of one recording are the same to the bit on both Radeons: no
+compiled detector stands between them there.
+
+With `--options=rink.camera.look_ahead.enabled=true` on such a line that
+replays tracks, the application plans the camera over the recording and says
+`HSTREAM_LOOK_AHEAD_CAMERA status=planned run=RUN ms=N`
+([the look-ahead camera on AMD](#the-look-ahead-camera-on-amd)).
+
+Under `hstream-finalize` a line into the sink that discards is a run for the
+telemetry alone (`--telemetry-only`), which publishes the play tracker's
+database and nothing else, and a line into archives may replay a recording:
+the archive, its sidecar and the run's own database are published under the
+game's next number, and under `--lookahead-N` where the camera was planned
+([output labels](output-labels.md)). With the launcher given the
+application's bitrate by its own key, the two programs' published 4K copies
+of one replay are equal by `amd_sides/ArchivePairs.py`.
+
+What the start-up refuses of such a line, before the game is claimed: a
+replay the line requires and no setting selects, and a selection that does
+not read, in the launcher's words; a planned camera without a replay of
+tracks or beside rink framing, in the shared resolver's words; a line whose
+sinks are not its manifest's kind, in the publication's words; a telemetry
+directory set to null; and a structural file (`-c FILE`) other than the
+bundled one.
+
+What differs from the launcher, and is kept:
+
+- The launcher refuses the planned camera's key; the application plans.
+- A desktop's launch that switches its recording off
+  (`hstream_ui.job.capture_telemetry=false` on the launch, with no manifest)
+  records nothing in either program, whatever directory is named, the game's
+  saved one or the line's own. The launcher plays it with its default runner;
+  the application has one graph, takes the directory out of the play
+  tracker's settings and says so in one line.
+- A termination while a run records (SIGTERM): the launcher cancels, with
+  status 143, its claim released, nothing under an archive's name and its
+  database marked failed. The application has no handler for the signal in a
+  playing stage, as on NVIDIA: the process dies by it, its claim stays in the
+  game, the archive's file stays as far as it was written, and the database
+  is left incomplete and holds no sample, where the launcher's holds the
+  samples it had.
+- The configuration a recording stores with its run is each program's own:
+  the launcher's has the time of its first sample, the three configuration
+  files the launch read and a layer of defaults; the application's is the
+  configurator's, with the documents it read. Both store the camera files a
+  replay finds its recording by.
+- A managed run's manifest: the launcher takes the manifest's lock once it
+  has claimed the game; the application reads the manifest before it claims
+  and takes the lock where it registers an output.
+
+`amd_rest_one_test` plays the cases on a Radeon against `hstream-cli-one`
+with the launcher beside it, and `amd_rest_lifecycle_test` against the
+launcher on its shared graph; `amd_managed_telemetry_one_test` is the managed
+telemetry test with `hstream-cli-one`. All three are manual and need a saved
+game as the lifecycle tests do. Each case holds a program to its own answer
+where the two differ (`ANSWERS` in `AmdRestCases.py` and in
+`AmdManagedTelemetryTest.py`).
 
 ## Hardware evidence
 
@@ -4328,8 +4444,10 @@ planned-camera metadata, `gst-telemetry-replay`, which attaches a frame's
 planned box in the shared graph too, and the shared play tracker, which shows
 it. What is missing is the call that makes the plan when a run opens its
 recording. That call is the NVIDIA application's, so its AMD half is the one
-application's: unit 31 of `docs/gpu-backend-one-application-plan.md`, with its
-row at the cutover's gate. A refusal is better than the follower here: a run
+application's: from unit 31a of `docs/gpu-backend-one-application-plan.md`
+`hstream-cli-one` plans on AMD, over a replay of tracks, also under the
+finalizer; the launcher, which ships until the cutover, still refuses the
+key. A refusal is better than the follower here: a run
 asked for the planned camera must not publish another one. A ROCm desktop
 shows the checkbox. A launch that plans, with historical tracks selected and
 the box checked, ends with that refusal; with another source the box's state

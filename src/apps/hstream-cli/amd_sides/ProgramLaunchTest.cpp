@@ -578,11 +578,19 @@ int main(int argc, char** argv) {
     const auto launch = amd::ResolveProgramLaunch(Launch("game", options));
     return launch.ok() ? amd::ProgramLaunchNotPlayed(*launch) : std::optional<std::string>(launch.status().ToString());
   };
+  // A replay of a recording is played from unit 31a on, and a camera planned over replayed tracks with it:
+  // amd_recording_launch_test holds what is refused of either (RecordingLaunch.h).
   for (const char* mode : {"tracks", "detections"}) {
     const auto said = said_of({std::string("telemetry.reuse.mode=") + mode});
+    Expect(!said, std::string("a launch that replays a recording's ") + mode + " is played: " + Said(said));
+  }
+  {
+    const auto said = said_of({"telemetry.reuse.mode=tracks", "rink.camera.look_ahead.enabled=true"});
+    Expect(!said, "a camera planned over replayed tracks is played: " + Said(said));
+    const auto alone = said_of({"rink.camera.look_ahead.enabled=true"});
     Expect(
-        said == std::string("replaying a recording's detections or tracks"),
-        std::string("a launch that replays a recording's ") + mode + " is named: " + Said(said));
+        Said(alone).rfind("a camera planned over a recording: rink.camera.look_ahead.enabled plans", 0) == 0,
+        "a camera planned over nothing is refused before the launcher's admission is asked: " + Said(alone));
   }
   {
     const auto said = said_of({"pipeline.player-analytics.pose.enable=1"});
@@ -952,6 +960,17 @@ int main(int argc, char** argv) {
     Expect(
         !shown_of({"pipeline.sink9.enable=0", "pipeline.sink9.sync=0", "pipeline.sinks=1", "pipeline.source0.sync=0"}),
         "a section without a type, a key that is no map and a source's section are no render sink's");
+    {
+      // A section that is no sink is none, whatever type it names; and a sink whose type is no number's place
+      // is no render sink.
+      const std::vector<std::string> screen{
+          "pipeline.screen.type=2", "pipeline.screen.sync=0", "pipeline.screen.width=640"};
+      Expect(
+          !shown_of(screen),
+          "a section that is no sink is no render sink, whatever its type: " + Said(shown_of(screen)));
+      const std::vector<std::string> placed{"pipeline.sink9.type.of=2", "pipeline.sink9.sync=0"};
+      Expect(!shown_of(placed), "a sink whose type is a map is no render sink: " + Said(shown_of(placed)));
+    }
     {
       // In the game's own settings, which are a layer above the baseline too.
       YAML::Node sized = YAML::Clone(saved);
