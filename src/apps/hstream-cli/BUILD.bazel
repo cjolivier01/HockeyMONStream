@@ -1752,6 +1752,8 @@ cc_test(
 # The application's seek with a side of the sources seam and of the sinks' admission that the test defines:
 # the order of the nine steps and the application's own work between them, where a failed step ends the
 # seek, and the places that ask the seam where they read the source bin. Its pipelines are empty.
+# One case holds the chapters' lengths: the horizon and a seek's last position are what the reader
+# gives, and a chapter is opened once however often they are asked for (ChapterLengths.h).
 cc_test(
     name = "seek_callers_test",
     size = "medium",
@@ -1968,6 +1970,21 @@ cc_test(
     srcs = [
         "InputPoll.h",
         "InputPollTest.cpp",
+    ],
+    copts = HSTREAM_CLI_COPTS,
+)
+
+# The lengths of a recording's chapters as the application remembers them (ChapterLengths.h): one
+# read a file, another for a file that is not the one that was read or that changed while it was
+# read, and nothing kept of a read that gave no length. The reader and the look at a file are the
+# test's own, and the files it looks at itself are a few bytes it writes. Plain C++ and POSIX: no
+# backend, no GPU, no recording.
+cc_test(
+    name = "chapter_lengths_test",
+    size = "small",
+    srcs = [
+        "ChapterLengths.h",
+        "ChapterLengthsTest.cpp",
     ],
     copts = HSTREAM_CLI_COPTS,
 )

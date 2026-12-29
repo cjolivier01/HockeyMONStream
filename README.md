@@ -222,7 +222,8 @@ package-installed desktop entries take precedence.
 
 Builds require CUDA 12.8 or newer and include native CUDA code for RTX 3060 Ti,
 RTX 4090 and RTX 5090, plus PTX for driver compilation on other supported GPUs.
-Jetson builds use Orin PTX. See [CUDA targets and the JIT cache](docs/cuda-targets.md)
+Jetson builds include native code for Orin beside Orin PTX. See
+[CUDA targets and the JIT cache](docs/cuda-targets.md)
 for driver requirements, architecture overrides and cache behavior.
 
 ### Prepare a DeepStream Debian package
