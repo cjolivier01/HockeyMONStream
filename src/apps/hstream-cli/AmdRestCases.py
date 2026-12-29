@@ -117,7 +117,11 @@ REPLAYED = Fraction(1)
 #                 the words an archive in a container that is not MP4 is refused with, and one of a profile
 #                 the outputs do not write: the launcher has one sentence for both, the application names
 #                 the sink's key ({} is the sink's section)
+#   encoder       a key's number that no encoder takes: the launcher ends the launch where it opens the archive,
+#                 the application where its sinks are made, each with its own status and its own line around
+#                 the launcher's sentence
 LOOK_AHEAD_REFUSED = "AMD Program does not yet support the look-ahead camera; disable rink.camera.look_ahead.enabled"
+ENCODER_REFUSES = "Archive bitrate or key interval exceeds the selected encoder's limits"
 START_UP_REFUSES = "The AMD application does not yet support %s (hm::application::StartUp)\n"
 ANSWERS = {
     "launcher": dict(
@@ -127,7 +131,8 @@ ANSWERS = {
         refused=dict(code=1, before_the_claim=False),
         stale_map=dict(code=1),
         container="AMD archives currently require Main10 HEVC in MP4",
-        profile="AMD archives currently require Main10 HEVC in MP4"),
+        profile="AMD archives currently require Main10 HEVC in MP4",
+        encoder=dict(code=1, words="hstream-cli: INVALID_ARGUMENT: " + ENCODER_REFUSES)),
     "one": dict(
         envelope=dict(first_sample=False, files=False, defaults=False, documents=True),
         terminated=dict(code=-signal.SIGTERM, archive=True, claimed=True, complete=0, outcome="incomplete"),
@@ -135,7 +140,8 @@ ANSWERS = {
         refused=dict(code=78, before_the_claim=True),
         stale_map=dict(code=9),
         container="an archive in a container other than MP4 (pipeline.{}.container)",
-        profile="an archive's profile that the AMD outputs do not write (pipeline.{}.profile)"),
+        profile="an archive's profile that the AMD outputs do not write (pipeline.{}.profile)",
+        encoder=dict(code=13, words="The sinks' bin could not be made: " + ENCODER_REFUSES + " (create_sink_bin)")),
 }
 # What the application's start-up says before the words of a refusal that is the launcher's resolver's, and
 # before one that is the launcher's admission's.
@@ -1080,6 +1086,8 @@ ARCHIVE_FILES = {"program": "program_8k_output.mp4", "program-4k": "program_4k_o
                  "program-mobile": "program_mobile_output.mp4", "stitched": "stitched_output.mp4"}
 # The structural file's sinks, by the archive each writes.
 ARCHIVE_SECTIONS = {"program": "sink2", "program-4k": "sink6", "program-mobile": "sink7", "stitched": "sink5"}
+# A key's number that no encoder takes: the VA encoders' own bound is 2,048,000 kbit/s.
+PAST_EVERY_ENCODER = 4000000
 # The bitrates both programs are given where their archives are compared: each program reads the cameras' bits
 # a pixel its own way, so the Program archive and the 4K copy are written at the launcher's own key, which both
 # honour, and the stitched archive at its sink's own, in kbit/s and in bit/s.
@@ -1772,6 +1780,34 @@ def bitrate_key_case(context, name):
                          *archive_words(directory, ["program"], bitrates=False), LAUNCHERS_BITRATE + str(low),
                          "--options=pipeline.%s.%s=%s" % (section, setting, value))
         refused_launch(case, line, words, what, made=[directory / ARCHIVE_FILES["program"]], lead=lead)
+    # A number no encoder takes. The launcher hands the key's number to its encoder when it opens the
+    # archive, and ends the launch there; the application's sinks refuse the number in the same sentence
+    # when they are made. Neither plays a pair, leaves a file under the archive's name or a claim, or changes
+    # in the game more than a playback does.
+    harness = lifecycle()
+    directory = context.directory / ("%s-%s-refused-encoder" % (name, context.role))
+    directory.mkdir()
+    line = case.line(context.cli, sinks_of(["program"]), "-t=" + spelled(limit),
+                     *archive_words(directory, ["program"], bitrates=False),
+                     LAUNCHERS_BITRATE + str(PAST_EVERY_ENCODER))
+    before = harness.saved_state(case.root, context.game)
+    run = case.launch(line)
+    text = text_of(run)
+    try:
+        answer = context.answers["encoder"]
+        assert run.code == answer["code"], (name, "the status of a launch whose key no encoder takes", run.code,
+                                            text[-2000:])
+        assert answer["words"] in text, (name, "the words for a key no encoder takes", answer["words"], text[-2000:])
+        assert not case.pairs(run), (name, "a launch whose key no encoder takes played", len(case.pairs(run)))
+        assert not (directory / ARCHIVE_FILES["program"]).exists(), (name, "an archive at a key no encoder takes")
+        assert not case.claimed() and not run.left, (name, "what a launch whose key no encoder takes left", run.left)
+        after = harness.saved_state(case.root, context.game)
+        changed = sorted(path for path in set(before) | set(after) if before.get(path) != after.get(path))
+        strangers = harness.program_fake_strangers(changed, context.application)
+        assert not strangers, (name, "a launch whose key no encoder takes changed in the game", strangers)
+    except BaseException:
+        print(text, file=sys.stderr)
+        raise
     told["changed"] = case.close()
     print(json.dumps(told), flush=True)
 

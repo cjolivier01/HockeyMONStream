@@ -96,6 +96,8 @@ NO_MAP = "Save a reviewed rink map before using rink-aware framing or the mini-m
 OLDER_MAP = "The rink map belongs to an older calibration; review and save it again"
 LAUNCHER_REFUSES = "a Program launch the AMD launcher refuses: "
 ADMISSION_REFUSES = "what the AMD launcher's admission refuses: "
+# The highest bitrate an encoder takes, in kbit/s.
+ENCODERS_HIGHEST = 2048000
 # The tracker's lost-frame budget, which bounds a detector's interval.
 LOST_FRAMES = 30
 # A published output's name, by its kind in a manifest.
@@ -430,6 +432,27 @@ def program(words):
                 "3" if kinds == ["program-4k"] else section[4:], bitrate))
     archive = archives[kinds[0]] if kinds else None
     bitrate = bitrates["program-4k"] if kinds == ["program-4k"] else None
+    # A key's number that no encoder takes ends the launch, each program its own way: the launcher where it
+    # opens the archive, with status 1; the application where its sinks are made, with status 13. Neither
+    # plays a pair or leaves a file under the archive's name.
+    past = [kind for kind in kinds if kind in ("program", "program-4k") and LAUNCHERS_BITRATE in options and
+            not options.get("pipeline.%s.bitrate" % ARCHIVES[kind][2]) and bitrates[kind] > ENCODERS_HIGHEST]
+    if past and fault != "encoder_holds":
+        words = "Archive bitrate or key interval exceeds the selected encoder's limits"
+        if fault == "encoder_other_words":
+            words = "The encoder takes no such bitrate"
+        if application:
+            print("The sinks' bin could not be made: %s (create_sink_bin)" % words, file=sys.stderr, flush=True)
+        else:
+            print("hstream-cli: INVALID_ARGUMENT: " + words, file=sys.stderr, flush=True)
+        if fault == "encoder_leaves_archive":
+            archives[past[0]].write_text(json.dumps(dict(frames=0, partial=True)) + "\n")
+        written_by_a_playback()
+        if fault != "encoder_claims":
+            claim.unlink()
+        if fault == "encoder_status":
+            return 0
+        return 13 if application else 1
 
     def write_archive(told, path=None):
         path = path or archive
