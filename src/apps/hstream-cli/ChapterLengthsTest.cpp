@@ -6,6 +6,7 @@
 
 #include <fcntl.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include <atomic>
@@ -108,6 +109,16 @@ void OneReadAFile() {
   Check(Same(second, first) && Same(third, first), "A remembered length is not the one the reader gave");
   Check(looked == before + 4, "A remembered length cost more than one look at the file");
   Check(lengths.Reads() == 1, "The count of reads is not the reader's");
+  // One frame at a rate is a length.
+  int asked = 0;
+  ChapterLengths shortest(
+      [&](const std::string&) {
+        ++asked;
+        return ChapterLength{25.0, 1};
+      },
+      ShowFile);
+  shortest.Of("/game/chapter.mp4");
+  Check(Same(shortest.Of("/game/chapter.mp4"), {25.0, 1}) && asked == 1, "A length of one frame was not remembered");
 }
 
 // Each part of what tells a file, changed alone: the file is read again, once.
@@ -404,8 +415,53 @@ void TheLookItself(const std::string& made) {
   for (int look = 0; look < 64; ++look)
     LookAtOpenedFile(file.c_str(), &state);
   Check(lowest() == free_before, "A look left its file open");
+  // In a process without a standard input the look's descriptor is 0, which is a file's like any other.
+  const int input = dup(0);
+  if (input >= 0)
+    close(0);
+  Check(
+      LookAtOpenedFile(file.c_str(), &state) == 0 && S_ISREG(state.st_mode) && state.st_size == 5,
+      "A look whose descriptor is 0 did not show the file");
+  const int free_again = open(file.c_str(), O_RDONLY | O_CLOEXEC);
+  Check(free_again == 0, "A look whose descriptor is 0 left its file open");
+  if (free_again >= 0)
+    close(free_again);
+  if (input >= 0) {
+    dup2(input, 0);
+    close(input);
+  }
   unlink(closed.c_str());
   unlink(file.c_str());
+}
+
+// A terminal that is looked at does not become the process's own: a process that leads a session without a
+// terminal looks at one, and still has none.
+void NoTerminalIsTaken() {
+  const int master = posix_openpt(O_RDWR | O_NOCTTY);
+  const char* terminal = master >= 0 && grantpt(master) == 0 && unlockpt(master) == 0 ? ptsname(master) : nullptr;
+  if (!terminal) {
+    std::cout << "(no terminal can be made here: the look at a terminal was not asked)\n";
+    if (master >= 0)
+      close(master);
+    return;
+  }
+  const pid_t child = fork();
+  if (child == 0) {
+    struct stat state{};
+    if (setsid() < 0)
+      _exit(3);
+    if (hm::application::LookAtOpenedFile(terminal, &state) != 0 || !S_ISCHR(state.st_mode))
+      _exit(4);
+    // The session's own terminal, if it has one now.
+    _exit(open("/dev/tty", O_RDWR | O_NOCTTY | O_CLOEXEC) >= 0 ? 5 : 0);
+  }
+  int status = 0;
+  const bool waited = child > 0 && waitpid(child, &status, 0) == child;
+  close(master);
+  Check(
+      waited && WIFEXITED(status) && WEXITSTATUS(status) == 0,
+      "A look at a terminal took it, or did not show one: the looking process ended with " +
+          std::to_string(waited && WIFEXITED(status) ? WEXITSTATUS(status) : -1));
 }
 
 // Files on disk, through the look itself: a few bytes each.
@@ -506,10 +562,11 @@ int main() {
   } else {
     Check(false, "Cannot make a directory under " + made);
   }
+  NoTerminalIsTaken();
   if (failures != 0) {
     std::cerr << failures << " checks failed\n";
     return 1;
   }
-  std::cout << "chapter lengths: 9 cases passed\n";
+  std::cout << "chapter lengths: 10 cases passed\n";
   return 0;
 }
