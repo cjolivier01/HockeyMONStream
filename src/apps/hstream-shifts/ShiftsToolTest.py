@@ -896,13 +896,17 @@ def waits(tool, root, source, ranges, long):
         listing = root / "slow-copy.txt"
         listing.write_text("0 200\n" * 21)
         began = time.monotonic()
-        result = case.run("cut", long, case.out, listing, env=slow(case, stride=700))
+        result = case.run("cut", long, case.out, listing, env=slow(case, stride=700, fsync=1500))
         took = time.monotonic() - began
-        assert result.returncode == DONE and result.stderr == "" and took >= 3.5, (took, result)
+        assert result.returncode == DONE and result.stderr == "" and took >= 5, (took, result)
         whole = case.out.stat().st_size
         copied = [int(line.split()[2].split("=")[1]) for line in result.stdout.splitlines() if "stage=cut " in line]
         assert copied[-1] == whole and copied == sorted(copied), copied
         assert 2 <= len(copied) - 1 <= int(took) and all(STRIDE <= done < whole for done in copied[:-1]), (took, copied)
+        # The commit that follows is said once when it begins, and then after each second of its own:
+        # the time of the copy's next line, half a second into the commit, is the copy's and is given up.
+        waited = seconds_said(result.stdout.splitlines(), "publish")
+        assert waited[:1] == [0] and waited == list(range(len(waited))), (waited, result.stdout)
 
     cases = [Case(tool, root) for _ in range(10)]
     together(lambda: slow_copy(cases[9]),
@@ -917,15 +921,16 @@ def waits(tool, root, source, ranges, long):
              lambda: reader_late(cases[8]))
 
     # The thread that repeats is told when the cut is over: a cut does not wait out that thread's
-    # second. Five cuts, so that a busy host has to delay each of them to hide it.
+    # second. The commit waits 300 ms, so that the thread is asleep by then; five cuts, so that a busy
+    # host has to delay each of them to hide it.
     fastest = None
     for _ in range(5):
         case = Case(tool, root)
         began = time.monotonic()
-        assert case.run("cut", source, case.out, ranges).returncode == DONE
+        assert case.run("cut", source, case.out, ranges, env=slow(case, fsync=300)).returncode == DONE
         took = time.monotonic() - began
         fastest = took if fastest is None else min(fastest, took)
-    assert fastest < 0.5, f"the fastest of five cuts of {size} bytes took {fastest:.2f} s"
+    assert 0.3 <= fastest < 0.8, f"the fastest of five cuts whose commit waits 0.3 s took {fastest:.2f} s"
 
     # The lines that are repeated come from a second thread. A process that may start none cuts all the
     # same and says what the working thread says: that the commit has begun, and nothing while it waits.
