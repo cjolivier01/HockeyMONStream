@@ -86,10 +86,13 @@ void PrintUsage(std::ostream& out) {
   out << "Usage: hstream-shifts COMMAND ... [--no-wait] [--follow-stdin]\n";
   for (const Command& command : kCommands)
     out << "  hstream-shifts " << command.synopsis << "\n      " << command.summary << "\n";
+  // What an installed tool can say of itself: the document that has the details is a file of the source tree.
   out << "A command stops on SIGINT and SIGTERM. With --follow-stdin it also stops on a line `q` or `quit`\n"
          "and at the end of its standard input. A command that changes a game waits while another shift\n"
          "command changes the same game; with --no-wait it ends with status 75 instead.\n"
-         "docs/shift-videos.md has the details and the exit statuses.\n";
+         "Exit statuses: 0 done, 1 failed, 64 a command line the tool does not take, 65 an input refused,\n"
+         "69 something needed is not there, 75 try again later, 78 a baseline key is missing or malformed,\n"
+         "130 stopped.\n";
 }
 
 bool Named(std::initializer_list<const char*> names, const std::string& word) {
