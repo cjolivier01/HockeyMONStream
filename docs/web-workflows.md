@@ -449,8 +449,9 @@ reads `work/game/runs/<native-id>/pipeline.log` while the finalizer owns stdout.
 The finalizer looks at that log every twentieth of a second while its job runs
 and synchronizes it when it has grown. The bridge can be on another NFS
 client, and what the pipeline writes is on the file server only once something
-has made the compute host write the file out; left to the runtime worker's
-storage pass, that came a second and more later. The size it compares is the
+has made the compute host write the file out; left to the storage pass of
+a runtime worker that asked for everything a stat holds, that came a second
+and more later. The size it compares is the
 one the compute host holds (`statx` with `AT_STATX_DONT_SYNC`): the pipeline
 writes through that host, so that is the size written, and no question goes
 to the file server for it. A log that has not grown is left alone because of

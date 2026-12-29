@@ -4,8 +4,10 @@
 // its place, a stitched picture alone, the element a stitched output brings into a playing pipeline, an
 // element the bin cannot take, the events that come before the first panorama, and a pipeline that is taken
 // down with no end. A stand-in reads the element its branch ends in as an output of the AMD launcher's does,
-// on a thread of its own. No device is needed.
-// docs/gpu-backend-one-application-plan.md, unit 26.
+// on a thread of its own. The render sink's branch, which is Program's preview, and a sink that discards
+// beside it (unit 28): what they are made of, that the preview's output is one of the bin's, and the words
+// of an error that is the preview's. No device is needed.
+// docs/gpu-backend-one-application-plan.md, units 26 and 28.
 #include <gst/app/gstappsrc.h>
 #include <gst/gst.h>
 #include <sys/resource.h>
@@ -331,14 +333,15 @@ struct Asked {
   }
 };
 
-constexpr guint kProgram = 2, kStitched = 5, kCopy = 6, kMobile = 7;
+constexpr guint kPreview = 1, kProgram = 2, kStitched = 5, kCopy = 6, kMobile = 7;
 
-// A configuration: a sink that discards, not enabled, in place 0; the Program archive, the stitched
-// archive, the 4K copy and the mobile copy in the places the structural file has them, each enabled where
-// the test asks; another source's archive and one behind the demux, which are not this bin's.
+// A configuration: a sink that discards in place 0 and the render sink in place 1; the Program archive,
+// the stitched archive, the 4K copy and the mobile copy in the places the structural file has them; each
+// enabled where the test asks; another source's archive and one behind the demux, which are not this bin's.
 std::vector<NvDsSinkSubBinConfig> Sinks(std::initializer_list<guint> enabled) {
   std::vector<NvDsSinkSubBinConfig> sinks(10);
   sinks[0].type = NV_DS_SINK_FAKE;
+  sinks[kPreview].type = NV_DS_SINK_RENDER_EGL;
   sinks[kProgram].type = NV_DS_SINK_ENCODE_FILE;
   sinks[kStitched].type = NV_DS_SINK_ENCODE_STITCHED_FILE;
   sinks[kCopy].type = NV_DS_SINK_ENCODE_PROGRAM_4K_FILE;
@@ -361,6 +364,8 @@ struct Graph {
   // A NvDsSinkBin is a hundred kilobytes: not on a thread's stack twice.
   std::unique_ptr<NvDsSinkBin> bin = std::make_unique<NvDsSinkBin>();
   std::shared_ptr<Asked> asked = std::make_shared<Asked>();
+  // What the render sink's branch was asked for: the sink's place and the branch's name.
+  std::vector<std::pair<guint, std::string>> preview_branches;
   std::map<guint, std::shared_ptr<Controls>> controls;
   // What an opener answers instead of an output, by place.
   std::map<guint, absl::Status> refused;
@@ -394,6 +399,9 @@ struct Graph {
   std::vector<std::string> states;
   std::vector<std::string> errors;
   std::vector<GThread*> error_threads;
+  // What a test does while an error is posted, on the thread that posts it, as an application's
+  // synchronous handler runs there.
+  std::function<void()> while_an_error_is_posted;
 
   // `callbacks`: whether the bin is told where to say a pair and the end. `panorama_caps`: whether the
   // panorama's stand-in source says what its pictures are.
@@ -473,6 +481,11 @@ struct Graph {
           controls.at(place),
           std::move(taken),
           brings == Brings::kNothing ? nullptr : stitched_element));
+    };
+    // The render sink's branch is a bin of its maker's: here a plain one, by the name asked for.
+    outputs.preview_branch = [this](guint place, const char* name) {
+      preview_branches.emplace_back(place, name);
+      return gst_bin_new(name);
     };
     if (callbacks) {
       outputs.pair_out = [asked = asked](uint64_t sequence, GstClockTime timestamp) {
@@ -575,20 +588,26 @@ struct Graph {
 
   static GstBusSyncReply Said(GstBus*, GstMessage* message, gpointer data) {
     Graph* graph = static_cast<Graph*>(data);
-    std::lock_guard<std::mutex> lock(graph->said_mutex);
-    if (GST_MESSAGE_TYPE(message) == GST_MESSAGE_STATE_CHANGED &&
-        GST_MESSAGE_SRC(message) == GST_OBJECT(graph->pipeline)) {
-      GstState from, to;
-      gst_message_parse_state_changed(message, &from, &to, nullptr);
-      graph->states.push_back(std::string(gst_element_state_get_name(from)) + ">" + gst_element_state_get_name(to));
-    } else if (GST_MESSAGE_TYPE(message) == GST_MESSAGE_ERROR) {
-      GError* error = nullptr;
-      gst_message_parse_error(message, &error, nullptr);
-      graph->errors.push_back(Name(GST_MESSAGE_SRC(message)) + ": " + (error ? error->message : ""));
-      // A synchronous handler runs on the thread that posts.
-      graph->error_threads.push_back(g_thread_self());
-      g_clear_error(&error);
+    bool an_error = false;
+    {
+      std::lock_guard<std::mutex> lock(graph->said_mutex);
+      if (GST_MESSAGE_TYPE(message) == GST_MESSAGE_STATE_CHANGED &&
+          GST_MESSAGE_SRC(message) == GST_OBJECT(graph->pipeline)) {
+        GstState from, to;
+        gst_message_parse_state_changed(message, &from, &to, nullptr);
+        graph->states.push_back(std::string(gst_element_state_get_name(from)) + ">" + gst_element_state_get_name(to));
+      } else if (GST_MESSAGE_TYPE(message) == GST_MESSAGE_ERROR) {
+        GError* error = nullptr;
+        gst_message_parse_error(message, &error, nullptr);
+        graph->errors.push_back(Name(GST_MESSAGE_SRC(message)) + ": " + (error ? error->message : ""));
+        // A synchronous handler runs on the thread that posts.
+        graph->error_threads.push_back(g_thread_self());
+        g_clear_error(&error);
+        an_error = true;
+      }
     }
+    if (an_error && graph->while_an_error_is_posted)
+      graph->while_an_error_is_posted();
     return GST_BUS_PASS;
   }
   // The thread each error was posted on.
@@ -787,6 +806,9 @@ void TestTheBin() {
             !branch.codecparse && !branch.mux && !branch.rtppay_or_flvmux && !branch.watch_playout,
         "the branch has no encoder in the graph");
     Expect(Property<gboolean>(branch.sink, "sync") == FALSE, "a sink whose sync is 0 keeps no clock");
+    Expect(
+        Property<gboolean>(branch.sink, "async") == TRUE,
+        "an archive's element of a bin without a render sink waits for its first picture, as GStreamer's sinks do");
   }
   // The stitched archive's place has no branch until a panorama comes; nor has a place that is not this bin's.
   for (const guint place : {0u, kStitched, 8u, 9u})
@@ -903,8 +925,13 @@ void TestRefused() {
   sinks[kCopy].type = NV_DS_SINK_WEBRTC;
   refused(sinks, 0, "a sink of type 7");
   sinks = Sinks({kProgram, kCopy});
+  sinks[kCopy].type = NV_DS_SINK_RENDER_DRM;
+  refused(sinks, 0, "a sink of type 5");
+  // A sink that discards is the bin's beside a render sink alone.
+  refused(Sinks({0, kStitched}), 0, "a sink of type 1");
+  sinks = Sinks({kPreview, kCopy});
   sinks[kCopy].type = NV_DS_SINK_RENDER_EGL;
-  refused(sinks, 0, "a sink of type 2");
+  refused(sinks, 0, "more than one render sink for a source");
   sinks = Sinks({kStitched, kCopy});
   sinks[kCopy].type = NV_DS_SINK_ENCODE_STITCHED_FILE;
   refused(sinks, 0, "more than one stitched archive for a source");
@@ -942,7 +969,51 @@ void TestRefused() {
   Expect(
       invalid(MakeArchiveSinks(all.size(), all.data(), bin.get(), 0, without), no_outputs),
       "a Program archive's element with no room for an event");
+  // A render sink without what makes its branch's bin, without what opens its output, and with no room
+  // for an event.
+  auto window = Sinks({kPreview});
+  Expect(
+      invalid(MakeArchiveSinks(window.size(), window.data(), bin.get(), 0, outputs), no_outputs),
+      "a render sink without the bin of its branch");
+  auto with_branch = outputs;
+  with_branch.preview_branch = [](guint, const char* name) { return gst_bin_new(name); };
+  without = with_branch;
+  without.open_program = nullptr;
+  Expect(
+      invalid(MakeArchiveSinks(window.size(), window.data(), bin.get(), 0, without), no_outputs),
+      "a render sink without what opens its output");
+  without = with_branch;
+  without.pending_events = 0;
+  Expect(
+      invalid(MakeArchiveSinks(window.size(), window.data(), bin.get(), 0, without), no_outputs),
+      "a render sink's element with no room for an event");
   Expect(std::memcmp(bin.get(), none.get(), sizeof(NvDsSinkBin)) == 0, "the bin is as it was after each");
+  // A branch whose bin was not handed over, or that is no bin: nothing is made, and what was handed over
+  // is let go of.
+  for (const bool handed : {false, true}) {
+    GWeakRef seen;
+    g_weak_ref_init(&seen, nullptr);
+    auto broken = outputs;
+    broken.preview_branch = [&](guint, const char*) -> GstElement* {
+      if (!handed)
+        return nullptr;
+      GstElement* element = gst_element_factory_make("identity", nullptr);
+      g_weak_ref_set(&seen, element);
+      return element;
+    };
+    auto beside = Sinks({kPreview, kProgram});
+    const absl::Status made = MakeArchiveSinks(beside.size(), beside.data(), bin.get(), 0, broken);
+    Expect(
+        absl::IsInternal(made) && made.message() == "Could not make the sinks' bin for the archives",
+        std::string("a render sink's branch that is ") + (handed ? "no bin" : "not handed over") + ": " +
+            made.ToString());
+    Expect(std::memcmp(bin.get(), none.get(), sizeof(NvDsSinkBin)) == 0, "the bin is as it was");
+    gpointer left = g_weak_ref_get(&seen);
+    Expect(!left, "what was handed over has gone");
+    if (left)
+      g_object_unref(left);
+    g_weak_ref_clear(&seen);
+  }
   // A configuration without a stitched archive needs nothing that opens one.
   auto program_alone = Sinks({kProgram});
   without = outputs;
@@ -1097,6 +1168,295 @@ void TestTwoProgramArchives() {
       "and says why: " + (said.empty() ? std::string("nothing") : said[0]));
 }
 
+// The render sink's branch is Program's preview: a branch like an archive's, in a bin its maker hands over,
+// whose output is one more of the bin's. A sink that discards may stand beside it.
+void TestAPreview() {
+  {
+    // What the bin is made of.
+    auto sinks = Sinks({0, kPreview, kProgram});
+    sinks[kPreview].sync = 1;
+    auto bin = std::make_unique<NvDsSinkBin>();
+    std::vector<std::pair<guint, std::string>> asked;
+    GstElement* handed = nullptr;
+    ArchiveSinksOutputs outputs;
+    outputs.pending_events = 16;
+    outputs.open_program = [](guint, GstElement*, ArchivePictureTaken) { return absl::UnavailableError("not asked"); };
+    outputs.preview_branch = [&](guint place, const char* name) {
+      asked.emplace_back(place, name);
+      handed = gst_bin_new(name);
+      return handed;
+    };
+    const absl::Status made = MakeArchiveSinks(sinks.size(), sinks.data(), bin.get(), 0, outputs);
+    Expect(made.ok(), "a bin with a render sink, a sink that discards and an archive: " + made.ToString());
+    if (made.ok()) {
+      gst_object_ref_sink(bin->bin);
+      Expect(
+          asked == std::vector<std::pair<guint, std::string>>{{kPreview, "sink_sub_bin1"}},
+          "the branch's bin is asked for once, for the render sink's place, by the branch's name");
+      const NvDsSinkBinSubBin& branch = bin->sub_bins[kPreview];
+      Expect(
+          branch.bin == handed && Name(branch.queue) == "sink_sub_bin_queue1" &&
+              Name(branch.sink) == "sink_sub_bin_sink1",
+          "the render sink's branch is the bin that was handed over, with a queue and the element its output reads");
+      if (branch.bin && branch.queue && branch.sink) {
+        Expect(
+            GST_OBJECT_PARENT(branch.queue) == GST_OBJECT(handed) &&
+                GST_OBJECT_PARENT(branch.sink) == GST_OBJECT(handed) &&
+                GST_OBJECT_PARENT(handed) == GST_OBJECT(bin->bin),
+            "filled as a branch is, and the sinks' own");
+        Expect(Property<guint>(branch.queue, "max-size-buffers") == 1, "its queue holds one picture");
+        Expect(
+            !gst_element_get_factory(branch.sink) &&
+                std::string(G_OBJECT_TYPE_NAME(branch.sink)) == G_OBJECT_TYPE_NAME(bin->sub_bins[kProgram].sink),
+            "its element is the one an archive's output reads");
+        Expect(
+            Property<gboolean>(branch.sink, "sync") == FALSE,
+            "the preview's branch keeps no clock, whatever its sink's sync says");
+        // No branch beside a render sink waits for a picture when the pipeline changes its state.
+        Expect(
+            Property<gboolean>(branch.sink, "async") == FALSE &&
+                Property<gboolean>(bin->sub_bins[kProgram].sink, "async") == FALSE,
+            "neither the preview's element nor an archive's beside it waits for a picture at a change of state");
+      }
+      Expect(
+          sinks[kPreview].encoder_config.sync == 0 && sinks[0].encoder_config.sync == 0,
+          "the render sink's sync is written into no encoder's settings");
+      const NvDsSinkBinSubBin& discard = bin->sub_bins[0];
+      Expect(
+          Name(discard.bin) == "sink_sub_bin0" && Name(discard.queue) == "sink_sub_bin_queue0" &&
+              Name(discard.sink) == "sink_sub_bin_sink0",
+          "the sink that discards has its branch in its own place");
+      if (discard.sink) {
+        GstElementFactory* factory = gst_element_get_factory(discard.sink);
+        Expect(factory && Name(factory) == "fakesink", "whose sink discards");
+        Expect(
+            Property<gboolean>(discard.sink, "enable-last-sample") == FALSE &&
+                Property<gboolean>(discard.sink, "sync") == FALSE &&
+                Property<gboolean>(discard.sink, "async") == FALSE && Property<gboolean>(discard.sink, "qos") == FALSE,
+            "keeps no picture and no clock, and does not wait for one");
+      }
+      Expect(Name(bin->sub_bins[kProgram].bin) == "sink_sub_bin2", "the archive's branch is in its place");
+      Expect(bin->num_bins == 3, "three branches are counted");
+      // The branches leave the tee in the order of the configuration.
+      std::vector<std::string> order;
+      for (GList* pad = bin->tee ? GST_ELEMENT_PADS(bin->tee) : nullptr; pad; pad = pad->next) {
+        if (GST_PAD_DIRECTION(GST_PAD(pad->data)) != GST_PAD_SRC)
+          continue;
+        GstPad* peer = gst_pad_get_peer(GST_PAD(pad->data));
+        GstObject* parent = peer ? gst_pad_get_parent(peer) : nullptr;
+        order.push_back(Name(parent));
+        if (parent)
+          gst_object_unref(parent);
+        if (peer)
+          gst_object_unref(peer);
+      }
+      Expect(
+          order == std::vector<std::string>({"sink_sub_bin0", "sink_sub_bin1", "sink_sub_bin2"}),
+          "the branches leave the tee in the order of their places");
+      Expect(!ArchiveSinksTakeStitchedCanvas(bin.get()), "a bin without a stitched archive takes no canvas");
+      gst_object_unref(bin->bin);
+    }
+  }
+  {
+    // A render sink alone: one branch, and no sink that discards beside it.
+    Graph alone({kPreview});
+    if (alone.made.ok()) {
+      Expect(alone.bin->num_bins == 1 && !alone.bin->sub_bins[0].bin, "a render sink alone has its branch alone");
+      Expect(alone.Play(), "it plays");
+      alone.Push(alone.program, 0);
+      Expect(Until([&] { return alone.asked->Pairs() == 1; }), "a pair is out once the preview has taken its picture");
+      alone.End(alone.program);
+      Expect(alone.Ended(10000), "and the end comes once the preview has drawn what it was given");
+      Expect(alone.Errors().empty(), "no error was said");
+    }
+  }
+  {
+    // The preview's output is one of the bin's: opened with the archives' in the order of the places, a
+    // pair is out when it has taken its picture too, and the end waits for it.
+    Graph graph({0, kPreview, kProgram});
+    if (!graph.made.ok() || !graph.Play())
+      return;
+    graph.At(kPreview).Set([&] { graph.At(kPreview).hold_pictures = true; });
+    for (unsigned picture = 0; picture < 2; ++picture)
+      graph.Push(graph.program, picture * kFrame);
+    Expect(Until([&] { return graph.At(kProgram).Taken() == 2; }), "the archive's output takes two pictures");
+    {
+      std::lock_guard<std::mutex> lock(graph.asked->mutex);
+      Expect(
+          graph.asked->program.size() == 2 &&
+              graph.asked->program[0] == std::make_pair(kPreview, std::string("sink_sub_bin_sink1")) &&
+              graph.asked->program[1] == std::make_pair(kProgram, std::string("sink_sub_bin_sink2")),
+          "the preview's output is opened with the archive's, in the order of the places, and no output for "
+          "the sink that discards");
+    }
+    Expect(
+        graph.preview_branches == std::vector<std::pair<guint, std::string>>{{kPreview, "sink_sub_bin1"}},
+        "the branch's bin was asked for once");
+    g_usleep(150000);
+    Expect(
+        graph.asked->Pairs() == 0 && graph.At(kPreview).Taken() == 0,
+        "no pair is out while the preview has taken no picture");
+    graph.At(kPreview).Set([&] { graph.At(kPreview).hold_pictures = false; });
+    Expect(Until([&] { return graph.asked->Pairs() == 2; }), "two pairs are out once the preview has taken them");
+    graph.At(kPreview).Set([&] { graph.At(kPreview).hold_finish = true; });
+    graph.End(graph.program);
+    Expect(
+        Until([&] { return graph.At(kPreview).Get<bool>([&] { return graph.At(kPreview).finishes == 1; }); }),
+        "the preview's output is asked to finish");
+    Expect(!graph.Ended(300), "the pipeline's end waits while the preview has not drawn what it was given");
+    graph.At(kPreview).Set([&] { graph.At(kPreview).hold_finish = false; });
+    Expect(graph.Ended(10000), "and comes once it has");
+    Expect(graph.asked->Ends() == 1 && graph.Errors().empty(), "the end is said out once, and no error");
+  }
+  {
+    // A pipeline that is asked to wait in PAUSED while the preview holds the graph back: the archive beside
+    // it has taken every picture that reached it, and no other comes. The pipeline has waited at once, and
+    // plays again.
+    Graph graph({kPreview, kProgram});
+    if (!graph.made.ok() || !graph.Play())
+      return;
+    graph.Push(graph.program, 0);
+    Expect(Until([&] { return graph.asked->Pairs() == 1; }), "a pair is out");
+    graph.At(kPreview).Set([&] { graph.At(kPreview).hold_pictures = true; });
+    Expect(
+        gst_element_set_state(graph.pipeline, GST_STATE_PAUSED) == GST_STATE_CHANGE_SUCCESS,
+        "a pipeline whose sinks' bin has a render sink waits in PAUSED without a new picture");
+    GstState state = GST_STATE_NULL;
+    Expect(
+        gst_element_get_state(graph.pipeline, &state, nullptr, 0) == GST_STATE_CHANGE_SUCCESS &&
+            state == GST_STATE_PAUSED,
+        "and has changed its state");
+    Expect(gst_element_set_state(graph.pipeline, GST_STATE_PLAYING) == GST_STATE_CHANGE_SUCCESS, "it plays again");
+    graph.At(kPreview).Set([&] { graph.At(kPreview).hold_pictures = false; });
+    graph.Push(graph.program, kFrame);
+    Expect(Until([&] { return graph.asked->Pairs() == 2; }), "and the next pair is out");
+    Expect(graph.Errors().empty(), "no error was said");
+  }
+  // An error that is the preview's names it.
+  {
+    Graph graph({kPreview, kProgram});
+    if (!graph.made.ok() || !graph.Play())
+      return;
+    graph.refused[kPreview] = absl::UnavailableError("no window takes it");
+    graph.Push(graph.program, 0);
+    Expect(Until([&] { return !graph.Errors().empty(); }), "a preview that cannot be opened is an error on the bus");
+    const auto errors = graph.Errors();
+    Expect(
+        errors.size() == 1 && errors[0] == "sink_bin: Program's preview could not be opened: no window takes it",
+        "from the bin, in the preview's name: " + (errors.empty() ? std::string("none") : errors[0]));
+    Expect(graph.ProgramAsked() == 1, "the archive behind it was not asked for");
+  }
+  {
+    Graph graph({kPreview});
+    if (!graph.made.ok() || !graph.Play())
+      return;
+    graph.refused[kPreview] = absl::OkStatus();
+    graph.Push(graph.program, 0);
+    Expect(Until([&] { return !graph.Errors().empty(); }), "a preview's opener that makes none is an error");
+    const auto errors = graph.Errors();
+    Expect(
+        errors.size() == 1 && errors[0] == "sink_bin: Program's preview could not be opened: its opener made none",
+        "in the preview's name: " + (errors.empty() ? std::string("none") : errors[0]));
+  }
+  {
+    // An archive that cannot be opened beside a preview that can is still an archive's.
+    Graph graph({kPreview, kProgram});
+    if (!graph.made.ok() || !graph.Play())
+      return;
+    graph.refused[kProgram] = absl::UnavailableError("no encoder takes it");
+    graph.Push(graph.program, 0);
+    Expect(Until([&] { return !graph.Errors().empty(); }), "an archive that cannot be opened is an error");
+    const auto errors = graph.Errors();
+    Expect(
+        errors.size() == 1 && errors[0] == "sink_bin: An archive's output could not be opened: no encoder takes it",
+        "in the archive's name: " + (errors.empty() ? std::string("none") : errors[0]));
+  }
+  {
+    Graph graph({kPreview, kProgram});
+    if (!graph.made.ok() || !graph.Play())
+      return;
+    graph.At(kPreview).Set([&] { graph.At(kPreview).whole = absl::UnavailableError("its window was closed"); });
+    graph.Push(graph.program, 0);
+    Expect(Until([&] { return graph.asked->Pairs() == 1; }), "a pair is out");
+    graph.End(graph.program);
+    Expect(Until([&] { return !graph.Errors().empty(); }), "a preview that did not end in order is an error");
+    const auto errors = graph.Errors();
+    Expect(
+        errors.size() == 1 && errors[0] == "sink_bin: Program's preview did not end: its window was closed",
+        "in the preview's name: " + (errors.empty() ? std::string("none") : errors[0]));
+  }
+  {
+    // A pause that the preview refuses, and one that an archive beside it refuses.
+    for (const guint refuses : {kPreview, kProgram}) {
+      Graph graph({kPreview, kProgram});
+      if (!graph.made.ok() || !graph.Play())
+        return;
+      graph.Push(graph.program, 0);
+      Expect(Until([&] { return graph.asked->Pairs() == 1; }), "a pair is out");
+      graph.At(refuses).Set([&] { graph.At(refuses).pause_answer = absl::InternalError("its device is gone"); });
+      const absl::StatusOr<bool> paused = PauseArchiveSinks(graph.bin->bin, true);
+      Expect(absl::IsInternal(paused.status()), "an output that cannot be paused: " + paused.status().ToString());
+      const std::string words = std::string(refuses == kPreview ? "Program's preview" : "An archive's output") +
+          " could not be paused: its device is gone";
+      Expect(
+          Until([&] { return graph.Errors().size() == 1; }) && graph.Errors()[0] == "sink_bin: " + words,
+          "the bin says whose: " + (graph.Errors().empty() ? std::string("none") : graph.Errors()[0]));
+    }
+    // Both refuse: the first that was asked, in the order of the places, is the one named.
+    Graph both({kPreview, kProgram});
+    if (!both.made.ok() || !both.Play())
+      return;
+    both.Push(both.program, 0);
+    Expect(Until([&] { return both.asked->Pairs() == 1; }), "a pair is out");
+    both.At(kPreview).Set([&] { both.At(kPreview).pause_answer = absl::InternalError("its device is gone"); });
+    both.At(kProgram).Set([&] { both.At(kProgram).pause_answer = absl::InternalError("its encoder is gone"); });
+    const absl::StatusOr<bool> paused = PauseArchiveSinks(both.bin->bin, true);
+    Expect(
+        absl::IsInternal(paused.status()) && paused.status().message() == "its device is gone",
+        "two outputs that cannot be paused: the first one's status: " + paused.status().ToString());
+    Expect(
+        Until([&] { return both.Errors().size() == 1; }) &&
+            both.Errors()[0] == "sink_bin: Program's preview could not be paused: its device is gone",
+        "and its name: " + (both.Errors().empty() ? std::string("none") : both.Errors()[0]));
+  }
+  {
+    // A resume that the preview refuses, and one that an archive beside it refuses.
+    for (const guint refuses : {kPreview, kProgram}) {
+      Graph graph({kPreview, kProgram});
+      if (!graph.made.ok() || !graph.Play())
+        return;
+      graph.Push(graph.program, 0);
+      Expect(Until([&] { return graph.asked->Pairs() == 1; }), "a pair is out");
+      graph.At(refuses).Set([&] { graph.At(refuses).resume_answer = absl::InternalError("its clock is gone"); });
+      Expect(PauseArchiveSinks(graph.bin->bin, true).ok(), "the pause");
+      const absl::StatusOr<bool> resumed = PauseArchiveSinks(graph.bin->bin, false);
+      Expect(absl::IsInternal(resumed.status()), "an output that cannot be resumed: " + resumed.status().ToString());
+      const std::string words = std::string(refuses == kPreview ? "Program's preview" : "An archive's output") +
+          " could not be resumed: its clock is gone";
+      Expect(
+          Until([&] { return graph.Errors().size() == 1; }) && graph.Errors()[0] == "sink_bin: " + words,
+          "the bin says whose: " + (graph.Errors().empty() ? std::string("none") : graph.Errors()[0]));
+    }
+    // Both refuse: the first that was asked, in the order of the places, is the one named.
+    Graph both({kPreview, kProgram});
+    if (!both.made.ok() || !both.Play())
+      return;
+    both.Push(both.program, 0);
+    Expect(Until([&] { return both.asked->Pairs() == 1; }), "a pair is out");
+    both.At(kPreview).Set([&] { both.At(kPreview).resume_answer = absl::InternalError("its clock is gone"); });
+    both.At(kProgram).Set([&] { both.At(kProgram).resume_answer = absl::InternalError("its encoder is gone"); });
+    Expect(PauseArchiveSinks(both.bin->bin, true).ok(), "the pause");
+    const absl::StatusOr<bool> resumed = PauseArchiveSinks(both.bin->bin, false);
+    Expect(
+        absl::IsInternal(resumed.status()) && resumed.status().message() == "its clock is gone",
+        "two outputs that cannot be resumed: the first one's status: " + resumed.status().ToString());
+    Expect(
+        Until([&] { return both.Errors().size() == 1; }) &&
+            both.Errors()[0] == "sink_bin: Program's preview could not be resumed: its clock is gone",
+        "and its name: " + (both.Errors().empty() ? std::string("none") : both.Errors()[0]));
+  }
+}
+
 // An end that is no branch's, and a branch's end said again: the bin finishes an output once, for the end
 // of its own branch, and no end said again goes on to the pipeline.
 void TestEndsSaidAgain() {
@@ -1225,8 +1585,9 @@ void TestAnOutputThatIsNotWhole() {
       "the end that was kept back is dropped, and nobody keeps it: " + std::to_string(end.References()));
   Expect(!graph.Ended(300), "and no end follows it");
   Expect(graph.asked->Ends() == 0, "nor is the end said out");
+  // The other output is finished on a thread of its own, which its branch's end starts.
   Expect(
-      graph.At(kProgram).Get<bool>([&] { return graph.At(kProgram).finishes == 1; }),
+      Until([&] { return graph.At(kProgram).Get<bool>([&] { return graph.At(kProgram).finishes == 1; }); }),
       "the other output was finished all the same");
   // The run has failed: the first panorama, which comes after it, opens nothing.
   Expect(graph.PushPictureNow(graph.panorama, 0) == GST_FLOW_OK, "a panorama comes after the failure");
@@ -1274,6 +1635,10 @@ void TestAnOutputThatCannotBeOpened() {
     graph.Push(graph.program, kFrame);
     g_usleep(100000);
     Expect(graph.asked->Opened() == 2 && graph.Errors().size() == 1, "later pictures open nothing and say nothing");
+    // The opening that failed is over: a pause of the process does not wait for it.
+    const absl::StatusOr<bool> paused = PauseArchiveSinks(graph.bin->bin, true);
+    Expect(paused.ok(), "a pause behind an output that could not be opened is answered: " + paused.status().ToString());
+    Expect(PauseArchiveSinks(graph.bin->bin, false).ok(), "and so is the resume");
     Expect(
         graph.At(kProgram).Get<bool>([&] { return graph.At(kProgram).cancels == 0; }),
         "the output that had opened is not given up before the pipeline stops");
@@ -2044,6 +2409,57 @@ struct Pausing {
   }
 };
 
+// An opening that fails, and a pause of the process asked while its error is posted. A pause waits for an
+// opening that is under way, and it is asked under the run's pause's lock; a posted error runs the
+// application's synchronous handler on the thread that posts it. So the error is posted once the opening it
+// came from is over: a pause asked from inside the handler returns while the handler still runs. Posted
+// inside the opening, that pause would wait for the handler's own thread.
+void TestAFailedOpeningAndAPause() {
+  for (const bool stitched : {false, true}) {
+    // The second Program archive's opener fails, with the first one's output open; or the stitched
+    // archive's does, with nothing open.
+    Graph graph(stitched ? std::initializer_list<guint>{kStitched} : std::initializer_list<guint>{kProgram, kCopy});
+    if (!graph.made.ok())
+      continue;
+    const guint failing = stitched ? kStitched : kCopy;
+    graph.refused[failing] = absl::UnavailableError("no encoder takes it");
+    std::atomic<bool> asked{false}, in_time{false};
+    std::unique_ptr<Pausing> pausing;
+    graph.while_an_error_is_posted = [&] {
+      pausing = std::make_unique<Pausing>(graph.bin->bin);
+      in_time = Until([&] { return pausing->returned.load(); }, 3000);
+      asked = true;
+    };
+    if (!graph.Play())
+      continue;
+    graph.Push(stitched ? graph.panorama : graph.program, 0);
+    const std::string which = stitched ? "the stitched archive's opening: " : "a Program archive's opening: ";
+    Expect(Until([&] { return asked.load(); }), which + "its failure is posted, and the test's handler has run");
+    if (!asked)
+      continue;
+    Expect(
+        in_time.load(),
+        which +
+            "a pause asked while the error is posted returns while the handler still runs: it does not wait "
+            "for the opening that failed");
+    Expect(Until([&] { return pausing->returned.load(); }), which + "the pause returns");
+    Expect(pausing->answer.ok() && *pausing->answer, which + "and is made: " + pausing->answer.status().ToString());
+    const auto errors = graph.Errors();
+    Expect(
+        errors.size() == 1 &&
+            errors[0] ==
+                std::string(stitched ? "sink_bin: The stitched archive's output" : "sink_bin: An archive's output") +
+                    " could not be opened: no encoder takes it",
+        which + "the error arrives once, in the bin's words: " + (errors.empty() ? std::string("none") : errors[0]));
+    if (!stitched)
+      Expect(
+          graph.At(kProgram).Get<bool>([&] { return graph.At(kProgram).cancels == 0; }),
+          "the output that had opened is paused with the process, not given up");
+    Expect(PauseArchiveSinks(graph.bin->bin, false).ok(), which + "the resume");
+    graph.while_an_error_is_posted = nullptr;
+  }
+}
+
 void TestAPausedProcess() {
   {
     // Two outputs that play: paused, they take no picture and no pair is out; resumed, they go on.
@@ -2555,6 +2971,7 @@ int main(int argc, char** argv) {
   TestRefused();
   TestElementsThatCannotBeMade();
   TestTwoProgramArchives();
+  TestAPreview();
   TestEndsSaidAgain();
   TestWithoutSomewhereToSay();
   TestAnOutputThatIsNotWhole();
@@ -2571,6 +2988,7 @@ int main(int argc, char** argv) {
   TestAnEndThatCannotBeFinished();
   TestWhileTheOutputsAreGivenUp();
   TestWhatAGraphLeaves();
+  TestAFailedOpeningAndAPause();
   TestAPausedProcess();
   TestAPipelineThatPrerolls();
   std::cout << checks << " checks, " << failures << " failed" << std::endl;
