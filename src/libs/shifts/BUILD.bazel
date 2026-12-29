@@ -117,3 +117,29 @@ cc_test(
         ":json",
     ],
 )
+
+# What the commands take from the baseline's `shifts` section: one resolver a block, and no value of its own.
+cc_library(
+    name = "settings",
+    srcs = ["ShiftSettings.cpp"],
+    hdrs = ["ShiftSettings.h"],
+    include_prefix = INCLUDE_PREFIX,
+    visibility = ["//visibility:public"],
+    deps = [
+        "@com_google_absl//absl/status",
+        "@com_google_absl//absl/status:statusor",
+        "@yaml-cpp",
+    ],
+)
+
+cc_test(
+    name = "shift_settings_test",
+    size = "small",
+    srcs = ["ShiftSettingsTest.cpp"],
+    args = ["$(location //configs:baseline.yaml)"],
+    data = ["//configs:baseline.yaml"],
+    deps = [
+        ":settings",
+        "@yaml-cpp",
+    ],
+)

@@ -1536,3 +1536,61 @@ camera_experiments:
   # rink.camera / rink.tracking key it maps to, scaled into the units its
   # slider shows. The control list itself comes from CameraControlSpecs.h,
   # so there is nothing to restate here.
+
+# Per-player shift videos: what hstream-shifts reads. A shift is one player's
+# stay on the ice. A shift list says who was on from when to when, and a
+# player's video is the clips of his shifts, copied out of one archive without
+# decoding. The tool reads this section from the baseline alone: no user
+# overlay and no game setting changes it. docs/shift-videos.md has what each
+# value was measured against.
+shifts:
+  # What a player's video shows of a shift, and which shifts it holds.
+  video:
+    # An edge of a stay that lies in a stoppage moves to the play: the start to
+    # the first puck drop inside the stay, the end to the last whistle inside
+    # it. Hand-kept sheets put a stoppage change at the faceoff, and nothing
+    # scores a boundary inside a stoppage. On three games the trim lost 0.56%
+    # of the play the players were on for, 2.4% for the worst of 85 players.
+    trim_to_play: true
+    # The video runs from this long before a clip's start: a detected puck
+    # drop is within 1.3 to 1.6 s nine times in ten, and a change on the fly
+    # is known to about three seconds. The cut itself then begins on the IDR
+    # picture before that, up to 4.3 s earlier in an NVIDIA run's archive.
+    lead_in_seconds: 3
+    # And to this long after its end: a detected whistle is within 3.7 to
+    # 5.2 s nine times in ten, and late after goals.
+    tail_seconds: 5
+    # A stoppage inside a clip that is longer than this, an injury or a
+    # time-out with the player on the ice, is cut down to the tail after its
+    # whistle and the lead-in before the next puck drop. The median stoppage
+    # is 26 s.
+    maximum_stoppage_seconds: 60
+    # Two stays of one player that lie closer than this are cut as one range,
+    # unless a whole stretch of play lies between them. A player is back on
+    # the ice within 30 s in 0.1% of 6,331 hand-recorded rests, so two stays
+    # that close are one stay that was found in two parts.
+    merge_gap_seconds: 30
+    # Whether a shift that no read of the player's number supports is in his
+    # video without a person's word. In eight games such shifts were right 72
+    # to 80% of the time, where all shifts were right 90.5 to 94.5%.
+    include_inferred: false
+    # The archive a video is cut from: the first of these kinds that the
+    # list's run has in the game directory. The 4K copy is what detection
+    # reads and a quarter of the master's bytes; the stitched archive shows
+    # the whole rink small.
+    routes: [program_4k, program, program_mobile, stitched]
+    # The least confidence of a shift a video takes without a person's word.
+    # Below it a detected shift is right about half the time, 20 of 36 in
+    # eight games. A higher bar buys little: the wrong time sits inside
+    # confident shifts, at changes on the fly, not in whole wrong shifts.
+    minimum_confidence: 0.5
+  # How a person's statements are applied to a shift list.
+  correct:
+    # A statement that a shift is not this player's drops every shift of his
+    # that it covers at least this share of, also where a later detection
+    # finds that shift a few seconds longer or shorter.
+    drop_share: 0.5
+    # A piece a cut leaves that is shorter than this goes with what was cut:
+    # twice the three seconds a boundary is known to, so a shorter piece is
+    # two detections that disagree about one boundary, not a shift.
+    minimum_piece_seconds: 6
