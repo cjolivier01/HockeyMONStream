@@ -991,6 +991,27 @@ def import_a_document(games):
     swapped = json.loads(path.read_text())
     assert [(player["side"], player["number"]) for player in swapped["players"]] == [
         ("home", "8"), ("away", "5"), ("away", "17"), ("away", "31")], swapped["players"]
+    # What the detector found of the roster is said under the side it was given.
+    listed = games.run("list", game).stdout.splitlines()
+    assert listed[-3:] == ["away, found and not on the roster: 21", "away, on the roster and replaced: 75",
+                           "away, on the roster and never read: 99"], listed
+    # One candidate is a candidate and two are candidates; two stretches nobody was named for are counted as two
+    # and timed once where they overlap; two numbers are joined.
+    other = json.loads(json.dumps(DOCUMENT))
+    del other["players"][1]["candidates"][0]
+    other["unnamed"].insert(1, {"team": "A", "start": 20.0, "end": 30.0, "slots": 2})
+    other["teams"]["A"]["never_read"] = ["99", "98"]
+    result = games.run("import", game, "--name", "other", games.file("other.json", json.dumps(other)), "--format",
+                       "list", "--clock", "archive", "--archive", ARCHIVE, "--teams", "A=home,B=away")
+    assert result.returncode == DONE, result
+    listed = games.run("list", game, "--shifts", "imported-other").stdout.splitlines()
+    assert listed[5] == "  17  2 shifts, on ice 00:02:14.000, in play 00:00:00.000, 1 without a read, 1 candidate", listed[5]
+    assert listed[9] == "unnamed, home: 2 stretches over 00:00:23.000", listed[9]
+    assert listed[-1] == "home, on the roster and never read: 99, 98", listed[-1]
+    summary = json.loads(games.run("list", game, "--shifts", "imported-other", "--json").stdout)
+    assert summary["unnamed"][0] == {"side": "home", "stretches": 2, "length_ms": 23000}, summary["unnamed"]
+    assert summary["players"][1]["candidates"] == 1, summary["players"][1]
+    (game / "_hockeymon" / "shifts" / "imported-other.json").unlink()
     result = games.run("import", game, "--name", "detected", source, "--format", "list", "--clock", "game", "--teams",
                        "A=home,B=away")
     assert result.returncode == REFUSED, result
