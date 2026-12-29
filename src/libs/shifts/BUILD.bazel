@@ -35,6 +35,32 @@ cc_library(
     ],
 )
 
+# What a scan saw of one run, in one SQLite file of a kind of its own: the tables, the writer of a work
+# file that an interrupted scan continues, publication, and the reader.
+cc_library(
+    name = "evidence",
+    srcs = ["ShiftEvidence.cpp"],
+    hdrs = ["ShiftEvidence.h"],
+    include_prefix = "hstream/src/libs/shifts",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//src/libs/recording",
+        "@com_google_absl//absl/status",
+        "@com_google_absl//absl/status:statusor",
+        "@com_google_absl//absl/strings",
+    ],
+)
+
+cc_test(
+    name = "shift_evidence_test",
+    size = "small",
+    srcs = ["ShiftEvidenceTest.cpp"],
+    deps = [
+        ":evidence",
+        "//src/libs/recording",
+    ],
+)
+
 # A made-up game and what the detector that was measured made of it. testdata/play_stretches_cases.py makes
 # the game and writes the table; the header makes the same game in C++.
 cc_library(
