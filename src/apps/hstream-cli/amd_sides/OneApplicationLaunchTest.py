@@ -133,7 +133,7 @@ ALIGNMENT = ["hm_project.pto", "autooptimiser_out.pto", "mapping_0000.tif", "map
              "mapping_0000_y.tif", "mapping_0001.tif", "mapping_0001_x.tif", "mapping_0001_y.tif", "left.png",
              "right.png", "stitching_canvas_provenance", "seam_file.png"]
 # The line the start-up opens for such a game, and the options such a line may hold, with whether each
-# takes a value: nineteen names, three of them with a letter. A rotation is not among them: the application
+# takes a value: twenty-one names, four of them with a letter. A rotation is not among them: the application
 # would drop a game's saved mask and corners for one that is not the saved output's.
 PLAYBACK = ["-g", "game", "--enable-sources=URI-MULTIPLE", "--enable-sinks=FAKE", "--stitching-calibration-only"]
 PLAYBACK_OPTIONS = {"--game-id": True, "--enable-sources": True, "--enable-sinks": True, "--start-time": True,
@@ -143,8 +143,11 @@ PLAYBACK_OPTIONS = {"--game-id": True, "--enable-sources": True, "--enable-sinks
                     # four numbers.
                     "--progress-ui": False, "--progress-ui-graph": False, "--progress-ui-no-graph": False,
                     "--progress-ui-no-capture": False, "--progress-bar-lines": True, "--progress-ui-lines": True,
-                    "--progress-ui-refresh-ms": True, "--progress-ui-start-threshold": True}
-PLAYBACK_LETTERS = {"-g": "--game-id", "-s": "--start-time", "-t": "--time-limit"}
+                    "--progress-ui-refresh-ms": True, "--progress-ui-start-threshold": True,
+                    # A recording (unit 31a): the structural file a line may name, which has to be the one
+                    # the launch reads anyway, and the flag that requires a replay of Program's line.
+                    "--cfg-file": True, "--require-telemetry-replay": False}
+PLAYBACK_LETTERS = {"-g": "--game-id", "-s": "--start-time", "-t": "--time-limit", "-c": "--cfg-file"}
 # Unit 25: Program into the sink that discards is the playback's line without the stage's flag, for a game
 # that also has its rink mask, the frame the mask was made from and a record of its maps that reads.
 PROGRAM = ["-g", "game", "--enable-sources=URI-MULTIPLE", "--enable-sinks=FAKE"]
@@ -630,7 +633,7 @@ def main():
             letters = [table.get(name, (None, None))[0] for table in tables]
             expect(letters[0] != letters[1] or letters == [None, None],
                    f"{name} has no letter both tables share: {letters}")
-    expect(len(PLAYBACK_OPTIONS) == 19, "nineteen options")
+    expect(len(PLAYBACK_OPTIONS) == 21, "twenty-one options")
 
     complete = complete_game()
 
@@ -640,7 +643,10 @@ def main():
                   ["-g", "game", "--enable-sinks=ENCODE_FILE", "--stitching-calibration-only"],
                   ["-g", "game", "--enable-sources=URI", "--enable-sinks=FAKE", "--stitching-calibration-only"],
                   [*PLAYBACK, "-f"],
-                  [*PLAYBACK, "-c", "x.yaml"],
+                  # A replay is required of Program's line alone, and the flag takes no value.
+                  [*PLAYBACK, "--require-telemetry-replay"],
+                  [*PLAYBACK, "--require-telemetry-replay=1"],
+                  [*PLAYBACK, "-c"],
                   [*PLAYBACK, "-p", "a=b"],
                   [*PLAYBACK, "-o", "a=b"],
                   [*PLAYBACK, "--stitching-calibration-only=1"],
@@ -834,8 +840,82 @@ def main():
                     selector, "the same with a window, a label and an option", program)
     switched_off = program_game(
         PROGRAM_SETTINGS + "  scoreboard: {perspective_polygon: [[0, 0], [0, 0], [0, 0], [0, 0]]}\n")
-    program_refused(["--options=telemetry.reuse.mode=tracks"], "replaying a recording's detections or tracks",
-                    "Program that replays a recording's tracks", switched_off)
+    # A recording (unit 31a): a replay that is required and that no setting selects, in the launcher's
+    # words; a camera planned without a replay of tracks, in the shared resolver's; the structural file a
+    # line names, on either line; a telemetry directory an overlay sets to null; and a managed run whose
+    # manifest is not there, is not under way, or is not of the line's kind. A replay that the settings
+    # select is opened: the application opens the recording behind the claim.
+    launchers = "a Program launch the AMD launcher refuses: "
+    managed = "a managed run the AMD launcher refuses: "
+    program_refused(["--require-telemetry-replay"],
+                    launchers + "Historical telemetry was required but no reuse mode was selected",
+                    "Program that requires a replay no setting selects", switched_off)
+    program_refused(["--options=telemetry.reuse.mode=sometimes"],
+                    launchers + "Telemetry replay: unknown reuse mode: sometimes",
+                    "Program whose replay's selection does not read", switched_off)
+    needs_tracks = ("a camera planned over a recording: rink.camera.look_ahead.enabled plans the camera over a "
+                    "recorded run: record the game's telemetry, then set telemetry.reuse.mode to tracks and select "
+                    "that recording")
+    program_refused(["--options=rink.camera.look_ahead.enabled=true"], needs_tracks,
+                    "Program with a planned camera and no replay", switched_off)
+    program_refused(["--options=rink.camera.look_ahead.enabled=true", "--options=telemetry.reuse.mode=detections",
+                     "--options=telemetry.reuse.database=a.db"], needs_tracks,
+                    "Program with a planned camera over replayed detections", switched_off)
+    another = ("a structural file of the launch's own (--cfg-file x.yaml): the one application for AMD reads the "
+               "bundled ds_hockey_app_config.yaml alone")
+    program_refused(["-c", "x.yaml"], another, "Program that names a structural file of its own", switched_off)
+    program_refused(["--cfg-file=x.yaml"], another, "a stitched playback that names one", complete, line=PLAYBACK)
+    program_refused(["-c", "x.yaml", "--cfg-file", "y.yaml"],
+                    "a launch of 2 structural files (--cfg-file): the one application for AMD reads one, the bundled "
+                    "ds_hockey_app_config.yaml", "Program that names two structural files", switched_off)
+    program_refused(["--enable-sinks=" + ARCHIVES, "-c", "x.yaml"], another,
+                    "Program into its archives that names a structural file of its own", switched_off,
+                    line=PROGRAM_OF)
+    nulled = dict(switched_off)
+    nulled["~/nulled.yaml"] = "pipeline: {ds-playtracker: {private-properties: {telemetry_db_dir: ~}}}\n"
+    program_refused(["--settings-overlay=../home/nulled.yaml"],
+                    "a telemetry directory set to null (pipeline.ds-playtracker.private-properties.telemetry_db_dir): "
+                    "the AMD launcher takes it for unset, and the application for a directory of the null's name",
+                    "Program whose overlay sets the telemetry directory to null", nulled)
+    program_refused([], "a managed run whose manifest does not read (HSTREAM_JOB_MANIFEST): Unable to open run "
+                    "manifest: No such file or directory", "a managed run of Program whose manifest is not there",
+                    switched_off, HSTREAM_JOB_MANIFEST=os.path.join(root, "no-manifest.yaml"))
+    for state, sinks, words, name in (
+            ("state: running\ntelemetry_only: true\n", ARCHIVES,
+             "Telemetry-only publication cannot start a video archive",
+             "a run for the telemetry alone with archives on its line"),
+            ("state: running\ntelemetry_only: false\n", "FAKE", "Archive publication requires a video sink",
+             "a run that is not for the telemetry alone with no archive on its line"),
+            ("state: running\n", "FAKE", "Archive publication requires a video sink",
+             "a run whose manifest does not say, with no archive on its line"),
+            ("state: created\ntelemetry_only: true\n", "FAKE", "Managed pipeline requires a running manifest",
+             "a run that is not under way")):
+        run_of = dict(switched_off)
+        run_of["~/run.yaml"] = state
+        program_refused(["--enable-sinks=" + sinks], managed + words, name, run_of, line=PROGRAM_OF,
+                        HSTREAM_JOB_MANIFEST="../home/run.yaml")
+    unrecorded = dict(switched_off)
+    unrecorded["~/run.yaml"] = "state: running\ntelemetry_only: true\n"
+    program_refused(["--options=hstream_ui.job.capture_telemetry=false"],
+                    managed + "Publication requires telemetry capture",
+                    "a run for the telemetry alone whose job records none", unrecorded,
+                    HSTREAM_JOB_MANIFEST="../home/run.yaml")
+    # The telemetry's answers that are the launcher's own (docs/amd-gpu.md): a managed run whose settings lack
+    # the switch, and a typed string in the place of the play tracker's private settings; the third, a
+    # directory set to null, is above. The one application refuses each before the claim.
+    unswitched = dict(unrecorded)
+    unswitched["~/unswitched.yaml"] = "telemetry: {enabled: ~}\n"
+    program_refused(["--settings-overlay=../home/unswitched.yaml"],
+                    launchers + "Effective baseline requires telemetry.enabled",
+                    "a managed run whose settings lack the telemetry's switch", unswitched,
+                    HSTREAM_JOB_MANIFEST="../home/run.yaml")
+    typed = dict(switched_off)
+    typed["~/typed.yaml"] = ("pipeline: {ds-playtracker: {properties: {plugin-private-config: "
+                             "\"telemetry-db-dir=/recordings\"}}}\n")
+    program_refused(["--settings-overlay=../home/typed.yaml"],
+                    "what the AMD launcher's admission refuses: Streaming Program does not read "
+                    "pipeline.ds-playtracker.properties.plugin-private-config; set play tracker settings under "
+                    "private-properties", "Program whose play tracker is given a typed private string", typed)
     program_refused(["--options=pipeline.player-analytics.pose.enable=1"],
                     "what the AMD launcher's admission refuses: AMD Program does not yet support player analytics; "
                     "disable pipeline.player-analytics.pose.enable", "Program with player analytics", switched_off)
@@ -848,7 +928,7 @@ def main():
                               "resolve: ") and run.err.endswith(" (hm::application::StartUp)\n"),
            f"Program with an overlay that is not there: {run.status} {run.err!r} {run.made}")
     # A line that is not Program's, on a game Program would be read for: refused as a launch.
-    for words in ([*PROGRAM, "-f"], [*PROGRAM, "-c", "x.yaml"], [*PROGRAM, "--render-realtime"],
+    for words in ([*PROGRAM, "-f"], [*PROGRAM, "-c"], [*PROGRAM, "--render-realtime"],
                   [*PROGRAM, "--stitching-calibration-with-ice-mask"], [*PROGRAM, "word"],
                   ["-g", "game", "--enable-sinks=FAKE,RENDER"], [*PROGRAM_OF, "--enable-sinks=ENCODE_FILE,FAKE"],
                   [*PROGRAM_OF, "--enable-sinks=ENCODE_STITCHED_FILE,FAKE"],
@@ -856,7 +936,6 @@ def main():
                   ["-g", "game", "--enable-sources=URI", "--enable-sinks=FAKE"]):
         refused_at_the_start(words, game=switched_off)
     refused_at_the_start(PROGRAM, game=switched_off, HSTREAM_CALIBRATION_PENDING="1")
-    refused_at_the_start(PROGRAM, game=switched_off, HSTREAM_JOB_MANIFEST=os.path.join(root, "no-manifest.yaml"))
 
     # A rotation of the stitched output that is not the one the game's saved output is of, for both lines.
     # The application's configurator would drop the game's rink mask, stitched still and scoreboard corners
@@ -968,7 +1047,7 @@ def main():
                  {"HSTREAM_AMD_PROGRAM_RUNNER": "streaming"}, {"HSTREAM_AMD_PROGRAM_RUNNER": "no-such-runner"}):
         refused_at_the_start([*PROGRAM_OF, "--enable-sinks=" + ARCHIVES], game=switched_off, **more)
         refused_at_the_start([*PROGRAM_OF, "--enable-sinks=" + STITCHED], game=switched_off, **more)
-    for words in (["--stitch-rotate-degrees=1.5"], ["--stitch-rotate-degrees=0"], ["-c", "x.yaml"]):
+    for words in (["--stitch-rotate-degrees=1.5"], ["--stitch-rotate-degrees=0"], ["-c"]):
         refused_at_the_start([*PROGRAM_OF, "--enable-sinks=" + ARCHIVES, *words], game=switched_off)
     refused_at_the_start(["-g", "game", "--enable-sinks=" + ARCHIVES], game=switched_off)
     refused_at_the_start(["-g", "game", "--enable-sinks=" + STITCHED], game=switched_off)
