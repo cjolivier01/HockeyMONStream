@@ -620,6 +620,7 @@ HSTREAM_AMD_SIDES_SRCS = glob(
     "amd_sides/RinkFramingLaunch.h",
     "amd_sides/DetectorInterval.h",
     "amd_sides/ArchiveBitrate.h",
+    "amd_sides/SettingsBesideAPreview.h",
 ]
 
 # What the sides need of the AMD launcher's own, behind the application's dependencies: its reading of a
@@ -1375,7 +1376,7 @@ cc_test(
     deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS,
 )
 
-# What the files a launch reads are, for the two tests below, which read launches of a game of their own.
+# What the files a launch reads are, for the three tests below, which read launches of a game of their own.
 HSTREAM_AMD_LAUNCH_TEST_FILES = [
     "//configs:baseline.yaml",
     "//configs:ds_hockey_app_config.yaml",
@@ -1414,6 +1415,21 @@ cc_test(
     name = "amd_archive_bitrate_test",
     size = "small",
     srcs = ["amd_sides/ArchiveBitrateTest.cpp", "amd_sides/LaunchTestGame.h"] + HSTREAM_AMD_SIDES_TEST_SRCS,
+    args = ["$(location %s)" % file for file in HSTREAM_AMD_LAUNCH_TEST_FILES],
+    copts = HSTREAM_CLI_COPTS,
+    data = HSTREAM_AMD_LAUNCH_TEST_FILES + ["//configs:scoreboard_layouts"],
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS,
+)
+
+# What a line with the render sink is refused of the unit's four settings (amd_sides/SettingsBesideAPreview.h),
+# on a game of the test's own: each of the four by its words, what is passed over, which of two is said, what
+# the launcher's resolvers refuse in their words, and that the reading makes nothing. No GPU is asked.
+cc_test(
+    name = "amd_settings_beside_a_preview_test",
+    size = "small",
+    srcs = ["amd_sides/SettingsBesideAPreviewTest.cpp", "amd_sides/LaunchTestGame.h"] + HSTREAM_AMD_SIDES_TEST_SRCS,
     args = ["$(location %s)" % file for file in HSTREAM_AMD_LAUNCH_TEST_FILES],
     copts = HSTREAM_CLI_COPTS,
     data = HSTREAM_AMD_LAUNCH_TEST_FILES + ["//configs:scoreboard_layouts"],

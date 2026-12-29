@@ -3,7 +3,8 @@
 // A game of a test's own for what the AMD start-up reads of a Program launch before the game is claimed
 // (ProgramLaunch.h): files that hold nothing, a configuration directory of the files a launch reads, and a
 // home with an account's settings. No media is read and no GPU is asked. For the tests of unit 31b's readings
-// (RinkFramingLaunch.h, ArchiveBitrate.h); the game is the one amd_recording_launch_test makes.
+// (RinkFramingLaunch.h, ArchiveBitrate.h, SettingsBesideAPreview.h); the game is the one
+// amd_recording_launch_test makes.
 // docs/gpu-backend-one-application-plan.md, unit 31b.
 #include <sys/stat.h>
 #include <unistd.h>
