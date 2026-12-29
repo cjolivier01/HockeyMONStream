@@ -1938,18 +1938,24 @@ A seek that is asked once the stream's end has reached an output is
 `rejected ... nonlocal-output-active`, with a line that says why: an AMD
 output shows its run once, and the run ends as it was ending.
 
-A seek comes to the new place's first pair in 1.4 to 1.5 s on the Radeon RX
-9060 XT and in 1.9 to 2.0 s on the Radeon 780M, where the launcher takes 1.1
-to 1.2 s and 1.8 to 2.3 s; the plan's section has the readings and their
-parts. No check holds a seek's time.
+On the Radeon RX 9060 XT the one application's seek takes longer than the
+launcher's in every kind of launch. At the median its first pair comes
+after 1.4 to 1.5 s and its answer after 1.4 to 1.6 s, where the launcher's
+first pair comes after 1.1 to 1.2 s and its answer after 1.0 to 1.1 s, and
+single seeks of the application took up to 4.6 s to the answer, the
+launcher's longest 1.4 s. On the Radeon 780M the two programs' ranges
+overlap: 1.9 to 2.0 s to the first pair against the launcher's 1.8 to
+2.3 s. The plan's section has the readings and their parts. No check holds
+a seek's time.
 
-Two things that are no seek changed with it. A launch started where the
-recording has no pair, at its length or behind its last pair, is refused by
-name with the launcher's words; before, the one application stood still
-there. And a run that is stopped before its first pair plays that pair and
-ends in order with its last record, where it had waited five seconds for an
-end that could not come; the launcher plays no pair of a stitched playback
-stopped so, and cancels a Program launch.
+Two answers that are no seek's are the stereo source element's from this
+unit on. A launch started where the recording has no pair, at its length or
+behind its last pair, is refused by name with the launcher's words; at
+master the one application does not end there. And a run that is stopped
+before its first pair plays that pair and ends in order with its last
+record; at master the one application waits five seconds for the stream's
+end and ends with no last record. The launcher plays no pair of a stitched
+playback stopped so, and cancels a Program launch.
 
 `amd_seek_one_test` plays the cases on a Radeon against `hstream-cli-one`,
 and `amd_seek_lifecycle_test` against the launcher on its shared graph; both
