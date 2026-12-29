@@ -387,11 +387,10 @@ hand.
   `dsxvideoconvert` passes a picture through where the caps on its two sides
   say one picture: equal caps, as since unit 25, and caps that leave out
   `interlace-mode` and `block-linear`, two fields the converter writes into
-  its own output caps (`hip/PassThroughCaps.h` of
-  `src/gst-plugins/gst-dsxvideoconvert`). The play tracker says such caps
-  once the stitcher before it has sized its canvas and said its caps again,
-  and the cropper's converter refused them. Everything else is a conversion
-  and is validated as before. It is no cut and has no seam.
+  its own output caps (`hip/PassThroughCaps.h`). The play tracker says such
+  caps once the stitcher before it has sized its canvas and said its caps
+  again, and the cropper's converter refused them. Everything else is a
+  conversion, validated as before. It is no cut and has no seam.
 
 - **Unit 26** ([sinks and audio](#unit-26-sinks-and-audio)) is built. On AMD
   `hstream-cli-one` writes Program of a saved game into its four archives,
@@ -1533,7 +1532,7 @@ against the one application | 32") is those four.
 | 23. Configuration | The configurator runs on AMD to its resolved document. The cleans stay the launcher's `CleanStitching`, behind the start-up call | The same | The configurator comparison against NVIDIA's document for the reference game, every difference named; the launcher's clean cases | 24 |
 | 24. Sources | The self-driving stereo source behind the source functions; a sink side for `FAKE`, because every processing instance adds a sink bin; the launcher's two records; the AMD test scripts send `q` where they sent `@quit` | The same | Stitched playback of a saved game into `FAKE` on both Radeons; bounded runs hold `ceil(length × rate)` pairs | 25 |
 | 25. Detector, mask, tracker | The three bin builders and model preparation on AMD | The same | Program into `FAKE`; the 3,596 camera rectangles of the reference recording equal the launcher's | 26 |
-| 25c. The converter's pass-through, completed | The HIP `dsxvideoconvert` takes caps that differ only in the fields it adds itself as no conversion | The same | A converter given such caps after a first negotiation passes pictures through, on both Radeons; the launcher's reference pair holds on both | 30a |
+| 25c. The converter's pass-through, completed | The HIP `dsxvideoconvert` takes caps that differ only in the fields it adds itself as no conversion | The same | A converter given such caps after a first negotiation passes pictures through, on both Radeons; the launcher's reference pair holds on both | 30 |
 | 26. Sinks and audio | `create_sink_bin` over the bridge for the other sinks; the four archives; publication; the audio seam's functions | The same | The archive comparison; `clip_length_test`; a managed run publishes; a first reading of the frame-rate floor | 27 |
 | 27. Pause and commands | Pause accounting on AMD; the application's command handlers | The same | The lifecycle list's pause, property, tone and progress cases | 28 |
 | 28. Preview | `RENDER`, the desktop's channels, the layers, the capture, normal speed with sound | The same | The preview cases | 29 |
@@ -21122,19 +21121,20 @@ the converter behind it answers, which is where `interlace-mode` and
 `block-linear` come from. Once its size is known its caps are fixed, the
 base class asks no peer for them, and they name neither.
 
-So in a graph whose stitcher sizes its canvas while the graph plays and
-then says its caps again (`update_runtime_output_caps`), with Program's
-stages behind it, the play tracker handed the cropper's converter the same
+So in a graph whose stitcher sizes its canvas while the graph plays and then
+says its caps again (`update_runtime_output_caps`), with Program's stages
+behind it, the play tracker handed the cropper's converter the same
 picture's caps without the two fields. The converter found them unequal to
 its own, took a pass-through for a conversion, validated it, and refused it
 for the colorimetry the play tracker's caps do not name (`HIP resampling
-requires explicit full-range RGB colorimetry`). From then on no picture
-left the cropper's bin, and nothing was posted on the bus: the frames were
-taken and the launch played none. A playback, a calibration's pass and a
-graph that is built again reach the converter with one negotiation, and
-pass through. The one application builds the other graph where a
-first-frame mask is made in the graph that then plays; that launch is
-[unit 30](#unit-30-calibration)'s.
+requires explicit full-range RGB colorimetry`). From then on no picture left
+the cropper's bin, and nothing was posted on the bus: the frames were taken
+and the launch played none. A playback, a calibration's pass and a graph
+that is built again reach the converter with one negotiation, and pass
+through. The other graph is the one application's, where a first-frame mask
+is made in the graph that then plays: that launch is [unit
+30](#unit-30-calibration)'s, and until then the application refuses a game
+it would calibrate first.
 
 **What is built.** `hip/PassThroughCaps.h` says which caps the converter has
 nothing to do for. `dsx_hip_same_picture(input, output)`: the two are
@@ -21175,11 +21175,12 @@ for (`bl-output`), and an output that lacks a field its input names.
   the colorimetry the input names: the two differ in `interlace-mode` and
   `block-linear` alone. The refusals are those of equal caps.
 - With a crop or a flip set after the converter took such caps to pass
-  through. As unit 25 found, the base class asks no `set_caps` for unchanged
-  caps: it asks for a pool (`:982`), where the HIP branch asks
+  through. As unit 25's section says, the base class asks no `set_caps` for
+  unchanged caps: it asks for a pool (`:982`), where the HIP branch asks
   `dsx_hip_pool_refusal` (`:993-998`): the bound, then the same validation
-  on the caps `set_caps` kept (`:792`; `hip/DsxVideoConvertHip.cpp:100-109`),
-  which for such caps are the output's.
+  on the caps `set_caps` kept (`:792`;
+  `hip/DsxVideoConvertHip.cpp:100-109`), which for such caps are the
+  output's.
 - A surface of another device. A conversion reads its surfaces and refuses
   one whose descriptor names another device or memory type
   (`hip/DsxVideoConvertHip.cpp:40-43`, `:217-219`). A pass-through reads no
@@ -21287,7 +21288,10 @@ with the play tracker's database named, which plays on the shared graph, in
 ONE launcher tree built at the base, the base's plugin and the head's put
 into it in turn and its SHA-256 read back before each run,
 `scripts/reference_run.py measure` for each run and `compare` over the
-pairs. The launcher is the same file for both sides.
+pairs. The launcher is the same file for both sides. It and the two plugins
+of these readings, and of the lifecycle cases above, were built from the
+base's and the head's sources in the launcher's own tree, and are not the
+files the hash comparison lists.
 
 | | Frames a second, base and head, pair by pair | Peak card memory | Recordings |
 | --- | --- | --- | --- |
@@ -21295,9 +21299,9 @@ pairs. The launcher is the same file for both sides.
 | Radeon 780M, twenty seconds | 7.292 and 7.268; 7.294 and 7.288; 7.294 and 7.280 | 1,900 to 1,905 MiB | 1,198 rectangles, 67,843 detections and 27,984 tracks in each; equal to the bit likewise |
 
 `compare` holds the head inside its budget, the larger of two per cent and
-the two noise floors, on each device: on the RX 9060 XT for the counted pair
-by itself, where the head is 1.3 per cent below the base, and with the other
-pair beside it.
+the two noise floors, on each device. On the RX 9060 XT it does so over both
+pairs, and over the counted pair alone, read again from that pair's kept
+results, where the head is 1.3 per cent below the base.
 
 *The ROCm test set.* `//...` under ROCm on `rocky`, at the base and at the
 unit's last commit, compared by test id. The base has 531 tests: 429 pass
@@ -21310,11 +21314,9 @@ another status at the head than at the base, and none fails at either.
 edit the tool's operators make of `hip/PassThroughCaps.cpp` (37) and of the
 HIP `set_caps` lambda (3), and two by hand of the changed line that no
 operator makes (the line as it was; the output's caps always). Each was
-built under ROCm and run against the two tests that need no device, every
-test inside a container without a GPU's device files. At the unit's fourth
-commit 41 failed a test and one lived, the release of the comparison's copy
-of the caps deleted; the fifth commit is the row that holds it. At the
-fifth all 42 fail a test: 37 fail `pass_through_caps_test` first and 5
+built under ROCm at the unit's last commit and run against the two tests
+that need no device, every test inside a container without a GPU's device
+files. All 42 fail a test: 37 fail `pass_through_caps_test` first and 5
 `pass_through_set_caps_test`.
 
 *The merge of master.* The branch holds master `4a7ea71dd` by one merge,
@@ -21348,14 +21350,15 @@ opens of its host, `rocky-free-f1.out` with `trace-rocky-f1-caps-traced.txt`
 and `trace-rocky-f1-set-caps-traced.txt`; the tests on the devices,
 `hw-ripper-h1-base-pass.log`, `-head-pass.log`, `-base-cropper.log`,
 `-head-cropper.log`, the same four of `hw-rocky-a2-`, and
-`hw-ripper-h1-head-packed.log`, `-decode.log` and `-mux.log`; the launcher's
-lifecycle cases, `harness-ripper-rx-fake.log`,
-`harness-ripper-rx-stream.log`, `harness-rocky-rk-fake.log` and
-`harness-rocky-rk-stream.log`; the launcher's pairs, `rx-pair1/pair.log` and
-`rocky-pair1/pair.log`; the test set, `test-rocky-base-all.log`,
+`hw-ripper-h1-head-packed.log`, `-decode.log` and `-mux.log`, with the two
+hosts' GStreamer in `gstreamer-versions.txt`; the launcher's lifecycle
+cases, `harness-ripper-rx-fake.log`, `harness-ripper-rx-stream.log`,
+`harness-rocky-rk-fake.log` and `harness-rocky-rk-stream.log`; the
+launcher's pairs, `rx-pair1/pair.log` with `rx-pair1/compare-counted.txt`,
+and `rocky-pair1/pair.log`; the test set, `test-rocky-base-all.log`,
 `test-rocky-c5-all.log` and `suite-ids-rocky-base-c5.txt`; the single edits,
-`mutants.tsv`, `results-c4.tsv` and `results.tsv` with their summaries; the
-merge, `shacmp-ripper-x86-mst-m1.txt`, `cmdcmp-ripper-x86-mst-m1.txt`,
+`mutants.tsv`, `results.tsv` and `summary.txt`; the merge,
+`shacmp-ripper-x86-mst-m1.txt`, `cmdcmp-ripper-x86-mst-m1.txt`,
 `shacmp-ripper-rocm-mst-m1.txt`, `shipped-ripper-rocm-mst-m1.txt`,
 `cmdcmp-ripper-rocm-mst-m1.txt`, the `kinds-ripper-cuda-` and
 `kinds-ripper-rocm-` logs of `mst` and `m1`, and `free-ripper-m1-caps.log`
@@ -21363,10 +21366,13 @@ and `free-ripper-m1-set-caps.log`.
 
 **What no check holds.**
 
-- That the one application's own graph then plays is no test of this unit.
-  A launch of the one application whose stitcher announces its caps again
-  while Program's stages stand behind it plays on the RX 9060 XT with the
-  unit's change; its case comes with [unit 30](#unit-30-calibration).
+- That the one application's own graph then plays. No launch of a program of
+  this pull request reaches the path: the one application refuses a game it
+  would calibrate first. What the unit shows on a device is the
+  application's play tracker and cropper bins when the stage before them
+  says its caps again (`amd_cropper_bin_graph_test`, 46 checks, on the RX
+  9060 XT and on the Radeon 780M). The launch's case comes with [unit
+  30](#unit-30-calibration).
 - A refusal of a real conversion in the cropper's converter still posts
   nothing on the bus, as [unit 25](#unit-25-the-croppers-converter) says.
 - What a pass-through hands on. A converter that passes through reads no
