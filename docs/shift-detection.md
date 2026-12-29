@@ -189,7 +189,9 @@ limit on a file's size: an instant, the tracks, a meta row and the file's mark t
 not added and the writer goes on afterwards; a commit whose journal cannot be removed, and an instant whose
 journal cannot be written, leave a writer that takes nothing more, and the next writer finds what was
 committed before. Those cases need a user other than root and are not run for root. Two writers of one file:
-the second is told that the file is locked. The test also counts the descriptors the process holds before
+the second is told that the file is locked. A staging name that is a pipe with a slow reader, under a signal
+every millisecond: the copy's writes are interrupted and go on with what is left, the reader gets the work
+file's bytes, and the pipe, which cannot be synced, is removed and nothing is published. The test also counts the descriptors the process holds before
 and after two rounds of writing, publishing, reading and being refused, and the two counts are the same.
 
 ## Play and periods

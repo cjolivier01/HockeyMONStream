@@ -10,6 +10,7 @@
 #include <sqlite3.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
+#include <sys/time.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -64,6 +65,7 @@ const char* const kSentences[] = {
     "Cannot open *: *",
     "Cannot create *: *",
     "Cannot write *: *",
+    "Cannot sync *: *",
     "Cannot rename * to *: *",
     "* is not a shift evidence file: it is no SQLite database",
     "* is not a shift evidence file: its application id is *, and evidence has 1213416790",
@@ -1495,6 +1497,13 @@ Evidence Small() {
       evidence.reads.push_back(read);
     }
   }
+  // Names and a text of exactly the lengths a file may hold, for the last look: a second read of it, before
+  // the first, since a file's reads come back by reader.
+  EvidenceRead longest = evidence.reads.back();
+  longest.reader = std::string(EvidenceLimits().name_bytes, 'r');
+  longest.band = std::string(EvidenceLimits().name_bytes, 'b');
+  longest.text = std::string(EvidenceLimits().text_bytes, '8');
+  evidence.reads.insert(evidence.reads.end() - 1, longest);
   evidence.play = {{0, 10}};
   evidence.periods = {{1, 0, 10}};
   return evidence;
@@ -1743,6 +1752,12 @@ void Corners() {
             absl::StatusCode::kFailedPrecondition,
             file.string() + " is closed: nothing can be added to it"),
         "A completed file takes no tracks");
+    Expect(
+        says(
+            writer->Complete(),
+            absl::StatusCode::kFailedPrecondition,
+            file.string() + " is closed: nothing can be added to it"),
+        "And is not completed twice");
   }
 
   {
@@ -1913,20 +1928,30 @@ void Failures() {
     auto writer = Open(file);
     Fine(Append(*writer, made, 0), "the first instant");
     Fine(writer->Commit(), "a commit");
+    const fs::path blank = locked / "blank.sqlite-work";
+    std::ofstream(blank) << "";
     // No journal can be made: nothing is added, each call says so in SQLite's words, and the writer goes
-    // on where it was once the directory takes changes again.
+    // on where it was once the directory takes changes again. A file without a page gets no tables.
     lock();
+    const absl::Status unmade = EvidenceWriter::Open(blank, Binding()).status();
     const absl::Status instant = Append(*writer, made, 1);
     const absl::Status tracks = writer->WriteTracks(made.tracks10, made.play, made.periods);
+    const absl::Status none = writer->WriteTracks({}, {}, {});
     const absl::Status row = writer->SetMeta("late", "1");
     unlock();
     const std::string no_journal = ": attempt to write a readonly database";
+    Expect(
+        says(unmade, absl::StatusCode::kUnknown, blank.string() + no_journal),
+        "A work file whose tables cannot be written is not made: " + unmade.ToString());
     Expect(
         says(instant, absl::StatusCode::kUnknown, "Instant 1 of " + file.string() + no_journal),
         "An instant SQLite cannot journal is not added: " + instant.ToString());
     Expect(
         says(tracks, absl::StatusCode::kUnknown, "The ten-a-second tracks of " + file.string() + no_journal),
         "Nor are the tracks: " + tracks.ToString());
+    Expect(
+        says(none, absl::StatusCode::kUnknown, file.string() + no_journal),
+        "Nor tracks of no row, whose mark alone is written: " + none.ToString());
     Expect(says(row, absl::StatusCode::kUnknown, file.string() + no_journal), "Nor is a meta row: " + row.ToString());
     Expect(writer->instants() == 1 && !writer->has_tracks(), "The writer stands where it stood");
     Fine(Append(*writer, made, 1), "the second instant, once the directory takes changes");
@@ -1960,6 +1985,26 @@ void Failures() {
         "The next writer finds what was committed: " + std::to_string(next->instants()) + " instants");
   }
   {
+    // A file's completion whose commit cannot finish: the file is not complete, to this writer and to the next.
+    const fs::path locked = Scratch("locked-at-the-end");
+    const fs::path file = locked / "work.sqlite-work";
+    auto writer = Open(file);
+    Fine(writer->WriteTracks(made.tracks10, made.play, made.periods), "the tracks");
+    Fine(writer->Commit(), "a commit");
+    Fine(Append(*writer, made, 0), "an instant, with its journal");
+    fs::permissions(locked, fs::perms::owner_read | fs::perms::owner_exec);
+    const absl::Status mark = writer->Complete();
+    fs::permissions(locked, fs::perms::owner_all);
+    Expect(
+        says(mark, absl::StatusCode::kUnknown, file.string() + ": disk I/O error") && !writer->complete(),
+        "A completion whose commit fails is none: " + mark.ToString());
+    writer.reset();
+    auto next = Open(file);
+    Expect(
+        next->instants() == 0 && next->has_tracks() && !next->complete(),
+        "And the next writer finds the file as it was");
+  }
+  {
     // A journal that may not grow past its first page: the instant is not added, SQLite gives up the whole
     // transaction, and the writer, which cannot know what is in, takes nothing more.
     const fs::path directory = Scratch("full");
@@ -1990,6 +2035,65 @@ void Failures() {
   }
 }
 
+// ---- A copy that is interrupted. The staging name is a pipe with a slow reader: a write waits for the
+// reader, a signal every millisecond ends the wait, and the copy has to go on with what is left of its
+// bytes. A pipe cannot be synced: the publication says so, removes the staging name and publishes nothing.
+
+void Interrupts(int) {}
+
+void InterruptedCopy() {
+  const fs::path directory = Scratch("pipe");
+  const fs::path work = directory / "work.sqlite-work";
+  const fs::path part = directory / "pipe.part", destination = directory / "pipe.evidence";
+  WriteWhole(work, MadeUp(60));
+  const std::string bytes = Bytes(work);
+  Require(bytes.size() > (256u << 10), "A work file of several times what a pipe holds");
+  // The pipe has its reader before the publication opens it, so that the opening does not wait.
+  Require(::mkfifo(part.c_str(), 0600) == 0, "A pipe");
+  const int reading = ::open(part.c_str(), O_RDONLY | O_NONBLOCK);
+  Require(reading >= 0, "The pipe's reading end");
+  const pid_t reader = ::fork();
+  Require(reader >= 0, "A reader");
+  if (reader == 0) {
+    // Four kibibytes every other millisecond, and at the end whether they were the work file's bytes.
+    ::fcntl(reading, F_SETFL, ::fcntl(reading, F_GETFL) & ~O_NONBLOCK);
+    std::string got;
+    char buffer[4096];
+    // The first read may find no writer yet, which reads as an end: wait for the first byte.
+    for (bool begun = false;;) {
+      const ssize_t count = ::read(reading, buffer, sizeof buffer);
+      if (count > 0) {
+        begun = true;
+        got.append(buffer, static_cast<size_t>(count));
+      } else if (begun) {
+        break;
+      }
+      ::usleep(2000);
+    }
+    ::_exit(got == bytes ? 0 : 1);
+  }
+  ::close(reading);
+  struct sigaction interrupt = {}, before = {};
+  interrupt.sa_handler = Interrupts; // without SA_RESTART: a call that waits returns
+  Require(::sigaction(SIGALRM, &interrupt, &before) == 0, "A signal that ends a wait");
+  const struct itimerval every = {{0, 1000}, {0, 1000}}, never = {};
+  Require(::setitimer(ITIMER_REAL, &every, nullptr) == 0, "A signal every millisecond");
+  const absl::Status status = PublishEvidence(work, part, destination);
+  ::setitimer(ITIMER_REAL, &never, nullptr);
+  ::sigaction(SIGALRM, &before, nullptr);
+  int ended = 0;
+  while (::waitpid(reader, &ended, 0) < 0 && errno == EINTR) {
+  }
+  Expect(
+      WIFEXITED(ended) && WEXITSTATUS(ended) == 0,
+      "A copy whose writes are interrupted writes every byte once and in order");
+  const std::string words = "Cannot sync " + part.string() + ": Invalid argument";
+  Expect(
+      Refuses(status, absl::StatusCode::kInvalidArgument, words) && status.message() == words && !fs::exists(part) &&
+          !fs::exists(destination),
+      "A copy that cannot be synced is removed and not published: " + status.ToString());
+}
+
 int main() {
   // No file of this test is larger than 20 MB. A copy that is wrong can write without end: past 256 MB a
   // write fails here, and the test with it, before a disk fills.
@@ -2005,6 +2109,7 @@ int main() {
   WriterRefusals();
   Corners();
   Failures();
+  InterruptedCopy();
   NothingLeftOpen();
   if (failures) {
     std::cerr << failures << " expectations failed\n";
