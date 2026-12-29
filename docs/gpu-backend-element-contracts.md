@@ -1105,7 +1105,10 @@ commit: `src/gst-plugins/gst-nvinfer/gstnvinfer_meta_utils.cpp`,
   every object of the detector's component that border as the buffer leaves
   the element (`GiveDetectionBorders`, `amd_sides/ProgramBins.h`), under the
   batch's lock, in the metadata every reference of the buffer shares. So
-  what each of the two bins hands on carries it on both backends.
+  what each of the two bins hands on carries it on both backends. No launch
+  of the one application reaches the tracker's own objects yet: its
+  start-up refuses a detector that passes frames by, so only
+  `amd_program_bins_test` holds the border on them.
 - The AMD launcher's graph has the two elements without the bins: there an
   object has no border until the play tracker colours it, which the launcher
   asks for whenever it draws the players.
