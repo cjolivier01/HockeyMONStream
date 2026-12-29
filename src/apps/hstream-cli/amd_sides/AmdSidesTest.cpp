@@ -839,6 +839,40 @@ void SinksAndAudio() {
           "a seek is taken once the process goes on");
     });
   }
+  // Nor once the stream's end has reached an output of the run, which shows its run once: the application
+  // takes a seek for as long as its pipeline plays, and the source ends its stream by itself. The run's seek
+  // knows it by its parties (RunSeek.h), and this reason has a line of its own too.
+  {
+    using hm::application::amd::RunSeek;
+    bool reached = true;
+    RunSeek::Party output;
+    output.ended = [&reached] { return reached; };
+    const uint64_t joined = RunSeek::OfTheRun().Join(std::move(output));
+    Fails(
+        "sink_type_admits_seek",
+        "A seek is not taken once the stream's end has reached an output: the run is ending",
+        [] { return !sink_type_admits_seek(NV_DS_SINK_RENDER_EGL, FALSE); });
+    Fails(
+        "sink_type_admits_seek",
+        "A seek is not taken once the stream's end has reached an output: the run is ending",
+        [] { return !sink_type_admits_seek(NV_DS_SINK_FAKE, FALSE); });
+    Silent("sink_type_admits_seek", [] {
+      Expect(!sink_type_admits_seek(NV_DS_SINK_ENCODE_FILE, FALSE), "an archive's answer behind the stream's end");
+    });
+    reached = false;
+    Silent("sink_type_admits_seek", [] {
+      Expect(
+          sink_type_admits_seek(NV_DS_SINK_FAKE, FALSE) && sink_type_admits_seek(NV_DS_SINK_RENDER_EGL, FALSE),
+          "a seek is taken while the end has reached no output");
+    });
+    reached = true;
+    RunSeek::OfTheRun().Leave(joined);
+    Silent("sink_type_admits_seek", [] {
+      Expect(
+          sink_type_admits_seek(NV_DS_SINK_FAKE, FALSE) && sink_type_admits_seek(NV_DS_SINK_RENDER_EGL, FALSE),
+          "and once the output that had it has left the run's seek");
+    });
+  }
   Says("start_webrtc_signaling_for_sink", "signaling for a browser's sink", [] {
     return !start_webrtc_signaling_for_sink(nullptr, nullptr);
   });

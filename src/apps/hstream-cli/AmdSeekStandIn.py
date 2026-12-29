@@ -168,8 +168,9 @@ def main():
         say("HSTREAM_AMD_FRAME sequence=%d time-ns=%d" % (sequence, pair_at(index)))
         state.update(next=index + 1, sequence=state["sequence"] + 1, total=state["total"] + 1, last=index)
         if state["late_answer"]:
-            # The application answers a seek some pairs into the new place, and takes no other seek and no
-            # pause until then; a launcher that answers late (a fault) answers behind the first.
+            # The application answers a seek behind the new place's first picture, here some pairs into the
+            # place, and takes no other seek and no pause until then; a launcher that answers late (a fault)
+            # answers behind the first.
             state["answer_in"] -= 1
             if state["answer_in"] <= 0:
                 for line in state["late_answer"]:

@@ -357,8 +357,8 @@ def main():
                 # The launcher answers before it reads a pair of the new place.
                 say(answered)
             elif fault != "seek_unanswered":
-                # The application answers some pairs into the new place (`answer_in`), by when the window
-                # has drawn there.
+                # The application answers behind the new place's first picture: here `answer_in` pairs into
+                # the place, by when the window has drawn there.
                 run["answer"] = [answered, told.get("answer_in", 8)]
                 if run["answer"][1] <= 0:
                     say(answered)
@@ -480,7 +480,7 @@ def main():
         run["at"] += 1
         run["sequence"] += 1
         run["pairs"] += 1
-        # The application's answer to a seek, some pairs into the new place.
+        # The application's answer to a seek, here some pairs into the new place.
         if run["answer"] is not None:
             run["answer"][1] -= 1
             if run["answer"][1] <= 0:

@@ -3119,8 +3119,8 @@ cc_test(
 # the first picture, hidden until they are selected on the application's route owner, shown, answered at
 # their own sizes, layered, captured, paused and held, switched off and ended; and Program's, lent to its
 # channel, paced with a camera's recorded sound to a device that plays nothing, muted, captured and ended.
-# Every preview draws into no window. Run it on AMD hardware: `bazelisk test --config=opt --config=rocm
-# //src/apps/hstream-cli:amd_preview_outputs_graph_test`.
+# Every preview draws into no window. It is in `make test-amd-video`, which runs it on AMD hardware under
+# the private VA runtime.
 cc_test(
     name = "amd_preview_outputs_graph_test",
     srcs = ["amd_sides/PreviewOutputsGraphTest.cpp"] + HSTREAM_AMD_SIDES_TEST_SRCS,
@@ -3207,12 +3207,13 @@ py_test(
 # The preview's capture by the one application. Its launch names the stitcher's property for each frame's
 # camera pair on its line, as an NVIDIA launch does, which the start-up opens for a playback line
 # (amd_sides/ProgramLaunch.h); the launcher's rule brings the configuration's files a launch under a test
-# reads.
+# reads. The rule names the case the one application plays, `program`: the test's other default case,
+# `calibration`, is a stitched playback into a preview, which the start-up refuses by name until unit 29b.
 py_test(
     name = "amd_preview_capture_one_test",
     srcs = ["AmdPreviewCaptureTest.py"],
     main = "AmdPreviewCaptureTest.py",
-    args = ["$(location :hstream-cli-one)", "--one"],
+    args = ["$(location :hstream-cli-one)", "--one", "program"],
     data = [":hstream-cli", ":hstream-cli-one"],
     env_inherit = ["HOME", "HM_CONFIG_ROOT", "HM_GAME_DIR", "LD_LIBRARY_PATH", "GST_PLUGIN_PATH_1_0",
         "HSTREAM_AMD_TEST_GAME_ID", "HSTREAM_AMD_TEST_START_SECONDS", "HSTREAM_AMD_CAPTURE_KEEP",
@@ -3224,9 +3225,11 @@ py_test(
 
 # Those cases themselves, played against a stand-in program that plays and answers as the AMD launcher
 # and as the one application does, and against the same program doing one thing wrong: no GPU, no game and
-# no backend.
+# no backend. A paced case's stand-in plays at the source's pace, so the cases at normal speed take their
+# own time, run after run: minutes in all.
 py_test(
     name = "amd_preview_case_test",
+    timeout = "long",
     srcs = [
         "AmdPauseCommandCases.py",
         "AmdPreviewCaseTest.py",

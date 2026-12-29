@@ -34,6 +34,8 @@ struct Controls {
   absl::StatusOr<bool> paused = true, resumed = true;
   // Set by a test: run on the thread that asks the output to pause (true) or to go on, before it answers.
   std::function<void(bool)> when_paused;
+  // Set by a test: run on the thread that asks the output whether it is ready, before it answers.
+  std::function<void()> when_asked_ready;
   absl::StatusOr<hm::program::PreviewFrameCapture> capture =
       absl::NotFoundError("GPU preview has not presented a frame");
   std::optional<hm::preview::CaptureMetadata> metadata;
@@ -90,6 +92,13 @@ class StandIn final : public PreviewOutput {
     return controls_->visible;
   }
   absl::StatusOr<bool> Ready() override {
+    std::function<void()> first;
+    {
+      std::lock_guard<std::mutex> lock(controls_->mutex);
+      first = controls_->when_asked_ready;
+    }
+    if (first)
+      first();
     std::lock_guard<std::mutex> lock(controls_->mutex);
     ++controls_->readies;
     return controls_->ready;

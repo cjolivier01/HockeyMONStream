@@ -19,11 +19,11 @@ Cases, taken from the command line after the runner, or by default both, and wit
                each frame's camera pair, which the launcher asks for itself; the launch's own channel is
                answered under request 2, and each later request is one more than the launcher's; a channel
                it has no preview of is refused without a reason; it takes no command while a seek replaces
-               its sources and answers the seek some pairs into the new place, so its capture behind a seek
-               is taken once the replacement is published, waits for the new place's first picture and is
-               of a picture early on the new timeline, which is not always the first; and a window without
-               the desktop's channels gives `main` a picture with no identity and no receipt, as the NVIDIA
-               application's render sink does, and has no channel named `program`.
+               its sources and answers the seek once it has seen the new place's first picture, so its
+               capture behind a seek is taken once the replacement is published, waits for the new place's
+               first picture and is of a picture early on the new timeline, which is not always the first;
+               and a window without the desktop's channels gives `main` a picture with no identity and no
+               receipt, as the NVIDIA application's render sink does, and has no channel named `program`.
   calibration  --stitching-calibration-only: Stitched as the main channel, and a seek.
   paced        Not run by default. Program at normal speed (--render-realtime, no sound), launched without the
                desktop's channels and looked at four times a second as it plays. A paced preview's pictures
@@ -560,9 +560,9 @@ def program_case(cli, game, start, directory, streaming, verifier, report_only, 
         # The one application takes no command while a seek replaces its sources: the capture is taken once
         # the replacement is published, waits for the first picture of the new place, and is made while the
         # run plays on. Its picture is early on the new timeline, a second at most, and its receipt names the
-        # frames of that time behind the new place. The seek is answered some pairs into the new place, which
-        # can be behind the capture, and the next seek is sent behind that answer: until then the application
-        # takes none.
+        # frames of that time behind the new place. The seek is answered once the application has seen the
+        # new place's first picture, which can be behind the capture, and the next seek is sent behind that
+        # answer: until then the application takes none.
         shown = (5 if streaming else 1) + more
         before = identity(run.capture("program", directory / "before-seek.png"), "program", shown, "before the seek")
         moved, behind = [], []

@@ -479,6 +479,7 @@ absl::Status MakeLaunchArchiveSinks(
   RunSeek::Party seeks;
   seeks.begin = [sinks](uint32_t sequence) { return BeginArchiveSinksSeek(sinks.get(), sequence); };
   seeks.flushed = [sinks] { ArchiveSinksSeekFlushed(sinks.get()); };
+  seeks.ended = [sinks] { return ArchiveSinksEndSeen(sinks.get()); };
   const uint64_t sought = RunSeek::OfTheRun().Join(std::move(seeks));
   instance->seek_party.store(sought, std::memory_order_release);
   uint64_t replaced = 0, replaced_seek = 0;

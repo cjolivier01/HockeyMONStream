@@ -389,8 +389,8 @@ def protocol_case(context, name):
         script.wait(base.prepared(9), then="@process-resume 9")
         # A seek starts the previews' timelines again, and the selection is ready again once it has drawn,
         # under the request that selected it. The two come in whichever order: the launcher answers a seek
-        # before the new place's first pair, and the application some pairs into it, by when the window can
-        # have drawn that place (AmdSeekCases.py holds each program to its own).
+        # before the new place's first pair, and the application once it has seen that pair's picture, which
+        # its window draws about then (AmdSeekCases.py holds each program to its own).
         script.wait(base.resumed(9), then="@seek 0 10")
         script.wait("HSTREAM_SEEK status=ok generation=10 position_ns=", ready("stitched", request(8)),
                     then=select("stitched", 11))
@@ -879,7 +879,8 @@ class Sought(Timeline):
     """The same for the timeline a seek starts, as a step that begins when the seek is sent. Its pairs count
     from the new place's first one, which the frame records number 0: the pairs of the old place that are
     still reported behind the command are not its own. The seek's answer has to have come as well, wherever
-    it comes: the launcher answers before the new place's first pair, the application some pairs into it."""
+    it comes: the launcher answers before the new place's first pair, the application once it has seen that
+    pair's picture."""
 
     def __init__(self, pairs, drawn, generation):
         super().__init__(pairs, drawn)
@@ -989,8 +990,8 @@ def paced_audio_case(context, name):
         # Five places one pair apart, two seconds into the run. A seek goes to the first pair at or after its
         # position, so each is asked for half a pair early. Each timeline plays ten pairs, so that its first
         # pictures' sound has been admitted before the next seek flushes what is still on its way; and a seek
-        # is sent behind the answer of the one before it, which the application gives some pairs into the
-        # new place.
+        # is sent behind the answer of the one before it, which the application gives once it has seen the
+        # new place's first picture.
         timelines = [Timeline(10, drawn)] + [Sought(10, drawn, number) for number in range(1, 6)]
         places = []
 
@@ -1124,7 +1125,7 @@ def seek_render_case(context, name):
         script.wait(answer("program", "activated", first) + "message=" + said["armed"] + "\n")
         script.wait(ready("program", first), then=seek(1))
         # The seek's answer and the shown channel's `ready` come in whichever order: the launcher answers a
-        # seek before the new place's first pair, the application some pairs into it.
+        # seek before the new place's first pair, the application once it has seen that pair's picture.
         script.wait(sought(1), ready("program", first), then=select("stitched", 2))
         script.wait(answer("program", "deactivated", request(2)))
         script.wait(answer("stitched", "activated", request(2)))

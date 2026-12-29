@@ -26,20 +26,28 @@ struct Layers {
 // stream. It shows nothing, and answers every question as an output that has failed.
 class Dropping final : public PreviewOutput {
  public:
-  // Nothing where the thread cannot be made.
-  static std::unique_ptr<PreviewOutput> Make(GstElement* handoff, absl::Status why) {
+  // Where its thread cannot be made it reads nothing (Reads), and answers all the same.
+  static std::unique_ptr<Dropping> Make(GstElement* handoff, absl::Status why) {
     auto dropping = std::unique_ptr<Dropping>(new Dropping(handoff, std::move(why)));
     try {
       dropping->thread_ = std::thread([made = dropping.get()] { made->Run(); });
     } catch (const std::system_error&) {
-      return nullptr;
+      // No thread could be started: the channel takes the branch's pictures itself (Reads).
     }
     return dropping;
   }
   ~Dropping() override {
-    Cancel();
-    thread_.join();
+    // One that reads is given up and waited for; one that never read has no thread to wait for.
+    if (thread_.joinable()) {
+      Cancel();
+      thread_.join();
+    }
     gst_object_unref(handoff_);
+  }
+
+  // Whether a thread of its own takes what the element hands over.
+  bool Reads() const {
+    return thread_.joinable();
   }
 
   std::pair<int, int> Size() const override {
@@ -426,6 +434,14 @@ class Channel {
     std::function<void()> tell;
     {
       std::lock_guard<std::mutex> lock(mutex_);
+      // Nor does it finish by an end of the old place. One its sink has said is void from here: the output
+      // reads no end before the seek's flush is over, and the flush takes back what the sink holds. One its
+      // sink says until then is not counted (EndSaidBy). Program's channel has no sink: the end of the
+      // output that is lent to it is its lender's to see.
+      if (handoff_) {
+        seek_flushing_ = true;
+        handed_ = false;
+      }
       if (shown_ && answers_ && !failed_) {
         owed_ = true;
         tell = armed_;
@@ -515,7 +531,14 @@ class Channel {
       output = std::move(*opened);
     } else {
       failure = "The preview of " + name_ + " could not be opened: " + std::string(opened.status().message());
-      output = Dropping::Make(handoff_, absl::Status(opened.status().code(), failure));
+      std::unique_ptr<Dropping> dropping = Dropping::Make(handoff_, absl::Status(opened.status().code(), failure));
+      // Where no thread could be made to read the branch, its pictures are taken off the stream at the
+      // entry (AtEntry). The handoff is not ended for it: an ended handoff answers every picture with its
+      // end, the queue hands that up, and a tee that is answered so by one branch stops them all. The
+      // stream's events still reach the sink, which keeps them for a reader up to its bound.
+      if (!dropping->Reads())
+        unread_.store(true, std::memory_order_release);
+      output = std::move(dropping);
     }
     bool stopped;
     {
@@ -546,16 +569,33 @@ class Channel {
   // A message of one of the element's children: the sink the output reads from says that it has handled the
   // stream's end. A sink says so once it has played up to the end, and then hands it to its reader
   // (program/ProgramHandoffSink.h): from here the end is the output's.
+  //
+  // Not between a seek's beginning and the end of its flush: an end the sink says there is the old place's,
+  // which a seek can meet, because the application takes a seek for as long as its pipeline plays and the
+  // source ends its stream by itself. The output has begun the seek and reads no end before the flush is
+  // over. And the sink says the end before it hands it on: a flush that reaches the sink between the two
+  // leaves the end said and not handed on, and an output asked to finish by it, where the pipeline goes
+  // down before the flush is over, would be waited for without an end.
   void EndSaidBy(GstObject* source) {
     std::lock_guard<std::mutex> lock(mutex_);
-    if (handoff_ && source == GST_OBJECT_CAST(handoff_))
+    if (handoff_ && source == GST_OBJECT_CAST(handoff_) && !seek_flushing_)
       handed_ = true;
   }
 
-  // A flush is at the entry: it takes back what the stream held, an end that was handed on included.
-  void Flushed() {
+  // Whether the sink has handed the output the stream's end, and no flush has taken it back.
+  bool EndHanded() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return handed_;
+  }
+
+  // A flush is at the entry: it takes back what the stream held, an end that was handed on included. Where
+  // it is over (`over`: the flush's stop), a seek's flush is: an end the sink says from here is the new
+  // place's.
+  void Flushed(bool over) {
     std::lock_guard<std::mutex> lock(mutex_);
     handed_ = false;
+    if (over)
+      seek_flushing_ = false;
   }
 
   // Going down. No output opens any more, and a picture that waited for the resume of a paused process
@@ -602,6 +642,12 @@ class Channel {
   bool Stopped() {
     std::lock_guard<std::mutex> lock(mutex_);
     return stopped_;
+  }
+
+  // Whether the channel's pictures go no further than its entry: its output could not be opened, and no
+  // thread could be made to read the branch in an output's place.
+  bool Unread() const {
+    return unread_.load(std::memory_order_acquire);
   }
 
  private:
@@ -815,8 +861,11 @@ class Channel {
   // The element has gone down; the sink has handed the output the stream's end; how many openings are
   // under way.
   bool stopped_ = false, handed_ = false;
+  // The output has begun a seek whose flush is not over at the entry.
+  bool seek_flushing_ = false;
   int opening_ = 0;
   std::atomic<bool> opened_{false};
+  std::atomic<bool> unread_{false};
   std::optional<PreviewDraws> drawn_;
   std::optional<std::pair<int, int>> size_;
   std::function<void()> armed_;
@@ -1009,11 +1058,14 @@ void hm_amd_preview_channel_init(HmAmdPreviewChannel* element) {
 
 GstPadProbeReturn AtEntry(GstPad* pad, GstPadProbeInfo* info, gpointer channel) {
   if (GST_PAD_PROBE_INFO_TYPE(info) & GST_PAD_PROBE_TYPE_EVENT_FLUSH) {
-    static_cast<Channel*>(channel)->Flushed();
+    static_cast<Channel*>(channel)->Flushed(GST_EVENT_TYPE(GST_PAD_PROBE_INFO_EVENT(info)) == GST_EVENT_FLUSH_STOP);
     return GST_PAD_PROBE_OK;
   }
-  static_cast<Channel*>(channel)->AtPicture(pad);
-  return GST_PAD_PROBE_OK;
+  Channel* const state = static_cast<Channel*>(channel);
+  state->AtPicture(pad);
+  // A picture nobody would read is dropped here: the pad answers that it was taken, so the branch holds
+  // nobody up, and the events behind it, the stream's end among them, still reach the sink.
+  return state->Unread() ? GST_PAD_PROBE_DROP : GST_PAD_PROBE_OK;
 }
 
 // An element in `parent`, or nothing where it could not be made or the bin did not take it: a bin gives
@@ -1159,6 +1211,25 @@ absl::StatusOr<PreviewChannelCapture> CapturePreviewChannel(
 absl::Status BeginPreviewChannelSeek(GstElement* element, uint32_t sequence) {
   Channel* channel = ChannelOf(element);
   return channel ? channel->BeginSeek(sequence) : absl::OkStatus();
+}
+
+RunSeek::Party PreviewChannelSeekParty(std::shared_ptr<GstElement> element) {
+  RunSeek::Party party;
+  party.begin = [element](uint32_t sequence) {
+    const absl::Status began = BeginPreviewChannelSeek(element.get(), sequence);
+    if (began.ok())
+      return began;
+    const auto channel = ChannelOfPreviewElement(element.get());
+    return absl::Status(
+        began.code(),
+        "The preview of " + (channel ? PreviewChannelText(*channel) : std::string("a channel")) +
+            " could not begin a seek: " + std::string(began.message()));
+  };
+  party.ended = [element] {
+    Channel* channel = ChannelOf(element.get());
+    return channel && channel->EndHanded();
+  };
+  return party;
 }
 
 absl::Status SetPreviewChannelFirstPair(GstElement* element, GstClockTime first_pair) {

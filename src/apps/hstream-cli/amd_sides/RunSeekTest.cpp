@@ -426,6 +426,45 @@ void TestUnderWay() {
   log.clear();
 }
 
+// Whether the stream's end has reached a party: each party's own word, as it stands when it is asked, of
+// the parties that are joined. A party that gives none has nothing an end finishes, and a seek changes no
+// answer.
+void TestTheStreamsEnd() {
+  RunSeek run;
+  Expect(!run.EndAtAParty(), "no party, no end");
+  Log log;
+  run.Join(StandIn("plain", &log));
+  Expect(!run.EndAtAParty(), "a party that does not say has had none");
+  bool first = false, second = false;
+  int asked = 0;
+  RunSeek::Party one, two;
+  one.ended = [&] {
+    ++asked;
+    return first;
+  };
+  two.ended = [&] {
+    ++asked;
+    return second;
+  };
+  run.Join(std::move(one));
+  const uint64_t last = run.Join(std::move(two));
+  Expect(!run.EndAtAParty() && asked == 2, "every party that says is asked, and none has had the end");
+  second = true;
+  Expect(run.EndAtAParty(), "the end has reached the last party");
+  first = true;
+  second = false;
+  Expect(run.EndAtAParty(), "or an earlier one");
+  first = false;
+  second = true;
+  Expect(run.Begin(81).ok(), "a seek begins over parties that give no beginning");
+  Expect(run.EndAtAParty(), "a seek changes no party's word");
+  run.Flushed();
+  run.End();
+  run.Leave(last);
+  Expect(!run.EndAtAParty(), "a party that has left is not asked");
+  ExpectAsked(log, {"begin plain under 81"}, "the party that begins was asked to");
+}
+
 void TestTheRunsOwn() {
   RunSeek& run = RunSeek::OfTheRun();
   Expect(&run == &RunSeek::OfTheRun(), "the process has one");
@@ -454,6 +493,7 @@ int main() {
   TestWhatAPartyHeld();
   TestAPictureWhileASeekBegins();
   TestUnderWay();
+  TestTheStreamsEnd();
   TestTheRunsOwn();
   std::cout << checks << " checks, " << failures << " failed" << std::endl;
   return failures ? 1 : 0;

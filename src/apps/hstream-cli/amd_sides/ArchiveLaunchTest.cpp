@@ -969,9 +969,13 @@ void TestThePreview(const fs::path& scratch) {
     Expect(MutePreviewChannel(instance.run.channel, true).ok(), "a mute of the channel");
     Expect(
         instance.run.controls->Calls() == std::vector<std::string>{"muted 1"}, "reaches the output that is lent to it");
+    // The instance's place in the run's seek says whether the stream's end has reached its sinks: who takes
+    // a seek asks (sink_type_admits_seek).
+    Expect(!RunSeek::OfTheRun().EndAtAParty(), "the stream's end has reached no output of a run that plays");
     gst_app_src_end_of_stream(GST_APP_SRC(instance.source));
     Expect(Until([&] { return instance.Ended(); }), "the stream ends once the preview has drawn what it was given");
     Expect(instance.Errors().empty() && instance.run.Ends() == 1, "with no error, and the end said once");
+    Expect(RunSeek::OfTheRun().EndAtAParty(), "and has reached the instance's sinks, as the run's seek is told");
     gst_element_set_state(instance.pipeline, GST_STATE_NULL);
     Expect(instance.run.controls->destroyed, "the output goes when the sinks go down");
     ForgetLaunchArchiveSinks();

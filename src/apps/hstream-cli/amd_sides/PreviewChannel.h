@@ -19,6 +19,7 @@
 #include "hstream/src/libs/program/PreviewFrameCapture.h"
 #include "hstream/src/libs/program/VaProgramSink.h"
 #include "src/apps/hstream-cli/amd_sides/PreviewSettings.h"
+#include "src/apps/hstream-cli/amd_sides/RunSeek.h"
 
 // One channel of the preview of the one application on AMD: the element the application knows a channel by,
 // and what the channel keeps.
@@ -101,6 +102,12 @@
 // owes its `ready` again, and a capture waits for that first picture. The application takes its pipeline
 // to PAUSED for the replacement, and no output is paused for that: one that has begun a seek waits for
 // its timeline's first picture against no clock, and has to go on reading its branch's element.
+//
+// A seek and the stream's end can meet: the application takes a seek for as long as its pipeline plays,
+// and the source ends its stream by itself. An end the channel's sink says between the seek's beginning
+// and the end of its flush at the channel's entry is the old place's, and the output is not let finish
+// by it when the element goes down. An output that has had the stream's end before the seek cannot begin
+// it, and the seek does not begin (PreviewChannelSeekParty).
 // docs/gpu-backend-one-application-plan.md, units 28 and 29.
 namespace hm::application::amd {
 
@@ -118,7 +125,10 @@ struct PreviewRinkMask {
 };
 
 // A channel's output once it is open. The AMD launcher's bridge is behind it; a test has a stand-in.
-// Every call but Cancel is made one at a time for one output.
+// The channel makes its own calls into an output one at a time, but for Cancel. An output that is lent to
+// Program's channel is finished and given up by its lender, on the lender's threads (PreviewBranch.cpp):
+// Finish and Cancel can then run beside one of the channel's calls (Ready, Capture, SetPaused and the
+// rest), and the output has to take them so, as the launcher's bridge does.
 class PreviewOutput {
  public:
   virtual ~PreviewOutput() = default;
@@ -248,6 +258,15 @@ absl::StatusOr<PreviewChannelCapture> CapturePreviewChannel(
 // nothing of the channel changed.
 absl::Status BeginPreviewChannelSeek(GstElement* channel, uint32_t sequence);
 
+// The place of Stitched's or a camera's channel in a run's seek (RunSeek.h): the output behind it begins
+// the seek, and a failure is said in the channel's name. The run does not go on without the channel. An
+// output that cannot begin is one whose stream has ended: the element it reads answers every picture with
+// that end from then on (program/ProgramHandoffSink.h), and a stream that is answered so stops, at the new
+// place's first picture. An output that has failed is not such a one: it keeps its failure and begins.
+// The party also says whether the stream's end has reached the channel: its sink has handed the output the
+// end, and no flush has taken it back. The party keeps the element.
+RunSeek::Party PreviewChannelSeekParty(std::shared_ptr<GstElement> channel);
+
 // The first picture of the place a seek came to is about to reach the channel's output: the time of the
 // first pair there, in the synchronized recording, which the sound the output plays starts from. Asked by
 // the output's lender on the thread that brings the picture, before the picture goes on. OK where no
@@ -294,7 +313,10 @@ std::optional<PreviewDraws> PreviewChannelDrawn(GstElement* channel);
 std::optional<std::pair<int, int>> PreviewChannelSize(GstElement* channel);
 
 // The watch that takes a launch's looks: a timeout on a main context that stands while a channel owes an
-// answer and is gone when none does. Each turn looks at every channel it was given.
+// answer and is gone when none does. Each turn looks at every channel it was given. An answer that is
+// never given keeps the timeout turning until the watch forgets its channels (Forget), which the preview's
+// side asks at its next build, when its windows end and when it goes, and not when the graph is destroyed:
+// until then a turn looks at channels that say nothing, whose elements the watch holds.
 class PreviewWatch {
  public:
   // `context`: the main context the timeout stands on; null: the default one. `period`: milliseconds

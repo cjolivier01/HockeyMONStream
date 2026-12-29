@@ -43,6 +43,13 @@
 // nothing of the old place, and its first picture is its own first. It is asked at the next seek. A party
 // that leaves is asked nothing more and is owed nothing.
 //
+// A seek and the stream's end can meet: the application takes a seek for as long as its pipeline plays, and
+// an AMD source ends its stream by itself. An output shows its run once, so a party whose output has had
+// the end cannot play a new place. A party says whether the end has reached it (`ended`), and
+// EndAtAParty() is asked before a seek is taken, where the sinks' side answers the application
+// (deepstream_sinks.h, sink_type_admits_seek). The end can still come between that question and the seek's
+// beginning: such a party cannot begin the seek, and says so there.
+//
 // One lock guards the parties, and a party's `begin` and `flushed` are called under it: a party never
 // calls Join(), Leave(), Begin() or Flushed() from there, and whoever calls Leave() has it return only when
 // no call into its party is under way. Under the lock a party's function also posts no message of an
@@ -67,6 +74,9 @@ class RunSeek {
     // of the new one has come. A party that counts its pictures begins its count again here. One that
     // gives none is told nothing.
     std::function<void()> flushed;
+    // Whether the stream's end has reached what the party has. A party that gives none has nothing an end
+    // finishes.
+    std::function<bool()> ended;
   };
 
   // A party joins. The number is what it leaves with and takes its first pictures by; it is never 0.
@@ -88,6 +98,10 @@ class RunSeek {
   // Whether the party of this number is owed a first picture: yes once for each seek whose flush is over.
   // Any thread; it waits for no call into a party.
   bool TakeFirst(uint64_t party);
+
+  // Whether the stream's end has reached a party, as the parties say it now. Asked under the parties' lock,
+  // as a party's `begin` is.
+  bool EndAtAParty() const;
 
   // Whether a seek is under way: from Begin() to End(). Any thread.
   bool UnderWay() const;

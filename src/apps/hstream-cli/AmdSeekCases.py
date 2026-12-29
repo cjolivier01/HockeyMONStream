@@ -22,8 +22,8 @@ what each program says (ANSWERS): those are the differences between the two at a
 Three things hold for every case in the application's role. No case but `seek_at_launch`, which takes both
 orders, sends a seek with the launch. A run of pairs is told from the one before it by the frame records'
 own count, which starts at nought again, never by where a seek's answer stands among them. And a seek is
-sent only behind the answer of the one before it: the application answers some pairs into the new place and
-takes no seek until then.
+sent only behind the answer of the one before it: the application answers once it has seen the new place's
+first picture and takes no seek until then.
 
 It needs HSTREAM_AMD_TEST_GAME_ID and HSTREAM_AMD_TEST_START_SECONDS, of at least one second, for a saved,
 unrotated, calibrated game under HM_GAME_DIR that has its rink mask, with a second and a half and more of
@@ -510,7 +510,7 @@ def seek_discard_case(context, name):
     if answers["board"]:
         words += ["--settings-overlay", str(context.reads.board(context.directory, context.start))]
     # The jump is sent twelve pairs behind the answer of the seek that moved the run: the application takes
-    # no seek while one is under way, and answers some pairs into the new place.
+    # no seek while one is under way, and answers once it has seen the new place's first picture.
     moved = "HSTREAM_SEEK status=ok generation=%d " % (2 if answers["past"] == "refused" else 1)
     steps = [(twelfth(), "@seek 1600000000 1\n@seek 0 2"), (moved, None), (More(12), "@seek-relative 1000000000 3")]
     run = case.launch(case.line("FAKE", *words), steps)

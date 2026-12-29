@@ -35,6 +35,7 @@
 namespace {
 using hm::application::amd::ArchiveOutput;
 using hm::application::amd::ArchivePictureTaken;
+using hm::application::amd::ArchiveSinksEndSeen;
 using hm::application::amd::ArchiveSinksOutputs;
 using hm::application::amd::ArchiveSinksSeekFlushed;
 using hm::application::amd::ArchiveSinksTakeStitchedCanvas;
@@ -1632,6 +1633,104 @@ void TestASeek() {
     Expect(BeginArchiveSinksSeek(graph.bin->bin, 71).ok(), "a seek at a bin that has gone down");
     Expect(seeks(graph, kPreview).empty(), "asks no output");
     ArchiveSinksSeekFlushed(graph.bin->bin);
+  }
+  const auto finishes = [](Graph& graph, guint place) {
+    return graph.At(place).Get<int>([&] { return graph.At(place).finishes; });
+  };
+  {
+    // A seek and the stream's end. The application takes a seek for as long as its pipeline plays, and the
+    // source ends its stream by itself: the old place's end can come to a branch behind the seek's
+    // beginning. Each branch's end is said here as the branch's own bin says it. Until the seek's flush is
+    // over it is the old place's: it finishes no output, ends no branch, is not said out and goes no
+    // further. The branches then play the new place as any other: its first picture is said to the
+    // preview's output, the next seek asks that output, and the stream's end there finishes it, once.
+    Graph graph({0, kPreview});
+    if (!graph.made.ok() || !graph.Play())
+      return;
+    graph.Push(graph.program, 0);
+    Expect(Until([&] { return graph.asked->Pairs() == 1; }), "a pair is out before the seek");
+    Expect(!ArchiveSinksEndSeen(graph.bin->bin), "the stream's end has reached no branch of a run that plays");
+    Expect(BeginArchiveSinksSeek(graph.bin->bin, 81).ok(), "a seek begins");
+    for (const guint place : {kPreview, guint{0}}) {
+      const HeldEnd old(graph.bin->sub_bins[place].bin);
+      Expect(
+          gst_element_post_message(graph.bin->sub_bins[place].bin, old.Give()),
+          "a branch says the old place's end behind the seek's beginning");
+      Expect(old.References() == 1, "it is dropped, and nobody keeps it: " + std::to_string(old.References()));
+    }
+    Expect(!graph.Ended(200), "an end said before a seek's flush is over is no end to the pipeline");
+    Expect(
+        finishes(graph, kPreview) == 0 && graph.asked->Ends() == 0 && graph.Errors().empty(),
+        "it finishes no output and is not said out");
+    Expect(!ArchiveSinksEndSeen(graph.bin->bin), "and has reached no branch: it was the old place's");
+    ArchiveSinksSeekFlushed(graph.bin->bin);
+    graph.first_of_a_place = true;
+    graph.Push(graph.program, 10 * kFrame);
+    Expect(Until([&] { return graph.asked->Pairs() == 2; }), "the new place's pair is out");
+    Expect(pairs(graph) == (std::vector<uint64_t>{0, 0}), "numbered from 0, by both branches");
+    Expect(
+        firsts(graph, kPreview) == std::vector<uint64_t>{1},
+        "the output is told of the new place's first picture: its branch stands as open");
+    Expect(BeginArchiveSinksSeek(graph.bin->bin, 82).ok(), "the next seek begins");
+    Expect(seeks(graph, kPreview) == (std::vector<uint32_t>{81, 82}), "and asks the output again");
+    ArchiveSinksSeekFlushed(graph.bin->bin);
+    graph.End(graph.program);
+    Expect(graph.Ended(10000), "the stream's end behind the seeks is the pipeline's end");
+    Expect(
+        finishes(graph, kPreview) == 1 && graph.asked->Ends() == 1 && graph.Errors().empty(),
+        "it finishes the output once, and the end is said out once");
+  }
+  {
+    // The stream's end is at the bin before the seek: the preview's output is being finished by it. An
+    // output shows its run once, so the seek does not begin: the bin answers so and asks no output, and
+    // the run ends as it was ending. Once every branch has ended the answer is the same.
+    Graph graph({0, kPreview});
+    if (!graph.made.ok() || !graph.Play())
+      return;
+    graph.Push(graph.program, 0);
+    Expect(Until([&] { return graph.asked->Pairs() == 1; }), "a pair is out");
+    graph.At(kPreview).Set([&] { graph.At(kPreview).hold_finish = true; });
+    graph.End(graph.program);
+    Expect(Until([&] { return finishes(graph, kPreview) == 1; }), "the preview's output is asked to finish");
+    Expect(ArchiveSinksEndSeen(graph.bin->bin), "the stream's end has reached a branch: who takes a seek is told so");
+    const absl::Status ending = BeginArchiveSinksSeek(graph.bin->bin, 91);
+    Expect(
+        absl::IsFailedPrecondition(ending) && ending.message() == "The stream's end has reached the sinks",
+        "no seek begins while an output is finished by the stream's end: " + ending.ToString());
+    Expect(seeks(graph, kPreview).empty() && graph.Errors().empty(), "no output is asked, and nothing is posted");
+    graph.At(kPreview).Set([&] { graph.At(kPreview).hold_finish = false; });
+    Expect(graph.Ended(10000), "the run ends as it was ending");
+    Expect(graph.asked->Ends() == 1, "and its end is said out once");
+    const absl::Status ended = BeginArchiveSinksSeek(graph.bin->bin, 92);
+    Expect(
+        absl::IsFailedPrecondition(ended) && ended.message() == "The stream's end has reached the sinks",
+        "nor once every branch has ended: " + ended.ToString());
+    Expect(seeks(graph, kPreview).empty(), "no output is asked then either");
+    Expect(ArchiveSinksEndSeen(graph.bin->bin), "the end has reached the branches for good");
+    GstElement* other = gst_element_factory_make("fakesink", nullptr);
+    Expect(
+        !ArchiveSinksEndSeen(other) && !ArchiveSinksEndSeen(nullptr),
+        "an element that is no archive sinks, and none, have no branch an end can reach");
+    gst_object_unref(gst_object_ref_sink(other));
+  }
+  {
+    // The end has reached the branch that discards alone: that branch has no output and has said its end to
+    // the bin, which hears a branch's end once. No seek begins behind it either.
+    Graph graph({0, kPreview});
+    if (!graph.made.ok() || !graph.Play())
+      return;
+    graph.Push(graph.program, 0);
+    Expect(Until([&] { return graph.asked->Pairs() == 1; }), "a pair is out");
+    Expect(
+        gst_element_post_message(
+            graph.bin->sub_bins[0].bin, gst_message_new_eos(GST_OBJECT(graph.bin->sub_bins[0].bin))),
+        "the branch that discards says its end");
+    Expect(ArchiveSinksEndSeen(graph.bin->bin), "the end has reached a branch");
+    const absl::Status behind = BeginArchiveSinksSeek(graph.bin->bin, 95);
+    Expect(
+        absl::IsFailedPrecondition(behind) && behind.message() == "The stream's end has reached the sinks",
+        "no seek begins once a branch without an output has ended: " + behind.ToString());
+    Expect(seeks(graph, kPreview).empty(), "and the preview's output is not asked");
   }
 }
 
