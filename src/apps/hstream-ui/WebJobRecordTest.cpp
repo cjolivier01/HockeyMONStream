@@ -20,7 +20,7 @@ const char kName[] = "HSTREAM_HIGHLIGHT_PREVIEW";
 // What the SDK's decoder plugin prints, with puts, each time a decoder opens.
 const char kDecoder[] = "Opening in BLOCKING MODE ";
 constexpr int kRecords = 2000;
-// After every record of this index the other thread prints before the next.
+// After every twentieth record the other thread prints before the next one.
 constexpr int kMeeting = 20;
 
 // The preview's state, as hstream-web-job publishes it at every pass of its
@@ -87,8 +87,8 @@ bool captured_from(void (*child_body)(), std::string* captured) {
 }
 
 void write_behind_unfinished_lines() {
-  // A warning that reaches stderr in two calls, as GLib's do in a process
-  // without hstream-cli's handlers.
+  // A diagnostic that its writer sends to stderr in two calls, as an SDK's
+  // can be, with the first call made.
   std::fputs("(hstream-web-job:1): GStreamer-WARNING **: ", stderr);
   hm::web::WriteRecord(kName, state(1));
   std::fputs("the rest of the warning\n", stderr);
@@ -138,6 +138,9 @@ void write_beside_a_decoder() {
 
 // The decoder's line behind a record's name is a line that begins with the
 // name and holds no JSON, and the web supervisor ends the run on such a line.
+// This case is a race. A writer that holds the stream's lock for the whole
+// record cannot lose it; one that writes in pieces loses it where each thread
+// has a processor, and may pass where the two share one.
 int no_line_lands_in_a_record() {
   std::string captured;
   if (!captured_from(write_beside_a_decoder, &captured))
@@ -164,7 +167,7 @@ int no_line_lands_in_a_record() {
               << unexpected << "\n";
     return 1;
   }
-  // The two threads did write in turn, or the lines above prove nothing.
+  // The meetings put the other thread's lines between the records.
   if (between < kRecords / kMeeting) {
     std::cerr << "Only " << between << " decoder lines were written between the records\n";
     return 1;

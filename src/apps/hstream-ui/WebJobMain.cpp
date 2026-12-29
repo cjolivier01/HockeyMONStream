@@ -453,8 +453,9 @@ QJsonObject highlights(const Request& request, QJsonArray& artifacts) {
     if (archive)
       archive->Verify();
     if (live) {
-      // The reel's decoder says on stdout that it opened, from a streaming
-      // thread and at every pass of a loop: the state goes out whole.
+      // The reel opens a decoder twice for every clip, on a streaming thread
+      // and on its worker, and the SDK says so on stdout each time, at every
+      // pass of a loop: the state is written with the stream locked.
       WriteRecord(
           "HSTREAM_HIGHLIGHT_PREVIEW",
           QJsonObject{
@@ -1308,7 +1309,11 @@ QJsonObject source_camera_preview(const Request& request) {
     event.insert("run", text(request.run_id));
     event.insert("stage", 0);
     event.insert("generation", 1);
-    // Whole, as the authored preview's: the player's decoder prints beside it.
+    // The player opens its decoder inside this loop's own calls, so the SDK's
+    // line stands between two events. An event is framed as the authored
+    // preview's for another reason: written without the diagnostic stream's
+    // lock it can begin inside a diagnostic of another thread, the supervisor
+    // passes it over, and a lost acknowledgment is a command that times out.
     WriteRecord("HSTREAM_SOURCE_CAMERA", event);
   };
   const auto& o = config.options;

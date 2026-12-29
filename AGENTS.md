@@ -79,11 +79,12 @@ the existing detector/tracker plugins. See `docs/telemetry-reuse.md`.
   not cover a line that C stdio writes in several calls: write such a line
   with one call. The AMD CLI main does not make one yet.
   `hstream-web-job` installs neither the handlers nor `WholeLineStreams`. A
-  record its supervisor reads from the run's log goes through
+  record the program writes itself for its supervisor goes through
   `hm::web::WriteRecord` (`WebJobSpec`) or `WriteRuntimeRecord` itself, never
-  into `std::cout` in pieces: the SDK's decoder prints on stdout from a
-  streaming thread, and the web service ends a run on a line that begins with
-  a record's name and does not parse. See "Live authored reel" in
+  into `std::cout` in pieces: an authored reel's threads open decoders that
+  the SDK announces on stdout, and the web service ends a run on a line that
+  begins with a record's name and does not parse. What it relays for a child
+  keeps `forward_job_output`'s framing. See "Live authored reel" in
   `docs/web-workflows.md`.
 
 ## Project Structure & Modules
