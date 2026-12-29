@@ -206,6 +206,32 @@ def check_amd_stitching_bounds(cli, configs, root, env):
     assert "HSTREAM_STITCH_BENCHMARK_COMPLETE frames=3\n" in run.stdout, run.stdout
 
 
+def check_records_are_logged(cli, env):
+    """The one application built for AMD keeps the benchmark's records in the launch's diagnostics.
+
+    Its start-up finishes the benchmark under diagnostics of its own, with a handler that puts what the
+    benchmark says through g_print into the log, under `stdout`, and then on the standard output, as the AMD
+    launcher's main does for its launches. The log's writer is a thread no producer waits for: a record that
+    meets it at its queue is dropped and counted, and the process gives it a tenth of a second at its exit.
+    A log that says it dropped records, or that the writer did not finish, is not held to its records.
+    """
+    run = subprocess.run([cli, "--benchmark-decode", "n2"], env=env, capture_output=True, text=True, timeout=60)
+    assert run.returncode == 0 and "Simultaneous decode: " in run.stdout, run
+    place = re.search(r"^HStream diagnostics: (.+)$", run.stderr, re.M)
+    assert place, run.stderr
+    session = Path(place[1])
+    events = (session / "events.log").read_text()
+    crumbs = session / "breadcrumbs.log"
+    finished = crumbs.is_file() and any(
+        record.split(" ", 3)[2:3] == ["process-exit"] for record in crumbs.read_text().splitlines())
+    if "diagnostics dropped-records=" in events or not finished:
+        return
+    # A record is a time, a thread, a category and a message, in which the end of a line is a space.
+    records = [line.split(" ", 3) for line in events.splitlines()]
+    logged = [record[3].rstrip() for record in records if len(record) == 4 and record[2] == "stdout"]
+    assert logged == run.stdout.splitlines(), (logged, run.stdout)
+
+
 def main(cli, configs, one=False):
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
@@ -268,6 +294,8 @@ def main(cli, configs, one=False):
             assert f"Total: {len(roles)} cameras, {11 * len(roles)} frames" in run.stdout, run.stdout
             assert (state / "config.yaml").read_text() == config
         check_timed_runs(cli, root, env)
+        if one:
+            check_records_are_logged(cli, env)
         # The AMD launcher's stitching benchmark. The one application built for AMD (`one`) has no such
         # option: its stitching benchmark is its stitched playback.
         if not one and subprocess.check_output([cli, "--benchmark-backend"], env=env, text=True).strip() == "amd":
