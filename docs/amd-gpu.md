@@ -1862,15 +1862,17 @@ What differs from the launcher, and is kept:
 - The launcher refuses the planned camera's key; the application plans.
 - A desktop's launch that switches its recording off
   (`hstream_ui.job.capture_telemetry=false` on the launch, with no manifest)
-  records nothing in either program. The launcher plays it with its default
-  runner; the application has one graph, takes the saved directory out of the
-  play tracker's settings and says so in one line.
+  records nothing in either program, whatever directory is named, the game's
+  saved one or the line's own. The launcher plays it with its default runner;
+  the application has one graph, takes the directory out of the play
+  tracker's settings and says so in one line.
 - A termination while a run records (SIGTERM): the launcher cancels, with
   status 143, its claim released, nothing under an archive's name and its
   database marked failed. The application has no handler for the signal in a
   playing stage, as on NVIDIA: the process dies by it, its claim stays in the
   game, the archive's file stays as far as it was written, and the database
-  is left incomplete.
+  is left incomplete and holds no sample, where the launcher's holds the
+  samples it had.
 - The configuration a recording stores with its run is each program's own:
   the launcher's has the time of its first sample, the three configuration
   files the launch read and a layer of defaults; the application's is the
