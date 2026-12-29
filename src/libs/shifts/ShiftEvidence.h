@@ -195,6 +195,13 @@ struct Evidence {
 // together (WriteTracks, `has_tracks()`). What was added and not committed is gone after an interruption,
 // whether the process ended or the writer was destroyed.
 //
+// What SQLite refuses comes back in SQLite's words after the file's name. An addition it refuses is undone
+// alone and the writer stands where it stood: InvalidArgument for a row a table rules out, Unavailable for a
+// file another writer has locked, Unknown for anything else, such as a directory in which no journal can
+// be made. Where SQLite gives up the whole transaction (a write that fails) or cannot finish a commit, the
+// writer no longer knows what is in the file: every later call answers a status that ends in "open the
+// work file again", and the next Open answers what SQLite kept.
+//
 // One writer a file, used from one thread.
 class EvidenceWriter {
  public:
@@ -249,7 +256,9 @@ class EvidenceWriter {
 // and syncs the directory. The caller names both: `staging_file` is a name of its own on the destination's
 // file system (a file of that name is replaced), and a `destination` that exists is replaced whole.
 // FailedPrecondition for a work file that is not complete, is still being written or is no evidence file:
-// nothing is written then. The work file stays where it is.
+// nothing is written then. A copy that cannot be made, written, synced or renamed is removed and the
+// destination stays as it was; the status has the system's code and says which of them failed. A status
+// after the rename is of the directory's sync: the file is in its place. The work file stays where it is.
 absl::Status PublishEvidence(
     const std::filesystem::path& work_file,
     const std::filesystem::path& staging_file,

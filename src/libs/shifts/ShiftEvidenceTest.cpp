@@ -2059,11 +2059,14 @@ void InterruptedCopy() {
     ::fcntl(reading, F_SETFL, ::fcntl(reading, F_GETFL) & ~O_NONBLOCK);
     std::string got;
     char buffer[4096];
-    // The first read may find no writer yet, which reads as an end: wait for the first byte.
-    for (bool begun = false;;) {
+    // The first read may find no writer yet, which reads as an end: wait for the first byte, twenty seconds
+    // at most.
+    bool begun = false;
+    for (int waits = 0; waits < 10000; ++waits) {
       const ssize_t count = ::read(reading, buffer, sizeof buffer);
       if (count > 0) {
         begun = true;
+        waits = 0;
         got.append(buffer, static_cast<size_t>(count));
       } else if (begun) {
         break;

@@ -1731,6 +1731,9 @@ void TheCorners() {
     Expect(
         DecodePlay(plain, {2}) == Mask{true} && DecodePlay(plain, {-2}) == Mask{false} && DecodePlay(plain, {}).empty(),
         "A run of one sample is play or is not, and a run of none is nothing");
+    Expect(
+        DecodePlay(plain, {0.5}) == Mask{true} && DecodePlay(plain, {-0.5}) == Mask{false},
+        "One sample that says little is what it says: neither state starts ahead");
     // A stoppage from the run's second sample on is one between two stretches of play.
     plain.decode.switch_penalty = 0;
     plain.decode.minimum_stoppage_seconds = 0.5;
