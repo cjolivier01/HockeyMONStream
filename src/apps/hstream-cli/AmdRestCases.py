@@ -1,0 +1,1033 @@
+#!/usr/bin/env python3
+"""The recording cases of the AMD lifecycle list, for the AMD launcher and for the one application.
+
+    AmdRestCases.py CLI [--one] [--launcher=PATH] [--finalizer=PATH] [--plan=PATH] [--probe=PATH] [CASE...]
+
+CLI is the program under test: the AMD launcher (`hstream-cli` of a ROCm build), asked for the shared graph by
+HSTREAM_AMD_PROGRAM_RUNNER as the desktop's case asks it, or, with `--one`, the one application
+(`hstream-cli-one`), which plays that graph and is asked nothing. The cases are the lifecycle harness's
+`telemetry` and `telemetry_abort` (AmdProgramLifecycleTest.py), the managed telemetry test's run for the
+telemetry alone (AmdManagedTelemetryTest.py), and five the harness has not: a replay of a recording's tracks,
+a replay of its detections, a camera planned over the recording, and the two a recorded game is played again
+by: a managed run that replays a recording's tracks into an archive, and the same run with the planned camera,
+each as a function of a program and its role.
+
+What both programs are held to alike is written once. Where the answer is the launcher's own, the case names
+what each program says (ANSWERS): those are the differences between the two, and nothing else is.
+
+With `--one --launcher=PATH` the replay cases also hold the one application to the launcher: the launcher makes
+a recording, both programs replay it, and the two replays have to be the same to the bit
+(amd_sides/CameraRectangles.py). No detector runs in a replay, so no compiled detector stands between them.
+
+`--finalizer=PATH` is `hstream-finalize`, for the managed runs; `--plan=PATH` is `look_ahead_camera_plan`, the
+tool that plans the camera over a recording with the bundled baseline's settings, for the planned camera;
+`--probe=PATH` is `clip_probe`, with which the archives of the two programs' managed replays are compared
+(amd_sides/ArchivePairs.py).
+
+It needs HSTREAM_AMD_TEST_GAME_ID and HSTREAM_AMD_TEST_START_SECONDS for a saved, unrotated, calibrated game
+under HM_GAME_DIR, ffprobe and ffmpeg, and PyYAML. Every case plays a private copy of the game. The model cache
+is HSTREAM_AMD_TEST_MODEL_CACHE where that is set, so that a second run compiles nothing. With
+HSTREAM_AMD_TEST_LOGS, a directory, what each launch printed is kept there, a file a launch.
+
+amd_rest_case_test plays every case against a stand-in program (AmdRestStandIn.py): no GPU.
+"""
+
+from fractions import Fraction
+import importlib.util
+import json
+import math
+import os
+from pathlib import Path
+import re
+import shutil
+import signal
+import struct
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import uuid
+
+
+def module(name):
+    """A file beside this one, loaded once: the lifecycle harness (AmdProgramLifecycleTest.py), whose helpers
+    the cases share, and the pause cases (AmdPauseCommandCases.py), whose reader of a launch they use."""
+    if name not in module.loaded:
+        spec = importlib.util.spec_from_file_location(name, Path(__file__).with_name(name + ".py"))
+        module.loaded[name] = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module.loaded[name])
+    return module.loaded[name]
+
+
+module.loaded = {}
+
+
+def lifecycle():
+    return module("AmdProgramLifecycleTest")
+
+
+def launches():
+    return module("AmdPauseCommandCases")
+
+
+CASES = ["telemetry", "telemetry_abort", "telemetry_only_managed", "replay_tracks", "replay_detections",
+         "look_ahead", "replay_managed", "look_ahead_managed"]
+
+# How long a recording is that a case makes to replay, and how much of it the replay plays, in seconds: the
+# replay ends inside the recording, which has to cover the replay's end.
+RECORDED = Fraction(2)
+REPLAYED = Fraction(1)
+
+# What each program says where the answer is the launcher's own.
+#   envelope      what the configuration a run stores with its recording holds beside what both store: the
+#                 launcher's has the time of the first sample, the three configuration files the launch read
+#                 and a layer of defaults; the application's is the configurator's, with the documents it read
+#   terminated    a run that is terminated while it records into an archive: the launcher cancels, with status
+#                 143, nothing under the archive's name, the game unclaimed and the database marked failed; the
+#                 application has no handler for the signal in a playing stage: the process dies by it, the
+#                 archive's file stands as far as it was written, the game's claim is left, and the database
+#                 is as its writer left it, not marked complete
+#   planned       a camera planned over a recording: the launcher's admission refuses the key, in these words,
+#                 with status 1 and nothing played; the application plans it (None)
+LOOK_AHEAD_REFUSED = "AMD Program does not yet support the look-ahead camera; disable rink.camera.look_ahead.enabled"
+ANSWERS = {
+    "launcher": dict(
+        envelope=dict(first_sample=True, files=True, defaults=True, documents=False),
+        terminated=dict(code=143, archive=False, claimed=False, complete=0, outcome="failed"),
+        planned=LOOK_AHEAD_REFUSED),
+    "one": dict(
+        envelope=dict(first_sample=False, files=False, defaults=False, documents=True),
+        terminated=dict(code=-signal.SIGTERM, archive=True, claimed=True, complete=0, outcome="incomplete"),
+        planned=None),
+}
+
+# What a publication leaves in a game's state beside its receipt: its lock's file, of no bytes.
+PUBLICATION_LOCK = ".hm-output-publication.lock"
+# The archive a managed replay writes: the 4K copy, by its sink, its kind in a receipt and in the archive
+# comparison, and its name in a published file's.
+MANAGED_SINK, MANAGED_KIND, MANAGED_NAME = "ENCODE_PROGRAM_4K_FILE", "program-4k", "program_4k_output"
+# What a program says of an archive it opens, and the launcher's own key for an archive's bitrate, which the
+# one application has not: its archives take their sink's.
+ARCHIVE_RECORD = re.compile(r"^HSTREAM_AMD_ARCHIVE sink=\d+ width=\d+ height=\d+ bitrate-kbps=(\d+)$")
+LAUNCHERS_BITRATE = "--options=runtime.amd.output.bitrate_kbps="
+# The word a run that planned its camera is published under (docs/output-labels.md).
+PLANNED_LABEL = "lookahead"
+REPLAY_RECORD = re.compile(r"^HSTREAM_TELEMETRY_REPLAY mode=(tracks|detections) run=([0-9a-f-]{36})$")
+PLANNED_RECORD = re.compile(r"^HSTREAM_LOOK_AHEAD_CAMERA status=planned run=([0-9a-f-]{36}) ms=\d+$")
+
+
+def structural_file(cli):
+    """The one structural file a launch that names none reads: `ds_hockey_app_config.yaml` of the
+    configuration's directory, found as the programs find that directory (common/BaselineConfig.cpp,
+    resolve_root): the first of these that holds the baseline."""
+    places = []
+    if os.environ.get("HM_CONFIG_ROOT"):
+        places.append(Path(os.environ["HM_CONFIG_ROOT"]))
+    else:
+        if os.environ.get("TEST_SRCDIR"):
+            places.append(Path(os.environ["TEST_SRCDIR"]) / (os.environ.get("TEST_WORKSPACE") or "_main") / "configs")
+        if os.environ.get("BUILD_WORKSPACE_DIRECTORY"):
+            places.append(Path(os.environ["BUILD_WORKSPACE_DIRECTORY"]) / "configs")
+        program = Path(os.path.realpath(cli))
+        places.append(program.parent.parent / "configs")
+        places += [directory / "configs" for directory in [program.parent, *program.parent.parents]]
+        places.append(Path(str(program) + ".runfiles") / "_main" / "configs")
+        here = Path.cwd()
+        places += [directory / "configs" for directory in [here, *here.parents]]
+        places.append(Path("/opt/hstream/configs"))
+    for place in places:
+        if (place / "baseline.yaml").is_file():
+            return place / "ds_hockey_app_config.yaml"
+    raise AssertionError(("no configuration directory", [str(place) for place in places[:6]]))
+
+
+def text_of(run):
+    return "".join(line for _, line in run.log)
+
+
+def bits(value):
+    """A number as it is stored: two reals are equal only where their bits are."""
+    return struct.pack("<d", value) if isinstance(value, float) else value
+
+
+def recording(database):
+    """One run's recording, as the comparison of two recordings reads it (amd_sides/CameraRectangles.py)."""
+    return lifecycle().camera_rectangles().Recording(database)
+
+
+def first_samples_differ(one, other, count, planned=False):
+    """Why the first `count` samples of a replay's recording are not its recording's to the bit, or nothing:
+    the samples' times and places, the `program` and the `fast` rectangles, the detections and the tracks, as
+    the comparison of two whole recordings holds them. A replay that plays a part of a recording is held to
+    that part. A replay whose camera is `planned` records the plan's frame as `program` and the follower's as
+    `program-native`: the follower's is what the recording's `program` is held to there."""
+    comparer = lifecycle().camera_rectangles()
+    first, second = recording(one), recording(other)
+    follower = "program-native" if planned else "program"
+    kinds = [("frames", lambda held, replay: held.frames()),
+             ("program", lambda held, replay: held.rectangles(follower if replay else "program")),
+             ("fast", lambda held, replay: held.rectangles("fast"))]
+    kinds += [(table, lambda held, replay, table=table, place=place, columns=columns: held.rows(table, place, columns))
+              for table, place, columns in comparer.OTHERS]
+    for kind, rows in kinds:
+        mine = {place: tuple(map(bits, row)) for place, row in rows(first, True).items() if place[0] <= count}
+        theirs = {place: tuple(map(bits, row)) for place, row in rows(second, False).items() if place[0] <= count}
+        if kind in ("frames", "program", "fast", "tracks") and not mine:
+            return "%s: the first recording has none in its first %d samples" % (kind, count)
+        if mine != theirs:
+            places = sorted(place for place in set(mine) | set(theirs) if mine.get(place) != theirs.get(place))
+            return "%s: %d and %d rows, %d of them not the same, from sample %d" % (
+                kind, len(mine), len(theirs), len(places), places[0][0])
+    return None
+
+
+class Context:
+    """What the cases are played with: the program and its role, the game, where to write, the launcher the
+    one application is held to, the finalizer and the plan's tool, and how an archive is read. A stand-in's
+    test gives its own reader, rate and patience."""
+
+    def __init__(self, cli, application, game, start, directory, launcher=None, finalizer=None, plan=None,
+                 probe=None, rate=None, patience=600, archive=None, structural=None, compare=None):
+        harness = lifecycle()
+        self.cli, self.application = cli, application
+        self.role = "one" if application else "launcher"
+        self.answers = ANSWERS[self.role]
+        self.game, self.start, self.directory = game, start, Path(directory)
+        self.launcher, self.finalizer, self.plan, self.probe = launcher, finalizer, plan, probe
+        self.rate = harness.recording_rate(game) if rate is None else rate
+        self.period = Fraction(10**9) / self.rate
+        self.patience = patience
+        # An archive holds this many pictures, and is whole: the harness's own reading of a clip, of one a
+        # launch wrote or of one a publication remuxed.
+        self.archive = archive or (lambda path, frames, published=False: harness.verify_clip(
+            path, frames, remuxed=published))
+        # Why two programs' archives of one kind are not the same, or nothing: the archive comparer's account.
+        self.compare = compare or (lambda one, other, kind: archives_differ(self, one, other, kind))
+        self.structural = Path(structural) if structural else structural_file(cli)
+        self.cache = harness.program_fake_cache(self.directory)
+
+
+class Case:
+    """One case's private copy of the game, and the launches made on it."""
+
+    def __init__(self, context, name):
+        harness = lifecycle()
+        self.context, self.name = context, name
+        self.root = harness.private_game(context.game, context.directory / (name + "-" + context.role))
+        self.game = self.root / context.game
+        self.before = harness.saved_state(self.root, context.game)
+        self.kept = 0
+
+    def line(self, cli, sinks, *more, start=True):
+        context = self.context
+        return [cli, "-g", context.game, "--enable-sources=URI-MULTIPLE", "--enable-sinks=" + sinks,
+                *(["--start-time=" + context.start] if start else []), lifecycle().PROGRAM_FAKE_DETECTOR,
+                "--options=runtime.amd.model_cache.directory=" + str(context.cache), *more]
+
+    def environment(self, application, more=None):
+        env = lifecycle().clean_environment()
+        env["HM_GAME_DIR"] = str(self.root)
+        # The launcher is asked for the shared graph, which is the graph the one application plays; the
+        # application refuses a launch under a runner's name.
+        env.pop("HSTREAM_AMD_PROGRAM_RUNNER", None)
+        if not application:
+            env["HSTREAM_AMD_PROGRAM_RUNNER"] = "streaming"
+        env.update(more or {})
+        return env
+
+    def launch(self, args, steps=(), application=None, env=None):
+        application = self.context.application if application is None else application
+        run = launches().play(args, self.environment(application, env), steps, self.context.patience)
+        self.keep(text_of(run), "one" if application else "launcher")
+        return run
+
+    def keep(self, text, role):
+        """What a launch printed, kept where HSTREAM_AMD_TEST_LOGS names a directory."""
+        logs = os.environ.get("HSTREAM_AMD_TEST_LOGS")
+        if logs:
+            self.kept += 1
+            Path(logs, "%s-%s-%d-%s.log" % (self.name, self.context.role, self.kept, role)).write_text(text)
+
+    def claimed(self):
+        return (self.game / "_hockeymon" / "game-operation.yaml").exists()
+
+    def pairs(self, run):
+        """The pairs a launch reported: each one's place and time."""
+        records = [dict(word.split("=", 1) for word in line.split()[1:]) for _, line in run.log
+                   if line.startswith("HSTREAM_AMD_FRAME ")]
+        return [(int(record["sequence"]), int(record["time-ns"])) for record in records]
+
+    def held(self, run, bounded=None, what=""):
+        """What every launch that plays to its end is held to. Returns its pairs' times and the track
+        observations its last record says."""
+        context, name = self.context, self.name + what
+        text = text_of(run)
+        tail = text[-3000:]
+        # (1) The status, no error of the graph, and a kernel cache MIOpen could keep.
+        assert run.code == 0, (name, "the status", run.code, tail)
+        assert "ERROR from" not in text and "Internal data stream error" not in text, (name, "an error", tail)
+        assert "MIOpen Error" not in text, (name, "MIOpen could not keep its kernels", tail)
+        # (2) The frame records count from nought with no gap, and one last record has their number.
+        frames = self.pairs(run)
+        assert frames and [sequence for sequence, _ in frames] == list(range(len(frames))), (name, frames[:5], tail)
+        complete = [line.strip() for _, line in run.log if line.startswith("HSTREAM_AMD_COMPLETE ")]
+        assert len(complete) == 1 and re.fullmatch(
+            r"HSTREAM_AMD_COMPLETE frames=%d track-observations=\d+" % len(frames), complete[0]), (
+                name, "the last record", complete, len(frames), tail)
+        # (3) The first pair lies at or after the start and less than one period after it, and each pair one
+        # period after the one before it: both programs play the same pairs.
+        times = [moment for _, moment in frames]
+        assert 0 <= times[0] - Fraction(context.start) * 10**9 < context.period, (name, times[0], context.start)
+        for index, moment in enumerate(times):
+            assert abs(moment - (times[0] + index * context.period)) <= 1000, (name, index, moment, times[0])
+        # (4) A bounded run holds the pairs whose time from the first is less than its length.
+        if bounded is not None:
+            assert len(frames) == math.ceil(bounded * context.rate), (name, len(frames), bounded, context.rate)
+        # (5) The game is not claimed any more, and no process of the launch is left.
+        assert not self.claimed(), (name, "claimed")
+        assert not run.left, (name, "a process is left", run.left)
+        return times, int(complete[0].rsplit("=", 1)[1])
+
+    def announced(self, run, what=""):
+        """The one database a launch said it records into."""
+        said = [line.split("manifest=", 1)[1].strip() for _, line in run.log
+                if line.startswith("HSTREAM_TELEMETRY manifest=")]
+        assert len(said) == 1 and Path(said[0]).is_file(), (self.name + what, "the recording it announced", said)
+        return Path(said[0])
+
+    def close(self, claimed=False, also=()):
+        """What the case's launches left in the game: what a playback writes, with what the case names
+        `also`, and no artifact of the calibration among it. Then the copy goes."""
+        harness, context = lifecycle(), self.context
+        after = harness.saved_state(self.root, context.game)
+        changed = sorted(path for path in set(self.before) | set(after) if self.before.get(path) != after.get(path))
+        artifacts = [path for path in changed
+                     if path.endswith((".pto", ".tif", ".png")) or path == "stitching_canvas_provenance"]
+        assert not artifacts, (self.name, "an artifact of the calibration changed", artifacts)
+        allowed = (["game-operation.yaml"] if claimed else []) + list(also)
+        strangers = [path for path in harness.program_fake_strangers(changed, True) if path not in allowed]
+        assert not strangers, (self.name, "changed in the game", strangers)
+        shutil.rmtree(self.root, ignore_errors=True)
+        return changed
+
+
+def archives_differ(context, one, other, kind):
+    """Why the archives two directories hold of one kind are not the same, or nothing: the archive comparer's
+    own account (amd_sides/ArchivePairs.py), which has no tolerance: the container's and the streams' facts,
+    every picture's time, every picture decoded and the sound sample for sample."""
+    assert context.probe, ("the archives' comparison needs the clip probe: --probe=PATH")
+    comparer = Path(__file__).with_name("amd_sides") / "ArchivePairs.py"
+    done = subprocess.run([sys.executable, "-B", str(comparer), "--probe", context.probe, "--kinds", kind,
+                           str(one), str(other)], capture_output=True, text=True, timeout=1800)
+    logs = os.environ.get("HSTREAM_AMD_TEST_LOGS")
+    if logs:
+        # The comparer's own lines, kept with the launches' output.
+        Path(logs, "archive-pairs-%s.log" % kind).write_text(done.stdout + done.stderr)
+    if done.returncode == 0:
+        return None
+    return "ArchivePairs exits %d: %s%s" % (done.returncode, done.stdout[-1500:], done.stderr[-500:])
+
+
+class Followed:
+    """What a managed run's program printed, read while it runs. The finalizer keeps its program's output in
+    the run's working directory (`pipeline.log`), which goes with the publication: the file is read every few
+    hundredths of a second, and the longest reading is kept. What a run prints as it begins is in it; its last
+    lines need not be."""
+
+    def __init__(self, path):
+        self.path, self.text = Path(path), ""
+        self.done = threading.Event()
+        self.reader = threading.Thread(target=self.read, daemon=True)
+
+    def read(self):
+        while True:
+            try:
+                text = self.path.read_text(errors="replace")
+            except OSError:
+                text = ""
+            if len(text) > len(self.text):
+                self.text = text
+            if self.done.is_set():
+                return
+            time.sleep(0.02)
+
+    def __enter__(self):
+        self.reader.start()
+        return self
+
+    def __exit__(self, *_):
+        self.done.set()
+        self.reader.join(timeout=10)
+
+    def lines(self):
+        return [line.strip() for line in self.text.splitlines()]
+
+
+def stored_configuration(case, database, what=""):
+    """The one configuration a recording stores with its run, as a document."""
+    import yaml  # Only the hardware suite and the stand-in's test read a recording.
+    _, _, _, _, configurations = lifecycle().telemetry_run(database)
+    assert len(configurations) == 1, (case.name + what, "the stored configurations", len(configurations))
+    configuration = yaml.safe_load(configurations[0])
+    assert configuration["schema"] == "hstream-run-configuration-v1", (case.name + what, configuration.get("schema"))
+    return configuration
+
+
+def envelope_held(case, configuration, role, times, what=""):
+    """What a run's stored configuration says of its launch, by the program that wrote it."""
+    context, name = case.context, case.name + what
+    answers = ANSWERS[role]["envelope"]
+    launch = configuration["launch"]
+    # Both say where the launch asked the run to begin.
+    requested = int(Fraction(context.start) * 10**9)
+    assert launch["start-time-ns"] == requested, (name, "the start", launch.get("start-time-ns"), requested)
+    # The launcher adds the time of its first sample, the first pair it reported; the application has none.
+    if answers["first_sample"]:
+        assert launch.get("first-sample-time-ns") == times[0], (name, "the first sample", launch, times[:1])
+    else:
+        assert "first-sample-time-ns" not in launch, (name, "a first sample's time", launch)
+    # The launcher names the three configuration files the launch read; the application does not.
+    if answers["files"]:
+        read = launch.get("configuration-files") or {}
+        assert set(read) == {"application", "play-tracker", "detector"}, (name, "the files the launch read", read)
+        assert Path(read["application"]).resolve() == context.structural.resolve(), (name, read, context.structural)
+    else:
+        assert "configuration-files" not in launch, (name, "the files the launch read", launch)
+    layers = configuration.get("input-layers") or {}
+    assert ("defaults" in layers) == answers["defaults"], (name, "the layers", sorted(layers))
+    assert ("input-documents" in configuration) == answers["documents"], (name, "the documents", sorted(configuration))
+    # Both store the camera files the recording was made from, by which a replay finds them unchanged.
+    assert set(configuration.get("source-files") or {}) == {"left", "right"}, (name, "the camera files")
+
+
+def telemetry_case(context, name):
+    """A run that is given a telemetry directory records the play tracker's database there.
+
+    A run that completes closes a complete database: one sample for each pair, at that pair's time. A run that
+    is terminated leaves its database not complete; what else it leaves is each program's own answer.
+    """
+    case = Case(context, name)
+    path = context.directory / (name + "-" + context.role + ".mp4")
+    recordings = context.directory / (name + "-" + context.role + "-recordings")
+    # The database is named by the game name the launch gives it, which is not the game's own here.
+    label = "lifecycle-recording"
+    private = "--options=pipeline.ds-playtracker.private-properties."
+    words = ["--options=video_out.output_video_path=" + str(path), private + "telemetry-db-dir=" + str(recordings),
+             private + "telemetry-game-id=" + label]
+    aborted = name == "telemetry_abort"
+    if aborted:
+        # A limit of twenty seconds, far past the twentieth pair, at which the run is terminated.
+        terminate = lambda process, _: process.send_signal(signal.SIGTERM)
+        run = case.launch(case.line(context.cli, "ENCODE_FILE", *words, "-t=20"), [(20, terminate)])
+    else:
+        run = case.launch(case.line(context.cli, "ENCODE_FILE", *words, "-t=0.251"))
+    try:
+        harness = lifecycle()
+        database = recordings / (label + "_telemetry-1.db")
+        if aborted:
+            answers = context.answers["terminated"]
+            text = text_of(run)
+            assert len(run.taken) == 1, (name, "the run ended before its twentieth pair", text[-2000:])
+            assert run.code == answers["code"], (name, "the status of a terminated run", run.code, text[-2000:])
+            assert "MIOpen Error" not in text, (name, "MIOpen could not keep its kernels")
+            assert not any(line.startswith("HSTREAM_AMD_COMPLETE ") for _, line in run.log), (name, "a last record")
+            assert not run.left, (name, "a process is left", run.left)
+            # The archive: nothing under its name, or what was written of it.
+            assert path.exists() == answers["archive"], (name, "the archive's file", path.exists())
+            assert not path.exists() or path.stat().st_size > 0, (name, "an archive of no bytes")
+            assert case.claimed() == answers["claimed"], (name, "the game's claim", case.claimed())
+            assert case.announced(run) == database, (name, "the database", database)
+            (recorded_game, complete, outcome, _), samples, _, _, _ = harness.telemetry_run(database)
+            assert recorded_game == label, (name, recorded_game)
+            assert (complete, outcome) == (answers["complete"], answers["outcome"]), (
+                name, "what the database says of a terminated run", complete, outcome)
+            frames = len(case.pairs(run))
+            assert frames >= 20, (name, frames)
+            # A claim that is left is what the next launch is refused by: the case removes the copy with it.
+            changed = case.close(claimed=answers["claimed"])
+        else:
+            times, observed = case.held(run, Fraction("0.251"))
+            assert case.announced(run) == database, (name, "the database", database)
+            (recorded_game, complete, outcome, sample_count), samples, tracks, program, _ = harness.telemetry_run(database)
+            frames = len(times)
+            assert recorded_game == label, (name, recorded_game)
+            assert (complete, outcome, sample_count) == (1, "end-of-stream", frames), (
+                name, complete, outcome, sample_count, frames)
+            # One sample for each pair the run completed, at that pair's time from the first.
+            assert samples == [moment - times[0] for moment in times], (name, samples, times)
+            assert tracks == observed > 0, (name, "the tracks and the last record's", tracks, observed)
+            # The Program camera's rectangle is recorded with the pairs that have one: some, and no more than all.
+            assert 0 < program <= frames, (name, program, frames)
+            # The run's configuration is stored with it: the telemetry directory and name in effect, and what
+            # each program says of its launch.
+            configuration = stored_configuration(case, database)
+            settings = configuration["resolved"]["pipeline"]["ds-playtracker"]["private-properties"]
+            assert settings["telemetry-db-dir"] == str(recordings) and settings["telemetry-game-id"] == label, (
+                name, settings)
+            envelope_held(case, configuration, context.role, times)
+            # What the stored configuration holds, by name, for whoever reads the two programs' side by side.
+            stored = dict(top=sorted(configuration), launch=sorted(configuration["launch"]),
+                          layers=sorted(configuration.get("input-layers") or {}))
+            context.archive(path, frames)
+            changed = case.close()
+        told = dict(case=name, role=context.role, exit=run.code, frames=frames, samples=len(samples),
+                    outcome=outcome, published=path.exists(), changed=changed)
+        if not aborted:
+            told["stored"] = stored
+        print(json.dumps(told), flush=True)
+    except BaseException:
+        print(text_of(run), file=sys.stderr)
+        raise
+
+
+def telemetry_only_managed_case(context, name):
+    """A managed run for the telemetry alone: Program into the sink that discards under the finalizer, which
+    publishes the play tracker's database into the game and nothing else, and leaves no claim and no working
+    directory. The line names the one structural file, as the desktop's does."""
+    import yaml
+    assert context.finalizer, (name, "the case needs the finalizer: --finalizer=PATH")
+    case, harness = Case(context, name), lifecycle()
+    run_id = "telemetry-only-" + uuid.uuid4().hex
+    work_root = context.directory / (name + "-" + context.role + "-work")
+    work = work_root / context.game / "runs" / run_id
+    private = "--options=pipeline.ds-playtracker.private-properties."
+    args = [context.finalizer, "--game-dir", str(case.game), "--work-root", str(work_root), "--run-id", run_id,
+            "--telemetry-only", "--",
+            *case.line(context.cli, "FAKE", "-c", str(context.structural), "-t=0.251",
+                       "--options=hstream_ui.job.capture_telemetry=true", "--options=pipeline.hmaudio.enable=1",
+                       private + "telemetry-db-dir=" + str(work_root / context.game),
+                       private + "telemetry-game-id=" + context.game)]
+    before = set(case.game.iterdir())
+    run = case.launch(args)
+    try:
+        text = text_of(run)
+        assert run.code == 0, (name, "the finalizer's status", run.code, text[-3000:])
+        assert "MIOpen Error" not in text, (name, "MIOpen could not keep its kernels")
+        assert not case.claimed(), (name, "claimed")
+        assert not run.left, (name, "a process is left", run.left)
+        receipt = yaml.safe_load((case.game / "_hockeymon" / ("hstream-job-" + run_id + ".yaml")).read_text())
+        assert receipt["state"] == "complete" and not work.exists(), (name, receipt["state"], str(work))
+        assert receipt["telemetry_required"] is True and receipt["telemetry_only"] is True, (name, receipt)
+        artifacts = {item["kind"]: Path(item["destination"]) for item in receipt["artifacts"]}
+        assert set(artifacts) == {"telemetry"} and len(receipt["artifacts"]) == 1, (name, "what was published", artifacts)
+        assert set(artifacts.values()) == set(case.game.iterdir()) - before, (name, artifacts)
+        (recorded_game, complete, outcome, frames), pts, _, cameras, _ = harness.telemetry_run(artifacts["telemetry"])
+        assert (recorded_game, complete, outcome) == (context.game, 1, "end-of-stream"), (
+            name, recorded_game, complete, outcome)
+        assert frames == math.ceil(Fraction("0.251") * context.rate), (name, "the samples", frames)
+        assert len(pts) == frames and pts[0] == 0 and all(a < b for a, b in zip(pts, pts[1:])), (name, pts[:5])
+        assert 0 < cameras <= frames, (name, frames, cameras)
+        configuration = stored_configuration(case, artifacts["telemetry"])
+        assert configuration["resolved"]["hstream_ui"]["job"]["capture_telemetry"] is True, name
+        # The times of a managed run's pairs are in its own log, which goes with its working directory: the
+        # launcher's first sample is held to the start alone here.
+        requested = int(Fraction(context.start) * 10**9)
+        first = configuration["launch"].get("first-sample-time-ns", requested)
+        envelope_held(case, configuration, context.role, [first])
+        assert 0 <= first - requested < context.period, (name, "the first sample", first, requested)
+        # The published database, its receipt and the publication's lock are what the run leaves in the game
+        # beside a playback's.
+        artifacts["telemetry"].unlink()
+        receipt_name = "hstream-job-" + run_id + ".yaml"
+        changed = case.close(also=[receipt_name, PUBLICATION_LOCK])
+        assert receipt_name in changed, (name, "the receipt", changed)
+        changed = [path for path in changed if path != receipt_name]
+        print(json.dumps(dict(case=name, role=context.role, exit=run.code, frames=frames, published=["telemetry"],
+                              changed=changed)), flush=True)
+    except BaseException:
+        print(text_of(run), file=sys.stderr)
+        raise
+
+
+class Replays:
+    """A recording made on a case's game, and replays of it.
+
+    The recording lies in the game's own directory under the game's name, as a published one does, and a
+    replay names it by its file's name and its run: the plan's tool reads a recording where it lies beside
+    the game's cameras.
+    """
+
+    def __init__(self, case, cli, application):
+        self.case, self.cli, self.application = case, cli, application
+        self.role = "one" if application else "launcher"
+        self.count = 0
+
+    def record(self):
+        """Program into the sink that discards for RECORDED seconds, recorded into the game's directory.
+        Returns the database and its run."""
+        case, context = self.case, self.case.context
+        private = "--options=pipeline.ds-playtracker.private-properties."
+        what = " (the recording by the %s)" % self.role
+        run = case.launch(
+            case.line(self.cli, "FAKE", "-t=%s" % RECORDED, private + "telemetry-db-dir=" + str(case.game),
+                      private + "telemetry-game-id=" + context.game),
+            application=self.application)
+        try:
+            times, _ = case.held(run, RECORDED, what)
+            database = case.announced(run, what)
+            assert database.parent == case.game, (case.name + what, "where the recording lies", database)
+            held = recording(database)
+            assert (held.game, held.completed, held.outcome) == (context.game, 1, "end-of-stream"), (
+                case.name + what, held.told())
+            assert len(held.frames()) == len(times), (case.name + what, held.told(), len(times))
+        except BaseException:
+            print(text_of(run), file=sys.stderr)
+            raise
+        return database, held.run
+
+    def replay(self, database, run_id, mode, *more, cli=None, application=None, status=0):
+        """Program for REPLAYED seconds with the recording's detections or tracks in the detector's place,
+        recorded into a directory of its own. Returns the launch and where it recorded."""
+        case, context = self.case, self.case.context
+        cli = self.cli if cli is None else cli
+        application = self.application if application is None else application
+        self.count += 1
+        recordings = context.directory / ("%s-%s-replayed-%d" % (case.name, context.role, self.count))
+        private = "--options=pipeline.ds-playtracker.private-properties."
+        run = case.launch(
+            case.line(cli, "FAKE", "-t=%s" % REPLAYED, "--require-telemetry-replay",
+                      "--options=telemetry.reuse.mode=" + mode, "--options=telemetry.reuse.database=" + database.name,
+                      "--options=telemetry.reuse.run_id=" + run_id, private + "telemetry-db-dir=" + str(recordings),
+                      private + "telemetry-game-id=" + context.game, *more),
+            application=application)
+        return run, recordings
+
+
+def replay_held(case, run, recordings, source, run_id, mode, what, planned=False):
+    """What a replay that plays is held to. Returns its recording."""
+    name = case.name + what
+    try:
+        times, observed = case.held(run, REPLAYED, what)
+        said = [REPLAY_RECORD.match(line.strip()) for _, line in run.log
+                if line.startswith("HSTREAM_TELEMETRY_REPLAY ")]
+        assert len(said) == 1 and said[0] and said[0].groups() == (mode, run_id), (
+            name, "the replay's record", [line for _, line in run.log if line.startswith("HSTREAM_TELEMETRY_REPLAY")])
+        # A replay runs no detector: it asks the model cache for nothing.
+        text = text_of(run)
+        assert "MIGraphX cache" not in text, (name, "a replay asked the model cache")
+        database = case.announced(run, what)
+        assert database.parent == recordings, (name, "where the replay recorded", database)
+        held = recording(database)
+        assert (held.completed, held.outcome) == (1, "end-of-stream") and held.run != run_id, (name, held.told())
+        frames = len(times)
+        assert len(held.frames()) == frames, (name, held.told(), frames)
+        tracks = held.query("SELECT count(*) FROM tracks WHERE run_id = ?", held.run)[0][0]
+        assert tracks == observed > 0, (name, "the tracks and the last record's", tracks, observed)
+        # What was replayed is what was recorded: the replay's samples, detections, tracks and camera are the
+        # recording's own for the part it played, to the bit.
+        differ = first_samples_differ(database, source, frames, planned)
+        assert differ is None, (name, "the replay is not its recording's first samples", differ)
+        return database
+    except BaseException:
+        print(text_of(run), file=sys.stderr)
+        raise
+
+
+def replay_case(context, name):
+    """Program with a recording's tracks, or its detections, in the detector's place.
+
+    The program records a part of the game and replays the first half of it: the replay says which run it
+    replays, compiles and loads no detector, and records the same samples, detections, tracks and camera
+    rectangles as the recording holds for that part, to the bit. With the launcher beside the one application,
+    the launcher records too and both programs replay its recording: their two recordings of the replay are
+    the same to the bit.
+    """
+    mode = "tracks" if name == "replay_tracks" else "detections"
+    case = Case(context, name)
+    own = Replays(case, context.cli, context.application)
+    source, run_id = own.record()
+    run, recordings = own.replay(source, run_id, mode)
+    replayed = replay_held(case, run, recordings, source, run_id, mode, " (its own recording)")
+    told = dict(case=name, role=context.role, exit=run.code, frames=len(recording(replayed).frames()))
+    if context.application and context.launcher:
+        # The launcher's recording takes the place of the application's under the game's name.
+        source.unlink()
+        theirs = Replays(case, context.launcher, False)
+        source, run_id = theirs.record()
+        run, recordings = own.replay(source, run_id, mode, cli=context.launcher, application=False)
+        by_launcher = replay_held(case, run, recordings, source, run_id, mode, " (the launcher's, by the launcher)")
+        run, recordings = own.replay(source, run_id, mode)
+        by_one = replay_held(case, run, recordings, source, run_id, mode, " (the launcher's, by the one application)")
+        differ = lifecycle().recordings_differ(by_one, by_launcher)
+        assert differ is None, (name, "the two programs' replays of one recording are not the same", differ)
+        told["equal_to_the_launchers"] = True
+    source.unlink()
+    told["changed"] = case.close()
+    print(json.dumps(told), flush=True)
+
+
+def planned_frames(context, database, run_id):
+    """The plan the bundled baseline's settings make for a recording: for each of its frames, counted from
+    nought, the planned frame's left, top, width and height, or nothing for a frame without a play target."""
+    assert context.plan, ("look_ahead", "the case needs the plan's tool: --plan=PATH")
+    done = subprocess.run([context.plan, str(database), context.game, run_id], capture_output=True, text=True,
+                          timeout=600)
+    assert done.returncode == 0, ("look_ahead", "the plan's tool", done.returncode, done.stderr[-2000:])
+    lines = done.stdout.splitlines()
+    assert lines and lines[0] == "frame,left,top,width,height", ("look_ahead", "the plan's heading", lines[:1])
+    plan = {}
+    for line in lines[1:]:
+        frame, *box = line.split(",")
+        plan[int(frame)] = tuple(float(number) for number in box) if all(box) else None
+    return plan
+
+
+def look_ahead_case(context, name):
+    """A camera planned over a recording (`rink.camera.look_ahead.enabled`) in a run that replays its tracks.
+
+    The launcher's admission refuses the key by name, with nothing played and nothing left. The one
+    application plans: it says so once, with the run it planned over, and the `program` frame it records for a
+    sample is, to a hundredth of a pixel, the frame the plan's tool gives for that frame of the recording; the
+    follower's own frame is recorded beside it as `program-native`.
+    """
+    case = Case(context, name)
+    replays = Replays(case, context.cli, context.application)
+    source, run_id = replays.record()
+    run, recordings = replays.replay(source, run_id, "tracks", "--options=rink.camera.look_ahead.enabled=true")
+    refused = context.answers["planned"]
+    try:
+        text = text_of(run)
+        told = dict(case=name, role=context.role, exit=run.code)
+        if refused:
+            assert run.code == 1 and refused in text, (name, "the admission's refusal", run.code, text[-2000:])
+            assert not case.pairs(run) and not recordings.exists(), (name, "a refused launch played or recorded")
+            assert not any(line.startswith("HSTREAM_LOOK_AHEAD_CAMERA") for _, line in run.log), (name, "a plan")
+            assert not case.claimed() and not run.left, (name, "what a refused launch left", run.left)
+        else:
+            replay_held(case, run, recordings, source, run_id, "tracks", " (planned)", planned=True)
+            said = [PLANNED_RECORD.match(line.strip()) for _, line in run.log
+                    if line.startswith("HSTREAM_LOOK_AHEAD_CAMERA ")]
+            assert len(said) == 1 and said[0] and said[0].group(1) == run_id, (
+                name, "the plan's record", [line for _, line in run.log if line.startswith("HSTREAM_LOOK_AHEAD")])
+            plan = planned_frames(context, source, run_id)
+            held = recording(case.announced(run))
+            program, native = held.rectangles("program"), held.rectangles("program-native")
+            assert program and set(program) == set(native), (name, "the planned and the follower's frames",
+                                                             len(program), len(native))
+            # A replay begins at the recording's first frame, so its sample N is the recording's frame N - 1.
+            worst = 0.0
+            for (sample,), box in sorted(program.items()):
+                planned = plan.get(sample - 1)
+                assert planned is not None, (name, "a frame recorded where the plan has none", sample)
+                worst = max([worst] + [abs(one - other) for one, other in zip(box, planned)])
+            assert worst <= 0.01, (name, "the recorded frames are not the plan's", worst)
+            missing = [frame + 1 for frame, box in plan.items() if box is not None and frame < len(held.frames())
+                       and (frame + 1,) not in program]
+            assert not missing, (name, "the plan has a frame the run did not record", missing[:5])
+            assert any(program[place] != native[place] for place in program), (
+                name, "the planned frame is the follower's own in every sample")
+            told.update(frames=len(held.frames()), planned=len(program), worst=round(worst, 6))
+        if context.application and context.launcher and context.answers["planned"] is None:
+            # The launcher's own answer, beside the application's: its admission refuses the key.
+            other, their_recordings = replays.replay(
+                source, run_id, "tracks", "--options=rink.camera.look_ahead.enabled=true", cli=context.launcher,
+                application=False)
+            their_text = text_of(other)
+            assert other.code == 1 and LOOK_AHEAD_REFUSED in their_text, (
+                name, "the launcher's refusal", other.code, their_text[-2000:])
+            assert not their_recordings.exists() and not case.claimed(), (name, "what the launcher's refusal left")
+            told["launcher_refuses"] = True
+        source.unlink()
+        told["changed"] = case.close()
+        print(json.dumps(told), flush=True)
+    except BaseException:
+        print(text_of(run), file=sys.stderr)
+        raise
+
+
+class ManagedReplay:
+    """One managed run that replays a recording: the finalizer, the program under it, what the program printed
+    while it ran, and what the run left in the game. It replays the recording's tracks into the 4K copy, or,
+    `alone`, its detections into the sink that discards under a manifest for the telemetry alone."""
+
+    def __init__(self, case, cli, application, source, source_run, *more, alone=False):
+        context = case.context
+        assert context.finalizer, (case.name, "the case needs the finalizer: --finalizer=PATH")
+        self.case, self.application, self.alone = case, application, alone
+        self.mode = "detections" if alone else "tracks"
+        self.role = "one" if application else "launcher"
+        self.run_id = "replay-" + uuid.uuid4().hex
+        work_root = context.directory / ("%s-%s-work-%s" % (case.name, context.role, self.role))
+        self.work = work_root / context.game / "runs" / self.run_id
+        private = "--options=pipeline.ds-playtracker.private-properties."
+        args = [context.finalizer, "--game-dir", str(case.game), "--work-root", str(work_root), "--run-id",
+                self.run_id, *(["--telemetry-only"] if alone else []), "--",
+                *case.line(cli, "FAKE" if alone else MANAGED_SINK, "-t=%s" % REPLAYED, "--require-telemetry-replay",
+                           "--options=telemetry.reuse.mode=" + self.mode,
+                           "--options=telemetry.reuse.database=" + source.name,
+                           "--options=telemetry.reuse.run_id=" + source_run,
+                           "--options=hstream_ui.job.capture_telemetry=true", "--options=pipeline.hmaudio.enable=1",
+                           private + "telemetry-db-dir=" + str(work_root / context.game),
+                           private + "telemetry-game-id=" + context.game, *more)]
+        self.before = set(case.game.iterdir())
+        with Followed(self.work / "pipeline.log") as followed:
+            self.run = case.launch(args, application=application)
+        self.printed = followed
+        case.keep(followed.text, self.role + "-program")
+        self.receipt_name = "hstream-job-" + self.run_id + ".yaml"
+
+    def text(self):
+        return text_of(self.run) + self.printed.text
+
+    def bitrate(self):
+        """The bitrate the program said it opens its archive at, in kbit/s."""
+        said = [ARCHIVE_RECORD.match(line) for line in self.printed.lines() if line.startswith("HSTREAM_AMD_ARCHIVE ")]
+        assert len(said) == 1 and said[0], (self.case.name, "what the program said of its archive",
+                                            [line for line in self.printed.lines() if "HSTREAM_AMD_ARCHIVE" in line])
+        return int(said[0].group(1))
+
+    def published(self, source, source_run, what, label=None, planned=False):
+        """What a managed replay that publishes is held to. Returns what it published, by kind, and its number."""
+        import yaml
+        case, context, name = self.case, self.case.context, self.case.name + what
+        text = self.text()
+        try:
+            assert self.run.code == 0, (name, "the finalizer's status", self.run.code, text[-3000:])
+            assert "MIOpen Error" not in text, (name, "MIOpen could not keep its kernels")
+            assert not case.claimed(), (name, "claimed")
+            assert not self.run.left, (name, "a process is left", self.run.left)
+            # The program said which run it replays, once, and asked the model cache for nothing.
+            said = [REPLAY_RECORD.match(line) for line in self.printed.lines()
+                    if line.startswith("HSTREAM_TELEMETRY_REPLAY ")]
+            assert len(said) == 1 and said[0] and said[0].groups() == (self.mode, source_run), (
+                name, "the replay's record", [line for line in self.printed.lines() if "TELEMETRY_REPLAY" in line])
+            assert "MIGraphX cache" not in text, (name, "a replay asked the model cache")
+            receipt = yaml.safe_load((case.game / "_hockeymon" / self.receipt_name).read_text())
+            assert receipt["state"] == "complete" and not self.work.exists(), (name, receipt["state"], str(self.work))
+            assert receipt["telemetry_required"] is True and receipt["telemetry_only"] is self.alone, (
+                name, "the receipt's kind", receipt.get("telemetry_required"), receipt.get("telemetry_only"))
+            assert bool(receipt.get("planned_camera", False)) == planned, (
+                name, "the receipt's mark of a planned camera", receipt.get("planned_camera"))
+            artifacts = {item["kind"]: Path(item["destination"]) for item in receipt["artifacts"]}
+            kinds = {"telemetry"} if self.alone else {MANAGED_KIND, "sidecar", "telemetry"}
+            assert set(artifacts) == kinds and len(receipt["artifacts"]) == len(kinds), (
+                name, "what was published", sorted(artifacts))
+            assert set(artifacts.values()) == set(case.game.iterdir()) - self.before, (
+                name, "what the game's directory gained", sorted(path.name for path in artifacts.values()))
+            # The names: the game's, the kind's, the label a planned run is published under, and one number
+            # for all of a run's outputs, the game's next.
+            numbers = [int(match.group(1)) for path in self.before
+                       for match in [re.search(r"-(\d+)\.(?:mp4|db|jsonl)$", path.name)] if match]
+            number = max(numbers, default=0) + 1
+            suffix = ("--" + label if label else "") + "-%d" % number
+            video = "%s-%s-with-audio%s.mp4" % (context.game, MANAGED_NAME, suffix)
+            names = {MANAGED_KIND: video, "sidecar": video + ".hstream-archive.json",
+                     "telemetry": "%s_telemetry%s.db" % (context.game, suffix)}
+            names = {kind: named for kind, named in names.items() if kind in kinds}
+            assert {kind: path.name for kind, path in artifacts.items()} == names, (
+                name, "the published names", sorted(path.name for path in artifacts.values()), names)
+            if not self.alone:
+                sidecar = json.loads(artifacts["sidecar"].read_text())
+                assert sidecar["game_id"] == context.game and sidecar["kind"] == "program_4k", (name, sidecar)
+            # The published recording: complete, one sample a pair, and the recording's own for the part played.
+            held = recording(artifacts["telemetry"])
+            frames = math.ceil(REPLAYED * context.rate)
+            assert (held.game, held.completed, held.outcome) == (context.game, 1, "end-of-stream"), (name, held.told())
+            assert len(held.frames()) == frames and held.run != source_run, (name, held.told(), frames)
+            differ = first_samples_differ(artifacts["telemetry"], source, frames, planned)
+            assert differ is None, (name, "the replay is not its recording's first samples", differ)
+            # The archive holds a picture for each pair, with the camera's sound.
+            if not self.alone:
+                context.archive(artifacts[MANAGED_KIND], frames, True)
+            return artifacts, number
+        except BaseException:
+            print(text, file=sys.stderr)
+            raise
+
+    def leaves(self):
+        """What the run left in the game's state beside a playback's: its receipt and the publication's lock."""
+        return [self.receipt_name, PUBLICATION_LOCK]
+
+
+def kept_apart(context, case, role, artifacts):
+    """A published archive in a directory of its own, where the archive comparer reads it: the game's holds
+    the cameras' files beside it."""
+    directory = context.directory / ("%s-%s-archive-%s" % (case.name, context.role, role))
+    directory.mkdir()
+    shutil.copy2(artifacts[MANAGED_KIND], directory / artifacts[MANAGED_KIND].name)
+    return directory
+
+
+def replay_managed_case(context, name):
+    """A recorded game played again under the finalizer: a managed run that replays a recording's tracks into
+    the 4K copy, and one for the telemetry alone that replays its detections into the sink that discards.
+
+    The finalizer publishes the archive, its sidecar and the run's own recording under the game's next number
+    and leaves no claim and no working directory; the published recording is the replayed one's own for the
+    part played, to the bit, and the archive holds a picture for each pair. The run for the telemetry alone
+    publishes its recording and nothing else, under the next number again. With the launcher beside the one
+    application the launcher records, both programs replay its recording under the finalizer, the launcher's
+    archive at the bitrate the application says it writes at, and the two published archives and the
+    published recordings of each kind of run are the same: the archives by the archive comparer, the
+    recordings to the bit.
+    """
+    case = Case(context, name)
+    held_to_launcher = context.application and context.launcher
+    recorder = Replays(case, context.launcher, False) if held_to_launcher else Replays(
+        case, context.cli, context.application)
+    source, source_run = recorder.record()
+    own = ManagedReplay(case, context.cli, context.application, source, source_run)
+    artifacts, number = own.published(source, source_run, " (by the %s)" % context.role)
+    told = dict(case=name, role=context.role, exit=own.run.code, number=number,
+                published=sorted(path.name for path in artifacts.values()))
+    leaves = own.leaves()
+    if held_to_launcher:
+        # The launcher's archive at the application's bitrate: its own key, which the application has not.
+        bitrate = own.bitrate()
+        theirs = ManagedReplay(case, context.launcher, False, source, source_run, LAUNCHERS_BITRATE + str(bitrate))
+        their_artifacts, their_number = theirs.published(source, source_run, " (by the launcher)")
+        assert their_number == number + 1 and theirs.bitrate() == bitrate, (
+            name, "the launcher's run", their_number, number, theirs.bitrate(), bitrate)
+        differ = lifecycle().recordings_differ(artifacts["telemetry"], their_artifacts["telemetry"])
+        assert differ is None, (name, "the two programs' published recordings are not the same", differ)
+        differ = context.compare(kept_apart(context, case, "one", artifacts),
+                                 kept_apart(context, case, "launcher", their_artifacts), MANAGED_KIND)
+        assert differ is None, (name, "the two programs' published archives are not the same", differ)
+        told.update(equal_to_the_launchers=True, bitrate_kbps=bitrate,
+                    launchers=sorted(path.name for path in their_artifacts.values()))
+        leaves += theirs.leaves()
+        artifacts = dict(artifacts, **{"their " + kind: path for kind, path in their_artifacts.items()})
+    # The run for the telemetry alone, which replays the recording's detections.
+    alone = ManagedReplay(case, context.cli, context.application, source, source_run, alone=True)
+    recorded, alone_number = alone.published(source, source_run, " (for the telemetry alone, by the %s)" % context.role)
+    told.update(alone=recorded["telemetry"].name, alone_number=alone_number)
+    leaves += alone.leaves()
+    artifacts["alone"] = recorded["telemetry"]
+    if held_to_launcher:
+        theirs = ManagedReplay(case, context.launcher, False, source, source_run, alone=True)
+        their_recorded, _ = theirs.published(source, source_run, " (for the telemetry alone, by the launcher)")
+        differ = lifecycle().recordings_differ(recorded["telemetry"], their_recorded["telemetry"])
+        assert differ is None, (name, "the two programs' recordings of the run for the telemetry alone", differ)
+        told["alone_equal_to_the_launchers"] = True
+        leaves += theirs.leaves()
+        artifacts["their alone"] = their_recorded["telemetry"]
+    for path in [source, *artifacts.values()]:
+        path.unlink()
+    changed = case.close(also=leaves)
+    assert all(left in changed for left in leaves), (name, "the receipts and the publication's lock", changed)
+    told["changed"] = [path for path in changed if not path.startswith("hstream-job-")]
+    print(json.dumps(told), flush=True)
+
+
+def look_ahead_managed_case(context, name):
+    """A recorded game played again with the planned camera: the managed replay of a recording's tracks into
+    the 4K copy, with `rink.camera.look_ahead.enabled`.
+
+    The launcher's admission refuses the key under the finalizer too: the run fails with the launcher's
+    status, nothing is published and no claim is left. The one application plans: it says so once, with the
+    run it planned over, and the finalizer publishes the run's outputs under the word a planned run has
+    (`lookahead`), with the game's next number; the published recording holds the plan's frames as `program`
+    and the follower's as `program-native`.
+    """
+    import yaml
+    case = Case(context, name)
+    key = "--options=rink.camera.look_ahead.enabled=true"
+    held_to_launcher = context.application and context.launcher
+    recorder = Replays(case, context.launcher, False) if held_to_launcher else Replays(
+        case, context.cli, context.application)
+    source, source_run = recorder.record()
+    told = dict(case=name, role=context.role)
+    leaves = []
+
+    def refused(replay, what):
+        """The launcher's answer: its admission's words, its status through the finalizer, nothing published."""
+        text = replay.text()
+        try:
+            assert replay.run.code == 1 and LOOK_AHEAD_REFUSED in text, (
+                name + what, "the admission's refusal", replay.run.code, text[-2000:])
+            assert not any(line.startswith(("HSTREAM_LOOK_AHEAD_CAMERA", "HSTREAM_AMD_FRAME"))
+                           for line in replay.printed.lines()), (name + what, "a refused launch planned or played")
+            assert set(case.game.iterdir()) == replay.before, (name + what, "a refused run published")
+            assert not case.claimed() and not replay.run.left, (name + what, "what a refused run left", replay.run.left)
+            record = case.game / "_hockeymon" / replay.receipt_name
+            state = yaml.safe_load(record.read_text())["state"] if record.exists() else None
+            assert state != "complete", (name + what, "the receipt of a refused run", state)
+        except BaseException:
+            print(text, file=sys.stderr)
+            raise
+        return [replay.receipt_name, PUBLICATION_LOCK]
+
+    own = ManagedReplay(case, context.cli, context.application, source, source_run, key)
+    artifacts = {}
+    if context.answers["planned"]:
+        leaves += refused(own, " (by the launcher)")
+        told.update(exit=own.run.code, refused=True)
+    else:
+        artifacts, number = own.published(source, source_run, " (planned)", label=PLANNED_LABEL, planned=True)
+        try:
+            said = [PLANNED_RECORD.match(line) for line in own.printed.lines()
+                    if line.startswith("HSTREAM_LOOK_AHEAD_CAMERA ")]
+            assert len(said) == 1 and said[0] and said[0].group(1) == source_run, (
+                name, "the plan's record", [line for line in own.printed.lines() if "LOOK_AHEAD" in line])
+            plan = planned_frames(context, source, source_run)
+            held = recording(artifacts["telemetry"])
+            program, native = held.rectangles("program"), held.rectangles("program-native")
+            assert program and set(program) == set(native), (name, "the planned and the follower's frames",
+                                                             len(program), len(native))
+            worst = 0.0
+            for (sample,), box in sorted(program.items()):
+                planned = plan.get(sample - 1)
+                assert planned is not None, (name, "a frame recorded where the plan has none", sample)
+                worst = max([worst] + [abs(one - other) for one, other in zip(box, planned)])
+            assert worst <= 0.01, (name, "the recorded frames are not the plan's", worst)
+            assert any(program[place] != native[place] for place in program), (
+                name, "the planned frame is the follower's own in every sample")
+        except BaseException:
+            print(own.text(), file=sys.stderr)
+            raise
+        leaves += own.leaves()
+        told.update(exit=own.run.code, number=number, planned=len(program), worst=round(worst, 6),
+                    published=sorted(path.name for path in artifacts.values()))
+        if held_to_launcher:
+            theirs = ManagedReplay(case, context.launcher, False, source, source_run, key)
+            leaves += refused(theirs, " (the launcher beside the application)")
+            told["launcher_refuses"] = True
+    for path in [source, *artifacts.values()]:
+        path.unlink()
+    changed = case.close(also=leaves)
+    told["changed"] = [path for path in changed if not path.startswith("hstream-job-")]
+    print(json.dumps(told), flush=True)
+
+
+def play_case(context, name):
+    if name in ("telemetry", "telemetry_abort"):
+        telemetry_case(context, name)
+    elif name == "telemetry_only_managed":
+        telemetry_only_managed_case(context, name)
+    elif name in ("replay_tracks", "replay_detections"):
+        replay_case(context, name)
+    elif name == "look_ahead":
+        look_ahead_case(context, name)
+    elif name == "replay_managed":
+        replay_managed_case(context, name)
+    elif name == "look_ahead_managed":
+        look_ahead_managed_case(context, name)
+    else:
+        raise AssertionError(("recordings", "no such case", name))
+
+
+def main(arguments):
+    if not arguments:
+        print(__doc__, file=sys.stderr)
+        return 2
+    cli, rest = os.path.abspath(arguments[0]), arguments[1:]
+    # The role is the flag, not read from the program: the build file pairs each program with its flag.
+    application = "--one" in rest
+    named = {}
+    for word in rest:
+        for option in ("--launcher=", "--finalizer=", "--plan=", "--probe="):
+            if word.startswith(option):
+                named[option[2:-1]] = os.path.abspath(word[len(option):])
+    cases = [word for word in rest if word != "--one" and not word.startswith("--")] or CASES
+    game = os.environ["HSTREAM_AMD_TEST_GAME_ID"]
+    start = os.environ["HSTREAM_AMD_TEST_START_SECONDS"]
+    with tempfile.TemporaryDirectory(prefix="amd-rest-") as directory:
+        context = Context(cli, application, game, start, directory, **named)
+        for name in cases:
+            play_case(context, name)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
