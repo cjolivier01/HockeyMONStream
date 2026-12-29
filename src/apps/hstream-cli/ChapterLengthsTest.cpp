@@ -519,21 +519,27 @@ void FilesOnDisk(const std::string& made) {
     Check(reader.asked == 12, "A pipe was not read at every ask");
     unlink(pipe.c_str());
   }
-  // A file this account may not open is read at every ask, and remembered once it can be opened.
-  Check(chmod(chapter.c_str(), 0) == 0, "Cannot close a file to its owner");
-  const int opened = open(chapter.c_str(), O_RDONLY | O_CLOEXEC);
+  // A file this account may not open is read at every ask, and remembered once it can be opened. The file
+  // is one that was never asked for: a file that was remembered, closed and opened again keeps every part
+  // of its identity where the two changes of its mode fall into one tick of the file system's clock, and
+  // is then the file that was remembered.
+  const std::string closed = made + "/closed.mp4";
+  write(closed, "closed", std::ios::trunc);
+  Check(chmod(closed.c_str(), 0) == 0, "Cannot close a file to its owner");
+  const int opened = open(closed.c_str(), O_RDONLY | O_CLOEXEC);
   if (opened < 0) {
     const int before = reader.asked;
-    lengths.Of(chapter);
-    lengths.Of(chapter);
+    lengths.Of(closed);
+    lengths.Of(closed);
     Check(reader.asked == before + 2, "A file that cannot be opened was not read at every ask");
-    Check(chmod(chapter.c_str(), 0600) == 0, "Cannot open a file to its owner again");
-    lengths.Of(chapter);
-    lengths.Of(chapter);
+    Check(chmod(closed.c_str(), 0600) == 0, "Cannot open a file to its owner again");
+    lengths.Of(closed);
+    lengths.Of(closed);
     Check(reader.asked == before + 3, "A file that can be opened again was not read once");
   } else {
     close(opened);
   }
+  unlink(closed.c_str());
   unlink(link.c_str());
   unlink(next.c_str());
   unlink(chapter.c_str());
