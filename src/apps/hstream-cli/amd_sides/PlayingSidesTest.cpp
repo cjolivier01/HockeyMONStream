@@ -44,6 +44,7 @@
 #include "src/apps/hstream-cli/ApplicationPreview.h"
 #include "src/apps/hstream-cli/ApplicationStartup.h"
 #include "src/apps/hstream-cli/PlayerFrameScan.h"
+#include "src/apps/hstream-cli/amd_sides/ArchiveBitrate.h"
 #include "src/apps/hstream-cli/amd_sides/RecordingLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/ResolvedDocument.h"
 #include "src/apps/hstream-cli/amd_sides/RunPause.h"
@@ -2318,9 +2319,9 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
                     "what the one application does not play yet: AMD Program currently requires unrotated saved "
                     "output geometry"),
         "Program at a rotation is one the one application does not play yet: " + words);
-    // The rink map, on the same game (unit 26): the sink that discards has no output to draw it on, and its
-    // line goes on with the map as without; an archive's line goes on without the map, and with it is
-    // refused by name.
+    // The rink map, on the same game: the sink that discards has no output to draw it on, and its line goes
+    // on with the map as without (unit 26); an archive's line goes on with the map too, which each archive's
+    // output draws (unit 31b).
     std::vector<std::string> mapped = program;
     mapped.push_back("--options=output.rink-map.enable=true");
     opened(mapped, "Program into the sink that discards, with the rink map");
@@ -2329,31 +2330,48 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
     opened(archived, "Program into two archives of a game that has its mask");
     std::vector<std::string> mapped_archives = archived;
     mapped_archives.push_back("--options=output.rink-map.enable=true");
-    std::optional<int> drawn;
-    const std::string map_words = Says("the rink map on an archive", [&] { drawn = Start(mapped_archives); });
-    Expect(
-        drawn && *drawn == 78 &&
-            map_words == Refusal("hm::application::StartUp", "the rink map on an archive (output.rink-map)"),
-        "the rink map on an archive is refused by name: " + map_words);
-    // The launcher's own bitrate named by the line: the launcher writes its Program archive and its 4K copy
-    // at it, and the one application's archives take their sink's, so an archive's line that would be written
-    // at it is refused by name. The sink that discards has no bitrate, and the launcher reads the key for
-    // neither the mobile copy nor the stitched archive: those lines go on.
+    opened(mapped_archives, "Program into two archives with the rink map on them");
+    // The launcher's own bitrate named by the line (unit 31b): the launcher writes its Program archive and its
+    // 4K copy at it, and so does the one application, by the number the launcher's own resolver gives; what
+    // that resolver refuses of the line is refused in its words. The sink that discards has no bitrate, and
+    // the launcher reads the key for neither the mobile copy nor the stitched archive: those lines go on.
     const std::string launchers_bitrate = "--options=runtime.amd.output.bitrate_kbps=20000";
     std::vector<std::string> keyed = archived;
     keyed.push_back(launchers_bitrate);
-    std::optional<int> at_the_key;
-    const std::string key_words = Says("an archive at the launcher's bitrate", [&] { at_the_key = Start(keyed); });
+    opened(keyed, "Program into two archives at the launcher's own bitrate");
     Expect(
-        at_the_key && *at_the_key == 78 &&
-            key_words ==
-                Refusal(
-                    "hm::application::StartUp",
-                    "an archive's bitrate by the AMD launcher's own key (runtime.amd.output.bitrate_kbps)"),
-        "an archive at the launcher's own bitrate is refused by name: " + key_words);
+        hm::application::amd::LaunchersBitratesKept().program == 20000u &&
+            hm::application::amd::LaunchersBitratesKept().copy == 20000u,
+        "the start-up keeps the key's number for both archives' sinks");
+    std::vector<std::string> not_hevc = keyed;
+    not_hevc.push_back("--options=pipeline.sink2.codec=1");
+    refused_for(
+        not_hevc,
+        "a Program launch the AMD launcher refuses: AMD archives require a nonnegative sink ID and hardware HEVC",
+        "an archive's line that names the key and an archive the launcher does not write");
     keyed.push_back("--options=pipeline.sink2.bitrate=30000000");
     keyed.push_back("--options=pipeline.sink6.bitrate=30000000");
     opened(keyed, "the same line with each sink's own bitrate named beside the key");
+    Expect(
+        !hm::application::amd::LaunchersBitratesKept().program && !hm::application::amd::LaunchersBitratesKept().copy,
+        "and nothing is kept where each sink's own bitrate outranks the key");
+    // A camera framed by the rink map and a detector that passes frames by (unit 31b), on the same game: the
+    // detector's line goes on; the framed line goes on for a game that has its map's file, and without one is
+    // refused in the words the launcher ends such a launch with.
+    opened(program_with("--options=pipeline.primary-gie.interval=1"), "Program with a detector that passes a frame by");
+    const std::string framing = "--options=pipeline.ds-playtracker.private-properties.rink-camera-enable=1";
+    refused_for(
+        program_with(framing),
+        "a Program launch the AMD launcher refuses: Rink-aware framing cannot start: Save a reviewed rink map "
+        "before using rink-aware framing or the mini-map. Open Rink map and goals to review and save the map, or "
+        "turn off rink-aware framing.",
+        "Program framed by the rink map, of a game that has no map");
+    std::ofstream(game / "_hockeymon" / "rink-map.yaml") << "a map\n";
+    opened(program_with(framing), "Program framed by the rink map, of a game that has its map's file");
+    std::vector<std::string> framed_archives = archived;
+    framed_archives.push_back(framing);
+    opened(framed_archives, "and into two archives");
+    fs::remove(game / "_hockeymon" / "rink-map.yaml");
     std::vector<std::string> discarded = program;
     discarded.push_back(launchers_bitrate);
     opened(discarded, "Program into the sink that discards, with the launcher's bitrate named");
@@ -2408,8 +2426,8 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
     counted.push_back("--options=output.rink-map.enable=true");
     refused_for(
         counted,
-        "the rink map on an archive (output.rink-map)",
-        "an archive's line with the rink map and a frame count is refused for the map");
+        naming("stitching.calibration_frame_count"),
+        "an archive's line with the rink map and a frame count is refused for the frame count");
     masked("  stitched_output_pending_authorization_id: one\n");
     refused_for(
         archived,

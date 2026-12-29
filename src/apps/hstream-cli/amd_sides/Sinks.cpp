@@ -13,11 +13,12 @@
 // the bin, opened at the run's first picture, or for the stitched archive at its first panorama, and the
 // instance's audio puts nothing into the graph: it says which camera's recorded track the archives carry.
 // The encoder the configurator asks for by name is the VA H.264 encoder of the launch's device, and its
-// sizes are read from the element (EncoderLimits.h).
+// sizes are read from the element (EncoderLimits.h). Where the launch draws the game's rink map on its
+// archives, the map is loaded when the sinks are made and each output draws it (ArchiveRinkMap.h, unit 31b).
 //
-// Every other sink, the rink map on an archive, a sink bin behind a demux and a browser's transports are
-// refused by name. The mask's bin is made (unit 25).
-// docs/gpu-backend-one-application-plan.md, units 22, 24, 25 and 26.
+// Every other sink, a sink bin behind a demux and a browser's transports are refused by name. The mask's
+// bin is made (unit 25).
+// docs/gpu-backend-one-application-plan.md, units 22, 24, 25, 26 and 31b.
 #include "hstream/src/apps/apps-common/deepstream_sinks.h"
 
 #include <atomic>
@@ -27,9 +28,10 @@
 
 #include "hstream/src/apps/apps-common/EncoderDimensions.h"
 #include "hstream/src/apps/apps-common/deepstream_dsfieldmask.h"
-#include "hstream/src/gst-plugins/gst-rink-map/RinkMapOverlay.h"
 #include "hstream/src/libs/gpu/vaapi/VaOutputPool.h"
+#include "src/apps/hstream-cli/amd_sides/ArchiveBitrate.h"
 #include "src/apps/hstream-cli/amd_sides/ArchiveLaunch.h"
+#include "src/apps/hstream-cli/amd_sides/ArchiveRinkMap.h"
 #include "src/apps/hstream-cli/amd_sides/EncoderLimits.h"
 #include "src/apps/hstream-cli/amd_sides/FakeSinks.h"
 #include "src/apps/hstream-cli/amd_sides/ProgramBins.h"
@@ -51,16 +53,15 @@ absl::Status MakeArchiveSinksOfTheLaunch(guint count, NvDsSinkSubBinConfig* conf
   if (!context)
     return absl::FailedPreconditionError("The archives' sinks were asked for outside the pipeline of a stage");
   const YAML::Node document = context->configurator().config();
-  // A rink map on an archive is drawn by the archive's output on its own picture, and no output has been
-  // given the map yet: nothing the bin could put into its record makes the shared lines draw one.
-  const auto rink_map = hm::rink_map::ResolveSettings(document);
+  // The game's rink map, where the launch draws one on its archives: loaded once, here, and handed to every
+  // output with what the launch gives them (ArchiveRinkMap.h, unit 31b).
+  const auto rink_map = LoadArchiveRinkMap(document);
   if (!rink_map.ok())
     return rink_map.status();
-  if (rink_map->enabled)
-    return Unsupported("create_sink_bin", "the rink map on an archive (output.rink-map)");
   auto launch = ReadArchiveLaunch(document);
   if (!launch.ok())
     return launch.status();
+  launch->device.rink_map = *rink_map;
   // Program's picture as the cropper makes it, at the rate the pairs are counted at.
   const HmPlayCropperConfig& cropper = context->config.hmplaycropper_config;
   const NvDsSourceConfig& camera = context->config.multi_source_config[0];
@@ -73,7 +74,16 @@ absl::Status MakeArchiveSinksOfTheLaunch(guint count, NvDsSinkSubBinConfig* conf
   if (!node.ok())
     return node.status();
   launch->encoders = DeviceArchiveEncoders(*node);
-  return MakeLaunchArchiveSinks(count, configs, bin, index, *launch, TheArchiveRun());
+  // The AMD launcher's own bitrate key, where it decides an archive's bitrate: written into the sink before
+  // the archive's settings are made of it, or refused as the launcher's output refuses a number its encoder
+  // does not take (ArchiveBitrate.h, unit 31b).
+  if (const auto keyed = WriteLaunchersBitrates(count, configs, index, launch->encoders); !keyed.ok())
+    return keyed.status();
+  const absl::Status made = MakeLaunchArchiveSinks(count, configs, bin, index, *launch, TheArchiveRun());
+  // The map stays with the sinks' element, which installs its players as it goes up (unit 31b).
+  if (made.ok())
+    KeepArchiveRinkMap(bin->bin, *rink_map, launch->device.device, TheRinkMapInstall(bin));
+  return made;
 }
 } // namespace
 

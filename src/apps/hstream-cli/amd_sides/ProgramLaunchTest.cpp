@@ -42,13 +42,13 @@
 
 #include "hstream/src/libs/common/BaselineConfig.h"
 #include "hstream/src/libs/common/ConfigPath.h"
-#include "hstream/src/libs/program/ProgramArchiveConfig.h"
 #include "hstream/src/libs/program/ProgramLaunchConfig.h"
 #include "hstream/src/libs/program/ProgramOutputConfig.h"
 #include "hstream/src/libs/program/ProgramTrackerEdgeAngles.h"
 #include "hstream/src/libs/stitching/CanvasConstraintCheck.h"
 #include "hstream/src/libs/stitching/ConfigureStitchingCore.h"
 #include "hstream/src/libs/stitching/GameConfig.h"
+#include "src/apps/hstream-cli/amd_sides/ArchiveBitrate.h"
 #include "src/apps/hstream-cli/amd_sides/ProgramLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/ProgramSize.h"
 
@@ -604,16 +604,65 @@ int main(int argc, char** argv) {
   // What the launcher's shared graph plays and the one application has not been shown to play yet.
   const std::string yet = "what the one application does not play yet: ";
   for (const auto& [option, words] : std::vector<std::pair<std::string, std::string>>{
-           {"pipeline.primary-gie.interval=2", "AMD Program currently requires pipeline.primary-gie.interval=0"},
-           {"pipeline.ds-playtracker.private-properties.rink-camera-enable=1",
-            "AMD Program does not yet support rink framing; disable "
-            "pipeline.ds-playtracker.private-properties.rink-camera-enable"},
            {"plot.plot_moving_boxes=true",
             "AMD Program does not yet support diagnostic drawing: pipeline.hmplaycropper.plot-play-tracking"}}) {
     const auto said = said_of({option});
     Expect(said == yet + words, option + " is named as what the one application does not play yet: " + Said(said));
   }
   Expect(!said_of({"pipeline.primary-gie.interval=0"}), "an interval of nought is no interval");
+  {
+    // A detector that passes frames by is played (unit 31b): the launcher's admission bounds the interval, in
+    // its words.
+    const std::string admission = "what the AMD launcher's admission refuses: ";
+    const auto passed_by = said_of({"pipeline.primary-gie.interval=2"});
+    Expect(!passed_by, "a detector that passes two frames by is played: " + Said(passed_by));
+    const auto negative = said_of({"pipeline.primary-gie.interval=-1"});
+    Expect(
+        negative == admission + "pipeline.primary-gie.interval must not be negative",
+        "an interval below nought is the admission's to refuse: " + Said(negative));
+    const auto lost = said_of({"pipeline.primary-gie.interval=5", "runtime.amd.tracker.keep_lost_frames=5"});
+    Expect(
+        lost ==
+            admission +
+                "pipeline.primary-gie.interval=5 waits 6 frames for the next detection, which "
+                "runtime.amd.tracker.keep_lost_frames=5 does not let a track that missed one live",
+        "an interval of the tracker's budget is the admission's to refuse: " + Said(lost));
+    const auto within = said_of({"pipeline.primary-gie.interval=4", "runtime.amd.tracker.keep_lost_frames=5"});
+    Expect(!within, "an interval inside the tracker's budget is played: " + Said(within));
+    const auto tiled = said_of({"pipeline.primary-gie.interval=1", "pipeline.primary-gie.tiled-inference.enable=1"});
+    Expect(
+        tiled ==
+            admission +
+                "pipeline.primary-gie.tiled-inference.enable and a nonzero pipeline.primary-gie.interval cannot "
+                "both be set",
+        "an interval beside two-tile inference is the admission's to refuse: " + Said(tiled));
+  }
+  {
+    // A camera framed by the rink map is played (unit 31b), for a game that has its map; what the launcher's
+    // resolver refuses of the settings is refused in its words, and so is a game without a map
+    // (amd_rink_framing_launch_test holds each).
+    const std::string framing = "pipeline.ds-playtracker.private-properties.rink-camera-enable=1";
+    const std::string launchers = "a Program launch the AMD launcher refuses: ";
+    const auto unmapped = said_of({framing});
+    Expect(
+        unmapped ==
+            launchers +
+                "Rink-aware framing cannot start: Save a reviewed rink map before using rink-aware framing or the "
+                "mini-map. Open Rink map and goals to review and save the map, or turn off rink-aware framing.",
+        "a framed launch of a game without a rink map: " + Said(unmapped));
+    std::ofstream(settings.parent_path() / "rink-map.yaml") << "a map\n";
+    const auto framed = said_of({framing});
+    Expect(!framed, "a framed launch of a game that has its map is played: " + Said(framed));
+    const auto unadjusted = said_of(
+        {framing,
+         "pipeline.ds-playtracker.private-properties.rink-camera-anticipate=0",
+         "pipeline.ds-playtracker.private-properties.rink-camera-frame-goals=0",
+         "pipeline.ds-playtracker.private-properties.rink-camera-adaptive-zoom=0"});
+    Expect(
+        unadjusted == launchers + "Select a rink-framing adjustment or turn off rink-aware framing",
+        "framing with no adjustment: " + Said(unadjusted));
+    fs::remove(settings.parent_path() / "rink-map.yaml");
+  }
   {
     // A stitched output that is rotated, with its mask saved for that rotation: the launcher plays it on its
     // shared graph.
@@ -629,9 +678,9 @@ int main(int argc, char** argv) {
     Write(settings, saved);
   }
   {
-    // The archives of a launch the one application plays (unit 26): written, unless the launch asks for the
-    // rink map on them, which the launcher draws in each archive's output; settings of the map that do not
-    // resolve are the resolver's own refusal.
+    // The archives of a launch the one application plays (unit 26): written, with the rink map on them too
+    // (unit 31b), which each archive's output draws; settings of the map that do not resolve are the
+    // resolver's own refusal.
     const std::set<std::string> program{"ENCODE_FILE"}, copy{"ENCODE_PROGRAM_4K_FILE"};
     const std::set<std::string> four{
         "ENCODE_FILE", "ENCODE_PROGRAM_4K_FILE", "ENCODE_PROGRAM_MOBILE_FILE", "ENCODE_STITCHED_FILE"};
@@ -643,9 +692,7 @@ int main(int argc, char** argv) {
     Expect(!written_of({}, four), "the archives of a launch that is played are written: " + Said(written_of({}, four)));
     Expect(!written_of({"output.rink-map.enable=false"}, four), "and with the rink map named off");
     const auto mapped = written_of({"output.rink-map.enable=true"}, four);
-    Expect(
-        mapped == std::string("the rink map on an archive (output.rink-map)"),
-        "the rink map on an archive is named: " + Said(mapped));
+    Expect(!mapped, "the archives of a launch with the rink map on them are written: " + Said(mapped));
     const auto unsized = written_of({"output.rink-map.size=huge"}, four);
     Expect(
         unsized ==
@@ -654,144 +701,32 @@ int main(int argc, char** argv) {
                 "pool-frames (2..32)"),
         "a rink map that does not resolve is refused in the resolver's words: " + Said(unsized));
 
-    // The launcher's own bitrate, `runtime.amd.output.bitrate_kbps`: refused where the launcher would write
-    // an archive of the line at it, and nowhere else. The launcher reads the key for its Program archive and
-    // its 4K copy, where a layer names it and no bitrate of the archive's sink outranks it.
-    const std::string by_key = "an archive's bitrate by the AMD launcher's own key (runtime.amd.output.bitrate_kbps)";
+    // The launcher's own bitrate, `runtime.amd.output.bitrate_kbps` (unit 31b): a line that names it is
+    // written, and the number the launcher writes an archive at, where the key decides it, is kept for the
+    // sinks' side; what the launcher's resolver refuses of such a line is refused in its words.
+    // amd_archive_bitrate_test holds the key's rule against the launcher's resolver.
     const std::string key = "runtime.amd.output.bitrate_kbps=20000";
-    Expect(written_of({key}, copy) == by_key, "the 4K copy at the launcher's key: " + Said(written_of({key}, copy)));
-    Expect(written_of({key}, program) == by_key, "the Program archive at it: " + Said(written_of({key}, program)));
-    Expect(written_of({key}, four) == by_key, "and the four archives: " + Said(written_of({key}, four)));
-    const std::set<std::string> others{"ENCODE_PROGRAM_MOBILE_FILE", "ENCODE_STITCHED_FILE"};
+    const std::string copys_own = "pipeline.sink6.bitrate=30000000";
+    Expect(!written_of({key}, four), "the four archives at the launcher's key: " + Said(written_of({key}, four)));
     Expect(
-        !written_of({key}, others),
-        "the launcher reads the key for neither the mobile copy nor the stitched archive: " +
-            Said(written_of({key}, others)));
-    // A bitrate of the archive's own sink named at the key's layer outranks it: the launcher writes that one.
-    const std::string copys_own = "pipeline.sink6.bitrate=30000000", programs_own = "pipeline.sink2.bitrate=30000000";
+        amd::LaunchersBitratesKept().program == 20000u && amd::LaunchersBitratesKept().copy == 20000u,
+        "the key's number is kept for the Program archive and the 4K copy");
     Expect(
-        !written_of({key, copys_own}, copy),
-        "the 4K copy's own bitrate beside the key: " + Said(written_of({key, copys_own}, copy)));
-    Expect(!written_of({key, programs_own}, program), "the Program archive's own beside the key");
-    Expect(written_of({key, copys_own}, program) == by_key, "the copy's bitrate is not the Program archive's");
-    Expect(written_of({key, programs_own}, copy) == by_key, "nor the Program archive's the copy's");
-    Expect(written_of({key, copys_own, programs_own}, others) == std::nullopt, "and neither is asked of the others");
+        !written_of({key, copys_own}, copy) && !amd::LaunchersBitratesKept().copy,
+        "the copy's own bitrate beside the key is the copy's: nothing is kept for it");
     Expect(
-        written_of({key, "pipeline.sink6.bitrate=null"}, copy) == by_key, "a bitrate named as none outranks nothing");
-    // The canonical bitrate at the key's own layer does not outrank it, for either archive.
+        !written_of({}, four) && !amd::LaunchersBitratesKept().program && !amd::LaunchersBitratesKept().copy,
+        "a line that names no key keeps nothing");
+    const auto not_hevc = written_of({key, "pipeline.sink2.codec=1"}, program);
     Expect(
-        written_of({key, "video_out.bit_rate=25000000"}, program) == by_key,
-        "the canonical bitrate at the key's layer");
-    {
-      // The key in the game's own settings, below the launch's options. An option that names the sink's bitrate
-      // outranks it; the canonical bitrate outranks it for the Program archive and never for the copy; and with
-      // neither, the launcher writes at the key.
-      YAML::Node keyed = YAML::Clone(saved);
-      keyed["runtime"]["amd"]["output"]["bitrate_kbps"] = 20000;
-      Write(settings, keyed);
-      Expect(written_of({}, copy) == by_key, "the key in the game's settings, the copy: " + Said(written_of({}, copy)));
-      Expect(written_of({}, program) == by_key, "and the Program archive");
-      Expect(!written_of({}, others), "and not the others");
-      Expect(!written_of({copys_own}, copy), "an option's bitrate for the copy outranks the game's key");
-      Expect(!written_of({programs_own}, program), "and one for the Program archive");
-      const std::string canonical = "video_out.bit_rate=25000000";
-      Expect(
-          !written_of({canonical}, program),
-          "the canonical bitrate above the key is the Program archive's: " + Said(written_of({canonical}, program)));
-      Expect(written_of({canonical}, copy) == by_key, "and never the copy's");
-      // The other way round: the sink's bitrate in the game's settings and the key in an option above it.
-      YAML::Node sunk = YAML::Clone(saved);
-      sunk["pipeline"]["sink6"]["bitrate"] = 30000000;
-      Write(settings, sunk);
-      Expect(!written_of({}, copy), "a sink's bitrate in the game's settings and no key");
-      Expect(written_of({key}, copy) == by_key, "the key in an option above the game's bitrate for the sink");
-      Write(settings, saved);
-    }
-    {
-      // The launcher's own resolver, asked for the same lines: the start-up refuses a line for the key
-      // exactly where the launcher's archive is written at the key's number. The numbers all differ (the
-      // key's 21000 kbit/s here, a sink's own 30000, the canonical 25000, the structural file's 45000 for
-      // the copy, the baseline's 20000), so the launcher's number says which one it took.
-      const std::string numbered = "runtime.amd.output.bitrate_kbps=21000";
-      const std::string canonical = "video_out.bit_rate=25000000";
-      const auto as_the_launcher = [&](const std::vector<std::string>& options,
-                                       const std::string& why,
-                                       const fs::path& overlay = {}) {
-        const auto launch = amd::ResolveProgramLaunch(Launch("game", options, overlay));
-        Expect(launch.ok(), why + ": the launch resolves: " + launch.status().ToString());
-        if (!launch.ok())
-          return;
-        const auto output = hm::program::ResolveProgramOutputConfig(launch->configuration);
-        if (!output.ok()) {
-          // The launcher ends such a launch where it reads Program's output, before it resolves an archive,
-          // and the start-up's reading of Program's line refuses it there too: the archives are not asked.
-          const auto ended = amd::ProgramLaunchNotPlayed(*launch);
-          Expect(
-              ended.has_value(),
-              why + ": the launcher ends the launch at Program's output (" + std::string(output.status().message()) +
-                  "), and the start-up before the archives are asked: " + Said(ended));
-          return;
-        }
-        for (const char* sink : {"ENCODE_FILE", "ENCODE_PROGRAM_4K_FILE"}) {
-          const auto archives = hm::program::ResolveProgramArchives(
-              launch->configuration, {sink}, *output, root / "archives", std::nullopt);
-          const bool resolved = archives.ok() && archives->size() == 1;
-          const unsigned number = resolved ? archives->begin()->second.output.bitrate_kbps : 0;
-          const auto refused = amd::ProgramArchivesNotWritten(*launch, {sink});
-          Expect(
-              resolved && (refused == by_key || !refused) && (number == 21000) == (refused == by_key),
-              why + ", " + sink + ": the launcher writes at " +
-                  (resolved ? std::to_string(number) : "nothing (" + archives.status().ToString() + ")") +
-                  " and the start-up says: " + Said(refused));
-        }
-      };
-      as_the_launcher({}, "no option");
-      as_the_launcher({canonical}, "the canonical bitrate alone");
-      as_the_launcher({numbered}, "the key alone");
-      as_the_launcher({numbered, copys_own}, "the copy's own bitrate beside the key");
-      as_the_launcher({numbered, programs_own}, "the Program archive's own beside the key");
-      as_the_launcher({numbered, copys_own, programs_own}, "both sinks' own beside the key");
-      as_the_launcher({numbered, canonical}, "the canonical bitrate beside the key");
-      as_the_launcher({numbered, canonical, copys_own}, "the canonical bitrate and the copy's own beside the key");
-      as_the_launcher({numbered, "pipeline.sink6.bitrate=null"}, "the copy's bitrate named as none beside the key");
-      as_the_launcher({numbered, "pipeline.sink6.bitrate=~"}, "the copy's bitrate named as a tilde beside the key");
-      as_the_launcher({numbered, "video_out.bit_rate=null"}, "the canonical bitrate named as none beside the key");
-      // The key in the game's own settings, below the launch's options, and nothing a file can hold of none.
-      YAML::Node keyed = YAML::Clone(saved);
-      keyed["runtime"]["amd"]["output"]["bitrate_kbps"] = 21000;
-      Write(settings, keyed);
-      as_the_launcher({}, "the key in the game's settings");
-      as_the_launcher({copys_own}, "the copy's own bitrate above the game's key");
-      as_the_launcher({programs_own}, "the Program archive's own above the game's key");
-      as_the_launcher({canonical}, "the canonical bitrate above the game's key");
-      as_the_launcher({"video_out.bit_rate=null"}, "the canonical bitrate named as none above the game's key");
-      keyed["pipeline"]["sink6"]["bitrate"] = YAML::Node(YAML::NodeType::Null);
-      keyed["pipeline"]["sink2"]["bitrate"] = "~";
-      Write(settings, keyed);
-      as_the_launcher({}, "the key and both sinks' bitrates as none, in the game's settings");
-      keyed["pipeline"]["sink6"]["bitrate"] = 30000000;
-      keyed["pipeline"]["sink2"]["bitrate"] = 30000000;
-      keyed["video_out"]["bit_rate"] = 25000000;
-      Write(settings, keyed);
-      as_the_launcher({}, "the key, both sinks' bitrates and the canonical one, in the game's settings");
-      as_the_launcher({numbered}, "and the key again in an option above them");
-      keyed["video_out"]["bit_rate"] = YAML::Node(YAML::NodeType::Null);
-      Write(settings, keyed);
-      as_the_launcher({canonical}, "the canonical bitrate above the game's key and its sinks' bitrates");
-      // The canonical bitrate named as none by an overlay, above the game's key and at the layer of each
-      // sink's own bitrate: it outranks the key and not the sink, so it is not the Program archive's.
-      YAML::Node below = YAML::Clone(saved);
-      below["runtime"]["amd"]["output"]["bitrate_kbps"] = 21000;
-      Write(settings, below);
-      const fs::path above = root / "above.yaml";
-      Write(
-          above,
-          YAML::Load("video_out: {bit_rate: ~}\npipeline: {sink2: {bitrate: 30000000}, sink6: {bitrate: 30000000}}\n"));
-      as_the_launcher({}, "the canonical bitrate as none and both sinks' own, by an overlay above the key", above);
-      Write(above, YAML::Load("video_out: {bit_rate: 25000000}\npipeline: {sink6: {bitrate: ~}}\n"));
-      as_the_launcher({}, "the canonical bitrate and the copy's as none, by an overlay above the key", above);
-      Write(settings, saved);
-    }
+        not_hevc ==
+            std::string(
+                "a Program launch the AMD launcher refuses: AMD archives require a nonnegative sink ID and "
+                "hardware HEVC"),
+        "what the launcher's resolver refuses of a line that names the key: " + Said(not_hevc));
+    Expect(
+        !written_of({"pipeline.sink2.codec=1"}, program),
+        "the same archive without the key is the application's to write: the launcher is not asked");
     // A section named like a sink that names no type, and a key named like one that is no map, are no
     // archive's sink: the line is read past them, for the bitrate and for the container and the profile.
     Expect(

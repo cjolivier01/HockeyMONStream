@@ -461,42 +461,49 @@ void TheSteps(const fs::path& games) {
     Expect(read.ok() && *read, std::string("a flag that is ") + on + " is on");
   }
 
-  // The detector reads every frame: an interval that is not 0, the section's or the inference file's own, is
-  // refused by name, and before anything is compiled.
+  // The detector's interval is its section's (DetectorInterval.h, unit 31b): where the section names one it
+  // stands in the file's place and nothing is refused of it here; an interval that only the inference file
+  // names, and is not 0, is refused by name, and before anything is compiled.
   if (detector.ok() && *detector) {
     amd::DetectorRequest every = **detector;
     const std::string file = fs::canonical(inference).string();
-    const auto passes_by = [&](const std::string& where, int frames) {
-      return "The AMD application does not yet support a detector that passes frames by (" + where + " is " +
-          std::to_string(frames) + ") (hm::application::PrepareModels)";
+    const auto files_own = [&](int frames) {
+      return "The AMD application does not yet support an interval that only the detector's inference file names "
+             "(interval of " +
+          file + " is " + std::to_string(frames) + ") (hm::application::PrepareModels)";
     };
-    Expect(models::ReadsEveryFrame(every).ok(), "an inference file that names no interval reads every frame");
+    Expect(models::IntervalIsTheSections(every).ok(), "an inference file that names no interval names none of its own");
     std::ofstream(inference) << "property:\n  gie-unique-id: 1\n  interval: 0\n";
-    Expect(models::ReadsEveryFrame(every).ok(), "and so does one whose interval is 0");
+    Expect(models::IntervalIsTheSections(every).ok(), "nor does one whose interval is 0");
     std::ofstream(inference) << "property:\n  gie-unique-id: 1\n  interval:\n";
-    Expect(models::ReadsEveryFrame(every).ok(), "one whose interval holds nothing is read as one that names none");
+    Expect(
+        models::IntervalIsTheSections(every).ok(), "one whose interval holds nothing is read as one that names none");
     std::ofstream(inference) << "property:\n  gie-unique-id: 1\n  interval: 2\n";
-    status = models::ReadsEveryFrame(every);
+    status = models::IntervalIsTheSections(every);
     Expect(
-        absl::IsUnimplemented(status) && status.message() == passes_by("interval of " + file, 2),
-        "the inference file's own interval is refused by the file: " + status.ToString());
+        absl::IsUnimplemented(status) && status.message() == files_own(2),
+        "an interval that only the inference file names is refused by the file: " + status.ToString());
     every.interval = 0;
-    Expect(models::ReadsEveryFrame(every).ok(), "the section's 0 stands in the file's place");
+    Expect(models::IntervalIsTheSections(every).ok(), "the section's 0 stands in the file's place");
     every.interval = 3;
-    status = models::ReadsEveryFrame(every);
     Expect(
-        absl::IsUnimplemented(status) && status.message() == passes_by("pipeline.primary-gie.interval", 3),
-        "the section's interval is refused by its key: " + status.ToString());
+        models::IntervalIsTheSections(every).ok(),
+        "the section's interval stands in the file's place, and is the launch's to name");
+    const auto made_from = amd::ReadDetectorInference(every);
+    Expect(
+        made_from.ok() && (*made_from)["property"]["interval"].as<int>() == 3,
+        "the detector is made from the file with the section's interval in the file's own place");
     every.interval.reset();
     std::ofstream(inference) << "property:\n  gie-unique-id: 1\n  interval: soon\n";
-    status = models::ReadsEveryFrame(every);
+    status = models::IntervalIsTheSections(every);
     Expect(
         absl::IsInvalidArgument(status) &&
             status.message() == "The detector's inference file " + file + ": interval is not a whole number",
         "an interval that is no number: " + status.ToString());
     std::ofstream(inference) << "not: [a, map";
     Expect(
-        !models::ReadsEveryFrame(every).ok(), "an inference file that does not read is not one that reads every frame");
+        !models::IntervalIsTheSections(every).ok(),
+        "an inference file that does not read names no interval the step can take");
     std::ofstream(inference) << "property:\n  gie-unique-id: 1\n";
   }
 
@@ -606,26 +613,24 @@ void TheDetectorAndProgramsSize(
       request.ok() && amd::TakeDetector(*request) == nullptr && detector["config-file"].Scalar() == "detector.yaml" &&
           detector["workspace-size"].IsDefined(),
       "nothing is kept for it, and its section is as it was");
-  // A detector that passes frames by is refused before MIOpen's cache is looked at, which this launch's
-  // MIOpen could not keep, and before anything is compiled: by the section's interval, and by the
-  // inference file's own.
+  // A detector whose section names an interval is prepared like any other (unit 31b): the preparation goes on
+  // to MIOpen's cache, which this launch's MIOpen could not keep. An interval that only the inference file
+  // names is refused before the cache is looked at, and before anything is compiled.
   detector["interval"] = 2;
   status = prepare(pipeline, games, preparation);
   Expect(
-      absl::IsUnimplemented(status) &&
-          status.message() ==
-              "The AMD application does not yet support a detector that passes frames by "
-              "(pipeline.primary-gie.interval is 2) (hm::application::PrepareModels)",
-      "the preparation refuses the section's interval first: " + status.ToString());
+      absl::IsFailedPrecondition(status) && status.message().find("MIOpen cannot keep its kernel cache in ") == 0,
+      "the preparation takes the section's interval and goes on to MIOpen's cache: " + status.ToString());
   detector.remove("interval");
   std::ofstream(inference) << "property:\n  gie-unique-id: 1\n  interval: 3\n";
   status = prepare(pipeline, games, preparation);
   Expect(
       absl::IsUnimplemented(status) &&
           status.message() ==
-              "The AMD application does not yet support a detector that passes frames by (interval of " +
+              "The AMD application does not yet support an interval that only the detector's inference file names "
+              "(interval of " +
                   fs::canonical(inference).string() + " is 3) (hm::application::PrepareModels)",
-      "and the inference file's own: " + status.ToString());
+      "an interval that only the inference file names is refused first: " + status.ToString());
   std::ofstream(inference) << "property:\n  gie-unique-id: 1\n";
   // A detector that is off needs no MIOpen: the launch runs no model.
   detector["enable"] = 0;
@@ -1199,9 +1204,10 @@ std::string Said(const std::function<void()>& call) {
 
 // The archives' sinks of a stage (unit 26). create_sink_bin makes an instance's archives from the context
 // its bin belongs to, and reads that context's document before it asks the device anything: the rink
-// map's settings, then the launch's own. Held here: that a bin of a stage's pipeline finds its context,
-// and each thing the document refuses, in its words. Every case ends at such a refusal, so the device's
-// render node is never looked for; what follows a document that reads is a launch's, on a device.
+// map's settings and, where the map is on, the game's map (unit 31b), then the launch's own. Held here: that
+// a bin of a stage's pipeline finds its context, and each thing the document refuses, in its words. Every
+// case ends at such a refusal, so the device's render node is never looked for; what follows a document
+// that reads is a launch's, on a device.
 void TheArchivesOfAStage(const fs::path& games) {
   Application application;
   const auto preview = application.MakePreview();
@@ -1221,15 +1227,12 @@ void TheArchivesOfAStage(const fs::path& games) {
   };
   const std::string not_made = "The sinks' bin could not be made: ";
   const YAML::Node shipped = YAML::Clone(document["output"]["rink-map"]);
-  // The rink map on an archive, by name. A bin outside every stage is refused in other words
-  // (amd_playing_sides_test): these are the words of a context that was found and read.
-  document["output"]["rink-map"]["enable"] = true;
-  refused(
-      "The AMD application does not yet support the rink map on an archive (output.rink-map) (create_sink_bin)\n",
-      "the rink map on an archive of a stage");
-  // Settings of the map that do not resolve: the resolver's words, with the map on and off.
+  // Settings of the map that do not resolve: the resolver's words, with the map on and off. A bin outside
+  // every stage is refused in other words (amd_playing_sides_test): these are the words of a context that
+  // was found and read.
   const std::string unresolved =
       not_made + "Invalid output.rink-map size, position or pool-frames (2..32) (create_sink_bin)\n";
+  document["output"]["rink-map"]["enable"] = true;
   document["output"]["rink-map"]["size"] = "huge";
   refused(unresolved, "a rink map that does not resolve");
   document["output"]["rink-map"]["enable"] = false;
@@ -1241,9 +1244,34 @@ void TheArchivesOfAStage(const fs::path& games) {
   document["runtime"]["amd"]["output"]["keyframe_interval"] = "often";
   const auto unread = hm::application::amd::ReadArchiveLaunch(document);
   Expect(!unread.ok(), "a keyframe interval that is no number does not read");
+  const std::string unread_words = not_made + std::string(unread.status().message()) + " (create_sink_bin)\n";
+  refused(unread_words, "an archive of a launch whose settings do not read");
+  // The rink map on an archive (unit 31b). The map is loaded when the sinks are made, before the launch's own
+  // settings are read, and a map that cannot be loaded is one line and no refusal: the launch goes on without
+  // it. With the settings that do not read still in place, each case ends at their reader's refusal, behind
+  // the map's line. This context's document names no game for the map; then it names the context's own
+  // game, which has no saved map, and the line carries the load's reason.
+  const YAML::Node pipeline = YAML::Clone(document["pipeline"]);
+  const std::string record = "HSTREAM_OUTPUT_RINK_MAP status=unavailable message=";
+  document["output"]["rink-map"]["enable"] = true;
   refused(
-      not_made + std::string(unread.status().message()) + " (create_sink_bin)\n",
-      "an archive of a launch whose settings do not read");
+      record + "The launch's settings name no game directory for its rink map\n" + unread_words,
+      "the rink map on an archive of a stage whose document names no game");
+  document["pipeline"]["ds-playtracker"]["private-properties"]["rink-camera-game-directory"] =
+      (games / "archives").string();
+  {
+    gboolean made = TRUE;
+    const std::string said = Said([&] { made = create_sink_bin(1, &sink, place, 0); });
+    Expect(!made && !place->bin, "the rink map of a game that has none: no bin, by the settings that do not read");
+    const size_t line = said.find('\n');
+    Expect(
+        said.rfind(record, 0) == 0 && line != std::string::npos && line > record.size() &&
+            said.substr(line + 1) == unread_words,
+        "the rink map of a game that has none is said in one line with the load's reason, and the launch goes on: " +
+            said);
+  }
+  document["output"]["rink-map"] = YAML::Clone(shipped);
+  document["pipeline"] = pipeline;
   document["runtime"]["amd"] = YAML::Clone(amd);
   const auto read = hm::application::amd::ReadArchiveLaunch(document);
   Expect(read.ok(), "the launch's settings as shipped read: " + read.status().ToString());

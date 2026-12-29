@@ -16,6 +16,7 @@
 #include "hstream/src/libs/program/VaProgramBridge.h"
 #include "hstream/src/libs/program/VaSinkConversion.h"
 #include "hstream/src/libs/program/VaStitchedArchiveBranch.h"
+#include "src/apps/hstream-cli/amd_sides/ArchiveRinkMap.h"
 
 namespace hm::application::amd {
 namespace {
@@ -264,8 +265,10 @@ absl::StatusOr<std::unique_ptr<ArchiveOutput>> OpenProgramArchive(
   if (!filter.ok())
     return Of(name, filter.status());
   auto output = std::make_unique<Output>(settings, std::move(file), device.operation_timeout);
+  // The launch's rink map, where it has one: the output draws it on its own picture (unit 31b).
+  const auto rink_map = RinkMapOfAnOutput(device.rink_map);
   auto bridge = program::VaProgramBridge::Create(
-      handoff, described->sink, *filter, std::move(described->audio), output->Counting(std::move(taken)), std::nullopt);
+      handoff, described->sink, *filter, std::move(described->audio), output->Counting(std::move(taken)), rink_map);
   if (!bridge.ok())
     return Of(name, bridge.status());
   output->Take(std::move(*bridge));
@@ -299,6 +302,9 @@ absl::StatusOr<std::unique_ptr<ArchiveOutput>> OpenStitchedArchive(
   if (!described.ok())
     return Of(name, described.status());
   auto output = std::make_unique<Output>(settings, std::move(file), device.operation_timeout);
+  // The launch's rink map, as for a Program archive: the panorama's has no players, it is taken before
+  // they are tracked (unit 31b).
+  const auto rink_map = RinkMapOfAnOutput(device.rink_map);
   auto branch = program::VaStitchedArchiveBranch::Create(
       described->sink,
       std::move(described->audio),
@@ -306,7 +312,7 @@ absl::StatusOr<std::unique_ptr<ArchiveOutput>> OpenStitchedArchive(
       pending_events,
       settings.interpolation,
       output->Counting(std::move(taken)),
-      std::nullopt);
+      rink_map);
   if (!branch.ok())
     return Of(name, branch.status());
   output->Take(std::move(*branch));
