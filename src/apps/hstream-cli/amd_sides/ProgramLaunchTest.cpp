@@ -961,6 +961,17 @@ int main(int argc, char** argv) {
         !shown_of({"pipeline.sink9.enable=0", "pipeline.sink9.sync=0", "pipeline.sinks=1", "pipeline.source0.sync=0"}),
         "a section without a type, a key that is no map and a source's section are no render sink's");
     {
+      // A section that is no sink is none, whatever type it names; and a sink whose type is no number's place
+      // is no render sink.
+      const std::vector<std::string> screen{
+          "pipeline.screen.type=2", "pipeline.screen.sync=0", "pipeline.screen.width=640"};
+      Expect(
+          !shown_of(screen),
+          "a section that is no sink is no render sink, whatever its type: " + Said(shown_of(screen)));
+      const std::vector<std::string> placed{"pipeline.sink9.type.of=2", "pipeline.sink9.sync=0"};
+      Expect(!shown_of(placed), "a sink whose type is a map is no render sink: " + Said(shown_of(placed)));
+    }
+    {
       // In the game's own settings, which are a layer above the baseline too.
       YAML::Node sized = YAML::Clone(saved);
       sized["pipeline"]["sink1"]["sync"] = 0;

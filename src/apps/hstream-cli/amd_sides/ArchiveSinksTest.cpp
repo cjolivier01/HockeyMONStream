@@ -1437,6 +1437,23 @@ void TestAPreview() {
           Until([&] { return graph.Errors().size() == 1; }) && graph.Errors()[0] == "sink_bin: " + words,
           "the bin says whose: " + (graph.Errors().empty() ? std::string("none") : graph.Errors()[0]));
     }
+    // Both refuse: the first that was asked, in the order of the places, is the one named.
+    Graph both({kPreview, kProgram});
+    if (!both.made.ok() || !both.Play())
+      return;
+    both.Push(both.program, 0);
+    Expect(Until([&] { return both.asked->Pairs() == 1; }), "a pair is out");
+    both.At(kPreview).Set([&] { both.At(kPreview).resume_answer = absl::InternalError("its clock is gone"); });
+    both.At(kProgram).Set([&] { both.At(kProgram).resume_answer = absl::InternalError("its encoder is gone"); });
+    Expect(PauseArchiveSinks(both.bin->bin, true).ok(), "the pause");
+    const absl::StatusOr<bool> resumed = PauseArchiveSinks(both.bin->bin, false);
+    Expect(
+        absl::IsInternal(resumed.status()) && resumed.status().message() == "its clock is gone",
+        "two outputs that cannot be resumed: the first one's status: " + resumed.status().ToString());
+    Expect(
+        Until([&] { return both.Errors().size() == 1; }) &&
+            both.Errors()[0] == "sink_bin: Program's preview could not be resumed: its clock is gone",
+        "and its name: " + (both.Errors().empty() ? std::string("none") : both.Errors()[0]));
   }
 }
 
@@ -1618,6 +1635,10 @@ void TestAnOutputThatCannotBeOpened() {
     graph.Push(graph.program, kFrame);
     g_usleep(100000);
     Expect(graph.asked->Opened() == 2 && graph.Errors().size() == 1, "later pictures open nothing and say nothing");
+    // The opening that failed is over: a pause of the process does not wait for it.
+    const absl::StatusOr<bool> paused = PauseArchiveSinks(graph.bin->bin, true);
+    Expect(paused.ok(), "a pause behind an output that could not be opened is answered: " + paused.status().ToString());
+    Expect(PauseArchiveSinks(graph.bin->bin, false).ok(), "and so is the resume");
     Expect(
         graph.At(kProgram).Get<bool>([&] { return graph.At(kProgram).cancels == 0; }),
         "the output that had opened is not given up before the pipeline stops");

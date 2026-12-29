@@ -2500,6 +2500,20 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
       setenv("GST_GL_WINDOW", "wayland", 1);
       draws(preview("RENDER"), "egl surfaceless gles2", "a preview into no window, whatever window system was named");
       unprepared();
+      setenv("HSTREAM_AMD_PREVIEW_OFFSCREEN", "1", 1);
+      setenv("GST_GL_WINDOW", "wayland", 1);
+      draws(
+          preview("RENDER", {windows, "--ui-preview-active=program"}),
+          "egl surfaceless gles2",
+          "a preview into no window with the desktop's windows named, whatever window system was named");
+      unprepared();
+      setenv("HSTREAM_AMD_PREVIEW_OFFSCREEN", "1", 1);
+      setenv("GST_GL_WINDOW", "wayland", 1);
+      draws(
+          preview("RENDER", {"--render-window-id=5"}),
+          "egl surfaceless gles2",
+          "a preview into no window with a window of the launch's named, whatever window system was named");
+      unprepared();
       setenv("HSTREAM_AMD_PREVIEW_OFFSCREEN", "0", 1);
       draws(
           preview("RENDER", {"--render-window-id=5"}),
@@ -3017,6 +3031,16 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
         program,
         not_yet + "a scoreboard drawn at saved corners (rink.scoreboard.perspective_polygon)",
         "and Program into the sink that discards, of the same game, is refused for it");
+    // With a preview beside the archives the saved corners are refused as on a line without an archive: no
+    // launch has played them under a preview.
+    refused_for(
+        {"p",
+         "-g",
+         "saved",
+         "--enable-sources=URI-MULTIPLE",
+         "--enable-sinks=ENCODE_FILE,ENCODE_PROGRAM_4K_FILE,RENDER"},
+        not_yet + "a scoreboard drawn at saved corners (rink.scoreboard.perspective_polygon)",
+        "and the archives' line with a preview beside the archives is refused for it");
     masked("");
     std::vector<std::string> filmed = archived;
     filmed.push_back("--options=rink.scoreboard.camera.enabled=true");
