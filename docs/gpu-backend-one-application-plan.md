@@ -387,12 +387,12 @@ hand.
 - **Unit 25b** ([the launcher's settings in model
   preparation](#unit-25b-the-launchers-settings-in-model-preparation)) is
   built. On AMD `hstream-cli-one` asks the model cache as the launcher does,
-  and once a launch: the two programs name one compiled detector by one key
-  (the reference minute is the launcher's to the bit with no entry copied),
-  and it is kept for a pipeline that is made again. Its stitcher has the
-  launcher's output buffers where no layer names them. `PrepareModels`
-  (`ModelPreparation.h`; the side is `amd_sides/Models.cpp` over
-  `PreparedDetector.*` and `LauncherStitcher.*`) does both. No cut, no seam.
+  once a pass that prepares a detector (one a launch today): the two programs
+  name one compiled detector by one key (the reference minute is the launcher's
+  to the bit, no entry copied), and it is kept for a pipeline that is made
+  again. Its stitcher has the launcher's output buffers where no layer names
+  them. `PrepareModels` (`ModelPreparation.h`; the side is `amd_sides/Models.cpp`
+  over `PreparedDetector.*`, `LauncherStitcher.*`) does both. No cut, no seam.
 
 - **Unit 25c** ([the converter's pass-through,
   completed](#unit-25c-the-converters-pass-through-completed)) is built. The HIP
@@ -21154,10 +21154,9 @@ application takes the AMD launcher's place and is held to the launcher's own
 numbers on both Radeons: no slower, and no more memory. Units 24 to 26 found
 things by which it differed from the launcher for no reason of its own, each
 a setting or an order of the launcher's that the application's shared
-configurator does not have. Each was shown again from launches of master
-(`e95621ebe`) before anything was written: one second of the reference game
-from second 60 with the FP16 detector named, by both programs, on both
-Radeons.
+configurator does not have. Launches of master (`e95621ebe`) show each: one
+second of the reference game from second 60 with the FP16 detector named, by
+both programs, on both Radeons.
 
 *The compiled detector.* The model cache names a compiled detector by the
 hash of a text that holds, among the rest, every SDK library that is loaded
@@ -21195,8 +21194,10 @@ launch.
 
 *The stitcher's output buffers and its workspace.* The application's
 configurator resolves `runtime.gpu_memory_profile` for the launch's device,
-as on NVIDIA. The launcher has no such profile. As each stitcher is given
-them, read at the element's property setter:
+as on NVIDIA: the low profile on a card of at most 8 GiB, and on any card
+where a launch chooses it (`runtime.gpu_memory_profile=low`, the desktop's
+Low-memory choice). The launcher has no such profile. As each stitcher is
+given them, read at the element's property setter:
 
 | | Radeon RX 9060 XT, 8,144 MiB | Radeon 780M, 14,670 MiB |
 | --- | --- | --- |
@@ -21230,8 +21231,13 @@ preparation: its plugin is loaded at its cameras, as before. A launch that
 model preparation refuses by what its document says is refused before the
 call.
 
-*And once a launch: the prepared detector is kept for a pipeline that is
-made again.* The slot of `PreparedDetector.h` keeps the detector while its
+*And once a pass, which is once a launch today: the prepared detector is
+kept for a pipeline that is made again.* Model preparation is asked once in
+each pass of a stage (`configureInstances`, in the loop of
+`PipelineApplication::run`), and a pass that prepares a detector asks the
+cache once. Every launch the one application plays today has one such pass,
+so the cache is asked once a launch, as the launcher asks it. The slot of
+`PreparedDetector.h` keeps the detector while its
 bin has it, by a reference of its own beside the bin's. When the pipeline is
 destroyed the detector is free, in no bin and in NULL, and the builder of
 the next pipeline's bin is given the same element (`ShareDetector`, through
@@ -21258,6 +21264,40 @@ has housed it (`DetectorHoused`): the slot is asked from the main thread and
 from the worker that builds a pipeline again. A detector that is still kept
 when the process ends is left as it is.
 
+Two things of the slot are read from the code, and no test or launch shows
+either.
+
+*Whether the kept detector is free* (read from the code). The slot reads the
+element's parent, its state and its pending state under the element's object
+lock. A bin's removal of a child clears the child's parent under that lock
+and unlinks the child's pads only later in the same call
+(`gst_bin_remove_func` in GStreamer's `gstbin.c`, the same lines in 1.24.2
+and 1.28.2), so the slot could call the detector free for one thread while
+another is still inside that removal. No two threads of the application meet
+there: a pipeline is taken down and the next one built in two places of
+`PipelineApp.cpp`, each on one thread at a time. The stage's loop in
+`PipelineApplication::run` builds a pass's pipelines (`createPipelines`) and
+destroys them by the stage's cleanup (`destroy_pipeline`, which
+`createMainLoop` arms) before the next pass is configured, on the main
+thread. `recreate_pipeline_impl` destroys and then creates in one body: on
+the main thread for a calibration's restart and the sample's periodic remake
+(`recreate_pipeline_thread_func`), and on the worker of a seek that makes the
+whole pipeline again (`runtime_seek_recreation_worker`). While that worker
+runs the main thread makes and destroys no pipeline: a remake is put off and
+a second seek refused while a seek is pending, and a stage's end joins the
+worker before its cleanup destroys. `destroy_pipeline` (`deepstream_app.cpp`)
+sets the pipeline to NULL and lets go of its reference, the last one by that
+function's own comment, so the bins' removals are over when it returns.
+`SampleFeatureHooks.h` says the same of its hooks: one pipeline is made or
+destroyed at a time.
+
+*A builder's word that it is done* (read from the code). `DetectorHoused`
+compares the pointer it is given with the slot's and does not look through
+it: a builder that gave up may have let its own element go by then. The
+comparison can then match the slot only where a newly kept element was given
+that address meanwhile and another builder is housing it; that builder's
+claim is dropped before it has housed the element.
+
 *The stitcher has the launcher's output buffers.* Which layer names what is
 the start-up's to read: the resolved document that model preparation is
 handed has no layers, and in it a count the profile lowered is not told from
@@ -21270,7 +21310,30 @@ launch (`ReadLauncherStitcher`, `KeepLauncherStitcher` of
 application parses it, where the stitcher is on. The count is the launcher's
 where the section holds another, or none: a count a layer names is the
 launcher's count too, so it stands, and the profile's one is replaced by the
-structural file's two.
+structural file's two. The step does not look at the profile: a low profile
+that a launch chose loses its one output buffer for the launcher's two, on
+any card, as the automatic one does on a card of at most 8 GiB
+(`amd_launcher_stitcher_test` holds the reading for
+`runtime.gpu_memory_profile=low`: the launcher's two).
+
+*A count that is no count* (read from the code; no launch shows it). Where a
+layer writes `pipeline.hmstitcher.num-output-buffers` as something that
+yaml-cpp's `as<unsigned>` refuses, a word or a list, the two programs answer
+differently. The layer can be the account's settings, the game's, or a
+line's option or overlay: the key is one a playback line may name
+(`kOpenPlaybackSettings`). The launcher's shared graph ends the launch where
+it sets its stitcher's properties: `ConfigurePlaybackStitcher`
+(`program/StreamingProgram.cpp`) reads the count by `as<guint>`, which
+throws, and `RunStreamingProgram` returns the exception's words. Its default
+runner has no pool and does not read the key. In the one application the
+start-up's reading fails, and a reading that fails keeps nothing and says
+nothing (`KeepLauncherStitcher`, at the end of `ResolveProgramLaunch`); the
+launch goes on. The step then writes nothing: no count, and no workspace
+either where the same launch chose one by
+`runtime.amd.compact_stitch_workspace`. The section goes to the
+application's own parser as the configurator left it, and the parser says
+`Error setting value for key 'num_output_buffers'` on stderr and sets no
+count (`set_config_from_yaml`, `common/ConfigYaml.cpp`).
 
 *The workspace is a launch's own choice.* It was first taken from the
 launcher's key, as the row has it. The 780M's reading took that back
@@ -21282,21 +21345,29 @@ stitcher's own property where a layer above the baseline names it
 `compact_workspace`); else the launcher's key where a layer above the
 baseline names it, an account's, a game's or a line's choice, which the
 launcher follows too; else what the configurator resolved by the memory
-profile, untouched. On a card of at most 8 GiB that is the compact
-workspace, the launcher's answer there too; on a larger one it is none, as
-before this unit.
+profile, untouched. Under the low profile that is the compact workspace,
+the launcher's answer too; under the standard one it is none, as before this
+unit.
 
-The step says what it took in place of what, one line for each on stderr,
-and nothing where the section already says it:
+The step says what it took in place of what, one line for each, and nothing
+where the section already says it. Each is a plain line on stderr that
+carries no record's prefix, and every model preparation that changes the
+section says them: once a preparation, not once a process.
 
 ```text
 The AMD application gives its stitcher 2 output buffers, as the AMD launcher does (pipeline.hmstitcher.num-output-buffers), in place of the configurator's 1 (GPU memory profile: low)
 The AMD application gives its stitcher no compact workspace, as the launch's runtime.amd.compact_stitch_workspace says, in place of the configurator's compact workspace (GPU memory profile: low)
 ```
 
-The first is what a launch on the RX 9060 XT says, a stitched playback as
-well as Program; a launch on the 780M says neither. The second is said where
-a layer switches the key off on a card of at most 8 GiB. The program built
+The first is said under the low profile, where the configurator's count is
+one: a launch on the RX 9060 XT says it, a stitched playback as well as
+Program, and the same launch on the 780M says nothing, so one launch prints
+a line on one card and not on another. The second is said where a layer
+switches the key off under the low profile. Where a layer switches the key
+on under the standard profile the step says the like: `The AMD application
+gives its stitcher the compact workspace, as the launch's
+runtime.amd.compact_stitch_workspace says, in place of the configurator's
+none (GPU memory profile: standard)`. The program built
 to capture the configurator's document passes no such reading and keeps
 none, so its documents, and the table of the two backends' differences
 (`scripts/configurator_backend_differences.yaml`), are as they were.
@@ -21321,7 +21392,8 @@ second where the application as it is, in turn with it, read 33.057, 32.077
 and 31.605: the medians are 32.088 and 32.077, the three pairs go both ways
 (3.0% under, 0.8% and 1.5% above), and the card's peak was 5,509 MiB in each
 run with three and 5,327 MiB in each with one. Those are three runs each in
-turn and no quiet reading. So the pool stays one buffer, and it does not
+turn, not counted; each rate is over 18.2 to 19.1 s of the run's twenty.
+So the pool stays one buffer, and it does not
 account for what the application reads under the launcher's default runner
 by that command (the measure below). Its
 extra buffers on the Radeon 780M are the element's own
@@ -21329,7 +21401,9 @@ four where the launcher gives none, and that costs nothing: with
 `--options=pipeline.hmplaycropper.properties.output-pool-extra-buffers=0` on
 its line Program into the 4K copy read 5.211, 5.202 and 5.198 frames a
 second there, and without it 5.163, 5.211 and 5.202, and the card's two
-counters together stood at 6,296 MiB and peaked at 6,322 MiB in both. The
+counters together stood at 6,296 MiB and peaked at 6,322 MiB in both. That
+is the application before the unit, whose stitcher and cropper on that card
+are what the unit leaves; each rate is over 19.5 to 19.8 s of the twenty. The
 pool takes its `num-output-buffers` when it starts and makes an extra buffer
 only when all of them are out (`algorithm-base/hmcustomlib_base.hpp`), and
 none was.
@@ -21427,8 +21501,8 @@ built at the master this unit holds (below).
 
 **The rate and the memory.** *On the RX 9060 XT.* Program by the one
 application as this unit leaves it against the launcher, twenty seconds from
-second 60 by `scripts/reference_run.py`, the two programs in turn, each row
-a quiet reading: nothing else of this work ran on the host meanwhile. A peak
+second 60 by `scripts/reference_run.py`, the two programs in turn, every
+run counted. A peak
 is the card's memory above its reading before the run, by the one counter
 that card's memory is in:
 
@@ -21441,7 +21515,38 @@ that card's memory is in:
 | The FP16 detector named, into the 4K copy, three pairs in turn: frames a second | 33.899, 33.902, 33.867 | 33.316, 33.317, 33.305 | of the rate, nothing: the medians are 33.899 and 33.316 |
 | Its peak | 5,204, 5,204, 5,183 MiB | 5,327, 5,303, 5,327 MiB | "peak GPU memory 5327 MiB is more than 2.00% above the base's 5204 MiB" |
 
-Beside it, the same pairs before the unit, as [unit
+The tool takes a rate between a run's first and last progress record, so the
+two programs' rates are over different spans of the run's twenty seconds.
+The launcher prints a record a frame: its rate is over 19.974 s in every
+run, from the record of its first frame, 0.026 s in, to that of its last.
+The one application prints a record from a timer, about every five seconds,
+with the frames that are complete by then, so its rate is over less:
+
+| | The one application's records a run | Its first and its last, in the run's seconds | The span its rate is over |
+| --- | --- | --- | --- |
+| The record's own command | 41 and 40 | 0.2; 19.9 and 19.8 | 19.736 and 19.603 s |
+| The FP16 detector, into `FAKE` | 7 | 1.3 to 1.4; 19.9 to 20.0 | 18.552, 18.552 and 18.585 s |
+| The FP16 detector, into the 4K copy | 7 | 0.9 to 1.2; 17.3 to 17.7 | 16.416, 16.500 and 16.483 s |
+
+The launcher's rate over the application's own frames is read from the
+launcher's records. Each holds the frames so far over the seconds so far on
+the launcher's own clock (`fps_avg`, `AmdPlaybackRecord.h`), so the record
+of frame i came i / `fps_avg` seconds after that count began; over a run's
+whole span those seconds are the tool's wall time to within half a
+millisecond, in every run of the launcher here. Below, the frames from the
+application's first record to its last over the launcher's seconds between
+its records of those two frames, run by run in the order the runs were made.
+The application's own rate over those frames is the tool's, good to one
+frame at either end, its record being the count when the timer came: 0.1% of
+a thousand frames.
+
+| | The launcher over the application's frames | The one application | The application against the launcher |
+| --- | --- | --- | --- |
+| The record's own command | 6.029, 6.023 | 5.976, 6.035 | 0.9% under, 0.2% above |
+| The FP16 detector, into `FAKE` | 34.545, 34.634, 34.586 | 37.423, 37.406, 37.474 | 8.3%, 8.0% and 8.3% above |
+| The FP16 detector, into the 4K copy | 33.894, 33.903, 33.866 | 33.316, 33.317, 33.305 | 1.70%, 1.73% and 1.66% under |
+
+Beside the first table, the same pairs before the unit, as [unit
 26](#unit-26-sinks-and-audio) and [unit 25](#unit-25-detector-mask-tracker)
 read them (their numbers):
 
@@ -21467,7 +21572,12 @@ read 3 to 8% under, by unit 25's two runs of each. Into the 4K copy with
 that detector it is 1.7% under the
 launcher's default runner, in each of three pairs and inside `compare`'s
 budget, and 123 MiB over it, which `compare` refuses as it does with the
-record's own command. What the 1.7% is made of was not found: the cropper's
+record's own command; the launcher's shared graph was not read by that
+command. The two rates of each of those pairs are over different spans of
+the run: the application's first record comes about a second later in the
+run than the launcher's, and its last 2.3 to 2.7 s earlier. Over the same
+frames it is 1.7% under as well (1.70%, 1.73% and 1.66%, the table above).
+What the 1.7% is made of was not found: the cropper's
 pool, one buffer where the launcher's shared graph has three, is not it
 (above).
 
@@ -21492,13 +21602,23 @@ runner there and 151 MiB more than its shared graph, and reads 3.7% above
 the one and 7.1% above the other. Its stitcher has no compact workspace on
 that card, where both of the launcher's runners have it: that is 384 MiB
 (below). The cropper's extra buffers are nothing (above). What else the
-difference is made of was not found.
+difference is made of was not found. The spans there: the launcher's rate is
+over 19.974 s in every run, by either runner, and the application's over
+19.853, 19.419 and 19.436 s (47, 46 and 46 records, the first 0.1 s in, the
+last at 19.5 to 19.9 s). Over the application's frames, read from the
+launcher's records as on the RX 9060 XT, the default runner gives 4.990,
+5.030 and 5.000 frames a second and the shared graph 4.818, 4.837 and 4.847:
+the application is 3.8%, 3.0% and 3.7% above the one and 7.5%, 7.1% and 7.0%
+above the other, run by run.
 
 *The workspace on the 780M.* The same command into `FAKE`: the launcher
 5.056, 5.013 and 5.022 frames a second; the application without the compact
-workspace 5.266, 5.274 and 5.269; and with it, as the unit's second commit
+workspace, which is the application before the unit, 5.266, 5.274 and 5.269;
+and with it, as the unit's second commit
 had it by the row's words, 4.907, 4.927 and 4.923, with 384 MiB less on the
-card through a run (5,804 against 6,188 MiB). `compare` holds the
+card through a run (5,804 against 6,188 MiB). The application's rates are
+over 19.6 to 19.8 s of the twenty and the launcher's over 19.974. `compare`
+holds the
 application with the workspace to the one without: "frame rate 4.923 is more
 than 2.00% below the base's 5.269". The launcher's default runner stood
 between the two. That reading is why the workspace is a launch's choice and
@@ -21547,7 +21667,7 @@ prints no start-up records, so each program was started through a wrapper
 that notes when each of its lines came, in milliseconds since the program
 was started: one second of the reference game into `FAKE` with the FP16
 detector named, both programs a hit on the one entry, the two in turn, three
-counted turns.
+counted turns, the application of the unit's last commit of code.
 
 | Turn | The launcher: its preparation begins, the cache's line, its stitcher and detector are ready, the first frame | The one application: the cache's line, `models` ends, `pipeline` ends, the first batch, the first frame |
 | --- | --- | --- |
@@ -21955,7 +22075,8 @@ the RX 9060 XT by 121 MiB with the record's own command, which `compare`
 refuses, and on the 780M by the card's two counters together, with the
 workspace or without, and there it stands above the launcher's shared graph
 too, by 151 MiB. On the RX 9060 XT it holds against the launcher's shared
-graph.
+graph by the record's own command; with the FP16 detector into the 4K copy
+that graph was not read.
 
 **What no check holds.**
 
@@ -21998,8 +22119,11 @@ graph.
   detector's settings: the configurator's, as told above.
 - A count a layer names under the application's other spelling
   (`num_output_buffers`): the launcher does not read that spelling, so its
-  answer is the structural file's, and the step writes it under the
-  launcher's key.
+  answer is the structural file's. Read from the code: such a layer holds the
+  memory profile off the count, the step finds the launcher's answer under
+  the launcher's key and writes nothing, and the application's parser reads
+  both spellings into one count, the later of the section's two
+  (`set_config_from_yaml`).
 - The run document a database stores is not compared between the two
   programs.
 - What the configurator makes of the stitcher's private settings beside
@@ -22018,7 +22142,9 @@ which is not in the repository. By measure: the launches of master, the
 `hw-rocky-h4-1-models.log` and `hw-rocky-h4-1-onnx.log`; the rate on the RX
 9060 XT, `amd-ripper-wa.log` and `amd-ripper-wb2.log`, and the cropper's
 pool, `amd-ripper-hint2.log`; the rate and the memory on the Radeon 780M,
-`pairtable-rocky.txt` over the runs' own files; the start-up,
+`pairtable-rocky.txt` over the runs' own files; the spans and the rates over
+the same frames, each run's result file and its kept output, which holds
+every progress record; the start-up,
 `coststats-ripper.txt` and `coststats-rocky.txt` over the launches' own
 records, and `rocky-chain-h5-1-lcost3.out` with the `stamps-rocky-h5-1-`
 files; x86-64, `shacmp-ripper-x86-base-c4.txt`,

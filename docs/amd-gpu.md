@@ -1658,15 +1658,23 @@ The stitcher's output buffers are the launcher's, and its workspace is a
 launch's own choice. The application's configurator resolves
 `runtime.gpu_memory_profile` for the card, as on NVIDIA: one output buffer
 and the compact workspace on a card of at most 8 GiB, the structural file's
-two buffers and no compact workspace on a larger one. The launcher has two
+two buffers and no compact workspace on a larger one. A launch that chooses
+the low profile (`runtime.gpu_memory_profile=low`, the desktop's Low-memory
+choice) gets the one buffer and the compact workspace on any card. The
+launcher has two
 buffers on every card and the compact workspace by
 `runtime.amd.compact_stitch_workspace`, which the baseline has on. Model
 preparation writes the launcher's count into the stitcher's section in place
 of the profile's (`amd_sides/LauncherStitcher.h`): the count the launcher
-reads from the launch's layers, and the launch says so once: `The AMD
+reads from the launch's layers. A chosen low profile loses its one output
+buffer for the launcher's two as the automatic one does. The step says what
+it wrote in a plain line on stderr, with no record's prefix, once a model
+preparation: `The AMD
 application gives its stitcher 2 output buffers, as the AMD launcher does
 (pipeline.hmstitcher.num-output-buffers), in place of the configurator's 1
-(GPU memory profile: low)`. The workspace stays the profile's unless a layer
+(GPU memory profile: low)`. A launch that names nothing therefore prints the
+line under the low profile and none under the standard one. The workspace
+stays the profile's unless a layer
 above the baseline chooses it: by the stitcher's own
 `private-properties.compact-workspace`, or else by the launcher's key. The
 baseline's value of that key decides nothing for the application: on the
@@ -1674,6 +1682,16 @@ Radeon 780M, which reports more than 8 GiB, Program read above the
 launcher's default runner without the compact workspace and under it with
 it. The cropper's pool and the sources' and the detector's settings stay the
 profile's.
+
+One answer that differs from the launcher's is read from the code and shown
+by no launch: a layer that writes `pipeline.hmstitcher.num-output-buffers`
+as something that is no count. The launcher's shared graph ends such a launch
+where it sets its stitcher's properties. In the one application the
+start-up's reading of the launcher's answer fails, keeps nothing and says
+nothing, so the step writes no count, and no workspace either where the same
+launch chose one by the launcher's key; the application's own parser of the
+section then says `Error setting value for key 'num_output_buffers'` and
+sets no count.
 
 `amd_stitched_playback_one_test` plays the launch on a Radeon with both
 programs and holds the application to the launcher, and holds what a stale
@@ -1711,7 +1729,9 @@ LLVM comes with that plugin. So the two programs name one compiled detector
 by one key: whichever is launched first on a host compiles it, and the other
 loads the entry. The detector stays kept while its bin has it: a pipeline
 that the application makes again on the same context gets the same element
-once the first is gone, and the cache is asked once a launch. The stitcher's
+once the first is gone. The cache is asked once in a pass that prepares a
+detector, which is once a launch today: every launch the one application
+plays has one such pass. The stitcher's
 output buffers are the launcher's, as in the stitched playback above.
 
 The start-up lets such a launch on only where the AMD launcher would play it
