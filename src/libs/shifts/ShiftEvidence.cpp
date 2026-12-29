@@ -603,18 +603,17 @@ absl::StatusOr<std::unique_ptr<EvidenceWriter>> EvidenceWriter::Open(
     if (!status.ok())
       return status;
   if (pages == 0) {
-    // The rollback journal, said before the first page is written, and held to.
-    if (const auto status = QueryText(db, "PRAGMA journal_mode=DELETE", name, &journal); !status.ok())
+    // A new file: the rollback journal, asked for before the first page is written, then in one transaction
+    // the file's kind and its tables. The binding's rows follow below and are committed with them.
+    const std::string make = absl::StrCat(
+        "PRAGMA journal_mode=DELETE; BEGIN IMMEDIATE; PRAGMA application_id=",
+        kEvidenceApplicationId,
+        "; PRAGMA user_version=",
+        kEvidenceUserVersion,
+        ";",
+        kSchema);
+    if (const auto status = Exec(db, make.c_str(), name); !status.ok())
       return status;
-    if (journal != "delete")
-      return absl::UnknownError(name + ": SQLite would not journal the work file by rollback");
-    if (const auto status = Exec(db, "BEGIN IMMEDIATE", name); !status.ok())
-      return status;
-    const std::string identity = absl::StrCat(
-        "PRAGMA application_id=", kEvidenceApplicationId, "; PRAGMA user_version=", kEvidenceUserVersion, ";");
-    for (const char* sql : {identity.c_str(), kSchema})
-      if (const auto status = Exec(db, sql, name); !status.ok())
-        return status;
   } else {
     if (application != kEvidenceApplicationId)
       return absl::FailedPreconditionError(name + " is not a shift evidence work file");
