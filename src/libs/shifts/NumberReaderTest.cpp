@@ -5,11 +5,15 @@
 // three nodes that stand in for the recogniser.
 #include "hstream/src/libs/shifts/NumberReader.h"
 
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
 #include <unistd.h>
 
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -20,6 +24,7 @@
 #include <iterator>
 #include <limits>
 #include <optional>
+#include <set>
 #include <string>
 #include <thread>
 #include <utility>
@@ -643,13 +648,37 @@ bool SameRead(const NumberRead& got, const NumberRead& expected) {
       got.finite == expected.finite;
 }
 
-size_t ThreadsOfThisProcess() {
-  size_t threads = 0;
-  for (const auto& entry : fs::directory_iterator("/proc/self/task")) {
-    (void)entry;
-    ++threads;
-  }
+// The threads of this process, by the kernel's numbers for them.
+std::set<std::string> Threads() {
+  std::set<std::string> threads;
+  for (const auto& entry : fs::directory_iterator("/proc/self/task"))
+    threads.insert(entry.path().filename().string());
   return threads;
+}
+
+// The threads that are there now and were not among `before`. A count would not do: a thread that has ended
+// and been joined stays listed until the kernel has taken it away, so a count taken straight after a reader
+// has gone can still hold that reader's threads.
+std::set<std::string> StartedSince(const std::set<std::string>& before) {
+  std::set<std::string> started;
+  for (const std::string& thread : Threads()) {
+    if (before.count(thread) == 0)
+      started.insert(thread);
+  }
+  return started;
+}
+
+// Whether every one of `threads` has ended, waited for with a bound for the reason above.
+bool Ended(const std::set<std::string>& threads) {
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+  for (;;) {
+    const std::set<std::string> now = Threads();
+    if (std::none_of(threads.begin(), threads.end(), [&](const std::string& thread) { return now.count(thread) != 0; }))
+      return true;
+    if (std::chrono::steady_clock::now() > deadline)
+      return false;
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
 }
 
 // Twenty pictures that each say another number with another confidence, and some that need the resize.
@@ -856,13 +885,15 @@ void Session() {
 
   // The reader has the threads it is told: the caller's and that many less one of the session's own.
   opened->reader.reset();
-  const size_t idle = ThreadsOfThisProcess();
   for (const int threads : {1, 2, 5}) {
+    const std::set<std::string> before = Threads();
     auto counted = OpenNumberReader({threads, 8}, {}, Named(good));
+    const std::set<std::string> started = StartedSince(before);
     Check(counted.ok(), "a reader of " + std::to_string(threads) + " threads opens");
     Check(
-        ThreadsOfThisProcess() == idle + static_cast<size_t>(threads) - 1,
-        "a reader of " + std::to_string(threads) + " threads starts " + std::to_string(threads - 1));
+        started.size() == static_cast<size_t>(threads) - 1,
+        "a reader of " + std::to_string(threads) + " threads starts " + std::to_string(threads - 1) + ", not " +
+            std::to_string(started.size()));
     if (!counted.ok())
       continue;
     const auto with_threads = counted->reader->Read(pictures);
@@ -871,7 +902,7 @@ void Session() {
       same = SameRead((*with_threads)[index], expected[index]);
     Check(same, "and reads the same");
     counted->reader.reset();
-    Check(ThreadsOfThisProcess() == idle, "and its threads end with it");
+    Check(Ended(started), "and its threads end with it");
   }
   Check(AllowedCpus() == cpus_before, "the reader leaves the calling thread's CPUs as they were");
 
@@ -932,9 +963,20 @@ void Model() {
   const fs::path models = home / ".hstream" / "models";
   ::setenv("HOME", home.c_str(), 1);
   ::unsetenv(kTestVariable);
-  // Nothing listens there: a fetch ends at once and reaches no other host.
+  // An address that refuses at once, so that a fetch ends there and reaches no other host: a port of this
+  // host that is bound here, which keeps it from anything else, and never listened on. Where no port can be
+  // bound the discard port stands in, which hardly any host serves.
   ::setenv("no_proxy", "127.0.0.1", 1);
-  const std::string nowhere = "https://127.0.0.1:9/";
+  const int refusing = ::socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+  sockaddr_in address{};
+  address.sin_family = AF_INET;
+  address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  socklen_t length = sizeof address;
+  const bool bound = refusing >= 0 &&
+      ::bind(refusing, reinterpret_cast<const sockaddr*>(&address), sizeof address) == 0 &&
+      ::getsockname(refusing, reinterpret_cast<sockaddr*>(&address), &length) == 0;
+  const std::string host = "127.0.0.1:" + std::to_string(bound ? ntohs(address.sin_port) : 9);
+  const std::string nowhere = "https://" + host + "/";
 
   // The cached file with the source's hash is the model, without a fetch.
   WriteStandIn("reader", models / "stand-in.onnx");
@@ -972,7 +1014,7 @@ void Model() {
       "a stopped search for a file that is not cached fetches nothing");
   // The address the fetch is given is the source's: one that is not HTTPS is refused before anything is asked
   // of it.
-  const ReaderModelSource plain{"absent.onnx", "http://127.0.0.1:9/absent.onnx", reader->sha256, kTestVariable};
+  const ReaderModelSource plain{"absent.onnx", "http://" + host + "/absent.onnx", reader->sha256, kTestVariable};
   const auto not_fetched = LocateReaderModel(plain);
   Check(
       absl::IsInvalidArgument(not_fetched.status()),
@@ -1037,6 +1079,8 @@ void Model() {
       "its address is the release's");
   Check(released.override_variable == "HSTREAM_SHIFT_READER_ONNX", "its variable");
   Check(released.sha256 == "d7ecb708ab84f93b7c1227517b1aa15c9b7cfd153b4f01b24a50ea5e1548c62c", "its hash");
+  if (refusing >= 0)
+    ::close(refusing);
 }
 
 } // namespace
