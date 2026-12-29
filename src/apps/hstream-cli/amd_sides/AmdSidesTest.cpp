@@ -47,9 +47,11 @@
 #include "src/apps/hstream-cli/BrowserSession.h"
 #include "src/apps/hstream-cli/DeepStreamPlayerFrameScan.h"
 #include "src/apps/hstream-cli/ModelPreparation.h"
+#include "src/apps/hstream-cli/amd_sides/CalibrationRecord.h"
 #include "src/apps/hstream-cli/amd_sides/Refusal.h"
 #include "src/apps/hstream-cli/amd_sides/ResolvedDocument.h"
 #include "src/apps/hstream-cli/amd_sides/RunPause.h"
+#include "src/apps/hstream-cli/amd_sides/RunRecord.h"
 #include "src/apps/hstream-cli/amd_sides/RunSeek.h"
 #include "src/apps/hstream-cli/amd_sides/StartUpRecord.h"
 #include "src/apps/hstream-cli/deepstream_app.h"
@@ -837,6 +839,40 @@ void SinksAndAudio() {
       Expect(
           sink_type_admits_seek(NV_DS_SINK_FAKE, FALSE) && sink_type_admits_seek(NV_DS_SINK_RENDER_EGL, FALSE),
           "a seek is taken once the process goes on");
+    });
+  }
+  // Nor in a graph that prepares a stitching calibration (unit 30a): a pass and a graph that is made again
+  // take none, whatever has come out of them; a graph that is kept takes none before its first picture, which
+  // is its calibration's end, and one from then on. This reason has a line of its own too.
+  {
+    namespace calibration = hm::application::amd::calibration;
+    namespace run = hm::application::amd::run;
+    const char* const kCalibrates = "A seek is not taken in a graph that calibrates its stitching";
+    // A run whose records are not said: its pictures are counted and nothing is printed.
+    run::Begin({}, /*said=*/false);
+    for (const calibration::Record record : {calibration::Record::kPrepares, calibration::Record::kKept}) {
+      calibration::GraphBegan(record);
+      Fails("sink_type_admits_seek", kCalibrates, [] { return !sink_type_admits_seek(NV_DS_SINK_FAKE, FALSE); });
+      Fails("sink_type_admits_seek", kCalibrates, [] { return !sink_type_admits_seek(NV_DS_SINK_RENDER_EGL, FALSE); });
+      // A sink no seek runs under answers for itself, and says nothing of the calibration.
+      Silent("sink_type_admits_seek", [] {
+        Expect(!sink_type_admits_seek(NV_DS_SINK_ENCODE_FILE, FALSE), "an archive's answer in a graph that calibrates");
+      });
+    }
+    run::PictureOut(0);
+    Silent("sink_type_admits_seek", [] {
+      Expect(
+          sink_type_admits_seek(NV_DS_SINK_FAKE, FALSE) && sink_type_admits_seek(NV_DS_SINK_RENDER_EGL, FALSE),
+          "a graph that is kept takes a seek from its first picture on");
+    });
+    calibration::GraphBegan(calibration::Record::kPrepares);
+    Fails("sink_type_admits_seek", kCalibrates, [] { return !sink_type_admits_seek(NV_DS_SINK_FAKE, FALSE); });
+    calibration::GraphBegan(calibration::Record::kPlays);
+    run::Begin({});
+    Silent("sink_type_admits_seek", [] {
+      Expect(
+          sink_type_admits_seek(NV_DS_SINK_FAKE, FALSE) && sink_type_admits_seek(NV_DS_SINK_RENDER_EGL, FALSE),
+          "a seek is taken in a graph that plays");
     });
   }
   // Nor once the stream's end has reached an output of the run, which shows its run once: the application

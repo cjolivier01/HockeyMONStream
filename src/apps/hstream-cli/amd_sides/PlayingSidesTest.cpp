@@ -24,6 +24,7 @@
 #include <string>
 #include <thread>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 #include <gst/app/gstappsrc.h>
@@ -440,22 +441,61 @@ void WhatTheBuilderRefuses(const fs::path& games, const Chapters& chapters) {
         "a graph that calibrates and is kept, with the cropper in it",
         [](HmApp& app) { app.config.hmplaycropper_config.enable = TRUE; },
         unsupported(kKeptGraphNotPlayed));
-    const auto made = [&](const std::string& what, bool cropper) {
+    // What a graph's sources leave for the sides the application asks next: which record the graph has, and
+    // whether a picture at its sinks is said, which it is not in a graph that prepares a calibration and is
+    // retired for it. `starts` is where the launch plays from, as the application writes it for the stitcher
+    // of every graph it makes, each a private setting of the stitcher's in its order.
+    using hm::application::amd::calibration::Record;
+    const auto made = [&](const std::string& what,
+                          bool cropper,
+                          Record record,
+                          const std::vector<std::pair<const char*, const char*>>& starts = {}) {
       const auto context = Context(games, "refused", chapters);
       application.stage_contexts[0] = {context};
       context->config.hmplaycropper_config.enable = cropper ? TRUE : FALSE;
+      for (const auto& [name, value] : starts)
+        context->config.hmsticher_config.private_properties.push_back({name, value});
       NvDsSrcParentBin& bin = context->pipeline.multi_src_bin;
       SilentButForTheMux(what, [&] {
         Expect(create_multi_source_bin(2, context->config.multi_source_config, &bin), what + ": the sources are made");
-        release_uri_playlist_generation_state(&bin);
       });
+      Expect(hm::application::amd::calibration::RecordOfTheGraph() == record, what + ": the record the sides are told");
+      const std::string said = Written(STDOUT_FILENO, [] { hm::application::amd::run::PictureOut(0); });
+      Expect(
+          said == (record == Record::kPrepares ? "" : "HSTREAM_AMD_FRAME sequence=0 time-ns=0\n"),
+          what + ": a picture's record: " + said);
+      Silent(what + ": the sources go", [&] { release_uri_playlist_generation_state(&bin); });
       application.stage_contexts[0].clear();
     };
-    made("a graph that calibrates and is kept, without the cropper", false);
+    const char* const kStart = "calibration-playback-start-ns";
+    made("a graph that calibrates and is kept, without the cropper", false, Record::kKept);
+    made("the same with the launch's start written as nought", false, Record::kKept, {{kStart, "0"}});
+    made("the same from a nanosecond into the recording: made again", false, Record::kPrepares, {{kStart, "1"}});
+    made("a start with something behind its number is nought", false, Record::kKept, {{kStart, "1x"}});
+    made("a start that is empty is nought", false, Record::kKept, {{kStart, ""}});
+    made("the start written last counts: nought", false, Record::kKept, {{kStart, "1"}, {kStart, "0"}});
+    made("the start written last counts: a nanosecond", false, Record::kPrepares, {{kStart, "0"}, {kStart, "1"}});
+    made(
+        "another private setting of the stitcher's is no start",
+        false,
+        Record::kKept,
+        {{kStart, "0"}, {"emit-frame-pair-meta", "1"}});
     set_render_playback_realtime(TRUE, TRUE);
-    made("a graph that calibrates and is made again, with the cropper in it", true);
+    made("a graph that calibrates and is made again, with the cropper in it", true, Record::kPrepares);
     set_render_playback_realtime(FALSE, FALSE);
-    made("a graph that plays, with the cropper in it", true);
+    made("a graph that plays, with the cropper in it", true, Record::kPlays);
+    made("a graph that plays, whatever its start", true, Record::kPlays, {{kStart, "1"}});
+    // A graph that prepares a calibration whose reference does not read: no source is made for it, in the
+    // reference's reader's words.
+    set_render_playback_realtime(FALSE, TRUE);
+    refused(
+        "a graph that calibrates, with a reference that is a list",
+        [](HmApp& app) {
+          YAML::Node(app.configurator().config())["stitching"]["stitch_frame_time"] = YAML::Load("[1]");
+        },
+        "The cameras' source could not be made: stitching.stitch_frame_time must be a scalar HH:MM:SS or "
+        "HH:MM:SS.mmm value (create_multi_source_bin)\n");
+    set_render_playback_realtime(FALSE, FALSE);
   }
   const std::string could_not = "The cameras' source could not be made: ";
   refused(
@@ -1200,6 +1240,20 @@ void TheSourcesASeekReplaces(const fs::path& games, const Chapters& chapters) {
       run::PicturesOut() == 0 && !run::Positioned(),
       "the new source's pairs count from nought, from a start of its own");
   runs("with nothing said");
+  // A seek's source is made in a graph that plays, whatever the application last said at its sinks and
+  // whatever record the graph had: the two words are read for a graph's first sources alone, nothing of the
+  // document is read for them, and the record the sides are told is the playback's.
+  {
+    namespace calibration = hm::application::amd::calibration;
+    const YAML::Node reference = YAML::Clone(context->configurator().config()["stitching"]["stitch_frame_time"]);
+    YAML::Node(context->configurator().config())["stitching"]["stitch_frame_time"] = YAML::Load("[1]");
+    set_render_playback_realtime(FALSE, TRUE);
+    calibration::GraphBegan(calibration::Record::kKept);
+    replace("under the words of a graph that calibrates");
+    Expect(calibration::RecordOfTheGraph() == calibration::Record::kPlays, "a seek's source is a playing graph's");
+    set_render_playback_realtime(FALSE, FALSE);
+    YAML::Node(context->configurator().config())["stitching"]["stitch_frame_time"] = reference;
+  }
   records = Written(STDOUT_FILENO, [&] {
     run::PictureOut(0);
     run::EndOut();
@@ -1781,6 +1835,27 @@ void TheSinks() {
             "The sinks' bin could not be made: The sinks' bin was asked for without its configuration or its "
             "place (create_sink_bin)\n",
         what + " without a place: " + said);
+  }
+  // A graph that prepares a stitching calibration discards (unit 30a): an archive or a render sink on it is
+  // refused by name, whether the graph is retired for its calibration or kept, and wherever its bin stands;
+  // a sink that discards is made on it as on a graph that plays.
+  {
+    namespace calibration = hm::application::amd::calibration;
+    for (const calibration::Record record : {calibration::Record::kPrepares, calibration::Record::kKept}) {
+      calibration::GraphBegan(record);
+      for (const NvDsSinkType type : {NV_DS_SINK_ENCODE_FILE, NV_DS_SINK_RENDER_EGL}) {
+        auto file = sinks;
+        file[1].type = type;
+        refused(file, 0, "an archive or a preview on a graph that calibrates its stitching");
+      }
+      NvDsSinkBin discards{};
+      Silent("a sink that discards on a graph that calibrates", [&] {
+        Expect(create_sink_bin(sinks.size(), sinks.data(), &discards, 0), "the bin is made on a graph that calibrates");
+      });
+      if (discards.bin)
+        gst_object_unref(gst_object_ref_sink(discards.bin));
+    }
+    calibration::GraphBegan(calibration::Record::kPlays);
   }
   auto two = sinks;
   two[2] = two[1];
