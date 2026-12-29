@@ -162,3 +162,46 @@ cc_test(
         "@yaml-cpp",
     ],
 )
+
+# What a person's statements leave of a list's shifts, and what a player's video shows of them. Nothing here
+# reads a file.
+cc_library(
+    name = "effective",
+    srcs = [
+        "EffectiveShifts.cpp",
+        "ShiftClips.cpp",
+    ],
+    hdrs = [
+        "EffectiveShifts.h",
+        "ShiftClips.h",
+    ],
+    include_prefix = INCLUDE_PREFIX,
+    visibility = ["//visibility:public"],
+    deps = [
+        ":documents",
+        ":json",
+        ":settings",
+    ],
+)
+
+cc_test(
+    name = "effective_shifts_test",
+    size = "small",
+    srcs = ["EffectiveShiftsTest.cpp"],
+    deps = [
+        ":documents",
+        ":effective",
+        ":settings",
+    ],
+)
+
+cc_test(
+    name = "shift_clips_test",
+    size = "small",
+    srcs = ["ShiftClipsTest.cpp"],
+    deps = [
+        ":documents",
+        ":effective",
+        ":settings",
+    ],
+)
