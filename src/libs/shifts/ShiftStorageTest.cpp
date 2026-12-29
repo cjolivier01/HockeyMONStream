@@ -200,6 +200,9 @@ void Names() {
            "hm_telemetry-.db",
            "hstreamx_telemetry.db",
            "game-a_telemetry-9223372036854775808.db",
+           "game-a_telemetry-3.sqlite.db",
+           "game-a_telemetry-3.sqlite3.sqlite",
+           "game-a_telemetry-3.db.sqlite3",
            "game-a_telemetry33.db",
            "game-a_telemetryx3.db",
            "game-a_telemetry--a{b-3.db",
@@ -346,6 +349,14 @@ void Choice(const fs::path& root) {
           "INVALID_ARGUMENT: the game has more than one list of run 100: name one of shifts--other-100, shifts-0100",
       "Two lists of one run: " + chosen("", 100));
   expect(chosen("shifts--other-100") == "shifts--other-100", "One of them, named");
+  // A detection without a number is run 0, and it comes before an import like any other.
+  const fs::path unnumbered = root / "choice-unnumbered";
+  Write(ListPath(unnumbered, "shifts"), "{}");
+  Write(ListPath(unnumbered, "imported-a"), "{}");
+  const auto of_unnumbered = ChooseList(unnumbered, "", std::nullopt);
+  expect(
+      of_unnumbered.ok() && of_unnumbered->name == "shifts" && of_unnumbered->run == 0,
+      "A detection without a number is chosen: " + Said(of_unnumbered.status()));
   // The names of a choice are said in their order, whatever order the directory gives them in.
   const fs::path many = root / "choice-many";
   for (const char* name : {"c", "a", "e", "b", "d", "h", "f", "g", "k", "i", "j", "l"})
@@ -406,20 +417,32 @@ void Locks(const fs::path& root) {
   auto held = ShiftLock::Take(game, no_wait);
   expect(held.ok(), "A lock that was let go is taken again");
   std::atomic<int> told{0};
+  const auto began = std::chrono::steady_clock::now();
+  // The holder lets go at the second telling, or after ten seconds without one, so that the wait ends.
   std::thread release([&] {
-    while (told.load() < 1)
+    while (told.load() < 2 && std::chrono::steady_clock::now() - began < std::chrono::seconds(10))
       std::this_thread::sleep_for(std::chrono::milliseconds(10));
     held->reset();
   });
   Waiting patient;
-  patient.told = [&] { ++told; };
-  const auto began = std::chrono::steady_clock::now();
+  std::chrono::steady_clock::duration first{}, second{};
+  patient.told = [&] {
+    (told.load() == 0 ? first : second) = std::chrono::steady_clock::now() - began;
+    ++told;
+  };
   auto waited = ShiftLock::Take(game, patient);
   release.join();
   const auto took = std::chrono::steady_clock::now() - began;
   expect(
-      waited.ok() && told.load() >= 1 && took >= std::chrono::milliseconds(900) && took < std::chrono::seconds(10),
-      "A waiter says once a second that it waits and gets the lock when it is free: " + Said(waited.status()));
+      waited.ok() && told.load() == 2 && took < std::chrono::seconds(10),
+      "A waiter gets the lock when it is free, having said that it waits: " + Said(waited.status()));
+  // Once a second: the first time after a second, the next a second later, with room for a busy host.
+  expect(
+      first >= std::chrono::milliseconds(950) && first < std::chrono::milliseconds(1900) &&
+          second - first >= std::chrono::milliseconds(950) && second - first < std::chrono::milliseconds(1900),
+      "A waiter says once a second that it waits: after " +
+          std::to_string(std::chrono::duration_cast<std::chrono::milliseconds>(first).count()) + " ms and " +
+          std::to_string(std::chrono::duration_cast<std::chrono::milliseconds>(second).count()) + " ms");
   waited->reset();
 
   // The shift directory has to be the game's own: a link in its place is refused, and nothing is written
@@ -447,6 +470,27 @@ void Locks(const fs::path& root) {
   expect(
       of_odd == "FAILED_PRECONDITION: cannot open the shift lock " + (ShiftDirectory(odd) / ".lock").string(),
       "A directory in the lock's place is refused: " + of_odd);
+  // Private state that cannot be opened: the game's storage says so, and nothing is made. (Whoever may open
+  // anything is not asked.)
+  if (::geteuid() != 0) {
+    const fs::path closed = root / "closed";
+    fs::create_directories(closed / "_hockeymon");
+    ::chmod((closed / "_hockeymon").c_str(), 0300);
+    const absl::Status of_closed = ShiftLock::Take(closed, {}).status();
+    ::chmod((closed / "_hockeymon").c_str(), 0700);
+    expect(
+        !of_closed.ok() && of_closed.message().find("Permission denied") != std::string::npos &&
+            Listed(closed / "_hockeymon").empty(),
+        "Private state that cannot be opened: " + Said(of_closed));
+  }
+  // Nor is a pipe in the lock's place a lock: it is refused and let go.
+  const fs::path piped = root / "piped";
+  fs::create_directories(ShiftDirectory(piped));
+  expect(::mkfifo((ShiftDirectory(piped) / ".lock").c_str(), 0600) == 0, "A pipe can be made in the lock's place");
+  const std::string of_piped = Said(ShiftLock::Take(piped, {}).status());
+  expect(
+      of_piped == "FAILED_PRECONDITION: cannot open the shift lock " + (ShiftDirectory(piped) / ".lock").string(),
+      "A pipe in the lock's place is refused: " + of_piped);
   // A game is its directory, not its private state, and has to be there.
   expect(!ShiftLock::Take(game / "_hockeymon", {}).ok(), "A game's private state is not a game");
   expect(
