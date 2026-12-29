@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <limits>
 #include <string>
@@ -122,6 +123,16 @@ std::string Sidecar(int64_t start_ms) {
   return "{\"schema\": 1, \"start_time_ms\": " + std::to_string(start_ms) + "}\n";
 }
 
+// How many descriptors this process holds open, the one that counts them included.
+size_t Descriptors() {
+  size_t count = 0;
+  for (const auto& entry : fs::directory_iterator("/proc/self/fd")) {
+    (void)entry;
+    ++count;
+  }
+  return count;
+}
+
 // An origin as one line: its time, its source, and what was noted.
 std::string Found(const absl::StatusOr<Origin>& origin) {
   if (!origin.ok())
@@ -141,6 +152,9 @@ void Names() {
       {"game-a_telemetry--frame135-8.db", "shifts--frame135-8", "frame135", "8"},
       {"game-a_telemetry--lookahead-7.db", "shifts--lookahead-7", "lookahead", "7"},
       {"game-a_telemetry--lookahead_trial_2-31.db", "shifts--lookahead_trial_2-31", "lookahead_trial_2", "31"},
+      // A label is letters of either case, digits and underscores.
+      {"game-a_telemetry--Frame135-8.db", "shifts--Frame135-8", "Frame135", "8"},
+      {"game-a_telemetry--AZ_az_09-8.db", "shifts--AZ_az_09-8", "AZ_az_09", "8"},
       {"game-a_telemetry-44288.db", "shifts-44288", "", "44288"},
       {"game-a_telemetry-0007.db", "shifts-0007", "", "7"},
       {"game-a_telemetry-3.sqlite", "shifts-3", "", "3"},
@@ -186,6 +200,17 @@ void Names() {
            "hm_telemetry-.db",
            "hstreamx_telemetry.db",
            "game-a_telemetry-9223372036854775808.db",
+           "game-a_telemetry33.db",
+           "game-a_telemetryx3.db",
+           "game-a_telemetry--a{b-3.db",
+           "game-a_telemetry--a[b-3.db",
+           "game-a_telemetry--a@b-3.db",
+           "game-a_telemetry--a`b-3.db",
+           "game-a_telemetry--a/b-3.db",
+           "game-a_telemetry--a:b-3.db",
+           "game-a_telemetry--a.b-3.db",
+           "game-a_telemetry-3/.db",
+           "game-a_telemetry-3:.db",
            "",
            ".db",
            "shifts-3.json",
@@ -203,7 +228,11 @@ void Names() {
            "imported-final",
            "imported-2026_table-b",
            "imported-imported-a",
-           "imported-0"})
+           "imported-0",
+           "shifts--Frame135-8",
+           "shifts--AZ_az_09-1",
+           "imported-z9",
+           "imported-9z"})
     expect(ParseListName(name).has_value(), "A list's name: " + name);
   expect(ParseListName("imported-final")->imported && !ParseListName("shifts-3")->imported, "An import's name says so");
   for (const std::string& name : std::vector<std::string>{
@@ -229,16 +258,27 @@ void Names() {
            "../shifts-3",
            "shifts-3/x",
            "shifts-99999999999999999999",
+           "shifts33",
+           "shiftsx3",
+           "shifts--a{-3",
+           "shifts--a[-3",
+           "shifts--a@-3",
+           "shifts--a`-3",
+           "shifts--a/-3",
+           "shifts--a:-3",
+           "shifts-3:",
+           "shifts-/3",
            "imported-" + std::string(33, 'a')})
     expect(!ParseListName(name), "No list's name: [" + name + "]");
 
   // An import's name is typed by a person: a small letter or a digit, then small letters, digits, underscores
   // and hyphens, 32 in all.
-  for (const std::string& name :
-       std::vector<std::string>{"a", "0", "final", "table-2", "a_b", "2026-12-29", std::string(32, 'a'), "a-", "a_"})
+  for (const std::string& name : std::vector<std::string>{
+           "a", "0", "final", "table-2", "a_b", "2026-12-29", std::string(32, 'a'), "a-", "a_", "z", "9", "az09", "9z"})
     expect(IsImportName(name), "An import's name: " + name);
   for (const std::string& name : std::vector<std::string>{
-           "", "-a", "_a", "A", "aB", "a b", "a.b", "a/b", "é", std::string(33, 'a'), "a\n", "SOMEBODY"})
+           "",   "-a", "_a", "A",  "aB", "a b", "a.b", "a/b", "é", std::string(33, 'a'), "a\n", "SOMEBODY", "a{", "a`",
+           "a:", "a@", "a[", "{a", "`a", "/a",  ":a",  "Z",   "aZ"})
     expect(!IsImportName(name), "No import's name: [" + name + "]");
   expect(ImportedListName("final") == "imported-final", "An import's list is named for it");
   expect(
@@ -264,6 +304,9 @@ void Choice(const fs::path& root) {
   Write(ShiftDirectory(game) / "work" / "imported-z.json.tmp", "{}");
   Write(ShiftDirectory(game) / "shifts-9", "{}");
   Write(ShiftDirectory(game) / "shifts-9.evidence", "x");
+  Write(ShiftDirectory(game) / "shifts-999.yaml", "{}");
+  Write(ShiftDirectory(game) / "imported-q.jsno", "{}");
+  Write(ShiftDirectory(game) / "imported-q.JSON", "{}");
   fs::create_directories(ShiftDirectory(game) / "shifts-8.json");
   fs::create_symlink(ShiftDirectory(game) / "roster.json", ShiftDirectory(game) / "shifts-7.json");
   expect(chosen() == "NOT_FOUND: the game has no shift list", "What is no list is no choice: " + chosen());
@@ -303,6 +346,17 @@ void Choice(const fs::path& root) {
           "INVALID_ARGUMENT: the game has more than one list of run 100: name one of shifts--other-100, shifts-0100",
       "Two lists of one run: " + chosen("", 100));
   expect(chosen("shifts--other-100") == "shifts--other-100", "One of them, named");
+  // The names of a choice are said in their order, whatever order the directory gives them in.
+  const fs::path many = root / "choice-many";
+  for (const char* name : {"c", "a", "e", "b", "d", "h", "f", "g", "k", "i", "j", "l"})
+    Write(ListPath(many, std::string("imported-") + name), "{}");
+  const auto of_many = ChooseList(many, "", std::nullopt);
+  expect(
+      Said(of_many.status()) ==
+          "INVALID_ARGUMENT: the game has 12 imported lists and no detected one: name one of imported-a, imported-b, "
+          "imported-c, imported-d, imported-e, imported-f, imported-g, imported-h, imported-i, imported-j, imported-k, "
+          "imported-l",
+      "A choice names its lists in order: " + Said(of_many.status()));
   // What is given as a name has to be one.
   for (const std::string& name :
        std::vector<std::string>{"../../config", "shifts-3.json", "roster", "imported-A", "SOMEBODY"})
@@ -388,10 +442,11 @@ void Locks(const fs::path& root) {
   // A lock that is no file.
   const fs::path odd = root / "odd";
   fs::create_directories(ShiftDirectory(odd) / ".lock");
+  // (Asked once: a lock that was given by mistake would be waited for by a second question.)
+  const std::string of_odd = Said(ShiftLock::Take(odd, {}).status());
   expect(
-      Said(ShiftLock::Take(odd, {}).status()) ==
-          "FAILED_PRECONDITION: cannot open the shift lock " + (ShiftDirectory(odd) / ".lock").string(),
-      "A directory in the lock's place is refused: " + Said(ShiftLock::Take(odd, {}).status()));
+      of_odd == "FAILED_PRECONDITION: cannot open the shift lock " + (ShiftDirectory(odd) / ".lock").string(),
+      "A directory in the lock's place is refused: " + of_odd);
   // A game is its directory, not its private state, and has to be there.
   expect(!ShiftLock::Take(game / "_hockeymon", {}).ok(), "A game's private state is not a game");
   expect(
@@ -776,6 +831,23 @@ void Origins(const fs::path& root) {
   expect(
       with_launch("origin-no-time", "playback_start_time: 'later', ", "'--start-time=later'") == none + unused,
       "An argument that is no time is not used");
+  // What is no time equals nothing, a start of zero included.
+  expect(
+      with_launch("origin-no-time-zero", "playback_start_time: '00:00:00', ", "'--start-time=later'") == none + unused,
+      "An argument that is no time is not the saved start of zero");
+  expect(
+      with_launch("origin-twice-zero", "playback_start_time: '0', ", "'--start-time=0', '--start-time=0'") ==
+          none + unused,
+      "Two start arguments of zero are not one");
+  expect(
+      with_launch("origin-zero-saved-no-time", "playback_start_time: 'later', ", "'--start-time=0'") == none + unused,
+      "A saved start that is no time is not an argument of zero");
+  expect(
+      with_launch("origin-zero-saved-list", "playback_start_time: [0], ", "'--start-time=0'") == none + unused,
+      "A saved start that is a list is not an argument of zero");
+  expect(
+      with_launch("origin-zero-unsaved", "", "'--start-time=0'") == none + unused,
+      "An argument of zero without a saved start is not used");
   expect(
       with_launch("origin-past-a-day", "playback_start_time: '24:00:00.001', ", "'--start-time=24:00:00.001'") ==
           none + "; the run's launch has a --start-time argument past a day of game time: it is not used",
@@ -833,6 +905,19 @@ void Origins(const fs::path& root) {
         "A receipt's start past a day is not used: " + origin(receipt, "game-a_telemetry-3.db"));
   }
   fs::remove(receipt / "_hockeymon" / "hstream-job-9.yaml");
+  // A receipt is read up to four megabytes; a larger one, and a directory of a receipt's name, say nothing.
+  const fs::path sized = root / "origin-receipt-size";
+  std::string padded = Receipt("complete", 372000, {"game-a_telemetry-3.db"}) + "# ";
+  padded += std::string((size_t{4} << 20) - padded.size(), 'x');
+  Write(sized / "_hockeymon" / "hstream-job-1.yaml", padded);
+  fs::create_directories(sized / "_hockeymon" / "hstream-job-0.yaml");
+  expect(
+      origin(sized, "game-a_telemetry-3.db") == "372000000000 receipt",
+      "A receipt of four megabytes is read: " + origin(sized, "game-a_telemetry-3.db"));
+  Write(sized / "_hockeymon" / "hstream-job-1.yaml", padded + "x");
+  expect(
+      origin(sized, "game-a_telemetry-3.db") == none,
+      "A receipt above four megabytes is not read: " + origin(sized, "game-a_telemetry-3.db"));
   const fs::path midnight = root / "origin-receipt-day";
   Write(midnight / "_hockeymon" / "hstream-job-1.yaml", Receipt("complete", 86400000, {"game-a_telemetry-3.db"}));
   expect(
@@ -978,6 +1063,29 @@ void Origins(const fs::path& root) {
           "DATA_LOSS: " + (broken / "game-a_telemetry-3.db").string() + " cannot be read as a telemetry database: ",
           0) == 0,
       "A file that is no recording is damage: " + damaged);
+  // So is a database that is not a telemetry database, though it holds tables of the same names.
+  const fs::path other = root / "origin-other-database";
+  fs::create_directories(other);
+  {
+    sqlite3* made = nullptr;
+    sqlite3_open((other / "game-a_telemetry-3.db").c_str(), &made);
+    sqlite3_exec(
+        made,
+        "CREATE TABLE runs(run_id TEXT, game_id TEXT, completed INTEGER, sample_count INTEGER);"
+        "CREATE TABLE config_events(run_id TEXT, event_id INTEGER, kind TEXT, artifact_contents TEXT);"
+        "INSERT INTO runs VALUES('run-a','game-a',1,5);"
+        "INSERT INTO config_events VALUES('run-a',1,'run-configuration','launch: {start-time-ns: 1000000000}');",
+        nullptr,
+        nullptr,
+        nullptr);
+    sqlite3_close(made);
+  }
+  const std::string foreign_kind = origin(other, "game-a_telemetry-3.db");
+  expect(
+      foreign_kind ==
+          "DATA_LOSS: " + (other / "game-a_telemetry-3.db").string() +
+              " cannot be read as a telemetry database: Unsupported hockey telemetry database schema",
+      "A database of another kind is damage: " + foreign_kind);
   // A run that archived two launch configurations, or one that is no YAML, states no launch.
   const fs::path twice = root / "origin-twice-archived";
   Record(twice / "game-a_telemetry-3.db", "run-a", "game-a", 300000, "launch: {start-time-ns: 300000000000}\n");
@@ -1195,16 +1303,27 @@ void Bindings(const fs::path& root) {
 } // namespace
 
 int main() {
+  // A wait that does not end, as for a lock that a fault gave twice, ends the test: the whole of it takes seconds.
+  ::alarm(90);
   const fs::path root = Scratch();
-  Names();
-  Choice(root);
-  Locks(root);
-  Saves(root);
-  Owners(root);
-  Documents(root);
-  Origins(root);
-  Archives(root);
-  Bindings(root);
+  // Each part gives back every descriptor it opened: a lock, a directory, a listing, a database.
+  const size_t open = Descriptors();
+  const auto part = [&](const char* name, const std::function<void()>& run) {
+    run();
+    expect(
+        Descriptors() == open,
+        std::string(name) + " must leave no descriptor open: " + std::to_string(Descriptors()) + " are, " +
+            std::to_string(open) + " were");
+  };
+  part("The names", [] { Names(); });
+  part("The choice of a list", [&] { Choice(root); });
+  part("The locks", [&] { Locks(root); });
+  part("The saves", [&] { Saves(root); });
+  part("The look for an owner", [&] { Owners(root); });
+  part("A document's write", [&] { Documents(root); });
+  part("A run's origin", [&] { Origins(root); });
+  part("An archive's start", [&] { Archives(root); });
+  part("The bindings", [&] { Bindings(root); });
   fs::remove_all(root);
   return ok ? 0 : 1;
 }

@@ -23,7 +23,7 @@ struct PublishedArchiveName {
   int64_t generation = 0; // 0 where the name has no number, and where its number fits no 64 bits
 };
 // What `name`, a file's name with its extension, says as an archive of the game. nullopt for any other name:
-// another game's, another route's, or an extension that is not `.mp4` in some mix of capitals.
+// another game's, another route's, or an extension that is not `.mp4` in some mix of capital and small letters.
 std::optional<PublishedArchiveName> ParsePublishedArchiveName(const std::string& game_id, const std::string& name);
 
 // The sidecar beside an archive: the archive's name and this.

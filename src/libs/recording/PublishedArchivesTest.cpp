@@ -77,7 +77,7 @@ void Names() {
       {"game", "game-tracking_output-9223372036854775807.mp4", "tracking program [] 9223372036854775807"},
       {"game", "game-tracking_output-9223372036854775808.mp4", "tracking program [] 0"},
       {"game", "game-tracking_output-99999999999999999999999.mp4", "tracking program [] 0"},
-      // The extension in any mix of capitals, and no other.
+      // The extension in any mix of capital and small letters, and no other.
       {"game", "game-program_4k_output-with-audio-3.MP4", "program_4k program_4k [] 3"},
       {"game", "game-program_4k_output-with-audio-3.Mp4", "program_4k program_4k [] 3"},
       {"game", "game-program_4k_output-with-audio-3.mP4", "program_4k program_4k [] 3"},
@@ -118,8 +118,9 @@ void Names() {
       {"game-b", "game-tracking_output-with-audio-1.mp4", "no archive"},
       {"Game", "game-tracking_output-with-audio-1.mp4", "no archive"},
       // A game id is free text: what a pattern would read as its own is read as it stands.
-      {"gse[1]?x", "gse[1]?x-tracking_output-with-audio-1.mp4", "tracking program [] 1"},
-      {"gse[1]?x", "gse1xx-tracking_output-with-audio-1.mp4", "no archive"},
+      {"ga[1]?x", "ga[1]?x-tracking_output-with-audio-1.mp4", "tracking program [] 1"},
+      {"ga[1]?x", "ga1x-tracking_output-with-audio-1.mp4", "no archive"},
+      {"ga[1]?x", "gax-tracking_output-with-audio-1.mp4", "no archive"},
       {"a.b", "a.b-tracking_output-1.mp4", "tracking program [] 1"},
       {"a.b", "axb-tracking_output-1.mp4", "no archive"},
       {"a+b (2)", "a+b (2)-tracking_output-1.mp4", "tracking program [] 1"},
@@ -297,24 +298,24 @@ void Discovery(const fs::path& root) {
   const fs::path game = root / "game";
   // What is discovered, and what is not: another game, a name outside the grammar, an empty file, a link, a
   // directory, a hidden file, and an archive whose reservation still stands.
-  Write(game / "gse-16a-tracking_output-with-audio-1.mp4", "a");
-  Write(game / "gse-16a-program_8k_output-with-audio-2.mp4", "ab");
-  Write(game / "gse-16a-program_4k_output-with-audio-1.mp4", "abc");
-  Write(game / "gse-16a-program_mobile_output-with-audio-1.mp4", "abcd");
-  Write(game / "gse-16a-stitched_output.mp4", "abcde");
-  Write(game / "gse-16a-tracking_output-with-audio-9.mp4", "a");
-  Write(game / "_hockeymon/gse-16a-tracking_output-with-audio-9.mp4.hstream-pin", "pinned");
-  Write(game / "gse-16a-tracking_output-with-audio-8.mp4", "");
-  Write(game / "gse-16a-tracking_output-partial.mp4", "a");
+  Write(game / "game-a-tracking_output-with-audio-1.mp4", "a");
+  Write(game / "game-a-program_8k_output-with-audio-2.mp4", "ab");
+  Write(game / "game-a-program_4k_output-with-audio-1.mp4", "abc");
+  Write(game / "game-a-program_mobile_output-with-audio-1.mp4", "abcd");
+  Write(game / "game-a-stitched_output.mp4", "abcde");
+  Write(game / "game-a-tracking_output-with-audio-9.mp4", "a");
+  Write(game / "_hockeymon/game-a-tracking_output-with-audio-9.mp4.hstream-pin", "pinned");
+  Write(game / "game-a-tracking_output-with-audio-8.mp4", "");
+  Write(game / "game-a-tracking_output-partial.mp4", "a");
   Write(game / "other-game-tracking_output-with-audio-1.mp4", "a");
   fs::create_symlink(
-      game / "gse-16a-tracking_output-with-audio-1.mp4", game / "gse-16a-tracking_output-with-audio-7.mp4");
-  fs::create_directory(game / "gse-16a-tracking_output-with-audio-6.mp4");
+      game / "game-a-tracking_output-with-audio-1.mp4", game / "game-a-tracking_output-with-audio-7.mp4");
+  fs::create_directory(game / "game-a-tracking_output-with-audio-6.mp4");
   Write(
-      game / "gse-16a-program_4k_output-with-audio-1.mp4.hstream-archive.json",
+      game / "game-a-program_4k_output-with-audio-1.mp4.hstream-archive.json",
       "{\"schema\": 1, \"start_time_ms\": 596000, \"duration_ms\": 172757, \"width\": 3840, \"height\": 2160, "
       "\"game_id\": \"another\", \"kind\": \"program-4k\"}");
-  Write(game / "gse-16a-stitched_output.mp4.hstream-archive.json", "{\"schema\": 2, \"start_time_ms\": 1}");
+  Write(game / "game-a-stitched_output.mp4.hstream-archive.json", "{\"schema\": 2, \"start_time_ms\": 1}");
   const auto list = [&](const std::string& id) {
     std::vector<std::string> lines;
     for (const auto& archive : DiscoverPublishedArchives(game, id))
@@ -327,36 +328,36 @@ void Discovery(const fs::path& root) {
     return lines;
   };
   const std::vector<std::string> expected = {
-      "gse-16a-program_8k_output-with-audio-2.mp4 program_8k program [] 2 2 - -1 0x0 [] []",
-      "gse-16a-tracking_output-with-audio-1.mp4 tracking program [] 1 1 - -1 0x0 [] []",
-      "gse-16a-program_4k_output-with-audio-1.mp4 program_4k program_4k [] 1 3 596000 172757 3840x2160 [another] "
+      "game-a-program_8k_output-with-audio-2.mp4 program_8k program [] 2 2 - -1 0x0 [] []",
+      "game-a-tracking_output-with-audio-1.mp4 tracking program [] 1 1 - -1 0x0 [] []",
+      "game-a-program_4k_output-with-audio-1.mp4 program_4k program_4k [] 1 3 596000 172757 3840x2160 [another] "
       "[program-4k]",
-      "gse-16a-program_mobile_output-with-audio-1.mp4 program_mobile program_mobile [] 1 4 - -1 0x0 [] []",
-      "gse-16a-stitched_output.mp4 stitched stitched [] 0 5 - -1 0x0 [] []",
+      "game-a-program_mobile_output-with-audio-1.mp4 program_mobile program_mobile [] 1 4 - -1 0x0 [] []",
+      "game-a-stitched_output.mp4 stitched stitched [] 0 5 - -1 0x0 [] []",
   };
-  expect(list("gse-16a") == expected, "The game's archives must be discovered best first: " + Shown(list("gse-16a")));
-  expect(list(" gse-16a\t") == expected, "A game id is trimmed before it is matched");
+  expect(list("game-a") == expected, "The game's archives must be discovered best first: " + Shown(list("game-a")));
+  expect(list(" game-a\t") == expected, "A game id is trimmed before it is matched");
   expect(
-      list("other-game").size() == 1 && list("gse").empty() && list("missing").empty(),
+      list("other-game").size() == 1 && list("game").empty() && list("missing").empty(),
       "Each game has its own archives");
   expect(list("").empty() && list(" ").empty(), "No game id finds nothing");
-  expect(DiscoverPublishedArchives("", "gse-16a").empty(), "No directory finds nothing");
-  expect(DiscoverPublishedArchives(root / "absent", "gse-16a").empty(), "A directory that is not there finds nothing");
+  expect(DiscoverPublishedArchives("", "game-a").empty(), "No directory finds nothing");
+  expect(DiscoverPublishedArchives(root / "absent", "game-a").empty(), "A directory that is not there finds nothing");
   expect(
-      DiscoverPublishedArchives(game / "gse-16a-stitched_output.mp4", "gse-16a").empty(),
+      DiscoverPublishedArchives(game / "game-a-stitched_output.mp4", "game-a").empty(),
       "A file in the directory's place finds nothing");
 
   // The reservation counts whatever it is: a file, a directory, a link to nowhere. Once it is gone the archive
   // is there.
-  fs::remove(game / "_hockeymon/gse-16a-tracking_output-with-audio-9.mp4.hstream-pin");
+  fs::remove(game / "_hockeymon/game-a-tracking_output-with-audio-9.mp4.hstream-pin");
   expect(
-      list("gse-16a").size() == 6 && list("gse-16a")[0].rfind("gse-16a-tracking_output-with-audio-9.mp4 ", 0) == 0,
+      list("game-a").size() == 6 && list("game-a")[0].rfind("game-a-tracking_output-with-audio-9.mp4 ", 0) == 0,
       "An archive whose reservation is gone must be discovered, and first by its number");
-  fs::create_symlink(root / "nowhere", game / "_hockeymon/gse-16a-tracking_output-with-audio-9.mp4.hstream-pin");
-  expect(list("gse-16a") == expected, "A reservation that is a link to nowhere still stands");
-  fs::remove(game / "_hockeymon/gse-16a-tracking_output-with-audio-9.mp4.hstream-pin");
-  fs::create_directory(game / "_hockeymon/gse-16a-tracking_output-with-audio-9.mp4.hstream-pin");
-  expect(list("gse-16a") == expected, "A reservation that is a directory still stands");
+  fs::create_symlink(root / "nowhere", game / "_hockeymon/game-a-tracking_output-with-audio-9.mp4.hstream-pin");
+  expect(list("game-a") == expected, "A reservation that is a link to nowhere still stands");
+  fs::remove(game / "_hockeymon/game-a-tracking_output-with-audio-9.mp4.hstream-pin");
+  fs::create_directory(game / "_hockeymon/game-a-tracking_output-with-audio-9.mp4.hstream-pin");
+  expect(list("game-a") == expected, "A reservation that is a directory still stands");
 
   // Within a kind the highest number is first, whatever the labels; archives that rank alike stand by name,
   // capitals before small letters.
@@ -481,14 +482,29 @@ void Pairing() {
         "The archive " + row[1] + " of game [" + row[0] + "] must pair with " + row[2] + ", not with " +
             names(row[0], row[1]));
 }
+
+// How many descriptors this process holds open, the one that counts them included.
+size_t Descriptors() {
+  size_t count = 0;
+  for (const auto& entry : fs::directory_iterator("/proc/self/fd")) {
+    (void)entry;
+    ++count;
+  }
+  return count;
+}
 } // namespace
 
 int main() {
   const fs::path root = Scratch();
+  // What reads a sidecar or lists a directory gives back the descriptor it opened.
+  const size_t open = Descriptors();
   Names();
   Sidecars(root);
   Discovery(root);
   Pairing();
+  expect(
+      Descriptors() == open,
+      "No descriptor must stay open: " + std::to_string(Descriptors()) + " are, " + std::to_string(open) + " were");
   fs::remove_all(root);
   return ok ? 0 : 1;
 }
