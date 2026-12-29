@@ -1549,8 +1549,9 @@ shifts:
     # An edge of a stay that lies in a stoppage moves to the play: the start to
     # the first puck drop inside the stay, the end to the last whistle inside
     # it. Hand-kept sheets put a stoppage change at the faceoff, and nothing
-    # scores a boundary inside a stoppage. On three games the trim lost 0.56%
-    # of the play the players were on for, 2.4% for the worst of 85 players.
+    # scores a boundary inside a stoppage. On three games the trim lost 0.55%
+    # of the play the players were on for by hand-kept stays, 2.4% for the
+    # worst of 85 players; by a detector's stays 0.67%, and 5.1% for the worst.
     trim_to_play: true
     # The video runs from this long before a clip's start: a detected puck
     # drop is within 1.3 to 1.6 s nine times in ten, and a change on the fly
