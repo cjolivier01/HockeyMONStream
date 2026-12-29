@@ -921,16 +921,18 @@ def waits(tool, root, source, ranges, long):
              lambda: reader_late(cases[8]))
 
     # The thread that repeats is told when the cut is over: a cut does not wait out that thread's
-    # second. The commit waits 300 ms, so that the thread is asleep by then; five cuts, so that a busy
-    # host has to delay each of them to hide it.
-    fastest = None
-    for _ in range(5):
-        case = Case(tool, root)
+    # second. The commit waits 1.3 s, so that the thread has said a line and sleeps toward its next,
+    # 0.7 s away; five cuts, so that a busy host has to delay each of them to hide it.
+    took = []
+
+    def timed(case):
         began = time.monotonic()
-        assert case.run("cut", source, case.out, ranges, env=slow(case, fsync=300)).returncode == DONE
-        took = time.monotonic() - began
-        fastest = took if fastest is None else min(fastest, took)
-    assert 0.3 <= fastest < 0.8, f"the fastest of five cuts whose commit waits 0.3 s took {fastest:.2f} s"
+        assert case.run("cut", source, case.out, ranges, env=slow(case, fsync=1300)).returncode == DONE
+        took.append(time.monotonic() - began)
+
+    cases = [Case(tool, root) for _ in range(5)]
+    together(*[lambda case=case: timed(case) for case in cases])
+    assert 1.3 <= min(took) < 1.8, f"five cuts whose commit waits 1.3 s took {sorted(took)} s"
 
     # The lines that are repeated come from a second thread. A process that may start none cuts all the
     # same and says what the working thread says: that the commit has begun, and nothing while it waits.
