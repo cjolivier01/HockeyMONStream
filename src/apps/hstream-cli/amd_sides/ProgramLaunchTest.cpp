@@ -49,6 +49,7 @@
 #include "hstream/src/libs/stitching/CanvasConstraintCheck.h"
 #include "hstream/src/libs/stitching/ConfigureStitchingCore.h"
 #include "hstream/src/libs/stitching/GameConfig.h"
+#include "src/apps/hstream-cli/amd_sides/LauncherStitcher.h"
 #include "src/apps/hstream-cli/amd_sides/ProgramLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/ProgramSize.h"
 
@@ -138,6 +139,9 @@ std::string Said(const std::optional<std::string>& refused) {
 // that step for nobody and decides nothing by that leaf, so its document keeps what was resolved. The
 // step is applied to it here, by the loader's own function, before the two are compared: whatever the
 // step writes, it writes into both.
+// What the start-up's reading kept for the stitcher at the last comparison, in a few words.
+std::string kept_stitcher;
+
 std::optional<std::string> Compared(
     const std::string& game,
     const fs::path& application,
@@ -147,7 +151,10 @@ std::optional<std::string> Compared(
     uintmax_t most,
     const std::string& what) {
   const std::string before = Listing(watched, most);
+  kept_stitcher.clear();
   const auto mine = amd::ResolveProgramLaunch(Launch(game, options, overlay));
+  // What that reading kept for model preparation: what the AMD launcher gives its stitcher (unit 25b).
+  const auto stitcher = amd::KeptLauncherStitcher();
   std::optional<std::string> refused;
   if (mine.ok())
     refused = amd::ProgramLaunchNotPlayed(*mine);
@@ -169,6 +176,32 @@ std::optional<std::string> Compared(
         what + ": what the loader refuses, the start-up refuses in its words: " + Said(refused) + " | " +
             loaders.status().ToString());
     return refused;
+  }
+  // The stitcher's output buffers and its workspace as the launcher's own loader has them: the count its
+  // graph reads where it makes its stitcher (program/StreamingProgram.cpp), the setting it resolves, and
+  // which of the workspace's two names a layer above the baseline uses, by the leaves the loader records.
+  {
+    std::optional<unsigned> buffers;
+    try {
+      const YAML::Node& values = loaders->configuration.values;
+      buffers = values["pipeline"]["hmstitcher"]["num-output-buffers"].as<unsigned>();
+    } catch (const std::exception&) {
+    }
+    const auto& ranks = loaders->configuration.ranks;
+    const bool key = ranks.count("runtime.amd.compact_stitch_workspace") != 0;
+    const bool property = ranks.count("pipeline.hmstitcher.private-properties.compact-workspace") != 0 ||
+        ranks.count("pipeline.hmstitcher.private-properties.compact_workspace") != 0;
+    const auto said = [](unsigned count, bool compact, bool key_named, bool property_named) {
+      return std::to_string(count) + (compact ? " compact" : " plain") + (key_named ? " key" : "") +
+          (property_named ? " named" : "");
+    };
+    kept_stitcher = stitcher
+        ? said(stitcher->output_buffers, stitcher->compact_workspace, stitcher->key_named, stitcher->workspace_named)
+        : std::string("nothing");
+    Expect(
+        buffers ? kept_stitcher == said(*buffers, loaders->amd.compact_stitch_workspace, key, property) : !stitcher,
+        what + ": the reading keeps what the launcher gives its stitcher: " + kept_stitcher + " against " +
+            (buffers ? said(*buffers, loaders->amd.compact_stitch_workspace, key, property) : std::string("no count")));
   }
   const bool calibrates = loaders->stages != LaunchStages::kProgram;
   const bool says_so = refused && refused->rfind("calibrating: ", 0) == 0;
@@ -389,6 +422,50 @@ int main(int argc, char** argv) {
       "a launch with both",
       {"rink.camera.zoom_in_aggressiveness=12", "pipeline.ds-playtracker.private-properties.telemetry-db-dir=/t"},
       overlay);
+  // What the reading keeps of the stitcher's workspace (unit 25b): a launch that names nothing has the
+  // baseline's key, which no layer names; an option, the account and the game each name it, on or off; and
+  // the account's own word for the stitcher's property is told apart from the key.
+  compared("a calibrated game, for its stitcher");
+  Expect(kept_stitcher == "2 compact", "a launch that names nothing keeps the shipped answer: " + kept_stitcher);
+  compared("the workspace's key switched off by an option", {"runtime.amd.compact_stitch_workspace=false"});
+  Expect(kept_stitcher == "2 plain key", "an option names the key: " + kept_stitcher);
+  compared(
+      "the workspace's key named by an option with the baseline's value",
+      {"runtime.amd.compact_stitch_workspace=true"});
+  Expect(kept_stitcher == "2 compact key", "an option that says what the baseline says names it too: " + kept_stitcher);
+  // The one private property of the stitcher a line may name (unit 28), its word for each frame's two camera
+  // frames, names its own leaf: what the reading keeps for the stitcher is what it keeps without it, alone
+  // and beside the key.
+  const std::string pairs = "pipeline.hmstitcher.private-properties.emit-frame-pair-meta=1";
+  compared("a line that asks for the frames' pairs, for its stitcher", {pairs});
+  Expect(
+      kept_stitcher == "2 compact",
+      "the frames' pairs name nothing of the stitcher's pool or workspace: " + kept_stitcher);
+  compared(
+      "the frames' pairs beside the workspace's key switched off",
+      {pairs, "runtime.amd.compact_stitch_workspace=false"});
+  Expect(kept_stitcher == "2 plain key", "and beside them the key is named as without them: " + kept_stitcher);
+  {
+    YAML::Node named = YAML::Clone(user);
+    named["runtime"]["amd"]["compact_stitch_workspace"] = false;
+    Write(home / ".hstream" / "hstream.yaml", named);
+    compared("the workspace's key switched off by the account");
+    Expect(kept_stitcher == "2 plain key", "the account names the key: " + kept_stitcher);
+    named = YAML::Clone(user);
+    named["pipeline"]["hmstitcher"]["private-properties"]["compact-workspace"] = 0;
+    Write(home / ".hstream" / "hstream.yaml", named);
+    compared("the stitcher's own property named by the account");
+    Expect(kept_stitcher == "2 compact named", "the account names the stitcher's property: " + kept_stitcher);
+    Write(home / ".hstream" / "hstream.yaml", user);
+    YAML::Node game_names = YAML::Clone(saved);
+    game_names["runtime"]["amd"]["compact_stitch_workspace"] = false;
+    Write(settings, game_names);
+    compared("the workspace's key switched off by the game");
+    Expect(kept_stitcher == "2 plain key", "the game names the key: " + kept_stitcher);
+    Write(settings, saved);
+    compared("a calibrated game again, for its stitcher");
+    Expect(kept_stitcher == "2 compact", "and without them the shipped answer again: " + kept_stitcher);
+  }
   const auto unread = amd::ResolveProgramLaunch(Launch("game", {}, root / "no-overlay.yaml"));
   Expect(!unread.ok(), "an overlay that is not there does not resolve: " + unread.status().ToString());
 
