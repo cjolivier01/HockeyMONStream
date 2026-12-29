@@ -135,7 +135,7 @@ int main(int argc, char** argv) {
   ok &= expect(
       contains(bazelrc, "\nbuild:deb_jetson --@rules_cuda//cuda:archs=sm_87;compute_87\n") &&
           contains(bazelrc, "\nbuild:jetson --@rules_cuda//cuda:archs=sm_87;compute_87\n") &&
-          // One list for each, so that no later line replaces it, and none of its own for the Qt build.
+          // One line begins with each of the two names and the flag, and none with the Qt build's name and the flag.
           lines_beginning(bazelrc, "build:deb_jetson --@rules_cuda//cuda:archs") == 1 &&
           lines_beginning(bazelrc, "build:jetson --@rules_cuda//cuda:archs") == 1 &&
           lines_beginning(bazelrc, "build:jetson-qt --@rules_cuda//cuda:archs") == 0 &&
@@ -147,7 +147,7 @@ int main(int argc, char** argv) {
           contains(jetson_builder, "--sandbox_base=\"${sandbox_base}\"") &&
           contains(jetson_builder, "--action_env=TMPDIR=/var/tmp") &&
           contains(jetson_builder, "--sandbox_tmpfs_path=/var/tmp") && contains(jetson_builder, "--list-elf") &&
-          // The call is a line of its own: neither commented out nor given a way to fail unnoticed.
+          // The call as a whole line: nothing stands before it on that line and nothing after it.
           contains(jetson_builder, "\nscripts/jetson_cuda_payload_check.sh \"${cuobjdump}\" \"${cuda_elfs[@]}\"\n") &&
           contains(jetson_builder, "apt-get -s install"),
       "Jetson release packages must contain verified native Orin code beside Orin PTX and pass an install simulation");

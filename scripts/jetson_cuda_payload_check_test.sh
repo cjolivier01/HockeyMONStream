@@ -5,10 +5,12 @@ check_script=$1
 test_root=$(mktemp -d "${TEST_TMPDIR:-/tmp}/cuda-payload-check-test.XXXXXX")
 trap 'rm -rf "${test_root}"' EXIT
 inspector=${test_root}/cuobjdump
-# A stand-in for cuobjdump that answers by the file's name. The listings, the two
-# "No ... file found" lines and the answers for a host-only, a missing and a
-# damaged file are cuobjdump 13.2's, each with its status. host-only-quiet and the
-# two unlisted names are not answers of that tool.
+# A stand-in for cuobjdump that answers by the file's name. The form of a listing
+# line, the two "No ... file found" lines and the answers for a host-only, a
+# missing and a damaged file are cuobjdump 13.2's, each with its status. The tool
+# shortens the file's name in a listing line (orin for dir/orin.so); the stand-in
+# prints the name it was given, and of a line the check reads the ending alone.
+# host-only-quiet and the two unlisted names are not answers of that tool.
 cat > "${inspector}" <<'INSPECTOR'
 #!/usr/bin/env bash
 mode=$1

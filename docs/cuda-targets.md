@@ -47,8 +47,9 @@ when its process exits leaves nothing in the cache, and the next run starts
 it again. With the native code the first frame follows the first batch
 within two seconds and the benchmark leaves the cache empty. The native code
 costs build time and size: on that Orin NX the CUDA compilations in a build
-of `hstream-cli` take 15% longer, and the eight binaries of the Jetson
-package that carry CUDA code grow by 13.8 MB in all, 11% (December 2026).
+of `hstream-cli` take 15% longer, and the six binaries of the Jetson package
+that carry CUDA code grow by 10.3 MB in all, 12%; with the package's Qt
+applications they are eight and grow by 13.8 MB, 11% (December 2026).
 The PTX stays for a Jetson GPU newer than Orin.
 
 DeepStream's own libraries are not part of the build. Its inference and

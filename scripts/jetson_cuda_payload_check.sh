@@ -30,6 +30,9 @@ for elf in "$@"; do
   # cuobjdump numbers each listing by itself, so the two cannot be paired by
   # name. One list for the whole build gives every module one of each: where
   # the listings differ in length, a module lacks its native code or its PTX.
+  # The rule is for binaries the C++ toolchain links, as Bazel's are. A program
+  # of one module that nvcc 13.2 compiled and linked in one command listed two
+  # native images and one PTX, and is refused here as well.
   if [[ $(wc -l <<< "${cubins}") -ne $(wc -l <<< "${ptx}") ]]; then
     echo "ERROR: Jetson release ELF lacks native sm_87 code or compute_87 PTX for a kernel module: ${elf}" >&2
     printf '%s\n' "${cubins}" "${ptx}" >&2
