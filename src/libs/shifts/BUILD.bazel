@@ -1,4 +1,5 @@
 load("@rules_cc//cc:defs.bzl", "cc_library", "cc_test")
+load("@rules_python//python:defs.bzl", "py_test")
 
 # Shift lists: which player was on the ice from when to when, the documents that say so and where a game keeps
 # them. No Qt and no GPU: every target builds for both GPU backends and in the plain Jetson build.
@@ -197,4 +198,106 @@ cc_test(
         ":number_reader",
         ":number_reader_fixtures",
     ],
+)
+
+# ---- What a scan writes and a solver reads, and the play detector. docs/shift-detection.md.
+# No Qt and no GPU: every target here builds for both GPU backends and in the plain Jetson build.
+
+# A play model's file as a string a source can include, the way //src/libs/recording:schema_header embeds
+# the telemetry schema. The library reads no file when it runs.
+genrule(
+    name = "play_model_v1_header",
+    srcs = ["models/play-v1.json"],
+    outs = ["PlayModelV1.h"],
+    cmd = "(echo 'constexpr const char* kPlayModelV1 = R\"json('; cat $(location models/play-v1.json); echo ')json\";') > $@",
+)
+
+# Play stretches and periods from the ten-a-second tracked boxes of a run.
+cc_library(
+    name = "play",
+    srcs = [
+        "PlayStretches.cpp",
+        ":play_model_v1_header",
+    ],
+    hdrs = ["PlayStretches.h"],
+    # The detector is a port of a program written with numpy and is held to that program's results: each
+    # product and each sum is one IEEE operation, as there, never a fused multiply-add.
+    copts = ["-ffp-contract=off"],
+    include_prefix = "hstream/src/libs/shifts",
+    visibility = ["//visibility:public"],
+    deps = [
+        "@com_google_absl//absl/status",
+        "@com_google_absl//absl/status:statusor",
+        "@com_google_absl//absl/strings",
+        "@glib",
+        "@json_glib",
+    ],
+)
+
+# What a scan saw of one run, in one SQLite file of a kind of its own: the tables, the writer of a work
+# file that an interrupted scan continues, publication, and the reader.
+cc_library(
+    name = "evidence",
+    srcs = ["ShiftEvidence.cpp"],
+    hdrs = ["ShiftEvidence.h"],
+    include_prefix = "hstream/src/libs/shifts",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//src/libs/recording",
+        "@com_google_absl//absl/status",
+        "@com_google_absl//absl/status:statusor",
+        "@com_google_absl//absl/strings",
+    ],
+)
+
+cc_test(
+    name = "shift_evidence_test",
+    size = "small",
+    srcs = ["ShiftEvidenceTest.cpp"],
+    deps = [
+        ":evidence",
+        "//src/libs/recording",
+    ],
+)
+
+# A made-up game and what the detector that was measured made of it: testdata/play_stretches_cases.py makes
+# the game and writes the table, and the header makes the same game in C++. And numbers that tell numpy's
+# and Python's arithmetic from a simpler one, which testdata/play_arithmetic_cases.py finds.
+cc_library(
+    name = "play_stretches_cases",
+    testonly = True,
+    hdrs = [
+        "testdata/PlayArithmeticCases.h",
+        "testdata/PlayStretchesCases.h",
+    ],
+    textual_hdrs = [
+        "testdata/play_arithmetic_cases.inc",
+        "testdata/play_stretches_cases.inc",
+    ],
+    deps = [":play"],
+)
+
+cc_test(
+    name = "play_stretches_test",
+    size = "small",
+    srcs = ["PlayStretchesTest.cpp"],
+    # A call GLib refuses ends the test: the library reads a model with JSON-GLib and may not misuse it.
+    env = {"G_DEBUG": "fatal-criticals"},
+    deps = [
+        ":play",
+        ":play_stretches_cases",
+    ],
+)
+
+# The table is of the game its script makes.
+py_test(
+    name = "play_stretches_cases_test",
+    size = "small",
+    srcs = ["testdata/play_stretches_cases.py"],
+    args = [
+        "check",
+        "$(location testdata/play_stretches_cases.inc)",
+    ],
+    data = ["testdata/play_stretches_cases.inc"],
+    main = "testdata/play_stretches_cases.py",
 )

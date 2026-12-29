@@ -237,15 +237,16 @@ class Bits {
     for (; count > 0; --count, ++at_) {
       if (at_ / 8 >= bytes_.size())
         throw BadBox{"holds a sequence parameter set that ends early"};
-      value = (value << 1) | ((bytes_[at_ / 8] >> (7 - at_ % 8)) & 1u);
+      // A checked read: what these bytes hold comes from a file.
+      value = (value << 1) | ((bytes_.at(at_ / 8) >> (7 - at_ % 8)) & 1u);
     }
     return value;
   }
   void Skip(int count) {
     Take(count);
   }
-  // A number in the code that writes small ones short: as many zero bits as the number has bits after
-  // its first, a one, then those bits.
+  // A number in the code that writes small ones short: as many zero bits as the number plus one has
+  // bits after its first, then the number plus one.
   uint32_t Counted() {
     int zeros = 0;
     while (Take(1) == 0)
