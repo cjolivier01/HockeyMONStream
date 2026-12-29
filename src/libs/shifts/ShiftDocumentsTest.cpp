@@ -2066,6 +2066,8 @@ void Edges() {
 } // namespace
 
 int main() {
+  // A read that does not end ends the test: the whole of it takes a second.
+  ::alarm(60);
   const fs::path root = Scratch();
   Times();
   Json(root);

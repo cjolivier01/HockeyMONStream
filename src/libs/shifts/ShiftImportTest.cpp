@@ -1,5 +1,7 @@
 // Shift lists from a table, from one player's list of times and from a detector's document. Every game, player,
 // number and time here is made up; SOMEBODY stands where a sheet holds a person's name.
+#include <unistd.h>
+
 #include <iostream>
 #include <string>
 #include <utility>
@@ -165,12 +167,20 @@ void Tables() {
       "The smallest table must be imported as this document:\n" + (printed.ok() ? *printed : Said(printed.status())));
   // Without a start of its own the list's clock begins at the archive's start.
   ImportRequest no_origin = Archive("table", "side,number,start,end\nhome,17,0,1\n");
+  no_origin.origin_ns = 1;
   no_origin.origin_ns.reset();
   no_origin.origin_source = "person";
   const auto typed = ImportShifts(no_origin);
   expect(
       typed.ok() && typed->clock.origin_ns == 300000000000 && typed->clock.origin_source == "person",
       "An archive's start is the list's origin");
+  // With one, the origin is the list's to the nanosecond, and the archive's start is what moves the times.
+  ImportRequest finer = Archive("table", "side,number,start,end\nhome,17,0,1\n");
+  finer.origin_ns = 300000999999;
+  const auto fine = ImportShifts(finer);
+  expect(
+      fine.ok() && fine->clock.origin_ns == 300000999999 && Shifts(*fine) == "home:17 300000-301000",
+      "A list's origin is kept as it was found");
 
   // Separators and line ends: tabs where the header holds one, else commas; either system's line end; a byte
   // order mark before the header; blanks around a cell.
@@ -194,6 +204,48 @@ void Tables() {
     expect(
         list.ok() && Shifts(*list) == expected,
         "A table written another way must be the same list: " + (list.ok() ? Shifts(*list) : Said(list.status())));
+  }
+  // The optional cells at their edges: a confidence of nothing and of everything, written each way it can be;
+  // inferred in its four words; a count of nothing and of nine digits.
+  const auto edges = ImportShifts(Game(
+      "table",
+      "side,number,start,end,confidence,inferred,reads\n"
+      "home,1,0,10,0,0,0\n"
+      "home,2,0,10,1,1,999999999\n"
+      "home,3,0,10,00,false,007\n"
+      "home,4,0,10,01,true,\n"
+      "home,5,0,10,0.000000001,,\n"
+      "home,6,0,10,1.000000000,,\n"
+      "home,7,0,10,0.999999999,,\n"
+      "home,8,0,10,1.0,,\n"));
+  expect(edges.ok(), "The optional cells at their edges must be imported: " + Said(edges.status()));
+  if (edges.ok()) {
+    const auto& players = edges->players;
+    const auto of = [&](size_t i) { return players[i].shifts[0]; };
+    expect(
+        players.size() == 8 && of(0).confidence == 0.0 && !of(0).inferred && of(0).reads == 0 &&
+            of(1).confidence == 1.0 && of(1).inferred && of(1).reads == 999999999 && of(2).confidence == 0.0 &&
+            !of(2).inferred && of(2).reads == 7 && of(3).confidence == 1.0 && of(3).inferred && !of(3).reads &&
+            of(4).confidence == 0.000000001 && of(5).confidence == 1.0 && of(6).confidence == 0.999999999 &&
+            of(7).confidence == 1.0,
+        "The optional cells are read at their edges");
+    expect(of(0).start_ms == 0 && of(0).end_ms == 10000, "A shift can begin at the game's first millisecond");
+  }
+  // The order of a side's players: by the number as a number, a zero before it second, the sweaters without a
+  // number last.
+  const auto ordered = ImportShifts(Game(
+      "table",
+      "side,number,start,end\n"
+      "home,u2,0,1\nhome,10,0,1\nhome,7,0,1\nhome,07,0,1\nhome,u1,0,1\nhome,00,0,1\nhome,0,0,1\nhome,17,0,1\n"
+      "home,99,0,1\nhome,9,0,1\nhome,u9,0,1\nhome,1,0,1\nhome,20,0,1\nhome,19,0,1\naway,u1,0,1\naway,2,0,1\n"));
+  expect(ordered.ok(), "Players in any order must be imported: " + Said(ordered.status()));
+  if (ordered.ok()) {
+    std::string order;
+    for (const Player& player : ordered->players)
+      order += (order.empty() ? "" : " ") + player.side.substr(0, 1) + player.number;
+    expect(
+        order == "h0 h00 h1 h07 h7 h9 h10 h17 h19 h20 h99 hu1 hu2 hu9 a2 au1",
+        "The players of a side stand by number: " + order);
   }
   // A header with a tab is a table of tabs, in which a comma is part of a cell.
   expect(
@@ -229,6 +281,15 @@ void Tables() {
       {"home,17,10,20,1e0\n", "line 2: the confidence is not a number from 0 to 1"},
       {"home,17,10,20,93%\n", "line 2: the confidence is not a number from 0 to 1"},
       {"home,17,10,20,0.9300000000\n", "line 2: the confidence is not a number from 0 to 1"},
+      {"home,17,10,20,001\n", "line 2: the confidence is not a number from 0 to 1"},
+      {"home,17,10,20,000\n", "line 2: the confidence is not a number from 0 to 1"},
+      {"home,17,10,20,0.5/\n", "line 2: the confidence is not a number from 0 to 1"},
+      {"home,17,10,20,0.5:\n", "line 2: the confidence is not a number from 0 to 1"},
+      {"home,17,10,20,/\n", "line 2: the confidence is not a number from 0 to 1"},
+      {"home,17,10,20,:\n", "line 2: the confidence is not a number from 0 to 1"},
+      {"home,17,10,20,1.000000001\n", "line 2: the confidence is not a number from 0 to 1"},
+      {"home,17,10,20,2\n", "line 2: the confidence is not a number from 0 to 1"},
+      {"home,17,10,20,10\n", "line 2: the confidence is not a number from 0 to 1"},
       {"home,17,10,20,,maybe\n", "line 2: inferred is not true or false"},
       {"home,17,10,20,,TRUE\n", "line 2: inferred is not true or false"},
       {"home,17,10,20,,,many\n", "line 2: reads is not a count"},
@@ -238,6 +299,9 @@ void Tables() {
       {"home,17,10,20,,,,extra\n", "line 2 has more cells than the header names columns"},
       {"SOMEBODY, A.,home,17,10,20\n", "line 2: the side is not home or away"},
       {"home,17,10,20,,,,SOMEBODY, A.\n", "line 2 has more cells than the header names columns"},
+      // Two quotes inside a quoted cell are one quote, which no cell that is read may hold.
+      {"home,\"1\"\"7\",10,20\n", "line 2: the number is not a player's number: one or two digits, or u1 to u9"},
+      {"\"ho\"\"me\",17,10,20\n", "line 2: the side is not home or away"},
       {"home,\"17,10,20\n", "line 2 has a quote that is not closed"},
       {"home,\"17\"x,10,20\n", "line 2 has a quote that is not closed"},
       {"home,17,10,20\naway,\"4\n", "line 3 has a quote that is not closed"},
@@ -607,6 +671,9 @@ void Documents() {
       {"\"end\": 571.0", "\"end\": 571.00049", "players[1].shifts[0].end" + time},
       {"\"end\": 571.0", "\"end\": 512.0", "players[1].shifts[0].end is at or before its start"},
       {"\"end\": 571.0", "\"end\": 86100.001", "players[1].shifts[0].end is past a day of game time"},
+      {"\"end\": 571.0", "\"end\": 86400001", "players[1].shifts[0].end must be a number from 0 to 86400000"},
+      {"\"end\": 571.0", "\"end\": -0.5", "players[1].shifts[0].end must be a number from 0 to 86400000"},
+      {"\"start\": 512.0", "\"start\": 86400001", "players[1].shifts[0].start must be a number from 0 to 86400000"},
       {"\"confidence\": 0.93", "\"confidence\": 1.5", "players[1].shifts[0].confidence must be a number from 0 to 1"},
       {"\"confidence\": 0.93",
        "\"confidence\": \"high\"",
@@ -634,6 +701,17 @@ void Documents() {
       {"\"decoder\": \"paths\"",
        "\"decoder\": \"The Paths Decoder\"",
        "players[1].candidates[0].decoder must name the decoder that showed it"},
+      // A reader's own bound is said of the document's member, at the document's place: the list puts its
+      // players in another order than the document has them.
+      {"\"decoder\": \"presence\"",
+       "\"decoder\": \"" + std::string(33, 'd') + "\"",
+       "players[1].candidates[0].decoder must be text of at most 32 bytes"},
+      {"\"decoder\": \"presence\", \"confidence\": 0.349, \"reads\": 0",
+       "\"decoder\": \"presence\", \"confidence\": 0.349, \"reads\": 1099511627777",
+       "players[1].candidates[0].reads must be a whole number from 0 to 1099511627776"},
+      {"\"inferred\": false, \"reads\": 7",
+       "\"inferred\": false, \"reads\": 1099511627777",
+       "players[1].shifts[0].reads must be a whole number from 0 to 1099511627776"},
       {"{\"team\": \"A\", \"start\": 7.0",
        "{\"team\": \"C\", \"start\": 7.0",
        "unnamed[0].team names a team the import was given no side for"},
@@ -653,6 +731,8 @@ void Documents() {
       {"[7.01, 70.47]", "[7.01]", "play[0] must be two times: a start and an end"},
       {"[7.01, 70.47]", "7.01", "play[0] must be two times: a start and an end"},
       {"[7.01, 70.47]", "[\"7.01\", 70.47]", "play[0] must be two times: a start and an end"},
+      {"[7.01, 70.47]", "[7.01, \"70.47\"]", "play[0] must be two times: a start and an end"},
+      {"[7.01, 70.47]", "[7.01, null]", "play[0] must be two times: a start and an end"},
       {"[7.01, 70.47]", "[7.0105, 70.47]", "play[0][0]" + time},
       {"[7.01, 70.47]", "[70.47, 7.01]", "play[0][1] is at or before its start"},
       {"[100.1, 181.38]", "[100.1, 181.3805]", "play[1][1]" + time},
@@ -674,7 +754,22 @@ void Documents() {
       {"\"A\": {\"told_apart_by\": \"a made-up rule\"",
        "\"A\": {\"told_apart_by\": \"" + std::string(257, 'x') + "\"",
        "teams.A.told_apart_by must be a line of at most 256 characters"},
+      {"\"A\": {\"told_apart_by\": \"a made-up rule\"",
+       "\"A\": {\"told_apart_by\": \"a rule\\u007f\"",
+       "teams.A.told_apart_by must be a line of at most 256 characters"},
+      {"\"A\": {\"told_apart_by\": \"a made-up rule\"",
+       "\"A\": {\"told_apart_by\": \"a rule\\u001f\"",
+       "teams.A.told_apart_by must be a line of at most 256 characters"},
       {"[{\"number\": \"21\"", "[{\"number\": \"121\"", "teams.A.discovered_not_on_roster[0].number" + number},
+      {"\"stock_looks\": 37",
+       "\"stock_looks\": 1099511627777",
+       "teams.A.discovered_not_on_roster[0].stock_looks must be a whole number from 0 to 1099511627776"},
+      {"\"segments_with_two_looks\": 9",
+       "\"segments_with_two_looks\": 1099511627777",
+       "teams.A.discovered_not_on_roster[0].segments_with_two_looks must be a whole number from 0 to 1099511627776"},
+      {"\"segments_with_two_looks\": 9",
+       "\"segments_with_two_looks\": -1",
+       "teams.A.discovered_not_on_roster[0].segments_with_two_looks must be a whole number from 0 to 1099511627776"},
       {"\"stock_looks\": 37",
        "\"stock_looks\": -1",
        "teams.A.discovered_not_on_roster[0].stock_looks must be a whole number from 0 to 1099511627776"},
@@ -735,6 +830,102 @@ void Documents() {
       Refused(Detected("{\"clock\": \"archive_seconds\", \"players\": [" + crowd + "]}")) ==
           "INVALID_ARGUMENT: players[64] is of more players than a side may have (64)",
       "More players than a side may have");
+  // Sixty-four of each side are imported, and one player more than two sides may have is refused as the list
+  // is: before any player is read.
+  const auto many = [](int count) {
+    std::string players;
+    for (int i = 0; i < count; ++i)
+      players += std::string(i ? ", " : "") + "{\"team\": \"" + (i % 2 ? "A" : "B") + "\", \"number\": \"" +
+          std::to_string(i / 2) + "\", \"shifts\": [{\"start\": 1, \"end\": 2}]}";
+    return "{\"clock\": \"archive_seconds\", \"players\": [" + players + "]}";
+  };
+  const auto both_sides = ImportShifts(Detected(many(128)));
+  expect(
+      both_sides.ok() && both_sides->players.size() == 128,
+      "Sixty-four players of each side are imported: " + Said(both_sides.status()));
+  expect(
+      Refused(Detected(many(129))) == "INVALID_ARGUMENT: players holds more than 128 entries",
+      "More players than two sides may have: " + Refused(Detected(many(129))));
+
+  // The edges a document's members may stand at: a shift from the first half second, counts of nothing and of
+  // the most, a report's text of 256 characters.
+  const std::string at_edges =
+      "{\"clock\": \"archive_seconds\", \"players\": [{\"team\": \"A\", \"number\": \"17\", \"shifts\": "
+      "[{\"start\": 0, \"end\": 0.5, \"reads\": 0, \"votes\": 0, \"posterior\": 0, \"confidence\": 0}, "
+      "{\"start\": 1, \"end\": 2, \"reads\": 1099511627776, \"votes\": 16, \"posterior\": 1, \"confidence\": 1}], "
+      "\"candidates\": [{\"start\": 0, \"end\": 0.001, \"decoder\": \"" +
+      std::string(32, 'd') +
+      "\", \"confidence\": 0, \"reads\": 1099511627776, \"posterior\": 1}]}], "
+      "\"unnamed\": [{\"team\": \"A\", \"start\": 0, \"end\": 1, \"slots\": 9, \"reads\": 0}, "
+      "{\"team\": \"B\", \"start\": 0, \"end\": 1, \"slots\": 1}], "
+      "\"teams\": {\"A\": {\"told_apart_by\": \"" +
+      std::string(256, 'r') +
+      "\", \"discovered_not_on_roster\": [{\"number\": \"21\", \"stock_looks\": 0, \"segments_with_two_looks\": 0, "
+      "\"explained_by_listed\": 0}, {\"number\": \"22\", \"stock_looks\": 1099511627776, "
+      "\"segments_with_two_looks\": 1099511627776, \"explained_by_listed\": 1}]}}}";
+  ImportRequest from_zero = Detected(at_edges);
+  from_zero.archive->start_time_ms = 0;
+  from_zero.origin_ns = 0;
+  const auto edged = ImportShifts(from_zero);
+  expect(edged.ok(), "A document at its edges must be imported: " + Said(edged.status()));
+  if (edged.ok()) {
+    const Player& player = edged->players[0];
+    expect(
+        player.shifts[0].start_ms == 0 && player.shifts[0].end_ms == 500 && player.shifts[0].reads == 0 &&
+            player.shifts[0].votes == 0.0 && player.shifts[0].posterior == 0.0 && player.shifts[0].confidence == 0.0 &&
+            player.shifts[1].reads == (int64_t{1} << 40) && player.shifts[1].votes == 16.0 &&
+            player.shifts[1].posterior == 1.0 && player.candidates[0].end_ms == 1 &&
+            player.candidates[0].decoder.size() == 32 && player.candidates[0].reads == (int64_t{1} << 40) &&
+            edged->unnamed[0].empty_places == 9 && edged->unnamed[1].empty_places == 1 &&
+            edged->home->decided_by.size() == 256 && edged->home->discovered[0].looks == 0 &&
+            edged->home->discovered[0].segments == 0 && edged->home->discovered[0].explained == 0.0 &&
+            edged->home->discovered[1].looks == (int64_t{1} << 40) && edged->home->discovered[1].explained == 1.0,
+        "A document's members are read at their edges");
+  }
+  // A goalie is a player too: the one that would be a side's sixty-fifth is refused.
+  std::string side_full;
+  for (int i = 0; i < 64; ++i)
+    side_full += std::string(i ? ", " : "") + "{\"team\": \"A\", \"number\": \"" + std::to_string(i) +
+        "\", \"shifts\": [{\"start\": 1, \"end\": 2}]}";
+  expect(
+      Refused(Detected(
+          "{\"clock\": \"archive_seconds\", \"players\": [" + side_full +
+          "], \"teams\": {\"A\": {\"goalies_not_predicted\": [\"99\"]}}}")) ==
+          "INVALID_ARGUMENT: teams.A.goalies_not_predicted makes more players than a side may have",
+      "A goalie that would be a side's sixty-fifth player");
+  // A document says what it has: players alone, or with play, or with periods, or with one team's report.
+  const std::string players =
+      "\"clock\": \"archive_seconds\", \"players\": [{\"team\": \"A\", \"number\": \"17\", "
+      "\"shifts\": [{\"start\": 1, \"end\": 2}]}]";
+  const auto alone = ImportShifts(Detected("{" + players + "}"));
+  expect(
+      alone.ok() && !alone->play && alone->periods.empty() && alone->play_source.empty() && !alone->home &&
+          !alone->away && alone->unnamed.empty() && alone->players[0].candidates.empty() &&
+          alone->players[0].shifts[0].confidence == 1.0 && !alone->players[0].shifts[0].inferred &&
+          !alone->players[0].shifts[0].reads && !alone->players[0].shifts[0].votes &&
+          !alone->players[0].shifts[0].posterior,
+      "A document of players alone is a list of players alone: " + Said(alone.status()));
+  const auto with_play = ImportShifts(Detected("{" + players + ", \"play\": [[0.5, 3]]}"));
+  expect(
+      with_play.ok() && with_play->play && with_play->play->size() == 1 && with_play->periods.empty() &&
+          with_play->play_source == "imported",
+      "A document with play and no periods: " + Said(with_play.status()));
+  const auto no_play = ImportShifts(Detected("{" + players + ", \"play\": []}"));
+  expect(
+      no_play.ok() && no_play->play && no_play->play->empty() && no_play->play_source == "imported",
+      "A document that says there was no play: " + Said(no_play.status()));
+  const auto with_periods = ImportShifts(Detected("{" + players + ", \"periods\": [[0.5, 3]]}"));
+  expect(
+      with_periods.ok() && !with_periods->play && with_periods->periods.size() == 1 &&
+          with_periods->play_source == "imported",
+      "A document with periods and no play: " + Said(with_periods.status()));
+  const auto one_team = ImportShifts(Detected("{" + players + ", \"teams\": {\"B\": {\"never_read\": [\"4\"]}}}"));
+  expect(
+      one_team.ok() && !one_team->home && one_team->away && one_team->away->decided_by.empty() &&
+          one_team->away->never_read == std::vector<std::string>{"4"},
+      "A document with one team's report: " + Said(one_team.status()));
+  const auto no_report = ImportShifts(Detected("{" + players + ", \"teams\": {}}"));
+  expect(no_report.ok() && !no_report->home && !no_report->away, "A document whose teams say nothing");
 }
 
 void Requests() {
@@ -803,6 +994,8 @@ void Requests() {
 } // namespace
 
 int main() {
+  // A read that does not end ends the test: the whole of it takes a second.
+  ::alarm(60);
   Tables();
   Times();
   Documents();
