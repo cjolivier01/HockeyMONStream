@@ -1492,7 +1492,7 @@ def rink_framing_case(context, name):
     program refuses it in the launcher's sentence: the launcher once it has claimed the game, the one
     application before. With a map that is there and is of another calibration, both refuse it once the game
     is claimed, and what each leaves in the game is listed: no more than a playback writes, and for the one
-    application nothing the launcher does not leave.
+    application the paths the launcher's refusal leaves, each on a copy of the game of its own.
     """
     case = Case(context, name)
     held_to_launcher = context.application and context.launcher
@@ -1515,7 +1515,6 @@ def rink_framing_case(context, name):
     told = dict(case=name, role=context.role)
     if name == "rink_framing_unmapped":
         harness = lifecycle()
-        saved = case.game / "_hockeymon" / "rink-map.yaml"
         # Without the map's file.
         with without_the_map(case):
             directory, recordings, words = line(context.cli, "no-map", *framed, *adjusted("1"))
@@ -1531,42 +1530,51 @@ def rink_framing_case(context, name):
         stale = ("Rink-aware framing cannot start: The rink map belongs to an older calibration; review and save "
                  "it again. Open Rink map and goals to review and save the map, or turn off rink-aware framing.")
 
-        def refused_after_the_claim(cli, application, tag):
+        def refused_after_the_claim(on, cli, application, tag):
+            # The launch on the copy of the game `on` has, whose own map is put aside meanwhile.
             role = "one" if application else "launcher"
             answers = ANSWERS[role]["stale_map"]
             directory, recordings, words = line(cli, tag, *framed, *adjusted("1"))
-            before = harness.saved_state(case.root, context.game)
-            run = case.launch(words, application=application)
-            text = text_of(run)
-            try:
-                assert run.code == answers["code"] and stale in text, (
-                    name, tag, "the refusal of a map of another calibration", run.code, text[-2000:])
-                assert not case.pairs(run) and not case.claimed() and not run.left, (
-                    name, tag, "what it left", run.left)
-                assert not (directory / ARCHIVE_FILES["program"]).exists() and not recordings.exists(), (
-                    name, tag, "a refused launch made its archive or its recordings")
-                after = harness.saved_state(case.root, context.game)
-                changed = sorted(path for path in set(before) | set(after) if before.get(path) != after.get(path))
-                strangers = harness.program_fake_strangers(changed, application)
-                assert not strangers, (name, tag, "a refused launch changed in the game", strangers)
-            except BaseException:
-                print(text, file=sys.stderr)
-                raise
+            with without_the_map(on) as aside:
+                whole = aside.read_text()
+                revision = re.search(r"^calibration_revision: (\S+)$", whole, re.M)
+                assert revision, (name, "the saved map names no calibration's revision", whole[:200])
+                (on.game / "_hockeymon" / "rink-map.yaml").write_text(
+                    whole.replace(revision.group(0), "calibration_revision: " + "0" * len(revision.group(1))))
+                before = harness.saved_state(on.root, context.game)
+                run = on.launch(words, application=application)
+                text = text_of(run)
+                try:
+                    assert run.code == answers["code"] and stale in text, (
+                        name, tag, "the refusal of a map of another calibration", run.code, text[-2000:])
+                    assert not on.pairs(run) and not on.claimed() and not run.left, (
+                        name, tag, "what it left", run.left)
+                    assert not (directory / ARCHIVE_FILES["program"]).exists() and not recordings.exists(), (
+                        name, tag, "a refused launch made its archive or its recordings")
+                    after = harness.saved_state(on.root, context.game)
+                    changed = sorted(
+                        path for path in set(before) | set(after) if before.get(path) != after.get(path))
+                    strangers = harness.program_fake_strangers(changed, application)
+                    assert not strangers, (name, tag, "a refused launch changed in the game", strangers)
+                except BaseException:
+                    print(text, file=sys.stderr)
+                    raise
             return changed
 
-        with without_the_map(case) as aside:
-            whole = aside.read_text()
-            revision = re.search(r"^calibration_revision: (\S+)$", whole, re.M)
-            assert revision, (name, "the saved map names no calibration's revision", whole[:200])
-            saved.write_text(whole.replace(revision.group(0), "calibration_revision: " + "0" * len(revision.group(1))))
-            changed = refused_after_the_claim(context.cli, context.application, "stale")
-            told["stale_map_left"] = changed
-            if held_to_launcher:
-                theirs = refused_after_the_claim(context.launcher, False, "stale-launcher")
-                # What the application's refusal leaves in the game is no more than the launcher's leaves.
-                more = sorted(set(changed) - set(theirs))
-                assert not more, (name, "the application left in the game what the launcher's refusal does not", more)
-                told["launchers_stale_map_left"] = theirs
+        changed = refused_after_the_claim(case, context.cli, context.application, "stale")
+        told["stale_map_left"] = changed
+        if held_to_launcher:
+            # The launcher's refusal, on a copy of the game of its own: the first launch on a copy binds the
+            # generation's identity to that copy, whichever program makes it, and a second launch leaves the
+            # identity as it finds it. What the application's refusal leaves in the game is what the
+            # launcher's leaves: the same paths, and so neither the settings nor a generated play tracker
+            # configuration, which the application's configurator writes behind that refusal.
+            theirs_on = Case(context, name + "-launchers")
+            theirs = refused_after_the_claim(theirs_on, context.launcher, False, "stale-launcher")
+            theirs_on.close()
+            assert changed == theirs, (
+                name, "the application's refusal left in the game other paths than the launcher's", changed, theirs)
+            told["launchers_stale_map_left"] = theirs
         told["changed"] = case.close()
         print(json.dumps(told), flush=True)
         return

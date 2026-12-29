@@ -39,20 +39,20 @@ what it holds is a text that says how many pictures and what was in them, the ca
 plans its camera marks its manifest.
 
 Unit 31b's launches. A line may name several archives (the Program archive, the 4K copy, the mobile copy, the
-stitched archive), each by its file. The Program archive and the 4K copy are opened at the launcher's own
-key's number where the line names the key and no bitrate of the archive's own sink; an archive's text says
-what it was encoded at and what bit rate its header states. With the rink map on, each
-archive's text says that the map is drawn, with its lines, and on which frames it has players: from the second
-on for a Program archive, never for the stitched one; a game whose map's file is gone gets no map and one line
-that says so. A camera framed by the rink map says that the map is prepared and then ready, and records the
-framed camera as `program` beside the native one, its settings and the game's directory; with every
-adjustment off, and for a game without its map's file, the launch is refused, and for a map of another
-calibration it is refused once the game is claimed. A detector with an interval of one detects on every other
-sample, and the track is carried over the rest; an interval below nought or of the tracker's budget is
-refused. A container that is not MP4, a profile the outputs do not write and the launcher's key beside an
-H.264 archive are refused. Each refusal is each program's own: the launcher's once it has started, with status
-1 and its words; the application's at its start-up, one line around the same words and status 78, with the
-game untouched.
+stitched archive), each by its file. The Program archive and the 4K copy are opened at the launcher's own key's
+number where the line names the key and no bitrate of the archive's own sink; an archive's text says what it was
+encoded at and what bit rate its header states. With the rink map on, each archive's text says that the map is
+drawn, with its lines, and on which frames it has players: from the second on for a Program archive, never for the
+stitched one; a game whose map's file is gone gets no map and one line that says so. A camera framed by the rink map
+says that the map is prepared and then ready, and records the framed camera as `program` beside the native one, its
+settings and the game's directory; with every adjustment off, and for a game without its map's file, the launch is
+refused, and for a map of another calibration it is refused once the game is claimed, when the map's load has bound
+the generation's identity to the copy of the game it read, as a playback's first launch on a copy does. A detector
+with an interval of one detects on every other sample, and the track is carried over the rest; an interval below
+nought or of the tracker's budget is refused. A container that is not MP4, a profile the outputs do not write and
+the launcher's key beside an H.264 archive are refused. Each refusal is each program's own: the launcher's once it
+has started, with status 1 and its words; the application's at its start-up, one line around the same words and
+status 78, with the game untouched.
 
 The finalizer runs a program under a manifest, for the telemetry alone or for archives, keeps what the program
 prints in the run's working directory (`pipeline.log`) and publishes what the program registered into the
@@ -285,7 +285,18 @@ def program(words):
     state = root / "_hockeymon"
     claim = state / "game-operation.yaml"
 
+    def bound_to_this_copy():
+        """The generation's identity says where the calibration's artifacts are. The first launch on a copy of
+        a game that loads them writes it again for that copy, whichever program makes it; a later launch finds
+        it bound and leaves it as it is."""
+        identity = state / "stitching_generation_id"
+        bound = "bound to %s\n" % state
+        text = identity.read_text()
+        if not text.endswith(bound):
+            identity.write_text(text.splitlines(keepends=True)[0] + bound)
+
     def written_by_a_playback():
+        bound_to_this_copy()
         for journal in (".hstream-rink-journal-v1", ".hstream-stitch-journal-v1"):
             (state / journal).write_bytes(b"")
         for written in ["manifest.json"] + (["config.yaml"] if application else []):
@@ -309,9 +320,12 @@ def program(words):
             if fault == "refusal_touches":
                 (state / "manifest.json").write_bytes((state / "manifest.json").read_bytes())
             return 0 if fault == "refusal_status" else 78
-        # The launcher has claimed the game by then, and both have where the game's map is asked for.
+        # The launcher has claimed the game by then, and both have where the game's map is asked for: the
+        # map's load reads the calibration's artifacts, and binds their identity to a copy it finds unbound.
         claim.write_text("owner: stand-in\n")
         print("hstream-cli: FAILED_PRECONDITION: " + words, file=sys.stderr)
+        if claimed and not (application and fault == "stale_leaves_less"):
+            bound_to_this_copy()
         for journal in (".hstream-rink-journal-v1", ".hstream-stitch-journal-v1"):
             (state / journal).write_bytes(b"")
         (state / "manifest.json").write_bytes((state / "manifest.json").read_bytes())

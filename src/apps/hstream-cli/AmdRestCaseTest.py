@@ -368,10 +368,12 @@ def main():
                 ("archive_short", "bitrate_key", both, ("the archive's pictures",))):
             for application in roles:
                 refused(fault, case, application, *named)
-        # A framed launch of a game whose map is of another calibration: an application that leaves in the game
-        # what the launcher's refusal does not, and either program with another status than its own.
-        refused("stale_leaves_more", "rink_framing_unmapped", True,
-                "the application left in the game what the launcher's refusal does not", launcher=True)
+        # A framed launch of a game whose map is of another calibration, each program's on a copy of the game
+        # of its own: an application that leaves in the game a path the launcher's refusal does not, and one
+        # that leaves a path less.
+        for fault in ("stale_leaves_more", "stale_leaves_less"):
+            refused(fault, "rink_framing_unmapped", True,
+                    "the application's refusal left in the game other paths than the launcher's", launcher=True)
         # The launcher beside the one application, for unit 31b's cases: a launcher whose archive or recording
         # is not the application's, and an application whose is not the launcher's.
         for case, named in (("rink_map", "the two programs' archives are not the same"),
