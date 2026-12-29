@@ -50,6 +50,7 @@
 #include "absl/status/statusor.h"
 #include "hstream/src/apps/apps-common/deepstream_sources.h"
 #include "hstream/src/libs/gpu/AmdRuntime.h"
+#include "hstream/src/libs/gpu/Runtime.h"
 #include "hstream/src/libs/gpu/vaapi/VaHipFrame.h"
 #include "hstream/src/libs/media/CutFrameOffset.h"
 #include "hstream/src/libs/media/Mp4VideoTrack.h"
@@ -408,6 +409,14 @@ absl::Status MakeSources(guint count, NvDsSourceConfig* configs, NvDsSrcParentBi
   if (!ten_bit.ok())
     return ten_bit.status();
   settings.gpu_id = static_cast<unsigned>(amd->gpu_id);
+  if (context->config.hmsticher_config.repeat_fps_n) {
+    char pci[32]{};
+    hipDeviceProp_t properties{};
+    if (hipDeviceGetPCIBusId(pci, sizeof(pci), settings.gpu_id) != hipSuccess ||
+        hipGetDeviceProperties(&properties, settings.gpu_id) != hipSuccess)
+      return absl::InternalError("Cannot identify the benchmark GPU");
+    g_print("HSTREAM_BENCHMARK_DEVICE name=%s node=/dev/dri/by-path/pci-%s-render\n", properties.name, pci);
+  }
   settings.decoded_format = *ten_bit ? GST_VIDEO_FORMAT_P010_10LE : GST_VIDEO_FORMAT_NV12;
   settings.queued_pairs = amd->reader_queue_frames;
   settings.reader_pool_frames = amd->graph_reader_pool_frames;

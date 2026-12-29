@@ -47,6 +47,7 @@ struct CalibrationPlaylistConfig {
   YAML::Node& effective;
   YAML::Node& saved;
   const std::string& generation;
+  // Without a writer, all discovery including orientation stays in memory.
   std::function<absl::Status()> persist;
   std::function<bool()> cancelled;
   std::function<absl::StatusOr<RinkOrientationInference>()> create_rink_inference;
