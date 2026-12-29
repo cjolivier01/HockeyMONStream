@@ -95,6 +95,11 @@ same rows; the scan, when it arrives, fixes each value's text.
   scan goes on with the instant of that number. The ten-a-second tracks, the play and the periods are one
   such unit together (`WriteTracks`). A meta row set with `SetMeta` is committed with the instants it was set
   among.
+- **What SQLite refuses.** An addition SQLite refuses is undone alone, the status carries SQLite's words, and
+  the writer stands where it stood: a row a table rules out, a file another writer has locked, a directory
+  in which no journal can be made. Where SQLite gives up the whole transaction (a write that fails) or cannot
+  finish a commit, the writer no longer knows what is in the file: it says so and takes nothing more
+  (`...; open the work file again`), and the next `Open` answers what SQLite kept.
 - **The binding.** `Open` takes what the scan is bound to as meta rows. A new file records them. A file that
   is there is continued only under the same ones, key for key and value for value; otherwise `Open` names the
   first key that differs, and never a value, and changes nothing.
@@ -168,7 +173,24 @@ transaction of several megabytes, each lose what was not committed and no more, 
 writes the file an uninterrupted one writes; a changed binding is refused by its key; a file is published
 only when complete; a published file is read with the file and its directory made unwritable, and nothing
 appears beside it; a file switched to write-ahead mode is refused with nothing created; and each refusal
-above, of the reader and of the writer, by its words.
+above, of the reader and of the writer, by its words. The test keeps a list of the library's sentences, with
+a `*` where a name, a number or SQLite's own words stand, and a refusal has to be one of them from its first
+letter to its last.
+
+Its corners are files changed by SQL behind the library's back and a disk that does less than it is asked: an
+instant that states another number of looks than it has; a read of a look that is not in the file, where the
+next look has the read's number in another instant, another number in the read's instant, or is not there; a
+journal beside a finished file, empty and not; either byte of the header's journal mode by itself; a file cut
+at its header's last byte and one byte before it; a work file that is no SQLite file, one without a table,
+one whose binding names a row it lacks; a copy that a limit on a file's size cuts short, which is removed
+while the destination stays as it was; a destination that is a directory; a directory that takes the file
+and cannot be opened to be synced. A disk that refuses is made of a directory that takes no change and of a
+limit on a file's size: an instant, the tracks, a meta row and the file's mark that SQLite cannot journal are
+not added and the writer goes on afterwards; a commit whose journal cannot be removed, and an instant whose
+journal cannot be written, leave a writer that takes nothing more, and the next writer finds what was
+committed before. Those cases need a user other than root and are not run for root. Two writers of one file:
+the second is told that the file is locked. The test also counts the descriptors the process holds before
+and after two rounds of writing, publishing, reading and being refused, and the two counts are the same.
 
 ## Play and periods
 
@@ -313,7 +335,8 @@ description of it:
   differed.
 
 What the program would answer nonsense for is refused instead: a run in which no tracked box keeps its id for
-half a second, so that nothing has a speed, and a run in which nobody moves.
+half a second, so that nothing has a speed, a run in which nobody moves, and a model whose period is less
+than a millisecond.
 
 On one thread the detector takes under 0.2 s for a game of an hour and a half (53,000 samples, 743,000
 boxes): 0.04 s for the signals and 0.14 s for the rest.
@@ -337,7 +360,14 @@ boxes): 0.04 s for the signals and 0.14 s for the rest.
   0.079 and 0.081 and over 3 s, its own count guard;
 - **the measured detector**: a made-up game of 13,340 samples and 158,417 boxes goes through the library and
   has to give the table the Python program wrote for it: 15 stretches and three periods to the hundredth of
-  a second, and the digest of every signal and of every input of every sample.
+  a second, and the digest of every signal and of every input of every sample;
+- **the arithmetic**: numbers on which numpy's sum, numpy's interpolation and Python's `sum` answer otherwise
+  than a simpler arithmetic, with their answers (below);
+- **corners and boundaries**: a run's first sample in the path, in the usual number of boxes and in a break's
+  last seconds; a mean over one sample; a set-up near the run's start; a comparison at its own number (a
+  speed of exactly 0.35 and of exactly 1, a set-up at its two thresholds, a stretch at exactly the guard's
+  share, a break exactly the limit from the centre, a sample exactly 3 s before a break's end); times below
+  zero and times no clock has; and each refusal by its whole message.
 
 The made-up game is twelve bodies on a canvas of 9600 by 2000 pixels: three periods of five plays, a still
 set-up before each drop, a walk to the next faceoff in each stoppage, two breaks that end at centre ice and
@@ -360,3 +390,17 @@ python3 src/libs/shifts/testdata/play_stretches_cases.py table features.npz resu
 
 A changed game needs the same change in `PlayStretchesCases.h`; the digest of the rows says whether the two
 agree.
+
+The made-up game does not tell the program's arithmetic from a simpler one: its signals are rounded to single
+precision, and a sum that is off in its last place rounds to the same number nearly always.
+`testdata/play_arithmetic_cases.py` looks for the numbers that do tell, and writes them with what numpy and
+Python answer into `testdata/play_arithmetic_cases.inc`: 22 lists of numbers whose mean depends on the order
+numpy adds in (one after the other below eight, eight running sums up to 128, halves above), six pairs of
+speeds whose quartile, median or ninth decile depends on which end numpy interpolates from, and three runs
+whose number of periods depends on the last place of Python's compensated sum of the stretches' lengths. The
+script names the simpler ways it tells apart and stops if a row tells none. It needs numpy and Python 3.12
+or later, which is why no test runs it:
+
+```
+python3 src/libs/shifts/testdata/play_arithmetic_cases.py > src/libs/shifts/testdata/play_arithmetic_cases.inc
+```

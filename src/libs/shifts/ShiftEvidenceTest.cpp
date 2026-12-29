@@ -131,6 +131,14 @@ const char* const kSentences[] = {
     "*: file is not a database",
     "*: no such table: *",
     "*: no such column: *",
+    "Instant * of *: attempt to write a readonly database",
+    "The ten-a-second tracks of *: attempt to write a readonly database",
+    "*: attempt to write a readonly database",
+    "Instant * of *: disk I/O error",
+    "*: disk I/O error",
+    // What a writer says once SQLite has left its transaction in a state the writer cannot know.
+    "*: disk I/O error; open the work file again",
+    "*: an addition could not be undone; open the work file again",
 };
 // Whether `text` is `pattern`, in which * stands for anything.
 bool Like(std::string_view text, std::string_view pattern) {
@@ -1729,6 +1737,27 @@ void Corners() {
         "A completed file takes no tracks");
   }
 
+  {
+    // Two writers of one file. While one holds additions that are not committed, each call of the other
+    // is told that the file is locked, in the file's name alone: nothing of the call was tried.
+    const fs::path file = directory / "shared.sqlite-work";
+    auto first = Open(file), second = Open(file);
+    Fine(Append(*first, made, 0), "the first writer's instant");
+    const std::string locked = file.string() + ": database is locked";
+    Expect(
+        says(Append(*second, made, 0), absl::StatusCode::kUnavailable, locked) &&
+            says(second->WriteTracks(made.tracks10, made.play, made.periods), absl::StatusCode::kUnavailable, locked) &&
+            says(second->SetMeta("late", "1"), absl::StatusCode::kUnavailable, locked),
+        "A second writer is told that the file is locked");
+    Fine(first->WriteTracks(made.tracks10, made.play, made.periods), "the first writer's tracks");
+    Fine(first->Commit(), "its commit");
+    auto third = Open(file);
+    Fine(Append(*first, made, 1), "another instant of the first writer");
+    Expect(
+        says(third->Complete(), absl::StatusCode::kUnavailable, locked) && !third->complete(),
+        "And cannot complete the file meanwhile");
+  }
+
   // ---- Publication's failures.
   const fs::path big = directory / "big.sqlite-work";
   WriteWhole(big, MadeUp(60));
@@ -1856,6 +1885,103 @@ void NothingLeftOpen() {
       "No descriptor stays open: " + std::to_string(before) + " before, " + std::to_string(after) + " after");
 }
 
+// ---- A disk that refuses. A directory that takes no change lets SQLite make no journal and remove none; a
+// limit on a file's size lets a journal take one page and no more.
+
+void Failures() {
+  if (::geteuid() == 0) {
+    std::cout << "shift_evidence_test: a directory refuses root nothing, so the cases of a refusing disk are not run\n";
+    return;
+  }
+  const Evidence made = MadeUp(8);
+  const auto says = [](const absl::Status& status, absl::StatusCode code, const std::string& words) {
+    return Refuses(status, code, words) && status.message() == words;
+  };
+  {
+    const fs::path locked = Scratch("locked");
+    const fs::path file = locked / "work.sqlite-work";
+    const auto lock = [&] { fs::permissions(locked, fs::perms::owner_read | fs::perms::owner_exec); };
+    const auto unlock = [&] { fs::permissions(locked, fs::perms::owner_all); };
+    auto writer = Open(file);
+    Fine(Append(*writer, made, 0), "the first instant");
+    Fine(writer->Commit(), "a commit");
+    // No journal can be made: nothing is added, each call says so in SQLite's words, and the writer goes
+    // on where it was once the directory takes changes again.
+    lock();
+    const absl::Status instant = Append(*writer, made, 1);
+    const absl::Status tracks = writer->WriteTracks(made.tracks10, made.play, made.periods);
+    const absl::Status row = writer->SetMeta("late", "1");
+    unlock();
+    const std::string no_journal = ": attempt to write a readonly database";
+    Expect(
+        says(instant, absl::StatusCode::kUnknown, "Instant 1 of " + file.string() + no_journal),
+        "An instant SQLite cannot journal is not added: " + instant.ToString());
+    Expect(
+        says(tracks, absl::StatusCode::kUnknown, "The ten-a-second tracks of " + file.string() + no_journal),
+        "Nor are the tracks: " + tracks.ToString());
+    Expect(says(row, absl::StatusCode::kUnknown, file.string() + no_journal), "Nor is a meta row: " + row.ToString());
+    Expect(writer->instants() == 1 && !writer->has_tracks(), "The writer stands where it stood");
+    Fine(Append(*writer, made, 1), "the second instant, once the directory takes changes");
+    Fine(writer->WriteTracks(made.tracks10, made.play, made.periods), "the tracks");
+    Fine(writer->Commit(), "a commit");
+    lock();
+    const absl::Status mark = writer->Complete();
+    unlock();
+    Expect(
+        says(mark, absl::StatusCode::kUnknown, file.string() + no_journal) && !writer->complete(),
+        "A file whose mark cannot be written is not complete: " + mark.ToString());
+    // A commit SQLite cannot finish: its journal cannot be removed. The writer says so, takes nothing more,
+    // and the next writer of the file finds what was committed before.
+    Fine(Append(*writer, made, 2), "a third instant, with its journal");
+    lock();
+    const absl::Status commit = writer->Commit();
+    const absl::Status after = Append(*writer, made, 3), again = writer->Commit(), late = writer->SetMeta("later", "1");
+    unlock();
+    const std::string unknown = file.string() + ": disk I/O error; open the work file again";
+    Expect(
+        says(commit, absl::StatusCode::kUnknown, file.string() + ": disk I/O error"),
+        "A commit that fails says so: " + commit.ToString());
+    Expect(
+        says(after, absl::StatusCode::kUnknown, unknown) && says(again, absl::StatusCode::kUnknown, unknown) &&
+            says(late, absl::StatusCode::kUnknown, unknown),
+        "And the writer takes nothing after it: " + after.ToString());
+    writer.reset();
+    auto next = Open(file);
+    Expect(
+        next->instants() == 2 && next->has_tracks() && !next->complete(),
+        "The next writer finds what was committed: " + std::to_string(next->instants()) + " instants");
+  }
+  {
+    // A journal that may not grow past its first page: the instant is not added, SQLite gives up the whole
+    // transaction, and the writer, which cannot know what is in, takes nothing more.
+    const fs::path directory = Scratch("full");
+    const fs::path file = directory / "work.sqlite-work";
+    auto writer = Open(file);
+    Fine(Append(*writer, made, 0), "the first instant");
+    Fine(writer->Commit(), "a commit");
+    struct rlimit limit;
+    Require(::getrlimit(RLIMIT_FSIZE, &limit) == 0, "The limit on a file's size");
+    const rlim_t usual = limit.rlim_cur;
+    limit.rlim_cur = 4096;
+    Require(::setrlimit(RLIMIT_FSIZE, &limit) == 0, "A limit of one page");
+    const absl::Status refused = Append(*writer, made, 1);
+    const absl::Status after = Append(*writer, made, 1);
+    limit.rlim_cur = usual;
+    Require(::setrlimit(RLIMIT_FSIZE, &limit) == 0, "The usual limit again");
+    Expect(
+        says(refused, absl::StatusCode::kUnknown, "Instant 1 of " + file.string() + ": disk I/O error"),
+        "An instant whose journal cannot be written is not added: " + refused.ToString());
+    Expect(
+        says(
+            after,
+            absl::StatusCode::kUnknown,
+            file.string() + ": an addition could not be undone; open the work file again"),
+        "And the writer takes nothing after it: " + after.ToString());
+    writer.reset();
+    Expect(Open(file)->instants() == 1, "The next writer finds the instant that was committed");
+  }
+}
+
 int main() {
   // No file of this test is larger than 20 MB. A copy that is wrong can write without end: past 256 MB a
   // write fails here, and the test with it, before a disk fills.
@@ -1870,6 +1996,7 @@ int main() {
   ReaderRefusals();
   WriterRefusals();
   Corners();
+  Failures();
   NothingLeftOpen();
   if (failures) {
     std::cerr << failures << " expectations failed\n";

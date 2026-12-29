@@ -1679,11 +1679,14 @@ void TheCorners() {
     PlaySignals signals = Flat(9, 1.0, 0.1, 10);
     signals.speed50 = {kNaN, kNaN, 1.0, kNaN, kNaN, kNaN, 3.0, 2.5, kNaN};
     signals.speed25 = {0.1, 0.2, 0.3, 0.1, 0.2, 0.3, 0.1, 0.2, 0.3};
+    signals.still = {0.5, kNaN, 1.5, kNaN, kNaN, 0.0, 0.25, kNaN, 0.75};
     const std::vector<double> inputs = Take(ComputePlayInputs(second, signals), "a run of nine seconds has inputs");
     const std::vector<double> filled = {1.0, 1.0, 1.0, 1.5, 2.0, 2.5, 3.0, 2.5, 2.5};
+    const std::vector<double> joined = {0.5, 1.0, 1.5, 1.0, 0.5, 0.0, 0.25, 0.5, 0.75};
     bool gaps = true, same = true;
     for (size_t i = 0; i < 9; ++i) {
-      gaps = gaps && inputs[i * kPlayInputs + Column("v1")] == filled[i];
+      gaps = gaps && inputs[i * kPlayInputs + Column("v1")] == filled[i] &&
+          inputs[i * kPlayInputs + Column("still_1")] == joined[i];
       same = same && inputs[i * kPlayInputs + Column("v25_1")] == signals.speed25[i];
     }
     Expect(gaps, "A signal's gaps are filled with its first value, with straight lines and with its last value");
