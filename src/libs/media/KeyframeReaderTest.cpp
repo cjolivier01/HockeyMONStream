@@ -1,9 +1,10 @@
 // Reads key pictures of files the test makes and holds each to the whole stream. On files ffmpeg
 // encodes, where this host's ffmpeg can: every sync sample, decoded alone, is the picture a decode of
 // the whole file gives at that index, converted as ffmpeg's scale filter converts it; the conversion
-// is held to the matrix and range each stream names; and what the reader does not take is refused by
-// name. On an MP4 written by hand, on every host: a build without a software decoder says so, and a
-// configuration record no decoder takes is refused.
+// is held to the matrix and range each stream names; what the reader does not take is refused by
+// name; and a reader starts no thread, keeps no descriptor and leaves no memory behind. On an MP4
+// written by hand, on every host: no picture comes of made-up bytes, and a build without a software
+// decoder says that it has none.
 #include "hstream/src/libs/media/KeyframeReader.h"
 #include "hstream/src/libs/media/Mp4Splice.h"
 #include "hstream/src/libs/media/SyntheticMp4.h"
@@ -12,6 +13,7 @@
 extern "C" {
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
+#include <libavutil/mem.h>
 #include <libavutil/opt.h>
 #include <libavutil/pixdesc.h>
 #include <libswscale/swscale.h>
@@ -23,6 +25,7 @@ extern "C" {
 #include <unistd.h>
 
 #include <algorithm>
+#include <climits>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -740,6 +743,20 @@ void NoRoom(const fs::path& directory, const fs::path& source) {
       exhausted,
       reader_words,
       "No room for the index");
+  // libavutil's own limit on one block. With next to nothing allowed, the first things a reader
+  // asks libavutil for are refused; with two megabytes allowed and a configuration record of four,
+  // the copy of the record alone is.
+  av_max_alloc(64);
+  const absl::Status no_block = KeyframeReader::Open(source, index).status();
+  av_max_alloc(INT_MAX);
+  Refused(no_block, exhausted, reader_words, "No block from libavutil");
+  Mp4Index long_record = index;
+  long_record.codec_configuration.resize(size_t{4} << 20);
+  av_max_alloc(size_t{2} << 20);
+  const absl::Status no_record = KeyframeReader::Open(source, long_record).status();
+  av_max_alloc(INT_MAX);
+  Refused(no_record, exhausted, reader_words, "No room for a configuration record of four megabytes");
+  Check(KeyframeReader::Open(source, index).ok(), "A reader once libavutil allocates again");
   // A sample: 64 MiB, the largest a picture of 8192x4096 may be, in a file with a hole for it.
   const fs::path holed = directory / "holed.mp4";
   WriteFile(holed, ReadFile(source));
