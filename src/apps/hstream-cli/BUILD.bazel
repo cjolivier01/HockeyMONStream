@@ -1349,6 +1349,38 @@ cc_test(
     deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS,
 )
 
+# The decode benchmark by the one application on AMD (unit 31c): the benchmark's own hardware test
+# (benchmark/DecodeBenchmarkTest.py, as //src/apps/hstream-cli/benchmark:decode_benchmark_test runs it for
+# the AMD launcher) against hstream-cli-one, whose start-up finishes the benchmark as the launcher's main
+# does. The launcher's stitching benchmark, whose bounds that test also holds for an AMD launcher, is no
+# option of the application's and is left out (`one`). Run it on AMD hardware.
+py_test(
+    name = "decode_benchmark_one_test",
+    timeout = "moderate",
+    srcs = ["//src/apps/hstream-cli/benchmark:DecodeBenchmarkTest.py"],
+    args = [
+        "$(location :hstream-cli-one)",
+        "$(location //configs:baseline.yaml)",
+        "one",
+    ],
+    data = [
+        ":hstream-cli-one",
+        "//configs:baseline.yaml",
+    ],
+    env_inherit = [
+        "HOME",
+        "PATH",
+    ],
+    main = "//src/apps/hstream-cli/benchmark:DecodeBenchmarkTest.py",
+    tags = [
+        "manual",
+        "gpu",
+        "local",
+        "amd-only",
+    ],
+    target_compatible_with = AMD_ONLY,
+)
+
 # What the start-up does and says for a benchmark in the AMD launcher's words, read from both sources
 # (unit 31c): the statements it finishes the decode benchmark with, token by token against the launcher's
 # main, and the three sentences it refuses a detection benchmark with, each a string of the launcher's

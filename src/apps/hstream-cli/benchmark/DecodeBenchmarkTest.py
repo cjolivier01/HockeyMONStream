@@ -206,7 +206,7 @@ def check_amd_stitching_bounds(cli, configs, root, env):
     assert "HSTREAM_STITCH_BENCHMARK_COMPLETE frames=3\n" in run.stdout, run.stdout
 
 
-def main(cli, configs):
+def main(cli, configs, one=False):
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
         env = dict(os.environ, HM_CONFIG_ROOT=str(configs), HM_GAME_DIR=str(root),
@@ -268,7 +268,9 @@ def main(cli, configs):
             assert f"Total: {len(roles)} cameras, {11 * len(roles)} frames" in run.stdout, run.stdout
             assert (state / "config.yaml").read_text() == config
         check_timed_runs(cli, root, env)
-        if subprocess.check_output([cli, "--benchmark-backend"], env=env, text=True).strip() == "amd":
+        # The AMD launcher's stitching benchmark. The one application built for AMD (`one`) has no such
+        # option: its stitching benchmark is its stitched playback.
+        if not one and subprocess.check_output([cli, "--benchmark-backend"], env=env, text=True).strip() == "amd":
             check_amd_stitching_bounds(cli, configs, root, env)
         # The second chapter fails after a healthy chapter has already been counted.
         bad = root / "n4/cam1/GX020001.MP4"
@@ -279,4 +281,4 @@ def main(cli, configs):
 
 
 if __name__ == "__main__":
-    main(Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve().parent)
+    main(Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve().parent, one=sys.argv[3:] == ["one"])

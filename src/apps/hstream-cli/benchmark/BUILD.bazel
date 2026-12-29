@@ -31,6 +31,13 @@ cc_test(
     srcs = ["DecodeTiming.h", "DecodeTimingTest.cpp"],
 )
 
+# The script, for the same test against the one application built for AMD
+# (//src/apps/hstream-cli:decode_benchmark_one_test).
+exports_files(
+    ["DecodeBenchmarkTest.py"],
+    visibility = ["//src/apps/hstream-cli:__pkg__"],
+)
+
 py_test(
     name = "decode_benchmark_test",
     srcs = ["DecodeBenchmarkTest.py"],
