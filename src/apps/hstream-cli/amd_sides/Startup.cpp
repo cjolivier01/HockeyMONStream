@@ -338,6 +338,30 @@ constexpr const char* kPlaybackValues[] = {
     "output-label",
     "label"};
 constexpr char kPlaybackStage[] = "stitching-calibration-only";
+// The terminal progress screen, `--progress-ui`, and what a line says of it (unit 27): four flags, which
+// both tables take bare, and four numbers, which both take as a value. The two tables do not read a number
+// alike: the application's reads it with the C library, in whatever base it spells (`010` is eight there)
+// and with a sign or a space before it; the launcher's parser reads decimal digits and nothing else. So a
+// line is one both read alike only where each number is written in decimal digits with no nought before
+// them, and is short enough for an `int`. What else the launcher's parser asks of them (the numbers' least
+// values, the screen's options only with the screen, one of the two spellings of the lines) the
+// application does not ask, and a line the launcher's parser turns down is no line here.
+constexpr const char* kProgressFlags[] = {
+    "progress-ui",
+    "progress-ui-graph",
+    "progress-ui-no-graph",
+    "progress-ui-no-capture"};
+constexpr const char* kProgressNumbers[] = {
+    "progress-bar-lines",
+    "progress-ui-lines",
+    "progress-ui-refresh-ms",
+    "progress-ui-start-threshold"};
+
+bool PlainNumber(std::string_view text) {
+  if (text.empty() || text.size() > 9 || (text.size() > 1 && text[0] == '0'))
+    return false;
+  return std::all_of(text.begin(), text.end(), [](char digit) { return digit >= '0' && digit <= '9'; });
+}
 
 // Whether every word of the line is one of those options or the value of one, in a form both readers take
 // alike: `--name=value`, `--name value`, the stage's flag bare, `-g`, `-s` or `-t` before its value, and
@@ -359,16 +383,29 @@ bool IsAPlaybackLine(int argc, char* argv[]) {
     if (word.substr(0, 2) == "--") {
       name = word.substr(2, word.find('=') == std::string_view::npos ? word.npos : word.find('=') - 2);
       has_value = word.find('=') != std::string_view::npos;
-      if (name == kPlaybackStage) {
+      bool flag = name == kPlaybackStage;
+      for (const char* progress : kProgressFlags)
+        flag = flag || name == progress;
+      if (flag) {
         if (has_value)
           return false;
         continue;
       }
-      bool known = false;
+      bool number = false;
+      for (const char* progress : kProgressNumbers)
+        number = number || name == progress;
+      bool known = number;
       for (const char* value : kPlaybackValues)
         known = known || name == value;
       if (!known)
         return false;
+      if (number) {
+        // The number where it stands: behind the `=`, or as the next word.
+        const std::string_view text =
+            has_value ? word.substr(word.find('=') + 1) : std::string_view(index + 1 < argc ? argv[index + 1] : "");
+        if (!PlainNumber(text))
+          return false;
+      }
     } else if (word == "-g") {
       name = "game-id";
     } else if (word == "-s") {
@@ -481,7 +518,7 @@ std::optional<std::string> Playback(
       launch.player_scan_playback_start || launch.player_scan_interval_ms || launch.player_scan_frame_count ||
       launch.benchmark_stitching || launch.benchmark_detection || launch.require_telemetry_replay || launch.window ||
       !launch.preview_windows.empty() || !launch.preview_active.empty() || launch.show_scale || launch.realtime ||
-      launch.progress_ui || !launch.applications.empty() || launch.saved_stitch_time || launch.expected_invalidation)
+      !launch.applications.empty() || launch.saved_stitch_time || launch.expected_invalidation)
     return std::nullopt;
   // The environment: a calibration that a supervisor left pending is completed by the configurator, a
   // launch that is given the calibration's revision it expects fails where the game's is another, and a
@@ -492,6 +529,14 @@ std::optional<std::string> Playback(
   const char* pending = std::getenv("HSTREAM_CALIBRATION_PENDING");
   if ((pending && std::strcmp(pending, "0") != 0) || std::getenv("HSTREAM_CALIBRATION_INVALIDATION_ID") ||
       (std::getenv("HSTREAM_JOB_MANIFEST") && !archives))
+    return std::nullopt;
+  // Nor one that is to leave the picture a paused run shows for the scoreboard's layout: for that the
+  // application pauses its pipeline at a pause of the process and holds the frame its preview presents, and
+  // the one application for AMD has no preview yet (unit 28). This is the stricter test: the application
+  // takes the variable for a request only where its value begins with `/` (PausedLayoutFrame::Requested,
+  // and the reader's EditorLayoutPath), so an empty or a relative value asks it for nothing; here the
+  // variable is refused whatever it holds.
+  if (std::getenv("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR"))
     return std::nullopt;
   if (const auto runner = hm::program::StreamingRunnerRequested(std::getenv(hm::program::kProgramRunnerVariable));
       !runner.ok() || *runner)

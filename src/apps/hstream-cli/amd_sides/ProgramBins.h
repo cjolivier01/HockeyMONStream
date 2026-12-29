@@ -1,6 +1,7 @@
 #pragma once
 
 #include <gst/gst.h>
+#include <gstnvdsmeta.h>
 
 #include "absl/status/status.h"
 #include "hstream/src/apps/apps-common/deepstream_dsfieldmask.h"
@@ -18,13 +19,32 @@
 //
 // A builder writes its struct only where it succeeds, and then whole: the bin and the element, and null
 // for the members NVIDIA's bin has besides. Where it fails nothing it made is left alive.
-// docs/gpu-backend-one-application-plan.md, unit 25.
+//
+// What leaves the detector's bin carries the border an object has when it leaves the SDK's detector
+// element, and so does what leaves the tracker's: an object the SDK's tracker element adds itself leaves it
+// with the border its class's detected objects have (GiveDetectionBorders). The application's Program
+// cropper draws a player's box in the colour the player's object has, and the AMD launcher's detector and
+// tracker give an object none.
+// docs/gpu-backend-one-application-plan.md, units 25 and 27.
 namespace hm::application::amd {
 
 // The detector's bin, `primary_gie_bin`, around the detector of the configuration's request, which is
 // named `primary_gie`: the detector model preparation kept for that request, or one `make` makes now
 // (PreparedDetector.h). What the request's reading refuses is refused here.
 absl::Status BuildDetectorBin(const NvDsGieConfig* config, const DetectorMaker& make, NvDsPrimaryGieBin* bin);
+
+// The border a detected object has when it leaves the SDK's detector element: width 3, red and opaque,
+// and no background. Every object of `component` in `batch` gets it; an object of another component is
+// left as it is. Returns how many objects got one. It writes under the batch's own lock, into the
+// metadata every reference of the buffer shares: where the objects were written, and whether or not the
+// buffer may be written.
+//
+// The detector's bin calls it for every buffer that leaves its detector, before the mask and the tracker
+// see the objects, with the component the detector says its objects carry (DescribePanoramaInfer). For an
+// element that is no panorama detector, a test's, the component is the section's where it names one, and
+// without one nothing is given. The tracker's bin calls it for every buffer that leaves its tracker, with
+// the component it tracks: on a frame the detector passed by, the objects are the tracker's own.
+guint GiveDetectionBorders(NvDsBatchMeta* batch, int component);
 
 // The field mask's bin, `dsfieldmask_bin`, around the reader of a game's saved rink mask, which is named
 // `dsfieldmask0`. The game is the one whose saved mask the configuration names (`detection_mask_file`),

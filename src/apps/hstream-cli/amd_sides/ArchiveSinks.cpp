@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <condition_variable>
 #include <mutex>
 #include <string>
 #include <system_error>
@@ -17,6 +18,7 @@
 #include "hstream/src/apps/apps-common/deepstream_config.h"
 #include "hstream/src/libs/program/ProgramHandoffSink.h"
 #include "src/apps/hstream-cli/amd_sides/ArchiveSettings.h"
+#include "src/apps/hstream-cli/amd_sides/ElementError.h"
 #include "src/apps/hstream-cli/amd_sides/Refusal.h"
 
 namespace hm::application::amd {
@@ -41,6 +43,8 @@ struct Branch {
   std::unique_ptr<ArchiveOutput> output;
   // Its end has been seen and its output is being finished; its end has gone on.
   bool finishing = false, ended = false;
+  // Its output was paused for a pause of the process, and is to be resumed.
+  bool paused = false;
   // The end's message while the output is finished, and the thread that finishes it.
   GstMessage* held = nullptr;
   std::thread finisher;
@@ -94,12 +98,9 @@ class Sinks {
   void AtProgramPicture() {
     if (program_open_.load(std::memory_order_acquire))
       return;
-    {
-      std::lock_guard<std::mutex> lock(mutex_);
-      // Going down, or an output could not be opened: the run is over, and nothing more is opened for it.
-      if (stopped_ || failed_)
-        return;
-    }
+    if (!MayOpen())
+      return;
+    const Opening opening{this};
     for (size_t at = 0; at < branches_.size(); ++at) {
       Branch& branch = branches_[at];
       if (branch.kind != BranchKind::kProgram)
@@ -139,11 +140,9 @@ class Sinks {
   // The first panorama is at the pad `stitched_sink`: the stitched archive's output opens, and the element
   // it brings takes the pad. False where there is none to take it: the panorama is dropped then.
   bool AtPanorama(GstPad* pad, size_t at) {
-    {
-      std::lock_guard<std::mutex> lock(mutex_);
-      if (stopped_ || failed_)
-        return false;
-    }
+    if (!MayOpen())
+      return false;
+    const Opening opening{this};
     Branch& branch = branches_[at];
     std::string why;
     std::unique_ptr<ArchiveOutput> output;
@@ -287,6 +286,9 @@ class Sinks {
         if (branch.output && !branch.ended)
           open.push_back(branch.output.get());
     }
+    // A picture that waits for the resume of a paused process, and a pause that waits for an output, wait
+    // no longer.
+    changed_.notify_all();
     for (ArchiveOutput* output : open)
       output->Cancel();
   }
@@ -299,11 +301,84 @@ class Sinks {
         branch.finisher.join();
     std::vector<std::unique_ptr<ArchiveOutput>> outputs;
     {
-      std::lock_guard<std::mutex> lock(mutex_);
+      // A pause or a resume that is asking an output has it until it has answered: given up, it answers.
+      std::unique_lock<std::mutex> lock(mutex_);
+      changed_.wait(lock, [this] { return asking_ == 0; });
       for (Branch& branch : branches_)
         outputs.push_back(std::move(branch.output));
     }
     DropEarly();
+  }
+
+  // The process is about to be stopped by its desktop (ArchiveSinks.h). From here no output is opened
+  // until the resume. An output that is being opened or finished is waited for; every other open output
+  // is paused. True where the pause is made; false for a bin that has gone down.
+  absl::StatusOr<bool> Pause() {
+    std::vector<size_t> open;
+    {
+      std::unique_lock<std::mutex> lock(mutex_);
+      paused_ = true;
+      changed_.wait(lock, [this] { return stopped_ || (opening_ == 0 && !Finishing()); });
+      // A bin that goes down gives its outputs up: none of them is asked.
+      if (stopped_)
+        return false;
+      for (size_t at = 0; at < branches_.size(); ++at)
+        if (branches_[at].output && !branches_[at].finishing)
+          open.push_back(at);
+      ++asking_;
+    }
+    absl::Status failed;
+    std::vector<size_t> ending;
+    for (const size_t at : open) {
+      const absl::StatusOr<bool> paused = branches_[at].output->SetPaused(true);
+      std::lock_guard<std::mutex> lock(mutex_);
+      if (!paused.ok())
+        failed.Update(paused.status());
+      else if (*paused)
+        branches_[at].paused = true;
+      else
+        ending.push_back(at);
+    }
+    Asked();
+    if (!failed.ok()) {
+      // An output that cannot be paused has failed the run. The pause is undone for the others, so that
+      // the run can end, and the error is the bin's, once.
+      (void)Resume(false);
+      // Said from another thread: a pause is asked under the run's pause's lock (ElementError.h).
+      SayResourceErrorFromAnotherThread(
+          bin_, GST_RESOURCE_ERROR_FAILED, "An archive's output could not be paused: " + std::string(failed.message()));
+      return failed;
+    }
+    // An output that had nothing to pause has ended, or is ending: its stream's end came while the outputs
+    // were asked. One that is being finished runs against its own deadlines, and is waited for as one that
+    // was being finished when the pause came.
+    std::unique_lock<std::mutex> lock(mutex_);
+    changed_.wait(lock, [&] { return stopped_ || failed_ || !Finishing(ending); });
+    return !stopped_;
+  }
+
+  // The process goes on: outputs open again, and every output the pause paused takes pictures again.
+  absl::Status Resume(bool say = true) {
+    std::vector<size_t> open;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      paused_ = false;
+      // A bin that has gone down has given its outputs up, and has none once it is retired.
+      for (size_t at = 0; at < branches_.size(); ++at)
+        if (std::exchange(branches_[at].paused, false) && !stopped_)
+          open.push_back(at);
+      ++asking_;
+    }
+    absl::Status failed;
+    for (const size_t at : open)
+      failed.Update(branches_[at].output->SetPaused(false).status());
+    Asked();
+    if (!failed.ok() && say)
+      SayResourceErrorFromAnotherThread(
+          bin_,
+          GST_RESOURCE_ERROR_FAILED,
+          "An archive's output could not be resumed: " + std::string(failed.message()));
+    return failed;
   }
 
   bool Stopped() {
@@ -322,6 +397,53 @@ class Sinks {
         return false;
     end_said_ = true;
     return true;
+  }
+
+  // Whether an output may be opened now. A paused process opens none: the picture that would open one
+  // waits here, with no clock, until the resume or until the bin goes down. No for a bin that goes down,
+  // and for one an output could not be opened in: that run is over, and nothing more is opened for it.
+  bool MayOpen() {
+    std::unique_lock<std::mutex> lock(mutex_);
+    changed_.wait(lock, [this] { return !paused_ || stopped_; });
+    if (stopped_ || failed_)
+      return false;
+    ++opening_;
+    return true;
+  }
+  // An opening that MayOpen let begin, until it is over: a pause waits for it.
+  struct Opening {
+    Sinks* sinks;
+    ~Opening() {
+      {
+        std::lock_guard<std::mutex> lock(sinks->mutex_);
+        --sinks->opening_;
+      }
+      sinks->changed_.notify_all();
+    }
+  };
+  // Whether an output is being finished, in a run nothing failed in. With the lock held.
+  bool Finishing() const {
+    if (failed_)
+      return false;
+    for (const Branch& branch : branches_)
+      if (branch.finishing && !branch.ended)
+        return true;
+    return false;
+  }
+  // Whether one of these outputs is being finished and is not whole yet. With the lock held.
+  bool Finishing(const std::vector<size_t>& outputs) const {
+    for (const size_t at : outputs)
+      if (branches_[at].finishing && !branches_[at].ended)
+        return true;
+    return false;
+  }
+  // A pause or a resume has asked its outputs.
+  void Asked() {
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      --asking_;
+    }
+    changed_.notify_all();
   }
 
   // An output that is open from now on. Where the bin went down meanwhile it is given up at once.
@@ -349,6 +471,7 @@ class Sinks {
         return;
       failed_ = true;
     }
+    changed_.notify_all();
     DropEarly();
     GST_ELEMENT_ERROR(bin_, RESOURCE, OPEN_WRITE, ("%s", why.c_str()), (nullptr));
   }
@@ -385,6 +508,8 @@ class Sinks {
         say = true;
       }
     }
+    // A pause of the process that waited for this output waits no longer.
+    changed_.notify_all();
     if (forward) {
       if (all && outputs_.end_out)
         outputs_.end_out();
@@ -431,6 +556,12 @@ class Sinks {
   std::vector<Branch> branches_;
   std::mutex mutex_;
   bool failed_ = false, stopped_ = false, end_said_ = false;
+  // A pause of the process: no output opens while it holds. How many openings are under way, and how many
+  // pauses or resumes are asking the outputs; `changed_` says each of these, a finished output and a bin
+  // that goes down.
+  bool paused_ = false;
+  int opening_ = 0, asking_ = 0;
+  std::condition_variable changed_;
   // The serialized events that came to the pad `stitched_sink` before the first panorama, in their order.
   // A stream's start is a handful of them; more than this many is no start.
   static constexpr size_t kEarlyEvents = 64;
@@ -706,6 +837,17 @@ absl::Status MakeArchiveSinks(
   if (stitched >= 0)
     configs[stitched].encoder_config.sync = configs[stitched].sync;
   return absl::OkStatus();
+}
+
+absl::StatusOr<bool> PauseArchiveSinks(GstElement* sinks, bool paused) {
+  if (!sinks || !G_TYPE_CHECK_INSTANCE_TYPE(sinks, hm_amd_archive_sinks_get_type()))
+    return false;
+  if (paused)
+    return Of(sinks)->Pause();
+  const absl::Status resumed = Of(sinks)->Resume();
+  if (!resumed.ok())
+    return resumed;
+  return true;
 }
 
 bool ArchiveSinksTakeStitchedCanvas(const NvDsSinkBin* bin) {

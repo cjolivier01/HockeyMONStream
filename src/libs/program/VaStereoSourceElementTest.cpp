@@ -116,6 +116,16 @@ void TestMade() {
       VaStereoSourceElement::Pairs(element) == 0 &&
           VaStereoSourceElement::Limit(element) == VaStereoPairLimit::kPending,
       "an interruption before the start changes no answer");
+  // Never started: a hold has no thread to wait for, either way, and the element keeps no clock it was
+  // not given.
+  Expect(
+      Milliseconds([&] {
+        Expect(VaStereoSourceElement::Hold(element, true, 30 * GST_SECOND), "a hold with nothing at work");
+      }) < 2000,
+      "a hold with nothing at work returns at once");
+  Expect(VaStereoSourceElement::Hold(element, true, 0), "a second hold, with no time to wait");
+  Expect(VaStereoSourceElement::Hold(element, false, 0), "a hold let go with nothing at work");
+  Expect(kept && !kept->wait_clock && !kept->pairs_out, "a source made with no clock and no count keeps none");
   // An end of stream for an element that is not at work is the bin's to hand on, not this element's
   // to keep: nothing waits for it afterwards.
   gst_element_send_event(element, gst_event_new_eos());
@@ -257,6 +267,15 @@ void TestOtherElements() {
       "another bin is not waited for");
   VaStereoSourceElement::Interrupt(other);
   VaStereoSourceElement::Interrupt(nullptr);
+  Expect(
+      Milliseconds([&] {
+        Expect(
+            VaStereoSourceElement::Hold(other, true, 30 * GST_SECOND) &&
+                VaStereoSourceElement::Hold(nullptr, true, 30 * GST_SECOND) &&
+                VaStereoSourceElement::Hold(other, false, 0),
+            "another bin is not held");
+      }) < 2000,
+      "another bin is not waited for by a hold");
   gst_object_unref(other);
 }
 } // namespace

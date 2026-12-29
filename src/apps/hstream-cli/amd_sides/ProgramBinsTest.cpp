@@ -9,7 +9,10 @@
 // a stand-in that adds the detections a case names, by the function the launcher's detector adds them
 // with; the detector itself, on a device, is amd_program_bins_graph_test's. The game is this test's own
 // (ProgramBinsTestGraph.h). GStreamer scans no plugin: its registry is this test's and empty.
-// docs/gpu-backend-one-application-plan.md, unit 25.
+//
+// And the border of what leaves the detector's bin: which objects get one, which do not, and that the bin
+// gives it whether or not the buffer may be written.
+// docs/gpu-backend-one-application-plan.md, units 25 and 27.
 #include <glib/gstdio.h>
 #include <gst-nvevent.h>
 #include <gst/gst.h>
@@ -50,6 +53,7 @@ using hm::application::amd::Built;
 using hm::application::amd::DetectorMaker;
 using hm::application::amd::DetectorRequest;
 using hm::application::amd::DetectorRequestOfConfig;
+using hm::application::amd::GiveDetectionBorders;
 using hm::application::amd::KeepDetector;
 using hm::application::amd::ReleaseDetector;
 using hm::application::amd::TakeDetector;
@@ -823,6 +827,210 @@ void TestTheThreeInOneGraph(const Game& game, const fs::path& directory) {
   Expect(counted > 0, "the run counted tracks");
 }
 
+// --- The border of what leaves the detector's bin -----------------------------------------------------
+
+// An object's border as the SDK's detector element gives one, and as the writer of detections leaves it.
+bool Bordered(const NvDsObjectMeta& object) {
+  const NvOSD_RectParams& rect = object.rect_params;
+  return rect.border_width == 3 && rect.border_color.red == 1 && rect.border_color.green == 0 &&
+      rect.border_color.blue == 0 && rect.border_color.alpha == 1 && rect.has_bg_color == 0;
+}
+bool Bare(const NvDsObjectMeta& object) {
+  const NvOSD_RectParams& rect = object.rect_params;
+  return rect.border_width == 0 && rect.border_color.red == 0 && rect.border_color.green == 0 &&
+      rect.border_color.blue == 0 && rect.border_color.alpha == 0 && rect.has_bg_color == 0;
+}
+
+void TestTheBorder(const Game& game) {
+  Expect(GiveDetectionBorders(nullptr, 7) == 0, "without a batch nothing is given a border");
+  GstBuffer* buffer = gst_buffer_new();
+  NvDsFrameMeta* frame = AddFrame(game, 0, buffer);
+  NvDsBatchMeta* batch = gst_buffer_get_nvds_batch_meta(buffer);
+  const std::vector<Proposal> boxes = {kUpperBox, kLowerBox};
+  Expect(hm::detection::AddPanoramaDetections(batch, 7, {}, boxes, true).ok(), "two detections of component 7");
+  // Another component's object, with a border and a background of its own.
+  NvDsObjectMeta* other = nvds_acquire_obj_meta_from_pool(batch);
+  other->unique_component_id = 9;
+  other->rect_params.border_width = 5;
+  other->rect_params.border_color = NvOSD_ColorParams{0, 0, 1, 0.5};
+  other->rect_params.has_bg_color = 1;
+  other->rect_params.bg_color = NvOSD_ColorParams{0, 1, 0, 1};
+  nvds_add_obj_meta_to_frame(frame, other, nullptr);
+  const auto others_own = [&] {
+    const NvOSD_RectParams& rect = other->rect_params;
+    return rect.border_width == 5 && rect.border_color.blue == 1 && rect.border_color.alpha == 0.5 &&
+        rect.border_color.red == 0 && rect.has_bg_color == 1 && rect.bg_color.green == 1;
+  };
+  const auto count = [&](bool (*is)(const NvDsObjectMeta&)) {
+    int found = 0;
+    for (GList* node = frame->obj_meta_list; node; node = node->next) {
+      const auto* object = static_cast<const NvDsObjectMeta*>(node->data);
+      found += object->unique_component_id == 7 && is(*object);
+    }
+    return found;
+  };
+  Expect(count(Bare) == 2, "the writer of detections gives an object no border");
+  Expect(
+      GiveDetectionBorders(batch, 8) == 0 && count(Bare) == 2 && others_own(),
+      "a component no object carries: nothing is given, and nothing changes");
+  // One of the two has a background, as an object can that something marked before.
+  for (GList* node = frame->obj_meta_list; node; node = node->next)
+    if (static_cast<NvDsObjectMeta*>(node->data)->rect_params.top == 30)
+      static_cast<NvDsObjectMeta*>(node->data)->rect_params.has_bg_color = 1;
+  Expect(GiveDetectionBorders(batch, 7) == 2, "each object of the component is given a border");
+  Expect(count(Bordered) == 2, "width 3, red and opaque, no background");
+  Expect(others_own(), "another component's object keeps what it had");
+  std::set<int> tops;
+  for (GList* node = frame->obj_meta_list; node; node = node->next) {
+    const auto* object = static_cast<const NvDsObjectMeta*>(node->data);
+    const NvOSD_RectParams& rect = object->rect_params;
+    if (object->unique_component_id != 7)
+      continue;
+    tops.insert(static_cast<int>(rect.top));
+    Expect(
+        rect.left == 28 && rect.width == 8 && rect.height == 20 && object->confidence == .9f && object->class_id == 0 &&
+            object->object_id == UNTRACKED_OBJECT_ID && rect.bg_color.alpha == 0,
+        "a border changes nothing else of an object");
+  }
+  Expect(tops == std::set<int>{0, 30}, "the two detections are the two that were added");
+  Expect(GiveDetectionBorders(batch, 7) == 2 && count(Bordered) == 2, "given again, the same");
+  // On a frame the detector passed by, too: what stands there is the tracker's own.
+  for (GList* node = frame->obj_meta_list; node; node = node->next)
+    static_cast<NvDsObjectMeta*>(node->data)->rect_params.border_width = 0;
+  frame->bInferDone = FALSE;
+  Expect(
+      count(Bordered) == 0 && GiveDetectionBorders(batch, 7) == 2 && count(Bordered) == 2,
+      "an object of the component on a frame the detector passed by is given one as well");
+  gst_buffer_unref(buffer);
+}
+
+// What leaves a detector's bin whose stand-in adds two detections as `component`: how many of them carry
+// the border, and how many are as the writer left them. `section` is the component the bin's section
+// names, or 0 for a section that names none. With `shared` a second reference to the buffer is held while
+// it passes, so that nothing may write it.
+struct Left {
+  int bordered = -1, bare = -1;
+};
+Left LeavesTheDetectorsBin(const Game& game, const fs::path& directory, int section, int component, bool shared) {
+  DetectorCase detector(directory);
+  detector.config.unique_id = section;
+  detector.config.is_unique_id_set = section != 0;
+  const DetectorMaker make = [&](const DetectorRequest&) -> absl::StatusOr<GstElement*> {
+    return NewStandInDetector([component](GstBuffer* buffer) {
+      const std::vector<Proposal> boxes = {kUpperBox, kLowerBox};
+      const absl::Status added =
+          hm::detection::AddPanoramaDetections(gst_buffer_get_nvds_batch_meta(buffer), component, {}, boxes, true);
+      Expect(added.ok(), "the stand-in adds its detections: " + added.ToString());
+    });
+  };
+  NvDsPrimaryGieBin bin{};
+  absl::Status status;
+  Said([&] { status = BuildDetectorBin(&detector.config, make, &bin); });
+  Expect(status.ok(), "the detector's bin is built: " + status.ToString());
+  if (!status.ok())
+    return {};
+  Graph graph({bin.bin});
+  Expect(graph.open, "the detector's bin plays: " + BusError(graph.pipeline));
+  GstBuffer* buffer = gst_buffer_new();
+  AddFrame(game, 0, buffer);
+  GstBuffer* second = shared ? gst_buffer_ref(buffer) : nullptr;
+  const GstFlowReturn flow = graph.ends.Push(buffer);
+  Expect(flow == GST_FLOW_OK, "a frame passes the detector's bin: " + BusError(graph.pipeline));
+  Left left;
+  if (graph.ends.received.size() == 1) {
+    GstBuffer* out = graph.ends.received.front();
+    Expect(out == buffer, "the detector's bin passes the buffer it was given");
+    Expect(
+        static_cast<bool>(gst_buffer_is_writable(out)) == !shared,
+        shared ? "a buffer with a second reference may not be written" : "a buffer with one reference may be written");
+    left = {0, 0};
+    for (GList* node = FrameOf(out)->obj_meta_list; node; node = node->next) {
+      const auto* object = static_cast<const NvDsObjectMeta*>(node->data);
+      left.bordered += Bordered(*object);
+      left.bare += Bare(*object);
+    }
+  }
+  if (second)
+    gst_buffer_unref(second);
+  return left;
+}
+
+void TestTheBinsBorder(const Game& game, const fs::path& directory) {
+  Left left = LeavesTheDetectorsBin(game, directory, 5, 5, false);
+  Expect(left.bordered == 2 && left.bare == 0, "what leaves the detector's bin carries the detector's border");
+  left = LeavesTheDetectorsBin(game, directory, 5, 5, true);
+  Expect(
+      left.bordered == 2 && left.bare == 0,
+      "in a buffer nothing may write, too: the border goes where the detector wrote the objects");
+  left = LeavesTheDetectorsBin(game, directory, 5, 6, false);
+  Expect(left.bordered == 0 && left.bare == 2, "an object of another component than the detector's gets none");
+  left = LeavesTheDetectorsBin(game, directory, 0, 5, false);
+  Expect(
+      left.bordered == 0 && left.bare == 2,
+      "an element that is no panorama detector, in a section that names no component: nothing is given");
+}
+
+// What leaves the tracker's bin on a frame the detector passed by is the tracker's own object, and it
+// carries the border too: the detector reads the first two of four frames, for a section of component 5.
+void TestTheTrackersBorder(const Game& game, const fs::path& directory) {
+  for (const int tracked : {5, 6}) {
+    DetectorCase section(directory);
+    section.config.unique_id = 5;
+    const DetectorMaker make = [&](const DetectorRequest&) -> absl::StatusOr<GstElement*> {
+      return NewStandInDetector([](GstBuffer* buffer) {
+        const std::vector<Proposal> boxes = {kLowerBox};
+        const bool reads = FrameOf(buffer)->frame_num < 2;
+        const absl::Status added = hm::detection::AddPanoramaDetections(
+            gst_buffer_get_nvds_batch_meta(buffer), 5, {}, reads ? boxes : std::vector<Proposal>(), reads);
+        Expect(added.ok(), "the stand-in reads two frames and passes the others by: " + added.ToString());
+      });
+    };
+    auto config = std::make_unique<NvDsDsFieldMaskConfig>();
+    MaskConfig(game, {{kRaise, "0"}, {kLower, "0"}}, config.get());
+    NvDsTrackerConfig tracking{};
+    NvDsPrimaryGieBin detector{};
+    NvDsDsFieldMaskBin mask;
+    NvDsTrackerBin tracker{};
+    absl::Status first;
+    Said([&] { first = BuildDetectorBin(&section.config, make, &detector); });
+    const absl::Status second = BuildFieldMaskBin(config.get(), &mask);
+    const absl::Status third = BuildTrackerBin(&tracking, kTuning, tracked, &tracker);
+    Expect(first.ok() && second.ok() && third.ok(), "the three bins are built for a detector that passes frames by");
+    if (!first.ok() || !second.ok() || !third.ok())
+      return;
+    Graph graph({detector.bin, mask.bin, tracker.bin});
+    Expect(graph.open, "the three bins play for it: " + BusError(graph.pipeline));
+    int own = 0, own_bordered = 0;
+    for (unsigned number = 0; number < 4; ++number) {
+      GstBuffer* buffer = gst_buffer_new();
+      AddFrame(game, number, buffer);
+      graph.ends.Forget();
+      Expect(graph.ends.Push(buffer) == GST_FLOW_OK, "a frame passes: " + BusError(graph.pipeline));
+      if (graph.ends.received.size() != 1)
+        return;
+      NvDsFrameMeta* frame = FrameOf(graph.ends.received.front());
+      for (GList* node = frame->obj_meta_list; node; node = node->next) {
+        const auto* object = static_cast<const NvDsObjectMeta*>(node->data);
+        if (number < 2) {
+          Expect(Bordered(*object), "the detected object leaves the tracker's bin with the detector's border");
+          continue;
+        }
+        // The tracker's own: the marker it gives an object no detector found on this frame.
+        Expect(object->confidence == -0.1f, "on a frame the detector passed by the object is the tracker's own");
+        ++own;
+        own_bordered += Bordered(*object);
+      }
+    }
+    if (tracked == 5)
+      Expect(
+          own == 2 && own_bordered == 2,
+          "the tracker's own objects leave its bin with the detector's border: " + std::to_string(own_bordered) +
+              " of " + std::to_string(own));
+    else
+      Expect(own == 0, "a tracker of another component makes no object of its own for this detector's");
+  }
+}
+
 // The tracker tracks the component its builder was given and passes another component's objects by.
 void TestTheComponent(const Game& game, const fs::path& directory) {
   for (const int tracked : {kComponent, kComponent + 1}) {
@@ -942,6 +1150,9 @@ int main(int argc, char** argv) {
   TestBuilt();
   if (game.ok()) {
     TestTheMasksBin(*game);
+    TestTheBorder(*game);
+    TestTheBinsBorder(*game, directory);
+    TestTheTrackersBorder(*game, directory);
     TestTheRatios(*game, directory);
     TestTheComponent(*game, directory);
     TestTheThreeInOneGraph(*game, directory);

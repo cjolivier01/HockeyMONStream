@@ -456,6 +456,71 @@ void TestAStopWithoutAnEnd(const ArchiveEncoders& encoders) {
   ExpectNothingLeftOpen(before, Descriptors());
 }
 
+// A pause of the process with the launcher's outputs behind the bin: paused, they take no picture for
+// longer than a second and no pair is out; resumed, they take what waited, and the archives hold every
+// picture; a bin whose outputs are paused goes down at once.
+void TestAPausedProcess(const ArchiveEncoders& encoders) {
+  hm::media::test::Directory directory;
+  const fs::path program = directory.path / "paused.mkv", copy = directory.path / "paused_4k.mkv";
+  const int before = Descriptors();
+  const auto await = [](Run& run, size_t pairs) {
+    for (int waited = 0; waited < 20000 && run.Pairs() < pairs; waited += 5)
+      g_usleep(5000);
+    return run.Pairs() == pairs;
+  };
+  {
+    Run run;
+    run.sinks[kProgram] = Sink(NV_DS_SINK_ENCODE_FILE, kProgram, program);
+    run.sinks[kCopy] = Sink(NV_DS_SINK_ENCODE_PROGRAM_4K_FILE, kCopy, copy);
+    run.Make(encoders);
+    run.Start();
+    for (int picture = 0; picture < 3; ++picture)
+      Expect(run.Push(picture) == GST_FLOW_OK, "a picture is taken");
+    Expect(await(run, 3), "three pairs are out");
+    const gint64 asked = g_get_monotonic_time();
+    const absl::StatusOr<bool> paused = PauseArchiveSinks(run.bin->bin, true);
+    Expect(paused.ok() && *paused, "the outputs are paused: " + paused.status().ToString());
+    Expect(g_get_monotonic_time() - asked < 5 * G_USEC_PER_SEC, "in less than the five seconds a desktop waits");
+    for (int picture = 3; picture < 5; ++picture)
+      Expect(run.Push(picture) == GST_FLOW_OK, "a picture waits in the bin");
+    g_usleep(1500000);
+    Expect(run.Pairs() == 3, "no pair is out while the outputs are paused");
+    const absl::StatusOr<bool> resumed = PauseArchiveSinks(run.bin->bin, false);
+    Expect(resumed.ok() && *resumed, "the outputs go on: " + resumed.status().ToString());
+    Expect(await(run, 5), "the pictures that waited are taken");
+    for (int picture = 5; picture < kPictures; ++picture)
+      Expect(run.Push(picture) == GST_FLOW_OK, "a picture is taken after the resume");
+    Expect(gst_pad_push_event(run.output, gst_event_new_eos()), "the stream's end");
+    const std::string said = run.AwaitEnd();
+    Expect(said.empty(), "a run that was paused ends in order: " + said);
+    for (const fs::path& path : {program, copy}) {
+      const auto video = hm::media::ReadMp4VideoTrack(path, 5 * GST_SECOND, {});
+      Expect(
+          video.ok() && video->frames == kPictures,
+          "an archive of a run that was paused holds every picture: " + path.filename().string() + " " +
+              (video.ok() ? std::to_string(video->frames) : video.status().ToString()));
+    }
+  }
+  {
+    // Going down with its outputs paused.
+    Run run;
+    run.sinks[kProgram] = Sink(NV_DS_SINK_ENCODE_FILE, kProgram, directory.path / "given_up.mkv");
+    run.Make(encoders);
+    run.Start();
+    for (int picture = 0; picture < 3; ++picture)
+      Expect(run.Push(picture) == GST_FLOW_OK, "a picture is taken");
+    Expect(await(run, 3), "three pairs are out");
+    const absl::StatusOr<bool> paused = PauseArchiveSinks(run.bin->bin, true);
+    Expect(paused.ok() && *paused, "the output is paused: " + paused.status().ToString());
+    const gint64 begun = g_get_monotonic_time();
+    Expect(
+        gst_element_set_state(run.pipeline, GST_STATE_NULL) == GST_STATE_CHANGE_SUCCESS,
+        "a graph whose output is paused stops");
+    Expect(g_get_monotonic_time() - begun < 10 * G_USEC_PER_SEC, "without waiting for a resume");
+  }
+  ExpectNothingLeftOpen(before, Descriptors());
+}
+
 // An output that cannot be made: an error on the bus that names the archive.
 void TestAnOutputThatCannotBeOpened(const ArchiveEncoders& encoders) {
   hm::media::test::Directory directory;
@@ -495,6 +560,7 @@ int main(int argc, char** argv) {
       Check(encoders.hevc.has_value() && encoders.h264.has_value(), "the device has no HEVC or no H.264 encoder");
       TestThreeProgramArchives(encoders);
       TestAStopWithoutAnEnd(encoders);
+      TestAPausedProcess(encoders);
       TestAnOutputThatCannotBeOpened(encoders);
       warm = true;
       return 0;
