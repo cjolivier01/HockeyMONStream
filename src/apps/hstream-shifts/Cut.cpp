@@ -67,17 +67,10 @@ std::optional<int64_t> ParseTime(const std::string& text) {
 }
 
 std::string Clock(int64_t ns) {
-  const long long ms = std::llabs(ns) / 1000000;
+  const long long ms = ns / 1000000;
   char text[48];
   std::snprintf(
-      text,
-      sizeof(text),
-      "%s%02lld:%02lld:%02lld.%03lld",
-      ns < 0 ? "-" : "",
-      ms / 3600000,
-      ms / 60000 % 60,
-      ms / 1000 % 60,
-      ms % 1000);
+      text, sizeof(text), "%02lld:%02lld:%02lld.%03lld", ms / 3600000, ms / 60000 % 60, ms / 1000 % 60, ms % 1000);
   return text;
 }
 std::string Seconds(int64_t ns) {

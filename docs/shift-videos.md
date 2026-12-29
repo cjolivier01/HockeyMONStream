@@ -112,7 +112,8 @@ is the format of the `…_video_times.txt` lists.
   any blanks, is `#`. A `#` after a range is not a comment.
 - Anything else is refused: a third field, a time written another way. The
   tool names the line by its number and does not repeat its text.
-- The list is at most 1 MiB.
+- The list is at most 1 MiB, and the cut it asks for at most 16,777,216
+  pictures, which is three days of video at 60 a second.
 
 A range that reaches past the end of the video is cut at the end. A range
 that holds no picture at all, because it begins at or after the end, is

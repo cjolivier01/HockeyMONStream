@@ -23,8 +23,9 @@ constexpr uint64_t kMaximumMovieBoxBytes = uint64_t{1} << 30;
 constexpr uint64_t kMaximumFileTypeBoxBytes = 4096;
 // Boxes looked at before the movie box is found. A plain MP4 has a handful.
 constexpr int kMaximumBoxesBeforeMovie = 1024;
-// Samples of one track. A day of 120 pictures a second is 10 million; a table of samples of one
-// size can claim any number in twelve bytes, and every sample costs 28 bytes here.
+// Samples of one track, of a source and of a cut alike. A day of 120 pictures a second is 10 million;
+// a table of samples of one size can claim any number in twelve bytes, and every sample costs 28
+// bytes here. With it a cut's index stays far below what a box's 32-bit size can state.
 constexpr uint32_t kMaximumSamples = uint32_t{1} << 24;
 constexpr size_t kCopyBufferBytes = size_t{4} << 20;
 constexpr int64_t kSecond = 1000000000;
@@ -671,8 +672,6 @@ class Out {
   }
   void End(size_t at) {
     const uint64_t size = bytes_.size() - at;
-    if (size > kWidest32)
-      Reject("The cut holds more samples than one MP4 index states");
     for (int i = 0; i < 4; ++i)
       bytes_[at + i] = static_cast<char>(size >> (8 * (3 - i)));
   }
@@ -929,8 +928,9 @@ Layout Lay(const Mp4Index& index, const SplicePlan& plan) {
       Reject("The plan does not belong to this index");
     pictures += static_cast<uint64_t>(piece.video_count);
     frames += static_cast<uint64_t>(piece.audio_count);
-    if (pictures > kWidest32 || frames > kWidest32)
-      Reject("The cut holds more samples than one MP4 index states");
+    // A cut is no larger than a file the splice reads.
+    if (pictures > kMaximumSamples || frames > kMaximumSamples)
+      Reject("The cut would hold more samples in a track than the splice takes");
     auto picture = static_cast<size_t>(piece.video_first), frame = static_cast<size_t>(piece.audio_first);
     const size_t pictures_end = picture + static_cast<size_t>(piece.video_count);
     const size_t frames_end = frame + static_cast<size_t>(piece.audio_count);

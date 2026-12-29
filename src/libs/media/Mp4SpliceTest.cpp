@@ -1572,6 +1572,24 @@ void Shapes(const fs::path& directory, const fs::path& working) {
   Check(!IndexOf(silent_cut.path).audio, "the cut of a silent file has one track");
   Same(silent_cut, silent, silent_index, "A silent file");
 
+  // A cut is no larger than a file the splice reads: 16,777,216 samples a track. The whole stream is 360
+  // pictures under 562 or 563 sound frames; asked for often enough, first the frames are too many, and
+  // without sound the pictures.
+  if (!encoded) {
+    const char* too_many = "would hold more samples in a track than the splice takes";
+    const std::vector<SpliceRange> often(46604, {0, 12 * kSecond});
+    Refused(
+        PlanMp4Splice(working, reference, {often.begin(), often.begin() + 30000}, {}).status(),
+        absl::StatusCode::kInvalidArgument,
+        too_many,
+        "A cut of seventeen million sound frames");
+    Refused(
+        PlanMp4Splice(silent, silent_index, often, {}).status(),
+        absl::StatusCode::kInvalidArgument,
+        too_many,
+        "A cut of 16,777,440 pictures");
+  }
+
   // A sound track without a frame is no sound track.
   const fs::path mute = Variant(directory, working, "mute", [](Fixture& fixture) {
     Node& sound = TrackOf(fixture.movie, "soun");
