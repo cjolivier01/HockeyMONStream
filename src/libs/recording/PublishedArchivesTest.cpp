@@ -1,5 +1,6 @@
 #include "hstream/src/libs/recording/PublishedArchives.h"
 
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include <cstdlib>
@@ -107,6 +108,18 @@ void Names() {
       {"game", "", "no archive"},
       // What is not the grammar.
       {"game", "game-tracking_output-partial.mp4", "no archive"},
+      // A name has one route; a second one behind it, no route at all, and a point that is no point are none.
+      {"game", "game-program_4k_outputprogram_8k_output-3.mp4", "no archive"},
+      {"game", "game-tracking_outputstitched_output-3.mp4", "no archive"},
+      {"game", "game-tracking_outputprogram_mobile_output.mp4", "no archive"},
+      {"game", "game--3.mp4", "no archive"},
+      {"game", "game-.mp4", "no archive"},
+      {"game", "game--with-audio-3.mp4", "no archive"},
+      {"game", "game---first-8.mp4", "no archive"},
+      {"game", "game-_output-3.mp4", "no archive"},
+      {"game", "game-tracking_output-3xmp4", "no archive"},
+      {"game", "game-tracking_output-3mp4", "no archive"},
+      {"game", "xmp4", "no archive"},
       {"game", "game-tracking_output-with-audio-.mp4", "no archive"},
       {"game", "game-tracking_output-with-audio--.mp4", "no archive"},
       {"game", "game-tracking_output-with-audio---3.mp4", "no archive"},
@@ -153,6 +166,12 @@ void Names() {
       {"\xc2\x85\xe1\x9a\x80\xe2\x80\x80\xe2\x80\x8agame\xe2\x80\xa8\xe2\x80\xa9\xe2\x80\xaf\xe2\x81\x9f\xe3\x80\x80",
        "game-tracking_output-with-audio-1.mp4",
        "tracking program [] 1"},
+      // Blanks of two kinds at one end take two looks, whichever stands outermost.
+      {" \tgame", "game-tracking_output-with-audio-1.mp4", "tracking program [] 1"},
+      {"\t game", "game-tracking_output-with-audio-1.mp4", "tracking program [] 1"},
+      {"game\t ", "game-tracking_output-with-audio-1.mp4", "tracking program [] 1"},
+      {"game \t", "game-tracking_output-with-audio-1.mp4", "tracking program [] 1"},
+      {"\xe3\x80\x80\tgame\t\xe3\x80\x80", "game-tracking_output-with-audio-1.mp4", "tracking program [] 1"},
       {"my game", "my game-tracking_output-with-audio-1.mp4", "tracking program [] 1"},
       {"my game", "mygame-tracking_output-with-audio-1.mp4", "no archive"},
       // A zero-width space is no separator and stays; so does a blank behind a slash that was replaced.
@@ -307,10 +326,25 @@ void Sidecars(const fs::path& root) {
           none.status().message() ==
               "No archive sidecar at " + (root / "game-stitched_output.mp4.hstream-archive.json").string(),
       "An archive without a sidecar must say so: " + none.status().ToString());
+  Write(root / "a-file", "a file where a directory would be");
+  const auto below = ReadArchiveSidecar(root / "a-file" / "below.mp4");
   expect(
-      absl::IsNotFound(ReadArchiveSidecar(root / "a-file" / "below.mp4").status()) ||
-          absl::IsNotFound(ReadArchiveSidecar(archive / "below.mp4").status()),
-      "A sidecar below a file is no sidecar");
+      absl::IsNotFound(below.status()) &&
+          below.status().message() ==
+              "No archive sidecar at " + (root / "a-file" / "below.mp4.hstream-archive.json").string(),
+      "A sidecar below a file is no sidecar: " + below.status().ToString());
+  // A sidecar that may not be opened is there and cannot be read. (Whoever may open anything is not asked.)
+  if (::geteuid() != 0) {
+    Write(root / "closed.mp4.hstream-archive.json", "{\"schema\": 1, \"start_time_ms\": 42}");
+    ::chmod((root / "closed.mp4.hstream-archive.json").c_str(), 0);
+    const auto closed = ReadArchiveSidecar(root / "closed.mp4");
+    ::chmod((root / "closed.mp4.hstream-archive.json").c_str(), 0600);
+    expect(
+        absl::IsUnknown(closed.status()) &&
+            closed.status().message() ==
+                "Could not read " + (root / "closed.mp4.hstream-archive.json").string() + ": Permission denied",
+        "A sidecar that may not be opened cannot be read: " + closed.status().ToString());
+  }
   fs::create_symlink(root / "nowhere", root / "dangling.mp4.hstream-archive.json");
   expect(absl::IsNotFound(ReadArchiveSidecar(root / "dangling.mp4").status()), "A link to nowhere is no sidecar");
   fs::create_directory(root / "directory.mp4.hstream-archive.json");
@@ -382,6 +416,30 @@ void Discovery(const fs::path& root) {
   expect(
       DiscoverPublishedArchives(game / "game-a-stitched_output.mp4", "game-a").empty(),
       "A file in the directory's place finds nothing");
+
+  // The H.264 copy comes before the panorama whatever their numbers: fidelity first, then the number. And a
+  // sidecar that states a start and nothing else gives a start and nothing else.
+  const fs::path by_fidelity = root / "by-fidelity";
+  Write(by_fidelity / "game-a-stitched_output-with-audio-9.mp4", "a");
+  Write(by_fidelity / "game-a-program_mobile_output-with-audio-1.mp4", "a");
+  Write(by_fidelity / "game-a-program_4k_output-with-audio-2.mp4", "a");
+  Write(by_fidelity / "game-a-program_4k_output-with-audio-12.mp4", "a");
+  Write(by_fidelity / "game-a-tracking_output-with-audio-3.mp4", "a");
+  Write(by_fidelity / "game-a-program_8k_output-with-audio-3.mp4", "a");
+  Write(
+      by_fidelity / "game-a-stitched_output-with-audio-9.mp4.hstream-archive.json",
+      "{\"schema\": 1, \"start_time_ms\": 7}");
+  std::string fidelity;
+  for (const auto& archive : DiscoverPublishedArchives(by_fidelity, "game-a"))
+    fidelity += archive.route + "-" + std::to_string(archive.generation) + " ";
+  expect(
+      fidelity == "program_8k-3 tracking-3 program_4k-12 program_4k-2 program_mobile-1 stitched-9 ",
+      "Archives stand by fidelity, then by number, then by name: " + fidelity);
+  const auto bare = DiscoverPublishedArchives(by_fidelity, "game-a").back();
+  expect(
+      bare.start_time_ms == 7 && bare.duration_ms == -1 && bare.width == 0 && bare.height == 0 &&
+          bare.sidecar_game_id.empty() && bare.sidecar_kind.empty(),
+      "A sidecar that states a start alone gives nothing else");
 
   // The reservation counts whatever it is: a file, a directory, a link to nowhere. Once it is gone the archive
   // is there.
@@ -476,6 +534,9 @@ void Pairing() {
        "a--b-tracking_output-with-audio--c-3.mp4",
        "a--b_telemetry--c-3.db, hstream_telemetry--c-3.db, hm_telemetry--c-3.db, a--b_telemetry-3.db, "
        "hstream_telemetry-3.db, hm_telemetry-3.db | a--b_telemetry--c-3.db"},
+      // A name of digits alone has no hyphen before its number: it has none.
+      {"game", "123.mp4", "hstream_telemetry.db, hm_telemetry.db, game_telemetry-0.db | "},
+      {"game", "123", "hstream_telemetry.db, hm_telemetry.db, game_telemetry-0.db | "},
       // Any name that ends in a number is paired by that number, a file that is no archive included; the
       // extension is whatever stands after the name's last point.
       {"game",
@@ -531,6 +592,8 @@ size_t Descriptors() {
 } // namespace
 
 int main() {
+  // A read that does not end ends the test: the whole of it takes a tenth of a second.
+  ::alarm(60);
   const fs::path root = Scratch();
   // What reads a sidecar or lists a directory gives back the descriptor it opened.
   const size_t open = Descriptors();
