@@ -1500,7 +1500,7 @@ Row 29c is the plan of December 28, 2026, the day its unit was planned.
 | 27. Pause and commands | Pause accounting on AMD; the application's command handlers | The same | The lifecycle list's pause, property, tone and progress cases | 28 |
 | 28. Preview | `RENDER`, the desktop's channels, the layers, the capture, normal speed with sound | The same | The preview cases | 29 |
 | 29. Seek | The six steps of the replacement over `VaStereoGraphSource::Seek`, handed to the reader's thread; answers to the fences, the arming and the positioning the shared seek calls; outputs that follow the pipeline to PAUSED and back; the first pair and its PTS. The AMD side admits a seek in any run that writes nothing, as the launcher does. Every other answer of the seek is the application's from here on: five that `seek_case` holds change, and the description lists each as a change of AMD behaviour | The same | The seek cases into `FAKE`, changed where they hold the launcher's own answers; the contracts' seek sequence; the desktop's seek check on both Radeons | 30 |
-| 29c. The seek's horizon | The lengths of a recording's chapters are remembered for the process, by the file's identity: a seek asked for the playback horizon twice and opened every chapter each time | The application gate | A seek's time on the reference recording before and after, on the RTX 4090; every session equal | 32 |
+| 29c. The seek's horizon | The lengths of a recording's chapters are remembered for the process, by the file's identity: a seek asked for the playback horizon twice and opened every chapter each time | The application gate, with every session equal and a seek's time on the reference recording before and after, on the RTX 4090 | The ROCm build by hash, the AMD launcher's bytes the same; the kinds; the ROCm set | 32 |
 | 30. Calibration | The application's stages on AMD; rotation during Play; the scoreboard's selection | The same | The calibration lifecycle; the saved-view edits; the rotation and selection cases | 31 |
 | 31. The rest of what the launcher has | Telemetry, the rink map, rink framing, the player scan, the stitching benchmark | The same | Both lifecycle lists whole against the one application | 32 |
 | 32. Cutover | In a ROCm build `hstream-cli` is the one application | The same | Every row the launcher has. The desktop's cases. No slower than 5.284 fps on the reference run, within the card's memory | 33, 34 |
@@ -22986,14 +22986,17 @@ horizon, a seek's admission and its words, the position it lands on and the
 progress records are reckoned from the same two numbers of a chapter as
 before.
 
-- `chapter_lengths_test`, portable, ten cases, over a reader that counts, a
-  look the test stands in for, and the look itself on files the test makes:
-  one read a file; a second after each of the identity's seven parts
+- `chapter_lengths_test`, portable, twelve cases, over a reader that counts,
+  a look the test stands in for, and the look itself on files the test
+  makes: one read a file; a second after each of the identity's seven parts
   changes; nothing remembered of a read without a length, of a directory, a
   pipe, a device, a socket, a missing path or a file that cannot be opened,
   or of a file that changed during its own read; the reader's value, under
-  the path asked; eight threads; no descriptor left open; a terminal that is
-  looked at and not taken.
+  the path asked; one entry a path, so that a file which is again what it
+  was before the last one is read again; eight threads; two threads that are
+  both in the reader at once and a read that asks the same lengths from
+  inside, which a lock held across a read would not let through; no
+  descriptor left open; a terminal that is looked at and not taken.
 - `seek_callers_test` has one case more, on recordings it writes: the
   horizon of two cameras is the longer camera's chapters added up as
   `hm::getVideoInfo` reads them; three asks open each chapter once; a
@@ -23007,14 +23010,14 @@ under a render sink that maps no window, the application's output read line
 by line. One launch makes ten seeks in turn, to 20, 720, 30, 1,500, 300,
 2,400, 10, 3,600, 60 and 4,500 seconds; a seek's time is from the moment
 before its command is written to the line of its answer. Base (`0ea3a4237`)
-and head (`2eccac7fd`) in turn, a pair a round, the side that goes first
-alternating; every file of a launch on a memory filesystem; the device read
-by process once a second through each launch and at both its ends. Which
-pairs count is a rule written before the first launch. Five pairs were made:
-four are counted, forty seeks a side, and one is kept and not counted. In
-the four, both launches answer every seek and end with status 0, and no
-other process shows on the device at any second. Every seek is answered
-`ok`, at one position by both sides.
+and head (`2eccac7fd`) in turn, a pair a round, the base first in four of
+the five pairs and the head in one; every file of a launch on a memory
+filesystem; the device read by process once a second through each launch and
+at both its ends. Five pairs were made, fifty seeks a side: four are
+counted, and one is kept and not counted. In all five, both launches answer
+every seek and end with status 0, no other process shows on the device at
+any second, and every seek is answered `ok`, at one position by both sides.
+The table has the four, and under them what all five give.
 
 | A seek, from its command to its answer | Base | Head | Head less base, pair by pair |
 | --- | --- | --- | --- |
@@ -23025,15 +23028,18 @@ other process shows on the device at any second. Every seek is answered
 | From the stop to the published pipeline | 321 ms | 322 ms | |
 | From there to the answer | 1,006 ms | 915 ms | |
 | The application's own measure (`HSTREAM_SEEK_TIMING`, `elapsed_ms`) | 1,338 ms | 1,260 ms | |
+| All five pairs: the 50 seeks, median (lowest to highest) | 1,675 ms (1,182 to 3,549) | 1,427 ms (981 to 1,920) | -232 ms (-1,741 to +72); the head faster in 47 |
+| All five pairs: the first seek of a launch, 5 | 1,768 ms | 1,577 ms | -230 ms (-1,741 to +72); the head faster in 4 |
+| All five pairs: the later seeks, 45 | 1,610 ms | 1,387 ms | -233 ms (-1,175 to +68); the head faster in 43 |
 
-By launch, the median of its ten seeks is 1,675, 1,600, 1,493 and 1,547 ms
-at the base and 1,481, 1,297, 1,369 and 1,299 ms at the head. The gain is in
-the two parts that hold the two asks: before the sources stop, where the
-seek is admitted, and after the pipeline is published, where it completes.
-The first seek of a launch is about 220 ms slower than the later ones at
-both sides, and gains as much: the run's first progress record has asked for
-the horizon before any seek, and at the head that ask is the one read of
-each chapter.
+By launch, in the four, the median of its ten seeks is 1,675, 1,600, 1,493
+and 1,547 ms at the base and 1,481, 1,297, 1,369 and 1,299 ms at the head;
+in the fifth 2,055 and 1,570 ms. The gain is in the two parts that hold the
+two asks: before the sources stop, where the seek is admitted, and after the
+pipeline is published, where it completes. The first seek of a launch is
+about 220 ms slower than the later ones at both sides, and gains as much:
+the run's first progress record has asked for the horizon before any seek,
+and at the head that ask is the one read of each chapter.
 
 Under a system-call trace, which is not timed, one launch a side with four
 seeks: a seek of the base opens the fourteen chapters 48 to 50 times, 28 of
@@ -23045,23 +23051,25 @@ the head 106: the 28 more are the looks before and after the one read of
 each chapter.
 
 **The gate.** The pair is master `0ea3a4237` against `2eccac7fd`, the change
-with its tests; three later commits change the unit's test alone
-(`3a3c59f10`, `6a112c01d`, `3e471d47a`), and the branch holds master
-`98a9ccd78` by one merge (`a9a17ba2e`), which is measured below.
+with its tests. Three later commits change the unit's test alone
+(`3a3c59f10`, `6a112c01d`, `3e471d47a`), a fourth the test and comment lines
+of the header (`5551506b5`), and the branch holds master `98a9ccd78` by one
+merge (`a9a17ba2e`), which is measured below.
 
 - *x86-64, by hash.* One output root, the base from nothing with no cache,
   then the head: `//...` and the ten rules tagged `manual` that reach a file
   of the unit's. Of the base's 9,784 outputs 9,748 are the same bytes at the
-  head, 36 differ and the head has 14 more. The 36: `PipelineApp.o` in the
-  four rules that compile it and `SeekCallersTest.o`, their five dependency
-  files, the test library's two archives and two shared objects, the two
-  manifests of `no_python_runtime_test`, which is given the application's
-  sources, and 20 programs: `hstream-cli`, `configurator_guard` and 18 tests
-  that link the test library. The 14: `ChapterLengths.o` and its dependency
-  file in the four rules, and the new test's six files. One manual rule
-  links at neither side (`configurator_scoreboard_uri_test`). The 2,558
-  compile command lines both have are identical; the head has eight more,
-  the new sources'.
+  head, 36 differ and the head has 14 more. The 36: the four objects of
+  `PipelineApp.cpp`, which three rules compile, the test library twice, and
+  `SeekCallersTest.o`, their five dependency files, the test library's two
+  archives and two shared objects, the two manifests of
+  `no_python_runtime_test`, which is given the application's sources, and 20
+  programs: `hstream-cli`, `configurator_guard` and 18 tests that link the
+  test library. The 14: the four objects of `ChapterLengths.cpp` with their
+  dependency files, and the new test's six files. One manual rule links at
+  neither side (`configurator_scoreboard_uri_test`). The 2,558 compile
+  command lines both have are identical; the head has eight more, the new
+  sources'.
 - *x86-64, by symbol.* `PipelineApp.o` at `-O0` with `__LINE__` fixed: of
   12,174 functions two differ, `duration_for_file_uri_ns` and
   `frame_duration_for_source_ns`, each by its call; the head's other object
@@ -23085,10 +23093,16 @@ with its tests; three later commits change the unit's test alone
   the merge in one root with no cache: the application, the capture program,
   the runtime plugins, the libraries and the tests of the two packages that
   the units before it list, and the seek's tests. Of 4,213 outputs 4,192 are
-  the same bytes, 21 differ and the head has 14 more; the 1,234 compile
-  command lines both have are identical. By symbol at `-O0` with `__LINE__`
-  fixed the same two functions differ. Optimised, 14 of 894: ten inline
-  functions of headers, the two that hold the edited functions inline
+  the same bytes, 21 differ and the head has 14 more. The 21: the four
+  objects of `PipelineApp.cpp` and `SeekCallersTest.o`, their five
+  dependency files, the test library's two archives and two shared objects,
+  `hstream-cli`, `configurator_guard` and five tests
+  (`application_asks_seams_test`, `application_sources_callers_test`,
+  `backend_identity_main_loop_test`, `pipeline_seek_admission_test`,
+  `seek_callers_test`). The 14 are x86-64's. The 1,234 compile command lines
+  both have are identical. By symbol at `-O0` with `__LINE__` fixed the same
+  two functions differ. Optimised, 14 of 894: ten inline functions of
+  headers, the two that hold the edited functions inline
   (`duration_for_source_ns`, `seek_runtime_impl`), and two more that the
   unit did not edit and that run outside a seek, each by one choice of the
   compiler's. `handle_element_message`, which runs for an element message on
@@ -23148,9 +23162,13 @@ with its tests; three later commits change the unit's test alone
   `application_sources_askers_test`, `application_sources_callers_test`)
   pass ten times each at `3e471d47a` on the RTX 4090's host and on the
   Jetson, each run inside the container without a GPU's device files, with a
-  temporary directory of its own. Traced once in that container by every
-  program started, `connect` and file opened: `chapter_lengths_test` starts
-  no program, makes no connection, and opens the loader's files, a
+  temporary directory of its own, and the first two ten times again at
+  `5551506b5` on the RTX 4090's host. The two rows that commit adds read no
+  file and no clock of a file system (their look is the test's own, and the
+  ten seconds one of them may wait pass only where it fails), so the Jetson
+  was not asked again. Traced once in that container by every program
+  started, `connect` and file opened: `chapter_lengths_test` starts no
+  program, makes no connection, and opens the loader's files, a
   pseudo-terminal of its own and files under its own temporary directory.
   The new case of `seek_callers_test` adds the three recordings it writes
   there; that test starts GStreamer, whose plugin scanner runs, and asks for
@@ -23170,7 +23188,10 @@ with its tests; three later commits change the unit's test alone
   any was run, each built and run inside the container without a GPU's
   device files, at `3e471d47a`: 56 fail a test, one is the same bytes (the
   default frame count of a length, which no code reads), and seven pass,
-  named below.
+  named below. Two more by hand at `5551506b5`, for the two sentences of the
+  header that have rows since: with the lock held across the read the row of
+  two threads fails and the row that asks from inside a read stands still
+  until the test's alarm; with several entries a path its row fails.
 - *The merge of master `98a9ccd78`*, without the device: its tree is `git
   merge-tree`'s; master against the merge in the same root: 9,752 outputs
   the same bytes, 36 differ and 14 are the merge's alone, as at the pair,
@@ -23179,14 +23200,21 @@ with its tests; three later commits change the unit's test alone
   object, and a new script test's four files) and seven under ROCm (that
   test's licence stamp more). The programs the device ran are the merge's
   programs, byte for byte, where both are built with the host's cache. The
-  last commit changes the test's source: two outputs differ, its object and
-  its program, in both configurations.
+  commit after the merge changes the test's source: two outputs differ, its
+  object and its program, in both configurations. The commit of the test's
+  two rows and the header's comment lines (`5551506b5`), against the commit
+  before it on x86-64: three outputs differ, the test's object, its
+  dependency file and its program. The objects of `PipelineApp.cpp` and of
+  `ChapterLengths.cpp` and the programs that link them are the same bytes:
+  the header's comment is in none of them.
 - *The provenance report.* `docs/gpu-backend-provenance.md` is its script's
   output at this tree, which is its output at master `98a9ccd78`, byte for
-  byte: the unit changes nothing in it. Three rows differ from the file
-  master held, of files that other work put lines into since the report was
-  last made (`deepstream_sinks.h`, `deepstream_sink_bin.cpp`,
-  `deepstream_app.h`).
+  byte: the unit changes nothing in it. The rows of three files differ from
+  the file master held, seven rows: in the first table those of
+  `deepstream_sinks.h`, `deepstream_sink_bin.cpp` and `deepstream_app.h`,
+  which other work put lines into since the report was last made, and in the
+  table by release `deepstream_sinks.h` at three releases and
+  `deepstream_app.h` at one.
 
 **What no check holds.**
 
@@ -23197,13 +23225,28 @@ with its tests; three later commits change the unit's test alone
   compares what the lookup found without asking whether it found anything,
   which is undefined and passes. One leaves the look's descriptor open
   across an `exec`: only an `exec` in another thread during the look would
-  inherit it. One reads the state by the path after the open in place of
-  what was opened: only a file exchanged between the two would tell. Two
-  take a lock away, at the lookup and where a length is put in: a thread
-  sanitizer reports each in the test's case with threads and nothing in the
-  header as it is, by hand; the repository has no such build.
+  inherit it, and `O_CLOEXEC` has no row. One reads the state by the path
+  after the open in place of what was opened: only a file exchanged between
+  the two would tell. Two take a lock away, at the lookup and where a length
+  is put in: a thread sanitizer reports each in the test's case with threads
+  and nothing in the header as it is, by hand; the repository has no such
+  build.
 - A file rewritten in place at the same size within a tick of its file
-  system's clock, as said above.
+  system's clock, as said above, and two more ways a remembered length could
+  be another file's, which the header names: a store through a shared
+  mapping into a page that is already dirty changes neither the size nor a
+  time until the page is written back; and the path is followed three times,
+  by the look, by the reader and by the look after, so a directory or a link
+  on the way that is exchanged for the read and put back gives another
+  file's length under the looked-at file's identity. Neither is a
+  recording's life.
+- The look at what is no regular file. For a pipe or a device the look is an
+  open that the application did not make before: a pipe's writer that waits
+  for a reader is let through and loses it when the look closes, and a
+  device is opened and released once more. No chapter is either.
+- A mount that does not ask the server at an open. That an open asks the
+  server is a default mount's behaviour; a mount with `nocto` answers it
+  from what the host remembers, the reader's own open too.
 - AMD's seek. The one application's seek is not built ([unit
   29](#unit-29-seek)): its time on the Radeons is that unit's to read.
 - The manual test of the application's commands on hardware:
@@ -23211,10 +23254,6 @@ with its tests; three later commits change the unit's test alone
   master and at the branch by the same 26 checks: its two launches end where
   they are configured, before a pipeline is made, and reach no seek. The
   timed launches above are the seek on the device.
-
-**Where its row was wrong.** Its fourth cell stands under "AMD gate" and
-names NVIDIA's measure. For AMD the gate was the ROCm build by hash, the
-kinds and the test set, as above; no AMD hardware was run.
 
 **Left as it is.** Three functions of the configurator read every chapter
 with `hm::getVideoInfo` once each where a launch is configured (the two
