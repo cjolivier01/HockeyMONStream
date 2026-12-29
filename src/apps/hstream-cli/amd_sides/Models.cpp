@@ -1,13 +1,13 @@
 // Model preparation and the frame sampler for AMD, in the one application (ModelPreparation.h). A launch
 // is prepared in steps (ModelSteps.h has them and their order): its sections are held to one device; a
 // section that runs a model AMD prepares none for is refused by its name; Program's size as AMD renders
-// it is written into the document, and the stitcher's output buffers and workspace as the AMD launcher
-// has them (unit 25b); the detector is compiled, kept for the builder of its bin and written
-// into the document (unit 25); and the graph's plugins are loaded. The compile is the launch's `models`
-// stage: a stop interrupts it, and a detector the AMD build cannot run ends the launch before a graph
-// exists. What was kept and not taken is let go when the application releases what was prepared. The
-// low-memory profile keeps the detector in force: on AMD a detector's precision is its inference file's
-// own. No frame is sampled yet.
+// it is written into the document, and the stitcher's output buffers as the AMD launcher has them, with
+// the workspace a layer chooses (unit 25b); the detector is compiled, kept for the builder of its bin and
+// written into the document (unit 25); and the graph's plugins are loaded. The compile is the launch's
+// `models` stage: a stop interrupts it, and a detector the AMD build cannot run ends the launch before a
+// graph exists. What was kept and not taken is let go when the application releases what was prepared.
+// The low-memory profile keeps the detector in force: on AMD a detector's precision is its inference
+// file's own. No frame is sampled yet.
 // docs/gpu-backend-one-application-plan.md, units 22 to 25 and 25b.
 #include "src/apps/hstream-cli/ModelPreparation.h"
 
@@ -240,8 +240,9 @@ absl::Status PrepareModels(
       if (const absl::Status size = amd::FitProgramSize(resolved, pipeline); !size.ok())
         return size;
     }
-    // The stitcher's output buffers and its workspace are the AMD launcher's, where the stitcher is on and
-    // the launch's layers were read (LauncherStitcher.h): written, like the size, before the parse.
+    // The stitcher's output buffers are the AMD launcher's, and its workspace a layer's choice by the
+    // launcher's key, where the stitcher is on and the launch's layers were read (LauncherStitcher.h):
+    // written, like the size, before the parse.
     if (const YAML::Node stitcher = sections["hmstitcher"];
         stitcher.IsDefined() && stitcher.IsMap() && On(stitcher["enable"]))
       amd::GiveStitcherTheLaunchers(resolved, pipeline, amd::KeptLauncherStitcher());

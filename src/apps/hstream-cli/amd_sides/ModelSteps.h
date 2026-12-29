@@ -22,9 +22,10 @@
 //                                its name
 //   3. FitProgramSize            where the cropper is on: Program's size as AMD renders it is written into
 //                                the cropper's section (ProgramSize.h)
-//      GiveStitcherTheLaunchers  where the stitcher is on: its output buffers and its workspace as the AMD
-//                                launcher has them are written into the stitcher's section, for a launch
-//                                whose layers the start-up read (LauncherStitcher.h)
+//      GiveStitcherTheLaunchers  where the stitcher is on: its output buffers as the AMD launcher has them,
+//                                and its workspace where a layer names the launcher's key for it, are
+//                                written into the stitcher's section, for a launch whose layers the
+//                                start-up read (LauncherStitcher.h)
 //   4. DetectorOf                the launch's detector, where its section is on: the section read as a
 //                                request
 //   and for a launch that has a detector:
