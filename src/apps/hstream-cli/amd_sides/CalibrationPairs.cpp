@@ -34,14 +34,16 @@ struct StitcherPairs::State {
       }
       return;
     }
-    // Every batch that is older than this output will not come.
-    while (!inside.empty() && GST_CLOCK_TIME_IS_VALID(inside.front()) && inside.front() < time) {
+    // Every batch that is older than this output will not come. A batch without a time is older than none:
+    // GST_CLOCK_TIME_NONE is the greatest time. The oldest batch is asked for with at() and not front():
+    // where nothing is inside, which the test before it rules out, at() throws and front() is undefined.
+    while (!inside.empty() && inside.at(0) < time) {
       inside.pop_front();
       ++not_handed_on;
     }
     // The output's own batch, or the oldest one where that has no time. An output that is neither is no
     // batch's.
-    if (!inside.empty() && (inside.front() == time || !GST_CLOCK_TIME_IS_VALID(inside.front()))) {
+    if (!inside.empty() && (inside.at(0) == time || !GST_CLOCK_TIME_IS_VALID(inside.at(0)))) {
       inside.pop_front();
       ++handed_on;
     }
@@ -65,6 +67,12 @@ void Each(GstPadProbeInfo* info, const std::function<void(GstClockTime)>& buffer
     for (guint index = 0; index < gst_buffer_list_length(list); ++index)
       buffer(GST_BUFFER_PTS(gst_buffer_list_get(list, index)));
   }
+}
+
+// The event a probe is called with, asked of GStreamer; nothing where it is called with a batch.
+const GstEvent* EventOf(GstPadProbeInfo* info) {
+  return (GST_PAD_PROBE_INFO_TYPE(info) & GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM) ? gst_pad_probe_info_get_event(info)
+                                                                               : nullptr;
 }
 } // namespace
 
@@ -97,8 +105,7 @@ std::unique_ptr<StitcherPairs> StitcherPairs::Watch(GstElement* stitcher) {
       +[](GstPad*, GstPadProbeInfo* info, gpointer data) -> GstPadProbeReturn {
         auto& state = **static_cast<std::shared_ptr<StitcherPairs::State>*>(data);
         Each(info, [&](GstClockTime time) { state.Took(time); });
-        if ((GST_PAD_PROBE_INFO_TYPE(info) & (GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM | GST_PAD_PROBE_TYPE_EVENT_FLUSH)) &&
-            GST_EVENT_TYPE(GST_PAD_PROBE_INFO_EVENT(info)) == GST_EVENT_FLUSH_STOP)
+        if (const GstEvent* event = EventOf(info); event && GST_EVENT_TYPE(event) == GST_EVENT_FLUSH_STOP)
           state.GaveUp();
         return GST_PAD_PROBE_OK;
       },
@@ -111,8 +118,7 @@ std::unique_ptr<StitcherPairs> StitcherPairs::Watch(GstElement* stitcher) {
       +[](GstPad*, GstPadProbeInfo* info, gpointer data) -> GstPadProbeReturn {
         auto& state = **static_cast<std::shared_ptr<StitcherPairs::State>*>(data);
         Each(info, [&](GstClockTime time) { state.HandedOn(time); });
-        if ((GST_PAD_PROBE_INFO_TYPE(info) & GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM) &&
-            GST_EVENT_TYPE(GST_PAD_PROBE_INFO_EVENT(info)) == GST_EVENT_EOS)
+        if (const GstEvent* event = EventOf(info); event && GST_EVENT_TYPE(event) == GST_EVENT_EOS)
           state.GaveUp();
         return GST_PAD_PROBE_OK;
       },
@@ -122,16 +128,11 @@ std::unique_ptr<StitcherPairs> StitcherPairs::Watch(GstElement* stitcher) {
 }
 
 StitcherPairs::~StitcherPairs() {
-  if (sink_) {
-    if (sink_probe_)
-      gst_pad_remove_probe(sink_, sink_probe_);
-    gst_object_unref(sink_);
-  }
-  if (source_) {
-    if (source_probe_)
-      gst_pad_remove_probe(source_, source_probe_);
-    gst_object_unref(source_);
-  }
+  // A watch is made with both pads and both probes, or it is not made.
+  gst_pad_remove_probe(sink_, sink_probe_);
+  gst_object_unref(sink_);
+  gst_pad_remove_probe(source_, source_probe_);
+  gst_object_unref(source_);
 }
 
 uint64_t StitcherPairs::Taken() const {
