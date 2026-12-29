@@ -47,7 +47,7 @@
 //      drops a game's rink mask, stitched still and scoreboard corners at a launch of another rotation,
 //      by the saved output's name or by its own record, with the settings still saying complete; the
 //      launcher plays such a line and leaves the game as a playback leaves it. A turned output is a later
-//      part's of unit 30, refused by name. So is a launch whose settings do not resolve.
+//      part's of unit 30 (30c), refused by name. So is a launch whose settings do not resolve.
 //    - the game's saved settings hold no rotation that was authorized while the game played and neither
 //      published nor taken back (unit 25): the configurator settles one when it loads the game, which
 //      publishes into it (SavedRotationLeftAuthorized).
@@ -376,7 +376,7 @@ int CleanUp(char* argv[], absl::StatusOr<hm::program::AmdPipelineOptions> option
 // the saved output's, the application's configurator drops the game's saved rink mask, its stitched still
 // and the scoreboard's corners, as on NVIDIA, and the launcher's stitched playback leaves them: a playback
 // that plays does not take from a game what the launcher's did not. A line that names a rotation is
-// refused until the unit that gives the application its calibration and its rotation on AMD (unit 30).
+// refused until the unit that gives the application a turned output on AMD (unit 30c).
 constexpr const char* kPlaybackValues[] = {
     "game-id",
     "enable-sources",
@@ -684,7 +684,7 @@ std::optional<std::string> Playback(
     return std::nullopt;
   // Nor one that is to leave the picture a paused run shows for the scoreboard's layout: for that the
   // application pauses its pipeline at a pause of the process and holds the frame its preview presents, and
-  // no launch of the one application for AMD has played that (unit 30). This is the stricter test: the application
+  // no launch of the one application for AMD has played that (unit 30d). This is the stricter test: the application
   // takes the variable for a request only where its value begins with `/` (PausedLayoutFrame::Requested,
   // and the reader's EditorLayoutPath), so an empty or a relative value asks it for nothing; here the
   // variable is refused whatever it holds.

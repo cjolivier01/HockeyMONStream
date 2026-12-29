@@ -3,6 +3,13 @@
 // and what the one application does not play, each by its name, held to the loader's own choice of a
 // launch's stages where the loader makes that choice.
 //
+// From unit 30a the start-up asks, of that reading, what holds whatever the calibration's state
+// (ProgramNotPlayedWhateverItsCalibration), and decides a calibration by CalibrationLaunch.h.
+// ProgramLaunchNotPlayed and SavedMapsAreOfAnotherCanvas are asked here as the reading of what the AMD
+// launcher would play of a line, and LaunchNamesTheCalibration as the rule of a line that only plays: where
+// a message below says what "the start-up says" of a game the launcher calibrates first, it is that
+// reading's answer.
+//
 // The game is this test's own, of files that hold nothing, as the loader's own test makes one: no media is
 // read and no GPU is asked. Given `--game ID [OPTION...]` and the environment of a launch, the comparison
 // is made on that game instead: a private copy of a real one, on a host that has it.
