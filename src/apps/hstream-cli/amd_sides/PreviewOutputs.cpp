@@ -31,6 +31,10 @@ class Bridged final : public PreviewOutput {
   void Take(std::unique_ptr<program::VaProgramBridge> bridge) {
     bridge_ = std::move(bridge);
   }
+  // The output plays a recorded track, which stands `offset` behind a pair's time (ArchiveSound).
+  void PlaysSound(GstClockTime offset) {
+    sound_offset_ = offset;
+  }
 
   std::pair<int, int> Size() const override {
     return size_;
@@ -77,6 +81,19 @@ class Bridged final : public PreviewOutput {
   absl::StatusOr<PreviewDraws> Drawn() override {
     return bridge_->PreviewDrawn();
   }
+  absl::Status BeginSeek(uint32_t sequence) override {
+    // The launcher's output retires its work on its own thread, starts its timeline again and takes data
+    // behind the end of the flush with this number; Stitched's or a camera's that cannot start again
+    // keeps its failure and answers OK (program/VaProgramBridge.h).
+    return bridge_->BeginSeek(sequence);
+  }
+  absl::Status SetFirstPair(GstClockTime first_pair) override {
+    // The recorded track is read from the new first pair's time, as it was from the run's first at the
+    // opening. An output without the track has nothing to place.
+    if (!sound_offset_)
+      return absl::OkStatus();
+    return bridge_->SetAudioOrigin(first_pair + *sound_offset_);
+  }
   absl::Status Finish() override {
     return bridge_->Wait();
   }
@@ -89,6 +106,8 @@ class Bridged final : public PreviewOutput {
   const std::string name_;
   const std::pair<int, int> size_;
   const PreviewPictureTaken taken_;
+  // Where the recorded track it plays stands at a pair's time, less that time; none where it plays none.
+  std::optional<GstClockTime> sound_offset_;
   // Last, so that it goes first: the launcher's output ends its thread, which says its pictures into this
   // object, before anything else of it goes.
   std::unique_ptr<program::VaProgramBridge> bridge_;
@@ -222,6 +241,8 @@ absl::StatusOr<std::unique_ptr<PreviewOutput>> OpenPreviewOutput(
   if (rink_map)
     map = program::VaBridgeRinkMap{rink_map->map, rink_map->choice.options, rink_map->choice.run, name};
   auto output = std::make_unique<Bridged>("The preview of " + name, std::make_pair(width, height), std::move(taken));
+  if (sound)
+    output->PlaysSound(sound->track.source_offset);
   absl::StatusOr<std::unique_ptr<program::VaProgramBridge>> bridge = absl::InternalError("No preview output was made");
   switch (picture) {
     case PreviewPicture::kProgram:

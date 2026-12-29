@@ -37,6 +37,7 @@
 #include "hstream/src/apps/apps-common/deepstream_sinks.h"
 #include "hstream/src/apps/apps-common/deepstream_sources.h"
 #include "hstream/src/libs/gpu/Runtime.h"
+#include "hstream/src/libs/program/SinkSchema.h"
 #include "hstream/src/libs/program/VideoConverter.h"
 #include "src/apps/apps-common/ApplicationSources.h"
 #include "src/apps/apps-common/FactoryTable.h"
@@ -48,6 +49,8 @@
 #include "src/apps/hstream-cli/ModelPreparation.h"
 #include "src/apps/hstream-cli/amd_sides/Refusal.h"
 #include "src/apps/hstream-cli/amd_sides/ResolvedDocument.h"
+#include "src/apps/hstream-cli/amd_sides/RunPause.h"
+#include "src/apps/hstream-cli/amd_sides/RunSeek.h"
 #include "src/apps/hstream-cli/amd_sides/StartUpRecord.h"
 #include "src/apps/hstream-cli/deepstream_app.h"
 
@@ -127,6 +130,18 @@ void Stops(const char* function, const char* what, const char* status, const std
   Expect(
       said == std::string("The AMD application could not make ") + what + " (" + function + "): " + status + "\n" &&
           printed.empty(),
+      std::string(function) + " says: " + said + " and prints: " + printed);
+  Expect(failed, std::string(function) + " hands back its failure value");
+}
+
+// A step that stops with a line of its own: that line on stderr and nothing else, nothing on stdout, and
+// its failure value, which `call` says it handed back.
+void Fails(const char* function, const char* line, const std::function<bool()>& call) {
+  bool failed = false;
+  std::string printed;
+  const std::string said = Said([&] { failed = call(); }, &printed);
+  Expect(
+      said == std::string(line) + "\n" && printed.empty(),
       std::string(function) + " says: " + said + " and prints: " + printed);
   Expect(failed, std::string(function) + " hands back its failure value");
 }
@@ -698,26 +713,58 @@ void ModelsPreviewAndGraph() {
 
 void Sources() {
   using namespace hm::sources;
-  SeekRecord record;
-  Says("hm::sources::SeekBegin", "beginning a seek of the sources", [&] {
-    return !SeekBegin(nullptr, nullptr, nullptr, &record) && record.links.empty();
-  });
-  Says("hm::sources::SeekConfigure", "configuring the sources of a seek", [] {
-    return !SeekConfigure(nullptr, nullptr);
-  });
-  Says("hm::sources::SeekCreate", "creating the sources of a seek", [] {
-    return !SeekCreate(nullptr, nullptr, 2, nullptr);
-  });
-  Says("hm::sources::SeekFlush", "flushing behind the sources of a seek", [&] {
-    return SeekFlush(nullptr, record), true;
-  });
-  Says("hm::sources::SeekLink", "linking the sources of a seek", [&] { return !SeekLink(nullptr, record); });
-  Says("hm::sources::SeekRemove", "removing the sources a seek replaces", [] { return !SeekRemove(nullptr, nullptr); });
-  Says("hm::sources::SeekStart", "starting the sources of a seek", [] { return !SeekStart(nullptr); });
-  Says("hm::sources::SeekStop", "stopping the sources for a seek", [] { return !SeekStop(nullptr); });
-  Says("hm::sources::SeekUnlink", "unlinking the sources a seek replaces", [&] {
-    return SeekUnlink(nullptr, record), true;
-  });
+  // The nine steps of a seek (unit 29), in the application's order, each asked once of a bin that holds no
+  // source. A step that cannot do its work says one line of its own and hands back its failure value; a
+  // step with nothing to do says nothing. What the steps do over a source is amd_seek_steps_test's, and
+  // amd_seek_steps_graph_test's on the device.
+  {
+    using hm::application::amd::RunSeek;
+    NvDsSrcParentBin bin{};
+    NvDsStreammuxConfig mux{};
+    SeekRecord record;
+    Fails("hm::sources::SeekBegin", "Source seek found no cameras' source to replace", [&] {
+      return !SeekBegin(&bin, nullptr, nullptr, &record) && record.links.empty();
+    });
+    Expect(!RunSeek::OfTheRun().UnderWay(), "a seek that could not begin is not under way for the run's outputs");
+    // The flush cannot fail: it begins the seek for the run's outputs, which are none here.
+    Silent("hm::sources::SeekFlush", [&] { SeekFlush(&bin, record); });
+    Expect(RunSeek::OfTheRun().UnderWay(), "the flush begins the seek for the run's outputs");
+    Fails("hm::sources::SeekStop", "Source seek could not stop the cameras' source", [&] { return !SeekStop(&bin); });
+    Silent("hm::sources::SeekUnlink", [&] { SeekUnlink(&bin, record); });
+    Fails("hm::sources::SeekRemove", "Source seek could not take the cameras' source out of its pipeline", [&] {
+      return !SeekRemove(&bin, nullptr);
+    });
+    // What cannot be made is said by its maker, in the words of a start.
+    Fails(
+        "hm::sources::SeekCreate",
+        "The cameras' source could not be made: The sources were asked for without their configuration or their bin "
+        "(create_multi_source_bin)",
+        [&] { return !SeekCreate(&bin, nullptr, 2, nullptr) && !bin.bin; });
+    Silent("hm::sources::SeekConfigure", [&] {
+      Expect(SeekConfigure(&bin, &mux), "a mux's settings that were not parsed are not given, and that is no failure");
+    });
+    Silent("hm::sources::SeekLink", [&] { Expect(SeekLink(&bin, record), "no link to restore is no failure"); });
+    Fails("hm::sources::SeekStart", "Source seek could not start the new cameras' source", [&] {
+      return !SeekStart(&bin);
+    });
+    // A seek's new source is held for the application's publication, and is pending until the application
+    // asks for the start positions: of a bin that holds no source nothing is held and nothing is pending.
+    // That question also ends the seek for the run's outputs.
+    Silent("arm_uri_playlist_initial_seeks", [&] {
+      Expect(arm_uri_playlist_initial_seeks(&bin, TRUE), "no source to hold is no failure");
+      Expect(!InitialSeekPending(&bin), "no source: nothing is pending");
+    });
+    Expect(RunSeek::OfTheRun().UnderWay(), "the seek is under way until the start positions are asked for");
+    Silent("seek_uri_playlist_initial_positions", [&] {
+      Expect(seek_uri_playlist_initial_positions(&bin), "the start positions");
+    });
+    Expect(!RunSeek::OfTheRun().UnderWay(), "the seek is over for the run's outputs");
+    // A seek that fails ends where the sources' state is released: over there as well.
+    Silent("hm::sources::SeekFlush", [&] { SeekFlush(&bin, record); });
+    Expect(RunSeek::OfTheRun().UnderWay(), "a second seek is under way");
+    Silent("release_uri_playlist_generation_state", [&] { release_uri_playlist_generation_state(&bin); });
+    Expect(!RunSeek::OfTheRun().UnderWay(), "the sources' release ends a seek that was under way");
+  }
   Says("configure_uri_playlist_initial_position", "the playlists' first position", [] {
     return !configure_uri_playlist_initial_position(nullptr, 1);
   });
@@ -761,9 +808,81 @@ void SinksAndAudio() {
   Says("create_demux_sink_bin", "a sink bin behind a demux", [] {
     return !create_demux_sink_bin(1, nullptr, nullptr, 0);
   });
-  Says("sink_type_admits_seek", "asking which sinks a seek may run under", [] {
-    return !sink_type_admits_seek(NV_DS_SINK_FAKE, FALSE);
+  // Which sinks a seek may run under (unit 29): the sink that discards and the render sink, in a run that
+  // writes nothing; no other, the four archives' and a sink that draws without a window system among them,
+  // and nothing of a browser's session. Each answer without a word.
+  Silent("sink_type_admits_seek", [&] {
+    Expect(sink_type_admits_seek(NV_DS_SINK_FAKE, FALSE), "a seek runs under the sink that discards");
+    Expect(sink_type_admits_seek(NV_DS_SINK_RENDER_EGL, FALSE), "and under a render sink");
+    // Every other type a sink can be given, and a type that is none.
+    for (int type = 0; type <= hm::sink_schema::kEncodeProgramMobileFile + 1; ++type) {
+      if (type != hm::sink_schema::kFake && type != hm::sink_schema::kRender)
+        Expect(
+            !sink_type_admits_seek(static_cast<NvDsSinkType>(type), FALSE),
+            "no seek under sink type " + std::to_string(type));
+    }
+    Expect(
+        !sink_type_admits_seek(NV_DS_SINK_FAKE, TRUE) && !sink_type_admits_seek(NV_DS_SINK_RENDER_EGL, TRUE),
+        "no seek in a browser's session");
   });
+  // While the process's pause stands no seek is taken: the cameras are held, and a seek's new source with
+  // them. The question has one answer for every reason, so this one is said on its own line.
+  {
+    using hm::application::amd::RunPause;
+    Expect(RunPause::OfTheRun().Process(true).ok() && RunPause::OfTheRun().Paused(), "the process is paused");
+    Fails(
+        "sink_type_admits_seek",
+        "A seek is not taken while the process is paused: the cameras are held until it goes on",
+        [] { return !sink_type_admits_seek(NV_DS_SINK_FAKE, FALSE); });
+    Fails(
+        "sink_type_admits_seek",
+        "A seek is not taken while the process is paused: the cameras are held until it goes on",
+        [] { return !sink_type_admits_seek(NV_DS_SINK_RENDER_EGL, FALSE); });
+    // A sink no seek runs under answers for itself, and says nothing of the pause.
+    Silent("sink_type_admits_seek", [] {
+      Expect(!sink_type_admits_seek(NV_DS_SINK_ENCODE_FILE, FALSE), "an archive's answer while the process is paused");
+    });
+    Expect(RunPause::OfTheRun().Process(false).ok() && !RunPause::OfTheRun().Paused(), "the process goes on");
+    Silent("sink_type_admits_seek", [] {
+      Expect(
+          sink_type_admits_seek(NV_DS_SINK_FAKE, FALSE) && sink_type_admits_seek(NV_DS_SINK_RENDER_EGL, FALSE),
+          "a seek is taken once the process goes on");
+    });
+  }
+  // Nor once the stream's end has reached an output of the run, which shows its run once: the application
+  // takes a seek for as long as its pipeline plays, and the source ends its stream by itself. The run's seek
+  // knows it by its parties (RunSeek.h), and this reason has a line of its own too.
+  {
+    using hm::application::amd::RunSeek;
+    bool reached = true;
+    RunSeek::Party output;
+    output.ended = [&reached] { return reached; };
+    const uint64_t joined = RunSeek::OfTheRun().Join(std::move(output));
+    Fails(
+        "sink_type_admits_seek",
+        "A seek is not taken once the stream's end has reached an output: the run is ending",
+        [] { return !sink_type_admits_seek(NV_DS_SINK_RENDER_EGL, FALSE); });
+    Fails(
+        "sink_type_admits_seek",
+        "A seek is not taken once the stream's end has reached an output: the run is ending",
+        [] { return !sink_type_admits_seek(NV_DS_SINK_FAKE, FALSE); });
+    Silent("sink_type_admits_seek", [] {
+      Expect(!sink_type_admits_seek(NV_DS_SINK_ENCODE_FILE, FALSE), "an archive's answer behind the stream's end");
+    });
+    reached = false;
+    Silent("sink_type_admits_seek", [] {
+      Expect(
+          sink_type_admits_seek(NV_DS_SINK_FAKE, FALSE) && sink_type_admits_seek(NV_DS_SINK_RENDER_EGL, FALSE),
+          "a seek is taken while the end has reached no output");
+    });
+    reached = true;
+    RunSeek::OfTheRun().Leave(joined);
+    Silent("sink_type_admits_seek", [] {
+      Expect(
+          sink_type_admits_seek(NV_DS_SINK_FAKE, FALSE) && sink_type_admits_seek(NV_DS_SINK_RENDER_EGL, FALSE),
+          "and once the output that had it has left the run's seek");
+    });
+  }
   Says("start_webrtc_signaling_for_sink", "signaling for a browser's sink", [] {
     return !start_webrtc_signaling_for_sink(nullptr, nullptr);
   });

@@ -83,21 +83,93 @@ class Sinks {
   // raises the least count is the last output's.
   void Taken(size_t branch, uint64_t sequence, GstClockTime timestamp) {
     std::lock_guard<std::mutex> lock(pairs_mutex_);
-    branches_[branch].taken = sequence + 1;
-    uint64_t least = UINT64_MAX;
-    for (const Branch& other : branches_)
-      least = std::min(least, other.taken);
-    if (least <= pairs_)
-      return;
-    pairs_ = least;
-    // Under the lock: pairs are said one at a time, in order.
-    if (outputs_.pair_out)
-      outputs_.pair_out(least - 1, timestamp);
+    TakenWithTheLock(branch, sequence, timestamp);
+  }
+
+  // A branch that drops Program's pictures has dropped one: the bin counts them itself, so that the count
+  // begins again with the others' where a seek's flush is over.
+  void Discarded(size_t branch, GstClockTime timestamp) {
+    std::lock_guard<std::mutex> lock(pairs_mutex_);
+    TakenWithTheLock(branch, branches_[branch].taken, timestamp);
+  }
+
+  // A seek begins (ArchiveSinks.h): every open output begins it, under the number of the seek's flush.
+  absl::Status BeginSeek(uint32_t sequence) {
+    std::vector<size_t> open;
+    {
+      std::unique_lock<std::mutex> lock(mutex_);
+      // No output opens from here until the flush is over; one that is being opened is waited for, as a
+      // pause waits for it.
+      //
+      // What that wait lasts. An opening is one call of the launch's opener (ArchiveLaunch.cpp), made on
+      // the thread that brought the bin its picture, after the wait for a paused process is over (MayOpen).
+      // It waits for no picture, for no party and for nothing of the graph: the launcher's output is made
+      // in it (program::VaProgramBridge), whose own pipeline changes its state in the call that asks for
+      // it (program::VaProgramSink::Create; a change that does not complete in the call ends the output by
+      // name), with the window's display and the sound's device opened inside that change. So the wait
+      // here ends when those calls return, or when the bin goes down.
+      //
+      // Who could stand behind it. The caller holds the lock of the run's parties (RunSeek.h), which
+      // EndAtAParty(), Join() and Leave() take. None of them is asked while a seek begins. A seek begins
+      // on the application's worker (PipelineApplication::runtime_seek_recreation_worker, through the
+      // sources' steps). From before that worker starts (begin_pipeline_recreation in seek_runtime_impl)
+      // until its result is published (complete_runtime_seek_recreation, which joins it), the
+      // application's event timer reads no command (event_thread_func). So sink_type_admits_seek, the one
+      // caller of EndAtAParty(), is not asked: the application asks it where it takes a seek's command
+      // (seek_runtime_impl) and for a browser's session, which no AMD launch has. No instance's sinks are
+      // made (create_pipeline) and no stage ends, its teardown joining the worker first, so nothing joins
+      // or leaves from another thread; and the cameras' channels are published again by the worker itself,
+      // behind this step (seek_runtime_sources).
+      seeking_ = true;
+      changed_.wait(lock, [this] { return stopped_ || opening_ == 0; });
+      if (stopped_ || failed_)
+        return absl::OkStatus();
+      // No seek begins once a branch's end has been seen. The application takes a seek for as long as its
+      // pipeline plays, and the source ends its stream by itself: the end can be here first. An output is
+      // finished by it and shows nothing more, the element it reads answers every picture with that end
+      // from then on, and a stream that is answered so stops, at the new place's first picture; a branch
+      // without an output has said its end to the bin, which hears it once. Nothing of the bin changes:
+      // the run ends as it was ending.
+      if (EndAtABranch()) {
+        seeking_ = false;
+        return absl::FailedPreconditionError("The stream's end has reached the sinks");
+      }
+      for (size_t at = 0; at < branches_.size(); ++at)
+        if (branches_[at].output)
+          open.push_back(at);
+      ++asking_;
+    }
+    absl::Status first;
+    for (const size_t at : open) {
+      const absl::Status began = branches_[at].output->BeginSeek(sequence);
+      if (!began.ok() && first.ok())
+        first = absl::Status(
+            began.code(),
+            std::string(Whose(branches_[at])) + " could not begin a seek: " + std::string(began.message()));
+    }
+    Asked();
+    return first;
+  }
+
+  // The seek's flush is over (ArchiveSinks.h): every branch counts from nought again, and outputs open
+  // again.
+  void SeekFlushed() {
+    {
+      std::lock_guard<std::mutex> lock(pairs_mutex_);
+      pairs_ = 0;
+      for (Branch& branch : branches_)
+        branch.taken = 0;
+    }
+    std::lock_guard<std::mutex> lock(mutex_);
+    seeking_ = false;
   }
 
   // The first Program picture is here: the Program archives' outputs open before it goes on. Every
-  // picture asks; all but the first find the outputs open.
+  // picture asks; all but the first find the outputs open. The first picture of the place a seek came to
+  // is said to the outputs that are open, before anything else.
   void AtProgramPicture() {
+    if (outputs_.first_of_a_place && outputs_.first_of_a_place())
+      AtFirstOfAPlace();
     if (program_open_.load(std::memory_order_acquire))
       return;
     if (!MayOpen())
@@ -245,6 +317,15 @@ class Sinks {
       if (found == branches_.end())
         return false;
       const size_t at = static_cast<size_t>(found - branches_.begin());
+      if (seeking_) {
+        // Between a seek's beginning and the end of its flush: the old place's end, which reached the
+        // branch behind the seek's beginning. The flush takes back what the branch holds, and the output,
+        // which began the seek, reads no end before the flush is over. Nothing is finished by this end
+        // and no branch has ended: it goes no further. Finished by it, the branch would stand as ending
+        // through the new place.
+        gst_message_unref(message);
+        return true;
+      }
       if (branches_[at].ended || branches_[at].finishing) {
         // The branch's end said again. It goes on once: while the output is finished the message kept
         // back stands for it, and handed on now it would be this branch's end to the bin with the file
@@ -401,10 +482,74 @@ class Sinks {
     return stopped_;
   }
 
+  // Whether the stream's end has reached a branch (ArchiveSinks.h).
+  bool EndSeenAtABranch() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return EndAtABranch();
+  }
+
  private:
+  // Whether a branch's end has been seen: its output is being finished by it or has been, or a branch
+  // without an output has ended. With the lock held.
+  bool EndAtABranch() const {
+    for (const Branch& branch : branches_)
+      if (branch.finishing || branch.ended)
+        return true;
+    return false;
+  }
+
   // Whose output a branch's is, where an error of the bin's names it.
   static const char* Whose(const Branch& branch) {
     return branch.kind == BranchKind::kPreview ? "Program's preview" : "An archive's output";
+  }
+
+  // With the pairs' lock held.
+  void TakenWithTheLock(size_t branch, uint64_t sequence, GstClockTime timestamp) {
+    branches_[branch].taken = sequence + 1;
+    uint64_t least = UINT64_MAX;
+    for (const Branch& other : branches_)
+      least = std::min(least, other.taken);
+    if (least <= pairs_)
+      return;
+    pairs_ = least;
+    // Under the lock: pairs are said one at a time, in order.
+    if (outputs_.pair_out)
+      outputs_.pair_out(least - 1, timestamp);
+  }
+
+  // The picture at the bin is the first of the place a seek came to: every open output is told, before
+  // the picture goes on to the branches. An output that cannot take the place up has failed the run: an
+  // error of the bin, once, said here on the thread that brings the picture, with no lock held and with
+  // no output being asked any more.
+  void AtFirstOfAPlace() {
+    std::vector<size_t> open;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      if (stopped_ || failed_)
+        return;
+      for (size_t at = 0; at < branches_.size(); ++at)
+        if (branches_[at].output && !branches_[at].finishing && !branches_[at].ended)
+          open.push_back(at);
+      ++asking_;
+    }
+    std::string broken;
+    for (const size_t at : open) {
+      const absl::Status placed = branches_[at].output->AtFirstPicture();
+      if (!placed.ok() && broken.empty())
+        broken = std::string(Whose(branches_[at])) +
+            " could not take up the place a seek came to: " + std::string(placed.message());
+    }
+    Asked();
+    if (broken.empty())
+      return;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      if (failed_)
+        return;
+      failed_ = true;
+    }
+    changed_.notify_all();
+    GST_ELEMENT_ERROR(bin_, RESOURCE, SEEK, ("%s", broken.c_str()), (nullptr));
   }
 
   // Whether every branch's end has gone on, in a run nothing failed in: the stream's end is out, and is
@@ -421,11 +566,14 @@ class Sinks {
 
   // Whether an output may be opened now. A paused process opens none: the picture that would open one
   // waits here, with no clock, until the resume or until the bin goes down. No for a bin that goes down,
-  // and for one an output could not be opened in: that run is over, and nothing more is opened for it.
+  // for one an output could not be opened in: that run is over, and nothing more is opened for it; and
+  // while a seek's flush is under way.
   bool MayOpen() {
     std::unique_lock<std::mutex> lock(mutex_);
     changed_.wait(lock, [this] { return !paused_ || stopped_; });
-    if (stopped_ || failed_)
+    // None opens between a seek's beginning and the end of its flush either: the picture that asks is the
+    // old place's, and the flush takes it back.
+    if (stopped_ || failed_ || seeking_)
       return false;
     ++opening_;
     return true;
@@ -599,6 +747,8 @@ class Sinks {
   bool paused_ = false;
   int opening_ = 0, asking_ = 0;
   std::condition_variable changed_;
+  // A seek has begun and its flush is not over: no output opens.
+  bool seeking_ = false;
   // The serialized events that came to the pad `stitched_sink` before the first panorama, in their order.
   // A stream's start is a handful of them; more than this many is no start.
   static constexpr size_t kEarlyEvents = 64;
@@ -685,7 +835,6 @@ GstPadProbeReturn AtEntry(GstPad*, GstPadProbeInfo*, gpointer sinks) {
 struct At {
   Sinks* sinks;
   size_t branch;
-  std::atomic<uint64_t> pictures{0};
 };
 
 GstPadProbeReturn AtStitchedPad(GstPad* pad, GstPadProbeInfo* info, gpointer data) {
@@ -709,7 +858,7 @@ GstPadProbeReturn AtStitchedPad(GstPad* pad, GstPadProbeInfo* info, gpointer dat
 
 GstPadProbeReturn AtDiscard(GstPad*, GstPadProbeInfo* info, gpointer data) {
   At* at = static_cast<At*>(data);
-  at->sinks->Taken(at->branch, at->pictures.fetch_add(1), GST_BUFFER_PTS(GST_PAD_PROBE_INFO_BUFFER(info)));
+  at->sinks->Discarded(at->branch, GST_BUFFER_PTS(GST_PAD_PROBE_INFO_BUFFER(info)));
   return GST_PAD_PROBE_OK;
 }
 
@@ -941,6 +1090,23 @@ absl::StatusOr<bool> PauseArchiveSinks(GstElement* sinks, bool paused) {
   if (!resumed.ok())
     return resumed;
   return true;
+}
+
+absl::Status BeginArchiveSinksSeek(GstElement* sinks, uint32_t sequence) {
+  if (!sinks || !G_TYPE_CHECK_INSTANCE_TYPE(sinks, hm_amd_archive_sinks_get_type()))
+    return absl::OkStatus();
+  return Of(sinks)->BeginSeek(sequence);
+}
+
+void ArchiveSinksSeekFlushed(GstElement* sinks) {
+  if (sinks && G_TYPE_CHECK_INSTANCE_TYPE(sinks, hm_amd_archive_sinks_get_type()))
+    Of(sinks)->SeekFlushed();
+}
+
+bool ArchiveSinksEndSeen(GstElement* sinks) {
+  if (!sinks || !G_TYPE_CHECK_INSTANCE_TYPE(sinks, hm_amd_archive_sinks_get_type()))
+    return false;
+  return Of(sinks)->EndSeenAtABranch();
 }
 
 bool ArchiveSinksTakeStitchedCanvas(const NvDsSinkBin* bin) {
