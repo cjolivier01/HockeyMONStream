@@ -218,6 +218,14 @@ void Refusals() {
   };
   for (const auto& [member, value, says] : faults)
     expect(Refused(One(member, value), says), "A statement's " + member + " written " + value);
+  // A text is read up to 1024 bytes before its own rule is asked: one byte more is said as that.
+  expect(
+      Refused(One("side", "\"" + std::string(1024, 'a') + "\""), "statements[0].side must be home or away"),
+      "A side of 1024 bytes meets its rule");
+  expect(
+      Refused(
+          One("side", "\"" + std::string(1025, 'a') + "\""), "statements[0].side must be text of at most 1024 bytes"),
+      "One of 1025 bytes is not read");
   expect(ParseCorrections(One("end_ms", "86400000")).ok(), "A statement may end with the day");
   expect(
       ParseCorrections(One("start_ms", "0")).ok() && ParseCorrections(One("start_ms", "1999")).ok(),
