@@ -104,8 +104,18 @@ class Sinks {
       changed_.wait(lock, [this] { return stopped_ || opening_ == 0; });
       if (stopped_ || failed_)
         return absl::OkStatus();
+      // No seek begins once a branch's end has been seen. The application takes a seek for as long as its
+      // pipeline plays, and the source ends its stream by itself: the end can be here first. An output is
+      // finished by it and shows nothing more, the element it reads answers every picture with that end
+      // from then on, and a stream that is answered so stops, at the new place's first picture; a branch
+      // without an output has said its end to the bin, which hears it once. Nothing of the bin changes:
+      // the run ends as it was ending.
+      if (EndAtABranch()) {
+        seeking_ = false;
+        return absl::FailedPreconditionError("The stream's end has reached the sinks");
+      }
       for (size_t at = 0; at < branches_.size(); ++at)
-        if (branches_[at].output && !branches_[at].finishing && !branches_[at].ended)
+        if (branches_[at].output)
           open.push_back(at);
       ++asking_;
     }
@@ -287,6 +297,15 @@ class Sinks {
       if (found == branches_.end())
         return false;
       const size_t at = static_cast<size_t>(found - branches_.begin());
+      if (seeking_) {
+        // Between a seek's beginning and the end of its flush: the old place's end, which reached the
+        // branch behind the seek's beginning. The flush takes back what the branch holds, and the output,
+        // which began the seek, reads no end before the flush is over. Nothing is finished by this end
+        // and no branch has ended: it goes no further. Finished by it, the branch would stand as ending
+        // through the new place.
+        gst_message_unref(message);
+        return true;
+      }
       if (branches_[at].ended || branches_[at].finishing) {
         // The branch's end said again. It goes on once: while the output is finished the message kept
         // back stands for it, and handed on now it would be this branch's end to the bin with the file
@@ -443,7 +462,22 @@ class Sinks {
     return stopped_;
   }
 
+  // Whether the stream's end has reached a branch (ArchiveSinks.h).
+  bool EndSeenAtABranch() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return EndAtABranch();
+  }
+
  private:
+  // Whether a branch's end has been seen: its output is being finished by it or has been, or a branch
+  // without an output has ended. With the lock held.
+  bool EndAtABranch() const {
+    for (const Branch& branch : branches_)
+      if (branch.finishing || branch.ended)
+        return true;
+    return false;
+  }
+
   // Whose output a branch's is, where an error of the bin's names it.
   static const char* Whose(const Branch& branch) {
     return branch.kind == BranchKind::kPreview ? "Program's preview" : "An archive's output";
@@ -1047,6 +1081,12 @@ absl::Status BeginArchiveSinksSeek(GstElement* sinks, uint32_t sequence) {
 void ArchiveSinksSeekFlushed(GstElement* sinks) {
   if (sinks && G_TYPE_CHECK_INSTANCE_TYPE(sinks, hm_amd_archive_sinks_get_type()))
     Of(sinks)->SeekFlushed();
+}
+
+bool ArchiveSinksEndSeen(GstElement* sinks) {
+  if (!sinks || !G_TYPE_CHECK_INSTANCE_TYPE(sinks, hm_amd_archive_sinks_get_type()))
+    return false;
+  return Of(sinks)->EndSeenAtABranch();
 }
 
 bool ArchiveSinksTakeStitchedCanvas(const NvDsSinkBin* bin) {

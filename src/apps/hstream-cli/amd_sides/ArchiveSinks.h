@@ -75,6 +75,12 @@
 // nought again: the preview's output does, a branch that discards is counted by the bin, and the pairs
 // that are out are then the new run of pairs'. The first picture of the new place is said to the preview's
 // output before it goes on, which starts its sound from that place's first pair.
+//
+// A seek and the stream's end can meet: the application takes a seek for as long as its pipeline plays,
+// and the source ends its stream by itself. An end a branch says between a seek's beginning and the end
+// of its flush is the old place's: it finishes nothing and ends no branch, and goes no further. A seek
+// that comes once a branch's end has been seen does not begin, and the bin answers so: an output shows
+// its run once.
 // docs/gpu-backend-one-application-plan.md, units 26 to 29.
 namespace hm::application::amd {
 
@@ -193,11 +199,17 @@ absl::StatusOr<bool> PauseArchiveSinks(GstElement* sinks, bool paused);
 // these two). A seek begins, under the number of its flush: every open output begins it, once an opening
 // that is under way is over, and until the flush is over no output opens: a picture that comes meanwhile is
 // the old place's, which the flush takes back. The first output's failure, in the name of whose output it
-// is; OK for an element that is none of these sinks, has gone down or has failed.
+// is; a failure that says so where a branch's end has been seen, with no output asked; OK for an element
+// that is none of these sinks, has gone down or has failed.
 absl::Status BeginArchiveSinksSeek(GstElement* sinks, uint32_t sequence);
 // The seek's flush is over: nothing of the old place comes any more, and nothing of the new one has come.
 // Every branch counts its pictures from nought again, so the next pair that is out is the first of the
 // new run of pairs, and outputs open again.
 void ArchiveSinksSeekFlushed(GstElement* sinks);
+// Whether the stream's end has reached a branch of the element: an output is being finished by it or has
+// been, or a branch without an output has ended. A seek that began now would be refused
+// (BeginArchiveSinksSeek); whoever takes a seek asks first. False for an element that is none of these
+// sinks.
+bool ArchiveSinksEndSeen(GstElement* sinks);
 
 } // namespace hm::application::amd

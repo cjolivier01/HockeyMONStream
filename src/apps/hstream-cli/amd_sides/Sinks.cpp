@@ -20,7 +20,8 @@
 // preview plays the recorded track the instance's audio names, on the device that block names
 // (MonitorSound.h), and the application's mute reaches it by the address of the instance's audio record.
 //
-// A seek runs under the sink that discards (unit 29), and not while the process's pause stands. An
+// A seek runs under the sink that discards (unit 29), not while the process's pause stands, and not once
+// the stream's end has reached an output of the run, which shows its run once (RunSeek.h). An
 // instance's sound is its sources' own, whatever its sinks: with any other sound the application would
 // make its whole pipeline again at a seek, which no AMD side answers for, so the audio's builder refuses
 // such a sound for the instance that discards too.
@@ -50,6 +51,7 @@
 #include "src/apps/hstream-cli/amd_sides/ResolvedDocument.h"
 #include "src/apps/hstream-cli/amd_sides/RunPause.h"
 #include "src/apps/hstream-cli/amd_sides/RunRecord.h"
+#include "src/apps/hstream-cli/amd_sides/RunSeek.h"
 #include "src/apps/hstream-cli/deepstream_app.h"
 
 using hm::application::amd::SayUnsupported;
@@ -196,6 +198,13 @@ gboolean sink_type_admits_seek(NvDsSinkType type, gboolean private_browser) {
   // sink once one has answered no.
   if (hm::application::amd::RunPause::OfTheRun().Paused()) {
     std::fputs("A seek is not taken while the process is paused: the cameras are held until it goes on\n", stderr);
+    return FALSE;
+  }
+  // Nor once the stream's end has reached an output of the run (RunSeek.h). The application takes a seek
+  // for as long as its pipeline plays, and the source ends its stream by itself; an output shows its run
+  // once, and a seek that began behind its end would fail a run that is ending in order.
+  if (hm::application::amd::RunSeek::OfTheRun().EndAtAParty()) {
+    std::fputs("A seek is not taken once the stream's end has reached an output: the run is ending\n", stderr);
     return FALSE;
   }
   return TRUE;

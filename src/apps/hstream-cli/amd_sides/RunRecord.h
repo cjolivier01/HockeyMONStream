@@ -61,8 +61,9 @@ void Begin(std::function<std::optional<FirstPair>()> first_pair);
 // count from nought again, and PicturesOut() with them: it is what the new source keeps its cameras open
 // for. The first pair is the new source's to say, through `first_pair` as Begin()'s, and so is where the
 // cameras begin. What came out before stays in the last record's number, and so do the tracks: the last
-// record is of every run of pairs. Said by the sources' side when it makes a seek's source, before anything
-// of it flows.
+// record is of every run of pairs. An end that reached the sinks before the seek was the end of the run of
+// pairs the seek leaves, and counts no longer: the last record is said for an end that comes behind the
+// seek. Said by the sources' side when it makes a seek's source, before anything of it flows.
 void Sought(std::function<std::optional<FirstPair>()> first_pair);
 
 // Lets the source's function go without a word: the source it names is about to go, and the run goes on.

@@ -49,6 +49,7 @@ using hm::application::amd::PreviewChannelName;
 using hm::application::amd::PreviewChannelParts;
 using hm::application::amd::PreviewChannelPictures;
 using hm::application::amd::PreviewChannelRoute;
+using hm::application::amd::PreviewChannelSeekParty;
 using hm::application::amd::PreviewChannelSize;
 using hm::application::amd::PreviewDraws;
 using hm::application::amd::PreviewOutput;
@@ -1172,6 +1173,34 @@ void TestASeek() {
   if (sample)
     gst_sample_unref(sample);
   gst_object_unref(window);
+
+  // Stitched's place in a run's seek (PreviewChannelSeekParty): no seek begins without the channel, and
+  // what its output answered is said in the channel's name.
+  const auto place = [&] {
+    return PreviewChannelSeekParty(
+        std::shared_ptr<GstElement>(GST_ELEMENT(gst_object_ref(stitched.element)), gst_object_unref));
+  };
+  stitched.controls->Clear();
+  stitched.controls->seek = absl::FailedPreconditionError("Program branch has ended");
+  {
+    RunSeek run;
+    run.Join(place());
+    const absl::Status ended = run.Begin(18);
+    Expect(
+        absl::IsFailedPrecondition(ended) &&
+            ended.message() == "The preview of stitched could not begin a seek: Program branch has ended",
+        "a seek does not begin without a channel whose output cannot begin it: " + ended.ToString());
+  }
+  stitched.controls->seek = absl::OkStatus();
+  {
+    RunSeek run;
+    run.Join(place());
+    Expect(run.Begin(19).ok(), "and begins with one whose output does");
+  }
+  Expect(
+      stitched.controls->Calls() == (std::vector<std::string>{"seek 18", "seek 19"}),
+      "the output was asked under each seek's number: " + Joined(stitched.controls->Calls()));
+  Expect(!place().ended(), "the stream's end has reached no channel whose sink has not said it");
 }
 
 void Turn(GMainContext* context, int milliseconds) {
@@ -1546,6 +1575,95 @@ void TestAFlushAfterTheEnd() {
         std::string(whole ? "after a flush" : "under a flush") +
             " the output is given up, whatever end it had been handed: " + Joined(graph.controls->Calls()));
   }
+}
+
+// A seek and the stream's end at one channel (unit 29). The application takes a seek for as long as its
+// pipeline plays, and the source ends its stream by itself: the old place's end can reach the sink the
+// output reads from behind the seek's beginning. That sink says the end and then hands it to its reader
+// (program/ProgramHandoffSink.cpp, Event), and a flush that reaches it between the two leaves the end said
+// and not handed on. The test says the end as the sink does, with nothing behind it for the reader. Until
+// the seek's flush is over at the channel's entry that word is the old place's: going down, the output is
+// given up. Asked to finish by it, the output would be waited for without an end, as the test's own is.
+// Once the flush is over an end the sink says is the new place's, and the output is let finish by it.
+void TestAnEndAcrossASeek() {
+  struct Row {
+    const char* name;
+    // Whether the seek's flush begins before the sink says the end, and whether it ends after that.
+    bool starts, stops;
+  };
+  for (const Row& row : {
+           Row{"behind a seek's beginning", false, false},
+           Row{"behind the start of the seek's flush", true, false},
+           Row{"under the seek's flush, which then ends", true, true},
+       }) {
+    Graph graph;
+    graph.Play();
+    graph.Push(2);
+    Expect(Until([&] { return graph.controls->pictures == 2; }), "two pictures are taken");
+    graph.controls->Clear();
+    GstElement* handoff = gst_bin_get_by_name(GST_BIN(graph.channel), "stitched_gpu_preview_handoff");
+    Expect(handoff != nullptr, "the sink the channel's output reads from");
+    if (!handoff)
+      return;
+    const RunSeek::Party place = PreviewChannelSeekParty(
+        std::shared_ptr<GstElement>(GST_ELEMENT(gst_object_ref(graph.channel)), gst_object_unref));
+    Expect(BeginPreviewChannelSeek(graph.channel, 21).ok(), "the output begins a seek");
+    // The flush's two events are sent to the source, which stops its own task for the start and starts it
+    // again at the stop: pushed on its pad from this thread, they could meet that task on its way.
+    if (row.starts)
+      Expect(gst_element_send_event(graph.source, gst_event_new_flush_start()), "the seek's flush begins");
+    Expect(
+        gst_element_post_message(handoff, gst_message_new_eos(GST_OBJECT(handoff))),
+        "the sink says the stream's end, and hands none on");
+    Expect(!place.ended(), std::string("the stream's end has not reached the channel by an end said ") + row.name);
+    if (row.stops)
+      Expect(gst_element_send_event(graph.source, gst_event_new_flush_stop(TRUE)), "the flush ends");
+    // On a thread of the test's: an element that waited for its output here would not come down, and the
+    // test says so and lets the wait go.
+    std::atomic<bool> down{false};
+    std::thread taking([&] {
+      gst_element_set_state(graph.pipeline, GST_STATE_NULL);
+      down.store(true);
+    });
+    const bool came_down = Until([&] { return down.load(); }, 5000);
+    Expect(came_down, std::string("the pipeline comes down with an end said ") + row.name);
+    if (!came_down)
+      hm::program::EndProgramHandoff(handoff, GST_FLOW_EOS);
+    taking.join();
+    gst_object_unref(handoff);
+    Expect(
+        graph.controls->Calls() == (std::vector<std::string>{"seek 21", "cancel"}),
+        std::string("an end the sink says ") + row.name +
+            " is the old place's: the output is given up, not asked to finish: " + Joined(graph.controls->Calls()));
+    Expect(!graph.controls->finished && graph.controls->destroyed, "it is not waited for, and has gone");
+  }
+
+  // The flush is over, the new place's pictures come, and its stream ends in order: that end is the
+  // output's, as any end of a run without a seek.
+  Graph graph;
+  graph.Play();
+  graph.Push(2);
+  Expect(Until([&] { return graph.controls->pictures == 2; }), "two pictures are taken");
+  graph.controls->Clear();
+  Expect(BeginPreviewChannelSeek(graph.channel, 22).ok(), "the output begins a seek");
+  Expect(
+      gst_element_send_event(graph.source, gst_event_new_flush_start()) &&
+          gst_element_send_event(graph.source, gst_event_new_flush_stop(TRUE)),
+      "the seek's flush passes, and the source's segment after it");
+  graph.Push();
+  Expect(Until([&] { return graph.controls->pictures == 3; }), "a picture of the new place is taken");
+  const RunSeek::Party place = PreviewChannelSeekParty(
+      std::shared_ptr<GstElement>(GST_ELEMENT(gst_object_ref(graph.channel)), gst_object_unref));
+  Expect(!place.ended(), "the stream's end has not reached a channel that plays the new place");
+  graph.End();
+  Expect(graph.Message(GST_MESSAGE_EOS) == "eos", "the new place's end reaches the pipeline");
+  Expect(place.ended(), "the stream's end has reached the channel: who takes a seek is told so");
+  gst_element_set_state(graph.pipeline, GST_STATE_NULL);
+  Expect(
+      graph.controls->Calls() == (std::vector<std::string>{"seek 22", "finish"}),
+      "an end the sink says once the seek's flush is over is the output's to finish by: " +
+          Joined(graph.controls->Calls()));
+  Expect(graph.controls->finished && graph.controls->destroyed, "and it has finished and gone");
 }
 
 // What the routes do where no output stands yet, and what a channel that is shown from the start tells an
@@ -2304,6 +2422,7 @@ int main(int argc, char** argv) {
   TestGoingDownWithoutAnEnd();
   TestGoingDownWithItsEndOnTheWay();
   TestAFlushAfterTheEnd();
+  TestAnEndAcrossASeek();
   TestBeforeAnOutputIsOpen();
   TestGoingDownBeforeAPicture();
   TestAnOutputThatCannotBeOpened(false);

@@ -19,6 +19,7 @@
 #include "hstream/src/libs/program/PreviewFrameCapture.h"
 #include "hstream/src/libs/program/VaProgramSink.h"
 #include "src/apps/hstream-cli/amd_sides/PreviewSettings.h"
+#include "src/apps/hstream-cli/amd_sides/RunSeek.h"
 
 // One channel of the preview of the one application on AMD: the element the application knows a channel by,
 // and what the channel keeps.
@@ -101,6 +102,12 @@
 // owes its `ready` again, and a capture waits for that first picture. The application takes its pipeline
 // to PAUSED for the replacement, and no output is paused for that: one that has begun a seek waits for
 // its timeline's first picture against no clock, and has to go on reading its branch's element.
+//
+// A seek and the stream's end can meet: the application takes a seek for as long as its pipeline plays,
+// and the source ends its stream by itself. An end the channel's sink says between the seek's beginning
+// and the end of its flush at the channel's entry is the old place's, and the output is not let finish
+// by it when the element goes down. An output that has had the stream's end before the seek cannot begin
+// it, and the seek does not begin (PreviewChannelSeekParty).
 // docs/gpu-backend-one-application-plan.md, units 28 and 29.
 namespace hm::application::amd {
 
@@ -247,6 +254,15 @@ absl::StatusOr<PreviewChannelCapture> CapturePreviewChannel(
 // retire, and for an element that is no channel; the output's own status where it could not begin, with
 // nothing of the channel changed.
 absl::Status BeginPreviewChannelSeek(GstElement* channel, uint32_t sequence);
+
+// The place of Stitched's or a camera's channel in a run's seek (RunSeek.h): the output behind it begins
+// the seek, and a failure is said in the channel's name. The run does not go on without the channel. An
+// output that cannot begin is one whose stream has ended: the element it reads answers every picture with
+// that end from then on (program/ProgramHandoffSink.h), and a stream that is answered so stops, at the new
+// place's first picture. An output that has failed is not such a one: it keeps its failure and begins.
+// The party also says whether the stream's end has reached the channel: its sink has handed the output the
+// end, and no flush has taken it back. The party keeps the element.
+RunSeek::Party PreviewChannelSeekParty(std::shared_ptr<GstElement> channel);
 
 // The first picture of the place a seek came to is about to reach the channel's output: the time of the
 // first pair there, in the synchronized recording, which the sound the output plays starts from. Asked by

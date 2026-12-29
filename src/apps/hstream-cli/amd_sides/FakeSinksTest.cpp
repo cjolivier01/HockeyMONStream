@@ -489,6 +489,29 @@ void TestRecords() {
           "HSTREAM_AMD_COMPLETE frames=3 track-observations=7\n",
       "a seek's records: each run of pairs from nought, and one last record of all: " + said);
 
+  // The stream's end and a seek. The application takes a seek for as long as its pipeline plays, and the
+  // source ends its stream by itself, so the end can be at the sink before a seek is. It was the end of the
+  // run of pairs the seek leaves: a run that sought behind it and has not ended again says no last record.
+  said = Said([&] {
+    run::Begin({});
+    {
+      Graph before;
+      before.Push(0);
+      Expect(before.End() && run::PicturesOut() == 1, "a picture and the end come out before the seek");
+    }
+    run::ForgetSource();
+    run::Sought({});
+    Graph after;
+    after.Push(kFrame);
+    Expect(after.Until([] { return run::PicturesOut() == 1; }), "a picture of the new place comes out");
+    run::SayComplete(true);
+  });
+  Expect(
+      said ==
+          "HSTREAM_AMD_FRAME sequence=0 time-ns=0\n"
+          "HSTREAM_AMD_FRAME sequence=0 time-ns=40000000\n",
+      "an end before a seek is not the end of the run of pairs behind it: no last record: " + said);
+
   // A source that was forgotten before it knew its first pair is not asked for it, and the run after a
   // run that sought counts its own pictures alone.
   int forgotten_asks = 0;

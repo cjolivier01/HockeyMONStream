@@ -426,6 +426,14 @@ class Channel {
     std::function<void()> tell;
     {
       std::lock_guard<std::mutex> lock(mutex_);
+      // Nor does it finish by an end of the old place. One its sink has said is void from here: the output
+      // reads no end before the seek's flush is over, and the flush takes back what the sink holds. One its
+      // sink says until then is not counted (EndSaidBy). Program's channel has no sink: the end of the
+      // output that is lent to it is its lender's to see.
+      if (handoff_) {
+        seek_flushing_ = true;
+        handed_ = false;
+      }
       if (shown_ && answers_ && !failed_) {
         owed_ = true;
         tell = armed_;
@@ -546,16 +554,33 @@ class Channel {
   // A message of one of the element's children: the sink the output reads from says that it has handled the
   // stream's end. A sink says so once it has played up to the end, and then hands it to its reader
   // (program/ProgramHandoffSink.h): from here the end is the output's.
+  //
+  // Not between a seek's beginning and the end of its flush: an end the sink says there is the old place's,
+  // which a seek can meet, because the application takes a seek for as long as its pipeline plays and the
+  // source ends its stream by itself. The output has begun the seek and reads no end before the flush is
+  // over. And the sink says the end before it hands it on: a flush that reaches the sink between the two
+  // leaves the end said and not handed on, and an output asked to finish by it, where the pipeline goes
+  // down before the flush is over, would be waited for without an end.
   void EndSaidBy(GstObject* source) {
     std::lock_guard<std::mutex> lock(mutex_);
-    if (handoff_ && source == GST_OBJECT_CAST(handoff_))
+    if (handoff_ && source == GST_OBJECT_CAST(handoff_) && !seek_flushing_)
       handed_ = true;
   }
 
-  // A flush is at the entry: it takes back what the stream held, an end that was handed on included.
-  void Flushed() {
+  // Whether the sink has handed the output the stream's end, and no flush has taken it back.
+  bool EndHanded() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return handed_;
+  }
+
+  // A flush is at the entry: it takes back what the stream held, an end that was handed on included. Where
+  // it is over (`over`: the flush's stop), a seek's flush is: an end the sink says from here is the new
+  // place's.
+  void Flushed(bool over) {
     std::lock_guard<std::mutex> lock(mutex_);
     handed_ = false;
+    if (over)
+      seek_flushing_ = false;
   }
 
   // Going down. No output opens any more, and a picture that waited for the resume of a paused process
@@ -815,6 +840,8 @@ class Channel {
   // The element has gone down; the sink has handed the output the stream's end; how many openings are
   // under way.
   bool stopped_ = false, handed_ = false;
+  // The output has begun a seek whose flush is not over at the entry.
+  bool seek_flushing_ = false;
   int opening_ = 0;
   std::atomic<bool> opened_{false};
   std::optional<PreviewDraws> drawn_;
@@ -1009,7 +1036,7 @@ void hm_amd_preview_channel_init(HmAmdPreviewChannel* element) {
 
 GstPadProbeReturn AtEntry(GstPad* pad, GstPadProbeInfo* info, gpointer channel) {
   if (GST_PAD_PROBE_INFO_TYPE(info) & GST_PAD_PROBE_TYPE_EVENT_FLUSH) {
-    static_cast<Channel*>(channel)->Flushed();
+    static_cast<Channel*>(channel)->Flushed(GST_EVENT_TYPE(GST_PAD_PROBE_INFO_EVENT(info)) == GST_EVENT_FLUSH_STOP);
     return GST_PAD_PROBE_OK;
   }
   static_cast<Channel*>(channel)->AtPicture(pad);
@@ -1159,6 +1186,25 @@ absl::StatusOr<PreviewChannelCapture> CapturePreviewChannel(
 absl::Status BeginPreviewChannelSeek(GstElement* element, uint32_t sequence) {
   Channel* channel = ChannelOf(element);
   return channel ? channel->BeginSeek(sequence) : absl::OkStatus();
+}
+
+RunSeek::Party PreviewChannelSeekParty(std::shared_ptr<GstElement> element) {
+  RunSeek::Party party;
+  party.begin = [element](uint32_t sequence) {
+    const absl::Status began = BeginPreviewChannelSeek(element.get(), sequence);
+    if (began.ok())
+      return began;
+    const auto channel = ChannelOfPreviewElement(element.get());
+    return absl::Status(
+        began.code(),
+        "The preview of " + (channel ? PreviewChannelText(*channel) : std::string("a channel")) +
+            " could not begin a seek: " + std::string(began.message()));
+  };
+  party.ended = [element] {
+    Channel* channel = ChannelOf(element.get());
+    return channel && channel->EndHanded();
+  };
+  return party;
 }
 
 absl::Status SetPreviewChannelFirstPair(GstElement* element, GstClockTime first_pair) {

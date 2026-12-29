@@ -89,6 +89,14 @@ bool RunSeek::TakeFirst(uint64_t party) {
   return true;
 }
 
+bool RunSeek::EndAtAParty() const {
+  std::lock_guard lock(mutex_);
+  for (const Joined& joined : joined_)
+    if (joined.party.ended && joined.party.ended())
+      return true;
+  return false;
+}
+
 bool RunSeek::UnderWay() const {
   return under_way_.load();
 }

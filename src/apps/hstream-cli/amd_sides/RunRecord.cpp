@@ -40,6 +40,9 @@ void Sought(std::function<std::optional<FirstPair>()> asked) {
   first.reset();
   positions.reset();
   earlier.fetch_add(pictures.exchange(0));
+  // An end that reached the sinks was the end of the run of pairs this seek leaves: the application takes a
+  // seek for as long as its pipeline plays. The new run of pairs has its own end to come.
+  ended.store(false);
 }
 
 void ForgetSource() {

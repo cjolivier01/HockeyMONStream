@@ -611,12 +611,9 @@ class AmdPreview final : public hm::application::Preview {
       joined.pause = [held] { return PausePreviewChannel(held.get(), true); };
       joined.resume = [held]() -> absl::Status { return PausePreviewChannel(held.get(), false).status(); };
       party = RunPause::OfTheRun().Join(std::move(joined));
-      // The run goes on without a Stitched or camera preview that cannot begin a seek: its output keeps
-      // such a failure to itself, as any other of its own.
-      RunSeek::Party seeks;
-      seeks.spared = true;
-      seeks.begin = [held](uint32_t sequence) { return BeginPreviewChannelSeek(held.get(), sequence); };
-      seek = RunSeek::OfTheRun().Join(std::move(seeks));
+      // And in the run's seek: its output begins a seek, and no seek begins without it
+      // (PreviewChannelSeekParty).
+      seek = RunSeek::OfTheRun().Join(PreviewChannelSeekParty(held));
     }
     std::lock_guard<std::mutex> lock(mutex_);
     channels_[name] = held;
