@@ -113,7 +113,8 @@ struct SplicePlan {
   // Its length: the sum of its pictures' durations. And its sound's, 0 without sound.
   int64_t duration_ns = 0, audio_duration_ns = 0;
   // The samples of each range. The sound's are whole frames chosen so that the sound's running length
-  // stays within half a frame of the video's after every range.
+  // stays within half a frame of the video's after every range, where the source has sound for it: a
+  // cut's sound has no gap, so sound the source lacks under a range is made up from what follows.
   struct Piece {
     int64_t video_first = 0, video_count = 0;
     int64_t audio_first = 0, audio_count = 0;
@@ -132,8 +133,10 @@ struct SplicePlan {
 // Plans a splice. It reads the first bytes of the samples a range could start on, where the codec
 // makes that a question (H.264, and HEVC with `idr_only`), and the last bytes of each HEVC range, so
 // it takes the source beside its index. InvalidArgument names a range that holds no picture, is
-// empty or reversed, and a chapter that lies in no range; FailedPrecondition a range with no picture
-// to start on.
+// empty or reversed or begins before zero, a chapter that lies in no range, and a cut of more samples
+// than a file may hold; FailedPrecondition a range with no picture to start on, a cut that would
+// begin on a picture with a negative composition offset, and a join that would present a picture
+// before the one before it. A source that changed since its index was read is Aborted.
 absl::StatusOr<SplicePlan> PlanMp4Splice(
     const std::filesystem::path& source,
     const Mp4Index& index,
@@ -144,7 +147,8 @@ absl::StatusOr<SplicePlan> PlanMp4Splice(
 // media. The descriptor is written from its start and is neither synchronized nor closed. `cancelled`
 // is asked before every read of the source; once it answers true the call returns Cancelled and what
 // was written is the caller's to discard. `written`, where given, is told the bytes written so far
-// after every write.
+// after every write. A plan that is not one of this index is refused before a byte is written, with
+// InvalidArgument and what is wrong with it.
 absl::Status SpliceMp4(
     const std::filesystem::path& source,
     const Mp4Index& index,

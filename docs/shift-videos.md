@@ -42,9 +42,10 @@ pictures and its sound as they are and writes a new index for them. So the
 pictures of the cut are the source's pictures bit for bit, no GPU is used, and
 the time a cut takes is the time it takes to read the ranges and write them.
 Twenty ranges of 8 to 12 seconds out of a 19 GB 4K archive on a network share,
-205 seconds and 759 MB in all, were cut in 13 seconds with 27 MB of memory.
-Each of the cut's 12,292 pictures decoded to the same picture as the source's
-at that place.
+205 seconds and 759 MB in all, were cut in 13 seconds with 27 MB of memory,
+and in half a second when asked for again while the system still held those
+ranges in memory. Each of the cut's 12,292 pictures decoded to the same
+picture as the source's at that place.
 
 Because nothing is encoded, a range can only begin on a picture a decoder can
 start on, a key picture. Each range begins on the key picture at or before
@@ -85,8 +86,9 @@ The sound is copied as whole AAC frames of 21 ms. For each range the tool
 takes the frames that keep the sound's length within half a frame of the
 video's, so the sound is never more than 11 ms from its picture and the
 difference does not grow from range to range. That holds where the source has
-sound under all of a range's pictures, as the archives do; "What it cannot do"
-has the other case. The first frame after a join is decoded without the frame
+sound under all of a range's pictures; "What it cannot do" has the other case.
+The 4K archive this was measured on has sound from its first picture to 49 ms
+past its last. The first frame after a join is decoded without the frame
 that came before it in the source, which a decoder uses to smooth the start of
 a frame: there can be a click at a join.
 
@@ -189,7 +191,6 @@ input do not stop a cut.
   Where the source has no sound under some of a range's pictures, because its
   sound begins late or ends early, the cut closes the gap with the sound that
   follows, and that sound is heard early, under the pictures that had none.
-  The archives have sound under all of their video.
 - Cut a source with B frames, such as the H.264 copies some older tools made.
 - Promise that every player plays through the joins. A software decoder does,
   picture for picture; hardware decoders and phones have to be tried on a file

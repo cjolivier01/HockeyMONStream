@@ -436,6 +436,22 @@ void SameToAPlayer(const Cut& cut, const Seen& source, const std::string& what) 
   for (size_t i = 1; i < seen.audio_dts.size(); ++i)
     Check(seen.audio_dts[i] > seen.audio_dts[i - 1], what + ": the sound's packet times do not increase");
 }
+// The boxes of a cut's index, as the splice writes them: each states its own size in four bytes, and
+// the boxes inside a box fill it. (A size of none, which runs to the end, and a wide size are for files
+// the splice reads.)
+void WellFormed(const std::string& bytes, const std::string& what) {
+  size_t at = 0;
+  while (at < bytes.size()) {
+    Check(bytes.size() - at >= 8, what + ": bytes after a box of the cut's index");
+    const size_t size = Number(bytes, at, 4);
+    const std::string type = bytes.substr(at + 4, 4);
+    Check(size >= 8 && size <= bytes.size() - at, what + ": the cut's " + type + " box does not state its size");
+    if (HoldsBoxes(type) || type == "udta")
+      WellFormed(bytes.substr(at + 8, size - 8), what);
+    at += size;
+  }
+}
+
 // The sample tables of a cut's track as the splice writes them: the description, the durations, the
 // offsets where one is not zero, the sync samples where the source lists them, and where the samples
 // lie. Each is of version 0 without flags, but offsets with one below zero, which are of version 1;
@@ -530,6 +546,7 @@ void Same(
   // its media information but for the sample tables, and in those its sample description; and the three
   // headers, in which only the duration is the cut's own.
   Fixture from_boxes = Load(source), to_boxes = Load(cut.path);
+  WellFormed(to.substr(to_boxes.before.size(), to.size() - to_boxes.before.size() - to_boxes.after.size()), what);
   const auto without_duration = [](std::string header, size_t narrow, size_t wide) {
     const bool is_wide = header.at(0) == 1;
     return header.replace(is_wide ? wide : narrow, is_wide ? 8 : 4, "");
@@ -1110,6 +1127,27 @@ void Arguments(const fs::path& directory, const fs::path& published) {
   Mp4Index silent_index = index;
   silent_index.audio.reset();
   Refused(write_of(silent_index, *good, {}, O_WRONLY), invalid, no_frames, "A write of sound the index does not have");
+  SplicePlan one_frame = *good;
+  one_frame.pieces[0].audio_first = 0;
+  one_frame.pieces[0].audio_count = 1;
+  Refused(write_of(silent_index, one_frame, {}, O_WRONLY), invalid, no_frames, "A write of one such frame");
+  // An index that names bytes the file does not have. A picture whose last bytes lie past the file's
+  // end is read as far as the file goes, and then the file has ended; one said to lie where no file
+  // has a place is a read the kernel refuses.
+  Mp4Index past_index = index;
+  past_index.video.offset[30] = index.file_size - 1;
+  Refused(
+      write_of(past_index, *good, {}, O_WRONLY),
+      absl::StatusCode::kDataLoss,
+      published.string() + " ends before the bytes its index names",
+      "A write of bytes past the file's end");
+  Mp4Index nowhere_index = index;
+  nowhere_index.video.offset[30] = uint64_t{1} << 63;
+  Refused(
+      write_of(nowhere_index, *good, {}, O_WRONLY),
+      absl::StatusCode::kUnavailable,
+      "Cannot read " + published.string() + ": Invalid argument",
+      "A write of bytes at a place no file has");
   // The most a cut holds is 16,777,216 samples a track, counted before anything is laid out: the whole
   // stream 46,603 times and 136 pictures more is that many pictures, and one picture more is one too many.
   // A piece that is wrong, after them, shows how far the count let the plan through.
@@ -1310,6 +1348,13 @@ void PresentationOffsets(const fs::path& directory, const fs::path& working) {
   Check(
       PlanMp4Splice(growing, growing_index, {{early, early + kSecond}, {late, late + kSecond}}, {}).ok(),
       "The other order");
+  // Its first picture's offset is zero, which is no offset below zero: the cut states them unsigned.
+  Same(
+      CutTo(growing, growing_index, {{early, early + kSecond}}, {}, directory / "growing-cut.mp4"),
+      growing,
+      growing_index,
+      "Offsets from zero up",
+      false);
   // The least a join needs: the picture after it is presented one tick after the picture before it.
   for (const uint32_t offset : {511u, 512u}) {
     const fs::path edge = Variant(directory, working, "join-" + std::to_string(offset), [&](Fixture& fixture) {
@@ -1805,7 +1850,8 @@ void Refusals(const fs::path& directory, const fs::path& working, const fs::path
     Table(sound(f), "stco").payload = Words({0, 1, first_frame});
     const uint64_t first_picture = Number(Table(video(f), "stco").payload, 8, 4);
     Table(video(f), "stsc").payload = Words({0, 1, 1, plain_pictures + 40, 1});
-    Table(video(f), "stco").payload = Words({0, 2, first_picture, first_picture + 1});
+    // Three chunks are claimed and two are listed: the table is read as far as the samples need it.
+    Table(video(f), "stco").payload = Words({0, 3, first_picture, first_picture + 1});
   });
   const Mp4Index uniform_index = IndexOf(uniform);
   Check(
@@ -2107,6 +2153,23 @@ void Shapes(const fs::path& directory, const fs::path& working) {
       brief_cut.plan.pieces[1].audio_first == 16 && brief_cut.plan.pieces[1].audio_count == 0,
       "no sound after its end");
   Same(brief_cut, brief, brief_index, "Sound that ends early");
+  // The other way round, the second range owes the cut the sound the first did not have: it gets all
+  // sixteen frames for its nine pictures, and the frame that begins after its last picture goes with them.
+  const Cut owed_cut = CutTo(
+      brief, brief_index, {{5 * kSecond, 6 * kSecond}, {0, 300 * kMillisecond}}, {}, directory / "brief-owed.mp4");
+  Check(
+      owed_cut.plan.pieces[1].video_count == 9 && owed_cut.plan.pieces[1].audio_first == 0 &&
+          owed_cut.plan.pieces[1].audio_count == 16,
+      "sound that a range owes");
+  Same(owed_cut, brief, brief_index, "Sound that a range owes");
+  // One frame of sound is sound.
+  const fs::path lone = Variant(directory, working, "one-frame-of-sound", [](Fixture& fixture) {
+    Node& sound = TrackOf(fixture.movie, "soun");
+    Table(sound, "stts").payload = Words({0, 1, 1, 1024});
+    Table(sound, "stsz").payload.resize(12 + 4);
+    Put(&Table(sound, "stsz").payload, 8, 1, 4);
+  });
+  Check(IndexOf(lone).audio && IndexOf(lone).audio->samples() == 1, "a sound track of one frame");
   const Cut soundless = CutTo(brief, brief_index, {{5 * kSecond, 6 * kSecond}}, {}, directory / "brief-none.mp4");
   Check(
       !IndexOf(soundless.path).audio && soundless.plan.audio_duration_ns == 0,
@@ -2302,6 +2365,18 @@ void Shapes(const fs::path& directory, const fs::path& working) {
   Check(
       ahead.plan.pieces[1].audio_first == 71 && ahead.plan.pieces[1].audio_count == 47, "the sound of the next range");
   Same(ahead, late_sound, late_sound_index, "Sound that begins late");
+
+  // The sound of a range begins with the frame that begins nearest the range's first picture: with 300
+  // ticks of the sound before the movie's start that is the first frame, and with 600 the second.
+  for (const uint64_t before_start : {300u, 600u}) {
+    const fs::path primed = Variant(directory, working, "primed-" + std::to_string(before_start), [&](Fixture& f) {
+      In(In(TrackOf(f.movie, "soun"), "edts"), "elst").payload = Words({0, 1, 12000, before_start, 0x10000});
+    });
+    const auto nearest = PlanMp4Splice(primed, IndexOf(primed), {{0, kSecond}}, {});
+    Check(
+        nearest.ok() && nearest->pieces[0].audio_first == (before_start == 300 ? 0 : 1),
+        "the frame nearest a range's first picture");
+  }
 
   // Ranges of one picture each: the first gets two frames of sound and the second one.
   const Cut single = CutTo(
