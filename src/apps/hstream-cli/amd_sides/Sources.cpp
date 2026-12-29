@@ -482,7 +482,7 @@ absl::Status MakeSources(guint count, NvDsSourceConfig* configs, NvDsSrcParentBi
   bin->lossless_nvstreammux = TRUE;
   // Every camera is converted on its own pad, to its own size and to the stitcher's packed format, whether
   // the two are of one size or of two. The graph reads that from each source's stitch input size, and
-  // then puts no converter of its own before the stitcher: on AMD that one cannot take the mux's batch.
+  // then puts no converter of its own before the stitcher: one there would pass the mux's batch through.
   for (guint camera = 0; camera < 2; ++camera) {
     if (!configs[camera].stitch_input_width || !configs[camera].stitch_input_height) {
       configs[camera].stitch_input_width = settings.cameras[camera].display_width;
