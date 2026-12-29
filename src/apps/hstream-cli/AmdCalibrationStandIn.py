@@ -331,6 +331,16 @@ class Launch:
                             calibration["status"] = "pending"
                     self.write(saved)
                 mask = self.state / MASK
+                if what == "play":
+                    # A completion asked of a calibration that is complete: the role's stages, each said with
+                    # its last status alone; a faulty program says the other role's, or makes the mask again.
+                    said = self.answers["completed"]
+                    if self.fault == "completed_other":
+                        said = {} if said else {"rink-mask": "complete"}
+                    for stage, status in said.items():
+                        self.record(stage, status, "found")
+                    if self.fault == "completion_masks":
+                        mask.write_text("a mask made again\n")
                 before = mask.read_bytes() if mask.exists() else b""
                 self.record("calibration", "complete", "Stitching calibration complete")
                 # The launcher says that its playback starts; the application does not.

@@ -3433,9 +3433,9 @@ cc_test(
 # The calibration's cases (AmdCalibrationCases.py) by the AMD launcher, each on a game of its own that holds
 # the two cameras and nothing else: a game that is new, pending, stale or short of a file; a mask alone and
 # a mask of another time; a calibration stopped by an interrupt and by its owner; a first-frame mask, at
-# the recording's start and after it; a game edited while its playback restarts; a forced calibration, a
-# reference by the line, the owner a launch names, the panorama with its mask, and the desktop's two
-# variables. A case can be named alone.
+# the recording's start and after it; a game edited while its playback restarts; a completion asked of a
+# calibration that is complete; a forced calibration, a reference by the line, the owner a launch names,
+# the panorama with its mask, and the desktop's two variables. A case can be named alone.
 py_test(
     name = "amd_calibration_cases_test",
     srcs = ["AmdCalibrationCases.py", "AmdOnePassCalibrationTest.py", "AmdProgramLifecycleTest.py"],

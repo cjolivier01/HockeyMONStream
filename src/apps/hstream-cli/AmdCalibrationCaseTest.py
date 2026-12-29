@@ -81,7 +81,7 @@ def main():
         count = [0]
 
         # What the stand-in reads of a role's answers; its records of a restart are its role's.
-        read = ("state", "stale", "pending_owner", "interrupted", "mask_only", "forced_owner", "kept")
+        read = ("state", "stale", "pending_owner", "interrupted", "mask_only", "forced_owner", "kept", "completed")
 
         def answers_of(role):
             return {key: module.ANSWERS[role][key] for key in read}
@@ -126,7 +126,7 @@ def main():
         expect(list(module.NOT_PLAYED) == ["one"] and list(module.NOT_PLAYED["one"]) == ["restart_edit"],
                "one case is not played by one role")
         refused(None, "restart_edit", True, "not played by this program")
-        expect(len(module.CASES) == 16, "sixteen cases")
+        expect(len(module.CASES) == 17, "seventeen cases")
         # A case that begins from a calibration saved under an owner needs the launcher in the application's
         # role, and says so by name where it is not given it.
         count[0] += 1
@@ -184,6 +184,11 @@ def main():
                 # own answer, and the other program's is refused.
                 ("mask_other", "mask_only", False, ("the restart's records",)),
                 ("mask_other", "mask_only", True, ("a record",)),
+                # A completion asked of a complete calibration: each program's own stages, nothing made.
+                ("completed_other", "completed", False, ("the stages of a completion",)),
+                ("completed_other", "completed", True, ("the stages of a completion",)),
+                ("completion_masks", "completed", False, ("the launch replaced the mask",)),
+                ("restart_twice", "completed", True, ("the restart's records",)),
                 # A calibration in the graph that goes on playing: each program's own answer.
                 ("kept_other", "kept", False, ("the status",)),
                 ("kept_other", "kept", True, ("the status",)),

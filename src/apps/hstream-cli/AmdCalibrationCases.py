@@ -46,7 +46,7 @@ from AmdOnePassCalibrationTest import check_db_restart_edit, launch, request_own
 from AmdProgramLifecycleTest import clean_environment
 
 CASES = ["fresh", "pending", "stale", "missing_file", "mask_only", "retimed", "stopped", "owner_stopped",
-         "restart", "kept", "restart_edit", "forced", "reference", "owner", "with_mask", "desk_pending"]
+         "restart", "kept", "restart_edit", "completed", "forced", "reference", "owner", "with_mask", "desk_pending"]
 
 # The stages of a solve and of a rink mask, by the names the stitcher's records give them.
 SOLVE = ["input", "orientation", "features", "matching", "optimizer", "projection", "canvas"]
@@ -80,6 +80,9 @@ KEPT_NOT_PLAYED = ("calibrating in the graph that goes on playing: the cropper's
 #   kept           a first-frame mask from the recording's beginning: the launcher makes it in passes and
 #                  plays (`plays`); the application calibrates in the graph it then keeps, which is not played
 #                  yet with Program's stages in it: refused before the game is claimed
+#   completed      the stages a launch says, each with its last status, where a desktop asks for the
+#                  completion of a calibration that is complete already: none for the launcher; the
+#                  application's stitcher finds the mask and says that stage complete, with no start
 #   restart_edit   who holds a game that is edited while its playback restarts: the launcher's own check of
 #                  its four edits (AmdOnePassCalibrationTest.check_db_restart_edit), which holds the launcher's
 #                  records and the words of its three refusals. What the application says of those edits is its
@@ -91,11 +94,11 @@ ANSWERS = {
                      restart=[("calibration", "complete"), ("playback-restart", "started"),
                               ("playback-restart", "complete")],
                      interrupted=128 + signal.SIGINT, mask_only="masks", forced_owner="new", kept=("plays",),
-                     restart_edit=check_db_restart_edit),
+                     completed={}, restart_edit=check_db_restart_edit),
     "one": dict(state="owned", stale=("calibrates",), pending_owner="kept",
                 restart=[("calibration", "complete"), ("playback-restart", "complete")],
                 interrupted=1, mask_only="plays", forced_owner="none", kept=("refuses", 78, KEPT_NOT_PLAYED),
-                restart_edit=None),
+                completed={MASK: "complete"}, restart_edit=None),
 }
 
 # The cases a role does not play, each with why. Named by hand such a case fails with that sentence.
@@ -556,6 +559,30 @@ def restart_edit(case):
     check(case.context.cli, case.game, case.context.start, case.environment())
     assert case.config.read_text() == before, (case.name, "the settings were not put back")
     return dict(edits=4)
+
+
+def completed(case):
+    """A completion a desktop asks for of a calibration that is complete already (the variable, and the owner
+    by the line and by its variable where the game has one): no stage of a solve runs and no mask is made,
+    the maps and the mask are kept, the calibration is said complete, and the playback restarts. It is what
+    the launcher's check of a restart holds of the stages themselves, without its edits of the game."""
+    case.calibrated()
+    owner, maps = case.owner(), case.maps()
+    mask = (case.state / "rink_mask_0.png").stat().st_mtime_ns
+    env = dict(HSTREAM_CALIBRATION_PENDING="1")
+    extra = []
+    if owner:
+        env["HSTREAM_CALIBRATION_INVALIDATION_ID"] = owner
+        extra.append("--clean-expected-invalidation-id=" + owner)
+    run = case.launch(case.line(*extra), env=env)
+    case.ended_well(run, "a completion of a complete calibration")
+    frames = case.played(run, "a completion of a complete calibration")
+    last = case.stages(run)
+    assert last == case.context.answers["completed"], (case.name, "the stages of a completion", last)
+    assert case.maps() == maps, (case.name, "the launch replaced the maps")
+    assert (case.state / "rink_mask_0.png").stat().st_mtime_ns == mask, (case.name, "the launch replaced the mask")
+    assert case.owner() == owner, (case.name, "the owner", owner, case.owner())
+    return dict(frames=frames)
 
 
 def forced(case):
