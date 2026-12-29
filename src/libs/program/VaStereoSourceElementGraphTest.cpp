@@ -419,7 +419,7 @@ void TestKeepsItsEndForThePairsOut(const Files& files) {
 
 // A held source reads no pair and hands the chain none, from at most one pair's read after the hold: the
 // pairs it took before stay in the graph, the next pair after the hold is the next of the recording, and
-// a source held before its start stands from its start.
+// a source held before its start stands before its first pair.
 void TestHeld(const Files& files) {
   {
     // Held between two pairs, then let go: every pair arrives, in order, and the stream ends.

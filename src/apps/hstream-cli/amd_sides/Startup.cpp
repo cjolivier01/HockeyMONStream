@@ -597,7 +597,10 @@ std::optional<std::string> Playback(
     return std::nullopt;
   // Nor one that is to leave the picture a paused run shows for the scoreboard's layout: for that the
   // application pauses its pipeline at a pause of the process and holds the frame its preview presents, and
-  // the one application for AMD has no preview yet (unit 28).
+  // the one application for AMD has no preview yet (unit 28). This is the stricter test: the application
+  // takes the variable for a request only where its value begins with `/` (PausedLayoutFrame::Requested,
+  // and the reader's EditorLayoutPath), so an empty or a relative value asks it for nothing; here the
+  // variable is refused whatever it holds.
   if (std::getenv("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR"))
     return std::nullopt;
   if (const auto runner = hm::program::StreamingRunnerRequested(std::getenv(hm::program::kProgramRunnerVariable));

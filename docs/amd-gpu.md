@@ -1126,10 +1126,16 @@ The element also accepts BGR10A2, the high-bit stitcher's blue-first output,
 on its sink alone. Its one output for that input is RGBA, by the same
 packing with red and blue in each other's place, as the SDK converts it.
 The NVIDIA application uses its converter this way on the Program path when
-the stitcher feeds a ten-bit stitched archive.
+the stitcher feeds a ten-bit stitched archive. For that one input the caps
+need name no colorimetry: the stitcher's name none on this backend, each
+frame carries its colour, and the application's builder puts nothing between
+the stitcher and the converter that could name one. Caps of it that do name
+a colorimetry are held to the rule like any other, and the pool bound is
+still the caller's to give.
 The SDK-compatible pool labels packed 10-bit surfaces 709 even
 when the caps carry other primaries. A downstream consumer of this element
-needs the caps to recover the complete colorimetry.
+needs the caps to recover the complete colorimetry; behind the stitcher,
+whose caps name none, it has the colour each frame carries.
 
 `//src/gst-plugins/gst-dsxvideoconvert/hip:packed_resample_test` loads the
 selected backend's actual module and checks both depths, partial batches,
@@ -1626,10 +1632,9 @@ nothing on the application's path reads, the rink model the application's
 asset stage fetches into a home that lacks it, the settings file the
 application writes again with the same document at every playback, and a
 termination, which the application does not take: it dies by SIGTERM with
-its claim left on the game, where the launcher releases it. Seeking,
-pausing, a window, sound and every other sink are still refused by name, and
-a stage that runs a model is part of [Program](#the-one-applications-program)
-alone.
+its claim left on the game, where the launcher releases it. Seeking, a
+window, sound and every other sink are still refused by name, and a stage
+that runs a model is part of [Program](#the-one-applications-program) alone.
 
 `amd_stitched_playback_one_test` plays the launch on a Radeon with both
 programs and holds the application to the launcher, and holds what a stale
@@ -1738,6 +1743,70 @@ game; it also holds a launch that model preparation refuses and a stale
 game's. It and `amd_program_fake_lifecycle_test`, the launcher's own cases,
 need a saved game as the lifecycle tests do, a directory MIOpen can write, and
 take a model cache to keep between runs in `HSTREAM_AMD_TEST_MODEL_CACHE`.
+
+#### A pause and the desktop's commands in the one application
+
+From [unit 27](gpu-backend-one-application-plan.md#unit-27-pause-and-commands)
+`hstream-cli-one` takes a pause of its process, the keys `p` and `r`, and the
+commands the NVIDIA application's own handlers answer.
+
+A desktop pauses a run by stopping its process between `@process-pause N` and
+`@process-resume N`. The application says `HSTREAM_PROCESS_PAUSE
+status=prepared generation=N` once the AMD sides have made the pause
+(`amd_sides/RunPause.h`): the cameras are held between two pairs and each
+archive's output is paused behind the picture it has, and no output is opened
+until the resume. An output that is being opened or finished as the pause
+comes, or whose stream ends in that moment, is waited for first: it runs
+against deadlines of its own, which a stopped process would run out. A
+stream's end that reaches a paused output waits with it for the resume. The
+pairs that were under way stay in the graph and come out after the resume, so
+the acknowledgment comes within about a tenth of a second, with one archive or
+with four, where the launcher settles first and answers after half a second
+and more on the Radeon 780M. Where Program's picture has no output to wait
+behind (the stitched archive alone, the sink that discards) the pairs under
+way are reported after the acknowledgment. A run stopped for longer than
+`runtime.amd.operation_timeout_ms` goes on when it is continued: the one
+deadline of the sources' side, the wait for its last pairs, is measured on a
+clock that stands while the process is paused, while the application's
+pipeline is paused, and while a stage calibrates or waits for its operator
+(`amd_sides/WaitReasons.h`).
+
+Two things are the application's and not the launcher's. A run with a time
+limit or a clip's end that stands paused for a minute is stopped by the
+application's own watchdog when it is continued (`Timed run saw no video-time
+progress for 60 wall-clock seconds; stopping`): it ends with status 0 and an
+archive of the pairs played until then, where the launcher plays on. And the
+keys `p` and `r` pause and resume the application's pipeline; the launcher
+refuses them as no command.
+
+The commands are `@set-property` and `@set-properties` for the properties
+of `RuntimePropertyAllowlist.h`, the typed tone transaction
+(`@query-tone-controls`, `@set-tone-controls`), `@set-player-drawing`, the
+Pipeline tab's three and `@reset-progress-rate`. Where the launcher answered
+one in words or by a rule of its own, the application gives NVIDIA's answer:
+a tone property addressed to the cropper is applied to the cropper and not to
+the stitcher, the scoreboard's corners are taken as a command, a refusal has
+the application's words, and a playback record comes an interval and not a
+pair, only as a desktop's child or under a browser. [The plan's
+section](gpu-backend-one-application-plan.md#unit-27-pause-and-commands) has
+the table. `--progress-ui` draws the application's screen: its rows come with
+its first playback interval, five seconds into the run, and its graph panel
+draws the stages of the configuration.
+
+After `@set-player-drawing` the Program cropper draws each tracked player's
+box in the colour the player's object carries. The detector's and the
+tracker's bins of the AMD side give every object of the detector's component
+the border an object has when it leaves NVIDIA's elements: width 3, red and
+opaque, no background. `hminfer` and `hmtracker` give none, and the launcher
+has its play tracker colour the players instead: its boxes have each track's
+colour, the application's the detector's, unless the play tracker colours
+the players there too.
+
+`amd_pause_commands_one_test` plays the cases on a Radeon against
+`hstream-cli-one`, and `amd_pause_commands_lifecycle_test` against the
+launcher on its shared graph; both are manual and need a saved game as the
+lifecycle tests do. Each case holds a program to its own answer where the two
+differ (`ANSWERS` in `AmdPauseCommandCases.py`).
 
 ## Hardware evidence
 
@@ -4082,8 +4151,13 @@ An archive run with the layout editor available warns at launch too, since
 the editor can enable the first reader during playback. Collecting the readings and publishing the file
 is the NVIDIA application's code, so its AMD half is the one application's:
 unit 26 of `docs/gpu-backend-one-application-plan.md`, which also has its row
-at the cutover's gate. What reads a timeline, `scoreboard/GameTimeline` and
-`hstream-game-events`, builds for both backends.
+at the cutover's gate. With that unit the one application, `hstream-cli-one`,
+keeps the timeline on AMD: a managed run of it on a game with saved corners
+and a layout publishes `<game-id>_scoreboard-N.jsonl`, holding the readings
+its `HSTREAM_SCOREBOARD_READING` records show. The launcher, which is what a
+ROCm build ships, is as this paragraph describes it. What reads a timeline,
+`scoreboard/GameTimeline` and `hstream-game-events`, builds for both
+backends.
 
 ### The look-ahead camera on AMD
 

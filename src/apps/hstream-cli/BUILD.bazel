@@ -619,6 +619,7 @@ HSTREAM_AMD_SIDES_SRCS = glob(
     "amd_sides/PreviewAttach.h",
     "amd_sides/MonitorSound.h",
     "amd_sides/PreviewBranch.h",
+    "amd_sides/ElementError.h",
 ]
 
 # What the sides need of the AMD launcher's own, behind the application's dependencies: its reading of a

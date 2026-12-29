@@ -34,7 +34,10 @@
 // that leaves while it is paused is not resumed: it is going.
 //
 // One lock guards everything, and a party's functions are called under it: a party never calls back into
-// this, and whoever calls Leave has it return only when no call into its party is under way.
+// this, and whoever calls Leave has it return only when no call into its party is under way. Under the lock
+// a party's function also posts no message of an element and calls nothing of the application: a message
+// reaches the application's synchronous bus handler on the thread that posts it, and that handler would
+// then run under this lock. A party that has a failure to say says it from another thread (ElementError.h).
 // docs/gpu-backend-one-application-plan.md, unit 27.
 namespace hm::application::amd {
 
