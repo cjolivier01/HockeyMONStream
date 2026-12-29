@@ -21022,8 +21022,10 @@ commit of that review is merged into them (`6b5a13492`), six commits of the
 unit stand on that merge, unit 25's own merge of master is merged after them
 (`520fdb0d9`), one commit that changes a row of an AMD-only test follows
 (`80f53745d`), master, which holds unit 25 by then, is merged (`e0be0419f`),
-and one commit of unit 25's that mends an AMD-only test is merged last
-(`2e7bca3b6`). Each step is measured. The first, `d38a5a0e2` against the
+one commit of unit 25's that mends an AMD-only test is merged (`2e7bca3b6`),
+and after the documents' commit (`f09ddfb7f`) comes the commit that answers
+the review (`02753073e`), which changes AMD-only sources of the sides and
+the comparer. Each step is measured. The first, `d38a5a0e2` against the
 unit's commits: on x86-64, `//...` under CUDA at the first from nothing and
 then at the second in one output root with no cache, every output hashed:
 the base's 9,819 outputs are the same bytes, 0 differ and none exists at one
@@ -21055,14 +21057,17 @@ both and leaves out 191 and 201 as AMD-only. The fourth, master
 top: the 9,825 outputs are the same bytes at both, 0 differ, none exists at
 one side alone, the 2,088 compile command lines are identical, and the kinds
 are the third step's, 1,484 rules at master and 1,494 at each of the two.
-Three files that an NVIDIA build also reads changed, and no output shows
-any: the package's `BUILD.bazel`, where the unit's ten rules are AMD-only
-and its other lines stand in the AMD sides' lists; the text of
-`ClipLengthTest.py`, where the rule for which runner writes the stitched
-archive is now "every runner but the AMD launcher's default one": the
-changed expression is the right side of `backend != "amd" or`, which a run
-against NVIDIA's application does not evaluate; and one line of the
-`Makefile`'s AMD hardware tests.
+The fifth, the documents' commit against the review's commit, on top: the
+9,825 outputs are the same bytes, 0 differ, none exists at one side alone,
+the 2,088 compile command lines are identical, and both have 1,494 rules, of
+which a CUDA build has 1,292. Three files that an NVIDIA build also reads
+changed, and no output shows any: the package's `BUILD.bazel`, where the
+unit's ten rules are AMD-only and its other lines stand in the AMD sides'
+lists; the text of `ClipLengthTest.py`, where the rule for which runner
+writes the stitched archive is now "every runner but the AMD launcher's
+default one": the changed expression is the right side of `backend != "amd"
+or`, which a run against NVIDIA's application does not evaluate; and one
+line of the `Makefile`'s AMD hardware tests.
 
 **The launcher keeps its two programs; its converter's plugin moves.**
 Measured at each step. On the Radeon 780M's host, `d38a5a0e2` against the
@@ -21103,15 +21108,25 @@ launcher's ten files the same bytes, and 1,702 of 1,930 command lines
 identical. For master against each of those two the launcher's two programs
 were built on the Radeon 780M's host as well: they and the eight objects of
 their own sources are the same bytes at both, and of the 4,123 outputs they
-are built from two differ, the converter's plugin and its one object. The
-target kinds hold at each of the five pairs: 1,482 rules and 1,492 at the
-first two, of which a ROCm build has 1,121 and 1,131; 1,484 and 1,494 at the
-last three, with 1,123 and 1,133; 361 are left out as NVIDIA-only every
-time. On `rocky` they were read at the first pair and at the fourth. Between
-the second pair and the third the launcher's two programs become other
-bytes: unit 25's merge of master brings master's change of the stitching
-library, to both sides of a pair alike. One source the launcher's shared
-graph loads changed: the HIP converter
+are built from two differ, the converter's plugin and its one object. Then
+the documents' commit (`f09ddfb7f`) against the review's commit
+(`02753073e`), on top: of 9,415 outputs 9,386 are the same bytes and 29
+differ, every one the one application's: the sides' library in its four
+forms, the launch's object four times, in the three rules that compile it,
+and its test's object, the eighteen tests that link the sides, the capture
+program and `hstream-cli-one`. None exists at one side alone, the launcher's
+ten files are the same bytes, on the Radeon 780M's host too, and the 2,014
+compile command lines are identical. The commit changes eight lines of a
+comment in `ArchiveSettings.h` in place: the objects of the other sources
+that take that header are among the same bytes. The target kinds hold at
+each of the six pairs: 1,482 rules and 1,492 at the first two, of which a
+ROCm build has 1,121 and 1,131; 1,484 and 1,494 at the next three, with
+1,123 and 1,133; 1,494 at both sides of the last, with 1,133; 361 are left
+out as NVIDIA-only every time. On `rocky` they were read at the first pair
+and at the fourth. Between the second pair and the third the launcher's two
+programs become other bytes: unit 25's merge of master brings master's
+change of the stitching library, to both sides of a pair alike. One source
+the launcher's shared graph loads changed: the HIP converter
 (`src/gst-plugins/gst-dsxvideoconvert/hip/DsxVideoConvertHip.cpp`, which
 only the AMD plugin compiles; no line of `gstdsxvideoconvert.cpp`). It takes
 one input more than before, below under the stitched archive, and what it
@@ -21181,11 +21196,24 @@ or a new one that its owner alone may read; anything else at the path is
 refused, and nothing is truncated. That is not how the launcher's own files
 come to be (a temporary that is linked into place when it is whole), so a
 run that is stopped leaves what it had written under the file's name, as
-NVIDIA's does. A launch that is turned down after it made a file removes it,
-and leaves a file it found. The file's name is the configurator's, which
-ends in `.mkv` for a launch that is no managed run; what is in it is MP4, as
-in every archive the AMD outputs write, and a managed run's publication
-gives it its `.mp4` name.
+NVIDIA's does. A file the launch made that no output took goes again, and a
+file it found, as a managed run's reserved one, is never removed: where the
+sinks' own refusals turn the launch down; where the sinks are destroyed
+before an output took the file, after a stop or an error before the first
+picture; where the process ends with its sinks never destroyed; and where
+the file's output cannot be opened at the first picture or panorama. The
+third is a launch that a builder after the sinks turns down, the audio's
+among them: the application's cleanup of a pipeline is in place only once
+its main loop is made (`PipelineApp.cpp`, `createMainLoop`), so where
+`create_pipeline` fails it never asks `destroy_sink_bin`, and an object of
+`amd_sides/ArchiveLaunch.cpp` forgets what still waits as the process ends.
+That is `main`'s return, on the main thread, of a pipeline that never
+played: no output has a file then. A file an output took stays as that
+output left it, there too. A process that ends without its exit handlers (a
+kill, an abort) leaves the empty file a launch made, and the next launch
+takes it. The file's name is the configurator's, which ends in `.mkv` for a
+launch that is no managed run; what is in it is MP4, as in every archive the
+AMD outputs write, and a managed run's publication gives it its `.mp4` name.
 
 **What an archive's launch writes.** In the game, what Program into the sink
 that discards writes and nothing more. On the RX 9060 XT one copy of the
@@ -21210,7 +21238,27 @@ run's manifest. The second and the third of the three launches met the
 first's file and kept it so, each with status 0. A launch that the sinks
 refuse after the claim (a software encoder named for the 4K copy) ends with
 status 13 and leaves the lock file alone under the output root and those
-fourteen paths in the game.
+fourteen paths in the game. A launch that the audio's builder refuses after
+the sinks were made (`pipeline.hmaudio.sink-id=6`: `sound for one sink
+alone`) ends with status 13 as well. On the RX 9060 XT it left the Program
+archive's file at 0 bytes beside its lock file at the last commit of code
+before the review (`2e7bca3b6`), and leaves the lock file alone at the
+review's commit.
+
+A file a line names for its Program archive (`video_out.output_video_path`)
+is treated as the configurator's own names are. Four launches into one
+output root and one named file, on the RX 9060 XT at the review's commit:
+the first, ended by a termination after 388 pairs, left 20,357,957 bytes at
+the name and the game claimed; the second, on the same copy of the game, was
+refused by that claim before anything of the file (`Game is owned by
+pipeline ...; wait for confirmed completion or cancellation cleanup`, status
+9); the third, on a new copy of the game, met the partial file, which the
+configurator kept as `program_named-finalization-failed-1.mp4` with one
+`HSTREAM_OUTPUT_RECOVERY` record before the output opened a new file at the
+name, and ended with status 0 and a file of 11,181,075 bytes; the fourth met
+that whole file and kept it the same way. None of them met the output's own
+refusal of a file that holds something (`is not an empty file`): the
+configurator had moved the file aside each time.
 
 **One archive's settings** (`amd_sides/ArchiveSettings.h`) are made from the
 application's parse of its sink, `NvDsSinkSubBinConfig`, which the
@@ -21235,7 +21283,16 @@ configurator resolved:
 | `profile` | Not read: an HEVC archive is Main 10, an H.264 one High. A layer's other value does not get here: the start-up refuses it. What gets here is the structural file's value, which the launcher passes over too |
 | `container` | Not read: the file is MP4 whatever its name ends in. A layer's other container does not get here: the start-up refuses it |
 | `gpu_id` | Model preparation holds every enabled sink to the launch's one device |
+| the encoder settings' own `type` and `sync` | Passed over: the sink's `type` and `sync`, the first rows, are the ones read; the bin's builder writes the sink's `sync` into the encoder's, as NVIDIA's does, and nothing reads it |
 | `compute_hw`, `copy_meta`, `output_io_mode`, `sw_preset`, the ports | Passed over: each is a setting of an element the AMD outputs do not have |
+
+Three refusals name no member in their words. `an archive sink that is given
+a browser's preview target` stands for `preview_bin` and `preview_endpoint`.
+The mobile copy's `needs a positive bitrate and keyframe interval` stands
+for `bitrate` and `iframeinterval`, one of which is nought or past the
+integer range. And `bitrate cannot be made of the cameras' bits a pixel`
+stands for `bitrate_per_pixel_numerator` and `_denominator`, whose ratio
+over the archive's pixels rounds to nothing or passes what a number holds.
 
 Each archive's size is fitted to what the device's encoder takes, even and
 never enlarged: Program's from the cropper's parsed size, the 4K copy inside
@@ -21244,6 +21301,20 @@ panorama. An archive's bitrate is its sink's, as NVIDIA's is: the launcher's
 own key for it, `runtime.amd.output.bitrate_kbps`, is read nowhere on this
 path, and a line the launcher would write at that key is refused at the
 start-up, below.
+
+The rate every output is opened with is the pair clock's, read from the
+first source's configuration (`amd_sides/Sinks.cpp`,
+`multi_source_config[0]`). For a mixed-rate pair the shared configurator
+gives both sources the pair's clock, the slower camera's rate
+(`configurator.cpp`, by `media::ResolveStereoFrameRates`), and the sources'
+side, which the application asks before the sinks, refuses a first source
+whose rate is not the rate the cameras deliver pairs at
+(`amd_sides/Sources.cpp`, unit 24's: `The sources are configured for N/D
+pairs a second, and the cameras deliver N/D`). So no launch reaches the
+sinks with another rate. An output uses it for its encoder surface's rate, a
+picture's duration, and for nothing else: the bitrate is the cameras' bits a
+pixel over the pixels, the keyframe interval a count of pictures, and the
+sound begins by its own camera's rate.
 
 **The functions.**
 
@@ -21299,9 +21370,13 @@ things were missing, and none needed a shared line:
 
 The second and third are done by the AMD side of `CheckDetectorDevice`, the
 one side the application asks of a stage's context once its bins stand and
-before a picture flows. That is once a stage: a pipeline that is made again
-inside a stage is not prepared again. Nothing on AMD makes one yet; the unit
-that does ([unit 29](#unit-29-seek), a seek that rebuilds) has to ask again.
+before a picture flows: `PipelineApp.cpp`, in `createMainLoop`, for each
+context of the stage, right after the stage's cleanup is in place. Every
+stage is given its main loop there, so every stage whose stitcher's bin has
+Program's converter is asked. That is once a stage: a pipeline that is made
+again inside a stage is not prepared again. Nothing on AMD makes one yet;
+the unit that does ([unit 29](#unit-29-seek), a seek that rebuilds) has to
+ask again.
 
 The bin offers the pad `stitched_sink`, which the application links the
 panorama to, and has nothing behind it until the first panorama comes: the
@@ -21505,10 +21580,15 @@ run](gpu-backend-parity-design.md) as `clip_probe` reads them (the first
 picture at zero, the pictures one period apart, the sound from zero and as
 long as the video to within one AAC frame), every picture's time, every
 picture decoded (identity, and PSNR where they differ), and the sound sample
-for sample. It takes no tolerance of its own. The launches are four seconds
-of Program of the reference game from second 60 with the FP16 detector, into
-three sets of sinks: the 4K copy alone; the three Program archives; and
-those with the stitched archive.
+for sample. It takes no tolerance of its own, and its caller names the
+archives it compares: a kind that was asked for and neither directory holds,
+a kind held that was not asked for, an archive neither side has a picture of
+and sound that neither has are each no comparison, as are A and B that are
+one directory, or a kind's two archives that are one file. Nothing is equal
+by being absent from both, or by being compared with itself. The launches
+are four seconds of Program of the reference game from second 60 with the
+FP16 detector, into three sets of sinks: the 4K copy alone; the three
+Program archives; and those with the stitched archive.
 
 First the launcher against itself, twice the same command: equal in all
 three sets on both Radeons, down to the encoded bytes of the pictures and of
@@ -21554,6 +21634,11 @@ of the launcher's compiled detector. Where the stitched archive is written
 both programs were given `pipeline.sink5.interpolation-method=default`,
 which a launch of the launcher's standard program has to name and the
 application does not.
+
+The comparer got its refusals after these comparisons, with the review's
+commit. With it, and the four kinds named, the kept archives of the set with
+the stitched archive were compared once more on each Radeon: equal, with the
+same lines.
 
 **The end.** On `q`, an interrupt and a bounded run's end the application
 waits five seconds for the pipeline's end, and with an archive a wait that
@@ -21650,7 +21735,10 @@ of the process, a resume and an end that publishes as many pictures as the
 pairs reported. The copy makes two more changes, so that a case goes on
 behind an answer the application does not give: the recording's end, which
 the harness reads from a playback record of an unbounded run, is asked of
-the launcher, and the panorama's size is given.
+the launcher, and the panorama's size is given. At the last commit of code
+before the review (`2e7bca3b6`) the ten cases give the same counts on the RX
+9060 XT: 189 of 189 against the launcher, and against the application 173
+reached with the same seventeen not held, case by case.
 
 **Where the plan was wrong.** [The row](#the-order) has `create_sink_bin`
 "over the bridge" for the four archives and "the other sinks". The
@@ -21690,9 +21778,9 @@ need none.
 | `amd_audio_route_test` | the camera the one audio block names and each block that is refused; where the track stands at the pair clock's zero; the bounds the document gives its reading | 125 |
 | `amd_archive_sinks_test` | the bin on stand-in outputs: what it is made of and named; what it refuses; when the outputs open; when a pair is out; the end that waits, the error in its place, and an end said again; a stop without an end, also while an output opens; the stitched archive's element in a playing pipeline, each way the bin cannot take one, what comes while the outputs are given up; and the events before the first panorama; what a graph leaves when it is gone | 635 |
 | `amd_archive_outputs_test` | the file as it is named: the empty file that stands there, a new one, what is refused, what a launch that is turned down removes; the file's assignment; the openers' refusals that need no device, in their words; what an output holds its file to at the end | 75 |
-| `amd_archive_launch_test` | from the launch to the outputs, on a stand-in run: what the first picture opens each output with, the stitched archive's settings from the first panorama's caps, each record, each refusal, which sinks are an instance's, the audio's seam for an instance with archives, and what destroying the bin forgets | 222 |
+| `amd_archive_launch_test` | from the launch to the outputs, on a stand-in run: what the first picture opens each output with, the stitched archive's settings from the first panorama's caps, each record, each refusal, which sinks are an instance's, the audio's seam for an instance with archives, and what destroying the bin forgets; what becomes of a file the launch made and of one it found: at each failure of the first picture and of the first panorama, where the sinks are forgotten, after a run that ended in order, and in two processes that end with their sinks never destroyed | 285 |
 | `amd_panorama_copy_test` | the pool bound and the pipeline size of Program's copy of the panorama, on a stand-in converter, and that the side the application asks once a stage's bins stand prepares it | 25 |
-| `amd_archive_pairs_test` | the comparer on clips FFmpeg makes: equal clips, and each kind of difference found and named | 40 |
+| `amd_archive_pairs_test` | the comparer on clips FFmpeg makes: equal clips, each kind of difference found and named, and what is no comparison: a directory or a file against itself, the kinds as they can be named, what was asked for and neither side holds | 57 |
 | `amd_sides_test`, `amd_sides_capture_test` | the ten functions' answers in the application built to play and in the one built to capture | 275 and 276 |
 | `amd_playing_sides_test`, `amd_program_launch_test` | the start-up's line for the four archives: each of its refusals for each side of its condition, the bitrate's held line by line to the launcher's own resolver; the telemetry choice's line in the table of open settings; a scoreboard into archives and into the sink that discards; an archive's line under unit 25's rules; the run's record of the cameras' recordings. With units 24's and 25's rows | 2,251 and 813 |
 | `amd_resolved_document_test` | the sinks' seam asked for an archive with a stage's context: the rink map by name, a map that does not resolve, a launch whose settings do not read; every case ends before the device is asked. With units 23's to 25's rows | 270 |
@@ -21727,9 +21815,15 @@ program and is counted apart. The unit's seven C++ sources were listed
 whole: `ArchiveOutputs.cpp` at `b19e99fba`, `AudioRoute.cpp` at `fa0460cca`
 and the other five at `57c18415b`, and no line of the seven changed after
 its list. The lines the unit changed in the sides of earlier units were
-listed at `ed31a8465` and run at `520fdb0d9`. An edit that only the hardware
-test or a launch would catch passes here: those are the column "On a
-device".
+listed at `ed31a8465` and run at `520fdb0d9`. The table's row of
+`ArchiveLaunch.cpp` is of that source before the review's commit; the lines
+that commit changes in it were listed at the commit and run at it, against
+the launch's test and the bin's: 22 edits, of which 21 fail and 1 passes
+every test with other bytes: at line 80 an operand is dropped, and where the
+output over a file the launch found cannot be opened the edit reads an
+optional that holds nothing, which no test can hold. An edit that only the
+hardware test or a launch would catch passes here: those are the column "On
+a device".
 
 | Source | Edits | Fail | The same program | Pass | On a device | Two guards | The same answer | The builder | A moment | Not given back | Not reached | Undefined |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -21796,7 +21890,7 @@ kind, with the lines of each source as they stand:
     from the encoder's element on the launch's device, and where no stage or
     device is there the answer is the name no factory has either way.
 - *Two guards* (5):
-  - `ArchiveLaunch.cpp` 232, an operand dropped (1): A place that is none is
+  - `ArchiveLaunch.cpp` 275, an operand dropped (1): A place that is none is
     refused again by the bin's builder, in the same words, and the launch
     removes the file it had made by then.
   - `Startup.cpp` 477, an operand dropped (2): A line without sinks, and a
@@ -21818,7 +21912,7 @@ kind, with the lines of each source as they stand:
   - `EncoderLimits.cpp` 70 to 72 (2): A structure whose size does not read
     is not skipped: it has no pixels (a limit starts at zero) and is never
     the largest.
-  - `ArchiveLaunch.cpp` 146 (1): The panorama's picture is not initialised
+  - `ArchiveLaunch.cpp` 182 (1): The panorama's picture is not initialised
     before the caps are read into it: the fields read are the ones
     `gst_video_info_from_caps` sets.
   - `ArchiveOutputs.cpp` 34 (1): `Of` names an OK status too: a status of
@@ -21879,7 +21973,7 @@ kind, with the lines of each source as they stand:
   - `ArchiveSinks.cpp` 242 to 243 (2): An end that names no branch is not
     turned away: the edit goes on past the last branch, reading and writing
     where nothing is, which no test can hold.
-  - `ArchiveLaunch.cpp` 321 (1): An instance that was never kept is looked
+  - `ArchiveLaunch.cpp` 364 (1): An instance that was never kept is looked
     up as if it were: the edit reads past the map's last entry, which no
     test can hold.
   - `ArchiveOutputs.cpp` 149 to 150 (2): An output without sound is
@@ -21937,19 +22031,24 @@ at the later one they have the same sizes to the byte. The launcher of the
 comparisons, and of the stop that stands in its input, is one program, built
 at the master those commits stand on (`b78c346b6`). The launcher's reference
 pair is of the launcher at master with the converter's plugin before and
-after its change. No launch is of a tree with master merged: there the tests
-that need no device and the ROCm set were run, and the outputs were compared
-by hash.
+after its change. One pass is of the last commit of code before the review
+(`2e7bca3b6`), on the RX 9060 XT: the managed runs into the 4K copy, into
+the four archives and with the timeline each publish with no claim left, and
+the harness's ten cases give the counts above. The launches of the review's
+commit (`02753073e`), on the RX 9060 XT, are the audio builder's refusal and
+the launches into one named file. No other launch is of a tree with master
+merged: there the tests that need no device and the ROCm set were run, and
+the outputs were compared by hash.
 
 **The logs.** Each count above is a line of a log of the unit's evidence,
 which is not in the repository. By measure: x86-64,
 `shacmp-ripper-x86-baseD-headE.txt`, `-u25c-m1.txt`, `-u25c-a06.txt`,
-`-u25d-m2.txt`, `-u25dx-a07.txt`, `-mst-m3.txt` and `-mstx-m5.txt`, the
-`cmdcmp-ripper-x86-` files of the same names, and
+`-u25d-m2.txt`, `-u25dx-a07.txt`, `-mst-m3.txt`, `-mstx-m5.txt` and
+`-docs1-k1.txt`, the `cmdcmp-ripper-x86-` files of the same names, and
 `kinds-ripper-cuda-baseD.log`, `-headE.log`, `-u25c.log`, `-a06.log`,
-`-u25dx.log`, `-a07.log`, `-mst.log`, `-m3.log`, `-mstx.log` and `-m5.log`;
-the converter's package for NVIDIA, `conv-nvidia.txt`; the Jetson,
-`shacmp-stubby-jetson-baseD-headE.txt` and
+`-u25dx.log`, `-a07.log`, `-mst.log`, `-m3.log`, `-mstx.log`, `-m5.log`,
+`-docs1.log` and `-k1.log`; the converter's package for NVIDIA,
+`conv-nvidia.txt`; the Jetson, `shacmp-stubby-jetson-baseD-headE.txt` and
 `cmdcmp-stubby-jetson-baseD-headE.txt`; ROCm on `rocky`,
 `shacmp-rocky-rocm-base-gd29-head-gd29.txt`,
 `launcher-rocky-base-gd29-head-gd29.txt`,
@@ -21958,42 +22057,52 @@ the converter's package for NVIDIA, `conv-nvidia.txt`; the Jetson,
 `kinds-rocky-rocm-base-m4.log`, `kinds-rocky-rocm-head-m4.log`,
 `launcher-rocky-lbase-m4-lhead-m4.txt`,
 `shacmp-rocky-rocm-lbase-m4-lhead-m4.txt` and the two files of those names
-that end `-lhead-m5.txt`; ROCm on `ripper`,
-`shacmp-ripper-rocm-u25c-a06.txt`, `-u25dx-a07.txt`, `-mst-m3.txt` and
-`-mstx-m5.txt`, with the `launcher-ripper-`, `cmdcmp-ripper-rocm-` and
-`kinds-ripper-rocm-` files of those pairs; the test set,
-`test-rocky-base-m4-all.log` (unit 25's own run),
+that end `-lhead-m5.txt`, and `launcher-rocky-ldocs1-lk1.txt`; ROCm on
+`ripper`, `shacmp-ripper-rocm-u25c-a06.txt`, `-u25dx-a07.txt`,
+`-mst-m3.txt`, `-mstx-m5.txt` and `-docs1-k1.txt`, with the
+`launcher-ripper-`, `cmdcmp-ripper-rocm-` and `kinds-ripper-rocm-` files of
+those pairs; the test set, `test-rocky-base-m4-all.log` (unit 25's own run),
 `test-rocky-head-m4-all.log` and `suite-ids-rocky-m4.txt`; the launcher's
 pairs, `ripper-pair1/pair.log` and `rocky-pair1/pair.log`; the launcher
-against itself, `ripper-self1-compare/compare.log` and
-`rocky-self1-compare/compare.log`; the one application against the launcher,
-as the programs stand `one2-vs-launcher-b-s2/`, and with the three settings
-made one `one-hm1c-vs-launcher-b-s12/compare.log`,
+against itself, `ripper-self1-compare/compare.log` and, for the Radeon
+780M's archives, `rocky-self1-compare-on-ripper/compare.log`; the one
+application against the launcher, as the programs stand
+`one2-vs-launcher-b-s2/`, and with the three settings made one
+`one-hm1c-vs-launcher-b-s12/compare.log`,
 `one-hm1c-vs-launcher-b-s3/compare.log`,
 `one-hm1c-vs-launcher-s4/compare.log` and `rocky-m1-compare/compare.log`,
-with `one49-rocky-m1.txt`; the scoreboard's lines, `board49-hm1c-b1.txt` to
-`-b4.txt` and `board49-rocky-m1-b1.txt`, `-b2.txt`, `-b3r.txt` and
-`-b4.txt`; what a line names, `inner-hm1c-settings.out` and, for the key
-pictures, `ripper-settings1/launch.log`; H.264,
-`ripper-hm1c-one-h264/s2.log`; the clip length test,
-`amd-ripper-hm1c-clip.log` and `gate49a-m1.txt`; the managed runs and the
-timeline, `inner-hm1c-managed4.out`, `inner-hm1c-timeline.out`,
-`inner-hm1c-label.out`, `amd-ripper-hm1c-managed.log` and `gate49b-m1.txt`;
-a stop that stands in the launch's input, `inner-hm1c-q.out` and, for the
-launcher, `inner-hm1c-lq.out` and `inner-hm1c-lsq.out`; the end,
-`end-ripper-endd29.txt` and the runs `ripper-one2m`, `ripper-one5m`,
-`ripper-nfs1`, `rocky-d1-end`, `rocky-gd29-end3` and `rocky-m1-end3`; the
-configurator's document, `capture-ripper-hm1c.log` with
-`compare-nv1-hm1c.txt` and `capture-rocky-m1.log` with `compare-nv1-m1.txt`;
-the harness, `harness-ripper-ripper-hm1c-control.log` and
+with `one49-rocky-m1.txt`, and with the review's comparer
+`ripper-k1-compare/compare.log` and `rocky-k1-compare/compare.log`; the
+scoreboard's lines, `board49-hm1c-b1.txt` to `-b4.txt` and
+`board49-rocky-m1-b1.txt`, `-b2.txt`, `-b3r.txt` and `-b4.txt`; what a line
+names, `inner-hm1c-settings.out` and, for the key pictures,
+`ripper-settings1/launch.log`; H.264, `ripper-hm1c-one-h264/s2.log`; the
+clip length test, `amd-ripper-hm1c-clip.log` and `gate49a-m1.txt`; the
+managed runs and the timeline, `inner-hm1c-managed4.out`,
+`inner-hm1c-timeline.out`, `inner-hm1c-label.out`,
+`amd-ripper-hm1c-managed.log` and `gate49b-m1.txt`; a stop that stands in
+the launch's input, `inner-hm1c-q.out` and, for the launcher,
+`inner-hm1c-lq.out` and `inner-hm1c-lsq.out`; the audio builder's refusal,
+`inner-hm5-refused.out` and `inner-k1-refused.out`; one named file written
+into twice, `ripper-k1-named/launch.log`; the pass at the last commit before
+the review, `inner-hm5-managed.out`, `inner-hm5-managed4.out`,
+`inner-hm5-timeline.out`, `harness-ripper-ripper-hm5-control.log` and
+`harness-ripper-ripper-hm5-harness.log`; the end, `end-ripper-endd29.txt`
+and the runs `ripper-one2m`, `ripper-one5m`, `ripper-nfs1`, `rocky-d1-end`,
+`rocky-gd29-end3` and `rocky-m1-end3`; the configurator's document,
+`capture-ripper-hm1c.log` with `compare-nv1-hm1c.txt` and
+`capture-rocky-m1.log` with `compare-nv1-m1.txt`; the harness,
+`harness-ripper-ripper-hm1c-control.log` and
 `harness-ripper-ripper-hm1c-harness.log`; the floor, `floor.json`,
 `shared.json`, `one.json` and `one-8k.json` of `ripper-floor-a` to `-d` and
 of `rocky-floor-a`, `-shared`, `-one` and `-one-8k`; the tests' counts,
-`tests-ripper-each-2e7bca3b6.log` and the device tests' own logs
+`tests-ripper-each-2e7bca3b6.log`, for the two tests the review's commit
+changes `tests-ripper-k1.log`, and the device tests' own logs
 (`hw-ripper-hm1c-*.log`, `hw-rocky-m1-*.log`); every commit by itself,
 `each-ripper-d01-d29.txt`, `each-ripper-merged.txt` and the
 `tests-ripper-each-` log of each later commit; the single edits,
-`mutants.tsv` and `results.tsv` of each round.
+`mutants.tsv` and `results.tsv` of each round, the review's commit's under
+`k1`.
 
 **What no check holds.**
 
@@ -22012,14 +22121,25 @@ of `rocky-floor-a`, `-shared`, `-one` and `-one-8k`; the tests' counts,
   an edit that makes the read-back refuse a whole file fails every launch,
   and one that makes it pass anything fails none. Its comparison is a
   function the outputs' test hands other files; that an output calls it at
-  its end, and what an output does where its encoder fails while it drains,
-  no test holds.
+  its end, and what an output does where its encoder fails while it drains
+  or in the middle of a run, no test holds.
 - *The stitched archive in the hardware test.* The hardware test pushes
   Program pictures and no panorama. The stitched archive on a device is held
   by the comparison's third set, the clip length test's four-archive case,
   the managed run into four archives and the harness's two stitched cases.
 - *The end's five seconds* are measured, not held: no test fails when an
-  archive's last bytes take longer.
+  archive's last bytes take longer, and no launch outlasted them. The
+  waiting is on the outputs' own threads; the application's main thread
+  waits for the pipeline's end on the bus up to its deadline, and the
+  read-back and the flush count in it. Where it runs out, the application
+  says `Pipeline EOS finalization timed out; encoded output may be
+  incomplete` and the run fails. Going down, the bin gives up every output
+  that is not whole and the thread that takes the pipeline down waits for
+  each output's thread. An output that still drained is given up there, and
+  its file stays as far as it was written; one that read its file back
+  leaves the whole archive, which the output has not flushed; and one that
+  flushed ends its flush, which cannot be given up, behind the deadline: a
+  whole file under a run that failed.
 - *A stop before the first pair.* A `q` that stands in the input from the
   launch does not stop the run before a pair: on the RX 9060 XT the Program
   archive of such a launch holds seven pictures and the run ends whole, with
@@ -22037,9 +22157,26 @@ of `rocky-floor-a`, `-shared`, `-one` and `-one-8k`; the tests' counts,
 - *What the builder does where GStreamer cannot make or add one of the bin's
   own elements* (a queue, a tee, a ghost pad): no test makes those calls
   fail.
-- *A pause, a seek, a preview, normal speed, a calibration's archives and
-  the desktop's publication* are other units'; the bin has been run under
-  none of them.
+- *A pause that reaches an output's own pipeline, a seek, a preview, normal
+  speed, a calibration's archives and the desktop's publication* are other
+  units'; the bin has been run under none of them. The pause the harness's
+  case with the stitched archive alone plays is the process's
+  (`@process-pause`, the process stopped and continued, `@process-resume`):
+  it holds, and it pauses no output's own pipeline.
+- *A mixed-rate pair into archives.* By the lines such a pair's archives are
+  at the slower camera's rate, with the selected camera's sound from its own
+  first frame. No launch played one: the reference game's cameras have one
+  rate.
+- *After an interrupt, a termination or a failed output.* The harness's
+  `sigint` and `quit_one` hold a direct run's archives whole after an
+  interrupt and after `q`, and `archives_abort` what a termination leaves:
+  the files as far as they were written, and the claim. The bin's rows hold
+  that an output that cannot be opened, or is not whole at its end, is an
+  error on the bus, and the hardware test an output that cannot be made on
+  the device. No launch played a managed run that was interrupted,
+  terminated or had one of several outputs fail: what the application then
+  registers, and what the finalizer publishes of it, is shared code that no
+  run of the one application has met.
 - *Memory on the 780M* is read from the card's two counters around each
   launch and held by nothing.
 - *What a line can name, compared with nothing.* The launch that named a
