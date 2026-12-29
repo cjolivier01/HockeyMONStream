@@ -4,6 +4,7 @@
 
 #include <gst/video/video.h>
 
+#include <atomic>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -16,6 +17,7 @@
 #include "hstream/src/libs/program/SinkSchema.h"
 #include "src/apps/hstream-cli/amd_sides/Refusal.h"
 #include "src/apps/hstream-cli/amd_sides/RunPause.h"
+#include "src/apps/hstream-cli/amd_sides/RunSeek.h"
 
 namespace hm::application::amd {
 namespace {
@@ -48,6 +50,9 @@ struct Instance {
   std::optional<MonitorSound> monitor;
   // The instance's place in the process's pause (RunPause.h), or 0 before it has one.
   uint64_t party = 0;
+  // Its place in the run's seek (RunSeek.h), or 0 before it has one: read on the thread that brings a
+  // picture.
+  std::atomic<uint64_t> seek_party{0};
 };
 
 // Asked from the thread that builds or destroys a graph.
@@ -244,7 +249,13 @@ absl::StatusOr<std::unique_ptr<ArchiveOutput>> OpenPreview(
     return output.status();
   if (!*output)
     return absl::InternalError("its opener made none");
-  return ProgramPreviewBranch(channel.get(), std::move(*output));
+  // At a seek the output is told the first pair of the place the seek came to, which the run's record
+  // knows by then: a new run of pairs has a first pair of its own.
+  return ProgramPreviewBranch(
+      channel.get(), std::move(*output), [first = instance.run.first]() -> std::optional<GstClockTime> {
+        const auto pair = first();
+        return pair ? std::optional<GstClockTime>(pair->time) : std::nullopt;
+      });
 }
 
 // The output of the stitched archive at `place`, at the run's first panorama, whose caps `caps` are.
@@ -435,6 +446,12 @@ absl::Status MakeLaunchArchiveSinks(
     if (instance->run.end_out)
       instance->run.end_out();
   };
+  // Every Program picture asks whether it is the first of the place a seek came to (RunSeek.h): one load
+  // a picture in a run that does not seek.
+  outputs.first_of_a_place = [instance] {
+    const uint64_t party = instance->seek_party.load(std::memory_order_acquire);
+    return party != 0 && RunSeek::OfTheRun().TakeFirst(party);
+  };
   const absl::Status made = MakeArchiveSinks(count, configs, bin, index, std::move(outputs));
   if (!made.ok()) {
     Undo(opened);
@@ -455,15 +472,28 @@ absl::Status MakeLaunchArchiveSinks(
   party.pause = [sinks] { return PauseArchiveSinks(sinks.get(), true); };
   party.resume = [sinks]() -> absl::Status { return PauseArchiveSinks(sinks.get(), false).status(); };
   const uint64_t joined = RunPause::OfTheRun().Join(std::move(party));
-  uint64_t replaced = 0;
+  // And its place in the run's seek (RunSeek.h): its outputs begin a seek before the graph is flushed, and
+  // the bin counts from nought again once the flush is over. The run does not go on without it: Program's
+  // preview carries the pace and the sound. An instance with an archive joins as any other and meets no
+  // seek: the application seeks in no run that writes.
+  RunSeek::Party seeks;
+  seeks.begin = [sinks](uint32_t sequence) { return BeginArchiveSinksSeek(sinks.get(), sequence); };
+  seeks.flushed = [sinks] { ArchiveSinksSeekFlushed(sinks.get()); };
+  seeks.ended = [sinks] { return ArchiveSinksEndSeen(sinks.get()); };
+  const uint64_t sought = RunSeek::OfTheRun().Join(std::move(seeks));
+  instance->seek_party.store(sought, std::memory_order_release);
+  uint64_t replaced = 0, replaced_seek = 0;
   {
     std::lock_guard<std::mutex> lock(instances_mutex);
-    if (const auto found = instances.find(bin); found != instances.end())
+    if (const auto found = instances.find(bin); found != instances.end()) {
       replaced = found->second->party;
+      replaced_seek = found->second->seek_party.load();
+    }
     instance->party = joined;
     instances[bin] = instance;
   }
   RunPause::OfTheRun().Leave(replaced);
+  RunSeek::OfTheRun().Leave(replaced_seek);
   // Said as the AMD launcher says them, once the sinks stand.
   for (const std::string& record : records)
     g_print("%s\n", record.c_str());
@@ -535,8 +565,10 @@ void ForgetLaunchArchiveSinks() {
     forgotten.swap(instances);
   }
   for (auto& [sinks, instance] : forgotten) {
-    // The instance leaves the process's pause, and its sinks' element goes with the party's reference.
+    // The instance leaves the process's pause and the run's seek, and its sinks' element goes with the
+    // parties' references.
     RunPause::OfTheRun().Leave(instance->party);
+    RunSeek::OfTheRun().Leave(instance->seek_party.exchange(0));
     // No output took these: a run that ended before its first picture wrote nothing into them. One the
     // launch made goes again, and each is closed where this map goes.
     std::map<guint, Waiting> waiting;

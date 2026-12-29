@@ -121,6 +121,7 @@ class Configurator {
 
   absl::Status apply_config_options(const std::map<std::string, std::string>& options);
   absl::Status apply_config_item(const std::string& key, const std::string& value);
+  absl::Status prepare_stitching_benchmark();
 
   void set_encode_job(bool enabled) {
     encode_job_ = enabled;
@@ -257,6 +258,7 @@ class Configurator {
   absl::Status configure_encode_job(YAML::Node& pipeline, bool stitching_calibration_only);
   absl::Status configure_job_telemetry(YAML::Node& pipeline, bool stitching_calibration_only);
   bool encode_job_{false};
+  bool require_saved_stitching_{false};
   absl::Status save_private_config_with_backend_claim(
       const YAML::Node& private_config,
       const std::string& expected_invalidation_id,

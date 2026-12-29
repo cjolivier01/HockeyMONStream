@@ -324,14 +324,8 @@ std::optional<std::string> SavedRotationLeftAuthorized(const ProgramLaunch& laun
 }
 
 bool PlaybackMayName(const std::string& path) {
-  bool inside = false, above = false;
-  for (const char* setting : kCalibrationSettings) {
-    inside = inside || IsOrBelow(path, setting);
-    above = above || IsOrBelow(setting, path);
-  }
-  if (!inside)
-    // A key that holds one of the calibration's settings below it names all of them.
-    return !above;
+  if (!hm::config::NamesCalibrationSetting(path))
+    return true;
   return std::any_of(std::begin(kOpenPlaybackSettings), std::end(kOpenPlaybackSettings), [&](const OpenSetting& open) {
     return IsOrBelow(path, open.key);
   });

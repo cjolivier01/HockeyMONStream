@@ -158,18 +158,7 @@ std::optional<std::string> SavedRotationLeftAuthorized(const ProgramLaunch& laun
 // account's settings changes nothing for it.
 std::optional<std::string> LaunchNamesTheCalibration(const ProgramLaunch& launch);
 
-// The settings a stitching calibration is made from, as dotted paths: each names itself and every key
-// below it. What the configurator compares a launch with before it keeps a saved calibration, and what
-// holds the calibration's state.
-inline constexpr const char* kCalibrationSettings[] = {
-    "stitching",
-    "hstream_ui",
-    "game.videos",
-    "game.stitching",
-    "video_in.projection",
-    "video_in.rotate_degrees",
-    "pipeline.hmstitcher",
-};
+using hm::config::kCalibrationSettings;
 
 // One setting among them that a playback line's options and overlay may name: the key, with every key
 // below it, and why it is open.
