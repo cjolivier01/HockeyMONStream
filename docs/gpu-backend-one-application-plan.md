@@ -23708,11 +23708,12 @@ The target kinds hold under ROCm at master and at the merge: 1,501 rules
 and 1,507, of which a ROCm build has 1,140 and 1,146 and leaves out 361 as
 NVIDIA-only. And for `cd6621cf2` against `0607a026c`, on top again: both
 have 9,529 outputs, of which 9,485 are the same bytes and 44 differ, all the
-one application's: the sides' library, the objects of `RecordingLaunch.cpp`
-and `ReplayTracker.cpp` in three compilations, four test objects, and the
-24 programs that link the sides. The launcher's two programs and the eight
-objects of its own sources are the same bytes; the 2,068 compile command
-lines are identical.
+one application's: the sides' library in its four files, the eight objects
+the three rules that compile the sides make of `RecordingLaunch.cpp` and
+`ReplayTracker.cpp`, with the four dependency files of the first, four test
+objects, and the 24 programs that link the sides. The launcher's two
+programs and the eight objects of its own sources are the same bytes; the
+2,068 compile command lines are identical.
 
 *The ROCm set.* `//...` under ROCm on `rocky`, what `make test-rocm` runs,
 compared by test: the base `0ea3a4237` against the unit's third commit,
