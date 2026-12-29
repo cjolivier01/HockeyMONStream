@@ -362,9 +362,9 @@ write and flush a second thread tries both streams' locks. A writer of another
 form fails the pin without being judged. `web_job_record_test` pins the same
 calls for `WriteRecord`, holds by its exact bytes that a record begins a line
 of its own, and reads `WebJobMain.cpp` as text, because the sessions need a
-GPU: wherever the file holds `HSTREAM_`, `WriteRecord("` stands before it. Its
-records written beside a thread that prints are a race: they show the failure
-as a run met it and hold nothing by themselves.
+GPU: wherever the file holds `HSTREAM_`, `WriteRecord("` stands directly before
+it, white space aside. Its records written beside a thread that prints are a
+race: they show the failure as a run met it and hold nothing by themselves.
 
 Run `scripts/test_hstream_highlight_preview.py --native-root PATH --web-root PATH
 --artifacts /tmp/highlight-preview-check` with NVIDIA hardware, Chromium and

@@ -1,5 +1,6 @@
 #include "src/apps/hstream-ui/WebJobSpec.h"
 
+#include <fcntl.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #include <QtCore/QJsonDocument>
@@ -8,9 +9,7 @@
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
-#include <fstream>
 #include <iostream>
-#include <iterator>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -77,14 +76,21 @@ std::string row(const QJsonObject& value) {
 //   went out with both streams locked from its first byte to the flush after
 //   its last. Nothing in that depends on when a thread runs.
 // - The calls are exactly the helper's and a lock could be taken: the case
-//   says so, with the call.
+//   says so, with the call and its place among them.
 // - Any other calls: the case fails and says only that the writer's form is
 //   not the one it pins. It judges no other form, right or wrong.
-// An unlock through the C library's internal names is not a call it notes.
+// What the pin does not see: a write that goes through none of the wrapped
+// functions is neither noted nor asked (`fwrite`, `putc`, `puts`, `printf`,
+// an iostream, and a `fputs` of a string literal, which the compiler may turn
+// into `fwrite`); an unlock reached through the C library's internal names or
+// through a symbol looked up at run time is not seen; and on a stream set to
+// locking by the caller (`__fsetlocking`) the locks are held and keep no
+// other writer out. A write of the first kind adds bytes, which
+// a_record_begins_its_line refuses.
 struct Pin {
   const char* record = nullptr; // the text watched; nothing is noted without one
   std::vector<std::string> calls;
-  std::string taken; // the first write or flush at which a lock could be taken, with the stream
+  std::string taken; // the first write or flush at which a lock could be taken: the stream, the call and its place
 };
 Pin pin;
 
@@ -122,15 +128,20 @@ void note(const std::string& call, bool ask) {
     return;
   // Both are asked: one answer must not hide the other.
   const bool out = another_thread_can_lock(stdout), error = another_thread_can_lock(stderr);
-  if (out || error)
-    pin.taken = std::string(out && error ? "stdout and stderr" : out ? "stdout" : "stderr") + " at " + call;
+  if (!out && !error)
+    return;
+  // Two of the pinned calls are a flush of stdout and two its line end: the place tells them apart.
+  const std::string place = " at call " + std::to_string(pin.calls.size()) + " of the pinned sequence, " + call;
+  pin.taken = (out && error ? "stdout and stderr" : out ? "stdout" : "stderr") + place;
 }
 
 std::string in_a_row(const std::vector<std::string>& calls) {
   std::string row;
   for (const auto& call : calls)
     row += (row.empty() ? "" : ", ") + call;
-  return row.empty() ? "none of the wrapped calls" : row;
+  // A writer in a shared object is out of the wraps' reach, which is why the test is linked statically.
+  return row.empty() ? "none of the wrapped calls, which is also what a test not linked statically with its wraps sees"
+                     : row;
 }
 
 bool read_all(int descriptor, std::string* text) {
@@ -290,18 +301,30 @@ int records_stay_whole_beside_a_decoder() {
 
 // The sessions that publish these records need a GPU, so their statements are
 // held as text, by one rule that reads no C++: wherever WebJobMain.cpp holds
-// `HSTREAM_`, what stands before it is `WriteRecord("`, white space aside
-// (the formatter may break the line behind the parenthesis). A comment or a
-// string that names a record fails the rule like any other text. It does not
-// hold a call that is commented out, a record's name built from pieces, or
-// what another file writes (the Camera session's event is in
-// WebCameraExperiment.cpp).
+// `HSTREAM_`, `WriteRecord("` stands directly before it, white space aside
+// (the formatter may break the line behind the parenthesis). Every use of the
+// prefix in the file counts: a comment, a string, a macro or an environment
+// variable that holds it fails the rule as a record written another way does.
+// The rule does not hold:
+// - a call that is commented out, or a line comment that ends in
+//   `WriteRecord(` with the string on the next line;
+// - a function of another name that ends in `WriteRecord`, or a lambda of
+//   that name in a block;
+// - a record's name built from pieces, written with an escape or a line
+//   splice, or taken from another file's constant;
+// - what another file writes (the Camera session's event is in
+//   WebCameraExperiment.cpp).
 int the_sessions_publish_through_it(const char* path) {
   std::string source;
-  if (path) {
-    std::ifstream file(path);
-    source.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+  const int file = path ? ::open(path, O_RDONLY) : -1;
+  if (file < 0 || !read_all(file, &source)) {
+    const int error = errno;
+    std::cerr << "The test could not read WebJobMain.cpp, the source of the sessions, which it takes as its "
+                 "argument: "
+              << (path ? std::string(path) + ": " + std::strerror(error) : "it was given no path") << "\n";
+    return 1;
   }
+  ::close(file);
   // The text without its white space, and the line each character is on.
   std::string text;
   std::vector<int> lines;
@@ -321,9 +344,10 @@ int the_sessions_publish_through_it(const char* path) {
   }
   for (; at != std::string::npos; at = text.find(name, at + 1)) {
     if (at < call.size() || text.compare(at - call.size(), call.size(), call) != 0) {
-      std::cerr << "WebJobMain.cpp line " << lines[at] << " holds HSTREAM_ where it is not the name given to "
-                << "WriteRecord: a record goes out through WriteRecord(\"HSTREAM_...\", ...). This check reads the "
-                   "file as text, so a comment or a string that names a record fails it as well.\n";
+      std::cerr << "WebJobMain.cpp line " << lines[at] << ": WriteRecord(\" does not stand directly before this "
+                << "HSTREAM_, white space aside. A record goes out through WriteRecord(\"HSTREAM_...\", ...), and "
+                   "this check reads the file as text: every use of the prefix in the file counts, a comment's, a "
+                   "string's and a macro's as well.\n";
       return 1;
     }
   }
@@ -362,11 +386,12 @@ extern "C" int __wrap_fflush(std::FILE* stream) {
 }
 
 int main(int argc, char** argv) {
+  // The forking cases run before the pin's threads: under user-mode emulation a child forked after a join can hang.
   if (const int failed = a_record_begins_its_line())
     return failed;
-  if (const int failed = a_record_is_written_as_pinned())
-    return failed;
   if (const int failed = records_stay_whole_beside_a_decoder())
+    return failed;
+  if (const int failed = a_record_is_written_as_pinned())
     return failed;
   return the_sessions_publish_through_it(argc > 1 ? argv[1] : nullptr);
 }
