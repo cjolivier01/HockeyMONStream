@@ -3215,9 +3215,11 @@ py_test(
 
 # Those cases themselves, played against a stand-in program that plays and answers as the AMD launcher
 # and as the one application does, and against the same program doing one thing wrong: no GPU, no game and
-# no backend.
+# no backend. A paced case's stand-in plays at the source's pace, so the cases at normal speed take their
+# own time, run after run: minutes in all.
 py_test(
     name = "amd_preview_case_test",
+    timeout = "long",
     srcs = [
         "AmdPauseCommandCases.py",
         "AmdPreviewCaseTest.py",

@@ -219,10 +219,8 @@ def main():
                 # A seek that is never answered, and a selection that is not ready again for the place a
                 # seek came to.
                 ("seek_unanswered", "preview_protocol", True, (stopped,)),
-                ("seek_unanswered", "paced_audio", True, (stopped,)),
                 ("seek_no_ready", "preview_protocol", False, (stopped,)),
                 ("seek_no_ready", "preview_protocol", True, (stopped,)),
-                ("seek_no_ready", "paced_audio", True, (stopped,)),
                 ("archive_covering", "paced_audio", False, ("does not end before its pictures",)),
                 ("archive_packets", "paced_audio", True, ("does not hold the audio of one made alone",)),
                 ("fewer_pictures", "paced_audio", True, ("the archive's pictures",)),
@@ -240,12 +238,12 @@ def main():
                 ("seek_no_ready", "seek_render", True, (stopped,)),
                 ("seek_elsewhere", "seek_render", False, ("the seek landed on another pair",)),
                 ("seek_unanswered", "seek_render", True, (stopped,)),
-                # A paced preview across a seek: pairs of the new place that come at once, a seek that lands
-                # elsewhere, and a window that does not draw the new place.
+                # A paced preview across a seek: pairs of the new place that come at once, and a seek that
+                # lands elsewhere. (A window that does not draw the new place is below, with the paced runs
+                # that stop answering.)
                 ("ahead_after_seek", "seek_paced", False, ("the run played ahead of the source by",)),
                 ("ahead_after_seek", "seek_paced", True, ("the run played ahead of the source by",)),
                 ("seek_elsewhere", "seek_paced", True, ("the seek landed on another pair",)),
-                ("seek_no_ready", "seek_paced", False, (stopped,)),
                 # The desktop's seek check: a picture that stands between two captures, a capture whose time
                 # goes on counting behind a seek, one without a picture, one under another request, a seek
                 # that lands elsewhere, and a run that plays ahead behind one.
@@ -258,7 +256,6 @@ def main():
                  ("a capture is not under the request that showed the channel",)),
                 ("seek_elsewhere", "desktop_seeks", True, ("the seek landed on another pair",)),
                 ("ahead_after_seek", "desktop_seeks", True, ("the run played ahead of the source by",)),
-                ("seek_no_ready", "desktop_seeks", False, (stopped,)),
                 # What every launch is held to.
                 ("status", "preview_start", False, ("the status", "3")),
                 ("error_line", "preview_window", True, ("an error",)),
@@ -272,6 +269,15 @@ def main():
                 ("leaves_a_process", "preview_window", False, ("a process is left",)),
                 ("stranger", "preview_start", False, ("changed in the game", "left-behind.txt"))):
             refused(fault, case, application, *named)
+
+        # A paced run whose seek is never answered, or whose shown channel is not ready again behind one,
+        # plays on at the source's pace to its recording's end before its case can say that the preview
+        # stopped answering: on a recording that ends soon behind the seek, so that the run does.
+        for fault, case, application, pairs in (("seek_unanswered", "paced_audio", True, 300),
+                                               ("seek_no_ready", "paced_audio", True, 300),
+                                               ("seek_no_ready", "seek_paced", False, 450),
+                                               ("seek_no_ready", "desktop_seeks", False, 800)):
+            refused(fault, case, application, stopped, pairs=pairs)
 
         # A jump back that goes forward, on a recording long enough for the run to play on to its last step:
         # it is refused for where its answer stands, not for a run that ran out of recording.
