@@ -117,7 +117,8 @@ def main():
     signal.signal(signal.SIGINT, lambda *_: stop.set())
     signal.signal(signal.SIGTERM, lambda *_: (claim.unlink(missing_ok=True), os._exit(143)))
 
-    # A game the configurator finds stale: invalidated, and refused where the sources are made.
+    # A game the configurator finds stale: invalidated, and its calibration ended where the solve looks for
+    # the frames its plan retained.
     stale = (state / "hm_project.pto").stat().st_mtime_ns > (state / "mapping_0000_x.tif").stat().st_mtime_ns
     if application and stale and fault != "stale_plays":
         if fault == "stale_asks_cache":
@@ -129,8 +130,7 @@ def main():
         for dropped in ("rink_mask_0.png", "s.png"):
             (state / dropped).unlink()
         claim.unlink()
-        print("The AMD application does not yet support calibrating a game's stitching: a calibration is "
-              "required, from the stage input (create_multi_source_bin)", file=sys.stderr)
+        print("FAILED_PRECONDITION: The selected frame inputs were previously retained but are now missing", file=sys.stderr)
         return 13
 
     # The detector: the cache's entry of this program's key, or a compile. A launch that names no cache has

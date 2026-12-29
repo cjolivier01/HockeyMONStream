@@ -192,7 +192,7 @@ def main():
             else:
                 expect(not named, f"{what}: the stale game's case refuses it")
 
-        stale(one, "a program that invalidates the game and refuses the calibration")
+        stale(one, "a program that invalidates the game and whose calibration then ends")
         stale(program(programs, "one-stale_plays", True, "stale_plays"), "stale_plays", "the status", "0")
         stale(program(programs, "one-stale_asks_cache", True, "stale_asks_cache"), "stale_asks_cache",
               "the model cache was asked")

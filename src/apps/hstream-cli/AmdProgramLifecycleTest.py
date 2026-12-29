@@ -3965,26 +3965,31 @@ def changed_keys(before, after, path=""):
 def stitched_playback_stale_case(cli, game, start, directory, case="stitched_playback_stale",
                                  stage=("--stitching-calibration-only",), extra=()):
     """A game the one application's start-up reads as complete and its configurator does not: the game's
-    project file is newer than the maps made from it.
+    project file is newer than the maps made from it. And a calibration that then ends behind the game's
+    claim: what it leaves.
 
     `stage` is what makes the line the stitched playback's; without it the line is Program's
-    (`program_fake_stale`), which meets the same refusal at the same place: the configurator begins with the
-    calibration's stage, which runs no detector, so none is prepared and the model cache is not asked. `extra`
-    names the detector and a model cache of the harness's own all the same, so that a launch that did prepare
-    one would not write the account's.
+    (`program_fake_stale`), which ends at the same place: the application begins with the calibration's own
+    pass, which runs no detector, so none is prepared and the model cache is not asked. `extra` names the
+    detector and a model cache of the harness's own all the same, so that a launch that did prepare one would
+    not write the account's.
 
     `cli` is the one application; the game has a saved rink mask. The start-up opens the launch, because the
     saved state says complete and the files are there. The configurator then judges the alignment stale and
-    invalidates the game, as on NVIDIA, and the sources' side refuses the calibration the application cannot
-    make on AMD until unit 30. Held, exactly: status 13 and the refusal's words, which say that a calibration
-    is required and the stage it starts from; no pair and no last record; no claim and no process left; and
-    what such a launch leaves in the game: the settings changed in the keys STALE_GAME_KEYS names and no
-    other, with the calibration and its mask pending from the input; the inventory and the two journals
-    written; the game's rink masks and the stitched still gone; and nothing else.
+    invalidates the game, as on NVIDIA, and the application calibrates it (unit 30a; the calibration's cases
+    hold a stale game that is calibrated and played, AmdCalibrationCases.py). This game's calibration cannot
+    be made again: it was solved from a frame plan whose frames were retained, and the game here is given
+    none of them, so the solve ends where it looks for them, in the stitching library's words. Held,
+    exactly: status 13 and those words; no pair and no last record; no claim and no process left; and what
+    such a launch leaves in the game: the settings changed in the keys STALE_GAME_KEYS names and no other,
+    with the calibration and its mask pending from the input; the inventory and the two journals written;
+    the game's rink masks and the stitched still gone; and nothing else.
     """
     import yaml  # Only this case reads a saved game's settings as a document.
     root = private_game(game, directory / case)
     state = root / game / "_hockeymon"
+    # The frames the saved calibration's plan retained, where the source game has them.
+    shutil.rmtree(state / "player-frame-inputs", ignore_errors=True)
     with open(state / "hm_project.pto", "ab") as project:
         project.write(b"\n")
     saved = yaml.safe_load((state / "config.yaml").read_text())
@@ -3998,9 +4003,8 @@ def stitched_playback_stale_case(cli, game, start, directory, case="stitched_pla
     after = saved_state(root, game)
     try:
         assert code == 13, (case, "the status", code, text[-3000:])
-        assert ("The AMD application does not yet support calibrating a game's stitching: a calibration is "
-                "required, from the stage input (create_multi_source_bin)") in text, (
-                    case, "the refusal's words", text[-3000:])
+        assert "FAILED_PRECONDITION: The selected frame inputs were previously retained but are now missing" in text, (
+            case, "the refusal's words", text[-3000:])
         assert "HSTREAM_AMD_FRAME " not in text and "HSTREAM_AMD_COMPLETE " not in text, (case, "a record", text[-2000:])
         assert not (state / "game-operation.yaml").exists(), (case, "claimed")
         assert not left, (case, "a process is left", left)
@@ -4023,7 +4027,7 @@ def stitched_playback_stale_case(cli, game, start, directory, case="stitched_pla
         calibration = left_settings["hstream_ui"]["stitching_calibration"]
         marked = (calibration.get("status"), calibration.get("rink_mask_status"), calibration.get("stale_from"))
         assert marked == ("pending", "pending", "input"), (case, "the saved calibration's state", marked)
-        # A launch that is refused where its sources are made has prepared no detector.
+        # A launch that ends in the calibration's own pass has prepared no detector.
         asked = [match.group(1) for match in (MODEL_CACHE_LINE.match(line.strip()) for _, line in log) if match]
         assert not asked, (case, "the model cache was asked", asked)
         print(json.dumps(dict(case=case, exit=code, frames=0, changed=changed, gone=gone)), flush=True)
@@ -4681,10 +4685,11 @@ if __name__ == "__main__":
                      not arg.startswith("--launcher=")]
         if program_fake and not requested:
             # The one application has two cases more: a launch its model preparation refuses, and a game
-            # its configurator invalidates.
+            # its configurator invalidates, whose calibration then ends behind the claim.
             requested = list(PROGRAM_FAKE_CASES) + (["program_fake_refused", "program_fake_stale"] if launcher else [])
         if (launcher or "--stitched-playback" in sys.argv[2:]) and not requested:
-            # The one application has one case more: a game its configurator invalidates.
+            # The one application has one case more: a game its configurator invalidates, whose calibration
+            # then ends behind the claim.
             requested = list(STITCHED_PLAYBACK_CASES) + (["stitched_playback_stale"] if launcher else [])
         if streaming and not requested:
             requested = ["queued_end_seek", "limit_one", "quit_one", "desktop_quit", "sigint", "paused_quit",
