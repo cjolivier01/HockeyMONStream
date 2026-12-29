@@ -897,6 +897,15 @@ def main():
                 "corners")
     program_refused([], selector, "Program of a pending calibration",
                     program_game(program_settings("    status: complete\n", "    status: pending\n")))
+    # The stitching benchmark plays a saved calibration and makes none. Of a game the start-up sees calibrate
+    # its line is refused by the game's name before the game is claimed, with nothing made in the game; the
+    # configurator's own refusal, behind the claim and before it writes, stands behind that for what the
+    # start-up does not see.
+    program_refused(["--benchmark-stitching-only", "-t=1"],
+                    "the stitching benchmark of a game that would be calibrated first: game (the calibration is "
+                    "pending from the stage input): the benchmark plays a saved calibration",
+                    "the stitching benchmark of a pending calibration",
+                    program_game(program_settings("    status: complete\n", "    status: pending\n")))
     program_refused([], selector, "Program without a rink mask", complete)
     program_refused([], selector, "Program without the mask's file", program_game(without=("rink_mask_0.png",)))
     for state in ("pending", "omitted"):

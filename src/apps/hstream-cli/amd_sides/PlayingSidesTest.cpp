@@ -4256,6 +4256,26 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
   calibrated(replaced("status: complete", "status: failed"), "a calibration that failed");
   calibrated(without("    status: complete\n"), "a calibration without a status");
   calibrated("game:\n  videos:\n    left: [a.mp4]\n    right: [b.mp4]\n", "no calibration saved");
+  // Not for the stitching benchmark, which plays a saved calibration and makes none: on a game the
+  // start-up sees calibrate, its line is refused by the game's name before the game is claimed. The game is
+  // the one without a calibration.
+  {
+    const std::vector<std::string> benchmark{
+        "p",
+        "-g",
+        "saved",
+        "--enable-sources=URI-MULTIPLE",
+        "--enable-sinks=FAKE",
+        "--benchmark-stitching-only",
+        "-t=1"};
+    refused_for(
+        benchmark,
+        "the stitching benchmark of a game that would be calibrated first: saved (no saved cameras): the benchmark "
+        "plays a saved calibration",
+        "the stitching benchmark of a game without a calibration");
+    WriteGame(game, kCompleteSettings);
+    opened(benchmark, "the stitching benchmark of a calibrated game");
+  }
   // Parts of the saved state that are of another kind than the one read do not resolve, in the reader's
   // words.
   const auto unresolved = [&](const std::string& settings, const std::string& words, const std::string& why) {

@@ -134,6 +134,9 @@
 //    renderer declines a view; a section of the pipeline that the application's own parser does not take;
 //    a matcher's model that has to be fetched; the detector's compile; the graph's plugins; a chapter's
 //    header; the device's memory.
+//    One line never calibrates: the stitching benchmark's (`--benchmark-stitching-only`) plays a saved
+//    calibration, and where the start-up sees its launch calibrate it is refused by the game's name; the
+//    configurator's own refusal of it, behind the claim and before it writes, stands behind that.
 // 11. Every other launch is refused by name, before diagnostics, before GStreamer and before a game is
 //    claimed: a launch that wrote a game's configuration and then ended at a refusal would leave the game
 //    changed for nothing.
@@ -515,6 +518,15 @@ bool IsAPlaybackLine(int argc, char* argv[]) {
   return games == 1 && sinks == 1 && sources == 1;
 }
 
+// Whether the line asks for the stitching benchmark, the application's `--benchmark-stitching-only`: a bare
+// flag of a playback line (IsAPlaybackLine), which the launcher's parser reads as a stitched playback.
+bool AsksForTheStitchingBenchmark(int argc, char* argv[]) {
+  for (int index = 1; index < argc; ++index)
+    if (std::string_view(argv[index]) == "--benchmark-stitching-only")
+      return true;
+  return false;
+}
+
 // Why a game is none the start-up reads a launch for, or nothing where it is one: a directory under the
 // games' root, as the application will name it without the first run's preferences, whose saved settings,
 // where it has any, are one bounded file that reads as a map. A game without settings is a new game, which
@@ -738,6 +750,14 @@ std::optional<std::string> Playback(
   if (!seen.ok())
     return std::string(launch.calibration_only ? "a stitched playback" : "a Program launch") +
         " whose settings do not resolve: " + std::string(seen.status().message());
+  // The stitching benchmark plays a saved calibration and makes none: the application's configurator ends
+  // it for a game whose calibration is not complete, once the game is claimed and before it writes
+  // (Configurator::prepare_stitching_benchmark). Where the start-up sees the launch calibrate, the line is
+  // refused here first, by the game's name; the configurator's refusal stands behind this one for what the
+  // start-up does not see.
+  if (seen->Calibrates() && AsksForTheStitchingBenchmark(argc, argv))
+    return "the stitching benchmark of a game that would be calibrated first: " + launch.game + " (" + seen->why +
+        "): the benchmark plays a saved calibration";
   if (const auto later = hm::application::amd::CalibrationOfALaterPart(
           *resolved, line, *seen, renders || archives, std::getenv("HSTREAM_JOB_MANIFEST") != nullptr))
     return *later;
