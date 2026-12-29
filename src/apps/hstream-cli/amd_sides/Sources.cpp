@@ -198,9 +198,11 @@ uint64_t PlaybackStart(const HmStitcherConfig& stitcher) {
   for (const auto& property : stitcher.private_properties) {
     if (property.name != "calibration-playback-start-ns")
       continue;
+    // The number is all of the value, or the value is nought: the reader stops at what is no digit, and an
+    // empty value reads as nought itself.
     char* end = nullptr;
     const guint64 value = g_ascii_strtoull(property.value.c_str(), &end, 10);
-    start = end && end != property.value.c_str() && !*end ? value : 0;
+    start = *end ? 0 : value;
   }
   return start;
 }
