@@ -365,9 +365,10 @@ The import's last line says which it was, and the list records it:
 `(launch-arguments)`, `(sidecar)` or `(person)`. Where none of the four states
 a start the import is refused and says that no start is assumed. A start given
 with `--archive-start` that is not the recorded one is refused with both, and
-one that agrees changes nothing. The archive need not be in the game directory
-any more: the list then names it and its start, and the import says that it is
-not there.
+one that agrees changes nothing. A start is a game time within 24 hours: what
+a source states past that is not used, and the import says so. The archive
+need not be in the game directory any more: the list then names it and its
+start, and the import says that it is not there.
 
 #### What an interval is
 

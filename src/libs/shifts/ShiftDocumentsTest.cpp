@@ -1149,6 +1149,9 @@ void Rules() {
        "\"bounds\" : \"clip\", \"clock\" : {\"frame_rate\": [60000, 1001.5]}",
        "clock.frame_rate[1] must be a whole number"},
       {"\"bounds\" : \"clip\"",
+       "\"bounds\" : \"clip\", \"clock\" : {\"frame_rate\": [60000.5, 1001]}",
+       "clock.frame_rate[0] must be a whole number"},
+      {"\"bounds\" : \"clip\"",
        "\"bounds\" : \"clip\", \"clock\" : {\"input_start_times\": 5}",
        "clock.input_start_times must be an object"},
       {"\"bounds\" : \"clip\"",
@@ -1180,6 +1183,12 @@ void Rules() {
        "\"bounds\" : \"clip\", \"teams\" : {\"away\": {\"sweater_rgb\": [1, 2]}}",
        "teams.away.sweater_rgb must be three numbers: red, green, blue"},
       {"\"bounds\" : \"clip\"",
+       "\"bounds\" : \"clip\", \"teams\" : {\"away\": {\"sweater_rgb\": [1, 2, 3, 4]}}",
+       "teams.away.sweater_rgb holds more than 3 entries"},
+      {"\"bounds\" : \"clip\"",
+       "\"bounds\" : \"clip\", \"teams\" : {\"away\": {\"sweater_rgb\": [1, \"2\", 3]}}",
+       "teams.away.sweater_rgb[1] must be a whole number"},
+      {"\"bounds\" : \"clip\"",
        "\"bounds\" : \"clip\", \"teams\" : {\"away\": {\"discovered\": [{}]}}",
        "teams.away.discovered[0].number is missing"},
       {"\"bounds\" : \"clip\"",
@@ -1194,6 +1203,12 @@ void Rules() {
       {"\"bounds\" : \"clip\"",
        "\"bounds\" : \"clip\", \"play_source\" : \"x\", \"play\" : [[1, \"2\"]]",
        "play[0][1] must be a whole number"},
+      {"\"bounds\" : \"clip\"",
+       "\"bounds\" : \"clip\", \"play_source\" : \"x\", \"play\" : [[1, 2], [\"3\", 4]]",
+       "play[1][0] must be a whole number"},
+      {"\"bounds\" : \"clip\"",
+       "\"bounds\" : \"clip\", \"teams\" : {\"home\": {\"sweater_rgb\": [1, 2]}}",
+       "teams.home.sweater_rgb must be three numbers: red, green, blue"},
       {"\"bounds\" : \"clip\"",
        "\"bounds\" : \"clip\", \"play_source\" : \"x\", \"periods\" : [{\"number\": 1}]",
        "periods[0].start_ms is missing"},
@@ -1242,6 +1257,22 @@ void Rules() {
       changed("\"bounds\" : \"clip\"", "\"bounds\" : \"clip\", \"unnamed\" : [" + repeated("{}", 4097) + "]") ==
           "INVALID_ARGUMENT: unnamed holds more than 4096 entries",
       "More unnamed rows than a list may hold");
+  expect(
+      changed("\"players\" : [", "\"players\" : [" + repeated("{}", 129) + ", ") ==
+          "INVALID_ARGUMENT: players holds more than 128 entries",
+      "More players than two sides may have");
+  expect(
+      changed("\"shifts\" : [", "\"shifts\" : [" + repeated("{}", 257) + ", ") ==
+          "INVALID_ARGUMENT: players[0].shifts holds more than 256 entries",
+      "More shifts than a player may have");
+  expect(
+      changed("\"bounds\" : \"clip\"", "\"bounds\" : \"clip\", \"periods\" : [" + repeated("{}", 17) + "]") ==
+          "INVALID_ARGUMENT: periods holds more than 16 entries",
+      "More periods than a list may hold");
+  expect(
+      changed("\"bounds\" : \"clip\"", "\"bounds\" : \"clip\", \"off_roster\" : [" + repeated("{}", 257) + "]") ==
+          "INVALID_ARGUMENT: off_roster holds more than 256 entries",
+      "More numbers on no roster than a list may hold");
 
   // Lengths: what spans cover is counted once, and what they share with play is in play.
   expect(CoveredMilliseconds({}) == 0 && CoveredMilliseconds({{10, 30}}) == 20, "One span covers its length");
@@ -1260,6 +1291,777 @@ void Rules() {
   expect(
       PlayedMilliseconds({{50, 250}, {60, 90}, {240, 400}}, play) == 150, "Play that two spans cover is counted once");
   expect(PlayedMilliseconds({{0, 300}}, play) == 200 && PlayedMilliseconds({}, play) == 0, "All the play there is");
+  expect(
+      PlayedMilliseconds({{10, 20}}, {{200, 300}}) == 0 && PlayedMilliseconds({{250, 260}}, {{0, 100}}) == 0 &&
+          PlayedMilliseconds({{10, 20}, {400, 500}}, {{200, 300}, {600, 700}}) == 0,
+      "A span that ends before the play begins, or begins after it ends, is not in play");
+  expect(
+      PlayedMilliseconds({{10, 250}}, {{200, 300}, {900, 1000}}) == 50,
+      "Play far from a span takes nothing from what the span has of other play");
+}
+
+// Each member by itself: the whole list is written as one text that is held byte for byte, what a list leaves
+// out is neither written nor read as anything, and a side's report is written for the side that has one.
+void Members() {
+  const std::string whole =
+      "{\n"
+      "  \"schema\" : \"hstream-shifts-v1\",\n"
+      "  \"created_utc\" : \"2026-12-29T03:12:45Z\",\n"
+      "  \"game_id\" : \"game-a\",\n"
+      "  \"bounds\" : \"stay\",\n"
+      "  \"clock\" : {\n"
+      "    \"origin_ns\" : 300000000000,\n"
+      "    \"origin_source\" : \"launch.start-time-ns\",\n"
+      "    \"frame_rate\" : [\n"
+      "      60000,\n"
+      "      1001\n"
+      "    ],\n"
+      "    \"left_offset_ns\" : 0,\n"
+      "    \"right_offset_ns\" : 12345678,\n"
+      "    \"input_start_times\" : {\n"
+      "      \"CH010002.MP4\" : 102\n"
+      "    },\n"
+      "    \"first_chapters\" : [\n"
+      "      \"CH010001.MP4\",\n"
+      "      \"CH010002.MP4\"\n"
+      "    ]\n"
+      "  },\n"
+      "  \"source\" : {\n"
+      "    \"kind\" : \"detected\",\n"
+      "    \"database\" : \"game-a_telemetry-3.db\",\n"
+      "    \"run_id\" : \"0f1e2d3c-0000-4000-8000-000000000000\",\n"
+      "    \"started_utc\" : \"2026-12-01T01:25:00Z\",\n"
+      "    \"sample_count\" : 300000,\n"
+      "    \"archive\" : {\n"
+      "      \"name\" : \"game-a-program_4k_output-with-audio-3.mp4\",\n"
+      "      \"route\" : \"program_4k\",\n"
+      "      \"pairing\" : \"name\",\n"
+      "      \"frames\" : 299998,\n"
+      "      \"size\" : 16000000000,\n"
+      "      \"start_time_ms\" : 300000,\n"
+      "      \"width\" : 3840,\n"
+      "      \"height\" : 2160\n"
+      "    },\n"
+      "    \"evidence\" : {\n"
+      "      \"name\" : \"shifts-3.evidence\",\n"
+      "      \"sha256\" : \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\n"
+      "      \"looks\" : 150000\n"
+      "    },\n"
+      "    \"generator\" : {\n"
+      "      \"revision\" : \"made-up revision\",\n"
+      "      \"scanner\" : 1,\n"
+      "      \"solver\" : \"final-1.0\",\n"
+      "      \"play_model\" : \"play-v1\",\n"
+      "      \"parameters_sha256\" : \"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\n"
+      "      \"roster_sha256\" : \"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\"\n"
+      "    }\n"
+      "  },\n"
+      "  \"teams\" : {\n"
+      "    \"home\" : {\n"
+      "      \"decided_by\" : \"reads\",\n"
+      "      \"matched_numbers\" : 11,\n"
+      "      \"sweater_rgb\" : [\n"
+      "        200,\n"
+      "        160,\n"
+      "        40\n"
+      "      ],\n"
+      "      \"discovered\" : [\n"
+      "        {\n"
+      "          \"number\" : \"21\",\n"
+      "          \"looks\" : 37,\n"
+      "          \"segments\" : 9,\n"
+      "          \"explained\" : 0.12\n"
+      "        }\n"
+      "      ],\n"
+      "      \"replaced\" : [\n"
+      "        \"75\"\n"
+      "      ],\n"
+      "      \"never_read\" : [\n"
+      "        \"99\",\n"
+      "        \"u1\"\n"
+      "      ]\n"
+      "    },\n"
+      "    \"away\" : {\n"
+      "      \"decided_by\" : \"reads\"\n"
+      "    }\n"
+      "  },\n"
+      "  \"play_source\" : \"telemetry\",\n"
+      "  \"periods\" : [\n"
+      "    {\n"
+      "      \"number\" : 1,\n"
+      "      \"start_ms\" : 371000,\n"
+      "      \"end_ms\" : 1334000\n"
+      "    },\n"
+      "    {\n"
+      "      \"number\" : 2,\n"
+      "      \"start_ms\" : 1400000,\n"
+      "      \"end_ms\" : 2400000\n"
+      "    }\n"
+      "  ],\n"
+      "  \"play\" : [\n"
+      "    [\n"
+      "      371000,\n"
+      "      402500\n"
+      "    ],\n"
+      "    [\n"
+      "      431000,\n"
+      "      470250\n"
+      "    ]\n"
+      "  ],\n"
+      "  \"players\" : [\n"
+      "    {\n"
+      "      \"side\" : \"home\",\n"
+      "      \"number\" : \"17\",\n"
+      "      \"role\" : \"skater\",\n"
+      "      \"shifts\" : [\n"
+      "        {\n"
+      "          \"start_ms\" : 812500,\n"
+      "          \"end_ms\" : 871000,\n"
+      "          \"confidence\" : 0.93000000000000005,\n"
+      "          \"inferred\" : false,\n"
+      "          \"reads\" : 7,\n"
+      "          \"votes\" : 2.7999999999999998,\n"
+      "          \"posterior\" : 0.91000000000000003,\n"
+      "          \"best_look\" : {\n"
+      "            \"time_ms\" : 823417,\n"
+      "            \"sample_id\" : 31375,\n"
+      "            \"box\" : [\n"
+      "              6120,\n"
+      "              2210,\n"
+      "              188,\n"
+      "              412\n"
+      "            ],\n"
+      "            \"archive_box\" : [\n"
+      "              1582,\n"
+      "              801,\n"
+      "              97,\n"
+      "              212\n"
+      "            ],\n"
+      "            \"text\" : \"17\",\n"
+      "            \"confidence\" : 0.98999999999999999\n"
+      "          }\n"
+      "        },\n"
+      "        {\n"
+      "          \"start_ms\" : 1102000,\n"
+      "          \"end_ms\" : 1160500,\n"
+      "          \"confidence\" : 0.40999999999999998,\n"
+      "          \"inferred\" : true,\n"
+      "          \"reads\" : 0\n"
+      "        }\n"
+      "      ],\n"
+      "      \"candidates\" : [\n"
+      "        {\n"
+      "          \"start_ms\" : 900000,\n"
+      "          \"end_ms\" : 912000,\n"
+      "          \"decoder\" : \"presence\",\n"
+      "          \"confidence\" : 0.34899999999999998,\n"
+      "          \"reads\" : 0,\n"
+      "          \"posterior\" : 0.77500000000000002\n"
+      "        }\n"
+      "      ]\n"
+      "    },\n"
+      "    {\n"
+      "      \"side\" : \"home\",\n"
+      "      \"number\" : \"31\",\n"
+      "      \"role\" : \"goalie\",\n"
+      "      \"shifts\" : []\n"
+      "    },\n"
+      "    {\n"
+      "      \"side\" : \"away\",\n"
+      "      \"number\" : \"07\",\n"
+      "      \"shifts\" : [\n"
+      "        {\n"
+      "          \"start_ms\" : 5000,\n"
+      "          \"end_ms\" : 65000,\n"
+      "          \"confidence\" : 1.0,\n"
+      "          \"inferred\" : false\n"
+      "        }\n"
+      "      ]\n"
+      "    }\n"
+      "  ],\n"
+      "  \"unnamed\" : [\n"
+      "    {\n"
+      "      \"side\" : \"home\",\n"
+      "      \"start_ms\" : 1500000,\n"
+      "      \"end_ms\" : 1560000,\n"
+      "      \"slots\" : 1\n"
+      "    },\n"
+      "    {\n"
+      "      \"number\" : \"11\",\n"
+      "      \"start_ms\" : 1700000,\n"
+      "      \"end_ms\" : 1760000,\n"
+      "      \"reads\" : 6\n"
+      "    }\n"
+      "  ],\n"
+      "  \"off_roster\" : [\n"
+      "    {\n"
+      "      \"number\" : \"23\",\n"
+      "      \"side\" : \"away\",\n"
+      "      \"reads\" : 41\n"
+      "    },\n"
+      "    {\n"
+      "      \"number\" : \"4\",\n"
+      "      \"reads\" : 12\n"
+      "    }\n"
+      "  ],\n"
+      "  \"warnings\" : [\n"
+      "    \"key frames once a second: fewer looks than the reader was measured with\"\n"
+      "  ]\n"
+      "}\n";
+  expect(Printed(Whole()) == whole, "The whole list must be written so:\n" + Printed(Whole()));
+  const auto read = ParseShiftList(whole);
+  expect(read.ok(), "The whole list's text must be read: " + Said(read.status()));
+  if (read.ok())
+    expect(
+        read->source.started_utc == "2026-12-01T01:25:00Z" && read->source.evidence->sha256 == std::string(64, 'a') &&
+            read->source.generator->revision == "made-up revision" && read->source.generator->play_model == "play-v1" &&
+            read->source.generator->parameters_sha256 == std::string(64, 'b') &&
+            read->warnings[0] == "key frames once a second: fewer looks than the reader was measured with" &&
+            read->off_roster[0].number == "23" && read->off_roster[1].number == "4" &&
+            read->off_roster[1].reads == 12 && read->unnamed[0].start_ms == 1500000 &&
+            read->unnamed[0].end_ms == 1560000 && read->unnamed[1].start_ms == 1700000 &&
+            read->periods[0].number == 1 && read->periods[0].start_ms == 371000 && read->periods[0].end_ms == 1334000 &&
+            read->periods[1].end_ms == 2400000 && (*read->play)[0].start_ms == 371000 &&
+            (*read->play)[0].end_ms == 402500 && (*read->play)[1].start_ms == 431000 &&
+            read->players[0].shifts[1].start_ms == 1102000 && read->players[0].shifts[1].end_ms == 1160500 &&
+            read->players[0].shifts[1].confidence == 0.41 && read->players[0].candidates[0].start_ms == 900000 &&
+            read->players[0].candidates[0].end_ms == 912000 && read->players[1].side == "home" &&
+            read->players[1].number == "31" && read->players[2].side == "away" &&
+            read->players[2].shifts[0].start_ms == 5000 && read->players[2].shifts[0].end_ms == 65000 &&
+            read->away->decided_by == "reads",
+        "The members the round trip does not name must be read too");
+
+  // A list without its optional members: none is written, and none is read as anything.
+  ShiftList lean = Whole();
+  lean.clock.frame_rate.reset();
+  lean.clock.left_offset_ns.reset();
+  lean.clock.right_offset_ns.reset();
+  lean.clock.input_start_times = json::Node();
+  lean.clock.first_chapters.clear();
+  lean.source.started_utc.clear();
+  lean.source.archive->route.clear();
+  lean.source.archive->pairing.clear();
+  lean.source.archive->frames.reset();
+  lean.source.archive->size.reset();
+  lean.source.archive->start_time_ms.reset();
+  lean.source.archive->width.reset();
+  lean.source.archive->height.reset();
+  lean.source.generator->scanner.reset();
+  lean.source.generator->parameters_sha256.clear();
+  lean.source.generator->roster_sha256.clear();
+  lean.home->decided_by.clear();
+  lean.home->matched_numbers.reset();
+  lean.home->sweater_rgb.reset();
+  lean.home->discovered = {DiscoveredNumber{"21"}};
+  lean.home->replaced.clear();
+  lean.home->never_read.clear();
+  lean.away.reset();
+  lean.players[0].role.clear();
+  lean.players[0].shifts[0].reads.reset();
+  lean.players[0].shifts[0].votes.reset();
+  lean.players[0].shifts[0].posterior.reset();
+  lean.players[0].shifts[0].best_look.reset();
+  lean.players[0].candidates[0].reads.reset();
+  lean.players[0].candidates[0].posterior.reset();
+  lean.unnamed[1].reads.reset();
+  lean.off_roster[0].side.clear();
+  const std::string lean_text = Printed(lean);
+  for (const char* member :
+       {"frame_rate",    "left_offset_ns", "right_offset_ns", "input_start_times", "first_chapters",
+        "started_utc",   "\"route\"",      "pairing",         "\"frames\"",        "\"size\"",
+        "start_time_ms", "width",          "height",          "scanner",           "parameters_sha256",
+        "roster_sha256", "decided_by",     "matched_numbers", "sweater_rgb",       "segments",
+        "explained",     "replaced",       "never_read",      "\"away\" : {",      "\"role\" : \"skater\"",
+        "votes",         "best_look",      "posterior"})
+    expect(
+        lean_text.find(member) == std::string::npos,
+        std::string("A member a list leaves out is not written: ") + member);
+  const auto lean_read = ParseShiftList(lean_text);
+  expect(lean_read.ok() && Printed(*lean_read) == lean_text, "A lean list must read back: " + Said(lean_read.status()));
+  if (lean_read.ok()) {
+    const ShiftList& l = *lean_read;
+    expect(
+        !l.clock.frame_rate && !l.clock.left_offset_ns && !l.clock.right_offset_ns && !l.clock.input_start_times &&
+            l.clock.first_chapters.empty() && l.clock.origin_ns == 300000000000,
+        "A clock's members that are left out are read as left out");
+    expect(
+        l.source.started_utc.empty() && l.source.format.empty() && l.source.sha256.empty() &&
+            l.source.archive->route.empty() && l.source.archive->pairing.empty() && !l.source.archive->frames &&
+            !l.source.archive->size && !l.source.archive->start_time_ms && !l.source.archive->width &&
+            !l.source.archive->height && !l.source.generator->scanner &&
+            l.source.generator->parameters_sha256.empty() && l.source.generator->roster_sha256.empty(),
+        "A source's members that are left out are read as left out");
+    expect(
+        l.home && !l.away && l.home->decided_by.empty() && !l.home->matched_numbers && !l.home->sweater_rgb &&
+            l.home->discovered.size() == 1 && !l.home->discovered[0].looks && !l.home->discovered[0].segments &&
+            !l.home->discovered[0].explained && l.home->replaced.empty() && l.home->never_read.empty(),
+        "A report's members that are left out are read as left out");
+    expect(
+        l.players[0].role.empty() && !l.players[0].shifts[0].reads && !l.players[0].shifts[0].votes &&
+            !l.players[0].shifts[0].posterior && !l.players[0].shifts[0].best_look &&
+            !l.players[0].candidates[0].reads && !l.players[0].candidates[0].posterior && !l.unnamed[1].reads &&
+            l.unnamed[1].side.empty() && !l.unnamed[1].empty_places && l.unnamed[0].number.empty() &&
+            l.off_roster[0].side.empty(),
+        "A player's and a row's members that are left out are read as left out");
+  }
+  // An imported list names no run, and reads back as naming none.
+  const auto small = ParseShiftList(Printed(Small()));
+  expect(
+      small.ok() && small->source.database.empty() && small->source.run_id.empty() &&
+          small->source.started_utc.empty() && !small->source.sample_count && !small->source.archive &&
+          !small->source.evidence && !small->source.generator && small->play_source.empty() && small->periods.empty() &&
+          small->players[0].role.empty() && small->players[0].candidates.empty() && small->unnamed.empty() &&
+          small->off_roster.empty() && small->warnings.empty() && !small->clock.origin_ns &&
+          small->clock.origin_source.empty(),
+      "The smallest list reads back with nothing made up");
+  // A clock that states a frame rate and no origin.
+  ShiftList rated = Small();
+  rated.clock.frame_rate = std::pair<int64_t, int64_t>{60000, 1001};
+  const auto rated_read = ParseShiftList(Printed(rated));
+  expect(
+      rated_read.ok() && rated_read->clock.origin_source.empty() && !rated_read->clock.origin_ns &&
+          rated_read->clock.frame_rate == std::pair<int64_t, int64_t>{60000, 1001},
+      "A clock without an origin reads back without one: " + Said(rated_read.status()));
+
+  // A report is written for the side that has one, and for no other.
+  for (const bool home : {true, false}) {
+    ShiftList one = Whole();
+    (home ? one.away : one.home).reset();
+    const std::string text = Printed(one);
+    expect(
+        (text.find("\"home\" : {") != std::string::npos) == home &&
+            (text.find("\"away\" : {") != std::string::npos) == !home &&
+            text.find("\"teams\" : {") != std::string::npos,
+        "One side's report is written under its side");
+    const auto back = ParseShiftList(text);
+    expect(
+        back.ok() && back->home.has_value() == home && back->away.has_value() == !home,
+        "One side's report is read as that side's");
+  }
+  ShiftList neither = Whole();
+  neither.home.reset();
+  neither.away.reset();
+  expect(Printed(neither).find("\"teams\"") == std::string::npos, "A list without a report writes no teams");
+
+  // Sixty-five players of the home side are one too many, as of the away side.
+  ShiftList crowd = Small();
+  crowd.players.clear();
+  for (int i = 0; i < 64; ++i)
+    crowd.players.push_back(Player{"home", std::to_string(i)});
+  crowd.players[0].shifts = {Shift{5000, 65000}};
+  expect(ValidateShiftList(crowd).ok(), "Sixty-four players of the home side: " + Said(ValidateShiftList(crowd)));
+  crowd.players.push_back(Player{"home", "u1"});
+  expect(
+      Said(ValidateShiftList(crowd)) == "INVALID_ARGUMENT: players holds more than 64 players of one side",
+      "Sixty-five players of the home side: " + Said(ValidateShiftList(crowd)));
+  // A game id is counted in bytes: 128 characters of two bytes each are one byte too many.
+  ShiftList named = Small();
+  named.game_id.clear();
+  for (int i = 0; i < 127; ++i)
+    named.game_id += "\xc3\xa9";
+  named.game_id += "g";
+  expect(ValidateShiftList(named).ok(), "A game id of 255 bytes in 128 characters");
+  named.game_id += "g";
+  expect(
+      Said(ValidateShiftList(named)) == "INVALID_ARGUMENT: game_id must be the game's id: a line of at most 255 bytes",
+      "A game id of 256 bytes in 129 characters");
+  for (const std::string bad : {"ua", "u:", "u/", "u ", "/1", "1/", ":1", "1:"})
+    expect(!IsPlayerNumber(bad), "No player's number: [" + bad + "]");
+}
+
+// The edge of each rule from both sides: what stands at it is kept, written and read back the same, and what
+// stands one past it is refused by the member's name.
+void Edges() {
+  const int64_t count = int64_t{1} << 40;
+  const int64_t day_ns = int64_t{86400000} * 1000000;
+  const std::string e_acute = "\xc3\xa9"; // one character in two bytes
+  const auto times = [](const std::string& text, size_t count) {
+    std::string all;
+    for (size_t i = 0; i < count; ++i)
+      all += text;
+    return all;
+  };
+  const std::string hash = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+  struct Kept {
+    std::string what;
+    std::function<void(ShiftList&)> change;
+  };
+  const std::vector<Kept> kept = {
+      {"a game id of 255 bytes", [](ShiftList& l) { l.game_id = std::string(255, 'g'); }},
+      {"the other bounds", [](ShiftList& l) { l.bounds = "clip"; }},
+      {"an origin of zero", [](ShiftList& l) { l.clock.origin_ns = 0; }},
+      {"an origin a day in", [&](ShiftList& l) { l.clock.origin_ns = day_ns; }},
+      {"an origin source of 64 bytes", [](ShiftList& l) { l.clock.origin_source = std::string(64, 'a'); }},
+      {"an origin source of every kind of character", [](ShiftList& l) { l.clock.origin_source = "az09._-z"; }},
+      {"a frame rate of one over one", [](ShiftList& l) { l.clock.frame_rate = std::pair<int64_t, int64_t>{1, 1}; }},
+      {"the largest frame rate",
+       [](ShiftList& l) { l.clock.frame_rate = std::pair<int64_t, int64_t>{1000000, 1000000}; }},
+      {"offsets at their ends",
+       [&](ShiftList& l) {
+         l.clock.left_offset_ns = day_ns;
+         l.clock.right_offset_ns = 0;
+       }},
+      {"a start written as a time's text of 64 bytes",
+       [](ShiftList& l) { l.clock.input_start_times.Set("CH010001.MP4", json::Node::Text(std::string(64, '0'))); }},
+      {"a start written as a real number",
+       [](ShiftList& l) { l.clock.input_start_times.Set("CH010001.MP4", json::Node::Real(1.5)); }},
+      {"64 starts",
+       [](ShiftList& l) {
+         for (int i = 0; i < 63; ++i)
+           l.clock.input_start_times.Set("CH" + std::to_string(i) + ".MP4", json::Node::Text("00:01:42"));
+       }},
+      {"eight first chapters", [](ShiftList& l) { l.clock.first_chapters.assign(8, "CH010001.MP4"); }},
+      {"file names at their edges",
+       [](ShiftList& l) { l.clock.first_chapters = {"x", "...", ".hidden", std::string(255, 'f'), "a b~", "\x20"}; }},
+      {"a run's identifier of every kind of character", [](ShiftList& l) { l.source.run_id = "AZaz09._-"; }},
+      {"a run's identifier of 64 bytes", [](ShiftList& l) { l.source.run_id = std::string(64, 'Z'); }},
+      {"a run that states no start", [](ShiftList& l) { l.source.started_utc = ""; }},
+      {"a run's start of 32 characters", [](ShiftList& l) { l.source.started_utc = std::string(32, '2'); }},
+      {"a run without a sample", [](ShiftList& l) { l.source.sample_count = 0; }},
+      {"the largest count of samples", [&](ShiftList& l) { l.source.sample_count = count; }},
+      {"an archive whose name spells no route", [](ShiftList& l) { l.source.archive->route = ""; }},
+      {"a route of 32 bytes", [](ShiftList& l) { l.source.archive->route = std::string(32, 'r'); }},
+      {"an archive tied by a receipt", [](ShiftList& l) { l.source.archive->pairing = "receipt"; }},
+      {"an archive a person asserted", [](ShiftList& l) { l.source.archive->pairing = "asserted"; }},
+      {"an archive that is tied to no run", [](ShiftList& l) { l.source.archive->pairing = ""; }},
+      {"an archive at its smallest",
+       [](ShiftList& l) {
+         l.source.archive->frames = 0;
+         l.source.archive->size = 0;
+         l.source.archive->start_time_ms = 0;
+         l.source.archive->width = 1;
+         l.source.archive->height = 1;
+       }},
+      {"an archive at its largest",
+       [&](ShiftList& l) {
+         l.source.archive->frames = count;
+         l.source.archive->size = int64_t{1} << 53;
+         l.source.archive->start_time_ms = 86400000;
+         l.source.archive->width = 65536;
+         l.source.archive->height = 65536;
+       }},
+      {"evidence without a look", [](ShiftList& l) { l.source.evidence->looks = 0; }},
+      {"evidence of the most looks", [&](ShiftList& l) { l.source.evidence->looks = count; }},
+      {"a hash of every hexadecimal digit", [&](ShiftList& l) { l.source.evidence->sha256 = hash; }},
+      {"a revision of 128 characters in 256 bytes",
+       [&](ShiftList& l) { l.source.generator->revision = times(e_acute, 128); }},
+      {"a generator without its optional members",
+       [](ShiftList& l) {
+         l.source.generator->scanner.reset();
+         l.source.generator->parameters_sha256 = "";
+         l.source.generator->roster_sha256 = "";
+       }},
+      {"the first scanner", [](ShiftList& l) { l.source.generator->scanner = 0; }},
+      {"a side told apart in 256 characters", [&](ShiftList& l) { l.home->decided_by = times(e_acute, 256); }},
+      {"a side that does not say how it was told apart", [](ShiftList& l) { l.home->decided_by = ""; }},
+      {"no number matched", [](ShiftList& l) { l.home->matched_numbers = 0; }},
+      {"128 numbers matched", [](ShiftList& l) { l.home->matched_numbers = 128; }},
+      {"a black sweater", [](ShiftList& l) { l.home->sweater_rgb = std::array<int64_t, 3>{0, 0, 0}; }},
+      {"a white sweater", [](ShiftList& l) { l.home->sweater_rgb = std::array<int64_t, 3>{255, 255, 255}; }},
+      {"128 discovered numbers", [](ShiftList& l) { l.home->discovered.assign(128, DiscoveredNumber{"u9"}); }},
+      {"a discovered number at its edges",
+       [&](ShiftList& l) {
+         l.home->discovered = {DiscoveredNumber{"0", 0, 0, 0.0}, DiscoveredNumber{"99", count, count, 1.0}};
+       }},
+      {"128 numbers replaced and never read",
+       [](ShiftList& l) {
+         l.home->replaced.assign(128, "7");
+         l.home->never_read.assign(128, "u1");
+       }},
+      {"a play source of 32 bytes", [](ShiftList& l) { l.play_source = std::string(32, 'p'); }},
+      {"the first and the last period number",
+       [](ShiftList& l) {
+         l.periods[0].number = 1;
+         l.periods[1].number = 99;
+       }},
+      {"a period that begins where the one before ends", [](ShiftList& l) { l.periods[1].start_ms = 1334000; }},
+      {"play that begins where the stretch before ends", [](ShiftList& l) { (*l.play)[1].start_ms = 402500; }},
+      {"play from the first millisecond to the last of a day",
+       [](ShiftList& l) {
+         (*l.play)[0].start_ms = 0;
+         (*l.play)[1].end_ms = 86400000;
+       }},
+      {"periods over a whole day",
+       [](ShiftList& l) {
+         l.periods[0].start_ms = 0;
+         l.periods[1].end_ms = 86400000;
+       }},
+      {"a player without a role", [](ShiftList& l) { l.players[0].role = ""; }},
+      {"a shift from the first millisecond", [](ShiftList& l) { l.players[2].shifts[0].start_ms = 0; }},
+      {"a shift to the last millisecond of a day", [](ShiftList& l) { l.players[2].shifts[0].end_ms = 86400000; }},
+      {"a shift of one millisecond",
+       [](ShiftList& l) {
+         l.players[2].shifts[0].start_ms = 86399999;
+         l.players[2].shifts[0].end_ms = 86400000;
+       }},
+      {"two shifts that begin together", [](ShiftList& l) { l.players[0].shifts[1].start_ms = 812500; }},
+      {"a shift nobody is sure of", [](ShiftList& l) { l.players[0].shifts[0].confidence = 0; }},
+      {"a shift that is certain", [](ShiftList& l) { l.players[0].shifts[0].confidence = 1; }},
+      {"a shift's counts at their ends",
+       [&](ShiftList& l) {
+         l.players[0].shifts[0].reads = count;
+         l.players[0].shifts[0].votes = 16;
+         l.players[0].shifts[0].posterior = 1;
+         l.players[0].shifts[1].reads = 0;
+         l.players[0].shifts[1].votes = 0;
+         l.players[0].shifts[1].posterior = 0;
+       }},
+      {"a look at its shift's first millisecond",
+       [](ShiftList& l) { l.players[0].shifts[0].best_look->time_ms = 812500; }},
+      {"a look at its shift's last millisecond",
+       [](ShiftList& l) { l.players[0].shifts[0].best_look->time_ms = 870999; }},
+      {"a look of the first sample", [](ShiftList& l) { l.players[0].shifts[0].best_look->sample_id = 1; }},
+      {"a look of the last sample", [&](ShiftList& l) { l.players[0].shifts[0].best_look->sample_id = count; }},
+      {"boxes at their smallest",
+       [](ShiftList& l) {
+         l.players[0].shifts[0].best_look->box = {-1000000, -1000000, 1, 1};
+         l.players[0].shifts[0].best_look->archive_box = {-1000000, -1000000, 1, 1};
+       }},
+      {"boxes at their largest",
+       [](ShiftList& l) {
+         l.players[0].shifts[0].best_look->box = {1000000, 1000000, 1000000, 1000000};
+         l.players[0].shifts[0].best_look->archive_box = {1000000, 1000000, 1000000, 1000000};
+       }},
+      {"a read of one digit", [](ShiftList& l) { l.players[0].shifts[0].best_look->text = "0"; }},
+      {"a read of two digits", [](ShiftList& l) { l.players[0].shifts[0].best_look->text = "99"; }},
+      {"a look nobody is sure of", [](ShiftList& l) { l.players[0].shifts[0].best_look->confidence = 0; }},
+      {"a look that is certain", [](ShiftList& l) { l.players[0].shifts[0].best_look->confidence = 1; }},
+      {"two candidates that begin together",
+       [](ShiftList& l) { l.players[0].candidates.push_back(Candidate{900000, 905000, "paths", 0.3}); }},
+      {"a decoder's name of 32 bytes", [](ShiftList& l) { l.players[0].candidates[0].decoder = std::string(32, 'd'); }},
+      {"a candidate at its ends",
+       [&](ShiftList& l) {
+         l.players[0].candidates[0] = Candidate{0, 86400000, "a0._-", 0.0, count, 1.0};
+         l.players[0].candidates.push_back(Candidate{0, 1, "b", 1.0, 0, 0.0});
+       }},
+      {"one empty place and nine",
+       [](ShiftList& l) {
+         l.unnamed[0].empty_places = 1;
+         l.unnamed[1].empty_places = 9;
+       }},
+      {"unnamed time at its ends",
+       [&](ShiftList& l) {
+         l.unnamed[0].start_ms = 0;
+         l.unnamed[0].end_ms = 86400000;
+         l.unnamed[0].reads = 0;
+         l.unnamed[1].reads = count;
+       }},
+      {"an unnamed row of the other side", [](ShiftList& l) { l.unnamed[0].side = "away"; }},
+      {"a number on no roster read never and read most",
+       [&](ShiftList& l) {
+         l.off_roster[0].reads = 0;
+         l.off_roster[1].reads = count;
+         l.off_roster[1].side = "home";
+       }},
+      {"a warning of 256 characters in 512 bytes", [&](ShiftList& l) { l.warnings[0] = times(e_acute, 256); }},
+      {"64 warnings", [](ShiftList& l) { l.warnings.assign(64, "w"); }},
+  };
+  for (const Kept& row : kept) {
+    ShiftList list = Whole();
+    row.change(list);
+    const absl::Status status = ValidateShiftList(list);
+    expect(status.ok(), "At a rule's edge and kept: " + row.what + ": " + Said(status));
+    const auto text = PrintShiftList(list);
+    const auto read = text.ok() ? ParseShiftList(*text) : absl::StatusOr<ShiftList>(text.status());
+    expect(
+        read.ok() && Printed(*read) == *text,
+        "At a rule's edge, written and read back the same: " + row.what + ": " + Said(read.status()));
+  }
+
+  const std::string file = "must be a file's name without a path";
+  const std::string identifier = "source.run_id must be the run's identifier";
+  const std::string origin = "clock.origin_source must name where the origin was read";
+  const std::string stamp = "created_utc must be a time written YYYY-MM-DDTHH:MM:SSZ";
+  const std::string starts = "clock.input_start_times must give each start as a number or as a time's text";
+  const std::string look = "players[0].shifts[0].best_look";
+  const std::string digits = look + ".text must be the one or two digits that were read";
+  const std::vector<Broken> past = {
+      {[](ShiftList& l) { l.created_utc = "2026-12-29T03:12:45Zx"; }, stamp},
+      {[](ShiftList& l) { l.created_utc = "x026-12-29T03:12:45Z"; }, stamp},
+      {[](ShiftList& l) { l.created_utc = "2026-12-29T03:12:45z"; }, stamp},
+      {[](ShiftList& l) { l.created_utc = "2026-12-29T03:12:45"; }, stamp},
+      {[](ShiftList& l) { l.created_utc = "2026/12/29T03:12:45Z"; }, stamp},
+      {[](ShiftList& l) { l.created_utc = "2026-12-29T03.12.45Z"; }, stamp},
+      {[](ShiftList& l) { l.created_utc = "2026-12-2:T03:12:45Z"; }, stamp},
+      {[](ShiftList& l) { l.created_utc = "2026-12-2/T03:12:45Z"; }, stamp},
+      {[](ShiftList& l) { l.game_id = "game\x7f"; }, "game_id must be the game's id: a line of at most 255 bytes"},
+      {[](ShiftList& l) { l.game_id = "game\x1f"; }, "game_id must be the game's id: a line of at most 255 bytes"},
+      {[](ShiftList& l) { l.clock.origin_source = "launch{"; }, origin},
+      {[](ShiftList& l) { l.clock.origin_source = "launch`"; }, origin},
+      {[](ShiftList& l) { l.clock.origin_source = "1launch"; }, origin},
+      {[](ShiftList& l) { l.clock.origin_source = "-launch"; }, origin},
+      {[](ShiftList& l) { l.clock.origin_source = ".launch"; }, origin},
+      {[](ShiftList& l) { l.clock.origin_source = "launch/x"; }, origin},
+      {[](ShiftList& l) { l.clock.origin_source = "launch:x"; }, origin},
+      {[](ShiftList& l) { l.clock.origin_source = "launcH"; }, origin},
+      {[](ShiftList& l) { l.clock.origin_ns = int64_t{86400000} * 1000000 + 1; },
+       "clock.origin_ns must be a whole number from 0 to 86400000000000"},
+      {[](ShiftList& l) { l.clock.frame_rate->first = 1000001; },
+       "clock.frame_rate[0] must be a whole number from 1 to 1000000"},
+      {[](ShiftList& l) { l.clock.frame_rate->second = 0; },
+       "clock.frame_rate[1] must be a whole number from 1 to 1000000"},
+      {[](ShiftList& l) { l.clock.left_offset_ns = int64_t{86400000} * 1000000 + 1; },
+       "clock.left_offset_ns must be a whole number from 0 to 86400000000000"},
+      {[](ShiftList& l) { l.clock.right_offset_ns = -1; },
+       "clock.right_offset_ns must be a whole number from 0 to 86400000000000"},
+      {[](ShiftList& l) {
+         l.clock.input_start_times = json::Node::Object();
+         l.clock.input_start_times.Set("a/b.MP4", json::Node::Whole(1));
+       },
+       "clock.input_start_times must name each start by its chapter's file name"},
+      {[](ShiftList& l) {
+         l.clock.input_start_times.Set("CH010001.MP4", json::Node::Real(std::numeric_limits<double>::infinity()));
+       },
+       starts},
+      {[](ShiftList& l) { l.clock.input_start_times.Set("CH010001.MP4", json::Node::Text(std::string(65, '0'))); },
+       starts},
+      {[](ShiftList& l) { l.clock.input_start_times.Set("CH010001.MP4", json::Node::Array()); }, starts},
+      {[](ShiftList& l) { l.clock.first_chapters[0] = "."; }, "clock.first_chapters[0] " + file},
+      {[](ShiftList& l) { l.clock.first_chapters[0] = ".."; }, "clock.first_chapters[0] " + file},
+      {[](ShiftList& l) { l.clock.first_chapters[0] = "CH\x01.MP4"; }, "clock.first_chapters[0] " + file},
+      {[](ShiftList& l) { l.clock.first_chapters[0] = "CH\x1f.MP4"; }, "clock.first_chapters[0] " + file},
+      {[](ShiftList& l) { l.clock.first_chapters[0] = "CH\x7f.MP4"; }, "clock.first_chapters[0] " + file},
+      {[](ShiftList& l) { l.clock.first_chapters[0] = std::string(256, 'f'); }, "clock.first_chapters[0] " + file},
+      {[](ShiftList& l) { l.source.run_id = "run["; }, identifier},
+      {[](ShiftList& l) { l.source.run_id = "run@"; }, identifier},
+      {[](ShiftList& l) { l.source.run_id = "run`"; }, identifier},
+      {[](ShiftList& l) { l.source.run_id = "run{"; }, identifier},
+      {[](ShiftList& l) { l.source.run_id = "run/1"; }, identifier},
+      {[](ShiftList& l) { l.source.run_id = "run:1"; }, identifier},
+      {[](ShiftList& l) { l.source.started_utc = "2026\n"; }, "source.started_utc must be a time's text"},
+      {[](ShiftList& l) { l.source.sample_count = (int64_t{1} << 40) + 1; },
+       "source.sample_count must be a whole number from 0 to 1099511627776"},
+      {[](ShiftList& l) { l.source.archive->route = std::string(33, 'r'); },
+       "source.archive.route must be a route as an archive's name spells it"},
+      {[](ShiftList& l) { l.source.archive->frames = (int64_t{1} << 40) + 1; },
+       "source.archive.frames must be a whole number from 0 to 1099511627776"},
+      {[](ShiftList& l) { l.source.archive->size = (int64_t{1} << 53) + 1; },
+       "source.archive.size must be a whole number from 0 to 9007199254740992"},
+      {[](ShiftList& l) { l.source.archive->start_time_ms = -1; },
+       "source.archive.start_time_ms must be a whole number from 0 to 86400000"},
+      {[](ShiftList& l) { l.source.archive->width = 65537; },
+       "source.archive.width must be a whole number from 1 to 65536"},
+      {[](ShiftList& l) { l.source.archive->height = 0; },
+       "source.archive.height must be a whole number from 1 to 65536"},
+      {[](ShiftList& l) { l.source.evidence->looks = (int64_t{1} << 40) + 1; },
+       "source.evidence.looks must be a whole number from 0 to 1099511627776"},
+      {[](ShiftList& l) { l.source.evidence->sha256 = std::string(65, 'a'); },
+       "source.evidence.sha256 must be a SHA-256 as 64 hexadecimal digits"},
+      {[](ShiftList& l) { l.source.evidence->sha256 = std::string(63, 'a') + "/"; },
+       "source.evidence.sha256 must be a SHA-256 as 64 hexadecimal digits"},
+      {[](ShiftList& l) { l.source.evidence->sha256 = std::string(63, 'a') + ":"; },
+       "source.evidence.sha256 must be a SHA-256 as 64 hexadecimal digits"},
+      {[](ShiftList& l) { l.source.evidence->sha256 = std::string(63, 'a') + "`"; },
+       "source.evidence.sha256 must be a SHA-256 as 64 hexadecimal digits"},
+      {[&](ShiftList& l) { l.source.generator->revision = times(e_acute, 129); },
+       "source.generator.revision must be a line of at most 128 characters"},
+      {[](ShiftList& l) { l.source.generator->scanner = (int64_t{1} << 40) + 1; },
+       "source.generator.scanner must be a whole number from 0 to 1099511627776"},
+      {[&](ShiftList& l) { l.home->decided_by = times(e_acute, 257); },
+       "teams.home.decided_by must be a line of at most 256 characters"},
+      {[](ShiftList& l) { l.home->matched_numbers = -1; },
+       "teams.home.matched_numbers must be a whole number from 0 to 128"},
+      {[](ShiftList& l) { (*l.home->sweater_rgb)[1] = 256; },
+       "teams.home.sweater_rgb[1] must be a whole number from 0 to 255"},
+      {[](ShiftList& l) { (*l.home->sweater_rgb)[1] = -1; },
+       "teams.home.sweater_rgb[1] must be a whole number from 0 to 255"},
+      {[](ShiftList& l) { l.home->discovered[0].looks = (int64_t{1} << 40) + 1; },
+       "teams.home.discovered[0].looks must be a whole number from 0 to 1099511627776"},
+      {[](ShiftList& l) { l.home->discovered[0].segments = (int64_t{1} << 40) + 1; },
+       "teams.home.discovered[0].segments must be a whole number from 0 to 1099511627776"},
+      {[](ShiftList& l) { l.home->discovered[0].explained = -0.5; },
+       "teams.home.discovered[0].explained must be a number from 0 to 1"},
+      {[](ShiftList& l) { l.home->discovered.push_back(DiscoveredNumber{"x"}); },
+       "teams.home.discovered[1].number must be a player's number: one or two digits, or u1 to u9"},
+      {[](ShiftList& l) { l.home->replaced = {"seven"}; },
+       "teams.home.replaced[0] must be a player's number: one or two digits, or u1 to u9"},
+      {[](ShiftList& l) { l.home->never_read = {"7", "seven"}; },
+       "teams.home.never_read[1] must be a player's number: one or two digits, or u1 to u9"},
+      {[](ShiftList& l) { l.play_source = std::string(33, 'p'); },
+       "play_source must name where the play and the periods come from"},
+      {[](ShiftList& l) { l.periods[1].end_ms = 86400001; },
+       "periods[1].end_ms must be a whole number from 0 to 86400000"},
+      {[](ShiftList& l) { l.periods[1].number = 2, l.periods[0].number = 2; },
+       "periods[1].number must be above the period's before it"},
+      {[](ShiftList& l) { (*l.play)[0].end_ms = 86400001; }, "play[0][1] must be a whole number from 0 to 86400000"},
+      {[](ShiftList& l) { (*l.play)[1].start_ms = -1; }, "play[1][0] must be a whole number from 0 to 86400000"},
+      {[](ShiftList& l) { (*l.play)[1].end_ms = 431000; }, "play[1][1] must be after play[1][0]"},
+      {[](ShiftList& l) { l.players[0].shifts[0].start_ms = 86400001; },
+       "players[0].shifts[0].start_ms must be a whole number from 0 to 86400000"},
+      {[](ShiftList& l) { l.players[0].shifts[0].end_ms = -1; },
+       "players[0].shifts[0].end_ms must be a whole number from 0 to 86400000"},
+      {[](ShiftList& l) { l.players[0].shifts[0].reads = (int64_t{1} << 40) + 1; },
+       "players[0].shifts[0].reads must be a whole number from 0 to 1099511627776"},
+      {[](ShiftList& l) { l.players[0].shifts[0].votes = -0.5; },
+       "players[0].shifts[0].votes must be a number from 0 to 16"},
+      {[](ShiftList& l) { l.players[0].shifts[0].posterior = -0.5; },
+       "players[0].shifts[0].posterior must be a number from 0 to 1"},
+      {[&](ShiftList& l) { l.players[0].shifts[0].best_look->sample_id = (int64_t{1} << 40) + 1; },
+       look + ".sample_id must be a whole number from 1 to 1099511627776"},
+      {[&](ShiftList& l) { l.players[0].shifts[0].best_look->box[0] = 1000001; },
+       look + ".box[0] must be a whole number from -1000000 to 1000000"},
+      {[&](ShiftList& l) { l.players[0].shifts[0].best_look->box[1] = -1000001; },
+       look + ".box[1] must be a whole number from -1000000 to 1000000"},
+      {[&](ShiftList& l) { l.players[0].shifts[0].best_look->box[2] = 1000001; },
+       look + ".box[2] must be a whole number from 1 to 1000000"},
+      {[&](ShiftList& l) { l.players[0].shifts[0].best_look->box[3] = 1000001; },
+       look + ".box[3] must be a whole number from 1 to 1000000"},
+      {[&](ShiftList& l) { l.players[0].shifts[0].best_look->box[3] = 0; },
+       look + ".box[3] must be a whole number from 1 to 1000000"},
+      {[&](ShiftList& l) { l.players[0].shifts[0].best_look->archive_box[0] = -1000001; },
+       look + ".archive_box[0] must be a whole number from -1000000 to 1000000"},
+      {[&](ShiftList& l) { l.players[0].shifts[0].best_look->archive_box[1] = 1000001; },
+       look + ".archive_box[1] must be a whole number from -1000000 to 1000000"},
+      {[&](ShiftList& l) { l.players[0].shifts[0].best_look->archive_box[2] = 0; },
+       look + ".archive_box[2] must be a whole number from 1 to 1000000"},
+      {[&](ShiftList& l) { l.players[0].shifts[0].best_look->archive_box[2] = 1000001; },
+       look + ".archive_box[2] must be a whole number from 1 to 1000000"},
+      {[](ShiftList& l) { l.players[0].shifts[0].best_look->text = "1a"; }, digits},
+      {[](ShiftList& l) { l.players[0].shifts[0].best_look->text = "a1"; }, digits},
+      {[](ShiftList& l) { l.players[0].shifts[0].best_look->text = "1/"; }, digits},
+      {[](ShiftList& l) { l.players[0].shifts[0].best_look->text = ":1"; }, digits},
+      {[&](ShiftList& l) { l.players[0].shifts[0].best_look->confidence = -0.5; },
+       look + ".confidence must be a number from 0 to 1"},
+      {[](ShiftList& l) { l.players[0].candidates[0].start_ms = -1; },
+       "players[0].candidates[0].start_ms must be a whole number from 0 to 86400000"},
+      {[](ShiftList& l) { l.players[0].candidates[0].end_ms = 86400001; },
+       "players[0].candidates[0].end_ms must be a whole number from 0 to 86400000"},
+      {[](ShiftList& l) { l.players[0].candidates[0].decoder = std::string(33, 'd'); },
+       "players[0].candidates[0].decoder must name the decoder that showed it"},
+      {[](ShiftList& l) { l.players[0].candidates[0].confidence = -0.5; },
+       "players[0].candidates[0].confidence must be a number from 0 to 1"},
+      {[](ShiftList& l) { l.players[0].candidates[0].reads = (int64_t{1} << 40) + 1; },
+       "players[0].candidates[0].reads must be a whole number from 0 to 1099511627776"},
+      {[](ShiftList& l) { l.players[0].candidates[0].posterior = 1.5; },
+       "players[0].candidates[0].posterior must be a number from 0 to 1"},
+      {[](ShiftList& l) { l.unnamed[0].start_ms = -1; },
+       "unnamed[0].start_ms must be a whole number from 0 to 86400000"},
+      {[](ShiftList& l) { l.unnamed[1].reads = (int64_t{1} << 40) + 1; },
+       "unnamed[1].reads must be a whole number from 0 to 1099511627776"},
+      {[](ShiftList& l) { l.off_roster[1].reads = (int64_t{1} << 40) + 1; },
+       "off_roster[1].reads must be a whole number from 0 to 1099511627776"},
+      {[&](ShiftList& l) { l.warnings[0] = times(e_acute, 257); },
+       "warnings[0] must be a line of at most 256 characters"},
+      {[](ShiftList& l) { l.warnings[0] = "a\x7f"; }, "warnings[0] must be a line of at most 256 characters"},
+      {[](ShiftList& l) { l.warnings[0] = "a\x1f"; }, "warnings[0] must be a line of at most 256 characters"},
+      {[](ShiftList& l) { l.warnings.push_back(""); }, "warnings[1] must be a line of at most 256 characters"},
+  };
+  for (const Broken& row : past) {
+    ShiftList list = Whole();
+    row.change(list);
+    const absl::Status status = ValidateShiftList(list);
+    expect(
+        status.code() == absl::StatusCode::kInvalidArgument && status.message() == row.said,
+        "One past a rule's edge must be named: " + row.said + ", not " + Said(status));
+  }
+  // An imported list's own two members at their edges.
+  ShiftList imported = Small();
+  imported.source.format = std::string(32, 'f');
+  expect(ValidateShiftList(imported).ok(), "A format's name of 32 bytes");
+  imported.source.format = std::string(33, 'f');
+  expect(
+      Said(ValidateShiftList(imported)) == "INVALID_ARGUMENT: source.format must name the format that was imported",
+      "A format's name of 33 bytes");
 }
 } // namespace
 
@@ -1269,6 +2071,8 @@ int main() {
   Json(root);
   Lists(root);
   Rules();
+  Members();
+  Edges();
   fs::remove_all(root);
   return ok ? 0 : 1;
 }

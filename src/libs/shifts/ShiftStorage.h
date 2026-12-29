@@ -120,7 +120,8 @@ struct Origin {
 //   5. the sidecar of an archive with the database's label and number: its `start_time_ms`;
 //   6. the person's word.
 // There is no start of zero for a run that states none. A person's word that differs from what a source
-// states is refused, with both.
+// states is refused, with both. An origin is a game time within a day: what a source states past that is
+// noted and not used, and a person's word past it is refused.
 struct RunOriginRequest {
   std::filesystem::path game; // for the receipts and the sidecars; empty: the database alone is asked
   std::string game_id;

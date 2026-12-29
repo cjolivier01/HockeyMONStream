@@ -11,6 +11,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <string>
 #include <thread>
 #include <vector>
@@ -671,9 +672,59 @@ void Origins(const fs::path& root) {
       "launch: {first-sample-time-ns: 3.0e11, start-time-ns: '0x10'}\n" + argued);
   expect(
       origin(spelled, "game-a_telemetry-3.db") ==
-          "350000000000 launch-arguments | the run's launch.first-sample-time-ns is no whole number of nanoseconds and "
-          "is not used | the run's launch.start-time-ns is no whole number of nanoseconds and is not used",
+          "350000000000 launch-arguments | the run's launch.first-sample-time-ns is no whole number of nanoseconds "
+          "within a day of game time and is not used | the run's launch.start-time-ns is no whole number of nanoseconds "
+          "within a day of game time and is not used",
       "A launch time that is no whole number is passed over: " + origin(spelled, "game-a_telemetry-3.db"));
+  // What a launch states in another shape than a number in digits is passed over the same way, and so is a time
+  // past a day of game time: a start is never past a day, and nothing multiplies what a file states unasked.
+  const std::string not_first =
+      " | the run's launch.first-sample-time-ns is no whole number of nanoseconds within a day of game time and is "
+      "not used";
+  const std::string not_asked =
+      " | the run's launch.start-time-ns is no whole number of nanoseconds within a day of game time and is not used";
+  int shape = 0;
+  for (const std::string& stated : std::vector<std::string>{
+           "''",
+           "[300000000000]",
+           "{ns: 300000000000}",
+           "~",
+           "-1",
+           "+300000000000",
+           "' 300000000000'",
+           "300000000000.0",
+           "86400000000001",
+           "9223372036854775807",
+           "9223372036854775808",
+           "18446744073709551616",
+           "99999999999999999999999999"}) {
+    const fs::path game = root / ("origin-shape-" + std::to_string(shape++));
+    Record(
+        game / "game-a_telemetry-3.db",
+        "run-a",
+        "game-a",
+        300000,
+        "launch: {first-sample-time-ns: " + stated + ", start-time-ns: " + stated + "}\n" + argued);
+    expect(
+        origin(game, "game-a_telemetry-3.db") == "350000000000 launch-arguments" + not_first + not_asked,
+        "A launch time written " + stated + " is passed over: " + origin(game, "game-a_telemetry-3.db"));
+  }
+  const fs::path day = root / "origin-day";
+  Record(day / "game-a_telemetry-3.db", "run-a", "game-a", 300000, "launch: {start-time-ns: 86400000000000}\n");
+  expect(
+      origin(day, "game-a_telemetry-3.db") == "86400000000000 launch.start-time-ns",
+      "A launch at the last nanosecond of a day is an origin: " + origin(day, "game-a_telemetry-3.db"));
+  const fs::path first_only = root / "origin-first-only";
+  Record(
+      first_only / "game-a_telemetry-3.db",
+      "run-a",
+      "game-a",
+      300000,
+      "launch: {first-sample-time-ns: soon, start-time-ns: 300000000000}\n");
+  expect(
+      origin(first_only, "game-a_telemetry-3.db") == "300000000000 launch.start-time-ns" + not_first,
+      "A first sample's time that is none leaves the start that was asked for: " +
+          origin(first_only, "game-a_telemetry-3.db"));
 
   // 3: an older desktop's archive. The argument is matched by its name, and compared with the saved start as
   // a time.
@@ -725,6 +776,14 @@ void Origins(const fs::path& root) {
   expect(
       with_launch("origin-no-time", "playback_start_time: 'later', ", "'--start-time=later'") == none + unused,
       "An argument that is no time is not used");
+  expect(
+      with_launch("origin-past-a-day", "playback_start_time: '24:00:00.001', ", "'--start-time=24:00:00.001'") ==
+          none + "; the run's launch has a --start-time argument past a day of game time: it is not used",
+      "An argument past a day of game time is not used");
+  expect(
+      with_launch("origin-a-day", "playback_start_time: '24:00:00', ", "'--start-time=24:00:00'") ==
+          "86400000000000 launch-arguments",
+      "An argument of a whole day is an origin");
   // The stitch frame time has the same text and is another option; a start typed apart from its option is not read.
   expect(
       with_launch(
@@ -764,6 +823,21 @@ void Origins(const fs::path& root) {
       "Receipts that disagree are not used: " + origin(receipt, "game-a_telemetry-3.db"));
   Write(receipt / "_hockeymon" / "hstream-job-9.yaml", Receipt("complete", 372000, {"game-a_telemetry-3.db"}));
   expect(origin(receipt, "game-a_telemetry-3.db") == "372000000000 receipt", "Receipts that agree are one start");
+  // A receipt whose start is past a day of game time states none, whatever the number: said, and not used.
+  const std::string late =
+      " | a completed receipt names game-a_telemetry-3.db with a start past a day of game time: it is not used";
+  for (const int64_t start : {int64_t{86400001}, int64_t{18446744073709}, std::numeric_limits<int64_t>::max()}) {
+    Write(receipt / "_hockeymon" / "hstream-job-9.yaml", Receipt("complete", start, {"game-a_telemetry-3.db"}));
+    expect(
+        origin(receipt, "game-a_telemetry-3.db") == "372000000000 receipt" + late,
+        "A receipt's start past a day is not used: " + origin(receipt, "game-a_telemetry-3.db"));
+  }
+  fs::remove(receipt / "_hockeymon" / "hstream-job-9.yaml");
+  const fs::path midnight = root / "origin-receipt-day";
+  Write(midnight / "_hockeymon" / "hstream-job-1.yaml", Receipt("complete", 86400000, {"game-a_telemetry-3.db"}));
+  expect(
+      origin(midnight, "game-a_telemetry-3.db") == "86400000000000 receipt",
+      "A receipt's start of a whole day is an origin: " + origin(midnight, "game-a_telemetry-3.db"));
 
   // 5: the sidecar of an archive with the database's label and number.
   const fs::path sidecar = root / "origin-sidecar";
@@ -798,6 +872,31 @@ void Origins(const fs::path& root) {
   expect(
       origin(sidecar, "game-a_telemetry--trial-3.db", 601000000000) == "601000000000 person" + disagree,
       "The person's word is the last source: " + origin(sidecar, "game-a_telemetry--trial-3.db", 601000000000));
+  // A sidecar whose start is past a day of game time states none; the run's other sidecar still does.
+  Write(sidecar / "game-a-stitched_output-with-audio--trial-3.mp4.hstream-archive.json", Sidecar(86400001));
+  expect(
+      origin(sidecar, "game-a_telemetry--trial-3.db") ==
+          "596000000000 sidecar | a sidecar of the run's archives states a start past a day of game time: it is not used",
+      "A sidecar's start past a day is not used: " + origin(sidecar, "game-a_telemetry--trial-3.db"));
+  Write(sidecar / "game-a-stitched_output-with-audio--trial-3.mp4.hstream-archive.json", Sidecar(999999999999999));
+  expect(
+      origin(sidecar, "game-a_telemetry--trial-3.db") ==
+          "596000000000 sidecar | a sidecar of the run's archives states a start past a day of game time: it is not used",
+      "The largest start a sidecar can state is not used: " + origin(sidecar, "game-a_telemetry--trial-3.db"));
+  Write(sidecar / "game-a-stitched_output-with-audio--trial-3.mp4.hstream-archive.json", Sidecar(86400000));
+  expect(
+      origin(sidecar, "game-a_telemetry--trial-3.db").rfind("FAILED_PRECONDITION: ", 0) == 0,
+      "A sidecar's start of a whole day is a start, and here another than the first sidecar's");
+  Write(sidecar / "game-a-stitched_output-with-audio--trial-3.mp4.hstream-archive.json", Sidecar(600000));
+  // The person's word is a time within a day too.
+  for (const int64_t word : {int64_t{-1}, int64_t{86400000000001}, std::numeric_limits<int64_t>::max()})
+    expect(
+        origin(sidecar, "game-a_telemetry--trial-3.db", word) ==
+            "INVALID_ARGUMENT: the start given for the run is no time within a day of game time",
+        "A word past a day is refused: " + origin(sidecar, "game-a_telemetry--trial-3.db", word));
+  expect(
+      origin(sidecar, "game-a_telemetry--trial-3.db", 86400000000000) == "86400000000000 person" + disagree,
+      "A word of a whole day is an origin");
 
   // No start is assumed, zero least of all.
   const fs::path silent = root / "origin-silent";
@@ -977,6 +1076,31 @@ void Archives(const fs::path& root) {
   expect(
       start(noted, archive, 350000).rfind("350000000000 person | the database", 0) == 0,
       "And kept beside the person's word");
+  // A start past a day of game time is none: the sidecar's, and the person's.
+  const fs::path past = root / "start-past";
+  Write(past / (archive + ".hstream-archive.json"), Sidecar(86400001));
+  expect(
+      start(past, archive) ==
+          "FAILED_PRECONDITION: the game time at which " + archive +
+              " begins is not recorded: no completed receipt names it, no database of its run states a start and it has "
+              "no sidecar that does. No start is assumed; the archive's sidecar states a start past a day of game time: "
+              "it is not used",
+      "A sidecar's start past a day is not used: " + start(past, archive));
+  Write(past / (archive + ".hstream-archive.json"), Sidecar(999999999999999));
+  expect(
+      start(past, archive, 5000) ==
+          "5000000000 person | the archive's sidecar states a start past a day of game time: it is not used",
+      "The largest start a sidecar can state is not used: " + start(past, archive, 5000));
+  Write(past / (archive + ".hstream-archive.json"), Sidecar(86400000));
+  expect(start(past, archive) == "86400000000000 sidecar", "A sidecar's start of a whole day is a start");
+  for (const int64_t word : {int64_t{-1}, int64_t{86400001}, std::numeric_limits<int64_t>::max()})
+    expect(
+        start(nothing, archive, word) ==
+                "INVALID_ARGUMENT: the start given for " + archive + " is no time within a day of game time" &&
+            start(bare, archive, word) ==
+                "INVALID_ARGUMENT: the start given for " + archive + " is no time within a day of game time",
+        "A word past a day is refused: " + start(nothing, archive, word));
+  expect(start(nothing, archive, 86400000) == "86400000000000 person", "A word of a whole day is a start");
   // A person's word beside a recorded start: the same, or a refusal with both.
   expect(start(bare, archive, 171000) == "171000000000 sidecar", "A word that agrees leaves the record");
   expect(

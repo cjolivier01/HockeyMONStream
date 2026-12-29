@@ -158,6 +158,10 @@ std::string Milliseconds(int64_t ns) {
   return FormatTime(ns / 1'000'000);
 }
 
+// A start is a game time: what a source states past a day of it is no start, and is never multiplied.
+constexpr int64_t kDayNs = kMaximumTimeMs * 1'000'000;
+constexpr char kPastADay[] = " past a day of game time: it is not used";
+
 // The start that completed receipts of managed runs state for the run that published a file of this name.
 // Destinations in a receipt are absolute paths and the game may have moved since: the file's name is what is
 // matched.
@@ -193,8 +197,10 @@ std::optional<int64_t> ReceiptStartMs(
         names = names || (destination.IsScalar() && fs::path(destination.Scalar()).filename() == file_name);
       }
       const auto start = WholeOf(At(run, {"start_time_ms"}));
-      if (names && start)
+      if (names && start && *start <= kMaximumTimeMs)
         starts.insert(*start);
+      else if (names && start)
+        notes->push_back("a completed receipt names " + file_name + " with a start" + kPastADay);
     } catch (const YAML::Exception&) {
       // A receipt that cannot be read says nothing.
     }
@@ -221,12 +227,14 @@ void ReadLaunch(const YAML::Node& archive, Recorded* recorded, std::vector<std::
     const YAML::Node time = At(archive, {"launch", member});
     if (!time.IsDefined())
       continue;
-    if (const auto ns = WholeOf(time)) {
+    if (const auto ns = WholeOf(time); ns && *ns <= kDayNs) {
       recorded->ns = *ns;
       recorded->source = std::string("launch.") + member;
       return;
     }
-    notes->push_back(std::string("the run's launch.") + member + " is no whole number of nanoseconds and is not used");
+    notes->push_back(
+        std::string("the run's launch.") + member +
+        " is no whole number of nanoseconds within a day of game time and is not used");
   }
   // The argument is matched by its name: the same list holds another option with the same time as its value.
   const YAML::Node arguments = At(archive, {"game-at-launch", "hstream_ui", "job", "arguments"});
@@ -241,13 +249,16 @@ void ReadLaunch(const YAML::Node& archive, Recorded* recorded, std::vector<std::
   // The two as times, in milliseconds; what is no time is below zero and equals nothing.
   const int64_t asked = starts.size() == 1 ? ParseTime(starts[0]).value_or(-1) : -1;
   const int64_t kept = saved.IsScalar() ? SavedTime(saved.Scalar()).value_or(-1) : -1;
-  if (asked >= 0 && asked == kept) {
+  if (asked >= 0 && asked == kept && asked <= kMaximumTimeMs) {
     recorded->ns = asked * 1'000'000;
     recorded->source = "launch-arguments";
     return;
   }
   notes->push_back(
-      "the run's launch has a --start-time argument that is not the playback start saved with it: it is not used");
+      asked >= 0 && asked == kept
+          ? std::string("the run's launch has a --start-time argument") + kPastADay
+          : "the run's launch has a --start-time argument that is not the playback start saved with it: it is not "
+            "used");
 }
 
 absl::StatusOr<Recorded> ReadRun(const RunOriginRequest& request, std::vector<std::string>* notes) {
@@ -615,9 +626,16 @@ absl::StatusOr<Origin> FindRunOrigin(const RunOriginRequest& request) {
   if (origin.source.empty() && !request.game.empty() && run) {
     // Last of what is recorded: Highlights writes a start its operator typed into a sidecar.
     std::set<int64_t> starts;
+    bool past = false;
     for (const auto& archive : recording::DiscoverPublishedArchives(request.game, request.game_id))
-      if (archive.label == run->label && archive.generation == run->run && archive.start_time_ms)
-        starts.insert(*archive.start_time_ms);
+      if (archive.label == run->label && archive.generation == run->run && archive.start_time_ms) {
+        if (*archive.start_time_ms <= kMaximumTimeMs)
+          starts.insert(*archive.start_time_ms);
+        else
+          past = true;
+      }
+    if (past)
+      origin.notes.push_back(std::string("a sidecar of the run's archives states a start") + kPastADay);
     if (starts.size() == 1) {
       origin.ns = *starts.begin() * 1'000'000;
       origin.source = "sidecar";
@@ -627,6 +645,8 @@ absl::StatusOr<Origin> FindRunOrigin(const RunOriginRequest& request) {
           " different starts: none of them is used");
     }
   }
+  if (request.person_ns && (*request.person_ns < 0 || *request.person_ns > kDayNs))
+    return absl::InvalidArgumentError("the start given for the run is no time within a day of game time");
   if (!origin.source.empty()) {
     if (request.person_ns)
       if (const absl::Status agrees = Agrees("the run", *request.person_ns / 1'000'000, origin); !agrees.ok())
@@ -676,13 +696,18 @@ absl::StatusOr<Origin> FindArchiveStart(const ArchiveStartRequest& request) {
   }
   if (origin.source.empty()) {
     const auto sidecar = recording::ReadArchiveSidecar(request.game / request.archive_name);
-    if (sidecar.ok()) {
+    if (sidecar.ok() && sidecar->start_time_ms <= kMaximumTimeMs) {
       origin.ns = sidecar->start_time_ms * 1'000'000;
       origin.source = "sidecar";
+    } else if (sidecar.ok()) {
+      origin.notes.push_back(std::string("the archive's sidecar states a start") + kPastADay);
     } else if (!absl::IsNotFound(sidecar.status())) {
       origin.notes.push_back(std::string(sidecar.status().message()));
     }
   }
+  if (request.person_ms && (*request.person_ms < 0 || *request.person_ms > kMaximumTimeMs))
+    return absl::InvalidArgumentError(
+        "the start given for " + request.archive_name + " is no time within a day of game time");
   if (!origin.source.empty()) {
     if (request.person_ms)
       if (const absl::Status agrees = Agrees(request.archive_name, *request.person_ms, origin); !agrees.ok())
