@@ -24,7 +24,8 @@
 //                    flush's two events carry: it retires its work on the old place, and takes data again
 //                    behind the end of the flush that carries that number. A seek is under way from here.
 //   Flushed()        the flush is over. Every picture that reaches an output from here on is the new
-//                    place's, and each party that began the seek is owed that place's first picture.
+//                    place's: each party that began the seek is told so, and is owed that place's first
+//                    picture.
 //   End()            the seek is over for the pipeline: the new source has been let go, or the pipeline goes
 //                    down. No seek is under way from here.
 //
@@ -42,11 +43,15 @@
 // nothing of the old place, and its first picture is its own first. It is asked at the next seek. A party
 // that leaves is asked nothing more and is owed nothing.
 //
-// One lock guards the parties, and a party's `begin` is called under it: a party never calls Join(),
-// Leave(), Begin() or Flushed() from there, and whoever calls Leave() has it return only when no call into
-// its party is under way. What is owed is under a lock of its own, which no call into a party is made
-// under: a thread that brings a party a picture never waits for a seek that is beginning, which can be
-// waiting for that thread's work.
+// One lock guards the parties, and a party's `begin` and `flushed` are called under it: a party never
+// calls Join(), Leave(), Begin() or Flushed() from there, and whoever calls Leave() has it return only when
+// no call into its party is under way. Under the lock a party's function also posts no message of an
+// element and calls nothing of the application: a message reaches the application's synchronous bus handler
+// on the thread that posts it, and that handler would then run under this lock. A party that cannot begin
+// a seek answers so, and the sources' side says it (SeekSteps.h); one that has a failure of its own to say
+// says it from another thread (ElementError.h). What is owed is under a lock of its own, which no call
+// into a party is made under: a thread that brings a party a picture never waits for a seek that is
+// beginning, which can be waiting for that thread's work.
 // docs/gpu-backend-one-application-plan.md, unit 29.
 namespace hm::application::amd {
 
@@ -58,6 +63,10 @@ class RunSeek {
     // Begins the seek for what the party has, under the number of the seek's flush. A status: it could
     // not. A party that gives none has nothing to retire and begins every seek.
     std::function<absl::Status(uint32_t sequence)> begin;
+    // The flush of a seek the party began is over: nothing of the old place comes any more, and nothing
+    // of the new one has come. A party that counts its pictures begins its count again here. One that
+    // gives none is told nothing.
+    std::function<void()> flushed;
   };
 
   // A party joins. The number is what it leaves with and takes its first pictures by; it is never 0.
@@ -69,8 +78,9 @@ class RunSeek {
   // order the parties joined and whatever another answered; the answer is the first failure among the
   // parties the run does not go on without, or OK. What an earlier seek still owed is owed no more.
   absl::Status Begin(uint32_t sequence);
-  // The flush of the seek that began is over: each party that began it is owed a first picture. Said
-  // again, or with no seek begun, it owes nothing more.
+  // The flush of the seek that began is over: each party that began it is told so, in the order the
+  // parties joined, and is owed a first picture. Said again, or with no seek begun, it tells nobody and
+  // owes nothing more.
   void Flushed();
   // The seek is over for the pipeline. What is owed stays owed: a first picture comes after this.
   void End();

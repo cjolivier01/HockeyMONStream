@@ -56,13 +56,20 @@ absl::Status RunSeek::Begin(uint32_t sequence) {
 
 void RunSeek::Flushed() {
   std::lock_guard lock(mutex_);
-  std::lock_guard owed(owed_mutex_);
+  // Each party is told before any is owed a picture: a party's count begins again before a picture's
+  // thread can be answered that the first of the new place is here. No call into a party is made under
+  // the lock of what is owed.
+  std::vector<uint64_t> began;
   for (Joined& joined : joined_) {
     if (!joined.began)
       continue;
     joined.began = false;
-    owed_.push_back(joined.number);
+    if (joined.party.flushed)
+      joined.party.flushed();
+    began.push_back(joined.number);
   }
+  std::lock_guard owed(owed_mutex_);
+  owed_.insert(owed_.end(), began.begin(), began.end());
   owing_.store(owed_.size());
 }
 

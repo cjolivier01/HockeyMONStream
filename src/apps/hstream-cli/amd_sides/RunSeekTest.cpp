@@ -1,6 +1,7 @@
 // A seek across the AMD sides (RunSeek.h), with stand-ins for the parties: who is asked to begin a seek, in
 // which order and under which number; parties that cannot begin one, with and without which the run goes
-// on; the first picture each party is owed once the flush is over, and that it is taken once; parties that
+// on; the first picture each party is owed once the flush is over, and that it is taken once; who is told
+// that the flush is over, and that it is told before a first picture is owed; parties that
 // join and leave around a seek; a leave that waits for a call under way; a picture's thread that asks while
 // a seek begins; from when to when a seek is under way; and the process's own record. Nothing is flushed
 // and nothing is sought: no device, no element.
@@ -204,6 +205,56 @@ void TestTheFirstPicture() {
   log.clear();
 }
 
+// A party that is told when the flush is over, and writes down whether its first picture was owed while it
+// was told.
+RunSeek::Party Counting(
+    const std::string& name,
+    Log* log,
+    RunSeek* run,
+    const uint64_t* number,
+    std::string begins = "o") {
+  RunSeek::Party party = StandIn(name, log, std::move(begins));
+  party.flushed = [=] { log->push_back("flushed " + name + (run->TakeFirst(*number) ? " and owed" : "")); };
+  return party;
+}
+
+void TestToldWhenTheFlushIsOver() {
+  Log log;
+  RunSeek run;
+  uint64_t one = 0, stuck = 0, plain = 0, two = 0;
+  one = run.Join(Counting("one", &log, &run, &one));
+  stuck = run.Join(Counting("stuck", &log, &run, &stuck, "f"));
+  plain = run.Join(StandIn("plain", &log));
+  two = run.Join(Counting("two", &log, &run, &two));
+  run.Flushed();
+  ExpectAsked(log, {}, "the end of a flush with no seek begun tells nobody");
+
+  Expect(!run.Begin(5).ok(), "a seek one party cannot begin");
+  log.clear();
+  run.Flushed();
+  ExpectAsked(
+      log,
+      {"flushed one", "flushed two"},
+      "each party that began the seek is told that its flush is over, in the order they joined; one that could "
+      "not begin it and one that gives no function are not; and none is owed its first picture while it is told");
+  Expect(
+      run.TakeFirst(one) && run.TakeFirst(plain) && run.TakeFirst(two) && !run.TakeFirst(stuck),
+      "the first pictures are owed once every party has been told");
+  run.Flushed();
+  ExpectAsked(log, {}, "the flush's end said again tells nobody");
+  run.End();
+
+  // A party that left before the flush was over is told nothing; one that joined meanwhile neither.
+  Expect(run.Begin(6).ok(), "the next seek, without the party that failed");
+  log.clear();
+  run.Leave(one);
+  uint64_t late = 0;
+  late = run.Join(Counting("late", &log, &run, &late));
+  run.Flushed();
+  ExpectAsked(log, {"flushed two"}, "a party that left is not told, and one that joined after the seek began is not");
+  run.End();
+}
+
 void TestJoiningAndLeaving() {
   Log log;
   RunSeek run;
@@ -397,6 +448,7 @@ int main() {
   TestTheOrder();
   TestAPartyThatFails();
   TestTheFirstPicture();
+  TestToldWhenTheFlushIsOver();
   TestJoiningAndLeaving();
   TestALeaveWaits();
   TestWhatAPartyHeld();
