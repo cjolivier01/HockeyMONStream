@@ -8,6 +8,7 @@
 #include <fcntl.h>
 #include <signal.h>
 #include <sqlite3.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -1337,6 +1338,11 @@ void WriterRefusals() {
 } // namespace
 
 int main() {
+  // No file of this test is larger than 20 MB. A copy that is wrong can write without end: past 256 MB a
+  // write fails here, and the test with it, before a disk fills.
+  const struct rlimit largest = {256u << 20, 256u << 20};
+  Require(
+      ::setrlimit(RLIMIT_FSIZE, &largest) == 0 && ::signal(SIGXFSZ, SIG_IGN) != SIG_ERR, "A bound on a file's size");
   RoundTrip();
   Resumption();
   ChangedBinding();
