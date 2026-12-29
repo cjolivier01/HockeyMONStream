@@ -159,6 +159,16 @@ void TestAPartyThatFails() {
   Expect(!later.TakeFirst(once), "and it is owed nothing for the seek it could not begin");
   log.clear();
 
+  // The same where the first seek's flush was never said over, as where a step behind the flush failed: what
+  // the party began then is no beginning of the next seek.
+  RunSeek unended;
+  const uint64_t turned = unended.Join(StandIn("turned", &log, "of"));
+  Expect(unended.Begin(16).ok(), "a seek whose flush is never said over");
+  Expect(!unended.Begin(17).ok(), "the next seek, which the party cannot begin");
+  unended.Flushed();
+  Expect(!unended.TakeFirst(turned), "it is owed nothing for that seek, whatever it began before");
+  log.clear();
+
   // A party with nothing to retire gives no function, and begins every seek.
   RunSeek plain;
   const uint64_t taker = plain.Join(RunSeek::Party{});

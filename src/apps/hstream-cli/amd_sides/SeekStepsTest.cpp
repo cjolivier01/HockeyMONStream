@@ -248,6 +248,8 @@ struct Side {
   // The element made last, with the side's reference, and whether the next making fails.
   GstElement* made = nullptr;
   bool cannot_make = false;
+  // A making that says it made the sources and names none.
+  bool names_none = false;
   // What the side answers where it is asked whether a started source is ready: nothing is ready.
   std::string not_ready;
   // A side that gives no such question.
@@ -265,6 +267,8 @@ struct Side {
       configs = asked_configs;
       if (cannot_make)
         return FALSE;
+      if (names_none)
+        return TRUE;
       made = GST_ELEMENT(gst_object_ref_sink(PicturesElement()));
       sources->bin = made;
       sources->streammux = mux;
@@ -493,6 +497,18 @@ void TestFlushAndStop() {
         {"sound output begins" + Under(steps.sequence()), "interrupt"},
         "the next flush, without the output that failed");
     Expect(steps.Stop(sources.get()), "the next seek's stop failed for the seek before");
+    // And it is forgotten from the first step on, not only where the flush asks the outputs again: a stop
+    // straight behind a first step, which the application's order does not have, does not fail by it.
+    outputs.Join(Output("late output", &log, false));
+    SeekRecord failed, anew;
+    Expect(steps.Begin(sources.get(), SkipsNothing, nullptr, &failed), "the stand-in was refused a third time");
+    steps.Flush(sources.get(), failed);
+    Expect(!steps.Stop(sources.get()), "the stop did not fail for the output that joined and could not begin");
+    Expect(steps.Begin(sources.get(), SkipsNothing, nullptr, &anew), "the stand-in was refused a fourth time");
+    complained.clear();
+    Expect(steps.Stop(sources.get()), "a seek's first step kept the answer of the seek before");
+    Expect(complained.empty(), "a stop behind a first step said: " + complained);
+    log.clear();
     gst_element_set_state(pipeline, GST_STATE_NULL);
     gst_object_unref(pipeline);
     Drop(pictures);
@@ -561,7 +577,11 @@ void TestUnlink() {
   // A pad the source no longer has is passed over.
   auto gone = MakePeer("gone", &log);
   record.links.push_back({"no-such-pad", GST_PAD(gst_object_ref(gone->pad)), -1});
+  GstPad* fed = gst_element_get_static_pad(sources->bin, "src");
+  const int fed_before = References(fed);
   steps.Unlink(sources.get(), record);
+  Expect(References(fed) == fed_before, "the unlink kept a reference to the source's pad");
+  gst_object_unref(fed);
   Expect(!gst_pad_is_linked(pictures->pad), "the pictures still feed their pad");
   Expect(record.links.size() == 2, "unlinking changed the record");
   ExpectTold(log, {}, "the unlink tells nobody anything");
@@ -611,7 +631,9 @@ void TestRemove() {
     GstElement* bin = sources->bin;
     gst_bin_add(GST_BIN(holder), sources->bin);
     complained.clear();
+    const int told_off = logged;
     Expect(!steps.Remove(sources.get(), other), "a pipeline gave up a source it does not hold");
+    Expect(logged == told_off, "the step asked a pipeline for a source that pipeline does not hold");
     Expect(sources->bin == bin && sources->num_bins == 2, "a source that was not removed lost its record");
     Expect(GST_OBJECT_PARENT(bin) == GST_OBJECT(holder), "the source left the pipeline that holds it");
     ExpectTold(log, {}, "nothing is let go of a source that was not removed");
@@ -688,6 +710,24 @@ void TestCreateAndConfigure() {
     gst_object_unref(sources->bin);
     gst_object_unref(pipeline);
   }
+  // A side that says it made the sources and names none: the step says so, and asks the pipeline to take
+  // nothing.
+  {
+    Sources sources;
+    GstElement* pipeline = gst_pipeline_new(nullptr);
+    side.names_none = true;
+    complained.clear();
+    const int told_off = logged;
+    Expect(!steps.Create(sources.get(), pipeline, 2, configs), "sources that were not named were put in a pipeline");
+    Expect(logged == told_off, "the step handed the pipeline no element to take");
+    Expect(
+        complained == "Source seek could not put the new cameras' source into its pipeline\n",
+        "a making that named no source said: " + complained);
+    Expect(GST_BIN_NUMCHILDREN(pipeline) == 0, "the pipeline took something");
+    ExpectTold(log, {"make"}, "a making that named no source");
+    side.names_none = false;
+    gst_object_unref(pipeline);
+  }
   // Sources the side cannot make: the side says why, the step says nothing and the pipeline takes nothing.
   {
     Sources sources;
@@ -725,11 +765,13 @@ void TestLink() {
     Expect(!outputs.TakeFirst(output), "an output is owed a first picture before the flush is over");
     Sources sources = Pictures();
     const int before = References(pictures->pad);
+    GstPad* ours = gst_element_get_static_pad(sources->bin, "src");
+    const int ours_before = References(ours);
     complained.clear();
     Expect(steps.Link(sources.get(), record), "the new source was not linked to what the old one fed");
     Expect(References(pictures->pad) == before, "linking kept a reference to the pictures' pad");
+    Expect(References(ours) == ours_before, "linking kept a reference to the new source's pad");
     GstPad* fed = gst_pad_get_peer(pictures->pad);
-    GstPad* ours = gst_element_get_static_pad(sources->bin, "src");
     Expect(fed && fed == ours, "the pad of the record is not fed by the new source");
     if (fed)
       gst_object_unref(fed);
@@ -783,7 +825,9 @@ void TestLink() {
     Sources sources;
     sources->bin = failure.no_pad ? gst_bin_new("multi_src_bin") : PicturesElement();
     complained.clear();
+    const int told_off = logged;
     Expect(!steps.Link(sources.get(), record), "linking did not fail: " + what);
+    Expect(logged == told_off, "linking that failed handed GStreamer what it refuses: " + what);
     Expect(complained == failure.says, "linking that failed (" + what + ") said: " + complained);
     if (failure.refuses)
       ExpectTold(log, {"pictures flush-stop reset preserve linked" + Under(number)}, what);
@@ -805,7 +849,9 @@ void TestLink() {
     Expect(steps.Begin(old.get(), SkipsNothing, nullptr, &record), "the stand-in was refused");
     Sources none;
     complained.clear();
+    const int told_off = logged;
     Expect(!steps.Link(none.get(), record), "sources that were never made were linked");
+    Expect(logged == told_off, "a link of sources that were never made asked GStreamer for a pad of no element");
     Expect(complained == "Source seek could not restore link src\n", "no source to link said: " + complained);
     gst_object_unref(old->bin);
     Drop(pictures);
@@ -820,7 +866,9 @@ void TestLink() {
     SeekRecord record;
     record.links.push_back({"src", GST_PAD(gst_object_ref(pictures->pad)), -1});
     log.clear();
+    const int told_off = logged;
     Expect(steps.Link(sources.get(), record), "a link without a flush before it failed");
+    Expect(logged == told_off, "a link without a flush before it gave the flush's end a number that is none");
     Expect(
         log.size() == 1 && log[0].rfind("pictures flush-stop reset preserve linked under ", 0) == 0,
         "a link without a flush before it told " + Told(log));
