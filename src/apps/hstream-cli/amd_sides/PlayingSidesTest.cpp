@@ -47,6 +47,7 @@
 #include "src/apps/hstream-cli/ApplicationStartup.h"
 #include "src/apps/hstream-cli/PlayerFrameScan.h"
 #include "src/apps/hstream-cli/amd_sides/PreviewBranch.h"
+#include "src/apps/hstream-cli/amd_sides/PreviewTestOutput.h"
 #include "src/apps/hstream-cli/amd_sides/RecordingLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/ResolvedDocument.h"
 #include "src/apps/hstream-cli/amd_sides/RunPause.h"
@@ -1577,6 +1578,65 @@ void ThePreviewOfAStage(const fs::path& games, const Chapters& chapters) {
           desktop ? "no sink takes the launch's window under the desktop's channels"
                   : "Program's preview takes the launch's window");
     });
+    // A window that Program's output refuses is said, and no sink took it.
+    if (!desktop) {
+      auto controls = std::make_shared<amd::preview_test::Controls>();
+      amd::preview_test::StandIn refusing(controls);
+      amd::LendPreviewOutput(channel, &refusing);
+      {
+        std::lock_guard<std::mutex> lock(controls->mutex);
+        controls->window = absl::UnavailableError("the display went away");
+      }
+      size_t took = 1;
+      const std::string said =
+          Says("a window Program's output refuses", [&] { took = preview->GiveRenderSinksWindow(contexts, 41943051); });
+      Expect(
+          took == 0 && said == "The preview could not be given its window: the display went away\n",
+          "a window Program's output refuses is said, and no sink took it: " + said);
+      // The application's capture of a channel, through the side: the picture, its size, and an identity of
+      // request 0, which a launch without the desktop's channels shows Program under.
+      hm::program::PreviewFrameCapture picture;
+      picture.rgba = {1, 2, 3, 4};
+      picture.width = picture.height = 1;
+      picture.time = 5;
+      picture.current = true;
+      {
+        std::lock_guard<std::mutex> lock(controls->mutex);
+        controls->capture = picture;
+      }
+      std::vector<std::uint8_t> rgba;
+      unsigned width = 0, height = 0;
+      std::string error;
+      std::optional<hm::gpu_preview::CapturedFrameIdentity> identity;
+      Expect(
+          hm::gpu_preview::capture_presented_frame(channel, &rgba, &width, &height, &error, &identity) &&
+              rgba.size() == 4 && width == 1 && height == 1 && error.empty() && identity && identity->generation == 0 &&
+              identity->pipeline_pts == 5,
+          "the side's capture of Program's channel is a picture of request 0: " + error);
+      // The caller may ask for less: nothing is written where it names no place, and a picture that is not of
+      // the selection shown has no identity.
+      Expect(
+          hm::gpu_preview::capture_presented_frame(channel, nullptr, nullptr, nullptr, nullptr, nullptr),
+          "a capture that asks only whether there is a picture");
+      picture.current = false;
+      {
+        std::lock_guard<std::mutex> lock(controls->mutex);
+        controls->capture = picture;
+      }
+      identity = hm::gpu_preview::CapturedFrameIdentity{7, 7, std::nullopt};
+      Expect(
+          hm::gpu_preview::capture_presented_frame(channel, &rgba, &width, &height, &error, &identity) && !identity,
+          "a picture that is not of the selection shown has no identity");
+      amd::TakeBackPreviewOutput(channel, &refusing, false);
+      // Where the stage has no configured pipeline there is no document to read the launch's settings from.
+      application.stage = 7;
+      Silent("the facts of a stage the application has not", [&] { facts = amd::ProgramPreviewOfTheRun(); });
+      Expect(
+          absl::IsFailedPrecondition(facts.status()) &&
+              facts.status().message() == "Stage 7 has no configured pipeline",
+          "Program's facts of a stage without a pipeline: " + facts.status().ToString());
+      application.stage = 0;
+    }
     // The application's capture of a window that has no channels reads a render sink's retained sample:
     // it is handed an element of its own to let go of, whose sample is the picture Program's window
     // presents. No output stands here, so there is no sample.
@@ -1621,6 +1681,17 @@ void TheLastRecordOfAStage(const fs::path& games, const Chapters& chapters) {
     });
   };
   Expect(StageEndedWell(), "where there is no application nothing has failed");
+  {
+    // Nor is there a preview to ask: Program's output has no facts, and its channel is not made.
+    const auto none = hm::application::amd::ProgramPreviewOfTheRun();
+    Expect(
+        absl::IsFailedPrecondition(none.status()) &&
+            none.status().message() == "Program's preview was asked for where no application holds one",
+        "Program's preview where no application holds one: " + none.status().ToString());
+    Expect(
+        hm::application::amd::ProgramPreviewChannelOfTheRun("sink_sub_bin1") == nullptr,
+        "and no channel of Program's is made there");
+  }
   {
     Application application;
     const auto preview = application.MakePreview();

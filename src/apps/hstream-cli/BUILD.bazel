@@ -797,7 +797,11 @@ py_test(
 cc_test(
     name = "amd_playing_sides_test",
     size = "medium",
-    srcs = ["amd_sides/PlayingSidesTest.cpp", "configurator.cpp"] + HSTREAM_AMD_SIDES_TEST_SRCS,
+    srcs = [
+        "amd_sides/PlayingSidesTest.cpp",
+        "amd_sides/PreviewTestOutput.h",
+        "configurator.cpp",
+    ] + HSTREAM_AMD_SIDES_TEST_SRCS,
     args = ["$(location configurator.cpp)"],
     copts = HSTREAM_CLI_COPTS,
     data = ["configurator.cpp", "//configs:baseline.yaml", "//configs:ds_hockey_app_config.yaml"],
