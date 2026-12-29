@@ -12,6 +12,7 @@
 #include <utility>
 
 #include "absl/strings/str_cat.h"
+#include "absl/strings/str_join.h"
 #include "src/libs/shifts/PlayModelV1.h"
 
 namespace hm::shifts {
@@ -92,27 +93,29 @@ constexpr double kNextSetupLimit = 90.0, kLastSetupLimit = 150.0, kSetupSpeedWin
 constexpr double kProbabilityFloor = 1e-4;
 // No grid is finer than this: an input's window is up to 150 s of samples, which the library holds in memory.
 constexpr int64_t kShortestPeriodNs = 1000000;
-// What stands in for a break's centre-ice cue where no sample lies in its last seconds, and for the run's
-// own x where it has no play.
+constexpr char kNoGrid[] = "The play model has no grid of a millisecond or more";
+// What stands in for a break's centre-ice cue where no sample lies in its last seconds.
 constexpr double kNoCentreCue = 0.5;
 
 // ---- numpy's arithmetic, so that every sum and quantile rounds as the measured detector's did.
 
-// numpy's sum of doubles: pairwise, with eight running sums a block.
+// numpy's sum of doubles: fewer than eight one after the other, up to 128 in eight running sums that are
+// added in pairs, more by halves, of which the first is a multiple of eight.
+constexpr size_t kRunningSums = 8, kLargestBlock = 128;
 double PairwiseSum(const double* a, size_t n) {
-  if (n < 8) {
+  if (n < kRunningSums) {
     double sum = 0.0;
     for (size_t i = 0; i < n; ++i)
       sum += a[i];
     return sum;
   }
-  if (n <= 128) {
-    double r[8];
-    for (size_t j = 0; j < 8; ++j)
+  if (n <= kLargestBlock) {
+    std::array<double, kRunningSums> r;
+    for (size_t j = 0; j < kRunningSums; ++j)
       r[j] = a[j];
-    size_t i = 8;
-    for (; i < n - n % 8; i += 8)
-      for (size_t j = 0; j < 8; ++j)
+    size_t i = kRunningSums;
+    for (; i < n - n % kRunningSums; i += kRunningSums)
+      for (size_t j = 0; j < kRunningSums; ++j)
         r[j] += a[i + j];
     double sum = ((r[0] + r[1]) + (r[2] + r[3])) + ((r[4] + r[5]) + (r[6] + r[7]));
     for (; i < n; ++i)
@@ -120,7 +123,7 @@ double PairwiseSum(const double* a, size_t n) {
     return sum;
   }
   size_t half = n / 2;
-  half -= half % 8;
+  half -= half % kRunningSums;
   return PairwiseSum(a, half) + PairwiseSum(a + half, n - half);
 }
 double Mean(const std::vector<double>& values) {
@@ -196,20 +199,18 @@ std::vector<double> FillNan(std::vector<double> x) {
   for (size_t i = 0; i < x.size(); ++i)
     if (!std::isnan(x[i]))
       good.push_back(i);
-  if (good.empty() || good.size() == x.size())
+  if (good.empty())
     return x;
-  size_t next = 0; // the first good index after i
+  size_t before = 0; // how many of the values lie before i
   for (size_t i = 0; i < x.size(); ++i) {
-    if (next < good.size() && good[next] == i) {
-      ++next;
-      continue;
-    }
-    if (next == 0) {
+    if (!std::isnan(x[i])) {
+      ++before;
+    } else if (before == 0) {
       x[i] = x[good.front()];
-    } else if (next == good.size()) {
+    } else if (before == good.size()) {
       x[i] = x[good.back()];
     } else {
-      const size_t left = good[next - 1], right = good[next];
+      const size_t left = good[before - 1], right = good[before];
       const double slope = (x[right] - x[left]) / (static_cast<double>(right) - static_cast<double>(left));
       x[i] = slope * (static_cast<double>(i) - static_cast<double>(left)) + x[left];
     }
@@ -331,8 +332,8 @@ absl::Status Object(JsonObject* parent, const std::string& path, const char* nam
   return absl::OkStatus();
 }
 absl::Status NumberOf(JsonNode* node, const std::string& where, double* value) {
-  if (!JSON_NODE_HOLDS_VALUE(node) ||
-      (json_node_get_value_type(node) != G_TYPE_DOUBLE && json_node_get_value_type(node) != G_TYPE_INT64))
+  // A node that holds an object, a list or null has a type of its own, which is no number's.
+  if (json_node_get_value_type(node) != G_TYPE_DOUBLE && json_node_get_value_type(node) != G_TYPE_INT64)
     return Refused(where, "is not a number");
   *value = json_node_get_double(node);
   return absl::OkStatus();
@@ -347,7 +348,7 @@ absl::Status Integer(JsonObject* object, const std::string& path, const char* na
   JsonNode* node = nullptr;
   if (const auto status = Member(object, path, name, &node); !status.ok())
     return status;
-  if (!JSON_NODE_HOLDS_VALUE(node) || json_node_get_value_type(node) != G_TYPE_INT64)
+  if (json_node_get_value_type(node) != G_TYPE_INT64)
     return Refused(path + name, "is not a whole number");
   *value = json_node_get_int(node);
   return absl::OkStatus();
@@ -398,18 +399,11 @@ std::vector<std::string> PlayModelIds() {
 }
 
 absl::StatusOr<PlayModel> LoadPlayModel(std::string_view id) {
-  for (const auto& model : kModels) {
-    if (id != model.id)
-      continue;
-    auto parsed = ParsePlayModel(model.text);
-    if (parsed.ok() && parsed->id != id)
-      return absl::InternalError(absl::StrCat("play model: the file of ", id, " says that it is ", parsed->id));
-    return parsed;
-  }
-  std::string held;
   for (const auto& model : kModels)
-    absl::StrAppend(&held, held.empty() ? "" : ", ", model.id);
-  return absl::NotFoundError(absl::StrCat("This build holds no play model ", id, " (it holds ", held, ")"));
+    if (id == model.id)
+      return ParsePlayModel(model.text);
+  return absl::NotFoundError(
+      absl::StrCat("This build holds no play model ", id, " (it holds ", absl::StrJoin(PlayModelIds(), ", "), ")"));
 }
 
 absl::StatusOr<PlayModel> ParsePlayModel(std::string_view json) {
@@ -417,9 +411,9 @@ absl::StatusOr<PlayModel> ParsePlayModel(std::string_view json) {
       json_parser_new(), [](JsonParser* p) { g_object_unref(p); });
   GError* error = nullptr;
   if (!json_parser_load_from_data(parser.get(), json.data(), static_cast<gssize>(json.size()), &error)) {
-    const std::string why = error ? error->message : "unknown error";
+    const absl::Status status = absl::InvalidArgumentError(absl::StrCat("play model: not JSON: ", error->message));
     g_clear_error(&error);
-    return absl::InvalidArgumentError("play model: not JSON: " + why);
+    return status;
   }
   JsonNode* root = json_parser_get_root(parser.get());
   if (!root || !JSON_NODE_HOLDS_OBJECT(root))
@@ -430,7 +424,7 @@ absl::StatusOr<PlayModel> ParsePlayModel(std::string_view json) {
   JsonNode* node = nullptr;
   if (const auto status = Member(top, "", "id", &node); !status.ok())
     return status;
-  if (!JSON_NODE_HOLDS_VALUE(node) || json_node_get_value_type(node) != G_TYPE_STRING)
+  if (json_node_get_value_type(node) != G_TYPE_STRING)
     return Refused("id", "is not text");
   model.id = json_node_get_string(node);
 
@@ -455,7 +449,7 @@ absl::StatusOr<PlayModel> ParsePlayModel(std::string_view json) {
     return status;
   for (guint i = 0; i < json_array_get_length(inputs); ++i) {
     JsonNode* name = json_array_get_element(inputs, i);
-    if (!JSON_NODE_HOLDS_VALUE(name) || json_node_get_value_type(name) != G_TYPE_STRING)
+    if (json_node_get_value_type(name) != G_TYPE_STRING)
       return Refused(absl::StrCat("inputs[", i, "]"), "is not text");
     model.inputs.emplace_back(json_node_get_string(name));
   }
@@ -541,6 +535,8 @@ absl::StatusOr<PlayGrid> SelectPlayGrid(const PlayModel& model, const std::vecto
   for (size_t i = 1; i < n; ++i)
     if (pts_ns[i] <= pts_ns[i - 1])
       return absl::InvalidArgumentError(absl::StrCat("Sample ", i, " of the run does not lie after sample ", i - 1));
+  if (model.period_ns < kShortestPeriodNs)
+    return absl::InvalidArgumentError(kNoGrid);
   PlayGrid grid;
   if (n == 0)
     return grid;
@@ -557,7 +553,7 @@ absl::StatusOr<PlayGrid> SelectPlayGrid(const PlayModel& model, const std::vecto
     const int64_t place = pts_ns[last] + model.period_ns;
     // The first sample at or after the place, and the one before it: the nearer of the two.
     const size_t after = static_cast<size_t>(
-        std::lower_bound(pts_ns.begin() + static_cast<std::ptrdiff_t>(last) + 1, pts_ns.end(), place) - pts_ns.begin());
+        std::lower_bound(pts_ns.begin() + static_cast<std::ptrdiff_t>(last), pts_ns.end(), place) - pts_ns.begin());
     size_t taken = after;
     if (after == n) {
       // The run ends before the place. Its last sample stands there only within half a frame of it:
@@ -569,13 +565,13 @@ absl::StatusOr<PlayGrid> SelectPlayGrid(const PlayModel& model, const std::vecto
       taken = after - 1;
     }
     grid.largest_offset_ns = std::max(grid.largest_offset_ns, std::abs(pts_ns[taken] - place));
-    // The step from one grid sample to the next, while it is the same every time.
+    // The step from one grid sample to the next while it is the same every time, and 0, which no step is,
+    // from then on.
     const int64_t step = static_cast<int64_t>(taken - last);
-    grid.step = grid.samples.size() == 1 || grid.step == step ? step : -1;
+    grid.step = grid.samples.size() == 1 || grid.step == step ? step : 0;
     grid.samples.push_back(taken);
     last = taken;
   }
-  grid.step = std::max<int64_t>(grid.step, 0);
   grid.exact = grid.largest_offset_ns <= model.exact_within_ns;
   return grid;
 }
@@ -622,12 +618,17 @@ absl::StatusOr<PlaySignals> ComputePlaySignals(const PlayTracks& tracks) {
   std::vector<double> xs, speeds;
   for (size_t first = 0; first < tracks.boxes.size();) {
     const size_t k = tracks.boxes[first].sample;
-    size_t end = first;
+    const size_t end = static_cast<size_t>(
+        std::find_if(
+            tracks.boxes.begin() + static_cast<std::ptrdiff_t>(first),
+            tracks.boxes.end(),
+            [k](const PlayBox& box) { return box.sample != k; }) -
+        tracks.boxes.begin());
     xs.clear();
     speeds.clear();
     double sum_x = 0.0, sum_y = 0.0; // of the velocities
-    for (; end < tracks.boxes.size() && tracks.boxes[end].sample == k; ++end) {
-      const PlayBox& box = tracks.boxes[end];
+    for (size_t at = first; at < end; ++at) {
+      const PlayBox& box = tracks.boxes[at];
       const double x = box.left + box.width / 2.0, y = box.top + box.height;
       xs.push_back(x / tracks.canvas_width);
       auto& past = history[box.track_id];
@@ -689,7 +690,7 @@ absl::StatusOr<std::vector<double>> ComputePlayInputs(const PlayModel& model, co
     if (signal->size() != n)
       return absl::InvalidArgumentError("The play signals do not hold one value a sample each");
   if (model.period_ns < kShortestPeriodNs)
-    return absl::InvalidArgumentError("The play model has no grid of a millisecond or more");
+    return absl::InvalidArgumentError(kNoGrid);
   if (n == 0)
     return std::vector<double>();
   const double dt = Seconds(model);
@@ -747,46 +748,38 @@ absl::StatusOr<std::vector<double>> ComputePlayInputs(const PlayModel& model, co
   std::vector<double> to_next(n, kNextSetupLimit), since_last(n, kLastSetupLimit);
   std::vector<double> fastest_to_next = FutureMax(v3, kSetupSpeedWindow, dt),
                       fastest_since_last = PastMax(v3, kSetupSpeedWindow, dt);
-  if (!setups.empty()) {
-    size_t next = 0; // the first set-up that ends at or after i
-    size_t begun = 0; // how many set-ups begin at or before i
-    for (size_t i = 0; i < n; ++i) {
-      while (next < setups.size() && setups[next].second < i)
-        ++next;
-      while (begun < setups.size() && setups[begun].first <= i)
-        ++begun;
-      if (next < setups.size())
-        to_next[i] = std::min(static_cast<double>(setups[next].second - i) * dt, kNextSetupLimit);
-      if (begun > 0)
-        since_last[i] = std::min(static_cast<double>(i - setups[begun - 1].first) * dt, kLastSetupLimit);
+  // From the set-up before to each set-up's last sample: the time to that sample. And the largest 3 s speed
+  // between a sample and the set-up's first sample, no further back than the limit; inside the set-up, the
+  // speed itself.
+  const size_t reach = Frames(kNextSetupLimit, dt);
+  size_t from = 0; // one past the set-up before
+  for (const auto& [first, last] : setups) {
+    for (size_t i = from; i <= last; ++i)
+      to_next[i] = std::min(static_cast<double>(last - i) * dt, kNextSetupLimit);
+    const size_t low = std::max(from, first > reach ? first - reach : 0);
+    double largest = -std::numeric_limits<double>::infinity();
+    for (size_t i = first; i > low; --i) {
+      largest = std::max(largest, v3[i - 1]);
+      fastest_to_next[i - 1] = largest;
     }
-    // The largest 3 s speed between a sample and the next set-up's start, no further back than the limit
-    // and than the set-up before; inside a set-up, the speed itself.
-    const size_t reach = Frames(kNextSetupLimit, dt);
-    for (size_t s = 0; s < setups.size(); ++s) {
-      const auto [first, last] = setups[s];
-      size_t from = first > reach ? first - reach : 0;
-      if (s > 0)
-        from = std::max(from, setups[s - 1].second + 1);
-      double largest = -std::numeric_limits<double>::infinity();
-      for (size_t i = first; i > from; --i) {
-        largest = std::max(largest, v3[i - 1]);
-        fastest_to_next[i - 1] = largest;
-      }
-      for (size_t i = first; i <= last; ++i)
-        fastest_to_next[i] = v3[i];
+    for (size_t i = first; i <= last; ++i)
+      fastest_to_next[i] = v3[i];
+    from = last + 1;
+  }
+  // From each set-up's first sample to the set-up after: the time since that sample. And the largest 3 s
+  // speed since the set-up's last sample, up to the limit.
+  const size_t hold = Frames(kLastSetupLimit, dt);
+  size_t until = n; // the first sample of the set-up after
+  for (auto setup = setups.rbegin(); setup != setups.rend(); ++setup) {
+    const auto [first, last] = *setup;
+    for (size_t i = first; i < until; ++i)
+      since_last[i] = std::min(static_cast<double>(i - first) * dt, kLastSetupLimit);
+    double largest = -std::numeric_limits<double>::infinity();
+    for (size_t i = last + 1; i < std::min(until, last + 1 + hold); ++i) {
+      largest = std::max(largest, v3[i]);
+      fastest_since_last[i] = largest;
     }
-    // The largest 3 s speed since the last set-up's end, up to the limit and to the next set-up.
-    for (size_t s = 0; s < setups.size(); ++s) {
-      size_t until = std::min(n, setups[s].second + 1 + Frames(kLastSetupLimit, dt));
-      if (s + 1 < setups.size())
-        until = std::min(until, setups[s + 1].first);
-      double largest = -std::numeric_limits<double>::infinity();
-      for (size_t i = setups[s].second + 1; i < until; ++i) {
-        largest = std::max(largest, v3[i]);
-        fastest_since_last[i] = largest;
-      }
-    }
+    until = first;
   }
   columns.push_back(std::move(to_next));
   columns.push_back(std::move(since_last));
@@ -852,20 +845,17 @@ std::vector<bool> DecodePlay(const PlayModel& model, const std::vector<double>& 
     state = from[i][state ? 1 : 0];
   }
   // A stoppage too short between two stretches of play is play; then a stretch too short is none.
-  if (model.decode.minimum_stoppage_seconds > 0) {
-    std::vector<bool> stopped(n);
-    for (size_t i = 0; i < n; ++i)
-      stopped[i] = !play[i];
-    for (const auto& [first, end] : Runs(stopped))
-      if (first > 0 && end < n && static_cast<double>(end - first) * dt < model.decode.minimum_stoppage_seconds)
-        std::fill(
-            play.begin() + static_cast<std::ptrdiff_t>(first), play.begin() + static_cast<std::ptrdiff_t>(end), true);
-  }
-  if (model.decode.minimum_play_seconds > 0)
-    for (const auto& [first, end] : Runs(play))
-      if (static_cast<double>(end - first) * dt < model.decode.minimum_play_seconds)
-        std::fill(
-            play.begin() + static_cast<std::ptrdiff_t>(first), play.begin() + static_cast<std::ptrdiff_t>(end), false);
+  std::vector<bool> stopped(n);
+  for (size_t i = 0; i < n; ++i)
+    stopped[i] = !play[i];
+  for (const auto& [first, end] : Runs(stopped))
+    if (first > 0 && end < n && static_cast<double>(end - first) * dt < model.decode.minimum_stoppage_seconds)
+      std::fill(
+          play.begin() + static_cast<std::ptrdiff_t>(first), play.begin() + static_cast<std::ptrdiff_t>(end), true);
+  for (const auto& [first, end] : Runs(play))
+    if (static_cast<double>(end - first) * dt < model.decode.minimum_play_seconds)
+      std::fill(
+          play.begin() + static_cast<std::ptrdiff_t>(first), play.begin() + static_cast<std::ptrdiff_t>(end), false);
   return play;
 }
 
@@ -873,10 +863,7 @@ std::vector<bool> GuardPlay(const std::vector<double>& count, const std::vector<
   std::vector<bool> guarded = play;
   if (count.size() != play.size())
     return guarded;
-  const std::vector<double> in_play = Where(count, play);
-  if (in_play.empty())
-    return guarded;
-  const double level = Median(in_play);
+  const double level = Median(Where(count, play));
   for (const auto& [first, end] : Runs(play)) {
     const std::vector<double> here(
         count.begin() + static_cast<std::ptrdiff_t>(first), count.begin() + static_cast<std::ptrdiff_t>(end));
@@ -914,8 +901,7 @@ PlayDetection PlayStretchesAndPeriods(
 
   // The breaks the picker may take: the gaps of the play, guarded once more and without its blips, that
   // are long enough. Each with the share of the play before it and how near centre ice it ends.
-  std::vector<bool> kept =
-      model.periods.count_guard_ratio > 0 ? GuardPlay(signals.count, play, model.periods.count_guard_ratio) : play;
+  std::vector<bool> kept = GuardPlay(signals.count, play, model.periods.count_guard_ratio);
   for (const auto& [first, end] : Runs(kept))
     if (static_cast<double>(end - first) * dt <= model.periods.blip_seconds)
       std::fill(
@@ -926,25 +912,26 @@ PlayDetection PlayStretchesAndPeriods(
     lengths.push_back(end - start);
   const double total = CompensatedSum(lengths);
   const std::vector<double> x = FillNan(signals.x_mean);
-  const std::vector<double> x_in_play = Where(x, kept);
-  const double usual_x = x_in_play.empty() ? kNoCentreCue : Median(x_in_play);
+  const double usual_x = Median(Where(x, kept));
   std::vector<Break> breaks;
-  double before = 0.0;
-  for (size_t piece = 0; piece + 1 < pieces.size(); ++piece) {
-    before += pieces[piece].second - pieces[piece].first;
-    Break gap;
-    gap.start = pieces[piece].second;
-    gap.end = pieces[piece + 1].first;
-    gap.length = gap.end - gap.start;
-    if (gap.length < model.periods.minimum_gap_seconds)
-      continue;
-    gap.share = before / total;
-    std::vector<double> last_seconds;
-    for (size_t i = 0; i < n; ++i)
-      if (t[i] >= gap.end - model.periods.centre_seconds && t[i] < gap.end)
-        last_seconds.push_back(x[i]);
-    gap.centre = last_seconds.empty() ? kNoCentreCue : std::fabs(Mean(last_seconds) - usual_x);
-    breaks.push_back(gap);
+  double before = 0.0; // the play before the piece
+  const std::pair<double, double>* last = nullptr; // the piece before
+  for (const auto& piece : pieces) {
+    if (last && !(piece.first - last->second < model.periods.minimum_gap_seconds)) {
+      Break gap;
+      gap.start = last->second;
+      gap.end = piece.first;
+      gap.length = gap.end - gap.start;
+      gap.share = before / total;
+      std::vector<double> last_seconds;
+      for (size_t i = 0; i < n; ++i)
+        if (t[i] >= gap.end - model.periods.centre_seconds && t[i] < gap.end)
+          last_seconds.push_back(x[i]);
+      gap.centre = last_seconds.empty() ? kNoCentreCue : std::fabs(Mean(last_seconds) - usual_x);
+      breaks.push_back(gap);
+    }
+    before += piece.second - piece.first;
+    last = &piece;
   }
   // For each window the longest break that ends at centre ice, else the longest; the first of equals.
   std::vector<int64_t> bounds = {detection.play.front().start_ns};
@@ -966,7 +953,8 @@ PlayDetection PlayStretchesAndPeriods(
     }
   }
   bounds.push_back(detection.play.back().end_ns);
-  for (size_t i = 0; i + 1 < bounds.size(); i += 2)
+  // The bounds come in pairs: a period's start and its end.
+  for (size_t i = 0; i < bounds.size(); i += 2)
     detection.periods.push_back({static_cast<int>(i / 2) + 1, bounds[i], bounds[i + 1]});
   return detection;
 }

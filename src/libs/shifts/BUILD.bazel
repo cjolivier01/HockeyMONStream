@@ -61,13 +61,20 @@ cc_test(
     ],
 )
 
-# A made-up game and what the detector that was measured made of it. testdata/play_stretches_cases.py makes
-# the game and writes the table; the header makes the same game in C++.
+# A made-up game and what the detector that was measured made of it: testdata/play_stretches_cases.py makes
+# the game and writes the table, and the header makes the same game in C++. And numbers that tell numpy's
+# and Python's arithmetic from a simpler one, which testdata/play_arithmetic_cases.py finds.
 cc_library(
     name = "play_stretches_cases",
     testonly = True,
-    hdrs = ["testdata/PlayStretchesCases.h"],
-    textual_hdrs = ["testdata/play_stretches_cases.inc"],
+    hdrs = [
+        "testdata/PlayArithmeticCases.h",
+        "testdata/PlayStretchesCases.h",
+    ],
+    textual_hdrs = [
+        "testdata/play_arithmetic_cases.inc",
+        "testdata/play_stretches_cases.inc",
+    ],
     deps = [":play"],
 )
 
@@ -75,6 +82,8 @@ cc_test(
     name = "play_stretches_test",
     size = "small",
     srcs = ["PlayStretchesTest.cpp"],
+    # A call GLib refuses ends the test: the library reads a model with JSON-GLib and may not misuse it.
+    env = {"G_DEBUG": "fatal-criticals"},
     deps = [
         ":play",
         ":play_stretches_cases",

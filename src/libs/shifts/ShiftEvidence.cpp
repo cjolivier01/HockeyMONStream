@@ -6,14 +6,17 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <array>
 #include <cerrno>
 #include <charconv>
 #include <cmath>
 #include <cstring>
 #include <exception>
+#include <fstream>
 #include <utility>
 
 #include "absl/strings/str_cat.h"
+#include "absl/strings/str_split.h"
 #include "hstream/src/libs/recording/Database.h"
 
 // A look's colour is stored as its numbers' bytes, least significant first: what every host this builds
@@ -81,8 +84,8 @@ absl::Status CheckMetaRow(std::string_view key, std::string_view value, const Ev
 }
 
 absl::Status SqliteStatus(sqlite3* db, int code, std::string_view what) {
-  const std::string message = absl::StrCat(what, ": ", db ? sqlite3_errmsg(db) : sqlite3_errstr(code));
-  switch (code & 0xff) {
+  const std::string message = absl::StrCat(what, ": ", sqlite3_errmsg(db));
+  switch (code) {
     case SQLITE_CONSTRAINT:
       return absl::InvalidArgumentError(message);
     case SQLITE_BUSY:
@@ -98,63 +101,50 @@ absl::Status SqliteStatus(sqlite3* db, int code, std::string_view what) {
   }
 }
 
-// One prepared statement of the writer. Its binds and its step answer SQLite's code.
+// One prepared statement of the writer, finalized by the writer before its connection is closed. A bind
+// fails only for a column the statement does not have, for text SQLite cannot take or without memory, and
+// leaves the column NULL: a column that takes text or bytes is NOT NULL, so the step fails then.
 class Insert {
  public:
   Insert() = default;
-  ~Insert() {
-    Finalize();
-  }
+  Insert(const Insert&) = delete;
+  Insert& operator=(const Insert&) = delete;
   void Finalize() {
     sqlite3_finalize(statement_);
     statement_ = nullptr;
   }
-  Insert(const Insert&) = delete;
-  Insert& operator=(const Insert&) = delete;
   int Prepare(sqlite3* db, const char* sql) {
     return sqlite3_prepare_v2(db, sql, -1, &statement_, nullptr);
   }
   void Int(int column, int64_t value) {
-    Keep(sqlite3_bind_int64(statement_, column, value));
+    sqlite3_bind_int64(statement_, column, value);
   }
   // A NaN is bound as NULL: SQLite does so itself.
   void Real(int column, double value) {
-    Keep(sqlite3_bind_double(statement_, column, value));
+    sqlite3_bind_double(statement_, column, value);
   }
   void Text(int column, std::string_view value) {
-    Keep(sqlite3_bind_text(statement_, column, value.data(), static_cast<int>(value.size()), SQLITE_TRANSIENT));
+    sqlite3_bind_text64(statement_, column, value.data(), value.size(), SQLITE_TRANSIENT, SQLITE_UTF8);
   }
   void Blob(int column, const void* data, size_t size) {
-    Keep(sqlite3_bind_blob(statement_, column, data, static_cast<int>(size), SQLITE_TRANSIENT));
+    sqlite3_bind_blob64(statement_, column, data, size, SQLITE_TRANSIENT);
   }
-  // Runs the statement once and makes it ready for the next row. SQLITE_OK, or the first code that was not.
+  // Runs the statement once and makes it ready for the next row, which binds every column anew. SQLITE_OK,
+  // or what the step failed with: the reset answers that.
   int Run() {
-    int code = failed_;
-    if (code == SQLITE_OK) {
-      code = sqlite3_step(statement_);
-      if (code == SQLITE_DONE)
-        code = SQLITE_OK;
-    }
-    const int reset = sqlite3_reset(statement_);
-    sqlite3_clear_bindings(statement_);
-    failed_ = SQLITE_OK;
-    return code != SQLITE_OK ? code : reset;
+    sqlite3_step(statement_);
+    return sqlite3_reset(statement_);
   }
 
  private:
-  void Keep(int code) {
-    if (failed_ == SQLITE_OK)
-      failed_ = code;
-  }
   sqlite3_stmt* statement_ = nullptr;
-  int failed_ = SQLITE_OK;
 };
 
 absl::Status Exec(sqlite3* db, const char* sql, std::string_view what) {
   const int code = sqlite3_exec(db, sql, nullptr, nullptr, nullptr);
   return code == SQLITE_OK ? absl::OkStatus() : SqliteStatus(db, code, what);
 }
-// The one number or text a statement answers. Nothing where it answers no row.
+// The one number or text a statement answers. Each statement asked here answers a row.
 absl::Status QueryInteger(sqlite3* db, const char* sql, std::string_view what, int64_t* value) {
   sqlite3_stmt* statement = nullptr;
   int code = sqlite3_prepare_v2(db, sql, -1, &statement, nullptr);
@@ -162,8 +152,6 @@ absl::Status QueryInteger(sqlite3* db, const char* sql, std::string_view what, i
     code = sqlite3_step(statement);
     if (code == SQLITE_ROW) {
       *value = sqlite3_column_int64(statement, 0);
-      code = SQLITE_OK;
-    } else if (code == SQLITE_DONE) {
       code = SQLITE_OK;
     }
   }
@@ -181,8 +169,6 @@ absl::Status QueryText(sqlite3* db, const char* sql, std::string_view what, std:
       value->assign(
           text ? reinterpret_cast<const char*>(text) : "", static_cast<size_t>(sqlite3_column_bytes(statement, 0)));
       code = SQLITE_OK;
-    } else if (code == SQLITE_DONE) {
-      code = SQLITE_OK;
     }
   }
   const absl::Status status = code == SQLITE_OK ? absl::OkStatus() : SqliteStatus(db, code, what);
@@ -197,21 +183,13 @@ std::string Named(const fs::path& file) {
 // The first hundred bytes of an SQLite file say whose it is and how it is journalled, before SQLite
 // itself opens it: a file in write-ahead mode gets two files beside it from any reader.
 absl::Status CheckHeader(const fs::path& file) {
-  const int fd = ::open(file.c_str(), O_RDONLY | O_CLOEXEC);
-  if (fd < 0)
+  std::ifstream in(file, std::ios::binary);
+  if (!in)
     return absl::ErrnoToStatus(errno, "Cannot open " + Named(file));
-  unsigned char header[kSqliteHeaderBytes];
-  size_t have = 0;
-  while (have < sizeof header) {
-    const ssize_t got = ::read(fd, header + have, sizeof header - have);
-    if (got < 0 && errno == EINTR)
-      continue;
-    if (got <= 0)
-      break;
-    have += static_cast<size_t>(got);
-  }
-  ::close(fd);
-  if (have < sizeof header || std::memcmp(header, kSqliteMagic, sizeof kSqliteMagic) != 0)
+  std::array<unsigned char, kSqliteHeaderBytes> header;
+  in.read(reinterpret_cast<char*>(header.data()), static_cast<std::streamsize>(header.size()));
+  if (static_cast<size_t>(in.gcount()) < header.size() ||
+      std::memcmp(header.data(), kSqliteMagic, sizeof kSqliteMagic) != 0)
     return absl::FailedPreconditionError(Named(file) + " is not a shift evidence file: it is no SQLite database");
   const auto number = [&header](size_t at) {
     return static_cast<int32_t>(
@@ -524,7 +502,7 @@ absl::StatusOr<int64_t> EvidenceInteger(const EvidenceMeta& meta, std::string_vi
   int64_t value = 0;
   const char* end = text->data() + text->size();
   const auto read = std::from_chars(text->data(), end, value);
-  if (read.ec != std::errc() || read.ptr != end || text->empty())
+  if (read.ec != std::errc() || read.ptr != end)
     return absl::InvalidArgumentError(absl::StrCat("The evidence's ", key, " is not a whole number"));
   return value;
 }
@@ -545,17 +523,14 @@ struct EvidenceWriter::State {
   ~State() {
     Close();
   }
+  // The statements go before their connection, and the connection undoes what was not committed. Closing
+  // twice closes once.
   void Close() {
-    if (!db)
-      return;
-    if (in_transaction)
-      sqlite3_exec(db, "ROLLBACK", nullptr, nullptr, nullptr);
-    in_transaction = false;
-    // The statements go before their connection.
     for (Insert* insert : {&instant, &look, &read, &track, &stretch, &period, &meta})
       insert->Finalize();
     sqlite3_close(db);
     db = nullptr;
+    in_transaction = false;
   }
   absl::Status Usable() const {
     if (!db)
@@ -624,7 +599,6 @@ absl::StatusOr<std::unique_ptr<EvidenceWriter>> EvidenceWriter::Open(
     return status;
   }
   sqlite3* db = state->db;
-  sqlite3_extended_result_codes(db, 1);
   // Whatever an interrupted writer left is undone by SQLite at the first statement. A file without a page
   // is a new one.
   int64_t pages = 0, application = 0, version = 0;
@@ -643,7 +617,6 @@ absl::StatusOr<std::unique_ptr<EvidenceWriter>> EvidenceWriter::Open(
       return absl::UnknownError(name + ": SQLite would not journal the work file by rollback");
     if (const auto status = Exec(db, "BEGIN IMMEDIATE", name); !status.ok())
       return status;
-    state->in_transaction = true;
     const std::string identity = absl::StrCat(
         "PRAGMA application_id=", kEvidenceApplicationId, "; PRAGMA user_version=", kEvidenceUserVersion, ";");
     for (const char* sql : {identity.c_str(), kSchema})
@@ -683,7 +656,6 @@ absl::StatusOr<std::unique_ptr<EvidenceWriter>> EvidenceWriter::Open(
       return status;
     if (const auto status = Exec(db, "COMMIT", name); !status.ok())
       return status;
-    state->in_transaction = false;
     return std::unique_ptr<EvidenceWriter>(new EvidenceWriter(std::move(state)));
   }
 
@@ -699,14 +671,12 @@ absl::StatusOr<std::unique_ptr<EvidenceWriter>> EvidenceWriter::Open(
   if (stored == meta.end())
     return absl::DataLossError(name + " does not say what its scan was bound to");
   EvidenceMeta before;
-  for (size_t at = 0; at < stored->second.size();) {
-    const size_t end = stored->second.find('\n', at);
-    const std::string key = stored->second.substr(at, end - at);
+  for (const std::string_view line : absl::StrSplit(stored->second, '\n', absl::SkipEmpty())) {
+    const std::string key(line);
     const auto row = meta.find(key);
     if (row == meta.end())
       return absl::DataLossError(absl::StrCat(name, " lacks the ", key, " its scan was bound to"));
     before.emplace(key, row->second);
-    at = end == std::string::npos ? stored->second.size() : end + 1;
   }
   for (const auto& [key, value] : before) {
     const auto now = binding.find(key);
@@ -730,8 +700,8 @@ absl::StatusOr<std::unique_ptr<EvidenceWriter>> EvidenceWriter::Open(
   if (state->instants > 0 && last != state->instants - 1)
     return absl::DataLossError(absl::StrCat(name, " holds ", state->instants, " instants, and the last is ", last));
   const auto flag = [&meta](const char* key) {
-    const auto row = meta.find(key);
-    return row != meta.end() && row->second == "1";
+    const auto mark = EvidenceText(meta, key);
+    return mark.ok() && *mark == "1";
   };
   state->has_tracks = flag(evidence_key::kTracks);
   state->complete = flag(evidence_key::kComplete);
@@ -980,15 +950,6 @@ absl::Status PublishEvidence(const fs::path& work_file, const fs::path& staging_
     return absl::FailedPreconditionError(absl::StrCat(Named(work_file), " cannot be published: ", error.what()));
   }
   absl::Status status = CopyAndSync(work_file, staging_file);
-  // The copy is what is published: it has to be the finished file too.
-  if (status.ok()) {
-    try {
-      std::unique_ptr<recording::Database> db;
-      status = OpenFinished(staging_file, &db);
-    } catch (const std::exception& error) {
-      status = absl::DataLossError(absl::StrCat(Named(staging_file), ": ", error.what()));
-    }
-  }
   if (status.ok() && ::rename(staging_file.c_str(), destination.c_str()) != 0)
     status =
         absl::ErrnoToStatus(errno, absl::StrCat("Cannot rename ", Named(staging_file), " to ", Named(destination)));

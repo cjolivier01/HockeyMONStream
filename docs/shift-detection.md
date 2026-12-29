@@ -103,10 +103,11 @@ same rows; the scan, when it arrives, fixes each value's text.
 ### How it is published and read
 
 `PublishEvidence(work file, staging name, destination)` copies a complete work file to the staging name, syncs
-the copy, checks that the copy is the complete file too, renames it to the destination and syncs the
-directory. A destination that exists is replaced whole. A work file that is not complete, that has a
-transaction left open beside it or that is no evidence is not published, and nothing is written for it. The
-work file stays; removing it is its owner's.
+the copy, renames it to the destination and syncs the directory. A destination that exists is replaced whole.
+A work file that is not complete, that has a transaction left open beside it or that is no evidence is not
+published, and nothing is written for it. A copy that cannot be written, synced or renamed is removed, the
+destination is left as it was, and the status says which of the three failed. The work file stays; removing
+it is its owner's.
 
 `ReadEvidence` opens a file read-only and returns every table. It needs no write to the file or to its
 directory and leaves nothing beside it. Before SQLite opens the file, the reader looks at its first hundred

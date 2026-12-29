@@ -19,6 +19,7 @@
 #include <utility>
 #include <vector>
 
+#include "src/libs/shifts/testdata/PlayArithmeticCases.h"
 #include "src/libs/shifts/testdata/PlayStretchesCases.h"
 
 namespace {
@@ -47,8 +48,9 @@ std::string Show(double value) {
   text << std::setprecision(17) << value;
   return text.str();
 }
+// A refusal is held to its code and to every word of its message.
 bool Refuses(const absl::Status& status, absl::StatusCode code, const std::string& words) {
-  return status.code() == code && status.message().find(words) != std::string_view::npos;
+  return status.code() == code && status.message() == words;
 }
 
 constexpr int64_t kPeriodNs = 100100000;
@@ -194,10 +196,13 @@ void TheModel() {
   // A model the build lacks is refused by its name, and the ones it holds are said.
   const auto missing = LoadPlayModel("play-v2");
   Expect(
-      Refuses(missing.status(), absl::StatusCode::kNotFound, "play-v2") &&
-          missing.status().message().find("play-v1") != std::string_view::npos,
+      Refuses(
+          missing.status(), absl::StatusCode::kNotFound, "This build holds no play model play-v2 (it holds play-v1)"),
       "A model id the build lacks is refused by name: " + missing.status().ToString());
   Expect(LoadPlayModel("").status().code() == absl::StatusCode::kNotFound, "No id is no model");
+  // Each model the build holds loads under the id its file states.
+  for (const std::string& id : PlayModelIds())
+    Expect(Take(LoadPlayModel(id), id + " loads").id == id, "The file of " + id + " says that it is " + id);
 
   // The text of a model reads back as the model.
   const std::string text = Text(model);
@@ -241,10 +246,32 @@ void TheModel() {
       {"\"period_ns\": 100100000",
        "\"period_ns\": \"100100000\"",
        "play model: sampling.period_ns is not a whole number"},
-      {"\"period_ns\": 100100000", "\"period_ns\": 999999", "play model: sampling.period_ns is not a grid's period"},
+      {"\"period_ns\": 100100000",
+       "\"period_ns\": 999999",
+       "play model: sampling.period_ns is not a grid's period: it is less than a millisecond"},
       {"\"period_ns\": 100100000",
        "\"period_ns\": -100100000",
-       "play model: sampling.period_ns is not a grid's period"},
+       "play model: sampling.period_ns is not a grid's period: it is less than a millisecond"},
+      // What holds no value is no number, no whole number and no text.
+      {"\"period_ns\": 100100000", "\"period_ns\": null", "play model: sampling.period_ns is not a whole number"},
+      {"\"period_ns\": 100100000", "\"period_ns\": {}", "play model: sampling.period_ns is not a whole number"},
+      {"\"period_ns\": 100100000", "\"period_ns\": []", "play model: sampling.period_ns is not a whole number"},
+      {"\"id\": \"play-v1\"", "\"id\": null", "play model: id is not text"},
+      {"\"id\": \"play-v1\"", "\"id\": {}", "play model: id is not text"},
+      {"\"id\": \"play-v1\"", "\"id\": []", "play model: id is not text"},
+      {"\"v1\"", "null", "play model: inputs[0] is not text"},
+      {"\"v1\"", "{}", "play model: inputs[0] is not text"},
+      {"\"v1\"", "[]", "play model: inputs[0] is not text"},
+      {"\"intercept\": ", "\"intercept\": null, \"other\": ", "play model: fit.intercept is not a number"},
+      {"\"intercept\": ", "\"intercept\": {}, \"other\": ", "play model: fit.intercept is not a number"},
+      {"\"intercept\": ", "\"intercept\": [], \"other\": ", "play model: fit.intercept is not a number"},
+      // The first and the last input are held to their names as the others are.
+      {"\"v1\", \"v3\"", "\"v2\", \"v3\"", "play model: inputs[0] is not v1, the input this library computes there"},
+      {"\"n_pmax15\"", "\"n_pmax16\"", "play model: inputs[47] is not n_pmax15, the input this library computes there"},
+      // A window that is no list.
+      {"[0.22, 0.45000000000000001]", "5", "play model: periods.windows[0] is not a pair of shares"},
+      {"[0.22, 0.45000000000000001]", "null", "play model: periods.windows[0] is not a pair of shares"},
+      {"[0.22, 0.45000000000000001]", "{}", "play model: periods.windows[0] is not a pair of shares"},
       {"\"exact_within_ns\"", "\"within\"", "play model: sampling.exact_within_ns is missing"},
       {"\"exact_within_ns\": 50000",
        "\"exact_within_ns\": -1",
@@ -258,7 +285,9 @@ void TheModel() {
       {"\"mean\"", "\"means\"", "play model: fit.mean is missing"},
       {"\"mean\": [", "\"mean\": [1, ", "play model: fit.mean does not hold a number for each of the 48 inputs"},
       {"\"mean\": [", "\"mean\": 2, \"other\": [", "play model: fit.mean is not a list"},
-      {"\"scale\": [", "\"scale\": [\"wide\", ", "play model: fit.scale does not hold a number for each"},
+      {"\"scale\": [",
+       "\"scale\": [\"wide\", ",
+       "play model: fit.scale does not hold a number for each of the 48 inputs"},
       {"\"scale\"", "\"scales\"", "play model: fit.scale is missing"},
       {"\"coefficient\"", "\"coefficients\"", "play model: fit.coefficient is missing"},
       {"\"intercept\"", "\"intercepts\"", "play model: fit.intercept is missing"},
@@ -301,21 +330,41 @@ void TheModel() {
   Expect(
       Refuses(worded.status(), absl::StatusCode::kInvalidArgument, "play model: fit.scale[0] is not a number"),
       "A scale that is no number is refused by its place: " + worded.status().ToString());
-  // A scale of nothing: the fifth input's.
-  PlayModel flat = model;
-  flat.scale[5] = 0.0;
+  // A scale of nothing: the first input's, one in the middle, the last one's.
+  for (const size_t input : {size_t{0}, size_t{5}, kPlayInputs - 1}) {
+    PlayModel flat = model;
+    flat.scale[input] = 0.0;
+    Expect(
+        Refuses(
+            ParsePlayModel(Text(flat)).status(),
+            absl::StatusCode::kInvalidArgument,
+            "play model: fit.scale[" + std::to_string(input) + "] is nothing an input can be divided by"),
+        "A scale of zero is refused by its place, " + std::to_string(input));
+  }
+  // Text that is no JSON is refused in the parser's own words.
+  const absl::Status no_json = ParsePlayModel("{ not json").status();
+  const std::string not_json = "play model: not JSON: ";
   Expect(
-      Refuses(
-          ParsePlayModel(Text(flat)).status(),
-          absl::StatusCode::kInvalidArgument,
-          "play model: fit.scale[5] is nothing an input can be divided by"),
-      "A scale of zero is refused by its place");
-  Expect(
-      Refuses(ParsePlayModel("{ not json").status(), absl::StatusCode::kInvalidArgument, "play model: not JSON"),
-      "Text that is no JSON is refused");
+      no_json.code() == absl::StatusCode::kInvalidArgument &&
+          no_json.message().substr(0, not_json.size()) == not_json && no_json.message().size() > not_json.size() + 10,
+      "Text that is no JSON is refused, and the parser says why: " + no_json.ToString());
   Expect(
       Refuses(ParsePlayModel("[1, 2]").status(), absl::StatusCode::kInvalidArgument, "play model: not a JSON object"),
       "JSON that is no object is refused");
+  for (const char* nothing : {"", "  \n"})
+    Expect(
+        Refuses(ParsePlayModel(nothing).status(), absl::StatusCode::kInvalidArgument, "play model: not a JSON object"),
+        "Text that holds nothing is refused: " + ParsePlayModel(nothing).status().ToString());
+  // The least a model may say of its sampling: a sample is on the grid only where it is, and a fit on
+  // every sample of its runs.
+  Expect(
+      Take(ParsePlayModel(Replaced(text, "\"exact_within_ns\": 50000", "\"exact_within_ns\": 0")), "no allowance")
+              .exact_within_ns == 0,
+      "A model that allows no offset reads");
+  Expect(
+      Take(ParsePlayModel(Replaced(text, "\"fitted_step\": 6", "\"fitted_step\": 1")), "a step of one").fitted_step ==
+          1,
+      "A model fitted on every sample reads");
   // The finest grid a model may have is a millisecond.
   Expect(
       Take(ParsePlayModel(Replaced(text, "\"period_ns\": 100100000", "\"period_ns\": 1000000")), "a fine grid")
@@ -449,11 +498,52 @@ void TheGrid() {
           Take(SelectPlayGrid(model, {0, 100100000, 200200000}), "an even run").step == 1,
       "The step is one number only where it is the same every time");
   Expect(
-      Refuses(SelectPlayGrid(model, {0, 5, 5}).status(), absl::StatusCode::kInvalidArgument, "Sample 2"),
+      Refuses(
+          SelectPlayGrid(model, {0, 5, 5}).status(),
+          absl::StatusCode::kInvalidArgument,
+          "Sample 2 of the run does not lie after sample 1"),
       "A sample that does not lie after the one before it is refused by its number");
   Expect(
-      Refuses(SelectPlayGrid(model, {0, 5, 4}).status(), absl::StatusCode::kInvalidArgument, "Sample 2"),
+      Refuses(
+          SelectPlayGrid(model, {0, 5, 4}).status(),
+          absl::StatusCode::kInvalidArgument,
+          "Sample 2 of the run does not lie after sample 1"),
       "So is one that lies before it");
+  // The run's own period is the middle one of the times between its samples, the lower of two.
+  Expect(
+      Take(SelectPlayGrid(model, {0, 100100000}), "two samples").frame_period_ns == 100100000,
+      "Two samples lie one period apart");
+  Expect(
+      Take(SelectPlayGrid(model, {0, 10000000, 40000000}), "three samples").frame_period_ns == 10000000,
+      "Of two times between samples the period is the lower");
+  Expect(
+      Take(SelectPlayGrid(model, {0, 50000000, 60000000, 100000000, 120000000, 150000000}), "six samples")
+              .frame_period_ns == 30000000,
+      "Of five times between samples the period is the third");
+  {
+    // Samples three periods apart: each is the nearest to the place after the one before, and the run ends
+    // with its last sample.
+    const PlayGrid sparse = Take(SelectPlayGrid(model, Run(10, 3, 10)), "a sparse run has a grid");
+    Expect(
+        sparse.samples == std::vector<size_t>({0, 1, 2, 3, 4, 5, 6, 7, 8, 9}) && !sparse.exact &&
+            sparse.largest_offset_ns == 199900000 && sparse.step == 1,
+        "A run with fewer samples than periods has every sample on its grid, far off");
+  }
+  // A model needs a period of a millisecond or more.
+  PlayModel gridless = model;
+  for (const int64_t period : {int64_t{0}, int64_t{-100100000}, int64_t{999999}}) {
+    gridless.period_ns = period;
+    Expect(
+        Refuses(
+            SelectPlayGrid(gridless, {0, 100100000, 200200000}).status(),
+            absl::StatusCode::kInvalidArgument,
+            "The play model has no grid of a millisecond or more"),
+        "A model with a period of " + std::to_string(period) + " ns has no grid");
+  }
+  gridless.period_ns = 1000000;
+  Expect(
+      Take(SelectPlayGrid(gridless, {0, 1000000, 2000000}), "a fine grid").samples.size() == 3,
+      "A period of a millisecond is one");
 }
 
 // ---- The signals of made-up boxes.
@@ -624,12 +714,32 @@ void TheSignals() {
   };
   PlayTracks changed = tracks;
   changed.canvas_width = 0;
-  Expect(refused(changed, "no width"), "A canvas without width is refused");
+  Expect(refused(changed, "The canvas of the tracked boxes has no width"), "A canvas without width is refused");
   changed.canvas_width = std::numeric_limits<double>::infinity();
-  Expect(refused(changed, "no width"), "So is a canvas without end");
+  Expect(refused(changed, "The canvas of the tracked boxes has no width"), "So is a canvas without end");
   changed = tracks;
   changed.pts_ns[3] = changed.pts_ns[2];
-  Expect(refused(changed, "Grid sample 3"), "A sample that does not lie after the one before it is refused");
+  Expect(
+      refused(changed, "Grid sample 3 does not lie after sample 2"),
+      "A sample that does not lie after the one before it is refused");
+  changed = tracks;
+  changed.boxes[0].sample = 7;
+  Expect(refused(changed, "Tracked box 0 is of sample 7, and the grid has 6"), "The first box is held to the grid too");
+  changed = tracks;
+  changed.boxes[0].sample = 3;
+  Expect(refused(changed, "Tracked box 1 is of a sample before box 0's"), "And the second to the first");
+  changed = tracks;
+  changed.boxes[0].top = std::numeric_limits<double>::infinity();
+  Expect(refused(changed, "Tracked box 0 holds a number that is not finite"), "And to numbers");
+  {
+    // A sample's time is its own, the first one's too.
+    PlayTracks late = tracks;
+    for (int64_t& pts : late.pts_ns)
+      pts += 5000000000;
+    const PlaySignals signals = Take(ComputePlaySignals(late), "a run that starts at five seconds has signals");
+    Expect(
+        signals.time_s[0] == 5.0 && signals.time_s[1] == 5.1001, "A run that starts at 5 s has its samples from 5 s");
+  }
   changed = tracks;
   changed.boxes[2].sample = 6;
   Expect(refused(changed, "Tracked box 2 is of sample 6, and the grid has 6"), "A box of a sample that is not there");
@@ -784,7 +894,10 @@ void TheInputs() {
   PlaySignals short_one = Flat(10, 1.0, 0.1, 12);
   short_one.fast.pop_back();
   Expect(
-      ComputePlayInputs(model, short_one).status().code() == absl::StatusCode::kInvalidArgument,
+      Refuses(
+          ComputePlayInputs(model, short_one).status(),
+          absl::StatusCode::kInvalidArgument,
+          "The play signals do not hold one value a sample each"),
       "Signals of different lengths are refused");
   // A model needs a grid of a millisecond or more: the windows are counted in its samples.
   PlayModel gridless = model;
@@ -793,11 +906,11 @@ void TheInputs() {
       Refuses(
           ComputePlayInputs(gridless, Flat(10, 1.0, 0.1, 12)).status(),
           absl::StatusCode::kInvalidArgument,
-          "no grid") &&
+          "The play model has no grid of a millisecond or more") &&
           Refuses(
               ComputePlayInputs(PlayModel(), Flat(10, 1.0, 0.1, 12)).status(),
               absl::StatusCode::kInvalidArgument,
-              "no grid"),
+              "The play model has no grid of a millisecond or more"),
       "A model without a grid has no inputs");
   gridless.period_ns = 1000000;
   Expect(ComputePlayInputs(gridless, Flat(10, 1.0, 0.1, 12)).ok(), "A grid of a millisecond is one");
@@ -1386,6 +1499,422 @@ void TheMeasuredDetector() {
   }
 }
 
+// ---- numpy's and Python's arithmetic, on the numbers that tell it from a simpler one.
+
+uint32_t Bits(double value) {
+  const float single = static_cast<float>(value);
+  uint32_t bits = 0;
+  std::memcpy(&bits, &single, sizeof bits);
+  return bits;
+}
+std::string Hex(uint32_t bits) {
+  std::ostringstream text;
+  text << std::hex << bits;
+  return text.str();
+}
+
+void TheArithmetic() {
+  const PlayModel model = Model();
+  using Mask = std::vector<bool>;
+  // The mean of a sample's x is numpy's: boxes without width on a canvas one pixel wide, so that the mean x
+  // is the mean of the row's numbers.
+  for (const auto& row : testdata::kPlaySumCases) {
+    PlayTracks tracks;
+    tracks.canvas_width = 1;
+    tracks.pts_ns = {0};
+    const std::vector<double> values = testdata::PlaySumValues(row.n, row.seed);
+    for (size_t i = 0; i < values.size(); ++i)
+      tracks.boxes.push_back({0, i + 1, values[i], 0, 0, 10});
+    const PlaySignals signals = Take(ComputePlaySignals(tracks), "a sample of boxes has signals");
+    Expect(
+        Bits(signals.x_mean[0]) == row.mean,
+        "The mean of " + std::to_string(row.n) + " numbers of seed " + std::to_string(row.seed) + " is numpy's " +
+            Hex(row.mean) + ": " + Hex(Bits(signals.x_mean[0])));
+  }
+  // The quartile, the median and the ninth decile of two speeds are numpy's. Two bodies two pixels high that
+  // move a and b pixels in the half second between samples 0 and 5 of a grid of ten a second: their speeds
+  // are a and b body heights a second to the bit.
+  for (const auto& row : testdata::kPlayQuantileCases) {
+    PlayTracks tracks;
+    tracks.canvas_width = 1000;
+    for (int64_t k = 0; k < 6; ++k)
+      tracks.pts_ns.push_back(k * 100000000);
+    tracks.boxes = {{0, 1, 0, 0, 0, 2}, {0, 2, 0, 0, 0, 2}, {5, 1, row.a, 0, 0, 2}, {5, 2, row.b, 0, 0, 2}};
+    const PlaySignals signals = Take(ComputePlaySignals(tracks), "two bodies have signals");
+    Expect(
+        Bits(signals.speed25[5]) == row.quartile && Bits(signals.speed50[5]) == row.median &&
+            Bits(signals.speed90[5]) == row.ninth_decile,
+        "The quantiles of " + Show(row.a) + " and " + Show(row.b) + " are numpy's: " + Hex(Bits(signals.speed25[5])) +
+            " " + Hex(Bits(signals.speed50[5])) + " " + Hex(Bits(signals.speed90[5])));
+  }
+  // The share of the play before a break is taken of Python's sum of the stretches' lengths.
+  for (const auto& row : testdata::kPlayTotalCases) {
+    size_t n = row.lead;
+    for (const size_t piece : row.pieces)
+      n += piece;
+    PlaySignals signals = Flat(n, 1.0, 0.1, 10);
+    for (size_t i = 0; i < n; ++i)
+      signals.time_s[i] = static_cast<double>((row.origin + static_cast<int64_t>(i)) * kPeriodNs) / 1e9;
+    Mask play(n);
+    size_t at = row.lead;
+    for (size_t piece = 0; piece < row.pieces.size(); ++piece) {
+      if (piece % 2 == 0)
+        std::fill(
+            play.begin() + static_cast<std::ptrdiff_t>(at),
+            play.begin() + static_cast<std::ptrdiff_t>(at + row.pieces[piece]),
+            true);
+      at += row.pieces[piece];
+    }
+    const PlayDetection detection = PlayStretchesAndPeriods(model, signals, play);
+    Expect(
+        detection.play.size() == 5 && detection.periods.size() == row.periods,
+        "A run from sample " + std::to_string(row.origin) + " whose first stretch is " + std::to_string(row.pieces[0]) +
+            " samples has " + std::to_string(row.periods) +
+            " periods by Python's sum: " + std::to_string(detection.periods.size()));
+  }
+  {
+    // Times below the clock's zero keep their sign: ten samples of play from -3.003 s.
+    PlaySignals signals = Flat(20, 1.0, 0.1, 10);
+    for (size_t i = 0; i < 20; ++i)
+      signals.time_s[i] = static_cast<double>((static_cast<int64_t>(i) - 35) * kPeriodNs) / 1e9;
+    Mask play(20);
+    std::fill(play.begin() + 5, play.begin() + 15, true);
+    const PlayDetection detection = PlayStretchesAndPeriods(model, signals, play);
+    Expect(
+        detection.play.size() == 1 && detection.play[0].start_ns == -3000000000 &&
+            detection.play[0].end_ns == -2000000000 && detection.periods.size() == 1 &&
+            detection.periods[0].start_ns == -3000000000 && detection.periods[0].end_ns == -2000000000,
+        "A stretch from -3.003 s to -2.002 s is one from -3.00 s to -2.00 s");
+  }
+  {
+    // The usual number of boxes is numpy's median of the samples that have any: the middle one, or the mean
+    // of the two middle ones. On a grid of 3 s the 3 s mean of the count is the count itself.
+    PlayModel slow = model;
+    slow.period_ns = 3000000000;
+    const size_t column = Column("n3");
+    struct Case {
+      std::vector<double> counts;
+      double usual;
+    };
+    const std::vector<Case> cases = {
+        {{0, 4, 6, 10, 16}, 8},
+        {{7, 0, 3, 12}, 7},
+        {{5, 1, 9, 3, 13}, 5},
+        {{2, 6}, 4},
+        {{9}, 9},
+        {{0, 0, 0, 4, 6}, 5},
+        {{1, 1, 1, 9, 30}, 1},
+        {{32, 1, 16, 2, 8, 4, 0}, 6},
+        {{0, 0, 0}, 1},
+        {{1, 2}, 1.5},
+    };
+    for (const Case& row : cases) {
+      PlaySignals signals = Flat(row.counts.size(), 1.0, 0.1, 0);
+      signals.count = row.counts;
+      const std::vector<double> inputs = Take(ComputePlayInputs(slow, signals), "counts have inputs");
+      bool same = true;
+      std::string seen;
+      for (size_t i = 0; i < row.counts.size(); ++i) {
+        same = same && inputs[i * kPlayInputs + column] == row.counts[i] / row.usual;
+        seen += " " + Show(inputs[i * kPlayInputs + column]);
+      }
+      Expect(
+          same,
+          "The usual number of boxes of a run of " + std::to_string(row.counts.size()) + " samples is " +
+              Show(row.usual) + ", and each count is taken against it:" + seen);
+    }
+  }
+  {
+    // The guard's medians. Stretches of 10 and 10 boxes and of 20 and 20: the usual number is 15, the mean
+    // of the two middle numbers, and 10 is not below 0.6 of it.
+    const Mask two = {true, true, false, true, true};
+    Expect(GuardPlay({10, 10, 0, 20, 20}, two, 0.6) == two, "The median of four counts is the mean of the middle two");
+    // The first sample's count is one of them: 10, 10 and 5 have 10 in the middle, and 5 is below 0.6 of it.
+    Expect(
+        GuardPlay({10, 10, 0, 0, 0, 5}, {true, true, false, false, false, true}, 0.6) ==
+            Mask({true, true, false, false, false, false}),
+        "The first sample counts for the usual number");
+    // A count that is no number: numpy's median of it is none, nothing is below that, nothing is taken out.
+    const Mask three = {true, true, false, true, true, true};
+    Expect(
+        GuardPlay({12, 12, 0, 2, 2, kNaN}, three, 0.6) == three,
+        "A count that is no number leaves the median without one, and the play as it is");
+    // Counts for another number of samples guard nothing.
+    Expect(
+        GuardPlay({}, two, 0.6) == two && GuardPlay({1, 1, 1, 1}, two, 0.6) == two,
+        "Counts of another length guard nothing");
+  }
+  {
+    // One body alone has one speed, which is its quartile, its median and its ninth decile: also right after
+    // a sample in which a body crossed more than a double holds, whose speed is no finite number.
+    PlayTracks tracks;
+    tracks.canvas_width = 1000;
+    for (int64_t k = 0; k < 8; ++k)
+      tracks.pts_ns.push_back(k * 100000000);
+    tracks.boxes = {
+        {0, 1, 0, 0, 0, 2},
+        {0, 2, -1e308, 0, 0, 2},
+        {1, 3, 0, 0, 0, 2},
+        {5, 1, 1, 0, 0, 2},
+        {5, 2, 1e308, 0, 0, 2},
+        {6, 3, 3, 0, 0, 2}};
+    const PlaySignals signals = Take(ComputePlaySignals(tracks), "a body alone has signals");
+    Expect(
+        std::isinf(signals.speed25[5]) && signals.speed25[6] == 3 && signals.speed50[6] == 3 && signals.speed90[6] == 3,
+        "One speed is every quantile of itself: " + Show(signals.speed25[6]) + " " + Show(signals.speed50[6]) + " " +
+            Show(signals.speed90[6]));
+  }
+}
+
+// ---- The inputs' corners: gaps at a run's ends, windows of one sample, the first sample of a run.
+
+void TheCorners() {
+  const PlayModel model = Model();
+  using Mask = std::vector<bool>;
+  {
+    // On a grid of a second the 1 s mean of a signal is the signal, to the bit, with its gaps filled: the
+    // first value before it, straight lines inside, the last value after it.
+    PlayModel second = model;
+    second.period_ns = 1000000000;
+    PlaySignals signals = Flat(9, 1.0, 0.1, 10);
+    signals.speed50 = {kNaN, kNaN, 1.0, kNaN, kNaN, kNaN, 3.0, 2.5, kNaN};
+    signals.speed25 = {0.1, 0.2, 0.3, 0.1, 0.2, 0.3, 0.1, 0.2, 0.3};
+    const std::vector<double> inputs = Take(ComputePlayInputs(second, signals), "a run of nine seconds has inputs");
+    const std::vector<double> filled = {1.0, 1.0, 1.0, 1.5, 2.0, 2.5, 3.0, 2.5, 2.5};
+    bool gaps = true, same = true;
+    for (size_t i = 0; i < 9; ++i) {
+      gaps = gaps && inputs[i * kPlayInputs + Column("v1")] == filled[i];
+      same = same && inputs[i * kPlayInputs + Column("v25_1")] == signals.speed25[i];
+    }
+    Expect(gaps, "A signal's gaps are filled with its first value, with straight lines and with its last value");
+    Expect(same, "A mean over one sample is the sample itself, to its last bit");
+  }
+  {
+    // A set-up near the run's start: the largest speed between the first sample and the set-up is of the
+    // samples before the set-up, not of the minute after the first sample, which holds a faster stretch.
+    PlaySignals signals = Flat(1200, 1.0, 0.1, 10);
+    for (size_t i = 200; i < 240; ++i) {
+      signals.speed50[i] = 0.1;
+      signals.still[i] = 0.9;
+    }
+    for (size_t i = 400; i < 430; ++i)
+      signals.speed50[i] = 3.0;
+    const std::vector<double> inputs = Take(ComputePlayInputs(model, signals), "an early set-up has inputs");
+    Expect(
+        inputs[205 * kPlayInputs + Column("in_setup")] == 1.0 &&
+            inputs[0 * kPlayInputs + Column("vmax_to_next_setup")] == 1.0 &&
+            inputs[1 * kPlayInputs + Column("vmax_to_next_setup")] == 1.0,
+        "Before a set-up the largest speed is counted from the run's first sample on: " +
+            Show(inputs[Column("vmax_to_next_setup")]));
+  }
+  {
+    // The first sample of a run counts once and as itself. Seven samples for play by 1 each after one
+    // against it by 6: the change costs 3 and is worth it. And the same the other way round.
+    PlayModel plain = model;
+    plain.decode.switch_penalty = 3;
+    plain.decode.minimum_stoppage_seconds = 0;
+    plain.decode.minimum_play_seconds = 0;
+    Expect(
+        DecodePlay(plain, {-6, 1, 1, 1, 1, 1, 1, 1}) == Mask({false, true, true, true, true, true, true, true}),
+        "A first sample against play is a stoppage before the play");
+    Expect(
+        DecodePlay(plain, {6, -1, -1, -1, -1, -1, -1, -1}) ==
+            Mask({true, false, false, false, false, false, false, false}),
+        "A first sample for play is play before the stoppage");
+    plain.decode.switch_penalty = 1.5;
+    Expect(
+        DecodePlay(plain, {1, -1, -1, -1}) == Mask(4, false),
+        "A first sample for play by 1 is not worth a change at 1.5");
+    Expect(
+        DecodePlay(plain, {2}) == Mask{true} && DecodePlay(plain, {-2}) == Mask{false} && DecodePlay(plain, {}).empty(),
+        "A run of one sample is play or is not, and a run of none is nothing");
+    // A stoppage from the run's second sample on is one between two stretches of play.
+    plain.decode.switch_penalty = 0;
+    plain.decode.minimum_stoppage_seconds = 0.5;
+    Expect(
+        DecodePlay(plain, {1, -1, -1, -1, 1, 1}) == Mask(6, true), "A short stoppage after one sample of play is play");
+    plain.decode.minimum_stoppage_seconds = 0.3;
+    Expect(
+        DecodePlay(plain, {1, -1, -1, -1, 1, 1}) == Mask({true, false, false, false, true, true}),
+        "And one as long as the shortest stoppage stays");
+  }
+  {
+    // A fit needs its three lists whole.
+    const std::vector<double> inputs(kPlayInputs, 0.5);
+    Expect(PlayLogOdds(model, inputs).size() == 1, "One row of inputs has one log-odds");
+    for (const auto member : {&PlayModel::mean, &PlayModel::scale, &PlayModel::coefficient}) {
+      PlayModel partial = model;
+      (partial.*member).clear();
+      Expect(PlayLogOdds(partial, inputs).empty(), "A model that lacks one list of its fit answers nothing");
+    }
+  }
+}
+
+// ---- The picker's corners.
+
+void ThePickersCorners() {
+  const PlayModel model = Model();
+  using Spans = std::vector<std::pair<size_t, size_t>>;
+  {
+    // Where every stretch is too short for the picker there is no break, and the run is one period.
+    PlayModel blips = model;
+    blips.periods.blip_seconds = 1000;
+    const PlayDetection detection = Scene().Play(300).Stop(600).Play(300).Detect(blips);
+    Expect(
+        detection.play.size() == 2 && Periods(detection) == Spans({{0, 1}}),
+        "Stretches the picker passes over are still play, in one period");
+  }
+  {
+    // Signals of another length than the play: nothing.
+    const Scene scene = Scene().Play(300).Stop(600).Play(300);
+    PlaySignals fewer_counts = scene.Signals(kPeriodNs), fewer_places = fewer_counts;
+    fewer_counts.count.pop_back();
+    fewer_places.x_mean.pop_back();
+    const PlayDetection counts = PlayStretchesAndPeriods(model, fewer_counts, scene.play);
+    const PlayDetection places = PlayStretchesAndPeriods(model, fewer_places, scene.play);
+    Expect(
+        counts.play.empty() && counts.periods.empty() && places.play.empty() && places.periods.empty(),
+        "Counts or places for another number of samples give no play and no period");
+  }
+  {
+    // Two breaks in one window, neither at centre ice, the longer one first: the longer one.
+    const PlayDetection detection =
+        Scene().Play(300).Stop(600, 10, 0.9).Play(50).Stop(500, 10, 0.9).Play(650).Detect(model);
+    Expect(
+        detection.play.size() == 3 && Periods(detection) == Spans({{0, 0}, {1, 2}}),
+        "Of two breaks away from centre ice the longer is taken, the first one too");
+  }
+  {
+    // A break that ends after a hole in the run has no sample in its last seconds, which counts as 0.5 from
+    // the centre: at centre ice for a model that takes 0.6 for the centre, and so taken before a longer
+    // break that ends 0.8 away.
+    PlayModel wide = model;
+    wide.periods.centre_limit = 0.6;
+    const Scene scene =
+        Scene().Play(300, 10, 0.1).Stop(700, 10, 0.9).Play(50, 10, 0.1).Stop(500, 10, 0.9).Play(650, 10, 0.1);
+    PlaySignals signals = scene.Signals(kPeriodNs);
+    for (size_t i = 1550; i < signals.time_s.size(); ++i)
+      signals.time_s[i] += 5.0;
+    const PlayDetection detection = PlayStretchesAndPeriods(wide, signals, scene.play);
+    Expect(
+        detection.play.size() == 3 && Periods(detection) == Spans({{0, 1}, {2, 2}}),
+        "A break with no sample in its last seconds is 0.5 from the centre");
+  }
+  {
+    // The run's first sample is one of a break's last seconds where the break ends that early. A picker of
+    // breaks of a quarter second with one window: the first break ends at centre ice only with the first
+    // sample counted, and is then taken before the longer one.
+    PlayModel quick = model;
+    quick.periods.minimum_gap_seconds = 0.25;
+    quick.periods.windows = {{0.0, 1.0}};
+    const Scene scene =
+        Scene().Play(1, 10, 0.5).Stop(5, 10, 0.72).Play(3, 10, 0.62).Stop(10, 10, 0.9).Play(7, 10, 0.62);
+    const PlayDetection detection = scene.Detect(quick);
+    Expect(
+        detection.play.size() == 3 && Periods(detection) == Spans({{0, 0}, {1, 2}}),
+        "A break's last seconds reach back to the run's first sample");
+  }
+}
+
+// ---- Each comparison at its own number.
+
+void TheBoundaries() {
+  const PlayModel model = Model();
+  using Mask = std::vector<bool>;
+  using Spans = std::vector<std::pair<size_t, size_t>>;
+  {
+    // One body two pixels high that moves so many pixels in the half second between samples 0 and 5: its
+    // speed is that many body heights a second. Exactly 0.35 is not still, exactly 1 is not fast, and a mean
+    // speed of exactly a millionth is nobody moving.
+    const auto alone = [](double moved) {
+      PlayTracks tracks;
+      tracks.canvas_width = 1000;
+      for (int64_t k = 0; k < 6; ++k)
+        tracks.pts_ns.push_back(k * 100000000);
+      tracks.boxes = {{0, 1, 0, 0, 0, 2}, {5, 1, moved, 0, 0, 2}};
+      return Take(ComputePlaySignals(tracks), "a body alone has signals");
+    };
+    Expect(alone(0.35).still[5] == 0 && alone(0.34).still[5] == 1, "Still is below 0.35 body heights a second");
+    Expect(alone(1.0).fast[5] == 0 && alone(1.5).fast[5] == 1, "Fast is above 1 body height a second");
+    Expect(
+        std::isnan(alone(1e-6).polarization[5]) && alone(2e-6).polarization[5] == 1,
+        "A mean speed of a millionth of a body height a second is nobody moving");
+  }
+  {
+    // A set-up is below the model's speed and above its share of still people: at either number it is none.
+    PlayModel halves = model;
+    halves.setup.still_share_above = 0.5;
+    const auto quiet = [&](double speed, double still) {
+      const std::vector<double> inputs =
+          Take(ComputePlayInputs(halves, Flat(100, speed, still, 10)), "flat signals have inputs");
+      return inputs[50 * kPlayInputs + Column("in_setup")];
+    };
+    Expect(
+        quiet(0.125, 0.75) == 1 && quiet(0.25, 0.75) == 0 && quiet(0.125, 0.5) == 0,
+        "A set-up is slower than 0.25 with more than the model's share still");
+  }
+  {
+    // Where staying and changing weigh the same the path stays, and a run that ends even ends stopped.
+    PlayModel plain = model;
+    plain.decode.switch_penalty = 0;
+    plain.decode.minimum_stoppage_seconds = 0;
+    plain.decode.minimum_play_seconds = 0;
+    Expect(
+        DecodePlay(plain, {0, 0, 10}) == Mask(3, true), "Play at the end reaches back over samples that say nothing");
+    Expect(DecodePlay(plain, {0, 0, -10}) == Mask(3, false), "And so does a stoppage");
+    Expect(DecodePlay(plain, {0, 0, 0}) == Mask(3, false), "A run that says nothing is a stoppage");
+  }
+  {
+    // A stretch with exactly the guard's share of the usual number of boxes stays; one box fewer goes.
+    const Mask play = {true, true, true, false, true};
+    Expect(
+        GuardPlay({10, 10, 10, 0, 6}, play, 0.6) == play &&
+            GuardPlay({10, 10, 10, 0, 5}, play, 0.6) == Mask({true, true, true, false, false}),
+        "The guard takes out what is below its share, not what is at it");
+  }
+  {
+    // A break is at centre ice below the model's limit, not at it: 0.25 from the centre with a limit of 0.25
+    // is away from it, and the longer break is taken.
+    PlayModel quarter = model;
+    quarter.periods.centre_limit = 0.25;
+    const PlayDetection detection =
+        Scene().Play(300).Stop(500, 10, 0.75).Play(50).Stop(600, 10, 0.9).Play(650).Detect(quarter);
+    Expect(
+        detection.play.size() == 3 && Periods(detection) == Spans({{0, 1}, {2, 2}}),
+        "A break exactly the limit away from the centre is not at centre ice");
+  }
+  {
+    // A break's last seconds begin exactly the model's 3 s before its end. On a grid of an eighth of a
+    // second the sample there is one of them: with it the first break ends away from the centre, and the
+    // longer break is taken.
+    PlayModel eighth = model;
+    eighth.period_ns = 125000000;
+    const PlayDetection detection = Scene()
+                                        .Play(300)
+                                        .Stop(352, 10, 0.535)
+                                        .Stop(1, 10, 1.7)
+                                        .Stop(23, 10, 0.535)
+                                        .Play(50)
+                                        .Stop(480, 10, 0.9)
+                                        .Play(650)
+                                        .Detect(eighth, 125000000);
+    Expect(
+        detection.play.size() == 3 && Periods(detection) == Spans({{0, 1}, {2, 2}}),
+        "The sample three seconds before a break's end is one of its last seconds");
+  }
+  {
+    // The largest time a clock has here is just below nine thousand million seconds: from there on a time
+    // rounds to nothing.
+    PlaySignals signals = Flat(6, 1.0, 0.1, 10);
+    signals.time_s = {8999999999.99, 8999999999.995, 9e9, 9.5e9, 1e10, 2e10};
+    const PlayDetection detection = PlayStretchesAndPeriods(model, signals, {true, false, true, false, true, false});
+    Expect(
+        detection.play.size() == 3 && detection.play[0].start_ns == 8999999999990000000 &&
+            detection.play[1].start_ns == 0 && detection.play[2].start_ns == 0,
+        "A time below nine thousand million seconds is kept, and one from there on is 0");
+  }
+}
+
 // ---- What the detector refuses, and what it answers for nothing.
 
 void TheRefusals() {
@@ -1400,23 +1929,33 @@ void TheRefusals() {
     fleeting.boxes.push_back({k, 1000 + k, 100, 100, 40, 100});
   }
   Expect(
-      Refuses(DetectPlay(model, fleeting).status(), absl::StatusCode::kFailedPrecondition, "keeps its id"),
+      Refuses(
+          DetectPlay(model, fleeting).status(),
+          absl::StatusCode::kFailedPrecondition,
+          "No tracked box of this run keeps its id for half a second, so nothing has a speed: play cannot be "
+          "estimated"),
       "A run whose ids never last half a second cannot be estimated, and is told so");
   // Bodies that never move.
   Expect(
       Refuses(
           DetectPlay(model, Tracks(100, {{1, 100, 600, 0, 0, 100}, {2, 300, 600, 0, 0, 100}})).status(),
           absl::StatusCode::kFailedPrecondition,
-          "Nobody moves"),
+          "Nobody moves at any sample of this run: play cannot be estimated"),
       "A run in which nobody moves cannot be estimated");
   // What ComputePlaySignals refuses comes through.
   Expect(
-      DetectPlay(model, PlayTracks{{0, 1}, {}, 0}).status().code() == absl::StatusCode::kInvalidArgument,
+      Refuses(
+          DetectPlay(model, PlayTracks{{0, 1}, {}, 0}).status(),
+          absl::StatusCode::kInvalidArgument,
+          "The canvas of the tracked boxes has no width"),
       "A canvas without width is refused by the whole detector too");
   PlaySignals uneven = Flat(100, 1.0, 0.1, 10);
   uneven.count.pop_back();
   Expect(
-      DetectPlayFromSignals(model, uneven).status().code() == absl::StatusCode::kInvalidArgument,
+      Refuses(
+          DetectPlayFromSignals(model, uneven).status(),
+          absl::StatusCode::kInvalidArgument,
+          "The play signals do not hold one value a sample each"),
       "Signals of different lengths are refused");
   // Signals that are fine give an answer: steady skating with nothing else is play or is not, and either
   // way it is an answer.
@@ -1435,6 +1974,10 @@ int main() {
   TheDecoding();
   ThePicker();
   TheMeasuredDetector();
+  TheArithmetic();
+  TheCorners();
+  ThePickersCorners();
+  TheBoundaries();
   TheRefusals();
   if (failures) {
     std::cerr << failures << " expectations failed\n";

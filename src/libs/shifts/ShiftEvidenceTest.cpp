@@ -52,8 +52,116 @@ T Take(absl::StatusOr<T> value, const std::string& what) {
   Fine(value.status(), what);
   return std::move(*value);
 }
+// Every sentence the library refuses with, with * where a file's name, a number, a key or the words of
+// SQLite or of the system stand. A refusal is held to one of them from its first letter to its last.
+const char* const kSentences[] = {
+    "An evidence key is 1 to * bytes on one line",
+    "The evidence key * is the file's own",
+    "The evidence key * holds more than * bytes",
+    "The evidence key * is part of what the scan is bound to and cannot be set again",
+    "The evidence has no *",
+    "The evidence's * is not a whole number",
+    "Cannot open *: *",
+    "Cannot create *: *",
+    "Cannot write *: *",
+    "Cannot rename * to *: *",
+    "* is not a shift evidence file: it is no SQLite database",
+    "* is not a shift evidence file: its application id is *, and evidence has 1213416790",
+    "* is shift evidence of version *; this build reads version 1",
+    "* is in SQLite's write-ahead mode; an evidence file is written with a rollback journal",
+    "* has an unfinished transaction beside it (*): it is a scan's work file that was interrupted",
+    "* holds more than * meta rows",
+    "* holds a meta row longer than a reader takes",
+    "* is not complete: the scan that wrote it did not finish",
+    "*: instant * is numbered *",
+    "*: instant * states * looks",
+    "*: instant * states * looks and has *",
+    "*: a look is of instant *, and the file has *",
+    "*: the colour of look * of instant * is * bytes, not 276",
+    "*: a read is of look * of instant *, which the file does not have",
+    "*: a read of look * of instant * holds a text longer than a reader takes",
+    "*: stretch * of the play is empty or begins before the one before it ends",
+    "*: period * is numbered * or is empty",
+    "* holds more than * instants",
+    "* holds more than * looks",
+    "* holds more than * reads",
+    "* holds more than * rows of the ten-a-second tracks",
+    "* holds more than * stretches of play",
+    "* holds more than * periods",
+    "* is closed: nothing can be added to it",
+    "* is complete: nothing can be added to it",
+    "A binding holds at most * keys",
+    "* is not a shift evidence work file",
+    "* is a shift evidence work file of version *; this build writes version 1",
+    "* is journalled as *; an evidence work file has a rollback journal",
+    "* does not say what its scan was bound to",
+    "* lacks the * its scan was bound to",
+    "* was made by a scan bound to a *, which this scan does not state",
+    "* was made by a scan of another *",
+    "* was made by a scan that was not bound to a *",
+    "* holds * instants, and the last is *",
+    "Instant * cannot be added: the next instant is *",
+    "Instant *: an evidence file holds at most * instants",
+    "Instant *: it states * looks and comes with *",
+    "Instant *: an instant holds at most * looks",
+    "Instant *: an evidence file holds at most * looks",
+    "Instant *: an evidence file holds at most * reads",
+    "Instant *: a look of instant * came with it",
+    "Instant *: look * does not come after the look before it",
+    "Instant *: a read of instant * came with it",
+    "Instant *: a read is of look *, which did not come with it",
+    "Instant *: a reader's id and a band's name are 1 to * bytes",
+    "Instant *: a read's text is at most * bytes",
+    "* holds its ten-a-second tracks, play and periods already",
+    "An evidence file holds at most * rows of the ten-a-second tracks",
+    "An evidence file holds at most * stretches of play",
+    "An evidence file holds at most * periods",
+    "Row * of the ten-a-second tracks does not come after the row before it",
+    "Stretch * of the play is empty or begins before the one before it ends",
+    "Period * is numbered otherwise or is empty",
+    "* cannot be complete: its ten-a-second tracks, play and periods are not in",
+    "* cannot be published onto itself",
+    "* cannot be published: *",
+    // What SQLite refuses, in its words after the library's.
+    "Instant * of *: UNIQUE constraint failed: *",
+    "Instant * of *: NOT NULL constraint failed: *",
+    "The ten-a-second tracks of *: UNIQUE constraint failed: *",
+    "The ten-a-second tracks of *: NOT NULL constraint failed: *",
+    "*: database is locked",
+    "*: file is not a database",
+    "*: no such table: *",
+    "*: no such column: *",
+};
+// Whether `text` is `pattern`, in which * stands for anything.
+bool Like(std::string_view text, std::string_view pattern) {
+  size_t t = 0, p = 0, star = std::string_view::npos, mark = 0;
+  while (t < text.size()) {
+    if (p < pattern.size() && pattern[p] == '*') {
+      star = p++;
+      mark = t;
+    } else if (p < pattern.size() && pattern[p] == text[t]) {
+      ++p;
+      ++t;
+    } else if (star != std::string_view::npos) {
+      p = star + 1;
+      t = ++mark;
+    } else {
+      return false;
+    }
+  }
+  while (p < pattern.size() && pattern[p] == '*')
+    ++p;
+  return p == pattern.size();
+}
+// A refusal has its code, holds the words, and is one of the library's sentences.
 bool Refuses(const absl::Status& status, absl::StatusCode code, const std::string& words) {
-  return status.code() == code && status.message().find(words) != std::string_view::npos;
+  if (status.code() != code || status.message().find(words) == std::string_view::npos)
+    return false;
+  for (const char* sentence : kSentences)
+    if (Like(status.message(), sentence))
+      return true;
+  std::cerr << "Not one of the library's sentences: " << status.message() << '\n';
+  return false;
 }
 
 fs::path Scratch(const std::string& name) {
@@ -1337,6 +1445,417 @@ void WriterRefusals() {
 
 } // namespace
 
+// ---- Corners: a file changed behind the library's back, a disk that takes no more, a careless caller.
+
+// How many descriptors the process holds. Counting takes one itself, the same one every time.
+size_t OpenDescriptors() {
+  size_t count = 0;
+  for (const auto& entry : fs::directory_iterator("/proc/self/fd")) {
+    (void)entry;
+    ++count;
+  }
+  return count;
+}
+
+// A small file by hand: three instants whose looks are numbered 0 and 1, 5 and 7, and 0, with one read a look.
+Evidence Small() {
+  Evidence evidence;
+  const std::vector<std::vector<int64_t>> ordinals = {{0, 1}, {5, 7}, {0}};
+  for (size_t k = 0; k < ordinals.size(); ++k) {
+    EvidenceInstant instant{};
+    instant.k = static_cast<int64_t>(k);
+    instant.frame = instant.k * 30;
+    instant.sample_id = instant.frame + 1;
+    instant.pts_ns = instant.sample_id * 16683333;
+    instant.archive_pts_ns = instant.pts_ns;
+    instant.looks = static_cast<int64_t>(ordinals[k].size());
+    evidence.instants.push_back(instant);
+    for (const int64_t ordinal : ordinals[k]) {
+      EvidenceLook look{};
+      look.k = instant.k;
+      look.ordinal = ordinal;
+      look.track_id = static_cast<uint64_t>(100 + ordinal);
+      look.height = 300;
+      look.velocity_dt = 0.5;
+      evidence.looks.push_back(look);
+      EvidenceRead read{};
+      read.k = instant.k;
+      read.ordinal = ordinal;
+      read.reader = "stock";
+      read.band = "band";
+      read.inside = 1;
+      evidence.reads.push_back(read);
+    }
+  }
+  evidence.play = {{0, 10}};
+  evidence.periods = {{1, 0, 10}};
+  return evidence;
+}
+
+void Corners() {
+  const fs::path directory = Scratch("corners");
+  const fs::path small = directory / "small.evidence";
+  WriteWhole(small, Small());
+  Expect(
+      Difference(Small(), Take(ReadEvidence(small), "the small file reads")).empty(),
+      "A file made by hand reads as made");
+  int copies = 0;
+  const auto changed = [&](const fs::path& from, const std::string& sql) {
+    const fs::path copy = directory / ("changed-" + std::to_string(copies++) + ".evidence");
+    fs::copy_file(from, copy);
+    if (!sql.empty())
+      Sql(copy, sql);
+    return copy;
+  };
+  // A status with this code and these words, and no others.
+  const auto says = [](const absl::Status& status, absl::StatusCode code, const std::string& words) {
+    return Refuses(status, code, words) && status.message() == words;
+  };
+  const auto reader =
+      [&](const fs::path& file, absl::StatusCode code, const std::string& words, const std::string& what) {
+        const absl::Status status = ReadEvidence(file).status();
+        Expect(says(status, code, file.string() + words), what + ": " + status.ToString());
+      };
+
+  // The looks an instant states are counted, the first instant's too, and no instant states fewer than none.
+  reader(
+      changed(small, "UPDATE instants SET looks = 3 WHERE k = 0"),
+      absl::StatusCode::kDataLoss,
+      ": instant 0 states 3 looks and has 2",
+      "The first instant's looks are counted");
+  reader(
+      changed(small, "UPDATE instants SET looks = -1 WHERE k = 2"),
+      absl::StatusCode::kDataLoss,
+      ": instant 2 states -1 looks",
+      "An instant cannot state a negative number of looks");
+  // A read belongs to a look of its own instant and number: not to the next look in the file, whether that
+  // one has the read's number in another instant, another number in the read's instant, or is not there.
+  const auto read_of = [](int k, int ordinal) {
+    return "INSERT INTO reads VALUES (" + std::to_string(k) + ", " + std::to_string(ordinal) +
+        ", 'stock', 'torso', 0.5, 0, '', 0.5, NULL, NULL)";
+  };
+  reader(
+      changed(small, read_of(0, 5)),
+      absl::StatusCode::kDataLoss,
+      ": a read is of look 5 of instant 0, which the file does not have",
+      "A read whose number the next instant's first look has");
+  reader(
+      changed(small, read_of(1, 6)),
+      absl::StatusCode::kDataLoss,
+      ": a read is of look 6 of instant 1, which the file does not have",
+      "A read between two looks of its instant");
+  reader(
+      changed(small, read_of(2, 9)),
+      absl::StatusCode::kDataLoss,
+      ": a read is of look 9 of instant 2, which the file does not have",
+      "A read after every look");
+
+  // A journal beside a file: an empty one holds no transaction, any other does.
+  const fs::path rest = changed(small, "");
+  const fs::path journal = rest.string() + "-journal";
+  std::ofstream(journal) << "";
+  Expect(ReadEvidence(rest).ok() && ReadEvidenceMeta(rest).ok(), "A file with an empty journal beside it reads");
+  std::ofstream(journal) << "x";
+  reader(
+      rest,
+      absl::StatusCode::kFailedPrecondition,
+      " has an unfinished transaction beside it (" + journal.filename().string() +
+          "): it is a scan's work file that was interrupted",
+      "A journal of one byte is an unfinished transaction");
+  fs::remove(journal);
+  // The header's two bytes of the journal mode, each by itself.
+  for (const std::streamoff at : {18, 19}) {
+    const fs::path copy = changed(small, "");
+    {
+      std::fstream out(copy, std::ios::in | std::ios::out | std::ios::binary);
+      out.seekp(at);
+      out.put(2);
+    }
+    reader(
+        copy,
+        absl::StatusCode::kFailedPrecondition,
+        " is in SQLite's write-ahead mode; an evidence file is written with a rollback journal",
+        "Byte " + std::to_string(at) + " of the header says write-ahead");
+  }
+  // A file cut right after the hundred bytes of its header is SQLite's to refuse; one cut within them is no
+  // SQLite file.
+  const std::string bytes = Bytes(small);
+  const fs::path hundred = directory / "hundred.evidence", fewer = directory / "fewer.evidence";
+  std::ofstream(hundred, std::ios::binary) << bytes.substr(0, 100);
+  std::ofstream(fewer, std::ios::binary) << bytes.substr(0, 99);
+  Expect(
+      ReadEvidence(hundred).status().code() == absl::StatusCode::kDataLoss,
+      "A file of a header alone is damaged: " + ReadEvidence(hundred).status().ToString());
+  reader(
+      fewer,
+      absl::StatusCode::kFailedPrecondition,
+      " is not a shift evidence file: it is no SQLite database",
+      "A file of 99 bytes is no SQLite file");
+
+  // A meta row as a whole number.
+  const EvidenceMeta numbers = {{"big", "99999999999999999999"}, {"none", ""}, {"tail", "12x"}, {"fine", "-12"}};
+  Expect(
+      Take(EvidenceInteger(numbers, "fine"), "a whole number") == -12, "A meta row that is a whole number reads as it");
+  for (const std::string key : {"big", "none", "tail"})
+    Expect(
+        says(
+            EvidenceInteger(numbers, key).status(),
+            absl::StatusCode::kInvalidArgument,
+            "The evidence's " + key + " is not a whole number"),
+        "A meta row that is too large, empty or more than a number is no whole number: " + key);
+  Expect(
+      says(EvidenceText(numbers, "absent").status(), absl::StatusCode::kNotFound, "The evidence has no absent") &&
+          says(EvidenceInteger(numbers, "absent").status(), absl::StatusCode::kNotFound, "The evidence has no absent"),
+      "A meta row that is not there is said to be missing");
+
+  // A work file of anything else, and one in no directory.
+  const fs::path words = directory / "words.sqlite-work";
+  std::ofstream(words) << std::string(8192, 'x');
+  const absl::Status garbage = EvidenceWriter::Open(words, Binding()).status();
+  Expect(
+      says(garbage, absl::StatusCode::kDataLoss, words.string() + ": file is not a database"),
+      "A work file that is no SQLite file is damaged: " + garbage.ToString());
+  const fs::path nowhere = directory / "missing" / "work.sqlite-work";
+  const absl::Status unopened = EvidenceWriter::Open(nowhere, Binding()).status();
+  Expect(
+      says(unopened, absl::StatusCode::kUnknown, "Cannot open " + nowhere.string() + ": unable to open database file"),
+      "A work file in no directory cannot be opened: " + unopened.ToString());
+
+  // A work file under a binding of one key, with five rows of its own.
+  const EvidenceMeta one_key = {{evidence_key::kRunId, "run-a"}};
+  const fs::path work = directory / "work.sqlite-work";
+  const Evidence made = MadeUp(4);
+  {
+    auto writer = Take(EvidenceWriter::Open(work, one_key), "a work file");
+    // Nothing to commit is nothing wrong, as often as it is asked.
+    Fine(writer->Commit(), "a commit of nothing");
+    Fine(writer->Commit(), "and another");
+    Fine(Append(*writer, made, 0), "the first instant");
+    for (const char* key : {"a", "b", "c", "d", "e"})
+      Fine(writer->SetMeta(key, "1"), "a meta row");
+    Fine(writer->Commit(), "a commit");
+    // What is added and not committed goes with the writer.
+    Fine(Append(*writer, made, 1), "a second instant");
+  }
+  const auto opens = [&](const fs::path& file,
+                         absl::StatusCode code,
+                         const std::string& words,
+                         const std::string& what,
+                         const EvidenceLimits& limits = {}) {
+    const absl::Status status = EvidenceWriter::Open(file, one_key, limits).status();
+    Expect(says(status, code, words), what + ": " + status.ToString());
+  };
+  {
+    auto writer = Take(EvidenceWriter::Open(work, one_key), "the work file again");
+    Expect(
+        writer->instants() == 1 && !writer->has_tracks() && !writer->complete(),
+        "An instant that was not committed is not in the file: " + std::to_string(writer->instants()));
+  }
+  EvidenceLimits few;
+  few.meta_rows = 3;
+  opens(
+      work,
+      absl::StatusCode::kFailedPrecondition,
+      work.string() + " holds more than 3 meta rows",
+      "A work file with more meta rows than its writer takes",
+      few);
+  const fs::path unbound = changed(work, "DELETE FROM meta WHERE key = 'binding'");
+  opens(
+      unbound,
+      absl::StatusCode::kDataLoss,
+      unbound.string() + " does not say what its scan was bound to",
+      "A work file without its binding's keys");
+  const fs::path lacking =
+      changed(work, "UPDATE meta SET value = 'run.id' || char(10) || 'absent' || char(10) WHERE key = 'binding'");
+  opens(
+      lacking,
+      absl::StatusCode::kDataLoss,
+      lacking.string() + " lacks the absent its scan was bound to",
+      "A work file that lacks a row its binding names");
+  const fs::path renumbered = changed(work, "UPDATE instants SET k = 5");
+  opens(
+      renumbered,
+      absl::StatusCode::kDataLoss,
+      renumbered.string() + " holds 1 instants, and the last is 5",
+      "A work file whose one instant is not the first");
+  const fs::path tableless = changed(work, "DROP TABLE meta");
+  opens(
+      tableless,
+      absl::StatusCode::kUnknown,
+      tableless.string() + ": no such table: meta",
+      "A work file without a table the writer writes");
+  const fs::path respelled = changed(work, "ALTER TABLE meta RENAME COLUMN value TO worth");
+  opens(
+      respelled,
+      absl::StatusCode::kDataLoss,
+      respelled.string() + ": no such column: value",
+      "A work file whose meta rows cannot be read");
+  {
+    // The binding's keys are a line each; the last line needs no end.
+    const fs::path endless = changed(work, "UPDATE meta SET value = 'run.id' WHERE key = 'binding'");
+    Expect(
+        Take(EvidenceWriter::Open(endless, one_key), "a binding without its last line end")->instants() == 1,
+        "A work file opens under a binding whose last key has no line end");
+  }
+  {
+    // The two marks are set by 1 and by nothing else.
+    auto whole = Open(small);
+    Expect(whole->complete() && whole->has_tracks(), "A complete file says so to its writer");
+    auto unmarked = Open(changed(small, "UPDATE meta SET value = '0' WHERE key = 'complete'"));
+    Expect(!unmarked->complete() && unmarked->has_tracks(), "A mark that is not 1 is no mark");
+  }
+  {
+    // The play's first stretch is held to the rule as the others are, and two stretches may touch.
+    const fs::path file = directory / "tracks.sqlite-work";
+    auto writer = Open(file);
+    using Stretches = std::vector<EvidenceStretch>;
+    Expect(
+        says(
+            writer->WriteTracks({}, Stretches{{5, 5}}, {}),
+            absl::StatusCode::kInvalidArgument,
+            "Stretch 0 of the play is empty or begins before the one before it ends") &&
+            says(
+                writer->WriteTracks({}, Stretches{{0, 10}, {9, 20}}, {}),
+                absl::StatusCode::kInvalidArgument,
+                "Stretch 1 of the play is empty or begins before the one before it ends"),
+        "A first stretch that is empty and a second that begins early are refused by their numbers");
+    Fine(writer->WriteTracks({}, Stretches{{0, 10}, {10, 20}}, {}), "stretches that touch");
+    Fine(writer->Complete(), "complete");
+    Expect(
+        says(
+            writer->WriteTracks({}, {}, {}),
+            absl::StatusCode::kFailedPrecondition,
+            file.string() + " is closed: nothing can be added to it"),
+        "A completed file takes no tracks");
+  }
+
+  // ---- Publication's failures.
+  const fs::path big = directory / "big.sqlite-work";
+  WriteWhole(big, MadeUp(60));
+  Require(fs::file_size(big) > (128u << 10), "A file larger than the next case's limit");
+  const auto publishes = [&](const absl::Status& status, absl::StatusCode code, const std::string& begins) {
+    return Refuses(status, code, begins) && status.message().compare(0, begins.size(), begins) == 0;
+  };
+  Expect(
+      publishes(
+          PublishEvidence(directory / "absent", directory / "a.part", directory / "a.evidence"),
+          absl::StatusCode::kNotFound,
+          "Cannot open " + (directory / "absent").string() + ": ") &&
+          publishes(
+              PublishEvidence(big, directory / "missing" / "part", directory / "a.evidence"),
+              absl::StatusCode::kNotFound,
+              "Cannot create " + (directory / "missing" / "part").string() + ": ") &&
+          !fs::exists(directory / "a.evidence"),
+      "A work file that is not there cannot be opened, and a staging name in no directory cannot be created");
+  {
+    // A disk that takes 32 KiB of the copy: the status says what could not be written, the copy is removed
+    // and the destination is as it was.
+    const fs::path part = directory / "limited.part", destination = directory / "limited.evidence";
+    std::ofstream(destination) << "an older file";
+    struct rlimit limit;
+    Require(::getrlimit(RLIMIT_FSIZE, &limit) == 0, "The limit on a file's size");
+    const rlim_t usual = limit.rlim_cur;
+    limit.rlim_cur = 32u << 10;
+    Require(::setrlimit(RLIMIT_FSIZE, &limit) == 0, "A smaller limit");
+    const absl::Status status = PublishEvidence(big, part, destination);
+    limit.rlim_cur = usual;
+    Require(::setrlimit(RLIMIT_FSIZE, &limit) == 0, "The usual limit again");
+    Expect(
+        publishes(status, absl::StatusCode::kOutOfRange, "Cannot write " + part.string() + ": ") && !fs::exists(part) &&
+            Bytes(destination) == "an older file",
+        "A copy that cannot be written whole is removed, and the destination stays: " + status.ToString());
+  }
+  {
+    // A destination that is a directory with something in it is not replaced.
+    const fs::path part = directory / "taken.part", taken = directory / "taken";
+    fs::create_directory(taken);
+    std::ofstream(taken / "kept") << "kept";
+    const absl::Status status = PublishEvidence(big, part, taken);
+    Expect(
+        !status.ok() &&
+            publishes(status, status.code(), "Cannot rename " + part.string() + " to " + taken.string() + ": ") &&
+            !fs::exists(part) && fs::exists(taken / "kept"),
+        "A copy that cannot be renamed is removed: " + status.ToString());
+  }
+  {
+    // Names without a directory are of the directory the process is in.
+    const fs::path home = fs::current_path();
+    fs::current_path(directory);
+    const absl::Status status = PublishEvidence("big.sqlite-work", "bare.part", "bare.evidence");
+    fs::current_path(home);
+    Expect(
+        status.ok() && Bytes(directory / "bare.evidence") == Bytes(big) && !fs::exists(directory / "bare.part"),
+        "A file is published under a name without a directory: " + status.ToString());
+  }
+  if (::geteuid() != 0) {
+    // A directory that takes files and cannot be read: the file is in, and the status says that its directory
+    // could not be opened to be synced.
+    const fs::path sealed = directory / "sealed";
+    fs::create_directory(sealed);
+    fs::permissions(sealed, fs::perms::owner_write | fs::perms::owner_exec);
+    const absl::Status status = PublishEvidence(big, sealed / "part", sealed / "published.evidence");
+    fs::permissions(sealed, fs::perms::owner_all);
+    Expect(
+        publishes(status, absl::StatusCode::kPermissionDenied, "Cannot open " + sealed.string() + ": ") &&
+            Listing(sealed) == std::set<std::string>{"published.evidence"},
+        "A directory that cannot be synced is said: " + status.ToString());
+  }
+  {
+    // A complete file SQLite cannot read is not published and not read, in SQLite's words each time.
+    const fs::path unreadable = changed(big, "ALTER TABLE meta RENAME COLUMN value TO worth");
+    const absl::Status unpublished = PublishEvidence(unreadable, directory / "u.part", directory / "u.evidence");
+    Expect(
+        says(
+            unpublished,
+            absl::StatusCode::kFailedPrecondition,
+            unreadable.string() + " cannot be published: no such column: value") &&
+            !fs::exists(directory / "u.part") && !fs::exists(directory / "u.evidence"),
+        "A file that cannot be read is not published: " + unpublished.ToString());
+    Expect(
+        says(
+            ReadEvidence(unreadable).status(),
+            absl::StatusCode::kDataLoss,
+            unreadable.string() + ": no such column: value") &&
+            says(
+                ReadEvidenceMeta(unreadable).status(),
+                absl::StatusCode::kDataLoss,
+                unreadable.string() + ": no such column: value"),
+        "And is damaged to a reader of the tables and to a reader of the meta rows");
+  }
+}
+
+// Every descriptor a writer, a publication and a reader open is closed again, after what they refuse too.
+void NothingLeftOpen() {
+  const fs::path directory = Scratch("descriptors");
+  const Evidence made = MadeUp(6);
+  size_t before = 0;
+  for (int round = 0; round < 3; ++round) {
+    // The first round is not counted: whatever a library opens once and keeps is open after it.
+    if (round == 1)
+      before = OpenDescriptors();
+    const fs::path work = directory / ("work-" + std::to_string(round)), published = directory / "published.evidence";
+    WriteWhole(work, made);
+    { auto again = Open(work); }
+    {
+      auto abandoned = Open(directory / ("abandoned-" + std::to_string(round)));
+      Fine(Append(*abandoned, made, 0), "an instant that is not committed");
+    }
+    Fine(PublishEvidence(work, directory / "part", published), "the file is published");
+    Take(ReadEvidence(published), "the published file reads");
+    Take(ReadEvidenceMeta(published), "and its meta rows");
+    Expect(
+        !ReadEvidence(directory / "absent").ok() && !ReadEvidence(work.string() + "-none").ok() &&
+            !PublishEvidence(work, directory / "missing" / "part", published).ok() &&
+            !PublishEvidence(directory / ("abandoned-" + std::to_string(round)), directory / "part", published).ok() &&
+            !EvidenceWriter::Open(directory / "missing" / "work", Binding()).ok(),
+        "What is not there is refused");
+  }
+  const size_t after = OpenDescriptors();
+  Expect(
+      after == before,
+      "No descriptor stays open: " + std::to_string(before) + " before, " + std::to_string(after) + " after");
+}
+
 int main() {
   // No file of this test is larger than 20 MB. A copy that is wrong can write without end: past 256 MB a
   // write fails here, and the test with it, before a disk fills.
@@ -1350,6 +1869,8 @@ int main() {
   ReadOnly();
   ReaderRefusals();
   WriterRefusals();
+  Corners();
+  NothingLeftOpen();
   if (failures) {
     std::cerr << failures << " expectations failed\n";
     return 1;

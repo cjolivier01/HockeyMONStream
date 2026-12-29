@@ -87,13 +87,15 @@ struct PlayGrid {
   // `fitted_step` is of the frame rate the model was fitted on; any other run is one it was not measured
   // on, an exact grid of another step too.
   int64_t step = 0;
-  // The run's own period: the median time between two of its samples. 0 for a run of one sample.
+  // The run's own period: the median time between two of its samples, the lower one of the two middle
+  // times where their number is even. 0 for a run of one sample.
   int64_t frame_period_ns = 0;
 };
 // One sample every `model.period_ns`, by time: after each sample taken, the sample nearest to one period
 // later, the earlier one of two that are equally near. The last period of a run is taken only where a
 // sample lies within half a frame of its place. `pts_ns` is the time of every sample of the run in order;
-// InvalidArgument names the first one that does not lie after the one before it.
+// InvalidArgument names the first one that does not lie after the one before it, and a model whose period
+// is less than a millisecond.
 absl::StatusOr<PlayGrid> SelectPlayGrid(const PlayModel& model, const std::vector<int64_t>& pts_ns);
 
 // ---- The detector.
@@ -158,7 +160,7 @@ struct PlaySignals {
 absl::StatusOr<PlaySignals> ComputePlaySignals(const PlayTracks& tracks);
 
 // The fit's inputs, one row a sample, kPlayInputs numbers a row. The signals' gaps are filled along time
-// first. InvalidArgument: signals of different lengths.
+// first. InvalidArgument: signals of different lengths, and a model whose period is less than a millisecond.
 absl::StatusOr<std::vector<double>> ComputePlayInputs(const PlayModel& model, const PlaySignals& signals);
 // The log-odds of play, a sample: the standardised inputs times the coefficients plus the intercept, held
 // to what a probability between 0.0001 and 0.9999 gives. Nothing for a model without a whole fit.
