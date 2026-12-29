@@ -6,6 +6,7 @@
 #include <atomic>
 #include <cerrno>
 #include <cstdio>
+#include <cstring>
 #include <iostream>
 #include <sstream>
 #include <string>
@@ -14,6 +15,39 @@
 namespace {
 
 const char kTiming[] = "HSTREAM_TIMING scope=calibration step=feature-match ms=378.3 detail=pair 3";
+
+// What the streams' locks are at each stdio call that carries a record to
+// stdout. `fputs` and `fputc` are wrapped at link time (BUILD.bazel), and
+// while a record is watched every such call asks, from a thread of its own,
+// whether either stream's lock can be taken.
+struct WatchedRecord {
+  const char* text = nullptr;
+  int calls = 0; // fputs and fputc on stdout
+  int with_text = 0; // of them, the fputs that carried the text
+  int unlocked = 0; // of them, those that found a stream another thread could take
+};
+WatchedRecord watched;
+
+bool another_thread_can_lock(std::FILE* stream) {
+  bool taken = false;
+  std::thread([&] {
+    if (::ftrylockfile(stream) == 0) {
+      taken = true;
+      ::funlockfile(stream);
+    }
+  }).join();
+  return taken;
+}
+
+void watch_call(std::FILE* stream, const char* text) {
+  if (!watched.text || stream != stdout)
+    return;
+  ++watched.calls;
+  watched.with_text += text && std::strcmp(text, watched.text) == 0;
+  // Both are asked: one answer must not hide the other.
+  const bool out = another_thread_can_lock(stdout), error = another_thread_can_lock(stderr);
+  watched.unlocked += out || error;
+}
 
 // A piece of a line that has another thread write a record before the next
 // piece is inserted. A match worker's timing lands in the runner's line this
@@ -205,7 +239,46 @@ int lines_are_whole() {
   return 0;
 }
 
+// What keeps another writer's text out of a record, held without a race: at
+// every call that carries a record to stdout, its line ends included, no
+// other thread can take stdout's lock or stderr's. The records written beside
+// other writers below, and in the web job's test, can lose that only by
+// timing.
+int a_record_is_written_with_both_streams_locked() {
+  // As a caller passes a record, and as the GLib handler receives one, with
+  // its line end.
+  const std::string with_end = std::string(kTiming) + "\n";
+  for (const bool handler : {false, true}) {
+    watched = WatchedRecord{handler ? with_end.c_str() : kTiming};
+    if (handler)
+      hm::WriteRuntimeConsole(with_end.c_str());
+    else
+      hm::WriteRuntimeRecord(kTiming);
+    const WatchedRecord seen = watched;
+    watched = WatchedRecord{};
+    // At least the line start and the text.
+    if (seen.with_text != 1 || seen.calls < 2 || seen.unlocked) {
+      std::cerr << "A record was not written with both streams locked: " << seen.calls << " calls on stdout, "
+                << seen.with_text << " with the record's text, " << seen.unlocked
+                << " at which another thread could take a stream\n";
+      return 1;
+    }
+  }
+  return 0;
+}
+
 } // namespace
+
+extern "C" int __real_fputs(const char* text, std::FILE* stream);
+extern "C" int __real_fputc(int character, std::FILE* stream);
+extern "C" int __wrap_fputs(const char* text, std::FILE* stream) {
+  watch_call(stream, text);
+  return __real_fputs(text, stream);
+}
+extern "C" int __wrap_fputc(int character, std::FILE* stream) {
+  watch_call(stream, nullptr);
+  return __real_fputc(character, stream);
+}
 
 int records_are_framed() {
   int output[2];
@@ -283,6 +356,8 @@ int records_are_framed() {
 }
 
 int main() {
+  if (const int failed = a_record_is_written_with_both_streams_locked())
+    return failed;
   if (const int failed = records_are_framed())
     return failed;
   return lines_are_whole();

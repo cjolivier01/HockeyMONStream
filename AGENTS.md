@@ -81,9 +81,12 @@ the existing detector/tracker plugins. See `docs/telemetry-reuse.md`.
   `hstream-web-job` installs neither the handlers nor `WholeLineStreams`. A
   record the program writes itself for its supervisor goes through
   `hm::web::WriteRecord` (`WebJobSpec`) or `WriteRuntimeRecord` itself, never
-  into `std::cout` in pieces: an authored reel's threads open decoders that
-  the SDK announces on stdout, and the web service ends a run on a line that
-  begins with a record's name and does not parse. What it relays for a child
+  into `std::cout` in pieces: an authored reel's threads open devices that
+  the SDK announces on stdout, a source camera's event that starts no line of
+  its own can begin inside another thread's diagnostic, and the web service
+  ends a run on a line that begins with a record's name and does not parse
+  and passes over a record that begins elsewhere. `web_job_record_test` reads
+  `WebJobMain.cpp` for those statements. What the program relays for a child
   keeps `forward_job_output`'s framing. See "Live authored reel" in
   `docs/web-workflows.md`.
 

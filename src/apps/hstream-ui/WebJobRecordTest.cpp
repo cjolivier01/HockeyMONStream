@@ -3,21 +3,34 @@
 #include <sys/wait.h>
 #include <unistd.h>
 #include <QtCore/QJsonDocument>
+#include <algorithm>
 #include <atomic>
+#include <cctype>
 #include <cerrno>
 #include <cstdio>
+#include <cstring>
+#include <fstream>
 #include <iostream>
+#include <iterator>
 #include <sstream>
 #include <string>
 #include <thread>
 #include <unordered_set>
 
+// What is held of hm::web::WriteRecord, and how:
+// - exactly, by its bytes: a record begins a line of its own;
+// - exactly, asked at each call that carries it to stdout (`fputs` and
+//   `fputc` are wrapped at link time): both streams are locked meanwhile;
+// - as a race: records written beside a thread that prints stay whole, which
+//   shows the two above at work and holds nothing by itself;
+// - as text: WebJobMain.cpp publishes its sessions' records through it.
 namespace {
 
 // The authored preview's records: the web supervisor parses every line of the
 // run's log that begins with this name, and ends the run on one it cannot.
 const char kName[] = "HSTREAM_HIGHLIGHT_PREVIEW";
-// What the SDK's decoder plugin prints, with puts, each time a decoder opens.
+// What the SDK's video plugin prints, with puts, each time one of its
+// decoders or encoders opens.
 const char kDecoder[] = "Opening in BLOCKING MODE ";
 constexpr int kRecords = 2000;
 // After every twentieth record the other thread prints before the next one.
@@ -46,6 +59,39 @@ QJsonObject state(int index) {
 
 std::string row(const QJsonObject& value) {
   return std::string(kName) + " " + QJsonDocument(value).toJson(QJsonDocument::Compact).toStdString();
+}
+
+// What the streams' locks are at each stdio call that carries a watched
+// record to stdout: every such call asks, from a thread of its own, whether
+// either stream's lock can be taken.
+struct WatchedRecord {
+  std::string text;
+  bool on = false;
+  int calls = 0; // fputs and fputc on stdout
+  int with_text = 0; // of them, the fputs that carried the text
+  int unlocked = 0; // of them, those that found a stream another thread could take
+};
+WatchedRecord watched;
+
+bool another_thread_can_lock(std::FILE* stream) {
+  bool taken = false;
+  std::thread([&] {
+    if (::ftrylockfile(stream) == 0) {
+      taken = true;
+      ::funlockfile(stream);
+    }
+  }).join();
+  return taken;
+}
+
+void watch_call(std::FILE* stream, const char* text) {
+  if (!watched.on || stream != stdout)
+    return;
+  ++watched.calls;
+  watched.with_text += text && watched.text == text;
+  // Both are asked: one answer must not hide the other.
+  const bool out = another_thread_can_lock(stdout), error = another_thread_can_lock(stderr);
+  watched.unlocked += out || error;
 }
 
 bool read_all(int descriptor, std::string* text) {
@@ -98,8 +144,9 @@ void write_behind_unfinished_lines() {
   std::fputs("BLOCKING MODE \n", stdout);
 }
 
-// A record that begins inside another writer's line is one the reader passes
-// over: the session never starts, or a command's acknowledgment is lost.
+// A record that starts no line of its own begins inside whatever another
+// writer left unfinished, and the reader passes over it: the session never
+// starts, or a command's acknowledgment is lost. Exact.
 int a_record_begins_its_line() {
   std::string captured;
   if (!captured_from(write_behind_unfinished_lines, &captured))
@@ -108,6 +155,26 @@ int a_record_begins_its_line() {
       "\nthe rest of the warning\nOpening in \n" + row(state(2)) + "\nBLOCKING MODE \n";
   if (captured != expected) {
     std::cerr << "A record did not get a line of its own:\n" << captured;
+    return 1;
+  }
+  return 0;
+}
+
+// What keeps another writer's line out of a record: at every call that
+// carries the record to stdout, its line ends included, no other thread can
+// take stdout's lock or stderr's. The SDK's line behind a record's name is a
+// line that begins with the name and holds no JSON, and the web supervisor
+// ends the run on it. Exact: nothing here depends on when a thread runs.
+int a_record_is_written_with_both_streams_locked() {
+  watched = WatchedRecord{row(state(1)), true};
+  hm::web::WriteRecord(kName, state(1));
+  const WatchedRecord seen = watched;
+  watched = WatchedRecord{};
+  // At least the line start and the text.
+  if (seen.with_text != 1 || seen.calls < 2 || seen.unlocked) {
+    std::cerr << "A record was not written with both streams locked: " << seen.calls << " calls on stdout, "
+              << seen.with_text << " with the record's text, " << seen.unlocked
+              << " at which another thread could take a stream\n";
     return 1;
   }
   return 0;
@@ -136,12 +203,11 @@ void write_beside_a_decoder() {
   decoder.join();
 }
 
-// The decoder's line behind a record's name is a line that begins with the
-// name and holds no JSON, and the web supervisor ends the run on such a line.
-// This case is a race. A writer that holds the stream's lock for the whole
-// record cannot lose it; one that writes in pieces loses it where each thread
+// The failure as a run met it: records beside a thread that prints the SDK's
+// line. This case is a race and holds nothing by itself. A writer with the
+// locks cannot lose it; one that writes in pieces loses it where each thread
 // has a processor, and may pass where the two share one.
-int no_line_lands_in_a_record() {
+int records_stay_whole_beside_a_decoder() {
   std::string captured;
   if (!captured_from(write_beside_a_decoder, &captured))
     return 1;
@@ -175,10 +241,63 @@ int no_line_lands_in_a_record() {
   return 0;
 }
 
+// The sessions that publish these records need a GPU, so their statements are
+// held as text: in WebJobMain.cpp every literal that begins with a session's
+// name is the first argument of a WriteRecord call, and no record is inserted
+// into std::cout.
+int the_sessions_publish_through_it(const char* path) {
+  std::string source;
+  if (path) {
+    std::ifstream file(path);
+    source.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+  }
+  if (source.empty()) {
+    std::cerr << "The test is given WebJobMain.cpp, the source of the sessions\n";
+    return 1;
+  }
+  source.erase(
+      std::remove_if(source.begin(), source.end(), [](unsigned char c) { return std::isspace(c) != 0; }), source.end());
+  const auto count = [&](const std::string& words) {
+    int found = 0;
+    for (size_t at = source.find(words); at != std::string::npos; at = source.find(words, at + 1))
+      ++found;
+    return found;
+  };
+  for (const char* name : {"HSTREAM_HIGHLIGHT_PREVIEW", "HSTREAM_SOURCE_CAMERA"}) {
+    const std::string literal = std::string("\"") + name;
+    const int named = count(literal), published = count("WriteRecord(" + literal + "\",");
+    if (!named || named != published) {
+      std::cerr << "WebJobMain.cpp names " << name << " " << named << " times and publishes it through WriteRecord "
+                << published << " times\n";
+      return 1;
+    }
+  }
+  if (count("std::cout<<\"HSTREAM_")) {
+    std::cerr << "WebJobMain.cpp inserts a record into std::cout\n";
+    return 1;
+  }
+  return 0;
+}
+
 } // namespace
 
-int main() {
+extern "C" int __real_fputs(const char* text, std::FILE* stream);
+extern "C" int __real_fputc(int character, std::FILE* stream);
+extern "C" int __wrap_fputs(const char* text, std::FILE* stream) {
+  watch_call(stream, text);
+  return __real_fputs(text, stream);
+}
+extern "C" int __wrap_fputc(int character, std::FILE* stream) {
+  watch_call(stream, nullptr);
+  return __real_fputc(character, stream);
+}
+
+int main(int argc, char** argv) {
   if (const int failed = a_record_begins_its_line())
     return failed;
-  return no_line_lands_in_a_record();
+  if (const int failed = a_record_is_written_with_both_streams_locked())
+    return failed;
+  if (const int failed = records_stay_whole_beside_a_decoder())
+    return failed;
+  return the_sessions_publish_through_it(argc > 1 ? argv[1] : nullptr);
 }

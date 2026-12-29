@@ -827,10 +827,13 @@ cc_library(
     visibility = ["//visibility:public"],
 )
 
+# Linked statically with `fputs` and `fputc` wrapped: the test asks, at each
+# call that carries a record to stdout, whether a stream's lock can be taken.
 cc_test(
     name = "runtime_console_test",
     srcs = ["RuntimeConsoleTest.cpp"],
-    linkopts = ["-pthread"],
+    linkopts = ["-pthread", "-Wl,--wrap=fputs", "-Wl,--wrap=fputc"],
+    linkstatic = True,
     deps = [":runtime_console"],
 )
 
