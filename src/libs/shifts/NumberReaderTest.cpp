@@ -120,6 +120,11 @@ void Bands() {
   Check(!BandRectangle({-1000001.5, 0, 1, 1}, {0, 1, 0, 1}), "a band past a million to the left");
   Check(!BandRectangle({0, 1000000.5, 1, 1}, {0, 1, 0, 1}), "a band past a million below");
   Check(!BandRectangle({0, -1000001.5, 1, 1}, {0, 1, 0, 1}), "a band past a million above");
+  // A million and one is already past it: each band here has one edge there and the others within.
+  Check(!BandRectangle({999999.5, 0, 1, 1}, {0, 1, 0, 1}), "a right edge at a million and one");
+  Check(!BandRectangle({-1000000.5, 0, 0.25, 1}, {0, 1, 0, 1}), "a left edge at a million and one");
+  Check(!BandRectangle({0, 999999.5, 1, 1}, {0, 1, 0, 1}), "a bottom edge at a million and one");
+  Check(!BandRectangle({0, -1000000.5, 1, 0.25}, {0, 1, 0, 1}), "a top edge at a million and one");
   Check(
       Same(BandRectangle({-1000000, -1000000, 1, 1}, {0, 1, 0, 1}), {-1000000, -1000000, -999999, -999999}),
       "a band a million out above and left");
@@ -820,6 +825,18 @@ void Session() {
     return asked_twice.load() >= 2;
   });
   Check(absl::IsCancelled(in_session.status()) && asked_twice.load() == 2, "a read that is stopped in the session");
+  // Three pictures are one batch, after which the reader asks nothing more: only the session, which was
+  // handed the question, can have stopped this read.
+  const std::vector<RgbCrop> one_batch(pictures.begin(), pictures.begin() + 3);
+  std::atomic<int> asked_of_one{0};
+  const auto only_in_session = reader.Read(one_batch, [&] {
+    if (std::this_thread::get_id() == caller)
+      ++asked_of_one;
+    return asked_of_one.load() >= 2;
+  });
+  Check(
+      absl::IsCancelled(only_in_session.status()) && asked_of_one.load() == 2,
+      "a read of one batch that is stopped in the session gives no reads");
   std::atomic<int> asked{0};
   const auto midway = reader.Read(pictures, [&] {
     if (std::this_thread::get_id() == caller)
@@ -949,6 +966,17 @@ void Model() {
   const ReaderModelSource absent{"absent.onnx", nowhere + "absent.onnx", reader->sha256, kTestVariable};
   Check(absl::IsUnavailable(LocateReaderModel(absent).status()), "a file that is not cached cannot be fetched here");
   Check(!fs::exists(models / "absent.onnx"), "and nothing takes its place");
+  // A stopped search does not go to fetch it: the fetch is handed the question.
+  Check(
+      absl::IsCancelled(LocateReaderModel(absent, [] { return true; }).status()),
+      "a stopped search for a file that is not cached fetches nothing");
+  // The address the fetch is given is the source's: one that is not HTTPS is refused before anything is asked
+  // of it.
+  const ReaderModelSource plain{"absent.onnx", "http://127.0.0.1:9/absent.onnx", reader->sha256, kTestVariable};
+  const auto not_fetched = LocateReaderModel(plain);
+  Check(
+      absl::IsInvalidArgument(not_fetched.status()),
+      "a source whose address is not HTTPS is refused: " + not_fetched.status().ToString());
 
   // The variable names a file: it is loaded whatever its hash, and the hash returned is the file's.
   const fs::path elsewhere = WriteStandIn("other_output_name", scratch / "graphs" / "elsewhere.onnx");
