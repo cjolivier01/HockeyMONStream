@@ -1012,7 +1012,7 @@ cc_library(
     hdrs = ["HighlightTracking.h"],
     copts = COMMON_COPTS,
     target_compatible_with = QT_UI_COMPATIBILITY,
-    deps = [":highlight_plan", "//src/libs/recording:recording", "@qt//:qt_core"],
+    deps = [":highlight_plan", "//src/libs/recording:program_view", "//src/libs/recording:recording", "@qt//:qt_core"],
 )
 
 cc_library(
