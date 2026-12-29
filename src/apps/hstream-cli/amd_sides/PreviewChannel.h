@@ -19,6 +19,7 @@
 #include "hstream/src/libs/program/PreviewFrameCapture.h"
 #include "hstream/src/libs/program/VaProgramSink.h"
 #include "src/apps/hstream-cli/amd_sides/PreviewSettings.h"
+#include "src/apps/hstream-cli/amd_sides/RunSeek.h"
 
 // One channel of the preview of the one application on AMD: the element the application knows a channel by,
 // and what the channel keeps.
@@ -92,7 +93,22 @@
 // PAUSED as well and pauses nothing: its next step gives the outputs up. An output that opens while
 // something holds is not asked to pause: it has no picture yet, and its clock has not started. One
 // function of the channel asks the output, for both and for every channel.
-// docs/gpu-backend-one-application-plan.md, unit 28.
+//
+// A seek (RunSeek.h, unit 29) replaces the sources under a pipeline that stays, and every channel stays
+// with it. Before the graph is flushed the output behind each channel begins the seek
+// (BeginPreviewChannelSeek): Stitched's and a camera's channel are parties of the run's seek themselves,
+// and Program's output is begun through its lender, the sinks' bin. The output's timeline begins again
+// with the new place's first picture, so the channel's count of it does, a channel the application armed
+// owes its `ready` again, and a capture waits for that first picture. The application takes its pipeline
+// to PAUSED for the replacement, and no output is paused for that: one that has begun a seek waits for
+// its timeline's first picture against no clock, and has to go on reading its branch's element.
+//
+// A seek and the stream's end can meet: the application takes a seek for as long as its pipeline plays,
+// and the source ends its stream by itself. An end the channel's sink says between the seek's beginning
+// and the end of its flush at the channel's entry is the old place's, and the output is not let finish
+// by it when the element goes down. An output that has had the stream's end before the seek cannot begin
+// it, and the seek does not begin (PreviewChannelSeekParty).
+// docs/gpu-backend-one-application-plan.md, units 28 and 29.
 namespace hm::application::amd {
 
 // What a preview's window draws have done (VaProgramSink::PreviewDrawn).
@@ -140,6 +156,16 @@ class PreviewOutput {
   // The time, on the branch's own clock, of the picture a paused window shows; none where it shows none.
   virtual GstClockTime PausedPicture() = 0;
   virtual absl::StatusOr<PreviewDraws> Drawn() = 0;
+  // A seek begins (RunSeek.h), under the number the two events of its flush carry: the output retires its
+  // work on the old place, and takes pictures again behind the end of the flush that carries that number.
+  // Its timeline begins again with the first of them, a selection shows that timeline from its start, and
+  // its pictures are counted from 0 again. Stitched's or a camera's output that cannot begin again has
+  // failed, keeps that to itself and answers OK: the seek goes on without it.
+  virtual absl::Status BeginSeek(uint32_t sequence) = 0;
+  // Before the first picture of the place a seek came to: the time of the first pair there, in the
+  // synchronized recording. The sound an output plays starts from it; an output that plays none has
+  // nothing to do.
+  virtual absl::Status SetFirstPair(GstClockTime first_pair) = 0;
   // The branch's stream has ended in order: returns once the output has drawn all it was given.
   virtual absl::Status Finish() = 0;
   // Gives the output up. Any thread, at any time, more than once.
@@ -216,14 +242,44 @@ struct PreviewChannelCapture {
   std::optional<hm::preview::CaptureMetadata> metadata;
 };
 // Not found where the channel has no output yet or shows no picture; the output's own words otherwise.
-absl::StatusOr<PreviewChannelCapture> CapturePreviewChannel(GstElement* channel, size_t maximum_bytes);
+// Behind a seek the window has nothing of the new place until the channel's output has taken a picture
+// there: a capture that comes before that waits for the picture, for at most `wait`, and then asks.
+absl::StatusOr<PreviewChannelCapture> CapturePreviewChannel(
+    GstElement* channel,
+    size_t maximum_bytes,
+    GstClockTime wait = 0);
+
+// A seek begins (RunSeek.h), under the number of its flush: the output behind the channel begins it,
+// the channel's own or one that is lent to it. The channel counts the output's timeline from nought again,
+// which its next selection counts from; a capture waits for the new place's first picture; and a channel
+// the application has armed owes its `ready` again, said once its window has drawn a picture of the new
+// place, under the request it is shown under. OK for a channel with no output, which has nothing to
+// retire, and for an element that is no channel; the output's own status where it could not begin, with
+// nothing of the channel changed.
+absl::Status BeginPreviewChannelSeek(GstElement* channel, uint32_t sequence);
+
+// The place of Stitched's or a camera's channel in a run's seek (RunSeek.h): the output behind it begins
+// the seek, and a failure is said in the channel's name. The run does not go on without the channel. An
+// output that cannot begin is one whose stream has ended: the element it reads answers every picture with
+// that end from then on (program/ProgramHandoffSink.h), and a stream that is answered so stops, at the new
+// place's first picture. An output that has failed is not such a one: it keeps its failure and begins.
+// The party also says whether the stream's end has reached the channel: its sink has handed the output the
+// end, and no flush has taken it back. The party keeps the element.
+RunSeek::Party PreviewChannelSeekParty(std::shared_ptr<GstElement> channel);
+
+// The first picture of the place a seek came to is about to reach the channel's output: the time of the
+// first pair there, in the synchronized recording, which the sound the output plays starts from. Asked by
+// the output's lender on the thread that brings the picture, before the picture goes on. OK where no
+// output stands and for an element that is no channel; the output's own status where it refused.
+absl::Status SetPreviewChannelFirstPair(GstElement* channel, GstClockTime first_pair);
 
 // An element that hands the application the picture a channel's window presents, for a launch whose window
 // has no channels: the application reads a render sink's `last-sample` there, a sample of pictures in host
 // memory, and a channel's element keeps none. The element has that one property, which makes one capture
 // each time it is read and answers no sample where the window presents no picture. It keeps the channel,
 // stands in no pipeline, and is the caller's own reference; null for an element that is no channel.
-GstElement* NewPreviewChannelPicture(GstElement* channel);
+// `wait` is the capture's, behind a seek (CapturePreviewChannel).
+GstElement* NewPreviewChannelPicture(GstElement* channel, GstClockTime wait = 0);
 
 // The time of the picture a paused channel's window shows, on its branch's clock, where the channel is
 // shown under `request`; none otherwise (hold_presented_frame of HmGpuPreview.h). Without a request: none,
