@@ -11,9 +11,9 @@
 //   side alone, either of the two fields with another value or of another type, the output without a
 //   field the input names, another memory type or device, caps that name no memory type or no device,
 //   and other memory;
-// - caps that are no one picture's are none: a list, a range, two structures, any caps, no caps, and
-//   nothing at all;
-// - neither function takes a reference.
+// - caps that are no one picture's are none: a list, a range, two structures, an output of two equal
+//   structures, any caps, no caps, and nothing at all;
+// - neither function takes a reference, and neither makes a call that GLib or GStreamer refuses.
 // It needs no device and loads no plugin: GStreamer is started with a registry of the test's own and no
 // directory to look for plugins in.
 #include <gst/gst.h>
@@ -33,6 +33,17 @@ void Expect(bool condition, const std::string& what) {
   if (!condition) {
     ++failures;
     std::cout << "FAILED: " << what << std::endl;
+  }
+}
+
+// What GLib and GStreamer complain of: a call that one of them refuses, such as one handed no caps, says
+// so in a warning or a critical and answers as if nothing were wrong.
+int refused = 0;
+
+void OnComplaint(const gchar* domain, GLogLevelFlags level, const gchar* message, gpointer) {
+  if (level & (G_LOG_LEVEL_WARNING | G_LOG_LEVEL_CRITICAL | G_LOG_LEVEL_ERROR)) {
+    ++refused;
+    std::cout << "refused: " << (domain ? domain : "") << ": " << (message ? message : "") << std::endl;
   }
 }
 
@@ -116,6 +127,7 @@ void StartGStreamer() {
   g_setenv("GST_REGISTRY_FORK", "no", TRUE);
   g_setenv("GST_REGISTRY_UPDATE", "no", TRUE);
   gst_init(nullptr, nullptr);
+  g_log_set_default_handler(OnComplaint, nullptr);
   GList* plugins = gst_registry_get_plugin_list(gst_registry_get());
   for (GList* plugin = plugins; plugin; plugin = plugin->next) {
     const gchar* file = gst_plugin_get_filename(GST_PLUGIN(plugin->data));
@@ -254,6 +266,13 @@ int main() {
       With(kOutput, "width=(int)7680", "width=(int)[ 1, 7680 ]"),
       Read::kConversion);
   Holds("two structures", input + "; " + kOutput, kOutput, Read::kConversion);
+  // Two structures that are each the output's are as much as the one, and are still no one picture's caps.
+  Holds("an output of two equal structures", input, kOutput + "; " + kOutput, Read::kConversion);
+  {
+    GstCaps* twice = gst_caps_from_string((kOutput + "; " + kOutput).c_str());
+    Expect(twice && gst_caps_get_size(twice) == 2, "caps written as two equal structures are read as two");
+    gst_clear_caps(&twice);
+  }
   Holds("any caps handed in", "ANY", kOutput, Read::kConversion);
   Holds("any caps asked for", input, "ANY", Read::kConversion);
   Holds("no caps handed in", "EMPTY", kOutput, Read::kConversion);
@@ -278,6 +297,7 @@ int main() {
     gst_caps_unref(handed);
   }
 
+  Expect(refused == 0, "no call is refused by GLib or GStreamer: " + std::to_string(refused) + " were");
   std::cout << checked << " checks, " << failures << " failed" << std::endl;
   return failures == 0 ? 0 : 1;
 }

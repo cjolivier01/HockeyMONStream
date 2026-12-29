@@ -16,6 +16,8 @@
 //   pass-through disabled, a crop, a flip or a block-linear output asked for are taken for a conversion
 //   and validated: refused for the colorimetry, or for the bound;
 // - a conversion that has its colorimetry and its bound passes the validation and reaches the backend;
+// - a VA picture's caps go to the decode mode, which answers for them in its own words, and not to the
+//   packed picture's `set_caps`;
 // - the test ends with no device file open.
 // It loads no plugin but the converter's: GStreamer is started with a registry of the test's own and no
 // directory to look for plugins in.
@@ -35,6 +37,8 @@ constexpr char kColour[] = "HIP resampling requires explicit full-range RGB colo
 constexpr char kBound[] = "HIP resampling requires configured output-buffers and pitch-linear device memory";
 // What the backend says of `contiguous-buffers`, before it starts its device.
 constexpr char kBackend[] = "unsupported HIP resampling, flip, memory or compute options";
+// What the decode mode says of a VA picture whose caps name no colorimetry, before it asks for a device.
+constexpr char kDecode[] = "VA conversion needs explicit YUV colorimetry";
 
 int checked = 0;
 int failures = 0;
@@ -139,12 +143,12 @@ void Ask(const Asked& how) {
     TakeLogged();
     const gboolean taken = its->set_caps(GST_BASE_TRANSFORM(converter), input, output);
     const std::string errors = TakeLogged();
-    Expect(!taken, say + "the answer is no, since the backend refuses its setting or the validation the caps");
+    Expect(!taken, say + "the answer is no: the backend refuses its setting, or the caps are refused before it");
     Expect(
         gst_base_transform_is_passthrough(GST_BASE_TRANSFORM(converter)) == how.passes,
         say + (how.passes ? "the caps are taken to pass through" : "the caps are taken for a conversion"));
     Expect(Has(errors, how.words), say + "the refusal is \"" + how.words + "\": " + errors);
-    for (const char* other : {kColour, kBound, kBackend}) {
+    for (const char* other : {kColour, kBound, kBackend, kDecode}) {
       if (std::string(other) != how.words)
         Expect(!Has(errors, other), say + "and not \"" + other + "\": " + errors);
     }
@@ -326,6 +330,16 @@ int main(int argc, char** argv) {
        2,
        false,
        kBackend},
+      // A VA picture is the decode mode's, whose reader of the caps refuses these before any device is asked.
+      {"a VA picture's caps with no colorimetry",
+       "video/x-raw(memory:DMABuf), format=(string)DMA_DRM, drm-format=(string)NV12, width=(int)64, height=(int)48, "
+       "framerate=(fraction)30/1, interlace-mode=(string)progressive",
+       kOutput,
+       nullptr,
+       nullptr,
+       2,
+       false,
+       kDecode},
   };
   for (const Asked& how : asked)
     Ask(how);
