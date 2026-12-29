@@ -362,6 +362,15 @@ class Launch:
                 say("HSTREAM_TELEMETRY manifest=" + str(self.game.parent / "telemetry.json"))
             if self.fault == "archive_written":
                 (self.game.parent / "program.mp4").write_text("an archive\n")
+            # An archive on the line is written by the playback, under the name the role's program gives it:
+            # a text that says how many pictures it holds, which the cases' test reads in ffprobe's place.
+            sinks = self.values.get("enable-sinks", "").split(",")
+            if ("ENCODE_FILE" in sinks and self.fault != "archive_missing") or (
+                    "RENDER" in sinks and self.fault == "preview_archives"):
+                output = Path(os.environ["HM_OUTPUT_WORK_DIR"]) / self.game.name
+                output.mkdir(parents=True, exist_ok=True)
+                name = "program_8k_output-with-audio.mkv" if self.application else "program_8k_output.mp4"
+                (output / name).write_text("%d pictures\n" % (PAIRS - 1 if self.fault == "archive_short" else PAIRS))
             for pair in range(PAIRS):
                 say("HSTREAM_AMD_FRAME sequence=%d time-ns=%d" % (pair, pair * 16683333))
             tracks = 0 if "stitching-calibration-only" in self.flags else 247

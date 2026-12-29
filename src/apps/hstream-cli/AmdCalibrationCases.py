@@ -46,7 +46,8 @@ from AmdOnePassCalibrationTest import check_db_restart_edit, launch, request_own
 from AmdProgramLifecycleTest import clean_environment
 
 CASES = ["fresh", "pending", "stale", "missing_file", "mask_only", "retimed", "stopped", "owner_stopped",
-         "restart", "kept", "restart_edit", "completed", "forced", "reference", "owner", "with_mask", "desk_pending"]
+         "restart", "kept", "restart_edit", "completed", "forced", "reference", "owner", "with_mask", "desk_pending",
+         "archive", "preview"]
 
 # The stages of a solve and of a rink mask, by the names the stitcher's records give them.
 SOLVE = ["input", "orientation", "features", "matching", "optimizer", "projection", "canvas"]
@@ -258,6 +259,12 @@ class Case:
         one pair of frames have one identity.)"""
         return tuple((name, (self.state / name).stat().st_mtime_ns) for name in MAPS)
 
+    def archives(self):
+        """The video files a launch of this case wrote: everything below the case's root that is a video by
+        its name and is no link to a recording."""
+        return sorted(path for path in self.root.rglob("*")
+                      if path.suffix.lower() in (".mp4", ".mkv") and path.is_file() and not path.is_symlink())
+
     def mark(self, **values):
         """Writes values of the saved calibration's state, each as text, every other byte of the settings as
         it was."""
@@ -370,8 +377,7 @@ def fresh(case):
     frame = saved["rink"]["mask_frame"]
     assert frame["selection"] == "-00:00:01" and len(frame["sources"]) == 2, (case.name, "the mask's frame", frame)
     assert case.generation(), (case.name, "the generation's identity")
-    assert not any(path.suffix.lower() == ".mp4" and not path.is_symlink() for path in case.root.rglob("*")), (
-        case.name, "an archive was written")
+    assert not case.archives(), (case.name, "an archive was written", case.archives())
     return dict(frames=frames, owner=case.owner())
 
 
@@ -664,6 +670,56 @@ def with_mask(case):
     state = case.state_saved()
     assert state is None or state["rink_mask_status"] == "complete", (case.name, state)
     assert (case.state / "rink_mask_0.png").exists(), (case.name, "no mask was made")
+    return dict(frames=frames)
+
+
+def with_sinks(args, sinks):
+    """A case's line with other sinks than the one that discards."""
+    assert args.count("--enable-sinks=FAKE") == 1, args
+    return ["--enable-sinks=" + sinks if word == "--enable-sinks=FAKE" else word for word in args]
+
+
+def pictures(path):
+    """How many pictures a video file holds, each decoded."""
+    read = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-count_frames", "-show_entries",
+                           "stream=nb_read_frames", "-of", "csv=p=0", str(path)],
+                          stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=300)
+    assert read.returncode == 0 and read.stdout.strip(), ("ffprobe", str(path), read.stderr[-500:])
+    return int(read.stdout.strip().split(",")[0])
+
+
+def archive(case):
+    """A new game with Program's archive on its line, the mask of a selected time: the calibration is made in
+    passes of their own, which discard whatever the line's sinks are, and the launch's own graph is then a
+    calibrated game's playback, which writes the archive: one file, with a picture for each pair the run
+    said."""
+    what = "a calibration with an archive on its line"
+    run = case.launch(with_sinks(case.line(), "ENCODE_FILE"))
+    case.ended_well(run, what)
+    frames = case.played(run, what)
+    case.solved(run, what)
+    written = case.archives()
+    assert len(written) == 1, (case.name, "the archives written", [str(path) for path in written])
+    held = pictures(written[0])
+    assert held == frames, (case.name, "the archive's pictures", held, frames)
+    return dict(frames=frames, archive=written[0].name)
+
+
+def preview(case):
+    """A new game with a preview on its line, the mask of a selected time: the passes discard, and the launch's
+    own graph is then a calibrated game's playback under its preview, which draws into no window here and
+    plays its sound to a device that plays nothing. No archive is written."""
+    what = "a calibration with a preview on its line"
+    devices = case.root / "asound.conf"
+    devices.parent.mkdir(parents=True, exist_ok=True)
+    devices.write_text("</usr/share/alsa/alsa.conf>\n"
+                       "pcm.hstream_null { type linear slave { pcm null format S16_LE } }\n")
+    run = case.launch(with_sinks(case.line("--options=pipeline.hmaudio.alsa-dest-device=hstream_null"), "RENDER"),
+                      env=dict(HSTREAM_AMD_PREVIEW_OFFSCREEN="1", ALSA_CONFIG_PATH=str(devices)))
+    case.ended_well(run, what)
+    frames = case.played(run, what)
+    case.solved(run, what)
+    assert not case.archives(), (case.name, "an archive was written", case.archives())
     return dict(frames=frames)
 
 

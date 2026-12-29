@@ -72,6 +72,10 @@ def main():
         ffmpeg = tools / "ffmpeg"
         ffmpeg.write_text('#!/bin/sh\nfor last; do :; done\ntr "a-z" "A-Z" < "$4" > "$last"\n')
         ffmpeg.chmod(0o755)
+        # And an `ffprobe` that reads how many pictures the stand-in's archive says it holds.
+        ffprobe = tools / "ffprobe"
+        ffprobe.write_text('#!/bin/sh\nfor last; do :; done\nsed -n "s/ pictures$//p" "$last"\n')
+        ffprobe.chmod(0o755)
         os.environ["HM_CONFIG_ROOT"] = str(configs)
         os.environ["PATH"] = str(tools) + os.pathsep + os.environ.get("PATH", "")
         for name in ("HSTREAM_AMD_TEST_MODEL_CACHE", "HSTREAM_AMD_TEST_LOGS"):
@@ -126,7 +130,7 @@ def main():
         expect(list(module.NOT_PLAYED) == ["one"] and list(module.NOT_PLAYED["one"]) == ["restart_edit"],
                "one case is not played by one role")
         refused(None, "restart_edit", True, "not played by this program")
-        expect(len(module.CASES) == 17, "seventeen cases")
+        expect(len(module.CASES) == 19, "nineteen cases")
         # A case that begins from a calibration saved under an owner needs the launcher in the application's
         # role, and says so by name where it is not given it.
         count[0] += 1
@@ -200,6 +204,15 @@ def main():
                 ("kept_other", "kept", False, ("the status",)),
                 ("kept_other", "kept", True, ("the status",)),
                 ("kept_writes", "kept", True, ("the game was written",)),
+                # An archive or a preview on the line of a game that is calibrated in passes first.
+                ("archive_missing", "archive", False, ("the archives written",)),
+                ("archive_missing", "archive", True, ("the archives written",)),
+                ("archive_short", "archive", False, ("the archive's pictures",)),
+                ("archive_short", "archive", True, ("the archive's pictures",)),
+                ("preview_archives", "preview", False, ("an archive was written",)),
+                ("preview_archives", "preview", True, ("an archive was written",)),
+                ("missing_stage", "archive", True, ("the stages",)),
+                ("restart_twice", "preview", False, ("the restart's records",)),
                 # The owner a launch names.
                 ("wrong_owner_plays", "owner", False, ("another owner",)),
                 ("wrong_owner_plays", "owner", True, ("another owner",)),
