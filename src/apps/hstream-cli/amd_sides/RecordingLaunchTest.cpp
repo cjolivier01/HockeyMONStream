@@ -162,6 +162,13 @@ void TestTheStructuralFile(const fs::path& root, const fs::path& configs) {
       "every form counts, in the line's order");
   Expect(named({"-g", "game", "-c"}).empty(), "a letter with nothing after it names no file");
   Expect(named({"--cfg-files=x", "-cx", "--cfg", "x"}).empty(), "another word is not the option");
+  {
+    // The program's own name is no word of the line, whatever it is.
+    Line line({"a.yaml"});
+    line.words.front() = "-c";
+    line.pointers.front() = line.words.front().data();
+    Expect(amd::StructuralFilesNamed(line.argc(), line.argv()).empty(), "a program named as the letter names no file");
+  }
 
   const fs::path application = configs / "ds_hockey_app_config.yaml";
   const auto read = [](const std::vector<std::string>& files) { return amd::StructuralFileNotRead(files); };
@@ -408,6 +415,15 @@ void TestAManifest(const fs::path& root) {
   Expect(
       alone("state: running\ntelemetry_only: sometimes\n") == "not alone",
       "one whose mark is no switch is read as the publication reads it");
+  // The most that is read of a manifest: 4 MiB. One of that size reads; one byte more does not.
+  const std::string running = "state: running\ntelemetry_only: true\n#";
+  const size_t most = 4u * 1024u * 1024u;
+  Expect(
+      alone(running + std::string(most - running.size() - 1, 'x') + "\n") == "alone",
+      "a manifest of the most that is read");
+  Expect(
+      alone(running + std::string(most - running.size(), 'x') + "\n").rfind("refused: ", 0) == 0,
+      "a manifest of one byte more is not read");
   fs::remove(manifest);
   Expect(!amd::ManifestIsForTelemetryAlone(manifest).ok(), "a manifest that is not there does not read");
   std::ofstream(root / "real.yaml") << "state: running\ntelemetry_only: true\n";
@@ -451,12 +467,18 @@ void TestALaunch(const fs::path& root) {
   Expect(
       !say({named, off}) && amd::RecordingSwitchedOff(),
       "a desktop's launch that switches its recording off is kept as one");
-  Expect(!say({named}) && !amd::RecordingSwitchedOff(), "a desktop's launch that records is not");
+  // A launch that is refused keeps nothing, of itself or of the launch read before it.
   Expect(
       Text(say({named, "hstream_ui.job.capture_telemetry=later"}))
                   .rfind(std::string(kLaunchers) + "Invalid boolean config value", 0) == 0 &&
           !amd::RecordingSwitchedOff(),
       "what the launcher's resolver refuses is refused in its words, and nothing is kept");
+  Expect(!say({named, off}) && amd::RecordingSwitchedOff(), "switched off once more");
+  Expect(
+      say({named, off}, false, true).has_value() && !amd::RecordingSwitchedOff(),
+      "nor is anything kept of a launch whose required replay nobody selects");
+  Expect(!say({named, off}) && amd::RecordingSwitchedOff(), "and once more");
+  Expect(!say({named}) && !amd::RecordingSwitchedOff(), "a desktop's launch that records is not");
   unsetenv("HSTREAM_UI_PARENT_PID");
   unsetenv("HSTREAM_UI_PREVIEW_OVERLAYS");
   Expect(!say({named, off}) && !amd::RecordingSwitchedOff(), "outside a desktop the switch is not read");
@@ -591,9 +613,12 @@ void TestTheStep() {
   for (const char* text :
        {"ds-playtracker: {enable: 1}",
         "ds-playtracker: {private-properties: draw=1}",
+        "ds-playtracker: {private-properties: [telemetry-db-dir, /saved]}",
         "ds-playtracker: off",
+        "ds-playtracker: [private-properties]",
         "hmstitcher: {enable: 1}",
         "[]",
+        "off",
         "~"}) {
     YAML::Node document = YAML::Load(text);
     const std::string before = YAML::Dump(document);
