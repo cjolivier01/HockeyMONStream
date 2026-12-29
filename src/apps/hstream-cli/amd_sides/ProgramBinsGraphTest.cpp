@@ -115,6 +115,9 @@ struct Detected {
   int buffers = 0;
   int snapshots = 0;
   int component = 0;
+  // The detector's objects, and how many of them carry the border the SDK's detector element gives.
+  int objects = 0;
+  int bordered = 0;
   std::vector<int> inferred;
   std::vector<std::vector<Proposal>> boxes;
 };
@@ -133,6 +136,11 @@ GstPadProbeReturn ApplicationsProbe(GstPad*, GstPadProbeInfo* info, gpointer dat
   for (GList* node = g_list_last(frame->obj_meta_list); node; node = node->prev) {
     const auto* object = static_cast<NvDsObjectMeta*>(node->data);
     const auto& r = object->rect_params;
+    if (object->unique_component_id == detected->component) {
+      ++detected->objects;
+      detected->bordered += r.border_width == 3 && r.border_color.red == 1 && r.border_color.green == 0 &&
+          r.border_color.blue == 0 && r.border_color.alpha == 1 && r.has_bg_color == 0;
+    }
     if (object->unique_component_id == detected->component)
       boxes.push_back(
           {r.left,
@@ -240,6 +248,10 @@ void PlayTheThree(
         detected.buffers == static_cast<int>(frames) && detected.snapshots == detected.buffers,
         say + "the application's probe finds each batch, and the snapshot the detector made of it");
     Expect(expected > 0 && identities.size() == 1, say + "the one detection is one track over the frames");
+    Expect(
+        detected.objects > 0 && detected.bordered == detected.objects,
+        say + "every object that leaves the detector's bin carries the detector's border: " +
+            std::to_string(detected.bordered) + " of " + std::to_string(detected.objects));
     Expect(
         TrackObservations(tracker) == expected,
         say + "the bin has counted what its tracker passed on: " + std::to_string(TrackObservations(tracker)) + " of " +

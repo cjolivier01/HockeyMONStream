@@ -40,6 +40,11 @@ struct VaStereoSourceSettings {
   // the pairs it took, and fails where that takes longer than `operation_timeout`. One that is not
   // queues its end behind its last pair at once. Asked on the source's thread.
   std::function<uint64_t()> pairs_out;
+  // The clock that wait is measured on, in nanoseconds: the owner's, which stands while the owner has
+  // said that nothing can come out (its graph is paused, a stage is in a phase of its own, the process is
+  // about to be stopped), so that such a time is no part of `operation_timeout`. A source that is given
+  // none measures on the steady clock. Asked on the source's thread.
+  std::function<GstClockTime()> wait_clock;
 };
 
 // The first pair a source delivers: its time in the synchronized recording, and each camera's video as the
@@ -87,8 +92,13 @@ enum class VaStereoPairLimit {
 // A failure of the reader or of the chain is posted as an error message of the element, once. An
 // interruption is none.
 //
-// Position(), BoundPairs() and the settings are taken before the element starts. The questions and
-// Finish() may be asked from any thread at any time. Interrupt() takes no lock that a thread of the
+// A source can be held between two pairs: Hold(). A held source reads no pair and hands the chain none;
+// what it handed on before stays in the graph behind it. It is how its owner makes a run quiet before
+// the process is stopped: a reader that is stopped in the middle of a read would find its deadline run
+// out when the process goes on.
+//
+// Position(), BoundPairs() and the settings are taken before the element starts. The questions, Hold()
+// and Finish() may be asked from any thread at any time. Interrupt() takes no lock that a thread of the
 // pipeline holds while it posts a message, and never waits.
 class VaStereoSourceElement {
  public:
@@ -116,6 +126,15 @@ class VaStereoSourceElement {
   // Wakes every wait of the thread and of its reader. The source then delivers nothing more and queues
   // no end.
   static void Interrupt(GstElement* element);
+  // Holds the source between two pairs (`held`), or lets it go on. Hold(true) returns once the thread
+  // stands: in the hold, behind the last pair of a bounded source, past its last pair, or not at work at
+  // all; that is at most the read of one pair later. False where `wait` passes first: the source is
+  // held from then on all the same. A held source takes Finish() and Interrupt() as any other: one that
+  // is finished goes on to wait for its last pairs. A source held before it starts opens its cameras and
+  // takes its position when it starts, and stands before its first pair: its start still reads, so an
+  // owner whose process is to be stopped starts no source in between.
+  // True at once for an element that is no stereo source.
+  static bool Hold(GstElement* element, bool held, GstClockTime wait);
 
   // The first pair. It is known from the moment the source has looked at it, which is before it hands
   // it to the chain: no picture leaves the source before this answers. That moment is on the source's

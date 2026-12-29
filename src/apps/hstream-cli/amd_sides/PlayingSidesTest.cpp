@@ -44,6 +44,7 @@
 #include "src/apps/hstream-cli/ApplicationStartup.h"
 #include "src/apps/hstream-cli/PlayerFrameScan.h"
 #include "src/apps/hstream-cli/amd_sides/ResolvedDocument.h"
+#include "src/apps/hstream-cli/amd_sides/RunPause.h"
 #include "src/apps/hstream-cli/amd_sides/RunRecord.h"
 #include "src/apps/hstream-cli/deepstream_app.h"
 
@@ -97,6 +98,12 @@ std::string Says(const std::string& name, const std::function<void()>& call) {
 void Silent(const std::string& name, const std::function<void()>& call) {
   const std::string errors = Says(name, call);
   Expect(errors.empty(), name + ": nothing is said: " + errors);
+}
+
+// How many sources have a place in the process's pause.
+size_t SourcesInThePause() {
+  using hm::application::amd::RunPause;
+  return RunPause::OfTheRun().Parties(RunPause::Rank::kSource);
 }
 
 // The making of a source: nothing on the standard error, and on the standard output the one line the
@@ -569,11 +576,20 @@ void TheSourcesMade(const fs::path& games, const Chapters& chapters) {
   application.stage_contexts[0] = {context};
   NvDsSourceConfig* configs = context->config.multi_source_config;
   NvDsSrcParentBin& bin = context->pipeline.multi_src_bin;
-  // As the pipeline's making asks: the old state released, the mux forgotten, the sources made.
+  // As the pipeline's making asks: the old state released, the mux forgotten, the sources made. The source
+  // takes one place in the process's pause, and a source made again for the same bin takes that place, not
+  // a second one.
+  const size_t parties = SourcesInThePause();
   SilentButForTheMux("making the sources", [&] {
     release_uri_playlist_generation_state(&bin);
     ForgetMux(&bin);
     Expect(create_multi_source_bin(2, configs, &bin), "the two cameras' source is made");
+    Expect(SourcesInThePause() == parties + 1, "the source has joined the pause");
+  });
+  SilentButForTheMux("making the sources again", [&] {
+    ForgetMux(&bin);
+    Expect(create_multi_source_bin(2, configs, &bin), "the source is made again");
+    Expect(SourcesInThePause() == parties + 1, "a source made again has the one place");
   });
   GstElement* element = Element(&bin);
   Expect(element && VaStereoSourceElement::Is(element), "the sources' element is the stereo source");
@@ -759,6 +775,62 @@ void TheSourcesMade(const fs::path& games, const Chapters& chapters) {
     set_uri_playlist_waits_paused(&bin, FALSE);
   });
 
+  // The clock the source measures its wait for its last pairs on: the side's, which stands while the
+  // application says that nothing can come out, for each of its four reasons, and runs otherwise. The
+  // process's pause is the run's (RunPause.h): said twice it is one pause, and a stop ends it.
+  std::function<GstClockTime()> wait_clock;
+  Silent("the waits' clock and the process's pause", [&] {
+    using hm::application::amd::RunPause;
+    const auto& clock = VaStereoSourceElement::Settings(element)->wait_clock;
+    Expect(bool(clock), "the source is given the side's clock");
+    wait_clock = clock;
+    const auto runs = [&](const char* when) {
+      const GstClockTime before = clock();
+      g_usleep(20000);
+      Expect(clock() >= before + 15 * GST_MSECOND, std::string("the clock runs ") + when);
+    };
+    const auto stands = [&](const char* when) {
+      const GstClockTime before = clock();
+      g_usleep(20000);
+      Expect(clock() == before, std::string("the clock stands ") + when);
+    };
+    runs("while nothing holds");
+    set_uri_playlist_waits_paused(&bin, TRUE);
+    stands("while the pipeline is paused");
+    set_uri_playlist_waits_paused(&bin, FALSE);
+    runs("after the pipeline's pause");
+    update_uri_playlist_calibration_phase(&bin, TRUE);
+    stands("in a calibration phase");
+    update_uri_playlist_operator_selection_phase(&bin, TRUE);
+    update_uri_playlist_calibration_phase(&bin, FALSE);
+    stands("in an operator's selection that began in a calibration phase");
+    update_uri_playlist_operator_selection_phase(&bin, FALSE);
+    runs("after the phases");
+
+    Expect(!RunPause::OfTheRun().Paused(), "the process is not paused");
+    const GstClockTime before = clock();
+    set_uri_playlist_process_paused(TRUE);
+    Expect(RunPause::OfTheRun().Paused(), "the process is paused");
+    stands("while the process is paused");
+    set_uri_playlist_process_paused(TRUE);
+    stands("after a second pause without a resume");
+    set_uri_playlist_process_paused(FALSE);
+    Expect(!RunPause::OfTheRun().Paused(), "the process is resumed");
+    Expect(clock() - before < 15 * GST_MSECOND, "the time the process was paused for is left out");
+    runs("after the resume");
+    set_uri_playlist_process_paused(FALSE);
+    runs("after a second resume");
+    // A source that never started has no thread to hold: a pause returns at once.
+    const gint64 began = g_get_monotonic_time();
+    set_uri_playlist_process_paused(TRUE);
+    Expect(g_get_monotonic_time() - began < G_USEC_PER_SEC, "a pause of a source that never started waits for nothing");
+    // A stop ends the pause: the application says a pause is over only with a resume.
+    stop_uri_playlist_sources_gracefully(&bin);
+    Expect(!RunPause::OfTheRun().Paused(), "a stop ends the process's pause");
+    runs("after a stop ended the pause");
+    set_uri_playlist_process_paused(FALSE);
+  });
+
   // A source that never started is cancelled and stopped at once, and what the pipeline's teardown asks
   // changes nothing of it.
   Silent("stopping what never started", [&] {
@@ -778,6 +850,7 @@ void TheSourcesMade(const fs::path& games, const Chapters& chapters) {
   });
 
   // The element is the side's own until the state is released, whatever the pipeline does with it.
+  Expect(SourcesInThePause() == parties + 1, "the source is in the pause until then");
   gpointer alive = element;
   g_object_add_weak_pointer(G_OBJECT(element), &alive);
   GstElement* pipeline = gst_pipeline_new(nullptr);
@@ -798,6 +871,17 @@ void TheSourcesMade(const fs::path& games, const Chapters& chapters) {
         !PairFrameRate(&bin) && uri_playlist_frame_limit_state(&bin) == URI_PLAYLIST_FRAMES_UNBOUNDED, "nothing kept");
     Expect(uri_playlist_calibration_idle_time_us(&bin) == G_MAXINT64, "no phase kept");
     release_uri_playlist_generation_state(&bin);
+    // The released source has left the process's pause: a pause asks nobody, and waits for nothing.
+    Expect(SourcesInThePause() == parties, "the released source has left the pause");
+    // The clock of a bin nothing is kept of is the wall's: it runs, whatever was said of the bin before.
+    update_uri_playlist_calibration_phase(&bin, TRUE);
+    const GstClockTime then = wait_clock();
+    g_usleep(20000);
+    Expect(wait_clock() >= then + 15 * GST_MSECOND, "the clock of a released bin runs");
+    const gint64 began = g_get_monotonic_time();
+    set_uri_playlist_process_paused(TRUE);
+    set_uri_playlist_process_paused(FALSE);
+    Expect(g_get_monotonic_time() - began < G_USEC_PER_SEC, "a pause after the release waits for nothing");
   });
 
   // A stitcher at eight bits is as good as one at ten, and one that does not say is at eight: the decoders
@@ -1639,6 +1723,7 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
         "HSTREAM_CALIBRATION_INVALIDATION_ID",
         "HSTREAM_JOB_MANIFEST",
         "HSTREAM_AMD_PROGRAM_RUNNER",
+        "HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR",
         "HM_CONFIG_ROOT",
         "GST_PLUGIN_PATH_1_0",
         "GST_PLUGIN_PATH"})
@@ -2306,7 +2391,6 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
   for (const auto& more : std::vector<std::vector<std::string>>{
            {"--stitching-calibration-with-ice-mask"},
            {"--stitching-materialize-selected-frames", "--clean-expected-invalidation-id", "x"},
-           {"--progress-ui"},
            {"--require-telemetry-replay"},
            {"--stitch-frame-time", "0:01"},
            {"--show-scaled", "0.5"},
@@ -2388,6 +2472,63 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
   refused(playback, "the variable set to nothing");
   unsetenv("HSTREAM_CALIBRATION_INVALIDATION_ID");
   opened(playback, "the same line without the variable");
+  // The picture a paused run leaves for the scoreboard's layout is its preview's to hold: not this launch.
+  setenv("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR", "/var/tmp/layout-frames", 1);
+  refused(playback, "a paused run's picture asked for the scoreboard's layout");
+  setenv("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR", "", 1);
+  refused(playback, "that variable set to nothing");
+  unsetenv("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR");
+  opened(playback, "the same line without that variable");
+
+  // The terminal progress screen and what a line says of it: the four flags bare, the four numbers in
+  // decimal digits with no nought before them, which is how both tables read one number.
+  opened(with({"--progress-ui"}), "the progress screen");
+  opened(with({"--progress-ui", "--progress-ui-refresh-ms=100"}), "the screen and how often it is drawn");
+  opened(
+      with(
+          {"--progress-ui",
+           "--progress-ui-refresh-ms",
+           "100",
+           "--progress-ui-lines=12",
+           "--progress-ui-start-threshold=0",
+           "--progress-ui-no-graph",
+           "--progress-ui-no-capture"}),
+      "the screen with its numbers and two of its flags");
+  opened(with({"--progress-ui", "--progress-bar-lines", "7", "--progress-ui-graph"}), "the lines' other spelling");
+  opened(with({"--progress-ui", "--progress-ui-refresh-ms=999999999"}), "a number of nine digits");
+  for (const auto& more : std::vector<std::vector<std::string>>{
+           // A flag that is given a value.
+           {"--progress-ui=1"},
+           {"--progress-ui", "--progress-ui-graph=1"},
+           {"--progress-ui", "--progress-ui-no-capture="},
+           // A number the two tables read otherwise, or that one of them does not read: a nought before
+           // the digits (eight to the application, ten to the launcher), another base, a sign, a space,
+           // an exponent, nothing, ten digits.
+           {"--progress-ui", "--progress-ui-refresh-ms=010"},
+           {"--progress-ui", "--progress-ui-refresh-ms", "010"},
+           {"--progress-ui", "--progress-ui-refresh-ms=0x10"},
+           {"--progress-ui", "--progress-ui-refresh-ms=+5"},
+           {"--progress-ui", "--progress-ui-refresh-ms= 5"},
+           {"--progress-ui", "--progress-ui-refresh-ms=1e2"},
+           {"--progress-ui", "--progress-ui-refresh-ms="},
+           {"--progress-ui", "--progress-ui-refresh-ms=1000000000"},
+           {"--progress-ui", "--progress-ui-lines=00"},
+           {"--progress-ui", "--progress-bar-lines=1.5"},
+           {"--progress-ui", "--progress-ui-start-threshold=-1"},
+           // A number that is not there.
+           {"--progress-ui", "--progress-ui-refresh-ms"},
+           {"--progress-ui", "--progress-ui-refresh-ms", "--progress-ui-graph"},
+           // What the launcher's parser turns down: the screen's options without the screen, a number
+           // below its least, the lines spelled both ways, a graph both shown and hidden.
+           {"--progress-ui-refresh-ms=100"},
+           {"--progress-ui-no-graph"},
+           {"--progress-ui", "--progress-ui-refresh-ms=0"},
+           {"--progress-ui", "--progress-ui-lines=0"},
+           {"--progress-ui", "--progress-ui-lines=3", "--progress-bar-lines=3"},
+           {"--progress-ui", "--progress-ui-graph", "--progress-ui-no-graph"}})
+    refused(with(more), "the progress screen's line with " + more.back());
+  // A threshold of nought is the launcher's least, and the screen's line with it is a line.
+  opened(with({"--progress-ui", "--progress-ui-start-threshold", "0"}), "a threshold of nought");
   // A runner of the launcher's: for the shared graph the launcher says a record of its own, and a name
   // that is no runner it refuses. The two values that ask it for nothing ask the application for nothing.
   for (const char* runner : {"streaming", "Streaming", "shared", " "}) {

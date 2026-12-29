@@ -386,7 +386,15 @@ hand.
   keep the stream's end back until each file is whole. With three settings
   made one, each archive is the launcher's but for the container's times.
 
-- **Unit 27** ([pause and commands](#unit-27-pause-and-commands)) is not built.
+- **Unit 27** ([pause and commands](#unit-27-pause-and-commands)) is built. On
+  AMD `hstream-cli-one` takes a pause of its process, the keys that pause its
+  pipeline and the desktop's commands. The sources' seam's
+  `set_uri_playlist_process_paused` (`deepstream_sources.h`; the sides are
+  `amd_sides/Sources.cpp` and `ArchiveLaunch.cpp` over `RunPause.*`) holds the
+  cameras between two pairs and pauses each archive's output, and the source's
+  one deadline stands while nothing can come out (`WaitReasons.*`). The
+  commands ask no seam; the section lists where the launcher answered
+  otherwise. The start-up opens the progress screen's line.
 
 - **Unit 28** ([preview](#unit-28-preview)) is not built.
 
@@ -22219,7 +22227,691 @@ AMD side.
 
 ### Unit 27: pause and commands
 
-Not built. Its row is in [the order](#the-order).
+Built. On AMD the one application takes a pause of its process, the keys
+that pause and resume its pipeline, and the desktop's commands that the
+application's own handlers answer; and a launch may name the terminal
+progress screen.
+
+```text
+@process-pause N      HSTREAM_PROCESS_PAUSE status=prepared generation=N
+@process-resume N     HSTREAM_PROCESS_PAUSE status=resumed generation=N
+p, r                  the application's pipeline paused, and resumed
+@set-property, @set-properties, @set-tone-controls, @query-tone-controls,
+@set-player-drawing, @inspect-pipeline, @inspect-properties,
+@inspect-set-property, @reset-progress-rate
+--progress-ui and the seven options beside it
+```
+
+A desktop pauses a run by stopping its process: it sends `@process-pause
+N`, waits five seconds for the acknowledgment, stops the process, and later
+continues it and sends `@process-resume N`. The application's handler tells
+the sources' seam between its own steps (`set_uri_playlist_process_paused`)
+and says `prepared` whatever the seam did. Until this unit the AMD side
+refused that call by name and the application acknowledged a pause nothing
+had made. Now the AMD sides make it: the cameras are held between two
+pairs, each archive's output is paused behind the picture it has, and the
+one deadline the sources' side has is measured on a clock that stands while
+the application says nothing can come out. A run stopped for longer than
+`runtime.amd.operation_timeout_ms` goes on when it is continued, into one
+archive and into four, on both Radeons.
+
+The commands ask no seam: they are the application's handlers over the
+shared elements, which the application finds by the names the shared
+builders give them (`hmstitcher0`, `dsplaytracker0`, `playcropper0`). What
+they answer on AMD is what they answer on NVIDIA, and where the AMD
+launcher answered otherwise, the answer changes at [the
+cutover](#unit-32-cutover): the table below is that list. One command
+showed a defect of the AMD graph and not of a handler: the players' drawing
+drew nothing. The detector's and the tracker's bins of the AMD side now
+hand on the border an object has when it leaves NVIDIA's elements.
+
+The ROCm build's `hstream-cli` is still the AMD launcher, the same bytes as
+before the unit, and no package ships `hstream-cli-one`.
+
+**For NVIDIA nothing changes.** The unit changes no line of a shared file,
+of a seam's header or of an NVIDIA-only source, and no rule a CUDA build
+has; it adds one, the cases' twin, a portable Python test.
+On x86-64 and on the Jetson every output a CUDA build has without the unit
+is the same bytes with it: "Measure" below has the counts.
+
+**The launcher keeps its bytes.**
+Its two programs and the eight objects of its own sources are the same
+bytes at master and at this unit's head, in a ROCm build of each in one
+root with no cache; and `hstream-cli` has the same bytes in the build of
+each commit of the unit by itself as in the build of the commit of master
+or of unit 26's branch that it stands on.
+Beside the AMD sides the unit changes one library,
+`program/VaStereoSourceElement.*`, unit 24's element, which the one
+application links and the launcher does not.
+`gst-hminfer`, `gst-hmtracker`, `libs/detection`, `VaProgramBridge`,
+`VaProgramSink` and `ProgramRuntimeControl` are not touched.
+
+**Why a wait stands still.** The application tells the sources' seam four
+things that mean "nothing can come out now, and that is no stall": its
+pipeline is paused (`set_uri_playlist_waits_paused`, from the keys, from
+the wait for the models and from a stop), a stage is in a calibration phase
+or waits for its operator's selection
+(`update_uri_playlist_calibration_phase`,
+`update_uri_playlist_operator_selection_phase`, from the bus's synchronous
+handler, on the posting thread), and the process is about to be stopped.
+`amd_sides/WaitReasons.h` keeps them for each sources' bin as one set: the
+waits are suspended while any reason holds, the two phases nest, and a
+clock, `Time`, runs only while none does. It reads no clock itself: each
+call is given the time, so its test is exact. The sources' side reads the
+monotonic clock under the lock it keeps the set under, and the element asks
+that clock where it measures its wait for its last pairs
+(`VaStereoSourceSettings::wait_clock`, beside `pairs_out`): nothing is
+pushed into the element, so two reasons that change on two threads cannot
+reach it in the wrong order. That wait is the only deadline behind the
+sources' seam that a pause can outlast: everything else of the source waits
+without a clock or inside one read of a camera. The calibration's idle time
+(`uri_playlist_calibration_idle_time_us`) is answered from the same set, as
+before.
+
+**The process's pause.** `amd_sides/RunPause.h` is the one place the two
+sides meet for it. A side joins as a party of a rank, with a function that
+pauses and one that resumes. `Process(true)` asks the sources, then the
+outputs, each rank in the order its parties joined; `Process(false)` the
+outputs, then the sources, in reverse. It is the same said twice: the
+application calls the seam again for a second pause of a higher generation
+and for a repeated resume, and a pause in force is not made again, nor a
+resume. A party that had nothing to pause is not resumed. A party that
+joins a paused process is paused as it joins. A graceful stop ends a pause
+first (`EndForStop`, from `stop_uri_playlist_sources_gracefully`): the
+application does not tell the seam that a pause is over when a stop comes
+during one, and a run whose cameras are held cannot end.
+
+- *The sources' party* sets the process's reason and holds the element:
+  `VaStereoSourceElement::Hold(element, true, wait)` returns once the
+  element's thread stands and reads no further pair, which is at most one
+  pair's read later: in the hold, at a bound, past its last pair, or not at
+  work. A held source is finished and interrupted as before.
+- *The sinks' party* is the bin of [unit 26](#unit-26-sinks-and-audio)
+  (`PauseArchiveSinks`). Every open output is paused through the launcher's
+  own `VaProgramBridge::SetPaused`, which returns once the output's thread
+  has finished the picture it had and no wait of the output runs against a
+  clock. An output that is being opened or finished when the pause comes is
+  waited for first: it has deadlines of its own and ends by itself. So is
+  one whose stream ends while the pause asks the outputs: it has read its
+  end, answers that it has nothing to pause, and the pause is made once it
+  is whole. Such a wait lasts as long as the output's own deadlines allow,
+  which is longer than the five seconds a desktop gives an acknowledgment:
+  it comes at a run's first picture or at its end, and no case on a Radeon
+  meets it. While the process is paused no output is opened: the first
+  Program picture, or the first panorama, waits at the bin's entry with no
+  clock, until the resume or until the bin goes down. A stream's end that
+  reaches a paused output waits with it: the launcher's output reads
+  nothing while it is paused, so the bin asks it to finish, resumes it with
+  the others, and it reads its end then. An output that has ended is
+  nothing to pause. A bin of the sink that discards has no output and joins
+  nothing.
+
+**A process that ends with its sinks never destroyed.** Where a builder
+after the sinks turns a launch down, the application ends with its pipeline
+as it stands, and [unit 26](#unit-26-sinks-and-audio) forgets the
+instance's archives as the process ends. Forgetting makes the instance's
+party leave the pause, and the party's reference on the sinks' element goes
+with it, after `main` has returned. It is not the last reference there: the
+application adds a sink bin to its instance's bin in the statement after
+`create_sink_bin`, and releases neither that bin nor its pipeline without
+`destroy_sink_bin`, where the party has left already. The pause itself is
+never destroyed. `amd_archive_launch_test` ends two processes so, each with
+its instance in the pause, and holds that no element is finalized there.
+
+**Quiet, not settled.** The launcher answers a pause once every pair its
+cameras gave has come out of every output: it settles. The application
+answers as soon as its cameras are held and its outputs paused; the pairs
+that were under way stay in the graph, where nothing between the cameras
+and the outputs waits against a clock, and come out after the resume. The
+desktop gives the acknowledgment five seconds, and every pause case holds
+it under that. On the Radeon 780M the application answered after 0.007 to
+0.042 seconds and the launcher after 0.52 to 0.82; on the RX 9060 XT 0.016
+to 0.101 against 0.14 to 0.82. `pause_four` is the run with the Program
+archive, the 4K copy, the mobile copy and the stitched archive at once: the
+application answered after 0.013 seconds on the 780M and 0.101 on the RX
+9060 XT, the process then stood still for 32 seconds, which is longer than
+the operation timeout, and went on for ten pairs after its resume, and each
+of the four archives holds as many pictures as the run reported pairs.
+
+Where Program's picture has no output to wait behind (the stitched archive
+alone, the sink that discards), the pairs under way come out after the
+acknowledgment and are reported, and then none is: `pause_twice` holds the
+launcher quiet from its acknowledgment, and the application quiet for the
+last third of a watch three times as long. On the 780M two pairs came
+after the first acknowledgment of that run and none after the second, on
+the RX 9060 XT none.
+
+**A pause that cannot be made.** The seam's call returns nothing, so the
+application says `prepared` all the same. A source that cannot be held
+within the operation's timeout, or an output that cannot be paused, posts
+an error of its element (`The cameras could not be held for the pause of
+the process`, `An archive's output could not be paused: ...`), the pause is
+undone for the others so that the run can end, and the run ends failed,
+after the acknowledgment. The launcher ends such a run without one. The
+error is said from another thread (`amd_sides/ElementError.h`): a party of
+the pause is asked under the pause's lock, and a message an element posts
+runs the application's synchronous bus handler on the thread that posts it.
+
+**Where the application's own lines decide.** Seven places where a cut of
+a shared file would have been the other way; none was made, and each is the
+application's behaviour on NVIDIA too, by its lines.
+
+- *A timed run's watchdog is not suspended by a pause.* A run with a time
+  limit or a clip's end is stopped once sixty seconds of wall time pass
+  with no picture out (`PipelineApp.cpp`, `check_for_interrupt`), and
+  neither the key `p` nor the process's pause moves that clock. Read on
+  both Radeons: a run of thirty seconds into the Program archive, paused at
+  pair 20 and stopped for 62 seconds, says `Timed run saw no video-time
+  progress for 60 wall-clock seconds; stopping` when it is continued, and
+  ends with status 0 and an archive of the pairs so far: 25 of 1,799 on the
+  RX 9060 XT, 26 on the 780M. The launcher has no such watchdog: the same
+  run plays its 1,799 pairs after the resume. A change of AMD behaviour at
+  the cutover; the gate's long pause is 32 seconds.
+- *`prepared` is said whatever the seam did*: the paragraph above.
+- *A stop during a pause does not tell the seam*: the AMD side of the
+  graceful stop ends the pause itself.
+- *The property commands ask no seam.* Two rules the launcher had are not
+  the application's: the table's rows for the scoreboard's corners and for
+  a tone addressed to the cropper.
+- *Commands are read once the stage's loop runs, and the input's end is
+  nothing.* The launcher serves its commands before it reads a pair, and
+  cancels a paused run whose input ends.
+- *The playback record is the application's*: one an interval, and only as
+  a desktop's child or under a browser.
+- *The progress screen is the application's*: its notice, its panel, and
+  when its rows come.
+
+**What each program answers.** Each row is a change of AMD behaviour at the
+cutover, for the owner to read; the cases hold each program to its own
+answer (`ANSWERS` in `AmdPauseCommandCases.py`), and a row no case holds
+says so.
+
+| | The launcher today | The application, and AMD from the cutover |
+| --- | --- | --- |
+| A pause is acknowledged | Once every pair read has come out | At once; the pairs under way stay in the graph |
+| A pause that cannot be made | The run ends, no acknowledgment (by its lines; not run) | `prepared`, then an error of the element and a failed run (the sides' tests, no launch) |
+| A pause in the input at the launch | Taken before the first pair | Taken once the graph plays; on a device that is not integrated pairs have come by then |
+| A pause sent with a bounded run's last pair | Never acknowledged | `prepared` where the handler still reads the command; in the runs on both Radeons the run had ended first. It ends well either way |
+| The input ends while the run is paused | The run is cancelled, status 1, nothing published (the lifecycle list's `paused_eof`; no run of this unit) | Nothing: by the lines, not run |
+| A timed run paused for a minute (a reading on both Radeons, no case) | Plays on | Stopped by the watchdog, status 0, with the pairs so far |
+| The keys `p` and `r` | `runtime command failed: unsupported or malformed AMD Program command` | The pipeline is paused and resumed |
+| The run's precision record | `mode=forced-on enabled=1 sources=0 unknown=0 minimum-source-bit-depth=0` | The configurator's: `mode=auto enabled=1 sources=14 unknown=0 minimum-source-bit-depth=10` for the reference game |
+| A batch that names no property of its element | `runtime command failed: hmstitcher0 nothing is not a property a run may change` | `runtime command failed: property is not live-mutable here: hmstitcher0.nothing` |
+| A value outside a property's range | `runtime command failed: hmstitcher0 exposure: Could not parse property 'exposure' value '9': floating-point value outside property range` | `runtime command failed: value out of range for hmstitcher0.exposure=9` |
+| The scoreboard's corners as a command | Refused: `runtime command failed: playcropper0 scoreboard-perspective-polygon is not a property a run may change` | Taken: `runtime property playcropper0 scoreboard-perspective-polygon=1,1,9,1,9,5,1,5` |
+| A tone property addressed to the cropper under a ten-bit stitch | Applied to the stitcher, which holds the tone there | Applied to the cropper; the stitcher keeps what it had |
+| The typed tone transaction | Refused as no command | Answered: a descriptor, a set, `stale-request`, `stale-session` |
+| The players' drawing during a run | Each track in its own colour | Each box in the detector's colour, unless the play tracker colours the players for a preview's layer or a map |
+| A playback record | One a pair | One an interval, with `topology`, as a desktop's child or under a browser |
+| `--progress-ui` where stderr is no terminal | `--progress-ui could not take the terminal ...` | `--progress-ui requested, but stderr is not an interactive terminal ...` |
+| The progress screen's rows | From the first pair | From the first playback interval, five seconds into the run |
+| The progress screen's graph panel | The live elements | The stages of the configuration |
+
+The desktop already reads the application's words where it reads any: it
+takes `runtime property E P=V` and the prefix `runtime command failed:`,
+names the stitcher for its tone controls once it has read the precision
+record, which the application prints in the desktop's form with
+`enabled=1`, and its typed transaction asks the application which element
+holds the tone.
+
+**The keys.** `p` pauses the application's pipeline and `r` resumes it,
+new on AMD. The outputs are not told: their pictures wait at the handoffs
+and the pipeline's pause is the only reason set, so the source's last wait
+stands. `key_pause` holds a run into the sink that discards: no pair for
+two seconds, three seconds after the key, and the run goes on after `r`.
+With archives it was read and is held by no case: into the Program archive
+and into the four, on both Radeons, the application says `Pipeline paused`,
+at most one pair is reported after the key, the first pair comes within
+0.06 seconds of `r`, and the run ends with status 0 and archives of as many
+pictures as pairs. The handoffs settle inside the five seconds the
+application gives its pipeline's pause.
+
+**A paused pipeline and the handoffs**, for the units after this one. This
+unit's code does nothing to a handoff when the application's pipeline goes
+to PAUSED: the outputs' pause is wired to the process's pause alone. A
+pipeline that pauses (the key `p`; the application's own handler ahead of a
+pause of the process in a paced run, or with the scoreboard layout's
+variable) tells the sources' seam one thing,
+`set_uri_playlist_waits_paused`, and the AMD side sets the pipeline's
+reason: the source's last wait stands. The source is not held for it: its
+thread goes on asking its chain for room and finds none once the graph is
+full. Each handoff (`program/ProgramHandoffSink.h`, the launcher's own
+element) does what a sink does in PAUSED: it takes back the picture it was
+offering its output, keeps it for when the pipeline plays again and offers
+nothing meanwhile. The output behind it is not told. Its own pipeline goes
+on playing, it finishes the picture it had taken, and its thread waits for
+the next one with no clock (`WaitProgramHandoff`), so nothing of an output
+runs out however long the application's pipeline stands. A pause of the
+process that comes after the pipeline's pause finds the source's thread in
+that loop and holds it within one poll, and pauses each output between two
+pictures, as at any other time: the order the application has for a paced
+run.
+
+**A source that starts while the process is paused**, for
+[unit 29](#unit-29-seek) and [unit 30](#unit-30-calibration). A party that
+joins a paused process is paused as it joins, and a source held before it
+starts takes no pair. Its start still reads: the element's thread opens both
+cameras and takes its position before it stands, each against the
+operation's deadline, and a process stopped in that moment for longer finds
+that deadline run out when it goes on. No launch of this unit makes a source
+while the process is paused: the handler that says `prepared`, and the stop
+that follows, come once a stage's loop runs. A unit that builds a graph
+between a pause and its resume starts its source after the resume, or makes
+the element stand before it opens its cameras.
+
+**The players' drawing, and an object's border.** `@set-player-drawing`
+gives the Program cropper its layers, and the cropper draws a tracked
+player's box in the colour the player's object carries. An object that
+leaves NVIDIA's detector element carries a border of width 3, red and
+opaque, and no background, where the model's configuration names no colour;
+an object NVIDIA's tracker element adds itself, on a frame the detector
+passed by, leaves it with the border its class's detected objects have (the
+two plugins' sources in NVIDIA's public repository at the pinned commit,
+`src/gst-plugins/gst-nvinfer/gstnvinfer_meta_utils.cpp` and
+`src/gst-plugins/gst-nvtracker/nvtracker_proc.cpp`). The AMD launcher's
+detector and tracker give an object none, and the launcher has its play
+tracker colour the players whenever it draws them. So the one application
+acknowledged the command on AMD and drew nothing: its picture after the
+command was the plain run's in every square. The detector's bin and the
+tracker's bin of the AMD side (`amd_sides/ProgramBins.h`,
+`GiveDetectionBorders`) now give every object of the detector's component
+that border as the buffer leaves the element, under the batch's lock, in
+the metadata every reference of the buffer shares. The launcher's elements
+are not touched: a line there would have moved what ships, and its picture
+with it.
+
+`drawing_command` holds that the boxes are drawn, in either program: three
+archives of the same pairs, two plain and one told to draw once it has
+reported a pair, the last picture of each compared in squares of eight
+pixels. A square is counted where four or more of its 64 pixels differ by
+more than 48 levels in the luma or in a chroma plane: the lifecycle
+harness's level, 15 where 255 is all of a square. Every launch of the case
+names one bitrate, 110,000 kilobits a second. An archive nobody names a
+rate for has its program's own, 29,506 kilobits a second by the application
+and 29,372 by the launcher for this recording, and at those rates the
+encoder carries a stroke a pixel further across a square's edge in one
+program's archive than in the other's: a case of
+[unit 28](#unit-28-preview) with the same reading found one square over the
+level so. At the one rate the application's told picture differs from its
+plain one in 2,152 squares on the RX 9060 XT and 2,204 on the 780M, the
+launcher's in 1,871 and 2,029, and two plain runs of either program differ
+in no pixel by that measure, at the one rate and at their own. It does not
+hold the colour, which is the table's row. Not read by AMD: a colour the
+model's configuration names (`border-color`, `bg-color`); no shipped
+configuration names one. No launch of this unit reaches a frame the
+detector passes by, because the start-up refuses such a detector: the
+tracker's own objects are held by the bins' test alone.
+
+**What the start-up opens.** A playback's or Program's line may name the
+terminal progress screen and what a line says of it: four flags
+(`--progress-ui`, `--progress-ui-graph`, `--progress-ui-no-graph`,
+`--progress-ui-no-capture`) and four numbers (`--progress-bar-lines`,
+`--progress-ui-lines`, `--progress-ui-refresh-ms`,
+`--progress-ui-start-threshold`). The two option tables do not read a
+number alike: the application's reads it in whatever base it spells (`010`
+is eight) and with a sign or a space before it, the launcher's parser reads
+decimal digits. So a line is opened only where each number is plain decimal
+digits, with no nought before them and at most nine of them, and where the
+launcher's parser takes the line. `HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR` in
+the environment is no such launch until [unit 28](#unit-28-preview): with
+it the application pauses its pipeline at a pause of the process and holds
+the frame its preview presents.
+
+**Where the two Radeons differ.** By what a case or a reading showed, not
+by rule:
+
+- *A pause in the input at the launch.* The application reads its input
+  once its stage's loop runs, which on a device that is not integrated is
+  after the graph has prerolled. On the RX 9060 XT two pairs were reported
+  before the acknowledgment; on the 780M none, and there the pause held the
+  first picture at the bin's entry: nothing of the archive was written
+  until the resume. `pause_before_first` holds "before the first pair" for
+  the launcher, and for the application that no output wrote where no pair
+  came first.
+- *The pairs under way after an acknowledgment*, where Program's picture
+  has no output: two on the 780M, none on the RX 9060 XT.
+- *The progress screen's rows.* Half a second of the recording outlasts the
+  screen's first interval on the 780M and not on the RX 9060 XT: the case's
+  run on a terminal is twelve seconds for the application.
+
+**Where the row was short.** The row's gate is the lifecycle list's pause,
+property, tone and progress cases: `paused_quit`, `paused_desktop_quit`,
+`paused_sigint`, `paused_long`, the pause of `stitched_only`,
+`archive_controls`, `runtime_controls` and `progress_screen`. They are
+written for the launcher's runners and hold the launcher's own answers, so
+only the launcher passes them. The unit wrote them again as functions of a
+program and its role, `AmdPauseCommandCases.py`: thirteen cases, which the
+launcher plays on its shared graph and the one application plays as it is.
+The lifecycle list's own cases stand as they were. Two cases are beyond the
+row: `pause_four`, a pause with the four archives of
+[unit 26](#unit-26-sinks-and-audio) open, and `drawing_command`, the
+players' drawing sent to a running graph, which no case of the list sends
+and which found that the application drew nothing. The list's `paused_eof`,
+the input's end under a pause, stays the launcher's alone: the table has
+what the application does with its input's end.
+
+**The tests.** Each is AMD-only but the cases' twin, which runs on either
+backend; those marked manual need a Radeon. A count is the test's at the
+commit after the review, and "before" its count at master.
+
+| What | Its test |
+| --- | --- |
+| The reasons: each set and cleared at a given time, a pause said twice, an end without its beginning, phases nested, the clock that stands while any holds, the calibration's idle time | `amd_wait_reasons_test`: 241 checks |
+| The run's pause over stand-in parties: the order and its reverse, both said again, a party with nothing to pause, one that cannot be paused and one that cannot be resumed, a stop, parties that join and leave a paused process, what a leaving party held, how many parties there are | `amd_run_pause_test`: 94 checks |
+| The element's hold without a device: an element that never started is held at once; the settings carry the clock | `va_stereo_source_element_test`: 61 checks, 54 before |
+| The hold on a Radeon: between two pairs for a second, before the start, finished while held, stopped while held, behind a bound; the last wait on a clock that stands for three times its timeout, and on one that runs | `va_stereo_source_element_graph_test` (manual): 633 checks under the three import modes, 483 before |
+| The sources' side: the source takes one place in the pause, and a source made again for its bin takes that place; the bin's clock runs and stands for each of the four reasons, a pause said twice, a stop ends it, a released source has left and its clock runs; and the start-up's reading of the progress screen's line, number by number | `amd_playing_sides_test`: 2,370 checks, 2,251 before |
+| The refusal that is none any more | `amd_sides_test` and `amd_sides_capture_test`: 274 and 275 checks, 275 and 276 before |
+| An output's answer to a pause from what the launcher's output said of it, and the launcher's two messages for a stream that has ended, read in its source | `amd_archive_outputs_test`: 85 checks, 75 before |
+| The sinks' bin with stand-in outputs: paused between pictures, before the first, while one opens, while one finishes, a stream that ends while the outputs are asked and one that ends during the pause, a bin that goes down paused, while a pause waits and while a pause asks, an output that cannot be paused, a resume that fails, each of those two errors said once and from another thread than the one that asked | `amd_archive_sinks_test`: 854 checks, 635 before |
+| An instance's sinks in the pause: a party of the outputs' rank from their making until they are forgotten, with a reference of its own on the sinks' element; sinks made again for one record; a pause of the process and its resume reaching them; a process that ends with its sinks never destroyed, in the pause, with no element finalized | `amd_archive_launch_test`: 305 checks, 285 before |
+| The same bin with the launcher's outputs on a Radeon: paused for a second and a half and resumed, a paused bin going down | `amd_archive_sinks_graph_test` (manual): 206 checks, 129 before |
+| The border: which objects get one, the detector's bin in a buffer that may be written and in one that may not, another component, the tracker's own objects | `amd_program_bins_test`: 397 checks, 330 before |
+| The border behind the launcher's detector on a Radeon | `amd_program_bins_graph_test` (manual): 144 checks, 141 before |
+| The progress screen's line in the built programs: opened where both tables read it alike, refused for each spelling they read apart, and with the scoreboard layout's variable | `one_application_launch_test`: 648 launches, 626 before |
+| The fifteen cases on a Radeon, by the launcher on its shared graph | `amd_pause_commands_lifecycle_test` (manual) |
+| The same by the one application | `amd_pause_commands_one_test` (manual) |
+| The cases themselves: a stand-in that plays and answers as each program does is accepted by every case in both roles, and fifty-three things it can do wrong are each refused by the case named beside it, for the reason named | `amd_pause_commands_case_test`: 97 runs |
+
+**Measure.**
+Master `1036a79fb`, which holds [unit 26](#unit-26-sinks-and-audio),
+against `37e67151e`, the unit's commit after its review, on which these
+documents stand. Hosts: `ripper` (x86-64 builds, AMD's outputs by hash, and
+the Radeon RX 9060 XT, every run on it inside a container that reaches no
+other GPU), `rocky` (ROCm's test set, and the Radeon 780M) and `stubby`
+(the Jetson, natively). The unit was measured while unit 26 was read, on
+five merges of that unit's branch and then on a merge of master. The
+comparisons from nothing are of the second of those merges, unit 26's
+`520fdb0d9` against `f619b9161`. Each step after it is measured on top, in
+the same roots: three more merges of unit 26's branch, which bring one row
+of its tests, rows and documents of unit 25's, and its documents; the
+unit's first documents; and master against the commit after the review,
+between which stand the merge of master, with unit 26's last commit of
+code, and that commit.
+
+*For NVIDIA, on x86-64.* `//...` under CUDA without the unit and then with
+it in one output root with no cache, every output hashed: the 9,796
+outputs of the base are the same bytes at the head, 0 differ, and 10 exist
+only at the head: the files of the cases' twin, which is a portable test.
+The 2,088 compile command lines both have are identical. The 30 rules
+tagged `manual` that are not AMD-only, of the packages whose build files
+the unit changes, are the same list at both and are built with the rest;
+one of them links at neither side, with the same failure. The target kinds
+hold at both: 1,494 rules and 1,499, of which a CUDA build leaves out 201
+and 205 as AMD-only. Of the five new rules four are AMD-only and the fifth
+is the twin, which passes in a CUDA build at the head. At each step after
+the second merge, on top in the same root, the counts are the same; the
+last is master against the commit after the review.
+
+*For NVIDIA, on the Jetson.* The application, the runtime plugins, the
+libraries it links, the cut units' tests of the two packages and the
+portable tests that read the harness, built natively at unit 26's
+`80f53745d` and then at the third merge in the root of unit 22's measure,
+with no cache: 4,118 outputs are the same bytes, 0 differ, and 10 exist
+only at the head, the files of the cases' twin. The 1,178 compile command
+lines are identical. Nothing after that merge changes an output of a CUDA
+build: on x86-64 the 9,806 outputs at the third merge are the same bytes at
+the commit after the review. Of what a Jetson rule names, the later
+commits change the three Python sources of the cases' twin, which no build
+compiles, and the build file's list of the AMD sides' headers.
+
+*The launcher, and AMD's outputs.* `//...` and the launcher's streaming
+program under ROCm without the unit and then with it in one output root
+with no cache, every output hashed. At the second merge, of the base's
+9,415 outputs 9,306 are the same bytes at the head. 109 differ, every one
+of them the one application's or the source element's: the sides' library
+and its objects, the element's library, `hstream-cli-one`, the capture
+program, and the tests that compile or link them. 49 exist only at the
+head: the objects of the unit's two new sources and the files of its three
+new tests. The launcher's two programs and the eight objects of its own
+sources are the same bytes at both. Of the compile command lines, the
+2,014 that both have are identical; the head has 24 more, of its two new
+sources and its two new C++ tests. At each step after it, on top in the
+same root, every count is the same; the last is master against the commit
+after the review. On `rocky`, at the fourth merge, the launcher's two
+programs, the eight objects of its own sources and the three shared objects
+built with them (the converter's plugin, the videoprep plugin and the batch
+layer's library), at unit 26's `e0be0419f` and then at `0bde7bc17` in one
+root, are the same bytes; and the target kinds hold under ROCm at both:
+1,494 rules and 1,499, of which a ROCm build has 1,133 and 1,138 and leaves
+out 361 as NVIDIA-only.
+
+*The ROCm set.* `//...` under ROCm on `rocky`, what `make test-rocm` runs,
+compared by test id at the fourth merge: unit 26's `e0be0419f`, in that
+unit's own run on the same host, against `0bde7bc17`. 526 tests and 529;
+423 and 427 pass; 102 are skipped at each, NVIDIA's. Only the unit's three
+new tests are at the head alone. One status differs:
+`//src/apps/hstream-ui:hstream_ui_test` fails in the base's run and passes
+in the head's. Run three times by itself on that host, it failed once at
+master `ab2fc6db1` and once at `e0be0419f`.
+
+The tests of the packages the stack's units and master's last changes
+touch were also run on `ripper`, each test in a container that reaches no
+GPU, at master and at the commit after the review: of 275 tests at the
+head 218 pass and 55 are skipped, NVIDIA's; of 272 at master 215 pass. By
+test id only the unit's three new tests are at the head alone, and no
+test's status differs. Two fail at both, by the container:
+`playtracker_priv_init_test`, which asks a device, and
+`process_guard_deadline_test`, whose guard takes the container's process
+namespace for an unproved retirement.
+
+*Each commit by itself.* The unit's twenty-three commits before these
+documents (fifteen of code and tests, five merges of unit 26's branch, the
+first documents, the merge of master and the commit after the review),
+each built under ROCm in a clone of its own with both programs, the manual
+hardware tests and the sides' tests that need no device, which then ran
+contained. Every test passes at each, but for one run of
+`amd_archive_sinks_test` at the second merge, `f619b9161`, where 2 of its
+850 checks failed. Twenty runs of twenty pass at the third merge,
+`8f98cc1b3`.
+
+*The cases, on both Radeons.* The reference game's recording, with the
+calibration NVIDIA's build saved, each program on a private copy of the
+game with a home, settings, state, caches and a model store of its own.
+`amd_pause_commands_one_test`'s fifteen cases pass against the one
+application, and `amd_pause_commands_lifecycle_test`'s against the launcher
+on its shared graph, on each Radeon, each case a start of the tests' script
+by itself: sixty runs, each with status 0, none with a claim left on its
+game, a process left running or a line of `MIOpen Error`. They ran builds
+of the second merge's commit, `f619b9161`. The one application has changed
+twice since: with unit 26's last commit of code, and with the commit after
+the review, which changes what a party does when a pause or a resume fails
+and no line of a pause that is made. At the commit after the review
+`pause_four` passes against the one application on both Radeons
+(acknowledged after 0.02 seconds on the 780M and 0.082 on the RX 9060 XT),
+and `drawing_command` against both programs on both.
+
+| | Radeon 780M | Radeon RX 9060 XT |
+| --- | --- | --- |
+| A pause acknowledged, the application | after 0.007 to 0.042 s | after 0.016 to 0.101 s |
+| A pause acknowledged, the launcher | after 0.52 to 0.82 s | after 0.14 to 0.82 s |
+| `pause_four`, the application | 0.013 s | 0.101 s |
+| `tone_command`: the picture's level plain, toned by the command, toned at the launch | 158.57, 176.74, 176.74 in both programs | 161.67, 179.87, 179.87 in the application; 161.67, 179.88, 179.87 in the launcher |
+| `drawing_command` at one bitrate: squares that differ from the plain picture | 2,204 in the application, 2,029 in the launcher | 2,152 and 1,871 |
+| `progress_records`: pairs and playback records | 94 and 3 in the application, 8 and 8 in the launcher | 321 and 3; 9 and 9 |
+
+The three hardware tests pass on both Radeons at the second merge's commit
+and again at the commit after the review:
+`va_stereo_source_element_graph_test` 633 checks,
+`amd_archive_sinks_graph_test` 206 and `amd_program_bins_graph_test` 144.
+
+*The readings.* No case; each on a private copy of the game, on both
+Radeons. A run of thirty seconds into the Program archive (`-t=30`), paused
+as a desktop pauses it once pair 20 is out and stopped for 62 seconds: the
+one application says `Timed run saw no video-time progress for 60
+wall-clock seconds; stopping` when it is continued and ends with status 0,
+with `HSTREAM_AMD_COMPLETE frames=25` and an archive of 25 pictures on the
+RX 9060 XT, 26 and 26 on the 780M; the launcher plays its 1,799 pairs into
+an archive of 1,799 pictures on each. The key `p` in
+a run into the Program archive, and in one into the four: the application
+says `Pipeline paused`; one pair is reported after the key on the RX 9060
+XT (0.03 and 0.078 seconds after it) and none on the 780M; the first pair
+comes 0.013 and 0.017 seconds after `r` on the RX 9060 XT, 0.037 and 0.06 on
+the 780M; and each run ends with status 0 and archives of as many pictures
+as it reported pairs.
+
+*The single edits.* The shared tool made single edits of the unit's C++
+lines: its two new sides whole (`WaitReasons.cpp`, `RunPause.cpp`) and the
+lines the unit changed in the element and in the sides of other units. Each
+is one change of one place, by rule: the outcome of an `if` or of a `?:`
+replaced, an operand of `&&` or `||` dropped, a `!` dropped, a comparison
+turned, a `return`, a call or an assignment removed, a literal changed. A
+list is made before any of it is run, and each edit is built and run against
+the tests of its source that need no device, in a container that reaches no
+GPU. An edit whose test does not end is stopped by the test's time limit,
+and one after which every test passes and the sides' library has the
+unedited build's bytes is the same program.
+
+The list was made twice. The first, at `60fc96b0c`, had 394 edits, of which
+112 passed their tests. Rows were written for those a test without a device
+can hold (`c821896ed`, `5e29f9edc`, `a58e155a3`), an output's answer to a
+pause became a function a test can ask (`PauseAnswer`), and guards that no
+caller can reach were taken out. The second list is of the sources as the
+head has them, run at `8f98cc1b3`:
+
+| File | Edits | Fail | Do not end | The same program | Pass |
+| --- | --- | --- | --- | --- | --- |
+| `amd_sides/WaitReasons.cpp` | 40 | 40 | 0 | 0 | 0 |
+| `amd_sides/RunPause.cpp` | 43 | 35 | 8 | 0 | 0 |
+| `program/VaStereoSourceElement.cpp` | 39 | 6 | 0 | 0 | 33 |
+| `amd_sides/Sources.cpp` | 57 | 36 | 0 | 1 | 20 |
+| `amd_sides/ArchiveSinks.cpp` | 112 | 99 | 12 | 0 | 1 |
+| `amd_sides/ArchiveOutputs.cpp` | 14 | 14 | 0 | 0 | 0 |
+| `amd_sides/ArchiveLaunch.cpp` | 11 | 11 | 0 | 0 | 0 |
+| `amd_sides/Startup.cpp` | 56 | 49 | 0 | 0 | 7 |
+| `amd_sides/ProgramBins.cpp` | 29 | 24 | 0 | 0 | 5 |
+| all | 401 | 314 | 20 | 1 | 66 |
+
+What passes, by what each is:
+
+- 33 are the element's: the hold in its thread (16), the stand past its
+  last pair (3), the clock of its last wait (6) and `Hold` for an element at
+  work (8). No test without a device starts the element's thread;
+  `va_stereo_source_element_graph_test` holds those lines on a Radeon.
+- 11 are the source's party with an element at work: a source that cannot
+  be held (10), which no test brings about, and the resume that lets the
+  hold go (1), which the cases hold on a Radeon, where a run whose source
+  stayed held would not go on.
+- 7 are the party's guards for a bin whose record is gone: a release takes
+  the record away before the party leaves the pause, and a pause in that
+  moment has nothing to pause. The application pauses and releases on one
+  thread, and no test makes the moment.
+- 2 are the detector bin's use of the detector's own word for its
+  component, which only the launcher's detector gives, on a device:
+  `amd_program_bins_graph_test` plays a section that names no component
+  there, where the border depends on that word.
+- 3 make a side read what is not there: the record of a bin the sources'
+  side keeps none of (2), and the component of a section that names none
+  (1). The rows that ask for those pass with them by what that memory
+  holds, which nothing may rest on.
+- 2 are the batch's lock around the borders (`ProgramBins.cpp`): no test
+  writes the batch's metadata from a second thread.
+- 4 are redundant with the check after them, on purpose (`Startup.cpp`): a
+  number's digits and an empty number, which the launcher's parser refuses
+  with the same answer, and the word a number at the line's end is read as.
+- 3 are operands of [unit 24](#unit-24-sources)'s second reading of a
+  playback line, on a line this unit changed: each redundant with the first
+  reading on purpose.
+- 1 is `PauseArchiveSinks`'s null check before its type check, which
+  answers the same for no element.
+
+The one edit that leaves the same program gives a party the rank it has
+when none is given.
+
+The lines the commit after the review changed were swept the same way,
+with its new helper whole (`ElementError.h`): 16 edits, of which 13 fail a
+test and 3 pass, all three in the source's party where a hold fails, the
+class above that no test brings about. Two more edits were made by hand
+there, each a program run in the same container alone. A helper that posts
+on the calling thread fails the two rows of `amd_archive_sinks_test` that
+ask which thread posted, and nothing else. A process that ends with its
+sinks never destroyed where nobody but the party keeps the sinks' element
+has that element finalized as it ends, and fails the row of
+`amd_archive_launch_test` for it.
+
+**The logs.**
+Each count above is a line of a log of the unit's evidence, which is not in
+the repository. By measure: x86-64, `shacmp-ripper-x86-b52-m52.txt` and
+`cmdcmp-ripper-x86-b52-m52.txt` from nothing, the same two names with
+`b56-m56` for master against the commit after the review,
+`shacmp-ripper-x86-m53-m56.txt` for the third merge against that commit,
+`kinds-ripper-cuda-b56.log` and `kinds-ripper-cuda-m56.log`, and the twin
+under CUDA `test-ripper-m56-twin-cuda.log`; the Jetson,
+`shacmp-stubby-jetson-b53-m53.txt` and `cmdcmp-stubby-jetson-b53-m53.txt`;
+ROCm, `shacmp-ripper-rocm-b52-m52.txt`, `launcher-ripper-b52-m52.txt` and
+`cmdcmp-ripper-rocm-b52-m52.txt` from nothing and the same three names with
+`b56-m56`, `launcher-rocky-b54-m54.txt`, `kinds-rocky-rocm-b54.log` and
+`kinds-rocky-rocm-m54.log`; the ROCm set, `test-rocky-b54-all.log` (unit
+26's own run), `test-rocky-m54-all.log` and `suite-ids-rocky-b54-m54.txt`,
+with unit 26's `onetest-rocky-ui-mst.log` and `onetest-rocky-ui-m3.log`;
+the same packages in a container,
+`whole-ripper-b56.log` and `whole-ripper-m56.log`; each commit by itself,
+`tests-ripper-each-COMMIT.log`; the cases at the second merge's commit,
+`cases-rocky-m2-CASE.log` and `cases-rocky-m2o-CASE.log` for the 780M,
+`cases-ripper-m2l[abc].log` and `cases-ripper-m2o[abc].log` for the RX 9060
+XT, and at the commit after the review `cases-HOST-r1p.log`,
+`cases-HOST-r1o.log` and `cases-HOST-r1l.log`, with each launch's own
+output beside them; the hardware tests, `hw-HOST-m2-graph.log`,
+`hw-HOST-m2-sinks-graph.log`, `hw-HOST-m2-bins.log` and the same names with
+`r1g`; the readings, `readings-ripper-r3o-READING.out.txt`,
+`readings-ripper-r3l-minute.out.txt`, `readings-rocky-r4o-READING.out.txt`
+and `readings-rocky-r4l-minute.out.txt`; the single edits, the three lists
+and their results, `mutants.tsv`, `results.tsv`, `mutants2.tsv`,
+`results2.tsv`, `mutants3.tsv` and `results3.tsv`, and the two edits by
+hand, `ripper-hand-r1.out`.
+
+**What no check holds.**
+
+- A pause that cannot be made. An output that cannot be paused or resumed is
+  held with stand-in outputs (`amd_archive_sinks_test`), and by no run on a
+  Radeon. A source that cannot be held within the operation's timeout is
+  held by nothing: its error and the hold it undoes are read, not run, since
+  no test brings about a camera's read that outlasts the timeout.
+- A bin that is released while a pause asks its source. The release takes
+  the bin's record away before the source leaves the pause; a pause in that
+  moment finds no record and has nothing to pause. Read, not run: the
+  application pauses and releases on one thread.
+- By a single edit, what runs only on a device. The element's hold in its
+  thread, the clock of its last wait and the source's party with an element
+  at work pass every test that needs no device, and no single edit was run
+  on a Radeon. The element's graph test and the cases hold those lines, as
+  their rows read; which of the lines the rows would notice is not known.
+- A pause that meets an output that is being opened or finished, or whose
+  stream ends in that moment or during the pause, on a device. Held with
+  stand-in outputs (`amd_archive_sinks_test`), which do what the launcher's
+  output does by its lines; the hardware test pauses open outputs and a
+  bin that goes down.
+- The input's end while a run is paused, the first byte of a line as a key
+  (`quit`, `h`), and a pause while a seek is pending: read in the
+  application's lines, not run.
+- The key `p` with archives, as a case: read on both Radeons, above.
+- An interrupt before the stage's loop with the progress screen open: the
+  application routes the signal from the stage's loop on, and the case
+  interrupts once the screen's rows are drawn.
+- A timed run paused for a minute, as a case: the reading above.
+- The colour of the players' boxes, and the pictures of the controls: the
+  tone is held by level (`tone_command`), the drawing by squares, a
+  property by what the element then reads.
+- The commands of the allowlist that no case sends: the stitched output's
+  epoch (a rotation during Play, which writes to the game) and the
+  scoreboard's reselection, both [unit 30](#unit-30-calibration)'s; the
+  scoreboard's position; the play tracker's `draw` and its tuning file; the
+  three edge angles. Each is the application's handler over a shared
+  element; no run of the one application on AMD has played one.
+- The desktop's own pause, its five seconds and its controls against the
+  one application: the cutover's cases.
+- The rate of the one application with the hold's look in the source's
+  loop, the bin's look at its entry and the two probes: not measured; the
+  program ships nowhere and is held to the launcher's numbers at the
+  cutover.
+
+**Not done here.** A window, a paced pause with sound, the mute and the
+capture are [unit 28](#unit-28-preview); a seek, and a pause across one,
+[unit 29](#unit-29-seek); a calibration, the selector and a rotation during
+Play [unit 30](#unit-30-calibration); a termination and the launcher's
+record for each pair [unit 31](#unit-31-the-rest-of-what-the-launcher-has).
+[Unit 34](#unit-34-retire-the-amd-launcher) may move the border into the
+two elements when the launcher is gone.
 
 ### Unit 28: preview
 

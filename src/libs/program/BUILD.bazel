@@ -1014,6 +1014,10 @@ cc_test(
     deps = [":program_handoff_sink"],
 )
 
+# The source as a file, for a test in another package that reads the two things the output says of a
+# stream that has ended.
+exports_files(["VaProgramBridge.cpp"])
+
 cc_library(
     name = "va_program_bridge",
     srcs = ["VaProgramBridge.cpp"],

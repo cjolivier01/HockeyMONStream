@@ -27,6 +27,7 @@ using hm::application::amd::ArchiveSettings;
 using hm::application::amd::ArchiveSound;
 using hm::application::amd::HoldsWhatWasTaken;
 using hm::application::amd::OpenProgramArchive;
+using hm::application::amd::PauseAnswer;
 
 int failures = 0;
 int checks = 0;
@@ -406,6 +407,41 @@ void TestWhatTheFileHolds() {
   lost({0, false, 0, 0}, taken, "0 of 240 pictures, H.264 0x0 where HEVC 3840x2160 was to be written");
 }
 
+// What an output answers a pause of the process with, from what the launcher's output said of it. The two
+// things that are nothing to pause are the launcher's words for a stream that has ended: `launcher` is the
+// source that says them, read as text.
+void TestWhatAPauseIsAnswered(const char* launcher) {
+  const std::string name = "The program archive of sink 2 (/games/a/program.mp4)";
+  std::string source;
+  if (launcher) {
+    std::ifstream file(launcher);
+    source.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+  }
+  Expect(!source.empty(), "the test is given the source of the launcher's output");
+  absl::StatusOr<bool> answer = PauseAnswer(name, absl::OkStatus());
+  Expect(answer.ok() && *answer, "an output that was paused, or takes pictures again");
+  for (const std::string ended : {"Program branch has ended", "Program branch ended before control"}) {
+    answer = PauseAnswer(name, absl::FailedPreconditionError(ended));
+    Expect(answer.ok() && !*answer, "nothing to pause: " + ended);
+    answer = PauseAnswer(name, absl::InternalError(ended));
+    Expect(
+        absl::IsInternal(answer.status()) && answer.status().message() == name + ": " + ended,
+        "the same words under another code are a failure: " + answer.status().ToString());
+    Expect(
+        source.find("absl::FailedPreconditionError(\"" + ended + "\")") != std::string::npos,
+        "the launcher's output says a failed precondition in these words: " + ended);
+  }
+  answer = PauseAnswer(name, absl::FailedPreconditionError("Resume Program output before EOS"));
+  Expect(
+      absl::IsFailedPrecondition(answer.status()) &&
+          answer.status().message() == name + ": Resume Program output before EOS",
+      "another failed precondition is a failure, in the archive's name: " + answer.status().ToString());
+  answer = PauseAnswer(name, absl::CancelledError("Program branch cancelled"));
+  Expect(
+      absl::IsCancelled(answer.status()) && answer.status().message() == name + ": Program branch cancelled",
+      "an output that was given up says so, in the archive's name: " + answer.status().ToString());
+}
+
 int main(int argc, char** argv) {
   gst_init(&argc, &argv);
   // A GLib critical is a fault of what is tested, said here or by GStreamer on its behalf: it ends the
@@ -419,6 +455,7 @@ int main(int argc, char** argv) {
   TestTheFile(scratch.path);
   TestTurnedDown(scratch.path);
   TestWhatTheFileHolds();
+  TestWhatAPauseIsAnswered(argc > 1 ? argv[1] : nullptr);
   std::cout << checks << " checks, " << failures << " failed" << std::endl;
   return failures ? 1 : 0;
 }

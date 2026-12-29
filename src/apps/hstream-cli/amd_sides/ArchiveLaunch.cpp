@@ -5,6 +5,7 @@
 #include <gst/video/video.h>
 
 #include <map>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <system_error>
@@ -13,6 +14,7 @@
 
 #include "hstream/src/libs/program/AmdProgramSettings.h"
 #include "src/apps/hstream-cli/amd_sides/Refusal.h"
+#include "src/apps/hstream-cli/amd_sides/RunPause.h"
 
 namespace hm::application::amd {
 namespace {
@@ -38,6 +40,8 @@ struct Instance {
   // By the sink's place in the configuration; an archive leaves when its output takes its file.
   std::map<guint, Waiting> waiting;
   std::optional<AudioRoute> route;
+  // The instance's place in the process's pause (RunPause.h), or 0 before it has one.
+  uint64_t party = 0;
 };
 
 // Asked from the thread that builds or destroys a graph.
@@ -341,10 +345,26 @@ absl::Status MakeLaunchArchiveSinks(
     std::lock_guard<std::mutex> lock(instance->mutex);
     instance->waiting = std::move(opened);
   }
+  // The instance takes its place in the process's pause, behind the sources: its outputs are paused once
+  // the cameras are held. The party keeps the sinks' element by a reference of its own until it leaves:
+  // the application's record of the element is not to be read while a pipeline goes down. An instance made
+  // while the process is paused opens no output before the resume.
+  const std::shared_ptr<GstElement> sinks(
+      GST_ELEMENT(gst_object_ref(bin->bin)), [](GstElement* held) { gst_object_unref(held); });
+  RunPause::Party party;
+  party.rank = RunPause::Rank::kOutput;
+  party.pause = [sinks] { return PauseArchiveSinks(sinks.get(), true); };
+  party.resume = [sinks]() -> absl::Status { return PauseArchiveSinks(sinks.get(), false).status(); };
+  const uint64_t joined = RunPause::OfTheRun().Join(std::move(party));
+  uint64_t replaced = 0;
   {
     std::lock_guard<std::mutex> lock(instances_mutex);
+    if (const auto found = instances.find(bin); found != instances.end())
+      replaced = found->second->party;
+    instance->party = joined;
     instances[bin] = instance;
   }
+  RunPause::OfTheRun().Leave(replaced);
   // Said as the AMD launcher says them, once the sinks stand.
   for (const std::string& record : records)
     g_print("%s\n", record.c_str());
@@ -379,6 +399,8 @@ void ForgetLaunchArchiveSinks() {
     forgotten.swap(instances);
   }
   for (auto& [sinks, instance] : forgotten) {
+    // The instance leaves the process's pause, and its sinks' element goes with the party's reference.
+    RunPause::OfTheRun().Leave(instance->party);
     // No output took these: a run that ended before its first picture wrote nothing into them. One the
     // launch made goes again, and each is closed where this map goes.
     std::map<guint, Waiting> waiting;
