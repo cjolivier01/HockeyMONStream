@@ -1204,6 +1204,11 @@ void TestASeek() {
       stitched.controls->Calls() == (std::vector<std::string>{"seek 18", "seek 19"}),
       "the output was asked under each seek's number: " + Joined(stitched.controls->Calls()));
   Expect(!place().ended(), "the stream's end has reached no channel whose sink has not said it");
+  // The place of an element that is no channel: it begins every seek, and no end has reached it.
+  GstElement* none = gst_element_factory_make("fakesink", nullptr);
+  const RunSeek::Party nobody =
+      PreviewChannelSeekParty(std::shared_ptr<GstElement>(GST_ELEMENT(gst_object_ref_sink(none)), gst_object_unref));
+  Expect(nobody.begin(20).ok() && !nobody.ended(), "an element that is no channel begins a seek and has had no end");
 }
 
 void Turn(GMainContext* context, int milliseconds) {
@@ -1291,6 +1296,22 @@ void TestTheWatch() {
         }),
         "is given by it");
     Expect(records.Take() == std::vector<std::string>{Ready("program", 6, "1192x670")}, "under its request");
+    // A seek owes the shown channel's answer again and tells the watch so: the timeout stands until the
+    // window has drawn the place the seek came to, and the answer is the watch's, under the request the
+    // channel is shown under.
+    program.controls->ready = false;
+    Expect(BeginPreviewChannelSeek(program.element, 31).ok(), "a seek begins at the channel that is shown");
+    Expect(watch.Standing(), "the watch stands again for the place a seek comes to");
+    program.controls->ready = true;
+    Expect(
+        Until([&] {
+          g_main_context_iteration(context, FALSE);
+          return !watch.Standing();
+        }),
+        "and goes once the window has drawn there");
+    Expect(
+        records.Take() == std::vector<std::string>{Ready("program", 6, "1192x670")},
+        "ready again behind the seek, said by the watch under the channel's request");
     // An element that is no channel is not watched.
     GstElement* other = gst_bin_new("other");
     watch.Add(other);
@@ -1625,11 +1646,15 @@ void TestAnEndAcrossASeek() {
     const char* name;
     // Whether the seek's flush begins before the sink says the end, and whether it ends after that.
     bool starts, stops;
+    // Whether the sink says the end before the seek begins, where the output begins the seek all the same:
+    // it had not read that end.
+    bool before = false;
   };
   for (const Row& row : {
            Row{"behind a seek's beginning", false, false},
            Row{"behind the start of the seek's flush", true, false},
            Row{"under the seek's flush, which then ends", true, true},
+           Row{"before a seek its output began", false, false, true},
        }) {
     Graph graph;
     graph.Play();
@@ -1642,14 +1667,18 @@ void TestAnEndAcrossASeek() {
       return;
     const RunSeek::Party place = PreviewChannelSeekParty(
         std::shared_ptr<GstElement>(GST_ELEMENT(gst_object_ref(graph.channel)), gst_object_unref));
+    const auto says = [&] { return gst_element_post_message(handoff, gst_message_new_eos(GST_OBJECT(handoff))); };
+    if (row.before) {
+      Expect(says(), "the sink says the stream's end before the seek, and hands none on");
+      Expect(place.ended(), "the stream's end has reached the channel: its sink has said it");
+    }
     Expect(BeginPreviewChannelSeek(graph.channel, 21).ok(), "the output begins a seek");
     // The flush's two events are sent to the source, which stops its own task for the start and starts it
     // again at the stop: pushed on its pad from this thread, they could meet that task on its way.
     if (row.starts)
       Expect(gst_element_send_event(graph.source, gst_event_new_flush_start()), "the seek's flush begins");
-    Expect(
-        gst_element_post_message(handoff, gst_message_new_eos(GST_OBJECT(handoff))),
-        "the sink says the stream's end, and hands none on");
+    if (!row.before)
+      Expect(says(), "the sink says the stream's end, and hands none on");
     Expect(!place.ended(), std::string("the stream's end has not reached the channel by an end said ") + row.name);
     if (row.stops)
       Expect(gst_element_send_event(graph.source, gst_event_new_flush_stop(TRUE)), "the flush ends");
