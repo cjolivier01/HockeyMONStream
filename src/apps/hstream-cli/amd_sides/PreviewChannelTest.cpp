@@ -1151,6 +1151,14 @@ struct Graph {
   void End() {
     gst_app_src_end_of_stream(GST_APP_SRC(source));
   }
+  // A whole flush, sent to the source: the source stops its own task for the flush's start and starts it
+  // again at the flush's stop, with a segment before its next picture. Pushed on the source's pad from the
+  // test's thread instead, a flush that the source's task met between its start and its stop, on the task's
+  // way to its next wait for a picture, would stop that task for good.
+  bool Flush() {
+    return gst_element_send_event(source, gst_event_new_flush_start()) &&
+        gst_element_send_event(source, gst_event_new_flush_stop(TRUE));
+  }
   // The next message of this kind, or nothing within the time.
   std::string Message(GstMessageType type, int milliseconds = 5000, std::string* from = nullptr) {
     GstMessage* message = gst_bus_timed_pop_filtered(bus, guint64(milliseconds) * GST_MSECOND, type);
@@ -1526,14 +1534,7 @@ void TestAFailedChannelThroughAWake() {
   Expect(
       Until([&] { return graph.freed == graph.pushed; }, 5000),
       "after its pipeline waited in PAUSED the branch's pictures are taken as before");
-  GstPad* out = gst_element_get_static_pad(graph.source, "src");
-  GstSegment segment;
-  gst_segment_init(&segment, GST_FORMAT_TIME);
-  Expect(
-      gst_pad_push_event(out, gst_event_new_flush_start()) && gst_pad_push_event(out, gst_event_new_flush_stop(TRUE)) &&
-          gst_pad_push_event(out, gst_event_new_segment(&segment)),
-      "a flush passes, and a segment after it");
-  gst_object_unref(out);
+  Expect(graph.Flush(), "a flush passes, and the source's segment after it");
   graph.Push(5);
   Expect(Until([&] { return graph.freed == graph.pushed; }, 5000), "after a flush they are taken as before");
   graph.End();
@@ -2278,11 +2279,7 @@ void TestBeforeTheFirstPicture() {
   {
     Graph graph;
     graph.Play();
-    GstPad* out = gst_element_get_static_pad(graph.source, "src");
-    Expect(
-        gst_pad_push_event(out, gst_event_new_flush_start()) && gst_pad_push_event(out, gst_event_new_flush_stop(TRUE)),
-        "a flush before any picture");
-    gst_object_unref(out);
+    Expect(graph.Flush(), "a flush before any picture");
     Expect(graph.opened == 0, "opens nothing");
     Expect(graph.Message(GST_MESSAGE_ERROR, 300).empty(), "and is no error");
     graph.Push();
