@@ -5,10 +5,18 @@
 `quit`, the end of its standard input under --follow-stdin, SIGINT, SIGTERM) and what it leaves behind: one
 file when it ends well, nothing otherwise. No encoder and no decoder is needed: whether a cut holds its
 source's pictures is //src/libs/media:mp4_splice_test's to say.
+
+What a cut does where its output is slow, as on a network share: the line it says every second while its
+commit or the removal of its temporary waits, how it hands its output to the file system as it writes, and
+what it makes of a write the file system did not take. slow_file_shim.so, preloaded, makes those calls wait
+or fail and records them; a local file system answers them at once.
 """
 
+import errno
+import fcntl
 import os
 from pathlib import Path
+import re
 import resource
 import signal
 import stat
@@ -16,6 +24,8 @@ import struct
 import subprocess
 import sys
 import tempfile
+import termios
+import threading
 import time
 import traceback
 
@@ -27,9 +37,18 @@ ALL = ("Usage: hstream-shifts COMMAND ... [--follow-stdin]\n"
        "  hstream-shifts cut SOURCE.mp4 OUT.mp4 RANGES.txt [--any-key-picture]\n"
        "      " + SUMMARY +
        "A command stops on SIGINT and SIGTERM. With --follow-stdin it also stops on a line `q` or `quit`\n"
-       "and at the end of its standard input. docs/shift-videos.md has the details and the exit statuses.\n")
+       "and at the end of its standard input.\n"
+       "Exit statuses: 0 done, 1 failed, 64 a command line the tool does not take, 65 an input refused,\n"
+       "69 something needed is not there, 130 stopped.\n")
 NOT_A_RANGE = " is not `START END`: two times written as [[H:]MM:]SS[.mmm], such as 00:12:10 00:12:55"
 STOPPED_LINE = "hstream-shifts cut: stopped; no file was written\n"
+
+# Makes the calls on a cut's output wait or fail, and records them: see SlowFileShim.c.
+SHIM = Path(os.environ.get("HSTREAM_SLOW_FILE_SHIM", "src/apps/hstream-shifts/slow_file_shim.so")).resolve()
+# What a cut hands to the file system at a time, and the most the splice writes in one piece.
+STRIDE, PIECE = 16 << 20, 4 << 20
+# sync_file_range's flags: start writing the stretch; and wait for what is being written, before and after.
+START, START_AND_WAIT = 2, 7
 
 
 def written(maker, kind, path, *words):
@@ -59,12 +78,62 @@ def boxes(path):
     return names
 
 
+def chapters(path):
+    """Where each chapter of a cut begins, in units of 100 ns, and its title, in the list's order."""
+    data = path.read_bytes()
+    at = data.index(b"chpl") + 4 + 8
+    count, at, found = data[at], at + 1, []
+    for _ in range(count):
+        length = data[at + 8]
+        found.append((struct.unpack(">Q", data[at:at + 8])[0], data[at + 9:at + 9 + length].decode()))
+        at += 9 + length
+    return found
+
+
 def first_chapter(path):
     """Where a cut's first chapter begins, in units of 100 ns, and its title."""
-    data = path.read_bytes()
-    at = data.index(b"chpl") + 4 + 8 + 1
-    length = data[at + 8]
-    return struct.unpack(">Q", data[at:at + 8])[0], data[at + 9:at + 9 + length].decode()
+    return chapters(path)[0]
+
+
+def publish_line(size, seconds=0):
+    """What a cut says when every byte is written and the file is synchronized and given its name."""
+    return f"HSTREAM_SHIFTS stage=publish done={size} total={size} seconds={seconds}\n"
+
+
+def slow(case, **settings):
+    """The environment of a cut whose output is slow: the shim, for the files of the case's directory.
+
+    fsync=N and close=N are milliseconds each such call waits; log=FILE records the cut's sync_file_range
+    calls; error="E:K" fails the K-th of them with errno E.
+    """
+    assert SHIM.is_file(), f"{SHIM} is not built: the test's data names it"
+    names = {"fsync": "HSTREAM_SLOW_FSYNC_MS", "close": "HSTREAM_SLOW_CLOSE_MS", "log": "HSTREAM_SYNC_RANGE_LOG",
+             "error": "HSTREAM_SYNC_RANGE_ERROR"}
+    environment = {**os.environ, "LD_PRELOAD": str(SHIM),
+                   "HSTREAM_SLOW_FILES_IN": os.path.realpath(case.directory)}
+    environment.update({names[name]: str(value) for name, value in settings.items()})
+    return environment
+
+
+def seconds_said(lines, stage):
+    """The seconds of a stage's lines, in the order they were said."""
+    return [int(line.rsplit("seconds=", 1)[1]) for line in lines if line.startswith(f"HSTREAM_SHIFTS stage={stage} ")]
+
+
+# A line a cut repeats while it waits: how far the copy is, before its last byte; that the commit, or the
+# removal of a temporary, has taken another second.
+REPEATED = re.compile(r"HSTREAM_SHIFTS stage=(cut done=(\d+) total=(?!\2\n)\d+"
+                      r"|(publish|discard) done=\d+ total=\d+ seconds=[1-9]\d*)\n")
+
+
+def steady(text):
+    """What a cut says without the lines it repeats while it waits.
+
+    Any disk can make a commit wait a second when the host is busy, and the cut then says so: what a case
+    holds a cut's output to is the rest. `waits` holds the repeated lines themselves, where the shim makes
+    the wait.
+    """
+    return "".join(line for line in text.splitlines(keepends=True) if not REPEATED.fullmatch(line))
 
 
 def full_pipe():
@@ -165,11 +234,14 @@ def main(tool, maker):
         ranges.write_text("00:00:01 00:00:02\n# the second shift\n\n  \t\n00:02.5\t00:00:03\r\n3.25 3.5\n")
 
         cut_end_to_end(tool, root, source, ranges)
+        chapters_of_ranges(tool, root, source, written(maker, "hevc", root / "one-idr.mp4"))
         other_sources(tool, root, maker)
         usage(tool, root, source, ranges)
         refusals(tool, root, source, ranges, written(maker, "reordered", root / "reordered.mp4"))
         failures(tool, root, source, ranges)
         stops(tool, root, source, ranges)
+        waits(tool, root, source, ranges)
+        writeback(tool, root, written(maker, "h264", root / "long.mp4", "6000"))
         hevc(tool, root, ranges, written(maker, "hevc", root / "hevc.mp4"))
         whole_groups(tool, root, written(maker, "hevc-reordering", root / "master.mp4"))
 
@@ -181,11 +253,12 @@ def cut_end_to_end(tool, root, source, ranges):
     assert done.stderr == "", done.stderr
     size = case.out.stat().st_size
     # Where each range begins: on the key picture at or before its start, and one after the other in the cut.
-    assert done.stdout == (
+    assert steady(done.stdout) == (
         "range 1: 00:00:01.000 to 00:00:02.000 begins 0.000 s early, at 00:00:00.000 of the cut\n"
         "range 2: 00:00:02.500 to 00:00:03.000 begins 0.166 s early, at 00:00:01.000 of the cut\n"
         "range 3: 00:00:03.250 to 00:00:03.500 begins 0.250 s early, at 00:00:01.666 of the cut\n"
         f"HSTREAM_SHIFTS stage=cut done={size} total={size}\n"
+        + publish_line(size) +
         f"cut 3 ranges into {case.out}: 00:00:02.166 of video, {size} bytes; the sound ends 0.009 s after the video\n"
     ), done.stdout
     assert boxes(case.out) == ["ftyp", "moov", "mdat"], boxes(case.out)
@@ -260,6 +333,44 @@ def cut_end_to_end(tool, root, source, ranges):
         assert result.stdout.splitlines()[0] == (
             f"range 1: 00:00:01.000 to 00:00:0{text.split()[1]}0 begins 0.000 s early, "
             "at 00:00:00.000 of the cut"), result.stdout
+
+
+def chapters_of_ranges(tool, root, source, one_idr):
+    """The chapter of each range stands in that range, where its wanted start lands.
+
+    `source` has a key picture every third of a second; `one_idr` is an HEVC file whose only IDR picture
+    is its first, so each of its ranges begins at the file's start.
+    """
+    def cut(video, text):
+        listing = root / "chapters.txt"
+        listing.write_text(text)
+        case = Case(tool, root)
+        result = case.run("cut", video, case.out, listing)
+        assert result.returncode == DONE and result.stderr == "", result
+        return chapters(case.out)
+
+    second = 10 ** 7
+    # Ranges that overlap: the second's start is in the first too, a second before the first's end.
+    assert cut(source, "1 3\n2 4\n") == [(0, "Range 1 of 2, from 00:00:01.000"),
+                                          (2 * second, "Range 2 of 2, from 00:00:02.000")]
+    # A range asked for twice, and three times.
+    assert cut(source, "1 2\n1 2\n") == [(0, "Range 1 of 2, from 00:00:01.000"),
+                                          (second, "Range 2 of 2, from 00:00:01.000")]
+    assert [at for at, _ in cut(source, "1 2\n1 2\n1 2\n")] == [0, second, 2 * second]
+    # Ranges that touch inside a picture: the picture on the screen at 2.010 s ends the first range and,
+    # being a key picture, begins the second, whose start lies 10 ms into it.
+    assert cut(source, "1 2.01\n2.01 3\n") == [(0, "Range 1 of 2, from 00:00:01.000"),
+                                                (10433333, "Range 2 of 2, from 00:00:02.010")]
+    # Ranges that touch at a picture's start share nothing.
+    assert [at for at, _ in cut(source, "1 2\n2 3\n")] == [0, second]
+    # Against the source's order. Where each range begins on a key picture of its own the chapters follow
+    # the ranges; where the first range's lead-in holds the second's start, they still do.
+    assert cut(source, "3 3.5\n1 2\n") == [(0, "Range 1 of 2, from 00:00:03.000"),
+                                            (second // 2, "Range 2 of 2, from 00:00:01.000")]
+    assert cut(one_idr, "3 3.5\n1 2\n") == [(3 * second, "Range 1 of 2, from 00:00:03.000"),
+                                             (45 * second // 10, "Range 2 of 2, from 00:00:01.000")]
+    # Every range of that file begins with the same pictures: each chapter stands after its own range's.
+    assert [at for at, _ in cut(one_idr, "1 2\n1 2\n0.5 1\n")] == [second, 3 * second, 45 * second // 10]
 
 
 def other_sources(tool, root, maker):
@@ -433,11 +544,32 @@ def failures(tool, root, source, ranges):
     result = case.run("cut", damaged, case.out, ranges)
     assert result.returncode == FAILED, result
     assert result.stderr == f"hstream-shifts cut: {damaged} ends inside its moov box\n", result.stderr
+    # An output that cannot be made is said in the tool's words: a directory that is not there or is a
+    # file, a name that is a directory's, no name at all.
     nowhere = case.directory / "no-such-directory" / "cut.mp4"
-    result = case.run("cut", source, nowhere, ranges)
+    below = source / "cut.mp4"
+    for out, said in ((nowhere, f"cannot open its directory {nowhere.parent}: No such file or directory"),
+                      (below, f"cannot open its directory {source}: Not a directory"),
+                      (f"{case.directory}/", "it names a directory, not a file"),
+                      (f"{case.directory}/.", "it names a directory, not a file"),
+                      (f"{case.directory}/..", "it names a directory, not a file"),
+                      (".", "it names a directory, not a file"),
+                      ("..", "it names a directory, not a file")):
+        result = case.run("cut", source, out, ranges)
+        assert result.returncode == FAILED and result.stdout == "", (out, result)
+        assert result.stderr == f"hstream-shifts cut: cannot create {out}: {said}\n", (out, result.stderr)
+    result = case.run("cut", source, "", ranges)
     assert result.returncode == FAILED and result.stdout == "", result
-    assert result.stderr == (f"hstream-shifts cut: cannot create {nowhere}: Cannot open Program output directory: "
-                             "No such file or directory\n"), result.stderr
+    assert result.stderr == "hstream-shifts cut: cannot create the output: its name is empty\n", result.stderr
+    # A name without a directory is a file of the directory the tool runs in.
+    result = case.run("cut", source, "here.mp4", ranges, cwd=case.directory)
+    assert result.returncode == DONE and case.left() == ["here.mp4"], (result, case.left())
+    (case.directory / "here.mp4").unlink()
+    # A source that is no MP4 is said to be none, and no bytes of it are shown as the name of a box.
+    result = case.run("cut", ranges, case.out, ranges)
+    assert result.returncode == FAILED and result.stdout == "", result
+    assert result.stderr == (f"hstream-shifts cut: {ranges} is not an MP4: it holds neither a file type box nor a "
+                             "movie box\n"), result.stderr
     # A list that is a directory can be opened and not read; one without permission cannot be opened.
     result = case.run("cut", source, case.out, case.directory)
     assert result.returncode == FAILED, result
@@ -466,7 +598,7 @@ def stops(tool, root, source, ranges):
     def stopped(result, case):
         assert result.returncode == STOPPED, result
         assert result.stderr == STOPPED_LINE, result.stderr
-        assert "HSTREAM_SHIFTS" not in result.stdout and case.left() == [], (result.stdout, case.left())
+        assert "HSTREAM_SHIFTS" not in steady(result.stdout) and case.left() == [], (result.stdout, case.left())
 
     # A line `q` or `quit` on standard input, with the input still open, stops a cut started with --follow-stdin.
     for line in (b"q\n", b"quit\n", b"q\r\n", b"quit\r\n", b"wait\nq\n",
@@ -560,6 +692,224 @@ def stops(tool, root, source, ranges):
     assert signalled(process) == (STOPPED, STOPPED_LINE) and case.left() == [], case.left()
 
 
+def together(*cases):
+    """Runs cases side by side that spend their time waiting: each of them sleeps for seconds in the shim."""
+    failed = []
+
+    def run(case):
+        try:
+            case()
+        except Exception:  # pylint: disable=broad-except
+            failed.append(traceback.format_exc())
+
+    threads = [threading.Thread(target=run, args=(case,)) for case in cases]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert not failed, "\n".join(failed)
+
+
+def waits(tool, root, source, ranges):
+    """What a cut says while one call on its output waits, as on a network share, and how it is stopped then."""
+    plain = Case(tool, root)
+    said = steady(plain.run("cut", source, plain.out, ranges).stdout).splitlines(keepends=True)
+    size = plain.out.stat().st_size
+    assert said[3:5] == [f"HSTREAM_SHIFTS stage=cut done={size} total={size}\n", publish_line(size)], said
+
+    def lines(case, text):
+        return [line.replace(str(case.out), str(plain.out)) for line in text.splitlines(keepends=True)]
+
+    def repeated(case, text, stage, most):
+        """The lines of a cut without those it repeats, after holding a stage's to a count from one upward.
+
+        The shim's wait is half a second longer than the last line it leaves time for. A host too busy to
+        wake a thread in that half second leaves that line out, and one whose disk makes the cut wait
+        longer adds lines; neither changes that the count begins with one and misses none.
+        """
+        counted = [second for second in seconds_said(text.splitlines(), stage) if second > 0]
+        assert counted == list(range(1, len(counted) + 1)) and len(counted) >= most - 1, (stage, counted, text)
+        return lines(case, steady(text))
+
+    def slow_commit(case):
+        # The commit waits two and a half seconds for its synchronization: the cut says at once that the
+        # commit has begun, and again after each second of it. The file is the one a commit that does
+        # not wait leaves.
+        began = time.monotonic()
+        result = case.run("cut", source, case.out, ranges, env=slow(case, fsync=2500))
+        assert result.returncode == DONE and result.stderr == "", result
+        assert time.monotonic() - began >= 2.5, "the commit did not wait: is the shim loaded?"
+        assert repeated(case, result.stdout, "publish", 2) == said, (result.stdout, said)
+        assert case.out.read_bytes() == plain.out.read_bytes() and case.left() == ["cut.mp4"], case.left()
+
+    def stopped_in_commit(case, number):
+        # A stop that arrives while the commit waits is taken when the wait ends: no file, and nothing
+        # left. The lines go on meanwhile, so whoever asked for the stop sees that the cut is at work.
+        process = case.start("cut", source, case.out, ranges, stdout=subprocess.PIPE, env=slow(case, fsync=2500))
+        heard = []
+        for line in process.stdout:
+            heard.append(line)
+            if line == publish_line(size):
+                process.send_signal(number)
+        errors = process.stderr.read()
+        assert process.wait(timeout=60) == STOPPED and errors == STOPPED_LINE, (number, process.returncode, errors)
+        assert repeated(case, "".join(heard), "publish", 2) == said[:5], (heard, said)
+        assert case.left() == [], case.left()
+
+    def quit_in_commit(case):
+        # So is a line `q`: the commit asks once more when its synchronization is done.
+        process = case.start("cut", source, case.out, ranges, "--follow-stdin", stdin=subprocess.PIPE,
+                             stdout=subprocess.PIPE, env=slow(case, fsync=1500))
+        heard = []
+        for line in process.stdout:
+            heard.append(line)
+            if line == publish_line(size):
+                process.stdin.write("q\n")
+                process.stdin.flush()
+        errors = process.stderr.read()
+        assert process.wait(timeout=60) == STOPPED and errors == STOPPED_LINE, (process.returncode, errors)
+        process.stdin.close()
+        assert repeated(case, "".join(heard), "publish", 1) == said[:5] and case.left() == [], (heard, case.left())
+
+    def slow_discard(case):
+        # A cut that is stopped gives up its temporary, and closing that waits where the file system
+        # has not yet been sent what was written. Nothing is said of a removal that takes no time; one
+        # that takes two and a half seconds is said after each second. The cut is stopped before its
+        # first byte here.
+        result = case.run("cut", source, case.out, ranges, "--follow-stdin", env=slow(case, close=2500))
+        assert result.returncode == STOPPED and result.stderr == STOPPED_LINE, result
+        assert repeated(case, result.stdout, "discard", 2) == said[:3], (result.stdout, said)
+        assert f"HSTREAM_SHIFTS stage=discard done=0 total={size} seconds=1\n" in result.stdout, result.stdout
+        assert case.left() == [], case.left()
+
+    def failed_discard(case):
+        # A cut that fails gives its temporary up in the same way: here its output appears while it is
+        # written, as in `refusals`.
+        read_end, write_end = full_pipe()
+        process = case.start("cut", source, case.out, ranges, stdout=write_end, env=slow(case, close=2500))
+        os.close(write_end)
+        wait_until(lambda: holds_file_in(process.pid, case.directory), "the tool to make its temporary file")
+        case.out.write_text("theirs")
+        heard = b""
+        while True:
+            piece = os.read(read_end, 1 << 16)
+            if not piece:
+                break
+            heard += piece
+        os.close(read_end)
+        errors = process.stderr.read()
+        assert process.wait(timeout=60) == REFUSED, (process.returncode, errors)
+        assert errors == f"hstream-shifts cut: {case.out} exists, and cut does not replace a file\n", errors
+        text = heard.decode()
+        assert repeated(case, text[text.index("range 1:"):], "discard", 2) == said[:5], (text, said)
+        assert f"HSTREAM_SHIFTS stage=discard done={size} total={size} seconds=1\n" in text, text
+        assert case.out.read_text() == "theirs" and case.left() == ["cut.mp4"], case.left()
+
+    def reader_gone(case):
+        # A reader that has stopped reading is not waited for by the thread that repeats: a stop still
+        # ends the cut. The cut's output is a pipe of one page that the lines up to the commit's first
+        # fill to the byte, so the line that is due a second later has no room.
+        read_end, write_end = os.pipe()
+        room = fcntl.fcntl(write_end, fcntl.F_SETPIPE_SZ, 4096)
+        first = "".join(said[:5]).encode()
+        assert os.write(write_end, b"x" * (room - len(first))) == room - len(first)
+        process = case.start("cut", source, case.out, ranges, stdout=write_end, env=slow(case, fsync=2500))
+        os.close(write_end)
+        # The commit has begun once the pipe holds the tool's lines: then it takes no more.
+        wait_until(lambda: fcntl.ioctl(read_end, termios.FIONREAD, bytes(4)) == struct.pack("i", room),
+                   "the cut's first lines")
+        process.send_signal(signal.SIGTERM)
+        try:
+            status = process.wait(timeout=30)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            raise AssertionError("a cut whose reader does not read was not stopped by SIGTERM") from None
+        assert status == STOPPED and process.stderr.read() == STOPPED_LINE, status
+        assert os.read(read_end, room + 1) == b"x" * (room - len(first)) + first
+        os.close(read_end)
+        assert case.left() == [], case.left()
+
+    cases = [Case(tool, root) for _ in range(7)]
+    together(lambda: slow_commit(cases[0]),
+             lambda: stopped_in_commit(cases[1], signal.SIGINT),
+             lambda: stopped_in_commit(cases[2], signal.SIGTERM),
+             lambda: quit_in_commit(cases[3]),
+             lambda: slow_discard(cases[4]),
+             lambda: failed_discard(cases[5]),
+             lambda: reader_gone(cases[6]))
+
+    # The lines that are repeated come from a second thread. A process that may start none cuts all the
+    # same and says what the working thread says: that the commit has begun, and nothing while it waits.
+    if os.geteuid() != 0:
+        def no_more_threads():
+            resource.setrlimit(resource.RLIMIT_NPROC, (1, 1))
+
+        case = Case(tool, root)
+        result = case.run("cut", source, case.out, ranges, env=slow(case, fsync=1500), preexec_fn=no_more_threads)
+        assert result.returncode == DONE and result.stderr == "", result
+        assert lines(case, result.stdout) == said and case.out.read_bytes() == plain.out.read_bytes(), result.stdout
+
+
+def writeback(tool, root, source):
+    """How a cut hands its output to the file system while it writes: a stride at a time.
+
+    `source` is 200 seconds, 2.7 MB. The shim records the cut's calls and fails one where a case says so.
+    """
+    def cut(ranges, **settings):
+        listing = root / "strides.txt"
+        listing.write_text("0 200\n" * ranges)
+        case = Case(tool, root)
+        record = root / f"calls-{Case.count}.txt"
+        result = case.run("cut", source, case.out, listing, env=slow(case, log=record, **settings))
+        calls = [tuple(map(int, line.split())) for line in record.read_text().splitlines()] if record.exists() else []
+        return case, result, calls
+
+    # Twenty-one ranges are three strides and a rest. The stretch just written is started on its way,
+    # then the one before it is waited for. The stretches follow one another from the file's first
+    # byte, each a stride and less than one piece more; the rest, less than a stride, is the commit's.
+    case, result, calls = cut(21)
+    assert result.returncode == DONE and result.stderr == "", result
+    size = case.out.stat().st_size
+    assert size > 3 * STRIDE, size
+    starts = [call for call in calls if call[2] == START]
+    assert len(starts) == 3 and all(STRIDE <= count < STRIDE + PIECE for _, count, _ in starts), calls
+    at, expected = 0, []
+    for number, (offset, count, _) in enumerate(starts):
+        assert offset == at, calls
+        expected.append((offset, count, START))
+        if number > 0:
+            expected.append(starts[number - 1][:2] + (START_AND_WAIT,))
+        at += count
+    assert calls == expected and size - at < STRIDE, (calls, size)
+
+    # Any answer but "not here" is a write that failed: the cut fails with it and leaves nothing. The
+    # kernel says such an error once, so the commit's own synchronization would not hear of it again.
+    for number, which, text in ((errno.EIO, 1, "Input/output error"),
+                                (errno.ENOSPC, 2, "No space left on device"),
+                                (errno.EIO, 3, "Input/output error")):
+        case, result, calls = cut(21, error=f"{number}:{which}")
+        assert result.returncode == FAILED, (number, which, result)
+        assert result.stderr == f"hstream-shifts cut: cannot write {case.out}: {text}\n", result.stderr
+        assert calls == expected[:which] and case.left() == [], (calls, case.left())
+        assert "stage=publish" not in result.stdout, result.stdout
+
+    # A file system without the call, or an output that is no file, is written as before the call was
+    # there: the cut is made, the same bytes, and the call is not tried again. Seven ranges are one
+    # stride and a rest.
+    case, result, calls = cut(7)
+    assert result.returncode == DONE and len(calls) == 1 and calls[0][0::2] == (0, START), (result, calls)
+    whole = case.out.read_bytes()
+    for number in (errno.ESPIPE, errno.EINVAL, errno.ENOSYS):
+        case, result, again = cut(7, error=f"{number}:1")
+        assert result.returncode == DONE and result.stderr == "", (number, result)
+        assert again == calls and case.out.read_bytes() == whole and case.left() == ["cut.mp4"], (number, again)
+    # Fourteen ranges are two strides: with the first call not taken, the second stride asks nothing.
+    case, result, calls = cut(14)
+    assert result.returncode == DONE and len(calls) == 3, (result, calls)
+    case, result, again = cut(14, error=f"{errno.ESPIPE}:1")
+    assert result.returncode == DONE and again == calls[:1], (result, again)
+
+
 def media(path):
     """The bytes of a cut's samples: what its last box, the media, holds."""
     data, at = path.read_bytes(), 0
@@ -610,13 +960,14 @@ def whole_groups(tool, root, source):
         assert result.stderr == ("hstream-shifts cut: the source may show its pictures in another order than it stores "
                                  "them, so each range ends with a whole group of pictures\n"), result.stderr
         size = case.out.stat().st_size
-        assert result.stdout == (
+        assert steady(result.stdout) == (
             "range 1: 00:00:00.600 to 00:00:00.700 begins 0.100 s early and ends 0.300 s late, "
             "at 00:00:00.000 of the cut\n"
             "range 2: 00:00:01.000 to 00:00:02.000 begins 0.000 s early, at 00:00:00.500 of the cut\n"
             "range 3: 00:00:03.200 to 00:00:03.900 begins 0.200 s early and ends 0.100 s late, "
             "at 00:00:01.500 of the cut\n"
             f"HSTREAM_SHIFTS stage=cut done={size} total={size}\n"
+            + publish_line(size) +
             f"cut 3 ranges into {case.out}: 00:00:02.500 of video, {size} bytes; "
             "the sound ends 0.004 s before the video\n"), result.stdout
         assert media(case.out).count(END_OF_SEQUENCE) == 3, media(case.out).count(END_OF_SEQUENCE)

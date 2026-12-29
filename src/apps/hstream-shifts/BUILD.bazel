@@ -19,6 +19,16 @@ cc_binary(
     ],
 )
 
+# Preloaded by the tool test to make the calls on a command's output wait or fail as they do on a
+# network share, and to record how the output is handed to the file system.
+cc_binary(
+    name = "slow_file_shim.so",
+    testonly = True,
+    srcs = ["SlowFileShim.c"],
+    linkopts = ["-ldl"],
+    linkshared = True,
+)
+
 # The built tool on MP4s written by hand, so on every host: a cut end to end, each exit status the
 # command can give, and what stops it.
 py_test(
@@ -31,6 +41,7 @@ py_test(
     ],
     data = [
         ":hstream-shifts",
+        ":slow_file_shim.so",
         "//src/libs/media:synthetic_mp4_file",
     ],
     main = "ShiftsToolTest.py",
