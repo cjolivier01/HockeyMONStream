@@ -9,13 +9,16 @@ pairs, and answers the commands in its input as the program of its role answers 
 The launcher's role: a seek is served between two pairs, after the pairs under way have come out; its answer
 names the place of the first pair found and comes before that pair; a time limit counts the pairs of every run
 of pairs and a clip ends at its last place; commands in the input at the launch are served before the first
-pair; and a run that a seek put where no pair is ends before it reads its next command.
+pair; a pause sent behind a seek is taken; and a run that a seek put where no pair is ends before it reads its
+next command.
 
-The application's role: the input is read once the first pairs have come; a seek takes a while, in which a
-second one is refused; the pairs under way are dropped; the new place's first pair comes a moment after
-the seek is said to be published, and the input is read meanwhile; the answer names the place asked for,
-moved to the last place a seek can go to, and comes after the first pair of the new place; and after a seek
-the run ends where its position reaches its limit or its clip's end.
+The application's role: the input is read once the first pairs have come, or, where the stand-in is told so,
+before them; a seek read before the first pair is carried out, and a jump read there is refused, for a run
+with no position yet; the pairs under way are dropped; the new place's first pair comes a moment after the
+seek is said to be published, and the input is read meanwhile; the answer names the place asked for, moved to
+the last place a seek can go to, and comes eight pairs into the new place; until it has answered, a second
+seek and a pause of the process are refused, and a seek while the process is paused is refused with a line
+that says why; and after a seek the run ends where its position reaches its limit or its clip's end.
 
 Either role: a launch whose start has no pair (the recording's end, the time behind its last pair, a place
 past the end) plays nothing and says why in its program's words, with its program's status. A stitched
@@ -146,7 +149,7 @@ def main():
     # The run: the next pair's number, the run's first pair's, the count in this run of pairs and in all, how
     # many seeks were carried out, the last generation, and whether the process's pause stands.
     state = dict(next=first_at(start_ns), sequence=0, total=0, sought=0, generation=0, paused=False, last=None,
-                 look_first=False, busy=0, quit=False, late_answer=None, fresh=False)
+                 look_first=False, busy=0, quit=False, late_answer=None, fresh=False, answer_in=0)
     first = state["next"] + (1 if fault == "first_late" else 0)
     state["next"] = first
     began = time.monotonic()
@@ -165,9 +168,14 @@ def main():
         say("HSTREAM_AMD_FRAME sequence=%d time-ns=%d" % (sequence, pair_at(index)))
         state.update(next=index + 1, sequence=state["sequence"] + 1, total=state["total"] + 1, last=index)
         if state["late_answer"]:
-            for line in state["late_answer"]:
-                say(line)
-            state["late_answer"] = None
+            # The application answers a seek some pairs into the new place, and takes no other seek and no
+            # pause until then; a launcher that answers late (a fault) answers behind the first.
+            state["answer_in"] -= 1
+            if state["answer_in"] <= 0:
+                for line in state["late_answer"]:
+                    say(line)
+                state["late_answer"] = None
+                state["busy"] = 0
         if state["fresh"]:
             state["fresh"] = False
             if fault == "old_frame_after_seek":
@@ -242,7 +250,7 @@ def main():
             for line in state["late_answer"]:
                 say(line)
             state["late_answer"] = None
-        state.update(next=index, sought=state["sought"] + 1, fresh=True)
+        state.update(next=index, sought=state["sought"] + 1, fresh=True, answer_in=1)
         if fault != "count_goes_on":
             state["sequence"] = 0
         if application:
@@ -254,16 +262,19 @@ def main():
                 say("HSTREAM_SEEK_PHASE phase=sources-create")
                 say("HSTREAM_SEEK_PHASE phase=sources-ready elapsed_ms=2")
                 say("HSTREAM_SEEK_RECREATION status=published generation=%d" % generation)
-            # The answer follows the new place's first pair, with the seek's time before it.
+            # The answer follows the new place's first pairs, with the seek's time before it: nothing
+            # orders it against their frame records, and it is several pairs behind the first.
             state["late_answer"] = ["HSTREAM_SEEK_TIMING generation=%d elapsed_ms=3 source_pts_ns=0" % generation] * (
                 fault != "phases_missing") + answer
-            state["busy"] = 3
+            state["busy"] = 1
+            state["answer_in"] = told.get("answer_after", 8)
             # The new place's first pair is a reader's opening away: the input is read meanwhile.
             state["opening"] = time.monotonic() + told.get("opening", 0.15)
             if not more_to_deliver():
                 for line in state["late_answer"]:
                     say(line)
                 state["late_answer"] = None
+                state["busy"] = 0
         else:
             for line in lines:
                 say(line)
@@ -278,6 +289,13 @@ def main():
     def seek(position, relative, generation):
         if application:
             if archive or (state["paused"] and fault != "paused_seek_taken"):
+                # The application's one word for a run a seek does not move. Its sources say why where the
+                # process's pause is the reason, before the answer, on the standard error.
+                if not archive:
+                    for _ in range(0 if fault == "paused_no_reason" else 2 if fault == "paused_reason_twice" else 1):
+                        sys.stderr.write(
+                            "A seek is not taken while the process is paused: the cameras are held until it goes on\n")
+                    sys.stderr.flush()
                 return refuse("rejected", generation, "nonlocal-output-active")
             if state["busy"] and fault != "second_taken":
                 return refuse("rejected", generation, "seek-in-progress")
@@ -288,8 +306,10 @@ def main():
             if fault == "stale_refused" and generation <= state["generation"]:
                 return refuse("failed", generation, "stale-generation")
             state["generation"] = generation
-            if state["last"] is None:
-                return refuse("rejected", generation, "pipeline-not-playing")
+            if state["last"] is None and relative and fault != "jump_at_launch_taken":
+                # Read before the first pair: the run has no position yet for a jump to count from. A seek
+                # to a place is carried out, and the run's first pair is the new place's.
+                return refuse("failed", generation, "position-unavailable")
             target = stands() + position if relative else position
             if limit_ns is not None:
                 target = min(target, limit_ns)
@@ -298,6 +318,10 @@ def main():
             return carry_out(generation, target, target)
         if (generation <= state["generation"] and fault != "stale_carried") or (
                 state["paused"] and fault != "paused_seek_taken"):
+            if state["paused"] and fault == "paused_reason_said":
+                sys.stderr.write(
+                    "A seek is not taken while the process is paused: the cameras are held until it goes on\n")
+                sys.stderr.flush()
             return refuse("failed", generation, "playback-paused" if state["paused"] else "stale-generation")
         state["generation"] = generation
         refused = ("local-render-required" if archive else "recording-telemetry" if recordings
@@ -322,7 +346,11 @@ def main():
         if words[0] in ("@seek", "@seek-relative") and len(words) == 3:
             seek(int(words[1]), words[0] == "@seek-relative", int(words[2]))
         elif words[0] == "@process-pause" and len(words) == 2:
-            if application and state["busy"]:
+            # The application refuses a pause while a seek is pending; the launcher has answered its seek by
+            # the time it reads the pause, and takes it.
+            pending = state["busy"] and fault != "pause_behind_taken" if application else (
+                fault == "pause_behind_refused" and state["sought"])
+            if pending:
                 sys.stderr.write("runtime process pause failed: seek still pending\n")
                 sys.stderr.flush()
             else:
@@ -352,6 +380,8 @@ def main():
     # A launch takes a moment, in which what was written to its input at the launch has arrived.
     time.sleep(0.1)
     reads_first = 0 if stitched or not application else told.get("plays_first", 2)
+    if fault == "at_launch_late" and not application:
+        reads_first = 3
     paused_since = None
     while not state["quit"]:
         # The run looks for its next pair before it reads its input: where there is none, it ends.
@@ -390,8 +420,6 @@ def main():
         if looked and fault == "stopped_seek_two_pairs" and more_to_deliver():
             # One pair more of the new place than the launcher shows before it reads on.
             deliver()
-        if state["busy"]:
-            state["busy"] -= 1
         if time.monotonic() - said_progress[0] >= told.get("interval", 0.05):
             said_progress[0] = time.monotonic()
             say("HSTREAM_PROGRESS processed_ns=%d total_ns=%d remaining_ns=0 eta_ns=0 speed_x=1 fps=1 fps_avg=1 "

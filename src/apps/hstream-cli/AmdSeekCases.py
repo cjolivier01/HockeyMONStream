@@ -9,18 +9,21 @@ HSTREAM_AMD_PROGRAM_RUNNER as the desktop's case asks it, or, with `--one`, the 
 the one application: where a case needs the recording's length, the launcher is asked, whose playback
 record says it. The cases are the lifecycle harness's
 (AmdProgramLifecycleTest.py: the three launches of `seek_discard`, `seek_clip`, `seek_camera`, the queued seek
-to the recording's end, and the seek an archive's run refuses) and four it does not have (twenty seeks in one
-run, a seek under a generation that is not new, a seek while the process is paused, a seek to the last pair
-as a case of its own), as functions of a program and its role. Two cases seek nothing: `start_at_end`
-launches a run where the recording has no pair, which no seek can ask for and a launch can, and
-`quit_at_launch` stops a run before its cameras have handed a pair on. `seek_then_quit` is the same stop
-behind a seek, which finds the new place's source before its first pair.
+to the recording's end, and the seek an archive's run refuses) and six it does not have (twenty seeks in one
+run, a seek under a generation that is not new, a seek while the process is paused, a pause sent behind a
+seek, a seek and a jump that are in the input at the launch, a seek to the last pair as a case of its own),
+as functions of a program and its role. Two cases seek nothing: `start_at_end` launches a run where the
+recording has no pair, which no seek can ask for and a launch can, and `quit_at_launch` stops a run before
+its cameras have handed a pair on. `seek_then_quit` is the same stop behind a seek, which finds the new
+place's source before its first pair.
 
 What both programs are held to alike is written once. Where the answer is the launcher's own, the case names
 what each program says (ANSWERS): those are the differences between the two at a seek, and nothing else is.
-Two things hold for every case in the application's role: no seek is sent with the launch, and a run of pairs
-is told from the one before it by the frame records' own count, which starts at nought again, never by where
-a seek's answer stands among them.
+Three things hold for every case in the application's role. No case but `seek_at_launch`, which takes both
+orders, sends a seek with the launch. A run of pairs is told from the one before it by the frame records'
+own count, which starts at nought again, never by where a seek's answer stands among them. And a seek is
+sent only behind the answer of the one before it: the application answers some pairs into the new place and
+takes no seek until then.
 
 It needs HSTREAM_AMD_TEST_GAME_ID and HSTREAM_AMD_TEST_START_SECONDS, of at least one second, for a saved,
 unrotated, calibrated game under HM_GAME_DIR that has its rink mask, with a second and a half and more of
@@ -61,8 +64,8 @@ def lifecycle():
 
 
 CASES = ["seek_discard", "seek_recording", "seek_clip", "seek_archive", "seek_stale", "seek_paused",
-         "seek_twenty", "seek_camera", "seek_last_pair", "seek_end", "start_at_end", "quit_at_launch",
-         "seek_then_quit"]
+         "seek_then_pause", "seek_at_launch", "seek_twenty", "seek_camera", "seek_last_pair", "seek_end",
+         "start_at_end", "quit_at_launch", "seek_then_quit"]
 
 DETECTOR = "--options=pipeline.primary-gie.config-file=config_infer_yolov8_hockey_fp16.yaml"
 
@@ -79,11 +82,19 @@ DETECTOR = "--options=pipeline.primary-gie.config-file=config_infer_yolov8_hocke
 #                 pairs, and a clip ends at its last place; the application's run ends by its position
 #   answer_first  whether a seek's answer comes before the first frame record of the new place: the
 #                 launcher's does; nothing orders the application's two
-#   at_launch     whether a seek that is in the input when the run is launched moves the run before its
-#                 first pair: the application reads its input once its graph plays
+#   at_launch     whether a seek that is in the input when the run is launched always moves the run before
+#                 its first pair. The launcher reads its input first. The application reads it once its
+#                 pipeline plays, which nothing orders against the first pair: read before it, a seek to a
+#                 place is carried out and a jump is refused, for a run that has no position yet
 #   recording     the answer of a run that records its telemetry
 #   archive       the answer of a run that writes an archive
 #   paused        the answer while the process's pause stands
+#   paused_why    the line the program says of itself before that answer. The application's answer is the
+#                 one word it has for every run a seek does not move, so its sources say why, on the
+#                 standard error; the launcher's answer says it
+#   pause_behind  a pause of the process sent behind a seek in one write: the launcher answers the seek and
+#                 then takes the pause; the application refuses a pause while a seek is pending, on the
+#                 standard error, and takes one again once the seek is answered
 #   stale         a seek under a generation that is not newer than the last: the launcher refuses it, the
 #                 application compares no generation and carries it out
 #   before        why a recording that began after the place is passed over for the camera
@@ -109,6 +120,7 @@ ANSWERS = {
         past="refused", margin=0, in_turn=True, position="found", limit="pairs", answer_first=True,
         at_launch=True, recording=REFUSED % ("failed", "recording-telemetry"),
         archive=REFUSED % ("failed", "local-render-required"), paused=REFUSED % ("failed", "playback-paused"),
+        paused_why=None, pause_behind=True,
         stale=REFUSED % ("failed", "stale-generation"), before="it began after the position", phases=False,
         board=True,
         no_pair=("hstream-cli: FAILED_PRECONDITION: The requested start has no complete stereo frame\n", 1),
@@ -120,8 +132,9 @@ ANSWERS = {
         past="moved", margin=10**9, in_turn=False, position="asked", limit="position", answer_first=None,
         at_launch=False, recording=REFUSED % ("rejected", "telemetry-capture-active"),
         archive=REFUSED % ("rejected", "nonlocal-output-active"),
-        paused=REFUSED % ("rejected", "nonlocal-output-active"), stale=None, before="seek precedes recording",
-        phases=True, board=False,
+        paused=REFUSED % ("rejected", "nonlocal-output-active"),
+        paused_why="A seek is not taken while the process is paused: the cameras are held until it goes on\n",
+        pause_behind=False, stale=None, before="seek precedes recording", phases=True, board=False,
         no_pair=("ERROR from multi_src_bin: The requested start has no complete stereo frame\n", 13),
         past_end=("ERROR from multi_src_bin: Seek exceeds the synchronized video duration\n", 13),
         stopped_first=(1, "App run successful\n"), stopped_program=("App run successful\n", 0),
@@ -479,9 +492,9 @@ def twelfth():
 
 
 def seek_discard_case(context, name):
-    """A run that writes nothing is sent three seeks, each at the twelfth pair of the run of pairs before it,
-    under a time limit of a second and a half: one past the run's length and one to the start in one write,
-    then one a second forward of where the run stands.
+    """A run that writes nothing is sent three seeks under a time limit of a second and a half: at its twelfth
+    pair one past the run's length and one to the start in one write, then, twelve pairs behind the answer of
+    the one that moved it, one a second forward of where the run stands.
 
     The launcher refuses the first for its place, goes back to the first pair for the second and forward for
     the third, and its limit ends the run when the pairs of its three runs of pairs add up to it. The
@@ -496,7 +509,10 @@ def seek_discard_case(context, name):
     words = ["-t=" + str(limit)]
     if answers["board"]:
         words += ["--settings-overlay", str(context.reads.board(context.directory, context.start))]
-    steps = [(twelfth(), "@seek 1600000000 1\n@seek 0 2"), (twelfth(), "@seek-relative 1000000000 3")]
+    # The jump is sent twelve pairs behind the answer of the seek that moved the run: the application takes
+    # no seek while one is under way, and answers some pairs into the new place.
+    moved = "HSTREAM_SEEK status=ok generation=%d " % (2 if answers["past"] == "refused" else 1)
+    steps = [(twelfth(), "@seek 1600000000 1\n@seek 0 2"), (moved, None), (More(12), "@seek-relative 1000000000 3")]
     run = case.launch(case.line("FAKE", *words), steps)
     try:
         runs = case.held(run, steps=len(steps), timelines=3)
@@ -676,13 +692,13 @@ def seek_archive_case(context, name):
 
 
 def seek_stale_case(context, name):
-    """A seek to the start under generation 5, and at the sixth pair after it a seek to half a second in
+    """A seek to the start under generation 5, and six pairs behind its answer a seek to half a second in
     under generation 5 again. The launcher refuses the second: its generation is not newer than the last. The
     application compares no generation and carries it out. The run is then asked to end."""
     case, answers = Case(context, name), context.answers
-    sixth = "HSTREAM_AMD_FRAME sequence=5 "
+    first = "HSTREAM_SEEK status=ok generation=5 "
     second = answers["stale"] % 5 if answers["stale"] else "HSTREAM_SEEK status=ok generation=5 position_ns=500000000\n"
-    steps = [(twelfth(), "@seek 0 5"), (sixth, "@seek 500000000 5"), (second, None), (More(6), "q")]
+    steps = [(twelfth(), "@seek 0 5"), (first, None), (More(6), "@seek 500000000 5"), (second, None), (More(6), "q")]
     run = case.launch(case.line("FAKE", "-t=20"), steps)
     try:
         runs = case.held(run, steps=len(steps), timelines=2 if answers["stale"] else 3)
@@ -707,9 +723,11 @@ def seek_stale_case(context, name):
 def seek_paused_case(context, name):
     """A seek while the process's pause stands: the run is asked for a pause at its twelfth pair and, once it
     has said that it is prepared, for a seek to the start. The seek is refused in the program's words and
-    moves nothing: the run is resumed, plays on in the one run of pairs it had and is asked to end."""
+    moves nothing: the run is resumed, plays on in the one run of pairs it had and is asked to end. Where
+    the program's answer does not say why, the program says so itself, once, before the answer."""
     case, answers = Case(context, name), context.answers
     refusal = answers["paused"] % 5
+    why = "A seek is not taken while the process is paused"
     prepared = "HSTREAM_PROCESS_PAUSE status=prepared generation=9\n"
     resumed = "HSTREAM_PROCESS_PAUSE status=resumed generation=9\n"
     steps = [(12, "@process-pause 9"), (prepared, "@seek 0 5"), (refusal, "@process-resume 9"), (resumed, None),
@@ -718,6 +736,9 @@ def seek_paused_case(context, name):
     try:
         runs = case.held(run, steps=len(steps), timelines=1)
         assert answers_of(run) == [refusal], (name, "the answers", answers_of(run))
+        said = [line for _, line in run.log if line.startswith((why, "HSTREAM_SEEK "))]
+        expected = [answers["paused_why"], refusal] if answers["paused_why"] else [refusal]
+        assert said == expected, (name, "why a seek is refused while the process is paused", said, expected)
         case.phases(run, 0)
         changed = case.close()
     except BaseException:
@@ -725,6 +746,106 @@ def seek_paused_case(context, name):
         raise
     print(json.dumps(dict(case=name, role=context.role, exit=run.code, frames=len(runs[0]), changed=changed)),
           flush=True)
+
+
+def seek_then_pause_case(context, name):
+    """A pause of the process sent behind a seek to the start, in one write, at the run's twelfth pair.
+
+    The launcher carries the seek out, answers it and then takes the pause. The application refuses a pause
+    while a seek is pending, in a line on the standard error, and never says that it is prepared for it; once
+    the seek is answered it takes a pause as ever. Either run is resumed, plays on in its second run of pairs
+    and is asked to end."""
+    case, answers = Case(context, name), context.answers
+    refused = "runtime process pause failed: seek still pending\n"
+    prepared = "HSTREAM_PROCESS_PAUSE status=prepared generation=%d\n"
+    resumed = "HSTREAM_PROCESS_PAUSE status=resumed generation=%d\n"
+    both = "@seek 0 1\n@process-pause 7"
+    if answers["pause_behind"]:
+        steps = [(twelfth(), both), (prepared % 7, "@process-resume 7"), (resumed % 7, None), (More(6), "q")]
+        expected = [prepared % 7, resumed % 7]
+    else:
+        steps = [(twelfth(), both), (refused, None), ("HSTREAM_SEEK status=ok generation=1 ", "@process-pause 8"),
+                 (prepared % 8, "@process-resume 8"), (resumed % 8, None), (More(6), "q")]
+        expected = [refused, prepared % 8, resumed % 8]
+    run = case.launch(case.line("FAKE", "-t=20"), steps)
+    try:
+        runs = case.held(run, steps=len(steps), timelines=2)
+        assert len(answers_of(run)) == 1, (name, "the answers", answers_of(run))
+        moved_to(name, run, 1)
+        low, high = at_or_after(context, 0)
+        assert low <= runs[1][0] < high, (name, "the pair after the seek", runs[1][0], float(low))
+        pauses = [line for _, line in run.log
+                  if line.startswith(("HSTREAM_PROCESS_PAUSE ", "runtime process pause failed"))]
+        assert pauses == expected, (name, "a pause sent behind a seek", pauses, expected)
+        case.phases(run, 1)
+        changed = case.close()
+    except BaseException:
+        print(text_of(run), file=sys.stderr)
+        raise
+    print(json.dumps(dict(case=name, role=context.role, exit=run.code, runs=[len(pairs) for pairs in runs],
+                          changed=changed)), flush=True)
+
+
+def seek_at_launch_case(context, name):
+    """A seek that is in the run's input when it is launched: in one launch a seek to two seconds in, in a
+    second a jump of a second. Each run is asked to end at its fortieth pair.
+
+    The launcher reads its input before its first pair: either moves the run, which begins at the new place
+    and has one run of pairs. The application reads its input once its pipeline plays, and under the sink
+    that discards it plays at once: nothing orders that against the first pair. Read before the first pair,
+    the seek to a place is carried out, and the run begins at the new place; the jump is refused, for a run
+    that has no position yet, and the run plays from its start. Read behind it, either is carried out as any
+    seek is, in a second run of pairs. The case takes both orders from the application and holds each."""
+    case, answers = Case(context, name), context.answers
+    place = 2 * 10**9
+    unavailable = "HSTREAM_SEEK status=failed generation=1 reason=position-unavailable"
+    runs, shown = [], {}
+    try:
+        for kind, command in (("place", "@seek %d 1\n" % place), ("jump", "@seek-relative 1000000000 1\n")):
+            runs.append(case.launch(case.line("FAKE", "-t=20"), [(40, "q")], first=command))
+            pairs = case.held(runs[-1], steps=1, timelines=None, first=False)
+            said = answer_of(name, runs[-1], 1)
+            start = (context.origin, context.origin + context.period)
+            assert len(answers_of(runs[-1])) == 1 and 1 <= len(pairs) <= 2, (
+                name, kind, "one answer, and one run of pairs or two", answers_of(runs[-1]), len(pairs))
+            if answers["at_launch"]:
+                assert len(pairs) == 1, (name, kind, "the run was not moved before its first pair", len(pairs))
+            if len(pairs) == 2:
+                # Read behind the first pair: the run began at its start, and was moved as by any seek.
+                assert start[0] <= pairs[0][0] < start[1], (name, kind, "the run's first pair", pairs[0][0])
+            if kind == "jump" and len(pairs) == 1 and not answers["at_launch"]:
+                # Read before the first pair: a run that has no position yet takes no jump.
+                assert said == unavailable, (name, "a jump before the first pair", said)
+                assert start[0] <= pairs[0][0] < start[1], (name, "a refused jump moved the run", pairs[0][0])
+                case.phases(runs[-1], 0)
+                shown[kind] = "refused"
+                continue
+            reached = moved_to(name, runs[-1], 1)
+            moved = pairs[-1]
+            if kind == "place":
+                low, high = at_or_after(context, place)
+            else:
+                # A second on from where the run stood when the jump was read: its start, or a pair of its
+                # first run of pairs.
+                stood = 0 if len(pairs) == 1 else pairs[0][-1] + context.period - context.origin
+                low, high = context.origin + 10**9, context.origin + stood + 10**9 + context.period
+            assert low <= moved[0] < high, (name, kind, "the pair after the seek", moved[0], float(low), float(high))
+            expected = moved[0] - context.origin if answers["position"] == "found" else (
+                place if kind == "place" else None)
+            assert expected is None or abs(reached - expected) <= 2, (
+                name, kind, "the place the answer names", reached, float(expected))
+            if expected is None:
+                # A jump's answer names the place the application reckoned, which the new run begins at.
+                assert 0 <= moved[0] - context.origin - reached < context.period, (
+                    name, kind, "the place the answer names", reached, moved[0])
+            case.phases(runs[-1], 1)
+            shown[kind] = [len(times) for times in pairs]
+        changed = case.close()
+    except BaseException:
+        for run in runs:
+            print(text_of(run), file=sys.stderr)
+        raise
+    print(json.dumps(dict(case=name, role=context.role, runs=shown, changed=changed)), flush=True)
 
 
 # The places of the twenty seeks, in nanoseconds from the run's start, in the order they are sent: forward
@@ -735,13 +856,17 @@ TWENTY = [2000000000, 0, 3000000000, 2990000000, 1000000000, 4000000000, 5000000
 
 
 def seek_twenty_case(context, name):
-    """Twenty seeks in one run, each sent at the sixth pair of the run of pairs before it, forward and
-    backward. Each is carried out and answered once under its generation; each run of pairs starts at the
-    first pair at or after its place; the answer names that pair's place in the launcher's role and the place
-    asked for in the application's. The run is asked to end at the sixth pair after the last."""
+    """Twenty seeks in one run, forward and backward: the first at the run's sixth pair, each of the others
+    six pairs behind the answer of the one before it. Each is carried out and answered once under its
+    generation; each run of pairs starts at the first pair at or after its place; the answer names that
+    pair's place in the launcher's role and the place asked for in the application's. The run is asked to end
+    six pairs behind the last answer."""
     case, answers = Case(context, name), context.answers
-    sixth = "HSTREAM_AMD_FRAME sequence=5 "
-    steps = [(sixth, "@seek %d %d" % (place, index + 1)) for index, place in enumerate(TWENTY)] + [(sixth, "q")]
+    answered = "HSTREAM_SEEK status=ok generation=%d "
+    steps = [("HSTREAM_AMD_FRAME sequence=5 ", "@seek %d 1" % TWENTY[0])]
+    for index, place in enumerate(TWENTY[1:], 2):
+        steps += [(answered % (index - 1), None), (More(6), "@seek %d %d" % (place, index))]
+    steps += [(answered % len(TWENTY), None), (More(6), "q")]
     run = case.launch(case.line("FAKE", "-t=600"), steps)
     try:
         runs = case.held(run, steps=len(steps), timelines=len(TWENTY) + 1)
@@ -1041,7 +1166,9 @@ def seek_then_quit_case(context, name):
 def play_case(context, name):
     played = {"seek_discard": seek_discard_case, "seek_recording": seek_recording_case,
               "seek_clip": seek_clip_case, "seek_archive": seek_archive_case, "seek_stale": seek_stale_case,
-              "seek_paused": seek_paused_case, "seek_twenty": seek_twenty_case, "seek_camera": seek_camera_case,
+              "seek_paused": seek_paused_case, "seek_then_pause": seek_then_pause_case,
+              "seek_at_launch": seek_at_launch_case,
+              "seek_twenty": seek_twenty_case, "seek_camera": seek_camera_case,
               "seek_last_pair": seek_last_pair_case, "seek_end": seek_end_case,
               "start_at_end": start_at_end_case, "quit_at_launch": quit_at_launch_case,
               "seek_then_quit": seek_then_quit_case}

@@ -22,6 +22,7 @@
 #include <optional>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <tuple>
 #include <vector>
 
@@ -838,6 +839,38 @@ void TheSourcesMade(const fs::path& games, const Chapters& chapters) {
     set_uri_playlist_process_paused(FALSE);
   });
 
+  // A seek's new source is held until the application has published it (unit 29): a start arms no hold
+  // and nothing is pending; a seek's arming holds the source, which is pending until the application asks
+  // for the start positions. The element has one hold for two askers, the process's pause and the
+  // publication, and it stands while either asks: the application lets the two never meet (it refuses a
+  // pause while a seek is pending, and this side a seek while the process is paused), and if they did,
+  // neither would let the other's hold go.
+  Silent("the hold for a seek's publication", [&] {
+    Expect(arm_uri_playlist_initial_seeks(&bin, FALSE) && !InitialSeekPending(&bin), "a start arms nothing");
+    Expect(!VaStereoSourceElement::Held(element), "and holds nothing");
+    Expect(
+        arm_uri_playlist_initial_seeks(&bin, TRUE) && InitialSeekPending(&bin) && VaStereoSourceElement::Held(element),
+        "a seek's arming holds the source, and it is pending");
+    Expect(
+        seek_uri_playlist_initial_positions(&bin) && !InitialSeekPending(&bin) && !VaStereoSourceElement::Held(element),
+        "asked for its start positions, the source is let go, and nothing is pending");
+    Expect(uri_playlist_initial_seek_fallback_ns(&bin) == 0, "no fallback position");
+    // The pause first, then the publication: the resume leaves the publication's hold.
+    set_uri_playlist_process_paused(TRUE);
+    Expect(VaStereoSourceElement::Held(element) && !InitialSeekPending(&bin), "held for the process's pause");
+    Expect(arm_uri_playlist_initial_seeks(&bin, TRUE) && InitialSeekPending(&bin), "and for a publication");
+    set_uri_playlist_process_paused(FALSE);
+    Expect(
+        VaStereoSourceElement::Held(element) && InitialSeekPending(&bin),
+        "the resume does not let the publication's hold go");
+    // The publication first, then the pause: the start positions leave the pause's hold.
+    set_uri_playlist_process_paused(TRUE);
+    Expect(seek_uri_playlist_initial_positions(&bin) && !InitialSeekPending(&bin), "the start positions are asked for");
+    Expect(VaStereoSourceElement::Held(element), "and the pause's hold stands");
+    set_uri_playlist_process_paused(FALSE);
+    Expect(!VaStereoSourceElement::Held(element), "the source is let go when neither asks");
+  });
+
   // A source that never started is cancelled and stopped at once, and what the pipeline's teardown asks
   // changes nothing of it.
   Silent("stopping what never started", [&] {
@@ -999,6 +1032,292 @@ void TheSourcesMadeAgain(const fs::path& games, const Chapters& chapters) {
     Expect(idle >= 0 && idle < 5 * G_USEC_PER_SEC, "the time since the one phase ended: " + std::to_string(idle));
     release_uri_playlist_generation_state(&bin);
   });
+  application.stage_contexts[0].clear();
+}
+
+// The sources a seek replaces (unit 29). Steps 4 and 5 of the application's seek take the element out of
+// its pipeline and put a new one where it stood. The run goes on: the run's record keeps what came out.
+// What the application said of the bin's waits stays said for the new source, each of its four reasons:
+// its pipeline's pause and a stage's two phases are kept with the bin, with their depth, whether they were
+// said before the source went or while the bin had none; the process's pause reaches the new source
+// through its place in the run's pause, as it stands when the source is made.
+void TheSourcesASeekReplaces(const fs::path& games, const Chapters& chapters) {
+  using namespace hm::sources;
+  using hm::application::amd::RunPause;
+  namespace run = hm::application::amd::run;
+  Application application;
+  const auto preview = application.MakePreview();
+  const auto context = Context(games, "sought", chapters);
+  application.stage_contexts[0] = {context};
+  NvDsSourceConfig* configs = context->config.multi_source_config;
+  NvDsSrcParentBin& bin = context->pipeline.multi_src_bin;
+  const size_t parties = SourcesInThePause();
+  SilentButForTheMux(
+      "a source to seek in", [&] { Expect(create_multi_source_bin(2, configs, &bin), "the source is made"); });
+  if (!Element(&bin))
+    return;
+  GstElement* pipeline = gst_pipeline_new(nullptr);
+  Expect(gst_bin_add(GST_BIN(pipeline), Element(&bin)), "the pipeline takes the element");
+  Expect(SourcesInThePause() == parties + 1, "the source has its place in the pause");
+
+  // The clock the bin's source measures its waits on: each element is given the bin's.
+  const auto clock = [&]() -> GstClockTime {
+    const auto* settings = Element(&bin) ? VaStereoSourceElement::Settings(Element(&bin)) : nullptr;
+    Expect(settings && settings->wait_clock, "the bin's source is given the side's clock");
+    return settings && settings->wait_clock ? settings->wait_clock() : 0;
+  };
+  const auto runs = [&](const std::string& when) {
+    const GstClockTime before = clock();
+    g_usleep(20000);
+    Expect(clock() >= before + 15 * GST_MSECOND, "the new source's clock runs " + when);
+  };
+  const auto stands = [&](const std::string& when) {
+    const GstClockTime before = clock();
+    g_usleep(20000);
+    Expect(clock() == before, "the new source's clock stands " + when);
+  };
+  // The bin as the removal leaves it: nothing of a source.
+  const auto zeros = [&] {
+    return !Element(&bin) && !Mux(&bin) && Count(&bin) == 0 && !HasPlaylist(&bin) && !ExactPair(&bin) &&
+        !MuxIsLossless(&bin) && !InitialOffsetsConfigured(&bin) && bin.uri_playlist_frame_limit == 0;
+  };
+  // One replacement, as the seek's steps make it: the element goes, `between` is said while the bin has no
+  // source, and a new element takes the place.
+  // What the run's record said when an element went: its function names the element by a plain pointer.
+  struct Gone {
+    bool went = false, named = true;
+  };
+  const GWeakNotify went = [](gpointer data, GObject*) {
+    auto* gone = static_cast<Gone*>(data);
+    gone->went = true;
+    gone->named = hm::application::amd::run::NamesASource();
+  };
+  const auto replace = [&](const std::string& when, const std::function<void()>& between = {}) {
+    Gone gone;
+    GObject* earlier = G_OBJECT(Element(&bin));
+    g_object_weak_ref(earlier, went, &gone);
+    Silent("the removal " + when, [&] { Expect(SeekRemove(&bin, pipeline), "the source is taken out " + when); });
+    Expect(gone.went, "the element that went is let go " + when);
+    Expect(!gone.named, "the run's record named no source when its element went " + when);
+    if (!gone.went)
+      g_object_weak_unref(earlier, went, &gone);
+    Expect(zeros(), "the bin is zeros " + when);
+    Expect(SourcesInThePause() == parties, "the source that went has left the pause " + when);
+    if (between)
+      Silent("what is said while the bin has no source " + when, between);
+    SilentButForTheMux("the creation " + when, [&] {
+      Expect(SeekCreate(&bin, pipeline, 2, configs), "a new source is made " + when);
+    });
+    Expect(
+        Element(&bin) && VaStereoSourceElement::Is(Element(&bin)) &&
+            GST_OBJECT_PARENT(Element(&bin)) == GST_OBJECT(pipeline),
+        "the bin has a new element, in the pipeline " + when);
+    Expect(SourcesInThePause() == parties + 1, "the new source has its place in the pause " + when);
+    Expect(
+        !InitialSeekPending(&bin) && VaStereoSourceElement::Held(Element(&bin)) == RunPause::OfTheRun().Paused(),
+        "a new source is held for the process's pause and for nothing else " + when);
+  };
+
+  // The run goes on across a replacement: what came out stays in the last record's number, and the new
+  // source's pairs count from nought.
+  std::string records = Written(STDOUT_FILENO, [&] {
+    run::PictureOut(0);
+    run::PictureOut(40 * GST_MSECOND);
+  });
+  Expect(
+      records == "HSTREAM_AMD_FRAME sequence=0 time-ns=0\nHSTREAM_AMD_FRAME sequence=1 time-ns=40000000\n" &&
+          run::PicturesOut() == 2,
+      "two pictures of the first source came out: " + records);
+  Silent("a start", [&] { Expect(configure_uri_playlist_initial_offsets(&bin, 0, 0, 0, 3 * GST_SECOND), "a start"); });
+  Expect(run::Positioned().has_value(), "the run's record has the start");
+  replace("with nothing said");
+  Expect(
+      run::PicturesOut() == 0 && !run::Positioned(),
+      "the new source's pairs count from nought, from a start of its own");
+  runs("with nothing said");
+  records = Written(STDOUT_FILENO, [&] {
+    run::PictureOut(0);
+    run::EndOut();
+    run::SayComplete(true);
+  });
+  Expect(
+      records == "HSTREAM_AMD_FRAME sequence=0 time-ns=0\nHSTREAM_AMD_COMPLETE frames=3 track-observations=0\n",
+      "the last record is of both runs of pairs: " + records);
+
+  // The pipeline's pause, said before the source goes.
+  Silent("the pipeline's pause", [&] { set_uri_playlist_waits_paused(&bin, TRUE); });
+  const GstClockTime paused_at = clock();
+  replace("in a paused pipeline");
+  Expect(clock() == paused_at, "the clock stood through the replacement in a paused pipeline");
+  stands("while the pipeline is paused");
+  Silent("the pipeline's pause ends", [&] { set_uri_playlist_waits_paused(&bin, FALSE); });
+  runs("after the pipeline's pause");
+
+  // A calibration phase inside another.
+  Silent("two calibration phases", [&] {
+    update_uri_playlist_calibration_phase(&bin, TRUE);
+    update_uri_playlist_calibration_phase(&bin, TRUE);
+  });
+  replace("in a calibration phase");
+  Silent("the phases' ends", [&] {
+    Expect(uri_playlist_calibration_idle_time_us(&bin) == 0, "the phase is active for the new source");
+    stands("in a calibration phase");
+    update_uri_playlist_calibration_phase(&bin, FALSE);
+    Expect(uri_playlist_calibration_idle_time_us(&bin) == 0, "the outer phase is still active for the new source");
+    stands("in the outer calibration phase");
+    update_uri_playlist_calibration_phase(&bin, FALSE);
+    runs("after the calibration phases");
+  });
+  // The time since the last phase ended is the bin's too: the application reads it after a seek as before.
+  g_usleep(20000);
+  const gint64 idle = uri_playlist_calibration_idle_time_us(&bin);
+  replace("after a calibration phase");
+  Silent("the time since the last phase", [&] {
+    const gint64 after = uri_playlist_calibration_idle_time_us(&bin);
+    Expect(
+        idle >= 20000 && after >= idle && after < 5 * G_USEC_PER_SEC,
+        "the time since the last phase ended goes on across a replacement: " + std::to_string(idle) + " then " +
+            std::to_string(after));
+  });
+
+  // An operator's selection inside another.
+  Silent("two selections", [&] {
+    update_uri_playlist_operator_selection_phase(&bin, TRUE);
+    update_uri_playlist_operator_selection_phase(&bin, TRUE);
+  });
+  replace("in an operator's selection");
+  Silent("the selections' ends", [&] {
+    stands("in an operator's selection");
+    update_uri_playlist_operator_selection_phase(&bin, FALSE);
+    stands("in the outer selection");
+    update_uri_playlist_operator_selection_phase(&bin, FALSE);
+    runs("after the selections");
+  });
+
+  // What is said while the bin has no source is kept for the source that comes: a reason that begins there
+  // holds for it, and a reason that ends there is over.
+  replace("with reasons begun between", [&] {
+    set_uri_playlist_waits_paused(&bin, TRUE);
+    update_uri_playlist_calibration_phase(&bin, TRUE);
+    update_uri_playlist_operator_selection_phase(&bin, TRUE);
+  });
+  Silent("the ends of what began between", [&] {
+    Expect(uri_playlist_calibration_idle_time_us(&bin) == 0, "a phase begun between is active for the new source");
+    stands("for three reasons begun between");
+    set_uri_playlist_waits_paused(&bin, FALSE);
+    update_uri_playlist_calibration_phase(&bin, FALSE);
+    stands("for the selection begun between");
+    update_uri_playlist_operator_selection_phase(&bin, FALSE);
+    runs("after the reasons begun between");
+    set_uri_playlist_waits_paused(&bin, TRUE);
+    update_uri_playlist_calibration_phase(&bin, TRUE);
+    update_uri_playlist_operator_selection_phase(&bin, TRUE);
+  });
+  replace("with reasons ended between", [&] {
+    set_uri_playlist_waits_paused(&bin, FALSE);
+    update_uri_playlist_calibration_phase(&bin, FALSE);
+    update_uri_playlist_operator_selection_phase(&bin, FALSE);
+  });
+  runs("after reasons that ended between");
+
+  // The process's pause. It stands when the source goes and when the next comes: the new source is held
+  // from its start and its clock stands until the resume.
+  Silent("the process's pause", [&] { set_uri_playlist_process_paused(TRUE); });
+  Expect(VaStereoSourceElement::Held(Element(&bin)), "the source is held for the process's pause");
+  replace("while the process is paused");
+  Expect(VaStereoSourceElement::Held(Element(&bin)), "a source made while the process is paused is held");
+  stands("while the process is paused");
+  Silent("the resume", [&] { set_uri_playlist_process_paused(FALSE); });
+  Expect(!VaStereoSourceElement::Held(Element(&bin)), "the resume lets the new source go");
+  runs("after the process's pause");
+  // It ends while the bin has no source: nothing of it is left for the source that comes.
+  Silent("the process's pause again", [&] { set_uri_playlist_process_paused(TRUE); });
+  replace("with the process's pause ended between", [&] { set_uri_playlist_process_paused(FALSE); });
+  Expect(!VaStereoSourceElement::Held(Element(&bin)), "a source made after the resume is not held");
+  runs("after a process's pause that ended between");
+  // It begins while the bin has no source.
+  replace("with the process's pause begun between", [&] { set_uri_playlist_process_paused(TRUE); });
+  Expect(VaStereoSourceElement::Held(Element(&bin)), "a source made after the pause began is held");
+  stands("in a process's pause that began between");
+  Silent("the resume of a pause begun between", [&] { set_uri_playlist_process_paused(FALSE); });
+  Expect(!VaStereoSourceElement::Held(Element(&bin)), "and is let go at the resume");
+  runs("after a process's pause that began between");
+  // The process's pause beside the pipeline's: the resume ends the one and leaves the other.
+  Silent("both pauses", [&] {
+    set_uri_playlist_waits_paused(&bin, TRUE);
+    set_uri_playlist_process_paused(TRUE);
+  });
+  replace("in both pauses");
+  Silent("the process's resume in a paused pipeline", [&] { set_uri_playlist_process_paused(FALSE); });
+  stands("in the pipeline's pause after the process's resume");
+  Silent("the pipeline's resume", [&] { set_uri_playlist_waits_paused(&bin, FALSE); });
+  runs("after both pauses");
+
+  // The hold's two askers speak from two threads at once, which no run does: the element is held whenever
+  // one of them has asked, and is let go when neither asks any more, in whatever order their words come.
+  {
+    GstElement* held = Element(&bin);
+    std::atomic<int> let_go{0};
+    std::thread pauses([&] {
+      for (int turn = 0; turn < 2000; ++turn) {
+        set_uri_playlist_process_paused(TRUE);
+        let_go += !VaStereoSourceElement::Held(held);
+        set_uri_playlist_process_paused(FALSE);
+      }
+    });
+    for (int turn = 0; turn < 2000; ++turn) {
+      arm_uri_playlist_initial_seeks(&bin, TRUE);
+      let_go += !VaStereoSourceElement::Held(held);
+      seek_uri_playlist_initial_positions(&bin);
+    }
+    pauses.join();
+    Expect(
+        let_go == 0,
+        "the source is held while one of its two askers asks: " + std::to_string(let_go.load()) + " times it was not");
+    Expect(!VaStereoSourceElement::Held(held), "and is let go when neither asks any more");
+    runs("after the two askers");
+  }
+
+  // A hold for a publication is the hold of the source it was armed for: it goes with that source.
+  Silent("a publication's hold", [&] {
+    Expect(arm_uri_playlist_initial_seeks(&bin, TRUE) && InitialSeekPending(&bin), "a seek's arming is pending");
+  });
+  replace("while a publication is pending");
+  runs("after a replacement while a publication was pending");
+
+  // A source that is made again without a seek begins with nothing said: a pipeline's first source.
+  Silent("a phase before a source made again", [&] { update_uri_playlist_calibration_phase(&bin, TRUE); });
+  gst_bin_remove(GST_BIN(pipeline), Element(&bin));
+  SilentButForTheMux("a source made again without a seek", [&] {
+    Expect(create_multi_source_bin(2, configs, &bin), "the source is made again");
+  });
+  Silent("what a source made again keeps", [&] {
+    Expect(uri_playlist_calibration_idle_time_us(&bin) == G_MAXINT64, "a source made again keeps no phase");
+  });
+  runs("for a source made again without a seek");
+  Expect(run::PicturesOut() == 0, "and its run begins again");
+
+  // A seek's source that cannot be made: the bin stays zeros, what was said of it is kept until the
+  // pipeline's release, and the release forgets it.
+  Expect(gst_bin_add(GST_BIN(pipeline), Element(&bin)), "the pipeline takes the element made again");
+  Silent("a phase before a seek that fails", [&] { update_uri_playlist_calibration_phase(&bin, TRUE); });
+  Silent("the removal before a creation that fails", [&] {
+    Expect(SeekRemove(&bin, pipeline), "the source is taken out");
+  });
+  configs[1].live_source = TRUE;
+  const std::string refused = Says("a seek's source that cannot be made", [&] {
+    Expect(!SeekCreate(&bin, pipeline, 2, configs), "no source is made");
+  });
+  configs[1].live_source = FALSE;
+  Expect(refused == Refusal("create_multi_source_bin", "a live source"), "the making's own refusal: " + refused);
+  Silent("after a creation that failed", [&] {
+    Expect(zeros(), "the bin is still zeros");
+    Expect(uri_playlist_calibration_idle_time_us(&bin) == 0, "what was said of the bin is kept");
+    Expect(SourcesInThePause() == parties, "no source has a place in the pause");
+    release_uri_playlist_generation_state(&bin);
+    Expect(uri_playlist_calibration_idle_time_us(&bin) == G_MAXINT64, "the release forgets it");
+  });
+  gst_object_unref(pipeline);
   application.stage_contexts[0].clear();
 }
 
@@ -1267,15 +1586,31 @@ void TheSinks() {
     if (own)
       gst_object_unref(own);
   });
-  // The audio's branches for such an instance are made of nothing.
+  // The audio's branches for such an instance are made of nothing, where the sound is the sources' own.
   NvDsHmAudioBin audio{};
   NvDsHmAudioConfig audio_config{};
+  audio_config.src = SRC_SOURCE_BIN;
   NvDsSrcParentBin sources{};
   Silent("the audio of an instance whose sinks take no sound", [&] {
     Expect(create_hmaudio_bin(nullptr, &audio_config, &audio, &sources, sinks.data(), &bin), "made of nothing");
   });
   const NvDsHmAudioBin no_audio{};
   Expect(std::memcmp(&audio, &no_audio, sizeof audio) == 0, "the audio's bin is as it was");
+  // A sound that is not the sources' own is refused by name for this instance too, though it would take
+  // none: with such a sound the application makes its whole pipeline again at a seek (unit 29).
+  for (const guint other : {guint(SRC_DEFAULT), guint(SRC_FILE), guint(3)}) {
+    NvDsHmAudioConfig elsewhere = audio_config;
+    elsewhere.src = other;
+    said = Says("the audio of a sound that is not the sources' own", [&] {
+      Expect(!create_hmaudio_bin(nullptr, &elsewhere, &audio, &sources, sinks.data(), &bin), "refused");
+    });
+    const std::string what =
+        "sound from anything but a camera's own recorded track (src " + std::to_string(other) + ", not 2)";
+    Expect(
+        said == Refusal("create_hmaudio_bin", what.c_str()),
+        "a sound from source kind " + std::to_string(other) + ": " + said);
+    Expect(std::memcmp(&audio, &no_audio, sizeof audio) == 0, "the audio's bin is as it was after the refusal");
+  }
   said = Says("the audio of an instance with no sinks", [&] {
     Expect(!create_hmaudio_bin(nullptr, &audio_config, &audio, &sources, sinks.data(), &none), "refused");
   });
@@ -2882,6 +3217,7 @@ int main(int argc, char** argv) {
   WhatTheBuilderRefuses(games, chapters);
   TheSourcesMade(games, chapters);
   TheSourcesMadeAgain(games, chapters);
+  TheSourcesASeekReplaces(games, chapters);
   WhatTheElementIsMadeFrom(games, root, chapters);
   TheSinks();
   TheWindowsOfARenderSink(games, chapters);

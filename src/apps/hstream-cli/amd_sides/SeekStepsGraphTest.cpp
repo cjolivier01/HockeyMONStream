@@ -25,9 +25,11 @@
 // made, one after another, to the last pair, behind which the stream ends, to the recording's end and
 // behind its last pair, where the new element has nothing to play and says so, and past the end, which is
 // the new element's error too; that a sought source plays on to the recording's end and ends the stream
-// there; that a new source which is finished while it is held, before its first pair, hands that pair on
-// and ends the stream behind it; that the pipeline's bus is told that the start can be asked for; and
-// that every surface is back when the graphs are gone.
+// there; that a new source which is held before it starts, as the sources' side holds it until the
+// application has published the replacement, makes its reader and hands no pair on until it is let go, and
+// then begins with the first pair at or after the place; that a new source which is finished while it is
+// held, before its first pair, hands that pair on and ends the stream behind it; that the pipeline's bus is
+// told that the start can be asked for; and that every surface is back when the graphs are gone.
 // docs/gpu-backend-one-application-plan.md, unit 29.
 #include <gst/gst.h>
 #include <gstnvdsmeta.h>
@@ -659,6 +661,60 @@ void TestToTheEnd(const Files& files) {
   }
 }
 
+// The hold for the publication: a new source that is held before it starts makes its reader and takes its
+// place, and hands the graph no pair, for as long as it is held; the flush is over for what the sources
+// feed, and the bus is told that the start can be asked for. Let go, its first pair is the first pair at or
+// after the place asked for, from time, sequence and count zero: the pair the application answers a seek
+// with, whenever it lets the source go. A graph that goes down with its source still held goes down.
+void TestHeldForThePublication(const Files& files) {
+  {
+    Graph graph(files);
+    Expect(graph.Start(0), "the graph plays");
+    Expect(graph.Until([&] { return graph.Count(Arrival::kPair) >= 2; }), "pairs of the start arrive");
+    const Sought sought = graph.Seek(9 * kFrame, /*held=*/true);
+    Expect(sought.failed.empty(), "the seek with its new source held failed at " + sought.failed);
+    Expect(
+        graph.Until([&] { return graph.StartCanBeAskedFor(); }, 5s),
+        "the bus is told that a held source's start can be asked for");
+    Expect(
+        graph.Until([&] { return OpenChapters(files) > 0; }, 5s),
+        "a held source makes its reader: its chapters are open");
+    std::this_thread::sleep_for(400ms);
+    const auto held = graph.SinceTheFlush();
+    Expect(
+        graph.Count(Arrival::kPair) == 0 && graph.Count(Arrival::kEnd) == 0 &&
+            VaStereoSourceElement::Pairs(graph.sources->bin) == 0,
+        "a held source hands no pair on, and ends nothing: " + Describe(held));
+    Expect(
+        held.size() >= 2 && held[0].kind == Arrival::kFlushStart && held[1].kind == Arrival::kFlushStop &&
+            held[1].number == sought.number,
+        "the flush is over for what the sources feed while the source is held: " + Describe(held));
+    Expect(graph.outputs.UnderWay(), "the seek is under way for the run's outputs while the source is held");
+    Expect(graph.said.error.empty(), "a held source says no error: " + graph.said.error);
+    graph.LetGo();
+    Expect(!graph.outputs.UnderWay(), "and is over for them once the source is let go");
+    ExpectTheNewPlace(graph, sought, 9, "held for the publication, then let go", true);
+    Expect(graph.Ends(), "the stream ends at the recording's end");
+    ExpectTheNewPlace(graph, sought, 9, "held for the publication, to the end", true, kPairs - 9);
+  }
+  // Held, and never let go: the graph goes down all the same, and at once.
+  const auto began = std::chrono::steady_clock::now();
+  {
+    Graph graph(files);
+    Expect(graph.Start(0), "the graph plays");
+    Expect(graph.Until([&] { return graph.Count(Arrival::kPair) >= 2; }), "pairs of the start arrive");
+    const Sought sought = graph.Seek(4 * kFrame, /*held=*/true);
+    Expect(sought.failed.empty(), "the second seek with its new source held failed at " + sought.failed);
+    Expect(
+        graph.Until([&] { return OpenChapters(files) > 0; }, 5s), "the held source has made its reader before it goes");
+    Expect(graph.Count(Arrival::kPair) == 0, "and has handed no pair on");
+  }
+  const auto took =
+      std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - began).count();
+  Expect(took < 15000, "a graph whose source is still held goes down: " + std::to_string(took) + " ms in all");
+  Expect(OpenChapters(files) == 0, "and leaves no chapter open");
+}
+
 // A stop behind a seek: the new source is finished while it is held for the publication, before it has
 // handed a pair on. A stream has a pair before its end: the source hands the new place's first pair on,
 // held as it is, and ends the stream behind it.
@@ -708,6 +764,7 @@ int Run(const Files& files) {
   TestOneAfterAnother(files);
   TestToTheLastPair(files);
   TestToTheEnd(files);
+  TestHeldForThePublication(files);
   TestFinishedWhileHeld(files);
   TestPastTheEnd(files);
   Expect(hm_dsbase_live_surfaces() == live, "every surface of the graphs is back");

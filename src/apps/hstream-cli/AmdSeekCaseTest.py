@@ -130,21 +130,23 @@ def main():
             accepted(case, False, "the launcher's role")
         for case in module.cases_of(True):
             accepted(case, True, "the one application's role")
-        expect(len(module.cases_of(False)) == 13 and len(module.cases_of(True)) == 11, "thirteen cases, and eleven")
+        expect(len(module.cases_of(False)) == 15 and len(module.cases_of(True)) == 13, "fifteen cases, and thirteen")
         # Beside the one application the recording's length is the launcher's to say: with one named, the
         # case asks it, and plays the same.
         accepted("start_at_end", True, "the one application with a launcher beside it", launcher=True)
-        # An application that reads its input before its first pair refuses a seek there, as a pipeline that
-        # does not play yet does: no case of its role sends one with the launch.
+        # The application reads its input once its pipeline plays, before its first pair or behind it:
+        # the one case that sends a seek with the launch takes both orders.
         accepted("seek_recording", True, "an application that reads its input from the start", plays_first=0)
+        accepted("seek_at_launch", True, "an application that reads its input before its first pair", plays_first=0)
+        accepted("seek_at_launch", True, "an application that reads its input behind its fifth pair", plays_first=5)
 
         stopped = "the run stopped answering at step"
         for fault, case, application, named in (
                 # The runs of pairs.
                 ("old_frame_after_seek", "seek_discard", False, ("a pair off its place",)),
                 ("old_frame_after_seek", "seek_twenty", True, ("a pair off its place",)),
-                ("count_goes_on", "seek_discard", False, (stopped,)),
-                ("count_goes_on", "seek_stale", True, (stopped,)),
+                ("count_goes_on", "seek_discard", False, ("the runs of pairs",)),
+                ("count_goes_on", "seek_stale", True, ("the runs of pairs",)),
                 ("lands_early", "seek_discard", False, ("the start",)),
                 ("lands_early", "seek_discard", True, ("the pair after the first seek",)),
                 ("lands_early", "seek_twenty", False, ("the pair after seek 1",)),
@@ -152,8 +154,8 @@ def main():
                 ("gap", "seek_stale", False, ("the pairs do not count from nought",)),
                 ("first_late", "seek_paused", True, ("the first pair",)),
                 # The answers.
-                ("no_answer", "seek_discard", False, ("the answers",)),
-                ("no_answer", "seek_twenty", True, ("the answers",)),
+                ("no_answer", "seek_discard", False, (stopped,)),
+                ("no_answer", "seek_twenty", True, (stopped,)),
                 ("two_answers", "seek_discard", True, ("the answers",)),
                 ("two_answers", "seek_twenty", False, ("the answers",)),
                 ("position_off", "seek_discard", False, ("the start",)),
@@ -176,6 +178,24 @@ def main():
                 ("refused_moves", "seek_archive", False, ("the runs of pairs",)),
                 ("paused_seek_taken", "seek_paused", False, (stopped,)),
                 ("paused_seek_taken", "seek_paused", True, (stopped,)),
+                ("paused_no_reason", "seek_paused", True, ("why a seek is refused while the process is paused",)),
+                ("paused_reason_twice", "seek_paused", True, ("why a seek is refused while the process is paused",)),
+                ("paused_reason_said", "seek_paused", False, ("why a seek is refused while the process is paused",)),
+                # A seek that is in the input at the launch.
+                ("at_launch_late", "seek_at_launch", False, ("the run was not moved before its first pair",)),
+                ("no_answer", "seek_at_launch", False, ("the answers under generation 1",)),
+                ("lands_early", "seek_at_launch", False, ("the pair after the seek",)),
+                ("lands_early", "seek_at_launch", True, ("the pair after the seek",)),
+                ("position_off", "seek_at_launch", True, ("the place the answer names",)),
+                ("position_off", "seek_at_launch", False, ("the place the answer names",)),
+                ("phases_missing", "seek_at_launch", True, ("the seeks' own records",)),
+                # A pause sent behind a seek.
+                ("pause_behind_taken", "seek_then_pause", True, (stopped,)),
+                ("pause_behind_refused", "seek_then_pause", False, (stopped,)),
+                ("no_answer", "seek_then_pause", True, (stopped,)),
+                ("lands_early", "seek_then_pause", False, ("the pair after the seek",)),
+                ("lands_early", "seek_then_pause", True, ("the pair after the seek",)),
+                ("phases_missing", "seek_then_pause", True, ("the seeks' own records",)),
                 ("recording_short", "seek_recording", False, ("the recording",)),
                 ("recording_incomplete", "seek_recording", True, ("the recording",)),
                 ("recording_short", "seek_camera", True, ("the recording",)),
@@ -241,6 +261,8 @@ def main():
                 ("phases_missing", "seek_then_quit", True, (stopped,)),
                 ("claim_left", "seek_then_quit", True, ("claimed",))):
             refused(fault, case, application, *named)
+        # A jump that is read before the first pair and carried out all the same.
+        refused("jump_at_launch_taken", "seek_at_launch", True, "a jump before the first pair", plays_first=0)
         # A start with no pair that neither plays nor ends, as a source did that queued an end which never
         # left it: the case gives it its patience, here three seconds, and refuses it.
         refused("start_stands_still", "start_at_end", True, "no end", patience=3)

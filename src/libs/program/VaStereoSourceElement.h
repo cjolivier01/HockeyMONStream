@@ -143,6 +143,9 @@ class VaStereoSourceElement {
   // is finished goes on to wait for its last pairs. A source held before it starts stands from its start.
   // True at once for an element that is no stereo source.
   static bool Hold(GstElement* element, bool held, GstClockTime wait);
+  // Whether the owner holds the source now: the last word Hold() was given. For an owner that has more
+  // than one reason to hold, and for its test.
+  static bool Held(GstElement* element);
 
   // The first pair. It is known from the moment the source has looked at it, which is before it hands
   // it to the chain: no picture leaves the source before this answers. That moment is on the source's

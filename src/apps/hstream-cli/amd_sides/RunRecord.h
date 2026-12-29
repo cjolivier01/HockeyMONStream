@@ -24,7 +24,7 @@
 //
 // It also holds what a sink's side needs of the sources and has no other way to: the run's first pair, with
 // each camera's video as it is decoded, where the cameras begin, and the cameras' recordings.
-// docs/gpu-backend-one-application-plan.md, units 24 and 26.
+// docs/gpu-backend-one-application-plan.md, units 24, 26 and 29.
 namespace hm::application::amd::run {
 
 // The run's first pair: its time in the synchronized recording, and each camera's video as the decoder
@@ -57,6 +57,23 @@ struct Recordings {
 // and nothing before. The sources' side begins a run for each source it makes, before anything flows.
 void Begin(std::function<std::optional<FirstPair>()> first_pair);
 
+// A seek put a new source where the old one stood (SeekSteps.h): a new run of pairs. The frame records
+// count from nought again, and PicturesOut() with them: it is what the new source keeps its cameras open
+// for. The first pair is the new source's to say, through `first_pair` as Begin()'s, and so is where the
+// cameras begin. What came out before stays in the last record's number, and so do the tracks: the last
+// record is of every run of pairs. Said by the sources' side when it makes a seek's source, before anything
+// of it flows.
+void Sought(std::function<std::optional<FirstPair>()> first_pair);
+
+// Lets the source's function go without a word: the source it names is about to go, and the run goes on.
+// What the function answered already stays until the next source is made. Said by the sources' side
+// before it lets a source go at a seek.
+void ForgetSource();
+// Whether the record has a source's function to ask: from a Begin() or a Sought() that gave one until the
+// last record is asked for or the source is forgotten. The function names its source by a plain pointer,
+// so the record has to name none when that source goes: this is for the test that holds it.
+bool NamesASource();
+
 // The run's first pair, or nothing where the source has not looked at one yet. From a pad's first buffer
 // on it always answers: a picture has come, so its pair is known. It does not answer while a sink changes
 // its own state to PAUSED: a pipeline starts its sinks before its sources. Any thread.
@@ -75,7 +92,8 @@ std::optional<Recordings> Recording();
 // A picture reached the sinks, with this timestamp on its buffer: says its record, then counts it.
 // One sink says this; called on that sink's streaming thread.
 void PictureOut(GstClockTime timestamp);
-// How many pictures have come out. Any thread.
+// How many pictures have come out since the run began, or since the last seek's source was made. Any
+// thread.
 uint64_t PicturesOut();
 // The objects a tracker put on a picture, for the last record's second number. Any thread.
 void TrackObservations(uint64_t more);

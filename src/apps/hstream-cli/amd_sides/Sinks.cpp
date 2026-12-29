@@ -20,9 +20,14 @@
 // preview plays the recorded track the instance's audio names, on the device that block names
 // (MonitorSound.h), and the application's mute reaches it by the address of the instance's audio record.
 //
+// A seek runs under the sink that discards (unit 29), and not while the process's pause stands. An
+// instance's sound is its sources' own, whatever its sinks: with any other sound the application would
+// make its whole pipeline again at a seek, which no AMD side answers for, so the audio's builder refuses
+// such a sound for the instance that discards too.
+//
 // Every other sink, the rink map on an archive, a sink bin behind a demux and a browser's transports are
 // refused by name. The mask's bin is made (unit 25).
-// docs/gpu-backend-one-application-plan.md, units 22, 24, 25, 26 and 28.
+// docs/gpu-backend-one-application-plan.md, units 22, 24, 25, 26, 28 and 29.
 #include "hstream/src/apps/apps-common/deepstream_sinks.h"
 
 #include <atomic>
@@ -34,6 +39,7 @@
 #include "hstream/src/apps/apps-common/deepstream_dsfieldmask.h"
 #include "hstream/src/gst-plugins/gst-rink-map/RinkMapOverlay.h"
 #include "hstream/src/libs/gpu/vaapi/VaOutputPool.h"
+#include "hstream/src/libs/program/SinkSchema.h"
 #include "src/apps/hstream-cli/amd_sides/ArchiveLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/EncoderLimits.h"
 #include "src/apps/hstream-cli/amd_sides/FakeSinks.h"
@@ -42,6 +48,7 @@
 #include "src/apps/hstream-cli/amd_sides/ProgramBins.h"
 #include "src/apps/hstream-cli/amd_sides/Refusal.h"
 #include "src/apps/hstream-cli/amd_sides/ResolvedDocument.h"
+#include "src/apps/hstream-cli/amd_sides/RunPause.h"
 #include "src/apps/hstream-cli/amd_sides/RunRecord.h"
 #include "src/apps/hstream-cli/deepstream_app.h"
 
@@ -176,9 +183,20 @@ GstElement* sink_bin_tee(const NvDsSinkBin* bin) {
   return bin->tee;
 }
 
-gboolean sink_type_admits_seek(NvDsSinkType, gboolean) {
-  SayUnsupported("sink_type_admits_seek", "asking which sinks a seek may run under");
-  return FALSE;
+gboolean sink_type_admits_seek(NvDsSinkType type, gboolean private_browser) {
+  // A seek runs under the sink that discards, as in the AMD launcher: NVIDIA's side admits no such sink,
+  // which is a difference the two backends keep. No browser's session is played on AMD.
+  if (private_browser || static_cast<int>(type) != hm::sink_schema::kFake)
+    return FALSE;
+  // While the process's pause stands the cameras are held, and a seek's new source would be held with
+  // them until its seek ran out. This question is the one place a seek can be turned down, and its answer
+  // has one word for every reason: why is said here, once a seek, because the application asks no further
+  // sink once one has answered no.
+  if (hm::application::amd::RunPause::OfTheRun().Paused()) {
+    std::fputs("A seek is not taken while the process is paused: the cameras are held until it goes on\n", stderr);
+    return FALSE;
+  }
+  return TRUE;
 }
 
 gboolean start_webrtc_signaling_for_sink(GstElement*, const NvDsSinkEncoderConfig*) {
@@ -229,6 +247,17 @@ gboolean create_hmaudio_bin(
       monitor = std::move(*sound);
     }
     return Built("create_hmaudio_bin", "the archives' sound", RouteLaunchAudio(*config, sinks, monitor));
+  }
+  // A sound that is not the sources' own is refused for every instance: above by the launch's route
+  // (AudioRoute.h), and here for every other instance, the one that discards among them. The application
+  // replaces its sources at a seek only where every sound is the sources' own; with any other it makes its
+  // whole pipeline again, which no AMD side answers for. So no launch that could ask for that seek is built.
+  if (config && config->src != SRC_SOURCE_BIN) {
+    SayUnsupported(
+        "create_hmaudio_bin",
+        ("sound from anything but a camera's own recorded track (src " + std::to_string(config->src) + ", not 2)")
+            .c_str());
+    return FALSE;
   }
   // The audio's branches end in the instance's sinks. Where every sink that was made discards its
   // pictures, none takes sound, and the branches are made of nothing.

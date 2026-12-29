@@ -447,6 +447,14 @@ bool VaStereoSourceElement::Hold(GstElement* element, bool held, GstClockTime wa
   });
 }
 
+bool VaStereoSourceElement::Held(GstElement* element) {
+  auto* source = element ? Of(element) : nullptr;
+  if (!source)
+    return false;
+  std::lock_guard lock(source->mutex);
+  return source->held;
+}
+
 std::optional<VaStereoFirstPair> VaStereoSourceElement::FirstPair(GstElement* element) {
   auto* source = element ? Of(element) : nullptr;
   if (!source)

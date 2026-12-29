@@ -3227,14 +3227,34 @@ cc_test(
 
 # The seek cases of the lifecycle list (AmdSeekCases.py), by the AMD launcher asked for the shared graph:
 # three seeks under a time limit, a seek in a run that records and in one that writes an archive, a clip, a
-# generation that is not new, the process's pause, twenty seeks in one run, the camera a recording gives, the
-# recording's last pair and its end. Every case plays a private copy of the game.
+# generation that is not new, the process's pause before a seek and behind one, a seek that is in the input
+# at the launch, twenty seeks in one run, the camera a recording gives, the recording's last pair and its
+# end, a start where the recording has no pair, and a stop before the first pair and behind a seek. Every
+# case plays a private copy of the game.
 py_test(
     name = "amd_seek_lifecycle_test",
     srcs = ["AmdProgramLifecycleTest.py", "AmdSeekCases.py"],
     main = "AmdSeekCases.py",
     args = ["$(location :hstream-cli)"],
     data = [":hstream-cli"],
+    env_inherit = ["HOME", "HM_CONFIG_ROOT", "HM_GAME_DIR", "LD_LIBRARY_PATH", "GST_PLUGIN_PATH_1_0",
+        "HSTREAM_AMD_TEST_GAME_ID", "HSTREAM_AMD_TEST_START_SECONDS", "HSTREAM_AMD_TEST_MODEL_CACHE",
+        "HSTREAM_AMD_TEST_LOGS", "MIOPEN_CUSTOM_CACHE_DIR"],
+    tags = ["manual", "local", "gpu", "amd-only"],
+    timeout = "long",
+    target_compatible_with = AMD_ONLY,
+)
+
+# The same cases by the one application (`hstream-cli-one`), in its own role: what both programs are held to
+# alike, and for each answer that is the launcher's own, what the application says in its place (the cases'
+# table). The launcher beside it says how long the recording is, for the case that starts at its end, and
+# its rule brings the configuration's files a launch under a test reads.
+py_test(
+    name = "amd_seek_one_test",
+    srcs = ["AmdProgramLifecycleTest.py", "AmdSeekCases.py"],
+    main = "AmdSeekCases.py",
+    args = ["$(location :hstream-cli-one)", "--one", "--launcher=$(location :hstream-cli)"],
+    data = [":hstream-cli", ":hstream-cli-one"],
     env_inherit = ["HOME", "HM_CONFIG_ROOT", "HM_GAME_DIR", "LD_LIBRARY_PATH", "GST_PLUGIN_PATH_1_0",
         "HSTREAM_AMD_TEST_GAME_ID", "HSTREAM_AMD_TEST_START_SECONDS", "HSTREAM_AMD_TEST_MODEL_CACHE",
         "HSTREAM_AMD_TEST_LOGS", "MIOPEN_CUSTOM_CACHE_DIR"],

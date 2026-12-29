@@ -1,5 +1,5 @@
 // The run's record of the AMD sides (RunRecord.h).
-// docs/gpu-backend-one-application-plan.md, unit 24.
+// docs/gpu-backend-one-application-plan.md, units 24 and 29.
 #include "src/apps/hstream-cli/amd_sides/RunRecord.h"
 
 #include <atomic>
@@ -16,6 +16,8 @@ std::optional<FirstPair> first;
 std::optional<Positions> positions;
 std::optional<Recordings> recordings;
 std::atomic<uint64_t> pictures{0};
+// The pictures of the runs of pairs before the last seek.
+std::atomic<uint64_t> earlier{0};
 std::atomic<uint64_t> observations{0};
 std::atomic<bool> ended{false};
 } // namespace
@@ -27,8 +29,27 @@ void Begin(std::function<std::optional<FirstPair>()> asked) {
   positions.reset();
   recordings.reset();
   pictures.store(0);
+  earlier.store(0);
   observations.store(0);
   ended.store(false);
+}
+
+void Sought(std::function<std::optional<FirstPair>()> asked) {
+  std::lock_guard lock(mutex);
+  first_pair = std::move(asked);
+  first.reset();
+  positions.reset();
+  earlier.fetch_add(pictures.exchange(0));
+}
+
+void ForgetSource() {
+  std::lock_guard lock(mutex);
+  first_pair = nullptr;
+}
+
+bool NamesASource() {
+  std::lock_guard lock(mutex);
+  return static_cast<bool>(first_pair);
 }
 
 std::optional<FirstPair> First() {
@@ -86,7 +107,7 @@ void SayComplete(bool ended_well) {
   if (ended.exchange(false) && ended_well)
     g_print(
         "HSTREAM_AMD_COMPLETE frames=%" G_GUINT64_FORMAT " track-observations=%" G_GUINT64_FORMAT "\n",
-        pictures.load(),
+        earlier.load() + pictures.load(),
         observations.load());
   std::lock_guard lock(mutex);
   first_pair = nullptr;
