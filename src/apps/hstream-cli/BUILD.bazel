@@ -1354,9 +1354,10 @@ cc_test(
     deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS,
 )
 
-# The rink map, rink framing and the detector's interval in the one application for AMD
+# The rink map on an archive, rink framing and the launcher's bitrate key in the one application for AMD
 # (docs/gpu-backend-one-application-plan.md, unit 31b). Their sources are sides like the others, taken by the
-# glob of HSTREAM_AMD_SIDES_SRCS; each has a test of its own here.
+# glob of HSTREAM_AMD_SIDES_SRCS; each has a test of its own here. The unit's fourth, the detector's interval
+# (amd_sides/DetectorInterval.h), is held by amd_resolved_document_test.
 #
 # The game's rink map on an archive (amd_sides/ArchiveRinkMap.h), on stand-ins: the settings, the load's two
 # outcomes and the record of a map that cannot be loaded, in the words the two sources that say it have,
