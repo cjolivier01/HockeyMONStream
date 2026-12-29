@@ -604,6 +604,7 @@ HSTREAM_AMD_SIDES_SRCS = glob(
     "amd_sides/ProgramBins.h",
     "amd_sides/ProgramLaunch.h",
     "amd_sides/ProgramSize.h",
+    "amd_sides/LauncherStitcher.h",
     "amd_sides/ArchiveSettings.h",
     "amd_sides/AudioRoute.h",
     "amd_sides/EncoderLimits.h",
@@ -957,6 +958,27 @@ cc_test(
     size = "small",
     srcs = ["amd_sides/ProgramSizeTest.cpp"] + HSTREAM_AMD_SIDES_TEST_SRCS,
     copts = HSTREAM_CLI_COPTS,
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS,
+)
+
+# The stitcher's output buffers and workspace as the AMD launcher has them: the launcher's answer read
+# from a launch's layers over the shipped baseline and structural file, the answer kept, and what model
+# preparation's step writes into the stitcher's section and says. No GPU.
+cc_test(
+    name = "amd_launcher_stitcher_test",
+    size = "small",
+    srcs = ["amd_sides/LauncherStitcherTest.cpp"] + HSTREAM_AMD_SIDES_TEST_SRCS,
+    args = [
+        "$(location //configs:baseline.yaml)",
+        "$(location //configs:ds_hockey_app_config.yaml)",
+    ],
+    copts = HSTREAM_CLI_COPTS,
+    data = [
+        "//configs:baseline.yaml",
+        "//configs:ds_hockey_app_config.yaml",
+    ],
     tags = ["amd-only"],
     target_compatible_with = AMD_ONLY,
     deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS,

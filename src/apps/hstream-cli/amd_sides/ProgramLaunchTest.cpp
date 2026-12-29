@@ -49,6 +49,7 @@
 #include "hstream/src/libs/stitching/CanvasConstraintCheck.h"
 #include "hstream/src/libs/stitching/ConfigureStitchingCore.h"
 #include "hstream/src/libs/stitching/GameConfig.h"
+#include "src/apps/hstream-cli/amd_sides/LauncherStitcher.h"
 #include "src/apps/hstream-cli/amd_sides/ProgramLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/ProgramSize.h"
 
@@ -148,6 +149,8 @@ std::optional<std::string> Compared(
     const std::string& what) {
   const std::string before = Listing(watched, most);
   const auto mine = amd::ResolveProgramLaunch(Launch(game, options, overlay));
+  // What that reading kept for model preparation: what the AMD launcher gives its stitcher (unit 25b).
+  const auto stitcher = amd::KeptLauncherStitcher();
   std::optional<std::string> refused;
   if (mine.ok())
     refused = amd::ProgramLaunchNotPlayed(*mine);
@@ -169,6 +172,25 @@ std::optional<std::string> Compared(
         what + ": what the loader refuses, the start-up refuses in its words: " + Said(refused) + " | " +
             loaders.status().ToString());
     return refused;
+  }
+  // The stitcher's output buffers and its workspace as the launcher's own loader has them: the count its
+  // graph reads where it makes its stitcher (program/StreamingProgram.cpp) and the setting it resolves.
+  {
+    std::optional<unsigned> buffers;
+    try {
+      const YAML::Node& values = loaders->configuration.values;
+      buffers = values["pipeline"]["hmstitcher"]["num-output-buffers"].as<unsigned>();
+    } catch (const std::exception&) {
+    }
+    Expect(
+        buffers ? stitcher && stitcher->output_buffers == *buffers &&
+                stitcher->compact_workspace == loaders->amd.compact_stitch_workspace
+                : !stitcher,
+        what + ": the reading keeps what the launcher gives its stitcher: " +
+            (stitcher ? std::to_string(stitcher->output_buffers) + (stitcher->compact_workspace ? " compact" : " plain")
+                      : std::string("nothing")) +
+            " against " + (buffers ? std::to_string(*buffers) : std::string("no count")) +
+            (loaders->amd.compact_stitch_workspace ? " compact" : " plain"));
   }
   const bool calibrates = loaders->stages != LaunchStages::kProgram;
   const bool says_so = refused && refused->rfind("calibrating: ", 0) == 0;

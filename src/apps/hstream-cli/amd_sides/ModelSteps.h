@@ -8,6 +8,7 @@
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "src/apps/hstream-cli/amd_sides/DetectorRequest.h"
+#include "src/apps/hstream-cli/amd_sides/LauncherStitcher.h"
 #include "src/apps/hstream-cli/amd_sides/MiopenCache.h"
 #include "src/apps/hstream-cli/amd_sides/PreparedDetector.h"
 #include "src/apps/hstream-cli/amd_sides/ProgramSize.h"
@@ -21,6 +22,9 @@
 //                                its name
 //   3. FitProgramSize            where the cropper is on: Program's size as AMD renders it is written into
 //                                the cropper's section (ProgramSize.h)
+//      GiveStitcherTheLaunchers  where the stitcher is on: its output buffers and its workspace as the AMD
+//                                launcher has them are written into the stitcher's section, for a launch
+//                                whose layers the start-up read (LauncherStitcher.h)
 //   4. DetectorOf                the launch's detector, where its section is on: the section read as a
 //                                request
 //   and for a launch that has a detector:
@@ -28,21 +32,25 @@
 //   6. RequireMiopenKernelCache  the directory MIOpen keeps its kernels in is one it can write
 //                                (MiopenCache.h)
 //   7. CompileDetector           the detector is made, which is the compile, and kept for the builder of
-//                                its bin
+//                                its bin. The launch's maker requires the launch's VA plugin before it
+//                                asks the model cache, as the AMD launcher has it loaded when it asks
+//                                (PreparedDetector.h, RequireVaPlugin)
 //   8. WritePreparedDetector     its section is written for the application's parser (DetectorRequest.h)
 //   and for every launch:
 //   9. LoadGraphPlugins          this build's graph plugins are loaded, by file
 //
-// The order is the application's need. A launch that is refused is refused before anything is compiled
-// or loaded: every step that reads the document comes before the compile, and the kernel cache is looked
-// at before the compile because a detector whose MIOpen cannot keep its kernels runs and is wrong. The
+// The order is the application's need. A launch that is refused by what its document says is refused
+// before anything is compiled or loaded: every step that reads the document comes before the compile, and
+// the kernel cache is looked at before the compile because a detector whose MIOpen cannot keep its kernels
+// runs and is wrong. What the AMD launcher's own detector refuses of an inference file it refuses inside
+// the compile's call, which the launch's maker makes with the VA plugin loaded. The
 // detector's section is written only once its detector is kept, so the builder of its bin is never handed
 // a section whose detector was not made. What is written into the document is written before the
 // application parses it, which is right after the call. And the plugins are there before the first thing
 // the application does with the graph, which is to ask whether its converter's factory is registered
 // (create_pipeline in deepstream_app.cpp, video_converter_element_factory_available), ahead of the
 // sources, the stitcher and the sinks.
-// docs/gpu-backend-one-application-plan.md, units 23 to 25.
+// docs/gpu-backend-one-application-plan.md, units 23 to 25 and 25b.
 namespace hm::application::amd::models {
 
 // One device (unit 24). An AMD launch runs on the device `runtime.amd.gpu_id` names: the cameras decode on

@@ -278,6 +278,8 @@ int main(int argc, char** argv) {
     g_setenv(name, "", TRUE);
   g_unsetenv("HSTREAM_CALIBRATION_INVALIDATION_ID");
   gst_init(&argc, &argv);
+  // The launch's maker requires the VA plugin where it has a model cache: a stand-in, in this empty registry.
+  Expect(bins_test::RegisterVaPluginStandIn(), "a stand-in for the VA plugin is registered");
   if (argc != 2) {
     std::cout << "usage: " << argv[0] << " config_infer_yolov8_hockey_fp16.yaml" << std::endl;
     return 2;

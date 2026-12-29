@@ -6,6 +6,8 @@
 #include <utility>
 
 #include "hstream/src/gst-plugins/gst-hminfer/PanoramaInfer.h"
+#include "hstream/src/libs/gpu/AmdRuntime.h"
+#include "src/apps/hstream-cli/amd_sides/StartUpRecord.h"
 
 namespace hm::application::amd {
 namespace {
@@ -69,6 +71,10 @@ absl::StatusOr<GstElement*> DetectorFor(const DetectorRequest& request, const De
   return GST_ELEMENT(gst_object_ref_sink(*made));
 }
 
+absl::Status RequireVaPlugin() {
+  return hm::gpu::RequireAmdGstPlugin("va", StartUpKept().va_plugin);
+}
+
 DetectorMaker PanoramaDetectorMaker(
     size_t maximum_io_bytes,
     std::optional<hm::gpu::MigraphxCacheConfig> cache,
@@ -78,6 +84,11 @@ DetectorMaker PanoramaDetectorMaker(
     const auto inference = ReadDetectorInference(request);
     if (!inference.ok())
       return inference.status();
+    // The cache is asked with what the AMD launcher has loaded when it asks: the launch's VA plugin.
+    if (cache) {
+      if (const absl::Status va = RequireVaPlugin(); !va.ok())
+        return va;
+    }
     return hm::program::CreatePanoramaInfer(
         request.inference_file, *inference, request.device, maximum_io_bytes, cache, request.tiling, cancelled);
   };

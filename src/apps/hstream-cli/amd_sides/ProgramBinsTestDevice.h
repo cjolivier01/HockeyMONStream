@@ -42,6 +42,25 @@ inline std::string Said(const std::function<void()>& call) {
   return text;
 }
 
+// A stand-in for GStreamer's VA plugin, in a registry that holds none: a plugin of that name that counts as
+// loaded. The launch's maker requires the VA plugin before it asks the model cache (PreparedDetector.h,
+// RequireVaPlugin; unit 25b). These tests make no VA element and scan no plugin, so the requirement is met
+// by this; that the plugin itself brings what the AMD launcher has loaded when it asks the cache is held
+// where both programs are launched, by the harness's Program cases. False where it could not be registered.
+inline bool RegisterVaPluginStandIn() {
+  return gst_plugin_register_static(
+      GST_VERSION_MAJOR,
+      GST_VERSION_MINOR,
+      "va",
+      "A stand-in for the VA plugin",
+      [](GstPlugin*) -> gboolean { return TRUE; },
+      "1.0",
+      "LGPL",
+      "hstream",
+      "hstream",
+      "https://github.com/cjolivier01/HockeyMONStream");
+}
+
 // An ONNX Reshape from float[1,3,2,2] to float[1,2,6]: the detector's own test's model.
 inline constexpr char kModel[] =
     "\x08\x09\x3a\x7b\x0a\x1f\x0a\x05\x69\x6e\x70\x75\x74\x0a\x05\x73\x68\x61\x70\x65\x12\x06\x6f\x75"

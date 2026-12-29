@@ -272,6 +272,25 @@ bool NoGraphFactory() {
   return true;
 }
 
+// A registry without one of its plugins while `call` runs: the plugin and its features are put back. A
+// registry that never had the plugin runs the call as it is. The plugin is not loaded by this.
+void WithoutPlugin(const char* name, const std::function<void()>& call) {
+  GstRegistry* registry = gst_registry_get();
+  GstPlugin* plugin = gst_registry_find_plugin(registry, name);
+  if (!plugin) {
+    call();
+    return;
+  }
+  GList* features = gst_registry_get_feature_list_by_plugin(registry, name);
+  gst_registry_remove_plugin(registry, plugin);
+  call();
+  gst_registry_add_plugin(registry, plugin);
+  for (GList* feature = features; feature; feature = feature->next)
+    gst_registry_add_feature(registry, GST_PLUGIN_FEATURE(feature->data));
+  gst_plugin_feature_list_free(features);
+  gst_object_unref(plugin);
+}
+
 // The steps of the preparation, each by itself (ModelSteps.h), before anything has loaded a plugin. Three
 // of the steps are functions of their own sources and have their tests there: Program's size
 // (amd_program_size_test), MIOpen's kernel cache (amd_miopen_cache_test) and the section written for the
@@ -632,18 +651,39 @@ void TheDetectorAndProgramsSize(
   Expect(status.ok(), "a launch without the detector is not asked for MIOpen's cache: " + status.ToString());
   detector["enable"] = 1;
 
-  // With a cache MIOpen can keep, the detector is made by the launcher's own function, which refuses this
-  // inference file in its own words before a device is asked: nothing is kept and nothing is written.
+  // With a cache MIOpen can keep, the detector is made by the launch's maker. Where the launch has a model
+  // cache, as the baseline gives it one, the maker first requires the VA plugin (unit 25b): the cache is
+  // asked with what the AMD launcher has loaded when it asks. In a registry without that plugin the
+  // requirement ends the preparation in its own words, before the launcher's function is asked: nothing
+  // is kept and nothing is written.
   const fs::path cache = games / "miopen-cache";
   setenv("MIOPEN_CUSTOM_CACHE_DIR", cache.c_str(), 1);
-  status = prepare(pipeline, games, preparation);
+  YAML::Node model_cache = document["runtime"]["amd"]["model_cache"];
   Expect(
-      !status.ok() && !absl::IsFailedPrecondition(status) && !absl::IsUnimplemented(status),
+      model_cache.IsMap() && model_cache["enable"].as<bool>(),
+      "the launch's document gives it a model cache, as the baseline does");
+  WithoutPlugin("va", [&] { status = prepare(pipeline, games, preparation); });
+  Expect(
+      absl::IsNotFound(status) && status.message() == "GStreamer plugin va is missing from the registry",
+      "a launch with a model cache requires the VA plugin before its detector is made: " + status.ToString());
+  Expect(
+      request.ok() && amd::TakeDetector(*request) == nullptr && detector["config-file"].Scalar() == "detector.yaml" &&
+          detector["workspace-size"].IsDefined() && !fs::exists(cache),
+      "nothing is kept for it, the section is as it was, and the check made no directory");
+  // A launch without a model cache asks none and requires nothing: in the same registry without the VA
+  // plugin the detector is made by the launcher's own function, which refuses this inference file in its
+  // own words before a device is asked. Nothing is kept and nothing is written.
+  model_cache["enable"] = false;
+  WithoutPlugin("va", [&] { status = prepare(pipeline, games, preparation); });
+  Expect(
+      !status.ok() && !absl::IsFailedPrecondition(status) && !absl::IsUnimplemented(status) &&
+          !absl::IsNotFound(status),
       "an inference file the launcher's reading refuses ends the preparation: " + status.ToString());
   Expect(
       request.ok() && amd::TakeDetector(*request) == nullptr && detector["config-file"].Scalar() == "detector.yaml" &&
           detector["workspace-size"].IsDefined() && !fs::exists(cache),
       "nothing is kept, the section is as it was, and the check made no directory");
+  model_cache["enable"] = true;
   hm::application::ReleasePreparedModels();
   // A detector that was kept and that no builder took is let go with the prepared models.
   if (request.ok()) {
@@ -703,7 +743,76 @@ void TheDetectorAndProgramsSize(
   Expect(pipeline.remove("hmplaycropper"), "the cropper's section is taken out again");
   status = prepare(pipeline, games, preparation);
   Expect(status.ok(), "and the pipeline prepares as before: " + status.ToString());
-  (void)document;
+}
+
+// What model preparation makes of the stitcher's section (unit 25b, LauncherStitcher.h): where the stitcher
+// is on and the launcher's answer was kept for the launch, its output buffers and its workspace are the
+// launcher's, written before the detector is read. `prepare` is the caller's counted call.
+template <class Prepare>
+void TheStitchersSection(
+    const fs::path& games,
+    YAML::Node pipeline,
+    const hm::application::ModelPreparation& preparation,
+    const Prepare& prepare) {
+  namespace amd = hm::application::amd;
+  const YAML::Node before = YAML::Clone(pipeline["hmstitcher"]);
+  // The section as the low memory profile leaves it on a card of at most 8 GiB.
+  const auto low = [&] {
+    pipeline["hmstitcher"] =
+        YAML::Load("{enable: 1, gpu-id: 0, num-output-buffers: 1, private-properties: {compact-workspace: \"true\"}}");
+  };
+  const auto says = [&] {
+    const YAML::Node stitcher = pipeline["hmstitcher"];
+    const YAML::Node own = stitcher["private-properties"];
+    const YAML::Node workspace = own.IsDefined() && own.IsMap() ? own["compact-workspace"] : YAML::Node();
+    return stitcher["num-output-buffers"].Scalar() + " " + (workspace.IsDefined() ? workspace.Scalar() : "none");
+  };
+  // No launch was read: the section stays the configurator's.
+  amd::KeepLauncherStitcher(absl::NotFoundError("no launch was read"));
+  low();
+  absl::Status status = prepare(pipeline, games, preparation);
+  Expect(status.ok() && says() == "1 true", "with no launch read the stitcher's section stays: " + says());
+  // The launcher's answer for the launch: two buffers, the compact workspace by its key.
+  amd::KeepLauncherStitcher(amd::LauncherStitcher{2, true, false});
+  status = prepare(pipeline, games, preparation);
+  Expect(status.ok() && says() == "2 true", "the stitcher's output buffers are the launcher's: " + says());
+  status = prepare(pipeline, games, preparation);
+  Expect(status.ok() && says() == "2 true", "and a second preparation leaves them: " + says());
+  // The section as the standard profile leaves it: the workspace is written.
+  pipeline["hmstitcher"] = YAML::Load("{enable: 1, gpu-id: 0, num-output-buffers: 2}");
+  status = prepare(pipeline, games, preparation);
+  Expect(status.ok() && says() == "2 true", "the stitcher's workspace is the launcher's: " + says());
+  // A stitcher that is off is in no graph: its section is left, whatever it holds.
+  low();
+  pipeline["hmstitcher"]["enable"] = 0;
+  status = prepare(pipeline, games, preparation);
+  Expect(status.ok() && says() == "1 true", "a stitcher that is off keeps the configurator's section: " + says());
+  pipeline["hmstitcher"] = "text";
+  status = prepare(pipeline, games, preparation);
+  Expect(
+      status.ok() && pipeline["hmstitcher"].IsScalar() && pipeline["hmstitcher"].Scalar() == "text",
+      "a stitcher's section that is a text is left to the parser: " + status.ToString());
+  // The section is written before the detector is read: a launch that is refused for its detector has it.
+  low();
+  YAML::Node detector = pipeline["primary-gie"];
+  detector["enable"] = 1;
+  detector["plugin-type"] = 1;
+  status = prepare(pipeline, games, preparation);
+  Expect(
+      absl::IsUnimplemented(status) && says() == "2 true",
+      "the stitcher's section is written before the detector is read: " + says());
+  detector.remove("plugin-type");
+  detector["enable"] = 0;
+  // A layer that names the stitcher's own property: what the section says of the workspace stands.
+  pipeline["hmstitcher"] =
+      YAML::Load("{enable: 1, gpu-id: 0, num-output-buffers: 1, private-properties: {compact-workspace: \"false\"}}");
+  amd::KeepLauncherStitcher(amd::LauncherStitcher{2, true, true});
+  status = prepare(pipeline, games, preparation);
+  Expect(status.ok() && says() == "2 false", "a workspace a layer names stands: " + says());
+  amd::KeepLauncherStitcher(absl::NotFoundError("no launch was read"));
+  pipeline["hmstitcher"] = before;
+  status = prepare(pipeline, games, preparation);
+  Expect(status.ok(), "and the pipeline prepares as before: " + status.ToString());
 }
 
 void ModelPreparation(const fs::path& games) {
@@ -1006,6 +1115,7 @@ void ModelPreparation(const fs::path& games) {
   }
 
   TheDetectorAndProgramsSize(games, document, pipeline, preparation, PrepareModels);
+  TheStitchersSection(games, pipeline, preparation, PrepareModels);
 
   // `runtime.amd` has to resolve before anything is prepared: the device, the pools, the model cache's
   // policy and the tracker's tuning, with the errors of their resolver.

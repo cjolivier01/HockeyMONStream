@@ -4,9 +4,11 @@
 // stand-in elements that count their own ends. The launch's maker is asked only for what it refuses
 // before it reaches a device: an inference file it cannot read, a stop, and what the AMD launcher's
 // detector refuses of a file, which shows that the request's interval, component and tiling are what it
-// compiles from. What it makes on a device is amd_program_bins_graph_test's.
+// compiles from. What it makes on a device is amd_program_bins_graph_test's. With a model cache the
+// maker requires the launch's VA plugin first (unit 25b): asked here in a registry without that plugin
+// and with a stand-in for it.
 // No GPU is needed, and GStreamer scans no plugin: its registry is this test's own and empty.
-// docs/gpu-backend-one-application-plan.md, unit 25.
+// docs/gpu-backend-one-application-plan.md, units 25 and 25b.
 #include <glib/gstdio.h>
 #include <gst/gst.h>
 #include <unistd.h>
@@ -343,6 +345,77 @@ void TestTheLaunchsMaker(const fs::path& directory) {
         "a stopped launch's detector is not made: " + detector.status().ToString());
   }
 }
+
+// The launch's VA plugin, required before the model cache is asked (unit 25b): the cache names a compiled
+// detector by the libraries the process has loaded, and the AMD launcher has that plugin loaded when it
+// asks. Every row above made its detector without a cache, in a registry that has no VA plugin: a launch
+// without a cache requires nothing. With a cache the requirement comes first.
+void TestTheVaPluginBeforeTheCache(const fs::path& directory) {
+  using hm::application::amd::RequireVaPlugin;
+  const fs::path cache_directory = directory / "model-cache";
+  const hm::gpu::MigraphxCacheConfig cache{cache_directory, 1 << 20};
+  int stops = 0;
+  const DetectorMaker make = PanoramaDetectorMaker(4096, cache, [&] {
+    ++stops;
+    return false;
+  });
+  const std::string missing = "GStreamer plugin va is missing from the registry";
+  {
+    const absl::Status required = RequireVaPlugin();
+    Expect(
+        absl::IsNotFound(required) && required.message() == missing,
+        "a registry without the VA plugin does not meet the requirement: " + required.ToString());
+  }
+  DetectorRequest request;
+  // An inference file that cannot be read is refused before the plugin is required.
+  request.inference_file = directory / "absent.yaml";
+  {
+    const auto detector = make(request);
+    Expect(
+        detector.status().code() == absl::StatusCode::kInvalidArgument &&
+            detector.status().message().rfind("The detector's inference file " + request.inference_file.string(), 0) ==
+                0,
+        "an inference file that cannot be read comes before the plugin: " + detector.status().ToString());
+  }
+  // A file that reads: the requirement's own words, and the launcher's detector, which would refuse this
+  // file, is not asked: it asks whether the launch was stopped, and nobody did. The cache is not made.
+  request.inference_file = directory / "prebuilt.yaml";
+  {
+    const auto detector = make(request);
+    Expect(
+        absl::IsNotFound(detector.status()) && detector.status().message() == missing && stops == 0,
+        "with a cache the VA plugin is required before the detector is asked: " + detector.status().ToString() +
+            ", stops asked " + std::to_string(stops));
+    Expect(!fs::exists(cache_directory), "and the cache is not asked");
+  }
+  // A VA plugin in the registry, a stand-in of this test's that counts as loaded: the requirement holds,
+  // and the launcher's detector is asked next and refuses the file in its own words.
+  Expect(
+      gst_plugin_register_static(
+          GST_VERSION_MAJOR,
+          GST_VERSION_MINOR,
+          "va",
+          "A stand-in for the VA plugin",
+          [](GstPlugin*) -> gboolean { return TRUE; },
+          "1.0",
+          "LGPL",
+          "hstream",
+          "hstream",
+          "https://github.com/cjolivier01/HockeyMONStream"),
+      "a stand-in VA plugin is registered");
+  {
+    const absl::Status required = RequireVaPlugin();
+    Expect(required.ok(), "a registry with the VA plugin meets the requirement: " + required.ToString());
+    const auto detector = make(request);
+    Expect(
+        detector.status().code() == absl::StatusCode::kInvalidArgument &&
+            detector.status().message() ==
+                "Program detector preparation: AMD does not load prebuilt TensorRT precisions" &&
+            stops > 0,
+        "with the plugin there the launcher's detector is asked: " + detector.status().ToString());
+    Expect(!fs::exists(cache_directory), "which refuses the file before it asks the cache");
+  }
+}
 } // namespace
 
 int main(int argc, char** argv) {
@@ -372,6 +445,7 @@ int main(int argc, char** argv) {
   TestTheBuildersPath();
   TestTwoThreads();
   TestTheLaunchsMaker(directory);
+  TestTheVaPluginBeforeTheCache(directory);
   Expect(complaints == 0, "GLib and GStreamer complained of nothing: " + std::to_string(complaints));
   ReleaseDetector();
   fs::remove_all(directory);
