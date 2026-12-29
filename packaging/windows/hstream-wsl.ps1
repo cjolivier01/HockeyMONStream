@@ -5,7 +5,11 @@ param(
     [string]$VersionTag = "",
     [string]$Repository = "cjolivier01/HockeyMONStream",
     [string]$DistroName = "HStream",
-    [string]$DeepStreamDeb = ""
+    [string]$DeepStreamDeb = "",
+    # The DeepStream release the installer was built to ask for, read at build
+    # time from the HStream package of $VersionTag. It only words a message:
+    # what is installed is checked against the package itself.
+    [string]$DeepStreamRelease = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -108,6 +112,31 @@ function Get-WslPackageState {
         throw "Package $Package inside $Name has incomplete dpkg status output."
     }
     return [PSCustomObject]@{ Status = $status; Version = $version }
+}
+
+function Get-WslDeepStreamPackage {
+    param(
+        [Parameter(Mandatory = $true)][string]$Name,
+        [Parameter(Mandatory = $true)][string]$Helper
+    )
+    # The HStream package states which DeepStream package it depends on, and
+    # the bundled Linux helper is what reads that statement. Asked without an
+    # artifact, it answers for the HStream installed inside the distribution
+    # with one line: the package, its lowest version and the version below
+    # which it must stay. No release is named here.
+    $output = @(& $WslExecutable --distribution $Name --user root -- `
+        bash $Helper --print-deepstream-requirement)
+    $code = $LASTEXITCODE
+    if ($code -ne 0) {
+        throw "Unable to read which DeepStream package the HStream installed inside $Name requires (exit $code)."
+    }
+    foreach ($line in $output) {
+        $normalized = ($line -replace [char]0, "").Trim()
+        if ($normalized -cmatch '^(deepstream-[0-9]+(\.[0-9]+)*) \S+ \S+$') {
+            return $Matches[1]
+        }
+    }
+    throw "The HStream installed inside $Name does not name the DeepStream package it requires."
 }
 
 function Get-WslDistros {
@@ -803,8 +832,18 @@ function Install-HStream {
     if (-not [Environment]::Is64BitOperatingSystem -or $nativeArchitecture -ne "AMD64") {
         throw "HStream requires 64-bit Windows on an AMD64 processor."
     }
-    if (-not (Test-Path -LiteralPath $DeepStreamDeb -PathType Leaf)) {
-        throw "Select the local DeepStream 9.1 Debian package."
+    if ($DeepStreamRelease -and $DeepStreamRelease -notmatch '^[0-9]+(\.[0-9]+)*$') {
+        throw "DeepStreamRelease must be a DeepStream release number (digits and dots)."
+    }
+    # An empty path is tested for first: Windows PowerShell's Test-Path refuses
+    # to bind one, and the caller would be told about a parameter instead of
+    # what to select.
+    if ([string]::IsNullOrWhiteSpace($DeepStreamDeb) -or
+        -not (Test-Path -LiteralPath $DeepStreamDeb -PathType Leaf)) {
+        if ($DeepStreamRelease) {
+            throw "Select the local DeepStream $DeepStreamRelease Debian package that HStream $VersionTag requires."
+        }
+        throw "Select the local DeepStream Debian package that HStream $VersionTag requires. The HStream package of that release states which DeepStream release it needs."
     }
     Ensure-WslPlatform
 
@@ -887,8 +926,10 @@ function Install-HStream {
         }
         throw
     }
-    Initialize-HStreamDistro
 
+    # HStream is downloaded before Ubuntu is prepared: its package states which
+    # DeepStream release it needs, so the helper can refuse a wrong selection
+    # here instead of after the APT work that follows.
     $hstreamName = "hstream_${VersionTag}_ubuntu24.04_amd64.deb"
     $hstreamDeb = Join-Path $downloads $hstreamName
     $releaseBase = "https://github.com/$Repository/releases/download/$VersionTag"
@@ -907,6 +948,14 @@ function Install-HStream {
     $helperLinux = Get-WslPath $helperWindows
     $hstreamLinux = Get-WslPath $hstreamDeb
     $deepstreamLinux = Get-WslPath (Resolve-Path -LiteralPath $DeepStreamDeb).Path
+    Write-Stage "Checking the selected DeepStream package against HStream $VersionTag"
+    Invoke-Checked -FilePath $WslExecutable -ArgumentList @(
+        "--distribution", $DistroName, "--user", "root", "--", "bash", $helperLinux,
+        "--check-artifacts", "--deepstream-deb=$deepstreamLinux", "--hstream-deb=$hstreamLinux"
+    ) | Out-Null
+
+    Initialize-HStreamDistro
+
     Write-Stage "Installing DeepStream and HStream inside $DistroName"
     Invoke-Checked -FilePath $WslExecutable -ArgumentList @(
         "--distribution", $DistroName, "--user", "root", "--", "bash", $helperLinux,
@@ -920,9 +969,10 @@ function Install-HStream {
         $hstreamState.Version -ne $expectedHStreamVersion) {
         throw "Unexpected installed HStream package state: $($hstreamState.Status) $($hstreamState.Version)"
     }
-    $deepStreamState = Get-WslPackageState -Name $DistroName -Package "deepstream-9.1"
+    $deepStreamPackage = Get-WslDeepStreamPackage -Name $DistroName -Helper $helperLinux
+    $deepStreamState = Get-WslPackageState -Name $DistroName -Package $deepStreamPackage
     if ($deepStreamState.Status -ne "install ok installed") {
-        throw "Unexpected installed DeepStream package state: $($deepStreamState.Status) $($deepStreamState.Version)"
+        throw "Unexpected installed DeepStream package state: $deepStreamPackage $($deepStreamState.Status) $($deepStreamState.Version)"
     }
     Invoke-Checked -FilePath $WslExecutable -ArgumentList @(
         "--distribution", $DistroName, "--user", "root", "--",

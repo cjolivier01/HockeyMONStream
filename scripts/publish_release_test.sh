@@ -66,6 +66,31 @@ installer_deb="$(sed -n 's/.*\$hstreamName = "hstream_\${VersionTag}_\(.*\)"$/\1
 [[ "${installer_deb}" == "ubuntu24.04_amd64.deb" ]] \
   || fail "the Windows installer now downloads '${installer_deb}'; update the ubuntu24 dependency"
 
+# The installer's dialog asks for the DeepStream release that package
+# declares, and the installer is compiled before anything is downloaded.  So
+# the release builds it from the Ubuntu 24.04 package it has just built, the
+# file it then stages under the name the installer downloads, and the make
+# target hands that file on.  Either link missing would not fail a release: the
+# installer would be built without the package and its dialog would name no
+# release at all.
+publisher="${SCRIPT_DIR}/publish_release.sh"
+installer_build="$(awk '/^  make windows-installer \\$/ { inside = 1 } inside { print } inside && !/\\$/ { exit }' \
+  "${publisher}")"
+installer_package="$(sed -n 's/^ *WINDOWS_INSTALLER_HSTREAM_DEB="\(.*\)" \\$/\1/p' <<< "${installer_build}")"
+[[ -n "${installer_package}" ]] \
+  || fail "the release does not build the Windows installer from an HStream package: ${installer_build}"
+# shellcheck disable=SC2016 # The ${build_dir} searched for is the publisher's own text.
+staged_package="$(sed -n \
+  '/^if publishing ubuntu24; then$/,/^fi$/ s/^ *"\(\${build_dir}\/ubuntu24[.]04\/hstream_.*[.]deb\)" \\$/\1/p' \
+  "${publisher}")"
+expect_equal "${installer_package}" "${staged_package}" \
+  "the package the Windows installer is built from is the Ubuntu 24.04 package the release stages"
+# The recipe's own line: make expands it to the option, or to nothing.
+# shellcheck disable=SC2016 # The $( ) searched for are make's.
+grep -qF -- '$(if $(WINDOWS_INSTALLER_HSTREAM_DEB),--hstream-deb="$(WINDOWS_INSTALLER_HSTREAM_DEB)",)' \
+  "${SCRIPT_DIR}/../Makefile" \
+  || fail "make windows-installer does not hand WINDOWS_INSTALLER_HSTREAM_DEB to the builder"
+
 for platform in "${RELEASE_PLATFORMS[@]}"; do
   platform_label "${platform}" >/dev/null \
     || fail "no release-notes label for platform '${platform}'"

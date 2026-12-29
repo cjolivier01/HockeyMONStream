@@ -8,6 +8,7 @@ TOPDIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 VERSION_TAG=""
 OUTPUT_DIR="${TOPDIR}/dist/windows"
 REPOSITORY="cjolivier01/HockeyMONStream"
+HSTREAM_DEB=""
 SIGNING_PKCS12="${WINDOWS_SIGNING_PKCS12:-}"
 SIGNING_PASSWORD_FILE="${WINDOWS_SIGNING_PASSWORD_FILE:-}"
 SIGNING_CA_FILE="${WINDOWS_SIGNING_CA_FILE:-}"
@@ -23,6 +24,11 @@ Options:
   --output-dir DIR     Output directory (default: dist/windows).
   --repository OWNER/REPO
                        GitHub release repository (default: cjolivier01/HockeyMONStream).
+  --hstream-deb FILE   The package the bootstrapper downloads: this version's
+                       Ubuntu 24.04 amd64 HStream package. The installer's
+                       texts then name the DeepStream release that package
+                       declares in its Depends field. Without it they name no
+                       release.
   -h, --help           Show this help.
 
 Ubuntu build dependencies:
@@ -46,6 +52,8 @@ while [[ $# -gt 0 ]]; do
     --output-dir=*) OUTPUT_DIR="${1#*=}" ;;
     --repository) REPOSITORY="$2"; shift ;;
     --repository=*) REPOSITORY="${1#*=}" ;;
+    --hstream-deb) HSTREAM_DEB="$2"; shift ;;
+    --hstream-deb=*) HSTREAM_DEB="${1#*=}" ;;
     -h|--help) usage; exit 0 ;;
     *) echo "ERROR: unknown option: $1" >&2; usage >&2; exit 2 ;;
   esac
@@ -93,6 +101,55 @@ if [[ -n "${SIGNING_CA_FILE}" && ! -f "${SIGNING_CA_FILE}" ]]; then
   exit 1
 fi
 
+package_version="${VERSION_TAG#v}"
+# The dialog asks for the DeepStream release the HStream package depends on.
+# That is read from the package the bootstrapper will download, by the helper
+# that will install it, so the dialog cannot ask for a release that helper then
+# refuses. Nothing here or in the NSIS script names a release.
+deepstream_defines=()
+if [[ -n "${HSTREAM_DEB}" ]]; then
+  if ! command -v dpkg-deb >/dev/null 2>&1; then
+    echo "ERROR: --hstream-deb needs dpkg-deb to read the package." >&2
+    exit 1
+  fi
+  # The helper stops with the reason when the file is missing, is not an
+  # hstream package, or declares no DeepStream release or two.
+  deepstream_requirement="$(bash "${TOPDIR}/scripts/install_deb.sh" \
+    --print-deepstream-requirement --hstream-deb="${HSTREAM_DEB}")"
+  read -r deepstream_package deepstream_min_version deepstream_max_version <<<"${deepstream_requirement}"
+  # The bootstrapper downloads hstream_<tag>_ubuntu24.04_amd64.deb and then
+  # requires that version to be installed. Another package can declare another
+  # release, so this has to be that one.
+  hstream_identity="$(dpkg-deb -f "${HSTREAM_DEB}" Version) $(dpkg-deb -f "${HSTREAM_DEB}" Architecture)"
+  hstream_identity+=" $(dpkg-deb -f "${HSTREAM_DEB}" X-HStream-Target-Ubuntu 2>/dev/null || true)"
+  if [[ "${hstream_identity}" != "${package_version} amd64 24.04" ]]; then
+    echo "ERROR: --hstream-deb must be the package this installer downloads," >&2
+    echo "hstream_${VERSION_TAG}_ubuntu24.04_amd64.deb: version ${package_version}, amd64, built for Ubuntu 24.04." >&2
+    echo "This one says '${hstream_identity}': ${HSTREAM_DEB}" >&2
+    exit 1
+  fi
+  # What the package declares is compiled into the installer's script. The
+  # helper only accepts a package named deepstream-<digits and dots>; a Debian
+  # version holds letters, digits and . + ~ : - only. NSIS reads none of those
+  # as syntax, and anything else stops here instead of reaching the compiler.
+  deepstream_release="${deepstream_package#deepstream-}"
+  for value in "${deepstream_release}" "${deepstream_min_version}" "${deepstream_max_version}"; do
+    if [[ ! "${value}" =~ ^[0-9][A-Za-z0-9.+~:-]*$ ]]; then
+      echo "ERROR: ${HSTREAM_DEB} declares a DeepStream version this build will not compile into the installer: ${value}" >&2
+      exit 1
+    fi
+  done
+  deepstream_defines=(
+    -DDEEPSTREAM_PACKAGE="${deepstream_package}"
+    -DDEEPSTREAM_RELEASE="${deepstream_release}"
+    -DDEEPSTREAM_MIN_VERSION="${deepstream_min_version}"
+    -DDEEPSTREAM_MAX_VERSION="${deepstream_max_version}"
+  )
+  echo "Installer texts name ${deepstream_package} >= ${deepstream_min_version}, << ${deepstream_max_version}, read from ${HSTREAM_DEB}"
+else
+  echo "No --hstream-deb: the installer's texts name no DeepStream release."
+fi
+
 OUTPUT_DIR="$(mkdir -p "${OUTPUT_DIR}" && cd "${OUTPUT_DIR}" && pwd)"
 build_dir="$(mktemp -d "${OUTPUT_DIR}/.hstream-windows-installer.XXXXXX")"
 cleanup() {
@@ -115,7 +172,6 @@ done
 icon_file="${build_dir}/hstream.ico"
 icotool --create --output="${icon_file}" "${icon_pngs[@]}"
 
-package_version="${VERSION_TAG#v}"
 output_file="${OUTPUT_DIR}/hstream_${VERSION_TAG}_windows-wsl-setup.exe"
 temporary_output="${build_dir}/$(basename "${output_file}")"
 powershell_sha256="$(sha256sum "${TOPDIR}/packaging/windows/hstream-wsl.ps1" | awk '{print toupper($1)}')"
@@ -129,6 +185,7 @@ makensis -V2 -NOCD \
   -DPOWERSHELL_SHA256="${powershell_sha256}" \
   -DPROJECT_ROOT="${TOPDIR}" \
   -DLINUX_INSTALLER_SOURCE="${TOPDIR}/scripts/install_deb.sh" \
+  ${deepstream_defines[@]+"${deepstream_defines[@]}"} \
   "${TOPDIR}/packaging/windows/HStreamWslInstaller.nsi"
 
 if [[ "$(file -Lb "${temporary_output}")" != *"PE32 executable"* ]]; then
