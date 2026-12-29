@@ -117,7 +117,6 @@ struct VideoSourceRequest {
 // A game's list with its corrections applied, and the archive a video is cut from.
 struct VideoSource {
   std::filesystem::path game;
-  std::string game_id;
   std::string list_name; // without `.json`
   std::string list_sha256; // of the list's bytes
   ShiftList list;

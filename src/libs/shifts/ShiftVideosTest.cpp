@@ -580,6 +580,28 @@ void Sidecars() {
   same(without("\"start_ms\" : 900000,"), "ranges[1].start_ms is missing", "a member of a range");
   same(without("\"shift\" : 4,"), "clips[0].shift is missing", "a member of a clip");
   same(without("        812500,\n"), "clips[0].stay_ms must be the stay's start and its end", "a stay of one number");
+  // A member written another way: a stay of three numbers, a stay's edge that is text, and a text whose members
+  // are all there and break a rule, which a reader refuses as a writer does.
+  const auto with = [&](const std::string& member, const std::string& other) {
+    std::string changed = *text;
+    changed.replace(changed.find(member), member.size(), other);
+    return refusal(changed);
+  };
+  same(
+      with("        812500,\n", "        812500,\n        812600,\n"),
+      "clips[0].stay_ms holds more than 2 entries",
+      "a stay of three numbers");
+  same(
+      with("        812500,\n", "        \"812500\",\n"),
+      "clips[0].stay_ms[0] must be a whole number",
+      "a start in text");
+  same(
+      with("        871000\n", "        \"871000\"\n"), "clips[0].stay_ms[1] must be a whole number", "an end in text");
+  same(with("\"side\" : \"home\"", "\"side\" : \"guest\""), "side must be home or away", "a rule broken in a text");
+  same(
+      with("\"at_ms\" : 4000", "\"at_ms\" : 4001"),
+      "ranges[1].at_ms must be where the range before it ends in the video",
+      "ranges that do not tile, in a text");
   same(
       Said(ParseVideoSidecar("{").status()).substr(0, 24),
       "DATA_LOSS: is not JSON: ",
@@ -609,6 +631,18 @@ void Sidecars() {
 // ---- Which archive, and where it begins --------------------------------------------------------------------
 
 void Sources() {
+  // A list that is larger than a list may be is not read, and the refusal names the file.
+  {
+    const fs::path game = NewGame();
+    SaveList(game, Imported({{10000, 25000}}));
+    const fs::path list = game / "_hockeymon" / "shifts" / "imported-first.json";
+    Spit(list, std::string(kMaximumShiftListBytes + 1, ' '));
+    const auto source = OpenVideoSource(Request(game));
+    same(
+        Said(source.status()),
+        "INVALID_ARGUMENT: " + list.string() + " is larger than a shift list (4194304 bytes at most)",
+        "a list of more than four megabytes");
+  }
   // The list's own archive, and its start as the list has it.
   {
     const fs::path game = NewGame();

@@ -548,7 +548,6 @@ std::optional<int64_t> GameTimeAt(const VideoSidecar& sidecar, int64_t position_
 absl::StatusOr<VideoSource> OpenVideoSource(const VideoSourceRequest& request) {
   VideoSource source;
   source.game = request.game;
-  source.game_id = request.game_id;
   const auto chosen = ChooseList(request.game, request.list, request.run);
   if (!chosen.ok())
     return chosen.status();
