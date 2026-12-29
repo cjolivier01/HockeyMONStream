@@ -123,8 +123,10 @@ class Insert {
   void Real(int column, double value) {
     sqlite3_bind_double(statement_, column, value);
   }
+  // Text of no length is text: SQLite would bind NULL for a view that points nowhere.
   void Text(int column, std::string_view value) {
-    sqlite3_bind_text64(statement_, column, value.data(), value.size(), SQLITE_TRANSIENT, SQLITE_UTF8);
+    sqlite3_bind_text64(
+        statement_, column, value.empty() ? "" : value.data(), value.size(), SQLITE_TRANSIENT, SQLITE_UTF8);
   }
   void Blob(int column, const void* data, size_t size) {
     sqlite3_bind_blob64(statement_, column, data, size, SQLITE_TRANSIENT);

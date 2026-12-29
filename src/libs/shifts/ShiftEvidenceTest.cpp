@@ -1728,7 +1728,15 @@ void Corners() {
                 "Stretch 1 of the play is empty or begins before the one before it ends"),
         "A first stretch that is empty and a second that begins early are refused by their numbers");
     Fine(writer->WriteTracks({}, Stretches{{0, 10}, {10, 20}}, {}), "stretches that touch");
+    // A meta row of no text is a row, whatever the view of no text points at.
+    Fine(writer->SetMeta("nothing", std::string_view()), "a meta row of a view that points nowhere");
+    Fine(writer->SetMeta("empty", ""), "a meta row of no text");
     Fine(writer->Complete(), "complete");
+    const EvidenceMeta meta = Take(ReadEvidenceMeta(file), "the file's meta rows");
+    Expect(
+        meta.count("nothing") == 1 && meta.count("empty") == 1 && meta.at("nothing").empty() &&
+            meta.at("empty").empty(),
+        "A meta row of no text reads as no text");
     Expect(
         says(
             writer->WriteTracks({}, {}, {}),
