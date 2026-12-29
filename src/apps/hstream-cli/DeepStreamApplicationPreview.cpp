@@ -331,10 +331,10 @@ absl::Status DeepStreamPreview::Build(
       // or for a camera, whose queue stands before scaling, decoded camera frames. A camera's branch
       // holds its decoder back, so its queue sets how far ahead of the picture being drawn the cameras
       // are paired. The source lets audio out only up to the newest pair, and a picture gets its time
-      // once the audio through its end is in: for 21.8 % of the pictures of a 59.94 recording that
-      // audio packet reaches past the next picture, and needs the pair two ahead. Behind a queue of one
-      // that pair formed when the picture before was drawn, and the picture followed it by the device's
-      // lead and not by a frame time: 0.94 of the recording's rate at the bundled lead.
+      // once the audio through its end is in. With AAC packets of 1,024 samples at 48 kHz, for 21.8 %
+      // of the pictures of a 59.94 recording that packet reaches past the next picture and needs the
+      // pair two ahead. Behind a queue of one that pair formed when the picture before was drawn, and the
+      // picture followed it by the device's lead, not a frame time: 0.94 of the rate at a lead of 20.8 ms.
       g_object_set(
           G_OBJECT(queue),
           "leaky",
