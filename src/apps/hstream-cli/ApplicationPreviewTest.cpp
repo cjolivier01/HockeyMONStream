@@ -879,11 +879,15 @@ void paced(const fs::path& games) {
 // How far a camera's branch lets its camera run ahead of the picture its sink has, at normal speed with the
 // pacer on the pipeline. The pads of the branch's two gates and of its queue are made active, and where the
 // converter stood a pad of the test's takes the pictures and keeps the first, as the sink keeps a picture
-// until its time. A thread of the test's then pushes pictures into the ingress gate, as the camera's tee does
-// after it has given each to the Program path. The queue takes the pacer's count behind the picture that is
-// kept and the push after those waits: the Program path has then been handed two pictures more than the
-// count, and gets no other until the kept one goes. The source pairs its cameras, and lets out the audio a
-// picture's time waits for, that far ahead of the picture drawn and no further.
+// until its time. A thread of the test's then pushes pictures into the ingress gate, as the camera's tee
+// does. The queue takes the pacer's count behind the picture that is kept, and the push after those waits.
+//
+// What rests on that and is not held here: in the application the camera's tee gives each picture to the
+// Program path before it gives it to this branch, so the Program path has by then been handed two pictures
+// more than the count and gets no other until the kept one goes; the barrier that pairs the two cameras
+// stands before that tee; and the source lets out the audio a picture's time waits for only up to the
+// newest pair. Neither the tee's order, the barrier, the audio's gate nor the rate a run plays at is this
+// case's: the rate needs the decoders, a sound device that keeps time and the preview's window.
 struct KeptPicture {
   std::mutex mutex;
   std::condition_variable changed;
@@ -980,15 +984,17 @@ void a_camera_runs_ahead(const fs::path& games) {
         ++taken;
       }
     });
-    // Until the queue is full behind the kept picture, then long enough for the thread that pushes to have
-    // counted the push that filled it.
+    // Until the queue is full behind the kept picture and the thread that pushes has counted the push that
+    // filled it, however long the host takes over that. Then long enough to see that the next push waits: a
+    // thread the host held back all that time could only hide a push that should not have been taken.
     const auto deadline = std::chrono::steady_clock::now() + kHostDeadline;
     const auto full = [&] {
       std::lock_guard<std::mutex> lock(kept.mutex);
       return kept.arrived == 1 &&
           number_property(queue, "current-level-buffers") >= number_property(queue, "max-size-buffers");
     };
-    while (!full() && std::chrono::steady_clock::now() < deadline)
+    const int filling = int(number_property(queue, "max-size-buffers")) + 1;
+    while (!(full() && taken.load() >= filling) && std::chrono::steady_clock::now() < deadline)
       std::this_thread::sleep_for(std::chrono::milliseconds(1));
     std::this_thread::sleep_for(std::chrono::milliseconds(200));
     const int ahead = taken.load();
