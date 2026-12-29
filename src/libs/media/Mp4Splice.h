@@ -62,7 +62,7 @@ struct Mp4Index {
   // The bytes of the length that stands before each NAL unit of a video sample.
   int nal_length_size = 4;
   // How many pictures an HEVC stream may hold back and show after pictures it decodes later: the most
-  // its sequence parameter sets state (sps_max_num_reorder_pics). Where it is not 0 a decoder shows
+  // its sequence parameter sets state (sps_max_num_reorder_pics). Where it is not 0 a decoder may show
   // the pictures in another order than the samples have, whatever the track's times say, and a cut is
   // made of whole groups of pictures. 0 for H.264, whose parameter sets are not read: there the
   // track's times are all the splice has.

@@ -2923,7 +2923,7 @@ void ParameterSets(const fs::path& directory) {
   Check(depth(set) == 0, "A set that lets no picture be held back");
   for (const uint32_t held : {1u, 2u, 5u, 15u}) {
     set.reorder = {held};
-    Check(depth(set) == held, "A set that lets " + std::to_string(held) + " pictures be held back");
+    Check(depth(set) == held, "A set whose reorder depth is " + std::to_string(held));
   }
   // With sub-layers, the most any of them states; where the set states the highest alone, that one's.
   set.reorder = {0, 5};

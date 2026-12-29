@@ -244,8 +244,8 @@ class Bits {
   void Skip(int count) {
     Take(count);
   }
-  // A number in the code that writes small ones short: as many zero bits as the number has bits after
-  // its first, a one, then those bits.
+  // A number in the code that writes small ones short: as many zero bits as the number plus one has
+  // bits after its first, then the number plus one.
   uint32_t Counted() {
     int zeros = 0;
     while (Take(1) == 0)
