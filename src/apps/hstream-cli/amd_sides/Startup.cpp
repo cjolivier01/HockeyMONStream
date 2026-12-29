@@ -758,8 +758,11 @@ std::optional<std::string> Playback(
   if (seen->Calibrates() && AsksForTheStitchingBenchmark(argc, argv))
     return "the stitching benchmark of a game that would be calibrated first: " + launch.game + " (" + seen->why +
         "): the benchmark plays a saved calibration";
+  // A managed run is one whose manifest is named: a name that is empty is none, as the launcher and the
+  // publication read it (RecordingLaunch.h).
+  const char* manifest = std::getenv("HSTREAM_JOB_MANIFEST");
   if (const auto later = hm::application::amd::CalibrationOfALaterPart(
-          *resolved, line, *seen, renders || archives, std::getenv("HSTREAM_JOB_MANIFEST") != nullptr))
+          *resolved, line, *seen, renders || archives, manifest && *manifest))
     return *later;
   // A graph that calibrates and is kept for the playback, with Program's stages in it, is not played yet:
   // refused here where the start-up sees the launch calibrate in the graph it asks for. The start is the

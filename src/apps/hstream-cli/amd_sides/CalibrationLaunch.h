@@ -277,6 +277,10 @@ absl::StatusOr<SeenCalibration> SeeCalibration(
 //   - a managed run on a launch that calibrates (30b): a managed run publishes what its launch wrote, and
 //     the desktop's Play of a game it has still to calibrate is one; no launch of the one application has
 //     played a calibration under one.
+//   - a recording's replay on a launch of Program that calibrates (30b), with or without a camera planned
+//     over it: a replay is played on a game whose calibration is complete (RecordingLaunch.h), and no launch
+//     of the one application has played a calibration under one. A selection that does not read is the
+//     playing line's to refuse, in the launcher's words.
 // A rotation is LaunchTurnsTheSavedOutput's to refuse (30c).
 // `writes_or_shows` says that the line has an archive or a render sink, `managed` that the launch is a
 // managed run (HSTREAM_JOB_MANIFEST).

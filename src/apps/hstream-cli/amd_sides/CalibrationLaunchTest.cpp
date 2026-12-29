@@ -1523,6 +1523,38 @@ void TheSight(const fs::path& settings, const fs::path& state, const fs::path& h
   row(later({"stitching.rink_mask_frame_time=-2"}, Program({"ENCODE_FILE"}), true, false, false),
       "nothing",
       "a mask made again in passes, into an archive, with no managed run");
+  // A recording's replay on a launch of Program that calibrates, in passes or in its own graph; not on one
+  // that calibrates nothing, not where the replay is switched off, and not on the panorama's line, which
+  // replays nothing. A selection that does not read is the playing line's question to refuse.
+  {
+    const std::string again = "stitching.rink_mask_frame_time=-2";
+    const std::string replays =
+        "calibrating before a recording's replay: game would be calibrated before the launch that replays (";
+    row(later({again, "telemetry.reuse.mode=tracks"}, Program(), false),
+        replays + other_time + ")",
+        "a replay of tracks on a launch whose mask is made again");
+    row(later({again, "telemetry.reuse.mode=detections"}, Program(), false),
+        replays + other_time + ")",
+        "a replay of detections on the same");
+    row(later({undrawn, "telemetry.reuse.mode=tracks"}, forced(Program()), false),
+        replays + "--force-reconfigure)",
+        "a replay on a forced launch");
+    row(later({first_frame, "telemetry.reuse.mode=tracks", "rink.camera.look_ahead.enabled=true"}, Program(), false),
+        replays + other_time + ")",
+        "a camera planned over a replay, on a launch that calibrates in its own graph");
+    row(later({"telemetry.reuse.mode=tracks"}, Program(), false), "nothing", "a replay on a calibrated game");
+    row(later({again, "telemetry.reuse.mode=off"}, Program(), false), "nothing", "a replay that is switched off");
+    row(later({undrawn, "telemetry.reuse.mode=tracks"}, forced(Panorama()), false),
+        "nothing",
+        "the panorama's line replays nothing");
+    row(later({again, "telemetry.reuse.mode=perhaps"}, Program(), false),
+        "nothing",
+        "a selection that does not read is the playing line's to refuse");
+    // A managed run is said first.
+    row(later({again, "telemetry.reuse.mode=tracks"}, Program({"ENCODE_FILE"}), true, false, true),
+        "calibrating in a managed run: game would be calibrated before the run that is published (" + other_time + ")",
+        "a managed run that replays and calibrates");
+  }
   // A view edit: the saved request, and a calibration pending from the stage that frames.
   const std::string edit =
       "calibrating: the saved stitching calibration of game is not complete (a view edit is pending)";

@@ -27,6 +27,7 @@
 #include "hstream/src/libs/program/ProgramLaunchConfig.h"
 #include "hstream/src/libs/program/ProgramOutputRotation.h"
 #include "hstream/src/libs/program/ProgramScoreboardConfig.h"
+#include "hstream/src/libs/recording/TelemetryReplay.h"
 #include "hstream/src/libs/stitching/CalibrationPlaylists.h"
 #include "hstream/src/libs/stitching/CameraSourceStart.h"
 #include "hstream/src/libs/stitching/GameConfig.h"
@@ -582,6 +583,13 @@ std::optional<std::string> CalibrationOfALaterPart(
     if (managed)
       return "calibrating in a managed run: " + name + " would be calibrated before the run that is published (" +
           seen.why + ")";
+    if (!line.calibration_only) {
+      // A recording's replay on a launch that calibrates. What does not read is the playing line's question's.
+      const auto replay = hm::recording::ReadReplaySelection(launch.configuration.values);
+      if (replay.ok() && replay->mode != hm::recording::ReplayMode::kOff)
+        return "calibrating before a recording's replay: " + name +
+            " would be calibrated before the launch that replays (" + seen.why + ")";
+    }
     if (!line.calibration_only && seen.solves) {
       // A new alignment is a new stitched output, and the corners a game has saved are of the output it
       // replaces: the configurator retires them, and a launch that draws or reads the board then asks for
