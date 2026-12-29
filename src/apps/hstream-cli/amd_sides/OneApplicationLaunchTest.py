@@ -7,7 +7,7 @@ launch it refuses starts nothing.
 amd_sides_test holds each AMD side by itself. This holds them in the program that is built, with the
 application's own main and option table around them: the five words it answers (`--benchmark-backend` and
 `--program-batch-capabilities`, which main answers itself, `--help`, `--version`, `--version-all`), each of
-the application's 58 options given alone and given with a question word, a question word given as the value
+the application's 59 options given alone and given with a question word, a question word given as the value
 of each option that takes one, the command lines the desktop sends, and the three words main answers through
 a seam.
 
@@ -60,7 +60,7 @@ OPTIONS = [
     ("--require-telemetry-replay",), ("--output-label", "x"), ("--label", "x"), ("--version",), ("--show",),
     ("--encode-job",), ("--show-stitching", "1.0"), ("--show-playtracker", "1.0"), ("--show-scaled", "1.0"),
     ("--render-window-id", "5"), ("--headless-render-video",), ("--render-realtime",), ("--ui-preview-realtime",),
-    ("--stitching-calibration-only",), ("--benchmark-detection",), ("--stitching-calibration-with-ice-mask",),
+    ("--stitching-calibration-only",), ("--benchmark-detection",), ("--benchmark-stitching-only",), ("--stitching-calibration-with-ice-mask",),
     ("--stitching-materialize-selected-frames",), ("--stitching-player-scan-output", "x"),
     ("--stitching-player-scan-reference", "x"), ("--stitching-player-scan-playback-start", "x"),
     ("--int8-sample-output", "x"), ("--int8-sample-count", "1"), ("--int8-sample-width", "1"),
@@ -86,6 +86,8 @@ QUESTIONS = ["--help", "-h", "-?", "--help-all", "--help-gst", "--version", "-v"
 # Options that ask for a mode which needs more than itself: the application's own test of the command line
 # refuses them before the version is answered, in its own words, on either backend.
 NEEDS_MORE = {
+    "--benchmark-stitching-only": "The stitching benchmark needs a time limit and cannot run calibration, cleanup, "
+                                  "scans, previews, pacing or publication",
     "--benchmark-detection": "The detection benchmark needs a time limit and cannot run calibration, cleanup, scans, "
                              "previews, pacing or publication",
     "--stitching-calibration-with-ice-mask": "--stitching-calibration-with-ice-mask requires "
@@ -413,7 +415,7 @@ def main():
                          for line in run.out.splitlines() if line.startswith("  -"))
             expect(listed != (option[0] in HIDDEN), f"{word} lists {option[0]}: {listed}")
         expect("  -t, --time-limit=SECONDS|HH:MM:SS" in run.out, f"{word}: the time limit in AMD's form")
-    expect(len(OPTIONS) == 58 and len({option[0] for option in OPTIONS}) == 58, "the table has 58 options")
+    expect(len(OPTIONS) == 59 and len({option[0] for option in OPTIONS}) == 59, "the table has 59 options")
 
     # Each option alone: the two that ask the version are answered; the two that name a cleanup are the
     # launcher's parser's, which wants a game for one; every other launch is refused at the start-up, by
