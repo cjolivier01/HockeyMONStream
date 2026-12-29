@@ -262,6 +262,26 @@ void ChangedWhileRead() {
         reader.asked == 2 && Same(third, second),
         std::string("A file ") + row.name + " was not remembered once it stayed the same");
   }
+  {
+    // The second look comes after the read. Here the reader's first read is what makes the file grow, and
+    // the file is as it was again before the next ask: a look made before the read would have seen no change.
+    shown.clear();
+    Show("/game/chapter.mp4", {{Regular()}});
+    int asked = 0;
+    ChapterLengths lengths(
+        [&](const std::string& path) {
+          if (++asked == 1)
+            Show(path, {{other}});
+          return ChapterLength{25.0, static_cast<size_t>(999 + asked)};
+        },
+        ShowFile);
+    const ChapterLength first = lengths.Of("/game/chapter.mp4");
+    Show("/game/chapter.mp4", {{Regular()}});
+    const ChapterLength second = lengths.Of("/game/chapter.mp4"), third = lengths.Of("/game/chapter.mp4");
+    Check(
+        asked == 2 && Same(first, {25.0, 1000}) && Same(second, {25.0, 1001}) && Same(third, second),
+        "What was read of a file that grew during the read itself was remembered");
+  }
 }
 
 // A length is remembered for the path it was asked under: the reader is asked with a path, and two paths to
