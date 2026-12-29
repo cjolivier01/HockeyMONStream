@@ -78,6 +78,13 @@ the existing detector/tracker plugins. See `docs/telemetry-reuse.md`.
   and `std::clog` text until its line ends and writes it in one call. It does
   not cover a line that C stdio writes in several calls: write such a line
   with one call. The AMD CLI main does not make one yet.
+  `hstream-web-job` installs neither the handlers nor `WholeLineStreams`. A
+  record its supervisor reads from the run's log goes through
+  `hm::web::WriteRecord` (`WebJobSpec`) or `WriteRuntimeRecord` itself, never
+  into `std::cout` in pieces: the SDK's decoder prints on stdout from a
+  streaming thread, and the web service ends a run on a line that begins with
+  a record's name and does not parse. See "Live authored reel" in
+  `docs/web-workflows.md`.
 
 ## Project Structure & Modules
 - Code: `src/` with libraries in `src/libs/*`, apps in `src/apps`, optional plugins in `src/gst-plugins`.

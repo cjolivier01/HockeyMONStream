@@ -26,6 +26,13 @@ Request LoadRequest(const std::filesystem::path& path);
 std::filesystem::path Contained(const std::filesystem::path& root, const QString& relative, bool must_exist = true);
 QJsonObject ReadObject(const std::filesystem::path& path, std::size_t maximum = kMaximumRequestBytes);
 void WriteObject(const std::filesystem::path& path, const QJsonObject& value);
+// One record of a live session on the run's log, where the web supervisor
+// parses every line that begins with `name`: the name, a space and the object
+// as compact JSON, on a line of its own and in one call
+// (common/RuntimeConsole). This program has none of hstream-cli's stream
+// set-up, and the SDK's decoder prints on stdout from a streaming thread: a
+// record inserted into std::cout in pieces can take that line behind its name.
+void WriteRecord(const char* name, const QJsonObject& value);
 QJsonObject Artifact(const Request& request, const std::filesystem::path& path, const QString& kind);
 QString RequiredString(const QJsonObject& value, const QString& key, int maximum = 1024);
 double Number(const QJsonObject& value, const QString& key, double minimum, double maximum, double fallback);

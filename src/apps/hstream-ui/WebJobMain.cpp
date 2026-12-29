@@ -94,6 +94,7 @@ using hm::web::Relative;
 using hm::web::Request;
 using hm::web::RequiredString;
 using hm::web::WriteObject;
+using hm::web::WriteRecord;
 volatile std::sig_atomic_t interrupted = 0;
 unsigned preview_port = 0; // Assigned only by the supervisor's command line.
 void cancel(int) {
@@ -433,8 +434,7 @@ QJsonObject highlights(const Request& request, QJsonArray& artifacts) {
           "inspection",
           QJsonObject{{"game_ms", job.inspect_game_ms}, {"width", size.width()}, {"height", size.height()}});
     }
-    std::cout << "HSTREAM_HIGHLIGHT_PREVIEW " << QJsonDocument(session).toJson(QJsonDocument::Compact).constData()
-              << std::endl;
+    WriteRecord("HSTREAM_HIGHLIGHT_PREVIEW", session);
   } else {
     require(!preview_port, "A signaling port is only valid for live highlight or camera preview");
     job.output_path = qs(request.root / "highlights.mp4");
@@ -453,23 +453,22 @@ QJsonObject highlights(const Request& request, QJsonArray& artifacts) {
     if (archive)
       archive->Verify();
     if (live) {
-      std::cout << "HSTREAM_HIGHLIGHT_PREVIEW "
-                << QJsonDocument(
-                       QJsonObject{
-                           {"version", 1},
-                           {"kind", "state"},
-                           {"run", text(request.run_id)},
-                           {"stage", 0},
-                           {"generation", 1},
-                           {"position_ms", status.position_ms},
-                           {"duration_ms", duration},
-                           {"item", status.item},
-                           {"waiting", status.waiting_for_browser},
-                           {"finished", status.finished},
-                           {"presented", QString::number(status.presented_frames)}})
-                       .toJson(QJsonDocument::Compact)
-                       .constData()
-                << std::endl;
+      // The reel's decoder says on stdout that it opened, from a streaming
+      // thread and at every pass of a loop: the state goes out whole.
+      WriteRecord(
+          "HSTREAM_HIGHLIGHT_PREVIEW",
+          QJsonObject{
+              {"version", 1},
+              {"kind", "state"},
+              {"run", text(request.run_id)},
+              {"stage", 0},
+              {"generation", 1},
+              {"position_ms", status.position_ms},
+              {"duration_ms", duration},
+              {"item", status.item},
+              {"waiting", status.waiting_for_browser},
+              {"finished", status.finished},
+              {"presented", QString::number(status.presented_frames)}});
     }
     if (status.finished) {
       require(!status.cancelled && !interrupted, "cancelled");
@@ -1309,8 +1308,8 @@ QJsonObject source_camera_preview(const Request& request) {
     event.insert("run", text(request.run_id));
     event.insert("stage", 0);
     event.insert("generation", 1);
-    std::cout << "HSTREAM_SOURCE_CAMERA " << QJsonDocument(event).toJson(QJsonDocument::Compact).constData()
-              << std::endl;
+    // Whole, as the authored preview's: the player's decoder prints beside it.
+    WriteRecord("HSTREAM_SOURCE_CAMERA", event);
   };
   const auto& o = config.options;
   publish(

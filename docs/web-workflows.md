@@ -340,6 +340,20 @@ supervisor still owns descendant cleanup and keeps the
 recording reserved until it confirms termination. Closing the dialog/page asks
 that supervisor to cancel; a lost request cannot leave an endless loop running.
 
+The job tells its supervisor the session once, and its playback state at every
+pass of its loop (50 ms and the time a pass takes), as `HSTREAM_HIGHLIGHT_PREVIEW`
+records in the run's log. `hm::web::WriteRecord` (`WebJobSpec`) writes each one
+through `WriteRuntimeRecord` of `common/RuntimeConsole`: behind a line end of
+its own, in one call, with both streams locked. `hstream-web-job` has none of
+`hstream-cli`'s stream set-up, and the SDK's decoder plugin prints
+`Opening in BLOCKING MODE` on stdout with `puts`, from a streaming thread, each
+time a clip's decoder opens, so at every pass of a looping reel. A state
+inserted into `std::cout` as name, JSON and line end can take that line behind
+its name, and the web service, which parses every line that begins with the
+name, ends the run as failed on one it cannot parse. `web_job_record_test`
+holds that a record begins its line and that another writer's line does not
+land in one.
+
 Run `scripts/test_hstream_highlight_preview.py --native-root PATH --web-root PATH
 --artifacts /tmp/highlight-preview-check` with NVIDIA hardware, Chromium and
 Playwright. It uses the production browser player and verifies decoded card/clip
@@ -1280,6 +1294,10 @@ its matching acknowledgment, after the graph settles. Chapter changes and HEVC
 decoder resets advance presentation operations; browser peer renewal discards
 queued media before Resume/Seek. The supervisor owns client expiry, Stop,
 process retirement and signaling leases. Browser closure alone is not stop proof.
+The events are written as the authored reel's records are (`hm::web::WriteRecord`,
+"Live authored reel" above): the player's decoder prints beside them when it
+opens, and an acknowledgment the supervisor passes over is a command that
+times out.
 
 This browser transport uses the existing NVIDIA encoder/preview implementation.
 AMD browser output and Jetson web-adapter builds remain unqualified; a profile
