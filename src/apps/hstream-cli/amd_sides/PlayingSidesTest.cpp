@@ -4287,50 +4287,104 @@ void TheConfiguratorsCut(const char* source) {
 // it for a launch that repeats one pair and for a detection benchmark's launch (unit 31c), and for no other.
 // The sources of a stitched playback, which is what a context here is, and of a launch that has Program's
 // stages on, are made with the mux's own line on the standard output and no record. A detection benchmark's
-// launch asks the device for it, and where the device does not answer, as on a host without one, no source
-// is made, in the side's words.
+// launch asks the device for the record before the sources are made:
+// - a device no host has (the game's settings name device 97) does not answer: no record is said and no
+//   source is made, in the side's words. This row is the same on every host.
+// - the launch's own device answers as the host does, and the row takes either answer and holds it to its own
+//   words. Where a Radeon is in reach (a ROCm host's own test run, the AMD container) it answers: the record
+//   is said once, with a name and a render node that is there, and the sources are made. Where none is (a
+//   container without a GPU, a host without one) it does not: no record, no source, the same sentence.
+// A launch that says neither the record nor that sentence has not asked.
 // Called last: from its record on, the process is a detection benchmark's launch.
 void TheDeviceRecordOfABenchmark(const fs::path& games, const Chapters& chapters) {
   Application application;
   const auto preview = application.MakePreview();
-  const auto made_with = [&](const std::string& what, const std::function<void(HmApp&)>& change) {
-    const auto context = Context(games, "device", chapters);
+  struct Made {
+    bool made = false;
+    std::string errors;
+    std::string printed;
+  };
+  const auto made_with = [&](const std::function<void(HmApp&)>& change,
+                             const std::string& game = "device",
+                             const std::string& saved = "") {
+    const auto context = Context(games, game, chapters, saved);
     application.stage_contexts[0] = {context};
     change(*context);
     NvDsSrcParentBin& bin = context->pipeline.multi_src_bin;
     gboolean made = FALSE;
-    std::string errors;
-    const std::string printed = Written(STDOUT_FILENO, [&] {
-      errors =
+    Made answer;
+    answer.printed = Written(STDOUT_FILENO, [&] {
+      answer.errors =
           Written(STDERR_FILENO, [&] { made = create_multi_source_bin(2, context->config.multi_source_config, &bin); });
     });
     if (made)
       release_uri_playlist_generation_state(&bin);
     application.stage_contexts[0].clear();
-    Expect(
-        printed.find("HSTREAM_BENCHMARK_DEVICE") == std::string::npos, what + ": no device record is said: " + printed);
-    return std::make_pair(made != FALSE, errors);
+    answer.made = made != FALSE;
+    return answer;
   };
-  bool made = false;
-  std::string said;
-  std::tie(made, said) = made_with("a stitched playback", [](HmApp&) {});
-  Expect(made && said.empty(), "a stitched playback's sources are made, and say no device record: " + said);
-  std::tie(made, said) = made_with("a launch with Program's stages", [](HmApp& app) {
+  const std::string record = "HSTREAM_BENCHMARK_DEVICE";
+  const std::string unanswered =
+      "The cameras' source could not be made: Cannot identify the benchmark GPU (create_multi_source_bin)\n";
+  Made answer = made_with([](HmApp&) {});
+  Expect(
+      answer.printed.find(record) == std::string::npos,
+      "a stitched playback: no device record is said: " + answer.printed);
+  Expect(
+      answer.made && answer.errors.empty(),
+      "a stitched playback's sources are made, and say no device record: " + answer.errors);
+  answer = made_with([](HmApp& app) {
     app.config.primary_gie_config.enable = TRUE;
     app.config.tracker_config.enable = TRUE;
   });
-  Expect(made && said.empty(), "an ordinary launch's sources are made, and say no device record: " + said);
+  Expect(
+      answer.printed.find(record) == std::string::npos,
+      "a launch with Program's stages: no device record is said: " + answer.printed);
+  Expect(
+      answer.made && answer.errors.empty(),
+      "an ordinary launch's sources are made, and say no device record: " + answer.errors);
   // A detection benchmark's launch: the record is asked of the device before the sources are made.
   Expect(!hm::application::amd::run::DetectionsReported(), "the process is no detection benchmark's launch yet");
   hm::application::amd::run::ReportDetections();
-  std::tie(made, said) =
-      made_with("a detection benchmark on a host that does not answer for its device", [](HmApp&) {});
+  // A device no host has.
+  answer = made_with([](HmApp&) {}, "device-absent", "runtime:\n  amd:\n    gpu_id: 97\n");
   Expect(
-      !made &&
-          said ==
-              "The cameras' source could not be made: Cannot identify the benchmark GPU "
-              "(create_multi_source_bin)\n",
-      "a detection benchmark's launch asks the device for its record: " + said);
+      answer.printed.find(record) == std::string::npos && !answer.made,
+      "a detection benchmark's launch asks its device, and one that is not there has no record and no source: " +
+          answer.printed);
+  Expect(answer.errors == unanswered, "a device that does not answer is said in the side's words: " + answer.errors);
+  // The launch's own device: the host's answer.
+  answer = made_with([](HmApp&) {});
+  if (answer.printed.find(record) != std::string::npos) {
+    // It answers: one record, `HSTREAM_BENCHMARK_DEVICE name=NAME node=/dev/dri/by-path/pci-ADDRESS-render`.
+    std::vector<std::string> records;
+    std::istringstream lines(answer.printed);
+    for (std::string line; std::getline(lines, line);)
+      if (line.find(record) != std::string::npos)
+        records.push_back(line);
+    const std::string name = record + " name=", node = " node=";
+    bool whole = records.size() == 1 && records[0].rfind(name, 0) == 0;
+    if (whole) {
+      const size_t at = records[0].find(node + "/dev/dri/by-path/pci-");
+      const std::string render = "-render";
+      whole = at != std::string::npos && at > name.size() && records[0].size() > render.size() &&
+          records[0].compare(records[0].size() - render.size(), render.size(), render) == 0 &&
+          fs::exists(records[0].substr(at + node.size()));
+    }
+    Expect(
+        whole, "a device that answers is said once, by its name and by a render node that is there: " + answer.printed);
+    Expect(
+        answer.made && answer.errors.empty(),
+        "a detection benchmark's sources are made where its device answers: " + answer.errors);
+    // For a reader of this run: which answer it held.
+    std::cout << "the benchmark's device answers on this host: " << (records.empty() ? record : records[0])
+              << std::endl;
+  } else {
+    // It does not, as the device no host has.
+    Expect(!answer.made, "a detection benchmark's launch makes no source where its device does not answer");
+    Expect(answer.errors == unanswered, "and says so in the side's words: " + answer.errors);
+    std::cout << "the benchmark's device does not answer on this host" << std::endl;
+  }
 }
 
 int main(int argc, char** argv) {
