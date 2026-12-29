@@ -1941,8 +1941,8 @@ three kinds of output on a Radeon with made-up pictures, and is in
 From [unit 29](gpu-backend-one-application-plan.md#unit-29-seek)
 `hstream-cli-one` takes `@seek` and `@seek-relative`: in stitched playback
 and in Program into the sink that discards, and in Program under a window.
-A run that writes an archive or records its telemetry refuses a seek, as
-the launcher's does, in the application's words.
+A run that writes an archive, records its telemetry or replays a recording
+refuses a seek, as the launcher's does, in the application's words.
 
 The application's seek replaces its sources. The stereo source element that
 stands is flushed behind, stopped and removed, and a new one is made at the
@@ -1956,7 +1956,7 @@ new run of pairs: `HSTREAM_AMD_FRAME` counts from nought again, and
 `HSTREAM_AMD_COMPLETE` counts the pairs of every run of pairs.
 
 What the application answers is what NVIDIA gets from the same lines, and
-twenty-three of its answers are not the launcher's; [the plan's
+twenty-four of its answers are not the launcher's; [the plan's
 section](gpu-backend-one-application-plan.md#unit-29-seek) has the table.
 The ones a desktop or a script meets first: a seek past the run is moved to
 the last place a seek can go to, a second before the run's horizon, where
