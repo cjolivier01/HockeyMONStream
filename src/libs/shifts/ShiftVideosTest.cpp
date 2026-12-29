@@ -1713,7 +1713,7 @@ void Stops() {
   std::atomic<int> asked{0};
   how.waiting.cancelled = [&] { return asked++ > 0; };
   auto exported = ExportPlayerVideo(*source, *plan, how);
-  expect(absl::IsCancelled(exported.status()), "A stopped export: " + Said(exported.status()));
+  same(Said(exported.status()), "CANCELLED: The cut was stopped", "a stopped export says what the cut says");
   expect(fs::is_empty(videos), "A stopped export leaves the directory and no file in it");
   expect(fs::is_empty(game / "_hockeymon" / "shifts" / "work"), "Its staging is gone");
   // A stop after the last byte, before the video has its name.
