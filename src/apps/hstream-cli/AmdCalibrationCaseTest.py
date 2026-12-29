@@ -159,6 +159,13 @@ def main():
                 ("others_restart", "mask_only", True, ("the restart's records",)),
                 ("missing_stage", "fresh", False, ("the stages",)),
                 ("missing_stage", "forced", True, ("the stages",)),
+                # Nothing of a calibration is made twice in a launch, a graph made again or not.
+                ("stage_twice", "fresh", False, ("a stage completed more than once", "features")),
+                ("stage_twice", "restart", True, ("a stage completed more than once", "features")),
+                ("mask_twice", "retimed", True, ("a stage completed more than once", "rink-mask")),
+                ("mask_twice", "mask_only", False, ("a stage completed more than once", "rink-mask")),
+                # A mask that makes the canvas again, in a launch that made it: the canvas twice.
+                ("mask_solves", "fresh", False, ("a stage completed more than once", "canvas")),
                 ("left_pending", "pending", False, ("the saved state",)),
                 ("left_pending", "pending", True, ("the saved state",)),
                 # A program that saves no state for a solve of its own, and one that saves it all the same.
@@ -212,7 +219,6 @@ def main():
             refused(fault, case, application, *named)
 
         # A fault leaves the cases it has no part in alone: the refusals above are the fault's.
-        accepted("fresh", False, "a mask that solves, in a launch that solves", "mask_solves")
         accepted("mask_only", False, "a forced launch that keeps its owner, in a launch that is not forced",
                  "forced_keeps")
         accepted("stopped", False, "a reference that is ignored, in a launch that is stopped", "reference_ignored")

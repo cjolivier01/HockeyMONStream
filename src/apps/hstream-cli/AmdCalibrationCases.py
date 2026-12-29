@@ -26,7 +26,7 @@ Without a case's name every case is played, and the test fails at its end with t
 amd_calibration_case_test plays every case against a stand-in program (AmdCalibrationStandIn.py): no GPU.
 """
 
-from collections import namedtuple
+from collections import Counter, namedtuple
 import json
 import os
 from pathlib import Path
@@ -332,17 +332,26 @@ class Case:
                 last[name] = status
         return last
 
+    def once(self, run, what):
+        """Nothing of a calibration is made twice in a launch, whichever graph it was made in and however
+        often the launch made its graph again: every stage that says it is complete says so once."""
+        said = Counter(re.findall(r"^HSTREAM_CALIBRATION stage=(\S+) status=complete", text_of(run), re.M))
+        twice = {stage: count for stage, count in said.items() if count > 1}
+        assert not twice, (self.name, what, "a stage completed more than once", twice)
+
     def solved(self, run, what, mask=True):
-        """The launch made the alignment: every stage of a solve, each ended complete, in their order; and the
-        mask's stage after them where one is made."""
+        """The launch made the alignment: every stage of a solve, each ended complete, in their order and
+        once; and the mask's stage after them where one is made."""
         last = self.stages(run)
         expected = SOLVE + ([MASK] if mask else [])
         assert list(last) == expected and set(last.values()) == {"complete"}, (self.name, what, "the stages", last)
+        self.once(run, what)
 
     def masked(self, run, what):
-        """The launch made the rink mask alone."""
+        """The launch made the rink mask alone, once."""
         last = self.stages(run)
         assert last == {MASK: "complete"}, (self.name, what, "the stages of a mask alone", last)
+        self.once(run, what)
 
 
 def fresh(case):

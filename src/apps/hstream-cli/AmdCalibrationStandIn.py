@@ -157,6 +157,8 @@ class Launch:
             if stage == "optimizer":
                 self.record(stage, "started", "working again")
             self.record(stage, "complete", "done")
+            if self.fault == "stage_twice" and stage == "features":
+                self.record(stage, "complete", "done again")
         width = self.options.get("stitching.max_output_width", "0")
         kept = self.fault == "maps_kept" and self.had_maps
         for name in ALIGNMENT:
@@ -185,6 +187,8 @@ class Launch:
             self.record("canvas", "complete", "done")
         self.record("rink-mask", "started", "working")
         self.record("rink-mask", "complete", "done")
+        if self.fault == "mask_twice":
+            self.record("rink-mask", "complete", "done again")
         (self.state / MASK).write_text("a mask of %s\n" % self.mask_time())
         if self.fault == "mask_replaces_maps":
             (self.state / MAPS[0]).write_text("%s of a mask\n" % MAPS[0])
