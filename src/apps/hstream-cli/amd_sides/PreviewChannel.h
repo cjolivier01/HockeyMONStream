@@ -125,7 +125,10 @@ struct PreviewRinkMask {
 };
 
 // A channel's output once it is open. The AMD launcher's bridge is behind it; a test has a stand-in.
-// Every call but Cancel is made one at a time for one output.
+// The channel makes its own calls into an output one at a time, but for Cancel. An output that is lent to
+// Program's channel is finished and given up by its lender, on the lender's threads (PreviewBranch.cpp):
+// Finish and Cancel can then run beside one of the channel's calls (Ready, Capture, SetPaused and the
+// rest), and the output has to take them so, as the launcher's bridge does.
 class PreviewOutput {
  public:
   virtual ~PreviewOutput() = default;
@@ -310,7 +313,10 @@ std::optional<PreviewDraws> PreviewChannelDrawn(GstElement* channel);
 std::optional<std::pair<int, int>> PreviewChannelSize(GstElement* channel);
 
 // The watch that takes a launch's looks: a timeout on a main context that stands while a channel owes an
-// answer and is gone when none does. Each turn looks at every channel it was given.
+// answer and is gone when none does. Each turn looks at every channel it was given. An answer that is
+// never given keeps the timeout turning until the watch forgets its channels (Forget), which the preview's
+// side asks at its next build, when its windows end and when it goes, and not when the graph is destroyed:
+// until then a turn looks at channels that say nothing, whose elements the watch holds.
 class PreviewWatch {
  public:
   // `context`: the main context the timeout stands on; null: the default one. `period`: milliseconds
