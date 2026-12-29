@@ -121,6 +121,7 @@ class Configurator {
 
   absl::Status apply_config_options(const std::map<std::string, std::string>& options);
   absl::Status apply_config_item(const std::string& key, const std::string& value);
+  absl::Status validate_stitching_benchmark_settings() const;
 
   void set_encode_job(bool enabled) {
     encode_job_ = enabled;

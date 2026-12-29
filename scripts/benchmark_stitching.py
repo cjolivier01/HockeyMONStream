@@ -1226,14 +1226,19 @@ def run_case(args, case, repetition, env, overlay, calibration):
     result = {"case": case.name, "mode": case.mode, "blend_n": case.blend_n, "stitcher": case.stitcher,
               "repetition": repetition, "command": argv, "samples": [], "valid": False}
 
-    def validate(text):
-        repeat = getattr(args, "stitching_only", False)
-        validate_log(text, case, args.gpu_type, repeat)
-        if repeat and "finish_requested" not in result:
+    repeat = getattr(args, "stitching_only", False)
+
+    def check_end(line):
+        # The element reports its count when its task stops. Teardown can
+        # keep stdout open until after the deadline even on an early EOS.
+        if line.startswith("HSTREAM_BATCH_REPEAT ") and "finish_requested" not in result:
             raise ValueError("Repeated input stopped before the timed run finished")
+
+    def validate(text):
+        validate_log(text, case, args.gpu_type, repeat)
         return 2 if case.mode == "decode" and args.gpu_type == "nvidia" else 1
 
-    return measure(args, out, argv, env, result, calibration, CONSOLE, validate)
+    return measure(args, out, argv, env, result, calibration, CONSOLE, validate, check_end if repeat else None)
 
 
 def measure(args, out, argv, env, result, calibration, console, validate, on_line=None):

@@ -81,6 +81,22 @@ inline void use_only_fake_sink(YAML::Node pipeline) {
   pipeline["tests"]["file-loop"] = 0;
 }
 
+// The benchmark starts with the cameras, stitcher and a single unpaced sink.
+// A saved setting or command-line override must not add work or pace the run.
+inline void configure_stitching_benchmark_pipeline(YAML::Node pipeline) {
+  if (!pipeline || !pipeline.IsMap())
+    return;
+  configure_stitching_calibration_pipeline(pipeline);
+  use_only_fake_sink(pipeline);
+  for (const auto& entry : pipeline) {
+    if (!entry.first.IsScalar() || !entry.second.IsMap() || !entry.second["enable"].IsDefined())
+      continue;
+    const std::string name = entry.first.as<std::string>();
+    if (name.rfind("source", 0) != 0 && name != "hmstitcher" && name != "sink0")
+      pipeline[name]["enable"] = 0;
+  }
+}
+
 // Player-frame analysis consumes the exact rink-filtered population that feeds
 // Program tracking. This policy also runs during asset discovery, before model
 // resolution, so enabling inference here provisions the normal detector.

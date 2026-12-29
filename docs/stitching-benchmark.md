@@ -59,7 +59,13 @@ camera or pipeline end-of-stream stops the task before passing the event
 downstream. Flushing and state changes also wake a task waiting for a free
 header. A run must last through the timed interval and log exactly one
 `HSTREAM_BATCH_REPEAT inputs=1 sources=2 outputs=…` record with at least
-two outputs.
+two outputs. A repeat record that arrives before the timed interrupt
+invalidates the run even if the process takes longer to exit.
+
+The shared application enforces one unpaced fake sink after applying the
+game's settings. It rejects command-line or overlay changes to calibration
+inputs, such as frame count or output rotation, before completing the
+configuration. The seam and stitcher choices affect rendering only.
 
 FPS measures completed panoramas. It includes the cost of scheduling,
 metadata and output handling. Reusing the same pixels can benefit GPU

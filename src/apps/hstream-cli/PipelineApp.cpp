@@ -1315,6 +1315,8 @@ absl::Status PipelineApplication::configureInstances(
       // clean-only eligible context reapplies them here so CLI source/sink
       // values still win over loaded subconfigs.
       HM_RETURN_IF_ERROR(apply_pipeline_options());
+      if (benchmark_stitching_only_)
+        HM_RETURN_IF_ERROR(app_ctx->configurator().validate_stitching_benchmark_settings());
       if (!playback_defaults_resolved_ && !stage_playback_start_resolved) {
         const auto playback = app_ctx->configurator().config()["playback"];
         try {
@@ -1360,8 +1362,12 @@ absl::Status PipelineApplication::configureInstances(
         hm::pipeline_internal::configure_detection_benchmark_pipeline(app_ctx->configurator().config()["pipeline"]);
         g_print("HSTREAM_PIPELINE_MODE mode=detection-benchmark downstream-video-stages=disabled\n");
       } else if (stitching_calibration_only_ && current_stage_ >= 0) {
-        hm::pipeline_internal::configure_stitching_calibration_pipeline(
-            app_ctx->configurator().config()["pipeline"], stitching_calibration_with_ice_mask_);
+        const auto pipeline = app_ctx->configurator().config()["pipeline"];
+        if (benchmark_stitching_only_)
+          hm::pipeline_internal::configure_stitching_benchmark_pipeline(pipeline);
+        else
+          hm::pipeline_internal::configure_stitching_calibration_pipeline(
+              pipeline, stitching_calibration_with_ice_mask_);
         g_print(
             "HSTREAM_PIPELINE_MODE mode=stitching-calibration-only "
             "downstream-video-stages=disabled\n");
@@ -1469,8 +1475,11 @@ absl::Status PipelineApplication::configureInstances(
         hm::pipeline_internal::suppress_player_analytics(app_ctx->configurator().config()["pipeline"]);
       if (stitching_player_scan_output_)
         hm::pipeline_internal::configure_stitching_player_scan_pipeline(app_ctx->configurator().config()["pipeline"]);
-      if (benchmark_stitching_only_ && app_ctx->configurator().uses_calibration_position())
-        return absl::FailedPreconditionError("Complete stitching calibration before the stitching benchmark");
+      if (benchmark_stitching_only_) {
+        if (app_ctx->configurator().uses_calibration_position())
+          return absl::FailedPreconditionError("Complete stitching calibration before the stitching benchmark");
+        hm::pipeline_internal::configure_stitching_benchmark_pipeline(app_ctx->configurator().config()["pipeline"]);
+      }
       if (benchmark_detection_) {
         // The detector runs on the stitched panorama; a launch without the stitcher has no such frame.
         if (!hm::pipeline_internal::stage_enabled(app_ctx->configurator().config()["pipeline"]["hmstitcher"]))
@@ -3621,6 +3630,9 @@ absl::Status PipelineApplication::run(int argc, char* argv[]) {
       hm::pipeline_internal::apply_pipeline_options_for_asset_discovery(config, pipeline_options_);
       if (benchmark_detection_) {
         hm::pipeline_internal::configure_detection_benchmark_pipeline(
+            hm::pipeline_internal::pipeline_asset_root(config));
+      } else if (benchmark_stitching_only_) {
+        hm::pipeline_internal::configure_stitching_benchmark_pipeline(
             hm::pipeline_internal::pipeline_asset_root(config));
       } else if (stitching_calibration_only_) {
         // Prune Program child configs before discovery. The rink model declared

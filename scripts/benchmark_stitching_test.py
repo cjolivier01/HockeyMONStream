@@ -74,7 +74,10 @@ if repeat:
     if not os.environ.get("FIXTURE_EARLY_EOS"):
         while not stopped:
             time.sleep(0.01)
-    print("HSTREAM_BATCH_REPEAT inputs=1 sources=2 outputs=42")
+    print("HSTREAM_BATCH_REPEAT inputs=1 sources=2 outputs=42", flush=True)
+    if os.environ.get("FIXTURE_EARLY_EOS") == "linger":
+        while not stopped:
+            time.sleep(0.01)
 print("App run successful", flush=True)
 '''
 
@@ -1546,11 +1549,12 @@ Missing plugins
                     self.assertNotIn("% of source baseline", display)
 
     def test_stitching_only_rejects_early_eos(self):
-        with tempfile.TemporaryDirectory() as directory:
-            environment, argv = self.suite(Path(directory))
-            environment["FIXTURE_EARLY_EOS"] = "1"
-            error, _ = self.run_suite(environment, argv + ["--stitching-only", "--seconds=2", "--repetitions=1"])
-            self.assertIn("stopped before the timed run finished", str(error))
+        for teardown in ("exit", "linger"):
+            with self.subTest(teardown=teardown), tempfile.TemporaryDirectory() as directory:
+                environment, argv = self.suite(Path(directory))
+                environment["FIXTURE_EARLY_EOS"] = teardown
+                error, _ = self.run_suite(environment, argv + ["--stitching-only", "--seconds=2", "--repetitions=1"])
+                self.assertIn("stopped before the timed run finished", str(error))
 
     def test_stitching_only_requires_one_repeated_pair_and_the_requested_seam(self):
         log = ("HSTREAM_PIPELINE_MODE mode=stitching-calibration-only\nEnabled bins: \n"

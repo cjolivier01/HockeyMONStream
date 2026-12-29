@@ -53,16 +53,21 @@ bool exits_with_argument_error(
   return run_and_get_exit_code(executable, arguments, game_root, control_points_environment) == 3;
 }
 
-// The exit code and everything a launch with no game printed. Several options
-// are refused with the same code, so a check of one refusal reads its words.
-std::pair<int, std::string> run_and_capture(const char* executable, const std::vector<std::string>& arguments) {
+// Several options are refused with the same code, so check the reason too.
+std::pair<int, std::string> run_and_capture(
+    const char* executable,
+    const std::vector<std::string>& arguments,
+    const fs::path& game_root = {}) {
   std::string pattern = (fs::temp_directory_path() / "hstream-cli-arguments-XXXXXX").string();
   const int output = ::mkstemp(pattern.data());
   if (output < 0)
     return {-1, {}};
   const pid_t child = ::fork();
   if (child == 0) {
-    ::unsetenv("HM_GAME_DIR");
+    if (game_root.empty())
+      ::unsetenv("HM_GAME_DIR");
+    else
+      ::setenv("HM_GAME_DIR", game_root.c_str(), 1);
     ::dup2(output, STDOUT_FILENO);
     ::dup2(output, STDERR_FILENO);
     std::vector<char*> args{const_cast<char*>(executable)};
@@ -203,6 +208,29 @@ int main(int argc, char** argv) {
                                           << "source0:\n"
                                           << "  enable: 1\n"
                                           << "  config-file: deliberately-missing-subconfig.yaml\n";
+  const auto overlay = root / "benchmark-overlay.yaml";
+  std::ofstream(overlay) << "stitching: {calibration_frame_count: 6}\n";
+  for (const auto& option : std::vector<std::string>{
+           "--stitch-rotate-degrees=10",
+           "--options=pipeline.hmstitcher.calibration-frame-count=6",
+           "--settings-overlay=" + overlay.string(),
+       }) {
+    const auto [code, text] = run_and_capture(
+        argv[1],
+        {"--game-id=configured-game",
+         "--cfg-file=" + configured_pipeline_config.string(),
+         "--enable-sinks=FAKE",
+         "--benchmark-stitching-only",
+         "-t",
+         "5",
+         option},
+        game_root);
+    if (code != 3 || text.find("cannot override a calibration setting") == std::string::npos) {
+      std::cerr << "FAIL: a benchmark could change the calibration through " << option << ": " << text << '\n';
+      fs::remove_all(root);
+      return 1;
+    }
+  }
   const bool malformed_config_rejected = exits_with_argument_error(
       argv[1], {"--game-id=malformed-config", "--cfg-file=" + pipeline_config.string()}, game_root);
   if (!malformed_config_rejected) {

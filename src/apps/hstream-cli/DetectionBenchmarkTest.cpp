@@ -66,6 +66,21 @@ pipeline:
   hmaudio0: {enable: 1}
   tests: {file-loop: 1, pipeline-recreate-sec: 5}
 )yaml");
+  // Both benchmarks must override the resolved sink settings, even when the
+  // launch requested FAKE and a later option re-enabled pacing or publication.
+  YAML::Node repeated = YAML::Clone(config["pipeline"]);
+  repeated["primary-gie"]["enable"] = 1;
+  hm::pipeline_internal::configure_stitching_benchmark_pipeline(repeated);
+  repeated["sink0"]["sync"] = 1;
+  repeated["sink5"]["enable"] = 1;
+  hm::pipeline_internal::configure_stitching_benchmark_pipeline(repeated);
+  ok &= expect(
+      enabled_sections(repeated) == std::set<std::string>({"source0", "source1", "source2", "hmstitcher", "sink0"}) &&
+          repeated["sink0"]["type"].as<int>() == 1 && repeated["sink0"]["sync"].as<int>() == 0 &&
+          repeated["hmstitcher"]["show"].as<int>() == 0 && repeated["tests"]["file-loop"].as<int>() == 0 &&
+          repeated["tests"]["pipeline-recreate-sec"].as<int>() == 0,
+      "the repeated pair must reach only the stitcher and an unpaced fake sink");
+
   YAML::Node pipeline = config["pipeline"];
   configure_detection_benchmark_pipeline(pipeline);
   ok &= expect(

@@ -8733,6 +8733,22 @@ bool Configurator::overlay_config(const std::string& node_name, const std::strin
   return true;
 }
 
+// Before completion can invalidate a calibration, check both --options and
+// the one-run overlay. The benchmark varies only how saved maps are rendered.
+absl::Status Configurator::validate_stitching_benchmark_settings() const {
+  for (const auto& [path, rank] : explicit_value_ranks_) {
+    if (rank < 3 || !hm::config::NamesCalibrationSetting(path))
+      continue;
+    if (path == "stitching.enabled" || path == "stitching.blend_mode" || path == "stitching.blend_feather_fraction" ||
+        path == "stitching.use_cuda_pano_n" || path == "pipeline.hmstitcher.show" ||
+        path == "pipeline.hmstitcher.stitch-compute-precision" || path == "pipeline.hmstitcher.gpu-id" ||
+        path == "pipeline.hmstitcher.num-output-buffers")
+      continue;
+    return absl::InvalidArgumentError("The stitching benchmark cannot override a calibration setting: " + path);
+  }
+  return absl::OkStatus();
+}
+
 absl::Status Configurator::apply_settings_overlay(const fs::path& path) {
   const auto document_values = hm::program::ReadRuntimeSettingsOverlay(path);
   if (!document_values.ok())
