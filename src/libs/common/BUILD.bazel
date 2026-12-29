@@ -701,6 +701,22 @@ cc_test(
     deps = [":rewritten_time", ":yaml11_frame_times"],
 )
 
+# Whether a text is JSON as RFC 8259 writes it, for a reader that hands it to JSON-GLib afterwards: what
+# that library reads beyond JSON depends on its version. No dependencies.
+cc_library(
+    name = "json_syntax",
+    srcs = ["JsonSyntax.cpp"],
+    hdrs = ["JsonSyntax.h"],
+    include_prefix = INCLUDE_PREFIX,
+    visibility = ["//visibility:public"],
+)
+
+cc_test(
+    name = "json_syntax_test",
+    srcs = ["JsonSyntaxTest.cpp"],
+    deps = [":json_syntax"],
+)
+
 # Frame times as PyYAML's round trip leaves them, for the tests of whatever reads a saved reference.
 # testdata/yaml11_frame_times.py makes the file.
 cc_library(
