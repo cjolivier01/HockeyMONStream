@@ -694,8 +694,12 @@ if publishing jetson; then
   make deb-jetson PACKAGE_VERSION="${release_tag}" JETSON_DEB_OUTPUT_DIR="${build_dir}/jetson"
 fi
 if publishing windows; then
+  # The installer's dialog names the DeepStream release this version's Ubuntu
+  # 24.04 package declares, so it is built from the package built above:
+  # windows is never published without ubuntu24.
   make windows-installer \
     WINDOWS_INSTALLER_VERSION="${release_tag}" \
+    WINDOWS_INSTALLER_HSTREAM_DEB="${build_dir}/ubuntu24.04/hstream_${package_version}_amd64.deb" \
     WINDOWS_INSTALLER_OUTPUT_DIR="${build_dir}/windows" \
     WINDOWS_INSTALLER_REPOSITORY="${repository}" \
     WINDOWS_SIGNING_PKCS12="${WINDOWS_SIGNING_PKCS12}" \
