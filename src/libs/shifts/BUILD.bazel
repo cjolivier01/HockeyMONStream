@@ -1,7 +1,8 @@
 load("@rules_cc//cc:defs.bzl", "cc_library", "cc_test")
 
-# Shift lists: which player was on the ice from when to when, the documents that say so and where a game keeps
-# them. No Qt and no GPU: every target builds for both GPU backends and in the plain Jetson build.
+# Shift lists: which player was on the ice from when to when, the documents that say so, where a game keeps
+# them, and the video a player gets of his shifts. No Qt and no GPU: every target builds for both GPU backends
+# and in the plain Jetson build.
 # docs/shift-videos.md describes the documents and the tool that reads and writes them.
 
 INCLUDE_PREFIX = "hstream/src/libs/shifts"
@@ -203,5 +204,56 @@ cc_test(
         ":documents",
         ":effective",
         ":settings",
+    ],
+)
+
+# A player's video: named, cut out of an archive of the game and published under GAME/shifts/ with its
+# sidecar.
+cc_library(
+    name = "videos",
+    srcs = ["ShiftVideos.cpp"],
+    hdrs = ["ShiftVideos.h"],
+    include_prefix = INCLUDE_PREFIX,
+    visibility = ["//visibility:public"],
+    deps = [
+        ":documents",
+        ":effective",
+        ":json",
+        ":settings",
+        ":storage",
+        ":time",
+        "//src/libs/media:mp4_splice",
+        "//src/libs/recording:published_archives",
+        "@com_google_absl//absl/status",
+        "@com_google_absl//absl/status:statusor",
+    ],
+)
+
+# What the Highlights export and a player's video name their files by, as cases two tests read: this
+# library's and the desktop's.
+cc_library(
+    name = "file_component_cases",
+    testonly = True,
+    textual_hdrs = ["testdata/file_component_cases.inc"],
+    include_prefix = INCLUDE_PREFIX,
+    visibility = ["//src/apps/hstream-ui:__pkg__"],
+)
+
+cc_test(
+    name = "shift_videos_test",
+    size = "small",
+    srcs = ["ShiftVideosTest.cpp"],
+    deps = [
+        ":documents",
+        ":effective",
+        ":file_component_cases",
+        ":json",
+        ":settings",
+        ":storage",
+        ":videos",
+        "//src/libs/common:game_storage",
+        "//src/libs/media:mp4_splice",
+        "//src/libs/media:synthetic_mp4",
+        "//src/libs/recording:published_archives",
     ],
 )

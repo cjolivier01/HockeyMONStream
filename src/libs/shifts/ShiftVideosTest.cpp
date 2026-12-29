@@ -1,0 +1,1449 @@
+// A player's video: its name, its sidecar, which archive it is cut from, how its ranges are fitted to the
+// pictures a cut can begin on, and how it is staged and published. The archives are MP4s written by hand
+// (SyntheticMp4.h), so nothing here needs an encoder. Every game, player and number is made up.
+#include <fcntl.h>
+#include <sys/file.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include <atomic>
+#include <chrono>
+#include <cstdint>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <optional>
+#include <regex>
+#include <sstream>
+#include <string>
+#include <thread>
+#include <utility>
+#include <vector>
+
+#include "hstream/src/libs/common/GameStorage.h"
+#include "hstream/src/libs/media/Mp4Splice.h"
+#include "hstream/src/libs/media/SyntheticMp4.h"
+#include "hstream/src/libs/recording/PublishedArchives.h"
+#include "hstream/src/libs/shifts/ShiftClips.h"
+#include "hstream/src/libs/shifts/ShiftJson.h"
+#include "hstream/src/libs/shifts/ShiftList.h"
+#include "hstream/src/libs/shifts/ShiftSettings.h"
+#include "hstream/src/libs/shifts/ShiftStorage.h"
+#include "hstream/src/libs/shifts/ShiftVideos.h"
+
+namespace fs = std::filesystem;
+using namespace hm::shifts;
+namespace media = hm::media;
+
+namespace {
+bool ok = true;
+void expect(bool condition, const std::string& message) {
+  if (!condition) {
+    std::cerr << "FAIL: " << message << '\n';
+    ok = false;
+  }
+}
+void same(const std::string& got, const std::string& wanted, const std::string& what) {
+  expect(got == wanted, what + ":\n  wanted " + wanted + "\n  got    " + got);
+}
+std::string Said(const absl::Status& status) {
+  return status.ok() ? "OK"
+                     : std::string(absl::StatusCodeToString(status.code())) + ": " + std::string(status.message());
+}
+bool Holds(const absl::Status& status, absl::StatusCode code, const std::string& part) {
+  return status.code() == code && status.message().find(part) != std::string_view::npos;
+}
+
+fs::path Scratch() {
+  const char* root = std::getenv("TEST_TMPDIR");
+  std::string pattern = (root && *root ? fs::path(root) : fs::temp_directory_path()) / "shift-videos-XXXXXX";
+  if (!::mkdtemp(pattern.data()))
+    throw std::runtime_error("cannot make a scratch directory");
+  return pattern;
+}
+std::string Slurp(const fs::path& path) {
+  std::ifstream in(path, std::ios::binary);
+  std::ostringstream text;
+  text << in.rdbuf();
+  return text.str();
+}
+void Spit(const fs::path& path, const std::string& bytes) {
+  std::ofstream out(path, std::ios::binary | std::ios::trunc);
+  out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+}
+// Every path below a directory, sorted, one a line.
+std::string Tree(const fs::path& directory) {
+  std::vector<std::string> paths;
+  for (const auto& entry : fs::recursive_directory_iterator(directory))
+    paths.push_back(entry.path().lexically_relative(directory).string());
+  std::sort(paths.begin(), paths.end());
+  std::string text;
+  for (const std::string& path : paths)
+    text += path + "\n";
+  return text;
+}
+
+constexpr char kArchive[] = "game-a-program_4k_output-with-audio-3.mp4";
+constexpr char kStamp[] = "2026-12-29T19:30:02Z";
+constexpr CorrectionSettings kCorrect{0.5, 6000};
+
+// A minute at 30 pictures a second, an IDR picture every third of a second: H.264.
+media::test::SyntheticMp4 Dense() {
+  media::test::SyntheticMp4 shape;
+  shape.pictures = 1800;
+  shape.index_first = true;
+  return shape;
+}
+// The same minute in HEVC with an IDR picture every three seconds and another key picture every second, as an
+// archive whose IDR pictures are far apart.
+media::test::SyntheticMp4 Sparse() {
+  media::test::SyntheticMp4 shape = Dense();
+  shape.hevc = true;
+  shape.slice = [](uint32_t picture) { return picture % 90 == 0 ? 20 : picture % 30 == 0 ? 21 : 1; };
+  return shape;
+}
+// A master of an older pipeline: an IDR picture every half second, and a parameter set that lets a decoder
+// hold a picture back, so a cut ends with a whole group of pictures.
+media::test::SyntheticMp4 Reordering() {
+  media::test::SyntheticMp4 shape = Dense();
+  shape.hevc = true;
+  shape.slice = [](uint32_t picture) { return picture % 15 == 0 ? 19 : 1; };
+  shape.sequence_sets[0].reorder = {1};
+  return shape;
+}
+
+int game_count = 0;
+// A game directory named game-a that holds one archive.
+fs::path NewGame(
+    const media::test::SyntheticMp4& shape = Dense(),
+    const std::string& archive = kArchive,
+    const std::string& name = "game-a") {
+  static const fs::path scratch = Scratch();
+  const fs::path game = scratch / ("root-" + std::to_string(++game_count)) / name;
+  fs::create_directories(game);
+  if (!archive.empty())
+    Spit(game / archive, media::test::MakeSyntheticMp4(shape));
+  return game;
+}
+
+struct S {
+  int64_t start_ms, end_ms;
+  double confidence = 1;
+  bool inferred = false;
+};
+// An imported list of home:17. The shifts are given as positions in an archive that begins at `start_ms` of
+// the game, and stand in the list in game time, as an import leaves them.
+ShiftList Imported(const std::vector<S>& shifts, const std::string& archive = kArchive, int64_t start_ms = 0) {
+  ShiftList list;
+  list.created_utc = "2026-12-29T03:12:45Z";
+  list.game_id = "game-a";
+  list.bounds = "stay";
+  list.source.kind = "imported";
+  list.source.format = "table";
+  list.source.sha256 = std::string(64, 'a');
+  if (!archive.empty()) {
+    ArchiveRecord record;
+    record.name = archive;
+    record.start_time_ms = start_ms;
+    list.source.archive = record;
+    list.clock.origin_ns = start_ms * 1'000'000;
+    list.clock.origin_source = "sidecar";
+  }
+  Player player;
+  player.side = "home";
+  player.number = "17";
+  for (const S& given : shifts) {
+    Shift shift;
+    shift.start_ms = given.start_ms + start_ms;
+    shift.end_ms = given.end_ms + start_ms;
+    shift.confidence = given.confidence;
+    shift.inferred = given.inferred;
+    player.shifts.push_back(shift);
+  }
+  list.players.push_back(player);
+  return list;
+}
+
+// Writes a document of the game's shift directory as a command does: under the lock.
+void Save(const fs::path& game, const std::string& file, const std::string& bytes) {
+  const auto lock = ShiftLock::Take(game, Waiting{});
+  expect(lock.ok(), "The shift lock is taken: " + Said(lock.status()));
+  if (lock.ok()) {
+    const absl::Status saved = (*lock)->Save(file, bytes);
+    expect(saved.ok(), file + " is saved: " + Said(saved));
+  }
+}
+void SaveList(const fs::path& game, const ShiftList& list, const std::string& name = "imported-first") {
+  const auto text = PrintShiftList(list);
+  expect(text.ok(), "The list is one: " + Said(text.status()));
+  if (text.ok())
+    Save(game, name + ".json", *text);
+}
+// A game's corrections of home:17: each statement a kind (`on`, `span`, `shift`) and its span.
+struct Said17 {
+  std::string kind;
+  int64_t start_ms, end_ms;
+};
+void WriteCorrections(const fs::path& game, const std::vector<Said17>& statements, int64_t revision = 1) {
+  std::string text = "{\"schema\": \"hstream-shift-corrections-v1\", \"revision\": " + std::to_string(revision) +
+      ", \"statements\": [";
+  for (size_t i = 0; i < statements.size(); ++i) {
+    const Said17& said = statements[i];
+    text += std::string(i ? ", " : "") + "{\"action\": " + std::to_string(i + 1) + ", \"kind\": \"" +
+        (said.kind == "on" ? "on\"" : "off\", \"scope\": \"" + said.kind + "\"") +
+        ", \"side\": \"home\", \"number\": \"17\", \"start_ms\": " + std::to_string(said.start_ms) +
+        ", \"end_ms\": " + std::to_string(said.end_ms) + ", \"created_utc\": \"2026-12-29T18:04:11Z\"}";
+  }
+  Save(game, kCorrectionsFileName, text + "]}\n");
+}
+
+VideoSourceRequest Request(const fs::path& game) {
+  VideoSourceRequest request;
+  request.game = game;
+  request.game_id = "game-a";
+  request.routes = {"program_4k", "program", "program_mobile", "stitched"};
+  request.correct = kCorrect;
+  return request;
+}
+// The baseline's values, with the lead-in and the tail a test asks for.
+VideoSettings Video(int64_t lead_in_ms = 3000, int64_t tail_ms = 5000) {
+  VideoSettings settings;
+  settings.trim_to_play = true;
+  settings.lead_in_ms = lead_in_ms;
+  settings.tail_ms = tail_ms;
+  settings.maximum_stoppage_ms = 60000;
+  settings.merge_gap_ms = 0;
+  settings.include_inferred = false;
+  settings.minimum_confidence = 0.5;
+  settings.routes = {"program_4k", "program", "program_mobile", "stitched"};
+  return settings;
+}
+VideoExport How() {
+  VideoExport how;
+  how.patience = std::chrono::milliseconds(1000);
+  how.created_utc = kStamp;
+  return how;
+}
+const PlayerKey kPlayer{"home", "17"};
+
+// A sidecar's ranges and clips on one line each: `7000-30000@0 37000-55000@23000` and `1@0/0 4@23000/1`.
+std::string Ranges(const VideoSidecar& sidecar) {
+  std::string text;
+  for (const VideoRange& range : sidecar.ranges)
+    text += (text.empty() ? "" : " ") + std::to_string(range.start_ms) + "-" + std::to_string(range.end_ms) + "@" +
+        std::to_string(range.at_ms);
+  return text;
+}
+std::string Clips(const VideoSidecar& sidecar) {
+  std::string text;
+  for (const VideoClip& clip : sidecar.clips)
+    text += (text.empty() ? "" : " ") + std::to_string(clip.shift) + "@" + std::to_string(clip.at_ms) + "/" +
+        std::to_string(clip.range);
+  return text;
+}
+
+// A plan of home:17 from a game's list, or what refuses it.
+absl::StatusOr<PlayerVideoPlan> PlanOf(
+    const fs::path& game,
+    const VideoSettings& settings = Video(),
+    Inclusion inclusion = Inclusion::kCertain) {
+  const auto source = OpenVideoSource(Request(game));
+  if (!source.ok())
+    return source.status();
+  return PlanPlayerVideo(*source, kPlayer, settings, inclusion);
+}
+
+// ---- Names ----------------------------------------------------------------------------------------------
+
+void Names() {
+  // The rule of the Highlights export, on the table its own test reads too.
+  const std::vector<std::pair<std::string, std::string>> cases = {
+#include "hstream/src/libs/shifts/testdata/file_component_cases.inc"
+  };
+  expect(cases.size() >= 20, "The table of names is read");
+  for (const auto& [text, name] : cases)
+    same(FileComponent(text), name, "the name of [" + text + "]");
+  same(FileComponent(std::string("a\0b", 3)), "a_b", "a NUL is no part of a name");
+
+  VideoName name{"game-a", "home", "17", "program_4k", 3, ""};
+  same(VideoPrefix(name), "game-a-shifts-home-17-program_4k-3", "a player's video");
+  name.form = "review";
+  same(VideoPrefix(name), "game-a-shifts-home-17-program_4k-3-review", "a review file");
+  name.generation = 0;
+  same(VideoPrefix(name), "game-a-shifts-home-17-program_4k-review", "an archive without a number");
+  name = VideoName{"g", "away", "u1", "tracking", 44288, ""};
+  same(VideoPrefix(name), "g-shifts-away-u1-tracking-44288", "a sweater without a number, a large run number");
+  same(VideoFileName("p", 1), "p-v1.mp4", "the first version");
+  same(VideoFileName("p", 120), "p-v120.mp4", "a later version");
+
+  // No name this makes is one a scanner of a game directory would take: not the next run number's pattern,
+  // not an archive, and no ending a camera's file has.
+  const std::regex next_number("(?:.*[^-])?-([0-9]+)\\.(mp4|db|jsonl)(\\.hstream-pin)?");
+  const std::regex ends_in_number(".*-[0-9]+");
+  for (const std::string game : {"game-a", "game-7", "a-program_4k_output-with-audio-3", "2026-12-01", "left"})
+    for (const std::string number : {"17", "07", "7", "u1", "00"})
+      for (const std::string route : {"program_4k", "tracking", "stitched", "archive"})
+        for (const int64_t generation : {int64_t{0}, int64_t{3}, int64_t{44288}})
+          for (const std::string form : {"", "review"})
+            for (const int64_t version : {int64_t{1}, int64_t{12}}) {
+              const std::string prefix = VideoPrefix({game, "home", number, route, generation, form});
+              const std::string file = VideoFileName(prefix, version);
+              const std::string stem = file.substr(0, file.size() - 4);
+              expect(!std::regex_match(file, next_number), file + " is not read as a run's number");
+              expect(!std::regex_match(stem, ends_in_number), file + " does not end in a number");
+              expect(
+                  !std::regex_match(file + kVideoSidecarSuffix, next_number),
+                  "Nor is its sidecar read as a run's number");
+              expect(!hm::recording::ParsePublishedArchiveName(game, file), file + " is no archive of its game");
+              expect(
+                  stem.size() < 5 ||
+                      (stem.substr(stem.size() - 4) != "left" && stem.substr(stem.size() - 5) != "right"),
+                  file + " does not end as a camera's file does");
+            }
+
+  // The version a new video gets is one past the highest any entry has: a video, a sidecar, a picture that
+  // somebody put under a video's stem, which another repository's cleaning removes with that video.
+  const std::vector<std::string> entries = {"p-v1.mp4",    "p-v2.mp4.hstream-shift-video.json",
+                                            "p-v10.png",   "p-review-v40.mp4",
+                                            "p-v3",        "p-v4x.mp4",
+                                            "px-v9.mp4",   "p-v.mp4",
+                                            "p-v0007.mp4", "p-v1234567890.mp4",
+                                            "q-v99.mp4",   "p-v",
+                                            "p",           "p-v5-v80.mp4",
+                                            "p-V70.mp4",   "ap-v60.mp4",
+                                            "p-v-50.mp4",  "p-v 30.mp4",
+                                            "p_v20.mp4",   ".p-v90.mp4"};
+  expect(HighestVersion(entries, "p") == 10, "The highest version of a prefix is 10: a picture's counts");
+  expect(HighestVersion(entries, "p-review") == 40, "A review file has versions of its own");
+  expect(HighestVersion(entries, "q") == 99 && HighestVersion(entries, "px") == 9, "Other prefixes");
+  expect(HighestVersion(entries, "p-v5") == 80, "A prefix that ends as a version does");
+  expect(HighestVersion(entries, "r") == 0 && HighestVersion({}, "p") == 0, "No entry, no version");
+  expect(
+      HighestVersion({"p-v3"}, "p") == 3 && HighestVersion({"p-v4."}, "p") == 4, "A name that ends with its version");
+  expect(HighestVersion({"p-v123456789.mp4"}, "p") == 123456789, "Nine digits are a version");
+  expect(HighestVersion({"p-v1234567890.mp4"}, "p") == 0, "Ten are none");
+}
+
+// ---- The sidecar ----------------------------------------------------------------------------------------
+
+VideoSidecar Sidecar() {
+  VideoSidecar sidecar;
+  sidecar.side = "home";
+  sidecar.number = "17";
+  sidecar.form = "copy";
+  sidecar.created_utc = kStamp;
+  sidecar.duration_ms = 7000;
+  sidecar.plan_sha256 = std::string(64, 'b');
+  sidecar.archive_name = kArchive;
+  sidecar.archive_size = 16'000'000'000;
+  sidecar.archive_frames = 299998;
+  sidecar.archive_start_time_ms = 300000;
+  sidecar.list_name = "shifts-3.json";
+  sidecar.list_sha256 = std::string(64, 'c');
+  sidecar.corrections_revision = 12;
+  sidecar.ranges = {{809240, 813240, 0}, {900000, 903000, 4000}};
+  sidecar.clips = {
+      {4, "shift:home:17:812", 1, 812500, 871000, 0, 3260, "Shift 4 of 14 \xC2\xB7 Period 1"},
+      {6, "shift:home:17:901", 0, 901000, 950000, 1, 5000, "Shift 6 of 14"}};
+  return sidecar;
+}
+
+void Sidecars() {
+  const VideoSidecar sidecar = Sidecar();
+  expect(ValidateVideoSidecar(sidecar).ok(), "The sidecar holds: " + Said(ValidateVideoSidecar(sidecar)));
+  const auto text = PrintVideoSidecar(sidecar);
+  expect(text.ok(), "It is written: " + Said(text.status()));
+  // The document, member by member.
+  same(
+      *text,
+      "{\n  \"schema\" : \"hstream-shift-video-v1\",\n  \"side\" : \"home\",\n  \"number\" : \"17\",\n"
+      "  \"form\" : \"copy\",\n  \"created_utc\" : \"2026-12-29T19:30:02Z\",\n  \"duration_ms\" : 7000,\n"
+      "  \"plan_sha256\" : \"" +
+          std::string(64, 'b') +
+          "\",\n  \"archive\" : {\n    \"name\" : \"game-a-program_4k_output-with-audio-3.mp4\",\n"
+          "    \"size\" : 16000000000,\n    \"frames\" : 299998,\n    \"start_time_ms\" : 300000\n  },\n"
+          "  \"list\" : {\n    \"name\" : \"shifts-3.json\",\n    \"sha256\" : \"" +
+          std::string(64, 'c') +
+          "\"\n  },\n  \"corrections_revision\" : 12,\n  \"ranges\" : [\n    {\n      \"start_ms\" : 809240,\n"
+          "      \"end_ms\" : 813240,\n      \"at_ms\" : 0\n    },\n    {\n      \"start_ms\" : 900000,\n"
+          "      \"end_ms\" : 903000,\n      \"at_ms\" : 4000\n    }\n  ],\n  \"clips\" : [\n    {\n"
+          "      \"shift\" : 4,\n      \"id\" : \"shift:home:17:812\",\n      \"period\" : 1,\n"
+          "      \"stay_ms\" : [\n        812500,\n        871000\n      ],\n      \"range\" : 0,\n"
+          "      \"at_ms\" : 3260,\n      \"title\" : \"Shift 4 of 14 \xC2\xB7 Period 1\"\n    },\n    {\n"
+          "      \"shift\" : 6,\n      \"id\" : \"shift:home:17:901\",\n      \"stay_ms\" : [\n        901000,\n"
+          "        950000\n      ],\n      \"range\" : 1,\n      \"at_ms\" : 5000,\n"
+          "      \"title\" : \"Shift 6 of 14\"\n    }\n  ]\n}\n",
+      "the sidecar's text");
+  const auto read = ParseVideoSidecar(*text);
+  expect(read.ok(), "It is read back: " + Said(read.status()));
+  const auto again = PrintVideoSidecar(*read);
+  expect(again.ok() && *again == *text, "What is read back is what was written");
+  expect(read->clips[0].period == 1 && read->clips[1].period == 0, "A clip without a period has none");
+
+  // A position in the video is game time through the range that holds it.
+  expect(GameTimeAt(sidecar, 0) == 809240 && GameTimeAt(sidecar, 3260) == 812500, "The first range");
+  expect(GameTimeAt(sidecar, 3999) == 813239, "Its last millisecond");
+  expect(GameTimeAt(sidecar, 4000) == 900000 && GameTimeAt(sidecar, 6999) == 902999, "The second range");
+  expect(
+      !GameTimeAt(sidecar, 7000) && !GameTimeAt(sidecar, -1) && !GameTimeAt(sidecar, 1'000'000), "Outside the video");
+
+  // Each rule, by the member it names.
+  struct Fault {
+    std::string member;
+    void (*change)(VideoSidecar*);
+  };
+  const std::vector<Fault> faults = {
+      {"side", [](VideoSidecar* s) { s->side = "guest"; }},
+      {"number", [](VideoSidecar* s) { s->number = "117"; }},
+      {"form", [](VideoSidecar* s) { s->form = "A copy"; }},
+      {"form", [](VideoSidecar* s) { s->form.clear(); }},
+      {"created_utc", [](VideoSidecar* s) { s->created_utc = "yesterday"; }},
+      {"duration_ms", [](VideoSidecar* s) { s->duration_ms = 0; }},
+      {"duration_ms", [](VideoSidecar* s) { s->duration_ms = 7001; }},
+      {"plan_sha256", [](VideoSidecar* s) { s->plan_sha256 = "abc"; }},
+      {"archive.name", [](VideoSidecar* s) { s->archive_name = "a/b.mp4"; }},
+      {"archive.name", [](VideoSidecar* s) { s->archive_name.clear(); }},
+      {"archive.size", [](VideoSidecar* s) { s->archive_size = -1; }},
+      {"archive.frames", [](VideoSidecar* s) { s->archive_frames = -1; }},
+      {"archive.start_time_ms", [](VideoSidecar* s) { s->archive_start_time_ms = 86'400'001; }},
+      {"list.name", [](VideoSidecar* s) { s->list_name = ".."; }},
+      {"list.sha256", [](VideoSidecar* s) { s->list_sha256 = std::string(64, 'G'); }},
+      {"corrections_revision", [](VideoSidecar* s) { s->corrections_revision = -1; }},
+      {"ranges ", [](VideoSidecar* s) { s->ranges.clear(); }},
+      {"ranges[0].start_ms", [](VideoSidecar* s) { s->ranges[0].start_ms = -1; }},
+      {"ranges[1].end_ms", [](VideoSidecar* s) { s->ranges[1].end_ms = 900000; }},
+      {"ranges[1].end_ms", [](VideoSidecar* s) { s->ranges[1].end_ms = 86'400'001; }},
+      {"ranges[0].at_ms", [](VideoSidecar* s) { s->ranges[0].at_ms = 1; }},
+      {"ranges[1].at_ms", [](VideoSidecar* s) { s->ranges[1].at_ms = 4001; }},
+      {"ranges[1].at_ms", [](VideoSidecar* s) { s->ranges[1].at_ms = 3999; }},
+      {"clips[0].shift", [](VideoSidecar* s) { s->clips[0].shift = 0; }},
+      {"clips[0].period", [](VideoSidecar* s) { s->clips[0].period = 100; }},
+      {"clips[0].stay_ms[0]", [](VideoSidecar* s) { s->clips[0].stay_start_ms = -5; }},
+      {"clips[0].stay_ms[1]", [](VideoSidecar* s) { s->clips[0].stay_end_ms = 812500; }},
+      {"clips[0].id", [](VideoSidecar* s) { s->clips[0].id = "shift:home:17:813"; }},
+      {"clips[0].id", [](VideoSidecar* s) { s->clips[0].id = "shift:away:17:812"; }},
+      {"clips[1].id", [](VideoSidecar* s) { s->clips[1].id = "shift:home:71:901"; }},
+      {"clips[1].range", [](VideoSidecar* s) { s->clips[1].range = 2; }},
+      {"clips[1].range", [](VideoSidecar* s) { s->clips[1].range = -1; }},
+      {"clips[1].at_ms", [](VideoSidecar* s) { s->clips[1].at_ms = 3999; }},
+      {"clips[0].at_ms", [](VideoSidecar* s) { s->clips[0].at_ms = 4000; }},
+      {"clips[1].at_ms", [](VideoSidecar* s) { s->clips[1].at_ms = 7000; }},
+      {"clips[0].title", [](VideoSidecar* s) { s->clips[0].title.clear(); }},
+      {"clips[0].title", [](VideoSidecar* s) { s->clips[0].title = "two\nlines"; }},
+      {"clips[0].title", [](VideoSidecar* s) { s->clips[0].title = std::string(256, 'x'); }},
+  };
+  for (const Fault& fault : faults) {
+    VideoSidecar changed = sidecar;
+    fault.change(&changed);
+    const absl::Status rules = ValidateVideoSidecar(changed);
+    expect(
+        absl::IsInvalidArgument(rules) && rules.message().substr(0, fault.member.size()) == fault.member,
+        "A sidecar that breaks a rule is refused by " + fault.member + ": " + Said(rules));
+    expect(!PrintVideoSidecar(changed).ok(), "And is not written");
+  }
+  // The edges that hold.
+  VideoSidecar edge = sidecar;
+  edge.clips[0].at_ms = 3999;
+  edge.clips[1].at_ms = 6999;
+  edge.clips[0].title = std::string(255, 'x');
+  edge.clips[0].period = 99;
+  edge.corrections_revision = 0;
+  edge.form = "review";
+  expect(ValidateVideoSidecar(edge).ok(), "The edges hold: " + Said(ValidateVideoSidecar(edge)));
+  edge.clips.clear();
+  expect(ValidateVideoSidecar(edge).ok(), "A sidecar may hold no clip");
+
+  // What is no sidecar.
+  expect(absl::IsDataLoss(ParseVideoSidecar("{").status()), "A text that is not JSON");
+  expect(
+      Holds(ParseVideoSidecar("[]").status(), absl::StatusCode::kInvalidArgument, "it is not an object"),
+      "A document that is no object");
+  expect(
+      Holds(
+          ParseVideoSidecar("{\"schema\": \"hstream-shift-video-v2\"}").status(),
+          absl::StatusCode::kInvalidArgument,
+          "its schema is hstream-shift-video-v2, and this build reads hstream-shift-video-v1"),
+      "Another schema is refused by its name: " +
+          Said(ParseVideoSidecar("{\"schema\": \"hstream-shift-video-v2\"}").status()));
+  expect(
+      Holds(ParseVideoSidecar("{\"schema\": 1}").status(), absl::StatusCode::kInvalidArgument, "it has no schema"),
+      "A schema that is no text");
+  expect(
+      Holds(
+          ParseVideoSidecar("{\"schema\": \"SOMEBODY's file\"}").status(),
+          absl::StatusCode::kInvalidArgument,
+          "its schema is no schema's name"),
+      "A schema that is no schema's name is not repeated");
+  std::string missing = *text;
+  missing.replace(missing.find("\"form\" : \"copy\","), 16, "");
+  expect(
+      Holds(ParseVideoSidecar(missing).status(), absl::StatusCode::kInvalidArgument, "form is missing"),
+      "A member that is missing: " + Said(ParseVideoSidecar(missing).status()));
+  std::string one_stay = *text;
+  one_stay.replace(one_stay.find("        812500,\n"), 16, "");
+  expect(
+      Holds(ParseVideoSidecar(one_stay).status(), absl::StatusCode::kInvalidArgument, "clips[0].stay_ms"),
+      "A stay of one number: " + Said(ParseVideoSidecar(one_stay).status()));
+  expect(
+      absl::IsInvalidArgument(ParseVideoSidecar(std::string(kMaximumVideoSidecarBytes + 1, ' ')).status()),
+      "A text larger than a sidecar");
+  // Members this build does not know are passed over.
+  std::string more = *text;
+  more.replace(more.find("\"side\""), 0, "\"later\" : {\"a\": [1, 2]},\n  ");
+  expect(ParseVideoSidecar(more).ok(), "A member of a later build is passed over");
+  // From a file: a fault carries the file's path, and a file that is not there is NotFound.
+  const fs::path directory = Scratch();
+  Spit(directory / "a.json", *text);
+  Spit(directory / "b.json", "{\"schema\": \"other\"}");
+  expect(ReadVideoSidecar(directory / "a.json").ok(), "A sidecar is read from its file");
+  const auto refused = ReadVideoSidecar(directory / "b.json");
+  expect(
+      absl::IsInvalidArgument(refused.status()) &&
+          refused.status().message().substr(0, (directory / "b.json").string().size() + 2) ==
+              (directory / "b.json").string() + ": ",
+      "A fault names the file: " + Said(refused.status()));
+  expect(absl::IsNotFound(ReadVideoSidecar(directory / "c.json").status()), "A file that is not there");
+}
+
+// ---- Which archive, and where it begins --------------------------------------------------------------------
+
+void Sources() {
+  // The list's own archive, and its start as the list has it.
+  {
+    const fs::path game = NewGame();
+    SaveList(game, Imported({{10000, 25000}}, kArchive, 300000));
+    const auto source = OpenVideoSource(Request(game));
+    expect(source.ok(), "A game with a list and its archive: " + Said(source.status()));
+    if (source.ok()) {
+      same(source->archive_name, kArchive, "the list's own archive");
+      same(source->route + " " + std::to_string(source->generation), "program_4k 3", "its route and number");
+      expect(
+          source->times.start_ms == 300000 && source->times.first_ms == 300000 && source->times.end_ms == 360000,
+          "The archive's minute on the game's clock");
+      same(source->start_source, "sidecar", "where the list read its start");
+      same(source->list_name, "imported-first", "the list");
+      expect(
+          source->list_sha256 == json::Sha256Hex(Slurp(ListPath(game, "imported-first"))) &&
+              source->corrections_sha256.empty() && source->corrections_revision == 0 && source->notes.empty(),
+          "The list's hash, and no corrections");
+      expect(source->index.video.samples() == 1800, "The archive's index is read");
+    }
+    // A sidecar that states another start, which Highlights can write, is said and not used.
+    Spit(game / (std::string(kArchive) + ".hstream-archive.json"), "{\"schema\": 1, \"start_time_ms\": 123000}\n");
+    const auto noted = OpenVideoSource(Request(game));
+    expect(
+        noted.ok() && noted->times.start_ms == 300000 && noted->notes.size() == 1 &&
+            noted->notes[0] ==
+                "the sidecar of " + std::string(kArchive) +
+                    " states another start, 00:02:03.000, which is not used: the list's clock begins at 00:05:00.000",
+        "A sidecar with another start: " +
+            (noted.ok() && !noted->notes.empty() ? noted->notes[0] : Said(noted.status())));
+    Spit(game / (std::string(kArchive) + ".hstream-archive.json"), "{\"schema\": 1, \"start_time_ms\": 300000}\n");
+    expect(OpenVideoSource(Request(game))->notes.empty(), "A sidecar with the list's start is nothing to say");
+  }
+  // An archive that is not the file the list knew.
+  {
+    const fs::path game = NewGame();
+    ShiftList list = Imported({{10000, 25000}});
+    list.source.archive->size = static_cast<int64_t>(fs::file_size(game / kArchive)) + 1;
+    SaveList(game, list);
+    expect(
+        Holds(OpenVideoSource(Request(game)).status(), absl::StatusCode::kFailedPrecondition, "it is another file"),
+        "An archive of another size: " + Said(OpenVideoSource(Request(game)).status()));
+    list.source.archive->size = static_cast<int64_t>(fs::file_size(game / kArchive));
+    list.source.archive->frames = 1799;
+    SaveList(game, list);
+    expect(
+        Holds(
+            OpenVideoSource(Request(game)).status(),
+            absl::StatusCode::kFailedPrecondition,
+            "has 1800 pictures and had 1799 when the list was made: it is another file"),
+        "An archive of another length: " + Said(OpenVideoSource(Request(game)).status()));
+    list.source.archive->frames = 1800;
+    SaveList(game, list);
+    expect(OpenVideoSource(Request(game)).ok(), "The size and the pictures the list recorded");
+  }
+  // The first of the routes that the list's run has, the kind asked for, and a file named.
+  {
+    const fs::path game = NewGame();
+    for (const char* other :
+         {"game-a-program_8k_output-with-audio-3.mp4",
+          "game-a-stitched_output-with-audio-3.mp4",
+          "game-a-program_mobile_output-with-audio-3.mp4",
+          "game-a-program_4k_output-with-audio-4.mp4",
+          "game-a-program_4k_output-with-audio--trial-3.mp4"})
+      fs::copy_file(game / kArchive, game / other);
+    SaveList(game, Imported({{10000, 25000}}, kArchive, 300000));
+    same(OpenVideoSource(Request(game))->archive_name, kArchive, "the 4K copy stands first among the routes");
+    VideoSourceRequest request = Request(game);
+    request.routes = {"stitched", "program_4k"};
+    same(OpenVideoSource(request)->archive_name, "game-a-stitched_output-with-audio-3.mp4", "another order of routes");
+    request = Request(game);
+    request.route = "program";
+    auto source = OpenVideoSource(request);
+    expect(source.ok(), "The master of the list's run: " + Said(source.status()));
+    if (source.ok()) {
+      same(source->archive_name, "game-a-program_8k_output-with-audio-3.mp4", "the master by its kind");
+      same(source->route, "program_8k", "its route as its name spells it");
+      // Another archive of the list's own run begins where the list's clock does.
+      expect(source->times.start_ms == 300000 && source->notes.empty(), "It begins with the list's run");
+    }
+    request.route = "program_mobile";
+    same(OpenVideoSource(request)->archive_name, "game-a-program_mobile_output-with-audio-3.mp4", "the mobile copy");
+    // An archive of another run is taken only by its name, and its start is read as an import reads one.
+    request = Request(game);
+    request.archive = "game-a-program_4k_output-with-audio-4.mp4";
+    expect(
+        Holds(OpenVideoSource(request).status(), absl::StatusCode::kFailedPrecondition, "No start is assumed") &&
+            Holds(
+                OpenVideoSource(request).status(),
+                absl::StatusCode::kFailedPrecondition,
+                "a video is cut only from an archive whose start is known"),
+        "Another run's archive without a recorded start: " + Said(OpenVideoSource(request).status()));
+    Spit(
+        game / "game-a-program_4k_output-with-audio-4.mp4.hstream-archive.json",
+        "{\"schema\": 1, \"start_time_ms\": 5000}\n");
+    source = OpenVideoSource(request);
+    expect(source.ok(), "Another run's archive with a sidecar: " + Said(source.status()));
+    if (source.ok()) {
+      expect(source->times.start_ms == 5000 && source->generation == 4, "It begins where its sidecar says");
+      same(source->start_source, "sidecar", "where its start was read");
+      expect(
+          !source->notes.empty() &&
+              source->notes.back() ==
+                  "game-a-program_4k_output-with-audio-4.mp4 is not an archive of the list's own "
+                  "run: it is taken to be on the list's clock",
+          "It is said that the clock is taken to be the list's");
+    }
+    // An archive with the run's number and another label is another run's.
+    request.archive = "game-a-program_4k_output-with-audio--trial-3.mp4";
+    expect(absl::IsFailedPrecondition(OpenVideoSource(request).status()), "A label makes another run");
+    // A path into the game directory is taken for its last part; a path elsewhere is refused.
+    request.archive = (game / kArchive).string();
+    same(OpenVideoSource(request)->archive_name, kArchive, "an archive named by its path in the game");
+    request.archive = (game.parent_path() / kArchive).string();
+    expect(
+        Holds(
+            OpenVideoSource(request).status(),
+            absl::StatusCode::kInvalidArgument,
+            "is not a file of the game directory"),
+        "An archive outside the game");
+    request.archive = "no-such-file.mp4";
+    expect(
+        Holds(
+            OpenVideoSource(request).status(),
+            absl::StatusCode::kNotFound,
+            "no-such-file.mp4 is not in the game directory"),
+        "An archive that is not there");
+    fs::create_directory(game / "a-directory.mp4");
+    request.archive = "a-directory.mp4";
+    expect(absl::IsNotFound(OpenVideoSource(request).status()), "A directory is no archive");
+    // Two archives of one kind for one run: the master under both of its names.
+    fs::copy_file(game / kArchive, game / "game-a-tracking_output-with-audio-3.mp4");
+    request = Request(game);
+    request.route = "program";
+    expect(
+        Holds(
+            OpenVideoSource(request).status(),
+            absl::StatusCode::kInvalidArgument,
+            "has more than one program archive: name one of game-a-program_8k_output-with-audio-3.mp4, "
+            "game-a-tracking_output-with-audio-3.mp4 with --archive"),
+        "Two masters of one run: " + Said(OpenVideoSource(request).status()));
+    // A kind the run has none of.
+    fs::remove(game / "game-a-stitched_output-with-audio-3.mp4");
+    request.route = "stitched";
+    expect(
+        Holds(
+            OpenVideoSource(request).status(),
+            absl::StatusCode::kNotFound,
+            "has no stitched archive in the game directory"),
+        "A kind the run has no archive of");
+  }
+  // A list whose archive is gone, and one that names none.
+  {
+    const fs::path game = NewGame(Dense(), "");
+    SaveList(game, Imported({{10000, 25000}}));
+    expect(
+        Holds(
+            OpenVideoSource(Request(game)).status(),
+            absl::StatusCode::kNotFound,
+            "no archive of the run of the list imported-first is in the game directory: name the archive to cut from "
+            "with --archive"),
+        "A list whose archive is not there: " + Said(OpenVideoSource(Request(game)).status()));
+    SaveList(game, Imported({{10000, 25000}}, ""));
+    expect(
+        Holds(
+            OpenVideoSource(Request(game)).status(),
+            absl::StatusCode::kNotFound,
+            "the list imported-first names no archive: name the one to cut from with --archive"),
+        "A list on game time that names no archive: " + Said(OpenVideoSource(Request(game)).status()));
+    // Named, its start has to be recorded: here by its sidecar.
+    Spit(game / kArchive, media::test::MakeSyntheticMp4(Dense()));
+    Spit(game / (std::string(kArchive) + ".hstream-archive.json"), "{\"schema\": 1, \"start_time_ms\": 2000}\n");
+    VideoSourceRequest request = Request(game);
+    request.archive = kArchive;
+    const auto source = OpenVideoSource(request);
+    expect(source.ok() && source->times.start_ms == 2000, "A list without an archive, cut from one that is named");
+    // No list at all, and a list that is asked for and not there.
+    const fs::path empty = NewGame();
+    expect(absl::IsNotFound(OpenVideoSource(Request(empty)).status()), "A game without a list");
+    request = Request(game);
+    request.list = "imported-other";
+    expect(absl::IsNotFound(OpenVideoSource(request).status()), "A list the game does not have");
+    request.list = "not a name";
+    expect(absl::IsInvalidArgument(OpenVideoSource(request).status()), "What is no list's name");
+  }
+  // A master of an older pipeline, named without the game's id, and a file named as no archive is.
+  {
+    const fs::path game = NewGame(Dense(), "tracking_output-with-audio-1.mp4");
+    SaveList(game, Imported({{10000, 25000}}, "tracking_output-with-audio-1.mp4", 60000));
+    auto source = OpenVideoSource(Request(game));
+    expect(source.ok(), "A master without the game's id: " + Said(source.status()));
+    if (source.ok())
+      same(source->route + " " + std::to_string(source->generation), "tracking 1", "its route and number");
+    const fs::path other = NewGame(Dense(), "a recording.mp4");
+    SaveList(other, Imported({{10000, 25000}}, "a recording.mp4", 60000));
+    source = OpenVideoSource(Request(other));
+    expect(source.ok(), "A file named as no archive is: " + Said(source.status()));
+    if (source.ok())
+      same(source->route + " " + std::to_string(source->generation), "archive 0", "it is called an archive");
+    VideoSourceRequest request = Request(other);
+    request.route = "program_4k";
+    expect(absl::IsNotFound(OpenVideoSource(request).status()), "It is of no kind");
+  }
+  // A detected list is of the run its name says.
+  {
+    const fs::path game = NewGame();
+    fs::copy_file(game / kArchive, game / "game-a-program_4k_output-with-audio-8.mp4");
+    ShiftList list = Imported({{10000, 25000}}, "", 0);
+    list.source = Source{};
+    list.source.kind = "detected";
+    list.source.database = "game-a_telemetry-8.db";
+    list.source.run_id = "run-a";
+    list.source.sample_count = 1801;
+    list.clock.origin_ns = 171'000'000'000;
+    list.clock.origin_source = "launch.start-time-ns";
+    SaveList(game, list, "shifts-8");
+    const auto source = OpenVideoSource(Request(game));
+    expect(source.ok(), "A detected list: " + Said(source.status()));
+    if (source.ok()) {
+      same(source->archive_name, "game-a-program_4k_output-with-audio-8.mp4", "the archive of the list's run");
+      expect(source->times.start_ms == 171000 && source->start_source == "launch.start-time-ns", "The run's origin");
+    }
+    VideoSourceRequest request = Request(game);
+    request.run = 8;
+    expect(OpenVideoSource(request).ok(), "The list of a run by the run's number");
+    request.run = 9;
+    expect(absl::IsNotFound(OpenVideoSource(request).status()), "A run without a list");
+  }
+  // The game's corrections: applied, and held to the list's clock.
+  {
+    const fs::path game = NewGame();
+    ShiftList list = Imported({{10000, 25000}, {40000, 55000}});
+    list.clock.left_offset_ns = 0;
+    list.clock.right_offset_ns = 12'345'678;
+    list.clock.frame_rate = std::pair<int64_t, int64_t>{60000, 1001};
+    SaveList(game, list);
+    WriteCorrections(game, {{"shift", 10000, 25000}});
+    auto source = OpenVideoSource(Request(game));
+    expect(source.ok(), "A game with corrections: " + Said(source.status()));
+    if (source.ok()) {
+      expect(
+          source->corrections_revision == 1 &&
+              source->corrections_sha256 == json::Sha256Hex(Slurp(CorrectionsPath(game))),
+          "The corrections' revision and hash");
+      expect(
+          FindPlayer(source->effective, kPlayer)->shifts[0].state == ShiftState::kDropped,
+          "The corrections are applied");
+      expect(
+          source->notes.size() == 1 && source->notes[0].find("is taken on trust") != std::string::npos,
+          "Corrections that state no clock are taken on trust, and it is said");
+    }
+    // Corrections made on another clock are not applied: the list is refused.
+    Save(
+        game,
+        kCorrectionsFileName,
+        "{\"schema\": \"hstream-shift-corrections-v1\", \"revision\": 2, \"clock\": {\"right_offset_ns\": 99345678}, "
+        "\"statements\": []}\n");
+    source = OpenVideoSource(Request(game));
+    expect(
+        Holds(source.status(), absl::StatusCode::kFailedPrecondition, "the list is on another clock") &&
+            Holds(source.status(), absl::StatusCode::kFailedPrecondition, "87.000 ms apart"),
+        "Corrections on another clock: " + Said(source.status()));
+    Save(
+        game,
+        kCorrectionsFileName,
+        "{\"schema\": \"hstream-shift-corrections-v1\", \"revision\": 3, \"clock\": {\"right_offset_ns\": 12945678}, "
+        "\"statements\": []}\n");
+    source = OpenVideoSource(Request(game));
+    expect(source.ok() && source->notes.empty(), "An offset within a frame is the same clock, and nothing is said");
+    // Corrections this build cannot read stop the command: none is passed over.
+    Save(game, kCorrectionsFileName, "{\"schema\": \"hstream-shift-corrections-v2\"}\n");
+    expect(absl::IsInvalidArgument(OpenVideoSource(Request(game)).status()), "Corrections of another schema");
+  }
+  // An archive the cut does not take, and a list that is no list.
+  {
+    media::test::SyntheticMp4 reordered = Dense();
+    reordered.composition_offsets = {1024, 0};
+    const fs::path game = NewGame(reordered);
+    SaveList(game, Imported({{10000, 25000}}));
+    expect(
+        absl::IsFailedPrecondition(OpenVideoSource(Request(game)).status()),
+        "An archive whose index shows another order of its pictures: " + Said(OpenVideoSource(Request(game)).status()));
+    Save(game, "imported-first.json", "{\"schema\": \"hstream-shifts-v9\"}\n");
+    const auto refused = OpenVideoSource(Request(game));
+    expect(
+        absl::IsInvalidArgument(refused.status()) &&
+            refused.status().message().find(ListPath(game, "imported-first").string() + ": ") == 0,
+        "A list of another schema, by its file: " + Said(refused.status()));
+  }
+}
+
+// ---- A player's plan --------------------------------------------------------------------------------------
+
+void Plans() {
+  // An archive with an IDR picture every third of a second: a range begins where it was asked to.
+  {
+    const fs::path game = NewGame();
+    SaveList(
+        game,
+        Imported({{10000, 25000}, {40000, 55000, 0.4}, {56000, 58000, 0.9, true}, {58500, 70000}}, kArchive, 300000));
+    const auto plan = PlanOf(game);
+    expect(plan.ok(), "A plan: " + Said(plan.status()));
+    if (plan.ok()) {
+      // The first shift from its lead-in to its tail; the last is cut off where the archive ends.
+      same(Ranges(plan->sidecar), "307000-330000@0 355333-360000@23000", "the ranges as they are copied");
+      same(Clips(plan->sidecar), "1@0/0 4@23167/1", "the clips, where their pictures land");
+      expect(plan->sidecar.duration_ms == 27667, "The video's length");
+      expect(
+          plan->clips.shifts == 4 && plan->clips.not_taken == 2 && plan->unstartable == 0, "Two shifts are left out");
+      same(plan->prefix, "game-a-shifts-home-17-program_4k-3", "the video's name before its version");
+      same(plan->next_name, "game-a-shifts-home-17-program_4k-3-v1.mp4", "the name it would get");
+      expect(plan->current.empty() && plan->nothing.empty() && plan->notes.empty(), "Nothing is current yet");
+      const VideoSidecar& sidecar = plan->sidecar;
+      expect(
+          sidecar.side == "home" && sidecar.number == "17" && sidecar.form == "copy" && sidecar.created_utc.empty() &&
+              sidecar.archive_name == kArchive && sidecar.archive_frames == 1800 &&
+              sidecar.archive_size == static_cast<int64_t>(fs::file_size(game / kArchive)) &&
+              sidecar.archive_start_time_ms == 300000 && sidecar.list_name == "imported-first.json" &&
+              sidecar.list_sha256 == json::Sha256Hex(Slurp(ListPath(game, "imported-first"))) &&
+              sidecar.corrections_revision == 0 && sidecar.plan_sha256 == plan->sha256,
+          "The sidecar says what the video was cut from");
+      same(sidecar.clips[0].id + " " + sidecar.clips[1].id, "shift:home:17:310 shift:home:17:358", "the clips' ids");
+      same(sidecar.clips[0].title + "|" + sidecar.clips[1].title, "Shift 1 of 4|Shift 4 of 4", "the titles");
+      expect(
+          plan->sha256 == PlanSha256(kArchive, sidecar.archive_size, 300000, plan->asked, plan->clips.clips),
+          "The plan's hash is of the archive, the ranges asked and the clips");
+      expect(
+          plan->asked.size() == 2 && plan->asked[0].start_ms == 307000 && plan->asked[0].end_ms == 330000 &&
+              plan->asked[1].start_ms == 355500 && plan->asked[1].end_ms == 360000,
+          "The ranges asked of the cut");
+      expect(plan->splice.bytes > 0 && plan->splice.chapters.size() == 2, "The cut is planned, with a chapter a shift");
+      same(plan->splice.chapters[1].title, "Shift 4 of 4", "a chapter's title");
+    }
+    // A review file: the shifts left out, under a name of its own, with titles that say where to look.
+    const auto review = PlanOf(game, Video(), Inclusion::kUncertain);
+    expect(review.ok(), "A review file: " + Said(review.status()));
+    if (review.ok()) {
+      same(review->prefix, "game-a-shifts-home-17-program_4k-3-review", "a review file's name");
+      same(review->sidecar.form, "review", "its form");
+      // The two shifts a player's video leaves out; their clips overlap, so they are one range.
+      same(Ranges(review->sidecar), "337000-360000@0", "a review file's one range");
+      same(Clips(review->sidecar), "2@0/0 3@16000/0", "its two shifts");
+      same(review->sidecar.clips[0].title, "Shift 2 of 4 \xC2\xB7 00:00:37 \xC2\xB7 0.40", "a review file's title");
+    }
+    const auto all = PlanOf(game, Video(), Inclusion::kAll);
+    expect(all.ok() && all->prefix == plan->prefix && all->sha256 != plan->sha256, "Another plan under the same name");
+    // A player the list does not hold, and one with nothing to cut.
+    const auto source = OpenVideoSource(Request(game));
+    expect(
+        Holds(
+            PlanPlayerVideo(*source, {"home", "71"}, Video(), Inclusion::kCertain).status(),
+            absl::StatusCode::kNotFound,
+            "the list imported-first holds no player home:71"),
+        "A player the list does not hold");
+  }
+  {
+    const fs::path game = NewGame();
+    SaveList(game, Imported({{10000, 25000, 0.4}, {30000, 40000, 0.9, true}, {50000, 55000}, {70000, 80000}}));
+    WriteCorrections(game, {{"shift", 50000, 55000}});
+    const auto plan = PlanOf(game);
+    expect(plan.ok() && plan->clips.clips.empty(), "A player with nothing to cut has a plan that holds nothing");
+    if (plan.ok()) {
+      same(
+          plan->nothing,
+          "home:17 has no shift to cut: of 4 shifts, 2 left out as uncertain, which --include-uncertain takes, 1 "
+          "dropped, 1 outside the archive",
+          "why nothing is cut");
+      const auto source = OpenVideoSource(Request(game));
+      expect(
+          Holds(
+              ExportPlayerVideo(*source, *plan, How()).status(),
+              absl::StatusCode::kInvalidArgument,
+              "holds nothing to cut"),
+          "Such a plan is not exported");
+    }
+    const auto review = PlanOf(game, Video(), Inclusion::kUncertain);
+    expect(review.ok() && review->clips.clips.size() == 2, "A review file of the two uncertain shifts");
+    // A player's video of somebody without an uncertain shift has no review file.
+    SaveList(game, Imported({{10000, 25000}}));
+    fs::remove(CorrectionsPath(game));
+    const auto none = PlanOf(game, Video(), Inclusion::kUncertain);
+    expect(none.ok(), "A review file of nothing: " + Said(none.status()));
+    if (none.ok())
+      same(
+          none->nothing,
+          "home:17 has no shift to cut: of 1 shift, 1 in the player's video, which a review file leaves out",
+          "why a review file holds nothing");
+    SaveList(game, Imported({}));
+    const auto empty = PlanOf(game);
+    expect(empty.ok() && empty->nothing == "home:17 has no shift", "A player without a shift");
+  }
+  // The names of other archives and other players.
+  {
+    const fs::path labelled = NewGame(Dense(), "game-a-program_4k_output-with-audio--frame135-8.mp4");
+    SaveList(labelled, Imported({{10000, 25000}}, "game-a-program_4k_output-with-audio--frame135-8.mp4"));
+    same(PlanOf(labelled)->prefix, "game-a-shifts-home-17-program_4k-8", "an archive with a label");
+    const fs::path unnumbered = NewGame(Dense(), "game-a-stitched_output-with-audio.mp4");
+    SaveList(unnumbered, Imported({{10000, 25000}}, "game-a-stitched_output-with-audio.mp4"));
+    same(PlanOf(unnumbered)->prefix, "game-a-shifts-home-17-stitched", "an archive without a number");
+    const fs::path odd = NewGame(Dense(), "a recording.mp4", "Game (B) 2026-12-01");
+    SaveList(odd, Imported({{10000, 25000}}, "a recording.mp4"));
+    same(PlanOf(odd)->prefix, "Game_B_2026-12-01-shifts-home-17-archive", "a directory's name cleaned");
+    const fs::path nameless = NewGame(Dense(), kArchive, "...");
+    SaveList(nameless, Imported({{10000, 25000}}));
+    expect(
+        Holds(PlanOf(nameless).status(), absl::StatusCode::kInvalidArgument, "gives a video no name"),
+        "A directory whose name holds no letter and no digit: " + Said(PlanOf(nameless).status()));
+    // A game named through `.`: the directory's own name is found.
+    const fs::path game = NewGame();
+    SaveList(game, Imported({{10000, 25000}}));
+    VideoSourceRequest request = Request(game / ".");
+    const auto source = OpenVideoSource(request);
+    expect(source.ok(), "A game named with a point at its end: " + Said(source.status()));
+    if (source.ok())
+      same(
+          PlanPlayerVideo(*source, kPlayer, Video(), Inclusion::kCertain)->prefix,
+          "game-a-shifts-home-17-program_4k-3",
+          "the directory's own name");
+    ShiftList other = Imported({{10000, 25000}});
+    other.players[0].number = "07";
+    other.players.push_back(other.players[0]);
+    other.players[1].side = "away";
+    other.players[1].number = "u1";
+    SaveList(game, other);
+    const auto renamed = OpenVideoSource(Request(game));
+    same(
+        PlanPlayerVideo(*renamed, {"home", "07"}, Video(), Inclusion::kCertain)->prefix,
+        "game-a-shifts-home-07-program_4k-3",
+        "a number with a zero before it");
+    same(
+        PlanPlayerVideo(*renamed, {"away", "u1"}, Video(), Inclusion::kCertain)->prefix,
+        "game-a-shifts-away-u1-program_4k-3",
+        "a sweater without a number");
+  }
+}
+
+// Ranges fitted to the pictures a cut can begin on, in an archive with an IDR picture every three seconds.
+void Fitted() {
+  const VideoSettings bare = Video(0, 0);
+  // A range begins on the IDR picture before it, and its clip where it was asked to.
+  {
+    const fs::path game = NewGame(Sparse());
+    SaveList(game, Imported({{10000, 20000}}));
+    const auto plan = PlanOf(game, bare);
+    expect(plan.ok(), "A plan in an archive with few IDR pictures: " + Said(plan.status()));
+    if (plan.ok()) {
+      same(Ranges(plan->sidecar), "9000-20000@0", "a range from the IDR picture before its start");
+      same(Clips(plan->sidecar), "1@1000/0", "the clip lands after the cut's own lead-in");
+      expect(plan->asked[0].start_ms == 10000, "What was asked stays what was asked");
+    }
+  }
+  // A range whose cut would begin inside the range before it is one range with it: nothing is shown twice.
+  {
+    const fs::path game = NewGame(Sparse());
+    SaveList(game, Imported({{5000, 8000}, {8500, 12000}, {20000, 22000}}));
+    const auto plan = PlanOf(game, bare);
+    expect(plan.ok(), "Two ranges half a second apart: " + Said(plan.status()));
+    if (plan.ok()) {
+      same(Ranges(plan->sidecar), "3000-12000@0 18000-22000@9000", "the second begins in the first: one range");
+      same(Clips(plan->sidecar), "1@2000/0 2@5500/0 3@11000/1", "each clip where its picture lands");
+      expect(
+          plan->asked.size() == 2 && plan->asked[0].start_ms == 5000 && plan->asked[0].end_ms == 12000,
+          "One range is asked of the cut");
+    }
+    // A cut that begins exactly where the range before ends is one range with it too.
+    SaveList(game, Imported({{5000, 9000}, {10000, 12000}}));
+    const auto touching = PlanOf(game, bare);
+    expect(
+        touching.ok() && Ranges(touching->sidecar) == "3000-12000@0", "A cut that begins where the range before ends");
+    // And one that begins a picture later stays its own.
+    SaveList(game, Imported({{5000, 8900}, {10000, 12000}}));
+    const auto apart = PlanOf(game, bare);
+    expect(
+        apart.ok() && Ranges(apart->sidecar) == "3000-8900@0 9000-12000@5900",
+        "A cut that begins after the range before: " + (apart.ok() ? Ranges(apart->sidecar) : Said(apart.status())));
+  }
+  // No video shows time a person removed: where the IDR picture before a range lies in the player's off-time,
+  // the range begins on the first one after it.
+  {
+    const fs::path game = NewGame(Sparse());
+    SaveList(game, Imported({{1000, 20000}}));
+    WriteCorrections(game, {{"span", 8000, 10000}});
+    auto plan = PlanOf(game, bare);
+    expect(plan.ok(), "An off inside a stay: " + Said(plan.status()));
+    if (plan.ok()) {
+      same(Ranges(plan->sidecar), "0-8000@0 12000-20000@8000", "the second range begins after the off-time");
+      same(Clips(plan->sidecar), "1@1000/0 2@8001/1", "its clip begins with it");
+      expect(plan->asked[1].start_ms == 12001 && plan->unstartable == 0, "It is asked from the picture's own time");
+      expect(plan->sidecar.corrections_revision == 1, "The sidecar says which corrections were applied");
+    }
+    // An IDR picture exactly where the off-time ends is one to begin on.
+    WriteCorrections(game, {{"span", 8000, 9000}}, 2);
+    plan = PlanOf(game, bare);
+    expect(plan.ok() && Ranges(plan->sidecar) == "0-8000@0 9000-20000@8000", "An IDR picture where the off-time ends");
+    // A millisecond later it is not: the picture began in the off-time.
+    WriteCorrections(game, {{"span", 8000, 9001}}, 3);
+    plan = PlanOf(game, bare);
+    expect(
+        plan.ok() && Ranges(plan->sidecar) == "0-8000@0 12000-20000@8000",
+        "An IDR picture a millisecond inside the off-time: " +
+            (plan.ok() ? Ranges(plan->sidecar) : Said(plan.status())));
+    // With a lead-in the planned start is the off-time's edge, and the cut may not go back before it either.
+    WriteCorrections(game, {{"span", 8000, 10000}}, 4);
+    plan = PlanOf(game, Video(3000, 5000));
+    expect(
+        plan.ok() && Ranges(plan->sidecar) == "0-8000@0 12000-25000@8000",
+        "With a lead-in and a tail: " + (plan.ok() ? Ranges(plan->sidecar) : Said(plan.status())));
+    // Off-time that lies farther back than the cut reaches changes nothing.
+    SaveList(game, Imported({{1000, 2000}, {13000, 20000}}));
+    WriteCorrections(game, {{"shift", 1000, 2000}}, 5);
+    plan = PlanOf(game, bare);
+    expect(plan.ok() && Ranges(plan->sidecar) == "12000-20000@0", "Off-time before the IDR picture a range begins on");
+  }
+  // A range that holds no IDR picture after the off-time cannot be cut, and is left out.
+  {
+    const fs::path game = NewGame(Sparse());
+    SaveList(game, Imported({{4000, 8000}, {30000, 40000}}));
+    // A second and a half that a person added right after time he removed: the next IDR picture is past it.
+    WriteCorrections(game, {{"span", 8000, 10000}, {"on", 10000, 11500}});
+    auto plan = PlanOf(game, bare);
+    expect(plan.ok(), "A range without a picture to begin on: " + Said(plan.status()));
+    if (plan.ok()) {
+      same(Ranges(plan->sidecar), "3000-8000@0 30000-40000@5000", "it is left out");
+      same(Clips(plan->sidecar), "1@1000/0 3@5000/1", "and so is its shift");
+      expect(plan->unstartable == 1 && plan->clips.clips.size() == 2, "It is counted");
+    }
+    // Where that leaves nothing, the plan says why.
+    SaveList(game, Imported({{10000, 11500}}));
+    WriteCorrections(game, {{"span", 9000, 10000}}, 2);
+    plan = PlanOf(game, bare);
+    expect(plan.ok() && plan->clips.clips.empty(), "A player whose one range cannot be cut");
+    if (plan.ok())
+      same(
+          plan->nothing,
+          "home:17 has no shift to cut: of 1 shift, 1 that the archive has no picture to begin on after time a person "
+          "removed",
+          "why nothing is cut");
+  }
+  // An archive with one IDR picture, its first: every range begins there, so all of them are one.
+  {
+    media::test::SyntheticMp4 shape = Dense();
+    shape.hevc = true;
+    const fs::path game = NewGame(shape);
+    SaveList(game, Imported({{10000, 12000}, {30000, 32000}}));
+    const auto plan = PlanOf(game, bare);
+    expect(
+        plan.ok() && Ranges(plan->sidecar) == "0-32000@0" && Clips(plan->sidecar) == "1@10000/0 2@30000/0",
+        "An archive whose only IDR picture is its first: " + (plan.ok() ? Ranges(plan->sidecar) : Said(plan.status())));
+    // With off-time before a range no later picture can begin it.
+    WriteCorrections(game, {{"span", 20000, 25000}});
+    const auto off = PlanOf(game, bare);
+    expect(
+        off.ok() && Ranges(off->sidecar) == "0-12000@0" && off->unstartable == 1, "And off-time ends what it can show");
+  }
+  // A master cut in whole groups of pictures ends a range with the group before the player's off-time.
+  {
+    const fs::path game = NewGame(Reordering());
+    SaveList(game, Imported({{2000, 9000}}));
+    auto plan = PlanOf(game, bare);
+    expect(plan.ok(), "A master of an older pipeline: " + Said(plan.status()));
+    if (plan.ok()) {
+      same(Ranges(plan->sidecar), "2000-9000@0", "a range that ends on a group's edge");
+      expect(
+          plan->notes.size() == 1 &&
+              plan->notes[0].find("each range ends with a whole group of pictures") != std::string::npos,
+          "It is said that ranges end with whole groups");
+    }
+    SaveList(game, Imported({{2000, 5200}}));
+    plan = PlanOf(game, bare);
+    expect(plan.ok() && Ranges(plan->sidecar) == "2000-5500@0", "A range that ends inside a group runs on to its end");
+    // Off-time from 9.2 s on: the group that holds 9.2 s would show 0.3 s of it.
+    SaveList(game, Imported({{0, 20000}}));
+    WriteCorrections(game, {{"span", 9200, 11000}});
+    plan = PlanOf(game, bare);
+    expect(
+        plan.ok() && Ranges(plan->sidecar) == "0-9000@0 11000-20000@9000",
+        "A range ends with the group before the off-time: " +
+            (plan.ok() ? Ranges(plan->sidecar) : Said(plan.status())));
+    // Off-time that begins on a group's edge costs nothing.
+    WriteCorrections(game, {{"span", 9500, 11000}}, 2);
+    plan = PlanOf(game, bare);
+    expect(
+        plan.ok() && Ranges(plan->sidecar) == "0-9500@0 11000-20000@9500",
+        "Off-time on a group's edge: " + (plan.ok() ? Ranges(plan->sidecar) : Said(plan.status())));
+    // A range shorter than a group before the off-time holds no whole group: it is left out.
+    SaveList(game, Imported({{5100, 5400}, {20000, 30000}}));
+    WriteCorrections(game, {{"span", 5400, 7000}}, 3);
+    plan = PlanOf(game, bare);
+    expect(
+        plan.ok() && Ranges(plan->sidecar) == "20000-30000@0" && plan->unstartable == 1,
+        "A range with no whole group before the off-time: " +
+            (plan.ok() ? Ranges(plan->sidecar) : Said(plan.status())));
+  }
+}
+
+// ---- Staging and publication ---------------------------------------------------------------------------------
+
+// The bytes a cut of a plan has, written straight to a file.
+std::string CutOf(const VideoSource& source, const PlayerVideoPlan& plan) {
+  const fs::path file = Scratch() / "cut.mp4";
+  const int fd = ::open(file.c_str(), O_WRONLY | O_CREAT | O_EXCL, 0600);
+  const absl::Status cut = media::SpliceMp4(source.archive_path, source.index, plan.splice, fd, {});
+  ::close(fd);
+  expect(cut.ok(), "The cut is written: " + Said(cut));
+  return Slurp(file);
+}
+
+void Exports() {
+  const fs::path game = NewGame();
+  SaveList(game, Imported({{10000, 25000}, {40000, 55000, 0.4}}, kArchive, 300000));
+  const fs::path videos = game / "shifts";
+  const std::string name = "game-a-shifts-home-17-program_4k-3";
+  auto source = OpenVideoSource(Request(game));
+  auto plan = PlanPlayerVideo(*source, kPlayer, Video(), Inclusion::kCertain);
+  expect(source.ok() && plan.ok(), "A game to export from");
+
+  // A first export: the video and its sidecar under GAME/shifts, version 1, and nothing else new in the game.
+  std::vector<std::pair<uint64_t, uint64_t>> progress;
+  VideoExport how = How();
+  how.progress = [&](uint64_t done, uint64_t total) { progress.emplace_back(done, total); };
+  auto exported = ExportPlayerVideo(*source, *plan, how);
+  expect(exported.ok(), "A video is exported: " + Said(exported.status()));
+  if (!exported.ok())
+    return;
+  expect(exported->outcome == VideoOutcome::kWritten && exported->file == videos / (name + "-v1.mp4"), "As version 1");
+  expect(fs::is_empty(game / "_hockeymon" / "shifts" / "work"), "The staging directory is gone");
+  expect(Slurp(exported->file) == CutOf(*source, *plan), "The video is the cut of the plan, byte for byte");
+  expect(fs::file_size(exported->file) == plan->splice.bytes, "And as large as the plan said");
+  expect(
+      !progress.empty() && progress.back().first == plan->splice.bytes && progress.back().second == plan->splice.bytes,
+      "Progress is told up to the last byte");
+  const auto sidecar = ReadVideoSidecar(videos / (name + "-v1.mp4" + kVideoSidecarSuffix));
+  expect(sidecar.ok(), "Its sidecar reads: " + Said(sidecar.status()));
+  if (sidecar.ok()) {
+    expect(sidecar->created_utc == kStamp && sidecar->plan_sha256 == plan->sha256, "It holds the plan's hash and when");
+    same(Ranges(*sidecar), "307000-330000@0", "its range");
+    // A position in the video is the game time the sidecar says: here the cut began where it was asked to.
+    expect(GameTimeAt(*sidecar, 0) == 307000 && GameTimeAt(*sidecar, 22999) == 329999, "Positions to game time");
+  }
+  struct stat status {};
+  expect(
+      ::stat(exported->file.c_str(), &status) == 0 &&
+          (status.st_mode & 0777) ==
+              (0666 &
+               ~[] {
+                 const mode_t mask = ::umask(0);
+                 ::umask(mask);
+                 return mask;
+               }()),
+      "The video has the mode any new file gets");
+  // The inventory names no video: nothing of GAME/shifts is registered.
+  expect(hm::game_storage::RefreshManifest(game, "shifts").ok(), "The inventory is refreshed");
+  const std::string inventory = Slurp(game / "_hockeymon" / "manifest.json");
+  expect(
+      inventory.find(name) == std::string::npos && inventory.find("\"shifts/") == std::string::npos &&
+          inventory.find("_hockeymon/shifts/imported-first.json") != std::string::npos,
+      "The inventory lists the list and no video");
+
+  // A second run writes nothing: the newest video is this plan's.
+  source = OpenVideoSource(Request(game));
+  plan = PlanPlayerVideo(*source, kPlayer, Video(), Inclusion::kCertain);
+  same(plan->current, name + "-v1.mp4", "the plan knows its video is there");
+  same(plan->next_name, name + "-v2.mp4", "and what a new one would be called");
+  const std::string after_first = Tree(game);
+  // Even an export that is asked for all the same finds it under the lock.
+  exported = ExportPlayerVideo(*source, *plan, How());
+  expect(
+      exported.ok() && exported->outcome == VideoOutcome::kCurrent && exported->file == videos / (name + "-v1.mp4"),
+      "A second export writes nothing: " + Said(exported.status()));
+  same(Tree(game), after_first, "the game after a second export");
+
+  // Another plan is another version; the first stays.
+  auto all = PlanPlayerVideo(*source, kPlayer, Video(), Inclusion::kAll);
+  expect(all.ok() && all->current.empty(), "With the uncertain shift the plan is another");
+  exported = ExportPlayerVideo(*source, *all, How());
+  expect(exported.ok() && exported->file == videos / (name + "-v2.mp4"), "It is version 2");
+  expect(fs::exists(videos / (name + "-v1.mp4")), "Version 1 stays");
+  // Now the first plan is not the newest any more: cut again, it is version 3.
+  plan = PlanPlayerVideo(*source, kPlayer, Video(), Inclusion::kCertain);
+  expect(plan->current.empty() && plan->next_name == name + "-v3.mp4", "The older plan is not current");
+  // A review file has versions of its own.
+  auto review = PlanPlayerVideo(*source, kPlayer, Video(), Inclusion::kUncertain);
+  exported = ExportPlayerVideo(*source, *review, How());
+  expect(exported.ok() && exported->file == videos / (name + "-review-v1.mp4"), "A review file is its own version 1");
+  expect(ReadVideoSidecar(exported->file.string() + kVideoSidecarSuffix)->form == "review", "Its sidecar says review");
+
+  // A name that appears while the video is cut is not replaced: the video takes the next.
+  how = How();
+  std::vector<std::string> offered;
+  how.before_publish = [&](const std::string& candidate) {
+    offered.push_back(candidate);
+    if (offered.size() <= 2)
+      Spit(videos / candidate, "somebody else's");
+  };
+  exported = ExportPlayerVideo(*source, *plan, how);
+  expect(
+      exported.ok() && exported->file == videos / (name + "-v5.mp4"),
+      "Two names were taken meanwhile: " + Said(exported.status()));
+  expect(
+      offered == std::vector<std::string>({name + "-v3.mp4", name + "-v4.mp4", name + "-v5.mp4"}),
+      "Each next version was tried");
+  same(Slurp(videos / (name + "-v3.mp4")), "somebody else's", "what stood under the name was not replaced");
+  expect(!fs::exists(videos / (name + "-v3.mp4" + kVideoSidecarSuffix)), "And got no sidecar");
+
+  // No picture may share a video's stem: another repository's cleaning removes such a picture. A version
+  // under which a picture stands is passed over.
+  Spit(videos / (name + "-v6.png"), "a picture");
+  Spit(videos / (name + "-v7.mp4" + kVideoSidecarSuffix), "a sidecar whose video is gone");
+  auto certain = PlanPlayerVideo(*source, kPlayer, Video(1000, 1000), Inclusion::kCertain);
+  expect(certain->next_name == name + "-v8.mp4", "A picture and a lone sidecar each take a version");
+  exported = ExportPlayerVideo(*source, *certain, How());
+  expect(exported.ok() && exported->file == videos / (name + "-v8.mp4"), "The video is version 8");
+  same(Slurp(videos / (name + "-v6.png")), "a picture", "the picture stays");
+
+  // What a dead export left under work/ is removed by the next one.
+  const fs::path work = game / "_hockeymon" / "shifts" / "work";
+  fs::create_directories(work / "export-dead01");
+  Spit(work / "export-dead01" / "video.mp4", std::string(1000, 'x'));
+  Spit(work / "leftover.tmp", "x");
+  auto other = PlanPlayerVideo(*source, kPlayer, Video(2000, 2000), Inclusion::kCertain);
+  exported = ExportPlayerVideo(*source, *other, How());
+  expect(exported.ok(), "An export after a dead one: " + Said(exported.status()));
+  expect(fs::is_empty(work), "What the dead export left is gone, and so is this export's staging");
+
+  // The free space: a video that does not fit is not cut.
+  how = How();
+  uint64_t free = 0;
+  how.free_bytes = [&](int) -> absl::StatusOr<uint64_t> { return free; };
+  auto more = PlanPlayerVideo(*source, kPlayer, Video(2500, 2500), Inclusion::kCertain);
+  const std::string tree = Tree(game);
+  const uint64_t needed = more->splice.bytes + [&] {
+    VideoSidecar with_stamp = more->sidecar;
+    with_stamp.created_utc = kStamp;
+    return PrintVideoSidecar(with_stamp)->size();
+  }();
+  free = needed - 1;
+  exported = ExportPlayerVideo(*source, *more, how);
+  expect(
+      Holds(
+          exported.status(),
+          absl::StatusCode::kFailedPrecondition,
+          "the video of home:17 is " + std::to_string(needed) + " bytes and " + game.string() + " has " +
+              std::to_string(needed - 1) + " free: nothing is cut"),
+      "A video a byte larger than the free space: " + Said(exported.status()));
+  same(Tree(game), tree, "nothing was written");
+  free = needed;
+  exported = ExportPlayerVideo(*source, *more, how);
+  expect(
+      exported.ok() && exported->outcome == VideoOutcome::kWritten,
+      "A video that just fits: " + Said(exported.status()));
+  how.free_bytes = [](int) -> absl::StatusOr<uint64_t> { return absl::UnknownError("the filesystem does not say"); };
+  auto last = PlanPlayerVideo(*source, kPlayer, Video(2700, 2700), Inclusion::kCertain);
+  expect(absl::IsUnknown(ExportPlayerVideo(*source, *last, how).status()), "A filesystem that does not say");
+  expect(FreeBytes(game).ok() && *FreeBytes(game) > 0, "The game's filesystem says how much is free");
+  expect(!FreeBytes(game / "no-such-directory").ok(), "A directory that is not there has no free space to say");
+}
+
+// What stops an export, and what it leaves.
+void Stops() {
+  const fs::path game = NewGame();
+  SaveList(game, Imported({{10000, 25000}}));
+  const fs::path videos = game / "shifts";
+  const auto source = OpenVideoSource(Request(game));
+  const auto plan = PlanPlayerVideo(*source, kPlayer, Video(), Inclusion::kCertain);
+  expect(source.ok() && plan.ok(), "A game to export from");
+
+  // A stop during the cut: nothing is published, and the staging is gone.
+  VideoExport how = How();
+  std::atomic<int> asked{0};
+  how.waiting.cancelled = [&] { return asked++ > 0; };
+  auto exported = ExportPlayerVideo(*source, *plan, how);
+  expect(absl::IsCancelled(exported.status()), "A stopped export: " + Said(exported.status()));
+  expect(fs::is_empty(videos), "A stopped export leaves the directory and no file in it");
+  expect(fs::is_empty(game / "_hockeymon" / "shifts" / "work"), "Its staging is gone");
+  // A stop after the last byte, before the video has its name.
+  how = How();
+  bool done = false;
+  how.progress = [&](uint64_t written, uint64_t total) { done = written == total; };
+  how.waiting.cancelled = [&] { return done; };
+  exported = ExportPlayerVideo(*source, *plan, how);
+  expect(
+      Holds(exported.status(), absl::StatusCode::kCancelled, "stopped before the video was published"),
+      "A stop after the last byte: " + Said(exported.status()));
+  expect(fs::is_empty(videos), "Nothing is published");
+
+  // A `shifts` that is a symbolic link, or a file: refused by name, since the staged file is linked into it.
+  fs::remove(videos);
+  const fs::path elsewhere = Scratch();
+  fs::create_directory_symlink(elsewhere, videos);
+  exported = ExportPlayerVideo(*source, *plan, How());
+  expect(
+      Holds(
+          exported.status(),
+          absl::StatusCode::kFailedPrecondition,
+          videos.string() +
+              " is a symbolic link or no directory: players' videos are written into a directory of "
+              "the game itself"),
+      "A shifts that is a symbolic link: " + Said(exported.status()));
+  expect(fs::is_empty(elsewhere), "Nothing is written through the link");
+  expect(
+      PlanPlayerVideo(*source, kPlayer, Video(), Inclusion::kCertain)->current.empty(), "And nothing read through it");
+  fs::remove(videos);
+  Spit(videos, "a file");
+  exported = ExportPlayerVideo(*source, *plan, How());
+  expect(absl::IsFailedPrecondition(exported.status()), "A shifts that is a file: " + Said(exported.status()));
+  fs::remove(videos);
+
+  // An operation owns the game: nothing is written, and the owner's record is said.
+  const fs::path state = game / "_hockeymon";
+  Spit(
+      state / "game-operation.yaml",
+      "schema: 2\ngame_admission: exclusive\nkind: pipeline\nid: made-up-run\ntoken: a-token-nobody-reads\n"
+      "host: host-a\nboot_id: 00000000-0000-4000-8000-000000000000\nworkflow_directory: \"\"\nprocess_id: 4242\n"
+      "revision: 1\ncancel_requested: false\nstarted_unix_ms: 1798502400000\nprocess_start_ticks: 0\n");
+  exported = ExportPlayerVideo(*source, *plan, How());
+  expect(
+      Holds(exported.status(), absl::StatusCode::kAborted, "an operation owns this game: pipeline made-up-run"),
+      "A game an operation owns: " + Said(exported.status()));
+  expect(!fs::exists(videos), "Nothing is written into an owned game");
+  fs::remove(state / "game-operation.yaml");
+
+  // The game's admission is busy, as during a save of its settings: asked again for as long as the patience,
+  // then given up; let go inside that time, the export goes on.
+  const int admission = ::open((state / ".game-operation.lock").c_str(), O_RDWR);
+  expect(admission >= 0 && ::flock(admission, LOCK_EX) == 0, "The admission is held");
+  how = How();
+  how.patience = std::chrono::milliseconds(200);
+  auto began = std::chrono::steady_clock::now();
+  exported = ExportPlayerVideo(*source, *plan, how);
+  expect(
+      Holds(exported.status(), absl::StatusCode::kAborted, "the game's admission stayed busy for 200 ms"),
+      "A busy admission: " + Said(exported.status()));
+  expect(
+      std::chrono::steady_clock::now() - began >= std::chrono::milliseconds(200), "It was asked again for that long");
+  expect(!fs::exists(videos), "Nothing is written meanwhile");
+  how.patience = std::chrono::milliseconds(20000);
+  std::thread release([&] {
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    ::flock(admission, LOCK_UN);
+  });
+  exported = ExportPlayerVideo(*source, *plan, how);
+  release.join();
+  ::close(admission);
+  expect(
+      exported.ok() && exported->outcome == VideoOutcome::kWritten,
+      "An admission let go in time: " + Said(exported.status()));
+
+  // Another shift command holds the lock: with no waiting the export gives up at once.
+  const int lock = ::open((state / "shifts" / ".lock").c_str(), O_RDWR);
+  expect(lock >= 0 && ::flock(lock, LOCK_EX) == 0, "The shift lock is held");
+  how = How();
+  how.waiting.wait = false;
+  const auto second = PlanPlayerVideo(*source, kPlayer, Video(1000, 1000), Inclusion::kCertain);
+  exported = ExportPlayerVideo(*source, *second, how);
+  expect(
+      Holds(exported.status(), absl::StatusCode::kAborted, "another shift command holds this game's shift lock"),
+      "A held shift lock: " + Said(exported.status()));
+  // Waiting, it is told that it waits and goes on when the lock is free.
+  how.waiting.wait = true;
+  std::atomic<int> told{0};
+  how.waiting.told = [&] { ++told; };
+  std::thread unlock([&] {
+    std::this_thread::sleep_for(std::chrono::milliseconds(1300));
+    ::flock(lock, LOCK_UN);
+  });
+  exported = ExportPlayerVideo(*source, *second, how);
+  unlock.join();
+  ::close(lock);
+  expect(exported.ok() && told >= 1, "An export that waited for the lock: " + Said(exported.status()));
+
+  // The list changed since the plan was made: nothing is written, and the caller is told to read it again.
+  SaveList(game, Imported({{10000, 26000}}));
+  const auto third = PlanPlayerVideo(*source, kPlayer, Video(1500, 1500), Inclusion::kCertain);
+  const std::string tree = Tree(game);
+  exported = ExportPlayerVideo(*source, *third, How());
+  expect(exported.ok() && exported->outcome == VideoOutcome::kStale && exported->file.empty(), "A list that changed");
+  same(Tree(game), tree, "nothing was written from the older list");
+  // So did corrections that appeared.
+  const auto fresh = OpenVideoSource(Request(game));
+  const auto fourth = PlanPlayerVideo(*fresh, kPlayer, Video(1500, 1500), Inclusion::kCertain);
+  WriteCorrections(game, {{"span", 20000, 22000}});
+  exported = ExportPlayerVideo(*fresh, *fourth, How());
+  expect(exported.ok() && exported->outcome == VideoOutcome::kStale, "Corrections that appeared");
+  // And a list that is gone.
+  const auto newest = OpenVideoSource(Request(game));
+  const auto fifth = PlanPlayerVideo(*newest, kPlayer, Video(1500, 1500), Inclusion::kCertain);
+  fs::remove(ListPath(game, "imported-first"));
+  exported = ExportPlayerVideo(*newest, *fifth, How());
+  expect(exported.ok() && exported->outcome == VideoOutcome::kStale, "A list that is gone");
+
+  // An archive that changed since its index was read is not cut.
+  const fs::path changed = NewGame();
+  SaveList(changed, Imported({{10000, 25000}}));
+  const auto changed_source = OpenVideoSource(Request(changed));
+  const auto changed_plan = PlanPlayerVideo(*changed_source, kPlayer, Video(), Inclusion::kCertain);
+  std::ofstream(changed / kArchive, std::ios::binary | std::ios::app) << "more";
+  exported = ExportPlayerVideo(*changed_source, *changed_plan, How());
+  expect(!exported.ok(), "An archive that grew since its index was read: " + Said(exported.status()));
+  expect(
+      fs::is_empty(changed / "shifts") && fs::is_empty(changed / "_hockeymon" / "shifts" / "work"),
+      "Nothing is left of it");
+}
+
+// A game without private state: the first export makes it, as the first document would.
+void FirstState() {
+  const fs::path game = NewGame();
+  // A list has to be there, so the state is; what an export adds is the admission's lock and its own.
+  SaveList(game, Imported({{10000, 25000}}));
+  const auto source = OpenVideoSource(Request(game));
+  const auto plan = PlanPlayerVideo(*source, kPlayer, Video(), Inclusion::kCertain);
+  const auto exported = ExportPlayerVideo(*source, *plan, How());
+  expect(exported.ok(), "An export into a game that only has a list: " + Said(exported.status()));
+  same(
+      Tree(game),
+      std::string("_hockeymon\n_hockeymon/.game-operation.lock\n_hockeymon/shifts\n_hockeymon/shifts/.lock\n"
+                  "_hockeymon/shifts/imported-first.json\n_hockeymon/shifts/work\n") +
+          kArchive +
+          "\nshifts\nshifts/game-a-shifts-home-17-program_4k-3-v1.mp4\n"
+          "shifts/game-a-shifts-home-17-program_4k-3-v1.mp4.hstream-shift-video.json\n",
+      "everything the game holds");
+}
+} // namespace
+
+int main() {
+  // A test that hangs is a failure, not a timeout.
+  ::alarm(120);
+  Names();
+  Sidecars();
+  Sources();
+  Plans();
+  Fitted();
+  Exports();
+  Stops();
+  FirstState();
+  if (ok)
+    std::cout << "shift_videos_test passed\n";
+  return ok ? EXIT_SUCCESS : EXIT_FAILURE;
+}
