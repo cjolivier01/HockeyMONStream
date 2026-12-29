@@ -7,10 +7,8 @@
 #include "src/apps/hstream-cli/amd_sides/CalibrationLaunch.h"
 
 #include <algorithm>
-#include <array>
 #include <cctype>
 #include <cmath>
-#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <iterator>
@@ -19,6 +17,7 @@
 #include <utility>
 #include <vector>
 
+#include "absl/strings/str_format.h"
 #include "hstream/src/apps/apps-common/deepstream_sinks.h"
 #include "hstream/src/libs/common/ConfigPath.h"
 #include "hstream/src/libs/common/utils.h"
@@ -50,19 +49,23 @@ namespace {
 constexpr char kSourcesBuilder[] = "create_multi_source_bin";
 constexpr char kTrackerBuilder[] = "create_tracking_bin";
 
+// Whether `text` begins with `with`. A key of a map that is no scalar has no text, and begins with nothing.
+bool Begins(std::string_view text, std::string_view with) {
+  return text.substr(0, with.size()) == with;
+}
+
 // Whether `path` is the key `root` or a key below it.
 bool IsOrBelow(std::string_view path, std::string_view root) {
-  return path.size() >= root.size() && path.substr(0, root.size()) == root &&
-      (path.size() == root.size() || path[root.size()] == '.');
+  return Begins(path, root) && (path.size() == root.size() || path[root.size()] == '.');
 }
 
 // Whether a section's switch is on, as model preparation reads one (Models.cpp): 0 and 1, or a YAML
-// boolean; nothing is off; a switch that is neither counts as on.
+// boolean; nothing is off; a switch that is neither counts as on, and so does 1, which is no YAML boolean.
 bool On(const YAML::Node& flag) {
   if (!flag || flag.IsNull())
     return false;
-  if (flag.IsScalar() && (flag.Scalar() == "0" || flag.Scalar() == "1"))
-    return flag.Scalar() == "1";
+  if (flag.Scalar() == "0")
+    return false;
   try {
     return flag.as<bool>();
   } catch (...) {
@@ -77,7 +80,7 @@ void EnableByType(YAML::Node pipeline, const std::string& prefix, const std::set
   if (types.empty())
     return;
   for (auto entry : pipeline) {
-    if (!entry.first.IsScalar() || entry.first.Scalar().rfind(prefix, 0) != 0)
+    if (!Begins(entry.first.Scalar(), prefix))
       continue;
     YAML::Node section = entry.second;
     constexpr int kNone = std::numeric_limits<int>::max();
@@ -206,14 +209,13 @@ absl::Status SourcesRefusedIn(const YAML::Node& pipeline) {
     return absl::OkStatus();
   // The places the application's parser fills (parse_config_yaml): a source's section is read into the
   // place after the last enabled one, and that place is the next section's too where this one is off.
+  // A section that is no map names nothing, and neither does a key of one that is no scalar.
   std::vector<NvDsSourceConfig> places(1);
   for (const auto& entry : pipeline) {
-    if (!entry.first.IsScalar() || entry.first.Scalar().rfind("source", 0) != 0 || !entry.second.IsMap())
+    if (!Begins(entry.first.Scalar(), "source") || !entry.second.IsMap())
       continue;
     NvDsSourceConfig& place = places.back();
     for (const auto& item : entry.second) {
-      if (!item.first.IsScalar())
-        continue;
       const std::string& key = item.first.Scalar();
       if (Names(key, "enable"))
         Read(item.second, &place.enable);
@@ -230,19 +232,19 @@ absl::Status SourcesRefusedIn(const YAML::Node& pipeline) {
   const unsigned count = static_cast<unsigned>(places.size() - 1);
   // `dewarperN` is read into the Nth place, whatever is there. N is what the application's parser makes of
   // the name's rest (std::stoi: the number it begins with). A rest that begins with none ends the
-  // application's parse, which is not a side's to say: nothing is read of such a section here.
+  // application's parse, which is not a side's to say: nothing is read of such a section here. A number
+  // below nought is no place: as an unsigned one it is past every place.
   for (const auto& entry : pipeline) {
     static constexpr std::string_view kDewarper = "dewarper";
-    if (!entry.first.IsScalar() || entry.first.Scalar().rfind(kDewarper, 0) != 0 || !entry.second.IsMap())
+    if (!Begins(entry.first.Scalar(), kDewarper))
       continue;
-    int at = -1;
     try {
-      at = std::stoi(entry.first.Scalar().substr(kDewarper.size()));
+      const unsigned at = static_cast<unsigned>(std::stoi(entry.first.Scalar().substr(kDewarper.size())));
+      if (at < count)
+        Read(entry.second["enable"], &places[at].dewarper_config.enable);
     } catch (const std::exception&) {
-      continue;
+      // No number, or a section that holds no settings: nothing is read.
     }
-    if (at >= 0 && static_cast<unsigned>(at) < count)
-      Read(entry.second["enable"], &places[at].dewarper_config.enable);
   }
   // A launch whose `tests.file-loop` is on tells every source to loop (create_pipeline).
   int loops = 0;
@@ -268,15 +270,15 @@ absl::Status TrackerRefusedIn(const YAML::Node& pipeline) {
   if (const YAML::Node detector = pipeline["primary-gie"];
       !detector.IsDefined() || !detector.IsMap() || !On(detector["enable"]))
     return Unsupported(kTrackerBuilder, "tracking without the detector");
-  // As parse_tracker_yaml reads the three: the appearance switch as a boolean, else as 0 or 1.
+  // As parse_tracker_yaml reads the three: the appearance switch as a boolean, else as 0 or 1; a section
+  // that names none reads as neither.
   NvDsTrackerConfig tracker{};
   std::string batches;
-  if (const YAML::Node reid = section["reid-enable"]; reid.IsDefined()) {
-    try {
-      tracker.reid_enable = reid.as<bool>();
-    } catch (const std::exception&) {
-      Read(reid, &tracker.reid_enable);
-    }
+  const YAML::Node reid = section["reid-enable"];
+  try {
+    tracker.reid_enable = reid.as<bool>();
+  } catch (const std::exception&) {
+    Read(reid, &tracker.reid_enable);
   }
   Read(section["input-tensor-meta"], &tracker.input_tensor_meta);
   Read(section["sub-batches"], &batches);
@@ -424,33 +426,29 @@ absl::StatusOr<SeenCalibration> SeeCalibration(
       if (!read->ok())
         return read->status();
     // Whether the line names a reference that is another time than the game's, with the readers the
-    // configurator has the game's time from, in its order: the reference a saved calibration is bound to,
-    // which decides alone where it is the line's; else the game's own key; else the layers below the game.
+    // configurator has the game's time from: the reference a saved calibration is bound to, which the
+    // checked reader gives in the spelling of the game's own key where the game has one, having refused a
+    // key at another time than the bound one; else the game's own key; else the layers below the game.
     bool another_reference = false;
     if (line.reference) {
       const int64_t asked = hm::stitch_frame_time_to_nanoseconds(*line.reference);
       const auto below = hm::stitching::private_stitch_frame_time(launch.lower);
       if (!below.ok())
         return below.status();
-      int64_t has = *below;
       const auto bound = hm::stitching::checked_stitch_frame_reference(launch.saved);
       if (!bound.ok())
         return bound.status();
-      bool is_the_bound_one = false;
+      int64_t has = *below;
       if (*bound) {
-        const auto time = hm::stitching::ParseCalibrationFrameTime(**bound);
-        if (!time.ok())
-          return time.status();
-        has = *time;
-        is_the_bound_one = has == asked;
-      }
-      if (!is_the_bound_one && get_node(launch.saved, "stitching.stitch_frame_time")) {
+        // The checked reader has parsed it.
+        has = hm::stitching::ParseCalibrationFrameTime(**bound).value();
+      } else if (get_node(launch.saved, "stitching.stitch_frame_time")) {
         const auto own = hm::stitching::private_stitch_frame_time(launch.saved);
         if (!own.ok())
           return own.status();
         has = *own;
       }
-      another_reference = !is_the_bound_one && has != asked;
+      another_reference = has != asked;
     }
     if (line.forced) {
       solve("--force-reconfigure");
@@ -464,12 +462,13 @@ absl::StatusOr<SeenCalibration> SeeCalibration(
         solve("a file of the alignment is missing");
       } else if (another_reference) {
         solve("the line's reference is another time than the calibration's (--stitch-frame-time)");
-      } else if (stated && *status == "pending" && *from != "rink-mask") {
+      } else if (*status == "pending" && *from != "rink-mask") {
         solve("the calibration is pending from the stage " + (from->empty() ? std::string("input") : *from));
       } else if (stated && *status != "pending" && *status != "complete") {
+        // A game without a saved state has no status and is calibrated by its files.
         solve("status " + (status->empty() ? std::string("none") : *status));
       } else if (makes_mask) {
-        if (stated && *status == "pending") {
+        if (*status == "pending") {
           mask("the rink mask is pending");
         } else if (!inputs->has_mask) {
           mask("no saved rink mask");
@@ -539,10 +538,9 @@ std::optional<std::string> CalibrationVariablesConflict(const ProgramLaunch& lau
       const char* set = std::getenv(variable.name);
       if (!set || !*set)
         continue;
-      char* end = nullptr;
-      const unsigned long long asked = std::strtoull(set, &end, 10);
+      // A number is digits alone, which is then all of what is read.
       const bool digits = std::all_of(set, set + std::strlen(set), [](unsigned char c) { return std::isdigit(c); });
-      if (!digits || !end || *end || asked != variable.count)
+      if (!digits || std::strtoull(set, nullptr, 10) != variable.count)
         return refused(
             absl::InvalidArgumentError(std::string(variable.name) + " conflicts with the calibration settings"));
     }
@@ -591,21 +589,23 @@ std::optional<std::string> CalibrationOfALaterPart(
       // asked of the launch with the saved corners and without them: a game without corners is refused by
       // that question's own words, as on a line that plays.
       const auto with = hm::program::ProgramScoreboardUnselected(launch.configuration);
-      // A copy of the document of its own: an assignment to the copied handle would give the launch's own
-      // document the copy's content, and what is taken out below would be gone from the launch.
-      hm::config::ProgramConfiguration bare = launch.configuration;
-      bare.values.reset(YAML::Clone(launch.configuration.values));
-      if (bare.values["rink"].IsMap() && bare.values["rink"]["scoreboard"].IsMap())
-        bare.values["rink"]["scoreboard"].remove("perspective_polygon");
-      if (bare.values["pipeline"].IsMap() && bare.values["pipeline"]["hmplaycropper"].IsMap())
-        bare.values["pipeline"]["hmplaycropper"].remove("scoreboard-perspective-polygon");
-      const auto without = hm::program::ProgramScoreboardUnselected(bare);
-      if (!with.ok() || !without.ok())
-        return "a Program launch the AMD launcher refuses: " +
-            std::string((with.ok() ? without : with).status().message());
-      if (*without && !*with)
-        return "selecting the scoreboard's corners: the launch draws or reads a scoreboard, and the new alignment of " +
-            name + " retires the corners the game has saved (" + seen.why + ")";
+      if (!with.ok())
+        return "a Program launch the AMD launcher refuses: " + std::string(with.status().message());
+      if (!*with) {
+        // A copy of the document of its own: an assignment to the copied handle would give the launch's own
+        // document the copy's content, and what is taken out below would be gone from the launch.
+        hm::config::ProgramConfiguration bare = launch.configuration;
+        bare.values.reset(YAML::Clone(launch.configuration.values));
+        // In a resolved document neither section is left empty by this, so neither is taken away.
+        hm::remove_yaml_key_path(bare.values, {"rink", "scoreboard", "perspective_polygon"});
+        hm::remove_yaml_key_path(bare.values, {"pipeline", "hmplaycropper", "scoreboard-perspective-polygon"});
+        // The same question reads the same settings: one that does not answer without the corners is taken
+        // for one that asks for them.
+        if (hm::program::ProgramScoreboardUnselected(bare).value_or(true))
+          return "selecting the scoreboard's corners: the launch draws or reads a scoreboard, and the new alignment "
+                 "of " +
+              name + " retires the corners the game has saved (" + seen.why + ")";
+      }
     }
   } catch (const std::exception& error) {
     return "a launch the AMD launcher refuses: Program startup configuration: " + std::string(error.what());
@@ -650,11 +650,7 @@ std::optional<std::string> CalibrationFrameOutsideRecording(
     const SeenCalibration& seen) {
   if (!seen.Calibrates() || line.forced)
     return std::nullopt;
-  const auto seconds_of = [](double seconds) {
-    char text[48];
-    std::snprintf(text, sizeof text, "%.3f s", seconds);
-    return std::string(text);
-  };
+  const auto seconds_of = [](double seconds) { return absl::StrFormat("%.3f s", seconds); };
   try {
     const YAML::Node& document = launch.configuration.values;
     const auto saved = hm::program::HasSavedProgramCalibrationSources(launch.saved);
@@ -670,7 +666,7 @@ std::optional<std::string> CalibrationFrameOutsideRecording(
       return std::nullopt;
     // The reference, as the application has it: the line's, else the settings'. And the time of a mask
     // that is made, where it is a selected one.
-    int64_t reference_ns = 0;
+    int64_t reference_ns;
     std::string reference_text;
     if (line.reference) {
       reference_ns = hm::stitch_frame_time_to_nanoseconds(*line.reference);
@@ -689,50 +685,33 @@ std::optional<std::string> CalibrationFrameOutsideRecording(
       const auto selection = hm::stitching::read_rink_mask_frame_time(document);
       if (!selection.ok())
         return std::nullopt;
-      const auto parsed = hm::stitching::ParseRinkMaskFrameTime(*selection);
-      if (!parsed.ok())
-        return std::nullopt;
-      mask_ns = *parsed;
+      // The reader gives the time as it has parsed it; an automatic mask has none.
+      mask_ns = hm::stitching::ParseRinkMaskFrameTime(*selection).value();
       mask_text = *selection;
     }
-    if (reference_ns >= 0 && !mask_ns)
-      return std::nullopt;
-    // The cameras as they are saved: each one's chapters, every header read, and its offset cut at the
-    // rate of its first chapter, as the configurator cuts it.
+    // The cameras as the game saves them, which the question above has found there: each one's chapters,
+    // and its offset cut at the rate of its first chapter, as the configurator cuts it. A chapter that does
+    // not read says nothing here, at its header or at its length below.
     struct Camera {
       std::vector<std::string> files;
-      uint64_t offset_ns = 0;
+      uint64_t offset_ns;
     };
-    std::array<Camera, 2> cameras;
-    YAML::Node copy = YAML::Clone(document);
+    std::vector<Camera> cameras;
+    YAML::Node copy = YAML::Clone(launch.saved);
     const YAML::Node offsets = hm::stitching::ensure_game_frame_offsets_node(copy);
-    for (size_t index = 0; index < cameras.size(); ++index) {
-      const std::string side = index ? "right" : "left";
-      const auto chapters = get_node(document, "game.videos." + side);
-      if (!chapters || !chapters->IsSequence() || !chapters->size())
+    for (const std::string side : {"left", "right"}) {
+      std::vector<std::string> files;
+      const YAML::Node chapters = get_node(launch.saved, "game.videos." + side).value();
+      for (const auto& chapter : chapters)
+        files.push_back((launch.game / chapter.Scalar()).string());
+      const auto format = hm::stitching::ReadCameraTrackFormat(files.at(0));
+      if (!format.ok())
         return std::nullopt;
-      Camera& camera = cameras[index];
-      for (const auto& chapter : *chapters) {
-        if (!chapter.IsScalar() || chapter.Scalar().empty())
-          return std::nullopt;
-        const std::filesystem::path path(chapter.Scalar());
-        camera.files.push_back((path.is_absolute() ? path : launch.game / path).string());
-      }
-      int fps_n = 0, fps_d = 0;
-      for (const std::string& file : camera.files) {
-        const auto format = hm::stitching::ReadCameraTrackFormat(file);
-        if (!format.ok())
-          return std::nullopt;
-        if (&file == &camera.files.front()) {
-          fps_n = format->fps_n;
-          fps_d = format->fps_d;
-        }
-      }
       const auto cut =
-          hm::media::CutFrameOffset(hm::get_node_value<double>(offsets, side, 0.0), fps_n, fps_d);
+          hm::media::CutFrameOffset(hm::get_node_value<double>(offsets, side, 0.0), format->fps_n, format->fps_d);
       if (!cut)
         return std::nullopt;
-      camera.offset_ns = *cut;
+      cameras.push_back({std::move(files), *cut});
     }
     const std::string of_the_game = " that the saved cameras of " + launch.game.filename().string() +
         " have behind their saved offsets)";

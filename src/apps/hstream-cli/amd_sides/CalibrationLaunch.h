@@ -312,19 +312,21 @@ std::optional<std::string> KeptGraphNotPlayed(
 // Asked where the game's saved settings hold its cameras and their offsets
 // (hm::program::HasSavedProgramCalibrationSources) and the launch calibrates with them: not under
 // `--force-reconfigure` and not where the launch's source starts are other than the ones the saved offsets
-// were made for, because the cameras are then synchronized again. The recording is read with the
-// application's own readers, and what each reads of a chapter is remembered for the process, so the
-// application's own asks behind the claim open no chapter again:
-//   - every chapter's header (hm::stitching::ReadCameraTrackFormat). A chapter that does not read says
-//     nothing here: the application says it, and no other reader is given such a file;
-//   - each camera's offset in nanoseconds, cut at the rate of the camera's first chapter
-//     (hm::media::CutFrameOffset, which is the configurator's statement), from the offsets the
-//     configurator would take (hm::stitching::ensure_game_frame_offsets_node, on a copy);
+// were made for, because the cameras are then synchronized again. The cameras and their offsets are read
+// from the saved game itself. The recording is read with the application's own readers, and what one of
+// them remembers of a chapter it remembers for the process, so that the application's own ask behind the
+// claim opens that chapter no second time:
+//   - the header of each camera's first chapter (hm::stitching::ReadCameraTrackFormat, which remembers
+//     it), for the rate the camera's offset is cut at (hm::media::CutFrameOffset, which is the
+//     configurator's statement), from the offsets the configurator would take
+//     (hm::stitching::ensure_game_frame_offsets_node, on a copy of the saved game);
 //   - for the reference, the window each camera has from its offset on
 //     (hm::stitching::CameraRecordingWindowAt), which is not remembered: a launch with a reference from
 //     the end opens its chapters' containers a second time;
 //   - for the mask, each chapter's length as the application remembers it
 //     (hm::application::RecordedChapterLength), and hm::stitching::ResolveRinkMaskFrameTime.
+// A chapter that does not read says nothing here, at its header or at its length: the application says it,
+// and no other reader is given such a file.
 // The two tests over those readings are the application's own statements, written here a second time:
 // kCalibrationFrameStatements names them, and amd_calibration_launch_test holds each to standing once in
 // PipelineApp.cpp, so that a change of one is seen as a change of the other.

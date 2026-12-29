@@ -74,9 +74,8 @@ absl::StatusOr<bool> PreparationPass(const YAML::Node& document) {
     const auto value = hm::get_node(document, kKey);
     if (!value || value->IsNull())
       return false;
-    if (!value->IsScalar())
-      return absl::InvalidArgumentError(std::string(kKey) + " must be a number or a truth value");
-    // The application writes 1. A layer's own spelling is read as the stitcher's settings read a flag.
+    // The application writes 1. A layer's own spelling is read as the stitcher's settings read a flag, and
+    // what is neither a number nor a truth value, a list and a map among them, is refused below.
     try {
       return value->as<long long>() != 0;
     } catch (const YAML::Exception&) {
