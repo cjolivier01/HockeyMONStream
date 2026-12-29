@@ -142,36 +142,48 @@ for 21.8 % of the pictures the packet that reaches the picture's end reaches
 past the next picture too, and leaves the source only with the pair two ahead.
 Behind a queue of one frame that pair formed when the picture before had been
 drawn, and the picture was shown a device lead, one draw and the audio's way
-to the monitor after it, not a frame time after it: 21.4 ms with the bundled
-lead of 20.8 ms. A Program run then played at 0.94 of a 59.94 recording while
-a camera view was shown, 56.4 frames a second by its own line, on two hosts of
-one GPU model and with both detector precisions, and at 1.00 with Program or
-Stitched shown. With a lead of 10.4 ms it kept time, and with one of 29.2 ms
-it played at 0.85. The mapping's log (`GST_DEBUG=paced-playback:6`) had the
-offset grow at every one of those pictures, by the lead and 0.6 ms less one
+to the monitor after it, not a frame time after it. The draw and the audio's
+way were under a millisecond together on a window the GPU draws, and the
+bundled lead is 20.8 ms. A Program run then played at 0.94 of a 59.94
+recording while a camera view was shown, 56.4 frames a second by its own line,
+on two hosts of one GPU model and with both detector precisions, and at 1.00
+with Program or Stitched shown. With a lead of 10.4 ms it kept time, and with
+one of 29.2 ms it played at 0.85. The mapping's log
+(`GST_DEBUG=paced-playback:6`) had the offset grow at every one of those
+pictures, by as much as the lead, the draw and the audio's way exceed one
 frame time, and at no other. With `preview_frames` frames queued the pair two
 ahead forms a frame time earlier. The same run then played at 1.00 with a
 camera view shown, 60.0 frames a second by its own line, with both precisions,
 and at the lead of 29.2 ms too; in its log the pictures are at the Program
 output before their audio as before, and the offset does not grow.
 
-A camera view keeps the recording's rate while two sums fit. The lead, one
-draw and the audio's way to the monitor have to fit in `preview_frames` frame
-times, 33.4 ms at 59.94 with the bundled two; the draw and the audio's way
-were 0.6 ms together on a window the GPU draws. And the lead and the Program
-path, from a pair of camera frames to the Program output, have to fit in
-`preview_frames` + 2 frame times: the cameras are paired only that far ahead
-of the picture drawn, and a picture's time is never earlier than its record at
-the Program output plus the lead. In the runs above the path took 10.6 ms. It
-has about 45 ms at the bundled lead and 37 ms at a lead of 29.2 ms, where a
-queue of one left it 28 ms. A Program path slower than that slows a run with a
-camera view shown and not with Program shown, where the path runs ahead of the
-picture drawn. No run showed it, and both hosts had one GPU model: that the
-rate does not follow the GPU is this arithmetic's and was not seen. A lead
-above `preview_frames` frame times fails the run by name, as for every paced
-sink. Just under that bound a device can report a lead that the first sum does
-not cover: eight periods of 200 frames are 33.333 ms, which by the arithmetic
-costs 0.58 ms at 21.8 % of the pictures, 0.9925 of the rate.
+A camera view keeps the recording's rate while two sums fit, where `T` is one
+frame time and `N` is `preview_frames`:
+
+```text
+lead + one draw + the audio's way to the monitor <= N x T
+lead + the Program path                          <= (N + 2) x T
+```
+
+The first is the paragraph above: the pair two ahead forms when the picture
+`N` before has been drawn. `N x T` is 33.4 ms at 59.94 with the bundled two.
+The second holds because the cameras are paired only `N` + 2 pictures ahead of
+the picture drawn, and a picture's time is never earlier than its record at
+the Program output plus the lead. The Program path is from a pair of camera
+frames to its record at the Program output, about 11 ms in the runs above: the
+record came 10.6 ms after the camera view's sink was handed its picture and
+11.4 ms after the render terminator was handed the same one. So the path has
+about 45 ms at the bundled lead and about 37 ms at a lead of 29.2 ms, where a
+queue of one left it one frame time less. A Program path slower than that
+slows a run with a camera view shown and not with Program shown, where the
+path runs ahead of the picture drawn. No run showed it, and both hosts had one
+GPU model: that the rate does not follow the GPU is this arithmetic's and was
+not seen. A lead above `N x T` fails the run by name, as for every paced sink.
+Just under that bound a device can report a lead that the first sum does not
+cover: eight periods of 200 frames are 33.333 ms. A run with that lead passed
+the check and played at 0.99 of the recording's rate: each picture whose audio
+needs the pair two ahead came under a millisecond late, and the others on
+time.
 
 The queue's frames are the decoder's own surfaces, or the flip's where a
 camera has a display transform, and outside the preview's image budget. By the
