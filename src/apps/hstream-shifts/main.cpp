@@ -1,12 +1,16 @@
-// hstream-shifts: cuts and, with later commands, finds and corrects the shifts of a game's players.
+// hstream-shifts: cuts archives, keeps the lists of a game's shifts and, with later commands, finds and
+// corrects them.
 // docs/shift-videos.md describes what a person does with it.
 #include <poll.h>
 #include <unistd.h>
 
 #include <csignal>
 #include <exception>
+#include <initializer_list>
 #include <iostream>
+#include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "src/apps/hstream-shifts/Commands.h"
@@ -24,10 +28,21 @@ const Command kCommands[] = {
      "cut SOURCE.mp4 OUT.mp4 RANGES.txt [--idr-only] [--no-end-of-sequence]",
      "Copies the time ranges RANGES.txt lists out of SOURCE.mp4 into the new file OUT.mp4, without decoding.",
      Cut},
+    {"import",
+     "import GAME --name NAME FILE --format table|times|list [--player SIDE:NUMBER]\n"
+     "      (--clock game | --clock archive --archive FILE [--archive-start TIME]) [--bounds stay|clip]\n"
+     "      [--teams TEAM=SIDE,TEAM=SIDE] [--game-id ID]",
+     "Makes the game's list imported-NAME from a table of shifts, a player's list of times or a detector's document.",
+     Import},
+    {"list",
+     "list GAME [--shifts NAME | --run N] [--json]",
+     "Prints who has how many shifts in a list of the game, on the ice and in play, and what was left unnamed.",
+     List},
 };
 
 volatile sig_atomic_t stop_signal = 0;
 bool follow_stdin = false;
+bool no_wait = false;
 bool input_stopped = false;
 
 void Stop(int signal) {
@@ -62,18 +77,84 @@ void ReadInput() {
 }
 
 void PrintUsage(std::ostream& out) {
-  out << "Usage: hstream-shifts COMMAND ... [--follow-stdin]\n";
+  out << "Usage: hstream-shifts COMMAND ... [--no-wait] [--follow-stdin]\n";
   for (const Command& command : kCommands)
     out << "  hstream-shifts " << command.synopsis << "\n      " << command.summary << "\n";
   out << "A command stops on SIGINT and SIGTERM. With --follow-stdin it also stops on a line `q` or `quit`\n"
-         "and at the end of its standard input. docs/shift-videos.md has the details and the exit statuses.\n";
+         "and at the end of its standard input. A command that changes a game waits while another shift\n"
+         "command changes the same game; with --no-wait it ends with status 75 instead.\n"
+         "docs/shift-videos.md has the details and the exit statuses.\n";
+}
+
+bool Named(std::initializer_list<const char*> names, const std::string& word) {
+  for (const char* name : names)
+    if (word == name)
+      return true;
+  return false;
 }
 } // namespace
+
+Arguments::Arguments(
+    const std::vector<std::string>& words,
+    std::initializer_list<const char*> with_value,
+    std::initializer_list<const char*> flags) {
+  bool options = true;
+  for (size_t i = 0; i < words.size(); ++i) {
+    const std::string& word = words[i];
+    if (!options || word.size() < 2 || word[0] != '-') {
+      plain_.push_back(word);
+      continue;
+    }
+    if (word == "--") {
+      options = false;
+      continue;
+    }
+    const size_t equals = word.find('=');
+    const std::string name = word.substr(0, equals);
+    if (Named(flags, name)) {
+      if (equals != std::string::npos)
+        throw UsageError{name + " takes no value"};
+      if (Flag(name))
+        throw UsageError{name + " is given twice"};
+      flags_.push_back(name);
+      continue;
+    }
+    if (!Named(with_value, name))
+      throw UsageError{"unknown option " + name};
+    if (Value(name))
+      throw UsageError{name + " is given twice"};
+    if (equals != std::string::npos) {
+      values_.emplace_back(name, word.substr(equals + 1));
+    } else if (i + 1 < words.size()) {
+      values_.emplace_back(name, words[++i]);
+    } else {
+      throw UsageError{name + " needs a value"};
+    }
+  }
+}
+
+bool Arguments::Flag(const std::string& name) const {
+  for (const std::string& flag : flags_)
+    if (flag == name)
+      return true;
+  return false;
+}
+
+std::optional<std::string> Arguments::Value(const std::string& name) const {
+  for (const auto& [option, value] : values_)
+    if (option == name)
+      return value;
+  return std::nullopt;
+}
 
 bool StopRequested() {
   if (follow_stdin)
     ReadInput();
   return stop_signal != 0 || input_stopped;
+}
+
+bool NoWait() {
+  return no_wait;
 }
 
 int ExitStatusOf(const absl::Status& status) {
@@ -86,6 +167,8 @@ int ExitStatusOf(const absl::Status& status) {
     case absl::StatusCode::kFailedPrecondition:
     case absl::StatusCode::kAlreadyExists:
       return kRefused;
+    case absl::StatusCode::kAborted:
+      return kTryLater;
     default:
       return kFailed;
   }
@@ -112,7 +195,8 @@ int main(int argc, char** argv) {
     PrintUsage(std::cerr);
     return kUsage;
   }
-  const std::string synopsis = std::string("Usage: hstream-shifts ") + command->synopsis + " [--follow-stdin]\n";
+  const std::string synopsis =
+      std::string("Usage: hstream-shifts ") + command->synopsis + " [--no-wait] [--follow-stdin]\n";
   const auto complain = [&](const std::string& text) {
     std::cerr << std::string("hstream-shifts ") + command->name + ": " + text + "\n";
   };
@@ -126,6 +210,10 @@ int main(int argc, char** argv) {
     }
     if (options && words[i] == "--follow-stdin") {
       follow_stdin = true;
+      continue;
+    }
+    if (options && words[i] == "--no-wait") {
+      no_wait = true;
       continue;
     }
     options = options && words[i] != "--";

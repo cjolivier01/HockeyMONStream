@@ -15,6 +15,7 @@
 #include "absl/status/statusor.h"
 #include "hstream/src/libs/media/Mp4Splice.h"
 #include "hstream/src/libs/program/ProgramFileOutput.h"
+#include "hstream/src/libs/shifts/ShiftTime.h"
 #include "src/apps/hstream-shifts/Commands.h"
 
 namespace hm::shifts_tool {
@@ -23,41 +24,6 @@ namespace {
 constexpr size_t kMaximumRangeFileBytes = size_t{1} << 20;
 // One progress line a second, the tool's rule for every long command.
 constexpr auto kProgressInterval = std::chrono::seconds(1);
-
-// A time as `[[H:]MM:]SS[.mmm]`: seconds alone, minutes and seconds, or hours, minutes and seconds,
-// with up to three digits of a second's fraction. The first field has six digits at most; after a
-// colon a field has two digits and is under 60. -1 for anything else.
-int64_t ParseTime(const std::string& text) {
-  // Past its last character a string reads as a zero: no digit, no colon and no point.
-  const auto is_digit = [&](size_t at) { return text[at] >= '0' && text[at] <= '9'; };
-  int64_t seconds = 0;
-  int fields = 0;
-  size_t at = 0;
-  while (true) {
-    const size_t begin = at;
-    int64_t value = 0;
-    while (is_digit(at) && at - begin < 6)
-      value = value * 10 + (text[at++] - '0');
-    const size_t digits = at - begin;
-    if (digits == 0 || fields == 3 || (fields > 0 && (digits != 2 || value > 59)))
-      return -1;
-    seconds = seconds * 60 + value;
-    ++fields;
-    if (text[at] != ':')
-      break;
-    ++at;
-  }
-  int64_t ns = seconds * 1000000000;
-  if (text[at] == '.') {
-    int64_t scale = 100000000;
-    const size_t begin = ++at;
-    for (; is_digit(at) && at - begin < 3; ++at, scale /= 10)
-      ns += (text[at] - '0') * scale;
-    if (at == begin)
-      return -1;
-  }
-  return at == text.size() ? ns : -1;
-}
 
 // A length in seconds and milliseconds, cut off after them: 0.370.
 std::string Seconds(int64_t ns) {
@@ -135,13 +101,14 @@ absl::StatusOr<std::vector<media::SpliceRange>> ReadRanges(const std::string& pa
     if (fields.empty() || fields[0][0] == '#')
       continue;
     const std::string where = path + " line " + std::to_string(line);
-    const int64_t start = ParseTime(fields[0]), stop = ParseTime(fields.back());
-    if (fields.size() != 2 || start < 0 || stop < 0)
+    // The tool's one reader of a time, which answers in whole milliseconds.
+    const auto start = shifts::ParseTime(fields[0]), stop = shifts::ParseTime(fields.back());
+    if (fields.size() != 2 || !start || !stop)
       return absl::InvalidArgumentError(
           where + " is not `START END`: two times written as [[H:]MM:]SS[.mmm], such as 00:12:10 00:12:55");
-    if (stop <= start)
+    if (*stop <= *start)
       return absl::InvalidArgumentError(where + " ends at or before its start");
-    ranges.push_back({start, stop});
+    ranges.push_back({*start * 1000000, *stop * 1000000});
   }
   if (ranges.empty())
     return absl::InvalidArgumentError(path + " holds no range");

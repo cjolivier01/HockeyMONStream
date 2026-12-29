@@ -1,6 +1,9 @@
 #pragma once
 
+#include <initializer_list>
+#include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "absl/status/status.h"
@@ -16,6 +19,8 @@ enum ExitStatus {
   kUsage = 64, // a command line the tool does not take
   kRefused = 65, // an input refused by name
   kMissing = 69, // something the command needs is not there
+  kTryLater = 75, // an operation owns the game, its admission stayed busy, or --no-wait met a held lock
+  kConfiguration = 78, // a baseline key is missing or malformed
   kStopped = 130, // a signal, a line `q` or `quit`, the end of input under --follow-stdin
 };
 // The status a library's answer ends a command with.
@@ -26,12 +31,42 @@ int ExitStatusOf(const absl::Status& status);
 // command asks before every piece of long work.
 bool StopRequested();
 
+// Whether the command was started with --no-wait: where it would wait for another shift command's lock
+// on the game, it ends with kTryLater instead.
+bool NoWait();
+
 // A command line a command does not take. main prints the message under the command's synopsis.
 struct UsageError {
   std::string message;
 };
 
+// The words of a command line after the command's name, sorted into its options and the rest. An option
+// that takes a value takes it as `--name VALUE` or as `--name=VALUE`. After `--` every word is no option.
+// A word that looks like an option and is none of the command's, an option given twice, and one without
+// its value are a UsageError.
+class Arguments {
+ public:
+  Arguments(
+      const std::vector<std::string>& words,
+      std::initializer_list<const char*> with_value,
+      std::initializer_list<const char*> flags);
+  bool Flag(const std::string& name) const;
+  std::optional<std::string> Value(const std::string& name) const;
+  // What is no option, in its order.
+  const std::vector<std::string>& plain() const {
+    return plain_;
+  }
+
+ private:
+  std::vector<std::pair<std::string, std::string>> values_;
+  std::vector<std::string> flags_, plain_;
+};
+
 // cut SOURCE.mp4 OUT.mp4 RANGES.txt [--idr-only] [--no-end-of-sequence]
 int Cut(const std::vector<std::string>& arguments);
+// import GAME --name NAME FILE --format table|times|list ...
+int Import(const std::vector<std::string>& arguments);
+// list GAME [--shifts NAME | --run N] [--json]
+int List(const std::vector<std::string>& arguments);
 
 } // namespace hm::shifts_tool
