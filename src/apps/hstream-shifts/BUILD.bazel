@@ -33,7 +33,8 @@ cc_binary(
 # command can give, and what stops it.
 py_test(
     name = "shifts_tool_test",
-    size = "small",
+    # Seconds of it are waits the shim makes, and every cut synchronizes a file on the host's disk.
+    size = "medium",
     srcs = ["ShiftsToolTest.py"],
     args = [
         "$(location :hstream-shifts)",

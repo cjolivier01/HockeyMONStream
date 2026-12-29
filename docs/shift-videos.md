@@ -382,6 +382,7 @@ holds the same rules on every host by where each range begins and ends.
 `//src/apps/hstream-shifts:shifts_tool_test` runs it on hand-written MP4s and
 needs no ffmpeg. A local disk answers at once where a share makes a cut wait,
 so the test preloads `slow_file_shim.so` (`SlowFileShim.c`) into the tool for
-those cases: it makes `fsync` and `close` of the cut's output wait, records
-the `sync_file_range` calls the cut hands its output over with, and fails one
-of them where a case asks for a write the file system did not take.
+those cases: it makes `fsync`, `close` and `sync_file_range` of the cut's
+output wait, records the `sync_file_range` calls the cut hands its output over
+with, and fails one of them where a case asks for a write the file system did
+not take.

@@ -8,12 +8,13 @@
 //                                     not: a temporary without a name counts too
 //   HSTREAM_SLOW_FSYNC_MS=N           fsync of such a file waits N milliseconds first
 //   HSTREAM_SLOW_CLOSE_MS=N           close of such a file waits N milliseconds first
+//   HSTREAM_SLOW_SYNC_RANGE_MS=N      sync_file_range on such a file waits N milliseconds first
 //   HSTREAM_SYNC_RANGE_LOG=FILE       every sync_file_range on such a file appends its offset, its
 //                                     length and its flags to FILE, a line a call
 //   HSTREAM_SYNC_RANGE_ERROR=E:K      the K-th sync_file_range on such a file, counted from 1, fails
 //                                     with errno E and does nothing else
 //
-// No signal ends a wait: a share's client waits like that inside fsync and close.
+// No signal ends a wait: a share's client waits like that inside these calls.
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <errno.h>
@@ -87,6 +88,7 @@ int sync_file_range(int fd, off64_t offset, off64_t count, unsigned int flags) {
     real = (int (*)(int, off64_t, off64_t, unsigned int))dlsym(RTLD_NEXT, "sync_file_range");
   if (!counts(fd))
     return real(fd, offset, count, flags);
+  wait_for("HSTREAM_SLOW_SYNC_RANGE_MS");
   const char* log = getenv("HSTREAM_SYNC_RANGE_LOG");
   if (log && *log) {
     if (!real_close)

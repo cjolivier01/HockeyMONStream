@@ -139,17 +139,17 @@ class Writeback {
                   Offset(waited_),
                   Offset(started_ - waited_),
                   SYNC_FILE_RANGE_WAIT_BEFORE | SYNC_FILE_RANGE_WRITE | SYNC_FILE_RANGE_WAIT_AFTER) == 0;
-    if (!taken) {
-      // An output that is no file, or a system without the call, is written as it was before: all of
-      // it at the commit. Any other answer is a write that failed, and the kernel says it once: the
-      // commit's own synchronization would not hear of it again.
-      paced_ = false;
-      if (errno != ESPIPE && errno != EINVAL && errno != ENOSYS)
-        failure_ = errno;
+    if (taken) {
+      waited_ = started_;
+      started_ = done;
       return;
     }
-    waited_ = started_;
-    started_ = done;
+    // An output that is no file, or a system without the call, is written as it was before: all of it
+    // at the commit. Any other answer is a write that failed, and the kernel says it once: the
+    // commit's own synchronization would not hear of it again.
+    paced_ = false;
+    if (errno != ESPIPE && errno != EINVAL && errno != ENOSYS)
+      failure_ = errno;
   }
   // The error of a write the file system did not take, or 0.
   int failure() const {
@@ -254,12 +254,12 @@ class Progress {
       if (stage_ == Stage::kCut && done_.load(std::memory_order_relaxed) >= total_)
         continue;
       const std::string line = Line();
+      // The output answers when it has room for a line, and when it is gone: a write to an output
+      // that is gone fails at once, and the cut goes on.
       struct pollfd out {};
       out.fd = STDOUT_FILENO;
       out.events = POLLOUT;
-      if (::poll(&out, 1, 0) == 1 && (out.revents & POLLOUT) != 0 &&
-          ::write(STDOUT_FILENO, line.data(), line.size()) < 0) {
-        // Whoever read the lines is gone. The cut goes on.
+      if (::poll(&out, 1, 0) == 1 && ::write(STDOUT_FILENO, line.data(), line.size()) < 0) {
       }
     }
   }
