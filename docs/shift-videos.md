@@ -51,7 +51,8 @@ Twenty ranges of 8 to 12 seconds out of a 19 GB 4K archive on a network share,
 249 seconds and 918 MB in all, were cut in 16 seconds with 26 MB of memory,
 and in half a second when asked for again while the system still held those
 ranges in memory. Each of the cut's 14,919 pictures decoded to the same
-picture as the source's at that place.
+picture as the source's at that place. Another twenty ranges of that archive,
+886 MB, took 28 seconds: the time is the share's.
 
 Because nothing is encoded, a range can only begin on a picture a decoder can
 start on. Each range begins on the IDR picture at or before the start you
@@ -68,10 +69,11 @@ encoded:
 In the twenty ranges above the lead-in was 2.44 s on average and 4.25 s at
 most. A range ends where you asked: its last picture is the last one that
 begins before the end. (Not so in a master of the older pipeline, which has
-its own section below.) The AMD row is what its encoder says of itself (an IDR
-picture begins each of its groups of `key-int-max` frames): no archive of an
-AMD run was at hand to measure. The tool's own lines say how early each range
-of any source begins.
+its own section below.) The AMD row is the encoder's, not an archive's: no
+archive of an AMD run was at hand, and the encoder of such a run, set as the
+run sets it (`vah265enc b-frames=0 key-int-max=60` on a Radeon 780M), wrote an
+IDR picture at every key picture, 60 frames apart. The tool's own lines say
+how early each range of any source begins.
 
 An IDR picture is the one place every decoder tried takes a join at. An HEVC
 archive has other key pictures between its IDR pictures, in an NVIDIA run's
@@ -240,7 +242,8 @@ What this does not mend:
   known; the H.264 copies of that pipeline have indexes that show their order,
   and are refused.
 - The archives of the current pipeline are not affected: their parameter sets
-  state that no picture is held back, and they are cut after any picture.
+  state that no picture is held back, and they are cut after any picture. So
+  does the parameter set the AMD encoder writes.
 
 ### Stopping it and what it returns
 
