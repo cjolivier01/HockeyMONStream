@@ -155,8 +155,8 @@ inline std::string MakeSyntheticSps(const SyntheticSps& sps) {
     return sps.raw;
   synthetic::Fields fields;
   const auto highest = static_cast<uint32_t>(sps.reorder.size()) - 1;
-  // Profile, tier and level, as the stream's and as a sub-layer's own: the Main profile, 88 bits, and
-  // a level.
+  // Profile and tier, as the stream states them and as a sub-layer states its own: 88 bits. A level
+  // follows them.
   const auto profile = [&] {
     fields.Put(sps.profile, 8); // no profile space, the main tier, the profile
     fields.Put(sps.compatibility, 32);
