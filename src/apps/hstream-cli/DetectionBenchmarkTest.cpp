@@ -75,8 +75,11 @@ pipeline:
   repeated["sink5"]["enable"] = 1;
   repeated["hmstitcher"]["configure_only"] = 1;
   repeated["hmstitcher"]["one-pass-mode"] = 1;
-  repeated["hmstitcher"]["private-properties"] =
-      YAML::Load("{configure-only: 1, one_pass_mode: 1, compact-workspace: 1}");
+  repeated["hmstitcher"]["ui-preview"] = 1;
+  repeated["hmstitcher"]["ui_preview"] = 1;
+  repeated["hmstitcher"]["private-properties"] = YAML::Load(
+      "{configure-only: 1, one_pass_mode: 1, show: 1, calibrate_field_mask: 1, emit-frame-pair-meta: 1, "
+      "compact-workspace: 1}");
   hm::pipeline_internal::configure_stitching_benchmark_pipeline(repeated);
   ok &= expect(
       enabled_sections(repeated) == std::set<std::string>({"source0", "source1", "source2", "hmstitcher", "sink0"}) &&
@@ -92,6 +95,12 @@ pipeline:
           stitcher["one-pass-mode"].as<int>() == 0 && !properties["configure-only"] && !properties["one_pass_mode"] &&
           properties["compact-workspace"].as<int>() == 1,
       "saved private settings cannot put the repeated pair through a calibration solve");
+
+  ok &= expect(
+      !stitcher["ui_preview"] && stitcher["ui-preview"].as<int>() == 0 && !properties["show"] &&
+          !properties["calibrate_field_mask"] && properties["calibrate-field-mask"].as<int>() == 0 &&
+          !properties["emit-frame-pair-meta"],
+      "the benchmark suppresses preview, diagnostic drawing and mask or scan work inside the stitcher bin");
 
   YAML::Node pipeline = config["pipeline"];
   configure_detection_benchmark_pipeline(pipeline);

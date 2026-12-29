@@ -89,13 +89,24 @@ inline void configure_stitching_benchmark_pipeline(YAML::Node pipeline) {
   configure_stitching_calibration_pipeline(pipeline);
   use_only_fake_sink(pipeline);
   // The parser accepts underscore aliases, and the bin appends private
-  // properties after the structural settings. Keep the final element load-only.
+  // properties after the structural settings. Keep the element load-only,
+  // without the bin's preview branch or the stitcher's own diagnostic views.
   auto stitcher = pipeline["hmstitcher"];
   auto properties = stitcher["private-properties"];
-  for (const char* key : {"configure-only", "configure_only", "one-pass-mode", "one_pass_mode"}) {
+  for (const char* key :
+       {"configure-only", "configure_only", "one-pass-mode", "one_pass_mode", "ui-preview", "ui_preview"}) {
     stitcher.remove(key);
     properties.remove(key);
   }
+  for (const char* key :
+       {"show",
+        "calibrate_field_mask",
+        "mask-preparation",
+        "materialize-selected-frames-only",
+        "emit-frame-pair-meta",
+        "emit-calibration-mask-fingerprint"})
+    properties.remove(key);
+  stitcher["ui-preview"] = 0;
   stitcher["configure-only"] = 0;
   stitcher["one-pass-mode"] = 0;
   for (const auto& entry : pipeline) {
