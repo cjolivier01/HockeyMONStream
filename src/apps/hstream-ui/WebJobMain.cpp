@@ -1310,7 +1310,7 @@ QJsonObject source_camera_preview(const Request& request) {
     event.insert("run", text(request.run_id));
     event.insert("stage", 0);
     event.insert("generation", 1);
-    // The player opens its decoder inside this loop's own calls, so the SDK's
+    // The player opens its decoder inside calls this thread makes, so the SDK's
     // line stands between two events. An event is framed as the authored
     // preview's for another reason: one that starts no line of its own can
     // begin inside a diagnostic that another thread is writing, the

@@ -11,35 +11,55 @@
 #include <sstream>
 #include <string>
 #include <thread>
+#include <utility>
+#include <vector>
 
-// The four calls a record goes out through, as the linker hands them on.
+// The five calls a record goes out through, as the linker hands them on.
+extern "C" void __real_flockfile(std::FILE* stream);
+extern "C" void __real_funlockfile(std::FILE* stream);
 extern "C" int __real_fputs(const char* text, std::FILE* stream);
 extern "C" int __real_fputc(int character, std::FILE* stream);
 extern "C" int __real_fflush(std::FILE* stream);
-extern "C" void __real_funlockfile(std::FILE* stream);
 
 namespace {
 
 const char kTiming[] = "HSTREAM_TIMING scope=calibration step=feature-match ms=378.3 detail=pair 3";
 
-// What is asked of a record on its way to stdout. `fputs`, `fputc`, `fflush`
-// and `funlockfile` are wrapped at link time (BUILD.bazel). While a record is
-// watched, from its first `fputs` or `fputc` on stdout to the `fflush` of
-// stdout that follows its text:
-// - at each of those calls, that flush included, a second thread tries both
-//   streams' locks and must get neither;
-// - neither stream is unlocked in between.
-// Nothing here depends on when a thread runs. It sees a record only where its
-// writer is linked into the test statically and writes with these calls.
-struct WatchedRecord {
-  const char* text = nullptr;
-  int calls = 0; // fputs and fputc on stdout
-  int with_text = 0; // of them, the fputs that carried the text
-  int flushes = 0; // fflush of stdout once the text is written
-  int unlocked = 0; // calls and flushes at which another thread could take a stream
-  int released = 0; // funlockfile of either stream between the first call and that flush
+// A pin of how the helper writes a record. `flockfile`, `funlockfile`,
+// `fputs`, `fputc` and `fflush` are wrapped at link time (BUILD.bazel). While
+// a record is watched every such call is noted in order with its stream, and
+// at each write and flush a second thread tries both streams' locks.
+// - The calls are exactly the helper's and no lock could be taken: the record
+//   went out with both streams locked from its first byte to the flush after
+//   its last. Nothing in that depends on when a thread runs.
+// - The calls are exactly the helper's and a lock could be taken: the case
+//   says so, with the call.
+// - Any other calls: the case fails and says only that the writer's form is
+//   not the one it pins. It judges no other form, right or wrong.
+// An unlock through the C library's internal names is not a call it notes.
+struct Pin {
+  const char* record = nullptr; // the text watched; nothing is noted without one
+  std::vector<std::string> calls;
+  std::string taken; // the first write or flush at which a lock could be taken, with the stream
 };
-WatchedRecord watched;
+Pin pin;
+
+// The helper's calls for a record that has no line end of its own.
+const std::vector<std::string> kHelperCalls = {
+    "flockfile(stderr)",
+    "flockfile(stdout)",
+    "fflush(stderr)",
+    "fflush(stdout)",
+    "fputc(stdout, line end)",
+    "fputs(stdout, the record)",
+    "fputc(stdout, line end)",
+    "fflush(stdout)",
+    "funlockfile(stdout)",
+    "funlockfile(stderr)"};
+
+const char* name_of(std::FILE* stream) {
+  return stream == stdout ? "stdout" : stream == stderr ? "stderr" : stream ? "another stream" : "all streams";
+}
 
 bool another_thread_can_lock(std::FILE* stream) {
   bool taken = false;
@@ -52,49 +72,36 @@ bool another_thread_can_lock(std::FILE* stream) {
   return taken;
 }
 
-void ask_the_locks() {
+void note(const std::string& call, bool ask) {
+  pin.calls.push_back(call);
+  if (!ask || !pin.taken.empty())
+    return;
   // Both are asked: one answer must not hide the other.
   const bool out = another_thread_can_lock(stdout), error = another_thread_can_lock(stderr);
-  watched.unlocked += out || error;
+  if (out || error)
+    pin.taken = std::string(out && error ? "stdout and stderr" : out ? "stdout" : "stderr") + " at " + call;
 }
 
-void watch_write(std::FILE* stream, const char* text) {
-  if (!watched.text || stream != stdout)
-    return;
-  ++watched.calls;
-  watched.with_text += text && std::strcmp(text, watched.text) == 0;
-  ask_the_locks();
+std::string in_a_row(const std::vector<std::string>& calls) {
+  std::string row;
+  for (const auto& call : calls)
+    row += (row.empty() ? "" : ", ") + call;
+  return row.empty() ? "none of the wrapped calls" : row;
 }
 
-void watch_flush(std::FILE* stream) {
-  if (!watched.text || stream != stdout || !watched.with_text)
-    return;
-  ++watched.flushes;
-  ask_the_locks();
-}
-
-void watch_release(std::FILE* stream) {
-  if (watched.text && watched.calls && !watched.flushes && (stream == stdout || stream == stderr))
-    ++watched.released;
-}
-
-// Whether the record went out as the helper writes it: `calls` times through
-// `fputs` and `fputc`, once with its text, then one flush, and all of it with
-// both streams locked.
-bool written_locked(const WatchedRecord& seen, int calls) {
-  if (!seen.calls) {
-    std::cerr << "The record reached no fputs or fputc of this test, so its locks cannot be asked: the test sees "
-                 "only a writer that is linked into it statically and writes with those calls\n";
+bool written_as_pinned(const Pin& seen, const std::vector<std::string>& expected) {
+  if (seen.calls != expected) {
+    std::cerr << "The record's writer has another form than the one this case pins, and the case judges no other. "
+                 "Whoever changes the form checks that both streams stay locked from the record's first byte to "
+                 "the flush after its last, and updates the pin.\n  pinned: "
+              << in_a_row(expected) << "\n  seen:   " << in_a_row(seen.calls) << "\n";
     return false;
   }
-  if (seen.calls == calls && seen.with_text == 1 && seen.flushes == 1 && !seen.unlocked && !seen.released)
-    return true;
-  std::cerr << "A record was not written with both streams locked from its first call to its flush: " << seen.calls
-            << " calls on stdout (" << calls << " expected), " << seen.with_text << " with the record's text, "
-            << seen.flushes << " flushes after it, " << seen.unlocked
-            << " calls or flushes at which another thread could take a stream, " << seen.released
-            << " unlocks before the flush\n";
-  return false;
+  if (!seen.taken.empty()) {
+    std::cerr << "A record was written while another thread could take " << seen.taken << "\n";
+    return false;
+  }
+  return true;
 }
 
 // A piece of a line that has another thread write a record before the next
@@ -287,22 +294,26 @@ int lines_are_whole() {
   return 0;
 }
 
-// What keeps another writer's text out of a record, held without a race: see
-// WatchedRecord for what is asked. The records written beside other writers
-// below, and in the web job's test, can lose that only by timing.
-int a_record_is_written_with_both_streams_locked() {
+// What keeps another writer's text out of a record, held without a race: the
+// pin above. The records written beside other writers below, and in the web
+// job's test, can lose that only by timing.
+int a_record_is_written_as_pinned() {
   // As a caller passes a record, and as the GLib handler receives one, with
-  // its line end: the line start, the text, and the line end the first lacks.
+  // its line end, which the helper then does not add.
   const std::string with_end = std::string(kTiming) + "\n";
   for (const bool handler : {false, true}) {
-    watched = WatchedRecord{handler ? with_end.c_str() : kTiming};
+    pin = Pin{};
+    pin.record = handler ? with_end.c_str() : kTiming;
     if (handler)
       hm::WriteRuntimeConsole(with_end.c_str());
     else
       hm::WriteRuntimeRecord(kTiming);
-    const WatchedRecord seen = watched;
-    watched = WatchedRecord{};
-    if (!written_locked(seen, handler ? 2 : 3))
+    Pin seen;
+    std::swap(seen, pin);
+    std::vector<std::string> expected = kHelperCalls;
+    if (handler)
+      expected.erase(expected.begin() + 6);
+    if (!written_as_pinned(seen, expected))
       return 1;
   }
   return 0;
@@ -310,21 +321,33 @@ int a_record_is_written_with_both_streams_locked() {
 
 } // namespace
 
+extern "C" void __wrap_flockfile(std::FILE* stream) {
+  if (pin.record)
+    note(std::string("flockfile(") + name_of(stream) + ")", false);
+  __real_flockfile(stream);
+}
+extern "C" void __wrap_funlockfile(std::FILE* stream) {
+  if (pin.record)
+    note(std::string("funlockfile(") + name_of(stream) + ")", false);
+  __real_funlockfile(stream);
+}
 extern "C" int __wrap_fputs(const char* text, std::FILE* stream) {
-  watch_write(stream, text);
+  if (pin.record)
+    note(
+        std::string("fputs(") + name_of(stream) +
+            (std::strcmp(text, pin.record) == 0 ? ", the record)" : ", other text)"),
+        true);
   return __real_fputs(text, stream);
 }
 extern "C" int __wrap_fputc(int character, std::FILE* stream) {
-  watch_write(stream, nullptr);
+  if (pin.record)
+    note(std::string("fputc(") + name_of(stream) + (character == '\n' ? ", line end)" : ", another character)"), true);
   return __real_fputc(character, stream);
 }
 extern "C" int __wrap_fflush(std::FILE* stream) {
-  watch_flush(stream);
+  if (pin.record)
+    note(std::string("fflush(") + name_of(stream) + ")", true);
   return __real_fflush(stream);
-}
-extern "C" void __wrap_funlockfile(std::FILE* stream) {
-  watch_release(stream);
-  __real_funlockfile(stream);
 }
 
 int records_are_framed() {
@@ -403,7 +426,7 @@ int records_are_framed() {
 }
 
 int main() {
-  if (const int failed = a_record_is_written_with_both_streams_locked())
+  if (const int failed = a_record_is_written_as_pinned())
     return failed;
   if (const int failed = records_are_framed())
     return failed;

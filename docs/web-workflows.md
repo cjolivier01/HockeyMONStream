@@ -355,16 +355,16 @@ and line end can take that line behind its name, and the web service, which
 parses every line that begins with the name, ends the run as failed on one it
 cannot parse.
 
-Two tests hold this without a race. `runtime_console_test` wraps the four
-calls a record goes out through (`fputs`, `fputc`, `fflush`, `funlockfile`) at
-link time. From a record's first call on stdout to the flush that follows its
-text it asks, at each call and at that flush, whether another thread can take
-either stream's lock, and that neither stream is unlocked in between.
-`web_job_record_test` asks the same of `WriteRecord`, holds by its exact bytes
-that a record begins a line of its own, and reads the code of `WebJobMain.cpp`
-as text for the statements that publish through it, because the sessions need
-a GPU. Its records written beside a thread that prints are a race: they show
-the failure as a run met it and hold nothing by themselves.
+Two tests hold this without a race. `runtime_console_test` pins the helper's
+calls: the five a record goes out through (`flockfile`, `funlockfile`, `fputs`,
+`fputc`, `fflush`) are wrapped at link time and noted in order, and at each
+write and flush a second thread tries both streams' locks. A writer of another
+form fails the pin without being judged. `web_job_record_test` pins the same
+calls for `WriteRecord`, holds by its exact bytes that a record begins a line
+of its own, and reads `WebJobMain.cpp` as text, because the sessions need a
+GPU: wherever the file holds `HSTREAM_`, `WriteRecord("` stands before it. Its
+records written beside a thread that prints are a race: they show the failure
+as a run met it and hold nothing by themselves.
 
 Run `scripts/test_hstream_highlight_preview.py --native-root PATH --web-root PATH
 --artifacts /tmp/highlight-preview-check` with NVIDIA hardware, Chromium and
@@ -1309,9 +1309,9 @@ queued media before Resume/Seek. The supervisor owns client expiry, Stop,
 process retirement and signaling leases. Browser closure alone is not stop proof.
 The events go through the same `hm::web::WriteRecord` as the authored reel's
 records ("Live authored reel" above), for another reason. The player has no
-thread of its own and opens its decoder inside the calls of the loop that
+thread of its own and opens its decoder inside calls of the thread that
 publishes, and the session's signaling thread prints its one line while that
-loop waits for it, before the first event: the SDK's lines and the signaling
+thread waits for it, before the first event: the SDK's lines and the signaling
 line stand between events and not inside one. But an event that starts no
 line of its own can begin inside a diagnostic that another thread is writing;
 the supervisor passes over a line that does not begin with the name, and a

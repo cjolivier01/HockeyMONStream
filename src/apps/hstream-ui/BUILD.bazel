@@ -2009,9 +2009,8 @@ cc_test(
 )
 
 # A live session's record beside the other writers of the run's log. Linked
-# statically with the four calls a record goes out through wrapped, to ask
-# what the streams' locks are from its first call to its flush; the sessions'
-# source is read as text, for the statements that publish through it.
+# statically with the five calls a record goes out through wrapped, to pin
+# them; the sessions' source is read as text, for where it names a record.
 cc_test(
     name = "web_job_record_test",
     srcs = ["WebJobRecordTest.cpp"],
@@ -2020,10 +2019,11 @@ cc_test(
     data = ["WebJobMain.cpp"],
     linkopts = [
         "-pthread",
+        "-Wl,--wrap=flockfile",
+        "-Wl,--wrap=funlockfile",
         "-Wl,--wrap=fputs",
         "-Wl,--wrap=fputc",
         "-Wl,--wrap=fflush",
-        "-Wl,--wrap=funlockfile",
     ],
     linkstatic = True,
     target_compatible_with = QT_UI_COMPATIBILITY,
