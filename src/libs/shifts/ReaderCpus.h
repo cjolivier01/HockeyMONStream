@@ -7,9 +7,9 @@
 #include "absl/status/status.h"
 
 // Which CPUs a number reader's threads should run on. The reader has the threads it is told whatever CPUs they
-// run on; this only places them. Measured on a host with two last-level caches of eight cores: eight threads
-// kept on the cores of one read 137 to 142 pictures a second, eight threads left free 88 to 131
-// (docs/shift-detection.md).
+// run on; this only places them. Where that pays is a host's own. With two last-level caches of eight cores,
+// eight threads kept on one's cores read 137 to 142 pictures a second and free ones 88 to 131; on a board
+// with three caches of four cores, kept threads read a few in a hundred fewer (docs/shift-detection.md).
 //
 // Nothing here is called by the reader. A caller that wants the placement asks ChooseReaderCpus and gives the
 // answer to PinCallingThread before it opens the reader and before it starts threads of its own: a thread

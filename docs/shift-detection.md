@@ -157,19 +157,27 @@ so it has to be kept to the same CPUs. Two readers on one host choose the same C
 first should be given the other half by hand, or left free. And a thread that is kept to CPUs stays on them
 whatever else runs there.
 
-On the Jetson (twelve cores in three caches of four, no second threads) the same runs gave 17 pictures a
-second on four threads and 32 on eight, kept or free alike, in 270 MB; eight threads there span two caches
-either way. The board's clocks were left to its governor and other work ran beside some of the runs: a first
-look, not a measurement.
+Keeping threads together has paid on one host so far, which is why it is the caller's choice and not the
+reader's habit:
+
+- the desktop above, at eight threads, where threads left free end up on both caches;
+- on the Jetson (twelve cores in three caches of four, no second threads) kept threads read a little less
+  than free ones in every run beside which other work used at most one and a half CPUs: 16.9 to 17.0 pictures
+  a second against 17.5 to 17.7 on four threads, and 31.6 to 31.9 against 32.3 to 32.6 on eight, where eight
+  threads span two caches either way. The process held 266 to 270 MB. The board's clocks were left to its
+  governor: a first look, not a measurement;
+- on an AMD host of eight cores under one cache, in a ROCm build, other work disturbed the runs too much to
+  say: 40 to 72 pictures a second on four threads and 40 to 106 on eight, kept or free.
 
 **The same reads everywhere.** The reader was held to the Python run its thresholds come from, on the 40,188
 bands of one recorded game: cut and resized by the reader, each band is byte for byte the input that run was
 given, and at the same thread count every text, every confidence and both kept values are the same to the bit.
 Between four and eight threads the recogniser's raw values differ in their last digits, the confidences by
-less than 0.000001, and no text differs. On the Jetson, whose ONNX Runtime is 1.32.0 where a desktop's is
-1.30.0, the first 4,096 of those bands gave the same 4,096 texts, with confidences within 0.00001. So two
-hosts give the same reads, and not always the same bits: reads are compared as texts, and confidences to
-within 0.0001.
+less than 0.000001, and no text differs. A ROCm build on another x86 processor, with the same ONNX Runtime
+1.30.0, read the first 4,096 of those bands at four threads to the bit as the Python run had. On the Jetson,
+whose ONNX Runtime is 1.32.0, the same 4,096 bands gave the same 4,096 texts, with confidences within 0.00001.
+So two hosts give the same reads, and not always the same bits: reads are compared as texts, and confidences
+to within 0.0001.
 
 ### Tests, and making their tables again
 

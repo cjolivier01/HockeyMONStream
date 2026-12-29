@@ -155,6 +155,13 @@
         "reads_at_floor_differ": 0,
         "confidence_largest_difference": 8.94e-07
       },
+      "rocm_build_on_another_x86_64_processor": {
+        "what": "a ROCm build's reader, ONNX Runtime 1.30.0, at 4 threads, on the first 4,096 of those inputs, against the ONNX Runtime 1.30.0 run above at 4 threads",
+        "inputs": 4096,
+        "strings_equal": 4096,
+        "confidences_equal_to_the_bit": 4096,
+        "kept_logits_equal_to_the_bit": 4096
+      },
       "onnxruntime_1_32_0_on_aarch64": {
         "what": "the Jetson's runtime at 4 threads, on the first 4,096 of those inputs, against ONNX Runtime 1.30.0 on x86-64 at 4 threads",
         "inputs": 4096,
