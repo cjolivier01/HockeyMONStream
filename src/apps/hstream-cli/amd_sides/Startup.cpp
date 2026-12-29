@@ -131,8 +131,9 @@
 //    recording of a new game, of a forced calibration and of other source starts, whose cameras are found
 //    or synchronized only then (a saved game's are asked: CalibrationFrameOutsideRecording); a tool that
 //    is there and fails, and `nona` and `enblend` where the in-process
-//    renderer declines a view; a matcher's model that has to be fetched; the detector's compile; the
-//    graph's plugins; a chapter's header; the device's memory.
+//    renderer declines a view; a section of the pipeline that the application's own parser does not take;
+//    a matcher's model that has to be fetched; the detector's compile; the graph's plugins; a chapter's
+//    header; the device's memory.
 // 11. Every other launch is refused by name, before diagnostics, before GStreamer and before a game is
 //    claimed: a launch that wrote a game's configuration and then ended at a refusal would leave the game
 //    changed for nothing.

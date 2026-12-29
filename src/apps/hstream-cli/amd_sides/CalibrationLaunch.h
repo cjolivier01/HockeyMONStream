@@ -162,8 +162,11 @@ absl::Status TrackerRefusedIn(const YAML::Node& pipeline);
 //
 // Not asked here, each by its name. What a check of the start-up's own asks: the archives
 // (ProgramArchivesNotWritten), the scoreboard's forms, a replay. What needs the game claimed: the cameras'
-// playlists. What only the machine answers: the compile and an inference file the compile's own reading
-// refuses, the graph's plugins, the VA plugin, a chapter's header, the device's memory.
+// playlists. What the application's own parser of a pipeline's section does not take (a tracker's switch
+// that is a word, a dewarper's name with no number): that parser ends the launch, and the readings here
+// say nothing of such a value. What only the machine answers: the compile and an inference file the
+// compile's own reading refuses, the graph's plugins, the VA plugin, a chapter's header, the device's
+// memory.
 std::optional<std::string> SidesRefuse(
     const YAML::Node& document,
     const YAML::Node& pipeline,
