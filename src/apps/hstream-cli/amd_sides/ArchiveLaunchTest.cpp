@@ -1377,11 +1377,27 @@ void TestForgotten(const fs::path& scratch) {
 // builder refuses a block ("refused"), or a first picture comes and the outputs take both files, and the
 // pipeline is stopped ("taken"). It says what stands and ends. The instance is never destroyed: the test's
 // own would forget the sinks.
+//
+// The instance stands in the process's pause as the process ends (unit 27), and forgetting it there makes
+// its party leave, which releases the party's reference on the sinks' element after main has returned. The
+// application adds a sink bin to its instance's bin in the statement after create_sink_bin and never
+// releases that bin without destroy_sink_bin, so the party's reference is not the last one: the element is
+// in a bin here too, and a line is written if it is finalized all the same.
 int LeaveSinks(const std::string& how, const fs::path& directory) {
   auto* instance = new Instance(directory, {kProgram, kCopy});
   std::ofstream(instance->copy_file).flush();
   bool done = instance->Make().ok();
+  if (done)
+    g_object_weak_ref(
+        G_OBJECT(instance->bin->bin),
+        [](gpointer, GObject*) {
+          static const char said[] = "the sinks' element was finalized\n";
+          (void)!write(STDOUT_FILENO, said, sizeof(said) - 1);
+        },
+        nullptr);
   if (how == "refused") {
+    if (done)
+      gst_bin_add(GST_BIN(gst_bin_new(nullptr)), instance->bin->bin);
     NvDsHmAudioConfig block = Block(1);
     block.sink_id = 3;
     done = done && !RouteLaunchAudio(block, instance->bin.get()).ok();
@@ -1391,6 +1407,8 @@ int LeaveSinks(const std::string& how, const fs::path& directory) {
     done = done && Until([&] { return instance->run.Opens() == 2; });
     gst_element_set_state(instance->pipeline, GST_STATE_NULL);
   }
+  std::cout << "in the pause: " << RunPause::OfTheRun().Parties(RunPause::Rank::kOutput) << " of the outputs"
+            << std::endl;
   std::cout << "left: " << how << (done ? "" : ", not as asked")
             << (fs::exists(instance->program_file) && fs::exists(instance->copy_file) ? ", both files stand"
                                                                                       : ", a file is missing")
@@ -1426,6 +1444,12 @@ void TestTheProcessEnd(const fs::path& scratch, const char* self, const char* ba
         ran && status == 0 && words.size() >= last.size() && words.substr(words.size() - last.size()) == last,
         "a process whose sinks are " + how + " ends with both files standing: " + words + "(status " +
             std::to_string(status) + ")");
+    Expect(
+        words.find("in the pause: 1 of the outputs\n") != std::string::npos,
+        "such a process ends with its instance in the process's pause: " + words);
+    Expect(
+        words.find("finalized") == std::string::npos,
+        "and the party that leaves as the process ends does not hold the last reference on the sinks' element");
     return directory;
   };
   const fs::path refused = left("refused");

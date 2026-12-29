@@ -406,8 +406,9 @@ def main():
             sys.stderr.write("\x1b[H%s  %s%s\n" % (game, rows, panel))
             sys.stderr.flush()
 
+    # Each program's own precision record; with the fault, the other program's.
     say("HSTREAM_HIGH_BIT_DEPTH mode=%s enabled=1 sources=%d unknown=0 minimum-source-bit-depth=%d" % (
-        ("auto", 2, 10) if application else ("forced-on", 0, 0)))
+        ("auto", 2, 10) if application != (fault == "others_precision") else ("forced-on", 0, 0)))
     inspector("session", 0, "ok")
     if fault == "pair_before_pause":
         pair()

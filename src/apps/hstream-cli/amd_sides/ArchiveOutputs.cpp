@@ -314,4 +314,3 @@ absl::StatusOr<std::unique_ptr<ArchiveOutput>> OpenStitchedArchive(
 }
 
 } // namespace hm::application::amd
-                                       

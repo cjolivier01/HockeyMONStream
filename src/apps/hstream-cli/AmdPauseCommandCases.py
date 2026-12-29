@@ -93,8 +93,11 @@ PACE = Pace(quiet=1.0, long_stop=32.0, settle=3.0, key_quiet=2.0, acknowledge=5.
 #                 application's configured stages
 #   records       a playback record a pair, with the launcher's fields; the application prints one an interval,
 #                 as a desktop's child, with the topology's generation after them
+# The application's precision record is the configurator's: it counts the recordings it read and names their
+# least depth, neither of which is nought. The launcher's line has a nought for both, and does not match.
 PRECISION = re.compile(
-    r"^HSTREAM_HIGH_BIT_DEPTH mode=[^ ]+ enabled=1 sources=\d+ unknown=\d+ minimum-source-bit-depth=\d+$")
+    r"^HSTREAM_HIGH_BIT_DEPTH mode=[^ ]+ enabled=1 sources=[1-9]\d* unknown=\d+ "
+    r"minimum-source-bit-depth=[1-9]\d*$")
 REFUSED_COMMAND = "runtime command failed: unsupported or malformed AMD Program command\n"
 ANSWERS = {
     "launcher": dict(
@@ -767,14 +770,20 @@ def tone_command_case(context, name):
 DRAWINGS_OFF = ["--options=plot.debug_play_tracker=false", "--options=plot.plot_moving_boxes=false",
                 "--options=plot.plot_individual_player_tracking=false"]
 
+# The bitrate of the drawing case's archives, bits a second. An archive nobody names a rate for has its
+# program's own, and the two programs read the cameras' rate each its own way (29,506 and 29,372 kilobits a
+# second for the reference recording's Program picture): the encoder then carries a stroke a pixel further
+# across the edge of a square in one program's archive than in the other's, and the reading counts squares.
+DRAWING_BITRATE = 110000000
+
 
 def drawing_command_case(context, name):
     """The players' drawing sent to the running graph shows in the pictures made after it.
 
-    Three archives of the same pairs, launched with every drawing off: two plain ones, and one whose run is
-    told to draw the players' boxes once it has reported its first pair. The last picture of each is compared
-    square by square. The two plain runs are the control: the drawing has to change more of the picture than
-    a second run of the same launch does, or the pair proves nothing.
+    Three archives of the same pairs, launched with every drawing off and one bitrate (`DRAWING_BITRATE`): two
+    plain ones, and one whose run is told to draw the players' boxes once it has reported its first pair. The
+    last picture of each is compared square by square. The two plain runs are the control: the drawing has to
+    change more of the picture than a second run of the same launch does, or the pair proves nothing.
 
     That the boxes are drawn is held, not their colour: the launcher has the play tracker give each track
     its own with the cropper's layers, and the application's cropper draws a player in the colour the
@@ -786,7 +795,7 @@ def drawing_command_case(context, name):
     def archive(kind, steps=()):
         path = context.directory / ("%s-%s-%s.mp4" % (name, context.role, kind))
         run = case.launch(case.line("ENCODE_FILE", "-t=1", "--options=video_out.output_video_path=" + str(path),
-                                    *DRAWINGS_OFF), steps)
+                                    "--options=video_out.bit_rate=%d" % DRAWING_BITRATE, *DRAWINGS_OFF), steps)
         try:
             case.held(run, bounded, len(steps))
             context.archive(path, pairs)
@@ -958,6 +967,7 @@ def main(arguments):
         print(__doc__, file=sys.stderr)
         return 2
     cli, rest = os.path.abspath(arguments[0]), arguments[1:]
+    # The role is the flag, not read from the program: the build file pairs each program with its flag.
     application = "--one" in rest
     cases = [word for word in rest if word != "--one"] or CASES
     game = os.environ["HSTREAM_AMD_TEST_GAME_ID"]

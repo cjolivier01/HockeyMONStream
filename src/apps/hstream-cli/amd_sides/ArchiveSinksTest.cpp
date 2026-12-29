@@ -393,6 +393,7 @@ struct Graph {
   std::mutex said_mutex;
   std::vector<std::string> states;
   std::vector<std::string> errors;
+  std::vector<GThread*> error_threads;
 
   // `callbacks`: whether the bin is told where to say a pair and the end. `panorama_caps`: whether the
   // panorama's stand-in source says what its pictures are.
@@ -584,9 +585,16 @@ struct Graph {
       GError* error = nullptr;
       gst_message_parse_error(message, &error, nullptr);
       graph->errors.push_back(Name(GST_MESSAGE_SRC(message)) + ": " + (error ? error->message : ""));
+      // A synchronous handler runs on the thread that posts.
+      graph->error_threads.push_back(g_thread_self());
       g_clear_error(&error);
     }
     return GST_BUS_PASS;
+  }
+  // The thread each error was posted on.
+  std::vector<GThread*> ErrorThreads() {
+    std::lock_guard<std::mutex> lock(said_mutex);
+    return error_threads;
   }
   std::vector<std::string> States() {
     std::lock_guard<std::mutex> lock(said_mutex);
@@ -2376,10 +2384,17 @@ void TestAPausedProcess() {
     Expect(
         absl::IsInternal(paused.status()) && paused.status().message() == "its encoder is gone",
         "an output that cannot be paused: " + paused.status().ToString());
+    Expect(Until([&] { return graph.Errors().size() == 1; }), "the bin says an error");
+    g_usleep(200000);
     Expect(
-        Until([&] { return graph.Errors().size() == 1; }) &&
+        graph.Errors().size() == 1 &&
             graph.Errors()[0].find("An archive's output could not be paused: its encoder is gone") != std::string::npos,
         "the bin says it, once");
+    // A pause is asked under the run's pause's lock, and a post runs the application's synchronous handler
+    // on the posting thread: the error is said from another thread than the one that asked.
+    Expect(
+        graph.ErrorThreads().size() == 1 && graph.ErrorThreads()[0] != g_thread_self(),
+        "from another thread than the one that asked for the pause");
     Expect(
         PausesOf(graph, kProgram) == std::make_pair(1, 1) && PausesOf(graph, kCopy) == std::make_pair(1, 0),
         "the output that was paused is resumed, and the one that could not be is asked no more");
@@ -2397,10 +2412,15 @@ void TestAPausedProcess() {
     Expect(PauseArchiveSinks(graph.bin->bin, true).ok(), "the pause");
     const absl::StatusOr<bool> resumed = PauseArchiveSinks(graph.bin->bin, false);
     Expect(absl::IsInternal(resumed.status()), "an output that cannot be resumed: " + resumed.status().ToString());
+    Expect(Until([&] { return graph.Errors().size() == 1; }), "the bin says an error");
+    g_usleep(200000);
     Expect(
-        Until([&] { return graph.Errors().size() == 1; }) &&
+        graph.Errors().size() == 1 &&
             graph.Errors()[0].find("An archive's output could not be resumed: its clock is gone") != std::string::npos,
         "the bin says it, once");
+    Expect(
+        graph.ErrorThreads().size() == 1 && graph.ErrorThreads()[0] != g_thread_self(),
+        "from another thread than the one that asked for the resume");
   }
   {
     // One output cannot be paused, and the other, which was, cannot be resumed when the pause is undone:

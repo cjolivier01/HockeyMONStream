@@ -18,6 +18,7 @@
 #include "hstream/src/apps/apps-common/deepstream_config.h"
 #include "hstream/src/libs/program/ProgramHandoffSink.h"
 #include "src/apps/hstream-cli/amd_sides/ArchiveSettings.h"
+#include "src/apps/hstream-cli/amd_sides/ElementError.h"
 #include "src/apps/hstream-cli/amd_sides/Refusal.h"
 
 namespace hm::application::amd {
@@ -343,8 +344,9 @@ class Sinks {
       // An output that cannot be paused has failed the run. The pause is undone for the others, so that
       // the run can end, and the error is the bin's, once.
       (void)Resume(false);
-      const std::string broken = "An archive's output could not be paused: " + std::string(failed.message());
-      GST_ELEMENT_ERROR(bin_, RESOURCE, FAILED, ("%s", broken.c_str()), (nullptr));
+      // Said from another thread: a pause is asked under the run's pause's lock (ElementError.h).
+      SayResourceErrorFromAnotherThread(
+          bin_, GST_RESOURCE_ERROR_FAILED, "An archive's output could not be paused: " + std::string(failed.message()));
       return failed;
     }
     // An output that had nothing to pause has ended, or is ending: its stream's end came while the outputs
@@ -371,10 +373,11 @@ class Sinks {
     for (const size_t at : open)
       failed.Update(branches_[at].output->SetPaused(false).status());
     Asked();
-    if (!failed.ok() && say) {
-      const std::string broken = "An archive's output could not be resumed: " + std::string(failed.message());
-      GST_ELEMENT_ERROR(bin_, RESOURCE, FAILED, ("%s", broken.c_str()), (nullptr));
-    }
+    if (!failed.ok() && say)
+      SayResourceErrorFromAnotherThread(
+          bin_,
+          GST_RESOURCE_ERROR_FAILED,
+          "An archive's output could not be resumed: " + std::string(failed.message()));
     return failed;
   }
 
