@@ -126,9 +126,12 @@ def main():
         for case in module.CASES:
             accepted(case, False, "the launcher's role")
             accepted(case, True, "the one application's role")
-        expect(len(module.CASES) == 6, "six cases")
+        expect(len(module.CASES) == 9, "nine cases")
         # An application that reads its input before its first pair is accepted as one that reads it later.
         accepted("preview_window", True, "an application that reads its input before its first pair", plays_first=0)
+        # An application whose Program output says its map before the launch's channel is armed, or after.
+        accepted("preview_rink_map", True, "an application whose first picture is converted before its channel is armed",
+                 map_first=True)
 
         stopped = "the preview stopped answering at step"
         answers = "the channels' answers are not the steps' own"
@@ -164,6 +167,7 @@ def main():
                 ("camera_draws_hidden", "preview_start", True, ("the camera's channel, never selected",)),
                 # The rink map: said after the picture is answered, twice, or not for a run's one picture.
                 ("map_late", "preview_rink_map", False, (stopped,)),
+                ("map_before_armed", "preview_rink_map", False, (stopped,)),
                 ("map_twice", "preview_rink_map", True, ("the maps drawn",)),
                 ("one_pair_no_map", "preview_rink_map", False, ("the first picture's map",)),
                 # A window without channels that a request hides, or that answers after its first pair.
@@ -182,6 +186,22 @@ def main():
                 ("plays_ahead", "preview_realtime", False, ("the run played ahead of the source by",)),
                 ("plays_ahead", "preview_realtime", True, ("the run played ahead of the source by",)),
                 ("refused_resume", "preview_realtime", True, ("the status", "1")),
+                # The key that makes the application's pipeline wait: a run that goes on reporting pairs while
+                # it should wait, one whose pictures are all late after the wait and come at once, and a
+                # launcher that says nothing of a key it has not.
+                ("key_plays_on", "key_pause_paced", True, ("a pair was reported while the run was paused",)),
+                ("key_late_pictures", "key_pause_paced", True, ("the run played ahead of the source by",)),
+                ("key_unanswered", "key_pause_paced", False, (stopped,)),
+                # A preview beside the four archives: an archive that lacks the run's last picture, a run
+                # that goes on while it is paused, and a preview that drew nothing.
+                ("copy_short", "preview_archives", True, ("the archive's pictures",)),
+                ("copy_short", "preview_archives", False, ("the archive's pictures",)),
+                ("fewer_pictures", "preview_archives", False, ("the archive's pictures",)),
+                ("no_drawn_record", "preview_archives", True, ("the draws",)),
+                # A launch that names the stitcher's word for each frame's camera pair and leaves another
+                # game than the same launch without it; and one that leaves a file of its own in either.
+                ("pairs_rewrite", "frame_pairs", True, ("the two launches left other games", "config.yaml")),
+                ("stranger", "frame_pairs", False, ("changed in the game", "left-behind.txt")),
                 # A paced preview given the nearest sample, a seek that lands on another pair, and an archive
                 # beside a paced preview that holds other sound than one made alone.
                 ("nearest_sample", "paced_audio", False, ("a picture's own audio did not let it through",)),
@@ -213,6 +233,10 @@ def main():
         accepted("preview_window", False, "a camera that draws while hidden, in a window without channels",
                  "camera_draws_hidden")
         accepted("preview_rink_map", True, "an archive's packets, in a run without an archive", "archive_packets")
+        accepted("key_pause_paced", False, "pictures late after a wait, in the launcher's role, which has no wait",
+                 "key_late_pictures")
+        accepted("frame_pairs", False, "a game written again for the stitcher's word, in the launcher's role, whose "
+                 "line does not name it", "pairs_rewrite")
         # A case that is none.
         for none in ("preview_none", "none"):
             try:

@@ -20,11 +20,17 @@ PREVIEW_STAND_IN is a JSON document:
     plays_first  in the application's role, the pairs it reports before it reads its input: the application
                  reads its commands once its graph plays (2 where this is not given; the launcher reads
                  them before its first pair)
+    map_first    in the application's role, Program's output says that its rink map is drawn before the
+                 launch's channel is armed: its first picture is converted as the graph starts to play
     fault        the one thing it does wrong, or nothing (the names are the branches below)
+
+A launch that names the stitcher's word for each frame's camera pair plays as one that does not, and leaves the
+game as that one leaves it.
 
 A pair K has the time phase_ns + K periods; a run plays the pairs from the first one at or after its start, and
 a bounded run ceil(length x rate) of them. A paced run reports a pair no sooner than a period after the one
-before it. A command is taken between two pairs, once its line has ended.
+before it. A command is taken between two pairs, once its line has ended. In the application's role the key
+`p` makes the run wait and `r` lets it go on; in the launcher's each is a command it has not, and says so.
 
 The preview is the launcher's: a window launched with the desktop's channels has Program's, Stitched's and a
 camera's for each window it names; every channel starts hidden, and the route owner's rules select among them
@@ -93,7 +99,9 @@ def main():
             complain(f"no Program launch: {word}")
             return 78
     kinds = set(sinks.split(","))
-    if game is None or not sinks or not kinds <= {"RENDER", "FAKE", "ENCODE_FILE"}:
+    copies = {"ENCODE_PROGRAM_4K_FILE": "pipeline.sink6.output-file", "ENCODE_PROGRAM_MOBILE_FILE":
+              "pipeline.sink7.output-file", "ENCODE_STITCHED_FILE": "pipeline.sink5.output-file"}
+    if game is None or not sinks or not kinds <= {"RENDER", "FAKE", "ENCODE_FILE", *copies}:
         complain("no Program launch")
         return 78
     if windows and ("RENDER" not in kinds or "program" not in windows):
@@ -127,6 +135,11 @@ def main():
     state = Path(os.environ["HM_GAME_DIR"]) / game / "_hockeymon"
     claim = state / "game-operation.yaml"
     claim.write_text("owner: stand-in\n")
+    if fault == "pairs_rewrite" and "pipeline.hmstitcher.private-properties.emit-frame-pair-meta" in options:
+        # A configurator that takes the stitcher's private properties at the line's rank for a change of the
+        # game's settings writes them again.
+        with open(state / "config.yaml", "a") as settings:
+            settings.write("# written again\n")
     archive = options.get("video_out.output_video_path") if "ENCODE_FILE" in kinds else None
     preview = "RENDER" in kinds
     sound = preview and options.get("pipeline.hmaudio.enable") != "0"
@@ -178,7 +191,7 @@ def main():
     run = dict(at=first, end=first + count, sequence=0, pairs=0, paused=False, stopping=False, closed=False,
                operation=0, selected="", overlay=0, layers=[word in asked for word in ("players", "play", "rink")],
                pause=0, epoch=1, timeline_first=None, pictures_in_timeline=0, due=time.monotonic(),
-               first_moment=None, archived=0)
+               first_moment=None, archived=0, waits=False, waited_from=None, burst=0)
 
     lines = queue.Queue()
 
@@ -282,6 +295,23 @@ def main():
             if not pause:
                 run["due"] = time.monotonic()
             say("HSTREAM_PROCESS_PAUSE status=%s generation=%d" % ("prepared" if pause else "resumed", generation))
+        elif name in ("p", "r") and len(words) == 1:
+            # The application's two keys: its pipeline waits in PAUSED, and plays again. The launcher has none.
+            if not application:
+                # With `key_unanswered` the launcher says nothing of a key it has not.
+                if fault != "key_unanswered":
+                    complain("runtime command failed: unsupported or malformed AMD Program command")
+            elif name == "p":
+                # With `key_plays_on` the pairs go on while the pipeline should wait.
+                run["waits"] = fault != "key_plays_on"
+                run["waited_from"] = time.monotonic()
+            else:
+                # With `key_late_pictures` the output's clock ran on while the pipeline waited: every picture
+                # it is given afterwards is late, and each is shown as it comes until the time is made up.
+                if fault == "key_late_pictures" and run["waited_from"] is not None:
+                    run["burst"] = int((time.monotonic() - run["waited_from"]) * rate)
+                run["waits"] = False
+                run["due"] = time.monotonic()
         elif name == "@seek" and len(words) == 3 and not application:
             target = origin + int(words[1])
             run["at"] = max(0, math.ceil((target - phase) / period)) + (fault == "seek_elsewhere")
@@ -300,20 +330,21 @@ def main():
         its stop."""
         while not run["stopping"]:
             wait = until - time.monotonic()
+            held = run["paused"] or run["waits"]
             if run["closed"]:
-                if run["paused"]:
+                if held:
                     run["stopping"] = True
                     return
                 if wait <= 0:
                     return
                 time.sleep(wait)
                 continue
-            if run["paused"]:
+            if held:
                 wait = 0.02
             try:
                 line = lines.get(timeout=wait) if wait > 0 else lines.get_nowait()
             except queue.Empty:
-                if wait <= 0 and not run["paused"]:
+                if wait <= 0 and not held:
                     return
                 continue
             if line is None:
@@ -426,6 +457,11 @@ def main():
         first_request = 2 if application else 1
         if fault != "no_runtime":
             say("HSTREAM_PREVIEW_RUNTIME status=ready channel=%s generation=%d" % (active, first_request))
+        # The application converts its first picture as its graph starts to play, which is when it announces
+        # and arms the launch's channel too: Program's output can say its map before the channel is armed
+        # (`map_first`). The launcher selects before it reads a pair; with `map_before_armed` it does not.
+        if (told.get("map_first") and application) or fault == "map_before_armed":
+            converts("program")
         select(active, first_request)
     if not application:
         # The launcher serves the commands it finds before it reads a pair.
@@ -435,10 +471,10 @@ def main():
     played_first = told.get("plays_first", 2) if application else (2 if fault == "window_answers_late" else 0)
     pace = float(period) / 10**9 if paced else told["pace"]
     # With `plays_ahead`, a paced run's first pairs come at once: three quarters of a second of video.
-    burst = 45 if fault == "plays_ahead" and paced else 0
+    run["burst"] = 45 if fault == "plays_ahead" and paced else 0
     while run["at"] < run["end"]:
-        if burst > 0:
-            burst -= 1
+        if run["burst"] > 0:
+            run["burst"] -= 1
             time.sleep(0.001)
         elif played_first > 0:
             played_first -= 1
@@ -465,10 +501,17 @@ def main():
         if fault == "archive_packets" and paced and sound and packets:
             packets[-1]["size"] += 1
         pictures = run["pairs"] - (fault == "fewer_pictures")
-        Path(archive).write_text(json.dumps(dict(
+        written = json.dumps(dict(
             frames=pictures, video=dict(duration="%.6f" % float(pictures * period / 10**9)),
             audio=dict(sample_rate=str(sample_rate), duration_ts=samples, duration="%.6f" % (samples / sample_rate)),
-            packets=packets)))
+            packets=packets))
+        Path(archive).write_text(written)
+        # The other archives of the line, each at the path its sink names. With `copy_short` the last of them
+        # lacks the run's last picture: its output was not waited for.
+        named = [options[key] for kind, key in sorted(copies.items()) if kind in kinds and key in options]
+        for at, path in enumerate(named):
+            short = fault == "copy_short" and at == len(named) - 1
+            Path(path).write_text(json.dumps(dict(json.loads(written), frames=pictures - short)))
     if preview:
         for name in sorted(channels):
             if fault == "no_drawn_record" and name == "stitched":

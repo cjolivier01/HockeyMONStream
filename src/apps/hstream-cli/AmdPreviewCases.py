@@ -7,7 +7,14 @@ CLI is the program under test: the AMD launcher (`hstream-cli` of a ROCm build),
 HSTREAM_AMD_PROGRAM_RUNNER as the desktop's case asks it, or, with `--one`, the one application
 (`hstream-cli-one`), which plays that graph and is asked nothing. The cases are the lifecycle harness's
 (AmdProgramLifecycleTest.py: `preview_protocol`, `preview_realtime`, `preview_rink_map`, `preview_start` and
-`preview_window` as its streaming list has them, and `paced_audio`), as functions of a program and its role.
+`preview_window` as its streaming list has them, and `paced_audio`), as functions of a program and its role,
+and four more: `key_pause_paced`, the application's pause key under a preview that keeps the source's pace;
+`preview_archives`, a preview beside the four archives; `frame_pairs`, a launch that asks the stitcher for
+each frame's camera pair against the same launch without the word, by what each leaves in its game; and
+`player_drawing`, the harness's launches with a launch's drawing switches, read by the harness's own reading.
+The last reads pictures and a recording. It and `pauses_beside_preview`, the archives' pause cases with the
+render sink beside their archives, are played on a device alone (DEVICE_CASES); each is named on the command
+line.
 
 Every preview draws into no window (HSTREAM_AMD_PREVIEW_OFFSCREEN=1), so a case needs no display, and the
 recorded sound plays to a device the case defines for the run: ALSA's null device behind a wrapper that offers
@@ -20,7 +27,8 @@ It needs HSTREAM_AMD_TEST_GAME_ID and HSTREAM_AMD_TEST_START_SECONDS for a saved
 under HM_GAME_DIR that has its rink mask and, for `preview_rink_map`, a reviewed rink map; ffprobe and ffmpeg;
 and PyYAML. Every case plays a private copy of the game. The model cache is HSTREAM_AMD_TEST_MODEL_CACHE where
 that is set, so that a second run compiles nothing. With HSTREAM_AMD_TEST_LOGS, a directory, what each launch
-printed is kept there, a file a launch.
+printed is kept there, a file a launch. With HSTREAM_AMD_TEST_KEEP, a directory, what the cases write (their
+archives and recordings) is made there and stays.
 
 amd_preview_case_test plays every case against a stand-in program (AmdPreviewStandIn.py): no GPU.
 """
@@ -53,7 +61,9 @@ def lifecycle():
 
 
 CASES = ["preview_protocol", "preview_realtime", "preview_rink_map", "preview_start", "preview_window",
-         "paced_audio"]
+         "paced_audio", "key_pause_paced", "preview_archives", "frame_pairs"]
+# Cases that read pictures and a recording, which no stand-in makes: played on a device alone.
+DEVICE_CASES = ["player_drawing", "pauses_beside_preview"]
 
 # The desktop's channels of a launch: a window for Program, one for Stitched and one for the first camera. The
 # second camera is given none, so its channel has no route.
@@ -77,8 +87,9 @@ MAP_DRAWN = ("HSTREAM_RINK_MAP_FRAME channel=%s run=7 status=ready "
 #   windowless   a selection in a launch without the desktop's channels: the launcher answers `unavailable`,
 #                the application refuses the command
 #   at_launch    whether a command that is in the input when the run is launched is answered before the
-#                first pair: the launcher serves its commands before it reads a pair; the application reads
-#                its input once its graph plays, by when pairs can have come
+#                first pair, and the launch's own channel before its first picture is converted: the launcher
+#                serves its commands and makes its selection before it reads a pair; the application reads
+#                its input and arms the launch's channel once its graph plays, by when pairs can have come
 ANSWERS = {
     "launcher": dict(
         first=1, armed="GPU preview branch activated", seeks=True,
@@ -225,12 +236,12 @@ def held(case, run, steps, timelines=1, first=None):
     return stretches
 
 
-def ahead_of_source(run):
+def ahead_of_source(run, since=0):
     """How far a run played ahead of its source, in seconds. Within each stretch of pairs whose times go up,
     which a seek ends: the video since the stretch's first pair less the time that passed since that pair was
-    reported, at its most."""
+    reported, at its most. `since`: the line of the run's log to read from."""
     first, last, ahead = None, None, None
-    for moment, line in run.log:
+    for moment, line in run.log[since:]:
         if not line.startswith("HSTREAM_AMD_FRAME "):
             continue
         at = pair_time(line)
@@ -466,8 +477,14 @@ def rink_map_case(context, name):
         # before it is drawn.
         script = Script()
         script.wait("HSTREAM_RINK_MAP status=ready teams=unknown run=7\n")
-        script.wait(answer("program", "activated", first))
-        script.wait(MAP_DRAWN % "program")
+        if said["at_launch"]:
+            # The launcher selects the launch's channel before it reads a pair.
+            script.wait(answer("program", "activated", first))
+            script.wait(MAP_DRAWN % "program")
+        else:
+            # The application converts its first picture as its graph starts to play, which is when it arms
+            # the launch's channel too: the two come in either order.
+            script.wait(answer("program", "activated", first), MAP_DRAWN % "program")
         script.wait(ready("program", first), then="@set-preview-active stitched %d" % (first + 1))
         script.wait(answer("program", "deactivated", first + 1))
         script.wait(answer("stitched", "activated", first + 1))
@@ -581,6 +598,255 @@ def window_case(context, name):
     except BaseException:
         printed_on_failure(run)
         raise
+
+
+def key_pause_paced_case(context, name):
+    """The key `p` under a preview that keeps the source's pace and plays the recorded sound.
+
+    The application takes its pipeline to PAUSED at `p` and plays again at `r`, and its preview's output
+    follows the pipeline: no pair is reported while the pipeline waits, the run goes on at `r`, and from
+    there it plays no faster than its source. An output that was not paused with its pipeline lets its clock
+    and its sound's device run on with nothing to show; it then finds every picture late and shows each as
+    it comes, so the run plays the time it waited again in a moment. The launcher has no such keys: it says
+    so and plays on, at the source's pace throughout.
+    """
+    base = commands()
+    case, pace = base.Case(context, name), context.pace
+    key = context.answers["key"]
+    if key is None:
+        steps = [(60, "p"), (base.After(pace.settle), None), (base.After(pace.key_quiet), "r"),
+                 (base.More(150), "q")]
+    else:
+        steps = [(60, "p"), (key, None), (base.More(150), "q")]
+    run = case.launch(case.line("RENDER", "-t=20", WINDOWS, *preview_words(), "--ui-preview-active=program",
+                                "--render-realtime", SOUND), steps, env=preview_environment(case))
+    try:
+        stretches = held(case, run, len(steps))
+        text = base.text_of(run)
+        waited = None
+        if key is None:
+            case.quiet(run, 1, 2)
+            assert base.REFUSED_COMMAND not in text, (name, "the key was refused")
+            waited = round(run.taken[2][0] - run.taken[0][0], 3)
+        assert "refused resume" not in text, (name, "the sound's device refused the resume")
+        # From the key that lets the run go on, or from the launcher's refusal, the run plays no faster than
+        # its source, but for the pictures an output holds ready.
+        ahead = ahead_of_source(run, run.taken[-2][1])
+        assert ahead is not None and ahead < 0.5, (name, "the run played ahead of the source by", ahead)
+        assert len(stretches[0]) >= 210, (name, "the run did not go on", len(stretches[0]))
+        draws = draws_of(run)
+        assert set(draws) == {"program", "stitched", "source0"} and draws["program"][0] > 0, (name, "the draws", draws)
+        changed = case.close()
+        print(json.dumps(dict(case=name, role=context.role, exit=run.code, pairs=sum(map(len, stretches)),
+                              waited=waited, ahead=round(ahead, 3), draws=draws, changed=changed)), flush=True)
+    except BaseException:
+        printed_on_failure(run)
+        raise
+
+
+def preview_archives_case(context, name):
+    """A preview beside the four archives: the Program archive, the 4K copy, the mobile copy and the stitched
+    archive, each an output of its own beside Program's preview and the desktop's channels.
+
+    The run is paused as its desktop pauses it, stands still for a second and goes on, and is stopped ten
+    pairs later. Held: the pause is acknowledged and no pair is reported while the run stands; every archive
+    is whole and holds as many pictures as pairs were reported, so the stream's end waited for every output,
+    the preview among them; the preview drew pictures, and the run ended with status 0 and its last record.
+    """
+    base, said = commands(), context.preview
+    case, pace = base.Case(context, name), context.pace
+    first = said["first"]
+    paths = [context.directory / ("%s-%s-%s.mp4" % (name, context.role, kind))
+             for kind in ("program", "4k", "mobile", "stitched")]
+    words = ["--options=video_out.output_video_path=" + str(paths[0]),
+             "--options=pipeline.sink6.output-file=" + str(paths[1]),
+             "--options=pipeline.sink7.output-file=" + str(paths[2]),
+             "--options=pipeline.sink5.output-file=" + str(paths[3]),
+             "--options=pipeline.sink5.interpolation-method=default"]
+    steps = [(ready("program", first), None), (base.More(20), "@process-pause 9"),
+             (base.prepared(9), base.stand_still(1)), (base.After(pace.quiet), "@process-resume 9"),
+             (base.resumed(9), None), (base.More(10), "q")]
+    run = case.launch(case.line(
+        "RENDER,ENCODE_FILE,ENCODE_PROGRAM_4K_FILE,ENCODE_PROGRAM_MOBILE_FILE,ENCODE_STITCHED_FILE", "-t=20", WINDOWS,
+        *preview_words(), "--ui-preview-active=program", SOUND, *words), steps, env=preview_environment(case))
+    try:
+        stretches = held(case, run, len(steps))
+        pairs = len(stretches[0])
+        told = base.acknowledgments(run)
+        assert told == [base.prepared(9), base.resumed(9)], (name, "the acknowledgments", told)
+        case.quiet(run, 2, 3)
+        assert pairs >= run.taken[4][2] + 10, (name, "the run did not go on", pairs, run.taken[4][2])
+        for path in paths:
+            context.archive(path, pairs)
+        draws = draws_of(run)
+        assert set(draws) == {"program", "stitched", "source0"} and draws["program"][0] > 0, (name, "the draws", draws)
+        changed = case.close()
+        after = round(run.taken[2][0] - run.taken[1][0], 3)
+        assert after < pace.acknowledge, (name, "the pause was acknowledged late", after)
+        print(json.dumps(dict(case=name, role=context.role, exit=run.code, pairs=pairs, acknowledged_after=after,
+                              draws=draws, changed=changed)), flush=True)
+    except BaseException:
+        printed_on_failure(run)
+        raise
+
+
+# The pause cases of a run into archives (AmdPauseCommandCases.py), by their names there.
+PAUSES = ["pause_quit", "pause_desktop_quit", "pause_sigint", "pause_long", "pause_four", "pause_twice",
+          "pause_before_first", "pause_at_end"]
+
+
+def pauses_beside_preview_case(context, name):
+    """The archives' pause cases, each line with the render sink beside its archives.
+
+    A sinks' bin with a render sink differs from one without in one setting: none of its branches' sinks
+    waits for a picture at a change of state. The eight pause cases of a run into archives are each played
+    by their own function, as they are written, with a preview into no window beside the archives, which
+    plays the recorded sound to the device that plays nothing. What each holds, it holds here: the
+    acknowledgments, no pair while the run is paused, a run that goes on, no output opened while the run is
+    paused, the status, and every archive whole with as many pictures as pairs were reported.
+    """
+    base = commands()
+
+    class Beside(base.Case):
+        def line(self, sinks, *more, start=True):
+            return super().line("RENDER," + sinks, *more, SOUND, start=start)
+
+        def environment(self, more=None):
+            return super().environment(preview_environment(self, more))
+
+    plain = base.Case
+    base.Case = Beside
+    try:
+        for pause in PAUSES:
+            base.pause_case(context, pause)
+    finally:
+        base.Case = plain
+    print(json.dumps(dict(case=name, role=context.role, exit=0, played=PAUSES)), flush=True)
+
+
+# The stitcher's word for each frame's two camera frames, as a line names it.
+FRAME_PAIRS = "--options=pipeline.hmstitcher.private-properties.emit-frame-pair-meta=1"
+# The two files of a game's saved state that hold what is the copy's own, and differ between two copies a
+# launch played alike: the generation's identity binds the copy's files by their inodes and times, and the
+# inventory names the process that wrote it last.
+COPYS_OWN = {"stitching_generation_id", "manifest.json"}
+
+
+def frame_pairs_case(context, name):
+    """A launch that asks the stitcher for each frame's two camera frames leaves its game as the same launch
+    without the word leaves it.
+
+    The stitcher says a frame's camera pair where its private property `emit-frame-pair-meta` asks, and a
+    preview's capture names the pair in its receipt. The launcher asks its stitcher itself. A launch of the
+    one application names the property on its line, as an NVIDIA launch does, which makes the stitcher's
+    private properties a map of the command line's own rank; and the application's configurator decides what
+    it writes into a game by a setting's rank as well as by its value.
+
+    So the same quarter second is played into a preview twice, each time on a private copy of the game of
+    its own: as it is, and, by the one application, with the property named. The two copies are then
+    compared path by path: each path of the saved state is in both and holds the same bytes in both, but for
+    the two files that hold a copy's own numbers (COPYS_OWN). The launcher plays the same line twice, which
+    shows what two copies differ in when nothing was named.
+    """
+    base, harness = commands(), lifecycle()
+    bounded = Fraction("0.251")
+
+    def played(kind, *more):
+        case = base.Case(context, "%s-%s" % (name, kind))
+        run = case.launch(case.line("RENDER", "-t=0.251", *preview_words(), SOUND, *more), env=preview_environment(case))
+        try:
+            frames = case.held(run, bounded, 0)
+        except BaseException:
+            printed_on_failure(run)
+            raise
+        # What the copy holds now: a file's size and bytes, and any other path's kind.
+        left = {path: (entry[0], entry[1], entry[3]) if entry[0] == "file" else entry
+                for path, entry in harness.saved_state(case.root, context.game).items()}
+        return case, len(frames), left
+
+    plain, frames, without = played("plain")
+    named, with_frames, with_it = played("pairs", *([FRAME_PAIRS] if context.application else []))
+    assert frames == with_frames > 0, (name, "the two runs' pairs", frames, with_frames)
+    differ = sorted(path for path in set(without) | set(with_it) if without.get(path) != with_it.get(path))
+    assert set(differ) <= COPYS_OWN, (
+        name, "the two launches left other games", [(path, without.get(path), with_it.get(path)) for path in differ
+                                                    if path not in COPYS_OWN][:4])
+    changed = plain.close()
+    also = named.close()
+    assert also == changed, (name, "the two launches changed other paths", changed, also)
+    print(json.dumps(dict(case=name, role=context.role, exit=0, frames=frames, differ=differ, changed=changed)),
+          flush=True)
+
+
+# The bitrate of the drawing case's archives, bits a second: about four times what either program gives a
+# Program picture of 3840 by 2160 at sixty pictures a second from the cameras' own rate.
+DRAWING_BITRATE = 110000000
+
+
+def player_drawing_case(context, name):
+    """A launch's drawing switches, by the lifecycle harness's `player_drawing` launches and its reading.
+
+    Four archives of the same quarter second, each on the case's private copy of the game: a plain one, one
+    launched with the players' switch, which records its telemetry, one with the debug switch and one with
+    the moving boxes' switch. The harness's reading places every tracked player of the recording in the
+    Program picture, by the Program camera of the player's frame, and holds: each player the picture shows
+    has its box drawn as an outline, nothing is drawn away from the boxes, and the strokes are coloured where
+    the picture under them is near grey.
+
+    The debug switch gives the cropper the players' boxes and turns on the play tracker's own drawing and
+    the cropper's play tracking; the moving boxes' switch turns on the last two alone. The play tracker's
+    drawing goes with each frame as marks a preview's Play layer shows, and no archive has it: the debug
+    archive is the players' one, which the harness's reading holds, and the moving boxes' archive is the
+    plain one. Both hold for either program.
+    """
+    base, harness = commands(), lifecycle()
+    case = base.Case(context, name)
+    bounded = Fraction("0.251")
+    recordings = context.directory / ("%s-%s-recordings" % (name, context.role))
+    recorded = "lifecycle-drawing"
+    settings = "--options=pipeline.ds-playtracker.private-properties."
+
+    def archive(kind, *extra):
+        path = context.directory / ("%s-%s-%s.mp4" % (name, context.role, kind))
+        run = case.launch(case.line(
+            "ENCODE_FILE", "-t=0.251", "--options=video_out.output_video_path=" + str(path),
+            # One bitrate for every archive of the case, and a high one. An archive nobody names a rate for
+            # has its program's own, the two programs' differ by a part in three hundred, and at that rate
+            # the encoder carries a stroke a pixel further across the edge of a square in one program's
+            # archive than in the other's: the reading counts squares, and one beside a box's own stroke
+            # was then over its level in one program alone.
+            "--options=video_out.bit_rate=%d" % DRAWING_BITRATE,
+            # The three canonical switches are named by every launch, so none depends on what the game
+            # saved; a launch's own switch stands after them and is the one read. The reading takes the
+            # Program picture as the camera's rectangle cut from the panorama and not turned, so the crop
+            # and the fixed-edge angle are named too.
+            *base.DRAWINGS_OFF, "--options=apply_camera.crop_output_image=true",
+            "--options=rink.camera.fixed_edge_rotation_angle=0", *extra))
+        try:
+            frames = case.held(run, bounded, 0)
+            context.archive(path, len(frames))
+        except BaseException:
+            printed_on_failure(run)
+            raise
+        return path, len(frames)
+
+    plain, frames = archive("plain")
+    boxed, with_boxes = archive("players", "--options=plot.plot_individual_player_tracking=true",
+                                settings + "telemetry-db-dir=" + str(recordings),
+                                settings + "telemetry-game-id=" + recorded)
+    debugged, with_debug = archive("debug", "--options=plot.debug_play_tracker=true")
+    moving, with_moving = archive("moving", "--options=plot.plot_moving_boxes=true")
+    assert frames == with_boxes == with_debug == with_moving > 0, (
+        name, "the four runs' pairs", frames, with_boxes, with_debug, with_moving)
+    database = recordings / (recorded + "_telemetry-1.db")
+    read = harness.player_drawing_read(name, plain, boxed, debugged, database, frames)
+    # The moving boxes' switch draws on no archive: no square of its picture differs from the plain one's by
+    # more than two plain archives of the same pairs do.
+    _, _, beside = harness.tile_levels(moving, plain, harness.PLAYER_DRAWING_TILE, harness.PLAYER_DRAWING_OVER)
+    apart = max(max(levels) for levels in beside)
+    assert apart <= harness.PLAYER_DRAWING_LEVEL, (name, "the moving boxes' switch changed the archive", apart)
+    changed = case.close()
+    print(json.dumps(dict(read, role=context.role, moving=apart, changed=changed)), flush=True)
 
 
 class Timeline:
@@ -789,6 +1055,16 @@ def play_case(context, name):
         window_case(context, name)
     elif name == "paced_audio":
         paced_audio_case(context, name)
+    elif name == "key_pause_paced":
+        key_pause_paced_case(context, name)
+    elif name == "preview_archives":
+        preview_archives_case(context, name)
+    elif name == "frame_pairs":
+        frame_pairs_case(context, name)
+    elif name == "player_drawing":
+        player_drawing_case(context, name)
+    elif name == "pauses_beside_preview":
+        pauses_beside_preview_case(context, name)
     else:
         raise AssertionError(("preview", "no such case", name))
 
@@ -816,6 +1092,14 @@ def main(arguments):
     cases = [word for word in rest if word != "--one"] or CASES
     game = os.environ["HSTREAM_AMD_TEST_GAME_ID"]
     start = os.environ["HSTREAM_AMD_TEST_START_SECONDS"]
+    kept = os.environ.get("HSTREAM_AMD_TEST_KEEP")
+    if kept:
+        # What the cases write (their archives, their recordings) is made there and stays.
+        os.makedirs(kept, exist_ok=True)
+        context = preview_context(cli, application, game, start, kept)
+        for name in cases:
+            play_case(context, name)
+        return 0
     with tempfile.TemporaryDirectory(prefix="amd-preview-") as directory:
         context = preview_context(cli, application, game, start, directory)
         for name in cases:
