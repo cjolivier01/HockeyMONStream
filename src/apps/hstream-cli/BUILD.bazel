@@ -620,6 +620,8 @@ HSTREAM_AMD_SIDES_SRCS = glob(
     "amd_sides/MonitorSound.h",
     "amd_sides/PreviewBranch.h",
     "amd_sides/ElementError.h",
+    "amd_sides/ReplayTracker.h",
+    "amd_sides/RecordingLaunch.h",
 ]
 
 # What the sides need of the AMD launcher's own, behind the application's dependencies: its reading of a
@@ -671,6 +673,9 @@ HSTREAM_AMD_SIDES_DEPS = [
     # What the preview's side makes a launch's preview with (unit 28): the display of a launch that draws
     # into no window. The application's own dependencies bring the rest.
     "//src/libs/program:va_offscreen_display",
+    # What the start-up reads a launch's recording with (unit 31a): the AMD launcher's own answer to
+    # whether and where a launch records.
+    "//src/libs/program:telemetry_config",
 ]
 
 # What the sides are linked with beyond their dependencies: the start-up tells Xlib of its threads for a
@@ -800,6 +805,8 @@ cc_test(
     target_compatible_with = AMD_ONLY,
     deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS + [
         "//src/libs/gpu/vaapi:va_camera_test_file",
+        # The replay reader's fixture: the tracker's builder is asked with a recording (unit 31a).
+        "//src/libs/recording:telemetry_replay_fixture",
     ],
 )
 
@@ -1298,6 +1305,142 @@ py_test(
         "AmdProgramLifecycleTest.py",
     ],
     main = "AmdPauseCommandsCaseTest.py",
+)
+
+# Recordings in the one application for AMD (docs/gpu-backend-one-application-plan.md, unit 31a): a
+# recording's replay, a camera planned over it, and what a launch records itself. Their sources are sides
+# like the others, taken by the glob of HSTREAM_AMD_SIDES_SRCS; each has a test of its own here.
+
+# A recording's replay in the graph: the component a launch that replays a recording's detections tracks,
+# the launcher's bound on the recording's detector's interval, the tracker's bin of such a launch with
+# frames through it, and the count of the tracks a replay puts on a picture. The recordings are the replay
+# reader's own fixture: no media and no GPU.
+cc_test(
+    name = "amd_replay_tracker_test",
+    size = "small",
+    srcs = ["amd_sides/ReplayTrackerTest.cpp", "amd_sides/ProgramBinsTestGraph.h"] + HSTREAM_AMD_SIDES_TEST_SRCS,
+    copts = HSTREAM_CLI_COPTS,
+    linkopts = ["-ltiff"],
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = [
+        ":amd_sides",
+        ":player_frame_scan",
+        "//src/libs/detection:panorama_detection_meta",
+        "//src/libs/recording:telemetry_replay_fixture",
+    ] + HSTREAM_CLI_ONE_DEPS,
+)
+
+# What the start-up reads of a launch that has to do with a recording, on a game of the test's own: the
+# structural file a line names, a replay and a planned camera, what the AMD launcher's resolver says a
+# launch records for each kind of launch, a managed run's manifest, each refusal by its words, and model
+# preparation's step for a recording that is switched off. Nothing is written and no GPU is asked.
+cc_test(
+    name = "amd_recording_launch_test",
+    size = "small",
+    srcs = ["amd_sides/RecordingLaunchTest.cpp"] + HSTREAM_AMD_SIDES_TEST_SRCS,
+    args = [
+        "$(location //configs:baseline.yaml)",
+        "$(location //configs:ds_hockey_app_config.yaml)",
+        "$(location //configs:play_tracker_config.yaml)",
+        "$(location //configs:config_infer_yolov8m_hockey_roles.yaml)",
+    ],
+    copts = HSTREAM_CLI_COPTS,
+    data = [
+        "//configs:baseline.yaml",
+        "//configs:config_infer_yolov8m_hockey_roles.yaml",
+        "//configs:ds_hockey_app_config.yaml",
+        "//configs:play_tracker_config.yaml",
+        "//configs:scoreboard_layouts",
+    ],
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS,
+)
+
+# The recording cases (AmdRestCases.py): a run that records the play tracker's database, one that is
+# terminated while it records, a managed run for the telemetry alone, a replay of a recording's tracks and of
+# its detections, a camera planned over a recording, and a managed run that replays a recording's tracks
+# into an archive, with the planned camera and without. By the AMD launcher asked for the shared graph: what
+# both programs are held to, and the launcher's own answers. Every case plays a private copy of the game.
+HSTREAM_AMD_REST_SRCS = [
+    "AmdRestCases.py",
+    "AmdPauseCommandCases.py",
+    "AmdProgramLifecycleTest.py",
+    "amd_sides/ArchivePairs.py",
+    "amd_sides/CameraRectangles.py",
+]
+
+HSTREAM_AMD_REST_TOOLS = [
+    "//src/apps/hstream-finalize:hstream-finalize",
+    "//src/libs/media:clip_probe",
+    "//src/libs/recording:look_ahead_camera_plan",
+]
+
+HSTREAM_AMD_REST_ENV = [
+    "HOME",
+    "HM_CONFIG_ROOT",
+    "HM_GAME_DIR",
+    "LD_LIBRARY_PATH",
+    "GST_PLUGIN_PATH_1_0",
+    "HSTREAM_AMD_TEST_GAME_ID",
+    "HSTREAM_AMD_TEST_START_SECONDS",
+    "HSTREAM_AMD_TEST_MODEL_CACHE",
+    "HSTREAM_AMD_TEST_LOGS",
+    "MIOPEN_CUSTOM_CACHE_DIR",
+]
+
+py_test(
+    name = "amd_rest_lifecycle_test",
+    timeout = "long",
+    srcs = HSTREAM_AMD_REST_SRCS,
+    args = [
+        "$(location :hstream-cli)",
+        "--finalizer=$(location //src/apps/hstream-finalize:hstream-finalize)",
+        "--plan=$(location //src/libs/recording:look_ahead_camera_plan)",
+        "--probe=$(location //src/libs/media:clip_probe)",
+    ],
+    data = [":hstream-cli"] + HSTREAM_AMD_REST_TOOLS,
+    env_inherit = HSTREAM_AMD_REST_ENV,
+    main = "AmdRestCases.py",
+    tags = ["manual", "local", "gpu", "amd-only"],
+    target_compatible_with = AMD_ONLY,
+)
+
+# The same cases by the one application (`hstream-cli-one`), in its own role, with the launcher beside it:
+# the launcher records too, both programs replay its recording, and the two replays have to be the same to
+# the bit; under the finalizer the two published archives have to be the same as well, by the archive
+# comparer. No detector runs in a replay, so no compiled detector stands between the two.
+py_test(
+    name = "amd_rest_one_test",
+    timeout = "long",
+    srcs = HSTREAM_AMD_REST_SRCS,
+    args = [
+        "$(location :hstream-cli-one)",
+        "--one",
+        "--launcher=$(location :hstream-cli)",
+        "--finalizer=$(location //src/apps/hstream-finalize:hstream-finalize)",
+        "--plan=$(location //src/libs/recording:look_ahead_camera_plan)",
+        "--probe=$(location //src/libs/media:clip_probe)",
+    ],
+    data = [":hstream-cli", ":hstream-cli-one"] + HSTREAM_AMD_REST_TOOLS,
+    env_inherit = HSTREAM_AMD_REST_ENV,
+    main = "AmdRestCases.py",
+    tags = ["manual", "local", "gpu", "amd-only"],
+    target_compatible_with = AMD_ONLY,
+)
+
+# Those cases themselves, played against a stand-in program that records and replays as each of the two
+# programs does, with a finalizer and a plan's tool beside it, and against the same program doing one thing
+# wrong: no GPU, no game and no backend.
+py_test(
+    name = "amd_rest_case_test",
+    srcs = HSTREAM_AMD_REST_SRCS + [
+        "AmdRestCaseTest.py",
+        "AmdRestStandIn.py",
+    ],
+    data = ["//src/libs/recording:schema.sql"],
+    main = "AmdRestCaseTest.py",
 )
 
 cc_test(
@@ -2777,6 +2920,27 @@ py_test(
     data = [":hstream-cli", "//src/apps/hstream-finalize:hstream-finalize"],
     env_inherit = ["HOME", "HM_CONFIG_ROOT", "HM_GAME_DIR", "LD_LIBRARY_PATH", "GST_PLUGIN_PATH_1_0",
                    "HSTREAM_AMD_TEST_GAME_ID", "HSTREAM_AMD_TEST_START_SECONDS"],
+    tags = ["manual", "local", "gpu", "amd-only"],
+    timeout = "long",
+    target_compatible_with = AMD_ONLY,
+)
+
+# The same selections by the one application (`hstream-cli-one`), in its own role: what both programs are
+# held to alike, and for each answer that is the launcher's own, what the application says in its place
+# (the test's table). The run under a window's sink is the preview's unit's.
+py_test(
+    name = "amd_managed_telemetry_one_test",
+    srcs = ["AmdManagedTelemetryTest.py", "AmdProgramLifecycleTest.py"],
+    main = "AmdManagedTelemetryTest.py",
+    imports = ["."],
+    args = [
+        "$(location :hstream-cli-one)",
+        "$(location //src/apps/hstream-finalize:hstream-finalize)",
+        "--one",
+    ],
+    data = [":hstream-cli", ":hstream-cli-one", "//src/apps/hstream-finalize:hstream-finalize"],
+    env_inherit = ["HOME", "HM_CONFIG_ROOT", "HM_GAME_DIR", "LD_LIBRARY_PATH", "GST_PLUGIN_PATH_1_0",
+                   "HSTREAM_AMD_TEST_GAME_ID", "HSTREAM_AMD_TEST_START_SECONDS", "MIOPEN_CUSTOM_CACHE_DIR"],
     tags = ["manual", "local", "gpu", "amd-only"],
     timeout = "long",
     target_compatible_with = AMD_ONLY,
