@@ -337,6 +337,11 @@ void TheSources() {
   Expect(
       amd::SourcesRefusedIn(Cameras("dewarperx: {enable: 1}\n")).ok(),
       "a dewarper named by a letter: the start-up's reading says nothing");
+  // A third source that is switched off is no camera of the launch, whatever it names.
+  SourcesOf(
+      "a third source that is off, with a correction that is none",
+      Cameras("source2: {enable: 0, type: 3, num-sources: 1, source-id: 2, camera-input-flip: 3}\n"),
+      "");
   // The first camera is asked first, and of a camera the loop first.
   SourcesOf(
       "the first camera's refusal is said", Cameras("dewarper0: {enable: 1}\ntests: {file-loop: 0}\n"), "a dewarper");
@@ -425,8 +430,9 @@ void TheTracker() {
   TrackerOf("sub-batches", "{enable: 1, sub-batches: '0,1;2,3'}", "tracking in sub-batches (sub-batches)");
   TrackerOf("no sub-batches", "{enable: 1, sub-batches: ''}", "");
   TrackerOf("the first of two is said", "{enable: 1, sub-batches: '0;1', reid-enable: 1}", appearance);
-  // A tracker that is off is not built, whatever it names.
+  // A tracker that is off is not built, whatever it names; and one whose section has no switch is off.
   TrackerOf("a tracker that is off", "{enable: 0, reid-enable: 1, input-tensor-meta: 1}", "");
+  TrackerOf("a tracker's section with no switch", "{reid-enable: 1, input-tensor-meta: 1}", "");
   // Tracking without the detector is the builder's side's own line (Graph.cpp), said before the rules.
   const std::string without = Tracker("tracking without the detector");
   Expect(
@@ -466,6 +472,46 @@ std::vector<amd::LaunchPipeline> Pipelines(
 
 void TheShaping(const fs::path& configs) {
   const std::string own = "the launch's own graph", pass = "a pass of a mask of a selected time";
+  // A document of the test's own. A section is switched by its type: a source that is the recorded cameras'
+  // is on and another is off; a sink is on where the line names its type; a section without a type is left as
+  // it is; a line that names no sink leaves every sink as it is; and no stitcher's section is made.
+  {
+    const std::string cameras = std::to_string(static_cast<int>(NV_DS_SOURCE_URI_MULTIPLE));
+    const std::string discards = std::to_string(static_cast<int>(NV_DS_SINK_FAKE));
+    const YAML::Node document = YAML::Load(
+        "stitching: {rink_mask_frame_time: auto}\npipeline:\n  source0: {enable: 0, type: " + cameras +
+        "}\n  source1: {enable: 1, type: 99}\n  source2: {enable: 1}\n  sink0: {enable: 0, type: " + discards +
+        "}\n  sink1: {enable: 1, type: 98}\n  sink2: {enable: 1}\n");
+    const auto switches = [](const YAML::Node& graph) {
+      std::string all;
+      for (const char* name : {"source0", "source1", "source2", "sink0", "sink1", "sink2"})
+        all += Switch(graph, name) + " ";
+      return all + (graph["hmstitcher"].IsDefined() ? "stitcher" : "no stitcher");
+    };
+    const auto named = amd::PipelinesOf(document, Program());
+    Expect(named.ok() && named->size() == 1, "the test's document is shaped: " + named.status().ToString());
+    if (named.ok() && named->size() == 1)
+      Expect(
+          switches((*named)[0].pipeline) == "1 0 1 1 0 1 no stitcher",
+          "a line that names the sink that discards: " + switches((*named)[0].pipeline));
+    const auto unnamed = amd::PipelinesOf(document, Program({}));
+    Expect(unnamed.ok() && unnamed->size() == 1, "and on a line that names no sink: " + unnamed.status().ToString());
+    if (unnamed.ok() && unnamed->size() == 1)
+      Expect(
+          switches((*unnamed)[0].pipeline) == "1 0 1 0 1 1 no stitcher",
+          "a line that names no sink leaves the sinks as they are: " + switches((*unnamed)[0].pipeline));
+    // A pipeline that is no map, a mask's time that does not read where a mask is made, and not where none is.
+    Expect(
+        Said(amd::PipelinesOf(YAML::Load("pipeline: 5\n"), Program()).status()) ==
+            "The launch's settings hold no pipeline",
+        "a pipeline that is no map");
+    Expect(
+        Said(amd::PipelinesOf(YAML::Load("{}"), Program()).status()) == "The launch's settings hold no pipeline",
+        "a document without a pipeline");
+    const YAML::Node untimed = YAML::Load("stitching: {rink_mask_frame_time: soon}\npipeline: {sink0: {enable: 1}}\n");
+    Expect(!amd::PipelinesOf(untimed, Program()).ok(), "a mask's time that does not read, where a mask is made");
+    Expect(amd::PipelinesOf(untimed, Panorama()).ok(), "and where none is made it is not read");
+  }
   const auto timed = amd::ResolveProgramLaunch(Launch("game"));
   const auto first = amd::ResolveProgramLaunch(Launch("game", {"stitching.rink_mask_frame_time=auto"}));
   Expect(
@@ -645,6 +691,32 @@ void TheSides(const fs::path& configs, const fs::path& root) {
           "calibration of game is made from, and a line that may calibrate names only those its table opens",
       "a setting the table does not open: " + Said(asked({"stitching.sync_method=audio"}, Program())));
 
+  // Program's size is the launcher's own box of it, asked where the cropper is in the graph: on Program's
+  // line and not on the panorama's, and not where the line switches the cropper off. The switch reads as
+  // model preparation reads a section's: 0 and 1, a boolean, and anything else as on.
+  {
+    const std::string odd = "video_out.output_width=7";
+    const std::string words = side(own, "video_out.output_width is not a positive even number");
+    Expect(Said(asked({odd}, Program())) == words, "a width that is odd, with the cropper: " + Said(asked({odd}, Program())));
+    Expect(!asked({odd}, Panorama()), "the panorama's graph has no cropper: " + Said(asked({odd}, Panorama())));
+    for (const char* off : {"0", "false"}) {
+      const auto said = asked({odd, std::string("pipeline.hmplaycropper.enable=") + off}, Program());
+      Expect(!said, std::string("the cropper switched off as ") + off + ": " + Said(said));
+    }
+    for (const char* on : {"1", "true", "maybe"}) {
+      const auto said = asked({odd, std::string("pipeline.hmplaycropper.enable=") + on}, Program());
+      Expect(Said(said) == words, std::string("the cropper switched on as ") + on + ": " + Said(said));
+    }
+  }
+  // Settings of `runtime.amd` that do not resolve are refused in the resolver's words.
+  {
+    const auto launch = amd::ResolveProgramLaunch(Launch("game", {"runtime.amd.gpu_id=many"}));
+    const auto said = asked({"runtime.amd.gpu_id=many"}, Program());
+    Expect(
+        launch.ok() && said && said->rfind(claimed + own + "): ", 0) == 0 && said->size() > (claimed + own + "): ").size(),
+        "a device that is no number: " + Said(said));
+  }
+
   // One device. A section the graph has names another: the mux in every graph; a sink where it is on.
   const std::string device =
       " and runtime.amd.gpu_id is 0: an AMD launch runs on one device (hm::application::PrepareModels)";
@@ -784,6 +856,15 @@ void TheLaunchersChecks(const fs::path& settings, const YAML::Node& saved) {
     std::ofstream(settings) << saved << '\n';
     Expect(!turned_down({}, Program()), "the game's own limits again");
   }
+  // A mask's time that does not read, where a mask is made.
+  {
+    const auto said = turned_down({"stitching.rink_mask_frame_time=soon"}, Program());
+    Expect(
+        said && (said->rfind(refuses + "Rink mask frame time must be auto", 0) == 0 ||
+                 said->find("Rink mask frame time") != std::string::npos),
+        "a mask's time that is no time: " + Said(said));
+    Expect(!turned_down({"stitching.rink_mask_frame_time=soon"}, Panorama()), "and not where no mask is made");
+  }
 }
 
 // The tools every solve of a launch's settings runs, each found by the stitching library's rule.
@@ -840,6 +921,29 @@ void TheTools(const fs::path& root) {
           std::string(tool.variable) + " that is no program, with " + row.what + ": " + Said(said));
     }
     setenv(tool.variable, program.c_str(), 1);
+  }
+  // A tool whose variable is not set is found by its name, in /usr/bin or else on the PATH: each of the
+  // six by the name the stitching library runs it under.
+  {
+    const fs::path by_name = root / "tools-by-name";
+    fs::create_directories(by_name);
+    for (const char* tool : {"pto_gen", "autooptimiser", "pano_modify", "pano_trafo", "nona", "enblend"}) {
+      std::ofstream(by_name / tool) << "#!/bin/sh\nexit 0\n";
+      chmod((by_name / tool).c_str(), 0755);
+    }
+    const char* searched = std::getenv("PATH");
+    const std::string before = searched ? searched : "";
+    setenv("PATH", (by_name.string() + ":" + before).c_str(), 1);
+    for (const Tool& tool : kTools) {
+      unsetenv(tool.variable);
+      for (const YAML::Node& launch : {native, hugin, other})
+        Expect(
+            !amd::SolveToolMissing(launch),
+            std::string(tool.variable) + " not set: the tool is found by its name: " +
+                Said(amd::SolveToolMissing(launch)));
+      setenv(tool.variable, program.c_str(), 1);
+    }
+    setenv("PATH", before.c_str(), 1);
   }
   // A mapping or a renderer that does not read is the solve's own to refuse: the first tool is still asked.
   Expect(!amd::SolveToolMissing(document("no-such-mapping", "native")), "a mapping that is none");
@@ -976,6 +1080,33 @@ void TheSight(const fs::path& settings, const fs::path& state, const fs::path& h
     write(YAML::Load("{}"));
     row(see({}, Program()), "solves masks [no saved cameras]", "a game whose settings hold nothing");
   }
+  // The saved state's shape: one that is no map does not read, on a forced line too, which asks nothing
+  // else of the game; one that is null is none; and a status that is null is no status.
+  {
+    YAML::Node scalar = YAML::Clone(saved);
+    scalar["hstream_ui"]["stitching_calibration"] = "none";
+    write(scalar);
+    row(
+        see({}, forced(Program())),
+        "error: hstream_ui.stitching_calibration must be a map",
+        "a saved state that is no map, on a forced line");
+    YAML::Node null = YAML::Clone(saved);
+    null["hstream_ui"]["stitching_calibration"] = YAML::Node();
+    write(null);
+    row(see({}, Program()), "[]", "a saved state that is null is none");
+    YAML::Node unsaid = YAML::Clone(saved);
+    unsaid["hstream_ui"]["stitching_calibration"]["status"] = YAML::Node();
+    write(unsaid);
+    row(see({}, Program()), "solves masks [status none]", "a status that is null is no status");
+    write(saved);
+  }
+  // A mask's time that does not read.
+  {
+    const std::string unread = see({"stitching.rink_mask_frame_time=soon"}, Program());
+    Expect(
+        unread.rfind("error: Rink mask frame time must be auto", 0) == 0 || unread.rfind("unresolved: ", 0) == 0,
+        "a mask's time that is no time does not read: " + unread);
+  }
   // A reference the line names: another time than the game's is a solve; the game's own is none. The game's
   // time is the layers' below it (the baseline's beginning) until the game saves one.
   write(saved);
@@ -991,7 +1122,59 @@ void TheSight(const fs::path& settings, const fs::path& state, const fs::path& h
     row(see({}, named(Program(), "00:00:05")), "[]", "the reference the game saved");
     row(see({}, named(Program(), "00:00:00")), "solves masks [" + another + "]", "the beginning, over a saved one");
     row(see({}, Program()), "[]", "and a line that names none");
+    // A time of the game's that is none does not read.
+    timed["stitching"]["stitch_frame_time"] = "soon";
+    write(timed);
+    {
+      const std::string unread = see({}, named(Program(), "00:00:05"));
+      Expect(
+          unread.rfind("error: ", 0) == 0 || unread.rfind("unresolved: ", 0) == 0,
+          "a saved reference that is no time does not read: " + unread);
+    }
     write(saved);
+  }
+  // The reference a saved calibration is bound to (its claim's, under the calibration's own owner) decides
+  // alone where it is the line's; else the game's own key is the game's time, and else the bound one.
+  {
+    YAML::Node bound = YAML::Clone(saved);
+    bound["hstream_ui"]["stitching_calibration"]["backend_generation"]["invalidation_id"] = "solve";
+    bound["hstream_ui"]["stitching_calibration"]["backend_generation"]["stitch_frame_time"] = "00:00:30";
+    write(bound);
+    row(see({}, named(Program(), "00:00:30")), "[]", "the reference the calibration is bound to");
+    row(see({}, named(Program(), "00:00:30.000")), "[]", "spelled otherwise");
+    row(see({}, named(Program(), "00:00:10")), "solves masks [" + another + "]", "another than the bound one");
+    row(see({}, named(Program(), "00:00:00")), "solves masks [" + another + "]", "the beginning, over a bound one");
+    row(see({}, Program()), "[]", "a bound calibration and a line that names none");
+    // The game's own key beside it, the same time: the bound one still decides for its own time, and the
+    // game's key for another.
+    bound["stitching"]["stitch_frame_time"] = "00:00:30";
+    write(bound);
+    row(see({}, named(Program(), "00:00:30")), "[]", "the bound reference, which the game's key repeats");
+    row(see({}, named(Program(), "00:00:10")), "solves masks [" + another + "]", "another than both");
+    // The game's key at another time than the bound one: the stitching library's own refusal.
+    bound["stitching"]["stitch_frame_time"] = "00:00:05";
+    write(bound);
+    row(
+        see({}, named(Program(), "00:00:05")),
+        "error: Stitch-frame time differs from the reserved calibration reference",
+        "a game's key that is not the bound reference");
+    // A claim of another owner binds nothing: the game's time is the layers' below it.
+    YAML::Node others = YAML::Clone(saved);
+    others["hstream_ui"]["stitching_calibration"]["backend_generation"]["invalidation_id"] = "another";
+    others["hstream_ui"]["stitching_calibration"]["backend_generation"]["stitch_frame_time"] = "00:00:30";
+    write(others);
+    row(see({}, named(Program(), "00:00:00")), "[]", "a claim of another owner binds no reference");
+    row(see({}, named(Program(), "00:00:30")), "solves masks [" + another + "]", "and its time is another");
+    write(saved);
+  }
+  // The layers below the game: the account's settings name the time of a game that names none.
+  {
+    const fs::path account = home / ".hstream" / "hstream.yaml";
+    fs::create_directories(account.parent_path());
+    std::ofstream(account) << "stitching: {stitch_frame_time: '00:00:30'}\n";
+    row(see({}, named(Program(), "00:00:30")), "[]", "the reference the account's settings give");
+    row(see({}, named(Program(), "00:00:00")), "solves masks [" + another + "]", "the beginning, over the account's");
+    fs::remove(account);
   }
 
   // What is a later part's of the unit.
