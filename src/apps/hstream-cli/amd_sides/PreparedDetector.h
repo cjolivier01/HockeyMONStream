@@ -41,6 +41,11 @@ GstElement* TakeDetector(const DetectorRequest& request);
 // is kept.
 void ReleaseDetector();
 
+// The ONNX model the detector kept for `request` says it runs (hm::program::DescribePanoramaInfer). The
+// slot stays as it is: nothing is taken. An error where nothing is kept for the request, and the
+// describer's own where what is kept is no panorama detector.
+absl::StatusOr<std::filesystem::path> KeptDetectorModel(const DetectorRequest& request);
+
 // The detector of `request` for the bin that is being built, with a reference that is the caller's and
 // is not floating: the kept one, or one `make` makes now where none is kept for this request. That it
 // makes one is said first, in one line on stderr: no start-up stage announces that work and no stop

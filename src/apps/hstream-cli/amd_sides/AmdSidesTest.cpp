@@ -452,11 +452,22 @@ void ModelsPreviewAndGraph() {
           "The resolved document was asked for where no application holds one",
       "no application, no resolved document");
   Silent("ReleasePreparedModels", [] { ReleasePreparedModels(); });
-  Returns("hm::application::SelectedBenchmarkDetector", "the detection benchmark's detector", [&] {
-    return SelectedBenchmarkDetector(YAML::Node(), path).status();
+  // The detection benchmark's two questions are answered (unit 31c; amd_detection_benchmark_test holds the
+  // answers): asked of no section, each says what it could not read, on no stream, and the second says no
+  // record.
+  Silent("hm::application::SelectedBenchmarkDetector", [&] {
+    const absl::Status selected = SelectedBenchmarkDetector(YAML::Node(), path).status();
+    Expect(
+        selected.code() == absl::StatusCode::kInvalidArgument &&
+            selected.message() == "pipeline.primary-gie is not a map",
+        "the detection benchmark's detector of no section: " + selected.ToString());
   });
-  Returns("hm::application::ReportDetectionBenchmark", "the detection benchmark's record", [&] {
-    return ReportDetectionBenchmark(YAML::Node(), path, "x");
+  Silent("hm::application::ReportDetectionBenchmark", [&] {
+    const absl::Status reported = ReportDetectionBenchmark(YAML::Node(), path, "x");
+    Expect(
+        reported.code() == absl::StatusCode::kInvalidArgument &&
+            reported.message() == "pipeline.primary-gie is not a map",
+        "the detection benchmark's record of no section: " + reported.ToString());
   });
   // The sides read nothing of the application they are handed but its stitcher bin, which is none here:
   // room for one is enough.

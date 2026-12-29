@@ -81,9 +81,19 @@ uint64_t PicturesOut();
 void TrackObservations(uint64_t more);
 // The stream's end reached the sinks.
 void EndOut();
+// The objects a detector put on a picture, for a detection benchmark's last record. Any thread.
+void Detections(uint64_t more);
+// From here on the launch is a detection benchmark's (DetectionBenchmark.h): a run that says its last
+// record says the benchmark's after it, in the AMD launcher's words:
+//   HSTREAM_DETECTION_BENCHMARK_COMPLETE frames=N detections=M
+// with the pictures that came out and the objects counted since the run began. It holds for every run
+// of the process: the application asks for a benchmark's record once a launch, before a graph is made.
+void ReportDetections();
+// Whether the launch is a detection benchmark's. Any thread.
+bool DetectionsReported();
 
-// Says the last record, once, for a run that ended well and whose end reached the sinks, and lets the
-// source's function go. A run that did not end in order says nothing, and neither does one that failed,
+// Says the last record, once, for a run that ended well and whose end reached the sinks, with a detection
+// benchmark's last record after it in a launch that is one's, and lets the source's function go. A run that did not end in order says nothing, and neither does one that failed,
 // whose end can reach the sinks all the same: the application ends the sources of a failed run too.
 // `ended_well` is the caller's word for the run. Called when the pipeline has stopped.
 void SayComplete(bool ended_well);

@@ -15,6 +15,7 @@
 #include "hstream/src/gst-plugins/gst-hminfer/PanoramaInfer.h"
 #include "hstream/src/gst-plugins/gst-hmtracker/PanoramaTracker.h"
 #include "hstream/src/libs/common/GameStorage.h"
+#include "src/apps/hstream-cli/amd_sides/DetectionBenchmark.h"
 #include "src/apps/hstream-cli/amd_sides/Refusal.h"
 #include "src/apps/hstream-cli/amd_sides/RunRecord.h"
 
@@ -159,6 +160,9 @@ absl::Status BuildDetectorBin(const NvDsGieConfig* config, const DetectorMaker& 
       gst_pad_add_probe(out, GST_PAD_PROBE_TYPE_BUFFER, GiveBorders, GINT_TO_POINTER(*component), nullptr);
       gst_object_unref(out);
     }
+    // A detection benchmark's launch counts what leaves its detector, once an element (DetectionBenchmark.h).
+    if (component)
+      benchmark::CountDetections(*detector, *component);
   }
   return House(detector, "primary_gie_bin", "primary_gie", bin, &NvDsPrimaryGieBin::primary_gie);
 }

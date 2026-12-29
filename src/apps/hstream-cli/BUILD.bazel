@@ -616,6 +616,7 @@ HSTREAM_AMD_SIDES_SRCS = glob(
     "amd_sides/ElementError.h",
     "amd_sides/ReplayTracker.h",
     "amd_sides/RecordingLaunch.h",
+    "amd_sides/DetectionBenchmark.h",
 ]
 
 # What the sides need of the AMD launcher's own, behind the application's dependencies: its reading of a
@@ -1311,6 +1312,40 @@ cc_test(
         "//src/libs/detection:panorama_detection_meta",
         "//src/libs/recording:telemetry_replay_fixture",
     ] + HSTREAM_CLI_ONE_DEPS,
+)
+
+# The detection benchmark's answers (docs/gpu-backend-one-application-plan.md, unit 31c): the record's
+# words for each inference file the configuration's package exports, tiled and not, what the reading
+# refuses, the record's line, and the count for the benchmark's last record: once an element, the
+# detector's component alone. The detector is an element of GStreamer's own: no GPU.
+cc_test(
+    name = "amd_detection_benchmark_test",
+    size = "small",
+    srcs = ["amd_sides/DetectionBenchmarkTest.cpp"] + HSTREAM_AMD_SIDES_TEST_SRCS,
+    args = ["$(location //configs:baseline.yaml)"],
+    copts = HSTREAM_CLI_COPTS,
+    data = [
+        "//configs:baseline.yaml",
+        "//configs:config_infer_yolov8_hockey.yaml",
+        "//configs:config_infer_yolov8_hockey_bf16.yaml",
+        "//configs:config_infer_yolov8_hockey_fp16.yaml",
+        "//configs:config_infer_yolov8_hockey_int8.yaml",
+        "//configs:config_infer_yolov8m_hockey_roles.yaml",
+        "//configs:config_infer_yolov8m_hockey_roles_bf16.yaml",
+        "//configs:config_infer_yolov8m_hockey_roles_fp16.yaml",
+        "//configs:config_infer_yolov8m_hockey_roles_int8.yaml",
+        "//configs:config_infer_yolov8s_hockey.yaml",
+        "//configs:config_infer_yolov8s_hockey_bf16.yaml",
+        "//configs:config_infer_yolov8s_hockey_fp16.yaml",
+        "//configs:config_infer_yolov8s_hockey_int8.yaml",
+        "//configs:config_infer_yolov8s_hockey_roles.yaml",
+        "//configs:config_infer_yolov8s_hockey_roles_bf16.yaml",
+        "//configs:config_infer_yolov8s_hockey_roles_fp16.yaml",
+        "//configs:config_infer_yolov8s_hockey_roles_int8.yaml",
+    ],
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS,
 )
 
 # What the start-up reads of a launch that has to do with a recording, on a game of the test's own: the

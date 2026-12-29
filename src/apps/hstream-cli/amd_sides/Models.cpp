@@ -6,14 +6,16 @@
 // stage: a stop interrupts it, and a detector the AMD build cannot run ends the launch before a graph
 // exists. What was kept and not taken is let go when the application releases what was prepared. The
 // low-memory profile keeps the detector in force: on AMD a detector's precision is its inference file's
-// own. No frame is sampled yet.
-// docs/gpu-backend-one-application-plan.md, units 22 to 25.
+// own. The detection benchmark's two questions are answered (unit 31c, DetectionBenchmark.h of this
+// directory). No frame is sampled yet.
+// docs/gpu-backend-one-application-plan.md, units 22 to 25 and 31c.
 #include "src/apps/hstream-cli/ModelPreparation.h"
 
 #include <utility>
 
 #include "hstream/src/libs/program/AmdGraphPlugins.h"
 #include "hstream/src/libs/program/AmdProgramSettings.h"
+#include "src/apps/hstream-cli/amd_sides/DetectionBenchmark.h"
 #include "src/apps/hstream-cli/amd_sides/ModelSteps.h"
 #include "src/apps/hstream-cli/amd_sides/PanoramaCopy.h"
 #include "src/apps/hstream-cli/amd_sides/RecordingLaunch.h"
@@ -269,12 +271,21 @@ void ReleasePreparedModels() {
   amd::ReleaseDetector();
 }
 
-absl::StatusOr<std::string> SelectedBenchmarkDetector(const YAML::Node&, const std::filesystem::path&) {
-  return amd::Unsupported("hm::application::SelectedBenchmarkDetector", "the detection benchmark's detector");
+absl::StatusOr<std::string> SelectedBenchmarkDetector(
+    const YAML::Node& detector,
+    const std::filesystem::path& config_directory) {
+  // The words of the benchmark's record for the section's detector, read before the detector is prepared
+  // (DetectionBenchmark.h of this directory).
+  return amd::benchmark::SelectedDetector(detector, config_directory);
 }
 
-absl::Status ReportDetectionBenchmark(const YAML::Node&, const std::filesystem::path&, const std::string&) {
-  return amd::Unsupported("hm::application::ReportDetectionBenchmark", "the detection benchmark's record");
+absl::Status ReportDetectionBenchmark(
+    const YAML::Node& detector,
+    const std::filesystem::path& config_directory,
+    const std::string& selected) {
+  // The record, with the model the kept detector says it runs; from here on the launch counts its
+  // detections for the benchmark's last record.
+  return amd::benchmark::Report(detector, config_directory, selected);
 }
 
 absl::Status CheckDetectorDevice(const _AppCtx& app, std::set<unsigned>&) {

@@ -17,7 +17,10 @@ std::optional<Positions> positions;
 std::optional<Recordings> recordings;
 std::atomic<uint64_t> pictures{0};
 std::atomic<uint64_t> observations{0};
+std::atomic<uint64_t> detections{0};
 std::atomic<bool> ended{false};
+// The launch's, not a run's: no run's beginning takes it back.
+std::atomic<bool> detections_reported{false};
 } // namespace
 
 void Begin(std::function<std::optional<FirstPair>()> asked) {
@@ -28,6 +31,7 @@ void Begin(std::function<std::optional<FirstPair>()> asked) {
   recordings.reset();
   pictures.store(0);
   observations.store(0);
+  detections.store(0);
   ended.store(false);
 }
 
@@ -82,12 +86,30 @@ void EndOut() {
   ended.store(true);
 }
 
+void Detections(uint64_t more) {
+  detections.fetch_add(more);
+}
+
+void ReportDetections() {
+  detections_reported.store(true);
+}
+
+bool DetectionsReported() {
+  return detections_reported.load();
+}
+
 void SayComplete(bool ended_well) {
-  if (ended.exchange(false) && ended_well)
+  if (ended.exchange(false) && ended_well) {
     g_print(
         "HSTREAM_AMD_COMPLETE frames=%" G_GUINT64_FORMAT " track-observations=%" G_GUINT64_FORMAT "\n",
         pictures.load(),
         observations.load());
+    if (detections_reported.load())
+      g_print(
+          "HSTREAM_DETECTION_BENCHMARK_COMPLETE frames=%" G_GUINT64_FORMAT " detections=%" G_GUINT64_FORMAT "\n",
+          pictures.load(),
+          detections.load());
+  }
   std::lock_guard lock(mutex);
   first_pair = nullptr;
 }
