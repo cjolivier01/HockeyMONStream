@@ -1,0 +1,221 @@
+{
+  "schema": "shift-number-reader-parseq-v1",
+  "what": "The stock PARSeq scene text recogniser, unchanged weights, exported with the first three positions decoded (two characters and the end token). The shift scan reads jersey numbers with it on the CPU.",
+  "artifact": {
+    "file": "shift-number-reader-parseq-d7ecb708ab84f93b.onnx",
+    "bytes": 95708748,
+    "sha256": "d7ecb708ab84f93b7c1227517b1aa15c9b7cfd153b4f01b24a50ea5e1548c62c",
+    "url": "https://github.com/cjolivier01/HockeyMONStream/releases/download/pretrained-assets-v1/shift-number-reader-parseq-d7ecb708ab84f93b.onnx",
+    "onnx_ir_version": 8,
+    "opset": 17,
+    "nodes": 2293,
+    "operators": [
+      "Add",
+      "ArgMax",
+      "Cast",
+      "Concat",
+      "Constant",
+      "ConstantOfShape",
+      "Conv",
+      "CumSum",
+      "Div",
+      "Equal",
+      "Erf",
+      "Expand",
+      "Gather",
+      "Gemm",
+      "Greater",
+      "Identity",
+      "LayerNormalization",
+      "MatMul",
+      "Mod",
+      "Mul",
+      "Range",
+      "Reshape",
+      "ScatterND",
+      "Shape",
+      "Slice",
+      "Softmax",
+      "Split",
+      "Squeeze",
+      "Sub",
+      "Transpose",
+      "Unsqueeze",
+      "Where"
+    ],
+    "input": {
+      "name": "image",
+      "type": "float32",
+      "shape": [
+        -1,
+        3,
+        32,
+        128
+      ],
+      "meaning": "RGB, rows top to bottom, byte / 127.5 - 1"
+    },
+    "output": {
+      "name": "logits",
+      "type": "float32",
+      "shape": [
+        -1,
+        3,
+        95
+      ],
+      "meaning": "three positions over the end token (0), the digits 0-9 (1-10), a-z (11-36), A-Z (37-62) and 32 punctuation marks (63-94)"
+    },
+    "same_graph_as": "parseq-hockey-cvprw2024-df48ad7463aa89a5.onnx, node for node; other weights"
+  },
+  "source": {
+    "repository": "https://github.com/baudm/parseq",
+    "revision": "83abcc0522829c49a3a0932a95baf5c3c3f95465",
+    "files_sha256": {
+      "strhub/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "strhub/data/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "strhub/data/utils.py": "e0ac585e5b13bf59f7dcf1cb99e5f961dd645e223d08a6a8da1cbc0929fa7d7b",
+      "strhub/models/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "strhub/models/base.py": "f16afe9498f5146c83aafd739aabde2ecb9920fc3901e7a61ceac2072ea83782",
+      "strhub/models/parseq/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "strhub/models/parseq/modules.py": "df134fb5b98ca7bff1d90112c601fe22ed5720d6a4f529340b3539ab6f969737",
+      "strhub/models/parseq/system.py": "b1c1374a8e672b0929c1eb26ed0eee4da199bacec84602033c018d15357e400c",
+      "strhub/models/utils.py": "81b47ba5f3b12f7d6cef3026c99837c28799742303f1141883822991f960dada"
+    },
+    "paper": "Bautista and Atienza, Scene Text Recognition with Permuted Autoregressive Sequence Models, ECCV 2022, arXiv:2207.06966",
+    "checkpoint": {
+      "name": "parseq-bb5792a6.pt",
+      "url": "https://github.com/baudm/parseq/releases/download/v1.0.0/parseq-bb5792a6.pt",
+      "bytes": 95392675,
+      "sha256": "bb5792a68e367476abca029cbf8699abc805f3d3dc7e57aae45c8ec4f7b7cd00",
+      "release": "v1.0.0 (\"Pretrained Weights\"), published 2022-07-15",
+      "same_file_elsewhere": "https://huggingface.co/baudm/parseq-small, revision a1526c3d63740e460153987f9aaf6b86aa199dc1, pytorch_model.bin"
+    },
+    "model": "PARSeq-S: ViT encoder, 12 layers, 384 wide, 6 heads, patches 4x8 of a 32x128 image; one decoder layer, 12 heads; 23,832,671 parameters; 94 characters"
+  },
+  "export": {
+    "script": "scripts/export_shift_number_reader.py",
+    "command": "python3 scripts/export_shift_number_reader.py --parseq-root PARSEQ --output OUT.onnx    (PARSEQ: git clone https://github.com/baudm/parseq && git -C parseq checkout 83abcc0522829c49a3a0932a95baf5c3c3f95465)",
+    "reproducible": "byte for byte: ten exports in the two environments below gave this file, and the script as it stands in the repository wrote it again in both on 2026-12-29",
+    "made_with": {
+      "python": "3.14.6",
+      "torch": "2.11.0a0+git20b4c1f",
+      "onnx": "1.23.0",
+      "numpy": "2.5.1",
+      "onnxruntime": "1.30.0"
+    },
+    "same_bytes_with": {
+      "python": "3.12.12",
+      "torch": "2.9.0a0+git09b3121",
+      "onnx": "1.23.0",
+      "numpy": "2.4.1",
+      "onnxruntime": "1.30.0"
+    },
+    "decoding": "upstream's PARSeq.forward(images, max_length=2): three positions decoded one after the other, each from the tokens chosen before it, then one refinement pass over the three",
+    "changes": "none to the weights; the encoder's attention is exported in its explicit form and each step's token is selected by index, as for the catalog's reader; torch's version text in the file is fixed to 2.11.0",
+    "packages_not_needed": "timm, pytorch_lightning and nltk are replaced by stand-ins inside the script"
+  },
+  "parity": {
+    "what": "ONNX Runtime 1.30.0, CPU provider, the product's session options, against the same model in PyTorch (upstream code, CPU), on reader inputs cut from one recorded game: the crop rules torso and band of every tracked box at 1,432 instants. Decoded as the scan decodes; a read is a text with confidence at least 0.65.",
+    "stitched_archive": {
+      "inputs": 40188,
+      "strings_equal": 40188,
+      "strings_differ": 0,
+      "reads_at_floor_differ": 0,
+      "confidence_largest_difference": 1.0013580322265625e-05,
+      "kept_logits_largest_difference": 0.00015354156494140625,
+      "any_logit_largest_difference": 0.00028955936431884766
+    },
+    "program_4k_copy": {
+      "inputs": 32412,
+      "strings_equal": 32412,
+      "strings_differ": 0,
+      "reads_at_floor_differ": 0,
+      "confidence_largest_difference": 1.9609928131103516e-05,
+      "kept_logits_largest_difference": 0.00014209747314453125,
+      "any_logit_largest_difference": 0.00021839141845703125
+    },
+    "batch_size": "logits are bit-identical at batches of 1, 8 and 64",
+    "threads": "logits differ in their last bits between 4 and 8 threads; no text differs"
+  },
+  "licences": {
+    "code": {
+      "spdx": "Apache-2.0",
+      "where": "https://github.com/baudm/parseq LICENSE",
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "in_this_repository": "configs/player-models/licenses/parseq-apache-2.0.txt",
+      "notice_sha256": "0b0a09b6a5321a43a7cf06e5194ce51e3855e42297930f7bad9421fcb39a93b5",
+      "notice_in_this_repository": "configs/player-models/licenses/parseq-NOTICE.txt"
+    },
+    "weights": {
+      "spdx": "Apache-2.0",
+      "where": "the author's model card https://huggingface.co/baudm/parseq-small (license: apache-2.0), whose pytorch_model.bin is the checkpoint byte for byte; the GitHub release states no licence of its own, inside a repository under Apache-2.0",
+      "read": "2026-12-29"
+    }
+  },
+  "training_data": {
+    "named_by": "the release notes of v1.0.0: \"Training datasets: COCO, RCTW17, Uber, ArT, LSVT, MLT19, ReCTS, TextOCR, and OpenVINO.\"",
+    "read_on": "2026-12-29",
+    "sets": [
+      {
+        "name": "COCO-Text v2.0",
+        "terms_read": true,
+        "terms": "annotations CC BY 4.0; the pictures are MS COCO 2014: \"Use of the images must abide by the Flickr Terms of Use\"",
+        "where": "https://bgshih.github.io/cocotext/ ; https://cocodataset.org/#termsofuse"
+      },
+      {
+        "name": "Uber-Text",
+        "terms_read": true,
+        "terms": "CC BY-SA 4.0",
+        "where": "https://s3-us-west-2.amazonaws.com/uber-common-public/ubertext/index.html"
+      },
+      {
+        "name": "TextOCR",
+        "terms_read": true,
+        "terms": "CC BY 4.0; pictures from Open Images",
+        "where": "https://textvqa.org/textocr/dataset/"
+      },
+      {
+        "name": "OpenVINO text annotations of Open Images V5",
+        "terms_read": true,
+        "terms": "Apache-2.0 (LICENSE.txt beside the annotations); pictures from Open Images",
+        "where": "https://storage.openvinotoolkit.org/repositories/openvino_training_extensions/datasets/open_images_v5_text/"
+      },
+      {
+        "name": "Open Images (the pictures of the two sets above)",
+        "terms_read": true,
+        "terms": "annotations CC BY 4.0; \"The images are listed as having a CC BY 2.0 license\", without warranty",
+        "where": "https://storage.googleapis.com/openimages/web/factsfigures.html"
+      },
+      {
+        "name": "RCTW17",
+        "terms_read": false,
+        "terms": "the dataset's page states none",
+        "where": "https://rctw.vlrlab.net/dataset"
+      },
+      {
+        "name": "ArT",
+        "terms_read": false,
+        "terms": "the challenge's public pages state none; the download needs an account",
+        "where": "https://rrc.cvc.uab.es/?ch=14"
+      },
+      {
+        "name": "LSVT",
+        "terms_read": false,
+        "terms": "page not reachable when this was written",
+        "where": "https://rrc.cvc.uab.es/?ch=16"
+      },
+      {
+        "name": "MLT19",
+        "terms_read": false,
+        "terms": "the challenge's public pages state none; the download needs an account",
+        "where": "https://rrc.cvc.uab.es/?ch=15"
+      },
+      {
+        "name": "ReCTS",
+        "terms_read": false,
+        "terms": "the challenge's public pages state none; the download needs an account",
+        "where": "https://rrc.cvc.uab.es/?ch=12"
+      }
+    ],
+    "not_read": "the terms of RCTW17, ArT, LSVT, MLT19 and ReCTS"
+  }
+}
