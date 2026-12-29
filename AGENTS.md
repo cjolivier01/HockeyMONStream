@@ -52,19 +52,26 @@ the existing detector/tracker plugins. See `docs/telemetry-reuse.md`.
   two of them. Keep any walk of the workspace out of a single call: on NFS a
   pass that ran to its end, reading the lease at every entry, held three
   quarters of a run and no command was looked for meanwhile.
-  The pass asks for everything a stat holds: on NFS that also writes out, once
-  a pass, what a task appended to a file without synchronizing it. A log that
-  another computer follows while its writer runs does not rely on that: the
-  worker opens a task's log with `O_DSYNC`, and the finalizer synchronizes the
-  job log it opens while the job runs, at a look every twentieth of a second
-  when the log has grown (`publication::execute`; the web's supervisor reads a
-  managed run's acknowledgments from it against deadlines of 3 and 8 seconds).
-  The finalizer does not open that log with `O_DSYNC`: a pipeline prints from
-  its main thread, and every line would wait for the file server there. Nor
-  does it synchronize a log that has not grown: on a local disk each
-  synchronization flushes the device's cache. The full question stays, as the
-  one thing that writes out any other such file; do not open the files a pass
-  counts.
+  The pass asks an entry for its type and size alone (`statx` with
+  `STATX_TYPE | STATX_SIZE`), not for a file's times: asked for those, an
+  NFS client first writes out what a task wrote to the file and waits for all
+  of it, so about a file that a task writes faster than the file server takes
+  it the answer comes when the task has stopped. One such answer about a
+  10 GiB file took over three minutes, no command is looked for meanwhile,
+  and the web's supervisor gives a command 30 seconds
+  (`docs/runtime-worker.md`). So a pass writes nothing out, and nothing may
+  rely on one to put a file on the file server. A log that another computer
+  follows while its writer runs is synchronized by
+  whoever opens it: the worker opens a task's log with `O_DSYNC`, and the
+  finalizer synchronizes the job log it opens while the job runs, at a look
+  every twentieth of a second when the log has grown (`publication::execute`;
+  the web's supervisor reads a managed run's acknowledgments from it against
+  deadlines of 3 and 8 seconds). The finalizer does not open that log with
+  `O_DSYNC`: a pipeline prints from its main thread, and every line would wait
+  for the file server there. Nor does it synchronize a log that has not grown:
+  on a local disk each synchronization flushes the device's cache. A file that
+  another computer is to read while its writer still has it open gets its own
+  synchronization where it is opened; do not open the files a pass counts.
 
 - `common/RuntimeConsole` frames native `HSTREAM_` stdout records against
   fragmented SDK stderr diagnostics, and `WriteRuntimeRecord` frames a record
