@@ -643,11 +643,19 @@ int main(int argc, char** argv) {
     const auto launch = amd::ResolveProgramLaunch(Launch("game", options));
     return launch.ok() ? amd::ProgramLaunchNotPlayed(*launch) : std::optional<std::string>(launch.status().ToString());
   };
+  // A replay of a recording is played from unit 31a on, and a camera planned over replayed tracks with it:
+  // amd_recording_launch_test holds what is refused of either (RecordingLaunch.h).
   for (const char* mode : {"tracks", "detections"}) {
     const auto said = said_of({std::string("telemetry.reuse.mode=") + mode});
+    Expect(!said, std::string("a launch that replays a recording's ") + mode + " is played: " + Said(said));
+  }
+  {
+    const auto said = said_of({"telemetry.reuse.mode=tracks", "rink.camera.look_ahead.enabled=true"});
+    Expect(!said, "a camera planned over replayed tracks is played: " + Said(said));
+    const auto alone = said_of({"rink.camera.look_ahead.enabled=true"});
     Expect(
-        said == std::string("replaying a recording's detections or tracks"),
-        std::string("a launch that replays a recording's ") + mode + " is named: " + Said(said));
+        Said(alone).rfind("a camera planned over a recording: rink.camera.look_ahead.enabled plans", 0) == 0,
+        "a camera planned over nothing is refused before the launcher's admission is asked: " + Said(alone));
   }
   {
     const auto said = said_of({"pipeline.player-analytics.pose.enable=1"});

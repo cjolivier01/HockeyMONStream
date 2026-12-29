@@ -20,6 +20,9 @@
 //   1. OneDevice                 every section the graph has names the launch's device
 //   2. NoOtherModel              no section but the detector's runs a model: one that does is refused by
 //                                its name
+//      DropSwitchedOffRecording  where the launch records nothing by the AMD launcher's rule (a desktop's
+//                                that switched its recording off): the telemetry directory is taken out
+//                                of the play tracker's section (RecordingLaunch.h)
 //   3. FitProgramSize            where the cropper is on: Program's size as AMD renders it is written into
 //                                the cropper's section (ProgramSize.h)
 //      GiveStitcherTheLaunchers  where the stitcher is on: its output buffers as the AMD launcher has them,

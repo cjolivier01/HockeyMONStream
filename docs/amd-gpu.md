@@ -1670,9 +1670,9 @@ built, through the launch's model cache, and keeps it for its bin.
 The start-up lets such a launch on only where the AMD launcher would play it
 without calibrating first, and decides that before the game is claimed, from a
 reading of the launch that writes nothing. Every other Program launch is
-refused by what it asks for: a game the launcher would calibrate first, a
-replay of a recording's detections or tracks, what the launcher's admission
-refuses, a scoreboard whose corners nobody has chosen, a scoreboard in use
+refused by what it asks for: a game the launcher would calibrate first, what
+the launcher's admission refuses, a scoreboard whose corners nobody has
+chosen, a scoreboard in use
 (the board's own camera, a reading layout, saved corners at which the board
 is drawn), a size that the launcher's layers and the resolved settings give
 two ways, a setting of the calibration named on the line (as for the
@@ -1807,6 +1807,88 @@ the players there too.
 launcher on its shared graph; both are manual and need a saved game as the
 lifecycle tests do. Each case holds a program to its own answer where the two
 differ (`ANSWERS` in `AmdPauseCommandCases.py`).
+
+#### A recording in the one application
+
+From [unit 31a](gpu-backend-one-application-plan.md#unit-31a-recordings)
+`hstream-cli-one` replays a recording, plans its camera over one, and is run
+by the finalizer for the telemetry alone or to play a recorded game again
+into its archives.
+
+```sh
+hstream-cli-one -g GAME --enable-sources=URI-MULTIPLE --enable-sinks=FAKE \
+  --start-time=60 -t=1 --require-telemetry-replay \
+  --options=telemetry.reuse.mode=tracks \
+  --options=telemetry.reuse.database=GAME_telemetry-1.db \
+  --options=telemetry.reuse.run_id=RUN
+```
+
+The replay is the NVIDIA application's own code: it opens the recording once
+it has claimed the game, switches its detector off and puts the shared
+`hmtelemetryreplay` element in the detector's place, or in the tracker's for
+a replay of tracks, and says `HSTREAM_TELEMETRY_REPLAY mode=tracks run=RUN`.
+Under a replay of detections the tracker is the launcher's `hmtracker` on
+the component the recording's detector had, after the launcher's own check
+that the recording's detector did not pass more frames by than the tracker
+keeps a lost track. No detector is compiled or loaded. What a replay records
+is the recording's own for the part it plays, to the bit, and both programs'
+replays of one recording are the same to the bit on both Radeons: no
+compiled detector stands between them there.
+
+With `--options=rink.camera.look_ahead.enabled=true` on such a line that
+replays tracks, the application plans the camera over the recording and says
+`HSTREAM_LOOK_AHEAD_CAMERA status=planned run=RUN ms=N`
+([the look-ahead camera on AMD](#the-look-ahead-camera-on-amd)).
+
+Under `hstream-finalize` a line into the sink that discards is a run for the
+telemetry alone (`--telemetry-only`), which publishes the play tracker's
+database and nothing else, and a line into archives may replay a recording:
+the archive, its sidecar and the run's own database are published under the
+game's next number, and under `--lookahead-N` where the camera was planned
+([output labels](output-labels.md)). With the launcher given the
+application's bitrate by its own key, the two programs' published 4K copies
+of one replay are equal by `amd_sides/ArchivePairs.py`.
+
+What the start-up refuses of such a line, before the game is claimed: a
+replay the line requires and no setting selects, and a selection that does
+not read, in the launcher's words; a planned camera without a replay of
+tracks or beside rink framing, in the shared resolver's words; a line whose
+sinks are not its manifest's kind, in the publication's words; a telemetry
+directory set to null; and a structural file (`-c FILE`) other than the
+bundled one.
+
+What differs from the launcher, and is kept:
+
+- The launcher refuses the planned camera's key; the application plans.
+- A desktop's launch that switches its recording off
+  (`hstream_ui.job.capture_telemetry=false` on the launch, with no manifest)
+  records nothing in either program, whatever directory is named, the game's
+  saved one or the line's own. The launcher plays it with its default runner;
+  the application has one graph, takes the directory out of the play
+  tracker's settings and says so in one line.
+- A termination while a run records (SIGTERM): the launcher cancels, with
+  status 143, its claim released, nothing under an archive's name and its
+  database marked failed. The application has no handler for the signal in a
+  playing stage, as on NVIDIA: the process dies by it, its claim stays in the
+  game, the archive's file stays as far as it was written, and the database
+  is left incomplete and holds no sample, where the launcher's holds the
+  samples it had.
+- The configuration a recording stores with its run is each program's own:
+  the launcher's has the time of its first sample, the three configuration
+  files the launch read and a layer of defaults; the application's is the
+  configurator's, with the documents it read. Both store the camera files a
+  replay finds its recording by.
+- A managed run's manifest: the launcher takes the manifest's lock once it
+  has claimed the game; the application reads the manifest before it claims
+  and takes the lock where it registers an output.
+
+`amd_rest_one_test` plays the cases on a Radeon against `hstream-cli-one`
+with the launcher beside it, and `amd_rest_lifecycle_test` against the
+launcher on its shared graph; `amd_managed_telemetry_one_test` is the managed
+telemetry test with `hstream-cli-one`. All three are manual and need a saved
+game as the lifecycle tests do. Each case holds a program to its own answer
+where the two differ (`ANSWERS` in `AmdRestCases.py` and in
+`AmdManagedTelemetryTest.py`).
 
 ## Hardware evidence
 
@@ -4169,8 +4251,10 @@ planned-camera metadata, `gst-telemetry-replay`, which attaches a frame's
 planned box in the shared graph too, and the shared play tracker, which shows
 it. What is missing is the call that makes the plan when a run opens its
 recording. That call is the NVIDIA application's, so its AMD half is the one
-application's: unit 31 of `docs/gpu-backend-one-application-plan.md`, with its
-row at the cutover's gate. A refusal is better than the follower here: a run
+application's: from unit 31a of `docs/gpu-backend-one-application-plan.md`
+`hstream-cli-one` plans on AMD, over a replay of tracks, also under the
+finalizer; the launcher, which ships until the cutover, still refuses the
+key. A refusal is better than the follower here: a run
 asked for the planned camera must not publish another one. A ROCm desktop
 shows the checkbox. A launch that plans, with historical tracks selected and
 the box checked, ends with that refusal; with another source the box's state

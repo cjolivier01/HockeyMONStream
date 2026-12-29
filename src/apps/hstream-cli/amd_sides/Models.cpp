@@ -18,7 +18,9 @@
 #include "hstream/src/libs/program/AmdProgramSettings.h"
 #include "src/apps/hstream-cli/amd_sides/ModelSteps.h"
 #include "src/apps/hstream-cli/amd_sides/PanoramaCopy.h"
+#include "src/apps/hstream-cli/amd_sides/RecordingLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/Refusal.h"
+#include "src/apps/hstream-cli/amd_sides/ReplayTracker.h"
 #include "src/apps/hstream-cli/amd_sides/ResolvedDocument.h"
 #include "src/apps/hstream-cli/deepstream_app.h"
 
@@ -232,6 +234,10 @@ absl::Status PrepareModels(
     return one;
   if (const absl::Status none = amd::models::NoOtherModel(pipeline, preparation.recorded_tracks); !none.ok())
     return none;
+  // A launch the AMD launcher records nothing of, a desktop's that switched its recording off, records
+  // nothing here either: the telemetry directory is taken out of the play tracker's section, and the launch
+  // says so once (RecordingLaunch.h).
+  amd::DropSwitchedOffRecording(pipeline);
   // Program's size is the cropper's: a launch whose cropper is off renders no Program, and its section is
   // left as the configurator wrote it.
   if (pipeline.IsMap()) {
@@ -286,6 +292,10 @@ absl::Status CheckDetectorDevice(const _AppCtx& app, std::set<unsigned>&) {
   // detector always prepares its own input, on the one device the launch runs on, which model
   // preparation held every section to: there is nothing to check, and no device is marked as checked.
   //
+  // The tracks a recording's replay puts on a picture are counted for the run's last record from here on
+  // (ReplayTracker.h): a replay of tracks has no tracker's bin to count them. Once a bin, however often
+  // this is asked of it.
+  amd::CountReplayedTracks(app.telemetry_replay.get(), app.pipeline.dsplaytracker_bin.bin);
   // The application asks this of a stage's context once the stage's bins stand and before a picture
   // flows, and of AMD's sides it is the one asked then. Where the stitcher's bin makes Program a copy of
   // a ten-bit panorama, the copy's converter is given here what the shared builder does not give it

@@ -27,6 +27,7 @@
 #include "src/apps/hstream-cli/amd_sides/PreparedDetector.h"
 #include "src/apps/hstream-cli/amd_sides/ProgramBins.h"
 #include "src/apps/hstream-cli/amd_sides/Refusal.h"
+#include "src/apps/hstream-cli/amd_sides/ReplayTracker.h"
 #include "src/apps/hstream-cli/amd_sides/ResolvedDocument.h"
 #include "src/apps/hstream-cli/deepstream_app.h"
 
@@ -149,10 +150,10 @@ gboolean create_tracking_bin(NvDsTrackerConfig* config, NvDsTrackerBin* bin) {
   const auto launch = LaunchOf(bin, kWhat);
   if (!launch.ok())
     return amd::Built(kFunction, kWhat, launch.status());
-  // A launch that replays a recording's detections tracks them with another component and a seeded
-  // tracker: no such launch is played yet.
-  if (launch->context->telemetry_replay)
-    return amd::Built(kFunction, kWhat, amd::Unsupported(kFunction, "tracking a recording's replayed detections"));
+  // A launch that replays a recording's detections tracks them: the component is the recording's detector's,
+  // and its interval is held to the tracker's lost-frame budget (ReplayTracker.h).
+  if (const auto& replay = launch->context->telemetry_replay)
+    return amd::Built(kFunction, kWhat, amd::BuildReplayTrackerBin(config, launch->settings.tracker, *replay, bin));
   if (!launch->context->config.primary_gie_config.enable)
     return amd::Built(kFunction, kWhat, amd::Unsupported(kFunction, "tracking without the detector"));
   const auto component = DetectorsComponent(launch->context->config.primary_gie_config);
