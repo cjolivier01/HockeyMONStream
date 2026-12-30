@@ -1589,6 +1589,15 @@ What a review cannot find is a shift that is wrong and sure: a confident
 wrong name. The checks of `list` find some of those (six skaters at once, a
 roster number without a shift).
 
+The rule was held to hand-recorded shifts on one game, with a detector's list
+imported: a shift counts as right where the record has the player on the ice
+for more than half of the shift's seconds of play. Of the list's 340 shifts,
+76 were for review, 22%, and 32 of its 47 wrong shifts were among them. Of the
+twenty that `--review 20` showed first, ten were wrong, six right, and four
+held no play; twenty drawn at random held three wrong ones. Of its 411
+candidates 92 were right, 193 wrong, and 126 held no play; of the twenty shown
+first, eight were right, against four or five in twenty drawn at random.
+
 ## Building it
 
 The tool needs neither a GPU nor Qt. It builds for both GPU backends and on
