@@ -1944,18 +1944,28 @@ archive is the players' one, and with the moving boxes' switch the plain
 one, as in the launcher: the play tracker's own drawing is shown by a
 preview's Play layer alone.
 
+A preview that stands alone or beside archives plays what a line without it
+plays of a recording
+([unit 31e](gpu-backend-one-application-plan.md#unit-31e-managed-runs-and-recordings-under-a-preview)):
+a recording the launch makes, a replay of a recording's tracks or of its
+detections, a camera planned over the replayed tracks, a managed run for the
+telemetry alone or into archives, and a recorded game played again under the
+finalizer. A desktop's launch whose own layer switches its recording off
+records nothing there either. A seek sent into such a run is carried out by
+neither program: each refuses it in its own words. Such a preview also plays
+the rink map on the archives, a camera framed by the rink map, a detector
+that passes frames by and an archive at the launcher's bitrate key
+([below](#the-rink-map-rink-framing-an-interval-and-the-launchers-bitrate-in-the-one-application)).
+
 Refused by name at the start-up, before the game is claimed: a stitched
 playback with the render sink (`--stitching-calibration-only`), which the
 launcher plays and
 [unit 29b](gpu-backend-one-application-plan.md#unit-29b-stitched-playback-under-a-window)
-opens; beside a preview, a recording's replay and a camera planned over it,
-a managed run (for the telemetry alone or into archives) and a recording the
-launch makes itself, each of which the launcher plays and
-[unit 31e](gpu-backend-one-application-plan.md#unit-31e-managed-runs-and-recordings-under-a-preview)
-opens, as it opens a camera framed by the rink map, a detector that passes
-frames by, the rink map on an archive and an archive at the launcher's
-bitrate key beside a preview
-([below](#the-rink-map-rink-framing-an-interval-and-the-launchers-bitrate-in-the-one-application));
+opens; beside a preview and the sink that discards (`RENDER,FAKE`), a
+recording's replay, a managed run, a telemetry directory the launch names, a
+camera framed by the rink map and a detector that passes frames by, each of
+which the launcher plays and the desktop does not send
+([unit 31e](gpu-backend-one-application-plan.md#unit-31e-managed-runs-and-recordings-under-a-preview));
 an `HSTREAM_AMD_PREVIEW_OFFSCREEN` that is neither 0 nor 1, a GL
 platform that is not EGL and, for a window the launch names, a window system
 that is not X11, each in the launcher's words. Refused as a launch: `--show`,
@@ -2189,16 +2199,17 @@ are made, in the launcher's sentence. An archive whose bitrate the key does
 not decide keeps the application's own rule: its sink's bitrate, or the
 cameras' bits a pixel, held at the encoder's highest.
 
-On a line with the render sink each of the four is refused by its name,
-before the game is claimed, until
-[unit 31e](gpu-backend-one-application-plan.md#unit-31e-managed-runs-and-recordings-under-a-preview):
-`a preview beside a camera framed by the rink map`, `a preview beside a
-detector that passes frames by`, `a preview beside the rink map on an
-archive` and `a preview beside an archive at the launcher's bitrate key`,
-each with its key and `with the render sink` in parentheses. A preview that
-has no archive to draw the map on, alone or beside the sink that discards,
-is opened with `output.rink-map` on, and so is a line whose key decides no
-archive's bitrate.
+On a line with the render sink each of the four is played as without it
+where the preview stands alone or beside archives
+([unit 31e](gpu-backend-one-application-plan.md#unit-31e-managed-runs-and-recordings-under-a-preview)).
+Beside a preview and the sink that discards a framed camera and an interval
+are refused by name, before the game is claimed: `a preview and the sink
+that discards beside a camera framed by the rink map` and `a preview and the
+sink that discards beside a detector that passes frames by`, each with its
+key and `with RENDER and FAKE` in parentheses; the rink map and the key need
+an archive, which that line has not. A launch that draws the game's rink map
+on its archives and on its preview (the desktop's Rink checkbox) loads the
+map once: the preview's side takes the map the sinks' side loaded.
 
 The cases for these are seven more of `AmdRestCases.py`, played where a
 start gives it `--settings` and names none (`rink_map`,
@@ -2210,6 +2221,16 @@ Radeon against `hstream-cli-one` with the launcher beside it, and
 (both manual). Under one compiled detector and one bitrate the two programs'
 archives with the map, of a framed run and with an interval are equal by
 `amd_sides/ArchivePairs.py`, and their recordings are the same to the bit.
+
+The cases for the four beside a preview are ten of `AmdRestPreviewCases.py`,
+played where a start gives it `--settings` and names none: the seven above
+with a preview on every line, a launch with the map on its archive and on its
+preview whose loads of the map are counted, a preview alone beside a
+recording, and the two lines beside the sink that discards.
+`amd_rest_preview_settings_one_test` plays them on a Radeon against
+`hstream-cli-one` with the launcher beside it and
+`amd_rest_preview_settings_lifecycle_test` against the launcher (both manual);
+`amd_rest_preview_settings_case_test` holds them to a stand-in.
 
 ## Hardware evidence
 
