@@ -664,8 +664,8 @@ def key_pause_at_end_case(context, name):
     readings of the bin's lines this one shares): a first launch asks the recording's end, and the launch
     starts `tail` seconds before it with no bound, since only a run that plays to the recording's own end
     reads its keys until its pipeline's end has come. The sink that discards ends when the stream's end
-    reaches it, and the preview's channel when its output has drawn to its end, 21 to 44 ms later on the two
-    Radeons; a key is taken up to 40 ms after it is sent.
+    reaches it, and the preview's channel only when its output has drawn to its end, which is later; a key
+    is taken up to 40 ms after it is sent, between the two ends or behind both.
 
     The application is given the key `p` when its sinks' bin is first given a branch's end, which GStreamer's
     own log of the bin says, and `r` after `key_quiet`: the bin forgets the end it was given and is given it

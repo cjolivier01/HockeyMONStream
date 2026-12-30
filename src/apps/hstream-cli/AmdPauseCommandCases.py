@@ -625,14 +625,14 @@ def key_pause_at_end_case(context, name):
     recording's end, its last record and every archive whole.
 
     Two lines. The stitched archive alone has the sink that drops Program's pictures beside the archive in
-    its bin: that sink ends at once and the archive when its file is whole, 31 to 232 ms later on the two
-    Radeons. A launch whose keys came too late for the bin to forget an end between the two is played again,
-    `tries` times in all, and one of them has to have them there. Program into its four archives has no such
-    sink: the four files are whole within 3 to 15 ms of each other on the Radeon 780M and within less than 1
-    to 67 ms on the Radeon RX 9060 XT, so the keys fall between two of their ends in some launches and not
-    in others. That line is played three times at most, each launch held to its end by the stream's end, its
-    four whole archives and no key refused, and the case says whether the keys fell between two ends: it does
-    not ask that they did.
+    its bin: that sink ends when the stream's end reaches it, and the archive only when its file is whole,
+    which its output finishes behind the stream's end, so a key can be taken between the two ends. A launch
+    whose keys came too late for the bin to forget an end between the two is played again, `tries` times in
+    all, and one of them has to have them there. Program into its four archives has no such sink: the four
+    files are finished alike, and all four can be whole before a key that was sent at the first is taken, so
+    the keys fall between two of their ends in some launches and not in others. That line is played three
+    times at most, each launch held to its end by the stream's end, its four whole archives and no key
+    refused, and the case says whether the keys fell between two ends: it does not ask that they did.
 
     The launcher has no such keys: it is given them at its last pair, says of each one it still reads that it
     has no such command, and ends as it does without them.

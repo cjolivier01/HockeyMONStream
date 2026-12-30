@@ -530,8 +530,8 @@ def key_pause_at_end_case(context, name):
     monitor, as a desktop's child, says the recording's length and is told to end; the launch then starts
     `tail` seconds before the recording's end with no bound, since only a run that plays to the recording's
     own end reads its keys until its pipeline's end has come. The sink that discards ends when the stream's
-    end reaches it, and the monitor's channel when its output has drawn to its end, 27 to 42 ms later on the
-    Radeon RX 9060 XT; a key is taken up to 40 ms after it is sent.
+    end reaches it, and the monitor's channel only when its output has drawn to its end, which is later; a
+    key is taken up to 40 ms after it is sent, between the two ends or behind both.
 
     The application is given the key `p` when its sinks' bin is first given a branch's end, which GStreamer's
     own log of the bin says, and `r` after `key_quiet`: the bin forgets the end it was given and is given it
