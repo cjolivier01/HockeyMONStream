@@ -876,6 +876,25 @@ void TheTwoGroups() {
         "The first side is the one low in the direction's largest part: " + SuggestedSideText(sides.sides[0]) + " | " +
             SuggestedSideText(sides.sides[1]));
   }
+  // A sighting whose looks are divided between the two sides belongs to neither: a body that is dark at one
+  // of a minute's two instants and light at the other is suggested for no side.
+  {
+    const std::vector<Body> some = {
+        {11, 0.0F, 0.50F},
+        {12, 0.0F, 0.50F},
+        {21, 1.0F, 0.52F},
+        {22, 1.0F, 0.52F},
+        {23, 1.0F, 0.52F},
+        {24, 1.0F, 0.52F},
+        {44, 0.5F, 0.51F, 0.5F}};
+    const SolverEvidence divided = Take(MakeSolverEvidence(BodiesEvidence(some)), "a body of both colours");
+    const SolverSuggestion sides = Take(SuggestRoster(divided, baseline.front, baseline.suggest), "a divided sighting");
+    Expect(
+        sides.found && SuggestedSideText(sides.sides[0]) == "11,12" &&
+            SuggestedSideText(sides.sides[1]) == "21,22,23,24",
+        "A sighting of both colours is on no side: " + SuggestedSideText(sides.sides[0]) + " | " +
+            SuggestedSideText(sides.sides[1]));
+  }
   // The first colour number is the same for everybody: the direction is found all the same, from the
   // numbers that vary.
   {

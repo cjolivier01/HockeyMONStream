@@ -264,7 +264,8 @@ std::string SideLine(const shifts::ShiftList& list, const char* side, const shif
   return line + "\n";
 }
 
-void Progress(int done, int total) {
+// A step of the solve as the tool's progress line.
+void SaySolveStep(int done, int total) {
   std::cout << "HSTREAM_SHIFTS stage=solve done=" + std::to_string(done) + " total=" + std::to_string(total) + "\n"
             << std::flush;
 }
@@ -368,7 +369,7 @@ int Solve(const std::vector<std::string>& words) {
   const auto solving = std::chrono::steady_clock::now();
   // A line before each of the solver's four steps and one when the last is through.
   const auto solved = shifts::SolveToList(
-      read->evidence, roster->roster, settings->solver, settings->model, request, StopRequested, Progress);
+      read->evidence, roster->roster, settings->solver, settings->model, request, StopRequested, SaySolveStep);
   if (!solved.ok())
     return Fail("solve", solved.status());
   const shifts::ShiftList& list = solved->list;
