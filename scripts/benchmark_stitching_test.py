@@ -2142,6 +2142,16 @@ class SharedGraphTest(unittest.TestCase):
                              ("decode", 100.0, [100.0, 102.0], None))
             self.assertEqual(baseline["command"], [str(cli), "--benchmark-decode", "game", "--seconds=2"])
             self.assertEqual([sample["fps"] for sample in baseline["samples"]], [[100.0, 0.0], [100.0, 102.0]])
+            # What the benchmark printed is kept: its log, and each line with the moment it came.
+            printed = (output / "decode-r1/stdout.log").read_text().splitlines()
+            self.assertEqual((printed[0], printed[-1]), ("Camera left: 1 chapter(s), starting at left.mp4",
+                                                         "Simultaneous decode: 100.00 FPS (slowest camera: left)"))
+            events = [json.loads(line) for line in (output / "decode-r1/events.jsonl").read_text().splitlines()]
+            self.assertEqual([event["line"] for event in events], printed)
+            self.assertTrue(all(set(event) == {"elapsed", "line"} for event in events))
+            moments = [event["elapsed"] for event in events]
+            self.assertEqual(moments, sorted(moments))
+            self.assertTrue(0 <= moments[0] and moments[-1] <= baseline["wall_seconds"])
             # A stitching case is read by the application's own FPS column.
             self.assertEqual((summary["summary"]["alpha"]["fps"], summary["summary"]["alpha-blend-n"]["fps"]), (62, 62))
             self.assertEqual(summary["runs"][1]["fps_per_pair"], 62.0)
@@ -2291,6 +2301,58 @@ class SharedGraphTest(unittest.TestCase):
             self.assertEqual((saved["valid"], saved["error"]), (False, str(error)))
             self.assertGreater(saved["wall_seconds"], 1)
             self.assertEqual(len((root / "launches.log").read_text().splitlines()), 2)
+
+    def test_a_cancelled_decode_baseline_ends_the_benchmark(self):
+        # A cancellation that comes while the benchmark decodes ends its whole session and the suite.
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            environment, argv, _ = self.shared_suite(root)
+            environment["FIXTURE_DECODE"] = "never ends"
+            environment["FIXTURE_PID"] = str(root / "pid")
+            asked = bench.check_cancelled
+
+            def cancelled_once_it_runs():
+                if (root / "pid").exists():
+                    raise bench.Cancelled(signal.SIGTERM)
+                asked()
+
+            with mock.patch.object(bench, "check_cancelled", cancelled_once_it_runs), \
+                 self.assertRaises(bench.Cancelled):
+                self.run_shared_suite(environment, argv + ["--shared-graph", "--seconds=2", "--repetitions=1",
+                                                           "--timeout=5"])
+            with self.assertRaises(ProcessLookupError):
+                os.kill(int((root / "pid").read_text()), 0)
+            self.cancelled_at_the_baseline(root)
+
+    def test_a_cancellation_as_the_decode_baseline_ends_is_not_lost(self):
+        # The signal comes when the benchmark has printed its last line: its run is not counted as a good one.
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            environment, argv, _ = self.shared_suite(root)
+            log = root / "output/decode-r1/stdout.log"
+
+            class Late(bench.Telemetry):
+                """The card's counters, with the signal arriving at the look that follows the last line."""
+
+                def amd_sample(self, now):
+                    if log.exists() and "Simultaneous decode" in log.read_text():
+                        bench.CANCEL_SIGNAL = signal.SIGTERM
+                    super().amd_sample(now)
+
+            with mock.patch.object(bench, "CANCEL_SIGNAL", None), mock.patch.object(bench, "Telemetry", Late), \
+                 self.assertRaises(bench.Cancelled):
+                self.run_shared_suite(environment, argv + ["--shared-graph", "--seconds=2", "--repetitions=1",
+                                                           "--timeout=5"])
+            self.assertIn("Simultaneous decode: 100.00 FPS", log.read_text())
+            self.cancelled_at_the_baseline(root)
+
+    def cancelled_at_the_baseline(self, root):
+        saved = json.loads((root / "output/decode-r1/result.json").read_text())
+        self.assertEqual((saved["valid"], saved["error"]), (False, "Benchmark cancelled by SIGTERM"))
+        self.assertLess(saved["wall_seconds"], 4)
+        # The suite stops there: the backend's question and the benchmark, and no stitching case.
+        self.assertEqual(len((root / "launches.log").read_text().splitlines()), 2)
+        self.assertEqual(json.loads((root / "output/metadata.json").read_text())["status"], "failed")
 
     def test_the_baselines_counters_are_those_of_the_span_the_benchmark_counted(self):
         made = []
