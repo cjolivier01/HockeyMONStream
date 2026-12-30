@@ -410,16 +410,20 @@ def solve_by_files(made):
             FAILED, "", f"hstream-shifts solve: {locked}: Permission denied\n"), result
     # An evidence file that changes while a solve reads it, as a scan that publishes it anew changes it: the
     # list would name one file's hash and hold another's shifts, so the solve ends and says to solve again.
-    # First a file whose time of change moves on all the while, then one that is replaced all the while by a
-    # copy of itself with its own times, which is another file of the same size and time.
+    # First a file whose time of change moves on all the while, by a part of a second and then by whole
+    # seconds, then one that is replaced all the while by a copy of itself with its own times, which is
+    # another file of the same size and time.
     moving = made.root / "moving.evidence"
     changed = f"hstream-shifts solve: {moving} changed while it was read: a scan published it anew. Solve again\n"
 
-    def touched(stop):
+    def touched(stop, step=1000):
         when = 10 ** 18
         while not stop.is_set():
-            when += 1000
+            when += step
             os.utime(moving, ns=(when, when))
+
+    def touched_by_seconds(stop):
+        touched(stop, 10 ** 9)
 
     def replaced(stop):
         copy = made.root / "moving.copy"
@@ -427,7 +431,7 @@ def solve_by_files(made):
             shutil.copy2(moving, copy)
             os.replace(copy, moving)
 
-    for changing in (touched, replaced):
+    for changing in (touched, touched_by_seconds, replaced):
         shutil.copyfile(made.evidence, moving)
         stop = base.threading.Event()
         changer = base.threading.Thread(target=changing, args=(stop,))
