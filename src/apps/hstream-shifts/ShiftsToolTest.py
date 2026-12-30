@@ -330,6 +330,7 @@ def main(tool, maker, baseline, schema):
         through_videos(games, maker)
         review_files(games, maker)
         own_team(games, maker)
+        video_states(games, maker)
         list_checks(games)
 
 
@@ -4230,6 +4231,83 @@ def own_team(games, maker):
     result = games.run("list", game)
     assert result.returncode == FAILED and result.stdout == "" and result.stderr.startswith(
         f"hstream-shifts list: {roster}: is not JSON: byte "), result
+
+
+def video_states(games, maker):
+    """A video is current where `video` would write it again as it is: `list` and `correct` ask the cut's own plan."""
+    game = video_game(games, maker, "side,number,start,end\nhome,17,10,25\nhome,17,56,58\nhome,4,30,40\n")
+    shifts = game / "shifts"
+    first = shifts / video_name(17)
+    assert games.run("video", game, "--player", "home:17", "--player", "home:4").returncode == DONE
+
+    def state(player="17"):
+        result = games.run("list", game)
+        assert result.returncode == DONE, result
+        line = next(line for line in result.stdout.splitlines() if line.startswith(f"  {player} "))
+        return line.rsplit(", ", 1)[1], result.stderr
+
+    def correct(*arguments):
+        result = games.run("correct", game, *arguments)
+        return result.returncode, result.stdout, result.stderr
+
+    assert state() == ("video current", "") and state("4") == ("video current", ""), state()
+    listed, corrected = "hstream-shifts list:" + TRUST, "hstream-shifts correct:" + TRUST
+    # A stay that grows past the archive's last picture is the same cut: the video stays current, `correct`
+    # names no video, and `video` writes nothing.
+    assert correct("--player", "home:17", "--on", "00:05:58-00:06:30", "--clock", "game") == (
+        DONE,
+        "home:17 on the ice from 00:05:58.000 to 00:06:30.000 of the game, 32.000 s\n"
+        "home:17: 2 shifts, on ice 00:00:49.000\n", ""), correct("--undo")
+    assert state() == ("video current", listed), state()
+    result = games.run("video", game, "--player", "home:17")
+    assert result.returncode == DONE and f"home:17: current: {first}\n" in result.stdout, result
+    assert games.run("list", game, "--player", "home:17").stdout.endswith(f"{first.name}: current\n")
+    # He left earlier, at a time between two pictures: the video is out of date, and the one cut then, which
+    # ends with the picture that is on the screen when he leaves, is current as soon as it is cut.
+    code, out, errors = correct("--player", "home:17", "--off", "00:05:20.010-00:05:25", "--clock", "game")
+    assert (code, errors) == (DONE, corrected) and out.endswith(f"out of date: {first.name}\n"), (code, out, errors)
+    assert state() == ("video out of date", listed), state()
+    second = shifts / video_name(17, 2)
+    result = games.run("video", game, "--player", "home:17")
+    assert result.returncode == DONE and f"home:17: wrote {second}: " in result.stdout, result
+    # The picture that begins at 00:05:20.000 is the last one before he leaves at 00:05:20.010, and it is on the
+    # screen until 00:05:20.033.
+    ranges = sidecar_of(second)["ranges"]
+    assert ranges[0]["end_ms"] == 320033, ranges
+    assert state() == ("video current", listed), state()
+    result = games.run("list", game, "--player", "home:17")
+    assert result.stdout.splitlines()[-2:] == [f"{first.name}: out of date", f"{second.name}: current"], result
+    # Taken back, the first video is the cut of now again and the second is not; `list` speaks of the newest.
+    code, out, errors = correct("--undo")
+    assert (code, errors) == (DONE, corrected), (code, out, errors)
+    assert out.splitlines()[-2:] == [f"current again: {first.name}", f"out of date: {second.name}"], out
+    assert state() == ("video out of date", listed), state()
+    # The other player's video was never spoken of.
+    assert state("4") == ("video current", listed), state("4")
+
+    # Without the archive a cut cannot be planned: the videos are not checked, and that is said once.
+    archive = game / ARCHIVE
+    archive.rename(game / "elsewhere.mp4")
+    why = (f"hstream-shifts {{}}: whether the videos cut from {ARCHIVE} are current is not checked: {ARCHIVE} is "
+           "not in the game directory\n")
+    word, errors = state()
+    assert (word, errors) == ("video not checked", listed + why.format("list")), (word, errors)
+    assert state("4")[0] == "video not checked", state("4")
+    result = games.run("list", game, "--player", "home:17")
+    assert result.returncode == DONE and result.stdout.splitlines()[-2:] == [
+        f"{first.name}: not checked", f"{second.name}: not checked"], result
+    assert result.stderr == listed + why.format("list"), result.stderr
+    code, out, errors = correct("--redo")
+    assert code == DONE and "out of date" not in out and "current again" not in out, (code, out)
+    assert errors == corrected + why.format("correct"), errors
+    (game / "elsewhere.mp4").rename(archive)
+    assert state() == ("video current", listed), state()
+    # A game without a video asks nothing of an archive.
+    for video in sorted(shifts.iterdir()):
+        video.unlink()
+    archive.rename(game / "elsewhere.mp4")
+    result = games.run("list", game)
+    assert (result.returncode, result.stderr) == (DONE, listed) and "video" not in result.stdout, result
 
 
 def list_checks(games):

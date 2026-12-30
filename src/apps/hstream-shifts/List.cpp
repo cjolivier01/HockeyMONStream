@@ -350,13 +350,13 @@ int List(const std::vector<std::string>& words) {
         text += "  " + Column("c" + std::to_string(open.number), 4, true) +
             CandidateWords(*open.candidate, list, times) + "\n";
     text += times.said + "\n";
+    // Each video of his under GAME/shifts, and whether a cut made now would write it again as it is.
+    VideoStates states(game, name, *settings);
     for (const shifts::PublishedVideo& video : found.videos)
       if (video.present && video.sidecar.side == key->side && video.sidecar.number == key->number)
-        text += video.file_name + ": " +
-            (shifts::HoldsWhatTheListSays(video.sidecar, list, effective, settings->video, settings->review)
-                 ? "current"
-                 : "out of date") +
-            "\n";
+        text += video.file_name + ": " + VideoStateWord(states.Current(video, effective)) + "\n";
+    for (const std::string& unchecked : states.unchecked())
+      Say(unchecked);
     std::cout << text << std::flush;
     return kDone;
   }
@@ -451,6 +451,8 @@ int List(const std::vector<std::string>& words) {
   if (applied > 0)
     text += "corrections: " + Counted(applied, "statement applies", "statements apply") +
         (satisfied > 0 ? ", " + std::to_string(satisfied) + " of them to what this list says already" : "") + "\n";
+  // Of a player's newest video, whether a cut made now would write it again as it is.
+  VideoStates states(game, name, *settings);
   for (const auto& [side, report] : {std::pair{"home", &list.home}, std::pair{"away", &list.away}}) {
     bool any = false;
     for (size_t i = 0; i < effective.players.size(); ++i) {
@@ -480,9 +482,7 @@ int List(const std::vector<std::string>& words) {
       std::string line = "  " + player.number + std::string(4 - std::min<size_t>(player.number.size(), 3), ' ') +
           PlayerWords(summaries[i], list, player.role == "goalie");
       if (const shifts::PublishedVideo* video = NewestVideo(found.videos, player))
-        line += shifts::HoldsWhatTheListSays(video->sidecar, list, effective, settings->video, settings->review)
-            ? ", video current"
-            : ", video out of date";
+        line += std::string(", video ") + VideoStateWord(states.Current(*video, effective));
       text += line + "\n";
     }
   }
@@ -562,6 +562,8 @@ int List(const std::vector<std::string>& words) {
   }
   for (const std::string& warning : list.warnings)
     text += "warning: " + warning + "\n";
+  for (const std::string& unchecked : states.unchecked())
+    Say(unchecked);
   std::cout << text << std::flush;
   return kDone;
 }

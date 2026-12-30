@@ -2411,19 +2411,26 @@ void GameVideos() {
 }
 
 void StillCurrent() {
-  // Whether a video still holds what the documents say of its player.
-  ShiftList list = Imported({{0, 60000}, {100000, 160000, 0.4}, {200000, 260000, 0.9}}, "");
+  // Whether a cut made now would write the video a sidecar is of: `video`'s own decision, asked of any video.
+  // A minute of archive; play from 2 s to 30 s and from 34 s on, so the stay from 31 s lies in a stoppage for
+  // its first three seconds.
+  const fs::path game = NewGame();
+  ShiftList list = Imported({{2000, 8000}, {14000, 20000, 0.4}, {31000, 40000, 0.9}});
+  list.play = std::vector<Span>{{2000, 30000}, {34000, 60000}};
+  list.play_source = "imported";
   Candidate candidate;
-  candidate.start_ms = 300000;
-  candidate.end_ms = 340000;
+  candidate.start_ms = 50000;
+  candidate.end_ms = 54000;
   candidate.confidence = 0.38;
   candidate.decoder = "presence";
   list.players[0].candidates = {candidate};
-  const auto effective = [&](const std::vector<Statement>& statements = {}) {
-    Corrections corrections;
-    corrections.statements = statements;
-    return EffectiveShifts(list, corrections, kCorrect);
-  };
+  SaveList(game, list);
+  VideoSourceRequest request = Request(game);
+  request.review = ReviewSettings{0.8, 300000};
+  auto source = OpenVideoSource(request);
+  expect(source.ok(), "The source opens: " + Said(source.status()));
+  if (!source.ok())
+    return;
   const auto say = [](StatementKind kind, int64_t start_ms, int64_t end_ms, const std::string& number = "17") {
     Statement statement;
     statement.action = 1;
@@ -2434,86 +2441,100 @@ void StillCurrent() {
     statement.end_ms = end_ms;
     return statement;
   };
-  const auto row = [](int64_t number, int64_t start_ms, int64_t end_ms) {
-    VideoClip clip;
-    clip.shift = number;
-    clip.stay_start_ms = start_ms;
-    clip.stay_end_ms = end_ms;
-    return clip;
+  // The list as some statements leave it.
+  const auto with = [&](const std::vector<Statement>& statements) {
+    Corrections corrections;
+    corrections.statements = statements;
+    source->effective = EffectiveShifts(source->list, corrections, kCorrect);
   };
-  const ReviewSettings bar{0.8, 300000};
-  const auto holds = [&](const VideoSidecar& sidecar,
-                         const std::vector<Statement>& statements = {},
-                         const ReviewSettings& review = ReviewSettings{0.8, 300000}) {
-    return HoldsWhatTheListSays(sidecar, list, effective(statements), Video(), review);
+  // The sidecar of a video cut now.
+  const auto cut = [&](Inclusion inclusion, const VideoSettings& settings = Video()) {
+    const auto plan = PlanPlayerVideo(*source, kPlayer, settings, inclusion);
+    expect(plan.ok() && !plan->sidecar.plan_sha256.empty(), "A plan to hold a video to: " + Said(plan.status()));
+    return plan.ok() ? plan->sidecar : VideoSidecar();
   };
-  // A player's video of the two sure shifts, in two ranges.
-  VideoSidecar copy;
-  copy.side = "home";
-  copy.number = "17";
-  copy.form = "copy";
-  copy.ranges = {{0, 65000, 0}, {197000, 265000, 65000}};
-  copy.clips = {row(1, 0, 60000), row(3, 200000, 260000)};
-  expect(holds(copy), "A player's video of the shifts a player's video holds");
-  VideoSidecar all = copy;
-  all.ranges = {{0, 65000, 0}, {97000, 165000, 65000}, {197000, 265000, 133000}};
-  all.clips = {row(1, 0, 60000), row(2, 100000, 160000), row(3, 200000, 260000)};
-  expect(holds(all), "One with the uncertain shift too holds every shift that stands");
-  VideoSidecar less = copy;
-  less.clips = {row(1, 0, 60000)};
-  expect(!holds(less), "One that lacks a shift does not");
-  VideoSidecar moved = copy;
-  moved.clips[1] = row(3, 200000, 261000);
-  expect(!holds(moved), "Nor one whose shift is another stay now");
-  moved.clips[1] = row(2, 200000, 260000);
-  expect(!holds(moved), "Nor one whose shift has another number now");
-  VideoSidecar with_candidate = copy;
-  with_candidate.candidates = {row(1, 300000, 340000)};
-  expect(!holds(with_candidate), "A player's video shows no candidate");
+  const auto current = [&](const VideoSidecar& sidecar,
+                           const std::vector<Statement>& statements = {},
+                           const VideoSettings& settings = Video()) {
+    with(statements);
+    const bool answer = IsCurrentCut(*source, sidecar, settings);
+    with({});
+    return answer;
+  };
+  const VideoSidecar copy = cut(Inclusion::kCertain), all = cut(Inclusion::kAll), review = cut(Inclusion::kUncertain);
+  same(Clips(copy), "1@0/0 3@13000/1", "the player's video holds the two sure shifts");
+  same(Ranges(copy), "0-13000@0 31000-45000@13000", "in two ranges, the second trimmed to the play");
+  same(Clips(all), "1@0/0 2@11000/0 3@25000/1", "the one with the uncertain shift holds three");
+  expect(review.clips.size() == 1 && review.candidates.size() == 1, "The review file: a shift and a candidate");
+  expect(current(copy), "A player's video that was just cut");
+  expect(current(all), "One that was cut with the uncertain shifts");
+  expect(current(review), "A review file that was just cut");
+  VideoSettings untrimmed = Video();
+  untrimmed.trim_to_play = false;
+  const VideoSidecar whole = cut(Inclusion::kCertain, untrimmed);
+  expect(whole.plan_sha256 != copy.plan_sha256, "A cut without trimming is another cut");
+  expect(current(whole), "And is what --no-trim would cut now");
+  expect(current(whole, {}, untrimmed), "Settings that do not trim find their own cut");
+  expect(!current(copy, {}, untrimmed), "And not the trimmed one, which no command would cut under them");
+  expect(!current(copy, {}, Video(1000, 5000)), "A video cut with another lead-in than the settings have now");
+  expect(!current(cut(Inclusion::kCertain, Video(3000, 2000))), "Or with another tail");
+  VideoSidecar elsewhere = copy;
+  elsewhere.archive_name = "game-a-program_output-with-audio-3.mp4";
+  expect(!current(elsewhere), "A video that was cut from another archive");
   VideoSidecar others = copy;
   others.number = "71";
-  expect(!holds(others), "A video of a player the list does not hold");
-  // What a person said since.
-  expect(!holds(copy, {say(StatementKind::kOffShift, 200000, 260000)}), "A shift of the video was dropped");
-  expect(!holds(copy, {say(StatementKind::kOn, 100000, 160000)}), "A shift the video lacks was confirmed");
-  expect(holds(all, {say(StatementKind::kOn, 100000, 160000)}), "The video with every shift then still holds them");
-  expect(!holds(copy, {say(StatementKind::kOffSpan, 62000, 64000)}), "Time one of its ranges shows was removed");
-  expect(holds(copy, {say(StatementKind::kOffSpan, 70000, 80000)}), "Time no range shows was removed");
-  expect(!holds(copy, {say(StatementKind::kOffSpan, 264999, 270000)}), "A millisecond of a range");
-  expect(holds(copy, {say(StatementKind::kOffSpan, 265000, 270000)}), "Time that begins where a range ends");
-  expect(holds(copy, {say(StatementKind::kOffShift, 0, 60000, "8")}), "A word of another player");
-  expect(!holds(copy, {say(StatementKind::kOn, 400000, 460000)}), "A shift a person added");
-  // A review file: the shifts for review and the open candidates.
-  VideoSidecar review = copy;
-  review.form = "review";
-  review.ranges = {{97000, 165000, 0}, {297000, 345000, 68000}};
-  review.clips = {row(2, 100000, 160000)};
-  review.candidates = {row(1, 300000, 340000)};
-  expect(holds(review), "A review file of the shift for review and the open candidate");
-  VideoSidecar no_candidate = review;
-  no_candidate.candidates.clear();
-  expect(!holds(no_candidate), "One that lacks the candidate");
-  expect(
-      holds(no_candidate, {say(StatementKind::kOffSpan, 350000, 380000), say(StatementKind::kOn, 380000, 400000)}) ==
-          false,
-      "Still");
-  expect(
-      !holds(review, {say(StatementKind::kOn, 300000, 340000)}),
-      "After the candidate was taken, the file is out of date");
-  VideoSidecar candidate_moved = review;
-  candidate_moved.candidates = {row(1, 300000, 341000)};
-  expect(!holds(candidate_moved), "A candidate that is another span now");
-  expect(!holds(review, {say(StatementKind::kOn, 100000, 160000)}), "After the shift was confirmed");
-  expect(!holds(review, {}, ReviewSettings{0.95, 300000}), "Under a higher bar a review file holds more");
-  expect(!holds(copy, {}, ReviewSettings{0.95, 300000}) == false, "Which a player's video does not read");
+  expect(!current(others), "A video of a player the list does not hold");
+  VideoSidecar unhashed = copy;
+  unhashed.plan_sha256.clear();
+  expect(!current(unhashed), "A sidecar without a plan's hash");
   // A review file is not held to what a player's video holds, nor the other way round.
   VideoSidecar copy_as_review = copy;
   copy_as_review.form = "review";
-  expect(!holds(copy_as_review), "The sure shifts are no review file");
+  expect(!current(copy_as_review), "The sure shifts are no review file");
   VideoSidecar review_as_copy = review;
   review_as_copy.form = "copy";
-  expect(!holds(review_as_copy), "And the shifts for review no player's video");
-  static_cast<void>(bar);
+  expect(!current(review_as_copy), "And the shifts for review no player's video");
+
+  // What a person said since.
+  expect(!current(copy, {say(StatementKind::kOffShift, 31000, 40000)}), "A shift of the video was dropped");
+  expect(!current(copy, {say(StatementKind::kOn, 14000, 20000)}), "A shift the video lacks was confirmed");
+  expect(current(all, {say(StatementKind::kOn, 14000, 20000)}), "The video with every shift is then the cut");
+  expect(!current(copy, {say(StatementKind::kOffSpan, 9000, 11000)}), "Time one of its ranges shows was removed");
+  expect(current(copy, {say(StatementKind::kOffSpan, 20000, 25000)}), "Time no range shows was removed");
+  expect(!current(copy, {say(StatementKind::kOffSpan, 12999, 13900)}), "A millisecond of a range's last picture");
+  expect(current(copy, {say(StatementKind::kOffSpan, 13000, 13900)}), "Time that begins where a range ends");
+  // Off-time over a whole shift takes it out of the list, so the shifts after it have other numbers and the
+  // video other chapters.
+  expect(!current(copy, {say(StatementKind::kOffSpan, 13000, 20000)}), "Time that holds a shift the video lacks");
+  expect(current(copy, {say(StatementKind::kOffShift, 2000, 8000, "8")}), "A word of another player");
+  expect(!current(copy, {say(StatementKind::kOn, 46000, 52000)}), "A shift a person added");
+  // A stay that grows where no play is cuts to the same video: the three seconds before the puck drops.
+  expect(
+      current(copy, {say(StatementKind::kOn, 30000, 31000)}),
+      "A stay that begins a second earlier, in the stoppage, is the same cut");
+  expect(!current(whole, {say(StatementKind::kOn, 30000, 31000)}), "Which a cut without trimming is not");
+  expect(!current(copy, {say(StatementKind::kOn, 40000, 41000)}), "One that ends a second later, in play, is another");
+
+  // A video that is cut beside time a person removed is current as soon as it is cut: its range ends with
+  // the last picture that begins before that time, which is on the screen a little into it.
+  const std::vector<Statement> left_early = {say(StatementKind::kOffSpan, 37990, 45000)};
+  with(left_early);
+  const VideoSidecar after = cut(Inclusion::kCertain);
+  with({});
+  same(Ranges(after), "0-13000@0 31000-38000@13000", "the cut beside the off-time ends on a whole picture");
+  expect(current(after, left_early), "And is the cut of now");
+  expect(!current(after), "Without the statement it is not");
+  expect(!current(copy, left_early), "Nor is the first video with it");
+
+  // A review file: the shifts for review and the open candidates.
+  expect(!current(review, {say(StatementKind::kOn, 50000, 54000)}), "After the candidate was taken");
+  expect(!current(review, {say(StatementKind::kOffSpan, 50000, 54000)}), "After it was refused");
+  expect(!current(review, {say(StatementKind::kOn, 14000, 20000)}), "After its shift was confirmed");
+  expect(!current(review, {say(StatementKind::kOffSpan, 56000, 58000)}), "After time in its tail was removed");
+  expect(current(review, {say(StatementKind::kOffSpan, 26000, 28000)}), "A word of other time leaves it");
+  source->review = ReviewSettings{0.95, 300000};
+  expect(!current(review), "Under a higher bar a review file holds more");
+  expect(current(copy), "Which a player's video does not read");
 }
 } // namespace
 

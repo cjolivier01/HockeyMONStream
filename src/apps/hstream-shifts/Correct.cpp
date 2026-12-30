@@ -52,15 +52,16 @@ absl::StatusOr<shifts::PublishedVideo> NamedVideo(const fs::path& game, const st
   return video;
 }
 
-// What the statements leave of the players they speak of, and which videos no longer hold what the list
-// says.
+// What the statements leave of the players they speak of, and which of their videos a cut made now would
+// no longer write as they are.
 std::string Report(
     const std::vector<shifts::PlayerKey>& players,
     const shifts::ShiftList& list,
     const shifts::EffectiveList& before,
     const shifts::EffectiveList& after,
     const std::vector<shifts::PublishedVideo>& videos,
-    const ShiftSettings& settings) {
+    const ShiftSettings& settings,
+    VideoStates* states) {
   std::string text;
   for (const shifts::PlayerKey& key : players) {
     const shifts::EffectivePlayer* player = shifts::FindPlayer(after, key);
@@ -76,11 +77,13 @@ std::string Report(
       named = named || (key.side == video.sidecar.side && key.number == video.sidecar.number);
     if (!named || !video.present)
       continue;
-    const bool held = shifts::HoldsWhatTheListSays(video.sidecar, list, before, settings.video, settings.review);
-    const bool holds = shifts::HoldsWhatTheListSays(video.sidecar, list, after, settings.video, settings.review);
-    if (held && !holds)
+    const std::optional<bool> was = states->Current(video, before);
+    const std::optional<bool> is = states->Current(video, after);
+    if (!was || !is)
+      continue;
+    if (*was && !*is)
       text += "out of date: " + video.file_name + "\n";
-    else if (!held && holds)
+    else if (!*was && *is)
       text += "current again: " + video.file_name + "\n";
   }
   return text;
@@ -234,6 +237,7 @@ int Correct(const std::vector<std::string>& words) {
   std::string said;
   std::vector<shifts::PlayerKey> players;
   shifts::ShiftList list;
+  std::string list_name;
   shifts::EffectiveList before, after;
   std::vector<shifts::PublishedVideo> videos;
   {
@@ -295,6 +299,7 @@ int Correct(const std::vector<std::string>& words) {
         !written.ok())
       return Fail(written);
     list = std::move(shown->list);
+    list_name = shown->chosen.name;
     before = std::move(shown->effective);
   }
   // Once, when the command has written, and outside the lock: a refresh rescans all of the game's state.
@@ -304,7 +309,11 @@ int Correct(const std::vector<std::string>& words) {
         std::string(refreshed.message()));
     status = kFailed;
   }
-  std::cout << said + Report(players, list, before, after, videos, *settings) << std::flush;
+  VideoStates states(game, list_name, *settings);
+  const std::string report = Report(players, list, before, after, videos, *settings, &states);
+  for (const std::string& unchecked : states.unchecked())
+    Say(unchecked);
+  std::cout << said + report << std::flush;
   return status;
 }
 } // namespace hm::shifts_tool

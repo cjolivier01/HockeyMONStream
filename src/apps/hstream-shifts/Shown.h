@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <map>
 #include <optional>
 #include <string>
 #include <vector>
@@ -15,6 +16,7 @@
 #include "hstream/src/libs/shifts/ShiftReview.h"
 #include "hstream/src/libs/shifts/ShiftSettings.h"
 #include "hstream/src/libs/shifts/ShiftStorage.h"
+#include "hstream/src/libs/shifts/ShiftVideos.h"
 
 // What `list` and `correct` share: a game's list as a person is shown it, never without the game's
 // corrections applied, the settings both read, and the words both say of a player.
@@ -51,6 +53,30 @@ absl::StatusOr<ShownList> OpenShownList(
     const std::string& named,
     const std::optional<int64_t>& run,
     const shifts::CorrectionSettings& correct);
+
+// Whether the videos of a game are the ones a cut would write now, which is how `video` knows that nothing is
+// to be cut. A cut is planned from the list in use and from the archive a video was cut from, so each archive
+// the videos name is opened once, when a video of it is first asked for.
+class VideoStates {
+ public:
+  VideoStates(std::filesystem::path game, std::string list, const ShiftSettings& settings);
+  // Whether a cut made now, from the list as `effective` has it, would write this video. nullopt where the
+  // video's archive cannot be opened: `unchecked` then has one line for that archive, which says why.
+  std::optional<bool> Current(const shifts::PublishedVideo& video, const shifts::EffectiveList& effective);
+  const std::vector<std::string>& unchecked() const {
+    return unchecked_;
+  }
+
+ private:
+  std::filesystem::path game_;
+  std::string list_;
+  ShiftSettings settings_;
+  // By the archive's name; no value for one that did not open.
+  std::map<std::string, std::optional<shifts::VideoSource>> sources_;
+  std::vector<std::string> unchecked_;
+};
+// `current`, `out of date`, or `not checked` for a video whose archive could not be opened.
+const char* VideoStateWord(const std::optional<bool>& current);
 
 // SIDE:NUMBER.
 std::string PlayerName(const shifts::PlayerKey& player);

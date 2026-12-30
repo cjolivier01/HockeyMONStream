@@ -604,15 +604,16 @@ A player's line says, each part only where it has something to say:
 - `3 to review` and `4 candidates`: what a person is shown to look at ("What to
   look at first").
 - `video current` or `video out of date`, where he has a video under
-  `GAME/shifts`: whether the newest one that is no review file still holds
-  what the list says. `list` decides that from the video's sidecar and the
-  game's documents alone, without opening an archive: the shifts the sidecar
-  names, each with the stay it states, are the shifts a video would hold now,
-  or all that stand, as `--include-uncertain` cuts them, and none of its
-  ranges shows time a person removed since. A video that was cut with other
-  settings, or from an archive that changed, is not told from a current one
-  here, and a player with a shift the archive has no picture of always reads
-  out of date. `video` itself decides by the plan's hash.
+  `GAME/shifts`: whether a cut made now would write the newest one that is no
+  review file again as it is. That is `video`'s own test, the hash of the
+  cut's plan against the one the video's sidecar records, so `list` plans the
+  cut: it reads the index of the archive the video was cut from, which took
+  20 ms for a game of 13.5 GB on a local disk. A video is held to each way it
+  can have been cut: with `--include-uncertain` or without, with `--no-trim`
+  or without. So a correction that changes no picture of a video leaves it
+  current: a stay that grows where no play is, or past the archive's end.
+  Where that archive cannot be opened the line says `video not checked`, and
+  the reason is said once on the standard error.
 
 The line `corrections:` says how many statements of the game's corrections
 apply to this list, and how many of them say what the list says already, as a
@@ -670,7 +671,8 @@ written `c2`, and ends with the decoder that shows it. The times are positions
 in the list's own archive, which is what a player shows while that archive
 plays; a list that names no archive prints game time, and the line under the
 shifts says which. Last come his videos under `GAME/shifts`, each with whether
-it still holds what the list says.
+a cut made now would write it again as it is (`current`, `out of date`, or
+`not checked` without its archive).
 
 `--review N` prints what to look at first: "What to look at first" has it.
 
@@ -1418,10 +1420,14 @@ out of date: game-a-shifts-home-17-program_4k-3-review-v1.mp4
 
 A command prints what it resolved, then what is left of each player it spoke
 of, in the words of `list`, then each video of theirs under `GAME/shifts` that
-held what the list said before the command and no longer does (`out of date:`;
-`current again:` for the other way round, which an undo can bring). `video`
-cuts those again. A word that changes nothing in the list, such as a second
-confirmation of one shift, is not written, and the command says so.
+was the cut of the list before the command and is not the cut of the list
+after it (`out of date:`; `current again:` for the other way round, which an
+undo can bring). It is `list`'s test, made before and after, so a video that
+was out of date already is not named again, and nothing is named where the
+video's archive cannot be opened, which is said instead. `video` cuts a
+player's newest video again where that one is out of date. A word that
+changes nothing in the list, such as a second confirmation of one shift, is
+not written, and the command says so.
 
 ### The numbers a person sees
 
@@ -1652,7 +1658,7 @@ holds the same rules on every host by where each range begins and ends.
   its corrections applied, the archive and its start), fits a plan to the
   pictures a cut can begin on, and stages, cuts and publishes the video with
   its sidecar. It also lists a game's videos by their sidecars and says
-  whether one still holds what the list says.
+  whether a cut made now would write one again as it is (`IsCurrentCut`).
 
 `src/libs/recording/PublishedArchives.{h,cpp}` reads a game's published
 archives without Qt: the grammar of an archive's name, the sidecar, the list

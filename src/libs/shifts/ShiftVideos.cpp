@@ -15,7 +15,6 @@
 #include "hstream/src/libs/recording/PublishedArchives.h"
 #include "hstream/src/libs/shifts/ShiftGrammar.h"
 #include "hstream/src/libs/shifts/ShiftJson.h"
-#include "hstream/src/libs/shifts/ShiftReview.h"
 #include "hstream/src/libs/shifts/ShiftRules.h"
 #include "hstream/src/libs/shifts/ShiftTime.h"
 
@@ -620,48 +619,6 @@ PublishedVideos ListVideos(const std::filesystem::path& game) {
   return found;
 }
 
-bool HoldsWhatTheListSays(
-    const VideoSidecar& sidecar,
-    const ShiftList& list,
-    const EffectiveList& effective,
-    const VideoSettings& video,
-    const ReviewSettings& review) {
-  const EffectivePlayer* player = FindPlayer(effective, {sidecar.side, sidecar.number});
-  if (!player)
-    return false;
-  // No video shows time a person removed.
-  for (const VideoRange& range : sidecar.ranges)
-    if (CoveredOf(player->off_time, range.start_ms, range.end_ms) > 0)
-      return false;
-  // What a row of the video is told by: its number and what it is of, from when to when.
-  using Rows = std::vector<std::tuple<int64_t, int64_t, int64_t>>;
-  const auto held = [](const std::vector<VideoClip>& clips) {
-    Rows rows;
-    for (const VideoClip& clip : clips)
-      rows.emplace_back(clip.shift, clip.stay_start_ms, clip.stay_end_ms);
-    std::sort(rows.begin(), rows.end());
-    return rows;
-  };
-  const bool is_review = sidecar.form == "review";
-  Rows certain, standing, for_review, candidates;
-  for (const EffectiveShift& shift : player->shifts) {
-    const std::tuple<int64_t, int64_t, int64_t> row{shift.number, shift.start_ms, shift.end_ms};
-    if (shift.state != ShiftState::kDropped)
-      standing.push_back(row);
-    if (InPlayersVideo(shift, video))
-      certain.push_back(row);
-    if (ForReview(shift, video, review))
-      for_review.push_back(row);
-  }
-  if (const Player* listed = ListedPlayer(list, *player))
-    for (const NumberedCandidate& open : OpenCandidates(*listed, *player))
-      candidates.emplace_back(open.number, open.candidate->start_ms, open.candidate->end_ms);
-  const Rows shown = held(sidecar.clips);
-  if (is_review)
-    return shown == for_review && held(sidecar.candidates) == candidates;
-  return sidecar.candidates.empty() && (shown == certain || shown == standing);
-}
-
 absl::StatusOr<VideoSource> OpenVideoSource(const VideoSourceRequest& request) {
   VideoSource source;
   source.game = request.game;
@@ -952,6 +909,27 @@ absl::StatusOr<PlayerVideoPlan> PlanPlayerVideo(
   plan.current = CurrentVideo(source.game, plan.prefix, plan.sha256);
   plan.next_name = VideoFileName(plan.prefix, HighestVersion(Entries(source.game / kVideoDirectory), plan.prefix) + 1);
   return plan;
+}
+
+bool IsCurrentCut(const VideoSource& source, const VideoSidecar& sidecar, const VideoSettings& settings) {
+  if (sidecar.plan_sha256.empty() || sidecar.archive_name != source.archive_name)
+    return false;
+  const bool review = sidecar.form == "review";
+  for (const Inclusion inclusion : {Inclusion::kCertain, Inclusion::kAll, Inclusion::kUncertain}) {
+    if ((inclusion == Inclusion::kUncertain) != review)
+      continue;
+    // As the settings cut it, and as `--no-trim` does where they trim.
+    for (const bool trim : {settings.trim_to_play, false}) {
+      VideoSettings cut = settings;
+      cut.trim_to_play = trim;
+      const auto plan = PlanPlayerVideo(source, {sidecar.side, sidecar.number}, cut, inclusion);
+      if (plan.ok() && plan->sha256 == sidecar.plan_sha256)
+        return true;
+      if (!settings.trim_to_play)
+        break;
+    }
+  }
+  return false;
 }
 
 bool KeepsOffTime(

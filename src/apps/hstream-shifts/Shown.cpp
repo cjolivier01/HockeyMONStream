@@ -81,6 +81,40 @@ absl::StatusOr<ShownList> OpenShownList(
   return shown;
 }
 
+VideoStates::VideoStates(std::filesystem::path game, std::string list, const ShiftSettings& settings)
+    : game_(std::move(game)), list_(std::move(list)), settings_(settings) {}
+
+std::optional<bool> VideoStates::Current(const shifts::PublishedVideo& video, const shifts::EffectiveList& effective) {
+  const std::string& archive = video.sidecar.archive_name;
+  auto found = sources_.find(archive);
+  if (found == sources_.end()) {
+    shifts::VideoSourceRequest request;
+    request.game = game_;
+    request.list = list_;
+    request.archive = archive;
+    request.routes = settings_.video.routes;
+    request.correct = settings_.correct;
+    request.review = settings_.review;
+    auto source = shifts::OpenVideoSource(request);
+    if (!source.ok())
+      unchecked_.push_back(
+          "whether the videos cut from " + archive +
+          " are current is not checked: " + std::string(source.status().message()));
+    found =
+        sources_.emplace(archive, source.ok() ? std::optional<shifts::VideoSource>(std::move(*source)) : std::nullopt)
+            .first;
+  }
+  if (!found->second)
+    return std::nullopt;
+  // The list as the caller has it, which a command that is about to save knows before the file does.
+  found->second->effective = effective;
+  return shifts::IsCurrentCut(*found->second, video.sidecar, settings_.video);
+}
+
+const char* VideoStateWord(const std::optional<bool>& current) {
+  return !current ? "not checked" : *current ? "current" : "out of date";
+}
+
 std::string PlayerName(const shifts::PlayerKey& player) {
   return player.side + ":" + player.number;
 }

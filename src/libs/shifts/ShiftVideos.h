@@ -127,19 +127,6 @@ struct PublishedVideos {
 // What stands under GAME/shifts. A game without the directory has no videos.
 PublishedVideos ListVideos(const std::filesystem::path& game);
 
-// Whether a video still holds what the game's documents say of its player: the shifts a video of its form
-// holds now, each with the stay the video has, the candidates a review file shows now, and no range in time
-// a person removed. A player's video may hold the shifts a player's video holds or all that stand, which
-// `--include-uncertain` cuts. This reads no archive and no setting of the cut: a video cut with another
-// lead-in, or from an archive that has changed since, is not told from a current one here, and a player with
-// a shift the archive has no picture of is always answered no. `video` itself decides by the plan's hash.
-bool HoldsWhatTheListSays(
-    const VideoSidecar& sidecar,
-    const ShiftList& list,
-    const EffectiveList& effective,
-    const VideoSettings& video,
-    const ReviewSettings& review);
-
 // ---- What a command reads once ----------------------------------------------------------------------------
 
 struct VideoSourceRequest {
@@ -212,6 +199,13 @@ absl::StatusOr<PlayerVideoPlan> PlanPlayerVideo(
     const PlayerKey& player,
     const VideoSettings& settings,
     Inclusion inclusion);
+
+// Whether a cut made now would write the video a sidecar is of: a plan of the sidecar's player from this
+// source has the hash the sidecar records, which is how `video` itself knows that nothing is to be cut. A
+// player's video is held to the two plans it can have been cut by, of the shifts a player's video holds and
+// of all that stand; a review file to its own; each also as `--no-trim` cuts it. Answered no for a video that
+// was cut from another archive than the source's, and for one of a player the list does not hold.
+bool IsCurrentCut(const VideoSource& source, const VideoSidecar& sidecar, const VideoSettings& settings);
 
 // Whether what a cut copies keeps to the off-time beside each range. `copied` is the cut's own account of
 // each range, positions in the archive in nanoseconds: none may begin on a picture from before the end of
