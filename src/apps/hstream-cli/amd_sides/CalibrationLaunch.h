@@ -183,9 +183,10 @@ absl::Status TrackerRefusedIn(const YAML::Node& pipeline, bool tracks_a_recordin
 // In the order the application asks its sides. Model preparation's steps (ModelSteps.h), each the side's
 // own function: `runtime.amd` resolves; every section of the graph names the launch's one device; no
 // section but the detector's runs a model; where the cropper is on, the launcher's box for Program reads
-// (ProgramSize.h); and where the detector is on, its request reads, it reads every frame, and MIOpen can
-// keep its kernels. Then the builders' rules: the sources (SourcesRefusedIn) and the tracker
-// (TrackerRefusedIn).
+// (ProgramSize.h); and where the detector is on, its request reads, its interval is its section's
+// (DetectorInterval.h: the section's own number is the launcher's admission's to bound, which Program's
+// line is asked elsewhere), and MIOpen can keep its kernels. Then the builders' rules: the sources
+// (SourcesRefusedIn) and the tracker (TrackerRefusedIn).
 //
 // Not asked here, each by its name. What a check of the start-up's own asks: the archives
 // (ProgramArchivesNotWritten), the scoreboard's forms, and of a replay everything but the shape it gives

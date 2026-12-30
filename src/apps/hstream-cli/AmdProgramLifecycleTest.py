@@ -4092,8 +4092,8 @@ def recordings_differ(one, other):
     return text or f"the comparison ended with status {status} and said nothing"
 
 
-def one_compiled_detector(cache, launcher_key, args, env, game, directory):
-    """Gives the one application the launcher's compiled detector, in the model cache both are launched with.
+def one_compiled_detector(case, launcher_keys, run):
+    """Holds a launch of the one application to the launcher's compiled detector.
 
     Why the two programs are compared under ONE compiled detector, and not each under its own. A model
     compiled twice does not give the same numbers twice, whichever program compiles it: on a Radeon RX 9060 XT
@@ -4103,29 +4103,20 @@ def one_compiled_detector(cache, launcher_key, args, env, game, directory):
     programs. Under one compiled detector they are equal to the bit, which is what says the two graphs are
     the same. Do not replace this by letting each program compile and comparing within a tolerance.
 
-    Why a copy is needed. The two programs name their compiled detector by different keys: the key takes in
-    which SDK libraries are loaded when the cache is asked, the launcher has made its cameras' VA elements
-    by then (Mesa's driver, with its LLVM), and the one application compiles before its sources exist. So
-    each would compile its own. The application's key is learned from a launch that is stopped as soon as it
-    has said the key, on a copy of the game that is thrown away; then the launcher's entry is copied under
-    that key. Returns the application's key. Nothing is copied where the two keys are one, or where the
-    application's entry holds the launcher's program already.
+    How the two come to have one. The model cache names a compiled detector by a key that takes in which SDK
+    libraries are loaded when the cache is asked. The launcher has GStreamer's VA plugin loaded by then, and
+    with it Mesa's driver and its LLVM; the one application requires that plugin before it asks the cache
+    (amd_sides/PreparedDetector.h, unit 25b). So both ask for one key: the launcher's launch, which comes
+    first, compiles or finds the entry, and the application's finds it. That is what is held here: the
+    application says the cache's line once, with the launcher's key, and it is a hit. Nothing is copied from
+    one key to another: an application that asks for a key of its own compiles a detector of its own, and the
+    case fails.
     """
-    root = private_game(game, directory)
-    probe = dict(env, HM_GAME_DIR=str(root))
-    code, log, reached = run_until(args, lambda line: MODEL_CACHE_LINE.match(line.strip()) is not None, env=probe)
-    said = [MODEL_CACHE_LINE.match(line.strip()) for line in log]
-    said = [match for match in said if match]
-    assert reached and said, ("the application's model cache key", code, "".join(log)[-3000:])
-    key = said[0].group(2)
-    if key != launcher_key:
-        theirs, mine = cache / launcher_key, cache / key
-        if not (mine / "sha256").exists() or (mine / "sha256").read_bytes() != (theirs / "sha256").read_bytes():
-            shutil.rmtree(mine, ignore_errors=True)
-            mine.mkdir(mode=0o700)
-            for name in ("program.mxr", "sha256"):
-                shutil.copy2(theirs / name, mine / name)
-    return key
+    said = [(match.group(1), match.group(2))
+            for match in (MODEL_CACHE_LINE.match(line.strip()) for _, line in run["log"]) if match]
+    assert len(launcher_keys) == 1 and said == [("hit", launcher_keys[0])], (
+        case, "the application's detector was not the launcher's compiled one", said, launcher_keys,
+        run["text"][-2000:])
 
 
 def program_fake_case(cli, game, start, directory, case, launcher=None, rate=None, compiles=True):
@@ -4135,8 +4126,9 @@ def program_fake_case(cli, game, start, directory, case, launcher=None, rate=Non
     `cli` is the program under test: the AMD launcher, or the one application. For the one application
     `launcher` is the launcher's program; each launch is made by both on copies of the game, and the two
     recordings have to be the same to the bit: the samples and their times, the `program` and the `fast`
-    rectangles, the detections and the tracks. They are compared under one compiled detector
-    (one_compiled_detector); `compiles` is false for a stand-in, which compiles nothing and says no key.
+    rectangles, the detections and the tracks. They are compared under one compiled detector, the launcher's,
+    which the application has to find by the launcher's key (one_compiled_detector); `compiles` is false for
+    a stand-in that compiles nothing and says no key.
     `rate` is the pairs' rate where the game's chapters cannot be read for it.
 
     Every launch is held to: status 0 and no error of the graph; frame records that count from nought with no
@@ -4239,19 +4231,15 @@ def program_fake_case(cli, game, start, directory, case, launcher=None, rate=Non
             raise
         if compiles:
             assert len(reference["keys"]) == 1, (case, "the launcher's model cache key", reference["keys"])
-            env = clean_environment()
-            one_compiled_detector(cache, reference["keys"][0], arguments(cli, directory / (case + "-key-telemetry")),
-                                  env, game, directory / (case + "-key"))
     run = launch(cli, "one" if application else "launcher")
     try:
         frames, tracks = held(run, "one" if application else "launcher")
         if application:
             assert "HSTREAM_CALIBRATION " not in run["text"], (case, "a calibration's record", run["text"][-2000:])
             if compiles:
-                # The application loaded what the launcher compiled: it found its entry, and compiled nothing.
-                assert [MODEL_CACHE_LINE.match(line.strip()).group(1) for _, line in run["log"]
-                        if MODEL_CACHE_LINE.match(line.strip())] == ["hit"], (
-                            case, "the application's detector was not the cache's", run["text"][-2000:])
+                # The application loaded what the launcher compiled: it asked for the launcher's key, found
+                # the entry, and compiled nothing.
+                one_compiled_detector(case, reference["keys"], run)
             if bounded is not None:
                 differ = recordings_differ(reference["databases"][0], run["databases"][0])
                 assert differ is None, (case, "the one application's recording against the launcher's", differ)

@@ -82,8 +82,8 @@
 //    other, under item 7's rules for the game and the launch, with two differences (ProgramLaunch.h). A
 //    scoreboard that is read with a layout or drawn at saved corners is played on such a line, whose run
 //    keeps the readings' timeline; its own camera is not. And what the outputs do not do as the launcher
-//    does is refused by name: a rink map on the archives, an archive the launcher would write at its own
-//    bitrate key, and a container or a profile the outputs do not write. Such a launch may be a managed
+//    does is refused by name: a container or a profile the outputs do not write. The game's rink map on
+//    the archives and the launcher's own bitrate key are played (unit 31b). Such a launch may be a managed
 //    run's: the application registers each archive and its supervisor publishes them. What the start-up
 //    cannot see meets the sinks' builder: what the application's own parse makes of a sink's settings (an
 //    encoder AMD has not, a size of its own), and a stitched archive whose stitch turns out not to be
@@ -96,7 +96,10 @@
 //    (`--render-realtime`). The launcher's parser takes none of them without the render sink, the
 //    desktop's windows only with a window for Program and with the channel shown first, and not beside
 //    the launch's own window; a line it turns down is no line here. A scoreboard in use is not played on
-//    a line with a preview, with archives beside it or without. The environment is read as the launcher
+//    a line with a preview, with archives beside it or without. Nor are the four settings a line without
+//    a preview plays since unit 31b, each refused by its name (SettingsBesideAPreview.h): a camera framed
+//    by the rink map, a detector that passes frames by, the rink map on an archive, and an archive at the
+//    launcher's own bitrate key. The environment is read as the launcher
 //    reads it before it starts GStreamer, and refused in the launcher's words: whether the preview draws
 //    into no window (HSTREAM_AMD_PREVIEW_OFFSCREEN, 0 or 1), a GL platform that is not EGL, and for a
 //    window the launch names a window system that is not X11. The launch then goes on with what the
@@ -132,6 +135,8 @@
 //    or synchronized only then (a saved game's are asked: CalibrationFrameOutsideRecording); a tool that
 //    is there and fails, and `nona` and `enblend` where the in-process
 //    renderer declines a view; a section of the pipeline that the application's own parser does not take;
+//    the rink map of a framed launch where it does not fit the calibration the launch makes, which the
+//    map's load refuses as it refuses any map that is there and cannot be used (RinkFramingLaunch.h);
 //    a matcher's model that has to be fetched; the detector's compile; the graph's plugins; a chapter's
 //    header; the device's memory.
 //    One line never calibrates: the stitching benchmark's (`--benchmark-stitching-only`) plays a saved
@@ -140,7 +145,7 @@
 // 11. Every other launch is refused by name, before diagnostics, before GStreamer and before a game is
 //    claimed: a launch that wrote a game's configuration and then ended at a refusal would leave the game
 //    changed for nothing.
-// docs/gpu-backend-one-application-plan.md, units 22 to 26, 28 and 30a.
+// docs/gpu-backend-one-application-plan.md, units 22 to 26, 28, 30a and 31b.
 #include "src/apps/hstream-cli/ApplicationStartup.h"
 
 #include <glib.h>
@@ -196,6 +201,7 @@
 #include "src/apps/hstream-cli/amd_sides/ProgramLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/RecordingLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/Refusal.h"
+#include "src/apps/hstream-cli/amd_sides/SettingsBesideAPreview.h"
 #include "src/apps/hstream-cli/amd_sides/StartUpRecord.h"
 
 // Xlib's call that says threads use it (X11/Xlib.h), declared here without the header: the header's macros
@@ -786,6 +792,12 @@ std::optional<std::string> Playback(
     // and a recording the launch makes itself.
     if (renders)
       if (const auto refused = hm::application::amd::RecordingNotPlayedBesideAPreview(*resolved, launch.game, archives))
+        return *refused;
+    // Beside a preview, what no launch has played of the four settings a line without one plays since unit
+    // 31b (SettingsBesideAPreview.h): a camera framed by the rink map, a detector that passes frames by, the
+    // rink map on an archive, and an archive at the launcher's own bitrate key.
+    if (renders)
+      if (const auto refused = hm::application::amd::SettingsNotPlayedBesideAPreview(*resolved, launch.sinks))
         return *refused;
   }
   // The launch's rotation against the game's saved output, for both lines: the application's configurator

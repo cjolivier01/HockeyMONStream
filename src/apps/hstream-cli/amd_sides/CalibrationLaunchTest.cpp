@@ -45,6 +45,7 @@
 #include "hstream/src/libs/stitching/StitchingAlgorithms.h"
 #include "src/apps/hstream-cli/amd_sides/CalibrationLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/CalibrationRecord.h"
+#include "src/apps/hstream-cli/amd_sides/ModelSteps.h"
 #include "src/apps/hstream-cli/amd_sides/Refusal.h"
 #include "src/apps/hstream-cli/deepstream_app.h"
 
@@ -1089,7 +1090,8 @@ void TheSides(const fs::path& configs, const fs::path& root) {
       "a secondary model: " + Said(asked({"pipeline.secondary-gie0.enable=1"}, Program())));
   Expect(!asked({"pipeline.secondary-gie0.enable=1"}, Panorama()), "which the panorama alone switches off");
 
-  // The detector: a request the AMD detector does not take, an interval, and MIOpen's kernels.
+  // The detector: a request the AMD detector does not take, an interval that only its inference file names,
+  // and MIOpen's kernels.
   Expect(
       Said(asked({"pipeline.primary-gie.input-tensor-meta=1"}, Program())) ==
           side(
@@ -1098,15 +1100,54 @@ void TheSides(const fs::path& configs, const fs::path& root) {
                   "hm::application::PrepareModels",
                   "a detector that is handed its input as a tensor (input-tensor-meta)")),
       "a detector's request that is refused: " + Said(asked({"pipeline.primary-gie.input-tensor-meta=1"}, Program())));
+  // The section's own interval is the launch's (unit 31b): the sides refuse nothing of it. Where the section
+  // names none, the inference file's is in force, and one that is not 0 is refused by the file's name.
   Expect(
-      Said(asked({"pipeline.primary-gie.interval=2"}, Program())) ==
-          side(
-              own,
-              amd::UnsupportedText(
-                  "hm::application::PrepareModels",
-                  "a detector that passes frames by (pipeline.primary-gie.interval is 2)")),
-      "a detector that passes frames by: " + Said(asked({"pipeline.primary-gie.interval=2"}, Program())));
-  Expect(!asked({"pipeline.primary-gie.interval=2"}, Panorama()), "which the panorama alone has not");
+      !asked({"pipeline.primary-gie.interval=2"}, Program()),
+      "a detector that passes frames by, by its section: " +
+          Said(asked({"pipeline.primary-gie.interval=2"}, Program())));
+  {
+    const auto launch = amd::ResolveProgramLaunch(Launch("game"));
+    Expect(launch.ok(), "the game resolves: " + launch.status().ToString());
+    if (launch.ok()) {
+      const auto pipelines = asking::PipelinesOf(launch->configuration.values, Program());
+      Expect(pipelines.ok() && !pipelines->empty(), "the launch makes a pipeline: " + pipelines.status().ToString());
+      if (pipelines.ok() && !pipelines->empty()) {
+        // The launch's own graph, its detector's section without an interval and with an inference file
+        // that names one: the launch's file, with the number in its `property`.
+        YAML::Node pipeline = YAML::Clone(pipelines->front().pipeline);
+        const auto own_detector = amd::models::DetectorOf(pipeline, configs);
+        Expect(
+            own_detector.ok() && *own_detector,
+            "the launch's own graph has a detector: " + own_detector.status().ToString());
+        if (own_detector.ok() && *own_detector) {
+          YAML::Node inference = YAML::LoadFile((**own_detector).inference_file.string());
+          inference["property"]["interval"] = 2;
+          const fs::path passing = configs / "inference-with-an-interval.yaml";
+          std::ofstream(passing) << inference << '\n';
+          pipeline["primary-gie"].remove("interval");
+          pipeline["primary-gie"]["config-file"] = passing.string();
+          const auto named = amd::models::DetectorOf(pipeline, configs);
+          Expect(named.ok() && *named, "the section with the other file reads: " + named.status().ToString());
+          if (named.ok() && *named) {
+            const auto said = asking::SidesRefuse(launch->configuration.values, pipeline, configs);
+            Expect(
+                Said(said) ==
+                    amd::UnsupportedText(
+                        "hm::application::PrepareModels",
+                        ("an interval that only the detector's inference file names (interval of " +
+                         (**named).inference_file.string() + " is 2)")
+                            .c_str()),
+                "an interval that only the inference file names: " + Said(said));
+            pipeline["primary-gie"]["interval"] = 2;
+            const auto sections = asking::SidesRefuse(launch->configuration.values, pipeline, configs);
+            Expect(!sections, "the same file under a section that names its own interval: " + Said(sections));
+          }
+          fs::remove(passing);
+        }
+      }
+    }
+  }
   {
     const std::string kept = std::getenv("MIOPEN_CUSTOM_CACHE_DIR");
     setenv("MIOPEN_CUSTOM_CACHE_DIR", (root / "a~b").c_str(), 1);

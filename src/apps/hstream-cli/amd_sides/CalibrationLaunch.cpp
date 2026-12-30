@@ -324,8 +324,8 @@ std::optional<std::string> SidesRefuse(
     if (!detector.ok())
       return Said(detector.status());
     if (*detector) {
-      if (const absl::Status every = models::ReadsEveryFrame(**detector); !every.ok())
-        return Said(every);
+      if (const absl::Status sections = models::IntervalIsTheSections(**detector); !sections.ok())
+        return Said(sections);
       if (const absl::Status cache = RequireMiopenKernelCache(); !cache.ok())
         return Said(cache);
     }

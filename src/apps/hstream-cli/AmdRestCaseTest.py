@@ -1,10 +1,17 @@
 """The recording cases on a stand-in program: no GPU and no recording of a game.
 
 AmdRestCases.py is what says, on real hardware, that a Program launch records the play tracker's database,
-replays a recording's detections or tracks and plans its camera over one: for the AMD launcher, and for the
-one application in its own role. This holds the cases themselves: to a program that records and replays as
-each of the two does (AmdRestStandIn.py), which every case has to accept in both roles, and to the same
-program doing one thing wrong, which the case named beside each fault has to refuse, for the reason named.
+replays a recording's detections or tracks and plans its camera over one, and, from unit 31b on, that it draws
+the rink map on its archives, frames its camera by the map, passes frames by its detector and writes an archive
+at the launcher's own bitrate key: for the AMD launcher, and for the one application in its own role. This
+holds the cases themselves: to a program that does each as each of the two does (AmdRestStandIn.py), which
+every case has to accept in both roles, and to the same program doing one thing wrong, which the case named
+beside each fault has to refuse, for the reason named.
+
+    AmdRestCaseTest.py [--settings]
+
+A start holds one of the script's two sets of cases, as the script's own rules play one each: the recording
+cases, or with `--settings` unit 31b's seven (amd_rest_case_test and amd_rest_settings_case_test).
 """
 
 import contextlib
@@ -60,29 +67,79 @@ def archive(path, frames, published=False):
         "the archive's pictures", str(path), told, frames)
 
 
-def compare(one, other, kind):
-    """Why the stand-in's archives in two directories are not the same, or nothing: each holds one, a text of
-    its bitrate and of what its pictures showed."""
-    texts = []
-    for directory in (one, other):
-        found = sorted(Path(directory).glob("*.mp4"))
-        assert len(found) == 1 and "program_4k_output" in found[0].name and kind == "program-4k", (
-            "the archives to compare", [path.name for path in found], kind)
-        texts.append(json.loads(found[0].read_text()))
-    if texts[0] == texts[1]:
+# The archives' names in a directory that is compared, by kind (amd_sides/ArchivePairs.py).
+NAMED = {"program": "program_8k_output", "program-4k": "program_4k_output", "program-mobile": "program_mobile_output",
+         "stitched": "stitched_output"}
+
+
+def compare(one, other, kinds):
+    """Why the stand-in's archives in two directories are not the same, or nothing: each directory holds one
+    of each kind that is named and no other, a text of its bitrate and of what its pictures showed."""
+    differences = []
+    for kind in kinds.split(","):
+        texts = []
+        for directory in (one, other):
+            found = sorted(Path(directory).glob("*.mp4"))
+            assert len(found) == len(kinds.split(",")), (
+                "the archives to compare", [path.name for path in found], kinds)
+            named = [path for path in found if NAMED[kind] in path.name]
+            assert len(named) == 1, ("the archives to compare", [path.name for path in found], kind)
+            texts.append(json.loads(named[0].read_text()))
+        differences += [kind + "'s " + key for key in sorted(set(texts[0]) | set(texts[1]))
+                        if texts[0].get(key) != texts[1].get(key)]
+    if not differences:
         return None
-    return "the stand-in's archives differ: " + ", ".join(
-        key for key in sorted(set(texts[0]) | set(texts[1])) if texts[0].get(key) != texts[1].get(key))
+    return "the stand-in's archives differ: " + ", ".join(differences)
 
 
-def main():
+def map_measures(mapped, plain, dimensions):
+    """What the stand-in's archive with the rink map shows against the same launch's without it, in the
+    measures the cases read of a real one: from the texts' own account of the map."""
+    with_map, without = json.loads(Path(mapped).read_text()), json.loads(Path(plain).read_text())
+    assert len(dimensions) == 3, ("the rink's dimensions", dimensions)
+    drawn, before = with_map["map"], without["map"]
+    outside = 0 if with_map["pictures"] == without["pictures"] and not drawn["spills"] else 99
+    lines = 60 if drawn["lines"] else 0
+    shares = [0.05 if players else 0.0 for players in drawn["players"][1:]]
+    return dict(size=[3840, 2160], frames=with_map["frames"], outside=outside, white=0.9 if drawn["drawn"] else 0.0,
+                before=0.9 if before["drawn"] else 0.0, centre=[lines, 0], blue=[0, lines], beside=[0, 0],
+                players=[min(shares), max(shares)] if shares else [])
+
+
+def header_bitrate(path):
+    """The bit rate the stand-in's archive states, in kbit/s."""
+    return json.loads(Path(path).read_text())["bitrate"]
+
+
+def encoded_apart(one, other, kinds):
+    """For each kind, whether the stand-in's archives in two directories are encoded differently: its texts'
+    account of what each archive was encoded at."""
+    told = {}
+    for kind in kinds.split(","):
+        texts = []
+        for directory in (one, other):
+            named = [path for path in sorted(Path(directory).glob("*.mp4")) if NAMED[kind] in path.name]
+            assert len(named) == 1, ("the archives to compare", str(directory), kind)
+            texts.append(json.loads(named[0].read_text()))
+        told[kind] = texts[0]["encoded_at"] != texts[1]["encoded_at"]
+    return told
+
+
+def main(arguments):
     module = cases()
     failures = []
+    # The set this start holds. Every row below names its case, and a row of the other set is passed by.
+    selected = module.SETTINGS_CASES if "--settings" in arguments else module.CASES
 
     def expect(condition, what):
         if not condition:
             failures.append(what)
             print("FAILED: " + what, flush=True)
+
+    def held_here(case):
+        """Whether this start holds a row's case. A case of neither set is a mistake of this file."""
+        expect(case in module.CASES or case in module.SETTINGS_CASES, "a row names a case of neither set: " + case)
+        return case in selected
 
     with tempfile.TemporaryDirectory(prefix="rest-case-") as scratch:
         scratch = Path(scratch)
@@ -93,6 +150,9 @@ def main():
             "game:\n  videos:\n    left: [a.mp4]\n    right: [b.mp4]\n"
             "hstream_ui:\n  stitching_calibration:\n    status: complete\n    rink_mask_status: complete\n")
         (state / "manifest.json").write_text("{}\n")
+        # A reviewed rink map as far as the cases read it: the rink's dimensions and the calibration it is of.
+        (state / "rink-map.yaml").write_text(
+            "schema: hstream-rink-map-v1\ncalibration_revision: 16b32ce735d8\ndimensions_m: [60.96, 25.908, 7.62]\n")
         for name in (".hstream-rink-journal-v1", ".hstream-stitch-journal-v1"):
             (state / name).write_bytes(b"")
         for name in ("hm_project.pto", "mapping_0000_x.tif", "seam_file.png", "stitching_canvas_provenance",
@@ -116,19 +176,24 @@ def main():
             cli = program(programs, tag, application, structural, fault)
             context = module.Context(
                 cli, application, "twin", START, scratch / ("run-%d" % count[0]), rate=RATE, patience=60,
-                archive=archive, structural=structural, compare=compare,
+                archive=archive, structural=structural, compare=compare, map_measures=map_measures,
+                header_bitrate=header_bitrate, encoded_apart=encoded_apart, compiles=False,
                 launcher=program(programs, tag + "-launcher", False, structural, launcher_fault) if launcher else None,
                 finalizer=program(programs, tag + "-finalizer", application, structural, finalizer_fault, "--finalize"),
                 plan=program(programs, tag + "-plan", application, structural, None, "--plan"))
             module.play_case(context, case)
 
         def accepted(case, application, what, **more):
+            if not held_here(case):
+                return
             try:
                 play(case, application, **more)
             except AssertionError as refused:
                 expect(False, "%s: %s is accepted: %s" % (what, case, str(refused)[:900]))
 
         def refused(fault, case, application, *named, **more):
+            if not held_here(case):
+                return
             role = "the one application" if application else "the launcher"
             try:
                 # A refused run is printed whole by its case: not here, where it is expected.
@@ -142,12 +207,17 @@ def main():
                 expect(False, "%s in %s's role: %s refuses it" % (fault, role, case))
 
         # A program that records and replays as each of the two does is accepted by every case.
-        for case in module.CASES:
+        for case in selected:
             accepted(case, False, "the launcher's role")
             accepted(case, True, "the one application's role")
         expect(len(module.CASES) == 8, "eight cases")
-        # The one application beside the launcher it is held to: the launcher records, both replay.
-        for case in ("replay_tracks", "replay_detections", "look_ahead", "replay_managed", "look_ahead_managed"):
+        expect(len(module.SETTINGS_CASES) == 7 and not set(module.SETTINGS_CASES) & set(module.CASES),
+               "seven cases of the settings, none of them a recording case")
+        # The one application beside the launcher it is held to: the launcher records, both replay; and, for
+        # unit 31b's cases, both make the launch and their archives and recordings are compared.
+        for case in ("replay_tracks", "replay_detections", "look_ahead", "replay_managed", "look_ahead_managed",
+                     "rink_map", "rink_map_unavailable", "rink_map_managed", "rink_framing", "rink_framing_unmapped",
+                     "detector_interval", "bitrate_key"):
             accepted(case, True, "the one application held to the launcher", launcher=True)
 
         last = "the last record"
@@ -251,9 +321,98 @@ def main():
                 ("plan_is_follower", "look_ahead_managed", (True,), ("look_ahead_managed",)),
                 ("plan_no_native", "look_ahead_managed", (True,), (
                     "the replay is not its recording's first samples",)),
-                ("plan_unmarked", "look_ahead_managed", (True,), ("the receipt's mark of a planned camera",))):
+                ("plan_unmarked", "look_ahead_managed", (True,), ("the receipt's mark of a planned camera",)),
+                # Unit 31b. The rink map on the archives of a launch.
+                ("status", "rink_map", both, ("the status",)),
+                ("claim_left", "rink_map", both, ("claimed",)),
+                ("archive_short", "rink_map", both, ("the archive's pictures",)),
+                ("says_unavailable", "rink_map", both, ("a map that could be drawn was said unavailable",)),
+                ("map_not_drawn", "rink_map", both, ("the map's ground",)),
+                ("no_map_lines", "rink_map", both, ("the map's lines",)),
+                ("map_everywhere", "rink_map", both, ("the picture changed outside the map",)),
+                ("no_players", "rink_map", both, ("no players on a later frame's map",)),
+                ("stitched_players", "rink_map", both, ("players on the panorama's map",)),
+                ("stranger", "rink_map", both, ("changed in the game",)),
+                # A game whose map's file is gone: one line, and no map.
+                ("unavailable_silent", "rink_map_unavailable", both, ("what is said of a map that cannot be loaded",)),
+                ("unavailable_twice", "rink_map_unavailable", both, ("what is said of a map that cannot be loaded",)),
+                ("unavailable_other_words", "rink_map_unavailable", both, (
+                    "what is said of a map that cannot be loaded",)),
+                ("unavailable_draws", "rink_map_unavailable", both, ("a map's ground where no map is drawn",)),
+                # A managed run with the map on its archive.
+                ("status", "rink_map_managed", both, ("the finalizer's status",)),
+                ("map_not_drawn", "rink_map_managed", both, ("the map's ground",)),
+                ("no_players", "rink_map_managed", both, ("no players on a later frame's map",)),
+                ("says_unavailable", "rink_map_managed", both, ("the map was unavailable",)),
+                ("registers_no_archive", "rink_map_managed", both, ("what was published",)),
+                ("archive_short", "rink_map_managed", both, ("the archive's pictures",)),
+                ("claim_left", "rink_map_managed", both, ("what the run left",)),
+                # A camera framed by the rink map.
+                ("framing_unchecked", "rink_framing", both, ("the status of a refused launch",)),
+                ("refusal_status", "rink_framing", both, ("the status of a refused launch",)),
+                ("refusal_claims", "rink_framing", (False,), ("what a refused launch left",)),
+                ("refusal_makes", "rink_framing", both, ("a refused launch made",)),
+                ("refusal_touches", "rink_framing", (True,), ("a launch refused before the claim changed the game",)),
+                ("refusal_says_more", "rink_framing", (True,), ("the start-up's one line",)),
+                ("framing_no_prepared", "rink_framing", both, ("what the play tracker said of the map",)),
+                ("framing_no_ready", "rink_framing", both, ("what the play tracker said of the map",)),
+                ("framing_no_native", "rink_framing", both, ("the framed and the native cameras",)),
+                ("framing_settings", "rink_framing", both, ("the settings framed with",)),
+                ("framing_directory", "rink_framing", both, ("the directory the map was read from",)),
+                ("no_recording", "rink_framing", both, ("the recording it announced",)),
+                ("archive_short", "rink_framing", both, ("the archive's pictures",)),
+                ("incomplete", "rink_framing", both, ("rink_framing",)),
+                # A framed launch of a game without a usable map.
+                ("framing_unchecked", "rink_framing_unmapped", both, ("the status of a refused launch",)),
+                ("refusal_status", "rink_framing_unmapped", both, ("the status of a refused launch",)),
+                ("refusal_touches", "rink_framing_unmapped", (True,), (
+                    "a launch refused before the claim changed the game",)),
+                ("refusal_claims", "rink_framing_unmapped", (False,), ("what a refused launch left",)),
+                # A detector that passes frames by.
+                ("interval_unbounded", "detector_interval", both, ("the status of a refused launch",)),
+                ("refusal_says_more", "detector_interval", (True,), ("the start-up's one line",)),
+                ("interval_ignored", "detector_interval", both, ("the pairs passed by",)),
+                ("interval_loses_tracks", "detector_interval", both, ("the tracks over the pairs passed by",)),
+                ("no_recording", "detector_interval", both, ("the recording it announced",)),
+                ("incomplete", "detector_interval", both, ("detector_interval",)),
+                ("archive_short", "detector_interval", both, ("the archive's pictures",)),
+                # An archive at the launcher's own bitrate key.
+                ("key_ignored", "bitrate_key", both, ("both archives are opened at the key's number",)),
+                ("copys_own_ignored", "bitrate_key", both, (
+                    "the copy at its own bitrate and the Program archive at the key",)),
+                ("header_flat", "bitrate_key", both, ("the archive's own header states no higher bit rate",)),
+                ("encoded_flat", "bitrate_key", both, ("the archives at two keys are encoded the same",)),
+                ("encoder_holds", "bitrate_key", both, ("the status of a launch whose key no encoder takes",)),
+                ("encoder_status", "bitrate_key", both, ("the status of a launch whose key no encoder takes",)),
+                ("encoder_other_words", "bitrate_key", both, ("the words for a key no encoder takes",)),
+                ("encoder_leaves_archive", "bitrate_key", both, ("an archive at a key no encoder takes",)),
+                ("encoder_claims", "bitrate_key", both, ("what a launch whose key no encoder takes left",)),
+                ("container_written", "bitrate_key", both, ("the status of a refused launch",)),
+                ("refusal_status", "bitrate_key", both, ("the status of a refused launch",)),
+                ("refusal_touches", "bitrate_key", (True,), ("a launch refused before the claim changed the game",)),
+                ("archive_short", "bitrate_key", both, ("the archive's pictures",))):
             for application in roles:
                 refused(fault, case, application, *named)
+        # A framed launch of a game whose map is of another calibration, each program's on a copy of the game
+        # of its own: an application that leaves in the game a path the launcher's refusal does not, and one
+        # that leaves a path less.
+        for fault in ("stale_leaves_more", "stale_leaves_less"):
+            refused(fault, "rink_framing_unmapped", True,
+                    "the application's refusal left in the game other paths than the launcher's", launcher=True)
+        # The launcher beside the one application, for unit 31b's cases: a launcher whose archive or recording
+        # is not the application's, and an application whose is not the launcher's.
+        for case, named in (("rink_map", "the two programs' archives are not the same"),
+                            ("rink_map_managed", "the two programs' published archives are not the same"),
+                            ("rink_framing", "the two programs' archives of a framed run are not the same"),
+                            ("detector_interval", "the two programs' archives with an interval are not the same"),
+                            ("bitrate_key", "the two programs' archives at the key are not the same")):
+            refused(None, case, True, named, launcher=True, launcher_fault="other_picture")
+        refused(None, "rink_framing", True, "the two programs' recordings of a framed run are not the same",
+                launcher=True, launcher_fault="framed_differs")
+        refused(None, "bitrate_key", True, "the launcher's archives at the key", launcher=True,
+                launcher_fault="key_ignored")
+        refused(None, "bitrate_key", True, "the launcher", "the archives at two keys are encoded the same",
+                launcher=True, launcher_fault="encoded_flat")
         # What the finalizer does wrong.
         for fault, named in (("receipt_state", ("telemetry_only_managed",)),
                              ("work_left", ("telemetry_only_managed",)),
@@ -302,9 +461,10 @@ def main():
     if failures:
         print("%d FAILED" % len(failures), flush=True)
         return 1
-    print("every expectation of the recording cases holds against the stand-in", flush=True)
+    print("every expectation of the %s cases holds against the stand-in" % (
+        "settings'" if selected is module.SETTINGS_CASES else "recording"), flush=True)
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(sys.argv[1:]))
