@@ -665,6 +665,8 @@ void TheSourcesMade(const fs::path& games, const Chapters& chapters) {
     const YAML::Node amd = context->configurator().config()["runtime"]["amd"];
     Expect(
         from->gpu_id == amd["gpu_id"].as<unsigned>() &&
+            from->read_ahead.time ==
+                context->configurator().config()["playback"]["read_ahead"]["max_time_ms"].as<guint64>() * GST_MSECOND &&
             from->queued_pairs == amd["reader_queue_frames"].as<unsigned>() &&
             from->reader_pool_frames == amd["graph_reader_pool_frames"].as<unsigned>() &&
             from->operation_timeout == amd["operation_timeout_ms"].as<guint64>() * GST_MSECOND &&

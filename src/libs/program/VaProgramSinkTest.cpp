@@ -722,6 +722,7 @@ static int Exercise() {
       std::cout << "Testing continuous HEVC/AAC output at " << rate << " Hz / " << fps << " fps\n" << std::flush;
       auto encoded = config;
       encoded.kind = hm::program::VaProgramSinkKind::kHevcMp4;
+      encoded.archive_queue = {1024 * 1024, 16};
       encoded.video.fps_n = fps;
       // Use intra-only low-rate input: this Mesa driver emits a filler-only
       // P access unit at 1 fps independently of the audio path.
