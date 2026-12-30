@@ -355,6 +355,283 @@ void TheModel(const YAML::Node& baseline) {
       "Any text is an id here; whether the build holds it is the model's to say");
 }
 
+// ---- `shifts.solver.presence`: decoder P.
+
+// One number of the block: its key, what the measured program ran with, and what the resolver takes for it.
+struct PresenceKey {
+  const char* name;
+  double value;
+  int low, high;
+  bool above; // the lowest itself is refused
+  bool whole; // a whole number
+  std::function<double(const SolverPresenceSettings&)> get;
+};
+#define PRESENCE(member) [](const SolverPresenceSettings& s) { return static_cast<double>(s.member); }
+
+const std::vector<PresenceKey> kPresence = {
+    {"chain_gap_s", 5.0, 0, 3600, false, false, PRESENCE(chain_gap_s)},
+    {"contest_margin_s", 5.0, 0, 3600, false, false, PRESENCE(contest_margin_s)},
+    {"colour_sighting_cap", 6.0, 0, 1000, false, false, PRESENCE(colour_sighting_cap)},
+    {"shift_mean_s", 82.0, 0, 3600, true, false, PRESENCE(shift_mean_s)},
+    {"shift_phases", 3, 1, 100, false, true, PRESENCE(shift_phases)},
+    {"rest_phases", 5, 1, 100, false, true, PRESENCE(rest_phases)},
+    {"skaters_on", 5, 1, 100, false, true, PRESENCE(skaters_on)},
+    {"boundary_at_stoppage", 0.8, 0, 1, false, false, PRESENCE(boundary_at_stoppage)},
+    {"switch_cap", 0.5, 0, 1, false, false, PRESENCE(switch_cap)},
+    {"period_lead_s", 30.0, 0, 3600, false, false, PRESENCE(period_lead_s)},
+    {"period_tail_s", 10.0, 0, 3600, false, false, PRESENCE(period_tail_s)},
+    {"price_iterations", 30, 1, 1000, false, true, PRESENCE(price_iterations)},
+    {"price_step", 1.0, 0, 1000, false, false, PRESENCE(price_step)},
+    {"price_step_halves_after", 20.0, 0, 1000000, true, false, PRESENCE(price_step_halves_after)},
+    {"price_min_stretch_s", 10.0, 0, 3600, false, false, PRESENCE(price_min_stretch_s)},
+    {"sync_beta", 3.0, 0, 1000, false, false, PRESENCE(sync_beta)},
+    {"sync_window_s", 6, 0, 60, false, true, PRESENCE(sync_window_s)},
+    {"sync_damping", 0.5, 0, 1, false, false, PRESENCE(sync_damping)},
+    {"player_prior_sightings", 5.0, 0, 1000000, true, false, PRESENCE(player_prior_sightings)},
+    {"mate_weight", 0.8, 0, 1000, false, false, PRESENCE(mate_weight)},
+    {"mate_clip", 3.0, 0, 1000, false, false, PRESENCE(mate_clip)},
+    {"mate_smoothing_s", 60.0, 0, 86400, false, false, PRESENCE(mate_smoothing_s)},
+    {"mate_source_min_sightings", 10.0, 0, 1000000, false, false, PRESENCE(mate_source_min_sightings)},
+    {"mate_rounds", 2, 0, 10, false, true, PRESENCE(mate_rounds)},
+    {"mate_damping", 0.5, 0, 1, false, false, PRESENCE(mate_damping)},
+    {"on_threshold", 0.45, 0, 1, false, false, PRESENCE(on_threshold)},
+};
+
+// The block's two pairs of bounds: the key, what the measured program ran with, what an end may be, and the
+// member.
+struct PresenceBounds {
+  const char* name;
+  double low_value, high_value;
+  int low, high;
+  bool above; // an end of 0 is refused, and so a minus sign
+  SolverPresenceSettings::Bounds SolverPresenceSettings::*member;
+};
+const std::vector<PresenceBounds> kPresenceBounds = {
+    {"price_bounds", -3.0, 20.0, -1000, 1000, false, &SolverPresenceSettings::price_bounds},
+    {"player_multiplier_bounds", 0.1, 4.0, 0, 1000, true, &SolverPresenceSettings::player_multiplier_bounds},
+};
+
+void ThePresenceBlock(const YAML::Node& baseline) {
+  // Each key the baseline holds under the block has its row above: none is unread.
+  Expect(
+      baseline["shifts"]["solver"]["presence"].size() == kPresence.size() + kPresenceBounds.size(),
+      "The presence block holds its twenty-six numbers and two pairs of bounds, and nothing else");
+  const auto resolve = [](const YAML::Node& root) { return ResolveSolverPresenceSettings(root).status(); };
+  const auto settings = [](const YAML::Node& root) {
+    return Take(ResolveSolverPresenceSettings(root), "the presence block");
+  };
+  const auto with_yaml = [&](const std::string& key, const std::string& yaml) {
+    YAML::Node root = Section(baseline);
+    root["shifts"]["solver"]["presence"][key] = YAML::Load(yaml);
+    return root;
+  };
+  const auto with = [&](const std::string& key, const std::string& text) {
+    YAML::Node root = Section(baseline);
+    root["shifts"]["solver"]["presence"][key] = text;
+    return root;
+  };
+  const auto without = [&](const std::string& key) {
+    YAML::Node root = Section(baseline);
+    root["shifts"]["solver"]["presence"].remove(key);
+    return root;
+  };
+  // What is no number, or is one that two versions of YAML read apart.
+  const std::vector<const char*> no_numbers = {
+      "x",
+      "-1",
+      "+1",
+      "1e3",
+      "2e-4",
+      ".5",
+      "5.",
+      "1,5",
+      "0x10",
+      "1 ",
+      " 1",
+      "1.5.2",
+      "007",
+      "01",
+      "00.5",
+      "1_000",
+      "~",
+      "",
+      "true",
+      "1234567890",
+      "0.1234567890",
+      "inf",
+      "nan",
+      "123456789012345678901234567890",
+      "0.123456789012345678901234567890"};
+
+  for (const PresenceKey& key : kPresence) {
+    const std::string name = std::string("shifts.solver.presence.") + key.name;
+    const std::string must =
+        Must(name, Key{key.name, key.value, key.low, key.high, key.above, key.whole, nullptr, nullptr});
+    const auto value = [&](const YAML::Node& root) { return key.get(settings(root)); };
+    Expect(value(baseline) == key.value, name + " is what the measured program ran with");
+    Expect(Refuses(resolve(without(key.name)), name + " is missing"), name + " is missing");
+    for (const char* text : no_numbers)
+      Expect(Refuses(resolve(with(key.name, text)), must), name + " as '" + text + "' is refused");
+    Expect(Refuses(resolve(with_yaml(key.name, "[1, 2]")), must), name + " as a list is refused");
+    Expect(Refuses(resolve(with_yaml(key.name, "{a: 1}")), must), name + " as a map is refused");
+    // The range: its lowest and its highest, and just outside.
+    const std::string low = std::to_string(key.low), high = std::to_string(key.high);
+    if (key.above || (key.whole && key.low > 0)) {
+      Expect(
+          Refuses(resolve(with(key.name, key.whole ? std::to_string(key.low - 1) : low)), must),
+          name + " at the lowest that is refused");
+    } else {
+      Expect(resolve(with(key.name, low)).ok() && value(with(key.name, low)) == key.low, name + " takes its lowest");
+    }
+    Expect(resolve(with(key.name, high)).ok() && value(with(key.name, high)) == key.high, name + " takes its highest");
+    Expect(Refuses(resolve(with(key.name, std::to_string(key.high + 1))), must), name + " above its highest");
+    if (key.whole) {
+      Expect(Refuses(resolve(with(key.name, "2.0")), must), name + " takes no fraction");
+      Expect(Refuses(resolve(with(key.name, "2.5")), must), name + " takes no half");
+      Expect(
+          resolve(with(key.name, low)).ok() && value(with(key.name, low)) == key.low,
+          name + " takes its lowest whole number");
+      Expect(value(with(key.name, "7")) == 7, name + " reads a whole number");
+    } else {
+      Expect(Refuses(resolve(with(key.name, high + ".000000001")), must), name + " a little above its highest");
+      Expect(value(with(key.name, "0.125")) == 0.125, name + " reads a fraction");
+      Expect(value(with(key.name, "0.000000001")) == 1e-9, name + " reads nine decimals");
+      Expect(value(with(key.name, "1")) == 1.0, name + " reads a whole number");
+      Expect(value(with(key.name, "1.0")) == 1.0, name + " reads a whole number with a point");
+      Expect(value(with(key.name, "0.65")) == 0.65, name + " reads 0.65 as the nearest number to it");
+    }
+  }
+
+  // The two pairs of bounds: a list of two numbers, the lower first.
+  for (const PresenceBounds& key : kPresenceBounds) {
+    const std::string name = std::string("shifts.solver.presence.") + key.name;
+    const std::string must = name +
+        (key.above
+             ? " must be a list of two numbers above 0 and at most " + std::to_string(key.high)
+             : " must be a list of two numbers from " + std::to_string(key.low) + " to " + std::to_string(key.high)) +
+        ", the lower first";
+    const auto bounds = [&](const YAML::Node& root) { return settings(root).*key.member; };
+    Expect(
+        bounds(baseline).low == key.low_value && bounds(baseline).high == key.high_value,
+        name + " is what the measured program ran with");
+    Expect(Refuses(resolve(without(key.name)), name + " is missing"), name + " is missing");
+    for (const char* yaml :
+         {"3",
+          "[]",
+          "[1]",
+          "[1, 2, 3]",
+          "{low: 1, high: 2}",
+          "[[1], 2]",
+          "[1, [2]]",
+          "[1, {a: 2}]",
+          "[x, 2]",
+          "[1, x]",
+          "[~, 2]",
+          "[1, ~]",
+          "[1e0, 2]",
+          "[1, 2e0]",
+          "[+1, 2]",
+          "[01, 2]",
+          "[1, 2.]",
+          "[.5, 2]",
+          "[\"\", 2]",
+          "[--1, 2]",
+          "[1-, 2]",
+          "[\"- 1\", 2]",
+          "[\"-\", 2]",
+          "[2, 1]",
+          "[1, 0.999999999]",
+          "[1, 1001]",
+          "[1, 1000.000000001]",
+          "[1001, 1001]"})
+      Expect(Refuses(resolve(with_yaml(key.name, yaml)), must), name + " as " + yaml + " is refused");
+    Expect(
+        bounds(with_yaml(key.name, "[1, 2]")).low == 1.0 && bounds(with_yaml(key.name, "[1, 2]")).high == 2.0,
+        name + " reads the lower bound first");
+    Expect(
+        bounds(with_yaml(key.name, "[0.125, 0.125]")).low == 0.125 &&
+            bounds(with_yaml(key.name, "[0.125, 0.125]")).high == 0.125,
+        name + " takes two bounds that are one number");
+    Expect(
+        bounds(with_yaml(key.name, "[0.000000001, 1000]")).low == 1e-9 &&
+            bounds(with_yaml(key.name, "[0.000000001, 1000]")).high == 1000.0,
+        name + " takes its highest, and nine decimals");
+    if (key.above) {
+      // No bound of 0, and so none below it.
+      for (const char* yaml : {"[0, 2]", "[0, 0]", "[0.0, 2]", "[-1, 2]", "[-0.1, 4]", "[-2, -1]", "[-0, 2]"})
+        Expect(Refuses(resolve(with_yaml(key.name, yaml)), must), name + " as " + yaml + " is refused");
+    } else {
+      // Bounds below 0 are written with a minus sign.
+      Expect(
+          bounds(with_yaml(key.name, "[-1000, -0.5]")).low == -1000.0 &&
+              bounds(with_yaml(key.name, "[-1000, -0.5]")).high == -0.5,
+          name + " takes its lowest, and two bounds below 0");
+      Expect(
+          bounds(with_yaml(key.name, "[0, 0]")).low == 0.0 && bounds(with_yaml(key.name, "[-0, 0]")).high == 0.0,
+          name + " takes 0 for both");
+      for (const char* yaml : {"[-1001, 0]", "[-1000.000000001, 0]", "[-0.5, -1]", "[0, -1]", "[-1, -1001]"})
+        Expect(Refuses(resolve(with_yaml(key.name, yaml)), must), name + " as " + yaml + " is refused");
+    }
+  }
+
+  // Without the block, and with something else in its place: the block's first key is missing.
+  const std::string first = "shifts.solver.presence.chain_gap_s is missing";
+  {
+    YAML::Node root = Section(baseline);
+    root["shifts"]["solver"].remove("presence");
+    Expect(Refuses(resolve(root), first), "Without the block presence");
+    root["shifts"]["solver"]["presence"] = "text";
+    Expect(Refuses(resolve(root), first), "With text for the block presence");
+    root["shifts"]["solver"]["presence"] = YAML::Load("[1, 2]");
+    Expect(Refuses(resolve(root), first), "With a list for the block presence");
+  }
+  Expect(Refuses(resolve(YAML::Node()), first), "Without anything, for the presence block");
+  Expect(
+      Refuses(resolve(YAML::Load("shifts: {solver: 3}")), first),
+      "With a number for the solver, for the presence block");
+
+  // The first fault is the one that is told, whichever kind of key it is in.
+  const auto faults = [&](std::initializer_list<std::pair<const char*, const char*>> changed) {
+    YAML::Node root = Section(baseline);
+    for (const auto& [key, yaml] : changed)
+      root["shifts"]["solver"]["presence"][key] = YAML::Load(yaml);
+    return resolve(root);
+  };
+  const std::string price =
+      "shifts.solver.presence.price_bounds must be a list of two numbers from -1000 to 1000, the lower first";
+  const std::string multiplier =
+      "shifts.solver.presence.player_multiplier_bounds must be a list of two numbers above 0 and at most 1000, the "
+      "lower first";
+  Expect(
+      Refuses(
+          faults({{"price_min_stretch_s", "x"}, {"price_bounds", "[2, 1]"}}),
+          "shifts.solver.presence.price_min_stretch_s must be a number from 0 to 3600"),
+      "A number before the first pair is told before the pair");
+  Expect(
+      Refuses(faults({{"price_bounds", "[2, 1]"}, {"sync_beta", "x"}}), price),
+      "The first pair is told before a number after it");
+  Expect(
+      Refuses(faults({{"price_bounds", "[2, 1]"}, {"player_multiplier_bounds", "[2, 1]"}}), price),
+      "And before the second pair");
+  Expect(
+      Refuses(
+          faults({{"player_prior_sightings", "0"}, {"player_multiplier_bounds", "[2, 1]"}}),
+          "shifts.solver.presence.player_prior_sightings must be a number above 0 and at most 1000000"),
+      "A number between the pairs is told before the second pair");
+  Expect(
+      Refuses(faults({{"player_multiplier_bounds", "[2, 1]"}, {"on_threshold", "2"}}), multiplier),
+      "The second pair is told before a number after it");
+  Expect(
+      Refuses(faults({{"on_threshold", "2"}}), "shifts.solver.presence.on_threshold must be a number from 0 to 1"),
+      "And the last number where both pairs are sound");
+  {
+    YAML::Node root = Section(baseline);
+    root["shifts"]["solver"]["presence"].remove("price_bounds");
+    root["shifts"]["solver"]["presence"].remove("chain_gap_s");
+    Expect(Refuses(resolve(root), first), "A missing number before a missing pair");
+  }
+}
+
 // ---- Decoder L's block: its plain numbers as the blocks above, and what only it has: a number with a
 // sign and two lists of two numbers.
 
@@ -680,6 +957,7 @@ int main(int argc, char** argv) {
   TheBlock(baseline, "paths", kPaths);
   TheLists(baseline);
   TheModel(baseline);
+  ThePresenceBlock(baseline);
   TheLineup(baseline);
   if (failures) {
     std::cerr << failures << " expectations failed\n";

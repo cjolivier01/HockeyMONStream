@@ -72,6 +72,42 @@ struct SolverPathsSettings {
 };
 absl::StatusOr<SolverPathsSettings> ResolveSolverPathsSettings(const YAML::Node& baseline);
 
+// `shifts.solver.presence`: decoder P, how probably each skater is on in each second.
+struct SolverPresenceSettings {
+  // A lower and an upper bound, written as a list of two numbers, the lower first.
+  struct Bounds {
+    double low = 0, high = 0;
+  };
+  // Sightings: reads of one number on one tracker id.
+  double chain_gap_s = 0, contest_margin_s = 0, colour_sighting_cap = 0;
+  // A stay on the ice and a rest: the mean length of a stay, the phases each passes through, and how many
+  // skaters a team has on.
+  double shift_mean_s = 0;
+  int64_t shift_phases = 0, rest_phases = 0, skaters_on = 0;
+  // Changes: the share of them at stoppages, and the most probable a change is in one second.
+  double boundary_at_stoppage = 0, switch_cap = 0;
+  // The seconds before a period's start and after its end that belong to it.
+  double period_lead_s = 0, period_tail_s = 0;
+  // The price that keeps a team's count at `skaters_on`.
+  int64_t price_iterations = 0;
+  double price_step = 0, price_step_halves_after = 0, price_min_stretch_s = 0;
+  Bounds price_bounds;
+  // Team-mates change together.
+  double sync_beta = 0;
+  int64_t sync_window_s = 0;
+  double sync_damping = 0;
+  // Each player's own rates of being sighted.
+  double player_prior_sightings = 0;
+  Bounds player_multiplier_bounds;
+  // Who else is on.
+  double mate_weight = 0, mate_clip = 0, mate_smoothing_s = 0, mate_source_min_sightings = 0;
+  int64_t mate_rounds = 0;
+  double mate_damping = 0;
+  // The probability from which a skater is shown in a second.
+  double on_threshold = 0;
+};
+absl::StatusOr<SolverPresenceSettings> ResolveSolverPresenceSettings(const YAML::Node& baseline);
+
 // `shifts.solver.lineup`: decoder L, the set of five skaters of a team that is on the ice.
 struct SolverLineupSettings {
   // Time: the length of a step, how long before its first faceoff a period begins, and how long after a
