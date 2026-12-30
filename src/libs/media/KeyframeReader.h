@@ -75,9 +75,10 @@ class KeyframeReader {
   //    own messages describe.
   //
   // What a reader keeps of its decoders is the memory their pictures lay in, which the next decoder
-  // takes again, cleared. That is one picture's memory, and one more for each earlier picture that
-  // the headers of an HEVC key picture name: libavcodec makes each of those up as a picture of its
-  // own when the key picture is decoded alone.
+  // takes again, cleared: as many pictures' memory as one sample made its decoder ask for. That is
+  // one picture's for an IDR picture, and for an HEVC key picture whose headers name earlier
+  // pictures one more for each of those: libavcodec makes each up as a picture of its own when the
+  // key picture is decoded alone.
   //
   // Refused by name: a sample the track does not have (InvalidArgument); one the index does not
   // list as a sync sample; one that gives no picture when it is decoded alone, which is what a
