@@ -25,6 +25,7 @@
 #include "hstream/src/libs/program/SinkSchema.h"
 #include "hstream/src/libs/recording/TelemetryReplay.h"
 #include "hstream/src/libs/scoreboard/Reading.h"
+#include "hstream/src/libs/stitching/CalibrationBackendConfig.h"
 #include "hstream/src/libs/stitching/GameConfig.h"
 #include "hstream/src/libs/stitching/TransactionState.h"
 #include "src/apps/hstream-cli/amd_sides/ArchiveBitrate.h"
@@ -140,6 +141,24 @@ absl::StatusOr<ProgramLaunch> ResolveProgramLaunch(const hm::program::AmdPipelin
     if (!configuration.ok())
       return configuration.status();
     launch.configuration = std::move(*configuration);
+    // As the application's configurator resolves the launch: the choices a calibration generated into the
+    // game's settings are taken back before the layers are merged. A game that holds none is resolved once.
+    if (YAML::Node own = YAML::Clone(launch.saved); hm::stitching::RestoreCalibrationBackendChoices(own)) {
+      hm::config::RestoreUnreadableGeneratedPlaytracker(own, [&](const std::string& file) {
+        return hm::config::ResolveReference(file, 2, roots, "pipeline.ds-playtracker.config-file").ok();
+      });
+      auto restored = hm::config::ResolveProgramConfiguration(
+          baseline->values,
+          user,
+          own,
+          native,
+          options.options,
+          options.settings_overlay.empty() ? nullptr : &overlay,
+          nullptr);
+      if (!restored.ok())
+        return restored.status();
+      launch.restored = std::move(*restored);
+    }
     // What the AMD launcher gives its stitcher by these layers is kept for model preparation, whose
     // document has no layers (LauncherStitcher.h, unit 25b): a launch that goes on is the last one resolved.
     KeepLauncherStitcher(ReadLauncherStitcher(launch.configuration));

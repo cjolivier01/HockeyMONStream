@@ -54,6 +54,24 @@ struct ProgramLaunch {
   YAML::Node lower;
   // What the launcher's loader resolves for the launch.
   hm::config::ProgramConfiguration configuration;
+  // The launch as the application's configurator resolves it (unit 30a). A calibration writes the choices
+  // its launch made into the game's settings where the game's own layer says otherwise, marked as generated
+  // (`hstream_ui.generated_stitching_backend_choices`, `generated_control_point_filtering` and the others
+  // of hm::stitching::RestoreCalibrationBackendChoices: the matcher, the mapping, the projection, the
+  // filtering, the selection, the resolution, the provider, the rink's context and the mask's time). The
+  // configurator takes them back out of the game's settings before it merges the layers, for every launch
+  // (Configurator::load_config); the launcher's loader for a launch that calibrates and not for one that
+  // plays, which `configuration` follows. So `configuration` can hold a choice no layer of this launch
+  // names, and the configurator decides by the one the layers give. This is the same resolution over the
+  // game's settings with those choices taken back, kept where the game holds one. What the start-up reads
+  // of a calibration's choices it reads there (Restored; CalibrationLaunch.h).
+  std::optional<hm::config::ProgramConfiguration> restored;
+
+  // The launch as the configurator resolves it: `restored` where the game holds a generated choice, and
+  // `configuration` itself where it holds none.
+  const hm::config::ProgramConfiguration& Restored() const {
+    return restored ? *restored : configuration;
+  }
 };
 
 // Resolves a Program launch of the launcher's reading of the command line, writing nothing. An error

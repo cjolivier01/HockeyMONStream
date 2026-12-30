@@ -55,7 +55,11 @@
 //      what a playback reads and what a line that may calibrate may name (units 25 and 30a:
 //      CalibrationLaunch.h, kOpenCalibrationSettings). For such a setting the application's configurator
 //      can replace a saved frame plan, publish the game as pending and calibrate it; one the table does
-//      not open is refused by name.
+//      not open is refused by name. A launch the start-up sees calibrate names nothing at all but that
+//      table's keys (item 10).
+//    - the launch asks for no pipeline that is made again on a timer (`pipeline.tests.pipeline-recreate-sec`,
+//      the sample application's test setting, whichever layer names it): no launch has played one. The
+//      stitching benchmark's line is not asked: for it the application sets the key to nought itself.
 //    What the start-up cannot see: what an option or an overlay makes of the stage, maps that are not the
 //    launch's other than by their canvas width or whose record does not read, a game that changes before
 //    it is claimed, and a game the configurator takes for stale with no option named: by its files'
@@ -118,41 +122,56 @@
 //    and may name the calibration's owner only where the line's option names the same: the application
 //    takes the owner from its line alone.
 //    A launch that calibrates writes its game before the first AMD side is asked, so everything a side can
-//    still refuse that the launch's own settings and the saved game show is asked here first, for every
-//    line this call opens, because any line may calibrate: what the options name, the launcher's own
-//    checks before its drop, and each side's rule for each pipeline the launch can make
-//    (CalibrationLaunch.h, CalibratingLaunchNotOpened). What the start-up sees of the calibration, by the
-//    game's files and its saved state (SeeCalibration), decides the rest: a solve is asked for Hugin's
-//    tools and for one number of frame pairs that both programs read alike, a calibration for the two
-//    variables a desktop sets. And what of a calibration is not played yet is refused by name: a view edit
-//    that is pending and saved maps of another canvas; an archive or a preview on a launch that calibrates
-//    in the graph it asks for; a managed run and a recording's replay on a launch that calibrates; and a
-//    scoreboard whose saved corners a new alignment retires. No solve is opened that a changed choice asks
-//    for: a matcher or a filter of the control points that is not the saved calibration's own, saved maps
-//    of another canvas, and a count that is not the saved game's are refused by name
-//    (ChoiceIsNotTheSavedCalibrations, CountIsNotTheSavedGames), because the configurator either refuses
-//    such a launch once the game is written or makes an alignment whose rink mask it cannot publish. What
-//    stays open is what a launch has shown to finish: a game that is new, pending, stale or short of a file,
-//    a forced calibration, a mask alone and a mask of another time, and a reference by the line that is
-//    another time than the game's, where its place is in the recording and its count is the one the
-//    configurator saves. What the start-up cannot know stays behind the
-//    claim, where a failure leaves the game pending for the next launch to calibrate: a game only the
-//    configurator finds stale that meets one of those refusals in a side; the places of the reference frame
-//    and of the mask's frame in the
-//    recording of a new game, of a forced calibration and of other source starts, whose cameras are found
-//    or synchronized only then (a saved game's are asked: CalibrationFrameOutsideRecording); a tool that
-//    is there and fails, and `nona` and `enblend` where the in-process
-//    renderer declines a view; a section of the pipeline that the application's own parser does not take;
-//    the rink map of a framed launch where it does not fit the calibration the launch makes, which the
-//    map's load refuses as it refuses any map that is there and cannot be used (RinkFramingLaunch.h);
-//    a matcher's model that has to be fetched; the detector's compile; the graph's plugins; a chapter's
-//    header; the device's memory.
+//    still refuse that the launch's own settings and the saved game show is asked here first, for every line
+//    this call opens, because any line may calibrate: what the options name, the launcher's own checks before
+//    its drop, and each side's rule for each pipeline the launch can make, shaped in the application's own
+//    order (CalibrationLaunch.h, CalibratingLaunchNotOpened). The start-up does not mirror the configurator
+//    and the parsers for whatever a line may hold: for a launch it SEES calibrate, a forced one included,
+//    every setting the line's options and overlay name is a key of one closed table, and any other is refused
+//    by its name (kOpenCalibrationSettings).
+//    What the start-up sees of the calibration, by the game's files and its saved state (SeeCalibration),
+//    decides the rest: a solve is asked for Hugin's tools and for one number of frame pairs that both
+//    programs read alike, a calibration for the two variables a desktop sets. And what of a calibration is
+//    not played yet is refused by name: a view edit that is pending and saved maps of another canvas; an
+//    archive or a preview on a launch that calibrates in the graph it asks for; a managed run and a
+//    recording's replay on a launch that calibrates; and a scoreboard whose saved corners a new alignment
+//    retires; a game that saves a frame plan, where the launch solves, names another reference or another
+//    count; and a calibration under a prompt's variable. No solve is opened that a changed choice asks for: a
+//    matcher or a filter of the control points that is not the saved calibration's own, read as the
+//    configurator resolves them, saved maps of another canvas, and a count that is not the one the
+//    configurator saves for a reference by the line are refused by name (ChoiceIsNotTheSavedCalibrations,
+//    CountIsNotTheSavedGames), because the configurator either refuses such a launch once the game is written
+//    or makes an alignment whose rink mask it cannot publish. Nor a solve that could not replace the game's
+//    saved output: one under no owner on a game that has lost every mapping file
+//    (SolveCannotReplaceTheSavedOutput). The panorama's line is asked what it says of a recording, as the
+//    application asks every line. What stays open is what a launch has shown to finish: a game that is new,
+//    pending, stale or short of a file, a forced calibration, a mask alone and a mask of another time, and a
+//    reference by the line that is another time than the game's, where its place is in the recording and its
+//    count is the one the configurator saves.
+//    What the start-up cannot know stays behind the claim, where a failure leaves the game pending for the
+//    next launch to calibrate: a game only the configurator finds stale that meets one of those refusals in a
+//    side, or whose line names a setting outside the calibration's table; a choice of the calibration that a
+//    lower layer changed since the game was calibrated, which the stitching library finds by a comparison it
+//    does not publish (CalibrationLaunch.h, ChoiceIsNotTheSavedCalibrations); a section's own `config-file`;
+//    a value of a layer that the application's parser of a section does not take; the places of the reference
+//    frame and of the mask's frame in the recording of a new game, of a forced calibration and of other
+//    source starts, whose cameras are found or synchronized only then (a saved game's are asked:
+//    CalibrationFrameOutsideRecording); a tool that is there and fails, and `nona` and `enblend` where the
+//    in-process renderer declines a view; a section of the pipeline that the application's own parser does
+//    not take; the rink map of a framed launch where it does not fit the calibration the launch makes, which
+//    the map's load refuses as it refuses any map that is there and cannot be used (RinkFramingLaunch.h); a
+//    matcher's model that has to be fetched; the detector's compile; the graph's plugins; a chapter's header;
+//    the device's memory.
 //    One line never calibrates: the stitching benchmark's (`--benchmark-stitching-only`) plays a saved
 //    calibration, and where the start-up sees its launch calibrate it is refused by the game's name; the
 //    configurator's own refusal of it, behind the claim and before it writes, stands behind that.
 // 11. Every other launch is refused by name, before diagnostics, before GStreamer and before a game is
 //    claimed: a launch that wrote a game's configuration and then ended at a refusal would leave the game
-//    changed for nothing.
+//    changed for nothing. A refused launch writes nothing of a game. It is not that it writes nothing at
+//    all: the runtime's selection, which every launch but a cleanup makes first, creates the directory of
+//    GStreamer's registry under the account's cache where it is not there yet.
+//    Nothing thrown leaves the start-up's reading of a playback: whatever a reader throws before the game
+//    is claimed is a refusal by name with the refusal's status (PlaybackRead).
 // docs/gpu-backend-one-application-plan.md, units 22 to 26, 28, 30a and 31b.
 #include "src/apps/hstream-cli/ApplicationStartup.h"
 
@@ -727,6 +746,12 @@ std::optional<std::string> Playback(
         " whose settings do not resolve: " + std::string(resolved.status().message());
   if (const auto unowned = CompleteWithoutOwner(*resolved))
     return *unowned;
+  // The sample application's timed remake of its pipeline: refused on every line, whichever layer names it,
+  // but the stitching benchmark's, for which the application sets the key to nought itself
+  // (configure_stitching_benchmark_pipeline).
+  if (!AsksForTheStitchingBenchmark(argc, argv))
+    if (const auto remade = hm::application::amd::PipelineMadeAgainOnATimer(*resolved))
+      return *remade;
   // What the line names of the calibration's own (unit 30a). A reference that is no time is the
   // application's own parser's to refuse, after it has started its diagnostics: refused here first. An
   // owner the line names has to be the saved calibration's: both programs fence a calibration by its owner
@@ -761,7 +786,8 @@ std::optional<std::string> Playback(
       launch.sinks,
       launch.saved_stitch_time,
       launch.start,
-      launch.expected_invalidation};
+      launch.expected_invalidation,
+      AsksForTheStitchingBenchmark(argc, argv)};
   const auto seen = hm::application::amd::SeeCalibration(*resolved, line, completion_asked);
   if (!seen.ok())
     return std::string(launch.calibration_only ? "a stitched playback" : "a Program launch") +
@@ -809,6 +835,10 @@ std::optional<std::string> Playback(
     if (renders)
       if (const auto refused = hm::application::amd::SettingsNotPlayedBesideAPreview(*resolved, launch.sinks))
         return *refused;
+  } else if (const auto unread = hm::application::amd::PanoramaLineReadsNoRecording(*resolved)) {
+    // The panorama's line: the application reads the replay's selection and the planned camera's launch of
+    // every line once the game is claimed, and ends the launch where one does not read.
+    return *unread;
   }
   // The launch's rotation against the game's saved output, for both lines: the application's configurator
   // would drop the saved output of another rotation after the game is claimed. A turned output is a later
@@ -822,8 +852,10 @@ std::optional<std::string> Playback(
   // A solve runs Hugin's tools: one that is not found would end the launch behind the claim. And it is
   // solved from a number of frame pairs that both programs have to read as one number.
   if (seen->solves) {
-    if (const auto tool = hm::application::amd::SolveToolMissing(resolved->configuration.values))
+    if (const auto tool = hm::application::amd::SolveToolMissing(resolved->Restored().values))
       return *tool;
+    if (const auto unknown = hm::application::amd::SolveSwitchUnknown(resolved->Restored().values))
+      return *unknown;
     if (const auto counted = hm::application::amd::FrameCountReadTwoWays(*resolved))
       return *counted;
   }
@@ -838,20 +870,23 @@ std::optional<std::string> Playback(
   if (!configs.ok())
     return std::string("a launch whose configuration's directory is not found: ") +
         std::string(configs.status().message());
-  if (const auto refused = hm::application::amd::CalibratingLaunchNotOpened(*resolved, line, *configs))
+  if (const auto refused =
+          hm::application::amd::CalibratingLaunchNotOpened(*resolved, line, *configs, seen->Calibrates()))
     return *refused;
   // Behind what the line may name: this unit opens no solve that a changed choice asks for, a matcher or a
-  // filter of the control points
-  // that is not the saved calibration's own, and a count that is not the saved game's (a frame plan's; the
-  // one the configurator saves for a reference by the line). The configurator would refuse such a launch
-  // once the game is written, or make an alignment whose mask it cannot publish.
-  if (const auto choice = hm::application::amd::ChoiceIsNotTheSavedCalibrations(*resolved))
+  // filter of the control points that is not the saved calibration's own, and a count that is not the one
+  // the configurator saves for a reference by the line. The configurator would refuse such a launch once
+  // the game is written, or make an alignment whose mask it cannot publish. Nor a solve that could not
+  // replace the output the game has saved.
+  if (const auto choice = hm::application::amd::ChoiceIsNotTheSavedCalibrations(*resolved, line, *seen))
     return *choice;
   if (const auto count = hm::application::amd::CountIsNotTheSavedGames(*resolved, line, *seen))
     return *count;
+  if (const auto kept = hm::application::amd::SolveCannotReplaceTheSavedOutput(*resolved, line, *seen))
+    return *kept;
   // What the saved calibration binds a launch to, which the configurator refuses once the game is claimed:
-  // its capture's reference and playback start, its owner on a forced line or one of another reference, a
-  // saved frame plan's reference, and the game's own reference.
+  // its capture's reference and playback start, its owner on a forced line or one of another reference,
+  // and the game's own reference.
   if (const auto bound = hm::application::amd::SavedCalibrationBindsAnother(*resolved, line, *seen))
     return *bound;
   // Where the calibration's frames are in the recording, for a game whose cameras are saved: the one
@@ -863,6 +898,23 @@ std::optional<std::string> Playback(
     if (const auto unprepared = PreviewNotPrepared(launch))
       return *unprepared;
   return std::string();
+}
+
+// Playback, with nothing thrown past it: the start-up reads the launch and the game with the launcher's and
+// the stitching library's readers, and one that throws where it has no status to give (a file system's
+// call, a parser) would end the process with no refusal said. Whatever is thrown before the game is claimed
+// is a refusal by name, with the refusal's status.
+std::optional<std::string> PlaybackRead(
+    int argc,
+    char* argv[],
+    const absl::StatusOr<hm::program::AmdPipelineOptions>& read) {
+  try {
+    return Playback(argc, argv, read);
+  } catch (const std::exception& error) {
+    return std::string("a launch that could not be read before its game is claimed: ") + error.what();
+  } catch (...) {
+    return std::string("a launch that could not be read before its game is claimed");
+  }
 }
 
 // What the launcher gives a launch with a preview before GStreamer starts (AmdPipelineApp.cpp), for a
@@ -960,7 +1012,7 @@ std::optional<int> hm::application::StartUp(int argc, char* argv[]) {
     } else if (Captures() && !ForcesReconfiguration(argc, argv)) {
       // A capture goes on, but not one that would have the application clean the game first.
       return std::nullopt;
-    } else if (const auto playback = Playback(argc, argv, options)) {
+    } else if (const auto playback = PlaybackRead(argc, argv, options)) {
       // A playback of a saved game into a sink that discards, the stitched panorama's or Program's: it goes
       // on, or is refused by name for what the application would have to do first or does not do yet.
       if (playback->empty()) {

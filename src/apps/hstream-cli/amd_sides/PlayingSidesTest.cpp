@@ -484,6 +484,93 @@ void WhatTheBuilderRefuses(const fs::path& games, const Chapters& chapters) {
     set_render_playback_realtime(FALSE, FALSE);
     made("a graph that plays, with the cropper in it", true, Record::kPlays);
     made("a graph that plays, whatever its start", true, Record::kPlays, {{kStart, "1"}});
+    // The wiring of a graph that prepares a calibration, with a stand-in for its stitcher: the source's first
+    // event begins the watch of the stitcher's two pads, and the source's own count of the pairs that are
+    // out then has the batches the stitcher took and will not hand on. The stand-in is an element with the
+    // two pads that takes every batch and hands none on.
+    {
+      const std::string what = "a graph that prepares, with a stand-in stitcher";
+      set_render_playback_realtime(FALSE, TRUE);
+      const auto context = Context(games, "refused", chapters);
+      application.stage_contexts[0] = {context};
+      context->config.hmsticher_config.private_properties.push_back({kStart, "1"});
+      GstElement* stitcher = gst_bin_new("stand-in-stitcher");
+      gst_object_ref_sink(stitcher);
+      GstPad* in = gst_pad_new("sink", GST_PAD_SINK);
+      GstPad* out = gst_pad_new("src", GST_PAD_SRC);
+      gst_pad_set_chain_function(
+          in, +[](GstPad*, GstObject*, GstBuffer* buffer) {
+            gst_buffer_unref(buffer);
+            return GST_FLOW_OK;
+          });
+      gst_pad_set_active(in, TRUE);
+      gst_pad_set_active(out, TRUE);
+      gst_element_add_pad(stitcher, in);
+      gst_element_add_pad(stitcher, out);
+      context->pipeline.hmstitcher_bin.elem_hmstitcher = stitcher;
+      NvDsSrcParentBin& bin = context->pipeline.multi_src_bin;
+      SilentButForTheMux(what, [&] {
+        Expect(create_multi_source_bin(2, context->config.multi_source_config, &bin), what + ": the sources are made");
+      });
+      Expect(
+          hm::application::amd::calibration::RecordOfTheGraph() == Record::kPrepares,
+          what + ": the graph prepares a calibration");
+      GstElement* source = hm::sources::Element(&bin);
+      const auto* settings = source ? VaStereoSourceElement::Settings(source) : nullptr;
+      Expect(settings && settings->pairs_out, what + ": the source counts the pairs that are out");
+      if (settings && settings->pairs_out) {
+        const auto batch = [&](GstClockTime time) {
+          GstBuffer* buffer = gst_buffer_new();
+          GST_BUFFER_PTS(buffer) = time;
+          return gst_pad_chain(in, buffer);
+        };
+        // A segment of time at the stand-in, as the application's mux begins one at the stitcher: a flush
+        // takes it away, and the batches after one come in a new one.
+        const auto begin = [&] {
+          GstSegment segment;
+          gst_segment_init(&segment, GST_FORMAT_TIME);
+          gst_pad_send_event(in, gst_event_new_segment(&segment));
+        };
+        const auto flushed = [&] {
+          gst_pad_send_event(in, gst_event_new_flush_start());
+          gst_pad_send_event(in, gst_event_new_flush_stop(TRUE));
+          begin();
+        };
+        const uint64_t before = settings->pairs_out();
+        gst_pad_send_event(in, gst_event_new_stream_start("stand-in-batches"));
+        begin();
+        // Before the source's first event nothing watches the stitcher: what it takes is not counted.
+        batch(0);
+        flushed();
+        Expect(settings->pairs_out() == before, what + ": before the source's first event the stitcher is not watched");
+        // The source's first event down its pad, as its own thread sends one: the watch begins.
+        GstPad* pad = gst_element_get_static_pad(source, "src");
+        Expect(pad != nullptr, what + ": the source has its pad");
+        if (pad) {
+          gst_pad_set_active(pad, TRUE);
+          gst_pad_push_event(pad, gst_event_new_stream_start("stand-in"));
+          batch(1 * GST_SECOND);
+          batch(2 * GST_SECOND);
+          Expect(
+              settings->pairs_out() == before,
+              what +
+                  ": two batches inside the stitcher are not out: " + std::to_string(settings->pairs_out() - before));
+          // A flush's end at the stitcher says of every batch inside that it will not come.
+          flushed();
+          Expect(
+              settings->pairs_out() == before + 2,
+              what + ": the two batches the stitcher took and will not hand on count as out: " +
+                  std::to_string(settings->pairs_out() - before));
+          gst_pad_set_active(pad, FALSE);
+          gst_object_unref(pad);
+        }
+      }
+      Silent(what + ": the sources go", [&] { release_uri_playlist_generation_state(&bin); });
+      context->pipeline.hmstitcher_bin.elem_hmstitcher = nullptr;
+      gst_object_unref(stitcher);
+      application.stage_contexts[0].clear();
+      set_render_playback_realtime(FALSE, FALSE);
+    }
     // A graph that prepares a calibration whose reference does not read: no source is made for it, in the
     // reference's reader's words.
     set_render_playback_realtime(FALSE, TRUE);
@@ -2679,6 +2766,16 @@ const char* const kAlignment[] = {
     "stitching_canvas_provenance",
     "seam_file.png"};
 
+// What a calibration saves of a rink mask of a selected time (unit 30a: the start-up decides by it whether
+// the application would play the mask, CalibrationLaunch.h): the time of the mask's frame, each camera's
+// frame and the frame it keeps, which WriteGame puts into the store; and the stitched output the mask is of,
+// which kMaskFrame names and kMaskFrameAlone leaves to the fixture.
+const char kMaskFrameAlone[] =
+    "  mask_frame: {selection: '-00:00:01', recording_time_ns: 100000000, sources: [{video: GX010107.MP4, seconds: "
+    "0.1}, {video: GX010106.MP4, seconds: 0.1}], input_id: "
+    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}\n";
+const std::string kMaskFrame = std::string(kMaskFrameAlone) + "  stitched_output_generation: an-output\n";
+
 void WriteGame(const fs::path& game, const std::string& settings) {
   fs::remove_all(game);
   fs::create_directories(game / "_hockeymon");
@@ -2686,6 +2783,13 @@ void WriteGame(const fs::path& game, const std::string& settings) {
     std::ofstream(game / "_hockeymon" / "config.yaml") << settings;
   for (const char* name : kAlignment)
     std::ofstream(game / "_hockeymon" / name) << "alignment\n";
+  // The frame a mask of a selected time keeps, as the stitching library's store holds one.
+  const fs::path kept =
+      game / "_hockeymon" / "rink-mask-input" / "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+  fs::create_directories(kept);
+  std::ofstream(kept / "manifest.yaml") << "a manifest\n";
+  std::ofstream(kept / "input.tiff") << "a frame\n";
+  std::ofstream(kept / ".rink-mask-input") << "hstream-rink-mask-input-v1\n";
 }
 
 // Which launch the start-up opens: a stitched playback of a saved game into a sink that discards, written
@@ -3070,9 +3174,8 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
         game,
         std::string(kCompleteSettings) +
             "    rink_mask_status: complete\n"
-            "rink:\n"
-            "  mask_frame: {selection: '-00:00:01'}\n"
-            "  scoreboard: {perspective_polygon: [[0, 0], [0, 0], [0, 0], [0, 0]]}\n");
+            "rink:\n" +
+            std::string(kMaskFrame) + "  scoreboard: {perspective_polygon: [[0, 0], [0, 0], [0, 0], [0, 0]]}\n");
     std::ofstream(game / "_hockeymon" / "rink_mask_0.png") << "a mask\n";
     std::ofstream(game / "_hockeymon" / "stitching_canvas_provenance")
         << "version=2\nmax-output-width=0\nmax-canvas-dimension=0\nsource-canvas-width=2048\n"
@@ -3134,9 +3237,8 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
           game,
           std::string(kCompleteSettings) +
               "    rink_mask_status: complete\n"
-              "rink:\n"
-              "  mask_frame: {selection: '-00:00:01'}\n"
-              "  scoreboard: {perspective_polygon: [[0, 0], [0, 0], [0, 0], [0, 0]]}\n" +
+              "rink:\n" +
+              std::string(kMaskFrame) + "  scoreboard: {perspective_polygon: [[0, 0], [0, 0], [0, 0], [0, 0]]}\n" +
               more);
       std::ofstream(game / "_hockeymon" / "rink_mask_0.png") << "a mask\n";
       std::ofstream(game / "_hockeymon" / "stitching_canvas_provenance")
@@ -3717,8 +3819,8 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
         game,
         std::string(kCompleteSettings) +
             "    rink_mask_status: complete\n"
-            "rink:\n"
-            "  mask_frame: {selection: '-00:00:01'}\n"
+            "rink:\n" +
+            std::string(kMaskFrameAlone) +
             "  stitched_output_generation: an-output\n"
             "  scoreboard: {perspective_polygon: [[100, 50], [400, 50], [400, 150], [100, 150]]}\n");
     std::ofstream(game / "_hockeymon" / "rink_mask_0.png") << "a mask\n";
@@ -3893,8 +3995,8 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
         game,
         std::string(kCompleteSettings) +
             "    rink_mask_status: complete\n"
-            "rink:\n"
-            "  mask_frame: {selection: '-00:00:01'}\n"
+            "rink:\n" +
+            std::string(kMaskFrameAlone) +
             "  stitched_output_generation: an-output\n"
             "  scoreboard: {perspective_polygon: [[100, 50], [400, 50], [400, 150], [100, 150]]}\n");
     std::ofstream(game / "_hockeymon" / "rink_mask_0.png") << "a mask\n";
@@ -4478,6 +4580,130 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
         "a launch the application's configurator refuses: The calibration reference differs from the saved game. "
         "Use --stitch-frame-time to replace it.",
         "the same with another reference by an option");
+    WriteGame(game, kCompleteSettings);
+  }
+  // THE KIND CLOSED BY CONSTRUCTION (CalibrationLaunch.h), as the start-up says each.
+  {
+    // The closed table: a launch the start-up sees calibrate names only the settings its table opens. A
+    // forced line that switches a camera off is refused by the key; the same option on a line that plays
+    // is the wider rule's, and the sources' side says what it makes of the one camera that is left.
+    WriteGame(game, kCompleteSettings);
+    refused_for(
+        with({"--force-reconfigure", "--options=pipeline.source1.enable=0"}),
+        "calibrating: the launch's options or overlay name pipeline.source1.enable, and a launch that calibrates "
+        "saved names only the settings its table opens (kOpenCalibrationSettings)",
+        "a forced line that names a section's switch");
+    {
+      std::string one = Refusal("create_multi_source_bin", "a launch of 1 sources");
+      one.pop_back();
+      refused_for(
+          with({"--options=pipeline.source1.enable=0"}),
+          "what an AMD side refuses once the game is claimed (the launch's own graph): " + one,
+          "the same option on a line that plays: the camera the line switches off stays off");
+    }
+    opened(
+        with({"--force-reconfigure", "--options=telemetry.enabled=0,pipeline.hmplaycropper.show-scoreboard=0"}),
+        "a forced line that names keys of the table");
+    // The sample application's timed remake, on a line that plays.
+    refused_for(
+        with({"--options=pipeline.tests.pipeline-recreate-sec=5"}),
+        "a pipeline that is made again on a timer (pipeline.tests.pipeline-recreate-sec 5): the application would "
+        "destroy its pipeline and make it again while saved plays, which no launch of the one application has done",
+        "a line that asks for the timed remake");
+    opened(with({"--options=pipeline.tests.pipeline-recreate-sec=0"}), "a timer of nought is none");
+    // The stitching benchmark's line is not asked: for it the application sets the key to nought itself.
+    const std::vector<std::string> benchmark{
+        "p",
+        "-g",
+        "saved",
+        "--enable-sources=URI-MULTIPLE",
+        "--enable-sinks=FAKE",
+        "--benchmark-stitching-only",
+        "-t=1"};
+    {
+      std::vector<std::string> timed = benchmark;
+      timed.push_back("--options=pipeline.tests.pipeline-recreate-sec=5");
+      opened(timed, "the stitching benchmark's line with the timer's key, which the application sets to nought");
+    }
+    // The panorama's line and a replay's selection that does not read: the application reads the selection of
+    // every line once the game is claimed.
+    {
+      const std::string why = "the panorama's line with a replay's selection that does not read";
+      std::optional<int> finished;
+      const std::string said = Says(why, [&] { finished = Start(with({"--options=telemetry.reuse.mode=bogus"})); });
+      Expect(
+          finished && *finished == 78 &&
+              said.find("a launch the application refuses once the game is claimed: ") != std::string::npos,
+          why + ": " + said);
+    }
+    // A prompt's variable on a launch that calibrates.
+    setenv("HSTREAM_RINK_LEVELING_FLOW", "1", 1);
+    refused_for(
+        with({"--force-reconfigure"}),
+        "calibrating with a prompt: HSTREAM_RINK_LEVELING_FLOW asks for it, and saved would be calibrated "
+        "(--force-reconfigure) with its operator's leveling, crop or ice-mask review",
+        "a forced line under the leveling prompt's variable");
+    opened(with({}), "which a line that plays is not asked about");
+    unsetenv("HSTREAM_RINK_LEVELING_FLOW");
+    // A saved frame plan: a launch that solves on such a game, and a count by the line that is not the
+    // plan's number of pairs.
+    WriteGame(
+        game,
+        std::string(kCompleteSettings) + "stitching:\n  calibration_frame_selection: {selected: [a pair, a pair]}\n");
+    opened(with({}), "a game that saves a frame plan is played");
+    refused_for(
+        with({"--force-reconfigure"}),
+        "calibrating a game that saves a frame plan: saved saves the frame pairs its calibration is solved from "
+        "(stitching.calibration_frame_selection), and the launch makes the alignment (--force-reconfigure); no "
+        "launch of the one application has solved from a plan",
+        "a forced line on a game with a frame plan");
+    refused_for(
+        with({"--options=stitching.calibration_frame_count=3"}),
+        "calibrating a game that saves a frame plan: saved saves the frame pairs its calibration is solved from "
+        "(stitching.calibration_frame_selection), and the line names 3 frame pairs "
+        "(stitching.calibration_frame_count) and the plan holds 2; no launch of the one application has solved from "
+        "a plan",
+        "a count by the line that is not the plan's");
+    opened(with({"--options=stitching.calibration_frame_count=2"}), "the plan's own number by the line");
+    // A pending state under its owner whose files are not marked as removed is a solve, whatever its stage:
+    // the stitching benchmark's line, which plays a saved calibration, is refused for it; with the mark the
+    // panorama's line plays.
+    WriteGame(game, replaced("    status: complete\n", "    status: pending\n    stale_from: rink-mask\n"));
+    refused_for(
+        benchmark,
+        "the stitching benchmark of a game that would be calibrated first: saved (the calibration is pending under "
+        "its owner and its files are not yet removed (stage rink-mask)): the benchmark plays a saved calibration",
+        "the benchmark of a game pending from its mask whose files are not marked as removed");
+    WriteGame(
+        game,
+        replaced(
+            "    status: complete\n",
+            "    status: pending\n    stale_from: rink-mask\n    artifacts_invalidated: true\n"));
+    opened(benchmark, "and of one that is marked: the panorama alone plays");
+    // A solve that could not replace the output the game has saved: a game under no owner whose settings
+    // name a stitched output and that has none of its mapping files left.
+    WriteGame(
+        game,
+        "game:\n"
+        "  videos:\n"
+        "    left: [GX010107.MP4, GX020107.MP4]\n"
+        "    right: [GX010106.MP4]\n"
+        "  stitching:\n"
+        "    frame_offsets: {left: 1.062687, right: 0}\n"
+        "rink:\n"
+        "  stitched_output_generation: an-output\n");
+    opened(with({}), "a game under no owner with its files is played");
+    for (const char* name : kAlignment)
+      if (std::string(name).rfind("mapping_", 0) == 0)
+        fs::remove(game / "_hockeymon" / name);
+    refused_for(
+        with({}),
+        "calibrating a game whose saved output the solve could not replace: saved has none of its mapping files "
+        "left and its settings still name a stitched output (rink.stitched_output_generation) under no owner: the "
+        "application's configurator would make the alignment again with nothing removed (a file of the alignment is "
+        "missing), and the rink mask of that alignment could not be published",
+        "a game under no owner without its mapping files");
+    opened(with({"--force-reconfigure"}), "which a forced line calibrates: its clean removes the saved output");
     WriteGame(game, kCompleteSettings);
   }
   // Parts of the saved state that are of another kind than the one read do not resolve, in the reader's

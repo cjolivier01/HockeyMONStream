@@ -182,10 +182,17 @@ PROGRAM = ["-g", "game", "--enable-sources=URI-MULTIPLE", "--enable-sinks=FAKE"]
 PROGRAM_OF = ["-g", "game", "--enable-sources=URI-MULTIPLE"]
 ARCHIVES = "ENCODE_FILE,ENCODE_PROGRAM_4K_FILE,ENCODE_PROGRAM_MOBILE_FILE"
 STITCHED = "ENCODE_STITCHED_FILE"
+# A calibrated game as a calibration leaves one (unit 30a: the start-up decides by the mask's record whether the
+# application would play the mask): the stitched output the mask is of, the time of the mask's frame, each
+# camera's frame and the frame it keeps, which program_game puts into the store.
+KEPT_FRAME = "a" * 64
 PROGRAM_SETTINGS = (COMPLETE_SETTINGS +
                     "    rink_mask_status: complete\n"
                     "rink:\n"
-                    "  mask_frame: {selection: '-00:00:01'}\n")
+                    "  stitched_output_generation: an-output\n"
+                    "  mask_frame: {selection: '-00:00:01', recording_time_ns: 100000000, sources: [{video: "
+                    "GX010107.MP4, seconds: 0.1}, {video: GX010106.MP4, seconds: 0.1}], input_id: " +
+                    KEPT_FRAME + "}\n")
 CANVAS = ("version=2\nmax-output-width=0\nmax-canvas-dimension=0\nsource-canvas-width=2048\n"
           "source-canvas-height=1024\ncanvas-width=2048\ncanvas-height=1024\nmax-output-width-applied=0\n"
           "max-canvas-dimension-applied=0\n")
@@ -202,6 +209,11 @@ def program_game(settings=PROGRAM_SETTINGS, without=(), canvas=CANVAS):
     files = complete_game(settings, without)
     if "rink_mask_0.png" not in without:
         files["_hockeymon/rink_mask_0.png"] = "a mask\n"
+    # The frame a mask of a selected time keeps, as the stitching library's store holds one.
+    kept = "_hockeymon/rink-mask-input/%s/" % KEPT_FRAME
+    files[kept + "manifest.yaml"] = "a manifest\n"
+    files[kept + "input.tiff"] = "a frame\n"
+    files[kept + ".rink-mask-input"] = "hstream-rink-mask-input-v1\n"
     if "stitching_canvas_provenance" not in without:
         files["_hockeymon/stitching_canvas_provenance"] = canvas
     return files
@@ -910,11 +922,20 @@ def main():
     # its line is refused by the game's name before the game is claimed, with nothing made in the game; the
     # configurator's own refusal, behind the claim and before it writes, stands behind that for what the
     # start-up does not see.
+    # The game's pending state has an owner and no mark that its files are removed: the configurator removes
+    # them and solves from the input. With the mark the stage decides, here the input's.
+    program_refused(["--benchmark-stitching-only", "-t=1"],
+                    "the stitching benchmark of a game that would be calibrated first: game (the calibration is "
+                    "pending under its owner and its files are not yet removed (stage input)): the benchmark plays "
+                    "a saved calibration",
+                    "the stitching benchmark of a pending calibration",
+                    program_game(program_settings("    status: complete\n", "    status: pending\n")))
     program_refused(["--benchmark-stitching-only", "-t=1"],
                     "the stitching benchmark of a game that would be calibrated first: game (the calibration is "
                     "pending from the stage input): the benchmark plays a saved calibration",
-                    "the stitching benchmark of a pending calibration",
-                    program_game(program_settings("    status: complete\n", "    status: pending\n")))
+                    "the stitching benchmark of a pending calibration whose files are marked as removed",
+                    program_game(program_settings("    status: complete\n",
+                                                  "    status: pending\n    artifacts_invalidated: true\n")))
     program_refused([], selector, "Program without a rink mask", complete)
     program_refused([], selector, "Program without the mask's file", program_game(without=("rink_mask_0.png",)))
     for state in ("pending", "omitted"):
@@ -1317,7 +1338,7 @@ def main():
                     "Program with the scoreboard's own camera", switched_off)
     program_refused([], not_yet + "a scoreboard drawn at saved corners (rink.scoreboard.perspective_polygon)",
                     "Program of a game whose scoreboard is drawn at saved corners",
-                    program_game(PROGRAM_SETTINGS + "  stitched_output_generation: an-output\n"
+                    program_game(PROGRAM_SETTINGS +
                                  "  scoreboard: {perspective_polygon: [[100, 50], [400, 50], [400, 150], [100, 150]]}\n"))
 
     # A setting of the stitching's calibration that the options or the overlay name, for both lines. The
@@ -1433,6 +1454,31 @@ def main():
                     "calibrated in the launch's own graph (--force-reconfigure)",
                     "a forced calibration with a first-frame mask into archives", switched_off, line=PROGRAM_OF)
 
+    # The kind closed by construction (unit 30a, CalibrationLaunch.h), by the built programs. A launch the
+    # start-up sees calibrate names only the settings its table opens: a forced line that names a section's
+    # switch is refused by the key. The sample application's timed remake is refused on every line. And a
+    # game under no owner that has lost every mapping file, whose settings still name a stitched output: the
+    # solve could not replace it. Each with everything as it was.
+    playback_refused(["--force-reconfigure", "--options=pipeline.source1.enable=0"],
+                     "calibrating: the launch's options or overlay name pipeline.source1.enable, and a launch that "
+                     "calibrates game names only the settings its table opens (kOpenCalibrationSettings)",
+                     "a forced calibration that names a section's switch", complete)
+    playback_refused(["--options=pipeline.tests.pipeline-recreate-sec=5"],
+                     "a pipeline that is made again on a timer (pipeline.tests.pipeline-recreate-sec 5): the "
+                     "application would destroy its pipeline and make it again while game plays, which no launch of "
+                     "the one application has done",
+                     "a stitched playback that asks for the timed remake", complete)
+    unowned = (COMPLETE_SETTINGS[:COMPLETE_SETTINGS.index("hstream_ui:")] +
+               "rink:\n  stitched_output_generation: an-output\n")
+    playback_refused([],
+                     "calibrating a game whose saved output the solve could not replace: game has none of its "
+                     "mapping files left and its settings still name a stitched output "
+                     "(rink.stitched_output_generation) under no owner: the application's configurator would make "
+                     "the alignment again with nothing removed (a file of the alignment is missing), and the rink "
+                     "mask of that alignment could not be published",
+                     "a stitched playback of a game under no owner without its mapping files",
+                     complete_game(unowned, without=tuple(name for name in ALIGNMENT if name.startswith("mapping_"))))
+
     # The saved maps against the canvas the launch's settings ask for, on the stitched line as on Program's:
     # an account's settings name a width where the line cannot, and the launcher makes the calibration
     # again for it. Refused where the maps' record reads and is of another canvas, with everything as it was.
@@ -1509,7 +1555,7 @@ def main():
     # played there, where the line into the sink that discards is refused for them (above). A line that goes
     # on needs a device, so here it also names a closed key, and the refusal names that key: the
     # board is not what refuses it. The board's own camera is refused into archives too.
-    drawn = program_game(PROGRAM_SETTINGS + "  stitched_output_generation: an-output\n"
+    drawn = program_game(PROGRAM_SETTINGS +
                          "  scoreboard: {perspective_polygon: [[100, 50], [400, 50], [400, 150], [100, 150]]}\n")
     for sinks in (ARCHIVES, STITCHED, ARCHIVES + "," + STITCHED):
         program_refused(["--enable-sinks=" + sinks, counted], naming("stitching.control_point_selection"),
