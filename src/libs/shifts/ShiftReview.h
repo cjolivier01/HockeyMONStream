@@ -106,7 +106,8 @@ struct ListChecks {
   };
   std::vector<LongShift> long_shifts;
 };
-// `roster` is null for a game without one. Goalies, the list's and the roster's, are in no check.
+// `roster` is null for a game without one. A goalie, the list's or the roster's, is not counted among a
+// side's skaters, is not asked for a shift, and is not asked about a stay that is long or soon.
 ListChecks CheckList(
     const ShiftList& list,
     const EffectiveList& effective,

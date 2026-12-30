@@ -388,6 +388,7 @@ _hockeymon/shifts/
   shifts--<label>-3.json    the same for a run with a label
   imported-<name>.json      a list somebody imported under that name
   corrections.json          what a person said of the game's shifts, for every list
+  roster.json               the numbers each side wore, and which side is the owner's
   .lock                     the one lock of the directory
   work/                     where a document is written before it gets its name
   work/export-XXXXXX/       where a player's video is cut before it is published
@@ -427,9 +428,13 @@ the game's settings makes it for a moment, it asks again for
 `workflow.poll_interval_ms`. `video` looks before each player's video, and
 once more when it has the shift lock.
 
-`corrections.json` is saved as a list is, with one rule more: under the lock
-the file is read again, and the save is refused where it is no longer the
-file the edit began from (`SaveCorrections`).
+`corrections.json` and `roster.json` are saved as a list is, with one rule
+more: under the lock the file is read again, and the save is refused where it
+is no longer the file the edit began from (`SaveCorrections`, `SaveRoster`).
+The two are the documents a person changes, through `hstream-shifts correct`
+and `hstream-shifts roster`, which read, change and save under the lock; a
+save writes the document's tree as it was read with the edit applied, so a
+member a later build wrote stays.
 
 ### Players' videos: `<game>/shifts/`
 
