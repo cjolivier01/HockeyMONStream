@@ -1809,14 +1809,28 @@ assert os.environ["HSTREAM_JOB_MANAGED_RUNTIME"] == "1"
 assert os.path.samefile("/proc/self/fd/0", os.devnull)
 if args[0] == "--benchmark-decode":
     assert args[1] == "game" and args[2].startswith("--seconds=") and len(args) == 3, args
+    fixture = os.environ.get("FIXTURE_DECODE")
     print("Camera left: 1 chapter(s), starting at left.mp4")
-    print("Camera right: 1 chapter(s), starting at right.mp4")
-    print("Timing: 2 s per camera, the first 0.5 s not counted (warmup)", flush=True)
+    print("Camera right: 1 chapter(s), starting at right.mp4", flush=True)
+    if fixture == "late timing":
+        time.sleep(0.3)
+    if fixture != "no timing":
+        print("Timing: 2 s per camera, the first 0.5 s not counted (warmup)", flush=True)
     for name, frames, rate in (("left", 50, "100.00"), ("right", 51, "102.00")):
         print("Camera %s: decoded %d frames, %s FPS (warmup)" % (name, frames, rate), flush=True)
-    time.sleep(0.05)
+    if fixture == "never ends":
+        with open(os.environ["FIXTURE_PID"], "w") as pid:
+            pid.write(str(os.getpid()))
+        time.sleep(600)
+    if fixture == "dies":
+        print("the decoders gave up", flush=True)
+        sys.exit(3)
+    if fixture == "recalibrates":
+        with open(os.path.join(os.environ["FIXTURE_GAMES"], "game", "_hockeymon", "seam_file.png"), "ab") as seam:
+            seam.write(b"again")
+    time.sleep(0.8 if fixture == "late timing" else 0.05)
     print("Camera left: 150 frames in 1.500 s, 100.00 FPS")
-    if os.environ.get("FIXTURE_DECODE") == "one camera":
+    if fixture == "one camera":
         print("Total: 1 cameras, 150 frames in 1.500 s")
     else:
         print("Camera right: 153 frames in 1.500 s, 102.00 FPS")
@@ -2217,6 +2231,101 @@ class SharedGraphTest(unittest.TestCase):
             saved = json.loads((root / "output/decode-r1/result.json").read_text())
             self.assertEqual((saved["valid"], saved["error"]), (False, str(error)))
             self.assertEqual(json.loads((root / "output/metadata.json").read_text())["status"], "failed")
+
+    def test_a_decode_baseline_that_ends_badly_stops_the_suite_with_its_reason(self):
+        for fixture, reason in (
+                ("dies", "Runtime exited with status 3: the decoders gave up"),
+                ("no timing", "Decode benchmark did not say when its timed run began"),
+                ("recalibrates", "Calibration changed during the run; measurements cannot be compared")):
+            with self.subTest(fixture=fixture), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                environment, argv, _ = self.shared_suite(root)
+                environment["FIXTURE_DECODE"] = fixture
+                error, text = self.run_shared_suite(environment, argv + ["--shared-graph", "--seconds=2",
+                                                                         "--repetitions=1"])
+                self.assertEqual(str(error), reason)
+                saved = json.loads((root / "output/decode-r1/result.json").read_text())
+                self.assertEqual((saved["valid"], saved["error"], saved["returncode"]),
+                                 (False, reason, 3 if fixture == "dies" else 0))
+                # The suite stops at its baseline: the backend's question and the benchmark, and no stitching case.
+                self.assertEqual(len((root / "launches.log").read_text().splitlines()), 2)
+                self.assertEqual(json.loads((root / "output/metadata.json").read_text())["status"], "failed")
+
+    def test_a_decode_baseline_that_does_not_end_is_stopped_at_the_runs_limit(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            environment, argv, _ = self.shared_suite(root)
+            environment["FIXTURE_DECODE"] = "never ends"
+            environment["FIXTURE_PID"] = str(root / "pid")
+            began = time.monotonic()
+            error, text = self.run_shared_suite(environment, argv + ["--shared-graph", "--seconds=0.5",
+                                                                     "--repetitions=1", "--timeout=1"])
+            self.assertEqual(str(error), "Run exceeded 1 seconds of wall time")
+            self.assertLess(time.monotonic() - began, 30)
+            # The benchmark is ended, its whole session, before the suite gives up.
+            with self.assertRaises(ProcessLookupError):
+                os.kill(int((root / "pid").read_text()), 0)
+            saved = json.loads((root / "output/decode-r1/result.json").read_text())
+            self.assertEqual((saved["valid"], saved["error"]), (False, str(error)))
+            self.assertGreater(saved["wall_seconds"], 1)
+            self.assertEqual(len((root / "launches.log").read_text().splitlines()), 2)
+
+    def test_the_baselines_counters_are_those_of_the_span_the_benchmark_counted(self):
+        made = []
+
+        class Counters(bench.Telemetry):
+            """Stands in for the card's counters: a reading every few milliseconds, each under a name of its own."""
+
+            def __init__(self, *arguments):
+                super().__init__(*arguments)
+                self.done = threading.Event()
+                made.append(self)
+                self.created = time.monotonic()  # The launch's clock starts right after this.
+
+            def start(self):
+                self.kind = "test"
+                self.thread = threading.Thread(target=self.read, daemon=True)
+                self.thread.start()
+
+            def read(self):
+                while not self.done.wait(0.01):
+                    with self.lock:
+                        self.samples.append({"timestamp": time.monotonic(), f"reading{len(self.samples)}": 1.0})
+
+            def close(self):
+                self.done.set()
+                self.thread.join()
+                super().close()
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            environment, argv, _ = self.shared_suite(root)
+            # A benchmark that says its timed run begins 0.3 s after its start and goes on for 0.8 s more; the
+            # suite asks for half a second, of which the first 0.2 s are warmup.
+            environment["FIXTURE_DECODE"] = "late timing"
+            with mock.patch.object(bench, "Telemetry", Counters), \
+                 mock.patch.object(bench, "host_amd_device", return_value=("AMD GPU 0", None)):
+                BenchmarkTest.run_suite(self, environment, argv + ["--shared-graph", "--seconds=0.5",
+                                                                  "--repetitions=1", "--timeout=30"], warmup=0.4)
+            result = json.loads((root / "output/decode-r1/result.json").read_text())
+            self.assertTrue(result["valid"], result)
+            # The run's first frame is the moment the benchmark said its decoders start, ahead of its first rate.
+            self.assertGreater(result["first_frame"], 0.25)
+            self.assertLessEqual(result["first_frame"], result["samples"][0]["elapsed"])
+            taken = {name: reading["timestamp"] - made[0].created
+                     for reading in made[0].samples for name in reading if name != "timestamp"}
+            self.assertEqual(set(result["hardware"].values()), {1.0})
+            averaged = sorted(taken[name] for name in result["hardware"])
+            low, high = result["first_frame"] + 0.2, result["first_frame"] + 0.5
+            # Readings from before the warmup's end and from after the timed run are left out ...
+            self.assertLess(min(taken.values()), low - 0.1)
+            self.assertGreater(max(taken.values()), high + 0.1)
+            self.assertGreaterEqual(averaged[0], low - 0.005)
+            self.assertLessEqual(averaged[-1], high + 0.005)
+            # ... and the ones in between are all there.
+            self.assertLess(averaged[0], low + 0.1)
+            self.assertGreater(averaged[-1], high - 0.1)
+            self.assertEqual(averaged, sorted(moment for moment in taken.values() if averaged[0] <= moment <= averaged[-1]))
 
     def test_the_program_has_to_be_built(self):
         with tempfile.TemporaryDirectory() as directory:
