@@ -131,7 +131,9 @@ class SolverLineupLattice {
   // largest, the first of equals in the supersets' order. For each set and each of its members: that best
   // value of the set without him, less his entering cost in the superset it came from; the largest, the
   // first of equals in the members' order, less `cost`. A set takes that value, and the superset as its
-  // source, only where it is larger than its own; otherwise it keeps its value and is its own source.
+  // source, only where it is larger than its own; otherwise it keeps its value and is its own source. The
+  // superset can be the set itself, whose member then left and entered again: the set has the larger value
+  // and is its own source all the same.
   template <class Out, class In>
   void Swap(std::vector<double>* value, double cost, const Out& out, const In& in, std::vector<uint32_t>* source)
       const {
@@ -208,17 +210,25 @@ struct SolverLineupTrace {
 
   // What one decode of a team started from and what it found.
   struct Round {
+    // The channels the decode read, by their places among `channels`.
+    std::vector<size_t> use;
     // By channel: each player's read rate, an instant on the ice; and each text's rate whoever is on.
     std::vector<std::vector<double>> rate, background;
     // The affinity of each two players, player by player.
     std::vector<double> affinity;
     // The set of each step.
     std::vector<uint32_t> decoded;
+    // A period each: the score of its best final set, and the scores of all its final sets added in the
+    // sets' order.
+    std::vector<double> best, total;
   };
   struct Team {
     // Its players in the lattice's order: the skaters it kept, as their numbers are spelled, then its
     // placeholders.
     std::vector<std::string> players;
+    // By channel, then by player and text: how often a player on the ice is read as the text, over how
+    // often he is read as his own number.
+    std::vector<std::vector<double>> share;
     std::array<Round, 3> rounds;
   };
   std::array<Team, 2> teams;

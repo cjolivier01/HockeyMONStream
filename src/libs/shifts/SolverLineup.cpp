@@ -216,7 +216,8 @@ absl::Status Decode(
     const Tables& tables,
     const SolverLineupSettings& settings,
     const SolverCancelled& cancelled,
-    std::vector<uint32_t>* decoded) {
+    std::vector<uint32_t>* decoded,
+    SolverLineupTrace::Round* traced) {
   const SolverLineupLattice& lattice = team.lattice;
   const size_t n = team.size(), sets = lattice.sets(), texts = team.texts(), count = steps.size();
   std::vector<bool> used(team.channels.size(), false);
@@ -247,23 +248,23 @@ absl::Status Decode(
   for (size_t player = 0; player < n; ++player)
     silence_ratio[player] = mu[player] / settings.silence_shape;
 
-  // 2. The players heard at each step: their own number read in their team's colour.
+  // 2. The players heard at each step: their own number read in their team's colour. A bit a player, after
+  // the first, which stands for the texts nobody of the team wears.
   std::vector<uint32_t> heard(count, 0);
   // 3. What each event says whoever of this team is on: its own background, and the other team's rate of
   // the text, from the other team's decoded set where it has one.
-  std::vector<double> weight(events.size(), 0.0), constant(events.size(), 0.0);
+  std::vector<double> weight(events.size()), constant(events.size());
   std::vector<std::vector<double>> expected(team.channels.size());
-  if (other.decoded.empty())
-    for (const size_t c : use)
-      expected[c] = other.Expected(c);
+  for (const size_t c : use)
+    expected[c] = other.Expected(c);
   for (size_t e = 0; e < events.size(); ++e) {
     const Event& event = events[e];
     const size_t c = static_cast<size_t>(event.channel), text = static_cast<size_t>(event.text);
     if (!used[c])
       continue;
     weight[e] = team.Weight(event);
-    if (weight[e] > 0.5 && team.wearer[text] >= 0)
-      heard[static_cast<size_t>(event.step)] |= 1u << team.wearer[text];
+    if (weight[e] > 0.5)
+      heard[static_cast<size_t>(event.step)] |= 1u << (team.wearer[text] + 1);
     double theirs = 0.0;
     if (other.decoded.empty()) {
       theirs = expected[c][text];
@@ -275,18 +276,16 @@ absl::Status Decode(
     constant[e] = weight[e] * team.channels[c].background[text] + (1.0 - weight[e]) * theirs;
   }
 
-  // 4. The line prior: the affinities of a set's pairs, a second of play.
+  // 4. The line prior: the affinities of a set's pairs, a second of play. Nothing before the first
+  // affinities, which are all 0.
   std::vector<double> coherence;
-  const bool any = std::any_of(team.affinity.begin(), team.affinity.end(), [](double a) { return a != 0.0; });
-  if (settings.line_weight > 0 && any) {
-    const double pair_weight = settings.line_weight * 0.5;
-    for (size_t set = 0; set < sets; ++set) {
-      double total = 0.0;
-      for (const uint8_t p : lattice.Members(set))
-        for (const uint8_t q : lattice.Members(set))
-          total += team.affinity[p * n + q];
-      coherence.push_back(pair_weight * total);
-    }
+  const double pair_weight = settings.line_weight * 0.5;
+  for (size_t set = 0; set < sets; ++set) {
+    double total = 0.0;
+    for (const uint8_t p : lattice.Members(set))
+      for (const uint8_t q : lattice.Members(set))
+        total += team.affinity[p * n + q];
+    coherence.push_back(pair_weight * total);
   }
 
   // 5. What entering on the fly costs, by rest; and from how many instants on a read is not recent.
@@ -297,133 +296,112 @@ absl::Status Decode(
   const double recent[2] = {
       settings.fly_exit_recent_s[0] * instants_a_second, settings.fly_exit_recent_s[1] * instants_a_second};
 
-  // 6. The walk.
-  std::vector<double> value(sets, 0.0), since(sets * n, 0.0), moved_since(sets * n, 0.0), last_fly(sets, kNever);
-  // The instants a player has gone unread are those up to now, less those up to his last read: whole
-  // numbers, so nothing is lost by keeping the second.
-  std::vector<int32_t> read_at(sets * n, 0), moved_read_at(sets * n, 0);
-  int32_t now = 0;
-  std::vector<uint16_t> age(sets * n, 0);
-  std::vector<uint32_t> source(sets), composed(sets), carried(sets);
-  // Where each set came from, a row a step that could change the sets, in the period being walked.
-  std::vector<uint16_t> back;
-  std::vector<int64_t> back_row(count, -1);
-  decoded->assign(count, 0);
-  size_t period = 0;
-  // 7. The period's best final set, the first of equals, and its path back to the period's first step.
-  const auto close = [&](size_t last) {
-    size_t set = FirstMaximum(value.data(), sets);
-    for (size_t j = last;; --j) {
-      (*decoded)[j] = static_cast<uint32_t>(set);
-      if (j == period)
-        break;
-      if (back_row[j] >= 0)
-        set = back[static_cast<size_t>(back_row[j]) * sets + set];
-    }
-  };
-  const auto ages_of = [&](const std::vector<double>& seconds) {
-    for (size_t at = 0; at < sets * n; ++at)
-      age[at] = AgeOf(seconds[at]);
-  };
-  // A sum over all players of a set: one table's value for its members, another's for the others.
-  const auto by_age = [&](size_t set, const std::vector<double>& member, const std::vector<double>& rest) {
-    for (size_t player = 0; player < n; ++player)
-      row[player] = (lattice.Has(set, player) ? member : rest)[age[set * n + player]];
-    return LineupSum(row.data(), n);
-  };
+  // 6. The walk, a period at a time. A period begins with every set level, nobody read yet and no swap on
+  // the fly behind any path.
+  decoded->resize(count);
   std::vector<double> said;
+  for (size_t begin = 0, end = 0; begin < count; begin = end) {
+    end = begin + 1;
+    while (end < count && !steps[end].first)
+      ++end;
+    std::vector<double> value(sets), since(sets * n), moved_since(sets * n), last_fly(sets, kNever);
+    // The instants a player has gone unread are those up to now, less those up to his last read: whole
+    // numbers, so nothing is lost by keeping the second.
+    std::vector<int32_t> read_at(sets * n), moved_read_at(sets * n);
+    int32_t now = 0;
+    std::vector<uint16_t> age(sets * n);
+    std::vector<uint32_t> source(sets), composed(sets), carried(sets);
+    // Where each set came from: a row for each step that could change the sets, and each step's row.
+    std::vector<uint16_t> back;
+    std::vector<int64_t> back_row(end - begin, -1);
+    // A sum over all players of a set: one table's value for its members, another's for the others.
+    const auto by_age = [&](size_t set, const std::vector<double>& member, const std::vector<double>& rest) {
+      for (size_t player = 0; player < n; ++player)
+        row[player] = (lattice.Has(set, player) ? member : rest)[age[set * n + player]];
+      return LineupSum(row.data(), n);
+    };
 
-  for (size_t j = 0; j < count; ++j) {
-    if (Stopped(cancelled))
-      return SolverStopped();
-    const SolverLineupStep& step = steps[j];
-    const int32_t instants = static_cast<int32_t>(step.i1 - step.i0);
-    const double duration = step.t1 - step.t0;
-    if (step.first) {
-      if (j > 0)
-        close(j - 1);
-      period = j;
-      back.clear();
-      std::fill(value.begin(), value.end(), 0.0);
-      std::fill(read_at.begin(), read_at.end(), now);
-      std::fill(last_fly.begin(), last_fly.end(), kNever);
-      for (size_t set = 0; set < sets; ++set)
-        for (size_t player = 0; player < n; ++player)
-          since[set * n + player] = lattice.Has(set, player) ? -step.to_faceoff : settings.rest_at_period_start_s;
-    } else {
-      const double elapsed = step.t0 - steps[j - 1].t0;
-      for (double& seconds : since)
-        seconds += elapsed;
-      for (double& seconds : last_fly)
-        seconds += elapsed;
-      const bool changes = step.before != SolverLineupChange::kNone;
-      if (changes || step.play)
-        ages_of(since);
-      // Nobody changes on the fly during the step: what that says of every player.
-      if (step.play)
+    for (size_t j = begin; j < end; ++j) {
+      if (Stopped(cancelled))
+        return SolverStopped();
+      const SolverLineupStep& step = steps[j];
+      const int32_t instants = static_cast<int32_t>(step.i1 - step.i0);
+      const double duration = step.t1 - step.t0;
+      if (j == begin) {
+        // Whoever starts the period is new at its first faceoff; everybody else has rested.
         for (size_t set = 0; set < sets; ++set)
-          value[set] = value[set] - duration * by_age(set, tables.fly_leave, tables.fly_enter);
-      // What a player who enters has been on for.
-      double entered = 0.0;
-      if (step.before == SolverLineupChange::kFly) {
-        const auto out = [&](uint32_t set, uint8_t player) {
-          const size_t at = set * n + player;
-          const double quiet = static_cast<double>(now - read_at[at]);
-          const double read_lately = quiet < recent[0] ? settings.fly_exit_recent_cost[0]
-              : quiet < recent[1]                      ? settings.fly_exit_recent_cost[1]
-                                                       : 0.0;
-          const double burst = last_fly[set] < settings.fly_burst_window_s ? settings.fly_burst_bonus : 0.0;
-          return (tables.fly_out[age[at]] + read_lately) - burst;
-        };
-        const auto in = [&](uint32_t set, uint8_t player) { return fly_in[age[set * n + player]]; };
-        lattice.Swap(&value, settings.fly_extra_cost - std::log(duration), out, in, &source);
-        for (size_t set = 0; set < sets; ++set)
-          if (source[set] != set)
-            last_fly[set] = 0.0;
-      } else if (step.before == SolverLineupChange::kFree) {
-        // Nobody changes at the stoppage: what that says of every player. Then up to five swaps in a row,
-        // each priced by ages in which whoever has entered so far is new and whoever has left is rested.
-        for (size_t set = 0; set < sets; ++set)
-          value[set] = value[set] + by_age(set, tables.stay_on, tables.stay_off);
-        std::vector<double> working = since, moved_working(sets * n);
-        std::iota(composed.begin(), composed.end(), uint32_t{0});
-        const auto out = [&](uint32_t set, uint8_t player) { return tables.stop_out[age[set * n + player]]; };
-        const auto in = [&](uint32_t set, uint8_t player) { return tables.stop_in[age[set * n + player]]; };
-        for (size_t round = 0; round < kOnIce; ++round) {
-          if (round > 0)
-            ages_of(working);
-          lattice.Swap(&value, 0.0, out, in, &source);
-          bool none = true;
-          for (size_t set = 0; set < sets; ++set)
-            none = none && source[set] == set;
-          if (none)
-            break;
-          for (size_t set = 0; set < sets; ++set) {
-            carried[set] = composed[source[set]];
-            for (size_t player = 0; player < n; ++player) {
-              const bool member = lattice.Has(set, player);
-              moved_working[set * n + player] = lattice.Has(source[set], player) != member
-                  ? (member ? -step.to_faceoff : 0.0)
-                  : working[source[set] * n + player];
-            }
-          }
-          composed.swap(carried);
-          working.swap(moved_working);
+          for (size_t player = 0; player < n; ++player)
+            since[set * n + player] = lattice.Has(set, player) ? -step.to_faceoff : settings.rest_at_period_start_s;
+      } else {
+        const double elapsed = step.t0 - steps[j - 1].t0;
+        for (size_t at = 0; at < sets * n; ++at) {
+          since[at] += elapsed;
+          age[at] = AgeOf(since[at]);
         }
-        source = composed;
-        // A player who enters at a stoppage is new at the faceoff.
-        entered = -step.to_faceoff;
-        std::fill(last_fly.begin(), last_fly.end(), kNever);
-      }
-      if (changes) {
-        back_row[j] = static_cast<int64_t>(back.size() / sets);
-        for (const uint32_t from : source)
-          back.push_back(static_cast<uint16_t>(from));
-        // What each set carries comes from its source; a player who came on or went off starts anew.
-        bool moved = false;
-        for (size_t set = 0; set < sets; ++set)
-          moved = moved || source[set] != set;
-        if (moved) {
+        for (double& seconds : last_fly)
+          seconds += elapsed;
+        // Nobody changes on the fly during the step: what that says of every player.
+        if (step.play)
+          for (size_t set = 0; set < sets; ++set)
+            value[set] = value[set] - duration * by_age(set, tables.fly_leave, tables.fly_enter);
+        // What a player who enters has been on for.
+        double entered = 0.0;
+        if (step.before == SolverLineupChange::kFly) {
+          const auto out = [&](uint32_t set, uint8_t player) {
+            const size_t at = set * n + player;
+            const double quiet = static_cast<double>(now - read_at[at]);
+            const double read_lately = quiet < recent[0] ? settings.fly_exit_recent_cost[0]
+                : quiet < recent[1]                      ? settings.fly_exit_recent_cost[1]
+                                                         : 0.0;
+            const double burst = last_fly[set] < settings.fly_burst_window_s ? settings.fly_burst_bonus : 0.0;
+            return (tables.fly_out[age[at]] + read_lately) - burst;
+          };
+          const auto in = [&](uint32_t set, uint8_t player) { return fly_in[age[set * n + player]]; };
+          lattice.Swap(&value, settings.fly_extra_cost - std::log(duration), out, in, &source);
+          for (size_t set = 0; set < sets; ++set)
+            if (source[set] != set)
+              last_fly[set] = 0.0;
+        } else if (step.before == SolverLineupChange::kFree) {
+          // Nobody changes at the stoppage: what that says of every player. Then up to five swaps in a row,
+          // which reach any set. Each is priced by ages in which whoever entered or left in a swap before it
+          // is new: age 0, for the one who left and for the one who entered, whose faceoff is still to come.
+          for (size_t set = 0; set < sets; ++set)
+            value[set] = value[set] + by_age(set, tables.stay_on, tables.stay_off);
+          std::vector<double> working = since, moved_working(sets * n);
+          std::iota(composed.begin(), composed.end(), uint32_t{0});
+          const auto out = [&](uint32_t set, uint8_t player) { return tables.stop_out[age[set * n + player]]; };
+          const auto in = [&](uint32_t set, uint8_t player) { return tables.stop_in[age[set * n + player]]; };
+          for (size_t swap = 0; swap < kOnIce; ++swap) {
+            for (size_t at = 0; at < sets * n; ++at)
+              age[at] = AgeOf(working[at]);
+            lattice.Swap(&value, 0.0, out, in, &source);
+            // A swap in which no set takes another's place is the last, whatever it did to the scores: a
+            // set whose member leaves and enters again is its own source, and may score higher for it.
+            bool moved = false;
+            for (size_t set = 0; set < sets; ++set)
+              moved = moved || source[set] != set;
+            if (!moved)
+              break;
+            for (size_t set = 0; set < sets; ++set) {
+              carried[set] = composed[source[set]];
+              for (size_t player = 0; player < n; ++player)
+                moved_working[set * n + player] = lattice.Has(source[set], player) != lattice.Has(set, player)
+                    ? 0.0
+                    : working[source[set] * n + player];
+            }
+            composed.swap(carried);
+            working.swap(moved_working);
+          }
+          source = composed;
+          // A player who enters at a stoppage is new at the faceoff.
+          entered = -step.to_faceoff;
+          std::fill(last_fly.begin(), last_fly.end(), kNever);
+        }
+        if (step.before != SolverLineupChange::kNone) {
+          back_row[j - begin] = static_cast<int64_t>(back.size() / sets);
+          for (const uint32_t from : source)
+            back.push_back(static_cast<uint16_t>(from));
+          // What each set carries comes from its source; a player who came on or went off starts anew.
           for (size_t set = 0; set < sets; ++set)
             for (size_t player = 0; player < n; ++player) {
               const size_t at = set * n + player, from = source[set] * n + player;
@@ -436,53 +414,56 @@ absl::Status Decode(
           read_at.swap(moved_read_at);
         }
       }
+
+      // What the step's instants say. Silence: an instant without a read of a player on the ice costs a
+      // part of his rate, less the longer he has gone unread.
+      for (size_t set = 0; set < sets; ++set) {
+        std::fill(row.begin(), row.begin() + static_cast<int64_t>(n), 0.0);
+        for (const uint8_t player : lattice.Members(set)) {
+          const double quiet = static_cast<double>(now - read_at[set * n + player]);
+          row[player] = mu[player] / (1.0 + quiet * silence_ratio[player]);
+        }
+        value[set] = value[set] - static_cast<double>(instants) * LineupSum(row.data(), n);
+      }
+      now += instants;
+      for (size_t player = 0; player < n; ++player)
+        if ((heard[j] >> (player + 1)) & 1u)
+          for (size_t set = 0; set < sets; ++set)
+            read_at[set * n + player] = now;
+      // The line prior.
+      if (step.play)
+        for (size_t set = 0; set < sets; ++set)
+          value[set] = value[set] + duration * coherence[set];
+      // The reads, a channel after the other.
+      for (const size_t c : use) {
+        std::vector<size_t> of;
+        for (size_t i = first_of_step[j]; i < first_of_step[j + 1]; ++i)
+          if (static_cast<size_t>(events[by_step[i]].channel) == c)
+            of.push_back(by_step[i]);
+        said.resize(of.size());
+        for (size_t set = 0; set < sets; ++set) {
+          for (size_t i = 0; i < of.size(); ++i) {
+            const size_t e = of[i];
+            said[i] =
+                std::log(constant[e] + weight[e] * from_set[c][set * texts + static_cast<size_t>(events[e].text)]);
+          }
+          value[set] = value[set] + LineupSum(said.data(), said.size());
+        }
+      }
     }
 
-    // What the step's instants say. Silence: an instant without a read of a player on the ice costs a
-    // part of his rate, less the longer he has gone unread.
-    for (size_t set = 0; set < sets; ++set) {
-      std::fill(row.begin(), row.begin() + static_cast<int64_t>(n), 0.0);
-      for (const uint8_t player : lattice.Members(set)) {
-        const double quiet = static_cast<double>(now - read_at[set * n + player]);
-        row[player] = mu[player] / (1.0 + quiet * silence_ratio[player]);
-      }
-      value[set] = value[set] - static_cast<double>(instants) * LineupSum(row.data(), n);
+    // 7. The period's best final set, the first of equals, and its path back to the period's first step.
+    size_t set = FirstMaximum(value.data(), sets);
+    if (traced) {
+      traced->best.push_back(value[set]);
+      traced->total.push_back(std::accumulate(value.begin(), value.end(), 0.0));
     }
-    now += instants;
-    for (size_t player = 0; player < n; ++player)
-      if ((heard[j] >> player) & 1u)
-        for (size_t set = 0; set < sets; ++set)
-          read_at[set * n + player] = now;
-    // The line prior.
-    if (!coherence.empty() && step.play)
-      for (size_t set = 0; set < sets; ++set)
-        value[set] = value[set] + duration * coherence[set];
-    // The reads, a channel after the other.
-    for (const size_t c : use) {
-      std::vector<size_t> of;
-      for (size_t i = first_of_step[j]; i < first_of_step[j + 1]; ++i)
-        if (static_cast<size_t>(events[by_step[i]].channel) == c)
-          of.push_back(by_step[i]);
-      if (of.empty())
-        continue;
-      said.resize(of.size());
-      // A set's rate of a text is most often that of the set before it, and then so is what the event says:
-      // the logarithm is taken where the rate changes. No rate is below 0.
-      std::vector<double> rate_before(of.size(), -1.0);
-      for (size_t set = 0; set < sets; ++set) {
-        for (size_t i = 0; i < of.size(); ++i) {
-          const size_t e = of[i];
-          const double rate = from_set[c][set * texts + static_cast<size_t>(events[e].text)];
-          if (rate != rate_before[i]) {
-            rate_before[i] = rate;
-            said[i] = std::log(constant[e] + weight[e] * rate);
-          }
-        }
-        value[set] = value[set] + LineupSum(said.data(), said.size());
-      }
+    for (size_t j = end; j-- > begin;) {
+      (*decoded)[j] = static_cast<uint32_t>(set);
+      if (back_row[j - begin] >= 0)
+        set = back[static_cast<size_t>(back_row[j - begin]) * sets + set];
     }
   }
-  close(count - 1);
   return absl::OkStatus();
 }
 
@@ -676,18 +657,20 @@ std::vector<SolverLineupStep> LineupSteps(const SolverEvidence& evidence, const 
 }
 
 double LineupSum(const double* values, size_t count) {
-  if (count < 8) {
+  // Eight sums side by side.
+  constexpr size_t kLanes = 8;
+  if (count < kLanes) {
     double sum = 0.0;
     for (size_t i = 0; i < count; ++i)
       sum += values[i];
     return sum;
   }
   if (count <= 128) {
-    double part[8];
-    std::copy(values, values + 8, part);
-    size_t i = 8;
-    for (; i < count - count % 8; i += 8)
-      for (size_t k = 0; k < 8; ++k)
+    double part[kLanes];
+    std::copy(values, values + kLanes, part);
+    size_t i = kLanes;
+    for (; i < count - count % kLanes; i += kLanes)
+      for (size_t k = 0; k < kLanes; ++k)
         part[k] += values[i + k];
     double sum = ((part[0] + part[1]) + (part[2] + part[3])) + ((part[4] + part[5]) + (part[6] + part[7]));
     for (; i < count; ++i)
@@ -695,7 +678,7 @@ double LineupSum(const double* values, size_t count) {
     return sum;
   }
   size_t half = count / 2;
-  half -= half % 8;
+  half -= half % kLanes;
   return LineupSum(values, half) + LineupSum(values + half, count - half);
 }
 
@@ -757,8 +740,8 @@ SolverLineupLattice::SolverLineupLattice(size_t players) : players_(players) {
       sub_.push_back(static_cast<uint32_t>(std::lower_bound(fours.begin(), fours.end(), four) - fours.begin()));
     }
   }
-  super_.assign(fours.size() * supersets(), 0);
-  extra_.assign(fours.size() * supersets(), 0);
+  super_.resize(fours.size() * supersets());
+  extra_.resize(fours.size() * supersets());
   std::vector<size_t> filled(fours.size(), 0);
   for (size_t j = 0; j < kOnIce; ++j)
     for (size_t set = 0; set < fives.size(); ++set) {
@@ -806,7 +789,7 @@ absl::StatusOr<SolverLineup> SolveLineup(
     const size_t listed = numbers[t].size();
     if (listed <= static_cast<size_t>(settings.max_skaters))
       continue;
-    std::vector<int64_t> instants(listed, 0);
+    std::vector<int64_t> instants(listed);
     for (size_t i = 0; i < listed; ++i) {
       const SolverText text = SolverText::OfNumber(numbers[t][i]);
       int64_t last = -1;
@@ -934,7 +917,7 @@ absl::StatusOr<SolverLineup> SolveLineup(
       for (const std::string& player : team.players)
         for (const std::string& text : vocabulary)
           channel.share.push_back(Share(player, text, sub, trunc));
-      channel.rate.assign(team.size(), 0.0);
+      channel.rate.resize(team.size());
       team.channels.push_back(std::move(channel));
     }
     FirstRates(events, instants, settings, &team);
@@ -945,8 +928,11 @@ absl::StatusOr<SolverLineup> SolveLineup(
       trace->channels.push_back(reader->reader);
     trace->vocabulary = vocabulary;
     trace->events = events;
-    trace->teams[0].players = teams[0].players;
-    trace->teams[1].players = teams[1].players;
+    for (const size_t t : {size_t{0}, size_t{1}}) {
+      trace->teams[t].players = teams[t].players;
+      for (const Channel& channel : teams[t].channels)
+        trace->teams[t].share.push_back(channel.share);
+    }
   }
 
   // L4. Three rounds: the channels a round decodes with, and the channels whose rates it then estimates
@@ -968,6 +954,7 @@ absl::StatusOr<SolverLineup> SolveLineup(
     for (const size_t t : {size_t{0}, size_t{1}}) {
       if (trace) {
         SolverLineupTrace::Round& traced = trace->teams[t].rounds[round];
+        traced.use = use[round];
         for (const Channel& channel : teams[t].channels) {
           traced.rate.push_back(channel.rate);
           traced.background.push_back(channel.background);
@@ -987,16 +974,16 @@ absl::StatusOr<SolverLineup> SolveLineup(
               tables,
               settings,
               cancelled,
-              &decoded);
+              &decoded,
+              trace ? &trace->teams[t].rounds[round] : nullptr);
           !status.ok())
         return status;
       teams[t].decoded = std::move(decoded);
       if (trace)
         trace->teams[t].rounds[round].decoded = teams[t].decoded;
     }
-    // The last round's decode is the answer: nothing is estimated from it.
-    if (round == 2)
-      break;
+    // The last round's decode is the answer: no channel's rates are estimated from it, and the affinities
+    // it leaves, made as after every round, are read by nothing.
     for (const size_t c : update[round])
       for (Team& team : teams)
         Reestimate(steps, events, instants, c, settings, &team);

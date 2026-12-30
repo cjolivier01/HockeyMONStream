@@ -247,12 +247,11 @@ void LineupFault(const char* key, const std::string& what, absl::Status* fault) 
 // it lies below 0.
 double LineupSigned(const YAML::Node& lineup, const char* key, int64_t low, int64_t high, absl::Status* fault) {
   const YAML::Node node = At(lineup, {key});
-  if (!node.IsDefined()) {
+  // What is missing has no text either, and is told as missing: a fault after the first is not kept.
+  if (!node.IsDefined())
     LineupFault(key, "is missing", fault);
-    return 0.0;
-  }
   const std::string text = node.Scalar();
-  const bool below = !text.empty() && text[0] == '-';
+  const bool below = text.compare(0, 1, "-") == 0;
   // What is no number is in no range.
   const double size = Decimal(below ? text.substr(1) : text).value_or(std::numeric_limits<double>::quiet_NaN());
   const double value = below ? -size : size;
@@ -264,10 +263,9 @@ double LineupSigned(const YAML::Node& lineup, const char* key, int64_t low, int6
 // A list of two numbers, each from 0 to `high`.
 void LineupPair(const YAML::Node& lineup, const char* key, int64_t high, double* values, absl::Status* fault) {
   const YAML::Node node = At(lineup, {key});
-  if (!node.IsDefined()) {
+  // What is missing is no list either, and is told as missing.
+  if (!node.IsDefined())
     LineupFault(key, "is missing", fault);
-    return;
-  }
   bool usable = node.IsSequence() && node.size() == 2;
   for (size_t i = 0; usable && i < 2; ++i) {
     // An entry that is no scalar has no text, and no text is no number.
