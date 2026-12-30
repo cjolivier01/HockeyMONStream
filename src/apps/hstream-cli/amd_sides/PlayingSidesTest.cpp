@@ -2571,6 +2571,85 @@ void TheStitchedMonitorOfAStage(const fs::path& games, const Chapters& chapters)
     application.stage_contexts[0].clear();
   }
   {
+    // The audio's seam mutes by the address of an instance's audio record, which stands beside the
+    // instance's sinks in its context's pipeline (hmaudio_bin_set_render_muted). The mute reaches the render
+    // sink's output in the sense it was asked in: kept for an output that opens later, and given to one that
+    // stands.
+    Application application;
+    const auto preview = application.MakePreview();
+    const auto context = Context(games, "monitor-mute", chapters);
+    application.stage_contexts[0] = {context};
+    NvDsConfig& config = context->config;
+    NvDsPipeline& pipeline = context->pipeline;
+    NvDsSinkBin& sinks = pipeline.instance_bins[0].sink_bin;
+    NvDsHmAudioBin* audio = &pipeline.instance_bins[0].hmaudio_bin;
+    pipeline.pipeline = gst_pipeline_new("monitor-mute");
+    config.num_sink_sub_bins = 1;
+    config.sink_bin_sub_bin_config[0].enable = TRUE;
+    config.sink_bin_sub_bin_config[0].type = NV_DS_SINK_RENDER_EGL;
+    ArchiveLaunch launch;
+    launch.program = {0, 0, 25, 1};
+    launch.render_sinks = RenderSinksChannel(config);
+    launch.device = {0, 8, 30 * GST_SECOND, 100 * GST_MSECOND, 32u << 20};
+    launch.pending_events = 16;
+    launch.default_keyframe_interval = 60;
+    launch.audio = AudioBounds{30'000'000'000, 1u << 20, 8192, 96000, 192000};
+    absl::Status made;
+    Silent("the sinks of an instance that is muted at the audio's seam", [&] {
+      made = MakeLaunchArchiveSinks(1, config.sink_bin_sub_bin_config, &sinks, 0, launch, TheArchiveRun());
+    });
+    Expect(made.ok(), "the sinks with a render sink are made: " + made.ToString());
+    if (!made.ok())
+      return;
+    gst_bin_add(GST_BIN(pipeline.pipeline), sinks.bin);
+    GstElement* branch = LaunchPreviewChannel(&sinks);
+    Expect(branch != nullptr, "the render sink's branch is the launch's channel");
+    if (branch) {
+      Expect(
+          hmaudio_bin_set_render_muted(audio, TRUE) == 0, "an instance without sound has no branch that takes a mute");
+      NvDsHmAudioConfig block{};
+      block.enable = TRUE;
+      block.src = SRC_SOURCE_BIN;
+      block.source_id = 0;
+      block.dest = DEST_SINK;
+      block.sink_id = -1;
+      MonitorSound monitor;
+      monitor.device = "hw:7";
+      const absl::Status routed = RouteLaunchAudio(block, &sinks, monitor);
+      Expect(routed.ok(), "the instance's sound is routed to its render sink's output: " + routed.ToString());
+      auto controls = std::make_shared<preview_test::Controls>();
+      const auto mutes = [&] {
+        std::string said;
+        for (const std::string& call : controls->Calls())
+          if (call.rfind("muted ", 0) == 0)
+            said += (said.empty() ? "" : ", ") + call;
+        controls->Clear();
+        return said;
+      };
+      Expect(
+          hmaudio_bin_set_render_muted(audio, TRUE) == 1, "a mute asked at the seam takes the instance's one branch");
+      preview_test::StandIn output(controls);
+      LendPreviewOutput(branch, &output);
+      std::string said = mutes();
+      Expect(said == "muted 1", "the output that opens behind it is given the mute, as a mute: " + said);
+      Expect(hmaudio_bin_set_render_muted(audio, FALSE) == 1, "the sound is let be heard at the seam");
+      said = mutes();
+      Expect(said == "muted 0", "which reaches the output that stands as that: " + said);
+      Expect(hmaudio_bin_set_render_muted(audio, TRUE) == 1, "and is muted again");
+      said = mutes();
+      Expect(said == "muted 1", "which reaches it as a mute: " + said);
+      Expect(
+          hmaudio_bin_set_render_muted(&pipeline.instance_bins[1].hmaudio_bin, TRUE) == 0 && mutes().empty(),
+          "the audio record of another instance mutes nothing here");
+      TakeBackPreviewOutput(branch, &output, false);
+      gst_object_unref(branch);
+    }
+    Silent("the launch's sinks go", [&] { ForgetLaunchArchiveSinks(); });
+    gst_object_unref(pipeline.pipeline);
+    pipeline.pipeline = nullptr;
+    application.stage_contexts[0].clear();
+  }
+  {
     // The same window on Program's stage is another channel: Stitched's own, attached behind the element the
     // tracked panorama leaves, beside Program's render sink. It is what the monitor's stage has none of.
     Application application;
