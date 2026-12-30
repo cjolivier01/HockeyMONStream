@@ -1,7 +1,7 @@
 # Shift videos
 
 A shift video shows one player's shifts of a game, one after the other. This
-document describes what exists of that so far, as seven commands of one tool:
+document describes what exists of that, as nine commands of one tool:
 
 - `hstream-shifts cut` copies time ranges out of a published archive into one
   new MP4.
@@ -15,11 +15,102 @@ document describes what exists of that so far, as seven commands of one tool:
 - `hstream-shifts correct` says of a shift that it is the player's, that it is
   not, or whose it is, one command a word, and takes a word back.
 - `hstream-shifts scan` reads the sweater numbers of a finished run into the
-  run's evidence file, which is what shifts will be found from.
-  `docs/shift-detection.md` describes it.
+  run's evidence file, which is what shifts are found from.
+- `hstream-shifts solve` finds each player's shifts from that evidence and the
+  game's roster, and writes them as the run's list.
+- `hstream-shifts detect` is the two in one: it scans a run and solves it.
+  `docs/shift-detection.md` describes what a scan and a solve do, how well,
+  and what they get wrong.
 
-Making shifts of a run's evidence is a later command of the same tool and is
-not built yet.
+## From a finished run to a player's video
+
+A finished run has left its Program archive and its telemetry database in the
+game directory. This is the whole way from there, on a game called `game-a`.
+
+**1. Find the shifts.**
+
+```
+$ hstream-shifts detect ~/Videos/game-a
+```
+
+`detect` scans the run and then solves it. The scan reads the sweater numbers
+out of the archive's key pictures, about a quarter of an hour for a game on a
+desktop, on the CPU. For a game nobody typed a roster for it then stops,
+because shifts are found for the numbers a roster lists. After the scan's
+own lines, the last of which is the numbers it read, it prints those that
+show again and again on each of two sweater colours, as a roster to type, and
+ends with status 69:
+
+```
+numbers read, with the looks that read each (24 numbers): 32:61 12:54 41:54 14:50 37:50 19:49 ...
+the numbers shifts-3.evidence shows again and again, on each of two sweater colours:
+  one side:  11,12,13,14,15,16,17,18,19,21
+  the other: 31,32,33,34,35,36,37,38,39,41
+nothing says which of the two is home. A goalie's number is among them as a skater's: type it as g and the number. As they stand:
+  hstream-shifts roster /home/me/Videos/game-a --set home=11,12,13,14,15,16,17,18,19,21 --set away=31,32,33,34,35,36,37,38,39,41
+hstream-shifts detect: the game has no roster, and shifts are found for the numbers of one: type it with `hstream-shifts roster /home/me/Videos/game-a --set SIDE=LIST`, a side at least, and run `hstream-shifts solve /home/me/Videos/game-a`
+```
+
+**2. Type the roster.** The owner's side as the owner knows it, with the
+goalie marked; the other side from a scoresheet, from the suggestion, or not
+at all ("A game's roster"):
+
+```
+$ hstream-shifts roster ~/Videos/game-a --set home=11,12,13,14,15,16,17,18,19,21,g30 --own home
+saved the roster as revision 1: /home/me/Videos/game-a/_hockeymon/shifts/roster.json
+```
+
+A typed side is worth more than a suggested one: the suggestion finds about
+nine of ten numbers that were worn, adds one in twenty that nobody wore, and
+takes a goalie for a skater. A side nobody typed is solved with the suggested
+numbers all the same, and the list says so.
+
+**3. Solve.** `detect` again finds the scan done and solves; `solve` alone
+does the same and takes seconds:
+
+```
+$ hstream-shifts solve ~/Videos/game-a
+HSTREAM_SHIFTS stage=solve done=0 total=4
+...
+HSTREAM_SHIFTS stage=solve done=4 total=4
+solved shifts-3.evidence with the roster of revision 1: 20 skaters, 80 shifts of which 0 without a read, 14 candidates: /home/me/Videos/game-a/_hockeymon/shifts/shifts-3.json
+home: 10 skaters, 40 shifts; fewer than five named in 0.0% of the play
+away: 10 skaters, 40 shifts; fewer than five named in 0.0% of the play; nobody on the roster, its numbers taken from the evidence: 31,32,33,34,35,36,37,38,39,41
+warning: the roster lists no player of away: its 10 numbers are what the evidence shows on the other sweaters, a goalie's among them as a skater's. `roster --set away=LIST` says who played
+reading the evidence took 0.0 s, the solve 0.2 s; peak memory 80.9 MB
+```
+
+**4. Look at the list**, and at what wants a look first ("Look at a list",
+"What to look at first"):
+
+```
+$ hstream-shifts list ~/Videos/game-a
+$ hstream-shifts list ~/Videos/game-a --review 20
+$ hstream-shifts list ~/Videos/game-a --player home:17
+```
+
+**5. Say what is wrong.** A shift that is not his, a candidate that is, a
+stretch he was on the ice ("Correct a list"). A number that did not play, or
+one that is worn and not listed, is a change of the roster, and the run is
+solved again: the solver then places everybody else with that knowledge, and
+what a person said of single shifts still applies to the new list.
+
+```
+$ hstream-shifts correct ~/Videos/game-a --player home:17 --drop 3
+$ hstream-shifts roster ~/Videos/game-a --set home=11,12,13,14,15,16,17,18,19,x21,g30
+$ hstream-shifts solve ~/Videos/game-a
+```
+
+**6. Cut the video** ("A player's video"):
+
+```
+$ hstream-shifts video ~/Videos/game-a --player home:17
+$ hstream-shifts video ~/Videos/game-a --own
+```
+
+The videos are in `~/Videos/game-a/shifts/`. Nothing in these steps uses a
+GPU. `solve` reads no video: the archive is read by the scan, and again when a
+video is cut.
 
 ## Cut ranges out of a video
 
@@ -426,9 +517,8 @@ GAME/_hockeymon/shifts/
   .lock, work/                 the commands' own
 ```
 
-A scan writes a run's evidence; the command that makes a list of it is not
-built yet, so the lists a game has today are imports. `list`
-already reads a detected list, and the names are fixed: a detection's list is
+A scan writes a run's evidence, and `solve` makes the run's list of it
+("Find a run's shifts"). The names are fixed: a detection's list is
 `shifts` and then what its run's database has between `_telemetry` and its
 extension, which is also what an older `hstream_telemetry-3.db` gives. An
 import's is `imported-NAME`, where NAME is typed by the person who imports: a
@@ -457,7 +547,8 @@ Three things hold for every list:
   at `00:09:19` of its video.
 
 A list is derived: nobody edits the file. Importing again under the same name
-replaces it. What a person corrects is kept apart, in the game's corrections,
+replaces it, and so does solving a run again. What a person corrects is kept
+apart, in the game's corrections,
 and applied whenever a list is read: by `list`, by `video` and by `correct`.
 
 ### Import a list
@@ -800,9 +891,11 @@ does not know.
 | `off_roster` | numbers read often that no roster holds: `number`, `side`, `reads` |
 | `warnings` | at most 64 lines a program wrote, 256 characters each |
 
-Players stand home before away and by number within a side, and a player's
-shifts by their start. A shift runs from `start_ms` up to and not including
-`end_ms`.
+Players stand home before away, and a player's shifts by their start. Within
+a side an import orders the players by number; a detection lists a side's
+skaters in the roster's order, a number it found beyond the roster after
+them, then the side's goalies and its sweaters without a number. A shift runs
+from `start_ms` up to and not including `end_ms`.
 
 The only real numbers are confidences. They are written to three decimals,
 and the JSON library then prints the nearest double with seventeen digits, so
@@ -819,7 +912,8 @@ root gains no file. A game that had no private state gets its `_hockeymon`
 with the first list, and the desktop shows such a game as it shows a game
 without settings.
 
-`scan` leaves the same and one file more, the run's evidence, published the
+`solve` leaves the run's list, saved as an import's is. `scan` leaves the
+same and one file more, the run's evidence, published the
 same way and under the same look and lock. While it scans it writes nothing
 into the game: its work is a file on a local disk of the host, which it
 removes when the evidence is published (`docs/shift-detection.md`, "Where the
@@ -897,9 +991,9 @@ launch's arguments.
 
 ### What they cannot do
 
-- Find shifts. `scan` reads the numbers and stops there; a list comes from a
-  table, from a player's times or from a detector's document that something
-  else made.
+- Find shifts: `scan` reads the numbers and `solve` finds the shifts ("Find a
+  run's shifts"). An import takes a table, a player's times or a detector's
+  document that something else made.
 - Change a list's file. What a person corrects stands in the game's
   corrections ("Correct a list"), and a list is replaced by importing it again.
 - Tell which of two teams of a detector's document is at home.
@@ -1373,6 +1467,7 @@ is read, and none has a fallback in the program.
 ```
 hstream-shifts roster GAME [--set SIDE=LIST ...] [--own SIDE] [--copy-from OTHER_GAME] [--show]
     [--no-wait] [--follow-stdin]
+hstream-shifts roster GAME --suggest [--run N]
 ```
 
 `GAME/_hockeymon/shifts/roster.json` says which numbers each side wore in the
@@ -1406,6 +1501,16 @@ away:
   same command where it does not yet. A side typed in the same command is
   typed last.
 - `--show` prints the roster after a change; `roster GAME` alone prints it.
+- `--suggest` prints a roster the evidence of a scan suggests, and writes
+  nothing: the numbers each of two sweater colours shows again and again, as
+  the `--set` words to type them with, and after them every number the scan
+  read with the looks that read it, the most read first. Where the roster
+  lists one side's players, the side that holds more of their numbers is said
+  to be that side and the other is the one to type; where it lists neither,
+  nothing says which of the two is home. A goalie's number is among them as a
+  skater's. `--run N` names the run where the game has the evidence of more
+  than one; no other option goes with `--suggest`. `docs/shift-detection.md`,
+  "Without a roster", has the rules and how good they were measured to be.
 
 What the roster says already is not written again, and the revision stays.
 
@@ -1462,10 +1567,127 @@ as it is.
 | 1 | it failed: a file could not be read or written, a roster is not JSON, or the inventory could not be refreshed after the save |
 | 64 | the command line is not one the tool takes: a side that is not written as one among it |
 | 65 | refused by name: a roster of another schema or one that breaks a rule, a copy from a roster that says no own side, a copy into a game that says none |
-| 69 | not there: the game directory, the game's roster where it is to be shown, the other game or its roster |
+| 69 | not there: the game directory, the game's roster where it is to be shown, the other game or its roster, the evidence a suggestion is read from |
 | 75 | try again later: an operation owns the game, its admission stayed busy, or `--no-wait` met another shift command |
-| 78 | the baseline's `workflow.poll_interval_ms` is missing or malformed; only a command that changes the roster reads it |
+| 78 | the baseline's `workflow.poll_interval_ms` is missing or malformed, which only a command that changes the roster reads; for `--suggest`, a key of `shifts.solver` or `shifts.scan` |
 | 130 | it was stopped, and the roster was not changed |
+
+## Find a run's shifts
+
+```
+hstream-shifts solve GAME [--run N] [--from TIME] [--to TIME] [--no-wait] [--follow-stdin]
+hstream-shifts solve --evidence FILE --roster FILE --out FILE [--game-start TIME] [--from TIME] [--to TIME]
+hstream-shifts detect GAME [--run N] [--work-dir DIR] [--game-id ID] [--no-wait] [--follow-stdin]
+```
+
+`solve` reads the evidence a scan left of a run and the game's roster, finds
+the shifts of each player the roster lists, and writes them as the run's
+list, `GAME/_hockeymon/shifts/shifts[--label]-N.json`. It reads no video and
+uses no GPU: a few seconds and a few hundred megabytes for a game.
+`docs/shift-detection.md`, "The solver", says how it works, how good it was
+measured to be and what it gets wrong.
+
+```
+$ hstream-shifts solve ~/Videos/game-a
+HSTREAM_SHIFTS stage=solve done=0 total=4
+HSTREAM_SHIFTS stage=solve done=1 total=4
+HSTREAM_SHIFTS stage=solve done=2 total=4
+HSTREAM_SHIFTS stage=solve done=3 total=4
+HSTREAM_SHIFTS stage=solve done=4 total=4
+solved shifts-3.evidence with the roster of revision 2: 20 skaters, 80 shifts of which 0 without a read, 14 candidates: /home/me/Videos/game-a/_hockeymon/shifts/shifts-3.json
+home: 10 skaters, 40 shifts; fewer than five named in 0.0% of the play
+away: 10 skaters, 40 shifts; fewer than five named in 0.0% of the play
+reading the evidence took 0.0 s, the solve 0.1 s; peak memory 80.9 MB
+```
+
+What it says:
+
+- First the evidence and the roster's revision, how many skaters were solved,
+  their shifts and how many of those no read of the number supports, the
+  candidates, and the list's file.
+- Then a line a side: its skaters and their shifts, and in how much of the
+  play fewer than five of them are named. Where they apply, the line goes on
+  with the numbers the side was solved with because the roster lists nobody
+  of it; the numbers found worn that the roster does not list
+  (`worn and not on the roster: 21`) and the listed numbers taken off for
+  them (`on the roster, hardly seen and taken off for it: 75`), both for a
+  person to confirm; and the listed numbers no look read (`never read: 66`).
+- Then the list's warnings, a line each, which `list` prints again: a side
+  nobody typed, sweaters that could not be told apart by colour, players
+  whose sweaters show no number, fewer than three decoders with a say, a run
+  that drew into its own picture, a frame rate the play was not measured at,
+  a detector that boxes bodies twice, a solve between two game times.
+- Last, how long reading the evidence and the solve took, and the most memory
+  the process held.
+
+`HSTREAM_SHIFTS stage=solve done=N total=4` comes before each of the solver's
+four steps, `done` from 0 to 3, and once more when the last is through.
+
+**Which evidence.** The game's, where it has the evidence of one run. Where
+it has more, `--run N` says which, and the game is answered with their names
+without it. Two runs that share a number under two labels are solved by
+their files.
+
+**Which players.** The dressed players of the game's roster. A skater gets
+shifts; a goalie is listed without any, because no shift is found for a
+goalie; a sweater that shows no number (`u1` to `u9`) is listed without any
+too, and `correct --on` or `--same-as` gives him his. A player marked `x`,
+not dressed, is left out. Two dressed players of one side whose numbers are
+one value, `7` and `07`, are refused: a read cannot tell them apart. A side
+the roster lists nobody of is solved with the numbers the evidence suggests
+for it, and the list warns of it. A game without a roster is not solved: it
+ends with status 69 and the two commands that make one.
+
+**`--from TIME` and `--to TIME`** are game times. Nothing before the one and
+after the other is solved, and no shift reaches outside them. Two times with
+nothing of the run between them are refused, with where the run lies. They
+are for
+an archive that begins before the game does or ends after it: a warm-up and
+the handshakes are skating bodies with numbers on them, and what the solver
+makes of them was not measured.
+
+**Solving again** writes the run's list anew: after the roster changed, after
+a scan with `--restart`, with another baseline. The game's corrections are
+kept apart and apply to the new list as they did to the old one, because a
+correction holds a stretch of game time and not a shift's number. A video cut
+from the older list is `out of date` in `list` where its shifts changed.
+
+**Without a game.** `solve --evidence FILE --roster FILE --out FILE` solves
+an evidence file with a roster file and writes the list to `FILE`, replacing
+a file of that name; it takes no lock, asks for no owner and refreshes no
+inventory. The list names the evidence by its file's name. An evidence a
+scan wrote states the game time at which its run begins; for one that does
+not, `--game-start TIME` says it.
+
+**`detect`** is `scan GAME` and then `solve GAME`, with `--run`, `--work-dir`
+and `--game-id` as `scan` takes them. A game that holds the run's evidence
+already is not scanned again, so `detect` after a roster was typed solves
+and no more. For a game whose roster lists nobody it prints the two sides
+`roster --suggest` prints, says how to type a roster, and ends with status
+69; the numbers that were read are the scan's own last line. A `detect` that
+is stopped ends as the command it is in ends: a stopped scan keeps its work
+to go on from, a stopped solve writes nothing, and a scan that was through
+has left the run's evidence in the game.
+
+What `solve` leaves in a game is the list, saved as an import's is: whole
+through `work/`, under the shift lock, with the inventory refreshed ("What
+the commands do to a game"). It looks whether an operation owns the game
+twice, before it solves and before it writes. A solve that is stopped, on
+Ctrl-C, SIGTERM or under `--follow-stdin`, writes nothing and says
+`stopped; nothing was written`. Where a scan publishes the evidence anew
+while a solve reads it, the solve ends with status 75: the list would name
+one file's hash and hold another's shifts.
+
+| Exit status | Meaning |
+| --- | --- |
+| 0 | the list is written |
+| 1 | it failed: a file could not be read or written, an evidence file is damaged, a roster is not JSON, or the inventory could not be refreshed after the save |
+| 64 | the command line is not one the tool takes: a game beside the three files, `--game-start` with a game, a `--to` that is not after `--from` |
+| 65 | refused by name: a file that is no evidence, one of another version or one its scan did not complete; a roster of another schema, one that breaks a rule, or one with two dressed players of a side under one number; the evidence of more than one run and no `--run`; an evidence that states no start and no `--game-start`, or another start than the one given; a `--from` and a `--to` with nothing of the run between them; a reader or a band of the baseline that the evidence does not know |
+| 69 | not there: the game directory, the run's evidence, the game's roster or a player on it, the solver's model of the baseline's name; for `detect`, also what `scan` lacks |
+| 75 | try again later: an operation owns the game, `--no-wait` met another shift command, or the evidence changed while it was read |
+| 78 | a key of the baseline's `shifts.solver` is missing or malformed, or `workflow.poll_interval_ms`, which a solve without a game does not read |
+| 130 | it was stopped, and nothing was written |
 
 ## Correct a list
 
@@ -1689,7 +1911,8 @@ bazel-bin/src/apps/hstream-shifts/hstream-shifts cut SOURCE.mp4 OUT.mp4 RANGES.t
 
 It is not in the packages yet. On an AMD host, for which no package is made,
 `make perf-rocm` builds it with the rest. `import`, `video`, `correct`, `scan`,
-a `roster` that changes something and `list`, but for its chapters, read the
+`solve`, `detect`, a `roster` that changes something or suggests, and `list`,
+but for its chapters, read the
 bundled `configs/baseline.yaml`, which a build in a checkout finds by itself.
 `scan` also needs the number reader's model, a file of 96 MB that the first
 scan fetches into `~/.hstream/models` (`docs/shift-detection.md`, "How the
@@ -1765,8 +1988,24 @@ of a game's archives and the telemetry database an archive's name pairs it
 with. The desktop's `ArchiveCatalog` and the Highlights tracking read through
 it, so the tool and the desktop cannot come to two readings of one name.
 
-`src/apps/hstream-shifts/` is the tool, one source a command. Two tests of
-one source (`ShiftsToolTest.py`) run the built tool:
+The scan, the evidence file, the play detector and the solver are
+`src/libs/shifts/` too, each with its tests; `docs/shift-detection.md` has
+them. `ShiftSolver` is where the solver's answer becomes a list.
+
+`src/apps/hstream-shifts/` is the tool, one source a command; `Solve.cpp` has
+`solve`, `detect` and what `roster --suggest` prints.
+`//src/apps/hstream-shifts:shifts_solve_tool_test` (`ShiftsSolveToolTest.py`,
+which takes its games and helpers from `ShiftsToolTest.py`) runs those three:
+on evidence it writes from the solver's made-up games, so on every host,
+what `solve` takes and refuses with each exit status, the list it writes by
+files and into a game, each thing a side's line can say, a list that cannot
+be written, a solve that waits for the shift lock and one that is stopped, a
+side nobody typed, what `roster --suggest` prints and refuses, and then
+`list`, `correct` and `video` on the detected list; and `detect` on the
+scan's made-up run, where the host can scan it: without a roster, with one,
+with the run and the game's id it hands to its scan, and with what it can
+meet once the scan is done. Two tests of
+one source (`ShiftsToolTest.py`) run the rest of the built tool:
 `//src/apps/hstream-shifts:shifts_tool_test` has the cases of `cut` on
 hand-written MP4s and of `import`, `list` and `video` on games it makes in a
 temporary directory, with telemetry databases written from the recording

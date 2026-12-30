@@ -4,12 +4,13 @@ Shift detection finds when each player is on the ice from a finished run's publi
 numbers out of the run's Program archive and turns them, with a roster, into shifts; `docs/shift-videos.md` is
 what is then cut from them.
 
-This page describes what exists. Today that is the scan, `hstream-shifts scan`, and the three parts it is made
-of: the number reader, which looks at one picture of one player and says which number it sees; the evidence
-file, which is what a scan of a run writes and what the solver will read; and the play detector, which says
-when the puck was in play and where the periods are. It is also the first part of the solver, which makes
-shifts of the evidence and a roster: its front end and its three decoders, which no command runs
-yet. The rest of the solver arrives after them and gets its section here.
+This page describes what exists. That is the scan, `hstream-shifts scan`, and the three parts it is made of:
+the number reader, which looks at one picture of one player and says which number it sees; the evidence
+file, which is what a scan of a run writes and what the solver reads; and the play detector, which says
+when the puck was in play and where the periods are. And it is the solver, which makes shifts of the
+evidence and a roster and is what `hstream-shifts solve` and `detect` run: its front end, its three decoders
+and the vote that makes one answer of theirs. `docs/shift-videos.md` has the commands, from a finished run
+to a player's video.
 
 ## The scan
 
@@ -22,7 +23,7 @@ A scan is one pass over what a finished run published: its telemetry database an
 the same run. It looks at the archive's key pictures, reads the number on the tracked boxes that are worth a
 read, notes the colour of the sweaters it sees, finds the run's play and periods, and writes all of it into
 the run's evidence file, `GAME/_hockeymon/shifts/shifts[--label]-N.evidence`. It decides nothing about who
-was on the ice: that is the solver's, which reads the evidence and is not built yet.
+was on the ice: that is the solver's, which reads the evidence ("The solver", below).
 
 `src/libs/shifts/ShiftScan.*`, target `//src/libs/shifts:scan`, with a piece in a file of its own for each
 part: `ShiftRun.*` (the pass over the telemetry), `ShiftLooks.*` (where a box lies in the picture, how fast
@@ -846,7 +847,7 @@ The model was fitted and measured on runs of 59.94 frames a second only. The ans
 samples lie between two of the grid, and the model's `fitted_step` is 6: a run whose grid is exact by that
 step is of the rate that was measured. A run of 29.97 has the same instants and half the tracker's frames
 between them, which nobody has scored; at a rate off the grid the play is an estimate of unknown quality. The
-scan will warn for both.
+scan warns of both and notes it in the evidence, and a list solved from that evidence says so.
 
 ### How good it was measured to be
 
@@ -974,9 +975,9 @@ python3 src/libs/shifts/testdata/play_arithmetic_cases.py > src/libs/shifts/test
 
 ## The solver
 
-`src/libs/shifts/Solver*.{h,cpp}`, targets `//src/libs/shifts:solver_ground`, `:solver_model`,
-`:solver_settings`, `:solver_front`, `:solver_paths`, `:solver_presence` and `:solver_lineup`. No Qt and
-no GPU.
+`src/libs/shifts/Solver*.{h,cpp}` and `ShiftSolver.{h,cpp}`, targets `//src/libs/shifts:solver_ground`,
+`:solver_model`, `:solver_settings`, `:solver_front`, `:solver_paths`, `:solver_presence`, `:solver_lineup`,
+`:solver_vote`, `:solver_suggest` and `:solver`. No Qt and no GPU.
 
 The solver turns a run's evidence and a roster into shifts: for each skater, from when to when he was on the
 ice. It is three decoders that look at the same evidence in three ways, over one front end, and a skater is
@@ -987,10 +988,11 @@ different seconds, which is why the majority is better than any one of them.
 - **Decoder P, "presence"**, asks, for each skater and second, how probably he is on.
 - **Decoder L, "lineup"**, asks which five skaters of a team are on.
 
-What exists today is the ground all three stand on, the front end, decoder T with the two roster
-repairs that rest on it, and decoders P and L. The vote and the command that writes a shift list arrive
-after them. So nothing here writes a document yet, and decoder T alone is no answer: where a player's number
-is not read, it has nothing to name him by.
+The sections below go through it in the order it runs: the ground all three decoders stand on and the front
+end, decoder T with the two roster repairs that rest on it, decoders P and L, the vote, a roster from the
+evidence alone for a side nobody typed, and the list a solve writes. Then what the whole was measured to be,
+what it gets wrong, and how it is held to the program it was measured as. No decoder alone is an answer:
+decoder T has nothing to name a player by whose number is not read, and the other two guess where it sees.
 
 ### What it takes
 
@@ -1110,10 +1112,12 @@ the tracks.
 
 **Set by hand or by a sweep: `shifts.solver` of `configs/baseline.yaml`.** The keys are named as the
 measured program named its parameters, a block a part: `shifts.solver.front`, `shifts.solver.paths`,
-`shifts.solver.presence` and `shifts.solver.lineup` today. `ResolveSolverFrontSettings`,
-`ResolveSolverPathsSettings`, `ResolveSolverPresenceSettings` and
-`ResolveSolverLineupSettings` read them, and
-`ResolveSolverModelId` reads `shifts.solver.model`. Nothing has a value of its own in the code: a key that
+`shifts.solver.presence`, `shifts.solver.lineup`, `shifts.solver.vote` and `shifts.solver.suggest`.
+`ResolveSolverFrontSettings`, `ResolveSolverPathsSettings`, `ResolveSolverPresenceSettings`,
+`ResolveSolverLineupSettings`, `ResolveSolverVoteSettings` and `ResolveSolverSuggestSettings` read them, and
+`ResolveSolverModelId` reads `shifts.solver.model`; `ResolveSolverSettings` reads all of it at once for a
+solve, and gives the settings as text, a line a key in the keys' order, whose hash a list records. Nothing
+has a value of its own in the code: a key that
 is missing is refused by its name, and so is one that is not what it has to be, with what it has to be. A
 number is written in digits, with a point where it has a fraction, and in no other way: no sign, no
 exponent, no zero before another digit. Where a key's numbers may carry a minus sign, its decoder's section
@@ -1132,6 +1136,8 @@ below says so. The baseline says in a line or two what each key is.
 | `paths` | `discover_confidence`, `discover_min_looks`, `discover_min_segments`, `discover_colour`, `discover_max_explained`, `discover_digit_ratio`, `discover_other_team_share`, `discover_rounds` | numbers the roster lacks |
 | `paths` | `replace_max_stay_s` | listed numbers a discovered one replaces |
 | `paths` | `node_min`, `same_stay_g50_s`, `same_stay_slope_s`, `bridge_min`, `extend_min`, `snap_start_s`, `exit_lag_s`, `exit_entry_after_s`, `min_shift_s` | from a player's segments to his stays and shifts |
+| `vote` | `votes_needed`, `merge_gap_s`, `min_shift_s`, `unnamed_min_s` | how many decoders must show a skater, the clean-up of what is shown, and from when a stretch nobody is named for is listed |
+| `suggest` | `confidence`, `chain_gap_s`, `min_reads`, `contest_margin_s`, `min_looks`, `rounds`, `side_share`, `min_sightings`, `min_minutes`, `weak_min_sightings`, `weak_min_minutes`, `max_shared` | a roster from the evidence alone ("Without a roster") |
 
 The solver knows two readers by name, `stock` and `pinned`: the stock reader is the one the product scans
 with, and the names are the ones the evidence's reads carry. A reader or a band in use that the evidence
@@ -1332,7 +1338,8 @@ stay together. It starts from the front end and the list of skaters that decoder
 11. **Its answer.** A skater is shown in a second where his probability reaches `presence.on_threshold`,
     0.45, inside a period. The vote takes those seconds after its own clean-up (`CleanedMask`: a hole of a
     few seconds between two shown pieces is closed, then a piece of a few seconds is dropped; the two
-    numbers are the vote's and arrive with it), and the probabilities themselves for a shift's confidence.
+    numbers are the vote's, `vote.merge_gap_s` and `vote.min_shift_s`), and the probabilities themselves
+    for a shift's confidence.
 
 `SolvePresence` is the decoder; `PresenceMask` gives a skater's seconds as the vote takes them. Each step is
 a function of its own with its test (`PresenceSightings`, `SkaterSightings`, `SkaterLogOdds`,
@@ -1649,3 +1656,372 @@ scores, and takes them only where the copy decodes as the function itself does. 
 the C library's exponentials and logarithms (the program's array library takes a setting of its
 environment for that); made with the library's own, it has the same digests and the same scores, and one
 sum of rates differs in its sixteenth digit.
+
+### The vote
+
+`src/libs/shifts/SolverVote.{h,cpp}`, target `//src/libs/shifts:solver_vote`. No Qt and no GPU.
+
+The vote makes one answer of the three decoders' answers, on a grid of whole seconds of the run: second `s` is
+the time from `s` up to `s + 1`. `SolveShifts` is the solver whole. From an evidence and a roster it runs the
+front end and decoder T once, with decoder T's two repairs of the roster, then decoder P and decoder L once
+each on the front end decoder T ends with, then the vote. It can be stopped between its four steps and inside
+each decoder, and says how far it is before each step and after the last.
+
+**Masks.** For each skater and each decoder, the seconds the decoder shows him in. Decoder T's shifts and
+decoder L's stays are intervals, and an interval `[start, end)` covers second `s` when `start <= s + 0.5 <
+end`. Decoder P answers a second at a time, and its seconds are cleaned up as the vote's own are, below. A
+decoder that could not run has no mask and no say: decoder T needs tracks, play, looks and somebody on the
+roster, decoders P and L a skater and an instant. A decoder that ran and shows nobody, as decoder L does in a
+run without play, has a say: it shows nobody.
+
+**Shown.** A skater's votes in a second are the decoders that show him. He is shown where at least
+`vote.votes_needed` of them do, two. Where fewer decoders had a say than that, all that had one have to show
+him, and one at least. Then the seconds are cleaned up: a hole of `vote.merge_gap_s` seconds or less between
+two shown pieces is closed, 3, each hole judged on the seconds as they are before any is closed; then a piece
+shorter than `vote.min_shift_s` seconds is dropped, 5.
+
+**Shifts.** Each piece of what is shown is a shift, from its first second up to the second after its last. A
+shift is a stay on the ice as the majority sees it: it runs into the stoppages beside it and holds those
+inside it. For each shift the vote says:
+
+- `reads`: the instants inside the shift at which a look of his side's colour reads his number, at its
+  reader's floor. Without a colour model every such read counts. A shift without a read is **inferred**: the
+  decoders placed him by the count of five and by his line-mates, and nothing in the picture says it is he.
+- `votes`: the mean number of decoders that show him over the shift's seconds of play, or over all its
+  seconds where it has none: from 2 to 3 with three decoders.
+- `posterior`: decoder P's mean probability that he is on over the same seconds; 0.5 where decoder P had no
+  say.
+- `confidence`: how probably he is on the ice for more than half of the shift's seconds of play. It is the
+  logistic of a weighted sum: the model's bias, its weight for the votes times the votes above 2, its weight
+  for the posterior times the posterior, its weight for the reads times the logarithm of one more than the
+  reads, of which 20 stand for any more, and its weight for a weak number where his is one, a one-digit number
+  or 10. With the model's weights a shift all three decoders show at a posterior of 0.9 with seven reads has
+  0.981, and 0.965 where the number is weak; a shift two decoders show at a posterior of 0.5 without a read
+  has 0.562. The weights are the model's (`vote.confidence_weights`), fitted on shifts whose truth was known;
+  the figures are under "How good the solver was measured to be".
+
+**Candidates.** What exactly one decoder shows of a skater, where he is not shown, is no shift: the vote
+dropped it. It is kept as a candidate, a decoder at a time: the seconds that decoder alone shows, with no hole
+closed and pieces under `vote.min_shift_s` dropped. A candidate has its decoder's name, its reads and its
+posterior as a shift has, and a confidence of its own from three weights (`vote.candidate_weights`): the bias,
+the posterior's, and one for decoder P, whose answers alone were right less often than the other two's. A
+skater's candidates are in the order they begin. About a third of the candidates are right, and they are
+where the time on the ice that nobody is named for mostly lies, so a person is shown them beside the shifts
+(`docs/shift-videos.md`, "What to look at first").
+
+**Unnamed.** A team has five skaters on, and the solver always assumes five. For each team with a skater, a
+run of seconds of play in which fewer than five of its skaters are shown is listed where it lasts
+`vote.unnamed_min_s` seconds or more, 5, with the mean number of empty places as a whole number, a half going
+to the even one.
+
+**Never read.** A skater for whom no instant of the whole run has a look of his side's colour that reads his
+number. He can have shifts, all inferred.
+
+### Without a roster
+
+`src/libs/shifts/SolverSuggest.{h,cpp}`, target `//src/libs/shifts:solver_suggest`.
+
+The solver needs to know which numbers were worn. For a side nobody typed, `SuggestRoster` reads them off the
+evidence: the numbers each of two sweater colours shows again and again. It is no part of the solver; it
+writes down a roster the solver then takes. It uses the stock reader alone, from `suggest.confidence` on, 0.8,
+whatever the solver's own floor is.
+
+1. **Sightings.** A sighting is a number read on one tracker id at instants `suggest.chain_gap_s` apart or
+   less, 5 s, as decoder P chains them. It counts when it holds `suggest.min_reads` reads or more, 2, and no
+   other number is read more often on that id within `suggest.contest_margin_s` of it, 5 s.
+2. **Two sides.** The looks of the counting sightings of two-digit numbers other than 10 whose colour is whole
+   are split in two groups by their 69 colour numbers, each number brought to a mean of 0 and a spread of 1
+   over those looks: first by the side of the mean each look lies on along the direction the looks vary most
+   in, then each look to the nearer of the two groups' means, until no look changes its group, for
+   `suggest.rounds` rounds at most, 50. With fewer such looks than `suggest.min_looks`, 40, nothing is
+   suggested.
+3. **Whose a sighting is.** Every look with a whole colour goes to the nearer group's mean, and a sighting
+   belongs to a side when `suggest.side_share` of its looks do, 0.7. A sighting whose looks are divided belongs
+   to neither.
+4. **A side's numbers.** A side's numbers are taken by falling count of its counting sightings. A two-digit
+   number other than 10 is suggested with `suggest.min_sightings` sightings that begin in `suggest.min_minutes`
+   different minutes, 5 and 4; a one-digit number or 10 needs `suggest.weak_min_sightings` and
+   `suggest.weak_min_minutes`, 10 and 6, because a reader also makes them of a number that is half hidden. A
+   number is not suggested where another number the side shows more often stands on the tracker ids of
+   `suggest.max_shared` of its sightings or more, 0.4: it is that number misread, a 15 beside a 5.
+5. **Which side is which.** Nothing in the evidence says which of the two sides is at home. Where one side's
+   numbers are known, the side that holds more of them is that side.
+
+A goalie cannot be told from a skater by his number: a goalie's number is suggested as a skater's.
+
+Measured by the program on six of its recorded games: the suggestion found 148 of the 168 skater numbers that
+were worn, 88%. It missed 20, one-digit numbers of sides the reader cannot read and two bare backs, and added
+9 that no skater wore, the goalies' numbers not counted. It split the two sides rightly in all six. Solved
+with the owner's side typed and the other side suggested, the two sets of three games scored 0.841 and 0.877
+where the numbers worn give 0.865 and 0.900; with both sides suggested, 0.817 and 0.858.
+
+### The list a solve writes
+
+`src/libs/shifts/ShiftSolver.{h,cpp}`, target `//src/libs/shifts:solver`.
+
+The solver knows two teams, A and B, numbers from 0 to 99 and seconds of the run's clock. A shift list knows
+the roster's two sides, numbers as the roster spells them and game time (`docs/shift-videos.md`, "The
+document"). `SolveToList` is where the one becomes the other. It knows nothing of a game's layout: a caller
+names the evidence and the roster and places the list.
+
+- **Sides.** The roster's `home` is the solver's team A and `away` its team B. The names say nothing of which
+  sweater is which; the solver finds that out.
+- **Who is solved.** The dressed players of the roster who wear a number, by its value: a skater is given to
+  the solver as a skater, a goalie as a goalie. Two dressed players of one side whose numbers are one value,
+  as `7` and `07` are, are refused by name: a read cannot tell them apart. A player marked as not dressed is
+  not the solver's and is not in the list. A side the roster lists nobody of is solved with the numbers
+  `SuggestRoster` finds for it, the other side's numbers known, and the list says so in a warning. A roster
+  that lists nobody at all is refused: there is nobody to find shifts for.
+- **Who is listed.** For each side: its skaters as the solver has them, which is the roster's order, with
+  their shifts and candidates, a number the solver found beyond the roster last; then its goalies, with the
+  role `goalie` and no shift, because no decoder gives a goalie one; then the dressed players whose sweaters
+  show no number a reader reads (`u1` to `u9`), without a shift. A listed number that the solver took off for
+  a discovered one is in the side's report alone. A number keeps the roster's spelling: a roster's `07` is
+  `07` in the list.
+- **Times.** Game time is the game time of the run's first sample, which the evidence states (`origin.ns`),
+  plus the time since that sample on the run's clock, to the nearest millisecond. The first sample is what
+  the archive's first picture shows; where the scan's first instant is a later picture, its time is that
+  instant's less its pictures' periods. A shift from second `a` up to second `b` of the grid runs from the
+  game time of the run's second `a` to that of second `b`. No shift begins before the run's first sample.
+- **Numbers.** A confidence, the mean votes and the mean posterior are kept to three decimals.
+- **`best_look`.** Of the looks that count for a shift's reads, the one the reader is surest of, the first of
+  those that are as sure: its instant's game time and sample, its text and confidence, its box on the
+  stitched canvas and in the archive's picture, in whole pixels. It is what a person is shown to see why the shift
+  is his. A look of an instant that has no Program camera has no place in the picture and is passed over,
+  and no shift has a look where the evidence does not state the picture's size. An inferred shift has none.
+- **A side's report** (`teams.home`, `teams.away`): what told the side's sweaters from the other's (the
+  colour learnt in this game, or the roster alone), how many of its numbers were read at all, the mean chest
+  colour of the looks the colour model puts on its side, the numbers found beyond the roster with the looks
+  and bodies that showed them, the listed numbers taken off for them, and the numbers never read.
+- **The play and the periods** are the evidence's, in game time, and `play_source` is `telemetry`.
+- **What binds it.** `source` names the run (`database`, `run_id`, `sample_count`), the archive the scan read
+  with what the evidence states of it and the game time of its first picture, the evidence by its name, the
+  SHA-256 of its bytes and its looks, and what made the list (`generator`): the solver's version (`solve-1`),
+  the model's id, the play model and the scanner's number as the evidence states them, the SHA-256 of the
+  solver's settings as text, a line a key in the keys' order, and the hash of the roster's numbers, which
+  `list` compares with the game's roster of today. `clock` states the origin and where it was read, and what
+  the run's synchronization was as far as the evidence has it: the frame rate, the two offsets, the cameras'
+  starts and first chapters.
+- **Warnings**, each one line, where they apply: a side nobody typed and what it was solved with; no colour
+  model; players whose sweaters show no number; fewer than three decoders with a say, and which; a run that
+  drew into its own picture and was scanned on a person's word; a frame rate the play model was not fitted
+  on; a detector that boxes bodies twice; a solve between two game times.
+
+**Between two game times.** A request can name a game time before which and one after which nothing is
+solved. The evidence is cut to them first, its play and its periods too, so the decoders see a shorter run;
+then no shift, candidate or unnamed stretch reaches outside them. Two times between which the evidence
+holds no instant are refused, with the game times the run lies between. It is for an archive that begins before
+the game does or ends after it: the decoders were measured on archives that begin within 25 s of the opening
+faceoff and end at the final whistle, and what they make of a warm-up was not measured.
+
+What the list does not hold: the solver's `review` mark, which `list --review` and `video` decide from the
+confidence, the reads and the baseline's `shifts.review` and `shifts.video` keys, where a person's
+corrections count too; a goalie's shifts; numbers that were read often and are on no roster as rows of their
+own (`off_roster`), beyond those the solver discovered and solved.
+
+### How good the solver was measured to be
+
+The figures here are the measured program's, on eight recorded games whose shifts somebody had written down
+by hand: three development games it was built on, three validation games its settings were chosen on, and two
+test games that were scored once, after every number was fixed. The port gives that program's answers
+("The vote: the port"), so they are this solver's too, for evidence like the evidence of those games: one
+camera pair above the benches, about two looks a second, the stock reader.
+
+A cell is one skater in one second of play; a cell is right where the list and the hand record agree on
+whether he is on. Three seconds on each side of a player's own true changes are not scored for him. The
+score is the F1 of the recall and the precision of the cells in which he is on.
+
+| numbers worn as the roster, stock reader | development | validation | test |
+| --- | --- | --- | --- |
+| F1 | 0.865 | 0.900 | 0.899 |
+| precision / recall | 0.902 / 0.831 | 0.931 / 0.871 | 0.927 / 0.873 |
+| F1 of each game | 0.783, 0.880, 0.911 | 0.901, 0.942, 0.860 | 0.892, 0.905 |
+| F1 of two-digit numbers other than 10 | 0.905 | 0.910 | 0.905 |
+| F1 of one-digit numbers and 10 | 0.748 | 0.865 | 0.897 |
+| of the true time on the ice: nobody named / a team-mate named | 10.3% / 6.6% | 8.4% / 4.6% | 8.3% / 4.4% |
+| of the shown time: wrong | 9.8% | 6.9% | 7.3% |
+| shifts in which the player is on for most of the play | 90.5% | 94.5% | 93.9% |
+
+With a scoresheet's roster, which lists scratches and prints some numbers that were not the ones worn, the
+scores were 0.866 on the development games, 0.920 on the two validation games that have a sheet (the numbers
+worn give 0.920 there) and 0.894 on the test games. The vote was chosen because it scored above each decoder
+alone: in that measurement, made with two readers, by 2.7 and 1.7 points above the best of them on the two
+sets.
+
+**Confidence.** Of the test games' 776 shifts, the player was on for most of the play in 98.4% of those at a
+confidence over 0.95, in 92% from 0.9 to 0.95, in 90% from 0.8 to 0.9, in 81% from 0.7 to 0.8, in 58% from 0.5
+to 0.7 and in 56% under 0.5, which were 9 shifts. A shift under 0.5 is right about half the time, which is why
+a video takes shifts from 0.5 on. A higher bar buys little, because most of the wrong time lies inside sure
+shifts, at a change on the fly, and not in whole wrong shifts: keeping only the shifts at 0.8 or more keeps
+88% of the validation games' shifts and lowers the score from 0.900 to 0.878. Inferred shifts were right 72
+to 80% of the time, 59 of them in the eight games.
+
+**Review.** The shifts under 0.8 together with the inferred ones are about one shift in eight and hold 55 to
+62% of the wrong shifts. Correcting shifts one by one has a limit: where a person corrects the hundred least
+sure shifts of a game, a quarter of what is wrong is repaired, and correcting every shift repairs at most 60%,
+because the rest is time on the ice that nobody is named for. That time is in the candidates: about 300 a
+game, a third of them right. So what a person says should reach the solver and not only the list: a number
+that did not play and a number that is worn and not listed are roster edits the solver takes, and it is
+solved again.
+
+### What the solver gets wrong, and what a person is told
+
+- **A number the reader cannot read on that sweater** is the worst case by far: a side in dark sweaters with
+  one-digit numbers, or a 3 that is mostly other players' hidden digits. The lowest scores of single players
+  are almost all of this kind, and one such side lowers a whole game (the 0.783 above). `solve` says for each
+  side in how much of the play fewer than five of its skaters are named, and names the numbers never read.
+- **A back without a readable number.** Decoder T never names such a player; decoders P and L place him by
+  the count and his line-mates, and the vote shows him only where both agree. His time is unnamed and in the
+  candidates, and his shifts are inferred, which a video leaves out until a person confirms them. He is among
+  the never read only where no read at all is his.
+- **A change on the fly is found late.** A number is read in bursts every ten to twenty seconds, and the
+  player who leaves is hardly read in his last seconds. An end at a whistle was within three seconds far more
+  often than an end during play. This is where most of the wrong seconds of sure shifts are, and no review of
+  unsure shifts finds them.
+- **A roster line for somebody who is not there** gets time where decoders P and L both have a place nobody
+  is read into. All his shifts are inferred or low in confidence. Where the solver discovers a number the
+  roster lacks, the listed number it saw least is taken off for it; a scratch on a side with nothing
+  discovered stays. Three scratches on a test game's scoresheet were shown for 73 s in all. A person has to
+  say that he did not play: `roster --set` with `x` before his number, and `solve` again.
+- **What the solver changed in the roster** is to be confirmed by a person: `solve` names the numbers it
+  found worn and not listed, and the listed numbers it took off for them, and `list` names them after it.
+- **Penalties.** Five skaters are always assumed. During a penalty one shown player of the short side is
+  not on, 4 to 13% of a side's play in the games measured. Team strength is not in the evidence.
+- **A body that stands still and reads as a skater's number**, a goalie whose 1 is read as 11. Decoder T
+  refuses a body that stands; the other two do not know standing from skating, so the vote can still show
+  that skater while the goalie is read.
+- **A number both sides wear, with a colour mistake.** A few looks in a hundred get the other side's colour,
+  and with a number both sides wear their reads are the other side's player's: short false shifts at low
+  confidence.
+- **The play and the periods.** Shifts lie inside the periods the play detector found, with a margin, and a
+  period's boundary can lie a minute off. A warm-up before the game and the handshakes after it were not in
+  the games measured: `solve --from` and `--to` leave them out.
+- **A detector that boxes bodies twice.** In a run whose detector was a BF16 engine, 16% of the looks had a
+  twin, decoder T's bodies are short there, and that game scored lowest of its set. The scan notes it and the
+  list warns of it.
+- **No colour model.** Where fewer than 20 looks label a side, or every number is on both rosters, the sides
+  are told apart by the roster alone and a number both wear cannot be placed. The list warns of it.
+- **A number is not a person.** Two players who swap sweaters, or a number worn by somebody else than the
+  roster's owner thinks, are followed by number.
+- **A side nobody typed** is solved with suggested numbers: nine in ten of the numbers worn, some that nobody
+  wore, and the goalie's as a skater's. The list warns of it and `solve` prints the numbers it took.
+
+Not settled: the confidence weights and decoder P's rates are for about two looks a second of the stock
+reader, and another look rate or reader needs them fitted again. Every game measured had one owner's side and
+the benches beside the cameras. A person's confirmed shift is not an input of the solver yet: a correction
+changes the list a person sees, not what the solver makes of the next solve.
+
+### The vote: the port
+
+The vote and the roster suggestion are ports of the measured program's, as the decoders are, and are held to
+that program.
+
+- **Rounding.** A confidence, the mean votes and the mean posterior are rounded to three decimals as that
+  program rounds them: by the number's exact value, and a value exactly between two to the even one. The
+  empty places of an unnamed stretch are a mean rounded to a whole number, a half to the even one.
+- **Sums.** A shift's mean posterior is added the way the program's array library adds a row (`LineupSum`)
+  and then divided; the mean votes are a sum of whole numbers. In the suggestion, a colour number's mean over
+  the looks is added look by look, and a look's squared distance from a group's mean the way a row is.
+- **Exponentials and logarithms** are the C library's, so a confidence can differ from the program's in its
+  last place before it is rounded. On the made-up games the value that came nearest to a boundary of the
+  three decimals lay 0.00009 of a thousandth from it, far more than two libraries differ by.
+- **The direction looks vary most in.** The program takes it from a decomposition of the looks' colours by
+  its linear algebra library. Here the looks' scatter is multiplied into a vector again and again, begun from
+  its widest column, until no part of the vector moves by 10^-13. Only the side of the mean a look lies on
+  along it is used, and only as the first guess of the two groups. The direction's sign is free, and with it
+  which group is called the first: here the direction's largest part is above 0. Where one side's numbers are
+  known the order does not hang on it. On the made-up cases below the two groups came out in the program's
+  order every time.
+- **A sighting's minute** is its first read's time divided by 60 and rounded down as the program's language
+  divides, by the remainder and not by the quotient's rounding.
+
+Held against the program outside the repository on three recorded games, each with the roster of numbers
+worn and with a scoresheet's roster, with one reader and with two: twelve solves by the built command
+`solve --evidence FILE --roster FILE --out FILE`, each compared with the program run on the same evidence and
+roster. In all twelve the list held the program's answer: 5,228 shifts bound for bound, each with its
+confidence, votes, posterior, reads and whether it is inferred; 5,745 candidates; 892 unnamed stretches; the
+play and the periods; the numbers discovered, taken off and never read. With the numbers worn the seconds
+each skater is shown in were also those the program stored when it was measured, 769,434 cells of skater and
+second. Scored against the hand records, each list had the program's score to four decimals. One thing
+differs by design: with two readers the program's stored answers were made with confidence weights fitted
+for two readers, and the model file holds the stock reader's alone, so those confidences differ; against the
+program run with the model file's weights they are equal.
+
+The command takes 4 to 8 s on one thread for a game of 61 to 84 minutes with 26 to 31 skaters, 0.6 s of it
+reading the evidence, and holds 250 to 370 MB at its largest; the program takes 20 to 27 s for the solve
+alone on the same machine.
+
+And the commands whole, on a private copy of one of those games: `detect` scanned the run and, for want of a
+roster, printed the numbers to type, 21 of the 30 that skaters wore and none that nobody wore; the numbers
+worn were typed with `roster`; `detect` again found the scan done and solved. The list held the program's
+answer on that evidence, 344 shifts and 405 candidates with every number, and scored what the program scores
+on it, 0.807, and 0.879 for two-digit numbers other than 10. The solve of that evidence, which is the gated
+half of the looks, took 5.4 s and 209 MB; `list`, `list --review` and `video` read the list as they read an
+imported one.
+
+Solved again by the ROCm build on a second machine, sixteen lists were the first machine's byte for byte,
+but for the second each was made: those twelve and four from a scan's own evidence, one of them with a side
+nobody typed and one between two game times.
+
+### The vote's tests, and making the table again
+
+All on made-up numbers.
+
+- `//src/libs/shifts:solver_vote_test` holds each rule of the vote on masks written by hand, at the number
+  where it turns: three, two and one decoders with a say and none; a vote of one and of three; a hole of
+  exactly the gap and a second more; two short pieces a short hole apart, which are one shift; a piece of
+  exactly the shortest shift and a second less; a shift's seconds of play, a shift with one and a shift
+  without any; the reads inside a shift, at its first second and at the second after its last; twenty reads
+  and more; a weak number; each part of the confidence against its arithmetic; candidates of five seconds
+  and of four, a hole that is not closed, what one decoder shows beyond a shift and inside a hole the
+  clean-up closed; unnamed stretches at the least length, a mean of two and a half and of three and a half
+  empty places, a team without a skater.
+- `//src/libs/shifts:shift_solver_test` holds the port to the program on the made-up games of
+  `solver_cases.py`. `testdata/solver_vote_cases.inc` is what the program, whole, answered for 33 runs: the
+  22 of `solver_cases.py` and eleven that change the vote's settings or leave decoders out (a vote of one
+  and of three, a clean-up that closes nothing and one that closes much, each decoder alone and each pair).
+  For each run it says which decoders had a say, how many skaters, shifts, candidates and unnamed stretches
+  there are, and the unnamed stretches by digest; and for each skater whether he is never read, his shifts'
+  bounds and reads by digest, their confidences, votes and posteriors to the three decimals a list keeps by
+  digest, the sums of the three before rounding, which the test holds to a billionth, and the same for his
+  candidates. It has 27 cases of the roster suggestion too: twenty of the games as they are, two with one
+  side's numbers known, and five with the suggestion's settings changed, each with whether two sides were
+  found and both sides' numbers with their sightings and minutes, the two sides in the table's order. Each
+  case is suggested a second time with two readers in use and other floors, which has to change nothing,
+  and an evidence the stock reader did not read is refused. The test then checks what each game was made
+  for: the 17 cases of the program's own test, one for one. The two groups are also held on colours set by
+  hand, ten bodies in two sweaters: a body just on each side of the middle between the two groups' means,
+  and two that are nearer one group as the colour numbers stand and nearer the other once every number has
+  one spread; as many looks as are asked for, and one fewer; a colour number that varies widely and says
+  little of the sweater, which must not decide which side stands first; and a body whose colour lacks a
+  number, which is on no side.
+- The same test holds the list: the sides and the numbers' spelling, a `7` beside a `07`, a player who is
+  not dressed, a sweater without a number, a goalie; the clock, with a first instant that is not the
+  archive's first picture; every member of the list of one game against the evidence and the roster it was
+  made from, and that it is a list `ValidateShiftList` takes and prints; a side nobody typed, whichever side
+  that is and whichever sweaters the typed side wears, with ten numbers to suggest, with one and with none;
+  what a solve
+  refuses, each by its message, a model a decoder cannot run with and a stop at the solve's last question
+  among them; a solve between two game times; a look in a picture that is turned; and a file's hash. For
+  five whole games, with one reader and with two, it works out every shift's look apart from the solver and
+  holds the list to it; then it hides the instant of a shift's surest look in each way an instant can have
+  no place in the picture, moves a box a long way off the canvas, puts a player's reads under the reader's
+  floor and writes a number with a zero before it. It holds a side's colour to the mean it takes itself,
+  beyond 0 and 255 too; a solve between two game times to the solve of the evidence it cuts by hand, five
+  times, and two game times with nothing between them to their refusal; a roster's numbers that are none;
+  and what an evidence states of its frame period, its scanner, its archive's frames and its picture's
+  size, at the edges of each.
+- `//src/libs/shifts:solver_settings_test` has the two blocks' keys, each missing and malformed by its whole
+  message, and the text the settings hash is taken of.
+- `//src/libs/shifts:solver_vote_cases_test` holds the table to the script that names its runs.
+
+The table is made by a tool beside the program, as the decoders' tables are: for each run the program is run
+whole, once as it is and once with its rounding switched off, so that the table has the rounded values a
+list keeps and the sums of the values before rounding; and its roster suggestion is run on each case, with
+the three of its numbers that stand in its own text replaced there for the cases that change them.
+`python3 src/libs/shifts/testdata/solver_vote_cases.py runs` prints the runs and the cases, and `python3
+src/libs/shifts/testdata/solver_vote_cases.py table RESULTS.json` writes the table from what the program
+answered.
+
+`//src/apps/hstream-shifts:shifts_solve_tool_test` runs the built commands (`docs/shift-videos.md`, "For
+developers").

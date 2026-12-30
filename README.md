@@ -303,7 +303,14 @@ new MP4. Nothing is decoded: the pictures are the archive's own, no GPU is
 used, and twenty ranges of a 19 GB archive take seconds. Build it in a source
 checkout with `make hstream-shifts`. See [shift videos](docs/shift-videos.md).
 
-The same tool keeps a game's shift lists. `hstream-shifts import GAME --name
+The same tool finds the shifts. `hstream-shifts detect GAME` reads the
+sweater numbers out of a finished run's Program archive and, with the numbers
+a roster lists, finds when each player was on the ice; for a game without a
+roster it prints the numbers it read, as a roster to type. See
+[shift detection](docs/shift-detection.md) for how well it does and what it
+gets wrong.
+
+It also keeps a game's shift lists. `hstream-shifts import GAME --name
 NAME FILE --format table|times|list --clock game` makes a list from a table of
 shifts, from one player's times or from a detector's document, and
 `hstream-shifts list GAME` prints who has how many shifts and how long on the

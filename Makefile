@@ -391,7 +391,7 @@ print_targets:
 		'hstream-cli   Build //src/apps/hstream-cli:hstream-cli.' \
 		'hstream-ui    Build //src/apps/hstream-ui:hstream-ui.' \
 		'hstream-web-job Build the headless native web workflow adapter.' \
-		'hstream-shifts Build the shift-video tool (cuts ranges out of an MP4 without decoding; imports and lists shift lists; cuts a video for each player from a list).' \
+		'hstream-shifts Build the shift-video tool (finds the shifts of each player in a finished run; keeps rosters, shift lists and corrections; cuts a video for each player, and ranges out of an MP4 without decoding).' \
 		'hstream-experiment-task Build the standalone native workflow task adapter.' \
 		'video-player   Build //src/apps/video-player:video-player.' \
 		'' \
