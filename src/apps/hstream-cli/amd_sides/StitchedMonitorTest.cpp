@@ -52,8 +52,9 @@ void Expect(bool ok, const std::string& what) {
 }
 
 // The calls GLib and GStreamer refuse while the tests run: each is said as a critical message, and none is
-// expected here: a parent, a pad or caps that are not there are asked for nothing. The first few are
-// printed; under a sweep of single edits the first one ends the test.
+// expected here: a parent, a pad or caps that are not there are asked for nothing. GStreamer's video
+// library, which reads the caps, says its refusals under a name of its own. The first few are printed;
+// under a sweep of single edits the first one ends the test.
 std::atomic<int> refused{0};
 
 void CountRefused(const gchar* domain, GLogLevelFlags, const gchar* message, gpointer) {
@@ -522,7 +523,7 @@ int main(int argc, char** argv) {
     std::cerr << "usage: " << argv[0] << " ds_hockey_app_config.yaml" << std::endl;
     return 2;
   }
-  for (const char* domain : {"GStreamer", "GLib-GObject", "GLib"})
+  for (const char* domain : {"GStreamer", "GStreamer-Video", "GLib-GObject", "GLib"})
     g_log_set_handler(domain, G_LOG_LEVEL_CRITICAL, CountRefused, nullptr);
   structural = YAML::LoadFile(argv[1]);
   TestTheStage();
