@@ -1810,6 +1810,8 @@ assert os.path.samefile("/proc/self/fd/0", os.devnull)
 if args[0] == "--benchmark-decode":
     assert args[1] == "game" and args[2].startswith("--seconds=") and len(args) == 3, args
     fixture = os.environ.get("FIXTURE_DECODE")
+    # The benchmark is launched as every run is: with GStreamer's debug lines uncoloured.
+    assert os.environ.get("GST_DEBUG_NO_COLOR") == "1", os.environ.get("GST_DEBUG_NO_COLOR")
     print("Camera left: 1 chapter(s), starting at left.mp4")
     print("Camera right: 1 chapter(s), starting at right.mp4", flush=True)
     if fixture == "late timing":
@@ -1829,13 +1831,21 @@ if args[0] == "--benchmark-decode":
         with open(os.path.join(os.environ["FIXTURE_GAMES"], "game", "_hockeymon", "seam_file.png"), "ab") as seam:
             seam.write(b"again")
     time.sleep(0.8 if fixture == "late timing" else 0.05)
-    print("Camera left: 150 frames in 1.500 s, 100.00 FPS")
+    if fixture == "pieces":
+        # A line that comes in two pieces is one line.
+        print("Camera left: 150 fra", end="", flush=True)
+        time.sleep(0.4)
+        print("mes in 1.500 s, 100.00 FPS")
+    else:
+        print("Camera left: 150 frames in 1.500 s, 100.00 FPS")
     if fixture == "one camera":
         print("Total: 1 cameras, 150 frames in 1.500 s")
     else:
         print("Camera right: 153 frames in 1.500 s, 102.00 FPS")
         print("Total: 2 cameras, 303 frames in 1.500 s")
-    print("Simultaneous decode: 100.00 FPS (slowest camera: left)", flush=True)
+    # A program that ends without a line end has still said its last line.
+    print("Simultaneous decode: 100.00 FPS (slowest camera: left)", end="" if fixture == "pieces" else "\\n",
+          flush=True)
     sys.exit(0)
 assert "--stitching-calibration-only" in args and "--time-limit=86400" in args, args
 assert "--enable-sources=URI-MULTIPLE" in args and "--enable-sinks=FAKE" in args, args
@@ -2301,6 +2311,46 @@ class SharedGraphTest(unittest.TestCase):
             self.assertEqual((saved["valid"], saved["error"]), (False, str(error)))
             self.assertGreater(saved["wall_seconds"], 1)
             self.assertEqual(len((root / "launches.log").read_text().splitlines()), 2)
+
+    def test_the_baseline_feeds_the_panel_and_reads_lines_that_come_in_pieces(self):
+        seen, ticks = [], []
+        sample, tick = bench.Console.sample, bench.Console.tick
+
+        def sampled(console, fps, line, elapsed):
+            seen.append((list(fps), line, console.telemetry, len(ticks)))
+            return sample(console, fps, line, elapsed)
+
+        def ticked(console, force=False):
+            ticks.append(force)
+            return tick(console, force)
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            environment, argv, _ = self.shared_suite(root)
+            environment["FIXTURE_DECODE"] = "pieces"
+            with mock.patch.object(bench.Console, "sample", sampled), mock.patch.object(bench.Console, "tick", ticked):
+                error, text = self.run_shared_suite(environment, argv + ["--shared-graph", "--seconds=2",
+                                                                         "--repetitions=1"])
+            self.assertIsNone(error, text)
+            # One of the benchmark's lines came in two pieces and its last one had no line end: each is read as
+            # the line it is, and the baseline counts.
+            baseline = json.loads((root / "output/decode-r1/result.json").read_text())
+            self.assertEqual((baseline["valid"], baseline["fps"]), (True, 100.0))
+            printed = (root / "output/decode-r1/stdout.log").read_text().splitlines()
+            self.assertEqual(printed[-4:], ["Camera left: 150 frames in 1.500 s, 100.00 FPS",
+                                            "Camera right: 153 frames in 1.500 s, 102.00 FPS",
+                                            "Total: 2 cameras, 303 frames in 1.500 s",
+                                            "Simultaneous decode: 100.00 FPS (slowest camera: left)"])
+            # The live panel is fed during the baseline as during any run: each camera's rate as its line comes,
+            # the run's own counters, and a look at the panel before the first line is read.
+            self.assertEqual([entry[:2] for entry in seen[:2]],
+                             [([100.0, 0.0], "Camera left: decoded 50 frames, 100.00 FPS (warmup)"),
+                              ([100.0, 102.0], "Camera right: decoded 51 frames, 102.00 FPS (warmup)")])
+            counters = seen[0][2]
+            self.assertIsInstance(counters, bench.Telemetry)
+            self.assertEqual(counters.amd_device, self.device[1])
+            self.assertIs(seen[1][2], counters)
+            self.assertGreater(seen[0][3], 1)
 
     def test_a_cancelled_decode_baseline_ends_the_benchmark(self):
         # A cancellation that comes while the benchmark decodes ends its whole session and the suite.
