@@ -2283,7 +2283,8 @@ VIDEO_TABLE = ("side,number,start,end,confidence\n"
                "home,22,20,28,0.2\n"
                "away,9,5,50,\n")
 INTRODUCED = f"list imported-first, archive {ARCHIVE}, which begins at 00:05:00.000 of the game (sidecar)\n"
-# The baseline's `shifts` section as it ships, key by key, with the one other key the tool reads.
+# What `video`, `list` and `correct` read of the baseline's `shifts` section, as it ships, key by key, with the one
+# other key the tool reads.
 SHIFT_KEYS = {"video": (("trim_to_play", "true"), ("lead_in_seconds", "3"), ("tail_seconds", "5"),
                         ("maximum_stoppage_seconds", "60"), ("merge_gap_seconds", "30"), ("include_inferred", "false"),
                         ("routes", "[program_4k, program, program_mobile, stitched]"), ("minimum_confidence", "0.5")),
