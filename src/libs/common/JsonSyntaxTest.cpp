@@ -261,6 +261,10 @@ int main() {
       {"[1, 2]]", 6, ""},
       {"\"ab\"\"", 4, ""},
       {"true1", 4, ""},
+      // A number is weighed up to the view's end: the digits behind it would make it too large for a double.
+      {"1e3099", 4, ""},
+      {"0.5e3099", 3, ""},
+      {"[2.5E3099]", 6, "byte 7: the text ends inside an array"},
       {"[1]", 2, "byte 3: the text ends inside an array"},
       {"[1,2]", 3, "byte 4: the text ends where a value is expected"},
       {"{\"a\":1}", 6, "byte 7: the text ends inside an object"},
