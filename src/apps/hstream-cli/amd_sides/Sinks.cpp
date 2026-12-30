@@ -13,7 +13,8 @@
 // the bin, opened at the run's first picture, or for the stitched archive at its first panorama, and the
 // instance's audio puts nothing into the graph: it says which camera's recorded track the archives carry.
 // The encoder the configurator asks for by name is the VA H.264 encoder of the launch's device, and its
-// sizes are read from the element (EncoderLimits.h).
+// sizes are read from the element (EncoderLimits.h). Where the launch draws the game's rink map on its
+// archives, the map is loaded when the sinks are made and each output draws it (ArchiveRinkMap.h, unit 31b).
 //
 // An instance with a render sink has the same bin (unit 28): the render sink's branch is Program's preview
 // (PreviewBranch.h), one more of the launcher's outputs, and a sink that discards may stand beside it. The
@@ -32,9 +33,9 @@
 // application would make its whole pipeline again at a seek, which no AMD side answers for, so the
 // audio's builder refuses such a sound for the instance that discards too.
 //
-// Every other sink, the rink map on an archive, a sink bin behind a demux and a browser's transports are
-// refused by name. The mask's bin is made (unit 25).
-// docs/gpu-backend-one-application-plan.md, units 22, 24, 25, 26, 28, 29 and 29b.
+// Every other sink, a sink bin behind a demux and a browser's transports are refused by name. The mask's
+// bin is made (unit 25).
+// docs/gpu-backend-one-application-plan.md, units 22, 24, 25, 26, 28, 29, 29b and 31b.
 #include "hstream/src/apps/apps-common/deepstream_sinks.h"
 
 #include <atomic>
@@ -44,10 +45,11 @@
 
 #include "hstream/src/apps/apps-common/EncoderDimensions.h"
 #include "hstream/src/apps/apps-common/deepstream_dsfieldmask.h"
-#include "hstream/src/gst-plugins/gst-rink-map/RinkMapOverlay.h"
 #include "hstream/src/libs/gpu/vaapi/VaOutputPool.h"
 #include "hstream/src/libs/program/SinkSchema.h"
+#include "src/apps/hstream-cli/amd_sides/ArchiveBitrate.h"
 #include "src/apps/hstream-cli/amd_sides/ArchiveLaunch.h"
+#include "src/apps/hstream-cli/amd_sides/ArchiveRinkMap.h"
 #include "src/apps/hstream-cli/amd_sides/EncoderLimits.h"
 #include "src/apps/hstream-cli/amd_sides/FakeSinks.h"
 #include "src/apps/hstream-cli/amd_sides/MonitorSound.h"
@@ -74,22 +76,31 @@ absl::Status MakeArchiveSinksOfTheLaunch(guint count, NvDsSinkSubBinConfig* conf
   if (!context)
     return absl::FailedPreconditionError("The archives' sinks were asked for outside the pipeline of a stage");
   const YAML::Node document = context->configurator().config();
-  // A rink map on an archive is drawn by the archive's output on its own picture, and no output has been
-  // given the map yet: nothing the bin could put into its record makes the shared lines draw one. An
-  // instance that writes no archive has none to draw it on.
+  // A rink map on an archive is drawn by the archive's output on its own picture (unit 31b). An instance
+  // that writes no archive has none to draw it on (unit 28).
   bool archives = false;
   for (guint at = 0; at < count && at < MAX_SINK_BINS; ++at)
     archives = archives ||
         (configs[at].enable && configs[at].source_id == index && !configs[at].link_to_demux &&
          ArchiveRouteOf(configs[at].type));
-  const auto rink_map = hm::rink_map::ResolveSettings(document);
-  if (!rink_map.ok())
-    return rink_map.status();
-  if (rink_map->enabled && archives)
-    return Unsupported("create_sink_bin", "the rink map on an archive (output.rink-map)");
+  // The game's rink map, where the launch draws one on its archives: loaded once, here, and handed to every
+  // output with what the launch gives them (ArchiveRinkMap.h, unit 31b). Only for an instance that writes
+  // archives, as the AMD launcher loads its archives' map only where it encodes: the load resolves the map's
+  // settings itself, and loads nothing where they turn the map off. An instance that writes none loads no
+  // map; its settings are resolved alone, so that settings that do not resolve are refused there too.
+  std::shared_ptr<const ArchiveRinkMap> rink_map;
+  if (archives) {
+    const auto loaded = LoadArchiveRinkMap(document);
+    if (!loaded.ok())
+      return loaded.status();
+    rink_map = *loaded;
+  } else if (const auto rink_settings = hm::rink_map::ResolveSettings(document); !rink_settings.ok()) {
+    return rink_settings.status();
+  }
   auto launch = ReadArchiveLaunch(document);
   if (!launch.ok())
     return launch.status();
+  launch->device.rink_map = rink_map;
   // Program's picture as the cropper makes it, at the rate the pairs are counted at.
   const HmPlayCropperConfig& cropper = context->config.hmplaycropper_config;
   const NvDsSourceConfig& camera = context->config.multi_source_config[0];
@@ -105,7 +116,16 @@ absl::Status MakeArchiveSinksOfTheLaunch(guint count, NvDsSinkSubBinConfig* conf
   if (!node.ok())
     return node.status();
   launch->encoders = DeviceArchiveEncoders(*node);
-  return MakeLaunchArchiveSinks(count, configs, bin, index, *launch, TheArchiveRun());
+  // The AMD launcher's own bitrate key, where it decides an archive's bitrate: written into the sink before
+  // the archive's settings are made of it, or refused as the launcher's output refuses a number its encoder
+  // does not take (ArchiveBitrate.h, unit 31b).
+  if (const auto keyed = WriteLaunchersBitrates(count, configs, index, launch->encoders); !keyed.ok())
+    return keyed.status();
+  const absl::Status made = MakeLaunchArchiveSinks(count, configs, bin, index, *launch, TheArchiveRun());
+  // The map stays with the sinks' element, which installs its players as it goes up (unit 31b).
+  if (made.ok())
+    KeepArchiveRinkMap(bin->bin, rink_map, launch->device.device, TheRinkMapInstall(bin));
+  return made;
 }
 } // namespace
 

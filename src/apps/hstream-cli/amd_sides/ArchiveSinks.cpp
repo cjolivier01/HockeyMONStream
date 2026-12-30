@@ -19,6 +19,7 @@
 #include "hstream/src/apps/apps-common/deepstream_config.h"
 #include "hstream/src/libs/program/ProgramHandoffSink.h"
 #include "hstream/src/libs/program/SinkSchema.h"
+#include "src/apps/hstream-cli/amd_sides/ArchiveRinkMap.h"
 #include "src/apps/hstream-cli/amd_sides/ArchiveSettings.h"
 #include "src/apps/hstream-cli/amd_sides/ElementError.h"
 #include "src/apps/hstream-cli/amd_sides/Refusal.h"
@@ -796,6 +797,10 @@ GstStateChangeReturn ChangeState(GstElement* element, GstStateChange transition)
         (nullptr));
     return GST_STATE_CHANGE_FAILURE;
   }
+  // The rink map's players, where the launch kept its map with this bin: once a bin, as it goes up
+  // (ArchiveRinkMap.h, unit 31b).
+  if (transition == GST_STATE_CHANGE_NULL_TO_READY && !InstallArchiveRinkMap(element))
+    return GST_STATE_CHANGE_FAILURE;
   if (transition == GST_STATE_CHANGE_PAUSED_TO_READY)
     sinks->GiveUp();
   const GstStateChangeReturn result =
