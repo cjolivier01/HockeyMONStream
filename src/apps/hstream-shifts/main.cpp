@@ -1,10 +1,12 @@
-// hstream-shifts: cuts archives, keeps the lists of a game's shifts and, with later commands, finds and
-// corrects them.
+// hstream-shifts: cuts archives, keeps the lists of a game's shifts and its roster, cuts a video a player from
+// a list, takes a person's corrections and, with later commands, finds shifts.
 // docs/shift-videos.md describes what a person does with it.
+#include <fcntl.h>
 #include <poll.h>
 #include <unistd.h>
 
 #include <csignal>
+#include <ctime>
 #include <exception>
 #include <initializer_list>
 #include <iostream>
@@ -35,9 +37,26 @@ const Command kCommands[] = {
      "Makes the game's list imported-NAME from a table of shifts, a player's list of times or a detector's document.",
      Import},
     {"list",
-     "list GAME [--shifts NAME | --run N] [--json]",
-     "Prints who has how many shifts in a list of the game, on the ice and in play, and what was left unnamed.",
+     "list GAME [--shifts NAME | --run N] [--player SIDE:NUMBER | --review N | --json]\n"
+     "      [--format times|chapters --player SIDE:NUMBER [--archive FILE] [--game-id ID]]",
+     "Prints a list of the game with its corrections applied: each player's shifts, what to check, what to review.",
      List},
+    {"video",
+     "video GAME (--player SIDE:NUMBER ... | --own | --team SIDE) [--shifts NAME | --run N]\n"
+     "      [--route KIND | --archive FILE] [--include-uncertain | --only-uncertain] [--no-trim] [--dry-run]\n"
+     "      [--game-id ID]",
+     "Cuts one video a player out of an archive of the game: the clips of his shifts, into GAME/shifts/.",
+     Video},
+    {"roster",
+     "roster GAME [--set SIDE=LIST ...] [--own SIDE] [--copy-from OTHER_GAME] [--show]",
+     "Types, copies or shows the game's roster: the numbers each side wore, and which side is the owner's.",
+     Roster},
+    {"correct",
+     "correct GAME (--video FILE | --player SIDE:NUMBER) (--confirm K | --drop K | --give K --to SIDE:NUMBER |\n"
+     "      --on A-B | --off A-B | --same-as SIDE:NUMBER) [--clock game] [--shifts NAME | --run N]\n"
+     "  hstream-shifts correct GAME (--undo | --redo) [--shifts NAME | --run N]",
+     "Says of a shift that it is the player's, is not, or is another's, or when he was on the ice; or takes that back.",
+     Correct},
     {"scan",
      "scan GAME [--run N | --database FILE --archive FILE [--pairing-asserted]] [--allow-drawn-picture]\n"
      "      [--restart] [--work-dir DIR] [--game-start TIME] [--game-id ID]",
@@ -53,6 +72,20 @@ bool input_stopped = false;
 
 void Stop(int signal) {
   stop_signal = signal;
+}
+
+// A file gets the lowest number that is free when it is opened. Were a command to run with a
+// standard descriptor closed, a file of the command would get that number, and what the tool says
+// there would be written into a file that is open for writing: with more than one of the three
+// closed, into a cut's own output. So each of the three that is closed is opened on /dev/null before
+// a command runs: what the tool says there is dropped, and such an input has ended. False where
+// /dev/null cannot be opened.
+bool OpenStandardDescriptors() {
+  for (int descriptor = STDIN_FILENO; descriptor <= STDERR_FILENO; ++descriptor)
+    // The descriptors below this one are open by now, so the lowest free number is its own.
+    if (::fcntl(descriptor, F_GETFD) < 0 && ::open("/dev/null", O_RDWR) != descriptor)
+      return false;
+  return true;
 }
 
 // Reads what standard input holds now. A stop is a whole line `q` or `quit`, as either system ends its
@@ -86,10 +119,13 @@ void PrintUsage(std::ostream& out) {
   out << "Usage: hstream-shifts COMMAND ... [--no-wait] [--follow-stdin]\n";
   for (const Command& command : kCommands)
     out << "  hstream-shifts " << command.synopsis << "\n      " << command.summary << "\n";
+  // What an installed tool can say of itself: the document that has the details is a file of the source tree.
   out << "A command stops on SIGINT and SIGTERM. With --follow-stdin it also stops on a line `q` or `quit`\n"
          "and at the end of its standard input. A command that changes a game waits while another shift\n"
          "command changes the same game; with --no-wait it ends with status 75 instead.\n"
-         "docs/shift-videos.md has the details and the exit statuses.\n";
+         "Exit statuses: 0 done, 1 failed, 64 a command line the tool does not take, 65 an input refused,\n"
+         "69 something needed is not there, 75 try again later, 78 a baseline key is missing or malformed,\n"
+         "130 stopped.\n";
 }
 
 bool Named(std::initializer_list<const char*> names, const std::string& word) {
@@ -151,6 +187,64 @@ std::optional<std::string> Arguments::Value(const std::string& name) const {
     if (option == name)
       return value;
   return std::nullopt;
+}
+
+std::string NowUtc() {
+  const std::time_t now = std::time(nullptr);
+  struct tm parts {};
+  char text[32] = "";
+  if (::gmtime_r(&now, &parts))
+    std::strftime(text, sizeof(text), "%Y-%m-%dT%H:%M:%SZ", &parts);
+  return text;
+}
+
+std::string GameIdOf(const std::filesystem::path& game, const std::optional<std::string>& stated) {
+  // A game is its directory, and its id the directory's name unless the command says otherwise.
+  const std::filesystem::path normal = game.lexically_normal();
+  const std::string id =
+      stated.value_or((normal.filename().empty() ? normal.parent_path().filename() : normal.filename()).string());
+  if (id.empty() || id == "." || id == "..")
+    throw UsageError{"the game's id cannot be read from its directory: give --game-id"};
+  return id;
+}
+
+int64_t RunNumber(const std::string& text) {
+  int64_t number = 0;
+  bool digits = !text.empty() && text.size() <= 18;
+  for (const char digit : text) {
+    digits = digits && digit >= '0' && digit <= '9';
+    number = number * 10 + (digit - '0');
+  }
+  if (!digits)
+    throw UsageError{"--run is a run's number"};
+  return number;
+}
+
+std::optional<std::chrono::milliseconds> AdmissionPatience(
+    const baseline_config::BaselineConfig& baseline,
+    std::string* fault) {
+  int64_t interval = 0;
+  bool usable = false;
+  try {
+    const YAML::Node workflow = baseline.values["workflow"];
+    const YAML::Node node = workflow.IsMap() ? workflow["poll_interval_ms"] : YAML::Node(YAML::NodeType::Undefined);
+    if (node.IsDefined() && node.IsScalar()) {
+      const std::string& text = node.Scalar();
+      usable = !text.empty() && text.size() <= 5;
+      for (const char digit : text) {
+        usable = usable && digit >= '0' && digit <= '9';
+        interval = interval * 10 + (digit - '0');
+      }
+    }
+  } catch (const YAML::Exception&) {
+    usable = false;
+  }
+  if (!usable || interval < 1 || interval > 60000) {
+    *fault = "workflow.poll_interval_ms of the baseline (" + baseline.path.string() +
+        ") must be a whole number of milliseconds from 1 to 60000";
+    return std::nullopt;
+  }
+  return std::chrono::milliseconds(interval);
 }
 
 bool StopRequested() {
@@ -233,6 +327,10 @@ int main(int argc, char** argv) {
   sigaction(SIGTERM, &action, nullptr);
   // Whoever reads this command's output may go away; the command's result is its file and its status.
   std::signal(SIGPIPE, SIG_IGN);
+  if (!OpenStandardDescriptors()) {
+    complain("a standard descriptor is closed and /dev/null cannot be opened in its place");
+    return kFailed;
+  }
   try {
     return command->run(arguments);
   } catch (const UsageError& error) {

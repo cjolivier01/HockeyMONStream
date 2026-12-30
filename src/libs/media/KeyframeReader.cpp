@@ -269,6 +269,10 @@ absl::StatusOr<RgbPicture> KeyframeReader::Read(int64_t sample) try {
     const uint8_t* from = state.rgb->data[0] + static_cast<ptrdiff_t>(row) * state.rgb->linesize[0];
     picture.pixels.insert(picture.pixels.end(), from, from + row_bytes);
   }
+  // The decoder's picture goes back now and not at the next read. Kept until then, it makes the decoder
+  // take one more picture from its pool for the next sample, and the pool stays that much deeper: a
+  // decoded picture a reader, 12.5 MB at 3840x2160 and eight bits.
+  av_frame_unref(state.frame);
   return picture;
 } catch (const std::bad_alloc&) {
   return absl::ResourceExhaustedError("A picture of the key-frame reader does not fit in memory");

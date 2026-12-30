@@ -13,6 +13,7 @@ The application does not delete those historical files.
 game/
   original recordings or cam1/, cam2/, ...
   published MP4s, telemetry databases, portable archive sidecars
+  shifts/                players' shift videos, which the inventory does not list
   _hockeymon/
     manifest.json
     .manifest.lock
@@ -386,9 +387,12 @@ _hockeymon/shifts/
   shifts-3.json             the list detected in the run of <game-id>_telemetry-3.db
   shifts--<label>-3.json    the same for a run with a label
   imported-<name>.json      a list somebody imported under that name
+  corrections.json          what a person said of the game's shifts, for every list
+  roster.json               the numbers each side wore, and which side is the owner's
   shifts-3.evidence         what a scan of that run read (`docs/shift-detection.md`)
   .lock                     the one lock of the directory
   work/                     where a document is written before it gets its name
+  work/export-XXXXXX/       where a player's video is cut before it is published
 ```
 
 A document is one JSON object that a command replaces whole: written into a
@@ -401,7 +405,9 @@ directory and holds no absolute path. It holds no person's name either
 Every change of a document is made under `.lock`, an exclusive `flock` on a
 descriptor that is open for writing, which a lock over NFS needs. What stands
 under `work/` was written under that lock, so the command that holds it
-removes what it finds there: it is what a process that died left. The
+removes what it finds there: it is what a process that died left. That is
+files, and a directory with its files, as an export stages them; a directory
+that lies deeper is no command's and stays. The
 directory, the lock and `work/` are created with the first document, for
 their owner alone (0700, a file 0600), as `_hockeymon` itself is.
 
@@ -410,6 +416,15 @@ what stands under `work/` as `temporary`, by the rules it has for every path;
 `game_storage_test` holds the three. A command refreshes the inventory once,
 after it has written, with the producer `shifts`, and outside the shift lock,
 because a refresh scans all of the game's private state.
+
+Those rules go by parts of a name, so a document's own name counts: a list
+imported under a name that holds `journal`, `recovery` or `hstream-finalize-`
+would be listed as `recovery`. `import` refuses such a name before it reads
+anything. It keeps no words of its own: `game_storage::InventoryRole` says
+what a refresh will list a path as, and `shifts::FindImportNameConflict` asks
+it about the name and about its parts, to say which part it was.
+`game_storage_test` holds the first to what a refresh writes, and
+`shift_storage_test` the second.
 
 A game's first shift document can be the first file of its private state. Such
 a game has `_hockeymon` with the inventory and `shifts/` and no `config.yaml`,
@@ -420,7 +435,52 @@ A shift command takes no claim on the game. Before its first write it looks
 once whether an operation owns the game (`game_operation::Inspect`) and writes
 nothing where one does. While the game's admission is busy, which a save of
 the game's settings makes it for a moment, it asks again for
-`workflow.poll_interval_ms`.
+`workflow.poll_interval_ms`. `video` looks before each player's video, and
+once more when it has the shift lock.
+
+`corrections.json` and `roster.json` are saved as a list is, with one rule
+more: under the lock the file is read again, and the save is refused where it
+is no longer the file the edit began from (`SaveCorrections`, `SaveRoster`).
+The two are the documents a person changes, through `hstream-shifts correct`
+and `hstream-shifts roster`, which read, change and save under the lock; a
+save writes the document's tree as it was read with the edit applied, so a
+member a later build wrote stays.
+
+### Players' videos: `<game>/shifts/`
+
+`hstream-shifts video` publishes a player's video and its sidecar into
+`<game>/shifts/`, outside `_hockeymon` (`shifts/ShiftVideos.*`,
+`docs/shift-videos.md`):
+
+```text
+<game>/shifts/
+  <game>-shifts-home-17-program_4k-3-v1.mp4
+  <game>-shifts-home-17-program_4k-3-v1.mp4.hstream-shift-video.json
+```
+
+**The inventory does not list these files, and nothing registers them.** An
+inventory update inspects every path that is registered as published and
+opens each parent without following links. Registered videos would tie every
+later update of the game, a run's own publication among them, to
+`<game>/shifts` staying a real directory, and a directory of tens of
+gigabytes is exactly what somebody moves to another disk and links back. The
+inventory describes and authorizes nothing, no code reads a `published` row
+of a player's video, and the sidecar beside each video is its record. So
+`GameStorage.*` knows nothing of this directory, and a game whose `shifts`
+was moved away is as usable as before.
+
+A video is cut into `_hockeymon/shifts/work/export-XXXXXX/`, on the game's
+filesystem, synchronized, and hard-linked into `<game>/shifts/` under a
+version no entry there has, without replacing a file; the sidecar follows.
+The export holds the shift lock throughout, so whatever stands under `work/`
+when a command takes the lock is what a dead one left, and is removed. For
+that link `<game>/shifts` has to be a directory of the game's own
+filesystem: a symbolic link, a file, or a directory on another device is
+refused by name. The application never replaces or removes a published
+video. No name in the directory ends in `-<digits>`, which a game's next run
+number is read from, and none is an archive's or an export's name
+(`publication_test`, `find_obsolete_mp4s_test` and `shift_videos_test` hold
+that).
 
 ## A staged game's input links and a calibration's own record
 

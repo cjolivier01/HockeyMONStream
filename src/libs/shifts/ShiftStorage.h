@@ -12,7 +12,9 @@
 
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
+#include "hstream/src/libs/shifts/ShiftCorrections.h"
 #include "hstream/src/libs/shifts/ShiftList.h"
+#include "hstream/src/libs/shifts/ShiftRoster.h"
 
 // Where a game keeps its shift documents and how they get there: the names under `_hockeymon/shifts/`, the
 // one lock, a save that leaves a whole document or the one before, which list a command reads, and what ties
@@ -38,6 +40,17 @@ std::optional<ListName> ParseListName(std::string_view name);
 // nullopt for a file name that is no telemetry database's.
 std::optional<ListName> ListNameForDatabase(const std::string& database_file_name);
 bool IsImportName(std::string_view name);
+// Where the game's inventory would not take an import's document for what it takes the shift directory and
+// its other documents for. The inventory tells a path's role by parts of the names along it, so a document
+// named for a word it knows would be listed as that word's kind: `imported-journal.json` as recovery state.
+// `role` is what it would be listed as, and `word` the part of the name that does it: the shortest part for
+// which an import named for it alone is listed so, the first of them where several are as short. nullopt for
+// a name whose document is listed as the directory is. The inventory's own rules are asked
+// (game_storage::InventoryRole), for the name and for its parts: there is no list of words here.
+struct ImportNameConflict {
+  std::string word, role;
+};
+std::optional<ImportNameConflict> FindImportNameConflict(std::string_view name);
 std::string ImportedListName(const std::string& import_name);
 std::filesystem::path ListPath(const std::filesystem::path& game, const std::string& list_name);
 
@@ -73,12 +86,38 @@ class ShiftLock {
   // written under this lock, so it is what a process that died left.
   absl::Status Save(const std::string& file_name, std::string_view bytes);
 
+  // `work/` of the shift directory, where everything is written before it gets its name: made where it is
+  // not there and emptied of its files and of its directories with their files, which is what a document's
+  // save and a video's export put there, since what stands in it was written under this lock by a process
+  // that died. What lies deeper is nobody's of these and stays. The descriptor is the caller's to close.
+  absl::StatusOr<int> OpenWork();
+
  private:
   ShiftLock(int directory, int lock, std::string place)
       : directory_(directory), lock_(lock), place_(std::move(place)) {}
   int directory_, lock_;
   std::string place_;
 };
+
+// A game's corrections: GAME/_hockeymon/shifts/corrections.json. `LoadCorrections` reads the file.
+std::filesystem::path CorrectionsPath(const std::filesystem::path& game);
+// Saves a game's corrections under the rule of a competing save. `loaded` is what the edit began from and
+// `edited` its tree with the edit applied. Under the lock the file is read again: Aborted, and nothing
+// written, where it is no longer what was loaded. The save gives the document its next revision.
+absl::Status SaveCorrections(
+    ShiftLock* lock,
+    const std::filesystem::path& game,
+    const LoadedCorrections& loaded,
+    const json::Node& edited);
+
+// A game's roster: GAME/_hockeymon/shifts/roster.json. `LoadRoster` reads the file.
+std::filesystem::path RosterPath(const std::filesystem::path& game);
+// Saves a game's roster under the rule of a competing save, as `SaveCorrections` saves its corrections.
+absl::Status SaveRoster(
+    ShiftLock* lock,
+    const std::filesystem::path& game,
+    const LoadedRoster& loaded,
+    const json::Node& edited);
 
 // Whether a command may write into the game now. It takes no claim of its own; it looks, once, before its
 // first write. Aborted where an operation owns the game, with the owner's record, and where the game's

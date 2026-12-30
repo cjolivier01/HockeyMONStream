@@ -7,7 +7,9 @@
 
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
+#include "src/apps/hstream-cli/amd_sides/DetectorInterval.h"
 #include "src/apps/hstream-cli/amd_sides/DetectorRequest.h"
+#include "src/apps/hstream-cli/amd_sides/LauncherStitcher.h"
 #include "src/apps/hstream-cli/amd_sides/MiopenCache.h"
 #include "src/apps/hstream-cli/amd_sides/PreparedDetector.h"
 #include "src/apps/hstream-cli/amd_sides/ProgramSize.h"
@@ -19,30 +21,42 @@
 //   1. OneDevice                 every section the graph has names the launch's device
 //   2. NoOtherModel              no section but the detector's runs a model: one that does is refused by
 //                                its name
+//      DropSwitchedOffRecording  where the launch records nothing by the AMD launcher's rule (a desktop's
+//                                that switched its recording off): the telemetry directory is taken out
+//                                of the play tracker's section (RecordingLaunch.h)
 //   3. FitProgramSize            where the cropper is on: Program's size as AMD renders it is written into
 //                                the cropper's section (ProgramSize.h)
+//      GiveStitcherTheLaunchers  where the stitcher is on: its output buffers as the AMD launcher has them,
+//                                and its workspace where a layer names the launcher's key for it, are
+//                                written into the stitcher's section, for a launch whose layers the
+//                                start-up read (LauncherStitcher.h)
 //   4. DetectorOf                the launch's detector, where its section is on: the section read as a
 //                                request
 //   and for a launch that has a detector:
-//   5. ReadsEveryFrame           the detector passes no frame by: an interval is refused by name
+//   5. IntervalIsTheSections     the detector's interval is its section's: one that only the inference
+//                                file names is refused by name (DetectorInterval.h)
 //   6. RequireMiopenKernelCache  the directory MIOpen keeps its kernels in is one it can write
 //                                (MiopenCache.h)
 //   7. CompileDetector           the detector is made, which is the compile, and kept for the builder of
-//                                its bin
+//                                its bin. The launch's maker requires the launch's VA plugin before it
+//                                asks the model cache, as the AMD launcher has it loaded when it asks
+//                                (PreparedDetector.h, RequireVaPlugin)
 //   8. WritePreparedDetector     its section is written for the application's parser (DetectorRequest.h)
 //   and for every launch:
 //   9. LoadGraphPlugins          this build's graph plugins are loaded, by file
 //
-// The order is the application's need. A launch that is refused is refused before anything is compiled
-// or loaded: every step that reads the document comes before the compile, and the kernel cache is looked
-// at before the compile because a detector whose MIOpen cannot keep its kernels runs and is wrong. The
+// The order is the application's need. A launch that is refused by what its document says is refused
+// before anything is compiled or loaded: every step that reads the document comes before the compile, and
+// the kernel cache is looked at before the compile because a detector whose MIOpen cannot keep its kernels
+// runs and is wrong. What the AMD launcher's own detector refuses of an inference file it refuses inside
+// the compile's call, which the launch's maker makes with the VA plugin loaded. The
 // detector's section is written only once its detector is kept, so the builder of its bin is never handed
 // a section whose detector was not made. What is written into the document is written before the
 // application parses it, which is right after the call. And the plugins are there before the first thing
 // the application does with the graph, which is to ask whether its converter's factory is registered
 // (create_pipeline in deepstream_app.cpp, video_converter_element_factory_available), ahead of the
 // sources, the stitcher and the sinks.
-// docs/gpu-backend-one-application-plan.md, units 23 to 25.
+// docs/gpu-backend-one-application-plan.md, units 23 to 25 and 25b.
 namespace hm::application::amd::models {
 
 // One device (unit 24). An AMD launch runs on the device `runtime.amd.gpu_id` names: the cameras decode on
@@ -69,16 +83,6 @@ absl::Status NoOtherModel(const YAML::Node& pipeline, bool recorded_tracks);
 absl::StatusOr<std::optional<DetectorRequest>> DetectorOf(
     const YAML::Node& pipeline,
     const std::filesystem::path& config_directory);
-
-// The detector reads every frame (unit 25). The detector the launch is given is the AMD launcher's shared
-// graph's, which passes frames by where its inference file's `interval` says so, the request's in its
-// place where the section has one; the tracker then carries its tracks over the frames passed by. No run
-// of the one application has played that, and the launcher this application is held to reads every
-// frame and ends a launch whose inference file names an interval. So one that is not 0 is refused by
-// name, the section's by its key and the file's by the file, until a unit plays it. The start-up refuses
-// the section's key before the game is claimed (the launcher's admission); the file's is read here, where
-// the file is.
-absl::Status ReadsEveryFrame(const DetectorRequest& request);
 
 // The detector of `request` made by `make`, which for a launch is the compile, through the launch's model
 // cache and under the launch's stop, and kept for the builder of its bin (PreparedDetector.h). A maker

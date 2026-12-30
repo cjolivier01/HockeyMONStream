@@ -30,13 +30,16 @@
 
 #include "hstream/src/apps/apps-common/deepstream_config_yaml.h"
 #include "hstream/src/apps/apps-common/deepstream_sinks.h"
+#include "hstream/src/libs/program/SinkSchema.h"
 #include "src/apps/hstream-cli/ApplicationPreview.h"
 #include "src/apps/hstream-cli/ModelPreparation.h"
 #include "src/apps/hstream-cli/PlayerFrameScan.h"
 #include "src/apps/hstream-cli/amd_sides/ArchiveLaunch.h"
+#include "src/apps/hstream-cli/amd_sides/ArchiveRinkMap.h"
 #include "src/apps/hstream-cli/amd_sides/DetectorRequest.h"
 #include "src/apps/hstream-cli/amd_sides/ModelSteps.h"
 #include "src/apps/hstream-cli/amd_sides/PreparedDetector.h"
+#include "src/apps/hstream-cli/amd_sides/RecordingLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/ResolvedDocument.h"
 #include "src/apps/hstream-cli/deepstream_app.h"
 
@@ -272,6 +275,25 @@ bool NoGraphFactory() {
   return true;
 }
 
+// A registry without one of its plugins while `call` runs: the plugin and its features are put back. A
+// registry that never had the plugin runs the call as it is. The plugin is not loaded by this.
+void WithoutPlugin(const char* name, const std::function<void()>& call) {
+  GstRegistry* registry = gst_registry_get();
+  GstPlugin* plugin = gst_registry_find_plugin(registry, name);
+  if (!plugin) {
+    call();
+    return;
+  }
+  GList* features = gst_registry_get_feature_list_by_plugin(registry, name);
+  gst_registry_remove_plugin(registry, plugin);
+  call();
+  gst_registry_add_plugin(registry, plugin);
+  for (GList* feature = features; feature; feature = feature->next)
+    gst_registry_add_feature(registry, GST_PLUGIN_FEATURE(feature->data));
+  gst_plugin_feature_list_free(features);
+  gst_object_unref(plugin);
+}
+
 // The steps of the preparation, each by itself (ModelSteps.h), before anything has loaded a plugin. Three
 // of the steps are functions of their own sources and have their tests there: Program's size
 // (amd_program_size_test), MIOpen's kernel cache (amd_miopen_cache_test) and the section written for the
@@ -460,42 +482,49 @@ void TheSteps(const fs::path& games) {
     Expect(read.ok() && *read, std::string("a flag that is ") + on + " is on");
   }
 
-  // The detector reads every frame: an interval that is not 0, the section's or the inference file's own, is
-  // refused by name, and before anything is compiled.
+  // The detector's interval is its section's (DetectorInterval.h, unit 31b): where the section names one it
+  // stands in the file's place and nothing is refused of it here; an interval that only the inference file
+  // names, and is not 0, is refused by name, and before anything is compiled.
   if (detector.ok() && *detector) {
     amd::DetectorRequest every = **detector;
     const std::string file = fs::canonical(inference).string();
-    const auto passes_by = [&](const std::string& where, int frames) {
-      return "The AMD application does not yet support a detector that passes frames by (" + where + " is " +
-          std::to_string(frames) + ") (hm::application::PrepareModels)";
+    const auto files_own = [&](int frames) {
+      return "The AMD application does not yet support an interval that only the detector's inference file names "
+             "(interval of " +
+          file + " is " + std::to_string(frames) + ") (hm::application::PrepareModels)";
     };
-    Expect(models::ReadsEveryFrame(every).ok(), "an inference file that names no interval reads every frame");
+    Expect(models::IntervalIsTheSections(every).ok(), "an inference file that names no interval names none of its own");
     std::ofstream(inference) << "property:\n  gie-unique-id: 1\n  interval: 0\n";
-    Expect(models::ReadsEveryFrame(every).ok(), "and so does one whose interval is 0");
+    Expect(models::IntervalIsTheSections(every).ok(), "nor does one whose interval is 0");
     std::ofstream(inference) << "property:\n  gie-unique-id: 1\n  interval:\n";
-    Expect(models::ReadsEveryFrame(every).ok(), "one whose interval holds nothing is read as one that names none");
+    Expect(
+        models::IntervalIsTheSections(every).ok(), "one whose interval holds nothing is read as one that names none");
     std::ofstream(inference) << "property:\n  gie-unique-id: 1\n  interval: 2\n";
-    status = models::ReadsEveryFrame(every);
+    status = models::IntervalIsTheSections(every);
     Expect(
-        absl::IsUnimplemented(status) && status.message() == passes_by("interval of " + file, 2),
-        "the inference file's own interval is refused by the file: " + status.ToString());
+        absl::IsUnimplemented(status) && status.message() == files_own(2),
+        "an interval that only the inference file names is refused by the file: " + status.ToString());
     every.interval = 0;
-    Expect(models::ReadsEveryFrame(every).ok(), "the section's 0 stands in the file's place");
+    Expect(models::IntervalIsTheSections(every).ok(), "the section's 0 stands in the file's place");
     every.interval = 3;
-    status = models::ReadsEveryFrame(every);
     Expect(
-        absl::IsUnimplemented(status) && status.message() == passes_by("pipeline.primary-gie.interval", 3),
-        "the section's interval is refused by its key: " + status.ToString());
+        models::IntervalIsTheSections(every).ok(),
+        "the section's interval stands in the file's place, and is the launch's to name");
+    const auto made_from = amd::ReadDetectorInference(every);
+    Expect(
+        made_from.ok() && (*made_from)["property"]["interval"].as<int>() == 3,
+        "the detector is made from the file with the section's interval in the file's own place");
     every.interval.reset();
     std::ofstream(inference) << "property:\n  gie-unique-id: 1\n  interval: soon\n";
-    status = models::ReadsEveryFrame(every);
+    status = models::IntervalIsTheSections(every);
     Expect(
         absl::IsInvalidArgument(status) &&
             status.message() == "The detector's inference file " + file + ": interval is not a whole number",
         "an interval that is no number: " + status.ToString());
     std::ofstream(inference) << "not: [a, map";
     Expect(
-        !models::ReadsEveryFrame(every).ok(), "an inference file that does not read is not one that reads every frame");
+        !models::IntervalIsTheSections(every).ok(),
+        "an inference file that does not read names no interval the step can take");
     std::ofstream(inference) << "property:\n  gie-unique-id: 1\n";
   }
 
@@ -605,26 +634,24 @@ void TheDetectorAndProgramsSize(
       request.ok() && amd::TakeDetector(*request) == nullptr && detector["config-file"].Scalar() == "detector.yaml" &&
           detector["workspace-size"].IsDefined(),
       "nothing is kept for it, and its section is as it was");
-  // A detector that passes frames by is refused before MIOpen's cache is looked at, which this launch's
-  // MIOpen could not keep, and before anything is compiled: by the section's interval, and by the
-  // inference file's own.
+  // A detector whose section names an interval is prepared like any other (unit 31b): the preparation goes on
+  // to MIOpen's cache, which this launch's MIOpen could not keep. An interval that only the inference file
+  // names is refused before the cache is looked at, and before anything is compiled.
   detector["interval"] = 2;
   status = prepare(pipeline, games, preparation);
   Expect(
-      absl::IsUnimplemented(status) &&
-          status.message() ==
-              "The AMD application does not yet support a detector that passes frames by "
-              "(pipeline.primary-gie.interval is 2) (hm::application::PrepareModels)",
-      "the preparation refuses the section's interval first: " + status.ToString());
+      absl::IsFailedPrecondition(status) && status.message().find("MIOpen cannot keep its kernel cache in ") == 0,
+      "the preparation takes the section's interval and goes on to MIOpen's cache: " + status.ToString());
   detector.remove("interval");
   std::ofstream(inference) << "property:\n  gie-unique-id: 1\n  interval: 3\n";
   status = prepare(pipeline, games, preparation);
   Expect(
       absl::IsUnimplemented(status) &&
           status.message() ==
-              "The AMD application does not yet support a detector that passes frames by (interval of " +
+              "The AMD application does not yet support an interval that only the detector's inference file names "
+              "(interval of " +
                   fs::canonical(inference).string() + " is 3) (hm::application::PrepareModels)",
-      "and the inference file's own: " + status.ToString());
+      "an interval that only the inference file names is refused first: " + status.ToString());
   std::ofstream(inference) << "property:\n  gie-unique-id: 1\n";
   // A detector that is off needs no MIOpen: the launch runs no model.
   detector["enable"] = 0;
@@ -632,24 +659,62 @@ void TheDetectorAndProgramsSize(
   Expect(status.ok(), "a launch without the detector is not asked for MIOpen's cache: " + status.ToString());
   detector["enable"] = 1;
 
-  // With a cache MIOpen can keep, the detector is made by the launcher's own function, which refuses this
-  // inference file in its own words before a device is asked: nothing is kept and nothing is written.
+  // With a cache MIOpen can keep, the detector is made by the launch's maker. Where the launch has a model
+  // cache, as the baseline gives it one, the maker first requires the VA plugin (unit 25b): the cache is
+  // asked with what the AMD launcher has loaded when it asks. In a registry without that plugin the
+  // requirement ends the preparation in its own words, before the launcher's function is asked: nothing
+  // is kept and nothing is written.
   const fs::path cache = games / "miopen-cache";
   setenv("MIOPEN_CUSTOM_CACHE_DIR", cache.c_str(), 1);
-  status = prepare(pipeline, games, preparation);
+  YAML::Node model_cache = document["runtime"]["amd"]["model_cache"];
   Expect(
-      !status.ok() && !absl::IsFailedPrecondition(status) && !absl::IsUnimplemented(status),
+      model_cache.IsMap() && model_cache["enable"].as<bool>(),
+      "the launch's document gives it a model cache, as the baseline does");
+  WithoutPlugin("va", [&] { status = prepare(pipeline, games, preparation); });
+  Expect(
+      absl::IsNotFound(status) && status.message() == "GStreamer plugin va is missing from the registry",
+      "a launch with a model cache requires the VA plugin before its detector is made: " + status.ToString());
+  Expect(
+      request.ok() && amd::TakeDetector(*request) == nullptr && detector["config-file"].Scalar() == "detector.yaml" &&
+          detector["workspace-size"].IsDefined() && !fs::exists(cache),
+      "nothing is kept for it, the section is as it was, and the check made no directory");
+  // A launch without a model cache asks none and requires nothing: in the same registry without the VA
+  // plugin the detector is made by the launcher's own function, which refuses this inference file in its
+  // own words before a device is asked. Nothing is kept and nothing is written.
+  model_cache["enable"] = false;
+  WithoutPlugin("va", [&] { status = prepare(pipeline, games, preparation); });
+  Expect(
+      !status.ok() && !absl::IsFailedPrecondition(status) && !absl::IsUnimplemented(status) &&
+          !absl::IsNotFound(status),
       "an inference file the launcher's reading refuses ends the preparation: " + status.ToString());
   Expect(
       request.ok() && amd::TakeDetector(*request) == nullptr && detector["config-file"].Scalar() == "detector.yaml" &&
           detector["workspace-size"].IsDefined() && !fs::exists(cache),
       "nothing is kept, the section is as it was, and the check made no directory");
+  model_cache["enable"] = true;
   hm::application::ReleasePreparedModels();
   // A detector that was kept and that no builder took is let go with the prepared models.
   if (request.ok()) {
     amd::KeepDetector(*request, gst_element_factory_make("identity", nullptr));
     hm::application::ReleasePreparedModels();
     Expect(amd::TakeDetector(*request) == nullptr, "a detector no builder took is let go with the prepared models");
+    // One that a builder housed in its bin stays kept through the release the application makes once its
+    // pipeline has its models, and is let go by the release behind the pipeline's destruction (unit 25b).
+    GstElement* kept = gst_element_factory_make("identity", nullptr);
+    amd::KeepDetector(*request, kept);
+    GstElement* shared = amd::ShareDetector(*request);
+    GstElement* bin = gst_bin_new(nullptr);
+    Expect(shared == kept && gst_bin_add(GST_BIN(bin), shared), "a builder houses the kept detector in its bin");
+    gst_object_unref(shared);
+    amd::DetectorHoused(shared);
+    hm::application::ReleasePreparedModels();
+    Expect(
+        GST_OBJECT_REFCOUNT_VALUE(kept) == 2 && amd::ShareDetector(*request) == nullptr,
+        "a detector in a bin stays kept through a release, and is no other builder's");
+    gst_object_unref(bin);
+    Expect(GST_OBJECT_REFCOUNT_VALUE(kept) == 1, "it outlives its bin");
+    hm::application::ReleasePreparedModels();
+    Expect(amd::TakeDetector(*request) == nullptr, "and is let go by the release that finds it in no bin");
   }
   unsetenv("MIOPEN_CUSTOM_CACHE_DIR");
   detector["enable"] = 0;
@@ -703,7 +768,97 @@ void TheDetectorAndProgramsSize(
   Expect(pipeline.remove("hmplaycropper"), "the cropper's section is taken out again");
   status = prepare(pipeline, games, preparation);
   Expect(status.ok(), "and the pipeline prepares as before: " + status.ToString());
-  (void)document;
+}
+
+// What model preparation makes of the stitcher's section (unit 25b, LauncherStitcher.h): where the stitcher
+// is on and the launcher's answer was kept for the launch, its output buffers are the launcher's and its
+// workspace is what a layer chooses by the launcher's key, written before the detector is read; under the
+// baseline's key alone the workspace stays the configurator's. `prepare` is the caller's counted call.
+template <class Prepare>
+void TheStitchersSection(
+    const fs::path& games,
+    YAML::Node pipeline,
+    const hm::application::ModelPreparation& preparation,
+    const Prepare& prepare) {
+  namespace amd = hm::application::amd;
+  const YAML::Node before = YAML::Clone(pipeline["hmstitcher"]);
+  // The section as the low memory profile leaves it on a card of at most 8 GiB.
+  const auto low = [&] {
+    pipeline["hmstitcher"] =
+        YAML::Load("{enable: 1, gpu-id: 0, num-output-buffers: 1, private-properties: {compact-workspace: \"true\"}}");
+  };
+  const auto says = [&] {
+    const YAML::Node stitcher = pipeline["hmstitcher"];
+    const YAML::Node own = stitcher["private-properties"];
+    const YAML::Node workspace =
+        own.IsDefined() && own.IsMap() ? own["compact-workspace"] : YAML::Node(YAML::NodeType::Undefined);
+    return stitcher["num-output-buffers"].Scalar() + " " + (workspace.IsDefined() ? workspace.Scalar() : "none");
+  };
+  // No launch was read: the section stays the configurator's.
+  amd::KeepLauncherStitcher(absl::NotFoundError("no launch was read"));
+  low();
+  absl::Status status = prepare(pipeline, games, preparation);
+  Expect(status.ok() && says() == "1 true", "with no launch read the stitcher's section stays: " + says());
+  // The launcher's answer for the launch: two buffers, and the baseline's key, which no layer names.
+  amd::KeepLauncherStitcher(amd::LauncherStitcher{2, true, false, false});
+  status = prepare(pipeline, games, preparation);
+  Expect(status.ok() && says() == "2 true", "the stitcher's output buffers are the launcher's: " + says());
+  status = prepare(pipeline, games, preparation);
+  Expect(status.ok() && says() == "2 true", "and a second preparation leaves them: " + says());
+  // The section as the standard profile leaves it: under the baseline's key it stays, without a workspace.
+  const auto standard = [&] { pipeline["hmstitcher"] = YAML::Load("{enable: 1, gpu-id: 0, num-output-buffers: 2}"); };
+  standard();
+  status = prepare(pipeline, games, preparation);
+  Expect(status.ok() && says() == "2 none", "the standard profile's stitcher keeps no workspace: " + says());
+  // A layer that names the launcher's key chooses the workspace: on where the profile has none, off where
+  // the profile has it.
+  amd::KeepLauncherStitcher(amd::LauncherStitcher{2, true, false, true});
+  status = prepare(pipeline, games, preparation);
+  Expect(status.ok() && says() == "2 true", "a key a layer switches on gives the workspace: " + says());
+  low();
+  amd::KeepLauncherStitcher(amd::LauncherStitcher{2, false, false, true});
+  status = prepare(pipeline, games, preparation);
+  Expect(status.ok() && says() == "2 false", "a key a layer switches off takes the profile's away: " + says());
+  amd::KeepLauncherStitcher(amd::LauncherStitcher{2, true, false, false});
+  // A stitcher that is off is in no graph: its section is left, whatever it holds.
+  low();
+  pipeline["hmstitcher"]["enable"] = 0;
+  status = prepare(pipeline, games, preparation);
+  Expect(status.ok() && says() == "1 true", "a stitcher that is off keeps the configurator's section: " + says());
+  pipeline["hmstitcher"] = "text";
+  status = prepare(pipeline, games, preparation);
+  Expect(
+      status.ok() && pipeline["hmstitcher"].IsScalar() && pipeline["hmstitcher"].Scalar() == "text",
+      "a stitcher's section that is a text is left to the parser: " + status.ToString());
+  // The section is written before the detector is read: a launch that is refused for its detector has it.
+  low();
+  YAML::Node detector = pipeline["primary-gie"];
+  detector["enable"] = 1;
+  detector["plugin-type"] = 1;
+  status = prepare(pipeline, games, preparation);
+  Expect(
+      absl::IsUnimplemented(status) && says() == "2 true",
+      "the stitcher's section is written before the detector is read: " + says());
+  detector.remove("plugin-type");
+  detector["enable"] = 0;
+  // A layer that names the stitcher's own property: what the section says of the workspace stands.
+  pipeline["hmstitcher"] =
+      YAML::Load("{enable: 1, gpu-id: 0, num-output-buffers: 1, private-properties: {compact-workspace: \"false\"}}");
+  amd::KeepLauncherStitcher(amd::LauncherStitcher{2, true, true, true});
+  status = prepare(pipeline, games, preparation);
+  Expect(
+      status.ok() && says() == "2 false",
+      "a workspace a layer names stands, against a key a layer names too: " + says());
+  // A pipeline without a stitcher's section: nothing is looked into that is not there.
+  pipeline.remove("hmstitcher");
+  status = prepare(pipeline, games, preparation);
+  Expect(
+      status.ok() && !static_cast<const YAML::Node&>(pipeline)["hmstitcher"].IsDefined(),
+      "a pipeline without a stitcher's section prepares, and gets none: " + status.ToString());
+  amd::KeepLauncherStitcher(absl::NotFoundError("no launch was read"));
+  pipeline["hmstitcher"] = before;
+  status = prepare(pipeline, games, preparation);
+  Expect(status.ok(), "and the pipeline prepares as before: " + status.ToString());
 }
 
 void ModelPreparation(const fs::path& games) {
@@ -1006,6 +1161,24 @@ void ModelPreparation(const fs::path& games) {
   }
 
   TheDetectorAndProgramsSize(games, document, pipeline, preparation, PrepareModels);
+  TheStitchersSection(games, pipeline, preparation, PrepareModels);
+
+  // A recording the launch's own layer switched off (unit 31a, RecordingLaunch.h): model preparation takes
+  // the directory out of the play tracker's section, and of such a launch alone.
+  {
+    const YAML::Node& sections = pipeline;
+    const auto saved = [&] { return sections["ds-playtracker"]["private-properties"]["telemetry-db-dir"]; };
+    pipeline["ds-playtracker"]["private-properties"]["telemetry-db-dir"] = (games / "recordings").string();
+    status = PrepareModels(pipeline, directory, preparation);
+    Expect(status.ok() && saved().IsDefined(), "a launch that records keeps its directory: " + status.ToString());
+    hm::application::amd::KeepRecordingSwitchedOff(true);
+    status = PrepareModels(pipeline, directory, preparation);
+    hm::application::amd::KeepRecordingSwitchedOff(false);
+    Expect(
+        status.ok() && !saved().IsDefined(),
+        "one whose recording is switched off has the directory taken out: " + status.ToString());
+    Expect(pipeline.remove("ds-playtracker"), "the play tracker's section is taken out again");
+  }
 
   // `runtime.amd` has to resolve before anything is prepared: the device, the pools, the model cache's
   // policy and the tracker's tuning, with the errors of their resolver.
@@ -1181,9 +1354,10 @@ std::string Said(const std::function<void()>& call) {
 
 // The archives' sinks of a stage (unit 26). create_sink_bin makes an instance's archives from the context
 // its bin belongs to, and reads that context's document before it asks the device anything: the rink
-// map's settings, then the launch's own. Held here: that a bin of a stage's pipeline finds its context,
-// and each thing the document refuses, in its words. Every case ends at such a refusal, so the device's
-// render node is never looked for; what follows a document that reads is a launch's, on a device.
+// map's settings and, where the map is on, the game's map (unit 31b), then the launch's own. Held here: that
+// a bin of a stage's pipeline finds its context, and each thing the document refuses, in its words. Every
+// case ends at such a refusal, so the device's render node is never looked for; what follows a document
+// that reads is a launch's, on a device.
 void TheArchivesOfAStage(const fs::path& games) {
   Application application;
   const auto preview = application.MakePreview();
@@ -1194,28 +1368,32 @@ void TheArchivesOfAStage(const fs::path& games) {
   sink.enable = TRUE;
   sink.type = NV_DS_SINK_ENCODE_PROGRAM_4K_FILE;
   NvDsSinkBin* const place = &context->pipeline.instance_bins[0].sink_bin;
-  const auto refused = [&](const std::string& words, const std::string& why) {
+  const auto refused_of = [&](NvDsSinkSubBinConfig* config, const std::string& words, const std::string& why) {
     gboolean made = TRUE;
-    const std::string said = Said([&] { made = create_sink_bin(1, &sink, place, 0); });
+    const std::string said = Said([&] { made = create_sink_bin(1, config, place, 0); });
     Expect(!made, why + ": no bin");
     Expect(said == words, why + ": " + said);
     Expect(!place->bin, why + ": nothing is made");
   };
+  const auto refused = [&](const std::string& words, const std::string& why) { refused_of(&sink, words, why); };
+  // An instance that writes no archive: a render sink alone (unit 28).
+  NvDsSinkSubBinConfig shown = sink;
+  shown.type = static_cast<NvDsSinkType>(hm::sink_schema::kRender);
   const std::string not_made = "The sinks' bin could not be made: ";
   const YAML::Node shipped = YAML::Clone(document["output"]["rink-map"]);
-  // The rink map on an archive, by name. A bin outside every stage is refused in other words
-  // (amd_playing_sides_test): these are the words of a context that was found and read.
-  document["output"]["rink-map"]["enable"] = true;
-  refused(
-      "The AMD application does not yet support the rink map on an archive (output.rink-map) (create_sink_bin)\n",
-      "the rink map on an archive of a stage");
-  // Settings of the map that do not resolve: the resolver's words, with the map on and off.
+  // Settings of the map that do not resolve: the resolver's words, once, with the map on and off. A bin
+  // outside every stage is refused in other words (amd_playing_sides_test): these are the words of a context
+  // that was found and read. For an instance that writes an archive the map's load resolves them; for one
+  // that writes none, which loads no map, they are resolved alone, and the words are the same.
   const std::string unresolved =
       not_made + "Invalid output.rink-map size, position or pool-frames (2..32) (create_sink_bin)\n";
+  document["output"]["rink-map"]["enable"] = true;
   document["output"]["rink-map"]["size"] = "huge";
   refused(unresolved, "a rink map that does not resolve");
+  refused_of(&shown, unresolved, "a rink map that does not resolve, for a render sink alone");
   document["output"]["rink-map"]["enable"] = false;
   refused(unresolved, "a rink map that is off and does not resolve");
+  refused_of(&shown, unresolved, "a rink map that is off and does not resolve, for a render sink alone");
   document["output"]["rink-map"] = YAML::Clone(shipped);
   // The map as shipped, off, and a launch whose own settings do not read: the words of their reader, which
   // is asked after the map's.
@@ -1223,12 +1401,50 @@ void TheArchivesOfAStage(const fs::path& games) {
   document["runtime"]["amd"]["output"]["keyframe_interval"] = "often";
   const auto unread = hm::application::amd::ReadArchiveLaunch(document);
   Expect(!unread.ok(), "a keyframe interval that is no number does not read");
+  const std::string unread_words = not_made + std::string(unread.status().message()) + " (create_sink_bin)\n";
+  refused(unread_words, "an archive of a launch whose settings do not read");
+  // The rink map on an archive (unit 31b). The map is loaded when the sinks are made, before the launch's own
+  // settings are read, and a map that cannot be loaded is one line and no refusal: the launch goes on without
+  // it. With the settings that do not read still in place, each case ends at their reader's refusal, behind
+  // the map's line. This context's document names no game for the map; then it names the context's own
+  // game, which has no saved map, and the line carries the load's reason.
+  const YAML::Node pipeline = YAML::Clone(document["pipeline"]);
+  const std::string record = "HSTREAM_OUTPUT_RINK_MAP status=unavailable message=";
+  document["output"]["rink-map"]["enable"] = true;
   refused(
-      not_made + std::string(unread.status().message()) + " (create_sink_bin)\n",
-      "an archive of a launch whose settings do not read");
+      record + "The launch's settings name no game directory for its rink map\n" + unread_words,
+      "the rink map on an archive of a stage whose document names no game");
+  // An instance that writes no archive has nothing to draw the map on: for a render sink alone no map is
+  // loaded and none is said unavailable, as the AMD launcher loads its archives' map only where it encodes.
+  // The settings that do not read are refused as before, with no line of the map's before them.
+  refused_of(
+      &shown,
+      unread_words,
+      "the rink map named, for a render sink alone: no map is loaded and nothing is said of one");
+  document["pipeline"]["ds-playtracker"]["private-properties"]["rink-camera-game-directory"] =
+      (games / "archives").string();
+  {
+    gboolean made = TRUE;
+    const std::string said = Said([&] { made = create_sink_bin(1, &sink, place, 0); });
+    Expect(!made && !place->bin, "the rink map of a game that has none: no bin, by the settings that do not read");
+    const size_t line = said.find('\n');
+    Expect(
+        said.rfind(record, 0) == 0 && line != std::string::npos && line > record.size() &&
+            said.substr(line + 1) == unread_words,
+        "the rink map of a game that has none is said in one line with the load's reason, and the launch goes on: " +
+            said);
+  }
+  document["output"]["rink-map"] = YAML::Clone(shipped);
+  document["pipeline"] = pipeline;
   document["runtime"]["amd"] = YAML::Clone(amd);
   const auto read = hm::application::amd::ReadArchiveLaunch(document);
   Expect(read.ok(), "the launch's settings as shipped read: " + read.status().ToString());
+  // The players' half of the map (unit 31b). The install the sinks' side keeps for a bin is the application's
+  // own, for the context whose pipeline holds the bin's record: asked for this stage's sinks it reaches
+  // hm::InstallOutputRinkMap, which makes nothing of a map that is off, with no error. The same asked for a
+  // record of no stage is a failed precondition (amd_archive_rink_map_test).
+  const absl::Status installed = hm::application::amd::TheRinkMapInstall(place)(hm::rink_map::Configuration{});
+  Expect(installed.ok(), "the install of a stage's sinks is the application's own: " + installed.ToString());
 }
 } // namespace
 

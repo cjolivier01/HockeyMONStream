@@ -2,9 +2,9 @@
 // encodes, where this host's ffmpeg can: every sync sample, decoded alone, is the picture a decode of
 // the whole file gives at that index, converted as ffmpeg's scale filter converts it; the conversion
 // is held to the matrix and range each stream names; what the reader does not take is refused by
-// name; and a reader starts no thread, keeps no descriptor and leaves no memory behind. On an MP4
-// written by hand, on every host: no picture comes of made-up bytes, and a build without a software
-// decoder says that it has none.
+// name; and a reader starts no thread, keeps no descriptor, keeps no picture of the decoder's between
+// two reads and leaves no memory behind. On an MP4 written by hand, on every host: no picture comes of
+// made-up bytes, and a build without a software decoder says that it has none.
 #include "hstream/src/libs/media/KeyframeReader.h"
 #include "hstream/src/libs/media/Mp4Splice.h"
 #include "hstream/src/libs/media/SyntheticMp4.h"
@@ -822,6 +822,35 @@ void LeavesNothing(const fs::path& source, const fs::path& grown) {
       after <= before + 16384,
       "Fifty rounds of readers left " + std::to_string(after - before) + " bytes behind in this process");
 }
+// A reader that has returned a picture holds nothing of the decoder's. The decoder keeps the picture of
+// its last sample until it starts anew at the next one; a reader that held on to that picture as well
+// made the decoder take one more from its pool for the next sample, and the pool stayed that much
+// deeper from the second read on: one decoded picture a reader, 12.5 MB at 3840x2160 and eight bits. So
+// this process holds after three reads of a sample what it held after one, and not a decoded picture
+// more. It is one sample three times because what the decoder takes for a sample is the sample's: for
+// an HEVC picture that names earlier pictures and is decoded alone, libavcodec makes those up, each a
+// picture of the pool's. Says what is wrong, or nothing.
+std::string NoPictureKeptBetweenReads(const fs::path& source, const std::string& what) {
+  const Mp4Index index = IndexOf(source);
+  Check(index.video.sync.size() >= 2, what + ": the fixture's sync samples");
+  const uint32_t key = index.video.sync[1];
+  // A decoded picture of 4:2:0 at eight bits, without what the decoder lays around it.
+  const int64_t decoded = int64_t{index.width} * index.height * 3 / 2;
+  auto reader = Opened(source, index);
+  Check(reader->Read(key).ok(), what + ": a first read");
+  const auto one = static_cast<int64_t>(Held());
+  Check(reader->Read(key).ok() && reader->Read(key).ok(), what + ": two more reads");
+  const auto three = static_cast<int64_t>(Held());
+  std::cout << what << ": this process holds " << one << " bytes after one read of a sample and " << three
+            << " after three; a decoded picture is " << decoded << " bytes\n";
+  // Half a picture tells the two apart: a reader that lets go leaves the two counts about equal, and
+  // one that does not leaves them a picture of the pool's apart, which is the decoded picture and more.
+  if (three - one < decoded / 2)
+    return {};
+  return what + ": after three reads of a sample this process holds " + std::to_string(three - one) +
+      " bytes more than after one, where a decoded picture is " + std::to_string(decoded) +
+      " bytes: the reader keeps a picture of the decoder's between two reads.";
+}
 #endif
 
 // A stream written by hand, which no decoder takes: on every host.
@@ -975,6 +1004,33 @@ int main() {
     } else {
       std::cout << "SKIPPED: this host cannot make or cannot decode an H.264 file of ten bits; that case did not run\n";
     }
+    // What a reader holds between two reads, on pictures of 640x360: one decoded picture more is at
+    // least 345,600 bytes there, far above what the allocator's count moves by between two reads.
+    const std::string between = "that a reader keeps no picture of the decoder's between two reads was not checked";
+#if defined(__GLIBC__) && !defined(__SANITIZE_ADDRESS__)
+    std::string kept;
+    for (const bool of_hevc : {false, true}) {
+      const std::string codec = of_hevc ? "HEVC" : "H.264";
+      if (!(of_hevc ? hevc : h264)) {
+        const bool decodes = DecodersFor(of_hevc ? AV_CODEC_ID_HEVC : AV_CODEC_ID_H264).software;
+        std::cout << "SKIPPED: "
+                  << (decodes ? "this host's ffmpeg cannot make the " + codec + " fixtures"
+                              : "this build's libavcodec has no software decoder for " + codec)
+                  << "; " << between << " for " << codec << "\n";
+        continue;
+      }
+      const fs::path source = root.path / (of_hevc ? "hevc-640.mp4" : "h264-640.mp4");
+      Encode(source, of_hevc ? Hevc(kTagged) : H264(kTagged), "640x360", "1");
+      const std::string wrong = NoPictureKeptBetweenReads(source, codec + " of 640x360");
+      if (!wrong.empty())
+        kept += (kept.empty() ? "" : " ") + wrong;
+    }
+    Check(kept.empty(), kept);
+#else
+    std::cout << "SKIPPED: this build does not read its allocator's count (it is glibc's, and AddressSanitizer "
+                 "puts its own allocator in glibc's place); "
+              << between << "\n";
+#endif
     std::cout << "Key-frame reader checks passed\n";
     return 0;
   } catch (const std::exception& error) {

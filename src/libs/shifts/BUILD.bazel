@@ -1,8 +1,9 @@
 load("@rules_cc//cc:defs.bzl", "cc_library", "cc_test")
 load("@rules_python//python:defs.bzl", "py_test")
 
-# Shift lists: which player was on the ice from when to when, the documents that say so and where a game keeps
-# them. No Qt and no GPU: every target builds for both GPU backends and in the plain Jetson build.
+# Shift lists: which player was on the ice from when to when, the documents that say so, where a game keeps
+# them, and the video a player gets of his shifts. No Qt and no GPU: every target builds for both GPU backends
+# and in the plain Jetson build.
 # docs/shift-videos.md describes the documents and the tool that reads and writes them.
 
 INCLUDE_PREFIX = "hstream/src/libs/shifts"
@@ -33,10 +34,21 @@ cc_library(
     visibility = ["//visibility:public"],
 )
 
+# The documents: a shift list, a game's corrections of it, and the game's roster.
 cc_library(
     name = "documents",
-    srcs = ["ShiftList.cpp"],
-    hdrs = ["ShiftList.h"],
+    srcs = [
+        "ShiftCorrections.cpp",
+        "ShiftList.cpp",
+        "ShiftRoster.cpp",
+    ],
+    hdrs = [
+        "ShiftCorrections.h",
+        "ShiftGrammar.h",
+        "ShiftList.h",
+        "ShiftRoster.h",
+        "ShiftRules.h",
+    ],
     include_prefix = INCLUDE_PREFIX,
     visibility = ["//visibility:public"],
     deps = [
@@ -50,6 +62,8 @@ cc_library(
 cc_test(
     name = "shift_documents_test",
     srcs = ["ShiftDocumentsTest.cpp"],
+    # A call the JSON library refuses ends the test: the layer asks a node only for what the node is.
+    env = {"G_DEBUG": "fatal-criticals"},
     deps = [
         ":documents",
         ":json",
@@ -93,6 +107,28 @@ cc_test(
     ],
 )
 
+cc_test(
+    name = "shift_roster_test",
+    size = "small",
+    srcs = ["ShiftRosterTest.cpp"],
+    deps = [
+        ":documents",
+        ":json",
+        ":storage",
+    ],
+)
+
+cc_test(
+    name = "shift_corrections_test",
+    size = "small",
+    srcs = ["ShiftCorrectionsTest.cpp"],
+    deps = [
+        ":documents",
+        ":json",
+        ":storage",
+    ],
+)
+
 # Lists from other sources: a table, one player's times, a detector's document.
 cc_library(
     name = "import",
@@ -116,6 +152,172 @@ cc_test(
         ":documents",
         ":import",
         ":json",
+    ],
+)
+
+# What the commands take from the baseline's `shifts` section: one resolver a block, and no value of its own.
+cc_library(
+    name = "settings",
+    srcs = ["ShiftSettings.cpp"],
+    hdrs = ["ShiftSettings.h"],
+    include_prefix = INCLUDE_PREFIX,
+    visibility = ["//visibility:public"],
+    deps = [
+        "@com_google_absl//absl/status",
+        "@com_google_absl//absl/status:statusor",
+        "@yaml-cpp",
+    ],
+)
+
+cc_test(
+    name = "shift_settings_test",
+    size = "small",
+    srcs = ["ShiftSettingsTest.cpp"],
+    args = ["$(location //configs:baseline.yaml)"],
+    data = ["//configs:baseline.yaml"],
+    deps = [
+        ":settings",
+        "@yaml-cpp",
+    ],
+)
+
+# What a person's statements leave of a list's shifts, and what a player's video shows of them. Nothing here
+# reads a file.
+cc_library(
+    name = "effective",
+    srcs = [
+        "EffectiveShifts.cpp",
+        "ShiftClips.cpp",
+        "ShiftReview.cpp",
+    ],
+    hdrs = [
+        "EffectiveShifts.h",
+        "ShiftClips.h",
+        "ShiftReview.h",
+    ],
+    include_prefix = INCLUDE_PREFIX,
+    visibility = ["//visibility:public"],
+    deps = [
+        ":documents",
+        ":json",
+        ":settings",
+    ],
+)
+
+cc_test(
+    name = "effective_shifts_test",
+    size = "small",
+    srcs = ["EffectiveShiftsTest.cpp"],
+    deps = [
+        ":documents",
+        ":effective",
+        ":settings",
+    ],
+)
+
+cc_test(
+    name = "shift_review_test",
+    size = "small",
+    srcs = ["ShiftReviewTest.cpp"],
+    deps = [
+        ":documents",
+        ":effective",
+        ":settings",
+    ],
+)
+
+cc_test(
+    name = "shift_clips_test",
+    size = "small",
+    srcs = ["ShiftClipsTest.cpp"],
+    deps = [
+        ":documents",
+        ":effective",
+        ":settings",
+    ],
+)
+
+# A player's video: named, cut out of an archive of the game and published under GAME/shifts/ with its
+# sidecar.
+cc_library(
+    name = "videos",
+    srcs = ["ShiftVideos.cpp"],
+    hdrs = ["ShiftVideos.h"],
+    include_prefix = INCLUDE_PREFIX,
+    visibility = ["//visibility:public"],
+    deps = [
+        ":documents",
+        ":effective",
+        ":json",
+        ":settings",
+        ":storage",
+        ":time",
+        "//src/libs/media:mp4_splice",
+        "//src/libs/recording:published_archives",
+        "@com_google_absl//absl/status",
+        "@com_google_absl//absl/status:statusor",
+    ],
+)
+
+# What a person's one command says of a game's shifts: a number resolved through a video's sidecar or the
+# list, and the statements a verb appends.
+cc_library(
+    name = "correct",
+    srcs = ["ShiftCorrect.cpp"],
+    hdrs = ["ShiftCorrect.h"],
+    include_prefix = INCLUDE_PREFIX,
+    visibility = ["//visibility:public"],
+    deps = [
+        ":documents",
+        ":effective",
+        ":settings",
+        ":time",
+        ":videos",
+        "@com_google_absl//absl/status",
+        "@com_google_absl//absl/status:statusor",
+    ],
+)
+
+cc_test(
+    name = "shift_correct_test",
+    size = "small",
+    srcs = ["ShiftCorrectTest.cpp"],
+    deps = [
+        ":correct",
+        ":documents",
+        ":effective",
+        ":json",
+        ":settings",
+        ":videos",
+    ],
+)
+
+# What the Highlights export and a player's video name their files by, as cases two tests read: this
+# library's and the desktop's.
+cc_library(
+    name = "file_component_cases",
+    testonly = True,
+    textual_hdrs = ["testdata/file_component_cases.inc"],
+    include_prefix = INCLUDE_PREFIX,
+    visibility = ["//src/apps/hstream-ui:__pkg__"],
+)
+
+cc_test(
+    name = "shift_videos_test",
+    size = "small",
+    srcs = ["ShiftVideosTest.cpp"],
+    deps = [
+        ":documents",
+        ":effective",
+        ":file_component_cases",
+        ":json",
+        ":settings",
+        ":storage",
+        ":videos",
+        "//src/libs/common:game_storage",
+        "//src/libs/media:mp4_splice",
+        "//src/libs/media:synthetic_mp4",
+        "//src/libs/recording:published_archives",
     ],
 )
 

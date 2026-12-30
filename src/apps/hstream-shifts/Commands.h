@@ -1,5 +1,8 @@
 #pragma once
 
+#include <chrono>
+#include <cstdint>
+#include <filesystem>
 #include <initializer_list>
 #include <optional>
 #include <string>
@@ -7,6 +10,7 @@
 #include <vector>
 
 #include "absl/status/status.h"
+#include "hstream/src/libs/common/BaselineConfig.h"
 
 // hstream-shifts, the command-line tool for shift videos. Each command is one source file; main.cpp
 // names them, reads what every command takes and watches for a stop.
@@ -19,7 +23,9 @@ enum ExitStatus {
   kUsage = 64, // a command line the tool does not take
   kRefused = 65, // an input refused by name
   kMissing = 69, // something the command needs is not there
-  kTryLater = 75, // an operation owns the game, its admission stayed busy, or --no-wait met a held lock
+  // An operation owns the game, its admission stayed busy, or --no-wait met a held lock; and for a cut, its
+  // source changed after its index was read.
+  kTryLater = 75,
   kConfiguration = 78, // a baseline key is missing or malformed
   kStopped = 130, // a signal, a line `q` or `quit`, the end of input under --follow-stdin
 };
@@ -62,12 +68,33 @@ class Arguments {
   std::vector<std::string> flags_, plain_;
 };
 
+// What more than one command asks.
+// The time it is, as a document writes when it was made: YYYY-MM-DDTHH:MM:SSZ.
+std::string NowUtc();
+// A game's id: what the command line states, else the name of the game's directory. A UsageError for a
+// directory whose name is none.
+std::string GameIdOf(const std::filesystem::path& game, const std::optional<std::string>& stated);
+// A run's number as a game's files have it: digits. A UsageError for anything else.
+int64_t RunNumber(const std::string& text);
+// How long a busy game admission is asked again: `workflow.poll_interval_ms` of the baseline, the time the
+// desktop's own claims give such a holder. The key has no fallback here: nullopt, with what is wrong in
+// `fault`, where it is missing or no whole number of milliseconds from 1 to 60000.
+std::optional<std::chrono::milliseconds> AdmissionPatience(
+    const baseline_config::BaselineConfig& baseline,
+    std::string* fault);
+
 // cut SOURCE.mp4 OUT.mp4 RANGES.txt [--any-key-picture]
 int Cut(const std::vector<std::string>& arguments);
 // import GAME --name NAME FILE --format table|times|list ...
 int Import(const std::vector<std::string>& arguments);
-// list GAME [--shifts NAME | --run N] [--json]
+// list GAME [--shifts NAME | --run N] [--player SIDE:NUMBER | --review N | --json] ...
 int List(const std::vector<std::string>& arguments);
+// video GAME (--player SIDE:NUMBER ... | --own | --team SIDE) ...
+int Video(const std::vector<std::string>& arguments);
+// roster GAME [--set SIDE=LIST ...] [--own SIDE] [--copy-from OTHER_GAME] [--show]
+int Roster(const std::vector<std::string>& arguments);
+// correct GAME (--video FILE | --player SIDE:NUMBER) (--confirm K | ...) | correct GAME (--undo | --redo)
+int Correct(const std::vector<std::string>& arguments);
 // scan GAME [--run N | --database FILE --archive FILE [--pairing-asserted]] [--allow-drawn-picture] ...
 int Scan(const std::vector<std::string>& arguments);
 

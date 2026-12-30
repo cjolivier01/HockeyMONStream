@@ -547,7 +547,7 @@ absl::StatusOr<std::unique_ptr<VaProgramSink>> VaProgramSink::Create(const VaPro
           "queue max-size-bytes=0 max-size-time=0 max-size-buffers=" + std::to_string(static_cast<unsigned>(packets)) +
           " ! ";
     }
-    graph += "mp4mux name=mux interleave-time=0 ! fdsink name=output enable-last-sample=false";
+    graph += "mp4mux name=mux interleave-time=0 fdsink name=output enable-last-sample=false";
     // Sequential bounded submission requires the mux to choose the earliest
     // packet each time. Its default chunk batching holds one stream while
     // waiting for future frames of the other, deadlocking the producer when
@@ -589,6 +589,15 @@ absl::StatusOr<std::unique_ptr<VaProgramSink>> VaProgramSink::Create(const VaPro
   impl->bus = gst_element_get_bus(impl->pipeline);
   if (!impl->input || !impl->sink || !impl->bus)
     return absl::InternalError("Program output graph is missing an endpoint");
+  if (Encoded(config.kind)) {
+    auto* mux = gst_bin_get_by_name(GST_BIN(impl->pipeline), "mux");
+    if (!mux)
+      return absl::InternalError("Program output graph is missing the archive muxer");
+    const bool linked = gst::LinkArchiveWriter(GST_BIN(impl->pipeline), mux, impl->sink, config.archive_queue);
+    gst_object_unref(mux);
+    if (!linked)
+      return absl::UnavailableError("Cannot link the archive writer");
+  }
   impl->pool->SetDisplayContext(impl->pipeline);
   if (config.gl_context)
     gst_element_set_context(impl->pipeline, config.gl_context);

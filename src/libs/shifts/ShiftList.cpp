@@ -4,12 +4,17 @@
 #include <cmath>
 #include <set>
 
+#include "hstream/src/libs/shifts/ShiftGrammar.h"
+#include "hstream/src/libs/shifts/ShiftRules.h"
 #include "hstream/src/libs/shifts/ShiftTime.h"
 
 namespace hm::shifts {
 namespace {
+using namespace grammar;
 using json::Fields;
 using json::Node;
+using rules::At;
+using rules::Rules;
 
 constexpr int64_t kDayNs = kMaximumTimeMs * 1'000'000;
 // What a count may be at most: more than any run holds, and a whole number every reader of JSON keeps.
@@ -18,134 +23,6 @@ constexpr int64_t kMaximumCount = int64_t{1} << 40;
 constexpr size_t kMaximumTextBytes = 1024;
 constexpr size_t kMaximumInputStartTimes = 64;
 constexpr size_t kMaximumFirstChapters = 8;
-
-bool Digit(char character) {
-  return character >= '0' && character <= '9';
-}
-bool Small(char character) {
-  return character >= 'a' && character <= 'z';
-}
-
-// A word a program wrote: a small letter, then small letters, digits, points, underscores and hyphens.
-bool IsWord(std::string_view text, size_t maximum) {
-  if (text.empty() || text.size() > maximum || !Small(text[0]))
-    return false;
-  for (const char character : text)
-    if (!Small(character) && !Digit(character) && character != '.' && character != '_' && character != '-')
-      return false;
-  return true;
-}
-
-bool IsHash(std::string_view text) {
-  if (text.size() != 64)
-    return false;
-  for (const char character : text)
-    if (!Digit(character) && !(character >= 'a' && character <= 'f'))
-      return false;
-  return true;
-}
-
-// A file's name in the game directory: no path.
-bool IsFileName(std::string_view text) {
-  if (text.empty() || text.size() > 255 || text == "." || text == "..")
-    return false;
-  for (const char character : text)
-    if (character == '/' || static_cast<unsigned char>(character) < 0x20 || character == 0x7f)
-      return false;
-  return true;
-}
-
-// Text on one line: no control character, and at most so many characters, which UTF-8 holds in up to four
-// bytes each.
-bool IsLine(std::string_view text, size_t maximum_characters) {
-  size_t characters = 0;
-  for (const char character : text) {
-    const unsigned char byte = static_cast<unsigned char>(character);
-    if (byte < 0x20 || byte == 0x7f)
-      return false;
-    characters += (byte & 0xC0) != 0x80;
-  }
-  return characters <= maximum_characters;
-}
-
-// An identifier a run was given: letters, digits, points, underscores and hyphens.
-bool IsIdentifier(std::string_view text, size_t maximum) {
-  if (text.empty() || text.size() > maximum)
-    return false;
-  for (const char character : text)
-    if (!Small(character) && !Digit(character) && !(character >= 'A' && character <= 'Z') && character != '.' &&
-        character != '_' && character != '-')
-      return false;
-  return true;
-}
-
-// YYYY-MM-DDTHH:MM:SSZ.
-bool IsUtcStamp(std::string_view text) {
-  constexpr std::string_view shape = "dddd-dd-ddTdd:dd:ddZ";
-  if (text.size() != shape.size())
-    return false;
-  for (size_t i = 0; i < shape.size(); ++i)
-    if (shape[i] == 'd' ? !Digit(text[i]) : text[i] != shape[i])
-      return false;
-  return true;
-}
-
-std::string At(const std::string& place, size_t index) {
-  return place + "[" + std::to_string(index) + "]";
-}
-
-// The rules, one fault kept: the first.
-class Rules {
- public:
-  absl::Status status() const {
-    return fault_;
-  }
-  void Require(bool holds, const std::string& place, const std::string& what) {
-    if (!holds && fault_.ok())
-      fault_ = absl::InvalidArgumentError(place + " " + what);
-  }
-  void Range(const std::string& place, int64_t value, int64_t low, int64_t high) {
-    Require(
-        value >= low && value <= high,
-        place,
-        "must be a whole number from " + std::to_string(low) + " to " + std::to_string(high));
-  }
-  void Range(const std::string& place, const std::optional<int64_t>& value, int64_t low, int64_t high) {
-    if (value)
-      Range(place, *value, low, high);
-  }
-  void Share(const std::string& place, double value, double high = 1.0) {
-    Require(value >= 0 && value <= high, place, "must be a number from 0 to " + std::to_string(static_cast<int>(high)));
-  }
-  void Share(const std::string& place, const std::optional<double>& value, double high = 1.0) {
-    if (value)
-      Share(place, *value, high);
-  }
-  // A span of game time inside a day that has a length.
-  void SpanOf(const std::string& place, int64_t start_ms, int64_t end_ms) {
-    Range(place + ".start_ms", start_ms, 0, kMaximumTimeMs);
-    Range(place + ".end_ms", end_ms, 0, kMaximumTimeMs);
-    Require(start_ms < end_ms, place + ".end_ms", "must be after " + place + ".start_ms");
-  }
-  void Limit(const std::string& place, size_t size, size_t maximum) {
-    Require(size <= maximum, place, "holds more than " + std::to_string(maximum) + " entries");
-  }
-  void Number(const std::string& place, const std::string& number) {
-    Require(IsPlayerNumber(number), place, "must be a player's number: one or two digits, or u1 to u9");
-  }
-  void Side(const std::string& place, const std::string& side) {
-    Require(IsSide(side), place, "must be home or away");
-  }
-  void Hash(const std::string& place, const std::string& hash) {
-    Require(IsHash(hash), place, "must be a SHA-256 as 64 hexadecimal digits");
-  }
-  void File(const std::string& place, const std::string& name) {
-    Require(IsFileName(name), place, "must be a file's name without a path");
-  }
-
- private:
-  absl::Status fault_;
-};
 
 void CheckClock(const Clock& clock, Rules* rules) {
   rules->Require(
@@ -464,21 +341,8 @@ Node BuildList(const ShiftList& list) {
   root.Set("game_id", Node::Text(list.game_id));
   root.Set("bounds", Node::Text(list.bounds));
 
-  Node clock = Node::Object();
-  SetIf(&clock, "origin_ns", list.clock.origin_ns);
-  SetIf(&clock, "origin_source", list.clock.origin_source);
-  if (list.clock.frame_rate) {
-    const int64_t rate[] = {list.clock.frame_rate->first, list.clock.frame_rate->second};
-    clock.Set("frame_rate", Numbers(rate, 2));
-  }
-  SetIf(&clock, "left_offset_ns", list.clock.left_offset_ns);
-  SetIf(&clock, "right_offset_ns", list.clock.right_offset_ns);
-  if (list.clock.input_start_times)
-    clock.Set("input_start_times", list.clock.input_start_times);
-  if (!list.clock.first_chapters.empty())
-    clock.Set("first_chapters", Texts(list.clock.first_chapters));
   // A list whose clock says nothing has none: an import that was given game times and no archive.
-  if (!clock.Names().empty())
+  if (const Node clock = BuildClock(list.clock); !clock.Names().empty())
     root.Set("clock", clock);
 
   Node source = Node::Object();
@@ -628,20 +492,6 @@ Node BuildList(const ShiftList& list) {
   return root;
 }
 
-// What is said of a schema this build does not read. The schema's own text is repeated only where it is a
-// schema's name: letters, digits and hyphens.
-std::string OtherSchema(const Node& document) {
-  const Node schema = document.Member("schema");
-  const std::string reads = std::string("this build reads ") + kShiftListSchema;
-  if (!schema.IsText())
-    return "is not a shift list: it has no schema, and " + reads;
-  const std::string name = schema.text();
-  bool plain = !name.empty() && name.size() <= 64;
-  for (const char character : name)
-    plain = plain && (Small(character) || Digit(character) || character == '-');
-  return plain ? "is not a shift list this build reads: its schema is " + name + ", and " + reads
-               : "is not a shift list: its schema is no schema's name, and " + reads;
-}
 } // namespace
 
 bool IsSide(std::string_view text) {
@@ -664,9 +514,51 @@ std::optional<PlayerKey> ParsePlayerKey(std::string_view text) {
   return key;
 }
 
+Clock ReadClock(const json::Node& object, absl::Status* fault) {
+  Fields fields(object, "clock", fault);
+  Clock clock;
+  clock.origin_ns = fields.WholeIf("origin_ns", INT64_MIN, INT64_MAX);
+  clock.origin_source = fields.TextIf("origin_source", kMaximumTextBytes).value_or("");
+  if (const Node rate = fields.ArrayIf("frame_rate", 2)) {
+    if (fields.ok() && rate.Size() != 2)
+      fields.Fail("frame_rate", "must be two whole numbers: frames and seconds");
+    const int64_t frames = json::WholeElement(rate, 0, "clock.frame_rate[0]", INT64_MIN, INT64_MAX, fault);
+    const int64_t seconds = json::WholeElement(rate, 1, "clock.frame_rate[1]", INT64_MIN, INT64_MAX, fault);
+    clock.frame_rate = std::pair{frames, seconds};
+  }
+  clock.left_offset_ns = fields.WholeIf("left_offset_ns", INT64_MIN, INT64_MAX);
+  clock.right_offset_ns = fields.WholeIf("right_offset_ns", INT64_MIN, INT64_MAX);
+  clock.input_start_times = fields.ObjectIf("input_start_times");
+  clock.first_chapters = ReadTexts(&fields, "first_chapters", kMaximumFirstChapters, fault);
+  return clock;
+}
+
+absl::Status ValidateClock(const Clock& clock) {
+  Rules rules;
+  CheckClock(clock, &rules);
+  return rules.status();
+}
+
+json::Node BuildClock(const Clock& clock) {
+  Node object = Node::Object();
+  SetIf(&object, "origin_ns", clock.origin_ns);
+  SetIf(&object, "origin_source", clock.origin_source);
+  if (clock.frame_rate) {
+    const int64_t rate[] = {clock.frame_rate->first, clock.frame_rate->second};
+    object.Set("frame_rate", Numbers(rate, 2));
+  }
+  SetIf(&object, "left_offset_ns", clock.left_offset_ns);
+  SetIf(&object, "right_offset_ns", clock.right_offset_ns);
+  if (clock.input_start_times)
+    object.Set("input_start_times", clock.input_start_times);
+  if (!clock.first_chapters.empty())
+    object.Set("first_chapters", Texts(clock.first_chapters));
+  return object;
+}
+
 absl::Status ValidateShiftList(const ShiftList& list) {
   Rules rules;
-  rules.Require(IsUtcStamp(list.created_utc), "created_utc", "must be a time written YYYY-MM-DDTHH:MM:SSZ");
+  rules.Stamp("created_utc", list.created_utc);
   rules.Require(
       !list.game_id.empty() && list.game_id.size() <= 255 && IsLine(list.game_id, 255),
       "game_id",
@@ -768,10 +660,8 @@ absl::StatusOr<ShiftList> ParseShiftList(std::string_view text) {
   const auto document = json::Parse(text);
   if (!document.ok())
     return absl::DataLossError("is not JSON: " + std::string(document.status().message()));
-  if (!document->IsObject())
-    return absl::InvalidArgumentError("is not a shift list: it is not an object");
-  if (const Node schema = document->Member("schema"); !schema.IsText() || schema.text() != kShiftListSchema)
-    return absl::InvalidArgumentError(OtherSchema(*document));
+  if (const absl::Status schema = rules::CheckSchema(*document, "a shift list", kShiftListSchema); !schema.ok())
+    return schema;
 
   absl::Status fault;
   Fields top(*document, "", &fault);
@@ -780,22 +670,8 @@ absl::StatusOr<ShiftList> ParseShiftList(std::string_view text) {
   list.game_id = top.Text("game_id", kMaximumTextBytes);
   list.bounds = top.Text("bounds", kMaximumTextBytes);
 
-  if (const Node node = top.ObjectIf("clock")) {
-    Fields clock(node, "clock", &fault);
-    list.clock.origin_ns = clock.WholeIf("origin_ns", INT64_MIN, INT64_MAX);
-    list.clock.origin_source = clock.TextIf("origin_source", kMaximumTextBytes).value_or("");
-    if (const Node rate = clock.ArrayIf("frame_rate", 2)) {
-      if (clock.ok() && rate.Size() != 2)
-        clock.Fail("frame_rate", "must be two whole numbers: frames and seconds");
-      const int64_t frames = json::WholeElement(rate, 0, "clock.frame_rate[0]", INT64_MIN, INT64_MAX, &fault);
-      const int64_t seconds = json::WholeElement(rate, 1, "clock.frame_rate[1]", INT64_MIN, INT64_MAX, &fault);
-      list.clock.frame_rate = std::pair{frames, seconds};
-    }
-    list.clock.left_offset_ns = clock.WholeIf("left_offset_ns", INT64_MIN, INT64_MAX);
-    list.clock.right_offset_ns = clock.WholeIf("right_offset_ns", INT64_MIN, INT64_MAX);
-    list.clock.input_start_times = clock.ObjectIf("input_start_times");
-    list.clock.first_chapters = ReadTexts(&clock, "first_chapters", kMaximumFirstChapters, &fault);
-  }
+  if (const Node node = top.ObjectIf("clock"))
+    list.clock = ReadClock(node, &fault);
   {
     Fields source(top.Object("source"), "source", &fault);
     list.source.kind = source.Text("kind", kMaximumTextBytes);
