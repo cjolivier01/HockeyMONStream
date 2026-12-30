@@ -699,3 +699,197 @@ games and their rosters; the program's front end and first decoder are run on ea
 replacement; and `python3 src/libs/shifts/testdata/solver_cases.py table RESULTS.json` writes the table
 from what it answered. A changed game needs the same change in `SolverCases.h`; the digest of each game
 says whether the two agree.
+
+### Decoder L: the set of five
+
+`src/libs/shifts/SolverLineup.{h,cpp}`, target `//src/libs/shifts:solver_lineup`. `SolveLineup` takes the
+front end `SolvePaths` returns and answers, for each skater, his stays on the ice.
+
+Decoder L does not ask who a body is or whether one player is on. It asks **which five skaters of a team
+are on**, and answers for the five together. A state is a set of five of the team's skaters, and the
+decoder finds the best sequence of sets through the game among all of them: 1,287 sets for a team of 13,
+15,504 for a team of 20.
+
+1. **Steps.** A period is taken from `lineup.pre_period_s`, 20 s, before its first faceoff, where the line
+   that starts stands waiting, to its last whistle. It is cut into steps of `lineup.step_seconds`, 1.9 s:
+   four instants at two looks a second. A step never crosses a faceoff or a whistle.
+2. **What may change the set.** Inside a play stretch the set changes by one player leaving and one
+   entering, on the fly, before any step but the stretch's first. In a stoppage it may change freely,
+   once: before the first step that begins `lineup.stop_change_after_s`, 1 s, or more after the whistle.
+   Free means up to five swaps in a row, which is any other set. What is read in the rest of the
+   stoppage then counts for the line of the next faceoff. A period begins with any set, at no cost.
+3. **What a change costs.** The model's four tables by age say how likely a player who has been on for so
+   long leaves at a stoppage, how likely one who has rested for so long enters at one, and the same two
+   for a second of play. A long shift makes leaving cheap and a long rest makes entering cheap. A step in
+   which nobody changes counts for every player staying where he is. A swap on the fly costs
+   `lineup.fly_extra_cost` more (it is below 0: less), and less still within `lineup.fly_burst_window_s`
+   of the last one, because changes on the fly come in bursts (`lineup.fly_burst_bonus`). Leaving on the
+   fly costs more for a player whose number was read a moment ago (`lineup.fly_exit_recent_s`,
+   `lineup.fly_exit_recent_cost`): a player who leaves is hardly read in his last seconds.
+4. **What speaks for a set.** An event is a look, inside a step, whose read is a skater's number of either
+   team. It counts for a team by how probably the look's sweater is that team's. A player on the ice is
+   read as his own number at a rate of his own, as a number that differs from his in one of two digits at
+   a small share of it (`lineup.confuse_sub`), and as one digit of his two (`lineup.confuse_trunc`).
+   Every number also has a background rate, whoever is on. A read of a number speaks for the sets that
+   hold its wearer by how much more often it is read while he is on. As far as the look is the other
+   team's, the read is explained by the other team's set instead.
+5. **Silence.** A player on the ice who is not read costs his set a part of his rate, an instant
+   (`lineup.silence_weight`), and less the longer he has gone unread (`lineup.silence_shape`), so that a
+   player who is hard to read is not dropped for it.
+6. **Three decodes.** The rates are not known beforehand. The first guess takes a fixed share of a
+   number's reads for background (`lineup.bg_share_two_digit`, `lineup.bg_share_weak`, never under
+   `lineup.bg_floor`) and gives the rest to its wearer. After a decode a number's background is its rate
+   while its wearer is decoded off the ice, and his own rate is what it has more while he is decoded on,
+   pulled to the first guess with the weight of `lineup.rate_prior_instants` instants. The decoder decodes,
+   measures, decodes, measures and decodes; the third decode is its answer. Team A is decoded before team
+   B each time, each with the other's latest sets; the first time, team A with nothing known of team B's.
+   With two readers a reader's rates are measured on a
+   decode made with the other reader alone, so that what a reader invents cannot confirm itself, and the
+   third decode uses both. A reader that reads nothing in the game is left out.
+7. **Lines.** From the second decode on, two players who were decoded on the ice together more often than
+   chance count for each other: for each second of play, `lineup.line_weight` times the logarithm of how
+   much more often, smoothed by `lineup.line_smooth_s` seconds and kept inside `lineup.line_clip`. Only
+   stays whose own reads are worth `lineup.line_min_evidence` count for it. This is how a player whose
+   number is never read is placed: with the line he is on with.
+8. **The answer.** A player's stay runs from the start of the first step that has him in his team's set to
+   the end of the last, inside one period.
+
+A team with fewer than five skaters is filled with placeholders nobody can read; they are never part of
+the answer. A team with more than `lineup.max_skaters`, 20, keeps those whose number is read at the most
+instants on looks of its colour, the earlier in the roster of equals; the others are named in
+`SolverLineup::left_out` and get no stay from this decoder. The decoder has an answer whenever there is a
+skater and an instant (`SolverLineup::ran`); where it then finds no period with play, its answer is that
+nobody is on, and that counts in the vote.
+
+`shifts.solver.lineup` holds its 23 keys, read by `ResolveSolverLineupSettings` as the other blocks are.
+One of them has a sign, `fly_extra_cost`, and is written with a minus where it is below 0; no other key
+of the block takes one. Two are lists of two numbers, `fly_exit_recent_s` and `fly_exit_recent_cost`.
+`max_skaters` is 5 to 25: a team of 25 has 53,130 sets, and the decoder keeps where each set came from
+in sixteen bits. The four tables by age are fitted and are the model's (`lineup` of `solver-v1.json`), and
+`SolveLineup` refuses by name a table or a setting it cannot run with: a table without a knot, with knots
+that do not ascend or with a value that is no probability between 0 and 1, a divisor at 0
+(`fly_enter_ref`, `line_smooth_s`, `bg_floor`, `rate_prior_instants`, `silence_shape`), a `max_skaters`
+outside 5 to 25.
+
+| keys | what they are |
+| --- | --- |
+| `step_seconds`, `pre_period_s`, `stop_change_after_s` | the steps, where a period begins, and when a stoppage's free change comes |
+| `fly_enter_ref`, `fly_extra_cost`, `fly_burst_bonus`, `fly_burst_window_s`, `fly_exit_recent_s`, `fly_exit_recent_cost` | what a swap on the fly costs beside the tables |
+| `rest_at_period_start_s` | the rest everybody is taken to have had when a period begins |
+| `line_weight`, `line_smooth_s`, `line_clip`, `line_min_evidence` | the line prior |
+| `confuse_sub.<reader>`, `confuse_trunc.<reader>` | how often a player is read as a number that looks like his |
+| `bg_share_two_digit`, `bg_share_weak`, `bg_floor`, `rate_prior_instants` | the first guess of the rates, and how far a measured rate is pulled to it |
+| `silence_weight`, `silence_shape` | what an instant without a read costs |
+| `max_skaters` | the most skaters of a team the decoder takes |
+
+### What decoder L gets wrong
+
+- **It always shows five.** During a penalty one shown player is not on, and with an empty net one who is
+  on is not shown. Team strength is not in the evidence.
+- **A player who is never read is placed by his line.** That is right where lines are steady. Where two
+  such players of a team could each fill a place, nothing that is read tells them apart: how long each
+  has been on or off decides, and between two who are level in that too, the order of the sets.
+- **A change on the fly is found late.** The set changes when the reads of the player who came on begin to
+  outweigh the silence of the one who left, a burst of reads later.
+- **It does not know standing from skating.** A body that stands still all game and reads a skater's number,
+  a goalie whose 1 is read as 11, is that skater to this decoder for as long as it is read.
+- **A roster line for somebody who is not there** can be given a place nobody else is read into. He is
+  never read, so only this decoder and decoder P can show him, and the vote shows him where both do.
+- **Too long a roster** loses the skaters read least: they get nothing from this decoder, and only the
+  other two can show them.
+- **It answers only inside periods**, from twenty seconds before a period's first faceoff to its last
+  whistle, and its steps hang on the faceoffs and whistles the play detector found.
+- **A look whose colour is wrong** hands its read to the other team's set. With a number both teams wear
+  that is a read of the other team's player.
+- **A few reads of a number can be taken for a team-mate's.** A player is read as a number one digit away
+  from his at a small share of his own rate. Where a team-mate with such a number is read much, that share
+  explains a few reads of the first number, and its wearer is not shown for them.
+
+### Decoder L: the port
+
+Decoder L is a port of the measured program's decoder, as the front end and decoder T are, and is held to
+that program.
+
+- **Ties.** A period begins with every set at the same score, and two sets that differ in players nobody
+  reads stay level. The first of equals is then taken in fixed orders: the sets of five and of four in the
+  order of their members, a set of four's supersets in the order the sets of five lose their first member
+  to it, then their second, and so on, and a swap replaces a set's score only where it is larger.
+  `SolverLineupLattice` holds these, each with its test.
+- **A stoppage's swaps.** A swap can take a set's member out and put him back. The set is then its own
+  source and has not moved, but its score is higher wherever, at his age, the chance of leaving and the
+  chance of entering add up to more than 1: by the model's tables, for a player who has been on from 69
+  to 347 s. The program lets that count, and ends a stoppage's five swaps at the first that gives no set
+  another source, whatever that swap did to the scores. The port does both: without that end a team of
+  one set would gain five times in a stoppage what the program lets it gain once.
+- **Sums.** Which of two sets is better can hang on a sum's last place, so the decoder adds what that
+  program adds in that program's order. A row of values is added the way its array library adds one
+  (`LineupSum`: under eight values in order; up to 128 in eight interleaved partial sums that are added
+  in pairs, then the rest in order; more by halves). A column, a count with weights and the affinities
+  of a set's pairs are added one after the other. The seconds since a player came on are added step by
+  step, because his age is their whole part; the instants since his last read are whole numbers and are
+  kept as a count.
+- **Two products** are done in a plain order: the rate of each number from each set, and the play time
+  two players have together. The program multiplies them through a linear algebra library, whose order
+  depends on the machine and on the sizes. Where it is another order, a value differs from the program's
+  in its last place.
+- **Exponentials and logarithms** are the C library's. The program's array library has vector versions
+  of its own, which differ from the C library's in the last place for a few values in a hundred. Run both
+  ways, the program gave the same sets for every step of the made-up games here, and the same seconds for
+  every skater of the recorded games it was compared on.
+- What the decoder reads from the front end, each look's colour value, is not the program's to the bit
+  (above), so the rates it measures differ from the program's in their last places. No decoded set did.
+
+Held against the program outside the repository, on three recorded games, each with the roster of numbers
+worn and with a scoresheet's roster, with one reader and with two: twelve comparisons, each made against
+the program run with the C library's exponentials and logarithms and again with its array library's own.
+In every one the steps were the program's to the bit, the events were its events, and the set of every
+step of each of the three decodes of both teams was its set: 166,848 sets in the twelve. So decoder L's
+seconds for every skater were the program's, 1,546,196 cells of skater and second, and its 4,852 stays
+the program's bound for bound. The scores each decoded period ends with, the best set's and all sets'
+added, were the program's to within 3 parts in 10^15 in each of the 216 periods. With the rosters of
+numbers worn, the seconds are also those the program stored when it was measured: 769,434 cells.
+
+On one thread decoder L takes 2 to 7 s for a game of 61 to 84 minutes with 26 to 31 skaters; the
+program's takes 5 to 16 s on the same machine. It holds, for the team it is decoding, about 60 bytes for
+each set and player with one reader in use and 75 with two, and, for the period it is walking, two bytes
+for each set and each step a change stands before: by those sizes about 16 MB for a team of 17 in a
+period of 900 steps, and about 90 MB for a team of 20 whose whole game of 2,600 steps is one period. In
+the comparisons above the process's peak, 220 to 340 MB while the evidence is read, was the same with
+decoder L as without it.
+
+`//src/libs/shifts:solver_lineup_test` holds, on games made by hand: how a period is cut into steps, each
+rule at the number where it turns (a step of 2.5 instants and of 3.5, a stretch that starts a millionth
+and two millionths outside its period, the free change before the step that begins exactly as late as
+asked and a little later); the order of a sum against the array library's own answers; a table by age at
+and between its knots; the sets of five and of four and a set of four's supersets against sets counted
+out; a swap with ties in both of its stages; a whole line changing at a stoppage; periods of one step in
+which every set scores alike, a period whose score does not reach the next, and a period inside another;
+what an event is, at the floor and below it; what a player is read as beside his own number; the first
+guess of the rates and each measured rate against its arithmetic, a player decoded off for one instant
+among them; which decode reads which reader; the affinity of two players over half a second of play, at
+the clip and under the evidence it asks for; who is left out of a roster too long, ties included; each
+refusal by its whole message; and that a stop is asked for once a step of every decode.
+
+It also holds the port to the program on the made-up games of `solver_cases.py`.
+`testdata/solver_lineup_cases.inc` is what the program's decoder L answered for 39 runs: the 22 of
+`solver_cases.py`, and 17 of them with settings of the decoder, its tables by age or the game's periods
+set otherwise (room for seven and for eight of a roster of ten, no line prior, a step of one instant,
+steps of 4.2 s and of a minute, two and three periods, periods that overlap, a rest of 880 s at a
+period's start, a burst window of a minute and of a second and a half, the evidence a stay needs for the
+line prior at 40 and at 0, a clip of 0.3, a silence weight of a hundredth, and tables that turn at 0, 1,
+2 and 3 s where the model's are level, walked a second at a time). For each run it has the steps and the
+events by digest, the set of every step of each decode by digest, who is left out, every skater's stays
+bound for bound, the summed rates, backgrounds and affinities, and what the sets were chosen by: for each
+decode, the score the best set ends each period with and the sum of every set's, which the test holds to
+a billionth of themselves. A digest says that a choice is the program's; the scores say so of the
+arithmetic behind choices these games do not turn on. And the test checks what each game was made for, as
+far as that is this decoder's: the claims of the program's own test.
+
+The table is made by a tool beside the program, as `solver_cases.inc` is: for each run the program's
+front end and its first decoder's repairs of the roster, then its decoder L with its parts wrapped so that
+what passes through them is written down. A period's last scores never leave the program's decode, so
+the tool runs a copy of that one function in which the two lines that close a period also keep the
+scores, and takes them only where the copy decodes as the function itself does. The table was made with
+the C library's exponentials and logarithms (the program's array library takes a setting of its
+environment for that); made with the library's own, it has the same digests and the same scores, and one
+sum of rates differs in its sixteenth digit.
