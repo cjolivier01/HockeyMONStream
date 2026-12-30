@@ -1235,9 +1235,18 @@ else:
         print("HSTREAM_BENCHMARK_DEVICE name=AMD Radeon Test node=/dev/dri/no-such-node")
     print("HSTREAM_STITCHER class=CudaStitchPano cameras=2")
 print("**PERF:  Output FPS (Avg)\\tProgress\\tRemaining\\tETA\\tSpeed\\t")
-for value in (rate, rate + 1, rate + 2, rate + 3, 1):
+# FIXTURE_CUT, "INDEX RECORDS": the rate line of that index as a record of another thread cuts it: the line's
+# beginning, the records, each on a line of its own with an empty line between two, and then the rates.
+cut = os.environ.get("FIXTURE_CUT", "").split()
+for index, value in enumerate((rate, rate + 1, rate + 2, rate + 3, 1)):
     print("HSTREAM_AMD_FRAME sequence=%d time-ns=1" % value)
-    print("**PERF:  %d.00 (%d.00)\\t | Video 00:00:02/24:00:00 | Left 23:59:58" % (value, rate), flush=True)
+    rates = "%d.00 (%d.00)\\t | Video 00:00:02/24:00:00 | Left 23:59:58" % (value, rate)
+    if cut and int(cut[0]) == index:
+        print("**PERF:  ")
+        print("\\n\\n".join("HSTREAM_AMD_FRAME sequence=%d time-ns=2" % (100 + n) for n in range(int(cut[1]))))
+        print(rates, flush=True)
+    else:
+        print("**PERF:  " + rates, flush=True)
     time.sleep(0.03)
 if misreport != "ending":
     print("App run successful")
@@ -1393,6 +1402,28 @@ class SharedGraphTest(unittest.TestCase):
         index = int(next((word.split("=", 1)[1] for word in argv if word.startswith("--gpu-id=")), 0))
         self.assertEqual([call.args for call in asked.call_args_list], [(index,)])
         return result
+
+    def test_a_suite_reads_a_rate_line_that_a_record_cut(self):
+        # The application's rate line as a record of another thread cuts it: the line's beginning, the record
+        # or records, then the rates. This suite's runs are read by the stitching driver's reader: each has
+        # the samples and the rate of a run whose lines came whole.
+        read = {}
+        for cut in (None, "2 1", "0 1", "2 2"):
+            with self.subTest(cut=cut), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                environment, argv, _ = self.shared_fixture(root)
+                if cut:
+                    environment["FIXTURE_CUT"] = cut
+                with mock.patch.object(detection, "prepare_int8"):
+                    code, text = self.run_shared_suite(environment, argv)
+                self.assertEqual(code, 0, text)
+                summary = json.loads((root / "output/summary.json").read_text())
+                read[cut] = [(run["fps"], [sample["fps"] for sample in run["samples"]]) for run in summary["runs"]]
+                log = (root / "output" / (summary["runs"][1]["case"] + "-r1") / "stdout.log").read_text()
+                self.assertEqual(log.count("**PERF:  \nHSTREAM_AMD_FRAME sequence=100 time-ns=2\n"), 1 if cut else 0)
+        self.assertEqual([(fps, len(samples)) for fps, samples in read[None]], [(102, 5), (42, 5), (62, 5)])
+        for cut in ("2 1", "0 1", "2 2"):
+            self.assertEqual(read[cut], read[None])
 
     def test_whole_suite_by_the_shared_application(self):
         with tempfile.TemporaryDirectory() as directory:

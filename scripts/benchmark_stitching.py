@@ -949,6 +949,31 @@ def perf_sample(line, elapsed, backend):
     return sample
 
 
+class RateLines:
+    """A run's lines as its rates are read from them, where a record cut a rate line in two.
+
+    The shared application writes its rate line in pieces, and a record starts on a new line. A record that
+    another thread says between the line's beginning and its rates leaves `**PERF:` on a line by itself,
+    then the record, or several with the empty line a record leaves, and then the rates. `whole(line)` gives
+    each line as it is to be read: the rates that stand behind such a beginning as the one rate line they
+    are, and every other line as it came. A beginning that no rates follow is no rate line.
+    """
+
+    def __init__(self):
+        self.beginning = None
+
+    def whole(self, line):
+        if self.beginning is not None:
+            if line.startswith("HSTREAM_") or not line:
+                return line
+            beginning, self.beginning = self.beginning, None
+            if PERF.match(line):
+                return beginning + line
+        if line.strip() == "**PERF:":
+            self.beginning = line
+        return line
+
+
 def first_frame(sample):
     """Whether this sample shows every camera producing frames: a run's clock starts at the first one."""
     return bool(sample["fps"]) and all(value > 0 for value in sample["fps"])
@@ -1364,6 +1389,7 @@ def measure(args, out, argv, env, result, calibration, console, validate, on_lin
     began = time.monotonic()
     error = None
     started = finish = None  # Seconds into the launch of the run's first frame and of the run's end.
+    rates = RateLines()
     grace = None  # How long a stop waits; nothing more once the runtime has had its time to finish.
     try:
         telemetry.start()
@@ -1410,7 +1436,7 @@ def measure(args, out, argv, env, result, calibration, console, validate, on_lin
                                     telemetry.amd_device = Path("/sys/class/drm") / Path(device[2]).resolve().name / "device"
                             if on_line:
                                 on_line(line)
-                            sample = perf_sample(line, elapsed, rates_source)
+                            sample = perf_sample(rates.whole(line), elapsed, rates_source)
                             if sample:
                                 result["samples"].append(sample)
                                 if started is None and first_frame(sample):

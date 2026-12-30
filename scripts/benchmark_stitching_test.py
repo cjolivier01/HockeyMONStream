@@ -1889,10 +1889,20 @@ n = "--options=stitching.use_cuda_pano_n=true" in args
 assert n or "--options=stitching.use_cuda_pano_n=false" in args, args
 print("HSTREAM_STITCHER class=%s cameras=2" % ("CudaStitchPanoN" if n else "CudaStitchPano"))
 print("**PERF:  Output FPS (Avg)\\tProgress\\tRemaining\\tETA\\tSpeed\\t")
-for value in (60, 61, 62, 63, 1):
+# FIXTURE_CUT, "INDEX RECORDS" or "INDEX RECORDS bare": the rate line of that index as a record of another
+# thread cuts it: the line's beginning, the records, each on a line of its own with an empty line between
+# two, and then the rates on a line of their own; with `bare` no rates follow.
+cut = os.environ.get("FIXTURE_CUT", "").split()
+for index, value in enumerate((60, 61, 62, 63, 1)):
     print("HSTREAM_AMD_FRAME sequence=%d time-ns=1" % value)
-    print("**PERF:  %d.00 (60.00)\\t | Video 00:00:02/24:00:00 | Left 23:59:58 | ETA --:--:-- | warming up" % value,
-          flush=True)
+    rates = "%d.00 (60.00)\\t | Video 00:00:02/24:00:00 | Left 23:59:58 | ETA --:--:-- | warming up" % value
+    if cut and int(cut[0]) == index:
+        print("**PERF:  ")
+        print("\\n\\n".join("HSTREAM_AMD_FRAME sequence=%d time-ns=2" % (100 + n) for n in range(int(cut[1]))))
+        if cut[2:] != ["bare"]:
+            print(rates, flush=True)
+    else:
+        print("**PERF:  " + rates, flush=True)
     time.sleep(0.03)
 print("App run successful")
 print("HSTREAM_AMD_COMPLETE frames=5 track-observations=0", flush=True)
@@ -2665,6 +2675,107 @@ class SharedGraphTest(unittest.TestCase):
                 self.assertIn("NVIDIA runs unpaced Stitching Calibration", (root / "output/REPORT.md").read_text())
         self.assertEqual(launches[0], launches[1])
         self.assertEqual(len(launches[0]), 7)
+
+    def test_a_rate_line_that_a_record_cut_is_the_one_line_it_is(self):
+        # The shared application writes its rate line in pieces, and a record starts on a new line: a record
+        # that another thread says between the line's beginning and its rates leaves `**PERF:` on a line by
+        # itself, then the record, then the rates. The rates are read as the rate line they are.
+        rates = "59.71 (59.61)\t | Video 00:00:23/01:22:57 | Left 01:22:33"
+        record = "HSTREAM_AMD_FRAME sequence=1431 time-ns=293875870838"
+
+        def read(lines):
+            reader = bench.RateLines()
+            return [reader.whole(line) for line in lines]
+
+        # A line that came whole is read as it came: NVIDIA's, the launcher's, a record, any other.
+        whole = ["**PERF:  " + rates, "**PERF:  17.50 (16.00) 17.25 (15.00) | Video 00:01", record, "",
+                 "**PERF: 50.000 (49.000) | pairs=100 interval-ns=2000000000", "App run successful",
+                 "**PERF:  Output FPS (Avg)\tProgress\tRemaining\tETA\tSpeed\t", rates]
+        self.assertEqual(read(whole), whole)
+        # One record between the two halves, of whatever name, and two with the empty line a record leaves.
+        self.assertEqual(read(["**PERF:  ", record, rates]), ["**PERF:  ", record, "**PERF:  " + rates])
+        self.assertEqual(read(["**PERF:  ", "HSTREAM_AMD_COMPLETE frames=5 track-observations=0", rates])[2],
+                         "**PERF:  " + rates)
+        self.assertEqual(read(["**PERF:  ", record, "", record, rates]),
+                         ["**PERF:  ", record, "", record, "**PERF:  " + rates])
+        self.assertEqual(bench.perf_sample(read(["**PERF:  ", record, rates])[2], 3.0, "shared"),
+                         {"elapsed": 3.0, "fps": [59.71]})
+        # A beginning that no rates follow is no rate line: what follows is read as it came, a whole rate line
+        # too, and rates that come after it stand by themselves, which is no sample.
+        for behind in ("App run successful", "**PERF:  " + rates, "Output FPS (Avg)\tProgress\t"):
+            self.assertEqual(read(["**PERF:  ", record, behind, rates]), ["**PERF:  ", record, behind, rates])
+        self.assertIsNone(bench.perf_sample(read(["**PERF:  ", record, "App run successful", rates])[3], 3.0,
+                                            "shared"))
+        self.assertIsNone(bench.perf_sample(read(["**PERF:  ", record])[0], 3.0, "shared"))
+        # A second beginning behind a first is the one the rates belong to.
+        self.assertEqual(read(["**PERF:  ", "**PERF:  ", record, rates])[3], "**PERF:  " + rates)
+
+        # A run of 24 s that says a rate a second, a little over a second apart as the application's timer
+        # says them, from its first frame at 10 s, the first 6 s its warm-up: the same samples count whether a
+        # line came whole or cut, in the warm-up, at the first counted second or inside the counted span.
+        def stamp(second):
+            return 10 + (second - 10) * 1.0002
+
+        def samples(cut, reader):
+            taken = []
+            for second in range(10, 35):
+                for line in ["**PERF:  ", record, rates] if second == cut else ["**PERF:  " + rates]:
+                    sample = bench.perf_sample(reader(line), stamp(second), "shared")
+                    if sample:
+                        taken.append(sample)
+            return taken
+
+        counted = bench.steady_samples(samples(None, bench.RateLines().whole), 6, 34.1)
+        self.assertEqual([sample["elapsed"] for sample in counted], [stamp(second) for second in range(17, 35)])
+        for cut in (12, 17, 28):
+            with self.subTest(cut=cut):
+                self.assertEqual(bench.steady_samples(samples(cut, bench.RateLines().whole), 6, 34.1), counted)
+                self.assertEqual(bench.measured_rates(counted, 1, 1, "shared"), [59.71])
+        # Read line by line, the cut line is no sample: one counted sample fewer, or a gap of two seconds.
+        self.assertEqual(len(bench.steady_samples(samples(17, str), 6, 34.1)), 17)
+        with self.assertRaisesRegex(ValueError, "Sampling gap in FPS window"):
+            bench.measured_rates(bench.steady_samples(samples(28, str), 6, 34.1), 1, 1, "shared")
+
+    def test_a_suite_reads_a_rate_line_that_a_record_cut(self):
+        # A whole suite by the shared application whose every run says one rate line cut by a record: each run
+        # has the samples, the counted ones and the rate of a run whose lines came whole, and its log keeps
+        # the lines as they came.
+        def suite(cut):
+            with tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                environment, argv, _ = self.shared_suite(root)
+                if cut:
+                    environment["FIXTURE_CUT"] = cut
+                error, _ = self.run_shared_suite(environment, argv + ["--shared-graph", "--seconds=2",
+                                                                      "--repetitions=1"])
+                runs = []
+                for case in bench.cases()[1:]:
+                    saved = root / "output" / (case.name + "-r1") / "result.json"
+                    if saved.exists():
+                        run = json.loads(saved.read_text())
+                        runs.append((run["valid"], [sample["fps"] for sample in run["samples"]],
+                                     [sample["fps"] for sample in run.get("steady_samples", [])], run.get("fps")))
+                log = (root / "output" / (bench.cases()[1].name + "-r1") / "stdout.log").read_text()
+                return error, runs, log
+
+        error, whole, log = suite(None)
+        self.assertIsNone(error)
+        self.assertEqual(whole, 6 * [(True, [[60.0], [61.0], [62.0], [63.0], [1.0]], [[61.0], [62.0], [63.0]], 62.0)])
+        self.assertNotIn("**PERF:  \n", log)
+        # Inside the counted samples; the run's first sample, where its clock starts; two records between.
+        for cut, records in (("2 1", 1), ("0 1", 1), ("2 2", 2)):
+            with self.subTest(cut=cut):
+                error, runs, log = suite(cut)
+                self.assertIsNone(error)
+                self.assertEqual(runs, whole)
+                self.assertEqual(log.count("**PERF:  \nHSTREAM_AMD_FRAME sequence=100 time-ns=2\n"), 1)
+                self.assertEqual(log.count("time-ns=2\n"), records)
+        # A beginning that no rates follow is no sample: the run has the four that were said, two of them
+        # counted, and the suite ends at it.
+        error, runs, log = suite("2 1 bare")
+        self.assertEqual(str(error), "Fewer than three steady FPS samples; use more --seconds, a smaller "
+                                     "--perf-interval or a longer recording")
+        self.assertEqual(runs, [(False, [[60.0], [61.0], [63.0], [1.0]], [[61.0], [63.0]], None)])
 
     def test_the_repeated_pair_suite_names_the_program_itself(self):
         # Master's own suite runs the shared application on AMD with the option or without, by its own lines,
