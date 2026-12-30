@@ -345,24 +345,32 @@ Made-up data alone: no recording, no model's file.
   for it, and the scoreboard's bound everything the generated scoreboard emits, over sizes, scales, names
   and positions; and what a launch configuration is read as.
 - `shift_scan_settings_test`, `shift_work_directory_test`: each key of the baseline, missing and wrong; the
-  thread budget; which directory qualifies, with made-up answers for what file system a directory is on.
+  thread budget; which directory qualifies, with made-up answers for what file system a directory is on. The
+  place whose per-user directory cannot be made says SKIPPED where the test runs as root, for whom every
+  directory takes a new one.
 - `shift_run_test`: the pass over a telemetry database written from the recording library's own schema, each
   run it refuses, and how many boxes the pass holds at one time for the velocities: no more than the samples
-  within reach of the instants that wait have, which are 32 of the test run's 301.
+  within reach of the instants that wait have, which are 32 of the test run's 301. Instants at a sample
+  without a tracked box, after the run's last box and nearer to each other than a velocity reaches; a
+  database that lacks a table the pass reads.
 - `shift_scan_test`: the plan and the scan on a made-up run, with pictures drawn by formula and a reader of
   the pattern: which picture shows which sample, where each box lies, also in a turned picture, which looks
   the gate keeps by scores the test computes itself, what is bound and what is warned of; an unbroken scan
   against one that was stopped and gone on with, and against one with another number of decoding threads; a
   picture that fails; a look outside its picture and a band above its edge; a reader's answer that is no
-  number; the commit every 512 instants, seen by a second reader of the work file; the game's layout and the
-  publishing.
+  number; the commit every 512 instants, seen by a second reader of the work file, and a commit that fails
+  beside such a reader; how far the decoders run ahead of a slow reader, which is 24 instants; every instant
+  and look of a turned run's evidence against the plan; the game's layout and the publishing, of which the
+  shift directory that takes no work directory says SKIPPED under root.
 - `shifts_tool_test`: the built tool on a made-up game. A telemetry database written from the schema, an
   archive that the host's ffmpeg encodes from pictures the test draws, and a graph of three nodes that
   stands in for the reader's model: one standing player's sweater shows three stripes that the graph reads
   as 17. Each exit status, the evidence table by table, a scan stopped in its middle and gone on with, an
-  owner, another scan at work, a reader's model that cannot be had. On a host whose ffmpeg encodes no H.264
+  owner, another scan at work, a reader's model that cannot be had; which of a run's archives is scanned
+  where it has two, and what makes a game's evidence another scan's. On a host whose ffmpeg encodes no H.264
   and on a build without a software decoder the scans that read pictures say SKIPPED, and so does the scan
-  without `--work-dir` where the test's own directory is on no local disk.
+  without `--work-dir` where the test's own directory is on no local disk, and the scan whose work directory
+  lies in memory where `/dev/shm` is no memory file system that takes a file.
 
 ## The number reader
 

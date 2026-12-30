@@ -179,6 +179,38 @@ void Descriptors() {
     const auto one_row = ColourDescriptor(view, {0.0, -17.0, 40.0, 40.0});
     Check(two_rows[4] == 200.0F && std::isnan(one_row[4]), "two rows are enough for the chest and one is not");
   }
+  // A coloured pixel is bright from a value of 140 on and dark below it: a flat red of each, whose hue is 0.
+  for (const int value : {140, 139}) {
+    std::vector<uint8_t> flat(static_cast<size_t>(32) * 32 * 3, 20);
+    for (size_t at = 0; at < flat.size(); at += 3)
+      flat[at] = static_cast<uint8_t>(value);
+    const auto red = ColourDescriptor({flat.data(), 32, 32, 0}, {0.0, 0.0, 32.0, 32.0});
+    const float dark = value < 140 ? 1.0F : 0.0F;
+    Check(
+        red[10] == dark && red[22] == 1.0F - dark,
+        "a red of value " + std::to_string(value) + " is " + (value < 140 ? "dark" : "bright") + ": " +
+            std::to_string(red[10]) + " dark, " + std::to_string(red[22]) + " bright");
+  }
+  // A region of 64 pixels on a side is seen whole, and one of 65 on a grid of every second pixel, from the
+  // second. Red is 200 in the even columns and 40 in the odd ones, green the same by rows: their means say
+  // which pixels were seen. The box is one whose chest and upper body both cover the whole picture.
+  for (const int side : {64, 65}) {
+    std::vector<uint8_t> striped(static_cast<size_t>(side) * side * 3, 90);
+    for (int y = 0; y < side; ++y) {
+      for (int x = 0; x < side; ++x) {
+        uint8_t* pixel = striped.data() + (static_cast<size_t>(y) * side + x) * 3;
+        pixel[0] = x % 2 == 0 ? 200 : 40;
+        pixel[1] = y % 2 == 0 ? 200 : 40;
+      }
+    }
+    const auto seen = ColourDescriptor({striped.data(), side, side, 0}, {-400.0, -300.0, 1000.0, 1000.0});
+    const float wanted = side == 64 ? 120.0F : 40.0F;
+    Check(
+        seen[4] == wanted && seen[5] == wanted && seen[6] == 90.0F && seen[kColourRegionValues + 4] == wanted &&
+            seen[kColourRegionValues + 5] == wanted,
+        "a region of " + std::to_string(side) + " pixels on a side: red " + std::to_string(seen[4]) + ", green " +
+            std::to_string(seen[5]));
+  }
   // A box that is no number, and one a million pixels away, have no numbers and are no fault.
   {
     const std::vector<uint8_t> flat(static_cast<size_t>(16) * 16 * 3, 90);

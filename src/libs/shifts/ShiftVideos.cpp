@@ -12,6 +12,7 @@
 #include <tuple>
 #include <utility>
 
+#include "hstream/src/libs/media/Writeback.h"
 #include "hstream/src/libs/recording/PublishedArchives.h"
 #include "hstream/src/libs/shifts/ShiftGrammar.h"
 #include "hstream/src/libs/shifts/ShiftJson.h"
@@ -1052,6 +1053,10 @@ absl::StatusOr<ExportedVideo> ExportPlayerVideo(
     clear();
     return failure;
   }
+  const auto tell = [&](VideoStage step) {
+    if (how.stage)
+      how.stage(step);
+  };
   absl::Status status;
   {
     // The video gets the mode any new file of this user gets, as a published archive has.
@@ -1059,23 +1064,49 @@ absl::StatusOr<ExportedVideo> ExportPlayerVideo(
     if (video.fd < 0) {
       status = Failure("cannot create the staged video");
     } else {
-      status = media::SpliceMp4(source.archive_path, source.index, plan.splice, video.fd, stopped, [&](uint64_t done) {
-        if (how.progress)
-          how.progress(done, plan.splice.bytes);
-      });
-      if (status.ok() && ::fsync(video.fd) != 0)
-        status = Failure("cannot synchronize the staged video");
-      // Over a network share this close sends what a cut that is given up had written, only for it to be
-      // removed, and emptying the file first would not spare that: the share's client writes before it
-      // truncates (measured for `cut`, docs/shift-videos.md).
+      tell(VideoStage::kCopy);
+      // The staged file is handed to the file system while it is written, a stride at a time, as `cut`
+      // hands its output over. Otherwise the whole video waits in memory for one synchronization, or for
+      // the close of a video that is given up, and over a network share either lasts as long as sending
+      // all of it.
+      media::Writeback writeback(video.fd);
+      status = media::SpliceMp4(
+          source.archive_path,
+          source.index,
+          plan.splice,
+          video.fd,
+          // A write the file system did not take ends the copy as a stop does; what it was is said below.
+          [&] { return writeback.failure() != 0 || stopped(); },
+          [&](uint64_t done) {
+            // The hand-over first: it can wait, and until it is through the count a caller has is the one
+            // before this write. So where the last write completes a stride, the last byte is told when
+            // that stride's hand-over is through, and not before a wait that tells nothing.
+            writeback.Written(done);
+            if (how.progress)
+              how.progress(done, plan.splice.bytes);
+          });
+      if (writeback.failure() != 0)
+        status =
+            absl::UnknownError("cannot write the staged video: " + std::string(std::strerror(writeback.failure())));
+      if (status.ok()) {
+        tell(VideoStage::kPublish);
+        if (::fsync(video.fd) != 0)
+          status = Failure("cannot synchronize the staged video");
+        else if (stopped())
+          status = absl::CancelledError("stopped before the video was published");
+      }
+      // A staged file that is given up is closed and removed. Over a network share the close sends what
+      // the share does not have yet, under 40 MiB, only for it to be removed; emptying the file first
+      // would not spare that: the share's client writes before it truncates (measured for `cut`,
+      // docs/shift-videos.md).
+      if (!status.ok())
+        tell(VideoStage::kDiscard);
       const int closed = ::close(video.fd);
       video.fd = -1;
       if (closed != 0 && status.ok())
         status = Failure("cannot close the staged video");
     }
   }
-  if (status.ok() && stopped())
-    status = absl::CancelledError("stopped before the video was published");
   if (!status.ok()) {
     clear();
     return status;
@@ -1111,14 +1142,21 @@ absl::StatusOr<ExportedVideo> ExportPlayerVideo(
   const std::string sidecar_name = name + kVideoSidecarSuffix;
   if (status.ok() && ::linkat(stage.fd, staged_sidecar.c_str(), directory.fd, sidecar_name.c_str(), 0) != 0)
     status = Failure("cannot publish the sidecar " + (videos / sidecar_name).string());
+  // Both files have their names now. The flush of their directory is what makes the names themselves last
+  // through a power cut, and it can still fail.
+  const bool both = status.ok();
   if (status.ok() && ::fsync(directory.fd) != 0)
     status = Failure("cannot synchronize " + videos.string());
   clear();
+  // A video that has its name is not this export's to take back: what is there is said, with what failed.
   if (!status.ok())
     return absl::Status(
         status.code(),
-        "the video is published as " + published.string() +
-            ", but its sidecar is not: " + std::string(status.message()));
+        both ? "the video is published as " + published.string() +
+                ", and its sidecar beside it, but a step after that failed: " + std::string(status.message()) +
+                ". The two files are left as they are"
+             : "the video is published as " + published.string() +
+                ", but its sidecar is not: " + std::string(status.message()));
   return ExportedVideo{VideoOutcome::kWritten, published};
 }
 
