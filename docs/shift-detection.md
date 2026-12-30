@@ -320,8 +320,9 @@ with them and without them.
 stopped by a signal when half of its instants were done, and kept 3,881 of the 7,718 in its work file. The
 next `scan` went on after instant 3,881, added the other 3,837 and published. Its evidence is the unbroken
 scan's in every row of every table; the two files are not the same bytes, because their instants were
-committed at other places. Two whole scans of the game gave the same file, byte for byte: they were made by
-two builds of the tool, hours apart, with work directories on two paths.
+committed at other places. Three whole scans of the game gave the same file, byte for byte: by three builds
+of the tool, hours apart, with work directories on two paths, the last one begun with `--restart` over the
+evidence of the scan before it.
 
 ### Tests
 

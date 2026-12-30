@@ -622,13 +622,14 @@ absl::StatusOr<ScanPlan> PlanScan(
     instant.camera = from.camera;
     instant.first_look = from.first_look;
     instant.looks = from.looks;
-    // A look has a place in the picture where the sample has a camera with a size and a rotation.
-    instant.placed = from.has_camera && from.has_rotation && from.camera.width > 0 && from.camera.height > 0;
+    // A look has a place in the picture where the sample has a camera with a size and a rotation. A sample
+    // without a camera row has a camera of no size.
+    instant.placed = from.has_rotation && from.camera.width > 0 && from.camera.height > 0;
     if (instant.placed) {
       ++placed;
       instant.angle_deg = ProgramAngleDeg(from.camera, header.canvas_width, from.edge_left, from.edge_right);
       largest_rotation = std::max(largest_rotation, std::fabs(instant.angle_deg));
-    } else if (tracks->first_camera_sample == 0 || from.sample_id < tracks->first_camera_sample) {
+    } else if (from.sample_id < tracks->first_camera_sample) {
       ++before_camera;
     } else {
       ++skipped;

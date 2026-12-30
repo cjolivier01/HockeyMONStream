@@ -128,8 +128,8 @@ std::vector<OverlayRectangle> ScoreboardRectangles(
     rectangles.push_back(whole);
     return rectangles;
   }
-  if (!real && generated && *position == scoreboard::Position::kUpperCenter)
-    width = bug_width; // centred, the margin plays no part across
+  if (!real && *position == scoreboard::Position::kUpperCenter)
+    width = bug_width; // the generated scoreboard alone, centred: the margin plays no part across
   rectangles.push_back(AtTop(name, *position, width, height, output_width, output_height));
   return rectangles;
 }

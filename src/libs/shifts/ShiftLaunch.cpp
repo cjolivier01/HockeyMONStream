@@ -66,8 +66,9 @@ std::string FileName(const std::string& path) {
   return slash == std::string::npos ? path : path.substr(slash + 1);
 }
 
+// A key's text. What is not there is no scalar.
 std::string Text(const YAML::Node& node) {
-  return node.IsDefined() && node.IsScalar() ? node.Scalar() : std::string();
+  return node.IsScalar() ? node.Scalar() : std::string();
 }
 
 // A number as a launch writes a scale: digits with a point. 0 for anything else.
@@ -141,7 +142,7 @@ absl::StatusOr<RunLaunch> ReadRunLaunch(const std::string& text) {
     board.display = Text(display);
   // The names widen a generated scoreboard. Without them it is taken at its widest.
   const YAML::Node home = At(settings, {"teams", "home", "name"}), away = At(settings, {"teams", "away", "name"});
-  if (home.IsDefined() && away.IsDefined() && home.IsScalar() && away.IsScalar()) {
+  if (home.IsScalar() && away.IsScalar()) {
     board.longest_team_name = std::min<size_t>(std::max(home.Scalar().size(), away.Scalar().size()), 24);
     board.team_icon = !Text(At(settings, {"teams", "home", "icon"})).empty() ||
         !Text(At(settings, {"teams", "away", "icon"})).empty();

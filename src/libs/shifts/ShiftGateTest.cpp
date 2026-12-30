@@ -108,6 +108,7 @@ void Models() {
       "gate model: inputs[0] is not log_h, the number this library computes there");
   Refuses("\"cover\"", "8", "gate model: inputs[7] is not cover, the number this library computes there");
   Refuses("\"fit\": {", "\"fat\": {", "gate model: fit is not an object");
+  Refuses("\"fit\": {", "\"fit\": 5, \"fat\": {", "gate model: fit is not an object");
   Refuses("\"mean\"", "\"mien\"", "gate model: fit.mean is missing");
   Refuses(
       "[0, 1, 2, 3, 4, 5, 6, 7, 8, 9]",
@@ -122,10 +123,21 @@ void Models() {
       "[1, 2, 4, 8, 1, 2, 4, 8, 1, 2]",
       "[1, 2, 4, 8, 1, 2, 4, 8, 1, -2]",
       "gate model: fit.scale[9] is not above zero");
+  Refuses(
+      "[1, 2, 4, 8, 1, 2, 4, 8, 1, 2]", "[0, 2, 4, 8, 1, 2, 4, 8, 1, 2]", "gate model: fit.scale[0] is not above zero");
   Refuses("\"coefficient\"", "\"coefficients\"", "gate model: fit.coefficient is missing");
   Refuses("-0.25, 4, -4]", "-0.25, 4, null]", "gate model: fit.coefficient[9] is not a number");
   Refuses("\"intercept\": 3", "\"intercept\": \"3\"", "gate model: fit.intercept is not a number");
   Refuses(",\n    \"intercept\": 3", "", "gate model: fit.intercept is not a number");
+  // A number too large for a double is no number of a model, whichever layer says so.
+  for (const auto& [from, to] :
+       {std::pair<std::string, std::string>{"\"intercept\": 3", "\"intercept\": 1e999"},
+        std::pair<std::string, std::string>{"[0, 1, 2, 3", "[0, 1, 1e999, 3"}}) {
+    const auto model = ParseGateModel(Model(from, to));
+    Check(
+        absl::IsInvalidArgument(model.status()) && model.status().message().rfind("gate model: ", 0) == 0,
+        "a model with `" + to + "` is refused: " + std::string(model.status().message()));
+  }
 }
 
 void Inputs() {

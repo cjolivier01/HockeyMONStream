@@ -81,6 +81,15 @@ void Scan() {
   Check(settings->gate_model == "gate-v1" && settings->gate_share == 0.5, "the gate");
   Check(settings->batch == 8 && settings->cpu_fraction == 0.5 && settings->maximum_threads == 8, "batch and threads");
   Check(settings->summary_confidence == 0.65, "the summary's confidence");
+  // The lowest value of a key whose lowest is allowed: a summary without a floor, rates of nothing.
+  {
+    const auto lowest = ResolveScanSettings(Changed("summary_confidence: 0.65", "summary_confidence: 0"));
+    Check(lowest.ok() && lowest->summary_confidence == 0, "a summary's confidence of 0 is one");
+    const auto none =
+        ResolveScanSettings(Changed("refuse_below_looks_per_second: 0.75", "refuse_below_looks_per_second: 0"));
+    Check(
+        none.ok() && none->refuse_below_looks_per_second == 0, "and so is a rate of 0 below which nothing is refused");
+  }
 
   // Each key that is missing is refused by its name.
   Refused("    routes: [program_4k, program]\n", "", "shifts.scan.routes is missing");
@@ -147,6 +156,7 @@ void Scan() {
   Refused("torso: [0.15, 0.85, 0.15, 0.50]", "torso: [0.85, 0.15, 0.15, 0.50]", bands);
   Refused("torso: [0.15, 0.85, 0.15, 0.50]", "torso: [0.15, 0.85, 0.50, 0.50]", bands);
   Refused("torso: [0.15, 0.85, 0.15, 0.50]", "torso: [0.15, 1.5, 0.15, 0.50]", bands);
+  Refused("torso: [0.15, 0.85, 0.15, 0.50]", "torso: [0.15, 0.85, 0.15, 1.5]", bands);
   Refused("torso: [0.15, 0.85, 0.15, 0.50]", "torso: [0.15, wide, 0.15, 0.50]", bands);
   Refused("torso: [0.15, 0.85, 0.15, 0.50]", "\"upper body\": [0.15, 0.85, 0.15, 0.50]", bands);
   Refused("torso: [0.15, 0.85, 0.15, 0.50]", "torso: 0.5", bands);
@@ -210,7 +220,11 @@ void Hash() {
   if (!scan.ok() || !play.ok())
     return;
   const std::string hash = ScanSettingsHash(*scan, *play);
-  Check(hash.size() == 64, "a hash of 64 digits");
+  // The hash of the shipped values, which evidence files and work files of scans under them carry: a change
+  // of how it is made would make every one of them another scan's.
+  Check(
+      hash == "79dc26d44d5424b8778fa81b65d8b0717c74767d9303ce584eea12e5ebdb35c6",
+      "the hash of the shipped settings: " + hash);
   const auto with = [&](const std::string& from, const std::string& to) {
     const YAML::Node baseline = Changed(from, to);
     const auto changed_scan = ResolveScanSettings(baseline);

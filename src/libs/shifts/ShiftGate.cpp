@@ -35,7 +35,8 @@ absl::Status Numbers(const json::Node& fit, const char* name, std::array<double,
   const std::string member = std::string("fit.") + name;
   if (!list)
     return Refused(member, "is missing");
-  if (!list.IsArray() || list.Size() != kGateInputs)
+  // What is no list has no elements.
+  if (list.Size() != kGateInputs)
     return Refused(member, "is not a list of " + std::to_string(kGateInputs) + " numbers");
   for (size_t i = 0; i < kGateInputs; ++i) {
     const json::Node number = list.Element(i);

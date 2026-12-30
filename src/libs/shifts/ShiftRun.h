@@ -67,6 +67,9 @@ struct RunTracks {
   // The first sample that has a Program camera row; 0 where no sample has one.
   int64_t first_camera_sample = 0;
   int64_t track_rows = 0;
+  // The most tracked boxes the pass held at one time for the velocities: the boxes of the samples within
+  // reach of the instants that are not finished, whatever the run's length.
+  size_t most_rows_held = 0;
 };
 
 class RunReader {

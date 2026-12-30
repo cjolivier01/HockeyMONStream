@@ -95,6 +95,23 @@ void Descriptors() {
   Check(ColourNames()[22] == "chest_bright_hue0" && ColourNames()[33] == "chest_bright_hue165", "the bright bins");
   Check(ColourNames()[34] == "upper_L_mean" && ColourNames()[67] == "upper_bright_hue165", "the second region");
   Check(ColourNames()[68] == "chest_inside", "the last name");
+  // Every name, written out a second time: a region's 34 are ten numbers and two rows of twelve hues.
+  {
+    std::vector<std::string> names;
+    for (const char* region : {"chest", "upper"}) {
+      for (const char* number :
+           {"L_mean", "L_median", "a_mean", "b_mean", "R_mean", "G_mean", "B_mean", "black", "grey", "white"})
+        names.push_back(std::string(region) + "_" + number);
+      for (const char* shade : {"dark", "bright"})
+        for (int hue = 0; hue < 180; hue += 15)
+          names.push_back(std::string(region) + "_" + shade + "_hue" + std::to_string(hue));
+    }
+    names.push_back("chest_inside");
+    bool same = names.size() == kColourValues;
+    for (size_t i = 0; same && i < kColourValues; ++i)
+      same = ColourNames()[i] == names[i];
+    Check(same, "the 69 names in their order");
+  }
 
   size_t without_chest = 0, without_any = 0, with_both = 0;
   for (size_t i = 0; i < std::size(kColourCases); ++i) {
@@ -143,12 +160,50 @@ void Descriptors() {
     same = same && BitsOf(wide[value]) == c.values[value];
   Check(same, "a picture whose rows lie further apart gives the same numbers");
 
-  // No picture, no numbers.
-  const auto nothing = ColourDescriptor({nullptr, 10, 10, 0}, {0, 0, 5, 5});
-  bool all = true;
-  for (const float value : nothing)
-    all = all && std::isnan(value);
-  Check(all, "without a picture every number is NaN");
+  // A region needs two columns and two rows in the picture. A box 100 wide whose left edge lies 66 pixels
+  // left of the picture has its chest, from 32 to 68 hundredths of it, in the picture's columns 0 and 1; one
+  // pixel further left it has column 0 alone. The upper body, from 10 to 90 hundredths, is in the picture
+  // either way.
+  {
+    const std::vector<uint8_t> flat(static_cast<size_t>(64) * 64 * 3, 200);
+    const RgbView view{flat.data(), 64, 64, 0};
+    const auto two = ColourDescriptor(view, {-66.0, 0.0, 100.0, 60.0});
+    const auto one = ColourDescriptor(view, {-67.0, 0.0, 100.0, 60.0});
+    Check(two[4] == 200.0F && two[9] == 1.0F, "a chest of two columns has its numbers: " + std::to_string(two[4]));
+    Check(std::isnan(one[4]) && std::isnan(one[0]), "a chest of one column has none");
+    Check(one[kColourRegionValues + 4] == 200.0F, "while the upper body beside it has");
+    Check(one[kColourChestInside] > 0 && one[kColourChestInside] < 0.05F, "and the chest's share inside is said");
+    // The same from above: a box 40 high whose top lies 16 rows above the picture has its chest in rows 0 and
+    // 1, and one row further up in row 0 alone.
+    const auto two_rows = ColourDescriptor(view, {0.0, -16.0, 40.0, 40.0});
+    const auto one_row = ColourDescriptor(view, {0.0, -17.0, 40.0, 40.0});
+    Check(two_rows[4] == 200.0F && std::isnan(one_row[4]), "two rows are enough for the chest and one is not");
+  }
+  // A box that is no number, and one a million pixels away, have no numbers and are no fault.
+  {
+    const std::vector<uint8_t> flat(static_cast<size_t>(16) * 16 * 3, 90);
+    const RgbView view{flat.data(), 16, 16, 0};
+    for (const PictureBox& box :
+         {PictureBox{std::nan(""), 0.0, 8.0, 8.0},
+          PictureBox{2.0e6, 0.0, 8.0, 8.0},
+          PictureBox{0.0, -3.0e6, 8.0, 8.0}}) {
+      const auto none = ColourDescriptor(view, box);
+      bool regions = true;
+      for (size_t i = 0; i < 2 * kColourRegionValues; ++i)
+        regions = regions && std::isnan(none[i]);
+      Check(regions, "a box without a place has no colour");
+    }
+  }
+  // No picture, no numbers: without bytes, without a width, without a height.
+  const uint8_t one_pixel[3] = {1, 2, 3};
+  for (const RgbView& empty :
+       {RgbView{nullptr, 10, 10, 0}, RgbView{one_pixel, 0, 10, 0}, RgbView{one_pixel, 10, 0, 0}}) {
+    const auto nothing = ColourDescriptor(empty, {0, 0, 5, 5});
+    bool all = true;
+    for (const float value : nothing)
+      all = all && std::isnan(value);
+    Check(all, "without a picture every number is NaN, the chest's share inside too");
+  }
   (void)without_chest;
 }
 

@@ -204,6 +204,20 @@ void TheSystem(const fs::path& root) {
   const char* home = std::getenv("HOME");
   if (home != nullptr && *home == '/')
     Check(candidates.size() == 2 && candidates[0] == fs::path(home) / ".hstream", "the first is the product's home");
+  // A home that is no full path, and no home at all, are no place to look at.
+  const std::string kept = home != nullptr ? home : "";
+  ::setenv("HOME", "somewhere/relative", 1);
+  Check(DefaultWorkCandidates() == std::vector<fs::path>{"/var/tmp"}, "a home that is no full path is not looked at");
+  ::unsetenv("HOME");
+  Check(DefaultWorkCandidates() == std::vector<fs::path>{"/var/tmp"}, "nor is a home that is not set");
+  ::setenv("HOME", "/a/home", 1);
+  Check(
+      DefaultWorkCandidates() == std::vector<fs::path>({"/a/home/.hstream", "/var/tmp"}),
+      "a home that is a full path is, before /var/tmp");
+  if (home != nullptr)
+    ::setenv("HOME", kept.c_str(), 1);
+  else
+    ::unsetenv("HOME");
 }
 
 } // namespace

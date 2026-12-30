@@ -292,8 +292,10 @@ absl::StatusOr<RunTracks> RunReader::ReadTracks(
       }
       ++place;
       // A box is kept while an instant that is not finished may reach it.
-      if (waiting < tracks.instants.size() && sample >= tracks.instants[waiting].sample_id - reach)
+      if (waiting < tracks.instants.size() && sample >= tracks.instants[waiting].sample_id - reach) {
         seen.push_back(row);
+        tracks.most_rows_held = std::max(tracks.most_rows_held, seen.size());
+      }
     }
     // Instants after the last tracked box have no looks; the ones that wait have every box there is.
     while (next_instant < tracks.instants.size())

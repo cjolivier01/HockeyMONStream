@@ -270,15 +270,31 @@ void Tracks(const fs::path& root) {
   Check(
       nothing.ok() && nothing->looks.empty() && nothing->grid.empty() && nothing->first_camera_sample == 3,
       "nothing asked, nothing read");
-  for (const std::vector<int64_t>& bad : {std::vector<int64_t>{0}, {302}, {5, 5}, {9, 4}})
+  for (const std::vector<int64_t>& bad : {std::vector<int64_t>{0}, {302}, {5, 5}, {9, 4}}) {
+    const auto as_instants = (*reader)->ReadTracks(bad, {}, {}, {});
+    const auto as_grid = (*reader)->ReadTracks({}, bad, {}, {});
     Check(
-        absl::IsInvalidArgument((*reader)->ReadTracks(bad, {}, {}, {}).status()) &&
-            absl::IsInvalidArgument((*reader)->ReadTracks({}, bad, {}, {}).status()),
-        "samples that are not ascending samples of the run are refused");
+        absl::IsInvalidArgument(as_instants.status()) &&
+            as_instants.status().message() == "the instants are not ascending samples of the run" &&
+            absl::IsInvalidArgument(as_grid.status()) &&
+            as_grid.status().message() == "the grid is not ascending samples of the run",
+        "samples that are not ascending samples of the run are refused, as instants and as the grid");
+  }
   const auto stopped = (*reader)->ReadTracks(instants, grid, {}, [] { return true; });
   Check(
       absl::IsCancelled(stopped.status()) && stopped.status().message() == "stopped while the run's tracks were read",
       "a stop ends the pass: " + std::string(stopped.status().message()));
+  // A stop that comes after the tracks, which this run's 2,709 rows are asked about once, ends it too.
+  int asked = 0;
+  const auto later = (*reader)->ReadTracks(instants, grid, {}, [&] { return ++asked >= 2; });
+  Check(
+      absl::IsCancelled(later.status()) && later.status().message() == "stopped while the run's cameras were read",
+      "a stop after the tracks: " + std::string(later.status().message()));
+  // The pass holds the boxes within reach of the instants that wait, not the run's: instants 15 samples apart
+  // with a reach of 8 either side are 32 samples of nine boxes at most, of 301.
+  Check(
+      tracks->most_rows_held > 9 * 16 && tracks->most_rows_held <= 9 * 32,
+      "the boxes held at one time: " + std::to_string(tracks->most_rows_held));
   // The last sample and the first: their reach ends at the run's ends.
   const auto ends = (*reader)->ReadTracks({1, 301}, {}, {}, {});
   Check(ends.ok() && ends->looks.size() == 18, "the run's first and last sample");
@@ -319,6 +335,36 @@ void Tracks(const fs::path& root) {
             refused.status().message() ==
                 odd_file.string() + ": a tracker id of sample 16 is no decimal number of 64 bits",
         std::string("a tracker id `") + id + "`: " + std::string(refused.status().message()));
+  }
+  // A tracked box of a sample the run does not have is refused, and a box's class is kept.
+  {
+    const fs::path beyond_file = root / "beyond.db";
+    WriteRunDatabase(beyond_file, run);
+    sqlite3* db = nullptr;
+    sqlite3_open(beyond_file.c_str(), &db);
+    Sql(db, "UPDATE tracks SET class_id=2 WHERE sample_id=16 AND ordinal=3");
+    sqlite3_close(db);
+    {
+      auto classed = RunReader::Open(beyond_file, "");
+      const auto read =
+          classed.ok() ? (*classed)->ReadTracks({16}, {16}, {}, {}) : absl::StatusOr<RunTracks>(classed.status());
+      Check(
+          read.ok() && read->looks[3].class_id == 2 && read->looks[2].class_id == 0 && read->grid[3].class_id == 2,
+          "a box's class is kept, in the look and in the grid");
+    }
+    sqlite3_open(beyond_file.c_str(), &db);
+    Sql(db,
+        "PRAGMA foreign_keys=OFF; INSERT INTO tracks SELECT run_id, 302, ordinal, tracking_id, left, top, width, "
+        "height, score, class_id, attributes_json FROM tracks WHERE sample_id=301 AND ordinal=0");
+    sqlite3_close(db);
+    auto beyond = RunReader::Open(beyond_file, "");
+    const auto refused =
+        beyond.ok() ? (*beyond)->ReadTracks({16}, {}, {}, {}) : absl::StatusOr<RunTracks>(beyond.status());
+    Check(
+        absl::IsFailedPrecondition(refused.status()) &&
+            refused.status().message() ==
+                beyond_file.string() + ": a tracked box names sample 302, which is not the run's or out of order",
+        "a tracked box of a sample past the run's last: " + std::string(refused.status().message()));
   }
   // A run that began after a seek, on its second source: its epoch and its source are what they are at its
   // first sample, and a run of one piece all the same.

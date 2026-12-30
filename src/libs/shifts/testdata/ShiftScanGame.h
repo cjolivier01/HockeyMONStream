@@ -295,6 +295,8 @@ class MadeUpPictures : public PictureSource {
       read(frame);
     if (fail_at >= 0 && frame == fail_at)
       return absl::DataLossError("a made-up fault");
+    if (throw_at >= 0 && frame == throw_at)
+      throw std::runtime_error("a made-up exception");
     media::RgbPicture picture;
     picture.width = width_;
     picture.height = height_;
@@ -328,6 +330,8 @@ class MadeUpPictures : public PictureSource {
   // Called with each picture that is asked for; and a picture that fails.
   std::function<void(int64_t)> read;
   int64_t fail_at = -1;
+  // A picture at which the source throws.
+  int64_t throw_at = -1;
 
  private:
   MadeUpRun run_;
@@ -346,6 +350,8 @@ class PatternReader : public NumberReader {
       return absl::CancelledError("the reader was stopped");
     ++calls;
     bands += crops.size();
+    if (fail_at_call != 0 && calls == fail_at_call)
+      return absl::UnavailableError("a made-up fault of the reader");
     std::vector<NumberRead> reads;
     for (const RgbCrop& crop : crops) {
       NumberRead read;
@@ -370,11 +376,16 @@ class PatternReader : public NumberReader {
       }
       reads.push_back(read);
     }
+    if (one_answer_short && !reads.empty())
+      reads.pop_back();
     return reads;
   }
   size_t calls = 0, bands = 0, bands_answered = 0;
   // Whether a call came with something to ask for a stop.
   bool handed_a_stop = false;
+  // A call, counted from 1, that fails; and a reader that answers for one band fewer than it was given.
+  size_t fail_at_call = 0;
+  bool one_answer_short = false;
   // Every so many answers is no number; 0: none.
   size_t not_finite_every = 0;
 };

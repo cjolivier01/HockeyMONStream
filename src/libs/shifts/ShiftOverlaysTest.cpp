@@ -67,6 +67,13 @@ std::string Named(const Size& size) {
 }
 
 void BrandMark() {
+  // An output without a width or without a height has no mark: a rectangle of nothing.
+  for (const Size& none : {Size{0, 1080}, Size{1920, 0}}) {
+    const OverlayRectangle nothing = BrandMarkRectangle(none.width, none.height);
+    Check(
+        nothing.name == "brand" && nothing.left == 0 && nothing.right == 0 && nothing.top == 0 && nothing.bottom == 0,
+        "no mark in an output of " + std::to_string(none.width) + " by " + std::to_string(none.height));
+  }
   for (const Size& size :
        {Size{1920, 1080},
         Size{3840, 2160},
@@ -336,6 +343,15 @@ void RealScoreboard() {
   Check(ScoreboardRectangles(launch, 7678, 4320).empty(), "a display of none, no rectangle");
   launch.display = "real";
   Check(ScoreboardRectangles(launch, 0, 4320).empty(), "no output, no rectangle");
+  Check(ScoreboardRectangles(launch, 7678, 0).empty(), "nor for an output without a height");
+  // A size of nothing and a size below nothing are no sizes: the whole extent.
+  for (const char* size : {"0", "-5", "%0", "%-20"}) {
+    launch.projected_width = launch.projected_height = size;
+    const auto whole = ScoreboardRectangles(launch, 7678, 4320);
+    Check(
+        whole.size() == 1 && whole[0].right == 1.0 && whole[0].bottom == 1.0,
+        std::string("a size of `") + size + "` is the whole extent");
+  }
 }
 
 void Meeting() {
@@ -557,6 +573,71 @@ void Launches() {
   const RunLaunch no_map = Changed("  output:\n    rink-map:\n      enable: false\n", "");
   Check(no_map.drew.empty(), "without the rink map's key: no rink map");
 
+  // An offset below zero keeps its sign; a scale with two points is none.
+  Check(
+      Changed("left-frame-offset-ns: 18227309", "left-frame-offset-ns: -18227309").offset_left_ns == -18227309,
+      "an offset below zero");
+  Check(
+      !Changed("left-frame-offset-ns: 18227309", "left-frame-offset-ns: [18227309]").offset_left_ns, "a list is none");
+  Check(Changed("scoreboard-scale: 1.5", "scoreboard-scale: 1.2.5").scoreboard.scale == 0, "a scale with two points");
+  // An icon of either side widens the generated scoreboard; none does not.
+  Check(!Changed("icon: aGVsbG8", "icon: \"\"").scoreboard.team_icon, "no icon on either side");
+  Check(
+      Changed("          icon: \"\"\n        away:", "          icon: aGk\n        away:").scoreboard.team_icon &&
+          Changed("          icon: \"\"\n        away:", "          icon: aGk\n        away:")
+                  .overlay_keys.find("team-icon=1") != std::string::npos,
+      "an icon of the home side alone");
+  Check(
+      Changed("icon: aGVsbG8", "icon: \"\"").overlay_keys.find("team-icon=0") != std::string::npos,
+      "and the keys say which");
+  Check(
+      Changed("      scoreboard-projected-height: \"%20\"\n", "")
+              .overlay_keys.find("scoreboard-projected-height=unstated ") != std::string::npos,
+      "a projected height that is not stated");
+  // The detector's labels are those of the inference file the launch names, whichever file stands last; a
+  // launch that names none takes none, whatever it archived; a BF16 engine named inside the file counts.
+  const RunLaunch two_files = Changed(
+      "        num-detected-classes: 3\n",
+      "        num-detected-classes: 3\n  - path: /cache/another.yaml\n    contents: |\n      property:\n"
+      "        labelfile-path: /models/labels_other.txt\n        num-detected-classes: 9\n");
+  Check(
+      two_files.detector_labels == "labels_three.txt" && two_files.detector_classes == 3,
+      "another archived file after it changes nothing: " + two_files.detector_labels);
+  const RunLaunch pathless = [&] {
+    std::string text = kLaunch;
+    const auto cut = [&](const std::string& piece) {
+      const size_t at = text.find(piece);
+      if (at == std::string::npos) {
+        ++failures;
+        std::cerr << "FAIL: the test's launch has no `" << piece << "`\n";
+        return;
+      }
+      text.erase(at, piece.size());
+    };
+    cut("      config-file: /cache/config_infer_detector_fp16.runtime.yaml\n");
+    cut("path: /cache/config_infer_detector_fp16.runtime.yaml\n    ");
+    const auto read = ReadRunLaunch(text);
+    Check(read.ok(), "a launch that names no inference file is read");
+    return read.ok() ? *read : RunLaunch{};
+  }();
+  Check(
+      pathless.detector_labels.empty() && pathless.detector_classes == 0,
+      "a launch that names no inference file takes no archived file for it: " + pathless.detector_labels);
+  Check(
+      Changed("num-detected-classes: 3", "num-detected-classes: 3\n        model-engine-file: /c/d_gpu0_bf16.engine")
+          .bf16_detector,
+      "a BF16 engine named in the inference file");
+  // Source starts and chapters that are not written as a launch writes them are none.
+  Check(
+      Changed(
+          "    input_start_times:\n      /recordings/game-a/LEFT0001.MP4: 1.5\n      RIGHT0001.MP4: 0\n",
+          "    input_start_times: [1.5, 0]\n")
+          .source_starts.empty(),
+      "source starts that are a list");
+  Check(
+      Changed("left: [/recordings/game-a/LEFT0001.MP4, LEFT0002.MP4]", "left: {0: LEFT0001.MP4}")
+          .first_chapter_left.empty(),
+      "chapters that are a map");
   // A run that archived nothing, and a text that is no launch.
   const auto nothing = ReadRunLaunch("");
   Check(

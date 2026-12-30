@@ -345,12 +345,22 @@ void Plans(const fs::path& root) {
         Replaced(MadeUpLaunch(), "plot-player-tracking: 0", "plot-player-tracking: 1"),
         "plot-play-tracking: 0",
         "plot-play-tracking: 1");
+    Game drawn_twice = MakeGame(root, "drew-twice", twice);
     PlanRefused(
-        MakeGame(root, "drew-twice", twice),
+        drawn_twice,
         "the run drew into its own picture: boxes on the tracked players (plot-player-tracking); the play tracker's "
         "marks (plot-play-tracking). Digits drawn there would be read as sweater numbers; --allow-drawn-picture scans "
         "the run all the same",
         "a launch that drew two things");
+    drawn_twice.sources.allow_drawn_picture = true;
+    const auto allowed_twice = Plan(drawn_twice);
+    bool warned_twice = false;
+    for (const std::string& warning : allowed_twice.ok() ? allowed_twice->warnings : std::vector<std::string>())
+      warned_twice = warned_twice ||
+          warning ==
+              "the run drew into its own picture (boxes on the tracked players (plot-player-tracking); the play "
+              "tracker's marks (plot-play-tracking)) and is scanned on a person's word";
+    Check(warned_twice, "and its warning names both");
 
     MadeUpRun map = run;
     map.launch = MadeUpLaunch("  output:\n    rink-map:\n      enable: true\n");
@@ -1150,6 +1160,98 @@ void Scans(const fs::path& root) {
     Check(
         resumed.status.ok() && continued.ok() && Differs(*evidence, *continued).empty(),
         "and a later scan goes on from what was kept");
+    // A reader that fails ends the scan with its words, and so does one that answers for fewer bands than it
+    // was given.
+    {
+      PatternReader faulty;
+      faulty.fail_at_call = 3;
+      const Scanned failed_read = Scan(game, *plan, root / "reader-failed.work", 2, faulty);
+      Check(
+          absl::IsUnavailable(failed_read.status) && failed_read.status.message() == "a made-up fault of the reader" &&
+              failed_read.counts.instants > 0 && failed_read.counts.instants < total,
+          "a reader that fails at its third call: " + std::string(failed_read.status.message()));
+      PatternReader shorter;
+      shorter.one_answer_short = true;
+      const Scanned short_read = Scan(game, *plan, root / "reader-short.work", 2, shorter);
+      Check(
+          absl::IsInternal(short_read.status) &&
+              short_read.status.message() == "the reader answered for another number of bands than it was given" &&
+              short_read.counts.instants == 0,
+          "a reader that answers short: " + std::string(short_read.status.message()));
+    }
+    // Tracks the evidence does not take end the scan before a picture is read.
+    {
+      ScanPlan odd = *plan;
+      odd.tracks[0].left = std::nan("");
+      PatternReader unused_reader;
+      std::atomic<int> pictures_read{0};
+      const Scanned refused = Scan(game, odd, root / "odd-tracks.work", 2, unused_reader, {}, [&](MadeUpPictures& p) {
+        p.read = [&](int64_t) { ++pictures_read; };
+      });
+      Check(
+          !refused.status.ok() && refused.counts.instants == 0 && pictures_read == 0 && unused_reader.calls == 0,
+          "tracks the evidence refuses: " + std::string(refused.status.message()) + ", " +
+              std::to_string(pictures_read.load()) + " pictures read");
+    }
+    // A stop that is there from the start, for a scan of one instant: nothing is added, although that
+    // instant would be the scan's last.
+    {
+      ScanPlan one = *plan;
+      one.looks.resize(one.instants[0].looks);
+      one.instants.resize(1);
+      PatternReader none;
+      const Scanned stopped_at_once = Scan(game, one, root / "one-instant.work", 1, none, [] { return true; });
+      Check(
+          absl::IsCancelled(stopped_at_once.status) && stopped_at_once.counts.instants == 0,
+          "a stop before a scan's only instant: " + std::string(stopped_at_once.status.message()));
+    }
+    // The last instant is one the evidence does not take: the failure is the scan's answer, though the last
+    // instant is where work is committed.
+    {
+      ScanPlan odd = *plan;
+      odd.looks[odd.instants.back().first_look].look.score = std::nanf("");
+      PatternReader odd_reader;
+      const Scanned refused = Scan(game, odd, root / "odd-last.work", 2, odd_reader);
+      Check(
+          !refused.status.ok() && refused.status.message().find("score") != std::string::npos &&
+              refused.counts.instants < total,
+          "a last instant the evidence refuses: " + std::string(refused.status.message()));
+    }
+    // A source that throws is a failure by name and no end of the process.
+    {
+      PatternReader thrown_reader;
+      const Scanned thrown = Scan(
+          game, *plan, root / "thrown.work", 2, thrown_reader, {}, [](MadeUpPictures& p) { p.throw_at = 15 * 30; });
+      Check(
+          absl::IsInternal(thrown.status) &&
+              thrown.status.message() == "instant 30 could not be prepared: a made-up exception",
+          "a source that throws: " + std::string(thrown.status.message()));
+    }
+    // A stop ends the decoding too: the threads that decode ahead finish the picture each is at and no more.
+    {
+      PatternReader stopped_reader;
+      std::atomic<int> pictures_read{0};
+      std::atomic<bool> stop{false};
+      const Scanned stopped_early = Scan(
+          game,
+          *plan,
+          root / "stopped-decoders.work",
+          2,
+          stopped_reader,
+          [&] { return stop.load(); },
+          [&](MadeUpPictures& p) {
+            p.read = [&](int64_t frame) {
+              ++pictures_read;
+              if (frame >= 15 * 20)
+                stop = true;
+              std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            };
+          });
+      Check(
+          absl::IsCancelled(stopped_early.status) && pictures_read < 80,
+          "a stop at the twentieth picture: " + std::to_string(pictures_read.load()) + " of " + std::to_string(total) +
+              " pictures were read");
+    }
     // The last picture fails: its instant ends a group of bands, and the failure is the scan's answer all the
     // same, with the instants before it kept.
     {
@@ -1637,6 +1739,7 @@ void Games(const fs::path& root) {
   receipt("hstream-job-b.yaml", "state: complete\nartifacts:\n  - destination: /elsewhere/game-a_telemetry-3.db\n");
   receipt("hstream-job-c.yaml", "state: complete\nartifacts: [");
   receipt("hstream-job-e.yaml", "- a list\n- and no receipt\n");
+  fs::create_directory(state / "hstream-job-h.yaml"); // a receipt's name on what cannot be read as a file
   receipt("hstream-job-f.yaml", "just a line of text\n");
   receipt(
       "hstream-job-g.yaml",
@@ -1763,6 +1866,72 @@ void Games(const fs::path& root) {
   second.game_start_ns = 5'000'000'000;
   found = FindGameScanSources(second, settings);
   Check(found.ok() && found->origin.ns == 5'000'000'000 && found->origin.source == "person", "a start a person gives");
+  // A start that is no time within a day is refused in the words of whoever reads starts.
+  second.game_start_ns = int64_t{25} * 3600 * 1'000'000'000;
+  found = FindGameScanSources(second, settings);
+  Check(
+      absl::IsInvalidArgument(found.status()) &&
+          found.status().message() == "the start given for the run is no time within a day of game time",
+      "a start past a day: " + std::string(found.status().message()));
+  second.game_start_ns = 5'000'000'000;
+
+  // Two databases of one number, one of them with a label: the number is said once.
+  {
+    const fs::path twins = root / "game-c";
+    fs::create_directories(twins);
+    MadeUpRun twin = run;
+    twin.game_id = "game-c";
+    WriteRunDatabase(twins / "game-c_telemetry-3.db", twin);
+    WriteRunDatabase(twins / "game-c_telemetry--late-3.db", twin);
+    GameScanRequest both;
+    both.game = twins;
+    both.game_id = "game-c";
+    found = FindGameScanSources(both, settings);
+    Check(
+        absl::IsFailedPrecondition(found.status()) &&
+            found.status().message() ==
+                twins.string() +
+                    " has 2 telemetry databases (runs 3): name the run with --run N, or its files with --database "
+                    "and --archive",
+        "two databases of one number: " + std::string(found.status().message()));
+  }
+  // A database a person names that is not named as a run's: nothing names its evidence.
+  {
+    std::ofstream(game / "notes.db") << "x";
+    GameScanRequest odd;
+    odd.game = game;
+    odd.game_id = "game-a";
+    odd.database = game / "notes.db";
+    odd.archive = game / "game-a-program_4k_output-with-audio-3.mp4";
+    odd.pairing_asserted = true;
+    found = FindGameScanSources(odd, settings);
+    Check(
+        absl::IsFailedPrecondition(found.status()) &&
+            found.status().message() ==
+                "notes.db is not named as a run's telemetry database, and a run's evidence is named for its database",
+        "a database of another name: " + std::string(found.status().message()));
+    fs::remove(game / "notes.db");
+  }
+  // A name without a directory is looked for where the command stands first, and then in the game.
+  {
+    const fs::path stands = root / "stands";
+    fs::create_directories(stands);
+    fs::copy_file(game / "game-a_telemetry-3.db", stands / "game-a_telemetry-3.db");
+    std::ofstream(stands / "game-a-program_4k_output-with-audio-3.mp4") << "x";
+    const fs::path before = fs::current_path();
+    fs::current_path(stands);
+    GameScanRequest bare;
+    bare.game = game;
+    bare.game_id = "game-a";
+    bare.database = "game-a_telemetry-3.db";
+    bare.archive = "game-a-program_4k_output-with-audio-3.mp4";
+    found = FindGameScanSources(bare, settings);
+    fs::current_path(before);
+    Check(
+        found.ok() && found->database == fs::path("game-a_telemetry-3.db") && found->archives.size() == 1 &&
+            found->archives[0].path == fs::path("game-a-program_4k_output-with-audio-3.mp4"),
+        "names that are files where the command stands are those files: " + std::string(found.status().message()));
+  }
   // No database, and no game.
   fs::create_directories(root / "empty");
   GameScanRequest none;
