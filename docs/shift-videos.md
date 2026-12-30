@@ -1133,7 +1133,7 @@ nothing; players cut before it keep their videos.
 | 64 | the command line is not one the tool takes |
 | 65 | refused by name: an archive that is not the file the list knew, or whose start is recorded nowhere; two archives of the kind asked for; corrections of a kind this build does not know, or made on another clock; a `GAME/shifts` that is no directory of the game; a video larger than the free space; a player who was named and has no shift to cut |
 | 69 | not there: the game directory, the list, an archive to cut from, a player the list does not hold, a side without a shift |
-| 75 | try again later: an operation owns the game, its admission stayed busy, `--no-wait` met another shift command, or the game's shift documents kept changing while a video was planned |
+| 75 | try again later: an operation owns the game, its admission stayed busy, `--no-wait` met another shift command, the game's shift documents kept changing while a video was planned, or the archive changed after the command had read its index |
 | 78 | a key of `shifts.video` or `shifts.correct` in the baseline is missing or malformed, said by its name; or `workflow.poll_interval_ms` is |
 | 130 | it was stopped |
 

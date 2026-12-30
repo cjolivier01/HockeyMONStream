@@ -2756,6 +2756,31 @@ def video_stops(games, maker):
     errors = stopping.stderr.read()
     assert stopping.wait(timeout=60) == STOPPED and errors == stopped_line, (stopping.returncode, errors)
     assert said.lstrip(b"x").decode() == INTRODUCED, said[-400:]
+    # The archive changes between the command's reading of it and a player's plan: the plan is refused, and
+    # that ends the command with the refusal's own status, not as a player who is missing. Held the same way:
+    # once the command has said what it found of the game's corrections it has read the archive, and it cannot
+    # say its next line yet.
+    grown = video_game(games, maker)
+    (grown / "_hockeymon" / "shifts" / "corrections.json").write_text(off(310000, 314000, "span"))
+    trust = ("hstream-shifts video: the game's corrections and the list imported-first state nothing of their clocks "
+             "that can be compared: that they are on one clock is taken on trust\n")
+    read_end, write_end = full_pipe()
+    planning = subprocess.Popen([str(games.tool), "video", str(grown), "--player", "home:99", "--player", "home:4",
+                                 "--dry-run"], env=games.environment(None), text=True, stdin=subprocess.DEVNULL,
+                                stdout=write_end, stderr=subprocess.PIPE)
+    os.close(write_end)
+    assert planning.stderr.readline() == trust
+    with open(grown / ARCHIVE, "ab") as archive:
+        archive.write(b"\0")
+    said = b""
+    while piece := os.read(read_end, 1 << 16):
+        said += piece
+    os.close(read_end)
+    errors = planning.stderr.read()
+    assert planning.wait(timeout=60) == TRY_LATER, (planning.returncode, errors)
+    assert errors == ("hstream-shifts video: the list imported-first holds no player home:99\n"
+                      f"hstream-shifts video: {grown / ARCHIVE} changed since its index was read\n"), errors
+    assert said.lstrip(b"x").decode() == INTRODUCED, said[-400:]
 
     # An operation owns the game: no video is cut into it, and the owner's record is said.
     (state / "game-operation.yaml").write_text(
