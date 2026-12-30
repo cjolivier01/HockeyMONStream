@@ -32,9 +32,9 @@ namespace {
 constexpr size_t kMaximumRangeFileBytes = size_t{1} << 20;
 // One progress line a second, the tool's rule for every long command.
 constexpr auto kProgressInterval = std::chrono::seconds(1);
-// How much of a cut is handed to the file system at a time while it is written (`Writeback`). On a
-// network share 16 MiB cost no time against 32 or 64 and left a stopped cut a tenth of a second of
-// sending; 4 MiB, the splice's own buffer, was a tenth slower.
+// How much of a cut is handed to the file system at a time while it is written (`Writeback`). Onto a
+// network share, 2 GiB in strides of 16, 32 and 64 MiB took 14.3, 13.9 and 13.6 s and left a stopped
+// cut 0.10, 0.24 and 0.43 s of sending; in strides of 4 MiB, the splice's own buffer, 15.6 s.
 constexpr uint64_t kWritebackStride = uint64_t{16} << 20;
 constexpr int64_t kMillisecond = 1000000;
 

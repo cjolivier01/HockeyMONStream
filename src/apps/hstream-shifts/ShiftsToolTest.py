@@ -815,6 +815,8 @@ def waits(tool, root, source, ranges, long):
     def stopped_in_commit(case, number):
         # A stop that arrives while the commit waits is taken when the wait ends: no file, and nothing
         # left. The lines go on meanwhile, so whoever asked for the stop sees that the cut is at work.
+        # The stop is sent a second into the wait, on the line that says so: sent on the commit's first
+        # line it can reach the cut before the commit has asked whether to begin.
         process = case.start("cut", source, case.out, ranges, stdout=subprocess.PIPE, env=slow(case, fsync=2500))
         heard = []
         for line in process.stdout:
@@ -823,6 +825,7 @@ def waits(tool, root, source, ranges, long):
                 # While it waits the cut holds its output's directory open once: what looked at the
                 # output's name beforehand has let go.
                 assert descriptors_of(process.pid, case.directory) == 1, os.listdir(f"/proc/{process.pid}/fd")
+            if line == publish_line(size, 1):
                 process.send_signal(number)
         errors = process.stderr.read()
         assert process.wait(timeout=60) == STOPPED and errors == STOPPED_LINE, (number, process.returncode, errors)
@@ -837,12 +840,12 @@ def waits(tool, root, source, ranges, long):
         heard = []
         for line in process.stdout:
             heard.append(line)
-            if line == publish_line(size):
+            if line == publish_line(size, 1):
                 process.send_signal(signal.SIGTERM)
         errors = process.stderr.read()
         assert process.wait(timeout=60) == STOPPED and errors == STOPPED_LINE, (process.returncode, errors)
         text = "".join(heard)
-        assert repeated(case, text, "publish", 1) == said[:5] and repeated(case, text, "discard", 2) == said[:5], text
+        assert repeated(case, text, "publish", 2) == said[:5] and repeated(case, text, "discard", 2) == said[:5], text
         assert f"HSTREAM_SHIFTS stage=discard done={size} total={size} seconds=1\n" in text, text
         assert case.left() == [], case.left()
 
@@ -853,13 +856,13 @@ def waits(tool, root, source, ranges, long):
         heard = []
         for line in process.stdout:
             heard.append(line)
-            if line == publish_line(size):
+            if line == publish_line(size, 1):
                 process.stdin.write("q\n")
                 process.stdin.flush()
         errors = process.stderr.read()
         assert process.wait(timeout=60) == STOPPED and errors == STOPPED_LINE, (process.returncode, errors)
         process.stdin.close()
-        assert repeated(case, "".join(heard), "publish", 1) == said[:5] and case.left() == [], (heard, case.left())
+        assert repeated(case, "".join(heard), "publish", 2) == said[:5] and case.left() == [], (heard, case.left())
 
     def slow_discard(case):
         # A cut that is stopped gives up its temporary, and closing that waits where the file system
@@ -905,9 +908,11 @@ def waits(tool, root, source, ranges, long):
         assert os.write(write_end, b"x" * (room - len(first))) == room - len(first)
         process = case.start("cut", source, case.out, ranges, stdout=write_end, env=slow(case, fsync=2500))
         os.close(write_end)
-        # The commit has begun once the pipe holds the tool's lines: then it takes no more.
+        # The commit has begun once the pipe holds the tool's lines: then it takes no more. The stop is
+        # sent after the second at which the thread that repeats has its first line to say.
         wait_until(lambda: fcntl.ioctl(read_end, termios.FIONREAD, bytes(4)) == struct.pack("i", room),
                    "the cut's first lines")
+        time.sleep(1.3)
         process.send_signal(signal.SIGTERM)
         try:
             status = process.wait(timeout=30)
@@ -949,13 +954,17 @@ def waits(tool, root, source, ranges, long):
         listing = root / "slow-copy.txt"
         listing.write_text("0 200\n" * 21)
         began = time.monotonic()
-        result = case.run("cut", long, case.out, listing, env=slow(case, stride=700))
+        result = case.run("cut", long, case.out, listing, env=slow(case, stride=700, fsync=1500))
         took = time.monotonic() - began
-        assert result.returncode == DONE and result.stderr == "" and took >= 3.5, (took, result)
+        assert result.returncode == DONE and result.stderr == "" and took >= 5, (took, result)
         whole = case.out.stat().st_size
         copied = [int(line.split()[2].split("=")[1]) for line in result.stdout.splitlines() if "stage=cut " in line]
         assert copied[-1] == whole and copied == sorted(copied), copied
         assert 2 <= len(copied) - 1 <= int(took) and all(STRIDE <= done < whole for done in copied[:-1]), (took, copied)
+        # The commit that follows is said once when it begins, and then after each second of its own:
+        # the time of the copy's next line, half a second into the commit, is the copy's and is given up.
+        waited = seconds_said(result.stdout.splitlines(), "publish")
+        assert waited[:1] == [0] and waited == list(range(len(waited))), (waited, result.stdout)
 
     cases = [Case(tool, root) for _ in range(10)]
     together(lambda: slow_copy(cases[9]),
@@ -970,15 +979,22 @@ def waits(tool, root, source, ranges, long):
              lambda: reader_late(cases[8]))
 
     # The thread that repeats is told when the cut is over: a cut does not wait out that thread's
-    # second. Five cuts, so that a busy host has to delay each of them to hide it.
-    fastest = None
-    for _ in range(5):
-        case = Case(tool, root)
+    # second. The commit waits 1.3 s, so that the thread has said a line and sleeps toward its next,
+    # 0.7 s away; five cuts, so that a busy host has to delay each of them to hide it. Their outputs
+    # lie in memory, where the commit's own synchronization takes no time: on a busy disk it took the
+    # half second that tells the two apart, for all five at once.
+    took = []
+
+    def timed(case):
         began = time.monotonic()
-        assert case.run("cut", source, case.out, ranges).returncode == DONE
-        took = time.monotonic() - began
-        fastest = took if fastest is None else min(fastest, took)
-    assert fastest < 0.5, f"the fastest of five cuts of {size} bytes took {fastest:.2f} s"
+        assert case.run("cut", source, case.out, ranges, env=slow(case, fsync=1300)).returncode == DONE
+        took.append(time.monotonic() - began)
+
+    if os.access("/dev/shm", os.W_OK | os.X_OK):
+        with tempfile.TemporaryDirectory(dir="/dev/shm") as memory:
+            cases = [Case(tool, Path(memory)) for _ in range(5)]
+            together(*[lambda case=case: timed(case) for case in cases])
+        assert 1.3 <= min(took) < 1.8, f"five cuts whose commit waits 1.3 s took {sorted(took)} s"
 
     # The lines that are repeated come from a second thread. A process that may start none cuts all the
     # same and says what the working thread says: that the commit has begun, and nothing while it waits.

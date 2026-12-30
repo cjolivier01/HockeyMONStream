@@ -237,9 +237,11 @@ commit said nothing for 39 to 94 s; and a cut stopped part of the way took 23
 to 34 s to end, because closing its temporary sent what was written so far to
 the share before the file was removed. Cutting the temporary short first would
 not have helped: the share's client sends what is unwritten before it
-truncates. Handed over as it is written, the same cut took 37 s with a line
-every second, 0.05 s of them in the commit. On a local disk it took 8 s where
-it had taken 17, 15 of them in a commit that said nothing. How the cut is
+truncates. Handed over as it is written, the same cut took 37 and 46 s with a
+line every second, 0.05 s of them in the commit. On a local disk that other
+work kept busy it took 5 to 30 s in six runs, 16 s on average, where six runs
+written the other way took 13 to 35 s, 19 s on average, 10 to 32 s of them in
+a commit that said nothing: the time is the disk's either way. How the cut is
 written changes nothing of its bytes.
 
 ### Masters of the older pipeline
@@ -304,19 +306,20 @@ A stop is taken between two pieces of the copy, 4 MiB each, and after the
 commit's synchronization where it arrives during that. The tool then closes
 and removes its temporary file, says `stopped; no file was written` and ends.
 On a local disk that takes no time. On a network share the close first sends
-what the share does not have yet, less than 40 MiB: a cut of 4.9 GB stopped a
-third and two thirds of the way ended 0.3 s and 0.2 s after the signal. A
-program that stops the tool should still give it a few seconds, and more on a
-slow share, before it sends SIGKILL.
+what the share does not have yet, less than 40 MiB: cuts of 4.9 GB stopped a
+third and two thirds of the way ended 0.1 to 0.3 s after the signal, in four
+tries. A program that stops the tool should still give it a few seconds, and
+more on a slow share, before it sends SIGKILL.
 
-A tool that is killed outright cannot clean up. On a local disk nothing is
-left: the temporary has no name, and the system frees it with the process. On
-a file system without unnamed temporary files, which a network share is, two
-hidden entries stay beside `OUT.mp4`: the file `.hstream-program-output-XXXXXX`,
-which holds what was cut so far and can be as large as the cut, and the empty
-directory `.hstream-program-cleanup-XXXXXX`. Nothing removes them, a later cut
-into the same directory included. Remove them by hand when no cut into that
-directory is running: `rm` the file, `rmdir` the directory.
+A tool that is killed outright cannot clean up. Where the file system has
+unnamed temporary files, as the disks of a Linux host do, nothing is left: the
+temporary has no name, and the system frees it with the process. On a file
+system without them, which a network share is, two hidden entries stay beside
+`OUT.mp4`: the file `.hstream-program-output-XXXXXX`, which holds what was cut
+so far and can be as large as the cut, and the empty directory
+`.hstream-program-cleanup-XXXXXX`. The tool does not remove them later, also
+not when it cuts into the same directory again. Remove them by hand when no
+cut into that directory is running: `rm` the file, `rmdir` the directory.
 
 | Exit status | Meaning |
 | --- | --- |
