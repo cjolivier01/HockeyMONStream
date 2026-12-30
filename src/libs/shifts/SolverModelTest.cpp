@@ -18,8 +18,12 @@ int failures = 0;
 void Expect(bool ok, const std::string& what) {
   if (ok)
     return;
-  ++failures;
   std::cerr << "FAILED: " << what << '\n';
+  // A test that is wrong all over says so once, and not in a file without end.
+  if (++failures >= 200) {
+    std::cerr << "200 expectations failed: the test stops here\n";
+    std::exit(1);
+  }
 }
 template <class T>
 T Take(absl::StatusOr<T> value, const std::string& what) {
