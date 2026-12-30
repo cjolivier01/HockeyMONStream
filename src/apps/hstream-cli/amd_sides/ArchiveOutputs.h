@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "absl/status/statusor.h"
+#include "hstream/src/libs/common/CompressedQueues.h"
 #include "src/apps/hstream-cli/amd_sides/ArchiveSettings.h"
 #include "src/apps/hstream-cli/amd_sides/ArchiveSinks.h"
 #include "src/apps/hstream-cli/amd_sides/AudioRoute.h"
@@ -81,6 +82,7 @@ struct ArchiveDevice {
   unsigned pool_frames = 0;
   GstClockTime operation_timeout = 0, cancellation_poll = 0;
   size_t maximum_encoded_packet_bytes = 0;
+  gst::ArchiveQueue archive_queue{};
   // The rink map every output of the launch draws on its picture, where the launch has one (unit 31b).
   std::shared_ptr<const ArchiveRinkMap> rink_map;
 };

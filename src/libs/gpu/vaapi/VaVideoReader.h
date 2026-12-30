@@ -1,5 +1,6 @@
 #pragma once
 
+#include "hstream/src/libs/common/CompressedQueues.h"
 #include "hstream/src/libs/media/DisplayTransform.h"
 
 #include <gst/gst.h>
@@ -27,7 +28,8 @@ struct VaMp4Input {
 absl::StatusOr<VaMp4Input> AddVaMp4Input(
     GstElement* pipeline,
     VaVideoCodec codec,
-    const std::filesystem::path& canonical_render_node);
+    const std::filesystem::path& canonical_render_node,
+    gst::ReadAhead read_ahead);
 
 // Values are resolved by the application. No device, queue or deadline defaults
 // are selected here. The render node must identify the processing GPU.
@@ -40,6 +42,7 @@ struct VaVideoReaderConfig {
   GstClockTime cancellation_poll_interval;
   // Per negotiated VA postprocessor pool. Legacy pull pipelines use the driver's allocation policy.
   std::optional<unsigned> maximum_output_surfaces = std::nullopt;
+  gst::ReadAhead read_ahead{};
 };
 
 struct VaVideoFrame {

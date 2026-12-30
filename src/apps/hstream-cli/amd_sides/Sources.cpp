@@ -472,6 +472,7 @@ absl::Status MakeSources(guint count, NvDsSourceConfig* configs, NvDsSrcParentBi
   settings.decoded_format = *ten_bit ? GST_VIDEO_FORMAT_P010_10LE : GST_VIDEO_FORMAT_NV12;
   settings.queued_pairs = amd->reader_queue_frames;
   settings.reader_pool_frames = amd->graph_reader_pool_frames;
+  settings.read_ahead = amd->compressed_queues.input;
   settings.operation_timeout = amd->operation_timeout_ns;
   settings.cancellation_poll = amd->cancellation_poll_ns;
   // Which record the graph has (CalibrationRecord.h), by the application's two words at its sinks, the

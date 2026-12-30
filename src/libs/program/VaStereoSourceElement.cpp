@@ -85,7 +85,8 @@ absl::Status Play(Source& source) {
         settings.queued_pairs,
         settings.operation_timeout,
         settings.cancellation_poll,
-        settings.reader_pool_frames};
+        settings.reader_pool_frames,
+        settings.read_ahead};
     config.chapters[camera] = settings.cameras[camera].chapters;
   }
   GstClockTime start;
