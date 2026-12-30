@@ -398,9 +398,8 @@ int Solve(const std::vector<std::string>& words) {
 
   std::string said = "solved " + request.evidence_name + " with the roster of revision " +
       std::to_string(roster->roster.revision) + ": " + Plural(solved->skaters, "skater", "skaters") + ", " +
-      Plural(solved->shifts, "shift", "shifts") + " of which " +
-      std::to_string(solved->inferred) + " without a read, " + Plural(solved->candidates, "candidate", "candidates") +
-      ": " + list_file.string() + "\n";
+      Plural(solved->shifts, "shift", "shifts") + " of which " + std::to_string(solved->inferred) +
+      " without a read, " + Plural(solved->candidates, "candidate", "candidates") + ": " + list_file.string() + "\n";
   said += SideLine(list, "home", *solved) + SideLine(list, "away", *solved);
   for (const std::string& warning : list.warnings)
     said += "warning: " + warning + "\n";
