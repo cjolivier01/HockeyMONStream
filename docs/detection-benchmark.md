@@ -87,7 +87,10 @@ is claimed the application refuses what the launcher's benchmark refuses, in
 the launcher's words: a rotated stitched output, stitching that is off, and a
 launch that replays a recording's detections or tracks. A detector the AMD
 build does not prepare ends the launch at model preparation. The two programs
-measure different graphs, and their numbers are not comparable.
+measure different graphs, and their numbers are not comparable. Each reads its
+cameras' compressed packets ahead of the decoders (`playback.read_ahead`,
+[GPU throughput](gpu-throughput.md#buffering-recorded-files)); the runner
+names no such key, so a suite has what the launch's settings resolve.
 
 Every detector launch states its inference file, and on NVIDIA its engine too,
 so a detector or a prepared engine saved in the game cannot stand in for the
@@ -111,8 +114,7 @@ benchmark leaves alone.
 
 FP32 and FP16 engines are built by nvinfer on a case's first run for a GPU, and
 BF16 engines by the startup builder; AMD compiles the model once per precision
-into its MIGraphX cache, each of its two programs an entry of its own. That
-happens before the first frame and is outside the
+into its MIGraphX cache. That happens before the first frame and is outside the
 measurement, but it makes the first round slow: several minutes per engine.
 `--timeout` (3600 wall seconds per run) covers it.
 

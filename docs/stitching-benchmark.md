@@ -310,6 +310,25 @@ runs a loop of its own over raw pairs. The two programs' numbers are not
 comparable. A stitching case claims the suite's private copy of the game, as a
 playback does, and releases it when it ends.
 
+The application also takes its stitcher's workspace and the pools around its
+stitcher from the memory profile its configurator resolves for the card
+(`runtime.gpu_memory_profile`), where the launcher's loop has settings of its
+own. A card of at most 8 GiB gets the low profile: one buffer before the
+converter, no extra pool buffers and the compact workspace. The stitcher's
+output buffers are the launcher's count under either profile: where the
+profile lowered them, model preparation writes the launcher's count in its
+place and the case's log says so in one line. A case's log also says the
+profile where it is the low one (`GPU memory profile: low (GPU 0, N MiB)`);
+the suite names no profile, and its report does not say which one a run had.
+`runtime.gpu_memory_profile` in the account's settings names one for every
+case of a suite.
+
+Both programs read each camera's compressed packets ahead of its decoder
+(`playback.read_ahead`,
+[GPU throughput](gpu-throughput.md#buffering-recorded-files)), and the decode
+benchmark reads the same keys, so the source baseline has the read-ahead its
+suite's cases have. The drivers name no such key.
+
 To measure independent hardware decoders across one or more camera playlists,
 use the [decode benchmark](decode-benchmark.md). To measure the detector models
 and precisions on the stitched frames, use the
