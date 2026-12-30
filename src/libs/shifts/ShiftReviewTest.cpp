@@ -246,6 +246,30 @@ void Orders() {
   same(shifts, "away:9/1 home:08/1 home:17/2 home:17/1 away:9/2", "without the shift a person confirmed");
   expect(CandidatesToReview(list, answered).size() == 3, "And without the candidate a person refused");
   expect(ShiftsToReview(Effective(List({})), Video(), kReview).empty(), "A list without players has nothing to review");
+  // In a list that carries play, the candidates with no play in them come after all the others, however sure:
+  // a millisecond of play is play, and a candidate that ends where play begins has none.
+  const auto ordered = [&](const std::vector<Span>& play) {
+    ShiftList with = list;
+    with.play = play;
+    const EffectiveList kept = Effective(with);
+    std::string order;
+    for (const CandidateToReview& row : CandidatesToReview(with, kept))
+      order += (order.empty() ? "" : " ") + row.player->side + ":" + row.player->number + "/c" +
+          std::to_string(row.candidate.number) + (row.in_play ? "" : "-");
+    return order;
+  };
+  same(ordered({{0, 600000}}), "away:9/c1 home:08/c1 home:17/c2 home:17/c1", "all in play: the order of the surest");
+  same(
+      ordered({{300000, 340000}}),
+      "home:17/c1 away:9/c1- home:08/c1- home:17/c2-",
+      "the one in play first, though it is the least sure");
+  same(
+      ordered({{0, 350000}, {429999, 500000}}),
+      "home:08/c1 home:17/c2 home:17/c1 away:9/c1-",
+      "a millisecond of play is play, and play that ends where a candidate begins is none of it");
+  same(ordered({}), "away:9/c1- home:08/c1- home:17/c2- home:17/c1-", "a list whose play is empty has none in play");
+  for (const CandidateToReview& row : CandidatesToReview(list, effective))
+    expect(row.in_play, "A list that carries no play has no candidate out of it");
 }
 
 void Summaries() {

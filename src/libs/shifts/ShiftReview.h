@@ -49,10 +49,13 @@ std::vector<ShiftToReview> ShiftsToReview(
     const ReviewSettings& review);
 
 // The open candidates of a game, the surest first; of two that are as sure, the earlier first, then home
-// before away and the lower number as text.
+// before away and the lower number as text. In a list that carries play, the candidates with no play in them
+// come after all the others: they lie in an intermission or after the last whistle, where a decoder is as
+// sure as anywhere and nobody gains time on the ice. In one game they were the 20 surest of 411.
 struct CandidateToReview {
   const EffectivePlayer* player = nullptr;
   NumberedCandidate candidate;
+  bool in_play = true; // some of it lies in the list's play, or the list carries none
 };
 std::vector<CandidateToReview> CandidatesToReview(const ShiftList& list, const EffectiveList& effective);
 

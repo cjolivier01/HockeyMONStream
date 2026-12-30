@@ -4166,6 +4166,29 @@ def review_files(games, maker):
     result = games.run("video", game, "--player", "home:17", "--only-uncertain", "--dry-run", config=high)
     assert result.returncode == DONE and "home:17: 2 of 3 shifts: 1 not for review\n" in result.stdout, result
 
+    # A candidate with no play in it gives nobody time on the ice: in a list that carries play it is shown after
+    # the others, however sure it is, and its line says so. Here play ends 40 s in, before the surer candidate.
+    idle = games.new()
+    document = dict(REVIEW_DOCUMENT, play=[[0.0, 40.0]], periods=[[0.0, 40.0]])
+    result = games.run("import", idle, "--name", "detected", games.file("idle.json", json.dumps(document)), "--format",
+                       "list", "--clock", "archive", "--archive", ARCHIVE, "--archive-start", "300", "--teams",
+                       "A=home,B=away")
+    assert result.returncode == DONE, result
+    result = games.run("list", idle, "--review", "5")
+    assert (result.returncode, result.stderr) == (DONE, ""), result
+    assert result.stdout.splitlines()[2:] == [
+        "2 of 2 candidates, the surest first, the 1 with no play in them last: what one decoder shows and the vote drops",
+        "  home:17    c1  period 1  00:00:02.000  00:00:04.000  0.20  1 read    shown by paths",
+        "  home:17    c2            00:00:44.000  00:00:06.000  0.38  0 reads   shown by presence, no play in it",
+        times.rstrip("\n")], result.stdout
+    assert games.run("list", idle, "--review", "1").stdout.splitlines()[2:] == [
+        "1 of 2 candidates, the surest first, the 1 with no play in them last: what one decoder shows and the vote drops",
+        "  home:17    c1  period 1  00:00:02.000  00:00:04.000  0.20  1 read    shown by paths",
+        times.rstrip("\n")]
+    assert games.run("list", idle, "--player", "home:17").stdout.splitlines()[3:5] == [
+        "    c1  period 1  00:00:02.000  00:00:04.000  0.20  1 read    shown by paths",
+        "    c2            00:00:44.000  00:00:06.000  0.38  0 reads   shown by presence, no play in it"]
+
 
 def own_team(games, maker):
     """`video --own`: every dressed skater of the side the game's roster calls the owner's."""

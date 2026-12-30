@@ -127,7 +127,11 @@ std::string CandidateWords(const shifts::Candidate& candidate, const shifts::Shi
       Column(shifts::FormatTime(candidate.end_ms - candidate.start_ms), 12) +
       Column(Confidence(candidate.confidence), 4) +
       Column(candidate.reads ? Counted(static_cast<size_t>(*candidate.reads), "read", "reads") : std::string(), 8) +
-      "shown by " + candidate.decoder;
+      "shown by " + candidate.decoder +
+      // In a list that carries play: a candidate in an intermission or after the last whistle.
+      (list.play && shifts::PlayedMilliseconds({{candidate.start_ms, candidate.end_ms}}, *list.play) == 0
+           ? ", no play in it"
+           : "");
 }
 
 // The newest video of a player that stands in the game's video directory and is no review file; null where
@@ -319,9 +323,13 @@ int List(const std::vector<std::string>& words) {
           ShiftWords(*row.shift, list, times, *settings) + "\n";
     }
     if (!candidates.empty()) {
+      size_t idle = 0;
+      for (const shifts::CandidateToReview& row : candidates)
+        idle += !row.in_play;
       text += std::to_string(std::min(review, candidates.size())) + " of " +
-          Counted(candidates.size(), "candidate", "candidates") +
-          ", the surest first: what one decoder shows and the vote drops\n";
+          Counted(candidates.size(), "candidate", "candidates") + ", the surest first" +
+          (idle > 0 ? ", the " + std::to_string(idle) + " with no play in them last" : "") +
+          ": what one decoder shows and the vote drops\n";
       for (size_t i = 0; i < candidates.size() && i < review; ++i) {
         const shifts::CandidateToReview& row = candidates[i];
         text += "  " + Column(PlayerName(*row.player), 7) +

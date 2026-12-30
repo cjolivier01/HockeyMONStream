@@ -1458,9 +1458,11 @@ another shift.
 
 A candidate is named `c3`: its place among the player's candidates in the
 list, which no statement moves. `--confirm c3` is an `on` over it, after which
-it is a shift of his; `--drop c3` is an `off` of scope `span` over it, since a
-candidate is no shift; `--give c3 --to home:71` is both. Either answers it:
-`list` and the next review file show it no more.
+a shift of his holds it: a shift of its own, or, as most candidates begin
+where a shift ends or end where one begins, that shift made longer, which
+then counts as a shift a person spoke for. `--drop c3` is an `off` of scope
+`span` over it, since a candidate is no shift; `--give c3 --to home:71` is
+both. Either answers it: `list` and the next review file show it no more.
 
 ### Times
 
@@ -1557,8 +1559,14 @@ times are positions in game-a-program_4k_output-with-audio-3.mp4
 
 `list --review N` prints the N least sure shifts of the game that are for
 review, and the N surest open candidates; of two that are as sure the earlier
-stands first. `list --player` marks the same shifts and lists the same
-candidates for one player.
+stands first. In a list that carries play, the candidates with no play in
+them come after all the others, and the line above them says how many they
+are (`20 of 411 candidates, the surest first, the 125 with no play in them
+last`): they lie in an intermission or after the last whistle, where a
+decoder is as sure as anywhere and nobody gains time on the ice. In one game
+they were the 20 surest of 411. Such a candidate's line ends with `no play in
+it`. `list --player` marks the same shifts and lists the same candidates for
+one player, in the order of their numbers.
 
 `video --player home:17 --only-uncertain` cuts the same for one player as a
 review file: his shifts for review and his open candidates, a chapter each, in

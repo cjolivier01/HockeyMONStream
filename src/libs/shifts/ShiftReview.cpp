@@ -91,14 +91,18 @@ std::vector<CandidateToReview> CandidatesToReview(const ShiftList& list, const E
   std::vector<CandidateToReview> candidates;
   for (const EffectivePlayer& player : effective.players)
     if (const Player* listed = ListedPlayer(list, player))
-      for (const NumberedCandidate& candidate : OpenCandidates(*listed, player))
-        candidates.push_back({&player, candidate});
+      for (const NumberedCandidate& candidate : OpenCandidates(*listed, player)) {
+        // In a list that carries play, a candidate with none of it gives nobody time on the ice.
+        const Span span{candidate.candidate->start_ms, candidate.candidate->end_ms};
+        candidates.push_back({&player, candidate, !list.play || PlayedMilliseconds({span}, *list.play) > 0});
+      }
+  const auto order = [](const CandidateToReview& row) {
+    return std::tuple{
+        !row.in_play, -row.candidate.candidate->confidence, row.candidate.candidate->start_ms, Place(*row.player)};
+  };
   std::stable_sort(
-      candidates.begin(), candidates.end(), [](const CandidateToReview& left, const CandidateToReview& right) {
-        return std::tuple{
-                   -left.candidate.candidate->confidence, left.candidate.candidate->start_ms, Place(*left.player)} <
-            std::tuple{
-                -right.candidate.candidate->confidence, right.candidate.candidate->start_ms, Place(*right.player)};
+      candidates.begin(), candidates.end(), [&](const CandidateToReview& left, const CandidateToReview& right) {
+        return order(left) < order(right);
       });
   return candidates;
 }
