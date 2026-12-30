@@ -1,14 +1,18 @@
 #include "hstream/src/libs/onnx/OnnxSession.h"
 
+#include <sched.h>
 #include <unistd.h>
+#include <chrono>
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <limits>
+#include <set>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -351,6 +355,86 @@ int main() {
     ok &= expect(
         !(*add_session)->RunFloatInputs({{"right", {1, 2}, right, 2}, {"left", {1, 2}, left, 2}}).ok(),
         "multi-input order and names must match the frozen contract");
+  }
+
+  {
+    // A CPU session computes with the threads its caller names: the calling thread and that many less one
+    // that the runtime starts. Zero keeps the rule of every CPU the thread may use but one.
+    std::string made = (std::filesystem::temp_directory_path() / "hstream-cpu-threads-XXXXXX").string();
+    if (!::mkdtemp(made.data()))
+      return 1;
+    const std::filesystem::path model = std::filesystem::path(made) / "identity.onnx";
+    std::ofstream(model, std::ios::binary).write(reinterpret_cast<const char*>(kIdentityModel), sizeof(kIdentityModel));
+    // Threads are told apart by the kernel's numbers for them, not counted: a thread that has ended and been
+    // joined stays listed until the kernel has taken it away, so a count taken straight after a session has
+    // gone can still hold that session's threads.
+    const auto threads_of_this_process = [] {
+      std::set<std::string> threads;
+      for (const auto& entry : std::filesystem::directory_iterator("/proc/self/task"))
+        threads.insert(entry.path().filename().string());
+      return threads;
+    };
+    const auto started_since = [&](const std::set<std::string>& before) {
+      std::set<std::string> started;
+      for (const std::string& thread : threads_of_this_process()) {
+        if (before.count(thread) == 0)
+          started.insert(thread);
+      }
+      return started;
+    };
+    // Whether every one of them has ended, waited for with a bound for the reason above.
+    const auto ended = [&](const std::set<std::string>& threads) {
+      const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+      for (;;) {
+        const std::set<std::string> now = threads_of_this_process();
+        bool listed = false;
+        for (const std::string& thread : threads)
+          listed = listed || now.count(thread) != 0;
+        if (!listed)
+          return true;
+        if (std::chrono::steady_clock::now() > deadline)
+          return false;
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+      }
+    };
+    const auto create = [&](int cpu_threads) {
+      return hm::onnx::Session::Create(
+          model.string(), {input_contract()}, {output_contract()}, true, ExecutionProvider::kCpu, {}, {}, cpu_threads);
+    };
+    for (const int threads : {1, 2, 5}) {
+      const std::set<std::string> before = threads_of_this_process();
+      auto told = create(threads);
+      const std::set<std::string> started = started_since(before);
+      ok &= expect(told.ok(), "a CPU session with a named thread count must load");
+      ok &= expect(
+          started.size() == static_cast<size_t>(threads) - 1,
+          "a CPU session must compute with the threads its caller names");
+      if (told.ok()) {
+        const float input[] = {3.25f, -7.5f};
+        auto outputs = (*told)->RunFloat("input", {1, 2}, input, 2);
+        auto data = outputs.ok() ? outputs->at(0).float_data() : absl::StatusOr<const float*>(outputs.status());
+        ok &= expect(data.ok() && (*data)[0] == input[0] && (*data)[1] == input[1], "and still infer");
+        told->reset();
+      }
+      ok &= expect(ended(started), "a session's threads must end with it");
+    }
+    cpu_set_t available_cpus;
+    CPU_ZERO(&available_cpus);
+    if (sched_getaffinity(0, sizeof(available_cpus), &available_cpus) == 0) {
+      const size_t available = static_cast<size_t>(CPU_COUNT(&available_cpus));
+      const std::set<std::string> before = threads_of_this_process();
+      auto ruled = create(0);
+      ok &= expect(
+          ruled.ok() && started_since(before).size() == (available > 1 ? available - 1 : 1) - 1,
+          "a CPU session without a named count must keep every CPU of the affinity but one");
+    }
+    const std::set<std::string> before_refused = threads_of_this_process();
+    const auto negative = create(-1);
+    ok &= expect(
+        !negative.ok() && negative.status().code() == absl::StatusCode::kInvalidArgument,
+        "a negative CPU thread count must be refused");
+    ok &= expect(started_since(before_refused).empty(), "a refused session must start no thread");
+    std::filesystem::remove_all(made);
   }
   return ok ? 0 : 1;
 }

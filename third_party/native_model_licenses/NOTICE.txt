@@ -27,5 +27,27 @@ https://github.com/zju3dv/EfficientLoFTR (license source revision
 ffd4a4644064354468eb1f0c7a3e732233cb732f), licensed under the Apache
 License 2.0. See Apache-2.0-LICENSE.txt.
 
+The shift number reader ONNX model
+(shift-number-reader-parseq-d7ecb708ab84f93b.onnx) is converted from the
+PARSeq scene text recognition weights parseq-bb5792a6.pt (SHA-256
+bb5792a68e367476abca029cbf8699abc805f3d3dc7e57aae45c8ec4f7b7cd00), published
+as https://github.com/baudm/parseq/releases/download/v1.0.0/parseq-bb5792a6.pt
+and, under the Apache License 2.0, as https://huggingface.co/baudm/parseq-small
+(revision a1526c3d63740e460153987f9aaf6b86aa199dc1, the same file). The model
+code is from https://github.com/baudm/parseq (license source revision
+83abcc0522829c49a3a0932a95baf5c3c3f95465), licensed under the Apache License
+2.0. See Apache-2.0-LICENSE.txt. Scene Text Recognition Model Hub, Copyright
+2022 Darwin Bautista.
+
+- Conversion: ONNX opset 17 with a dynamic batch, by
+  scripts/export_shift_number_reader.py. The weights are unchanged and nothing
+  was trained. Inference is limited to the first three positions (two
+  characters and the end token) with the original autoregressive decoding and
+  one refinement pass; the full 95-class output is kept.
+- The authors' release notes name the training data: COCO-Text, RCTW17,
+  Uber-Text, ArT, LSVT, MLT19, ReCTS, TextOCR and OpenVINO's text annotations
+  of Open Images V5. docs/shift-number-reader.json records each set's terms as
+  far as they could be read.
+
 The ONNX artifacts have fixed runtime tensor contracts and packaging added by
 the HStream project. No upstream project endorses this distribution.

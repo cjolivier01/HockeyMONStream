@@ -97,6 +97,11 @@ int Import(const std::vector<std::string>& words) {
     throw UsageError{
         "--name names the import: a small letter or a digit, then up to 31 small letters, digits, underscores "
         "and hyphens"};
+  // The game's inventory tells what a file is by its name. A list has to be listed as a shift document.
+  if (const auto conflict = shifts::FindImportNameConflict(*name))
+    throw UsageError{
+        "--name holds `" + conflict->word + "`: the game's inventory lists a file with that in its name as " +
+        conflict->role + " state, not as a shift document. Give the import another name"};
   shifts::ImportRequest request;
   request.format = arguments.Value("--format").value_or("");
   if (request.format != "table" && request.format != "times" && request.format != "list")

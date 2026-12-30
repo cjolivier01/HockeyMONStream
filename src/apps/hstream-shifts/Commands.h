@@ -23,7 +23,9 @@ enum ExitStatus {
   kUsage = 64, // a command line the tool does not take
   kRefused = 65, // an input refused by name
   kMissing = 69, // something the command needs is not there
-  kTryLater = 75, // an operation owns the game, its admission stayed busy, or --no-wait met a held lock
+  // An operation owns the game, its admission stayed busy, or --no-wait met a held lock; and for a cut, its
+  // source changed after its index was read.
+  kTryLater = 75,
   kConfiguration = 78, // a baseline key is missing or malformed
   kStopped = 130, // a signal, a line `q` or `quit`, the end of input under --follow-stdin
 };

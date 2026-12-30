@@ -2,6 +2,7 @@
 
 #include <optional>
 
+#include "hstream/src/libs/common/CompressedQueues.h"
 #include "hstream/src/libs/common/PacedPlayback.h"
 #include "hstream/src/libs/gpu/vaapi/VaOutputPool.h"
 #include "hstream/src/libs/media/Mp4AudioReader.h"
@@ -42,6 +43,7 @@ struct VaProgramSinkConfig {
   std::optional<VaProgramAudioConfig> audio;
   // Preview-only overlay reference; archive marks remain in encoded pixels.
   std::optional<std::pair<unsigned, unsigned>> overlay_reference;
+  gst::ArchiveQueue archive_queue{};
 };
 
 // Bounded GPU output owner. Acquire returns an exclusively owned linear VA

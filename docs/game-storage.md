@@ -416,6 +416,15 @@ what stands under `work/` as `temporary`, by the rules it has for every path;
 after it has written, with the producer `shifts`, and outside the shift lock,
 because a refresh scans all of the game's private state.
 
+Those rules go by parts of a name, so a document's own name counts: a list
+imported under a name that holds `journal`, `recovery` or `hstream-finalize-`
+would be listed as `recovery`. `import` refuses such a name before it reads
+anything. It keeps no words of its own: `game_storage::InventoryRole` says
+what a refresh will list a path as, and `shifts::FindImportNameConflict` asks
+it about the name and about its parts, to say which part it was.
+`game_storage_test` holds the first to what a refresh writes, and
+`shift_storage_test` the second.
+
 A game's first shift document can be the first file of its private state. Such
 a game has `_hockeymon` with the inventory and `shifts/` and no `config.yaml`,
 and the desktop shows it as it shows a game without settings; `hstream_ui_test`

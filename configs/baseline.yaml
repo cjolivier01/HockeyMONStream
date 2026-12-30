@@ -242,6 +242,16 @@ playback:
   start_seconds: 0
   # Pace interactive preview; archive-only jobs remain unpaced.
   realtime: false
+  # Recorded files only. Hold compressed packets in host RAM before decoding.
+  # Per stream, in media time. Set max_time_ms to 0 for the original reader.
+  read_ahead:
+    max_time_ms: 6000
+    max_bytes: 100663296  # 96 MiB
+    max_buffers: 512
+  # Per archive, after muxing sound and video. Set max_bytes to 0 to write directly.
+  archive_queue:
+    max_bytes: 16777216  # 16 MiB
+    max_buffers: 1024
 telemetry:
   # Program capture disables seeking for the run.
   enabled: true
@@ -1556,7 +1566,7 @@ shifts:
     # The video runs from this long before a clip's start: a detected puck
     # drop is within 1.3 to 1.6 s nine times in ten, and a change on the fly
     # is known to about three seconds. The cut itself then begins on the IDR
-    # picture before that, up to 4.3 s earlier in an NVIDIA run's archive.
+    # picture before that, up to 256 frames earlier in an NVIDIA run's archive.
     lead_in_seconds: 3
     # And to this long after its end: a detected whistle is within 3.7 to
     # 5.2 s nine times in ten, and late after goals.

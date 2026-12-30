@@ -1,6 +1,7 @@
 // hstream-shifts: cuts archives, keeps the lists of a game's shifts and its roster, cuts a video a player from
 // a list, takes a person's corrections and, with later commands, finds shifts.
 // docs/shift-videos.md describes what a person does with it.
+#include <fcntl.h>
 #include <poll.h>
 #include <unistd.h>
 
@@ -65,6 +66,20 @@ bool input_stopped = false;
 
 void Stop(int signal) {
   stop_signal = signal;
+}
+
+// A file gets the lowest number that is free when it is opened. Were a command to run with a
+// standard descriptor closed, a file of the command would get that number, and what the tool says
+// there would be written into a file that is open for writing: with more than one of the three
+// closed, into a cut's own output. So each of the three that is closed is opened on /dev/null before
+// a command runs: what the tool says there is dropped, and such an input has ended. False where
+// /dev/null cannot be opened.
+bool OpenStandardDescriptors() {
+  for (int descriptor = STDIN_FILENO; descriptor <= STDERR_FILENO; ++descriptor)
+    // The descriptors below this one are open by now, so the lowest free number is its own.
+    if (::fcntl(descriptor, F_GETFD) < 0 && ::open("/dev/null", O_RDWR) != descriptor)
+      return false;
+  return true;
 }
 
 // Reads what standard input holds now. A stop is a whole line `q` or `quit`, as either system ends its
@@ -306,6 +321,10 @@ int main(int argc, char** argv) {
   sigaction(SIGTERM, &action, nullptr);
   // Whoever reads this command's output may go away; the command's result is its file and its status.
   std::signal(SIGPIPE, SIG_IGN);
+  if (!OpenStandardDescriptors()) {
+    complain("a standard descriptor is closed and /dev/null cannot be opened in its place");
+    return kFailed;
+  }
   try {
     return command->run(arguments);
   } catch (const UsageError& error) {
