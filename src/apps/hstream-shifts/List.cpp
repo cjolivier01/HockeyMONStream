@@ -179,7 +179,6 @@ int PrintTimes(
   request.archive = arguments.Value("--archive").value_or("");
   request.routes = settings.video.routes;
   request.correct = settings.correct;
-  request.review = settings.review;
   const auto source = shifts::OpenVideoSource(request);
   if (!source.ok())
     return Fail(source.status());

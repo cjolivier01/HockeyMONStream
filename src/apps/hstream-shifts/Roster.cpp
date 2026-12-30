@@ -151,7 +151,8 @@ int Roster(const std::vector<std::string>& words) {
     if (!loaded.ok())
       return Fail(loaded.status());
     shifts::json::Node tree = shifts::RosterTreeToEdit(*loaded);
-    const std::string before = loaded->sha256.empty() ? std::string() : shifts::json::Print(tree);
+    // A new roster always changes: it gains its sides at least.
+    const std::string before = shifts::json::Print(tree);
     if (own)
       shifts::SetRosterOwn(&tree, *own);
     if (copy_from) {
@@ -168,7 +169,7 @@ int Roster(const std::vector<std::string>& words) {
     // A roster that only says its own side so far has its two sides to come.
     if (!tree.Member("teams"))
       tree.Set("teams", shifts::json::Node::Object());
-    if (!before.empty() && shifts::json::Print(tree) == before) {
+    if (shifts::json::Print(tree) == before) {
       std::cout << "the roster says that already: nothing is written\n" +
               (arguments.Flag("--show") ? Shown(loaded->roster) : "")
                 << std::flush;

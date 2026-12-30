@@ -69,6 +69,7 @@ class VideoStates {
 
  private:
   std::filesystem::path game_;
+  std::string game_id_; // empty where the directory's name gives none
   std::string list_;
   ShiftSettings settings_;
   // By the archive's name; no value for one that did not open.

@@ -82,20 +82,31 @@ absl::StatusOr<ShownList> OpenShownList(
 }
 
 VideoStates::VideoStates(std::filesystem::path game, std::string list, const ShiftSettings& settings)
-    : game_(std::move(game)), list_(std::move(list)), settings_(settings) {}
+    : game_(std::move(game)), list_(std::move(list)), settings_(settings) {
+  // The game's id is its directory's name, as for `video` without --game-id.
+  try {
+    game_id_ = GameIdOf(game_, std::nullopt);
+  } catch (const UsageError&) {
+    game_id_.clear();
+  }
+}
 
 std::optional<bool> VideoStates::Current(const shifts::PublishedVideo& video, const shifts::EffectiveList& effective) {
   const std::string& archive = video.sidecar.archive_name;
   auto found = sources_.find(archive);
   if (found == sources_.end()) {
+    // As `video` asks for it, with the archive named: the kinds of archive are not chosen among, and the list
+    // is read with the caller's corrections below, not with the source's own.
     shifts::VideoSourceRequest request;
     request.game = game_;
+    request.game_id = game_id_;
     request.list = list_;
     request.archive = archive;
-    request.routes = settings_.video.routes;
-    request.correct = settings_.correct;
     request.review = settings_.review;
-    auto source = shifts::OpenVideoSource(request);
+    auto source = game_id_.empty()
+        ? absl::StatusOr<shifts::VideoSource>(absl::InvalidArgumentError(
+              "the game's id cannot be read from its directory, and the archives are named by it"))
+        : shifts::OpenVideoSource(request);
     if (!source.ok())
       unchecked_.push_back(
           "whether the videos cut from " + archive +

@@ -614,7 +614,8 @@ A player's line says, each part only where it has something to say:
   `--no-trim` or without. So a correction that changes no picture of a video
   leaves it current: a stay that grows where no play is, or past the
   archive's end. Where that archive cannot be opened the line says `video not
-  checked`, and the reason is said once on the standard error.
+  checked`, and the reason is said once on the standard error. The game's id
+  is its directory's name for this, as for `video` without `--game-id`.
 
 The line `corrections:` says how many statements of the game's corrections
 apply to this list, and how many of them say what the list says already, as a

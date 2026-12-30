@@ -253,11 +253,11 @@ ClipPlan PlanClips(
     }
     plan.clips.push_back(std::move(clip));
   }
-  // With candidates among them the clips stand by where each begins, a shift before a candidate.
-  if (plan.candidates > 0)
-    std::stable_sort(plan.clips.begin(), plan.clips.end(), [](const Clip& left, const Clip& right) {
-      return left.start_ms < right.start_ms;
-    });
+  // The clips stand by where each begins, a shift before a candidate that begins with it. Shifts alone stand
+  // so already.
+  std::stable_sort(plan.clips.begin(), plan.clips.end(), [](const Clip& left, const Clip& right) {
+    return left.start_ms < right.start_ms;
+  });
   return plan;
 }
 

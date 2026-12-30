@@ -278,12 +278,10 @@ int Correct(const std::vector<std::string>& words) {
       const auto plan = shifts::PlanCorrection(request, context);
       if (!plan.ok())
         return Fail(plan.status());
-      const int64_t action = shifts::AppendAction(&tree, loaded, plan->statements, shown->list.clock);
-      for (shifts::Statement statement : plan->statements) {
-        statement.action = action;
-        edited.statements.push_back(std::move(statement));
-      }
-      edited.redo.clear();
+      shifts::AppendAction(&tree, loaded, plan->statements, shown->list.clock);
+      // The list as it reads with them: what a statement does depends on neither its action's number nor on
+      // what can be brought back.
+      edited.statements.insert(edited.statements.end(), plan->statements.begin(), plan->statements.end());
       said = plan->said + "\n";
       players = plan->players;
     }

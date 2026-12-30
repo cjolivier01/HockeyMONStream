@@ -919,14 +919,12 @@ bool IsCurrentCut(const VideoSource& source, const VideoSidecar& sidecar, const 
     if ((inclusion == Inclusion::kUncertain) != review)
       continue;
     // As the settings cut it, and as `--no-trim` does where they trim.
-    for (const bool trim : {settings.trim_to_play, false}) {
+    for (const bool trim : settings.trim_to_play ? std::vector<bool>{true, false} : std::vector<bool>{false}) {
       VideoSettings cut = settings;
       cut.trim_to_play = trim;
       const auto plan = PlanPlayerVideo(source, {sidecar.side, sidecar.number}, cut, inclusion);
       if (plan.ok() && plan->sha256 == sidecar.plan_sha256)
         return true;
-      if (!settings.trim_to_play)
-        break;
     }
   }
   return false;
