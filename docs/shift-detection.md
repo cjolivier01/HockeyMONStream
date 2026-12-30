@@ -545,12 +545,14 @@ half second by which a stay is moved past a faceoff and a whistle, and the 0.100
 the tracks.
 
 **Set by hand or by a sweep: `shifts.solver` of `configs/baseline.yaml`.** The keys are named as the
-measured program named its parameters, a block a part: `shifts.solver.front` and `shifts.solver.paths`
-today. `ResolveSolverFrontSettings` and `ResolveSolverPathsSettings` read them, and
+measured program named its parameters, a block a part: `shifts.solver.front`, `shifts.solver.paths` and
+`shifts.solver.presence` today. `ResolveSolverFrontSettings`, `ResolveSolverPathsSettings` and
+`ResolveSolverPresenceSettings` read them, and
 `ResolveSolverModelId` reads `shifts.solver.model`. Nothing has a value of its own in the code: a key that
 is missing is refused by its name, and so is one that is not what it has to be, with what it has to be. A
 number is written in digits, with a point where it has a fraction, and in no other way: no sign, no
-exponent, no zero before another digit. The baseline says in a line or two what each key is.
+exponent, no zero before another digit. Where a key's numbers may carry a minus sign, its decoder's section
+below says so. The baseline says in a line or two what each key is.
 
 | block | keys | what they are |
 | --- | --- | --- |
