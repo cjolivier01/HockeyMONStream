@@ -27,6 +27,7 @@
 #include "hstream/src/apps/apps-common/NativePreviewResolution.h"
 #include "hstream/src/apps/hstream-cli/benchmark/DecodeBenchmark.h"
 #include "hstream/src/libs/common/BaselineConfig.h"
+#include "hstream/src/libs/common/CompressedQueues.h"
 #include "hstream/src/libs/common/GameOperationOwner.h"
 #include "hstream/src/libs/common/OutputLabel.h"
 #include "hstream/src/libs/common/PacedPlayback.h"
@@ -1699,6 +1700,12 @@ absl::Status PipelineApplication::configureInstances(
         app_ctx->return_value = -1;
         return absl::InternalError("Failed to parse config file");
       }
+      hm::gst::CompressedQueues queues;
+      HM_ASSIGN_OR_RETURN(queues, hm::gst::ReadCompressedQueues(config));
+      for (guint i = 0; i < app_ctx->config.num_source_sub_bins; ++i)
+        app_ctx->config.multi_source_config[i].read_ahead = queues.input;
+      for (guint i = 0; i < app_ctx->config.num_sink_sub_bins; ++i)
+        app_ctx->config.sink_bin_sub_bin_config[i].encoder_config.archive_queue = queues.output;
     } else if (g_str_has_suffix(app_ctx->app_config_file().c_str(), ".txt")) {
       if (!parse_config_file(&app_ctx->config, app_ctx->app_config_file().c_str())) {
         NVGSTDS_ERR_MSG_V("Failed to parse config file '%s'", app_ctx->app_config_file().c_str());

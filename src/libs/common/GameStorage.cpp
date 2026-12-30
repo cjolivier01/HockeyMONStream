@@ -437,6 +437,10 @@ absl::Status EnsureStateDirectory(const std::filesystem::path& game) {
   return CheckDirectory(state.fd);
 }
 
+std::string InventoryRole(const std::filesystem::path& relative) {
+  return Role(relative.generic_string());
+}
+
 absl::Status RefreshManifest(const std::filesystem::path& game, const std::string& producer) {
   return Update(game, producer, nullptr);
 }

@@ -45,6 +45,7 @@ struct VaStereoSourceSettings {
   // about to be stopped), so that such a time is no part of `operation_timeout`. A source that is given
   // none measures on the steady clock. Asked on the source's thread.
   std::function<GstClockTime()> wait_clock;
+  gst::ReadAhead read_ahead{};
 };
 
 // The first pair a source delivers: its time in the synchronized recording, and each camera's video as the

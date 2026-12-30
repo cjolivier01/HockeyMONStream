@@ -1743,9 +1743,8 @@ chosen, a scoreboard in use
 (the board's own camera, a reading layout, saved corners at which the board
 is drawn), a size that the launcher's layers and the resolved settings give
 two ways, a setting of the calibration named on the line (as for the
-stitched playback, above), and three things the launcher's shared graph
-plays and the one application has not been shown to play yet (a camera
-framed by the rink map, a detector that passes frames by, a turned
+stitched playback, above), and one thing the launcher's shared graph
+plays and the one application has not been shown to play yet (a turned
 stitched output). A game that the configurator's own
 check finds stale ends as in a stitched playback, with no detector
 prepared.
@@ -1775,8 +1774,12 @@ What differs from the launcher's Program into `FAKE`, and is kept:
   directory. It also refuses a `MIOPEN_CUSTOM_CACHE_DIR` that holds a `~`:
   MIOpen reads each `~` of the name as the home, so the directory it keeps
   its kernels in is not the one that was looked at.
-- A detector that passes frames by is refused: the section's interval at the
-  start-up, the inference file's own at model preparation.
+- A detector's interval is its section's, `pipeline.primary-gie.interval`,
+  bounded as the launcher's admission bounds it
+  ([below](#the-rink-map-rink-framing-an-interval-and-the-launchers-bitrate-in-the-one-application)).
+  An interval that only the inference file names is refused at model
+  preparation; the bundled structural file's section names an interval, so
+  no launch has one.
 - The application's configurator writes the play tracker's generated
   configuration into the game, as on NVIDIA
   (`_hockeymon/hstream-runtime/play_tracker_config-<digest>.yaml`). The
@@ -1949,7 +1952,11 @@ opens; beside a preview, a recording's replay and a camera planned over it,
 a managed run (for the telemetry alone or into archives) and a recording the
 launch makes itself, each of which the launcher plays and
 [unit 31e](gpu-backend-one-application-plan.md#unit-31e-managed-runs-and-recordings-under-a-preview)
-opens; an `HSTREAM_AMD_PREVIEW_OFFSCREEN` that is neither 0 nor 1, a GL
+opens, as it opens a camera framed by the rink map, a detector that passes
+frames by, the rink map on an archive and an archive at the launcher's
+bitrate key beside a preview
+([below](#the-rink-map-rink-framing-an-interval-and-the-launchers-bitrate-in-the-one-application));
+an `HSTREAM_AMD_PREVIEW_OFFSCREEN` that is neither 0 nor 1, a GL
 platform that is not EGL and, for a window the launch names, a window system
 that is not X11, each in the launcher's words. Refused as a launch: `--show`,
 `--show-scaled`, `--source-render-window-ids`, `--web-preview-run-id` and
@@ -2120,6 +2127,89 @@ telemetry test with `hstream-cli-one`. All three are manual and need a saved
 game as the lifecycle tests do. Each case holds a program to its own answer
 where the two differ (`ANSWERS` in `AmdRestCases.py` and in
 `AmdManagedTelemetryTest.py`).
+
+#### The rink map, rink framing, an interval and the launcher's bitrate in the one application
+
+From [unit 31b](gpu-backend-one-application-plan.md#unit-31b-the-rink-map-rink-framing-the-detectors-interval)
+`hstream-cli-one` draws the game's reviewed rink map on its archives, frames
+its camera by that map, runs a detector that passes frames by, and opens its
+Program archive and its 4K copy with the bitrate the launcher's own key
+names.
+
+```sh
+hstream-cli-one -g GAME --enable-sources=URI-MULTIPLE \
+  --enable-sinks=ENCODE_FILE,ENCODE_PROGRAM_MOBILE_FILE,ENCODE_STITCHED_FILE \
+  --start-time=60 -t=60 --options=output.rink-map.enable=true
+hstream-cli-one -g GAME --enable-sources=URI-MULTIPLE --enable-sinks=ENCODE_FILE \
+  --start-time=60 -t=60 \
+  --options=pipeline.ds-playtracker.private-properties.rink-camera-enable=1
+hstream-cli-one -g GAME --enable-sources=URI-MULTIPLE --enable-sinks=ENCODE_FILE \
+  --start-time=60 -t=60 --options=pipeline.primary-gie.interval=1
+hstream-cli-one -g GAME --enable-sources=URI-MULTIPLE \
+  --enable-sinks=ENCODE_FILE,ENCODE_PROGRAM_4K_FILE \
+  --start-time=60 -t=60 --options=runtime.amd.output.bitrate_kbps=20000
+```
+
+With `output.rink-map` on, the game's map is loaded once when the sinks of
+an instance that writes an archive are made, and each archive's output draws
+it on its own picture, as the launcher's outputs do: no AMD archive has an
+encoder in the graph for the NVIDIA application's `hmrinkmap` element to
+stand before. The tracked players come onto the Program archives' maps with
+the second frame, and the stitched archive, which leaves the graph before
+tracking, has the outline alone. A map that cannot be loaded is said in one
+line (`HSTREAM_OUTPUT_RINK_MAP status=unavailable message=REASON`) and the
+archives are written without it. An instance that writes no archive loads no
+map and says nothing.
+
+Rink framing is the shared play tracker's, given the game's directory by the
+application's configurator, as on NVIDIA: the play tracker says
+`HSTREAM_RINK_CAMERA status=prepared` and then `status=ready`, and a
+recording holds the frame it framed with as `program` and the native
+policy's as `program-native`. A detector's interval is the section's
+number: the detector reads a pair and passes that many by, and the tracker
+carries its tracks over them.
+
+What the start-up refuses of such a line, before the game is claimed: what
+the launcher's resolver refuses of the play tracker's rink-framing settings
+(framing with no adjustment, a name of the group that is no setting, a
+setting outside `private-properties`), in its words; a framed launch of a
+game that has no saved rink map, in the sentence the launcher ends such a
+launch with; an interval the launcher's admission refuses (below nought, of
+the tracker's lost-frame budget or more, beside two-tile inference), in the
+admission's words; and what the launcher's resolver of its archives refuses
+of a line that names the bitrate key, an H.264 Program archive among it, in
+its words. A map that is there and cannot be used ends a framed launch once
+the game is claimed, in the same sentence, as in the launcher and on NVIDIA.
+
+The bitrate key decides an archive's bitrate where a layer above the
+baseline names it and no bitrate of the archive's own sink outranks it, by
+the launcher's own rule, which the start-up asks the launcher's resolver
+for. A number the device's encoder does not take is refused when the sinks
+are made, in the launcher's sentence. An archive whose bitrate the key does
+not decide keeps the application's own rule: its sink's bitrate, or the
+cameras' bits a pixel, held at the encoder's highest.
+
+On a line with the render sink each of the four is refused by its name,
+before the game is claimed, until
+[unit 31e](gpu-backend-one-application-plan.md#unit-31e-managed-runs-and-recordings-under-a-preview):
+`a preview beside a camera framed by the rink map`, `a preview beside a
+detector that passes frames by`, `a preview beside the rink map on an
+archive` and `a preview beside an archive at the launcher's bitrate key`,
+each with its key and `with the render sink` in parentheses. A preview that
+has no archive to draw the map on, alone or beside the sink that discards,
+is opened with `output.rink-map` on, and so is a line whose key decides no
+archive's bitrate.
+
+The cases for these are seven more of `AmdRestCases.py`, played where a
+start gives it `--settings` and names none (`rink_map`,
+`rink_map_unavailable`, `rink_map_managed`, `rink_framing`,
+`rink_framing_unmapped`, `detector_interval`, `bitrate_key`); they need a
+game with a reviewed rink map. `amd_rest_settings_one_test` plays them on a
+Radeon against `hstream-cli-one` with the launcher beside it, and
+`amd_rest_settings_lifecycle_test` against the launcher on its shared graph
+(both manual). Under one compiled detector and one bitrate the two programs'
+archives with the map, of a framed run and with an interval are equal by
+`amd_sides/ArchivePairs.py`, and their recordings are the same to the bit.
 
 ## Hardware evidence
 
@@ -4502,7 +4592,8 @@ The AMD encoder (`vah265enc`) makes every key picture one: set as a run sets
 it (`b-frames=0`, `key-int-max` from `runtime.amd.output.keyframe_interval`,
 60 frames in the baseline) on a Radeon 780M it wrote an IDR picture every 60
 frames and a parameter set that holds no picture back. So a range cut from
-such an archive begins up to a second before the wanted start. An NVIDIA
+such an archive begins up to 60 frames before the wanted start, which is a
+second at 59.94 frames a second and two at 29.97. At 59.94 an NVIDIA
 run's HEVC archive has an IDR picture every 256 frames and other key pictures
 between them, so a range of it begins up to 4.3 s early. The encoder was
 measured by itself: no archive of an AMD run was at hand.

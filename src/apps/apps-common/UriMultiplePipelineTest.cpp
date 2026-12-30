@@ -367,7 +367,8 @@ bool make_synthetic_mp4(
     double audio_tail = 0,
     const char* size = "256x144",
     int fps = 15,
-    bool b_frames = false) {
+    bool b_frames = false,
+    bool signed_offsets = true) {
   std::stringstream cmd;
   cmd << "ffmpeg -hide_banner -loglevel error -y " << "-f lavfi -i " << "'testsrc2=size=" << size << ":rate=" << fps;
   if (audio_tail > 0)
@@ -393,7 +394,8 @@ bool make_synthetic_mp4(
   // Signed composition offsets keep short B-frame clips' presentation duration
   // equal to their frame count / rate. Otherwise qtdemux can advertise 14/29
   // fps for these 15/30 fps fixtures before decoding even begins.
-  cmd << "-movflags +faststart" << (b_frames ? "+negative_cts_offsets" : "") << " " << shell_quote(path);
+  cmd << "-movflags +faststart" << (b_frames && signed_offsets ? "+negative_cts_offsets" : "") << " "
+      << shell_quote(path);
   return run_shell(cmd.str());
 }
 
@@ -533,6 +535,7 @@ void configure_uri_multiple_source(
     cfg.uri_list = g_strdup(uri_list.c_str());
   }
   cfg.uri = g_strdup(uris.front().c_str());
+  cfg.read_ahead = {6 * GST_SECOND, 8 * 1024 * 1024, 512};
 }
 
 int expect_encoded_file(
@@ -1505,6 +1508,72 @@ int run_decode_compose_encode(
   return 0;
 }
 
+// With a hard multiqueue time limit, AAC can fill the queue while the
+// decoder still needs more packets for the first picture or a flushing seek.
+bool short_read_ahead_seek(const fs::path& chapter, bool with_audio) {
+  // Ordinary composition offsets exercise files whose frame rate is first
+  // reported by h264parse. Without audio the packet count has no sibling
+  // that could need additional room.
+  if (!make_synthetic_mp4(chapter, 8, 0, with_audio ? 440 : 0, false, 0, "640x360", 30, true, with_audio))
+    return false;
+  NvDsSourceConfig config{};
+  configure_uri_multiple_source(config, {to_file_uri(chapter)}, 0, false);
+  config.read_ahead.time = 100 * GST_MSECOND;
+  NvDsSrcBin bin{};
+  bin.config = &config;
+  auto* source = make_uri_decode_element(&bin);
+  auto* pipeline = gst_pipeline_new(nullptr);
+  auto* video = gst_element_factory_make("fakesink", "video");
+  gst_bin_add_many(GST_BIN(pipeline), source, video, nullptr);
+  if (with_audio)
+    gst_bin_add(GST_BIN(pipeline), gst_element_factory_make("fakesink", "audio"));
+  g_object_set(source, "uri", config.uri, nullptr);
+  auto link = +[](GstElement*, GstPad* pad, gpointer data) {
+    auto* caps = gst_pad_get_current_caps(pad);
+    const auto* type = gst_structure_get_name(gst_caps_get_structure(caps, 0));
+    auto* sink = gst_bin_get_by_name(GST_BIN(data), g_str_has_prefix(type, "audio/") ? "audio" : "video");
+    auto* input = gst_element_get_static_pad(sink, "sink");
+    gst_pad_link(pad, input);
+    gst_object_unref(input);
+    gst_object_unref(sink);
+    gst_caps_unref(caps);
+  };
+  g_signal_connect(source, "pad-added", G_CALLBACK(link), pipeline);
+  const auto ready = [&] {
+    return gst_element_get_state(pipeline, nullptr, nullptr, 5 * GST_SECOND) == GST_STATE_CHANGE_SUCCESS;
+  };
+  const auto check_video_depth = [&] {
+    auto* queues = gst_bin_iterate_all_by_element_factory_name(GST_BIN(source), "multiqueue");
+    GValue item = G_VALUE_INIT;
+    guint depth = G_MAXUINT, target = 0;
+    if (gst_iterator_next(queues, &item) == GST_ITERATOR_OK) {
+      auto* queue = GST_ELEMENT(g_value_get_object(&item));
+      auto* pad = gst_element_get_static_pad(queue, "sink_0");
+      g_object_get(queue, "max-size-buffers", &target, nullptr);
+      if (pad) {
+        g_object_get(pad, "current-level-buffers", &depth, nullptr);
+        gst_object_unref(pad);
+      }
+      g_value_unset(&item);
+    }
+    gst_iterator_free(queues);
+    if (target == 3 && depth <= target)
+      return true;
+    std::cerr << "Short read-ahead held " << depth << " packets with target " << target << ", expected 3\n";
+    return false;
+  };
+  const bool ok =
+      gst_element_set_state(pipeline, GST_STATE_PAUSED) != GST_STATE_CHANGE_FAILURE && ready() &&
+      (with_audio || check_video_depth()) &&
+      gst_element_seek_simple(
+          pipeline, GST_FORMAT_TIME, GstSeekFlags(GST_SEEK_FLAG_FLUSH | GST_SEEK_FLAG_ACCURATE), 5 * GST_SECOND) &&
+      ready();
+  gst_element_set_state(pipeline, GST_STATE_NULL);
+  gst_object_unref(pipeline);
+  g_free(config.uri);
+  return ok;
+}
+
 int run_single_uri_multiple_source(const std::string& uri) {
   NvDsSourceConfig config{};
   configure_uri_multiple_source(config, {uri}, /*source_id=*/0, /*include_uri_list=*/false);
@@ -1554,9 +1623,30 @@ int run_single_uri_multiple_source(const std::string& uri) {
   GstPad* source_pad = gst_element_get_static_pad(src_parent.sub_bins[0].bin, "src");
   gst_pad_add_probe(source_pad, GST_PAD_PROBE_TYPE_BUFFER, count_buffers_probe, &counter, nullptr);
   gst_object_unref(source_pad);
+  // Observe the decoder after the production child-added handler has configured it.
+  hm::gst::ReadAhead observed{};
+  auto inspect = +[](GstChildProxy*, GObject* child, gchar* name, gpointer data) {
+    if (g_str_has_prefix(name, "decodebin")) {
+      auto* limits = static_cast<hm::gst::ReadAhead*>(data);
+      g_object_get(
+          child,
+          "max-size-time",
+          &limits->time,
+          "max-size-bytes",
+          &limits->bytes,
+          "max-size-buffers",
+          &limits->buffers,
+          nullptr);
+    }
+  };
+  g_signal_connect_after(src_parent.sub_bins[0].src_elem, "child-added", G_CALLBACK(inspect), &observed);
   const int rc = run_pipeline(pipeline, 15, &src_parent);
   if (rc != 0) {
     return rc;
+  }
+  if (observed.time != 0 || observed.bytes != config.read_ahead.bytes || observed.buffers != 1) {
+    std::cerr << "File decoder did not apply compressed read-ahead limits\n";
+    return 5;
   }
   if (counter.buffers != 15) {
     std::cerr << "Single URI-MULTIPLE source emitted " << counter.buffers << " frames instead of 15\n";
@@ -2386,6 +2476,13 @@ int main(int argc, char** argv) {
       !make_synthetic_mp4(shifted_b1, 1.2, 210, 784) || !make_synthetic_mp4(shifted_b2, 1.0, 240, 831) ||
       !make_synthetic_audio(audio, 3) || !make_synthetic_mp4(seek_chapter, 6, 45, 440)) {
     std::cerr << "Failed to generate synthetic mp4 chapters with ffmpeg\n";
+    fs::remove_all(tmpdir);
+    return 2;
+  }
+
+  if (!short_read_ahead_seek(tmpdir / "short_read_ahead.mp4", true) ||
+      !short_read_ahead_seek(tmpdir / "late_frame_rate.mp4", false)) {
+    std::cerr << "Short compressed read-ahead stalled A/V preroll or seek\n";
     fs::remove_all(tmpdir);
     return 2;
   }

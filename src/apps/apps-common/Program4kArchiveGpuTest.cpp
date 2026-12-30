@@ -350,6 +350,7 @@ int main(int argc, char** argv) {
       configs[i].encoder_config.container = NV_DS_CONTAINER_MKV;
       configs[i].encoder_config.bitrate = i == 2 ? 24000000 : 45000000;
       configs[i].encoder_config.output_file_path = paths[i];
+      configs[i].encoder_config.archive_queue = {1024 * 1024, 16};
       if (i == 2) {
         configs[i].encoder_config.max_output_width = mobile_max_width;
         configs[i].encoder_config.max_output_height = mobile_max_height;

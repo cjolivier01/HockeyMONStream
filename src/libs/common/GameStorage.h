@@ -25,6 +25,12 @@ absl::StatusOr<std::filesystem::path> ConfineWorkDirectory(
     const std::filesystem::path& game,
     const std::filesystem::path& requested);
 
+// The role a refresh gives a game-relative path of private state that nobody
+// registered, such as `_hockeymon/shifts/imported-a.json`: what the names along
+// the path say and nothing of what is on disk. For a caller that is about to
+// make a name there and has to know what the inventory will take it for.
+std::string InventoryRole(const std::filesystem::path& relative);
+
 // Inventory is descriptive, not deletion authority. Existing transaction
 // journals and publication receipts remain authoritative. Refresh at operation
 // boundaries, never on the playback/frame path. Symlink targets are not visited.

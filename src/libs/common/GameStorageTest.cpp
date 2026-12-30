@@ -152,6 +152,22 @@ void Run(const fs::path& root) {
   Check(
       Find(inventory, "_hockeymon/shifts/shifts-3.json")["producer"].as<std::string>() == "shifts",
       "a new row has the producer that refreshed the inventory");
+  // Whoever is about to make a name in private state can ask what a refresh will list it as: InventoryRole
+  // answers for a path what the scan wrote for it, in every row here that nobody registered.
+  size_t foretold = 0;
+  for (const auto& entry : inventory["files"]) {
+    const auto listed = entry["role"].as<std::string>();
+    if (listed == "input-reference" || listed == "published")
+      continue;
+    Check(InventoryRole(entry["path"].as<std::string>()) == listed, "a refresh lists a path as InventoryRole says");
+    ++foretold;
+  }
+  Check(foretold >= 12, "the roles of the game's own rows were compared");
+  Check(
+      InventoryRole("_hockeymon/shifts/imported-a.json") == "saved-state" &&
+          InventoryRole("_hockeymon/shifts/imported-journal.json") == "recovery" &&
+          InventoryRole("_hockeymon/shifts/work/imported-a.json.tmp") == "temporary",
+      "a name that is not there yet is answered for as one that is");
   std::ofstream(game / "published.mp4") << "output";
   Check(RegisterPublished(game, game / "published.mp4", "publication", "run-1").ok(), "register output");
   Check(RefreshManifest(game, "stitching").ok(), "preserve publication registration");
