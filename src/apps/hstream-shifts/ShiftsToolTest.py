@@ -3,7 +3,8 @@
 
 `cut` end to end, each exit status the command can give with the line it says, what stops it (a line `q` or
 `quit`, the end of its standard input under --follow-stdin, SIGINT, SIGTERM) and what it leaves behind: one
-file when it ends well, nothing otherwise. No encoder and no decoder is needed: whether a cut holds its
+file when it ends well, nothing when it is stopped or fails before that file has its name, and the file
+when its commit fails after. No encoder and no decoder is needed: whether a cut holds its
 source's pictures is //src/libs/media:mp4_splice_test's to say.
 
 What a cut does where its output is slow, as on a network share: the line it says every second while its
@@ -105,12 +106,13 @@ def slow(case, **settings):
     """The environment of a cut whose output is slow: the shim, for the files of the case's directory.
 
     fsync=N, close=N and stride=N are milliseconds each fsync, close and sync_file_range waits; log=FILE
-    records the cut's sync_file_range calls; error="E:K" fails the K-th of them with errno E.
+    records the cut's sync_file_range calls; error="E:K" fails the K-th of them with errno E;
+    directory_error=E fails the flush of the case's directory itself with errno E.
     """
     assert SHIM.is_file(), f"{SHIM} is not built: the test's data names it"
     names = {"fsync": "HSTREAM_SLOW_FSYNC_MS", "close": "HSTREAM_SLOW_CLOSE_MS",
              "stride": "HSTREAM_SLOW_SYNC_RANGE_MS", "log": "HSTREAM_SYNC_RANGE_LOG",
-             "error": "HSTREAM_SYNC_RANGE_ERROR"}
+             "error": "HSTREAM_SYNC_RANGE_ERROR", "directory_error": "HSTREAM_DIRECTORY_FSYNC_ERROR"}
     environment = {**os.environ, "LD_PRELOAD": str(SHIM),
                    "HSTREAM_SLOW_FILES_IN": os.path.realpath(case.directory)}
     environment.update({names[name]: str(value) for name, value in settings.items()})
@@ -607,6 +609,28 @@ def failures(tool, root, source, ranges):
     assert result.stderr == "hstream-shifts cut: Cannot write the cut file: File too large\n", result.stderr
     assert case.left() == [], case.left()
 
+    # A commit gives the file its name with one call and flushes the directory after it. Where that
+    # flush fails, the cut is whole and under its name, and it stays: the tool says so in its own line
+    # and fails. What stays is the file a commit that does not fail leaves, and nothing else. The same
+    # command again is refused: the file is not the tool's to replace.
+    plain = Case(tool, root)
+    whole = plain.run("cut", source, plain.out, ranges)
+    assert whole.returncode == DONE, whole
+    case = Case(tool, root)
+    result = case.run("cut", source, case.out, ranges, env=slow(case, directory_error=errno.EIO))
+    assert result.returncode == FAILED, result
+    assert result.stderr == (
+        f"hstream-shifts cut: {case.out} holds the whole cut and has its name, but the commit failed after that: "
+        "Program output is published but directory flush failed: Input/output error. "
+        "The file is left as it is\n"), result.stderr
+    # Every line of a cut that ends well but its last, which says that the cut was made.
+    assert steady(result.stdout) == "".join(steady(whole.stdout).splitlines(keepends=True)[:-1]), result.stdout
+    assert case.left() == ["cut.mp4"] and case.out.read_bytes() == plain.out.read_bytes(), case.left()
+    result = case.run("cut", source, case.out, ranges)
+    assert result.returncode == REFUSED and result.stdout == "", result
+    assert result.stderr == f"hstream-shifts cut: {case.out} exists, and cut does not replace a file\n", result.stderr
+    assert case.left() == ["cut.mp4"] and case.out.read_bytes() == plain.out.read_bytes(), case.left()
+
 
 def stops(tool, root, source, ranges):
     def stopped(result, case):
@@ -894,10 +918,15 @@ def waits(tool, root, source, ranges, long):
         assert process.wait(timeout=60) == DONE and process.stderr.read() == "", process.returncode
         assert lines(case, steady(heard[room - len(first):].decode())) == said, (heard, said)
 
+    def copied_of(text):
+        """The counts of a cut's copy lines, in the order they were said."""
+        return [int(line.split()[2].split("=")[1]) for line in text.splitlines() if "stage=cut " in line]
+
     def slow_copy(case):
         # While the copy waits for the file system the cut says how far it is, after each second: here
-        # each of the five calls that hand a stride over waits 700 ms. What is said is a count the copy
-        # had reached, a stride at least, and never the last byte, which the working thread says.
+        # each of the five calls that hand a stride over waits 700 ms. What is said is the count the
+        # copy had reached before the write that waits, less than one piece short of a stride at least,
+        # and never the last byte, which the working thread says.
         listing = root / "slow-copy.txt"
         listing.write_text("0 200\n" * 21)
         began = time.monotonic()
@@ -905,16 +934,37 @@ def waits(tool, root, source, ranges, long):
         took = time.monotonic() - began
         assert result.returncode == DONE and result.stderr == "" and took >= 5, (took, result)
         whole = case.out.stat().st_size
-        copied = [int(line.split()[2].split("=")[1]) for line in result.stdout.splitlines() if "stage=cut " in line]
+        copied = copied_of(result.stdout)
         assert copied[-1] == whole and copied == sorted(copied), copied
-        assert 2 <= len(copied) - 1 <= int(took) and all(STRIDE <= done < whole for done in copied[:-1]), (took, copied)
+        assert 2 <= len(copied) - 1 <= int(took), (took, copied)
+        assert all(STRIDE - PIECE < done < whole for done in copied[:-1]), copied
         # The commit that follows is said once when it begins, and then after each second of its own:
         # the time of the copy's next line, half a second into the commit, is the copy's and is given up.
         waited = seconds_said(result.stdout.splitlines(), "publish")
         assert waited[:1] == [0] and waited == list(range(len(waited))), (waited, result.stdout)
 
-    cases = [Case(tool, root) for _ in range(10)]
+    def slow_last_stride(case):
+        # The copy's last write can be the one that completes a stride, and its hand-over waits as any
+        # other does: here two and a half seconds. The cut says how far the copy is after each second of
+        # that wait too, and the last byte when the wait is over. Six ranges of everything and one of
+        # 46.333 s are a stride and 112 bytes, and the last write brings more than those: the one call
+        # the shim records hands over the whole file.
+        listing = root / "last-stride.txt"
+        listing.write_text("0 200\n" * 6 + "0 46.333\n")
+        record = root / "last-stride-calls.txt"
+        began = time.monotonic()
+        result = case.run("cut", long, case.out, listing, env=slow(case, stride=2500, log=record))
+        took = time.monotonic() - began
+        assert result.returncode == DONE and result.stderr == "" and took >= 2.5, (took, result)
+        whole = case.out.stat().st_size
+        assert whole - STRIDE < PIECE and record.read_text() == f"0 {whole} {START}\n", (whole, record.read_text())
+        copied = copied_of(result.stdout)
+        assert copied[-1] == whole and 1 <= len(copied) - 1 <= int(took), (took, copied)
+        assert all(STRIDE - PIECE < done < STRIDE for done in copied[:-1]), copied
+
+    cases = [Case(tool, root) for _ in range(11)]
     together(lambda: slow_copy(cases[9]),
+             lambda: slow_last_stride(cases[10]),
              lambda: slow_commit(cases[0]),
              lambda: stopped_in_commit(cases[1], signal.SIGINT),
              lambda: stopped_in_commit(cases[2], signal.SIGTERM),
