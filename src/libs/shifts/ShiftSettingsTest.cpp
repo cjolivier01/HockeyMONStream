@@ -91,7 +91,8 @@ void Shipped(const std::string& baseline_path) {
   expect(baseline["shifts"]["video"].size() == 8, "The baseline's shifts.video holds the eight keys that are read");
   expect(baseline["shifts"]["correct"].size() == 2, "And shifts.correct the two");
   expect(baseline["shifts"]["review"].size() == 2, "And shifts.review its two");
-  expect(baseline["shifts"].size() == 3, "The section holds the three blocks that have a reader");
+  // And every block has a reader: these three here, `scan` and `play` in ShiftScanSettings.
+  expect(baseline["shifts"].size() == 5, "The section holds the five blocks that have a reader");
   // The same text as this test states it.
   const YAML::Node stated = YAML::Load(kShipped);
   const auto again = ResolveVideoSettings(stated);
