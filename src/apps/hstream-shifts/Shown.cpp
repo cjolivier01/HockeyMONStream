@@ -104,8 +104,9 @@ std::string PlayerWords(const shifts::PlayerSummary& summary, const shifts::Shif
       words += ", in play " + shifts::FormatTime(summary.in_play_ms);
     // How much of his time lies in shifts his own number supports, where not all of it does: a player the
     // reader cannot see is shown as that, with his guesses counted.
+    // The share is rounded down, so that it never reads 100% where a shift has no read.
     if (summary.read_ms < summary.on_ice_ms)
-      words += ", read " + std::to_string((200 * summary.read_ms + summary.on_ice_ms) / (2 * summary.on_ice_ms)) + "%";
+      words += ", read " + std::to_string(100 * summary.read_ms / summary.on_ice_ms) + "%";
     if (summary.unread > 0)
       words += ", " + std::to_string(summary.unread) + " without a read";
     if (summary.in_video != summary.shifts) {

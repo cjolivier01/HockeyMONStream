@@ -330,6 +330,7 @@ def main(tool, maker, baseline, schema):
         through_videos(games, maker)
         review_files(games, maker)
         own_team(games, maker)
+        list_checks(games)
 
 
 def cut_end_to_end(tool, root, source, ranges):
@@ -3398,7 +3399,7 @@ def corrections(games):
         head +
         "home\n"
         "  4   1 shift, on ice 00:00:18.000\n"
-        "  17  4 shifts, on ice 00:01:50.000, read 73%, 1 without a read, video holds 2: 2 uncertain, 3 to review\n"
+        "  17  4 shifts, on ice 00:01:50.000, read 72%, 1 without a read, video holds 2: 2 uncertain, 3 to review\n"
         "  22  1 shift, on ice 00:00:08.000, video holds 0: 1 uncertain, 1 to review\n"
         "away\n"
         "  9   1 shift, on ice 00:00:45.000\n"
@@ -3407,7 +3408,7 @@ def corrections(games):
         "  home:17: shifts 3 and 4 are 10.000 s apart\n"), first.stdout
     first_player = games.run("list", game, "--player", "home:17")
     assert first_player.stdout == (
-        "home:17 in imported-first: 4 shifts, on ice 00:01:50.000, read 73%, 1 without a read, video holds 2: 2 "
+        "home:17 in imported-first: 4 shifts, on ice 00:01:50.000, read 72%, 1 without a read, video holds 2: 2 "
         "uncertain, 3 to review\n"
         "     1  00:00:10.000  00:00:15.000  0.90            imported\n"
         "     2  00:00:40.000  00:00:05.000  0.40            imported, not in the video, for review\n"
@@ -3424,7 +3425,7 @@ def corrections(games):
         DONE,
         "shift 2 of home:17 in the list imported-first: from 00:00:40.000 to 00:00:45.000 of the game, 5.000 s, "
         "confidence 0.40: confirmed\n"
-        "home:17: 4 shifts, on ice 00:01:50.000, read 73%, 1 without a read, video holds 3: 1 uncertain, 2 to review\n",
+        "home:17: 4 shifts, on ice 00:01:50.000, read 72%, 1 without a read, video holds 3: 1 uncertain, 2 to review\n",
         ""), correct("--player", "home:17", "--confirm", "2")
     document = json.loads(path.read_text())
     stamp = document["statements"][0]["created_utc"]
@@ -3566,7 +3567,7 @@ def corrections(games):
         DONE,
         "brought back action 1, 1 statement:\n"
         "  home:17 on the ice from 00:00:40.000 to 00:00:45.000\n"
-        "home:17: 4 shifts, on ice 00:01:50.000, read 73%, 1 without a read, video holds 3: 1 uncertain, 2 to review\n")
+        "home:17: 4 shifts, on ice 00:01:50.000, read 72%, 1 without a read, video holds 3: 1 uncertain, 2 to review\n")
     for action in (2, 3, 4, 5, 6):
         assert correct("--redo")[1].startswith(f"brought back action {action}, "), action
     assert games.run("list", game).stdout == corrected.stdout
@@ -4229,6 +4230,101 @@ def own_team(games, maker):
     result = games.run("list", game)
     assert result.returncode == FAILED and result.stdout == "" and result.stderr.startswith(
         f"hstream-shifts list: {roster}: is not JSON: byte "), result
+
+
+def list_checks(games):
+    """What `list` asks a person to check, and what it says of a detected list."""
+    game = games.new()
+    shifts = game / "_hockeymon" / "shifts"
+    # Six home skaters at once for fifty seconds, one of them on for a thousand, with a guess of four seconds.
+    table = ("side,number,start,end,confidence,inferred\n"
+             "home,5,0,1000,0.9,false\nhome,5,2000,2004,0.9,true\nhome,11,100,160,,\nhome,12,100,160,,\n"
+             "home,13,100,160,,\nhome,14,100,160,,\nhome,15,100,150,,\naway,9,0,10,,\n")
+    assert games.run("import", game, "--name", "first", games.file("shifts.csv", table), "--format", "table",
+                     "--clock", "game").returncode == DONE
+    made = json.loads((shifts / "imported-first.json").read_text())["created_utc"]
+    players = ("  5   2 shifts, on ice 00:16:44.000, read 99%, 1 without a read, video holds 1: 1 uncertain, "
+               "1 to review\n"
+               "  11  1 shift, on ice 00:01:00.000\n"
+               "  12  1 shift, on ice 00:01:00.000\n"
+               "  13  1 shift, on ice 00:01:00.000\n"
+               "  14  1 shift, on ice 00:01:00.000\n"
+               "  15  1 shift, on ice 00:00:50.000\n"
+               "away\n"
+               "  9   1 shift, on ice 00:00:10.000\n")
+    crowded = ("  home: more than 5 skaters named in 1 stretch, 00:00:50.000 in all; the longest from 00:01:40.000 to "
+               "00:02:30.000; 6 at most\n")
+    result = games.run("list", game)
+    assert (result.returncode, result.stderr) == (DONE, ""), result
+    # The share of his time that a read supports is rounded down: 1000 of 1004 seconds are not all of it.
+    assert result.stdout == (f"imported-first: game game-a, imported from a table, made {made}\n"
+                             "an interval is a stay on the ice\n"
+                             "home\n" + players +
+                             "to check (times are game time)\n" + crowded +
+                             "  home:5: shift 1 lasts 00:16:40.000\n"), result.stdout
+    # What is long, and how soon is soon, are the baseline's.
+    config = games.config(shift_baseline(changed=(("review", "long_shift_seconds"), "1000.001")))
+    assert "lasts" not in games.run("list", game, config=config).stdout
+    config = games.config(shift_baseline(changed=(("review", "long_shift_seconds"), "50")))
+    assert games.run("list", game, config=config).stdout.endswith(
+        crowded + "  home:5: shift 1 lasts 00:16:40.000\n  home:11: shift 1 lasts 00:01:00.000\n"
+        "  home:12: shift 1 lasts 00:01:00.000\n  home:13: shift 1 lasts 00:01:00.000\n"
+        "  home:14: shift 1 lasts 00:01:00.000\n  home:15: shift 1 lasts 00:00:50.000\n")
+    config = games.config(shift_baseline(changed=(("video", "merge_gap_seconds"), "1000.001")))
+    assert "  home:5: shifts 1 and 2 are 1000.000 s apart\n" in games.run("list", game, config=config).stdout
+    # A goalie by the roster is no skater of the count.
+    assert games.run("roster", game, "--set", "home=5,11,12,13,14,g15").returncode == DONE
+    assert "more than 5 skaters" not in games.run("list", game).stdout
+    # A person's word removes the crowd as well: number 15 was not on.
+    assert games.run("roster", game, "--set", "home=5,11,12,13,14,15").returncode == DONE
+    assert crowded in games.run("list", game).stdout
+    assert games.run("correct", game, "--player", "home:15", "--drop", "1").returncode == DONE
+    assert "more than 5 skaters" not in games.run("list", game).stdout
+
+    # A detected list says how its sides' sweaters were told apart, as a colour; that its archive was paired
+    # on a person's word; and it records the roster it was made with, by the hash of the roster's numbers.
+    detected = json.loads((shifts / "imported-first.json").read_text())
+    roster_hash = hashlib.sha256(
+        ("hstream-shift-roster-numbers-v1\n" + "".join(
+            f"home {number} skater dressed\n"
+            for number in sorted(["5", "11", "12", "13", "14", "15"]))).encode()).hexdigest()
+    detected["source"] = {
+        "kind": "detected", "database": "game-a_telemetry-3.db", "run_id": "run-a", "sample_count": 300000,
+        "archive": {"name": ARCHIVE, "route": "program_4k", "pairing": "asserted"},
+        "generator": {"revision": "made-up", "solver": "made-up-1.0", "play_model": "play-v1", "scanner": 1,
+                      "roster_sha256": roster_hash}}
+    detected["clock"] = {"origin_ns": 300000000000, "origin_source": "launch.start-time-ns"}
+    detected["teams"] = {"home": {"decided_by": "reads", "matched_numbers": 6, "sweater_rgb": [200, 160, 40]},
+                         "away": {"decided_by": "reads", "matched_numbers": 1}}
+    (shifts / "shifts-3.json").write_text(json.dumps(detected))
+    result = games.run("list", game)
+    assert result.returncode == DONE, result
+    lines = result.stdout.splitlines()
+    assert lines[0].startswith("shifts-3: game game-a, detected in run run-a of game-a_telemetry-3.db, made "), lines
+    assert lines[2] == f"the archive {ARCHIVE} begins at 00:05:00.000 of the game (launch.start-time-ns)", lines
+    assert lines[4] == "home: sweaters #c8a028, told apart by reads" and "away" in lines, lines
+    # The corrections are the game's, so the shift a person dropped is dropped in this list too, and the
+    # roster's skater then has none. The roster is the one the list was made with: its hash is over numbers,
+    # roles and dressed marks alone.
+    assert lines[3] == "corrections: 1 statement applies", lines
+    assert lines[-4:] == [
+        f"to check (times are positions in {ARCHIVE})",
+        f"  the archive {ARCHIVE} was paired with the run on a person's word, not by its name",
+        "  home:15 is on the roster and has no shift",
+        "  home:5: shift 1 lasts 00:16:40.000"], lines
+    assert games.run("roster", game, "--own", "home").returncode == DONE
+    assert "the roster's numbers" not in games.run("list", game).stdout
+    assert games.run("roster", game, "--set", "home=15,14,13,12,11,5").returncode == DONE
+    assert "the roster's numbers" not in games.run("list", game).stdout
+    # Another number, a goalie's mark or a dressed mark makes it another roster.
+    for side in ("home=5,11,12,13,14,15,16", "home=5,11,12,13,14,g15", "home=5,11,12,13,14,x15", "home=5,11,12,13,14"):
+        assert games.run("roster", game, "--set", side).returncode == DONE
+        assert "  the roster's numbers changed since this list was made with them\n" in games.run(
+            "list", game).stdout, side
+    # A list that records no roster asks nothing of it.
+    del detected["source"]["generator"]["roster_sha256"]
+    (shifts / "shifts-3.json").write_text(json.dumps(detected))
+    assert "the roster's numbers" not in games.run("list", game).stdout
 
 
 if __name__ == "__main__":

@@ -595,7 +595,8 @@ A player's line says, each part only where it has something to say:
   the first length is called `clips`.
 - `read 86%`, the share of his time on the ice that lies in shifts a read of
   his number supports, where that is not all of it, and `2 without a read`,
-  how many shifts no read supports. A player the reader cannot see is shown as
+  how many shifts no read supports. The share is rounded down, so a player
+  with a guess never reads 100%. A player the reader cannot see is shown as
   that, with his guesses counted.
 - `video holds 11: 2 uncertain, 1 dropped`, where a video of his would not
   hold every shift: how many it holds, and why not the others ("Which shifts a
