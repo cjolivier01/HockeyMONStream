@@ -11,8 +11,9 @@
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 
-// Cuts ranges out of one MP4 into a new MP4 without decoding: the samples are copied as they are and only
-// the index is written anew. See docs/shift-videos.md for what a cut file is and what the splice refuses.
+// Cuts ranges out of one MP4 into a new MP4 without decoding: the samples are copied as they are, an HEVC range that
+// does not end with an end-of-sequence unit already gets one behind its last picture, and the index is written anew.
+// See docs/shift-videos.md for what a cut file is and what the splice refuses.
 namespace hm::media {
 
 // One track's sample table, as the file states it. Times are in ticks of `timescale`.

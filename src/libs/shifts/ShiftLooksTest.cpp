@@ -98,6 +98,7 @@ void Mapping() {
   Check(InsideShare({10, 10, 0, 40}, 200, 100, kWholeBox) == 0.0, "a box without a width has no share");
   Check(InsideShare({10, 10, 100, 40}, 200, 100, {0.5, 0.5, 0, 1}) == 0.0, "nor has a part without one");
   Check(InsideShare({-50, 0, 100, 100}, 200, 100, {0.5, 1.0, 0, 1}) == 1.0, "a part that is inside");
+  Check(InsideShare({10, 10, 0.5, 1}, 200, 100, kWholeBox) == 1.0, "a box of half a square pixel has its share");
 }
 
 void Velocity() {
@@ -120,6 +121,7 @@ void Velocity() {
   Check(VelocityReach(20000000) == 13, "half a sample goes up: 12.5 is 13 at 50");
   Check(VelocityReach(1000000000) == 1, "never fewer than one");
   Check(VelocityReach(0) == 1 && VelocityReach(-5) == 1, "a period that is none");
+  Check(VelocityReach(1) == 250'000'000, "a period of a nanosecond is one");
 }
 
 } // namespace
