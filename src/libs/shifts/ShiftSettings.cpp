@@ -154,4 +154,14 @@ absl::StatusOr<CorrectionSettings> ResolveCorrectionSettings(const YAML::Node& b
   return settings;
 }
 
+absl::StatusOr<ReviewSettings> ResolveReviewSettings(const YAML::Node& baseline) {
+  Block block(baseline, "review");
+  ReviewSettings settings;
+  settings.below = static_cast<double>(block.Thousandths("below", 0, 1, false, "")) / 1000;
+  settings.long_shift_ms = block.Thousandths("long_shift_seconds", 0, 86400, true, " of seconds");
+  if (!block.status().ok())
+    return block.status();
+  return settings;
+}
+
 } // namespace hm::shifts
