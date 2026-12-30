@@ -1686,6 +1686,11 @@ def import_usage(games):
     name = ("--name names the import: a small letter or a digit, then up to 31 small letters, digits, underscores and "
             "hyphens")
     clock = "--clock says what the file's times are: game, or archive with --archive FILE"
+
+    def listed(word):
+        return (f"--name holds `{word}`: the game's inventory lists a file with that in its name as recovery state, "
+                "not as a shift document. Give the import another name")
+
     for arguments, said in (
             ((), "import takes a game directory and the file to import"),
             ((game,), "import takes a game directory and the file to import"),
@@ -1697,6 +1702,12 @@ def import_usage(games):
             ((game, games.table, "--name", "a/b"), name),
             ((game, games.table, "--name", "a" * 33), name),
             ((game, games.table, "--name="), name),
+            # A name the game's inventory would list as something else than a shift document, with the word.
+            ((game, games.table, "--name", "journal"), listed("journal")),
+            ((game, games.table, "--name", "2026-journal-b", "--format", "table"), listed("journal")),
+            ((game, games.table, "--name", "recovery"), listed("recovery")),
+            ((game, games.table, "--name", "a_recovery_journal"), listed("journal")),
+            ((game, games.table, "--name", "hstream-finalize-1"), listed("hstream-finalize-")),
             (base, "--format is table, times or list"),
             (base + ("--format", "sheet"), "--format is table, times or list"),
             (table, clock),
@@ -1743,8 +1754,17 @@ def import_usage(games):
         result = games.run("import", *arguments)
         assert result.returncode == USAGE and result.stdout == "", (arguments, result)
         assert result.stderr == f"hstream-shifts import: {said}\n" + usage, (arguments, result.stderr)
-    # Nothing of the game was touched, and what is said repeats no name a person typed for a list.
+    # Nothing of the game was touched, and what is said repeats nothing a person typed for a list's name but
+    # the word the inventory knows.
     assert sorted(os.listdir(game)) == ["notes.txt"], os.listdir(game)
+    # A name that only comes near such a word is a list's, and the inventory lists it as one.
+    near = games.new()
+    for word in ("journa", "recover", "hstream-finalize", "lock"):
+        result = games.run("import", near, games.table, "--name", word, "--format", "table", "--clock", "game")
+        assert result.returncode == DONE and result.stderr == "", (word, result)
+    assert [row for row in inventory(near) if "imported-" in row[0]] == [
+        (f"_hockeymon/shifts/imported-{word}.json", "file", "saved-state", "shifts")
+        for word in ("hstream-finalize", "journa", "lock", "recover")], inventory(near)
     result = games.run("import", "--help")
     assert result.returncode == DONE and result.stdout == usage + IMPORT_SUMMARY and result.stderr == "", result
     result = games.run("import", game, "-h", "--name")

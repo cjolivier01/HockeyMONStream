@@ -372,7 +372,12 @@ extension, which is also what an older `hstream_telemetry-3.db` gives. An
 import's is `imported-NAME`, where NAME is typed by the person who imports: a
 small letter or a digit, then up to 31 small letters, digits, underscores and
 hyphens. The name is never taken from the imported file's name, since such
-files are often named for a player.
+files are often named for a player. One more thing is refused: a name by
+which the game's inventory would take the list for another kind of file. The
+inventory tells what a file is by parts of its name, and today a file whose
+name holds `journal`, `recovery` or `hstream-finalize-` is listed as recovery
+state. `import` asks the inventory about the name before it reads anything,
+says which part of the name it was, and ends with status 64.
 
 Three things hold for every list:
 
