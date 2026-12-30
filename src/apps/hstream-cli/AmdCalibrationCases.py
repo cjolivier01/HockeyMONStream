@@ -48,7 +48,7 @@ from AmdProgramLifecycleTest import clean_environment
 
 CASES = ["fresh", "pending", "stale", "missing_file", "mask_only", "retimed", "stopped", "owner_stopped",
          "restart", "kept", "restart_edit", "completed", "forced", "reference", "owner", "with_mask", "desk_pending",
-         "archive", "preview", "reference_edit", "choice_edit"]
+         "archive", "preview", "reference_edit", "choice_edit", "maps_gone"]
 
 # The stages of a solve and of a rink mask, by the names the stitcher's records give them.
 SOLVE = ["input", "orientation", "features", "matching", "optimizer", "projection", "canvas"]
@@ -93,8 +93,19 @@ PAST_END = "23:59:59"
 #   choice_edit    a line whose choice of the calibration (a filter of the control points) is not the saved
 #                  calibration's own: the launcher `plays` and the choice does nothing; the application
 #                  `refuses` before it claims the game, with a status and the words for a game whose
-#                  calibration is saved under an owner (`owned`) and for one the program calibrated itself
-#                  (`own`)
+#                  calibration is saved under an owner (`owned`), for one the program calibrated itself
+#                  (`own`), and for a line that names no filter after a calibration that named one, whose
+#                  choice the calibration wrote into the game's settings (`generated`): the application's
+#                  configurator takes such a choice back before it resolves the launch, and the launch then
+#                  asks for the layers' own
+#   reference_count the status and the words of a line whose reference is another time, with the line's own
+#                  frame count, on a game the program calibrated itself: the launcher's refusal of every
+#                  reference that is not its saved one's; the application's start-up's, for the count its
+#                  configurator would save for such a game, the baseline's
+#   maps_gone      a game the program calibrated itself that has lost every mapping file: the launcher
+#                  `solves` again, under a new owner; the application, whose game has no owner, `refuses`
+#                  before it claims the game, with a status and words: the alignment made again could not
+#                  publish its rink mask over the output the game has saved
 #   restart_edit   who holds a game that is edited while its playback restarts: the launcher's own check of
 #                  its four edits (AmdOnePassCalibrationTest.check_db_restart_edit), which holds the launcher's
 #                  records and the words of its three refusals. What the application says of those edits is its
@@ -108,7 +119,7 @@ ANSWERS = {
                      interrupted=128 + signal.SIGINT, mask_only="masks", forced_owner="new",
                      completed={}, restart_edit=check_db_restart_edit,
                      reference_edit=("refuses", 1, REFERENCE_FIXED), past_end=(1, REFERENCE_FIXED),
-                     choice_edit=("plays",)),
+                     choice_edit=("plays",), reference_count=(1, REFERENCE_FIXED), maps_gone=("solves",)),
     "one": dict(state="owned", stale=("calibrates",), pending_owner="kept",
                 restart=[("calibration", "complete"), ("playback-restart", "complete")],
                 interrupted=1, mask_only="plays", forced_owner="none",
@@ -117,7 +128,10 @@ ANSWERS = {
                 past_end=(78, "First calibration frame is outside the synchronized recording"),
                 choice_edit=("refuses", 78,
                              dict(owned="Stitching backend choices were superseded for this calibration generation",
-                                  own="calibrating again for another choice of the calibration"))),
+                                  own="calibrating again for another choice of the calibration",
+                                  generated="calibrating again for another choice of the calibration")),
+                reference_count=(78, "a calibration's frame count that a reference by the line would save as another"),
+                maps_gone=("refuses", 78, "calibrating a game whose saved output the solve could not replace")),
 }
 
 # The cases a role does not play, each with why. Named by hand such a case fails with that sentence.
@@ -794,7 +808,39 @@ def reference_edit(case):
     before = case.listing()
     past = case.launch(case.line("--stitch-frame-time=" + PAST_END))
     unplayed(case, past, status, words, before, "a reference past the recording's end")
-    return dict(frames=frames, answer=answer[0])
+    # On a game the program calibrated itself. The application saves no state for such a solve, and for a
+    # reference by the line its configurator saves the pending calibration with the baseline's four frame
+    # pairs: the line's own count is refused before the game is claimed, the game listed before and after
+    # and the same; with four pairs by both keys the calibration is made again and saved under an owner. The
+    # launcher's own game has an owner and a saved reference, and it refuses both lines.
+    own = Case(case.context, case.name + "_own")
+    own.calibrated()
+    status, words = case.context.answers["reference_count"]
+    before = own.listing()
+    counted = own.launch(own.line("--stitch-frame-time=00:00:05"))
+    unplayed(own, counted, status, words, before,
+             "another reference with the line's own count, a game of the program's own")
+    line = own.line("--stitch-frame-time=00:00:05")
+    four = [word.replace("calibration-frame-count=1", "calibration-frame-count=4")
+            .replace("calibration_frame_count=1", "calibration_frame_count=4") for word in line]
+    assert four != line, (case.name, "the line names its frame count", line)
+    owner, maps, before = own.owner(), own.maps(), own.listing()
+    run = own.launch(four)
+    what = "another reference with the baseline's count, a game of the program's own"
+    if answer[0] == "refuses":
+        unplayed(own, run, answer[1], answer[2], before, what)
+        again = 0
+    else:
+        own.ended_well(run, what)
+        again = own.played(run, what)
+        own.solved(run, what)
+        state = own.state_saved()
+        assert state and state["invalidation_id"] and state["invalidation_id"] != owner, (
+            case.name, what, "the owner of the calibration made again", owner, state)
+        assert (own.saved().get("stitching") or {}).get("stitch_frame_time") == "00:00:05", (
+            case.name, what, "the reference was not saved", own.saved().get("stitching"))
+        assert own.maps() != maps, (case.name, what, "the maps were not made again")
+    return dict(frames=frames, own=again, answer=answer[0])
 
 
 def choice_edit(case):
@@ -826,7 +872,69 @@ def choice_edit(case):
             assert summary and int(summary[1]) > 0, (case.name, what, "the game was not played", text[-3000:])
             assert game.maps() == maps and game.owner() == owner, (case.name, what, "the calibration was replaced")
             found[kind] = int(summary[1])
-    return dict(frames=found["owned"], own=found["own"], answer=answer[0])
+    # A choice the calibration wrote into the game's settings. A new game is calibrated by the line with one
+    # filter turned off; the next line names neither filter. The application's configurator takes the
+    # calibration's own choice back out of the game's settings before it resolves a launch, so that line asks
+    # for the layers' filters, which are not the calibration's: refused as any other changed choice, the game
+    # listed before and after and the same. The launcher plays it.
+    game = Case(case.context, case.name + "_generated")
+    line = game.line()
+    off = "stitching.control_point_filtering.homography_consistency=true"
+    assert sum(word.count(off) for word in line) == 1, (case.name, "the line names the filter once", line)
+    first = game.launch([word.replace(off, off[:-len("true")] + "false") for word in line])
+    what = "a new game calibrated with one filter turned off"
+    game.ended_well(first, what)
+    game.played(first, what)
+    game.solved(first, what)
+    unnamed = []
+    for word in line:
+        if word.startswith("--options="):
+            kept = [item for item in word[len("--options="):].split(",")
+                    if not item.startswith("stitching.control_point_filtering.")]
+            word = "--options=" + ",".join(kept)
+        unnamed.append(word)
+    assert unnamed != line, (case.name, "the line names its filters", line)
+    owner, maps, before = game.owner(), game.maps(), game.listing()
+    run = game.launch(unnamed)
+    what = "a line that names no filter, after a calibration that named one"
+    if answer[0] == "refuses":
+        unplayed(game, run, answer[1], answer[2]["generated"], before, what)
+        found["generated"] = 0
+    else:
+        game.ended_well(run, what)
+        text = text_of(run)
+        assert not re.search(r"^HSTREAM_CALIBRATION stage=", text, re.M), (case.name, what, "a record")
+        summary = re.search(r"^HSTREAM_AMD_COMPLETE frames=(\d+) track-observations=(\d+)$", text, re.M)
+        assert summary and int(summary[1]) > 0, (case.name, what, "the game was not played", text[-3000:])
+        assert game.maps() == maps and game.owner() == owner, (case.name, what, "the calibration was replaced")
+        found["generated"] = int(summary[1])
+    return dict(frames=found["owned"], own=found["own"], generated=found["generated"], answer=answer[0])
+
+
+def maps_gone(case):
+    """A game the program calibrated itself that has lost every mapping file. The launcher's game has an
+    owner: it calibrates again under a new one. The application's has none, and its settings still name the
+    stitched output its rink mask is of: the configurator would make the alignment again with nothing
+    removed, and the mask of that alignment could not be published over the saved output. The application
+    refuses the launch before it claims the game, the game listed before and after and the same."""
+    case.calibrated()
+    gone = sorted(path.name for path in case.state.glob("mapping_000*.tif"))
+    assert len(gone) >= 2, (case.name, "the game's mapping files", gone)
+    for name in gone:
+        (case.state / name).unlink()
+    owner, before = case.owner(), case.listing()
+    run = case.launch(case.line())
+    answer = case.context.answers["maps_gone"]
+    what = "a game without its mapping files"
+    if answer[0] == "refuses":
+        unplayed(case, run, answer[1], answer[2], before, what)
+        return dict(frames=0, answer=answer[0], removed=len(gone))
+    case.ended_well(run, what)
+    frames = case.played(run, what)
+    case.solved(run, what)
+    assert all((case.state / name).exists() for name in gone), (case.name, what, "a mapping file is still missing")
+    assert case.owner() and case.owner() != owner, (case.name, what, "the owner of the calibration made again")
+    return dict(frames=frames, answer=answer[0], removed=len(gone))
 
 
 def keep_game(case):

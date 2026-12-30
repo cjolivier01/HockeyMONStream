@@ -14,11 +14,17 @@ state only under an owner the game or its line has, refuses an owner that is not
 takes the game, and ends an interrupted calibration with a status of its own.
 
 A calibration records the choices it was made with, the control points' two filters: in the claim of its
-saved state where it has an owner, and in the record of its maps. A line's reference that is not the saved
-calibration's is refused by the launcher and solved again by the application, which refuses one past the
-recording's end before it takes the game (the stand-in's recording is six hours long). A line whose filter
-is not the saved calibration's is played by the launcher, which reads no filter for a playback, and
-refused by the application before it takes the game.
+saved state where it has an owner, and in the record of its maps; and where they are not the ones a game's
+own settings read by themselves (both on), it writes them into the game's settings, marked as generated. A
+line's reference that is not the saved calibration's is refused by the launcher and solved again by the
+application, which refuses one past the recording's end before it takes the game (the stand-in's recording
+is six hours long), and one whose frame count is not the count its configurator saves for it: the saved
+calibration's, else four. A line whose filter is not the saved calibration's is played by the launcher,
+which reads no filter for a playback, and refused by the application before it takes the game; the
+application reads a launch's filters from its line, else as the layers below the game give them (both off),
+never from what a calibration generated into the game. A game without an owner that names a saved output
+and has lost every mapping file is refused by the application before it takes the game, and calibrated
+again by the launcher, whose games have owners.
 
 CALIBRATION_STAND_IN is JSON: `application` (true: the one application's role), `fault` (a name or null),
 `pace` (seconds between two records), `answers` (the role's row of the cases' table).
@@ -128,8 +134,23 @@ class Launch:
         return self.values.get("stitch-frame-time")
 
     def filtering(self):
-        """The control points' two filters as the launch asks for them: the baseline has both off."""
+        """The control points' two filters as the launch asks for them: the baseline has both off. A choice a
+        calibration generated into the game's settings is not the launch's; a faulty program takes it for
+        that where the line names none."""
+        if self.fault == "generated_kept" and not any(key in self.options for key in FILTERS):
+            generated = (self.saved().get("hstream_ui") or {}).get("generated_control_point_filtering")
+            if generated:
+                return list(generated["generated"])
         return [self.options.get(key, "false") == "true" for key in FILTERS]
+
+    def asks_as_the_layers(self):
+        """The filters the application's configurator resolves for the launch, whatever a faulty start-up
+        took them for."""
+        return [self.options.get(key, "false") == "true" for key in FILTERS]
+
+    def count(self):
+        """The solve's number of frame pairs as the launch asks for it: the baseline has four."""
+        return int(self.options.get("stitching.calibration_frame_count", "4"))
 
     def made_with(self, calibration):
         """The filters the saved calibration was made with, and whether its claim says so: the claim's where
@@ -205,11 +226,18 @@ class Launch:
             (self.state / "stitching_generation_id").write_text(uuid.uuid4().hex)
         saved.setdefault("game", {})["videos"] = dict(left=["left.mp4"], right=["right.mp4"])
         saved["game"].setdefault("stitching", {})["frame_offsets"] = dict(left=1.25, right=0)
+        # The launch's filters, where they are not what the game's own settings read by themselves (both
+        # on), are written into the game's settings as generated ones.
+        if self.filtering() != [True, True]:
+            saved.setdefault("stitching", {})["control_point_filtering"] = list(self.filtering())
+            saved.setdefault("hstream_ui", {})["generated_control_point_filtering"] = dict(
+                generated=list(self.filtering()))
         if owner is None:
             # A solve without an owner saves no state, and its reference is the one the layers below give.
             return
         calibration = saved.setdefault("hstream_ui", {}).setdefault("stitching_calibration", {})
         calibration["invalidation_id"] = owner
+        calibration["frame_count"] = self.count()
         calibration["backend_generation"] = dict(stitch_frame_time=self.solved_reference(),
                                                  control_point_filtering=self.filtering())
         saved.setdefault("stitching", {})["stitch_frame_time"] = self.solved_reference()
@@ -227,6 +255,9 @@ class Launch:
             (self.state / MAPS[0]).write_text("%s of a mask\n" % MAPS[0])
         selection = "-00:00:01" if self.fault == "retime_ignored" else self.mask_time()
         saved.setdefault("rink", {})["mask_frame"] = dict(selection=selection, sources=["left", "right"])
+        # The stitched output the mask is of: the alignment's, by its identity.
+        saved["rink"]["stitched_output_generation"] = "the output of " + (
+            self.state / "stitching_generation_id").read_text()
 
     def stale(self):
         """The project file is newer than the identity of the maps made from it."""
@@ -281,6 +312,8 @@ class Launch:
                 kept = self.answers["pending_owner"] == "kept"
                 what, owner = "solve", owner if kept else str(uuid.uuid4())
             elif not present:
+                if self.fault == "maps_gone_refused" and not any((self.state / name).exists() for name in MAPS):
+                    return "refuse", (78, "hstream-cli: FAILED_PRECONDITION: no mapping file is left")
                 what, owner = "solve", str(uuid.uuid4())
             elif self.stale():
                 if stale[0] == "refuses":
@@ -303,6 +336,12 @@ class Launch:
             # calibration's own is refused before the game is taken, in the configurator's words where the
             # saved state has a claim, and by name where the game has none.
             made, claimed = self.made_with(calibration)
+            if (self.fault == "generated_kept" and made is not None and made == self.filtering() and
+                    made != self.asks_as_the_layers()):
+                # As before the generated choice was taken back: the launch is opened as a playback, the
+                # configurator resolves the layers' filters, makes the alignment again with nothing removed,
+                # and that alignment's rink mask cannot be published.
+                return "stuck", None
             if made is not None and made != self.filtering() and self.fault != "choice_other":
                 words = ("a launch the application's configurator refuses: Stitching backend choices were "
                          "superseded for this calibration generation" if claimed else
@@ -340,7 +379,36 @@ class Launch:
                 if self.fault == "reference_edit_other":
                     return "refuse", (1, "hstream-cli: FAILED_PRECONDITION: AMD playback requires "
                                          "--stitch-frame-time to match the saved calibration reference")
+                # The count the configurator saves for the pending calibration is the saved game's, four
+                # where it saves none: a launch that asks for another is refused before the game is taken.
+                saves = calibration.get("frame_count", 4)
+                if saves != self.count() and self.fault != "count_ignored":
+                    if self.fault == "count_published":
+                        # As before the count was asked: the game is published as pending with the count the
+                        # configurator saves, and the launch is then refused for the two counts.
+                        calibration.update(status="pending", stale_from="input", invalidation_id=str(uuid.uuid4()),
+                                           frame_count=saves)
+                        saved.setdefault("hstream_ui", {})["stitching_calibration"] = calibration
+                        saved.setdefault("stitching", {})["stitch_frame_time"] = self.named_reference()
+                        self.write(saved)
+                        return "refuse", (3, "hstream-cli: INVALID_ARGUMENT: hstream_ui.stitching_calibration."
+                                             "frame_count conflicts with stitching.calibration_frame_count")
+                    return "refuse", (78, "The AMD application does not yet support a calibration's frame count "
+                                          "that a reference by the line would save as another: the application's "
+                                          "configurator saves a pending calibration of %d frame pairs for %s and "
+                                          "the launch asks for %d (hm::application::StartUp)" % (
+                                              saves, self.game.name, self.count()))
                 return "solve", str(uuid.uuid4())
+            # A solve under no owner cannot replace the output the game has saved: where no mapping file is
+            # left the configurator drops nothing, and the new alignment's rink mask could not be published.
+            if (owner is None and not present and "force-reconfigure" not in self.flags and
+                    (saved.get("rink") or {}).get("stitched_output_generation") and
+                    not any((self.state / name).exists() for name in MAPS)):
+                if self.fault == "maps_gone_opens":
+                    return "stuck", None
+                return "refuse", (78, "The AMD application does not yet support calibrating a game whose saved "
+                                      "output the solve could not replace: %s has none of its mapping files left "
+                                      "(hm::application::StartUp)" % self.game.name)
             if self.fault == "forced_owns" and "force-reconfigure" in self.flags:
                 owner = str(uuid.uuid4())
             if self.fault == "state_written" and owner is None:
@@ -400,6 +468,13 @@ class Launch:
             say("MIOpen Error: unable to open database file")
         self.take()
         try:
+            if what == "stuck":
+                # The alignment is made again with nothing removed; its rink mask is not published.
+                self.solve(saved, None)
+                self.record("rink-mask", "started", "working")
+                say("HSTREAM_CALIBRATION stage=calibration status=failed message=Pipeline failed during "
+                    "stitching calibration")
+                return 13
             if self.application and self.fault == "pass_says_pairs":
                 say("HSTREAM_AMD_FRAME sequence=0 time-ns=0")
             if what == "solve":

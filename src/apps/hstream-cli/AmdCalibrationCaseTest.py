@@ -86,7 +86,7 @@ def main():
 
         # What the stand-in reads of a role's answers; its records of a restart are its role's.
         read = ("state", "stale", "pending_owner", "interrupted", "mask_only", "forced_owner", "completed",
-                "reference_edit", "past_end", "choice_edit")
+                "reference_edit", "past_end", "choice_edit", "reference_count", "maps_gone")
 
         def answers_of(role):
             return {key: module.ANSWERS[role][key] for key in read}
@@ -131,7 +131,7 @@ def main():
         expect(list(module.NOT_PLAYED) == ["one"] and list(module.NOT_PLAYED["one"]) == ["restart_edit"],
                "one case is not played by one role")
         refused(None, "restart_edit", True, "not played by this program")
-        expect(len(module.CASES) == 21, "twenty-one cases")
+        expect(len(module.CASES) == 22, "twenty-two cases")
         # A case that begins from a calibration saved under an owner needs the launcher in the application's
         # role, and says so by name where it is not given it.
         count[0] += 1
@@ -237,6 +237,16 @@ def main():
                 ("choice_other", "choice_edit", False, ("a record",)),
                 ("choice_other", "choice_edit", True, ("the status",)),
                 ("choice_writes", "choice_edit", True, ("the launch changed the game",)),
+                # A choice the calibration generated into the game's settings is not the next launch's own:
+                # an application that takes it for that opens a solve whose mask is not published.
+                ("generated_kept", "choice_edit", True, ("the status", "13")),
+                # The count a reference by the line saves on a game the program calibrated itself: an
+                # application that publishes the game first, and one that solves with the line's count.
+                ("count_published", "reference_edit", True, ("the status", "3")),
+                ("count_ignored", "reference_edit", True, ("the status", "0")),
+                # A game without its mapping files: each program's own answer.
+                ("maps_gone_opens", "maps_gone", True, ("the status", "13")),
+                ("maps_gone_refused", "maps_gone", False, ("the status", "78")),
                 # The playback's restart reads the game again.
                 ("edit_unseen", "restart_edit", False, ())):
             refused(fault, case, application, *named)
