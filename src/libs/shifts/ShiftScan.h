@@ -23,9 +23,9 @@
 #include "hstream/src/libs/shifts/ShiftStorage.h"
 
 // The scan: one pass over what a finished run published, its telemetry database and a Program archive of the
-// same run, into an evidence file. It reads the number on every tracked box that is worth a read at every
-// key picture of the archive, the colour of every sweater, and the run's play and periods, and writes them
-// so that shifts can be solved, and solved again, without the archive and without the database.
+// same run, into an evidence file. At the archive's key pictures it reads the number on the tracked boxes
+// that are worth a read and the colour of the sweaters it sees; with the run's play and periods it writes
+// them so that shifts can be solved, and solved again, without the archive and without the database.
 //
 // It is two steps. PlanScan reads the telemetry and decides everything that needs no picture: which pictures
 // are looked at, where each tracked box lies in them, which looks the gate keeps, the play; and it refuses
