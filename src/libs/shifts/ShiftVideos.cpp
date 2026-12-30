@@ -671,14 +671,16 @@ absl::StatusOr<VideoSource> OpenVideoSource(const VideoSourceRequest& request) {
     source.route = "archive";
   }
 
-  // Where the archive begins. An archive of the list's own run begins where the list's clock does; the start
-  // of any other is read as an import reads one, and no start is assumed.
-  if (of_run(source.archive_name) && list.clock.origin_ns) {
+  // The list's own archive has to be the file the list knew, wherever its start is read.
+  if (source.archive_name == own_archive)
+    if (const absl::Status bound = CheckArchiveBinding(list, request.game); !bound.ok())
+      return bound;
+  // Where the archive begins. An archive of the list's own run begins where the list's clock does, where the
+  // list states that; the start of any other is read as an import reads one, and no start is assumed.
+  const bool own_run = of_run(source.archive_name);
+  if (own_run && list.clock.origin_ns) {
     source.times.start_ms = *list.clock.origin_ns / kMillisecond;
     source.start_source = list.clock.origin_source;
-    if (source.archive_name == own_archive)
-      if (const absl::Status bound = CheckArchiveBinding(list, request.game); !bound.ok())
-        return bound;
     // Highlights writes a start its operator typed into an archive's sidecar: the list's origin is what counts.
     const auto beside = recording::ReadArchiveSidecar(source.archive_path);
     if (beside.ok() && beside->start_time_ms != source.times.start_ms)
@@ -698,8 +700,9 @@ absl::StatusOr<VideoSource> OpenVideoSource(const VideoSourceRequest& request) {
     source.times.start_ms = origin->ns / kMillisecond;
     source.start_source = origin->source;
     source.notes.insert(source.notes.end(), origin->notes.begin(), origin->notes.end());
-    source.notes.push_back(
-        source.archive_name + " is not an archive of the list's own run: it is taken to be on the list's clock");
+    if (!own_run)
+      source.notes.push_back(
+          source.archive_name + " is not an archive of the list's own run: it is taken to be on the list's clock");
   }
 
   auto index = media::ReadMp4Index(source.archive_path);
@@ -736,7 +739,9 @@ absl::StatusOr<PlayerVideoPlan> PlanPlayerVideo(
     plan.nothing = NothingToCut(key, plan.clips, plan.unstartable, inclusion);
     return plan;
   }
-  if (plan.clips.ranges.size() > kMaximumVideoRanges || plan.clips.clips.size() > kMaximumVideoClips)
+  // A range holds a clip at least, so a video within its clips is within its ranges too.
+  static_assert(kMaximumVideoRanges >= kMaximumVideoClips);
+  if (plan.clips.clips.size() > kMaximumVideoClips)
     return absl::FailedPreconditionError(
         PlayerName(key) + " has more shifts than one video holds (" + std::to_string(kMaximumVideoClips) + ")");
 
@@ -808,9 +813,9 @@ absl::StatusOr<PlayerVideoPlan> PlanPlayerVideo(
   plan.sha256 = PlanSha256(source.archive_name, sidecar.archive_size, origin, plan.asked, plan.clips.clips);
   sidecar.plan_sha256 = plan.sha256;
 
-  // The video's name: the game directory's own, cleaned, then who and from which archive.
-  const fs::path normal = source.game.lexically_normal();
-  std::string directory = (normal.filename().empty() ? normal.parent_path().filename() : normal.filename()).string();
+  // The video's name: the game directory's own as the command was given it, cleaned, then who and from which
+  // archive. A path that ends in a slash or a point has no last part, and is asked where it leads.
+  std::string directory = source.game.lexically_normal().filename().string();
   if (directory.empty() || directory == "." || directory == "..") {
     std::error_code error;
     directory = fs::weakly_canonical(source.game, error).filename().string();

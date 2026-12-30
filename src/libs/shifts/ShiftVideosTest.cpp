@@ -711,6 +711,24 @@ void Sources() {
     list.source.archive->frames = 1800;
     SaveList(game, list);
     expect(OpenVideoSource(Request(game)).ok(), "The size and the pictures the list recorded");
+    // A list that names its archive and states no origin of its clock: the archive still has to be the file the
+    // list knew, its start is read as an import reads one, and nothing calls it another run's.
+    list.clock.origin_ns.reset();
+    list.clock.origin_source.clear();
+    SaveList(game, list);
+    Spit(game / (std::string(kArchive) + ".hstream-archive.json"), "{\"schema\": 1, \"start_time_ms\": 123000}\n");
+    const auto unstated = OpenVideoSource(Request(game));
+    expect(
+        unstated.ok() && unstated->times.start_ms == 123000 && unstated->start_source == "sidecar" &&
+            unstated->notes.empty(),
+        "The list's own archive under a list without an origin: " +
+            (unstated.ok() ? unstated->start_source + ", " + std::to_string(unstated->notes.size()) + " notes"
+                           : Said(unstated.status())));
+    list.source.archive->size = static_cast<int64_t>(fs::file_size(game / kArchive)) + 1;
+    SaveList(game, list);
+    expect(
+        Holds(OpenVideoSource(Request(game)).status(), absl::StatusCode::kFailedPrecondition, "it is another file"),
+        "And of another size under such a list: " + Said(OpenVideoSource(Request(game)).status()));
   }
   // The first of the routes that the list's run has, the kind asked for, and a file named.
   {
@@ -1196,6 +1214,23 @@ void Plans() {
           PlanPlayerVideo(*source, kPlayer, Video(), Inclusion::kCertain)->prefix,
           "game-a-shifts-home-17-program_4k-3",
           "the directory's own name");
+    // A slash at its end is the same directory.
+    const auto slashed = OpenVideoSource(Request(game.string() + "/"));
+    expect(
+        slashed.ok() &&
+            PlanPlayerVideo(*slashed, kPlayer, Video(), Inclusion::kCertain)->prefix ==
+                "game-a-shifts-home-17-program_4k-3",
+        "A game named with a slash at its end");
+    // A game reached under another name is named as the command named it, not as where the name leads.
+    const fs::path alias = game.parent_path() / "alias";
+    fs::create_directory_symlink(game, alias);
+    const auto linked = OpenVideoSource(Request(alias));
+    expect(linked.ok(), "A game reached through a link: " + Said(linked.status()));
+    if (linked.ok())
+      same(
+          PlanPlayerVideo(*linked, kPlayer, Video(), Inclusion::kCertain)->prefix,
+          "alias-shifts-home-17-program_4k-3",
+          "the name the game was given under");
     ShiftList other = Imported({{10000, 25000}});
     other.players[0].number = "07";
     other.players.push_back(other.players[0]);
