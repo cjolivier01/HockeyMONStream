@@ -1999,8 +1999,9 @@ which takes its games and helpers from `ShiftsToolTest.py`) runs those three:
 on evidence it writes from the solver's made-up games, so on every host,
 what `solve` takes and refuses with each exit status, the list it writes by
 files and into a game, each thing a side's line can say, a list that cannot
-be written, a solve that waits for the shift lock and one that is stopped, a
-side nobody typed, what `roster --suggest` prints and refuses, and then
+be written, an evidence that changes while a solve reads it, a solve that
+waits for the shift lock and one that is stopped, a side nobody typed, what
+`roster --suggest` prints and refuses, and then
 `list`, `correct` and `video` on the detected list; and `detect` on the
 scan's made-up run, where the host can scan it: without a roster, with one,
 with the run and the game's id it hands to its scan, and with what it can

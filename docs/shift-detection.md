@@ -1993,8 +1993,12 @@ All on made-up numbers.
   hand, ten bodies in two sweaters: a body just on each side of the middle between the two groups' means,
   and two that are nearer one group as the colour numbers stand and nearer the other once every number has
   one spread; as many looks as are asked for, and one fewer; a colour number that varies widely and says
-  little of the sweater, which must not decide which side stands first; and a body whose colour lacks a
-  number, which is on no side.
+  little of the sweater, which must not decide which side stands first; a body whose colour lacks a
+  number, which is on no side; and a body that is dark at one of a minute's two instants and light at the
+  other, which is on no side either. A number that is read on the tracker ids of a number its side shows
+  more often is that number misread and is not suggested, and is a number like another once the rule is set
+  aside; and of two numbers seen in nine minutes each, the two-digit one is suggested and the one-digit one,
+  under its own thresholds, is not.
 - The same test holds the list: the sides and the numbers' spelling, a `7` beside a `07`, a player who is
   not dressed, a sweater without a number, a goalie; the clock, with a first instant that is not the
   archive's first picture; every member of the list of one game against the evidence and the roster it was
@@ -2003,14 +2007,17 @@ All on made-up numbers.
   what a solve
   refuses, each by its message, a model a decoder cannot run with and a stop at the solve's last question
   among them; a solve between two game times; a look in a picture that is turned; and a file's hash. For
-  five whole games, with one reader and with two, it works out every shift's look apart from the solver and
-  holds the list to it; then it hides the instant of a shift's surest look in each way an instant can have
-  no place in the picture, moves a box a long way off the canvas, puts a player's reads under the reader's
-  floor and writes a number with a zero before it. It holds a side's colour to the mean it takes itself,
-  beyond 0 and 255 too; a solve between two game times to the solve of the evidence it cuts by hand, five
-  times, and two game times with nothing between them to their refusal; a roster's numbers that are none;
-  and what an evidence states of its frame period, its scanner, its archive's frames and its picture's
-  size, at the edges of each.
+  six whole games, with one reader and with two, one of them a game without a colour model, it works out
+  every shift's look apart from the solver and holds the list to it; then it hides the instant of a shift's
+  surest look in each way an instant can have no place in the picture, moves a box a long way off the
+  canvas, puts a player's reads under the reader's floor and writes a number with a zero before it. It holds
+  a side's colour to the mean it takes itself, beyond 0 and 255 too, and to the colours of forty looks of
+  one side and twenty of the other set by hand; a solve between two game times to the solve of the evidence
+  it cuts by hand, five times; a run of two periods solved up to a game time between them, which keeps the
+  first whole and nothing of the second, and from a game time inside the second, which keeps that period and
+  its play from the game time on; two game times with nothing between them to their refusal; a roster's
+  numbers that are none; and what an evidence states of its frame period, its scanner, its archive's frames
+  and its picture's size, at the edges of each.
 - `//src/libs/shifts:solver_settings_test` has the two blocks' keys, each missing and malformed by its whole
   message, and the text the settings hash is taken of.
 - `//src/libs/shifts:solver_vote_cases_test` holds the table to the script that names its runs.
