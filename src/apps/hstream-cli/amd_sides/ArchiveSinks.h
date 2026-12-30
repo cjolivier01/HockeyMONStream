@@ -32,7 +32,10 @@
 // holds the whole graph to that pace: every other branch has then taken all that reached it. A pipeline that
 // is asked for PAUSED, as the application's pause key asks, has arrived when every sink that waits for a
 // picture has one, and at those branches the next picture stands behind the preview's: the pipeline would
-// never arrive. A bin without a render sink keeps its sinks as GStreamer makes them.
+// never arrive. Without a render sink an archive's own element waits for its first picture, as GStreamer's
+// sinks do. Two kinds of sink never wait, in any bin: a sink that drops Program's pictures, and every sink
+// of the element the stitched archive's output brings (below). So a launch into the stitched archive alone
+// has no sink that waits, and its pipeline, asked for PAUSED, has arrived with no picture.
 //
 // What is the bin's own, and why it is a class of its own:
 //
@@ -50,8 +53,11 @@
 // reaches it, while its output is still encoding. The bin keeps that message back, finishes the output on
 // a thread of its own, and hands the message on once the output is whole: so the bin's own end, and the
 // pipeline's, come when every file is written. An output that is not whole is an error on the bus in the
-// message's place. A branch's end goes on once: said again, while its output is finished or after, it is
-// dropped.
+// message's place. A branch's end said again while its output is finished is dropped: the message kept
+// back stands for it. Said again once the branch has ended it goes on to the bin. A sink at its end says
+// so again when a paused pipeline plays again, and GStreamer's bin, which lets go of every end it kept on
+// its way to PAUSED, needs each again before it says its own: the application's pause key and the key
+// that ends it, between two branches' ends, would otherwise leave a run without its end.
 //
 // A pipeline that is taken down without an end must not wait: going down, the bin gives every output up
 // that is not whole and drops what it kept back.
