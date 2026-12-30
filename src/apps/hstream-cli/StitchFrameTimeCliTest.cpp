@@ -53,16 +53,21 @@ bool exits_with_argument_error(
   return run_and_get_exit_code(executable, arguments, game_root, control_points_environment) == 3;
 }
 
-// The exit code and everything a launch with no game printed. Several options
-// are refused with the same code, so a check of one refusal reads its words.
-std::pair<int, std::string> run_and_capture(const char* executable, const std::vector<std::string>& arguments) {
+// Several options are refused with the same code, so check the reason too.
+std::pair<int, std::string> run_and_capture(
+    const char* executable,
+    const std::vector<std::string>& arguments,
+    const fs::path& game_root = {}) {
   std::string pattern = (fs::temp_directory_path() / "hstream-cli-arguments-XXXXXX").string();
   const int output = ::mkstemp(pattern.data());
   if (output < 0)
     return {-1, {}};
   const pid_t child = ::fork();
   if (child == 0) {
-    ::unsetenv("HM_GAME_DIR");
+    if (game_root.empty())
+      ::unsetenv("HM_GAME_DIR");
+    else
+      ::setenv("HM_GAME_DIR", game_root.c_str(), 1);
     ::dup2(output, STDOUT_FILENO);
     ::dup2(output, STDERR_FILENO);
     std::vector<char*> args{const_cast<char*>(executable)};
@@ -102,6 +107,19 @@ int main(int argc, char** argv) {
     }
   }
 
+  for (const std::vector<std::string>& arguments : std::vector<std::vector<std::string>>{
+           {"--benchmark-stitching-only"},
+           {"--benchmark-stitching-only", "-t", "5", "--render-realtime"},
+           {"--benchmark-stitching-only", "-t", "5", "--stitching-calibration-only"},
+           {"--benchmark-stitching-only", "-t", "5", "--encode-job"},
+           {"--benchmark-stitching-only", "-t", "5", "--benchmark-detection"},
+       }) {
+    const auto [code, text] = run_and_capture(argv[1], arguments);
+    if (code != 3 || text.find("benchmark needs a time limit") == std::string::npos) {
+      std::cerr << "FAIL: the stitching benchmark accepted an incompatible launch: " << arguments.back() << '\n';
+      return 1;
+    }
+  }
   // The detection benchmark is a bounded measurement of a saved calibration:
   // it is refused before any game is opened when a launch asks for more.
   const std::string benchmark_refusal = "The detection benchmark needs a time limit";
@@ -190,6 +208,80 @@ int main(int argc, char** argv) {
                                           << "source0:\n"
                                           << "  enable: 1\n"
                                           << "  config-file: deliberately-missing-subconfig.yaml\n";
+  const auto overlay = root / "benchmark-overlay.yaml";
+  std::ofstream(overlay) << "stitching: {calibration_frame_count: 6}\n";
+  for (const auto& option : std::vector<std::string>{
+           "--stitch-rotate-degrees=10",
+           "--options=pipeline.hmstitcher.calibration-frame-count=6",
+           "--settings-overlay=" + overlay.string(),
+       }) {
+    const auto [code, text] = run_and_capture(
+        argv[1],
+        {"--game-id=configured-game",
+         "--cfg-file=" + configured_pipeline_config.string(),
+         "--enable-sinks=FAKE",
+         "--benchmark-stitching-only",
+         "-t",
+         "5",
+         option},
+        game_root);
+    if (code != 3 || text.find("cannot override a calibration setting") == std::string::npos) {
+      std::cerr << "FAIL: a benchmark could change the calibration through " << option << ": " << text << '\n';
+      fs::remove_all(root);
+      return 1;
+    }
+  }
+  // A pending solve normally cleans up its old artifacts when it resumes.
+  // A measurement must refuse the launch before touching those files.
+  const auto pending = game_root / "pending" / "_hockeymon";
+  fs::create_directories(pending);
+  std::ofstream(pending / "config.yaml") << "hstream_ui:\n  stitching_calibration:\n    status: pending\n"
+                                            "    invalidation_id: pending-owner\n    artifacts_invalidated: false\n";
+  std::ofstream(pending / "seam_file.png") << "preserve";
+  const auto [pending_code, pending_text] = run_and_capture(
+      argv[1],
+      {"--game-id=pending",
+       "--cfg-file=" + configured_pipeline_config.string(),
+       "--enable-sinks=FAKE",
+       "--benchmark-stitching-only",
+       "-t",
+       "5"},
+      game_root);
+  if (!pending_code ||
+      pending_text.find("Complete stitching calibration before the stitching benchmark") == std::string::npos ||
+      !fs::exists(pending / "seam_file.png") || fs::file_size(pending / "seam_file.png") != 8 ||
+      YAML::LoadFile((pending / "config.yaml").string())["hstream_ui"]["stitching_calibration"]["artifacts_invalidated"]
+          .as<bool>()) {
+    std::cerr << "FAIL: the benchmark must leave a pending calibration untouched: " << pending_text << '\n';
+    fs::remove_all(root);
+    return 1;
+  }
+  const auto lost = game_root / "lost-maps" / "_hockeymon";
+  fs::create_directories(lost);
+  const std::string saved =
+      "hstream_ui:\n  stitching_calibration:\n    status: complete\n    invalidation_id: saved-owner\n";
+  std::ofstream(lost / "config.yaml") << saved;
+  std::ofstream(lost / "rink_mask_0.png") << "preserve";
+  const auto one_pass = root / "one-pass.yaml";
+  std::ofstream(one_pass) << "application: {stage: 0, complete-configuration: 1}\n"
+                             "hmstitcher: {enable: 1, one-pass-mode: 1}\n";
+  const auto [lost_code, lost_text] = run_and_capture(
+      argv[1],
+      {"--game-id=lost-maps",
+       "--cfg-file=" + one_pass.string(),
+       "--enable-sinks=FAKE",
+       "--benchmark-stitching-only",
+       "-t",
+       "5"},
+      game_root);
+  std::ifstream settings(lost / "config.yaml");
+  const std::string after((std::istreambuf_iterator<char>(settings)), {});
+  if (!lost_code || lost_text.find("requires reusable saved maps") == std::string::npos || after != saved ||
+      !fs::exists(lost / "rink_mask_0.png")) {
+    std::cerr << "FAIL: missing maps must not let the benchmark claim a calibration: " << lost_text << '\n';
+    fs::remove_all(root);
+    return 1;
+  }
   const bool malformed_config_rejected = exits_with_argument_error(
       argv[1], {"--game-id=malformed-config", "--cfg-file=" + pipeline_config.string()}, game_root);
   if (!malformed_config_rejected) {

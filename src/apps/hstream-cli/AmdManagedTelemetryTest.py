@@ -1,4 +1,11 @@
-"""Run the desktop's telemetry selections through the ROCm CLI and native publication."""
+"""Run the desktop's telemetry selections through the ROCm CLI and native publication.
+
+    AmdManagedTelemetryTest.py CLI FINALIZER [--one]
+
+CLI is the AMD launcher (`hstream-cli` of a ROCm build) or, with `--one`, the one application
+(`hstream-cli-one`). What both programs are held to alike is written once; where the answer is the launcher's
+own, the test names what each program says (ANSWERS).
+"""
 
 from contextlib import contextmanager, nullcontext
 import fcntl
@@ -20,6 +27,29 @@ import uuid
 import yaml
 
 from AmdProgramLifecycleTest import clean_environment, telemetry_run, verify_clip, video_stream
+
+# What each program says where the answer is the launcher's own.
+#   legacy_frames    a desktop's launch that switches its recording off: the launcher plays it with its default
+#                    runner, whose record of a pair carries its detections and tracks; the application has one
+#                    graph, and says in one line that the launch records nothing
+#   restores_screen  a termination while the progress screen is up: the launcher takes the signal and puts the
+#                    terminal back; the application has no handler for it in a playing stage and dies by it
+#   claim_left       a termination once the game is claimed: the launcher releases its claim; the application's
+#                    is left in the game, where the next launch is refused by it until it is reviewed or removed
+#   aborted          what a terminated run's database says of its run: the launcher marks it failed; the
+#                    application's is as its writer left it
+#   render           the run under a window's sink, which the one application has not until its preview
+#   manifest_lock    a managed run's admission: the launcher takes its run's manifest's lock once it has claimed
+#                    the game, to mark what the run must produce; the application reads the manifest before it
+#                    claims and takes that lock only where it registers an output
+SWITCHED_OFF = "AMD session: this launch records no telemetry, as its own settings say"
+ANSWERS = {
+    "launcher": dict(legacy_frames=True, restores_screen=True, claim_left=False, aborted="failed", render=True,
+                     manifest_lock=True),
+    "one": dict(legacy_frames=False, restores_screen=False, claim_left=True, aborted="incomplete", render=False,
+                manifest_lock=False),
+}
+answers = ANSWERS["launcher"]
 
 
 def saved_capture(root, case):
@@ -52,10 +82,14 @@ def unchecked_unmanaged(cli, application, game, start, root, desktop):
     announced = [Path(line.partition("manifest=")[2].strip()) for line in lines
                  if line.startswith("HSTREAM_TELEMETRY manifest=")]
     assert frames and not (game / "_hockeymon" / "game-operation.yaml").exists(), (case, run.stdout[-4000:])
+    said = [line for line in lines if line.startswith(SWITCHED_OFF)]
     if desktop:
-        assert all(" detections=" in line and " tracks=" in line for line in frames), (case, "expected legacy frames")
+        legacy = all(" detections=" in line and " tracks=" in line for line in frames)
+        assert legacy == answers["legacy_frames"], (case, "the record of a pair", frames[:1])
+        assert len(said) == (0 if answers["legacy_frames"] else 1), (case, "what the launch says of its recording", said)
         assert not db_dir.exists() and not announced, (case, announced)
     else:
+        assert not said, (case, "a launch that records says it does not", said)
         assert len(announced) == 1 and announced[0].parent == db_dir, (case, announced)
         result, samples, *_ = telemetry_run(announced[0])
         assert result == (game.name, 1, "end-of-stream", len(frames)) and len(samples) == len(frames), (case, result)
@@ -128,19 +162,37 @@ def abort_before_claim(cli, application, game, screen):
                     job.wait(timeout=5)
     if screen:
         _, entered, drawn = output.partition(b"\x1b[?1049h")
-        assert entered and b"\x1b[?1049l" in drawn and b"\x1b[?25h" in drawn, (case, output[-1000:])
+        assert entered, (case, "the screen never took the terminal", output[-1000:])
+        restored = b"\x1b[?1049l" in drawn and b"\x1b[?25h" in drawn
+        assert restored == answers["restores_screen"], (case, "the terminal after a termination", output[-1000:])
     print(json.dumps(dict(case=case, exit=job.returncode, claim_left=False)), flush=True)
 
 
 def abort_during_admission(job, game_lock, game, work):
     child = child_with_open_lock(job, game / "_hockeymon" / ".game-operation.lock")
-    manifest_lock = work / ".manifest.lock"
-    with hold_lock(manifest_lock):
-        fcntl.flock(game_lock, fcntl.LOCK_UN)
-        assert child_with_open_lock(job, manifest_lock) == child
-        claim = yaml.safe_load((game / "_hockeymon" / "game-operation.yaml").read_text())
-        assert claim["process_id"] == child, claim
-        os.kill(child, signal.SIGTERM)
+    owner = game / "_hockeymon" / "game-operation.yaml"
+    if answers["manifest_lock"]:
+        manifest_lock = work / ".manifest.lock"
+        with hold_lock(manifest_lock):
+            fcntl.flock(game_lock, fcntl.LOCK_UN)
+            assert child_with_open_lock(job, manifest_lock) == child
+            claim = yaml.safe_load(owner.read_text())
+            assert claim["process_id"] == child, claim
+            os.kill(child, signal.SIGTERM)
+        return
+    # No lock stands between the claim and the run here: the program is terminated as soon as its claim does.
+    fcntl.flock(game_lock, fcntl.LOCK_UN)
+    claim, deadline = None, time.monotonic() + 90
+    while job.poll() is None and time.monotonic() < deadline:
+        try:
+            claim = yaml.safe_load(owner.read_text())
+        except (OSError, yaml.YAMLError):
+            claim = None
+        if isinstance(claim, dict) and "process_id" in claim:
+            break
+        time.sleep(.005)
+    assert isinstance(claim, dict) and claim.get("process_id") == child, ("the claim of the run's program", claim)
+    os.kill(child, signal.SIGTERM)
 
 
 def run_managed(cli, finalizer, application, game, start, root, case, sink, checked, control=None):
@@ -213,7 +265,11 @@ def run_managed(cli, finalizer, application, game, start, root, case, sink, chec
                     job.wait(timeout=30)
     diagnostic = log.read_text(errors="replace")[-4000:] if log.exists() else output[-4000:]
     assert not control or acted, (case, "no action before exit", job.returncode, diagnostic)
-    assert not (game / "_hockeymon" / "game-operation.yaml").exists(), (case, "claim left")
+    claim = game / "_hockeymon" / "game-operation.yaml"
+    terminated = control in ("abort", "abort-startup")
+    assert claim.exists() == (terminated and answers["claim_left"]), (case, "the game's claim", claim.exists())
+    # A claim a terminated run left is what the next launch would be refused by: the test takes it away.
+    claim.unlink(missing_ok=True)
     if control in ("abort", "abort-startup"):
         manifest = yaml.safe_load((work / "run.yaml").read_text())
         assert job.returncode == 143 and manifest["state"] == "failed", (case, job.returncode, diagnostic)
@@ -226,7 +282,8 @@ def run_managed(cli, finalizer, application, game, start, root, case, sink, chec
         else:
             assert len(databases) == 1, (case, databases)
             (db_game, complete, outcome, _), *_ = telemetry_run(databases[0])
-            assert (db_game, complete, outcome) == (game.name, 0, "failed"), (case, db_game, complete, outcome)
+            assert (db_game, complete, outcome) == (game.name, 0, answers["aborted"]), (
+                case, db_game, complete, outcome)
         print(json.dumps(dict(case=case, exit=job.returncode, published=False)), flush=True)
         return
 
@@ -248,7 +305,13 @@ def run_managed(cli, finalizer, application, game, start, root, case, sink, chec
         assert 0 < cameras <= frames, (case, frames, cameras)
         assert len(configurations) == 1, (case, len(configurations))
         config = yaml.safe_load(configurations[0])
-        assert Path(config["launch"]["configuration-files"]["application"]).resolve() == Path(application).resolve(), case
+        # The launcher's stored configuration names the files its launch read; the application's is the
+        # configurator's, which holds the documents it read.
+        if answers["legacy_frames"]:
+            named = config["launch"]["configuration-files"]["application"]
+            assert Path(named).resolve() == Path(application).resolve(), case
+        else:
+            assert "configuration-files" not in config["launch"] and "input-documents" in config, case
         assert config["resolved"]["hstream_ui"]["job"]["capture_telemetry"] is True, case
     if encoding:
         if frames is None:
@@ -259,7 +322,9 @@ def run_managed(cli, finalizer, application, game, start, root, case, sink, chec
 
 
 if __name__ == "__main__":
-    cli, finalizer = map(os.path.abspath, sys.argv[1:])
+    # The role is the flag, not read from the program: the build file pairs each program with its flag.
+    answers = ANSWERS["one" if "--one" in sys.argv[3:] else "launcher"]
+    cli, finalizer = map(os.path.abspath, sys.argv[1:3])
     # Exercise the same application YAML delivered with the CLI, under its normal config root.
     application = str((Path(os.environ.get("HM_CONFIG_ROOT", "configs")) / "ds_hockey_app_config.yaml").absolute())
     name = os.environ["HSTREAM_AMD_TEST_GAME_ID"]
@@ -287,6 +352,9 @@ if __name__ == "__main__":
             ("archive-checked", "ENCODE_FILE", True, None), ("archive-aborted", "ENCODE_FILE", True, "abort"),
             ("archive-unchecked", "ENCODE_FILE", False, None),
         ):
+            if sink == "RENDER" and not answers["render"]:
+                print(json.dumps(dict(case=case, played=False, why="a window's sink is the preview's")), flush=True)
+                continue
             run_managed(cli, finalizer, application, game, start, root, case, sink, checked, control)
         for desktop in (True, False):
             unchecked_unmanaged(cli, application, game, start, root, desktop)

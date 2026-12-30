@@ -15,9 +15,24 @@
 // The encoder the configurator asks for by name is the VA H.264 encoder of the launch's device, and its
 // sizes are read from the element (EncoderLimits.h).
 //
+// An instance with a render sink has the same bin (unit 28): the render sink's branch is Program's preview
+// (PreviewBranch.h), one more of the launcher's outputs, and a sink that discards may stand beside it. The
+// preview plays the recorded track the instance's audio names, on the device that block names
+// (MonitorSound.h), and the application's mute reaches it by the address of the instance's audio record.
+//
+// A seek runs under the sink that discards and under the render sink (unit 29), and not while the
+// process's pause stands. Nor once the stream's end has reached an output that has a place in the run's
+// seek (RunSeek.h): the instance's sinks where they hold an output of the launcher's, and a channel. Such
+// an output shows its run once. The sink that discards is none: it is a sink of GStreamer's own kind,
+// which plays on behind a flush, its bin has no place in the run's seek (FakeSinks.h), and in a run into
+// that sink alone a seek behind its end is taken, the end it had said counting no longer (RunRecord.h,
+// Sought). An instance's sound is its sources' own, whatever its sinks: with any other sound the
+// application would make its whole pipeline again at a seek, which no AMD side answers for, so the
+// audio's builder refuses such a sound for the instance that discards too.
+//
 // Every other sink, the rink map on an archive, a sink bin behind a demux and a browser's transports are
 // refused by name. The mask's bin is made (unit 25).
-// docs/gpu-backend-one-application-plan.md, units 22, 24, 25 and 26.
+// docs/gpu-backend-one-application-plan.md, units 22, 24, 25, 26, 28 and 29.
 #include "hstream/src/apps/apps-common/deepstream_sinks.h"
 
 #include <atomic>
@@ -29,13 +44,18 @@
 #include "hstream/src/apps/apps-common/deepstream_dsfieldmask.h"
 #include "hstream/src/gst-plugins/gst-rink-map/RinkMapOverlay.h"
 #include "hstream/src/libs/gpu/vaapi/VaOutputPool.h"
+#include "hstream/src/libs/program/SinkSchema.h"
 #include "src/apps/hstream-cli/amd_sides/ArchiveLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/EncoderLimits.h"
 #include "src/apps/hstream-cli/amd_sides/FakeSinks.h"
+#include "src/apps/hstream-cli/amd_sides/MonitorSound.h"
+#include "src/apps/hstream-cli/amd_sides/PreviewSettings.h"
 #include "src/apps/hstream-cli/amd_sides/ProgramBins.h"
 #include "src/apps/hstream-cli/amd_sides/Refusal.h"
 #include "src/apps/hstream-cli/amd_sides/ResolvedDocument.h"
+#include "src/apps/hstream-cli/amd_sides/RunPause.h"
 #include "src/apps/hstream-cli/amd_sides/RunRecord.h"
+#include "src/apps/hstream-cli/amd_sides/RunSeek.h"
 #include "src/apps/hstream-cli/deepstream_app.h"
 
 using hm::application::amd::SayUnsupported;
@@ -52,11 +72,17 @@ absl::Status MakeArchiveSinksOfTheLaunch(guint count, NvDsSinkSubBinConfig* conf
     return absl::FailedPreconditionError("The archives' sinks were asked for outside the pipeline of a stage");
   const YAML::Node document = context->configurator().config();
   // A rink map on an archive is drawn by the archive's output on its own picture, and no output has been
-  // given the map yet: nothing the bin could put into its record makes the shared lines draw one.
+  // given the map yet: nothing the bin could put into its record makes the shared lines draw one. An
+  // instance that writes no archive has none to draw it on.
+  bool archives = false;
+  for (guint at = 0; at < count && at < MAX_SINK_BINS; ++at)
+    archives = archives ||
+        (configs[at].enable && configs[at].source_id == index && !configs[at].link_to_demux &&
+         ArchiveRouteOf(configs[at].type));
   const auto rink_map = hm::rink_map::ResolveSettings(document);
   if (!rink_map.ok())
     return rink_map.status();
-  if (rink_map->enabled)
+  if (rink_map->enabled && archives)
     return Unsupported("create_sink_bin", "the rink map on an archive (output.rink-map)");
   auto launch = ReadArchiveLaunch(document);
   if (!launch.ok())
@@ -163,9 +189,31 @@ GstElement* sink_bin_tee(const NvDsSinkBin* bin) {
   return bin->tee;
 }
 
-gboolean sink_type_admits_seek(NvDsSinkType, gboolean) {
-  SayUnsupported("sink_type_admits_seek", "asking which sinks a seek may run under");
-  return FALSE;
+gboolean sink_type_admits_seek(NvDsSinkType type, gboolean private_browser) {
+  // A seek runs in a run that writes nothing: under a render sink, as on NVIDIA, and under the sink that
+  // discards, as in the AMD launcher, which NVIDIA's side does not admit: a difference the two backends
+  // keep. No sink that encodes admits one, and no browser's session is played on AMD.
+  const int kind = static_cast<int>(type);
+  if (private_browser || (kind != hm::sink_schema::kFake && kind != hm::sink_schema::kRender))
+    return FALSE;
+  // While the process's pause stands the cameras are held, and a seek's new source would be held with
+  // them until its seek ran out. This question is the one place a seek can be turned down, and its answer
+  // has one word for every reason: why is said here, once a seek, because the application asks no further
+  // sink once one has answered no.
+  if (hm::application::amd::RunPause::OfTheRun().Paused()) {
+    std::fputs("A seek is not taken while the process is paused: the cameras are held until it goes on\n", stderr);
+    return FALSE;
+  }
+  // Nor once the stream's end has reached an output that has a place in the run's seek (RunSeek.h): one
+  // of the launcher's outputs, behind the instance's sinks or behind a channel. The application takes a
+  // seek for as long as its pipeline plays, and the source ends its stream by itself; such an output shows
+  // its run once, and a seek that began behind its end would fail a run that is ending in order. A run
+  // into the sink that discards alone has no such output, and a seek behind that sink's end is taken.
+  if (hm::application::amd::RunSeek::OfTheRun().EndAtAParty()) {
+    std::fputs("A seek is not taken once the stream's end has reached an output: the run is ending\n", stderr);
+    return FALSE;
+  }
+  return TRUE;
 }
 
 gboolean start_webrtc_signaling_for_sink(GstElement*, const NvDsSinkEncoderConfig*) {
@@ -194,11 +242,44 @@ gboolean create_hmaudio_bin(
     NvDsSrcParentBin*,
     const NvDsSinkSubBinConfig*,
     NvDsSinkBin* sinks) {
-  // An instance with archives: nothing goes into the graph, and the camera whose recorded track the
-  // archives carry is kept for their outputs.
-  if (config && sinks && hm::application::amd::HasLaunchArchiveSinks(sinks))
-    return hm::application::amd::Built(
-        "create_hmaudio_bin", "the archives' sound", hm::application::amd::RouteLaunchAudio(*config, sinks));
+  // An instance with archives or a preview: nothing goes into the graph, and the camera whose recorded
+  // track its outputs carry is kept for them. Program's preview plays that track: on the device this block
+  // names, by the document's bounds of paced playback, muted from the start where the environment says so.
+  if (config && sinks && hm::application::amd::HasLaunchArchiveSinks(sinks)) {
+    using namespace hm::application::amd;
+    std::optional<MonitorSound> monitor;
+    if (HasLaunchPreview(sinks)) {
+      HmApp* context = ContextOf(sinks);
+      if (!context)
+        return Built(
+            "create_hmaudio_bin",
+            "the preview's sound",
+            absl::FailedPreconditionError("The audio was asked for outside the pipeline of a stage"));
+      const auto environment = ReadPreviewEnvironment();
+      if (!environment.ok())
+        return Built("create_hmaudio_bin", "the preview's sound", environment.status());
+      auto sound = ReadMonitorSound(*config, context->configurator().config(), *environment);
+      if (!sound.ok())
+        return Built("create_hmaudio_bin", "the preview's sound", sound.status());
+      monitor = std::move(*sound);
+    }
+    return Built("create_hmaudio_bin", "the archives' sound", RouteLaunchAudio(*config, sinks, monitor));
+  }
+  // A sound that is not the sources' own is refused for every instance: above by the launch's route
+  // (AudioRoute.h), and here for every other instance, the one that discards among them. The application
+  // replaces its sources at a seek only where every sound is the sources' own; with any other it makes its
+  // whole pipeline again, which no AMD side answers for. So no launch that could ask for that seek is built.
+  // The application's rule takes a sound that is switched off for the sources' own, whatever source it
+  // names. Such a sound never comes here: the builder is asked for a sound that is switched on alone
+  // (create_pipeline of deepstream_app.cpp asks it under the section's `enable`), so `src` is all there is
+  // to read.
+  if (config && config->src != SRC_SOURCE_BIN) {
+    SayUnsupported(
+        "create_hmaudio_bin",
+        ("sound from anything but a camera's own recorded track (src " + std::to_string(config->src) + ", not 2)")
+            .c_str());
+    return FALSE;
+  }
   // The audio's branches end in the instance's sinks. Where every sink that was made discards its
   // pictures, none takes sound, and the branches are made of nothing.
   bool discards = sinks && sinks->bin;
@@ -237,7 +318,14 @@ gboolean hmaudio_bin_seek_to_start(NvDsHmAudioBin*, guint64) {
   return TRUE;
 }
 
-guint hmaudio_bin_set_render_muted(NvDsHmAudioBin*, gboolean) {
-  // The bin plays no sound on a device: no branch took it.
-  return 0;
+guint hmaudio_bin_set_render_muted(NvDsHmAudioBin* audio, gboolean muted) {
+  // The application asks by the address of an instance's audio record, which stands beside the
+  // instance's sinks: where those have Program's preview and it plays the instance's sound, that one
+  // branch takes the mute. No other AMD instance plays sound on a device.
+  using namespace hm::application::amd;
+  HmApp* context = ContextOf(audio);
+  if (!context)
+    return 0;
+  const NvDsSinkBin* sinks = SinksOfAudioRecord(context->pipeline, audio);
+  return sinks ? MuteLaunchPreview(sinks, muted != FALSE) : 0;
 }
