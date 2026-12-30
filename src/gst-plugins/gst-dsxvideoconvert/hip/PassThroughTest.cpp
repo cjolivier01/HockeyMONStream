@@ -1,21 +1,35 @@
-// The HIP converter with nothing to do to the picture: caps that are the same on both of its sides, no
+// The HIP converter with nothing to do to the picture: caps that say one picture on both of its sides, no
 // crop, no flip and pass-through not disabled. It then hands each buffer on as it is. Such a converter
 // reads no pixel and makes no pool, so it is asked for neither a named colorimetry nor a pool bound: the
 // application's Program cropper bin has one between its play tracker and its cropper, with the device
 // and the memory type as its only settings and caps that name no colorimetry.
 //
+// The converter writes four fields of its own into its output caps: `interlace-mode`, `block-linear`, the
+// memory type and the device. Caps that leave out the first two say the same picture as caps that name
+// them `progressive` and `false` (PassThroughCaps.h): the play tracker says such caps once the stitcher
+// before it has sized its canvas and said its caps again.
+//
 // What it holds:
 // - equal caps pass through with no colorimetry named and no bound set: the caps are taken, the buffer
 //   that comes out is the buffer that went in, no allocation query leaves the converter and it has no
 //   pool; with a colorimetry, and with a colorimetry and a bound, the same;
-// - everything else is validated as before. Equal caps with pass-through disabled, with a crop or with a
-//   flip, caps the element behind answers with another size, and caps that lack the fields the
-//   converter writes into its own output are conversions: without a named colorimetry each is refused,
-//   and one with a colorimetry and no bound is refused for the bound;
-// - a conversion with both makes a picture of its own, from a pool it asked about;
-// - a converter that passes through and is then given a crop is validated at its next buffer, where the
-//   base class asks it for a pool and not for its caps again: without a bound it is refused for the
-//   bound, with one for the colorimetry, and with both it converts;
+// - caps without `interlace-mode`, without `block-linear` and without both pass through likewise, and
+//   the converter's output caps name both;
+// - a converter that passes equal caps through and is then handed the same picture's caps without the
+//   two fields takes them and goes on passing every buffer through, with nothing logged, no allocation
+//   query and no pool; handed caps the element behind takes in another size instead, it refuses them and
+//   the next buffer;
+// - everything else is validated as before. Equal caps, and caps without the two fields, with
+//   pass-through disabled, with a crop or with a flip, caps the element behind answers with another
+//   size, caps that name no memory type or no device, and caps without the two fields where a
+//   block-linear output is asked for are conversions: without a named colorimetry each is refused, and
+//   one with a colorimetry and no bound, or with a block-linear output, is refused for the bound;
+// - a conversion with both makes a picture of its own, from a pool it asked about, and refuses a
+//   surface whose descriptor names another device;
+// - a converter that passes through and is then given a crop or a flip is validated at its next buffer,
+//   where the base class asks it for a pool and not for its caps again: without a bound it is refused
+//   for the bound, with one for the colorimetry, and with both it converts; the same where the caps it
+//   passed through left the two fields out;
 // - the stitcher's blue-first ten-bit panorama is the one conversion whose caps need name no colorimetry,
 //   because the stitcher's caps name none: with a bound it becomes RGBA of its own size, in a buffer of
 //   the converter's pool; without a bound it is refused for the bound; and caps of it that do name a
@@ -80,10 +94,22 @@ bool Has(const std::string& text, const char* words) {
   return text.find(words) != std::string::npos;
 }
 
-// The caps of a packed picture in device memory. `own_fields` adds the three fields the converter
-// writes into its own output caps, with the values it writes for the test's settings: the stage before a
-// converter fixes its caps with them where the converter is the element behind it.
-GstCaps* Picture(int width, int height, const char* colorimetry, bool own_fields = true, const char* format = "RGBA") {
+// The four fields the converter writes into its own output caps, as caps before it may name them.
+enum : unsigned { kInterlace = 1, kLinear = 2, kMemory = 4, kDevice = 8 };
+// Every one of them: the stage before a converter fixes its caps with them where it has the converter's
+// answer in hand.
+constexpr unsigned kEvery = kInterlace | kLinear | kMemory | kDevice;
+// The memory type and the device alone: what a stage names that fixes its caps by itself.
+constexpr unsigned kWhere = kMemory | kDevice;
+
+// The caps of a packed picture in device memory. `fields` says which of the converter's own fields they
+// name, with the values the converter writes for the test's settings.
+GstCaps* Picture(
+    int width,
+    int height,
+    const char* colorimetry,
+    unsigned fields = kEvery,
+    const char* format = "RGBA") {
   GstCaps* caps = gst_caps_new_simple(
       "video/x-raw",
       "format",
@@ -103,30 +129,22 @@ GstCaps* Picture(int width, int height, const char* colorimetry, bool own_fields
       GST_TYPE_FRACTION,
       1,
       1,
-      "interlace-mode",
-      G_TYPE_STRING,
-      "progressive",
       "batch-size",
       G_TYPE_UINT,
       1u,
       nullptr);
   gst_caps_set_features(caps, 0, gst_caps_features_new("memory:NVMM", nullptr));
-  GstStructure* fields = gst_caps_get_structure(caps, 0);
+  GstStructure* named = gst_caps_get_structure(caps, 0);
   if (colorimetry)
-    gst_structure_set(fields, "colorimetry", G_TYPE_STRING, colorimetry, nullptr);
-  if (own_fields)
-    gst_structure_set(
-        fields,
-        "block-linear",
-        G_TYPE_BOOLEAN,
-        FALSE,
-        "nvbuf-memory-type",
-        G_TYPE_STRING,
-        "nvbuf-mem-cuda-device",
-        "gpu-id",
-        G_TYPE_INT,
-        0,
-        nullptr);
+    gst_structure_set(named, "colorimetry", G_TYPE_STRING, colorimetry, nullptr);
+  if (fields & kInterlace)
+    gst_structure_set(named, "interlace-mode", G_TYPE_STRING, "progressive", nullptr);
+  if (fields & kLinear)
+    gst_structure_set(named, "block-linear", G_TYPE_BOOLEAN, FALSE, nullptr);
+  if (fields & kMemory)
+    gst_structure_set(named, "nvbuf-memory-type", G_TYPE_STRING, "nvbuf-mem-cuda-device", nullptr);
+  if (fields & kDevice)
+    gst_structure_set(named, "gpu-id", G_TYPE_INT, 0, nullptr);
   return caps;
 }
 
@@ -145,6 +163,26 @@ GstBuffer* Frame(NvBufSurfaceColorFormat format = NVBUF_COLOR_FORMAT_RGBA) {
   GstBuffer* buffer = gst_buffer_new_wrapped_full(
       GST_MEMORY_FLAG_READONLY, surface, sizeof(*surface), 0, sizeof(*surface), surface, [](gpointer data) {
         NvBufSurfaceDestroy(static_cast<NvBufSurface*>(data));
+      });
+  GST_BUFFER_PTS(buffer) = 0;
+  return buffer;
+}
+
+// The same picture under a descriptor that names another device than the converter's. The picture stays
+// where it is: only what the descriptor says of it differs.
+GstBuffer* FrameSaidToBeElsewhere() {
+  GstBuffer* real = Frame();
+  GstMapInfo map = GST_MAP_INFO_INIT;
+  g_assert_true(gst_buffer_map(real, &map, GST_MAP_READ));
+  auto* said = static_cast<NvBufSurface*>(g_memdup2(map.data, sizeof(NvBufSurface)));
+  gst_buffer_unmap(real, &map);
+  said->gpuId = 1;
+  GstBuffer* buffer =
+      gst_buffer_new_wrapped_full(GST_MEMORY_FLAG_READONLY, said, sizeof(*said), 0, sizeof(*said), said, g_free);
+  // The picture lives as long as the descriptor that names it.
+  gst_mini_object_set_qdata(
+      GST_MINI_OBJECT(buffer), g_quark_from_static_string("pass-through-test-picture"), real, [](gpointer data) {
+        gst_buffer_unref(static_cast<GstBuffer*>(data));
       });
   GST_BUFFER_PTS(buffer) = 0;
   return buffer;
@@ -206,6 +244,32 @@ struct Stand {
     gst_object_unref(in);
     return taken;
   }
+  // Hands the open stream other caps, which it takes, as a stage that fixes its caps again does. Whether
+  // the converter took them: its pad then holds them.
+  bool Again(GstCaps* caps) {
+    gst_pad_push_event(feeder, gst_event_new_caps(caps));
+    GstCaps* held = Caps("sink");
+    const bool taken = held && gst_caps_is_equal(held, caps);
+    gst_clear_caps(&held);
+    gst_caps_unref(caps);
+    return taken;
+  }
+  // The caps one of the converter's pads holds; null where it holds none.
+  GstCaps* Caps(const char* pad_name) const {
+    GstPad* pad = gst_element_get_static_pad(converter, pad_name);
+    GstCaps* caps = gst_pad_get_current_caps(pad);
+    gst_object_unref(pad);
+    return caps;
+  }
+  // Whether the converter's output caps name `interlace-mode` and `block-linear`, as it always writes them.
+  bool OutputNamesBoth() const {
+    GstCaps* caps = Caps("src");
+    const GstStructure* named = caps ? gst_caps_get_structure(caps, 0) : nullptr;
+    const bool both =
+        named && gst_structure_has_field(named, "interlace-mode") && gst_structure_has_field(named, "block-linear");
+    gst_clear_caps(&caps);
+    return both;
+  }
   bool PassesThrough() const {
     return gst_base_transform_is_passthrough(GST_BASE_TRANSFORM(converter));
   }
@@ -250,18 +314,19 @@ struct Stand {
   }
 };
 
-// Equal caps with nothing to do: the picture passes through.
-void PassesThrough(const char* told, const char* colorimetry, guint bound) {
+// Caps of one picture with nothing to do: the picture passes through.
+void PassesThrough(const char* told, const char* colorimetry, guint bound, unsigned fields = kEvery) {
   const std::string say = std::string(told) + ": ";
   Stand stand;
   if (bound)
     g_object_set(stand.converter, "output-buffers", bound, nullptr);
   Expect(stand.Start(), say + "the converter starts");
   TakeLogged();
-  Expect(stand.Open(Picture(kWidth, kHeight, colorimetry)), say + "the caps are taken");
+  Expect(stand.Open(Picture(kWidth, kHeight, colorimetry, fields)), say + "the caps are taken");
   const std::string errors = TakeLogged();
   Expect(errors.empty(), say + "nothing is logged as an error: " + errors);
   Expect(stand.PassesThrough(), say + "the converter passes through");
+  Expect(stand.OutputNamesBoth(), say + "its output caps name interlace-mode and block-linear");
   GstBuffer* frame = Frame();
   gst_buffer_ref(frame);
   const GstFlowReturn flow = gst_pad_push(stand.feeder, frame);
@@ -282,7 +347,8 @@ struct Refused {
   guint bound;
   // The size the element behind the converter takes; the input's where zero.
   int width, height;
-  bool own_fields;
+  // Which of the converter's own fields the caps name.
+  unsigned fields;
   const char* property;
   const char* value;
   const char* words;
@@ -296,10 +362,10 @@ void Refuses(const Refused& how) {
   if (how.property)
     gst_util_set_object_arg(G_OBJECT(stand.converter), how.property, how.value);
   if (how.width)
-    stand.takes = Picture(how.width, how.height, nullptr, false);
+    stand.takes = Picture(how.width, how.height, nullptr, kInterlace);
   Expect(stand.Start(), say + "the converter starts");
   TakeLogged();
-  const bool taken = stand.Open(Picture(kWidth, kHeight, how.colorimetry, how.own_fields));
+  const bool taken = stand.Open(Picture(kWidth, kHeight, how.colorimetry, how.fields));
   const std::string errors = TakeLogged();
   Expect(!taken, say + "the caps are refused");
   Expect(Has(errors, how.words), say + "in the converter's words for it: " + errors);
@@ -315,7 +381,7 @@ void Converts() {
   const std::string say = "a conversion to another size, with a colorimetry and a bound: ";
   Stand stand;
   g_object_set(stand.converter, "output-buffers", 2u, nullptr);
-  stand.takes = Picture(kWidth / 2, kHeight / 2, nullptr, false);
+  stand.takes = Picture(kWidth / 2, kHeight / 2, nullptr, kInterlace);
   Expect(stand.Start(), say + "the converter starts");
   TakeLogged();
   Expect(stand.Open(Picture(kWidth, kHeight, "sRGB")), say + "the caps are taken");
@@ -341,20 +407,80 @@ void Converts() {
   }
   Expect(stand.allocations > 0, say + "the converter asked the element behind about allocation");
   Expect(stand.HasPool(), say + "and has a pool");
+  // A converter that makes a picture reads the surface it is handed, and one whose descriptor names
+  // another device is none of its own.
+  TakeLogged();
+  const GstFlowReturn elsewhere = gst_pad_push(stand.feeder, FrameSaidToBeElsewhere());
+  Expect(
+      elsewhere == GST_FLOW_ERROR && stand.received.size() == 1,
+      say + "a surface whose descriptor names another device is refused: " + gst_flow_get_name(elsewhere));
+  TakeLogged();
 }
 
-// A converter that passes through is validated once it is given something to do. The base class does not
-// ask it for unchanged caps again; it asks it for a pool.
-void IsGivenACrop(const char* told, const char* colorimetry, guint bound, const char* words) {
+// A converter that passes a picture through and is handed caps again, as a stage before it that has
+// sized its picture says them again: first with every field of the converter's own, then `then`.
+// `behind` is the size the element behind takes from then on, or zero for the picture's own.
+void IsHandedCapsAgain(const char* told, unsigned then, int behind_width, int behind_height) {
+  const std::string say = std::string(told) + ": ";
+  Stand stand;
+  Expect(stand.Start() && stand.Open(Picture(kWidth, kHeight, nullptr)) && stand.PassesThrough(), say + "it passes");
+  GstBuffer* first = Frame();
+  gst_buffer_ref(first);
+  Expect(
+      gst_pad_push(stand.feeder, first) == GST_FLOW_OK && stand.received.size() == 1 && stand.received.front() == first,
+      say + "a buffer passes as it is");
+  gst_buffer_unref(first);
+  TakeLogged();
+  if (behind_width)
+    stand.takes = Picture(behind_width, behind_height, nullptr, kInterlace);
+  const bool taken = stand.Again(Picture(kWidth, kHeight, nullptr, then));
+  const std::string errors = TakeLogged();
+  GstBuffer* next = Frame();
+  gst_buffer_ref(next);
+  const GstFlowReturn flow = gst_pad_push(stand.feeder, next);
+  if (behind_width) {
+    Expect(!taken, say + "the caps are refused");
+    Expect(Has(errors, kColour), say + "in the converter's words for a conversion without a colorimetry: " + errors);
+    Expect(
+        flow == GST_FLOW_NOT_NEGOTIATED && stand.received.size() == 1,
+        say + "and the next buffer does not pass: " + gst_flow_get_name(flow));
+  } else {
+    Expect(taken, say + "the caps are taken");
+    Expect(errors.empty(), say + "nothing is logged as an error: " + errors);
+    Expect(stand.PassesThrough(), say + "the converter goes on passing through");
+    Expect(stand.OutputNamesBoth(), say + "its output caps name interlace-mode and block-linear as before");
+    Expect(
+        flow == GST_FLOW_OK && stand.received.size() == 2 && stand.received.back() == next,
+        say + "the next buffer comes out as it went in: " + gst_flow_get_name(flow));
+    Expect(stand.allocations == 0, say + "no allocation query leaves the converter");
+    Expect(!stand.HasPool(), say + "and it has no pool");
+    Expect(TakeLogged().empty(), say + "nothing is logged while the buffer passes");
+  }
+  gst_buffer_unref(next);
+  TakeLogged();
+}
+
+// A converter that passes through is validated once it is given something to do: a crop, or `property`
+// set to `value`. The base class does not ask it for unchanged caps again; it asks it for a pool.
+// `fields` says which of the converter's own fields the caps it passed through name.
+void IsGivenACrop(
+    const char* told,
+    const char* colorimetry,
+    guint bound,
+    const char* words,
+    unsigned fields = kEvery,
+    const char* property = "src-crop",
+    const char* value = "0:0:32:24") {
   const std::string say = std::string(told) + ": ";
   Stand stand;
   if (bound)
     g_object_set(stand.converter, "output-buffers", bound, nullptr);
   Expect(
-      stand.Start() && stand.Open(Picture(kWidth, kHeight, colorimetry)) && stand.PassesThrough(), say + "it passes");
+      stand.Start() && stand.Open(Picture(kWidth, kHeight, colorimetry, fields)) && stand.PassesThrough(),
+      say + "it passes");
   Expect(gst_pad_push(stand.feeder, Frame()) == GST_FLOW_OK && stand.received.size() == 1, say + "a buffer passes");
   TakeLogged();
-  g_object_set(stand.converter, "src-crop", "0:0:32:24", nullptr);
+  gst_util_set_object_arg(G_OBJECT(stand.converter), property, value);
   GstBuffer* frame = Frame();
   gst_buffer_ref(frame);
   const GstFlowReturn flow = gst_pad_push(stand.feeder, frame);
@@ -385,7 +511,7 @@ void TakesThePanorama(const char* told, const char* colorimetry, guint bound, co
   gst_caps_set_features(stand.takes, 0, gst_caps_features_new("memory:NVMM", nullptr));
   Expect(stand.Start(), say + "the converter starts");
   TakeLogged();
-  const bool taken = stand.Open(Picture(kWidth, kHeight, colorimetry, true, "BGR10A2_LE"));
+  const bool taken = stand.Open(Picture(kWidth, kHeight, colorimetry, kEvery, "BGR10A2_LE"));
   GstBuffer* frame = Frame(NVBUF_COLOR_FORMAT_BGRA_10_10_10_2_709);
   gst_buffer_ref(frame);
   const GstFlowReturn flow = gst_pad_push(stand.feeder, frame);
@@ -455,30 +581,116 @@ int main(int argc, char** argv) {
   PassesThrough("equal caps, no colorimetry, no bound", nullptr, 0);
   PassesThrough("equal caps with a colorimetry, no bound", "sRGB", 0);
   PassesThrough("equal caps with a colorimetry and a bound", "sRGB", 2);
+  PassesThrough("caps without interlace-mode and block-linear, no colorimetry, no bound", nullptr, 0, kWhere);
+  PassesThrough("caps without interlace-mode, no colorimetry, no bound", nullptr, 0, kWhere | kLinear);
+  PassesThrough("caps without block-linear, no colorimetry, no bound", nullptr, 0, kWhere | kInterlace);
+  PassesThrough("caps without interlace-mode and block-linear, a colorimetry and a bound", "sRGB", 2, kWhere);
+  IsHandedCapsAgain("a passing converter handed the same picture's caps without the two fields", kWhere, 0, 0);
+  IsHandedCapsAgain(
+      "a passing converter handed the same picture's caps without interlace-mode", kWhere | kLinear, 0, 0);
+  IsHandedCapsAgain(
+      "a passing converter handed the same picture's caps without block-linear", kWhere | kInterlace, 0, 0);
+  IsHandedCapsAgain("a passing converter handed its caps again as they were", kEvery, 0, 0);
+  IsHandedCapsAgain(
+      "a passing converter handed caps the element behind takes in another size", kWhere, kWidth / 2, kHeight / 2);
 
   const Refused refused[] = {
-      {"equal caps, pass-through disabled", nullptr, 2, 0, 0, true, "disable-passthrough", "true", kColour},
-      {"equal caps with a crop of the source", nullptr, 2, 0, 0, true, "src-crop", "0:0:32:24", kColour},
-      {"equal caps with a crop of the destination", nullptr, 2, 0, 0, true, "dest-crop", "0:0:32:24", kColour},
-      {"equal caps with a flip", nullptr, 2, 0, 0, true, "flip-method", "2", kColour},
-      {"another size behind, no colorimetry", nullptr, 2, kWidth / 2, kHeight / 2, true, nullptr, nullptr, kColour},
+      {"equal caps, pass-through disabled", nullptr, 2, 0, 0, kEvery, "disable-passthrough", "true", kColour},
+      {"equal caps with a crop of the source", nullptr, 2, 0, 0, kEvery, "src-crop", "0:0:32:24", kColour},
+      {"equal caps with a crop of the destination", nullptr, 2, 0, 0, kEvery, "dest-crop", "0:0:32:24", kColour},
+      {"equal caps with a flip", nullptr, 2, 0, 0, kEvery, "flip-method", "2", kColour},
+      {"another size behind, no colorimetry", nullptr, 2, kWidth / 2, kHeight / 2, kEvery, nullptr, nullptr, kColour},
       {"another size behind, a colorimetry, no bound",
        "sRGB",
        0,
        kWidth / 2,
        kHeight / 2,
-       true,
+       kEvery,
        nullptr,
        nullptr,
        kBound},
-      {"caps without the converter's own fields", nullptr, 2, 0, 0, false, nullptr, nullptr, kColour},
+      {"caps that name no block-linear, memory type or device",
+       nullptr,
+       2,
+       0,
+       0,
+       kInterlace,
+       nullptr,
+       nullptr,
+       kColour},
+      {"caps that name no memory type", nullptr, 2, 0, 0, kEvery & ~kMemory, nullptr, nullptr, kColour},
+      {"caps that name no device", nullptr, 2, 0, 0, kEvery & ~kDevice, nullptr, nullptr, kColour},
       {"equal caps, pass-through disabled, a colorimetry, no bound",
        "sRGB",
        0,
        0,
        0,
-       true,
+       kEvery,
        "disable-passthrough",
+       "true",
+       kBound},
+      {"caps without the two fields, pass-through disabled",
+       nullptr,
+       2,
+       0,
+       0,
+       kWhere,
+       "disable-passthrough",
+       "true",
+       kColour},
+      {"caps without the two fields with a crop of the source",
+       nullptr,
+       2,
+       0,
+       0,
+       kWhere,
+       "src-crop",
+       "0:0:32:24",
+       kColour},
+      {"caps without the two fields with a crop of the destination",
+       nullptr,
+       2,
+       0,
+       0,
+       kWhere,
+       "dest-crop",
+       "0:0:32:24",
+       kColour},
+      {"caps without the two fields with a flip", nullptr, 2, 0, 0, kWhere, "flip-method", "2", kColour},
+      {"caps without the two fields, another size behind",
+       nullptr,
+       2,
+       kWidth / 2,
+       kHeight / 2,
+       kWhere,
+       nullptr,
+       nullptr,
+       kColour},
+      {"caps without the two fields, a crop, a colorimetry, no bound",
+       "sRGB",
+       0,
+       0,
+       0,
+       kWhere,
+       "src-crop",
+       "0:0:32:24",
+       kBound},
+      {"caps without the two fields where a block-linear output is asked, no colorimetry",
+       nullptr,
+       2,
+       0,
+       0,
+       kWhere,
+       "bl-output",
+       "true",
+       kColour},
+      {"caps without the two fields where a block-linear output is asked, a colorimetry and a bound",
+       "sRGB",
+       2,
+       0,
+       0,
+       kWhere,
+       "bl-output",
        "true",
        kBound},
   };
@@ -489,6 +701,40 @@ int main(int argc, char** argv) {
   IsGivenACrop("a passing converter with no colorimetry and a bound, given a crop", nullptr, 2, kColour);
   IsGivenACrop("a passing converter with a colorimetry and no bound, given a crop", "sRGB", 0, kPool);
   IsGivenACrop("a passing converter with a colorimetry and a bound, given a crop", "sRGB", 2, nullptr);
+  IsGivenACrop(
+      "a converter passing caps without the two fields, no colorimetry, no bound, given a crop",
+      nullptr,
+      0,
+      kPool,
+      kWhere);
+  IsGivenACrop(
+      "a converter passing caps without the two fields, no colorimetry, a bound, given a crop",
+      nullptr,
+      2,
+      kColour,
+      kWhere);
+  IsGivenACrop(
+      "a converter passing caps without the two fields, a colorimetry and a bound, given a crop",
+      "sRGB",
+      2,
+      nullptr,
+      kWhere);
+  IsGivenACrop(
+      "a passing converter with no colorimetry and a bound, given a flip",
+      nullptr,
+      2,
+      kColour,
+      kEvery,
+      "flip-method",
+      "2");
+  IsGivenACrop(
+      "a converter passing caps without the two fields, no colorimetry, a bound, given a flip",
+      nullptr,
+      2,
+      kColour,
+      kWhere,
+      "flip-method",
+      "2");
   TakesThePanorama("the ten-bit panorama, no colorimetry, a bound", nullptr, 1, nullptr);
   TakesThePanorama("the ten-bit panorama with a colorimetry and a bound", "sRGB", 1, nullptr);
   TakesThePanorama("the ten-bit panorama, no colorimetry, no bound", nullptr, 0, kBound);

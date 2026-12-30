@@ -22,6 +22,8 @@
 #include <optional>
 #include <sstream>
 #include <string>
+#include <thread>
+#include <tuple>
 #include <vector>
 
 #include <gst/app/gstappsrc.h>
@@ -29,6 +31,7 @@
 #include <gst/video/video.h>
 
 #include "hstream/src/apps/apps-common/HStreamLosslessMux.h"
+#include "hstream/src/apps/apps-common/HmGpuPreview.h"
 #include "hstream/src/apps/apps-common/deepstream_dsfieldmask.h"
 #include "hstream/src/apps/apps-common/deepstream_sinks.h"
 #include "hstream/src/apps/apps-common/deepstream_sources.h"
@@ -38,14 +41,21 @@
 #include "hstream/src/libs/media/CutFrameOffset.h"
 #include "hstream/src/libs/program/VaStereoSourceElement.h"
 #include "hstream/src/libs/program/VideoConverter.h"
+#include "hstream/src/libs/recording/TelemetryReplayFixture.h"
 #include "src/apps/apps-common/ApplicationSources.h"
 #include "src/apps/hstream-cli/AmdPipelineOptions.h"
 #include "src/apps/hstream-cli/ApplicationPreview.h"
 #include "src/apps/hstream-cli/ApplicationStartup.h"
 #include "src/apps/hstream-cli/PlayerFrameScan.h"
+#include "src/apps/hstream-cli/amd_sides/ArchiveLaunch.h"
+#include "src/apps/hstream-cli/amd_sides/PreviewAttach.h"
+#include "src/apps/hstream-cli/amd_sides/PreviewBranch.h"
+#include "src/apps/hstream-cli/amd_sides/PreviewTestOutput.h"
+#include "src/apps/hstream-cli/amd_sides/RecordingLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/ResolvedDocument.h"
 #include "src/apps/hstream-cli/amd_sides/RunPause.h"
 #include "src/apps/hstream-cli/amd_sides/RunRecord.h"
+#include "src/apps/hstream-cli/amd_sides/RunSeek.h"
 #include "src/apps/hstream-cli/deepstream_app.h"
 
 namespace {
@@ -182,13 +192,49 @@ struct Application {
   std::unique_ptr<hm::pipeline::PlayerFrameScan> scan;
   std::atomic<bool> recreation{false}, seek_blocks{false};
   std::mutex access;
+  // How often the builder ended with each of the application's two reconciliations of the overlays.
+  int applied = 0, updated = 0;
+
+  // The launch's memory profile, as the preview's builder asks it of a context's configuration.
+  static bool LowMemory(const YAML::Node&) {
+    return false;
+  }
 
   std::unique_ptr<hm::application::Preview> MakePreview() {
-    return hm::application::MakePreview({windows, source_windows,   render_window,  routes,      channels,    overlays,
-                                         game,    rink_requested,   rink_active,    interrupted, layers,      {},
-                                         {},      stage_windows,    stage_contexts, stage,       quit,        loop,
-                                         scan,    scan_interrupted, recreation,     access,      seek_blocks, nullptr,
-                                         nullptr, nullptr,          nullptr});
+    return hm::application::MakePreview(
+        {windows,
+         source_windows,
+         render_window,
+         routes,
+         channels,
+         overlays,
+         game,
+         rink_requested,
+         rink_active,
+         interrupted,
+         layers,
+         [this](const hm::pipeline_internal::PreviewOverlaySelection&, bool) {
+           ++applied;
+           return true;
+         },
+         [this] {
+           ++updated;
+           return true;
+         },
+         stage_windows,
+         stage_contexts,
+         stage,
+         quit,
+         loop,
+         scan,
+         scan_interrupted,
+         recreation,
+         access,
+         seek_blocks,
+         LowMemory,
+         nullptr,
+         nullptr,
+         nullptr});
   }
 };
 
@@ -831,6 +877,38 @@ void TheSourcesMade(const fs::path& games, const Chapters& chapters) {
     set_uri_playlist_process_paused(FALSE);
   });
 
+  // A seek's new source is held until the application has published it (unit 29): a start arms no hold
+  // and nothing is pending; a seek's arming holds the source, which is pending until the application asks
+  // for the start positions. The element has one hold for two askers, the process's pause and the
+  // publication, and it stands while either asks: the application lets the two never meet (it refuses a
+  // pause while a seek is pending, and this side a seek while the process is paused), and if they did,
+  // neither would let the other's hold go.
+  Silent("the hold for a seek's publication", [&] {
+    Expect(arm_uri_playlist_initial_seeks(&bin, FALSE) && !InitialSeekPending(&bin), "a start arms nothing");
+    Expect(!VaStereoSourceElement::Held(element), "and holds nothing");
+    Expect(
+        arm_uri_playlist_initial_seeks(&bin, TRUE) && InitialSeekPending(&bin) && VaStereoSourceElement::Held(element),
+        "a seek's arming holds the source, and it is pending");
+    Expect(
+        seek_uri_playlist_initial_positions(&bin) && !InitialSeekPending(&bin) && !VaStereoSourceElement::Held(element),
+        "asked for its start positions, the source is let go, and nothing is pending");
+    Expect(uri_playlist_initial_seek_fallback_ns(&bin) == 0, "no fallback position");
+    // The pause first, then the publication: the resume leaves the publication's hold.
+    set_uri_playlist_process_paused(TRUE);
+    Expect(VaStereoSourceElement::Held(element) && !InitialSeekPending(&bin), "held for the process's pause");
+    Expect(arm_uri_playlist_initial_seeks(&bin, TRUE) && InitialSeekPending(&bin), "and for a publication");
+    set_uri_playlist_process_paused(FALSE);
+    Expect(
+        VaStereoSourceElement::Held(element) && InitialSeekPending(&bin),
+        "the resume does not let the publication's hold go");
+    // The publication first, then the pause: the start positions leave the pause's hold.
+    set_uri_playlist_process_paused(TRUE);
+    Expect(seek_uri_playlist_initial_positions(&bin) && !InitialSeekPending(&bin), "the start positions are asked for");
+    Expect(VaStereoSourceElement::Held(element), "and the pause's hold stands");
+    set_uri_playlist_process_paused(FALSE);
+    Expect(!VaStereoSourceElement::Held(element), "the source is let go when neither asks");
+  });
+
   // A source that never started is cancelled and stopped at once, and what the pipeline's teardown asks
   // changes nothing of it.
   Silent("stopping what never started", [&] {
@@ -992,6 +1070,341 @@ void TheSourcesMadeAgain(const fs::path& games, const Chapters& chapters) {
     Expect(idle >= 0 && idle < 5 * G_USEC_PER_SEC, "the time since the one phase ended: " + std::to_string(idle));
     release_uri_playlist_generation_state(&bin);
   });
+  application.stage_contexts[0].clear();
+}
+
+// The sources a seek replaces (unit 29). Steps 4 and 5 of the application's seek take the element out of
+// its pipeline and put a new one where it stood. The run goes on: the run's record keeps what came out.
+// What the application said of the bin's waits stays said for the new source, each of its four reasons:
+// its pipeline's pause and a stage's two phases are kept with the bin, with their depth, whether they were
+// said before the source went or while the bin had none; the process's pause reaches the new source
+// through its place in the run's pause, as it stands when the source is made.
+void TheSourcesASeekReplaces(const fs::path& games, const Chapters& chapters) {
+  using namespace hm::sources;
+  using hm::application::amd::RunPause;
+  namespace run = hm::application::amd::run;
+  Application application;
+  const auto preview = application.MakePreview();
+  const auto context = Context(games, "sought", chapters);
+  application.stage_contexts[0] = {context};
+  NvDsSourceConfig* configs = context->config.multi_source_config;
+  NvDsSrcParentBin& bin = context->pipeline.multi_src_bin;
+  const size_t parties = SourcesInThePause();
+  SilentButForTheMux(
+      "a source to seek in", [&] { Expect(create_multi_source_bin(2, configs, &bin), "the source is made"); });
+  if (!Element(&bin))
+    return;
+  GstElement* pipeline = gst_pipeline_new(nullptr);
+  Expect(gst_bin_add(GST_BIN(pipeline), Element(&bin)), "the pipeline takes the element");
+  Expect(SourcesInThePause() == parties + 1, "the source has its place in the pause");
+
+  // The clock the bin's source measures its waits on: each element is given the bin's.
+  const auto clock = [&]() -> GstClockTime {
+    const auto* settings = Element(&bin) ? VaStereoSourceElement::Settings(Element(&bin)) : nullptr;
+    Expect(settings && settings->wait_clock, "the bin's source is given the side's clock");
+    return settings && settings->wait_clock ? settings->wait_clock() : 0;
+  };
+  const auto runs = [&](const std::string& when) {
+    const GstClockTime before = clock();
+    g_usleep(20000);
+    Expect(clock() >= before + 15 * GST_MSECOND, "the new source's clock runs " + when);
+  };
+  const auto stands = [&](const std::string& when) {
+    const GstClockTime before = clock();
+    g_usleep(20000);
+    Expect(clock() == before, "the new source's clock stands " + when);
+  };
+  // The bin as the removal leaves it: nothing of a source.
+  const auto zeros = [&] {
+    return !Element(&bin) && !Mux(&bin) && Count(&bin) == 0 && !HasPlaylist(&bin) && !ExactPair(&bin) &&
+        !MuxIsLossless(&bin) && !InitialOffsetsConfigured(&bin) && bin.uri_playlist_frame_limit == 0;
+  };
+  // One replacement, as the seek's steps make it: the element goes, `between` is said while the bin has no
+  // source, and a new element takes the place.
+  // What the run's record said when an element went: its function names the element by a plain pointer.
+  struct Gone {
+    bool went = false, named = true;
+  };
+  const GWeakNotify went = [](gpointer data, GObject*) {
+    auto* gone = static_cast<Gone*>(data);
+    gone->went = true;
+    gone->named = hm::application::amd::run::NamesASource();
+  };
+  const auto replace = [&](const std::string& when, const std::function<void()>& between = {}) {
+    Gone gone;
+    GObject* earlier = G_OBJECT(Element(&bin));
+    g_object_weak_ref(earlier, went, &gone);
+    Silent("the removal " + when, [&] { Expect(SeekRemove(&bin, pipeline), "the source is taken out " + when); });
+    Expect(gone.went, "the element that went is let go " + when);
+    Expect(!gone.named, "the run's record named no source when its element went " + when);
+    if (!gone.went)
+      g_object_weak_unref(earlier, went, &gone);
+    Expect(zeros(), "the bin is zeros " + when);
+    Expect(SourcesInThePause() == parties, "the source that went has left the pause " + when);
+    if (between)
+      Silent("what is said while the bin has no source " + when, between);
+    SilentButForTheMux("the creation " + when, [&] {
+      Expect(SeekCreate(&bin, pipeline, 2, configs), "a new source is made " + when);
+    });
+    Expect(
+        Element(&bin) && VaStereoSourceElement::Is(Element(&bin)) &&
+            GST_OBJECT_PARENT(Element(&bin)) == GST_OBJECT(pipeline),
+        "the bin has a new element, in the pipeline " + when);
+    Expect(SourcesInThePause() == parties + 1, "the new source has its place in the pause " + when);
+    Expect(
+        !InitialSeekPending(&bin) && VaStereoSourceElement::Held(Element(&bin)) == RunPause::OfTheRun().Paused(),
+        "a new source is held for the process's pause and for nothing else " + when);
+  };
+
+  // The run goes on across a replacement: what came out stays in the last record's number, and the new
+  // source's pairs count from nought.
+  std::string records = Written(STDOUT_FILENO, [&] {
+    run::PictureOut(0);
+    run::PictureOut(40 * GST_MSECOND);
+  });
+  Expect(
+      records == "HSTREAM_AMD_FRAME sequence=0 time-ns=0\nHSTREAM_AMD_FRAME sequence=1 time-ns=40000000\n" &&
+          run::PicturesOut() == 2,
+      "two pictures of the first source came out: " + records);
+  Silent("a start", [&] { Expect(configure_uri_playlist_initial_offsets(&bin, 0, 0, 0, 3 * GST_SECOND), "a start"); });
+  Expect(run::Positioned().has_value(), "the run's record has the start");
+  replace("with nothing said");
+  Expect(
+      run::PicturesOut() == 0 && !run::Positioned(),
+      "the new source's pairs count from nought, from a start of its own");
+  runs("with nothing said");
+  records = Written(STDOUT_FILENO, [&] {
+    run::PictureOut(0);
+    run::EndOut();
+    run::SayComplete(true);
+  });
+  Expect(
+      records == "HSTREAM_AMD_FRAME sequence=0 time-ns=0\nHSTREAM_AMD_COMPLETE frames=3 track-observations=0\n",
+      "the last record is of both runs of pairs: " + records);
+
+  // The pipeline's pause, said before the source goes.
+  Silent("the pipeline's pause", [&] { set_uri_playlist_waits_paused(&bin, TRUE); });
+  const GstClockTime paused_at = clock();
+  replace("in a paused pipeline");
+  Expect(clock() == paused_at, "the clock stood through the replacement in a paused pipeline");
+  stands("while the pipeline is paused");
+  Silent("the pipeline's pause ends", [&] { set_uri_playlist_waits_paused(&bin, FALSE); });
+  runs("after the pipeline's pause");
+
+  // A calibration phase inside another.
+  Silent("two calibration phases", [&] {
+    update_uri_playlist_calibration_phase(&bin, TRUE);
+    update_uri_playlist_calibration_phase(&bin, TRUE);
+  });
+  replace("in a calibration phase");
+  Silent("the phases' ends", [&] {
+    Expect(uri_playlist_calibration_idle_time_us(&bin) == 0, "the phase is active for the new source");
+    stands("in a calibration phase");
+    update_uri_playlist_calibration_phase(&bin, FALSE);
+    Expect(uri_playlist_calibration_idle_time_us(&bin) == 0, "the outer phase is still active for the new source");
+    stands("in the outer calibration phase");
+    update_uri_playlist_calibration_phase(&bin, FALSE);
+    runs("after the calibration phases");
+  });
+  // The time since the last phase ended is the bin's too: the application reads it after a seek as before.
+  g_usleep(20000);
+  const gint64 idle = uri_playlist_calibration_idle_time_us(&bin);
+  replace("after a calibration phase");
+  Silent("the time since the last phase", [&] {
+    const gint64 after = uri_playlist_calibration_idle_time_us(&bin);
+    Expect(
+        idle >= 20000 && after >= idle && after < 5 * G_USEC_PER_SEC,
+        "the time since the last phase ended goes on across a replacement: " + std::to_string(idle) + " then " +
+            std::to_string(after));
+  });
+
+  // An operator's selection inside another.
+  Silent("two selections", [&] {
+    update_uri_playlist_operator_selection_phase(&bin, TRUE);
+    update_uri_playlist_operator_selection_phase(&bin, TRUE);
+  });
+  replace("in an operator's selection");
+  Silent("the selections' ends", [&] {
+    stands("in an operator's selection");
+    update_uri_playlist_operator_selection_phase(&bin, FALSE);
+    stands("in the outer selection");
+    update_uri_playlist_operator_selection_phase(&bin, FALSE);
+    runs("after the selections");
+  });
+
+  // What is said while the bin has no source is kept for the source that comes: a reason that begins there
+  // holds for it, and a reason that ends there is over.
+  replace("with reasons begun between", [&] {
+    set_uri_playlist_waits_paused(&bin, TRUE);
+    update_uri_playlist_calibration_phase(&bin, TRUE);
+    update_uri_playlist_operator_selection_phase(&bin, TRUE);
+  });
+  Silent("the ends of what began between", [&] {
+    Expect(uri_playlist_calibration_idle_time_us(&bin) == 0, "a phase begun between is active for the new source");
+    stands("for three reasons begun between");
+    set_uri_playlist_waits_paused(&bin, FALSE);
+    update_uri_playlist_calibration_phase(&bin, FALSE);
+    stands("for the selection begun between");
+    update_uri_playlist_operator_selection_phase(&bin, FALSE);
+    runs("after the reasons begun between");
+    set_uri_playlist_waits_paused(&bin, TRUE);
+    update_uri_playlist_calibration_phase(&bin, TRUE);
+    update_uri_playlist_operator_selection_phase(&bin, TRUE);
+  });
+  replace("with reasons ended between", [&] {
+    set_uri_playlist_waits_paused(&bin, FALSE);
+    update_uri_playlist_calibration_phase(&bin, FALSE);
+    update_uri_playlist_operator_selection_phase(&bin, FALSE);
+  });
+  runs("after reasons that ended between");
+
+  // The process's pause. It stands when the source goes and when the next comes: the new source is held
+  // from its start and its clock stands until the resume.
+  Silent("the process's pause", [&] { set_uri_playlist_process_paused(TRUE); });
+  Expect(VaStereoSourceElement::Held(Element(&bin)), "the source is held for the process's pause");
+  replace("while the process is paused");
+  Expect(VaStereoSourceElement::Held(Element(&bin)), "a source made while the process is paused is held");
+  stands("while the process is paused");
+  Silent("the resume", [&] { set_uri_playlist_process_paused(FALSE); });
+  Expect(!VaStereoSourceElement::Held(Element(&bin)), "the resume lets the new source go");
+  runs("after the process's pause");
+  // It ends while the bin has no source: nothing of it is left for the source that comes.
+  Silent("the process's pause again", [&] { set_uri_playlist_process_paused(TRUE); });
+  replace("with the process's pause ended between", [&] { set_uri_playlist_process_paused(FALSE); });
+  Expect(!VaStereoSourceElement::Held(Element(&bin)), "a source made after the resume is not held");
+  runs("after a process's pause that ended between");
+  // It begins while the bin has no source.
+  replace("with the process's pause begun between", [&] { set_uri_playlist_process_paused(TRUE); });
+  Expect(VaStereoSourceElement::Held(Element(&bin)), "a source made after the pause began is held");
+  stands("in a process's pause that began between");
+  Silent("the resume of a pause begun between", [&] { set_uri_playlist_process_paused(FALSE); });
+  Expect(!VaStereoSourceElement::Held(Element(&bin)), "and is let go at the resume");
+  runs("after a process's pause that began between");
+  // The process's pause beside the pipeline's: the resume ends the one and leaves the other.
+  Silent("both pauses", [&] {
+    set_uri_playlist_waits_paused(&bin, TRUE);
+    set_uri_playlist_process_paused(TRUE);
+  });
+  replace("in both pauses");
+  Silent("the process's resume in a paused pipeline", [&] { set_uri_playlist_process_paused(FALSE); });
+  stands("in the pipeline's pause after the process's resume");
+  Silent("the pipeline's resume", [&] { set_uri_playlist_waits_paused(&bin, FALSE); });
+  runs("after both pauses");
+
+  // The hold's two askers speak from two threads at once, which no run does: the element is held whenever
+  // one of them has asked, and is let go when neither asks any more, in whatever order their words come.
+  {
+    GstElement* held = Element(&bin);
+    std::atomic<int> let_go{0};
+    std::thread pauses([&] {
+      for (int turn = 0; turn < 2000; ++turn) {
+        set_uri_playlist_process_paused(TRUE);
+        let_go += !VaStereoSourceElement::Held(held);
+        set_uri_playlist_process_paused(FALSE);
+      }
+    });
+    for (int turn = 0; turn < 2000; ++turn) {
+      arm_uri_playlist_initial_seeks(&bin, TRUE);
+      let_go += !VaStereoSourceElement::Held(held);
+      seek_uri_playlist_initial_positions(&bin);
+    }
+    pauses.join();
+    Expect(
+        let_go == 0,
+        "the source is held while one of its two askers asks: " + std::to_string(let_go.load()) + " times it was not");
+    Expect(!VaStereoSourceElement::Held(held), "and is let go when neither asks any more");
+    runs("after the two askers");
+  }
+
+  // The worker's last step waits until a source that is held for its publication stands in its hold
+  // (SeekSteps.h). A source that is not at work stands already: the step waits for nothing, the pipeline's
+  // bus is told that the start can be asked for, and the source is as held as the arming left it.
+  Silent("the last step over a held source that is not at work", [&] {
+    Expect(arm_uri_playlist_initial_seeks(&bin, TRUE) && InitialSeekPending(&bin), "the new source is armed");
+    const gint64 began = g_get_monotonic_time();
+    Expect(SeekStart(&bin), "the last step goes through");
+    Expect(g_get_monotonic_time() - began < G_USEC_PER_SEC, "and waits for nothing");
+    bool told = false;
+    GstBus* bus = gst_element_get_bus(pipeline);
+    while (GstMessage* message = gst_bus_pop_filtered(bus, GST_MESSAGE_APPLICATION)) {
+      told = told ||
+          (gst_message_has_name(message, "hstream-uri-playlist-initial-seek-ready") &&
+           GST_MESSAGE_SRC(message) == GST_OBJECT(Element(&bin)));
+      gst_message_unref(message);
+    }
+    gst_object_unref(bus);
+    Expect(told, "the bus is told that the source's start can be asked for");
+    Expect(
+        InitialSeekPending(&bin) && VaStereoSourceElement::Held(Element(&bin)),
+        "the source is still held for its publication");
+    // The wait is asked of the element itself, as the publication's hold with time to wait: a hold the
+    // element was let out of behind the side's back is asked of it again.
+    Expect(
+        VaStereoSourceElement::Hold(Element(&bin), false, 0) && !VaStereoSourceElement::Held(Element(&bin)),
+        "the element is let go behind the side's back");
+    Expect(
+        SeekStart(&bin) && VaStereoSourceElement::Held(Element(&bin)),
+        "the last step asks the element for the publication's hold");
+    Expect(
+        seek_uri_playlist_initial_positions(&bin) && !InitialSeekPending(&bin) &&
+            !VaStereoSourceElement::Held(Element(&bin)),
+        "and the start positions let it go");
+  });
+  // The same step over a source that nothing holds: the side is asked and waits for nothing.
+  Silent("the last step over a source that is not held", [&] {
+    const gint64 began = g_get_monotonic_time();
+    Expect(SeekStart(&bin) && g_get_monotonic_time() - began < G_USEC_PER_SEC, "the last step goes through at once");
+    Expect(!VaStereoSourceElement::Held(Element(&bin)), "and holds nothing");
+  });
+  // The step's word waits on the bus for the application's watch, and a message keeps its element: nobody
+  // watches this pipeline's bus, so the words are taken off it before the element is replaced below.
+  {
+    GstBus* bus = gst_element_get_bus(pipeline);
+    gst_bus_set_flushing(bus, TRUE);
+    gst_bus_set_flushing(bus, FALSE);
+    gst_object_unref(bus);
+  }
+
+  // A hold for a publication is the hold of the source it was armed for: it goes with that source.
+  Silent("a publication's hold", [&] {
+    Expect(arm_uri_playlist_initial_seeks(&bin, TRUE) && InitialSeekPending(&bin), "a seek's arming is pending");
+  });
+  replace("while a publication is pending");
+  runs("after a replacement while a publication was pending");
+
+  // A source that is made again without a seek begins with nothing said: a pipeline's first source.
+  Silent("a phase before a source made again", [&] { update_uri_playlist_calibration_phase(&bin, TRUE); });
+  gst_bin_remove(GST_BIN(pipeline), Element(&bin));
+  SilentButForTheMux("a source made again without a seek", [&] {
+    Expect(create_multi_source_bin(2, configs, &bin), "the source is made again");
+  });
+  Silent("what a source made again keeps", [&] {
+    Expect(uri_playlist_calibration_idle_time_us(&bin) == G_MAXINT64, "a source made again keeps no phase");
+  });
+  runs("for a source made again without a seek");
+  Expect(run::PicturesOut() == 0, "and its run begins again");
+
+  // A seek's source that cannot be made: the bin stays zeros, what was said of it is kept until the
+  // pipeline's release, and the release forgets it.
+  Expect(gst_bin_add(GST_BIN(pipeline), Element(&bin)), "the pipeline takes the element made again");
+  Silent("a phase before a seek that fails", [&] { update_uri_playlist_calibration_phase(&bin, TRUE); });
+  Silent("the removal before a creation that fails", [&] {
+    Expect(SeekRemove(&bin, pipeline), "the source is taken out");
+  });
+  configs[1].live_source = TRUE;
+  const std::string refused = Says("a seek's source that cannot be made", [&] {
+    Expect(!SeekCreate(&bin, pipeline, 2, configs), "no source is made");
+  });
+  configs[1].live_source = FALSE;
+  Expect(refused == Refusal("create_multi_source_bin", "a live source"), "the making's own refusal: " + refused);
+  Silent("after a creation that failed", [&] {
+    Expect(zeros(), "the bin is still zeros");
+    Expect(uri_playlist_calibration_idle_time_us(&bin) == 0, "what was said of the bin is kept");
+    Expect(SourcesInThePause() == parties, "no source has a place in the pause");
+    release_uri_playlist_generation_state(&bin);
+    Expect(uri_playlist_calibration_idle_time_us(&bin) == G_MAXINT64, "the release forgets it");
+  });
+  gst_object_unref(pipeline);
   application.stage_contexts[0].clear();
 }
 
@@ -1260,15 +1673,31 @@ void TheSinks() {
     if (own)
       gst_object_unref(own);
   });
-  // The audio's branches for such an instance are made of nothing.
+  // The audio's branches for such an instance are made of nothing, where the sound is the sources' own.
   NvDsHmAudioBin audio{};
   NvDsHmAudioConfig audio_config{};
+  audio_config.src = SRC_SOURCE_BIN;
   NvDsSrcParentBin sources{};
   Silent("the audio of an instance whose sinks take no sound", [&] {
     Expect(create_hmaudio_bin(nullptr, &audio_config, &audio, &sources, sinks.data(), &bin), "made of nothing");
   });
   const NvDsHmAudioBin no_audio{};
   Expect(std::memcmp(&audio, &no_audio, sizeof audio) == 0, "the audio's bin is as it was");
+  // A sound that is not the sources' own is refused by name for this instance too, though it would take
+  // none: with such a sound the application makes its whole pipeline again at a seek (unit 29).
+  for (const guint other : {guint(SRC_DEFAULT), guint(SRC_FILE), guint(3)}) {
+    NvDsHmAudioConfig elsewhere = audio_config;
+    elsewhere.src = other;
+    said = Says("the audio of a sound that is not the sources' own", [&] {
+      Expect(!create_hmaudio_bin(nullptr, &elsewhere, &audio, &sources, sinks.data(), &bin), "refused");
+    });
+    const std::string what =
+        "sound from anything but a camera's own recorded track (src " + std::to_string(other) + ", not 2)";
+    Expect(
+        said == Refusal("create_hmaudio_bin", what.c_str()),
+        "a sound from source kind " + std::to_string(other) + ": " + said);
+    Expect(std::memcmp(&audio, &no_audio, sizeof audio) == 0, "the audio's bin is as it was after the refusal");
+  }
   said = Says("the audio of an instance with no sinks", [&] {
     Expect(!create_hmaudio_bin(nullptr, &audio_config, &audio, &sources, sinks.data(), &none), "refused");
   });
@@ -1296,33 +1725,35 @@ void TheSinks() {
     Expect(std::memcmp(&made, &none, sizeof made) == 0, std::string(what) + ": the bin is as it was");
   };
   auto window = sinks;
-  window[1].type = NV_DS_SINK_RENDER_EGL;
-  refused(window, 0, "a sink of type 2");
-  // An archive is the archives' bin's to make (unit 26), from the context its bin belongs to: a bin that is
-  // in no stage's pipeline has none, and nothing is made.
-  {
+  window[1].type = NV_DS_SINK_RENDER_DRM;
+  refused(window, 0, "a sink of type 5");
+  // An archive is the archives' bin's to make (unit 26), and so is a render sink, which is Program's
+  // preview (unit 28): from the context its bin belongs to. A bin that is in no stage's pipeline has none,
+  // and nothing is made.
+  for (const NvDsSinkType type : {NV_DS_SINK_ENCODE_FILE, NV_DS_SINK_RENDER_EGL}) {
+    const std::string what = type == NV_DS_SINK_ENCODE_FILE ? "an archive" : "a render sink";
     auto file = sinks;
-    file[1].type = NV_DS_SINK_ENCODE_FILE;
+    file[1].type = type;
     NvDsSinkBin made{};
-    said = Says("an archive outside a stage", [&] {
-      Expect(!create_sink_bin(file.size(), file.data(), &made, 0), "no bin for an archive outside a stage");
+    said = Says(what + " outside a stage", [&] {
+      Expect(!create_sink_bin(file.size(), file.data(), &made, 0), "no bin for " + what + " outside a stage");
     });
     Expect(
         said ==
             "The sinks' bin could not be made: The archives' sinks were asked for outside the pipeline of a "
             "stage (create_sink_bin)\n",
-        "an archive outside a stage: " + said);
-    Expect(std::memcmp(&made, &none, sizeof made) == 0, "an archive outside a stage: the bin is as it was");
+        what + " outside a stage: " + said);
+    Expect(std::memcmp(&made, &none, sizeof made) == 0, what + " outside a stage: the bin is as it was");
     // Without a place for the bin no context is looked for: the sinks' own refusal, whatever the
     // configuration holds.
-    said = Says("an archive without a place", [&] {
-      Expect(!create_sink_bin(file.size(), file.data(), nullptr, 0), "no bin for an archive without a place");
+    said = Says(what + " without a place", [&] {
+      Expect(!create_sink_bin(file.size(), file.data(), nullptr, 0), "no bin for " + what + " without a place");
     });
     Expect(
         said ==
             "The sinks' bin could not be made: The sinks' bin was asked for without its configuration or its "
             "place (create_sink_bin)\n",
-        "an archive without a place: " + said);
+        what + " without a place: " + said);
   }
   auto two = sinks;
   two[2] = two[1];
@@ -1353,8 +1784,9 @@ void TheSinks() {
       "the run's records through the sinks' side: " + printed);
 }
 
-// The windows of a context that has a render sink are not made yet: opening the display for them is
-// refused, and making one is said.
+// The windows of a context that has a render sink. The application makes no window on AMD: the preview's
+// sink has one of its own, or is given the launch's. What is opened is the display of a launch that draws
+// into no window, on the launch's device, which is the hardware cases': here, what is asked before it.
 void TheWindowsOfARenderSink(const fs::path& games, const Chapters& chapters) {
   Application application;
   const auto preview = application.MakePreview();
@@ -1365,35 +1797,72 @@ void TheWindowsOfARenderSink(const fs::path& games, const Chapters& chapters) {
   config.num_sink_sub_bins = 2;
   config.sink_bin_sub_bin_config[0].enable = TRUE;
   config.sink_bin_sub_bin_config[0].type = NV_DS_SINK_FAKE;
-  // A render sink that is off takes no window.
-  config.sink_bin_sub_bin_config[1].enable = FALSE;
+  // A render sink that is off takes no window; nor does a sink that draws without a window system, which
+  // is refused where the sinks are made. The environment is not read for such a context: a value that
+  // nothing takes changes nothing.
   config.sink_bin_sub_bin_config[1].type = NV_DS_SINK_RENDER_EGL;
-  Silent("the windows of a context whose sink discards", [&] {
-    Expect(preview->OpenWindows(contexts).ok(), "nothing to open");
-    std::map<int, guintptr> made;
-    preview->MakeWindows(contexts, 0, made, nullptr);
-    preview->MakeWindows(contexts, 5, made, nullptr);
-    Expect(made.empty(), "no window is made");
-  });
-  for (const NvDsSinkType type : {NV_DS_SINK_RENDER_EGL, NV_DS_SINK_RENDER_DRM}) {
-    config.sink_bin_sub_bin_config[1].enable = TRUE;
-    config.sink_bin_sub_bin_config[1].type = type;
-    absl::Status opened;
-    Silent("opening the display for a render sink", [&] { opened = preview->OpenWindows(contexts); });
-    Expect(
-        absl::IsUnimplemented(opened) &&
-            std::string(opened.message()) + "\n" ==
-                Refusal("hm::application::Preview::OpenWindows", "opening the display for its windows"),
-        "a render sink's display is refused: " + opened.ToString());
-    std::map<int, guintptr> made;
-    const std::string said =
-        Says("a window for a render sink", [&] { preview->MakeWindows(contexts, 0, made, nullptr); });
-    Expect(
-        said == Refusal("hm::application::Preview::MakeWindows", "making windows for its sinks") && made.empty(),
-        "a render sink's window is said and not made: " + said);
+  application.render_window = 41943046;
+  setenv("HSTREAM_AMD_PREVIEW_OFFSCREEN", "2", 1);
+  for (const bool off : {true, false}) {
+    config.sink_bin_sub_bin_config[1].enable = off ? FALSE : TRUE;
+    if (!off)
+      config.sink_bin_sub_bin_config[1].type = NV_DS_SINK_RENDER_DRM;
+    Silent("the windows of a context no sink of which takes one", [&] {
+      Expect(preview->OpenWindows(contexts).ok(), "nothing to open");
+      std::map<int, guintptr> made;
+      preview->MakeWindows(contexts, 0, made, nullptr);
+      preview->MakeWindows(contexts, 5, made, nullptr);
+      Expect(made.empty(), "no window is made");
+    });
   }
+  config.sink_bin_sub_bin_config[1].enable = TRUE;
+  config.sink_bin_sub_bin_config[1].type = NV_DS_SINK_RENDER_EGL;
+  // With a render sink the environment is read, in the AMD launcher's words.
+  absl::Status opened;
+  Silent("an environment the preview does not take", [&] { opened = preview->OpenWindows(contexts); });
+  Expect(
+      absl::IsInvalidArgument(opened) && opened.message() == "HSTREAM_AMD_PREVIEW_OFFSCREEN is 0 or 1",
+      "the environment's refusal is the launcher's: " + opened.ToString());
+  // A launch that draws into a window opens no display: its sink opens its own.
+  for (const char* value : {"0", static_cast<const char*>(nullptr)}) {
+    if (value)
+      setenv("HSTREAM_AMD_PREVIEW_OFFSCREEN", value, 1);
+    else
+      unsetenv("HSTREAM_AMD_PREVIEW_OFFSCREEN");
+    Silent("the display of a launch that draws into a window", [&] {
+      Expect(preview->OpenWindows(contexts).ok(), "nothing to open");
+    });
+  }
+  // The launch's own window is the first context's, said in the words NVIDIA's side says it with, and no
+  // other context gets one; a launch that names none gets none.
+  std::map<int, guintptr> made;
+  std::string printed;
+  Silent("the launch's window", [&] {
+    printed = Written(STDOUT_FILENO, [&] {
+      preview->MakeWindows(contexts, 0, made, nullptr);
+      preview->MakeWindows(contexts, 1, made, nullptr);
+    });
+  });
+  Expect(
+      printed == "Using external render window id: 41943046\n" && made == (std::map<int, guintptr>{{0, 41943046}}),
+      "the launch's window is the first context's, and is said once: " + printed);
+  application.render_window = 0;
+  made.clear();
+  Silent("a launch without a window of its own", [&] {
+    preview->MakeWindows(contexts, 0, made, nullptr);
+    Expect(made.empty(), "no window is made, and none is recorded");
+  });
+  // No preview of Program stands in a stage that has made no sinks: no sink takes a window, and none is
+  // there to capture.
+  Silent("a window for a preview that does not stand", [&] {
+    Expect(preview->GiveRenderSinksWindow(contexts, 7) == 0, "no sink took the window");
+    bool release = true;
+    Expect(preview->CaptureProgramSink(contexts, release) == nullptr && !release, "and none is there to capture");
+    Expect(preview->CaptureSourceSink(contexts, 0) == nullptr, "nor a camera's");
+  });
   // A sink past the configuration's count is not the configuration's.
   config.num_sink_sub_bins = 1;
+  setenv("HSTREAM_AMD_PREVIEW_OFFSCREEN", "2", 1);
   Silent("a render sink past the count", [&] { Expect(preview->OpenWindows(contexts).ok(), "nothing to open"); });
   // A stage's list may hold an empty place, as the application's does while a context is replaced: it
   // takes no window and is asked nothing.
@@ -1405,6 +1874,378 @@ void TheWindowsOfARenderSink(const fs::path& games, const Chapters& chapters) {
     preview->MakeWindows(with_none, 1, made, nullptr);
     Expect(made.empty(), "no window is made for an empty place or beside one");
   });
+  unsetenv("HSTREAM_AMD_PREVIEW_OFFSCREEN");
+}
+
+// A launch's preview channels across a seek (Preview.cpp, unit 29), with sinks and sources that stand and
+// nothing playing. The builder attaches Program's channel and a channel a camera; Stitched's and a camera's
+// take a place in the process's pause and in the run's seek, and Program's takes none: its output is the
+// sinks'. Before the application replaces the sources it forgets the cameras' routes and records; the
+// cameras' channels stand outside the sources' element, and the builder, asked for the cameras alone
+// afterwards, finds each and publishes it again: its route and its record are back, and it has the one
+// place in the pause and in the seek it had.
+void ThePreviewsChannelsAcrossASeek(const fs::path& games, const Chapters& chapters) {
+  using namespace hm::sources;
+  using namespace hm::application::amd;
+  Application application;
+  const auto preview = application.MakePreview();
+  const auto context = Context(games, "channels", chapters);
+  application.stage_contexts[0] = {context};
+  const std::vector<std::shared_ptr<HmApp>> contexts{context};
+  NvDsConfig& config = context->config;
+  NvDsPipeline& pipeline = context->pipeline;
+  NvDsSrcParentBin& sources = pipeline.multi_src_bin;
+  NvDsSinkBin& sinks = pipeline.instance_bins[0].sink_bin;
+  pipeline.pipeline = gst_pipeline_new("channels");
+  // An instance's sinks with a render sink, made as the seam makes them but for the device's encoders,
+  // which a preview does not read: Program's channel is the application's own.
+  config.num_sink_sub_bins = 1;
+  config.sink_bin_sub_bin_config[0].enable = TRUE;
+  config.sink_bin_sub_bin_config[0].type = NV_DS_SINK_RENDER_EGL;
+  ArchiveLaunch launch;
+  launch.program = {3840, 2160, 25, 1};
+  launch.device = {0, 8, 30 * GST_SECOND, 100 * GST_MSECOND, 32u << 20};
+  launch.pending_events = 16;
+  launch.default_keyframe_interval = 60;
+  const size_t sought_before = RunSeek::OfTheRun().Parties();
+  const size_t paused_before = RunPause::OfTheRun().Parties(RunPause::Rank::kOutput);
+  absl::Status made;
+  Silent("the sinks of an instance with a render sink", [&] {
+    made = MakeLaunchArchiveSinks(1, config.sink_bin_sub_bin_config, &sinks, 0, launch, TheArchiveRun());
+  });
+  Expect(made.ok(), "the sinks with a render sink are made: " + made.ToString());
+  if (!made.ok())
+    return;
+  gst_bin_add(GST_BIN(pipeline.pipeline), sinks.bin);
+  Expect(
+      RunSeek::OfTheRun().Parties() == sought_before + 1 &&
+          RunPause::OfTheRun().Parties(RunPause::Rank::kOutput) == paused_before + 1,
+      "the instance's sinks have their place in the run's seek and in the process's pause");
+  SilentButForTheMux("the sources of a launch with channels", [&] {
+    Expect(create_multi_source_bin(2, config.multi_source_config, &sources), "the sources are made");
+  });
+  GstElement* behind = gst_element_factory_make("fakesink", "behind_the_sources");
+  if (!Element(&sources) || !behind)
+    return;
+  gst_bin_add_many(GST_BIN(pipeline.pipeline), Element(&sources), behind, nullptr);
+  Expect(gst_element_link(Element(&sources), behind), "something stands behind the sources");
+
+  application.windows["program"] = 41943047;
+  application.windows["source0"] = 41943048;
+  application.windows["source1"] = 41943049;
+  const auto names = [&] {
+    std::string text;
+    for (const auto& [name, channel] : application.channels)
+      text += (text.empty() ? "" : " ") + name;
+    return text;
+  };
+  const size_t sought = RunSeek::OfTheRun().Parties();
+  const size_t paused = RunPause::OfTheRun().Parties(RunPause::Rank::kOutput);
+  absl::Status built;
+  std::string printed = Written(STDOUT_FILENO, [&] { built = preview->Build(contexts, false, false); });
+  Expect(built.ok(), "the preview of Program and two cameras is built: " + built.ToString());
+  if (!built.ok())
+    return;
+  Expect(names() == "program source0 source1", "Program's channel and a channel a camera are recorded: " + names());
+  Expect(
+      printed.find(" routes=3\n") != std::string::npos && printed.find("status=unavailable") == std::string::npos,
+      "three routes, and no camera without a source: " + printed);
+  Expect(
+      RunPause::OfTheRun().Parties(RunPause::Rank::kOutput) == paused + 2,
+      "each camera's channel has a place in the process's pause, and Program's none of its own");
+  Expect(
+      RunSeek::OfTheRun().Parties() == sought + 2,
+      "each camera's channel has a place in the run's seek, and Program's none of its own");
+  GstElement* tee = gst_bin_get_by_name(GST_BIN(pipeline.pipeline), kCameraPreviewTee);
+  Expect(tee != nullptr, "the cameras' tee stands behind the sources");
+  std::map<std::string, GstElement*> elements;
+  for (const auto& [name, channel] : application.channels)
+    elements[name] = channel.sink;
+
+  // The application's seek, as far as the preview sees it: the cameras' routes and records are forgotten,
+  // the sources are replaced, and the builder is asked for the cameras alone.
+  for (auto channel = application.channels.begin(); channel != application.channels.end();) {
+    if (channel->first.rfind("source", 0) == 0) {
+      application.routes.forget_route(channel->first);
+      channel = application.channels.erase(channel);
+    } else {
+      ++channel;
+    }
+  }
+  Expect(names() == "program", "the application has forgotten the cameras' channels");
+  Silent("the sources go at a seek", [&] {
+    Expect(SeekRemove(&sources, pipeline.pipeline), "the sources are taken out");
+  });
+  SilentButForTheMux("the sources come at a seek", [&] {
+    Expect(
+        SeekCreate(&sources, pipeline.pipeline, 2, config.multi_source_config), "and new ones are made in their place");
+  });
+  if (tee && Element(&sources))
+    Expect(gst_element_link(Element(&sources), tee), "the new sources feed the cameras' tee, which stood");
+  printed = Written(STDOUT_FILENO, [&] { built = preview->Build(contexts, true, false); });
+  Expect(built.ok(), "the cameras alone are attached again: " + built.ToString());
+  Expect(names() == "program source0 source1", "the cameras' channels are recorded again: " + names());
+  bool same = true;
+  for (const auto& [name, channel] : application.channels)
+    same = same && elements.count(name) && elements[name] == channel.sink;
+  Expect(same, "each by the element that stood through the seek");
+  Expect(
+      RunPause::OfTheRun().Parties(RunPause::Rank::kOutput) == paused + 2,
+      "a camera's channel that is published again has the one place in the process's pause it had");
+  Expect(RunSeek::OfTheRun().Parties() == sought + 2, "and the one place in the run's seek");
+  // Its route is the owner's again.
+  Expect(
+      application.routes.select_current("source1", application.routes.operation_generation() + 1, {}).status ==
+          hm::preview::RouteOwner::Status::kActivated,
+      "a camera's route is taken again: the channel can be selected");
+  // A second seek: the same again, with no place added.
+  for (auto channel = application.channels.begin(); channel != application.channels.end();) {
+    if (channel->first.rfind("source", 0) == 0) {
+      application.routes.forget_route(channel->first);
+      channel = application.channels.erase(channel);
+    } else {
+      ++channel;
+    }
+  }
+  printed = Written(STDOUT_FILENO, [&] { built = preview->Build(contexts, true, false); });
+  Expect(
+      built.ok() && names() == "program source0 source1" &&
+          RunPause::OfTheRun().Parties(RunPause::Rank::kOutput) == paused + 2 &&
+          RunSeek::OfTheRun().Parties() == sought + 2,
+      "a second seek adds no place either");
+  Expect(
+      application.routes.selected_channel() == "source1",
+      "and the camera that was selected is still the selected one: " + application.routes.selected_channel());
+  // A seek begins at every party: no output is open, so there is nothing to retire.
+  Silent("a seek across channels with no output", [&] {
+    Expect(RunSeek::OfTheRun().Begin(7).ok(), "a seek begins across the channels");
+    RunSeek::OfTheRun().Flushed();
+    RunSeek::OfTheRun().End();
+  });
+  // The stage ends: the channels leave the pause and the seek, and the sinks when they are forgotten.
+  Written(STDOUT_FILENO, [&] { preview->EndWindows(0, nullptr); });
+  Expect(
+      RunPause::OfTheRun().Parties(RunPause::Rank::kOutput) == paused && RunSeek::OfTheRun().Parties() == sought,
+      "the channels have left the pause and the seek at the stage's end");
+  if (tee)
+    gst_object_unref(tee);
+  application.routes.forget_routes();
+  application.channels.clear();
+  Silent("the launch's sinks and sources go", [&] {
+    ForgetLaunchArchiveSinks();
+    release_uri_playlist_generation_state(&sources);
+  });
+  Expect(
+      RunSeek::OfTheRun().Parties() == sought_before &&
+          RunPause::OfTheRun().Parties(RunPause::Rank::kOutput) == paused_before,
+      "and the sinks with them");
+  gst_object_unref(pipeline.pipeline);
+  pipeline.pipeline = nullptr;
+  application.stage_contexts[0].clear();
+}
+
+// The preview's builder on a stage's pipeline, as far as nothing stands in the graph: what it refuses by
+// name before it attaches anything, in the order it asks, and that a refusal leaves no channel.
+void ThePreviewOfAStage(const fs::path& games, const Chapters& chapters) {
+  Application application;
+  const auto preview = application.MakePreview();
+  const auto context = Context(games, "preview", chapters);
+  application.stage_contexts[0] = {context};
+  const std::vector<std::shared_ptr<HmApp>> contexts{context};
+  const auto refused = [&](const std::vector<std::shared_ptr<HmApp>>& stage, bool retiring, const char* what) {
+    absl::Status built;
+    Silent(what, [&] { built = preview->Build(stage, false, retiring); });
+    Expect(
+        absl::IsUnimplemented(built) &&
+            std::string(built.message()) + "\n" == Refusal("hm::application::Preview::Build", what),
+        std::string(what) + ": " + built.ToString());
+    Expect(application.channels.empty(), std::string(what) + ": no channel is recorded");
+  };
+  Silent("a stage without a window", [&] {
+    Expect(preview->Build(contexts, false, false).ok(), "a launch that named no window gets no preview");
+  });
+  // A stage of two pipelines, a stage whose one context is none, and a graph a calibration is about to
+  // retire.
+  application.windows["stitched"] = 41943048;
+  refused({context, context}, false, "the desktop's preview on a stage that is not one pipeline");
+  refused({nullptr}, false, "the desktop's preview on a stage that is not one pipeline");
+  refused(contexts, true, "the desktop's preview on a graph a calibration retires");
+  // The desktop names a window for Program with every other: channels without one are refused, once the
+  // launch's settings for a preview have been read.
+  refused(contexts, false, "the desktop's channels without a window for Program");
+  // A window for Program where the instance has no render sink: this stage made no sinks at all.
+  application.windows["program"] = 41943047;
+  refused(contexts, false, "a window for Program without a render sink (RENDER)");
+  // A camera's window for the older renderer goes before everything.
+  application.source_windows.push_back(41943049);
+  refused({context, context}, true, "a window a camera for the older renderer (--source-render-window-ids)");
+  application.source_windows.clear();
+  // What the environment asks of a preview is read by the builder, in the launcher's words, before
+  // anything is attached.
+  setenv("HSTREAM_AMD_PREVIEW_OFFSCREEN", "yes", 1);
+  absl::Status built;
+  Silent("an environment the builder does not take", [&] { built = preview->Build(contexts, false, false); });
+  Expect(
+      absl::IsInvalidArgument(built) && built.message() == "HSTREAM_AMD_PREVIEW_OFFSCREEN is 0 or 1",
+      "the builder reads the environment: " + built.ToString());
+  unsetenv("HSTREAM_AMD_PREVIEW_OFFSCREEN");
+  Expect(application.channels.empty(), "and records no channel");
+  // The elements a preview's sink is made of are GStreamer's GL elements: the side asks the registry for
+  // their plugin, and says nothing either way.
+  GstPlugin* plugin = gst_registry_find_plugin(gst_registry_get(), "opengl");
+  Silent("the preview's elements", [&] {
+    Expect(
+        hm::gpu_preview::register_elements() == (plugin != nullptr),
+        "the preview's elements are there where GStreamer's GL plugin is");
+  });
+  if (plugin)
+    gst_object_unref(plugin);
+  Silent("the renderer of a launch no start-up opened", [] {
+    Expect(!hm::gpu_preview::renderer_available(), "no renderer where the start-up selected none");
+  });
+  // Program's channel, as the launch's sinks ask the preview for it: an element of the channel's class
+  // under the name its branch has. With the desktop's channels it starts hidden; in a launch without them
+  // there is nothing to select, and the window shows Program from the first picture.
+  namespace amd = hm::application::amd;
+  for (const bool desktop : {true, false}) {
+    if (!desktop)
+      application.windows.clear();
+    GstElement* channel = nullptr;
+    Silent("Program's channel", [&] { channel = amd::ProgramPreviewChannelOfTheRun("sink_sub_bin1"); });
+    Expect(channel != nullptr, "the preview makes Program's channel");
+    if (!channel)
+      continue;
+    gst_object_ref_sink(channel);
+    const auto name = amd::ChannelOfPreviewElement(channel);
+    Expect(
+        name && name->picture == amd::PreviewPicture::kProgram &&
+            std::string(GST_OBJECT_NAME(channel)) == "sink_sub_bin1",
+        "which is Program's, under its branch's name");
+    Expect(
+        amd::PreviewChannelRoute(channel).active() == !desktop,
+        desktop ? "with the desktop's channels it starts hidden" : "without them it is shown from the start");
+    // The window the output is opened with: the desktop's for Program, or the launch's own; none where the
+    // launch draws into no window.
+    application.render_window = desktop ? 0 : 41943046;
+    absl::StatusOr<amd::ProgramPreview> facts = absl::UnknownError("not asked");
+    Silent("what Program's output is opened with", [&] { facts = amd::ProgramPreviewOfTheRun(); });
+    Expect(facts.ok(), "the launch's preview answers for Program's output: " + facts.status().ToString());
+    if (facts.ok()) {
+      Expect(
+          facts->window == (desktop ? 41943047u : 41943046u) && !facts->display && !facts->rink_map,
+          "the window is the desktop's for Program, or the launch's own: " + std::to_string(facts->window));
+      Expect(
+          facts->launch.pool_frames > 0 && facts->launch.pending_events > 8 && facts->launch.resolution.max_width > 0,
+          "with the launch's settings for a preview, read from the stage's document");
+    }
+    // What the environment says of a preview is read once: by the builder, where the desktop's channels
+    // were built, and else when Program's output asks.
+    setenv("HSTREAM_AMD_PREVIEW_OFFSCREEN", "1", 1);
+    Silent("the window of a launch that draws into none", [&] { facts = amd::ProgramPreviewOfTheRun(); });
+    Expect(
+        facts.ok() && facts->window == (desktop ? 41943047u : 0u),
+        desktop ? "a preview that was built keeps what the build read of the environment"
+                : "a launch that draws into no window names none");
+    setenv("HSTREAM_AMD_PREVIEW_OFFSCREEN", "2", 1);
+    Silent("an environment the preview does not take", [&] { facts = amd::ProgramPreviewOfTheRun(); });
+    Expect(
+        desktop ? facts.ok() : absl::IsInvalidArgument(facts.status()),
+        desktop ? "a preview that was built answers with what the build read"
+                : "one that was not reads the environment when it is asked");
+    unsetenv("HSTREAM_AMD_PREVIEW_OFFSCREEN");
+    application.render_window = 0;
+    // A window given by a command is Program's preview's where the launch has no channels of the
+    // desktop's: the output that opens takes the one the application keeps. Under the desktop's channels
+    // the render sink is the `program` channel, and no sink takes a window of the launch's own.
+    Silent("a window for Program's preview", [&] {
+      Expect(
+          preview->GiveRenderSinksWindow(contexts, 41943050) == (desktop ? 0u : 1u),
+          desktop ? "no sink takes the launch's window under the desktop's channels"
+                  : "Program's preview takes the launch's window");
+    });
+    // A window that Program's output refuses is said, and no sink took it.
+    if (!desktop) {
+      auto controls = std::make_shared<amd::preview_test::Controls>();
+      amd::preview_test::StandIn refusing(controls);
+      amd::LendPreviewOutput(channel, &refusing);
+      {
+        std::lock_guard<std::mutex> lock(controls->mutex);
+        controls->window = absl::UnavailableError("the display went away");
+      }
+      size_t took = 1;
+      const std::string said =
+          Says("a window Program's output refuses", [&] { took = preview->GiveRenderSinksWindow(contexts, 41943051); });
+      Expect(
+          took == 0 && said == "The preview could not be given its window: the display went away\n",
+          "a window Program's output refuses is said, and no sink took it: " + said);
+      // The application's capture of a channel, through the side: the picture, its size, and an identity of
+      // request 0, which a launch without the desktop's channels shows Program under.
+      hm::program::PreviewFrameCapture picture;
+      picture.rgba = {1, 2, 3, 4};
+      picture.width = picture.height = 1;
+      picture.time = 5;
+      picture.current = true;
+      {
+        std::lock_guard<std::mutex> lock(controls->mutex);
+        controls->capture = picture;
+      }
+      std::vector<std::uint8_t> rgba;
+      unsigned width = 0, height = 0;
+      std::string error;
+      std::optional<hm::gpu_preview::CapturedFrameIdentity> identity;
+      Expect(
+          hm::gpu_preview::capture_presented_frame(channel, &rgba, &width, &height, &error, &identity) &&
+              rgba.size() == 4 && width == 1 && height == 1 && error.empty() && identity && identity->generation == 0 &&
+              identity->pipeline_pts == 5,
+          "the side's capture of Program's channel is a picture of request 0: " + error);
+      // The caller may ask for less: nothing is written where it names no place, and a picture that is not of
+      // the selection shown has no identity.
+      Expect(
+          hm::gpu_preview::capture_presented_frame(channel, nullptr, nullptr, nullptr, nullptr, nullptr),
+          "a capture that asks only whether there is a picture");
+      picture.current = false;
+      {
+        std::lock_guard<std::mutex> lock(controls->mutex);
+        controls->capture = picture;
+      }
+      identity = hm::gpu_preview::CapturedFrameIdentity{7, 7, std::nullopt};
+      Expect(
+          hm::gpu_preview::capture_presented_frame(channel, &rgba, &width, &height, &error, &identity) && !identity,
+          "a picture that is not of the selection shown has no identity");
+      amd::TakeBackPreviewOutput(channel, &refusing, false);
+      // Where the stage has no configured pipeline there is no document to read the launch's settings from.
+      application.stage = 7;
+      Silent("the facts of a stage the application has not", [&] { facts = amd::ProgramPreviewOfTheRun(); });
+      Expect(
+          absl::IsFailedPrecondition(facts.status()) &&
+              facts.status().message() == "Stage 7 has no configured pipeline",
+          "Program's facts of a stage without a pipeline: " + facts.status().ToString());
+      application.stage = 0;
+    }
+    // The application's capture of a window that has no channels reads a render sink's retained sample:
+    // it is handed an element of its own to let go of, whose sample is the picture Program's window
+    // presents. No output stands here, so there is no sample.
+    Silent("the sink a capture of Program's window reads", [&] {
+      bool release = false;
+      GstElement* sink = preview->CaptureProgramSink(contexts, release);
+      Expect(sink != nullptr && sink != channel && release, "an element of the caller's own");
+      if (sink) {
+        Expect(
+            g_object_class_find_property(G_OBJECT_GET_CLASS(sink), "last-sample") != nullptr,
+            "with the sample the application reads");
+        GstSample* sample = reinterpret_cast<GstSample*>(1);
+        g_object_get(sink, "last-sample", &sample, nullptr);
+        Expect(sample == nullptr, "which is none while Program's output does not stand");
+        gst_object_unref(sink);
+      }
+    });
+    // The element is kept until the stage ends, and no longer.
+    const int kept = GST_OBJECT_REFCOUNT_VALUE(channel);
+    Silent("the stage's end", [&] { preview->EndWindows(0, nullptr); });
+    Expect(
+        GST_OBJECT_REFCOUNT_VALUE(channel) == kept - 1, "the preview lets go of Program's channel when the stage ends");
+    gst_object_unref(channel);
+  }
 }
 
 // The last record is said for a stage that has not failed. The application ends the sources of a failed
@@ -1425,6 +2266,17 @@ void TheLastRecordOfAStage(const fs::path& games, const Chapters& chapters) {
     });
   };
   Expect(StageEndedWell(), "where there is no application nothing has failed");
+  {
+    // Nor is there a preview to ask: Program's output has no facts, and its channel is not made.
+    const auto none = hm::application::amd::ProgramPreviewOfTheRun();
+    Expect(
+        absl::IsFailedPrecondition(none.status()) &&
+            none.status().message() == "Program's preview was asked for where no application holds one",
+        "Program's preview where no application holds one: " + none.status().ToString());
+    Expect(
+        hm::application::amd::ProgramPreviewChannelOfTheRun("sink_sub_bin1") == nullptr,
+        "and no channel of Program's is made there");
+  }
   {
     Application application;
     const auto preview = application.MakePreview();
@@ -1513,17 +2365,42 @@ void TheBuildersOfProgramsBins(const fs::path& games, const Chapters& chapters) 
   std::string said = tracker_says("the inference file's component", reassociating);
   Expect(said == reached, "a component the inference file names takes the builder to its tracker: " + said);
 
-  // A launch that replays a recording, and one without the detector: refused by name, before the component.
-  static int replayed;
-  said = tracker_says("a replay", [&](HmApp& app) {
-    reassociating(app);
-    // A replay that is there; the builder asks whether it is, and nothing of it.
-    app.telemetry_replay = std::shared_ptr<hm::recording::TelemetryReplay>(
-        std::shared_ptr<int>(), reinterpret_cast<hm::recording::TelemetryReplay*>(&replayed));
-  });
+  // A launch that replays a recording's detections (unit 31a, ReplayTracker.h): the application has switched
+  // its detector's section off, and the builder takes the recording's component to its tracker. The
+  // recordings are the replay reader's own fixture; the lost-frame budget is the baseline's.
+  const auto recording = [&](const char* name, hm::recording::ReplayMode mode, uint64_t interval) {
+    const fs::path directory = games / name;
+    fs::create_directories(directory);
+    YAML::Node configuration = hm::recording::testing::Configuration();
+    configuration["pipeline"]["primary-gie"]["interval"] = interval;
+    hm::recording::testing::Fixture(directory / "recording.db", configuration);
+    auto opened = hm::recording::TelemetryReplay::Open(
+        {{mode, "recording.db", "run"}, directory, "game", configuration, 1000000000, {}});
+    Expect(opened.ok(), std::string(name) + ": the fixture's recording opens: " + opened.status().ToString());
+    return opened.ok() ? *opened : nullptr;
+  };
+  const auto replaying = [&](std::shared_ptr<hm::recording::TelemetryReplay> replay) {
+    return [&, replay](HmApp& app) {
+      reassociating(app);
+      app.config.primary_gie_config.enable = FALSE;
+      app.telemetry_replay = replay;
+    };
+  };
+  said = tracker_says(
+      "a replay of detections", replaying(recording("replayed", hm::recording::ReplayMode::kDetections, 1)));
+  Expect(said == reached, "a replay of detections takes the builder to its tracker, with no detector: " + said);
+  said = tracker_says(
+      "a replay the tracker cannot follow",
+      replaying(recording("too-slow", hm::recording::ReplayMode::kDetections, 100000)));
   Expect(
-      said == Refusal("create_tracking_bin", "tracking a recording's replayed detections"),
-      "a launch that replays a recording: " + said);
+      said ==
+          tracker_not_made + "INVALID_ARGUMENT: Recorded detector interval exceeds this tracker's lost-frame budget\n",
+      "a recording whose detector passed more frames by than a lost track is kept, in the launcher's words: " + said);
+  said = tracker_says("a replay of tracks", replaying(recording("tracks", hm::recording::ReplayMode::kTracks, 1)));
+  Expect(
+      said == Refusal("create_tracking_bin", "a tracker beside a recording's replayed tracks"),
+      "a tracker beside replayed tracks, which the application never asks for: " + said);
+  // A launch without the detector that replays nothing: refused by name, before the component.
   said = tracker_says("no detector", [&](HmApp& app) {
     reassociating(app);
     app.config.primary_gie_config.enable = FALSE;
@@ -2006,8 +2883,16 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
            "--options=stitching.use_cuda_pano_n=true",
            "--options=stitching.canvas_renderer=hugin",
            "--options=pipeline.hmstitcher.num-output-buffers=2",
-           "--options=pipeline.hmstitcher.gpu-id=0"}),
+           "--options=pipeline.hmstitcher.gpu-id=0",
+           "--options=pipeline.hmstitcher.private-properties.emit-frame-pair-meta=1"}),
       "the settings a playback reads");
+  // Of the stitcher's private properties a line may name that one alone (unit 28).
+  refused_for(
+      with(
+          {"--options=pipeline.hmstitcher.private-properties.emit-frame-pair-meta=1",
+           "--options=pipeline.hmstitcher.private-properties.blend-mode=alpha"}),
+      naming("pipeline.hmstitcher.private-properties.blend-mode"),
+      "a stitched playback that names another private property of the stitcher");
   // The job's telemetry choice (unit 26): the exporter and the desktop put it on every line they write, and
   // it is open on a playback's line. The saved job's other keys are the desktop's and stay refused.
   opened(
@@ -2075,6 +2960,15 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
       refused_for(program_with(std::string("--options=") + option), naming(key), "Program that names " + key);
     }
     opened(program_with("--options=stitching.blend_mode=alpha"), "Program that names the stitcher's blend");
+    // The stitcher's word for each frame's two camera frames (unit 28), which a preview's capture names in
+    // its receipt: open on Program's line, as on the stitched playback's.
+    opened(
+        program_with("--options=pipeline.hmstitcher.private-properties.emit-frame-pair-meta=1"),
+        "Program that asks the stitcher for each frame's camera pair");
+    refused_for(
+        program_with("--options=pipeline.hmstitcher.private-properties.high-bit-depth=0"),
+        naming("pipeline.hmstitcher.private-properties.high-bit-depth"),
+        "Program that names another private property of the stitcher");
     // The mask's frame time: another than the saved mask's is the launcher's calibration first, as before;
     // the mask's own, named, is a setting of the calibration's named.
     refused_for(
@@ -2109,6 +3003,462 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
         "Program of a game with a rotation left authorized");
     masked("");
     opened(program, "and the same game without it");
+    // Program with a preview (unit 28): a render sink among the line's sinks, alone, with the sink that
+    // discards beside it or with archives beside it, and the four options a preview's line may hold, each
+    // in a form both tables read alike. A launch that is opened with a preview is given what the AMD
+    // launcher gives one before GStreamer starts, and the preview's side then answers the application's
+    // question for a renderer.
+    {
+      const auto preview = [&](const std::string& sinks, std::vector<std::string> more = {}) {
+        std::vector<std::string> line{"p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=" + sinks};
+        line.insert(line.end(), more.begin(), more.end());
+        return line;
+      };
+      const char* const variables[] = {"GST_GL_PLATFORM", "GST_GL_WINDOW", "GST_GL_API"};
+      const auto unprepared = [&] {
+        for (const char* variable : variables)
+          unsetenv(variable);
+        unsetenv("HSTREAM_AMD_PREVIEW_OFFSCREEN");
+      };
+      // GStreamer's three variables for GL, as they stand: a dash for one that is not set.
+      const auto prepared = [&] {
+        std::string text;
+        for (const char* variable : variables)
+          text += std::string(text.empty() ? "" : " ") + (std::getenv(variable) ? std::getenv(variable) : "-");
+        return text;
+      };
+      const auto draws = [&](const std::vector<std::string>& line, const std::string& gl, const std::string& why) {
+        opened(line, why);
+        Expect(prepared() == gl, why + ": what GStreamer's GL is given: " + prepared());
+        Expect(hm::gpu_preview::renderer_available(), why + ": the launch has a renderer");
+      };
+      const std::string windows = "--ui-preview-windows=program:41943047,stitched:41943048,source0:41943049";
+      unprepared();
+      Expect(!hm::gpu_preview::renderer_available(), "a launch without a preview has no renderer");
+      draws(preview("RENDER"), "egl - -", "Program into a preview with a window of its own");
+      // A launch without a preview that the same process is asked for next has none, and is given nothing.
+      unprepared();
+      opened(program, "Program into the sink that discards, after it");
+      Expect(
+          !hm::gpu_preview::renderer_available() && prepared() == "- - -",
+          "a launch without a preview is given nothing of a preview's: " + prepared());
+      for (const auto& [sinks, more, gl, why] :
+           std::vector<std::tuple<std::string, std::vector<std::string>, std::string, std::string>>{
+               {"RENDER,FAKE", {}, "egl - -", "a preview and the sink that discards"},
+               {"FAKE,RENDER", {}, "egl - -", "the two the other way round"},
+               {"RENDER,ENCODE_FILE", {}, "egl - -", "a preview beside the Program archive"},
+               {"ENCODE_STITCHED_FILE,RENDER,ENCODE_PROGRAM_MOBILE_FILE,ENCODE_FILE,ENCODE_PROGRAM_4K_FILE",
+                {},
+                "egl - -",
+                "a preview beside the four archives"},
+               {"RENDER", {"--render-realtime"}, "egl - -", "a preview at the source's pace"},
+               {"RENDER", {"--render-window-id=41943046"}, "egl x11 -", "a preview in the launch's own window"},
+               {"RENDER",
+                {"--render-window-id", "41943046", "--render-realtime"},
+                "egl x11 -",
+                "the window as a word of its own, and the pace"},
+               {"RENDER", {windows, "--ui-preview-active=stitched"}, "egl x11 -", "the desktop's channels"},
+               {"RENDER,FAKE",
+                {"--ui-preview-windows", "program:7", "--ui-preview-active", "none", "--render-realtime"},
+                "egl x11 -",
+                "one channel that is not shown, each as a word of its own"},
+               {"RENDER,ENCODE_FILE",
+                {windows, "--ui-preview-active=source0", "--render-realtime", "-t=5", "--start-time=1"},
+                "egl x11 -",
+                "the desktop's channels beside an archive, with a limit and a start"},
+               {"RENDER",
+                {"--ui-preview-windows=program:007", "--ui-preview-active=program"},
+                "egl x11 -",
+                "a window's number with noughts before it, which both tables read as one number"}}) {
+        unprepared();
+        draws(preview(sinks, more), gl, why);
+      }
+      // A launch that draws into no window: none is made, on the display the preview's side opens.
+      unprepared();
+      setenv("HSTREAM_AMD_PREVIEW_OFFSCREEN", "1", 1);
+      draws(
+          preview("RENDER", {windows, "--ui-preview-active=program"}),
+          "egl surfaceless gles2",
+          "a preview into no window");
+      unprepared();
+      setenv("HSTREAM_AMD_PREVIEW_OFFSCREEN", "1", 1);
+      setenv("GST_GL_WINDOW", "wayland", 1);
+      draws(preview("RENDER"), "egl surfaceless gles2", "a preview into no window, whatever window system was named");
+      unprepared();
+      setenv("HSTREAM_AMD_PREVIEW_OFFSCREEN", "1", 1);
+      setenv("GST_GL_WINDOW", "wayland", 1);
+      draws(
+          preview("RENDER", {windows, "--ui-preview-active=program"}),
+          "egl surfaceless gles2",
+          "a preview into no window with the desktop's windows named, whatever window system was named");
+      unprepared();
+      setenv("HSTREAM_AMD_PREVIEW_OFFSCREEN", "1", 1);
+      setenv("GST_GL_WINDOW", "wayland", 1);
+      draws(
+          preview("RENDER", {"--render-window-id=5"}),
+          "egl surfaceless gles2",
+          "a preview into no window with a window of the launch's named, whatever window system was named");
+      unprepared();
+      setenv("HSTREAM_AMD_PREVIEW_OFFSCREEN", "0", 1);
+      draws(
+          preview("RENDER", {"--render-window-id=5"}),
+          "egl x11 -",
+          "a preview that the environment says draws into a window");
+      // What is set already and is what a preview needs stays; a variable set to nothing is not set.
+      unprepared();
+      setenv("GST_GL_PLATFORM", "egl", 1);
+      setenv("GST_GL_WINDOW", "x11", 1);
+      draws(preview("RENDER", {"--render-window-id=5"}), "egl x11 -", "a preview where EGL and X11 are named already");
+      unprepared();
+      setenv("GST_GL_PLATFORM", "", 1);
+      setenv("GST_GL_WINDOW", "", 1);
+      draws(preview("RENDER", {"--render-window-id=5"}), "egl x11 -", "a preview where both are set to nothing");
+      // A window of the preview's own keeps the window system the session names.
+      unprepared();
+      setenv("GST_GL_WINDOW", "wayland", 1);
+      draws(preview("RENDER"), "egl wayland -", "a preview with a window of its own in another window system");
+      // What the launcher refuses of the environment is refused in its words, and nothing is changed.
+      const std::string refuses = "a Program launch the AMD launcher refuses: ";
+      const auto undrawn = [&](const std::vector<std::string>& line, const std::string& words, const std::string& why) {
+        const std::string before = prepared();
+        refused_for(line, refuses + words, why);
+        Expect(prepared() == before, why + ": GStreamer's GL is given nothing: " + prepared());
+        Expect(!hm::gpu_preview::renderer_available(), why + ": and the launch has no renderer");
+      };
+      undrawn(
+          preview("RENDER", {"--render-window-id=5"}),
+          "AMD Program preview in an X11 window requires GST_GL_WINDOW=x11",
+          "a named window in another window system");
+      undrawn(
+          preview("RENDER", {windows, "--ui-preview-active=program"}),
+          "AMD Program preview in an X11 window requires GST_GL_WINDOW=x11",
+          "the desktop's windows in another window system");
+      unprepared();
+      setenv("GST_GL_PLATFORM", "glx", 1);
+      undrawn(preview("RENDER"), "AMD Program preview requires GST_GL_PLATFORM=egl", "a GL platform that is not EGL");
+      unprepared();
+      for (const char* value : {"2", "yes", ""}) {
+        setenv("HSTREAM_AMD_PREVIEW_OFFSCREEN", value, 1);
+        undrawn(
+            preview("RENDER,FAKE"),
+            "HSTREAM_AMD_PREVIEW_OFFSCREEN is 0 or 1",
+            std::string("a preview's environment that says neither: '") + value + "'");
+      }
+      unprepared();
+      // A line without a render sink reads none of that.
+      setenv("GST_GL_PLATFORM", "glx", 1);
+      setenv("HSTREAM_AMD_PREVIEW_OFFSCREEN", "2", 1);
+      opened(program, "Program into the sink that discards, whatever the environment says of a preview");
+      unprepared();
+      // What the launcher's parser turns down, and what the two tables were not shown to read alike, is no
+      // line: refused as a launch.
+      for (const auto& more : std::vector<std::vector<std::string>>{
+               {"--ui-preview-windows=program:7"},
+               {"--ui-preview-active=program"},
+               {"--ui-preview-windows=stitched:7", "--ui-preview-active=stitched"},
+               {"--ui-preview-windows=program:7,source3:8", "--ui-preview-active=program"},
+               {"--ui-preview-windows=program: 7", "--ui-preview-active=program"},
+               {"--ui-preview-windows=program:7,", "--ui-preview-active=program"},
+               {"--ui-preview-windows=program:0", "--ui-preview-active=program"},
+               {"--ui-preview-windows=program:0x10", "--ui-preview-active=program"},
+               {"--ui-preview-windows=program:7,stitched:7", "--ui-preview-active=program"},
+               {"--ui-preview-windows=program:7,program:8", "--ui-preview-active=program"},
+               {"--ui-preview-windows=program:7", "--ui-preview-active=stitched"},
+               {"--ui-preview-windows=program:7", "--ui-preview-active=Program"},
+               {"--ui-preview-windows=program:7", "--ui-preview-active=program", "--render-window-id=5"},
+               {"--render-window-id=0x10"},
+               {"--render-window-id=010"},
+               {"--render-window-id=-5"},
+               {"--render-window-id", "+5"},
+               {"--render-window-id=5000000000"},
+               {"--render-window-id="},
+               {"--render-realtime=1"},
+               {"--ui-preview-realtime"},
+               {"--show"},
+               {"--show-scaled", "0.5"},
+               {"--headless-render-video"},
+               {"--source-render-window-ids=5"},
+               {"--web-preview-run-id=4c1f6f2a-55a5-4b0c-8d0b-6a3d9f6f2b11"}})
+        refused(preview("RENDER", more), "a preview's line with " + more.front());
+      refused(preview("RENDER,FAKE,ENCODE_FILE"), "a preview, the sink that discards and an archive");
+      refused(preview("RENDER,RENDER"), "the render sink twice");
+      // What a launch has to do with a recording is played without a preview, and a preview without it: beside
+      // a preview each is refused by name (ProgramLaunch.h, RecordingNotPlayedBesideAPreview), behind what
+      // the AMD launcher refuses of the same launch. A managed run first, of either kind.
+      {
+        const std::string launchers = "a Program launch the AMD launcher refuses: ";
+        const fs::path manifest = games.parent_path() / "preview-run.yaml";
+        setenv("HSTREAM_JOB_MANIFEST", manifest.c_str(), 1);
+        std::ofstream(manifest) << "state: running\ntelemetry_only: true\n";
+        for (const char* sinks : {"RENDER", "RENDER,FAKE", "FAKE,RENDER"})
+          refused_for(
+              preview(sinks),
+              "a preview in a managed run for the telemetry alone (HSTREAM_JOB_MANIFEST with the render sink)",
+              std::string("a managed run for the telemetry alone under a preview: ") + sinks);
+        std::ofstream(manifest) << "state: running\ntelemetry_only: false\n";
+        for (const char* sinks : {"RENDER,ENCODE_FILE", "ENCODE_STITCHED_FILE,RENDER,ENCODE_PROGRAM_4K_FILE"})
+          refused_for(
+              preview(sinks),
+              "a preview beside archives in a managed run (HSTREAM_JOB_MANIFEST with the render sink)",
+              std::string("a managed run into archives with a preview beside them: ") + sinks);
+        // What the launcher refuses of a managed run is said in its words, with a preview as without.
+        refused_for(
+            preview("RENDER"),
+            "a managed run the AMD launcher refuses: Archive publication requires a video sink",
+            "a managed run into archives whose line has a preview alone");
+        fs::remove(manifest);
+        // A manifest's name that is empty is no managed run: the preview is opened as with none.
+        setenv("HSTREAM_JOB_MANIFEST", "", 1);
+        unprepared();
+        draws(
+            preview("RENDER,ENCODE_FILE"),
+            "egl - -",
+            "a preview beside an archive under a manifest's name that is empty");
+        unprepared();
+        unsetenv("HSTREAM_JOB_MANIFEST");
+        // A recording's replay, and a camera planned over it.
+        const std::vector<std::string> tracks{
+            "--options=telemetry.reuse.mode=tracks",
+            "--options=telemetry.reuse.database=saved_telemetry-1.db",
+            "--options=telemetry.reuse.run_id=run"};
+        const auto and_also = [](std::vector<std::string> words, const std::vector<std::string>& more) {
+          words.insert(words.end(), more.begin(), more.end());
+          return words;
+        };
+        const std::string replayed =
+            "a preview beside a recording's replay (telemetry.reuse.mode with the render sink)";
+        refused_for(preview("RENDER", tracks), replayed, "a preview beside a replay of a recording's tracks");
+        refused_for(
+            preview(
+                "RENDER,ENCODE_FILE",
+                {"--options=telemetry.reuse.mode=detections", "--options=telemetry.reuse.database=a.db"}),
+            replayed,
+            "a preview beside an archive and a replay of a recording's detections");
+        refused_for(
+            preview("RENDER,FAKE", and_also(tracks, {"--options=rink.camera.look_ahead.enabled=true"})),
+            replayed,
+            "a preview beside a camera planned over replayed tracks");
+        refused_for(
+            preview("RENDER", and_also(tracks, {"--require-telemetry-replay"})),
+            replayed,
+            "a preview beside a replay its line requires");
+        refused_for(
+            preview("RENDER", {"--require-telemetry-replay"}),
+            launchers + "Historical telemetry was required but no reuse mode was selected",
+            "a preview whose line requires a replay that no setting selects");
+        // A recording the launch makes itself: a directory its line names.
+        const std::string directory = "--options=pipeline.ds-playtracker.private-properties.telemetry-db-dir=" +
+            (games.parent_path() / "preview-recordings").string();
+        refused_for(
+            preview("RENDER", {directory}),
+            "a preview beside a recording the launch makes (a telemetry directory with the render sink)",
+            "a preview whose launch records into a directory it names");
+        refused_for(
+            preview("RENDER,ENCODE_FILE", {directory}),
+            "a preview beside a recording the launch makes (a telemetry directory with the render sink)",
+            "and with an archive beside the preview");
+        // A desktop's launch whose own layer switches that recording off records nothing, and is opened.
+        setenv("HSTREAM_UI_PARENT_PID", "1", 1);
+        setenv("HSTREAM_UI_PREVIEW_OVERLAYS", "", 1);
+        unprepared();
+        draws(
+            preview("RENDER", {directory, "--options=hstream_ui.job.capture_telemetry=false"}),
+            "egl - -",
+            "a desktop's preview whose launch switches its recording off");
+        unprepared();
+        unsetenv("HSTREAM_UI_PARENT_PID");
+        unsetenv("HSTREAM_UI_PREVIEW_OVERLAYS");
+        Expect(
+            !fs::exists(games.parent_path() / "preview-recordings"),
+            "no directory is made for a recording before the claim");
+      }
+      // The rink map on an archive is refused with a preview beside the archive as without; a preview alone
+      // has no archive to draw it on, as the sink that discards has none.
+      refused_for(
+          preview("RENDER,ENCODE_FILE", {"--options=output.rink-map.enable=true"}),
+          "the rink map on an archive (output.rink-map)",
+          "the rink map on an archive beside a preview");
+      draws(
+          preview("RENDER", {"--options=output.rink-map.enable=true"}),
+          "egl - -",
+          "a preview alone, with the rink map named");
+      // Unit 25's rule holds on a preview's line: no setting the calibration is made from.
+      refused_for(
+          preview("RENDER", {"--options=stitching.calibration_frame_count=3"}),
+          naming("stitching.calibration_frame_count"),
+          "a preview's line that names a frame count");
+      // A render sink's own size, clock or lateness, where a layer names one: the AMD preview has each by
+      // another rule, and the line is refused by name, with a preview alone and beside an archive. What
+      // names NVIDIA's device is passed over. A line without the render sink shows no preview and is not
+      // read for them.
+      for (const auto& [key, what] : std::vector<std::pair<std::string, std::string>>{
+               {"width", "size"}, {"height", "size"}, {"sync", "clock"}, {"qos", "lateness"}}) {
+        const std::string path = "pipeline.sink1." + key;
+        refused_for(
+            preview("RENDER", {"--options=" + path + "=1"}),
+            "a render sink's " + what + " by its own section (" + path + ")",
+            "a preview whose line names its sink's " + key);
+      }
+      refused_for(
+          preview("RENDER,ENCODE_FILE", {"--options=pipeline.sink1.sync=0"}),
+          "a render sink's clock by its own section (pipeline.sink1.sync)",
+          "a preview beside an archive whose line names the render sink's clock");
+      unprepared();
+      draws(
+          preview("RENDER", {"--options=pipeline.sink1.gpu-id=0"}),
+          "egl - -",
+          "a preview whose line names its sink's device");
+      unprepared();
+      opened(
+          program_with("--options=pipeline.sink1.sync=0"),
+          "Program into the sink that discards, with the render sink's clock named");
+      unprepared();
+    }
+    // A recording on Program's line (unit 31a, RecordingLaunch.h): a replay, a camera planned over it, what
+    // the launch records, a managed run for the telemetry alone, and the structural file a line may name.
+    {
+      namespace amd = hm::application::amd;
+      const std::string launchers = "a Program launch the AMD launcher refuses: ";
+      const std::string managed = "a managed run the AMD launcher refuses: ";
+      const auto program_and = [&](const std::vector<std::string>& more) {
+        std::vector<std::string> line = program;
+        line.insert(line.end(), more.begin(), more.end());
+        return line;
+      };
+      const auto and_also = [](std::vector<std::string> words, const std::vector<std::string>& more) {
+        words.insert(words.end(), more.begin(), more.end());
+        return words;
+      };
+      const std::vector<std::string> tracks{
+          "--options=telemetry.reuse.mode=tracks",
+          "--options=telemetry.reuse.database=saved_telemetry-1.db",
+          "--options=telemetry.reuse.run_id=run"};
+      opened(program_and(tracks), "Program that replays a recording's tracks");
+      opened(
+          program_and({"--options=telemetry.reuse.mode=detections", "--options=telemetry.reuse.database=a.db"}),
+          "Program that replays a recording's detections");
+      opened(program_and(and_also(tracks, {"--require-telemetry-replay"})), "a replay the line requires");
+      refused_for(
+          program_and({"--require-telemetry-replay"}),
+          launchers + "Historical telemetry was required but no reuse mode was selected",
+          "a replay the line requires and no setting selects");
+      refused(with({"--require-telemetry-replay"}), "a replay required of a stitched playback");
+      refused(with(and_also(tracks, {"--require-telemetry-replay"})), "and one that its settings select all the same");
+      refused(program_and({"--require-telemetry-replay=1"}), "the flag given a value");
+      // A camera planned over the recording: played over replayed tracks, refused in the shared words elsewhere.
+      const std::string plan = "--options=rink.camera.look_ahead.enabled=true";
+      opened(program_and(and_also(tracks, {plan})), "a camera planned over replayed tracks");
+      refused_for(
+          program_and({plan}),
+          "a camera planned over a recording: rink.camera.look_ahead.enabled plans the camera over a recorded run: "
+          "record the game's telemetry, then set telemetry.reuse.mode to tracks and select that recording",
+          "a planned camera without a replay of tracks");
+      // The structural file a line names: the one both programs read anyway, on either line.
+      const auto bundled = hm::baseline_config::resolve_root();
+      Expect(bundled.ok(), "the configuration's directory is found for the structural file");
+      const std::string file = bundled.ok() ? (*bundled / "ds_hockey_app_config.yaml").string() : std::string();
+      opened(program_and({"-c", file}), "Program that names the one structural file by its letter");
+      opened(program_and({"--cfg-file", file}), "by its long name");
+      opened(with({"--cfg-file=" + file}), "a stitched playback that names it");
+      opened(with({"-c", file}), "a stitched playback that names it by its letter");
+      const std::string another =
+          "a structural file of the launch's own (--cfg-file x.yaml): the one application for AMD reads the "
+          "bundled ds_hockey_app_config.yaml alone";
+      const std::string two =
+          "a launch of 2 structural files (--cfg-file): the one application for AMD reads one, the bundled "
+          "ds_hockey_app_config.yaml";
+      refused_for(program_and({"-c", "x.yaml"}), another, "Program that names another structural file");
+      refused_for(with({"--cfg-file", "x.yaml"}), another, "a stitched playback that names another");
+      refused_for(with({"-c", "x.yaml"}), another, "a stitched playback that names another by the letter");
+      refused_for(program_and({"-c", file, "--cfg-file=" + file}), two, "two structural files, the one file twice");
+      refused_for(with({"-c", file, "-c", file}), two, "a stitched playback that names two");
+      refused(program_and({"-c"}), "the letter without its file");
+      refused(with({"-c"}), "the letter without its file on a stitched playback's line");
+      // What the launch records: a desktop's launch that switches its recording off is kept as one for model
+      // preparation, and no other.
+      const std::vector<std::string> recorded{
+          "--options=pipeline.ds-playtracker.private-properties.telemetry-db-dir=/recordings",
+          "--options=hstream_ui.job.capture_telemetry=false"};
+      opened(program_and(recorded), "a launch that names a directory and its job's choice");
+      Expect(!amd::RecordingSwitchedOff(), "outside a desktop the recording is not switched off");
+      setenv("HSTREAM_UI_PARENT_PID", "1", 1);
+      setenv("HSTREAM_UI_PREVIEW_OVERLAYS", "", 1);
+      opened(program_and(recorded), "a desktop's launch that switches its recording off");
+      Expect(amd::RecordingSwitchedOff(), "its answer is kept for model preparation");
+      opened(program_and({recorded.front()}), "a desktop's launch that records");
+      Expect(!amd::RecordingSwitchedOff(), "and the answer is the last launch's");
+      unsetenv("HSTREAM_UI_PARENT_PID");
+      unsetenv("HSTREAM_UI_PREVIEW_OVERLAYS");
+      std::ofstream(games.parent_path() / "nulled.yaml")
+          << "pipeline: {ds-playtracker: {private-properties: {telemetry-db-dir: ~}}}\n";
+      refused_for(
+          program_and({"--settings-overlay", (games.parent_path() / "nulled.yaml").string()}),
+          "a telemetry directory set to null (pipeline.ds-playtracker.private-properties.telemetry-db-dir): the AMD "
+          "launcher takes it for unset, and the application for a directory of the null's name",
+          "a telemetry directory an overlay sets to null");
+      // A managed run: its manifest's kind against the line's sinks.
+      const fs::path manifest = games.parent_path() / "run.yaml";
+      setenv("HSTREAM_JOB_MANIFEST", manifest.c_str(), 1);
+      const std::vector<std::string> archived{
+          "p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=ENCODE_PROGRAM_4K_FILE"};
+      std::ofstream(manifest) << "state: running\ntelemetry_only: true\n";
+      opened(program, "a managed run of Program for the telemetry alone");
+      opened(program_and(tracks), "a managed run for the telemetry alone that replays a recording");
+      refused_for(
+          archived,
+          managed + "Telemetry-only publication cannot start a video archive",
+          "the same run with an archive on its line");
+      refused_for(
+          program_and({"--options=hstream_ui.job.capture_telemetry=false"}),
+          managed + "Publication requires telemetry capture",
+          "a run for the telemetry alone whose job records none");
+      std::ofstream(manifest) << "state: running\ntelemetry_only: false\n";
+      opened(archived, "a managed run of Program into an archive");
+      opened(and_also(archived, tracks), "the same run with a recording's tracks replayed");
+      opened(and_also(archived, and_also(tracks, {plan})), "and with a camera planned over them");
+      refused_for(program, managed + "Archive publication requires a video sink", "the same run with no archive");
+      std::ofstream(manifest) << "state: created\n";
+      refused_for(program, managed + "Managed pipeline requires a running manifest", "a run that is not under way");
+      fs::remove(manifest);
+      {
+        std::optional<int> finished;
+        const std::string said = Says("a manifest that is not there", [&] { finished = Start(program); });
+        Expect(
+            finished && *finished == 78 &&
+                said.rfind(
+                    "The AMD application does not yet support a managed run whose manifest does not read "
+                    "(HSTREAM_JOB_MANIFEST): ",
+                    0) == 0,
+            "a managed run whose manifest is not there: " + said);
+      }
+      unsetenv("HSTREAM_JOB_MANIFEST");
+      opened(program, "and the same line with no managed run");
+      // A name of a manifest that is empty is no managed run, as the launcher and the publication read it:
+      // Program's line is opened as with none. A stitched playback is refused under the variable whatever
+      // it holds, as before.
+      setenv("HSTREAM_JOB_MANIFEST", "", 1);
+      opened(program, "Program under a manifest's name that is empty");
+      opened(program_and(tracks), "and with a recording's tracks replayed");
+      refused(playback, "a stitched playback under a manifest's name that is empty");
+      // Nothing is made before the claim. The launcher's resolver of a launch's recording makes a game's
+      // state directory for a managed run that captures into the game (RecordingLaunch.h): a game without
+      // that directory is refused for its calibration before the resolver is asked, and none is made.
+      setenv("HSTREAM_JOB_MANIFEST", manifest.c_str(), 1);
+      std::ofstream(manifest) << "state: running\ntelemetry_only: true\n";
+      const std::vector<std::string> into_the_game = program_and(
+          {"--options=pipeline.ds-playtracker.private-properties.telemetry-db-dir=" + (game / "recordings").string()});
+      opened(into_the_game, "a managed run that captures into a directory inside its game");
+      const fs::path aside = games.parent_path() / "state-aside";
+      fs::rename(game / "_hockeymon", aside);
+      refused_for(
+          into_the_game,
+          "calibrating: the saved stitching calibration of saved is not complete (no saved settings)",
+          "the same run of a game without its state directory");
+      Expect(!fs::exists(fs::symlink_status(game / "_hockeymon")), "and no state directory is made for it");
+      fs::rename(aside, game / "_hockeymon");
+      fs::remove(manifest);
+      unsetenv("HSTREAM_JOB_MANIFEST");
+    }
     // A scoreboard in use: this game's four corners at nought are none; the board's own camera is one, and
     // so are saved corners at which the board is drawn.
     const std::string not_yet = "what the one application does not play yet: ";
@@ -2266,6 +3616,16 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
         program,
         not_yet + "a scoreboard drawn at saved corners (rink.scoreboard.perspective_polygon)",
         "and Program into the sink that discards, of the same game, is refused for it");
+    // With a preview beside the archives the saved corners are refused as on a line without an archive: no
+    // launch has played them under a preview.
+    refused_for(
+        {"p",
+         "-g",
+         "saved",
+         "--enable-sources=URI-MULTIPLE",
+         "--enable-sinks=ENCODE_FILE,ENCODE_PROGRAM_4K_FILE,RENDER"},
+        not_yet + "a scoreboard drawn at saved corners (rink.scoreboard.perspective_polygon)",
+        "and the archives' line with a preview beside the archives is refused for it");
     masked("");
     std::vector<std::string> filmed = archived;
     filmed.push_back("--options=rink.scoreboard.camera.enabled=true");
@@ -2303,9 +3663,17 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
   refused(
       {"p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=ENCODE_FILE,FAKE"},
       "an archive beside the sink that discards");
+  // With a render sink among them the sinks are Program's line too (unit 28): the render sink alone, with
+  // the sink that discards, or with archives.
+  program_of("RENDER", "Program into a preview");
+  program_of("RENDER,FAKE", "Program into a preview and the sink that discards");
+  program_of("ENCODE_FILE,RENDER", "Program into its archive and a preview");
+  program_of(
+      "RENDER,ENCODE_STITCHED_FILE,ENCODE_PROGRAM_MOBILE_FILE,ENCODE_FILE,ENCODE_PROGRAM_4K_FILE",
+      "Program into the four archives and a preview");
   refused(
-      {"p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=ENCODE_FILE,RENDER"},
-      "an archive beside a window's sink");
+      {"p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=ENCODE_FILE,RENDER,FAKE"},
+      "an archive beside a preview and the sink that discards");
   refused(
       {"p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=ENCODE_STITCHED_FILE,FAKE"},
       "the stitched archive beside the sink that discards");
@@ -2322,6 +3690,46 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
   refused(
       {"p", "-g", "saved", "--enable-sinks=RENDER", "--stitching-calibration-only"}, "a playback into a window's sink");
   refused({"p", "-g", "saved", "--enable-sinks=FAKE,RENDER", "--stitching-calibration-only"}, "two sinks");
+  // The stitched playback has no preview yet. Its line with the render sink, alone or beside the sink that
+  // discards, with whatever a preview's line may hold, is refused by name; a form that is no line is
+  // refused as a launch, as it was.
+  {
+    const std::string unshown =
+        "a stitched playback into a preview (the render sink with --stitching-calibration-only)";
+    const auto stitched_into = [](const std::string& sinks, std::vector<std::string> more = {}) {
+      std::vector<std::string> line{
+          "p",
+          "-g",
+          "saved",
+          "--enable-sources=URI-MULTIPLE",
+          "--enable-sinks=" + sinks,
+          "--stitching-calibration-only"};
+      line.insert(line.end(), more.begin(), more.end());
+      return line;
+    };
+    refused_for(stitched_into("RENDER"), unshown, "a stitched playback into a preview");
+    refused_for(stitched_into("RENDER,FAKE"), unshown, "a stitched playback into a preview and the sink that discards");
+    refused_for(stitched_into("FAKE,RENDER"), unshown, "the two the other way round");
+    refused_for(stitched_into("RENDER", {"--render-realtime"}), unshown, "a stitched playback at the source's pace");
+    refused_for(
+        stitched_into("RENDER", {"--render-window-id=41943046"}),
+        unshown,
+        "a stitched playback into a window it names");
+    refused_for(
+        stitched_into(
+            "RENDER", {"--ui-preview-windows=stitched:41943048,source0:41943049", "--ui-preview-active=stitched"}),
+        unshown,
+        "a stitched playback under the desktop's channels");
+    refused_for(
+        stitched_into("RENDER", {"--options=stitching.calibration_frame_count=3"}),
+        unshown,
+        "a stitched playback into a preview that names a setting of the calibration too: the preview is named first");
+    refused(stitched_into("RENDER,ENCODE_FILE"), "a stitched playback into a preview and an archive");
+    refused(stitched_into("RENDER", {"--show"}), "a stitched playback into a window the launch asks to be shown");
+    refused(
+        stitched_into("RENDER", {"--ui-preview-windows=program:41943047", "--ui-preview-active=program"}),
+        "a stitched playback under channels without Stitched's window");
+  }
   refused({"p", "-g", "saved", "--enable-sinks=ENCODE_FILE", "--stitching-calibration-only"}, "an archive");
   // What the launcher's parser takes for granted where a line leaves it out. Four of them make a line the
   // start-up refuses: the game and the sinks, without which the launcher's parser refuses too; the stage's
@@ -2396,8 +3804,6 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
            {"--show-scaled", "0.5"},
            {"--render-realtime"},
            {"--render-window-id", "5"},
-           {"--cfg-file", "x.yaml"},
-           {"-c", "x.yaml"},
            {"--gpu-id", "0"},
            {"-p", "a=b"},
            {"-o", "a=b"},
@@ -2455,9 +3861,9 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
   // A managed run publishes archives: Program into its archives is Program's line under one (unit 26), and
   // Program into the sink that discards is not.
   program_of("ENCODE_PROGRAM_4K_FILE", "a managed run of Program into the 4K copy");
-  refused(
-      {"p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=FAKE"},
-      "a managed run of Program into the sink that discards");
+  // Program into the sink that discards is Program's line under one too (unit 31a): a run for the telemetry
+  // alone. What its manifest has to say is read once the launch resolves; this game has no rink mask.
+  program_of("FAKE", "a managed run of Program into the sink that discards");
   setenv("HSTREAM_CALIBRATION_PENDING", "1", 1);
   refused(
       {"p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=ENCODE_PROGRAM_4K_FILE"},
@@ -2707,9 +4113,12 @@ int main(int argc, char** argv) {
   WhatTheBuilderRefuses(games, chapters);
   TheSourcesMade(games, chapters);
   TheSourcesMadeAgain(games, chapters);
+  TheSourcesASeekReplaces(games, chapters);
   WhatTheElementIsMadeFrom(games, root, chapters);
   TheSinks();
   TheWindowsOfARenderSink(games, chapters);
+  ThePreviewsChannelsAcrossASeek(games, chapters);
+  ThePreviewOfAStage(games, chapters);
   TheLastRecordOfAStage(games, chapters);
   TheBuildersOfProgramsBins(games, chapters);
   TheCommandBytes();

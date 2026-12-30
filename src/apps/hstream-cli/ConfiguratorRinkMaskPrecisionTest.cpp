@@ -1068,6 +1068,29 @@ int main(int argc, char** argv) {
                 " format passes");
       }
 
+      // A benchmark can infer the cameras for playback without publishing
+      // their assignments separately from the offsets and source identity.
+      fixture(root / "repeat-auto", baseline.values, black, "rgba8", "auto", false, names, white);
+      {
+        const fs::path path = root / "repeat-auto/_hockeymon/config.yaml";
+        auto saved = YAML::LoadFile(path.string());
+        saved["game"].remove("videos");
+        std::ofstream(path) << saved << '\n';
+        hm::Configurator configurator("repeat-auto", baseline.root.string(), hm::Configurator::kUseConfigFileGpu);
+        hm::ConfiguratorTestAccess::isolate_user_config(configurator);
+        hm::ConfiguratorTestAccess::create_rink_inference_with(configurator, create);
+        require(configurator.configure());
+        require(configurator.prepare_stitching_benchmark());
+        const int inferred = inferences;
+        require(
+            hm::ConfiguratorTestAccess::gather_stitching_videos_with(
+                configurator, saved["stitching"]["input_cameras"]));
+        require(
+            inferences == inferred + 2 && configurator.config()["game"]["videos"]["left"].IsSequence() &&
+                YAML::Dump(YAML::LoadFile(path.string())) == YAML::Dump(saved),
+            "the benchmark keeps inferred roles and offsets in memory");
+      }
+
       // A map of the cameras' optics that cannot be read ends a start before
       // anything of the cameras is read. A whole start meets it in its optics
       // step, before the roles are looked at.

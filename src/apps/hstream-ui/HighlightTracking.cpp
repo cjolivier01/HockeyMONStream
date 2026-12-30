@@ -1,11 +1,13 @@
 #include "src/apps/hstream-ui/HighlightTracking.h"
 #include <QtCore/QDir>
 #include <QtCore/QFileInfo>
-#include <QtCore/QRegularExpression>
 #include <QtCore/QStringList>
 #include <algorithm>
 #include <cmath>
+#include <string>
 #include "hstream/src/libs/recording/Database.h"
+#include "hstream/src/libs/recording/ProgramView.h"
+#include "hstream/src/libs/recording/PublishedArchives.h"
 
 namespace hm::ui {
 namespace {
@@ -18,7 +20,8 @@ std::string string(const QString& s) {
   return s.toStdString();
 }
 // Mirrors the recorded Program crop's rotation about its camera center. The
-// Program camera and edge rotations come from the same saved frame/run.
+// Program camera and edge rotations come from the same saved frame/run. The
+// mapping itself is the recording library's, which a reader without Qt shares.
 QPointF map(
     double x,
     double y,
@@ -31,17 +34,15 @@ QPointF map(
     double edge_left,
     double edge_right,
     const QString& route) {
-  if (route == "stitched")
-    return QPointF(x / width, y / height);
-  const double cx = left + cw / 2, cy = top + ch / 2;
-  const double angle =
-      (cx < width / 2 ? edge_left * (1 - cx / (width / 2)) : edge_right * ((width / 2 - cx) / (width / 2))) * M_PI /
-      180;
-  const double rx = cx + (x - cx) * std::cos(angle) - (y - cy) * std::sin(angle);
-  const double ry = cy + (x - cx) * std::sin(angle) + (y - cy) * std::cos(angle);
-  if (route == "program-full")
-    return QPointF(rx / width, ry / height);
-  return QPointF((rx - left) / cw, (ry - top) / ch);
+  using hm::recording::ProgramRoute;
+  const auto fraction = hm::recording::ProgramFraction(
+      {width, height, left, top, cw, ch, edge_left, edge_right},
+      route == "stitched"           ? ProgramRoute::kStitched
+          : route == "program-full" ? ProgramRoute::kProgramFull
+                                    : ProgramRoute::kProgram,
+      x,
+      y);
+  return QPointF(fraction.x, fraction.y);
 }
 const char* kRows =
     "SELECT f.pts_ns/1000000,t.tracking_id,t.left,t.top,t.width,t.height,"
@@ -69,55 +70,19 @@ bool point(Statement& row, const QString& route, double x, double y, QPointF* p)
 }
 } // namespace
 QString HighlightTrackingDatabasePath(const QString& directory, const QString& game, const QString& archive) {
+  // Which names the database of an archive's run can have, and in which order they are tried, is the recording
+  // library's to say (`PublishedArchives.h`): the labelled names before the same without the label, each by the
+  // archive's number as written, by the number, and by the two older stems.
   const QDir dir(directory);
-  const QString name = QFileInfo(archive).completeBaseName();
-  const auto match = QRegularExpression(R"(-([0-9]+)$)").match(name);
-  bool valid = false;
-  const uint64_t generation = match.hasMatch() ? match.captured(1).toULongLong(&valid) : 0;
-  if (match.hasMatch() && !valid)
-    return {};
-  // A published archive is `GAME-ROUTE_output[-with-audio][--label]-N`, as the archive catalog reads it
-  // (`DiscoverArchives`, `docs/output-labels.md`): its run's output label stands between the route and the number,
-  // and a run that planned its camera has one always. The run's telemetry database carries the same label and
-  // number. A label is read only at that place of a name of this game, whose id can hold hyphens, or a route's
-  // name, of its own.
-  QString safe = game.trimmed();
-  safe.replace(QRegularExpression(R"([\\/]+)"), "_");
-  const QString label = QRegularExpression(
-                            "^" + QRegularExpression::escape(safe) +
-                            R"(-(?:tracking|stitched|program_4k|program_mobile|program_8k)_output)"
-                            R"((?:-with-audio)?(--[A-Za-z0-9_]+)-[0-9]+$)")
-                            .match(name)
-                            .captured(1);
-  const QString stem = qstring(hm::recording::TelemetryDatabaseStem(string(game)));
-  const QString suffix = match.hasMatch() ? "-" + match.captured(1) : QString();
-  // The database of the archive's run among the names that carry `with`, where one of them is there: named by the
-  // archive's number as written, by the number, and by each older stem. Discovery also reads earlier version-zero
-  // recordings; the writer's filename helper deliberately rejects creating those now.
-  const auto recorded = [&](const QString& with) -> QString {
-    const QString expected = dir.filePath(stem + with + "-" + QString::number(generation) + ".db");
-    if (match.hasMatch()) {
-      const QString literal = dir.filePath(stem + with + suffix + ".db");
-      if (QFileInfo::exists(literal))
-        return literal;
-      if (QFileInfo::exists(expected))
-        return expected;
-    }
-    for (const auto& prefix : {QString("hstream_telemetry"), QString("hm_telemetry")}) {
-      const QString legacy = dir.filePath(prefix + with + suffix + ".db");
-      if (QFileInfo::exists(legacy))
-        return legacy;
-    }
-    return !match.hasMatch() && QFileInfo::exists(expected) ? expected : QString();
-  };
-  // The labelled names first. Then the names without the label, which are all an archive without one has: a game's
-  // numbers are one series whatever the labels, so a database of the archive's number is its run's.
-  QString database = recorded(label);
-  if (database.isEmpty() && !label.isEmpty())
-    database = recorded(QString());
-  if (!database.isEmpty() || !match.hasMatch())
-    return database;
-  return dir.filePath(stem + label + "-" + QString::number(generation) + ".db");
+  const std::string id = string(game), name = string(QFileInfo(archive).fileName());
+  for (const std::string& candidate : hm::recording::TelemetryDatabaseNamesFor(id, name)) {
+    const QString path = dir.filePath(qstring(candidate));
+    if (QFileInfo::exists(path))
+      return path;
+  }
+  // None is there: the name to expect of a numbered archive's database, and nothing for an archive without one.
+  const std::string expected = hm::recording::ExpectedTelemetryDatabaseName(id, name);
+  return expected.empty() ? QString() : dir.filePath(qstring(expected));
 }
 QStringList HighlightTrackingRuns(const QString& path, const QString& game, QString* error) {
   QStringList result;

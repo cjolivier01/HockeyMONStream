@@ -4,6 +4,7 @@
 
 #include <gst/video/video.h>
 
+#include <atomic>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -13,8 +14,10 @@
 #include <vector>
 
 #include "hstream/src/libs/program/AmdProgramSettings.h"
+#include "hstream/src/libs/program/SinkSchema.h"
 #include "src/apps/hstream-cli/amd_sides/Refusal.h"
 #include "src/apps/hstream-cli/amd_sides/RunPause.h"
+#include "src/apps/hstream-cli/amd_sides/RunSeek.h"
 
 namespace hm::application::amd {
 namespace {
@@ -40,8 +43,16 @@ struct Instance {
   // By the sink's place in the configuration; an archive leaves when its output takes its file.
   std::map<guint, Waiting> waiting;
   std::optional<AudioRoute> route;
+  // Program's preview, for an instance with a render sink: the sink's place, the element of the preview's
+  // channel, which is the branch's bin, and how the preview plays the instance's sound.
+  std::optional<guint> preview_place;
+  std::shared_ptr<GstElement> preview_channel;
+  std::optional<MonitorSound> monitor;
   // The instance's place in the process's pause (RunPause.h), or 0 before it has one.
   uint64_t party = 0;
+  // Its place in the run's seek (RunSeek.h), or 0 before it has one: read on the thread that brings a
+  // picture.
+  std::atomic<uint64_t> seek_party{0};
 };
 
 // Asked from the thread that builds or destroys a graph.
@@ -175,6 +186,78 @@ absl::StatusOr<std::unique_ptr<ArchiveOutput>> Open(
       made);
 }
 
+// The output of Program's preview, at the run's first picture.
+absl::StatusOr<std::unique_ptr<ArchiveOutput>> OpenPreview(
+    Instance& instance,
+    GstElement* handoff,
+    ArchivePictureTaken taken) {
+  const auto first = instance.run.first();
+  if (!first)
+    return absl::FailedPreconditionError("The run's first pair is not known at its first picture");
+  // A preview is drawn in the cameras' colorimetry, which is one, as an archive is encoded in it.
+  if (!gst_video_colorimetry_is_equal(&first->cameras[0].colorimetry, &first->cameras[1].colorimetry))
+    return absl::FailedPreconditionError("Camera colorimetry differs");
+  const auto preview = instance.run.preview();
+  if (!preview.ok())
+    return preview.status();
+  const ArchiveSource& program = instance.launch.program;
+  const auto settings = ResolvePreviewOutput(
+      preview->launch,
+      PreviewChannelName{PreviewPicture::kProgram, 0},
+      program.width,
+      program.height,
+      program.rate_n,
+      program.rate_d,
+      preview->window,
+      preview->display);
+  if (!settings.ok())
+    return settings.status();
+  std::optional<AudioRoute> route;
+  std::optional<MonitorSound> monitor;
+  std::shared_ptr<GstElement> channel;
+  {
+    std::lock_guard<std::mutex> lock(instance.mutex);
+    route = instance.route;
+    monitor = instance.monitor;
+    channel = instance.preview_channel;
+  }
+  if (!channel)
+    return absl::InternalError("Program's preview has no channel");
+  // The recorded track the instance's archives carry, played on the device its block names. A launch at
+  // normal speed paces the preview by that sound.
+  std::optional<PreviewSound> sound;
+  if (route) {
+    if (!monitor)
+      return absl::FailedPreconditionError("Program's preview plays the instance's sound and was given no device");
+    auto track = Sound(instance, *route);
+    if (!track.ok())
+      return track.status();
+    sound = PreviewSound{
+        std::move(*track),
+        monitor->device,
+        monitor->muted,
+        preview->launch.realtime ? std::optional<hm::gst::PacedPlaybackSettings>(monitor->paced) : std::nullopt};
+  }
+  auto output = instance.run.open_preview(
+      *settings,
+      PreviewClock{first->cameras[0].colorimetry, first->time},
+      sound,
+      preview->rink_map,
+      handoff,
+      TakenByBoth(channel.get(), std::move(taken)));
+  if (!output.ok())
+    return output.status();
+  if (!*output)
+    return absl::InternalError("its opener made none");
+  // At a seek the output is told the first pair of the place the seek came to, which the run's record
+  // knows by then: a new run of pairs has a first pair of its own.
+  return ProgramPreviewBranch(
+      channel.get(), std::move(*output), [first = instance.run.first]() -> std::optional<GstClockTime> {
+        const auto pair = first();
+        return pair ? std::optional<GstClockTime>(pair->time) : std::nullopt;
+      });
+}
+
 // The output of the stitched archive at `place`, at the run's first panorama, whose caps `caps` are.
 absl::StatusOr<std::unique_ptr<ArchiveOutput>> OpenStitched(
     Instance& instance,
@@ -258,13 +341,16 @@ ArchiveRun TheArchiveRun() {
       run::PictureOut,
       run::EndOut,
       OpenProgramArchive,
-      OpenStitchedArchive};
+      OpenStitchedArchive,
+      ProgramPreviewChannelOfTheRun,
+      ProgramPreviewOfTheRun,
+      OpenPreviewOutput};
 }
 
 bool HasArchiveSink(guint count, const NvDsSinkSubBinConfig* configs, guint index) {
   for (guint at = 0; configs && at < count && at < MAX_SINK_BINS; ++at)
     if (configs[at].enable && configs[at].source_id == index && !configs[at].link_to_demux &&
-        ArchiveRouteOf(configs[at].type))
+        (ArchiveRouteOf(configs[at].type) || static_cast<int>(configs[at].type) == hm::sink_schema::kRender))
       return true;
   return false;
 }
@@ -289,13 +375,22 @@ absl::Status MakeLaunchArchiveSinks(
     bool stitched;
   };
   std::vector<Resolved> archives;
+  std::optional<guint> preview_place;
   for (guint at = 0; at < count && at < MAX_SINK_BINS; ++at) {
     const NvDsSinkSubBinConfig& config = configs[at];
     if (!config.enable || config.source_id != index || config.link_to_demux)
       continue;
     const auto route = ArchiveRouteOf(config.type);
-    if (!route)
-      continue; // The bin's builder refuses it by its type.
+    if (!route) {
+      // The render sink is Program's preview: the first one, and the bin's builder refuses a second. Any
+      // other type is the bin's builder's to take or to refuse.
+      if (static_cast<int>(config.type) == hm::sink_schema::kRender && !preview_place) {
+        if (!run.preview_channel || !run.preview || !run.open_preview)
+          return absl::InvalidArgumentError("The render sink was asked for without the run its preview opens from");
+        preview_place = at;
+      }
+      continue;
+    }
     if (*route == ArchiveRoute::kStitched && !run.open_stitched)
       return absl::InvalidArgumentError("The stitched archive was asked for without the run it opens its output from");
     auto settings = ResolveArchiveSettings(config, launch.program, launch.encoders, launch.default_keyframe_interval);
@@ -306,6 +401,7 @@ absl::Status MakeLaunchArchiveSinks(
   auto instance = std::make_shared<Instance>();
   instance->launch = launch;
   instance->run = std::move(run);
+  instance->preview_place = preview_place;
   // Then each file, where the application named it.
   std::map<guint, Waiting> opened;
   std::vector<std::string> records;
@@ -323,8 +419,22 @@ absl::Status MakeLaunchArchiveSinks(
   ArchiveSinksOutputs outputs;
   outputs.pending_events = launch.pending_events;
   outputs.open_program = [instance](guint place, GstElement* handoff, ArchivePictureTaken taken) {
-    return Open(*instance, place, handoff, std::move(taken));
+    return instance->preview_place && *instance->preview_place == place
+        ? OpenPreview(*instance, handoff, std::move(taken))
+        : Open(*instance, place, handoff, std::move(taken));
   };
+  if (preview_place)
+    outputs.preview_branch = [instance](guint, const char* name) -> GstElement* {
+      // The branch's bin is the preview's channel. The instance keeps it by a reference of its own: the
+      // output is lent to it, and the application's record of the element is not read for that.
+      GstElement* channel = instance->run.preview_channel(name);
+      if (!channel)
+        return nullptr;
+      std::lock_guard<std::mutex> lock(instance->mutex);
+      instance->preview_channel = std::shared_ptr<GstElement>(
+          GST_ELEMENT(gst_object_ref(channel)), [](GstElement* held) { gst_object_unref(held); });
+      return channel;
+    };
   outputs.open_stitched = [instance](guint place, const GstCaps* panorama, ArchivePictureTaken taken) {
     return OpenStitched(*instance, place, panorama, std::move(taken));
   };
@@ -335,6 +445,12 @@ absl::Status MakeLaunchArchiveSinks(
   outputs.end_out = [instance] {
     if (instance->run.end_out)
       instance->run.end_out();
+  };
+  // Every Program picture asks whether it is the first of the place a seek came to (RunSeek.h): one load
+  // a picture in a run that does not seek.
+  outputs.first_of_a_place = [instance] {
+    const uint64_t party = instance->seek_party.load(std::memory_order_acquire);
+    return party != 0 && RunSeek::OfTheRun().TakeFirst(party);
   };
   const absl::Status made = MakeArchiveSinks(count, configs, bin, index, std::move(outputs));
   if (!made.ok()) {
@@ -356,15 +472,28 @@ absl::Status MakeLaunchArchiveSinks(
   party.pause = [sinks] { return PauseArchiveSinks(sinks.get(), true); };
   party.resume = [sinks]() -> absl::Status { return PauseArchiveSinks(sinks.get(), false).status(); };
   const uint64_t joined = RunPause::OfTheRun().Join(std::move(party));
-  uint64_t replaced = 0;
+  // And its place in the run's seek (RunSeek.h): its outputs begin a seek before the graph is flushed, and
+  // the bin counts from nought again once the flush is over. The run does not go on without it: Program's
+  // preview carries the pace and the sound. An instance with an archive joins as any other and meets no
+  // seek: the application seeks in no run that writes.
+  RunSeek::Party seeks;
+  seeks.begin = [sinks](uint32_t sequence) { return BeginArchiveSinksSeek(sinks.get(), sequence); };
+  seeks.flushed = [sinks] { ArchiveSinksSeekFlushed(sinks.get()); };
+  seeks.ended = [sinks] { return ArchiveSinksEndSeen(sinks.get()); };
+  const uint64_t sought = RunSeek::OfTheRun().Join(std::move(seeks));
+  instance->seek_party.store(sought, std::memory_order_release);
+  uint64_t replaced = 0, replaced_seek = 0;
   {
     std::lock_guard<std::mutex> lock(instances_mutex);
-    if (const auto found = instances.find(bin); found != instances.end())
+    if (const auto found = instances.find(bin); found != instances.end()) {
       replaced = found->second->party;
+      replaced_seek = found->second->seek_party.load();
+    }
     instance->party = joined;
     instances[bin] = instance;
   }
   RunPause::OfTheRun().Leave(replaced);
+  RunSeek::OfTheRun().Leave(replaced_seek);
   // Said as the AMD launcher says them, once the sinks stand.
   for (const std::string& record : records)
     g_print("%s\n", record.c_str());
@@ -376,20 +505,57 @@ bool HasLaunchArchiveSinks(const NvDsSinkBin* sinks) {
   return instances.count(sinks) != 0;
 }
 
-absl::Status RouteLaunchAudio(const NvDsHmAudioConfig& block, const NvDsSinkBin* sinks) {
-  std::shared_ptr<Instance> instance;
-  {
-    std::lock_guard<std::mutex> lock(instances_mutex);
-    const auto found = instances.find(sinks);
-    if (found != instances.end())
-      instance = found->second;
-  }
+namespace {
+std::shared_ptr<Instance> InstanceOf(const NvDsSinkBin* sinks) {
+  std::lock_guard<std::mutex> lock(instances_mutex);
+  const auto found = instances.find(sinks);
+  return found != instances.end() ? found->second : nullptr;
+}
+} // namespace
+
+absl::Status RouteLaunchAudio(
+    const NvDsHmAudioConfig& block,
+    const NvDsSinkBin* sinks,
+    const std::optional<MonitorSound>& monitor) {
+  const std::shared_ptr<Instance> instance = InstanceOf(sinks);
   if (!instance)
     return absl::InvalidArgumentError("The audio was asked for sinks that hold no archive");
   if (!instance->launch.audio.ok())
     return instance->launch.audio.status();
   std::lock_guard<std::mutex> lock(instance->mutex);
-  return AddAudioRoute(block, &instance->route);
+  const absl::Status routed = AddAudioRoute(block, &instance->route);
+  // How the preview plays the sound goes with the route: a block that is refused changes neither.
+  if (routed.ok() && instance->preview_place)
+    instance->monitor = monitor;
+  return routed;
+}
+
+bool HasLaunchPreview(const NvDsSinkBin* sinks) {
+  const std::shared_ptr<Instance> instance = InstanceOf(sinks);
+  return instance && instance->preview_place;
+}
+
+GstElement* LaunchPreviewChannel(const NvDsSinkBin* sinks) {
+  const std::shared_ptr<Instance> instance = InstanceOf(sinks);
+  if (!instance)
+    return nullptr;
+  std::lock_guard<std::mutex> lock(instance->mutex);
+  return instance->preview_channel ? GST_ELEMENT(gst_object_ref(instance->preview_channel.get())) : nullptr;
+}
+
+guint MuteLaunchPreview(const NvDsSinkBin* sinks, bool muted) {
+  const std::shared_ptr<Instance> instance = InstanceOf(sinks);
+  if (!instance)
+    return 0;
+  std::shared_ptr<GstElement> channel;
+  {
+    // The preview plays sound where the instance has a route: an instance without one has no branch to mute.
+    std::lock_guard<std::mutex> lock(instance->mutex);
+    if (!instance->route)
+      return 0;
+    channel = instance->preview_channel;
+  }
+  return channel && MutePreviewChannel(channel.get(), muted).ok() ? 1 : 0;
 }
 
 void ForgetLaunchArchiveSinks() {
@@ -399,8 +565,10 @@ void ForgetLaunchArchiveSinks() {
     forgotten.swap(instances);
   }
   for (auto& [sinks, instance] : forgotten) {
-    // The instance leaves the process's pause, and its sinks' element goes with the party's reference.
+    // The instance leaves the process's pause and the run's seek, and its sinks' element goes with the
+    // parties' references.
     RunPause::OfTheRun().Leave(instance->party);
+    RunSeek::OfTheRun().Leave(instance->seek_party.exchange(0));
     // No output took these: a run that ended before its first picture wrote nothing into them. One the
     // launch made goes again, and each is closed where this map goes.
     std::map<guint, Waiting> waiting;

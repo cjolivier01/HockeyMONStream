@@ -440,6 +440,113 @@ void TestRecords() {
     Expect(kept && kept->time == kFirst && asks == 2, "stays known after the last record, and nobody is asked");
   });
   Expect(said.empty(), "runs that did not end say nothing: " + said);
+
+  // A seek (unit 29): the source is replaced and the run goes on. Before the source goes its function is let
+  // go without a word, and what it answered stays. The new source's run of pairs counts from nought, with a
+  // first pair and a start of its own. The last record is of every run of pairs, and of every track.
+  constexpr GstClockTime kSought = 12 * GST_SECOND + 5;
+  int earlier_asks = 0, later_asks = 0;
+  said = Said([&] {
+    run::Begin([&]() -> std::optional<run::FirstPair> {
+      ++earlier_asks;
+      return run::FirstPair{kFirst, {}};
+    });
+    run::Position({7 * GST_SECOND, {1.5, 0.25}, 1});
+    {
+      Graph before;
+      before.Push(0);
+      before.Push(kFrame);
+      Expect(before.Until([] { return run::PicturesOut() == 2; }), "two pictures come out before the seek");
+    }
+    run::TrackObservations(5);
+    run::ForgetSource();
+    const auto kept = run::First();
+    Expect(
+        kept && kept->time == kFirst && earlier_asks == 1,
+        "what a forgotten source answered stays, and the source is not asked again");
+    Expect(run::PicturesOut() == 2 && run::Positioned(), "forgetting a source changes nothing else of the run");
+    run::Sought([&]() -> std::optional<run::FirstPair> {
+      ++later_asks;
+      return run::FirstPair{kSought, {}};
+    });
+    Expect(run::PicturesOut() == 0, "the pairs of a seek's source count from nought");
+    Expect(!run::Positioned(), "where the cameras begin is the new source's to say");
+    run::Position({9 * GST_SECOND, {1.5, 0.25}, 1});
+    Graph after;
+    after.Push(0);
+    Expect(after.End() && run::PicturesOut() == 1, "a picture of the new place and the end come out");
+    const auto first = run::First();
+    Expect(
+        first && first->time == kSought && later_asks == 1 && earlier_asks == 1, "the first pair is the new source's");
+    run::TrackObservations(2);
+    run::SayComplete(true);
+  });
+  Expect(
+      said ==
+          "HSTREAM_AMD_FRAME sequence=0 time-ns=270000000017\n"
+          "HSTREAM_AMD_FRAME sequence=1 time-ns=270040000017\n"
+          "HSTREAM_AMD_FRAME sequence=0 time-ns=12000000005\n"
+          "HSTREAM_AMD_COMPLETE frames=3 track-observations=7\n",
+      "a seek's records: each run of pairs from nought, and one last record of all: " + said);
+
+  // The stream's end and a seek. The application takes a seek for as long as its pipeline plays, and the
+  // source ends its stream by itself, so the end can be at the sink before a seek is. It was the end of the
+  // run of pairs the seek leaves: a run that sought behind it and has not ended again says no last record.
+  said = Said([&] {
+    run::Begin({});
+    {
+      Graph before;
+      before.Push(0);
+      Expect(before.End() && run::PicturesOut() == 1, "a picture and the end come out before the seek");
+    }
+    run::ForgetSource();
+    run::Sought({});
+    Graph after;
+    after.Push(kFrame);
+    Expect(after.Until([] { return run::PicturesOut() == 1; }), "a picture of the new place comes out");
+    run::SayComplete(true);
+  });
+  Expect(
+      said ==
+          "HSTREAM_AMD_FRAME sequence=0 time-ns=0\n"
+          "HSTREAM_AMD_FRAME sequence=0 time-ns=40000000\n",
+      "an end before a seek is not the end of the run of pairs behind it: no last record: " + said);
+
+  // A source that was forgotten before it knew its first pair is not asked for it, and the run after a
+  // run that sought counts its own pictures alone.
+  int forgotten_asks = 0;
+  said = Said([&] {
+    run::Begin([&]() -> std::optional<run::FirstPair> {
+      ++forgotten_asks;
+      return std::nullopt;
+    });
+    Expect(!run::First() && forgotten_asks == 1, "a first pair that is not known yet is asked for");
+    Expect(run::NamesASource(), "a run that began with a source names it");
+    run::ForgetSource();
+    Expect(!run::NamesASource(), "a forgotten source is named no longer");
+    Expect(!run::First() && forgotten_asks == 1, "a forgotten source is not asked");
+    run::Sought({});
+    Expect(!run::NamesASource(), "a seek's source that gives no function is not named");
+    run::Sought([]() -> std::optional<run::FirstPair> { return std::nullopt; });
+    Expect(run::NamesASource(), "a seek's source that gives one is");
+    run::SayComplete(true);
+    Expect(!run::NamesASource(), "and is named no longer once the last record was asked for");
+    run::Sought({});
+    Graph sought;
+    sought.Push(kFrame);
+    Expect(sought.Until([] { return run::PicturesOut() == 1; }), "a picture of a seek's source that names no pair");
+    run::Begin({});
+    Graph next;
+    next.Push(0);
+    Expect(next.End() && run::PicturesOut() == 1, "a picture and the end of the run after it");
+    run::SayComplete(true);
+  });
+  Expect(
+      said ==
+          "HSTREAM_AMD_FRAME sequence=0 time-ns=40000000\n"
+          "HSTREAM_AMD_FRAME sequence=0 time-ns=0\n"
+          "HSTREAM_AMD_COMPLETE frames=1 track-observations=0\n",
+      "a new run counts none of the pictures of a run before it that sought: " + said);
 }
 } // namespace
 

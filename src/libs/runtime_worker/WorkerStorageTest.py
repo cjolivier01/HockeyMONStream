@@ -351,19 +351,17 @@ class WorkerStorageTest(WorkerTest):
         self.assertEqual(self.process.wait(timeout=100), 1)
         self.assertIn("storage allowance", self.ended()["error"])
 
-    def test_every_pass_asks_for_what_writes_a_file_out(self):
-        # A pass asks for everything a stat holds about a file, its times
-        # among them. On NFS the client first writes out what a task has
-        # written to the file, so that one answer is as late as that takes;
-        # it is also what puts those bytes on the file server once a pass,
-        # and a reader on another computer that follows a file its writer
-        # never synchronizes sees it only then (a managed run's pipeline log
-        # was one, until the finalizer synchronized it itself).
-        # Asked for the type and the size alone the pass did not wait, and
-        # such a file reached the other computer half a minute late. One
+    def test_no_pass_asks_for_what_writes_a_file_out(self):
+        # A pass asks for a file's type and size, which are all it uses, and
+        # not for its times. Asked for those, an NFS client first writes out
+        # what a task has written to the file and waits for all of it: about
+        # a 10 GiB file that a job wrote from its file cache, faster than
+        # the file server took it, one such answer took over three minutes,
+        # to the end of the write, and the worker looks for no command while
+        # it waits. Asked for the type and the size alone during such a
+        # write, a file of that size answered in 69 ms at the longest. One
         # computer's page cache hides the write-out, so this checks the
-        # question; that another NFS client then reads the bytes takes two
-        # computers.
+        # question a pass asks; the wait itself takes a file server.
         asked = Path(self.temporary.name + ".asked")
         self.addCleanup(lambda: asked.unlink(missing_ok=True))
         (self.workspace / "written").write_bytes(b"x" * 4096)
@@ -391,9 +389,8 @@ class WorkerStorageTest(WorkerTest):
         # file's times ("NAME"). A pass reads the name once, and the next pass
         # begins a second after it ended. The fourth reading is waited for,
         # however long a busy computer or a slow file system takes over it,
-        # and each of the three passes before it must have asked: nothing is
-        # counted after a fixed time, and a pass that reads the name without
-        # asking fails here as soon as the next one has begun.
+        # and none of the three passes before it may have asked: nothing is
+        # counted after a fixed time.
         deadline = time.monotonic() + 30
         while noted().count("read:written") < 4 and time.monotonic() < deadline:
             time.sleep(0.05)
@@ -401,18 +398,19 @@ class WorkerStorageTest(WorkerTest):
         readings = [index for index, line in enumerate(lines) if line == "read:written"]
         self.assertGreaterEqual(len(readings), 4, "The passes do not go on reading the workspace")
         for number, (reading, following) in enumerate(zip(readings, readings[1:4]), 1):
-            self.assertTrue(
-                "written" in lines[reading:following],
-                f"Pass {number} does not ask for a file's times",
+            self.assertNotIn(
+                "written",
+                lines[reading:following],
+                f"Pass {number} asks for a file's times",
             )
         self.assertTrue(self.call("retire-task", task=task)["result"]["stopped"])
         self.finish()
 
     def test_only_a_question_that_writes_out_is_noted(self):
-        # The shim's own record: a statx that asks for the times but tells the
-        # client not to synchronize is answered from what the client holds
-        # and writes nothing out, so it is not the question the test above
-        # looks for; the same statx without that flag is.
+        # The shim's own record: a statx for the size alone, and one that
+        # asks for the times but tells the client not to synchronize, write
+        # nothing out, so neither is the question the test above looks for;
+        # a statx for the times without that flag is.
         asked = Path(self.temporary.name + ".asked")
         self.addCleanup(lambda: asked.unlink(missing_ok=True))
         (self.workspace / "written").write_bytes(b"x" * 4096)
