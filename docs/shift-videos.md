@@ -580,11 +580,20 @@ clips, because that is what such lists have been.
 
 #### What is refused, and what is not checked
 
-A file that breaks a rule is refused by the place of the fault, and the text
-at that place is never repeated, since it can be a name: `line 4: the number
-is not a player's number: one or two digits, or u1 to u9`, or for a detector's
-document `players[3].shifts[0].end is at or before its start`. Nothing is
-written then.
+A file that breaks a rule is refused by the place of the fault: `line 4: the
+number is not a player's number: one or two digits, or u1 to u9`, or for a
+detector's document `players[3].shifts[0].end is at or before its start`.
+Nothing is written then.
+
+A text the import cannot read is never repeated, since it can be a name. What
+a refusal does say of the file's own text is what the import has read as a
+word it knows: the name of a column that a table's header gives twice (`line 1
+names the column side twice`); the side and the number of a row that is one
+shift more than its player may have (`line 258 is one shift more than a player
+may have (256): home:17`); the `clock` of a detector's document where it is
+one of the two and not the command line's; and a team's name in the place of
+the team's report and of its members (`teams.A.never_read[1]`), which is a
+name `--teams` gave a side, or `home` or `away`.
 
 Refused by name: a shift that ends at or before its start; a time past
 24 hours of game time; a file without any shift; a table without one of its
@@ -731,11 +740,11 @@ first shift list is such a change, as a saved `highlights.json` is today: the
 service asks for the game to be registered again before it stages it, and the
 new registration pins the shift documents, offers them to the owning account
 for download and copies them into the workspace of each operation that copies
-the game's state. That is why a list holds numbers and no names: the tool
-cannot know whether a game is or will be registered. Of what an import leaves
-in a game, the list is the one file the service takes for new: it passes over
-the inventory and its lock, a file named `.lock` and the game's admission lock
-already.
+the game's state. That is why a list names a player by a side and a number and
+has no member for a person's name: the tool cannot know whether a game is or
+will be registered. Of what an import leaves in a game, the list is the one
+file the service takes for new: it passes over the inventory and its lock, a
+file named `.lock` and the game's admission lock already.
 
 ### Stopping them and what they return
 

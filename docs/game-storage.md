@@ -394,7 +394,7 @@ A document is one JSON object that a command replaces whole: written into a
 temporary under `work/`, synchronized, renamed into place, and the directory
 synchronized. So a reader takes no lock and finds the document from before a
 save or the one after it. A document names files by their names in the game
-directory and holds no absolute path. It holds no person's name either
+directory, never by a path. It has no member for a person's name either
 (`docs/shift-videos.md`, "A game registered with the web service").
 
 Every change of a document is made under `.lock`, an exclusive `flock` on a

@@ -253,7 +253,7 @@ void Tables() {
           "INVALID_ARGUMENT: line 2: the side is not home or away",
       "A comma is no separator in a table of tabs");
 
-  // What a table refuses: by the line, and never by what stands there.
+  // What a table refuses, each row by its line. A cell that cannot be read is not repeated.
   const std::string header = "side,number,start,end,confidence,inferred,reads\n";
   const std::vector<std::pair<std::string, std::string>> refused = {
       {"home,17,10,20\nHome,17,30,40\n", "line 3: the side is not home or away"},
@@ -654,7 +654,7 @@ void Documents() {
           !direct->source.archive && !direct->clock.origin_ns,
       "A document of game times is imported as it stands: " + (direct.ok() ? Shifts(*direct) : Said(direct.status())));
 
-  // What a document refuses: by the member, and never by what stands there.
+  // What a document refuses, each by its member. A text that cannot be read is not repeated.
   const std::string time = " is not a time in seconds, to the millisecond";
   const std::string number = " is not a player's number: one or two digits, or u1 to u9";
   const std::vector<std::vector<std::string>> refused = {
