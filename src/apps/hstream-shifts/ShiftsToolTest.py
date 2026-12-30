@@ -4695,6 +4695,18 @@ def list_corners(games, maker):
     result = games.run(*asked)
     assert result.returncode != DONE and result.stdout == "", result
 
+    # Of the archives of the list's run the times are positions in the first kind the baseline names, as a video
+    # is cut from it: this list was imported from the mobile copy, and the run's 4K archive stands beside it.
+    game = games.new()
+    for name in (ARCHIVE, mobile):
+        subprocess.run([str(maker), "h264", str(game / name), "1800", "index-first"], check=True, timeout=60)
+    assert games.run("import", game, "--name", "clips", times, "--format", "times", "--player", "home:17", "--clock",
+                     "archive", "--archive", mobile, "--archive-start", "5:00").returncode == DONE
+    result = games.run("list", game, "--format", "times", "--player", "home:17")
+    assert (result.returncode, result.stdout) == (DONE, "00:00:10 00:00:30\n00:00:40 00:00:45\n"), result
+    assert result.stderr == ("hstream-shifts list: the clips of home:17 in the list imported-clips as positions in "
+                             f"{ARCHIVE}, which begins at 00:05:00.000 of the game (person)\n"), result.stderr
+
     # A video of more than an hour: a chapter past the hour is H:MM:SS, and the first chapter stands at the
     # video's start wherever its clip begins. The video's sidecar is the index, so a sidecar says it.
     game = video_game(games, maker)
