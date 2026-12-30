@@ -28,6 +28,7 @@
 #include "hstream/src/libs/stitching/GameConfig.h"
 #include "hstream/src/libs/stitching/TransactionState.h"
 #include "src/apps/hstream-cli/amd_sides/ArchiveBitrate.h"
+#include "src/apps/hstream-cli/amd_sides/LauncherStitcher.h"
 #include "src/apps/hstream-cli/amd_sides/ProgramSize.h"
 #include "src/apps/hstream-cli/amd_sides/RecordingLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/RinkFramingLaunch.h"
@@ -134,6 +135,9 @@ absl::StatusOr<ProgramLaunch> ResolveProgramLaunch(const hm::program::AmdPipelin
     if (!configuration.ok())
       return configuration.status();
     launch.configuration = std::move(*configuration);
+    // What the AMD launcher gives its stitcher by these layers is kept for model preparation, whose
+    // document has no layers (LauncherStitcher.h, unit 25b): a launch that goes on is the last one resolved.
+    KeepLauncherStitcher(ReadLauncherStitcher(launch.configuration));
     return launch;
   } catch (const std::exception& error) {
     return absl::InvalidArgumentError(std::string("Program startup configuration: ") + error.what());

@@ -1644,19 +1644,54 @@ records, is listed in [the plan's
 section](gpu-backend-one-application-plan.md#unit-24-sources): the other
 lines each program prints (the application prints its playback record only
 as a desktop's child, one every five seconds), the stitcher's output depth,
-the stitcher's pool and workspace, which the application takes from the
-memory profile the configurator resolves for the card
-(`runtime.gpu_memory_profile`: one output buffer and the compact workspace
-on a card of at most 8 GiB, two buffers and no compact workspace on a larger
-one) where the launcher's stitched playback has two buffers on every card
-and the compact workspace by `runtime.amd.compact_stitch_workspace`, a key
-nothing on the application's path reads, the rink model the application's
+the stitcher's workspace on a card that reports more than 8 GiB, where the
+application has none and the launcher has the compact one (below), the rink
+model the application's
 asset stage fetches into a home that lacks it, the settings file the
 application writes again with the same document at every playback, and a
 termination, which the application does not take: it dies by SIGTERM with
 its claim left on the game, where the launcher releases it. A window, sound
 and every other sink are still refused by name, and a stage that runs a
 model is part of [Program](#the-one-applications-program) alone.
+
+The stitcher's output buffers are the launcher's, and its workspace is a
+launch's own choice. The application's configurator resolves
+`runtime.gpu_memory_profile` for the card, as on NVIDIA: one output buffer
+and the compact workspace on a card of at most 8 GiB, the structural file's
+two buffers and no compact workspace on a larger one. A launch that chooses
+the low profile (`runtime.gpu_memory_profile=low`, the desktop's Low-memory
+choice) gets the one buffer and the compact workspace on any card. The
+launcher has two
+buffers on every card and the compact workspace by
+`runtime.amd.compact_stitch_workspace`, which the baseline has on. Model
+preparation writes the launcher's count into the stitcher's section in place
+of the profile's (`amd_sides/LauncherStitcher.h`): the count the launcher
+reads from the launch's layers. A chosen low profile loses its one output
+buffer for the launcher's two as the automatic one does. The step says what
+it wrote in a plain line on stderr, with no record's prefix, once a model
+preparation: `The AMD
+application gives its stitcher 2 output buffers, as the AMD launcher does
+(pipeline.hmstitcher.num-output-buffers), in place of the configurator's 1
+(GPU memory profile: low)`. A launch that names nothing therefore prints the
+line under the low profile and none under the standard one. The workspace
+stays the profile's unless a layer
+above the baseline chooses it: by the stitcher's own
+`private-properties.compact-workspace`, or else by the launcher's key. The
+baseline's value of that key decides nothing for the application: on the
+Radeon 780M, which reports more than 8 GiB, Program read above the
+launcher's default runner without the compact workspace and under it with
+it. The cropper's pool and the sources' and the detector's settings stay the
+profile's.
+
+One answer that differs from the launcher's is read from the code and shown
+by no launch: a layer that writes `pipeline.hmstitcher.num-output-buffers`
+as something that is no count. The launcher's shared graph ends such a launch
+where it sets its stitcher's properties. In the one application the
+start-up's reading of the launcher's answer fails, keeps nothing and says
+nothing, so the step writes no count, and no workspace either where the same
+launch chose one by the launcher's key; the application's own parser of the
+section then says `Error setting value for key 'num_output_buffers'` and
+sets no count.
 
 `amd_stitched_playback_one_test` plays the launch on a Radeon with both
 programs and holds the application to the launcher, and holds what a stale
@@ -1687,7 +1722,17 @@ object tracker, each the launcher's own element (`hminfer`, `hmfieldmask`,
 `hmtracker`) in a bin the application asks its backend for, under the names
 NVIDIA's bins have; the play tracker's bin and the cropper's are the
 application's. Model preparation compiles the detector before the graph is
-built, through the launch's model cache, and keeps it for its bin.
+built, through the launch's model cache, and keeps it for its bin. It loads
+GStreamer's VA plugin first, as the launcher has by then: the cache's key
+takes in which SDK libraries are loaded when the cache is asked, and Mesa's
+LLVM comes with that plugin. So the two programs name one compiled detector
+by one key: whichever is launched first on a host compiles it, and the other
+loads the entry. The detector stays kept while its bin has it: a pipeline
+that the application makes again on the same context gets the same element
+once the first is gone. The cache is asked once in a pass that prepares a
+detector, which is once a launch today: every launch the one application
+plays has one such pass. The stitcher's
+output buffers are the launcher's, as in the stitched playback above.
 
 The start-up lets such a launch on only where the AMD launcher would play it
 without calibrating first, and decides that before the game is claimed, from a
@@ -1715,13 +1760,9 @@ What differs from the launcher's Program into `FAKE`, and is kept:
   one where a layer above it gives one, and one of the two alone takes the
   other from the configured shape. A line on which the launcher's layers
   and the resolved settings give two boxes is refused.
-- The stitcher's pool and workspace are the memory profile's, as in the
-  stitched playback above. On a card of at most 8 GiB that is one output
-  buffer where the launcher has two, and Program is slower for it: twenty
-  seconds of the reference game on the RX 9060 XT play at 33.6 frames a
-  second as the application launches, at 37.6 with
-  `--options=pipeline.hmstitcher.num-output-buffers=2`, and at 34.9 to 36.6
-  by the launcher.
+- The stitcher's workspace is the memory profile's unless a launch chooses
+  it, as in the stitched playback above: none on a card that reports more
+  than 8 GiB, where the launcher has the compact one.
 - Every stage's section has to name the launch's device,
   `runtime.amd.gpu_id`. The launcher reads that key alone.
 - MIOpen has to be able to write the directory it keeps its compiled kernels
@@ -1739,13 +1780,6 @@ What differs from the launcher's Program into `FAKE`, and is kept:
   An interval that only the inference file names is refused at model
   preparation; the bundled structural file's section names an interval, so
   no launch has one.
-- The one application's detector has an entry of its own in the model cache,
-  so its first launch on a host compiles once (102 s on the RX 9060 XT, 44 s
-  on the 780M) and a later one loads its entry (about six seconds and three).
-  The key takes in which SDK libraries are loaded when the cache is asked, and
-  Mesa's LLVM is loaded by then in the launcher, whose cameras' VA elements
-  exist before its detector, and not in the one application, which compiles
-  before its sources exist.
 - The application's configurator writes the play tracker's generated
   configuration into the game, as on NVIDIA
   (`_hockeymon/hstream-runtime/play_tracker_config-<digest>.yaml`). The
@@ -1756,14 +1790,15 @@ to the bit, and another compile of the same model does not: the launcher's
 own two compiles of the reference detector gave 205,840 and 205,824
 detections of the reference minute on the RX 9060 XT, 56,298 of them not equal
 to the bit, and other camera rectangles. So the two programs are compared
-under one compiled entry, the launcher's copied to the application's key, and
+under one compiled entry, which both name by one key, and
 under it the one application's recording of the reference minute is the
 launcher's to the bit on both Radeons: every sample, camera rectangle,
 detection and track.
 
 `amd_program_fake_one_test` plays the launch on a Radeon with both programs,
 bounded, stopped by `q` and by an interrupt, and holds the application's
-recording to the launcher's that way, with what each launch leaves in the
+recording to the launcher's that way, and the application to a hit on the
+launcher's key, with what each launch leaves in the
 game; it also holds a launch that model preparation refuses and a stale
 game's. It and `amd_program_fake_lifecycle_test`, the launcher's own cases,
 need a saved game as the lifecycle tests do, a directory MIOpen can write, and

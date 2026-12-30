@@ -1201,18 +1201,21 @@ def model_keys(run):
     return [match.group(2) for match in found if match]
 
 
-def one_detector(case, launchers_run, line):
-    """Gives the one application the compiled detector the launcher's launch made, in the cache both are
-    launched with (the harness's one_compiled_detector says why): `line` is a line of the application's, which
-    is launched on a copy of the game until it has said its key. A stand-in compiles nothing."""
-    context = case.context
-    if not context.compiles:
-        return None
-    keys = model_keys(launchers_run)
-    assert keys, (case.name, "the launcher said no key of its compiled detector", text_of(launchers_run)[-2000:])
-    return lifecycle().one_compiled_detector(
-        context.cache, keys[0], line, case.environment(True), context.game,
-        context.directory / ("%s-%s-key-%s" % (case.name, context.role, uuid.uuid4().hex[:8])))
+def one_detector(case, launchers_keys, said, what=""):
+    """Holds a launch of the one application to the compiled detector the launcher's launch made or found, in
+    the cache both are launched with (the harness's one_compiled_detector says why): `launchers_keys` are the
+    keys the launcher's launch asked its cache for, and `said` the lines the application's launch printed,
+    which have the cache's line once, a hit by the launcher's key. A stand-in compiles nothing."""
+    if not case.context.compiles:
+        return
+    assert launchers_keys, (case.name + what, "the launcher said no key of its compiled detector")
+    lifecycle().one_compiled_detector(
+        case.name + what, launchers_keys, {"log": [(None, line) for line in said], "text": "\n".join(said)})
+
+
+def said_by(run):
+    """The lines a launch printed."""
+    return [line for _, line in run.log]
 
 
 def refused_launch(case, args, words, what, application=None, made=(), env=None, lead=LAUNCHER_REFUSES):
@@ -1394,12 +1397,11 @@ def rink_map_case(context, name):
     if held_to_launcher:
         # The launcher first: its compiled detector is the one both are compared under.
         their_mapped, theirs, _ = mapped_run(context.launcher, False, "launcher-on")
-        aside = context.directory / ("%s-%s-key-archives" % (name, context.role))
-        aside.mkdir()
-        one_detector(case, theirs, case.line(context.cli, sinks_of(kinds), "-t=" + spelled(limit),
-                                              *archive_words(aside, kinds)))
-    plain, _, _ = run(context.cli, context.application, "off", False)
+    plain, off, _ = run(context.cli, context.application, "off", False)
     mapped, on, _ = mapped_run(context.cli, context.application, "on")
+    if held_to_launcher:
+        for ours, tag in ((off, " (off)"), (on, " (on)")):
+            one_detector(case, model_keys(theirs), said_by(ours), tag)
     for kind in kinds:
         measured = context.map_measures(mapped / ARCHIVE_FILES[kind], plain / ARCHIVE_FILES[kind], dimensions)
         map_held(name, kind, measured, drawn=not unavailable)
@@ -1473,21 +1475,15 @@ def rink_map_managed_case(context, name):
         kept += list(their_artifacts.values())
         keys = [match.group(2)
                 for match in (lifecycle().MODEL_CACHE_LINE.match(line) for line in printed.lines()) if match]
-        if context.compiles:
-            assert keys, (name, "the launcher said no key of its compiled detector")
-            # The launch that says the application's key names its archive's file, as every launch here does.
-            aside = context.directory / ("%s-%s-key-archives" % (name, context.role))
-            aside.mkdir()
-            lifecycle().one_compiled_detector(
-                context.cache, keys[0],
-                case.line(context.cli, MANAGED_SINK, "-t=" + spelled(limit), *archive_words(aside, [MANAGED_KIND])),
-                case.environment(True), context.game, context.directory / ("%s-%s-key" % (name, context.role)))
-    plain, _, left, _, _ = managed(context.cli, context.application, False)
+    plain, _, left, _, printed_off = managed(context.cli, context.application, False)
     leaves += left
     kept += list(plain.values())
-    artifacts, run, left, _, _ = managed(context.cli, context.application, True)
+    artifacts, run, left, _, printed_on = managed(context.cli, context.application, True)
     leaves += left
     kept += list(artifacts.values())
+    if held_to_launcher:
+        for ours, tag in ((printed_off, " (off)"), (printed_on, " (on)")):
+            one_detector(case, keys, ours.lines(), tag)
     measured = context.map_measures(artifacts[MANAGED_KIND], plain[MANAGED_KIND], dimensions)
     map_held(name, MANAGED_KIND, measured)
     told = dict(case=name, role=context.role, exit=run.code, map=measured,
@@ -1669,8 +1665,9 @@ def rink_framing_case(context, name):
     their = None
     if held_to_launcher:
         their = play(context.launcher, False, "launcher")
-        one_detector(case, their[2], line(context.cli, "key")[2])
     directory, database, run, _, frames, paired, apart = play(context.cli, context.application, "framed")
+    if held_to_launcher:
+        one_detector(case, model_keys(their[2]), said_by(run))
     told.update(exit=run.code, frames=frames, framed=paired, apart=apart)
     if held_to_launcher:
         differ = framed_recordings_differ(database, their[1])
@@ -1753,8 +1750,9 @@ def detector_interval_case(context, name):
     their = None
     if held_to_launcher:
         their = play(context.launcher, False, "launcher")
-        one_detector(case, their[2], line(context.cli, "key")[2])
     directory, database, run, frames, read, passed_by, tracks = play(context.cli, context.application, "interval")
+    if held_to_launcher:
+        one_detector(case, model_keys(their[2]), said_by(run))
     told = dict(case=name, role=context.role, exit=run.code, frames=frames, read=read, passed=passed_by, tracks=tracks)
     if held_to_launcher:
         differ = lifecycle().recordings_differ(database, their[1])
@@ -1827,12 +1825,6 @@ def bitrate_key_case(context, name):
         their_high = play(context.launcher, False, "launcher-high", high)
         assert their_high[3] == [high, high], (name, "the launcher's archives at four times the key", their_high[3])
         at_two_keys(their, their_high, "the launcher")
-        # The launch that says the application's key names its archives' files too, as every launch here does:
-        # a line that names none writes below the account's own output directory.
-        aside = context.directory / ("%s-%s-key-archives" % (name, context.role))
-        aside.mkdir()
-        one_detector(case, their[1], case.line(context.cli, sinks_of(kinds), "-t=" + spelled(limit),
-                                               *archive_words(aside, kinds, bitrates=False)))
     first = play(context.cli, context.application, "low", low)
     assert first[3] == [low, low], (name, "both archives are opened at the key's number", first[3], low)
     second = play(context.cli, context.application, "high", high)
@@ -1843,6 +1835,9 @@ def bitrate_key_case(context, name):
                  "--options=pipeline.%s.bitrate=%d" % (ARCHIVE_SECTIONS["program-4k"], copys * 1000))
     assert third[3] == sorted([low, copys]), (name, "the copy at its own bitrate and the Program archive at the key",
                                               third[3])
+    if held_to_launcher:
+        for ours, tag in ((first, " (low)"), (second, " (high)"), (third, " (the copy's own)")):
+            one_detector(case, model_keys(their[1]), said_by(ours[1]), tag)
     told = dict(case=name, role=context.role, exit=first[1].code, low=first[4], high=second[4], said=[low, high])
     if held_to_launcher:
         for mine, theirs, key in ((first, their, low), (second, their_high, high)):
