@@ -412,9 +412,8 @@ hand.
   (`amd_sides/ProgramSize.*`). The size [unit
   25](#unit-25-detector-mask-tracker) wrote, the configurator's fitted
   inside that box, was the launcher's only where the canvas's even height
-  is a multiple of 18, as the reference game's is, and 3838 by 2160 on most
-  other canvases, where the launcher renders 3840 by 2160. It is no cut and
-  has no seam.
+  is a multiple of 18, and 3838 by 2160 on most other canvases, where the
+  launcher renders 3840 by 2160. It is no cut and has no seam.
 
 - **Unit 26** ([sinks and audio](#unit-26-sinks-and-audio)) is built. On AMD
   `hstream-cli-one` writes Program of a saved game into its four archives,
@@ -20144,7 +20143,9 @@ under an option that names the configured size are two boxes, and so is a
 number of `video_out` that the launcher passes over for its layer and the
 step cannot take. What plays is sized as the launcher sizes it on a canvas
 such as the reference game's, and on every canvas since [unit
-25d](#unit-25d-programs-size-on-every-canvas). What the write
+25d](#unit-25d-programs-size-on-every-canvas), on a line that names nothing in
+the cropper's own property maps and no second spelling of the typed size.
+What the write
 leaves as the configurator made it from the larger size is the fit of an
 H.264 archive under `video_out.prefer_h264` and the render sink's box.
 [Unit 26](#unit-26-sinks-and-audio) writes an archive in the codec so
@@ -22600,8 +22601,9 @@ narrow, the fit keeps the box's height, and the width comes out two short:
 3838 by 2160. Of the 1,920 even canvas heights from 2160 to 5998, 195 give
 3840 by 2160, each a multiple of 18; 1,724 give 3838 by 2160 and one, 4280,
 gives 3838 by 2158. The reference game's canvas is 3258 high, 18 times 181,
-and every row, gate and kept run of units 25, 25b and 26 was of that one
-game.
+and every gate and kept run of units 25, 25b and 26 was of that one game;
+of the sizes the step's rows held, the only one a configurator writes was
+that game's.
 
 A review of the merged units read the arithmetic and played a second
 recording, whose canvas is 15256 by 5139, on the Radeon RX 9060 XT: the
@@ -22645,9 +22647,12 @@ the second recording, each archive's size as the program says it
   size itself.
 - *The archives* (`program/ProgramArchiveConfig.cpp`): the Program archive
   is Program; the 4K copy is Program inside 3840 by 2160 and the mobile copy
-  Program inside its ceiling, neither enlarged. Both programs have one
-  formula for the copies once Program's size is given, so the copies differ
-  exactly where Program's size does.
+  Program inside its ceiling, neither enlarged. Once Program's size is
+  given, both programs make the copies by one arithmetic wherever the
+  device's encoder takes the copy, as on both Radeons in every run kept
+  (the application also fits each archive inside what the encoder takes,
+  which the launcher's resolver does not), so the copies differ exactly
+  where Program's size does.
 
 | Case | The launcher, both runners where both were played |
 | --- | --- |
@@ -22663,7 +22668,9 @@ where the box has another shape than what is mapped onto it: under
 2.1 into 16 by 9, and in a box of 3840 by 1000 the camera's 16 by 9
 rectangle is stretched sideways by 2.2. NVIDIA sizes Program by the canvas
 there: 7680 by 2026 for this game under `no-crop`. That is the launcher's
-own, on both of its runners, and this unit does not change the launcher.
+own, on both of its runners (a launch of each under `no-crop`; in such a
+box a launch of the default runner and the shared graph's source), and this
+unit does not change the launcher.
 
 **What is built.** One rule, with no canvas in it: where the cropper is on,
 the step writes the launcher's box as the cropper's size, whatever the
@@ -22681,7 +22688,7 @@ configurator wrote.
   `runtime-output-max-height`); a cropper without a size sizes itself from
   its first picture inside that ceiling, by the configurator's arithmetic,
   and so comes to 3838 by 2160 on the same canvases. With a size it never
-  does. A ceiling that is there is written as the box too, so that no number
+  does. A ceiling that is there is written as the box too, so that no size
   of the section stays the configurator's; one that is not there is not
   made. No launch of the one application reaches that case today, because
   the start-up refuses a game it would calibrate first;
@@ -22695,19 +22702,24 @@ configurator wrote.
   other, or one that is no positive number of at most nine digits), and a
   box that does not read.
 
-So on every line the cropper is configured as the launcher's shared graph
-configures its own: the box as its size, and `no-crop` as the launch says
-it. The picture is then the launcher's, also where the launcher's is
-distorted.
+So on a line that names nothing in the cropper's own property maps
+(`pipeline.hmplaycropper.properties`, `private-properties`) and no second
+spelling of the typed size, the cropper is configured as the launcher's
+shared graph configures its own: the box as its size, and `no-crop` as the
+launch says it. The picture is then the shared graph's, also where that is
+distorted. What a line that names those maps gets is under "What no check
+holds".
 
 *The start-up's check* is as it was, to the line: no line of
 `amd_sides/ProgramLaunch.cpp` or `Startup.cpp` changes. It asks the
 launcher's own resolver for the size by the launch's layers, asks
 `LauncherProgramBox` for the box of the resolved document, and refuses the
 line before the game is claimed where the two differ. Since the step now
-writes that box as the size, the check holds what its words say: a line it
-opens is sized as the launcher sizes it, by construction, and a line whose
-layers and resolved document give two sizes is refused by name.
+writes that box as the size, the check holds what its words say of the
+typed size: on a line it opens that names nothing in the cropper's own
+maps and no second spelling of the typed size, Program is sized as the
+launcher sizes it, by construction, and a line whose layers and resolved
+document give two sizes is refused by name.
 
 *What the write leaves* as the configurator made it from its own size, as
 before: the fit of an H.264 archive under `video_out.prefer_h264`, and the
@@ -22717,8 +22729,8 @@ render sink's box.
 
 | What | Its test |
 | --- | --- |
-| The size the step writes over the configurator's own sizes: 5792 by 3258 and 1920 by 1080 (canvas heights that are multiples of 18), 7466 by 4200, 7678 by 4320 and 5788 by 3256 (heights that are not), sizes under the box (3836 by 2158, 3554 by 2000), the configurator's two `no-crop` sizes, a size wider than 16 by 9, a tall one and three degenerate ones: each becomes 3840 by 2160. Eight boxes other than the shipped one, by `runtime.amd.output` and by `video_out`'s two numbers, one alone among them: each is written as it is. A ceiling with a size and without one; a section with no size; what is written and what is left (the other keys, the stitcher's section, the `no-crop` switch, a pipeline or a section that is no map); and every refusal, with the section as it was | `amd_program_size_test`: 128 checks |
-| Through `PrepareModels` on a context the configurator made: the cropper's 7466 by 4200 becomes `runtime.amd.output`; a ceiling and no size become the box twice; a cropper that is off keeps its size; the size is written before the detector is read | `amd_resolved_document_test`: 308 checks |
+| The size the step writes over the configurator's own sizes: 5792 by 3258 and 1920 by 1080 (canvas heights that are multiples of 18), 7466 by 4200, 7678 by 4320 and 5788 by 3256 (heights that are not), sizes under the box (3836 by 2158, 3554 by 2000), the configurator's two `no-crop` sizes with the switch on, a size wider than 16 by 9, a tall one, three degenerate ones and one of nine digits: each becomes 3840 by 2160. Eight boxes other than the shipped one, by `runtime.amd.output` and by `video_out`'s two numbers, one alone among them: each is written as it is. A ceiling with a size and without one; a section with no size; what is written and what is left (the other keys, the stitcher's section, the `no-crop` switch, a pipeline or a section that is no map); and every refusal, with the section as it was | `amd_program_size_test`: 130 checks |
+| Through `PrepareModels` on a context the configurator made: the cropper's 7466 by 4200 becomes `runtime.amd.output`; no ceiling is made beside it; a ceiling and no size become the box twice; a cropper that is off keeps its size; the size is written before the detector is read | `amd_resolved_document_test`: 309 checks |
 | The step on the resolved document of each launch the start-up opens for a size (the shipped box, and every line of the launch test's sized lines that plays, `video_out` at 1280 by 1024 among them): the size written is the size the launcher's own resolver gives for that launch's layers | `amd_program_launch_test`: 915 checks |
 | On a Radeon, model preparation with a compiled detector: the fixture's cropper holds 7466 by 4200, and the prepared document holds the box | `amd_model_preparation_graph_test` (manual): 136 checks |
 
@@ -22765,8 +22777,11 @@ commits: `960fe7c1d`, the step with its rows and the two scripts'
 sentences, and `e416730e4`, the rows for the four single edits ("the code
 head" below). A third, `a60477e69`, adds rows of the step's own test for
 five single edits and corrects the two comment lines over that test in the
-package's build file. It changes no source of a program, and each measure
-below says whether it was made at it or is carried to it. Hosts: `ripper`
+package's build file. A fourth, `bb14e6c0c`, sets the cropper's switch in
+the rows of the `no-crop` sizes and adds rows of nine digits and, through
+`PrepareModels`, of a ceiling that is not made. Neither changes a source of
+a program, and each measure below says whether it was made at one of them
+or is carried to it. Hosts: `ripper`
 (the ROCm pair, and the Radeon RX 9060 XT, every run on it inside a
 container that reaches no other GPU) and `rocky` (ROCm, and the Radeon
 780M). Every launch plays a private copy of its game, with settings, caches,
@@ -22788,7 +22803,7 @@ first, two seconds of Program from second 60 with the FP16 detector:
 | The one application's, at the code head | 3840 by 2160 | 3840 by 2160 |
 | Each program's three archives (Program, the 4K copy, the mobile copy), at the code head | 3840 by 2160, three times | 3840 by 2160, three times |
 | The two programs' recordings of ten seconds, into `FAKE` with the play tracker's database named | 600 samples, 599 `program` and 599 `fast` rectangles, 34,524 detections and 14,428 tracks in each: equal to the bit | 600 samples, 599 and 599 rectangles, 34,695 detections and 14,441 tracks in each: equal to the bit |
-| The two programs' recordings of the minute, likewise | 3,597 samples, 3,596 and 3,596 rectangles, 213,682 detections and 89,005 tracks in each: equal to the bit | 3,597 samples, 3,596 and 3,596 rectangles, 214,538 detections and 89,142 tracks in each of four recordings, two by each program: three of the four are equal to the bit in every table, and the fourth, the one application's first, differs from the other three in one sample's detections and tracks and in no camera rectangle (below) |
+| The two programs' recordings of the minute, likewise | 3,597 samples, 3,596 and 3,596 rectangles, 213,682 detections and 89,005 tracks in each: equal to the bit | 3,597 samples, 3,596 and 3,596 rectangles, 214,538 detections and 89,142 tracks in each of four recordings, two by each program: three of the four are equal to the bit, and the fourth, the one application's first, differs from the other three in one sample's detections and tracks and in no camera rectangle (below) |
 
 Each size is the program's own record and `ffprobe`'s reading of the file.
 A launch into archives plays the launcher's default runner. A launch into
@@ -22804,21 +22819,27 @@ were equal to the bit as well, on this recording and on the reference game,
 because the camera's rectangles do not read the cropper's size. The
 archive's size is what holds it.
 
-*The 780M's minute.* It was recorded twice by each program there, because
-the first two differed. The launcher's two recordings are equal to the bit
-in every table, and so is the one application's second with each of them.
-The application's first differs from each of the other three, its own
-second among them, in sample 1,099 alone: 22 of that sample's 62
-detections, a score by a step or two of half precision or one side of a box
-by about a pixel, and 7 of its 25 tracks. Every camera rectangle of the four
+*The 780M's minute.* It was recorded twice by each program there, and the
+four recordings were compared pair by pair, also in the tables the
+comparison above does not read. The launcher's two are equal to the bit,
+and so is the application's second with each of them, in every table of a
+recording but the two that hold a launch's own words, the clock's column
+left out. The application's first differs from each of the other three,
+its own second among them, in sample 1,099 alone of the tables compared:
+22 of that sample's 62 detections (scores by two to nine steps of half
+precision, box sides by a quarter of a pixel to 3.8 pixels, two pairs of
+neighbours exchanged) and 7 of its 25 tracks. Outside those tables it
+differs in three rows of that sample in `replay_tracks`, the same three
+boxes, and the play tracker's checkpoint of sample 1,201 still carries
+that sample's position of one track; the next checkpoint, of sample
+1,321, and every later one are equal. Every camera rectangle of the four
 is equal. The application's two runs are one binary and one compiled
 detector, found in the model cache by each run; the card held the same
 memory before and after each run, and the kernel logged nothing of the card
-in the four spans. A program that differs from itself in one sample of one
-run is no difference between the two programs. It is the device's: one
-frame's inference with another last bit, once in four runs of a minute on
-the 780M. The ten seconds on that card and the minute on the RX 9060 XT are
-equal in every table.
+in the four spans. It is a run's, not a program's: one program differs from
+itself, and nothing here says whether the device, its runtime or the graph
+both programs share made it. The ten seconds on that card and the minute on
+the RX 9060 XT are equal in every table compared.
 
 *One pair as [unit 26](#unit-26-sinks-and-audio) compares archives*, on the
 Radeon 780M, on the second recording: the launcher asked for its shared
@@ -22833,7 +22854,7 @@ archive and the 4K copy 6,181,112 bytes each, the mobile copy 4,943,846).
 Each launch counts 120 frames and 2,678 track observations. The same
 launcher's archives against the one application's at master differ in every
 kind: the width, 3840 against 3838, and every picture, which measure at
-least 42.83 dB once the wider is scaled to the narrower. So on a canvas
+least 42.83 dB once the narrower is scaled to the wider. So on a canvas
 whose height is no multiple of 18 the one application writes the archives
 the launcher's shared graph writes, where it wrote narrower ones.
 
@@ -22849,16 +22870,23 @@ reference game, the launcher first:
 | `runtime.amd.output` at 7680 by 4320 | 7680 by 4320 | 7680 by 4320 |
 | `video_out.output_width=1280`, `output_height=1024` | 1280 by 1024 | 1280 by 1024 |
 
-A frame of each archive was kept and looked at. Under `no-crop` the two
-programs' frames are one picture, the whole panorama squeezed into 16 by 9.
-In the box of 3840 by 1000 each program's frame is a 16 by 9 rectangle of
-the panorama stretched onto the box, found by matching each frame against
-the `no-crop` frame: about 5700 by 3206 of the panorama for the one
-application and about 4072 by 2290 for the launcher. The two rectangles are
-two cameras, the shared graph's and the launcher's default runner's, as at
-master with the shipped box; the launcher asked for its shared graph counts
-the application's track observations, and its default runner others, at
-master and at the code head alike.
+A frame of each archive was kept, 1280 wide, and matched against the
+`no-crop` frame of the same moment. Under `no-crop` the two programs'
+frames are one picture (correlation 0.9999), the whole panorama squeezed
+into 16 by 9. In the box of 3840 by 1000 each program's frame is a 16 by 9
+rectangle of the panorama stretched onto the box (correlation 0.99, against
+0.53 and 0.58 for the best rectangle of the box's own shape): 5790 by 3257
+from the panorama's top, its whole height, for the one application, and
+4175 by 2348 for the launcher, each found to about ten pixels of the
+panorama. The two rectangles are two cameras: the application's is the
+shared graph's, and the launcher's archive launch played its default
+runner, as at master with the shipped box (the launcher asked for its
+shared graph counts the application's track observations, and its default
+runner others, at master and at the code head alike). So in a box that is
+not 16 by 9 the one application's picture has the launcher's size and is
+not the picture of the launcher's archive launch; that it is the shared
+graph's there is by construction, no launch of the shared graph having
+been made in such a box.
 
 *The reference game.* On both Radeons at the code head, the launcher first:
 each program's Program archive is 3840 by 2160 and each program's three
@@ -22880,8 +22908,8 @@ rule before the application's:
 | --- | --- | --- |
 | `amd_program_fake_lifecycle_test`: the launcher's Program into the sink that discards with the play tracker's database named, so on its shared graph | passed, 3 cases | passed, 3 cases |
 | `amd_program_fake_one_test`: the same launches by the one application, each made by the launcher too, the two recordings held equal to the bit | passed, 5 cases | passed, 5 cases |
-| `amd_preview_lifecycle_test`: the preview's 22 cases by the launcher | 10 cases passed, in three pieces. The piece of the three seek cases and the piece of the nine pauses beside a preview ran into the limits this unit gave them (200 s and 330 s) after 3 and 7 of their cases had ended well; they are not counted and were not played again, the launcher being the same bytes as at master | 22 cases passed, in four pieces |
-| `amd_preview_one_test`: the same cases by the one application | 22 cases passed, in five pieces. The players' drawing piece ran into the limit this unit gave it first (150 s, before a case had ended) and passed once more, alone in a hold of its own, with a limit of 500 s (191.9 s) | 22 cases passed, in four pieces |
+| `amd_preview_lifecycle_test`: the preview's 14 cases by the launcher, one of them the eight pauses beside a preview | 10 cases passed, in three pieces. The piece of the three seek cases and the piece of the pauses beside a preview are not counted there and were not played again, the launcher being the same bytes as at master | the 14 cases passed, in four pieces |
+| `amd_preview_one_test`: the same cases by the one application | the 14 cases passed, in five pieces | the 14 cases passed, in four pieces |
 
 Master's answers. On the 780M the application's two rules ran at master
 `a2439d62c` too, `amd_program_fake_one_test` whole and the first twelve
@@ -22918,8 +22946,8 @@ has 1,179 and leaves out 361 as NVIDIA-only, as at the base, and a CUDA
 build has 1,304 and leaves out 235 as AMD-only and one by a constraint of
 its own.
 
-At the third commit the same root was built once more, the manual rules
-with it, against a snapshot of the code head made the same way: of 10,094
+At the third commit the same root was built again, the manual rules with
+it, against a snapshot of the code head made the same way: of 10,094
 outputs 2 differ, the object of `ProgramSizeTest.cpp` and
 `amd_program_size_test`, and none exists at one side alone. The two AMD
 programs, the capture program, the sides' library, the seven hardware tests
@@ -22936,16 +22964,19 @@ GPU's device files, with a proxy that is not there: 79 of 79 pass at each
 of the three commits, the first by itself and the code head on `rocky`, the
 third on `ripper`. `//scripts:configurator_documents_test` passes at the
 first commit by itself, and its source run by hand in the same container
-passes at the third (18 tests). The two tests that read the application's
+passes at the third (18 tests). The fourth commit changes the sources of
+two of the 79, `amd_program_size_test` and `amd_resolved_document_test`,
+which ran at it the same way on `rocky`: 130 and 309 checks, none failed.
+The two tests that read the application's
 own sources (`application_sources_askers_test`, `application_words_test`)
 are NVIDIA-only rules, which a ROCm set does not run; they were run by hand
 on the code head's tree and pass.
 
 *The ROCm test set.* `//...` under ROCm on `rocky`, at the base and at
-the code head: 555 tests at each, 453 passed and 102 skipped, the ones that
-need a device. No test is at one side alone and none has another status.
-The set was not run whole a third time: the third commit changes one test's
-source, and that test is in the 79 above.
+the code head: 555 tests at each, 453 passed and 102 skipped, NVIDIA's. No
+test is at one side alone and none has another status. The set was not run
+whole again: the third commit changes one test's source and the fourth
+two's, and those tests ran at them, above.
 
 *Single edits.* Every single edit of `amd_sides/ProgramSize.cpp` by the
 shared tool's operators, 183 of them, each built under ROCm and run against
@@ -22964,6 +22995,15 @@ theirs: a size of ten digits, a height of `video_out` that is no number,
 and a pipeline that is no map (three edits). At the third commit the
 thirteen ran again: the five fail `amd_program_size_test`, and the eight
 pass as before.
+
+Eight more edits were made by hand for the rows of the fourth commit and
+run at it the same way, each against the one test its row is in: nine
+digits refused, in two spellings; the configurator's size kept under
+`no-crop`, kept there only in a box that is not 16 by 9, and kept there
+only where it is not 7680 wide; the switch turned off by the step; and a
+ceiling made beside a size, and made always. Each fails the row it is for:
+the first six in `amd_program_size_test`, the last two in
+`amd_resolved_document_test`.
 
 The review's lists of single edits of the neighbouring steps, 118 as the
 code head takes them, ran again there: 110 fail, the four that have a row
@@ -23014,16 +23054,17 @@ configurator's own sizes for canvas heights that are no multiple of 18.
 which is not in the repository. What the launcher renders,
 `table-launches.txt` with `sizes-arithmetic.txt`; the second recording's
 sizes and recordings, `radeon-ripper.txt` with
-`compare-ripper-gate-jr-db10.txt` and `compare-ripper-gate-jr-db60.txt`,
-and `slice-rocky-gate-jr.out` with `compare-rocky-gate-jr-db10.txt`; the
-780M's four minutes, `samples-rocky-minute-four.txt` with
+`compare-ripper-gate-jr-db10.txt` and `compare-ripper-gate-jr-db60.txt`, and
+`slice-rocky-gate-jr.out` with `compare-rocky-gate-jr-db10.txt`; the 780M's
+four minutes, `minute-every-table-rocky.txt` for every table and the odd
+sample's numbers, with `samples-rocky-minute-four.txt`,
 `chain-minute2-rocky.txt` and the five `compare-rocky-minute2-` logs; the
 pair on the second recording, `pair-first-rocky.txt` with
-`pairs-rocky-jr-shared.txt` and `pairs-rocky-jr-shared-base.txt`; the
-other cases, `slice-rocky-gate-cd.out` with `frames-rocky-gate-cd.out`;
-the reference game's sizes, `slice-rocky-gate-ref.out` and
-`radeon-ripper.txt`; the one application at master against itself at the
-code head, `pairs-rocky-ref-application.txt`,
+`pairs-rocky-jr-shared.txt` and `pairs-rocky-jr-shared-base.txt`; the other
+cases, `slice-rocky-gate-cd.out` with `frames-rocky-gate-cd.out`, and the
+two rectangles in `rectangles-rocky.txt`; the reference game's sizes,
+`slice-rocky-gate-ref.out` and `radeon-ripper.txt`; the one application at
+master against itself at the code head, `pairs-rocky-ref-application.txt`,
 `pairs-rocky-jr-application.txt`, `pairs-ripper-ref-application.txt` and
 `pairs-ripper-jr-application.txt`; the rules, `chain-rules-rocky.txt`, and
 `chain2-ripper.txt` with `rules-ripper-rules-h1.out` and
@@ -23037,12 +23078,14 @@ code head, `pairs-rocky-ref-application.txt`,
 and `-h1.log`; which rules name each file, `names-ripper-h1.txt` and
 `names-ripper-rh3.txt`; the tests without a device,
 `tests-rocky-commit-c1.log`, `tests-rocky-set-h1.log`,
-`tests-ripper-commit-c3.log` and `reading-h1.log`; the test set,
-`test-rocky-base-all.log`, `test-rocky-h1-all.log` and
+`tests-ripper-commit-c3.log`, `tests-rocky-k1.log` and `reading-h1.log`; the
+test set, `test-rocky-base-all.log`, `test-rocky-h1-all.log` and
 `suite-ids-rocky-base-h1.txt`; the single edits, the unit's own
-`mutants.tsv` with `results.tsv`, `survivors.tsv` with `results-c3.tsv`,
-the review's `mutants1.tsv` to `mutants3.tsv` with `results1.tsv` to
-`results3.tsv`, and the probe's three `probe-ripper-p1-` logs.
+`mutants.tsv` with `results.tsv`, `survivors.tsv` with `results-c3.tsv`, the
+review's `mutants1.tsv` to `mutants3.tsv` with `results1.tsv` to
+`results3.tsv`, the fourth commit's `size.tsv` and `doc.tsv` with
+`results-size.tsv` and `results-doc.tsv`, and the probe's three
+`probe-ripper-p1-` logs.
 
 **What no check holds.**
 
@@ -23063,19 +23106,53 @@ the review's `mutants1.tsv` to `mutants3.tsv` with `results1.tsv` to
   plays its default runner, whose camera is not the shared graph's, at
   master as here: there the two programs have one size and other pictures.
 - The launcher's picture under `no-crop` and in a box that is not 16 by 9 is
-  distorted, and the one application's is now the same picture. Whether AMD
-  should size Program by the canvas there, as NVIDIA does, is a question
-  about the launcher, and nothing here answers it.
+  distorted, and the one application's is distorted the same way: under
+  `no-crop` it is the launcher's picture, and in such a box the shared
+  graph's by construction. Whether AMD should size Program by the canvas
+  there, as NVIDIA does, is a question about the launcher, and nothing here
+  answers it.
 - The start-up's refusal of a line whose layers and resolved document give
   two sizes rests on `LauncherProgramBox` following the launcher's resolver
   on a document without layers, as before: its rows hold it key by key, and
   the launch test holds the two to each other on the lines it has.
 - Which VA plugin the detector's maker requires, as said above.
-- Why one frame's inference came out with another last bit once in four
-  runs of a minute on the Radeon 780M. One program differed from itself
-  there, so it is no difference between the two programs; nothing here
-  explains it, and no test holds a minute's recording on that card to the
-  bit run against run.
+- Why one sample's detections came out otherwise in one of four runs of a
+  minute on the Radeon 780M. One program differed from itself there, so it
+  is a run's difference and none between the two programs; nothing here
+  says whether the device, its runtime or the graph both programs share
+  made it, and no test holds a minute's recording on that card to the bit
+  run against run.
+- A line that names the cropper's own property maps, or a second spelling
+  of the typed size. The step writes the typed keys, and the start-up reads
+  neither map. The application's shared builder of the cropper's bin sets
+  the typed size first and the section's `properties` map afterwards, and
+  hands `private-properties` on behind its own private settings
+  (`deepstream_dsfieldmask.cpp`); the launcher gives its cropper the box,
+  reads neither map for a size, and takes `no-crop` from the canonical key,
+  the cropper's own and the two maps by rank
+  (`program/ProgramOutputConfig.cpp`). So with
+  `pipeline.hmplaycropper.properties.output-width=1280` the line is opened,
+  the step writes 3840 by 2160 and the element is 1280 wide, where the
+  launcher renders 3840 by 2160; with `properties.no-crop=1` the launcher
+  plays `no-crop` and the application's cropper bin is not built, the
+  element having no such property; a `no-crop` in `private-properties`
+  stands behind the builder's own; and the application's parser takes
+  whichever spelling of the typed size stands last in the section
+  (`output_width` behind `output-width`). The review showed each of these
+  with probes that need no device. The code is master's, where the fitted
+  size was overridden the same way; whether the start-up refuses such a
+  line or the step takes a size out of the maps is a later unit's.
+- `video_out.prefer_h264` beside a box above the configurator's size. The
+  configurator settles the Program archive's codec from the size it wrote,
+  before the step enlarges it, and the archive is then fitted inside that
+  codec's encoder: where H.264 was chosen from the smaller size and the box
+  is outside the H.264 encoder's sizes, the application's Program archive
+  is reduced where the launcher writes the box. It needs the preference, a
+  small canvas and a raised box at once; no game at hand has it.
+- That model preparation calls the step at all is held by
+  `amd_resolved_document_test` alone: the step's own test and the launch
+  test call the step themselves, and the test of the sides a playback
+  crosses passes without the call.
 - The one application's eight other case sets on a device at this unit's
   head. Each plays the reference game in a box of the shipped shape, where
   the step writes what it wrote, and none was played again.
