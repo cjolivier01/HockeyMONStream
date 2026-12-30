@@ -19,9 +19,10 @@
 // application builds a pipeline again without preparing its models again (a calibration that runs in the
 // launch's own graph, a seek that replaces the whole pipeline): the first pipeline is destroyed, the kept
 // detector is then free, in no bin and in NULL, and the builder of the next pipeline's bin is given the
-// same element. Nothing is made for it and the model cache is asked once a launch, as the AMD launcher
-// asks it. The element keeps its compiled model and its HIP stream through NULL: it frees them with its
-// last reference alone (gst-hminfer/PanoramaInfer.cpp).
+// same element. Nothing is made for it, and the model cache is asked once in a pass that prepares a
+// detector, which is once a launch today (model preparation is asked once in each pass of a stage), as
+// the AMD launcher asks it. The element keeps its compiled model and its HIP stream through NULL: it
+// frees them with its last reference alone (gst-hminfer/PanoramaInfer.cpp).
 //
 // A builder that finds no detector kept for its request, or finds the kept one in a bin that still
 // stands, makes one itself: with the model cache a parse, a hash and a load; without it a compile, on the
