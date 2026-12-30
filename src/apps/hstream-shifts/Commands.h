@@ -1,9 +1,16 @@
 #pragma once
 
+#include <chrono>
+#include <cstdint>
+#include <filesystem>
+#include <initializer_list>
+#include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "absl/status/status.h"
+#include "hstream/src/libs/common/BaselineConfig.h"
 
 // hstream-shifts, the command-line tool for shift videos. Each command is one source file; main.cpp
 // names them, reads what every command takes and watches for a stop.
@@ -16,6 +23,10 @@ enum ExitStatus {
   kUsage = 64, // a command line the tool does not take
   kRefused = 65, // an input refused by name
   kMissing = 69, // something the command needs is not there
+  // An operation owns the game, its admission stayed busy, or --no-wait met a held lock; and for a cut, its
+  // source changed after its index was read.
+  kTryLater = 75,
+  kConfiguration = 78, // a baseline key is missing or malformed
   kStopped = 130, // a signal, a line `q` or `quit`, the end of input under --follow-stdin
 };
 // The status a library's answer ends a command with.
@@ -26,12 +37,65 @@ int ExitStatusOf(const absl::Status& status);
 // command asks before every piece of long work.
 bool StopRequested();
 
+// Whether the command was started with --no-wait: where it would wait for another shift command's lock
+// on the game, it ends with kTryLater instead.
+bool NoWait();
+
 // A command line a command does not take. main prints the message under the command's synopsis.
 struct UsageError {
   std::string message;
 };
 
+// The words of a command line after the command's name, sorted into its options and the rest. An option
+// that takes a value takes it as `--name VALUE` or as `--name=VALUE`. After `--` every word is no option.
+// A word that looks like an option and is none of the command's, an option given twice, and one without
+// its value are a UsageError.
+class Arguments {
+ public:
+  Arguments(
+      const std::vector<std::string>& words,
+      std::initializer_list<const char*> with_value,
+      std::initializer_list<const char*> flags);
+  bool Flag(const std::string& name) const;
+  std::optional<std::string> Value(const std::string& name) const;
+  // What is no option, in its order.
+  const std::vector<std::string>& plain() const {
+    return plain_;
+  }
+
+ private:
+  std::vector<std::pair<std::string, std::string>> values_;
+  std::vector<std::string> flags_, plain_;
+};
+
+// What more than one command asks.
+// The time it is, as a document writes when it was made: YYYY-MM-DDTHH:MM:SSZ.
+std::string NowUtc();
+// A game's id: what the command line states, else the name of the game's directory. A UsageError for a
+// directory whose name is none.
+std::string GameIdOf(const std::filesystem::path& game, const std::optional<std::string>& stated);
+// A run's number as a game's files have it: digits. A UsageError for anything else.
+int64_t RunNumber(const std::string& text);
+// How long a busy game admission is asked again: `workflow.poll_interval_ms` of the baseline, the time the
+// desktop's own claims give such a holder. The key has no fallback here: nullopt, with what is wrong in
+// `fault`, where it is missing or no whole number of milliseconds from 1 to 60000.
+std::optional<std::chrono::milliseconds> AdmissionPatience(
+    const baseline_config::BaselineConfig& baseline,
+    std::string* fault);
+
 // cut SOURCE.mp4 OUT.mp4 RANGES.txt [--any-key-picture]
 int Cut(const std::vector<std::string>& arguments);
+// import GAME --name NAME FILE --format table|times|list ...
+int Import(const std::vector<std::string>& arguments);
+// list GAME [--shifts NAME | --run N] [--player SIDE:NUMBER | --review N | --json] ...
+int List(const std::vector<std::string>& arguments);
+// video GAME (--player SIDE:NUMBER ... | --own | --team SIDE) ...
+int Video(const std::vector<std::string>& arguments);
+// roster GAME [--set SIDE=LIST ...] [--own SIDE] [--copy-from OTHER_GAME] [--show]
+int Roster(const std::vector<std::string>& arguments);
+// correct GAME (--video FILE | --player SIDE:NUMBER) (--confirm K | ...) | correct GAME (--undo | --redo)
+int Correct(const std::vector<std::string>& arguments);
+// scan GAME [--run N | --database FILE --archive FILE [--pairing-asserted]] [--allow-drawn-picture] ...
+int Scan(const std::vector<std::string>& arguments);
 
 } // namespace hm::shifts_tool

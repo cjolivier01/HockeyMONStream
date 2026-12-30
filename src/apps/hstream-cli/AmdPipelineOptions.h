@@ -52,5 +52,8 @@ struct AmdPipelineOptions {
 // Includes argv[0]. Parse and reject unsupported modes before opening a game,
 // loading GPU libraries or modifying output files. --help uses GLib's help, which
 // prints and exits; without `help` it is an unknown option and nothing is printed.
-absl::StatusOr<AmdPipelineOptions> ParseAmdPipelineOptions(std::vector<std::string> arguments, bool help = true);
+absl::StatusOr<AmdPipelineOptions> ParseAmdPipelineOptions(
+    std::vector<std::string> arguments,
+    bool help = true,
+    bool shared_application = false);
 } // namespace hm::program

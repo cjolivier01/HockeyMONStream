@@ -303,6 +303,26 @@ new MP4. Nothing is decoded: the pictures are the archive's own, no GPU is
 used, and twenty ranges of a 19 GB archive take seconds. Build it in a source
 checkout with `make hstream-shifts`. See [shift videos](docs/shift-videos.md).
 
+The same tool keeps a game's shift lists. `hstream-shifts import GAME --name
+NAME FILE --format table|times|list --clock game` makes a list from a table of
+shifts, from one player's times or from a detector's document, and
+`hstream-shifts list GAME` prints who has how many shifts and how long on the
+ice. A list holds sides and numbers and no names.
+
+`hstream-shifts roster GAME --set home=4,8,17,g31 --own home` types the
+numbers a side wore. `hstream-shifts correct GAME --video FILE --drop 5` says
+that shift 5 of that video is not the player's; `--confirm`, `--give`, `--on`,
+`--off` and `--same-as` say the rest, and `--undo` takes a word back.
+`hstream-shifts list GAME --review 20` prints the shifts to look at first.
+
+`hstream-shifts video GAME --player home:17` cuts that player's video from a
+list: the clips of his shifts, copied out of the run's 4K archive into
+`GAME/shifts/` with a chapter a shift. `--team home` cuts a whole side,
+`--own` the roster's own side, `--only-uncertain` a review file of the shifts
+that want a look, and `--dry-run` prints the plan, its bytes and the free
+space without writing. A skater's video of a one-hour game is 6 to 42 minutes
+and 1 to 9 GB.
+
 ## Side-by-side video comparisons
 
 Create a comparison MP4 from two already synchronized videos using Python 3,

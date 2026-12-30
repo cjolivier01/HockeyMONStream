@@ -1,0 +1,29 @@
+{
+  "id": "gate-v1",
+  "provenance": {
+    "fitted": "2026-12-29",
+    "method": "Logistic regression on ten standardised numbers, with an L2 penalty of 1 on the ten coefficients and none on the intercept, solved by Newton steps. No hand-made list of shifts was used.",
+    "target": "A look counts as worth reading where the number reader gave it a two-digit number other than 10 at a confidence of 0.8 or more, under either band.",
+    "data": "Every look of three recorded games, 397,709 looks, of which 4.5 % are worth reading by that rule. The games were filmed from between the benches, tracked at 59.94 frames a second and scanned at every key picture of their Program copies, 3838 or 3840 pixels wide and 2160 high.",
+    "measured": "The better half of the looks by this score holds 92.6 % of the reads that count on the three games it was fitted on and 90.7 to 91.7 % on three games it was not fitted on. A solver given only the better half scored the same as one given every look: 0.7 points more on the first three games, the same on the other three."
+  },
+  "inputs": ["log_h", "log_h2", "speed", "speed2", "vy", "vy_towards", "vx", "cover", "score", "in_torso"],
+  "fit": {
+    "mean": [
+      5.7585074010820705, 33.496787624181636, 0.8229188576068706, 1.4043252707377727,
+      0.0023556698976519505, 0.09989917378490795, 0.7546563560340164, 0.17779912884435167,
+      0.7089890699394072, 0.7802247597798182
+    ],
+    "scale": [
+      0.5799828764913253, 6.993097570502074, 0.8527190781482386, 2.686926828900511,
+      0.3109720183577373, 0.19960951609377725, 0.8581310804812051, 0.26672060758600963,
+      0.13782834007031664, 0.40962958775277725
+    ],
+    "coefficient": [
+      5.554696629235811, -5.313970547140263, -1.4963138159908556, -1.168291631916668,
+      -1.0417423197045081, 0.20610609080834058, 1.5685726698492528, -0.36543692635610353,
+      -0.15466208549371782, 2.6814082792526257
+    ],
+    "intercept": -4.803031529115122
+  }
+}

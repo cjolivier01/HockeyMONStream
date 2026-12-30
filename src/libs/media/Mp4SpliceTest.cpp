@@ -972,6 +972,82 @@ void Arguments(const fs::path& directory, const fs::path& published) {
   options.chapters = {{1500 * kMillisecond, "twice"}};
   const auto doubled = plan_of({{kSecond, 2 * kSecond}, {kSecond, 2 * kSecond}}, options);
   Check(doubled.ok() && doubled->chapters[0].at_ns == 500 * kMillisecond, "A chapter in two ranges");
+  // Unless it names its range. Then it stands in that one, whichever range before it holds its time
+  // too: ranges that overlap, a range asked for twice, ranges that touch inside a picture, and a range
+  // whose lead-in reaches back over the start of the range asked for after it.
+  using Placed = std::vector<std::pair<int64_t, std::string>>;
+  const auto placed = [&](const std::vector<SpliceRange>& ranges, const std::vector<SpliceChapter>& chapters) {
+    SpliceOptions with;
+    with.chapters = chapters;
+    const auto plan = plan_of(ranges, with);
+    Check(plan.ok(), "A plan whose chapters name their ranges: " + plan.status().ToString());
+    Placed where;
+    for (const auto& chapter : plan->chapters)
+      where.emplace_back(chapter.at_ns, chapter.title);
+    return where;
+  };
+  const std::vector<SpliceRange> overlapping = {{kSecond, 3 * kSecond}, {2 * kSecond, 4 * kSecond}};
+  Check(
+      placed(overlapping, {{kSecond, "one", 0}, {2 * kSecond, "two", 1}}) == Placed{{0, "one"}, {2 * kSecond, "two"}},
+      "The chapters of ranges that overlap");
+  Check(
+      placed({{kSecond, 2 * kSecond}, {kSecond, 2 * kSecond}}, {{kSecond, "one", 0}, {kSecond, "two", 1}}) ==
+          Placed{{0, "one"}, {kSecond, "two"}},
+      "The chapters of a range asked for twice");
+  // The first range ends with picture 60, which begins at two seconds and is on the screen at 2.010 s;
+  // the second begins on that picture, a key picture, 10 ms before its start.
+  Check(
+      placed(
+          {{kSecond, 2010 * kMillisecond}, {2010 * kMillisecond, 3 * kSecond}},
+          {{kSecond, "one", 0}, {2010 * kMillisecond, "two", 1}}) == Placed{{0, "one"}, {1043333333, "two"}},
+      "The chapters of ranges that touch inside a picture");
+  // Both ranges begin on the key picture at two seconds: the first holds the second's start in its lead-in.
+  const std::vector<SpliceRange> backwards = {{2300 * kMillisecond, 3 * kSecond},
+                                              {2100 * kMillisecond, 2200 * kMillisecond}};
+  Check(
+      placed(backwards, {{2300 * kMillisecond, "first", 0}, {2100 * kMillisecond, "second", 1}}) ==
+          Placed{{300 * kMillisecond, "first"}, {1100 * kMillisecond, "second"}},
+      "The chapters of ranges asked for against the source's order");
+  Check(
+      placed(backwards, {{2100 * kMillisecond, "second", 1}, {2300 * kMillisecond, "first", 0}}) ==
+          Placed{{300 * kMillisecond, "first"}, {1100 * kMillisecond, "second"}},
+      "Chapters that name their ranges, in the cut's order");
+  Check(
+      placed(backwards, {{2100 * kMillisecond, "anywhere"}}) == Placed{{100 * kMillisecond, "anywhere"}},
+      "A chapter that names no range, in the first that holds it");
+  // In its range a chapter may stand from the range's first picture to its last, the lead-in included.
+  Check(
+      placed(overlapping, {{2 * kSecond, "at the start", 1}, {4 * kSecond - 1, "in the last picture", 1}}) ==
+          Placed{{2 * kSecond, "at the start"}, {4 * kSecond - 1, "in the last picture"}},
+      "Chapters at the two ends of the range they name");
+  Check(
+      placed(backwards, {{2 * kSecond, "in the lead-in", 1}}) == Placed{{kSecond, "in the lead-in"}},
+      "A chapter in the lead-in of the range it names");
+  options.chapters = {{2 * kSecond, "fine", 1}, {2 * kSecond, "of a range that is not there", 2}};
+  Refused(
+      plan_of(overlapping, options).status(),
+      invalid,
+      "Chapter 2 names range 3, and the cut has 2",
+      "A chapter of a range the cut does not have");
+  options.chapters = {{1500 * kMillisecond, "in the range before"}, {1500 * kMillisecond, "in the range before", 1}};
+  Refused(
+      plan_of(overlapping, options).status(),
+      invalid,
+      "Chapter 2 (00:00:01.500) lies outside range 2, which it names",
+      "A chapter before the range it names");
+  options.chapters = {{3 * kSecond, "past the end", 0}};
+  Refused(
+      plan_of(overlapping, options).status(),
+      invalid,
+      "Chapter 1 (00:00:03.000) lies outside range 1, which it names",
+      "A chapter at the end of the range it names");
+  // As written: the chapter list of a cut whose ranges overlap.
+  SpliceOptions titled;
+  titled.chapters = {{kSecond, "one", 0}, {2 * kSecond, "two", 1}};
+  const Cut twice = CutTo(published, index, overlapping, titled, directory / "overlapping.mp4");
+  Check(
+      ChaptersOf(twice.path) == Placed{{0, "one"}, {2 * kSecond, "two"}},
+      "The chapters of ranges that overlap, as the cut states them");
   options.chapters.assign(kMaximumSpliceChapters, {kSecond, "one"});
   Check(plan_of({{kSecond, 2 * kSecond}}, options).ok(), "As many chapters as a list holds");
   options.chapters.push_back({kSecond, "one too many"});
@@ -1206,7 +1282,7 @@ void Arguments(const fs::path& directory, const fs::path& published) {
   Check(got == static_cast<ssize_t>(tiny->bytes) && piped.substr(4, 4) == "ftyp", "What came through the pipe");
   Interrupted(published, index, *good, ReadFile(scratch_copy));
 
-  // A source that changed after its index was read is not cut.
+  // A source whose size changed after its index was read is not cut.
   const fs::path grown = directory / "grown.mp4";
   fs::copy_file(published, grown);
   const Mp4Index before = IndexOf(grown);
@@ -1439,7 +1515,26 @@ void Refusals(const fs::path& directory, const fs::path& working, const fs::path
   RefusedRead(
       file("cut-in-index", index_first.substr(0, 200)), damaged, "ends inside its moov box", "A file cut in its index");
   RefusedRead(file("no-index", whole.before), damaged, "holds no movie box", "A file without an index");
-  RefusedRead(file("empty", ""), damaged, "holds no movie box", "An empty file");
+  // A file whose boxes end before it has shown a file type box or a movie box is said to be no MP4, in
+  // the same words wherever they end, and no bytes of it are repeated as the name of a box: an empty
+  // file, a list of ranges, three bytes, half a wide header, a box smaller than its header, a file of
+  // empty boxes, and one of more boxes than are passed over.
+  std::string empty_boxes;
+  for (int i = 0; i < 1025; ++i)
+    empty_boxes += Boxed("free", "");
+  for (const auto& [name, content] : std::vector<std::pair<std::string, std::string>>{
+           {"empty", ""},
+           {"a-list-of-ranges", "00:00:01 00:00:02\n00:00:03 00:00:04\n"},
+           {"three-bytes", "abc"},
+           {"half-a-wide-header", Big(1, 4) + "mdat" + "\0\0\0\0"s},
+           {"a-small-box", Big(4, 4) + "junk"},
+           {"one-empty-box", Boxed("free", "")},
+           {"many-empty-boxes", empty_boxes}})
+    RefusedRead(
+        file("no-mp4-" + name, content),
+        damaged,
+        "is not an MP4: it holds neither a file type box nor a movie box",
+        "A file that is no MP4: " + name);
   RefusedRead(
       file("half-header", whole.before + "\0\0\0"s), damaged, "ends inside a box header", "A file cut in a box header");
   RefusedRead(
@@ -1506,7 +1601,7 @@ void Refusals(const fs::path& directory, const fs::path& working, const fs::path
         "Cannot open " + locked.string() + ": Permission denied",
         "A file that cannot be opened");
   }
-  // How many boxes are passed over before the index, and how large the first box may be.
+  // How many boxes are passed over before the index, and how large the file type box may be.
   const auto with_front = [&](const std::string& name, const std::string& front) {
     Fixture fixture = whole;
     fixture.before = front + fixture.before.substr(32);
@@ -1530,12 +1625,12 @@ void Refusals(const fs::path& directory, const fs::path& working, const fs::path
   const Mp4Index large_type = IndexOf(with_front("large-type", typed(4096)));
   Check(
       large_type.file_type.size() == 4096 && large_type.video.offset[0] == IndexOf(working).video.offset[0] + 4064,
-      "A first box of 4096 bytes");
+      "A file type box of 4096 bytes");
   RefusedRead(
       with_front("larger-type", typed(4097)),
       refused,
       "has a ftyp box larger than the splice reads",
-      "A first box of 4097 bytes");
+      "A file type box of 4097 bytes");
   // An index of more than a gigabyte, as a file with a hole says it has.
   const fs::path huge = file("huge-index", type + Big(1, 4) + "moov" + Big((uint64_t{1} << 30) + 1, 8));
   fs::resize_file(huge, 32 + (uint64_t{1} << 30) + 1);
@@ -3197,6 +3292,101 @@ void ShortLengths(const fs::path& directory) {
   }
 }
 
+// The unit that closes an HEVC range becomes part of the range's last sample, and a cut states a
+// sample's size in 32 bits, as its source does. No picture is near that size; a file can say that one
+// is, and here such a file is a hole. A range is closed where its last sample and the unit still fit
+// 32 bits, and refused by name where they do not: written all the same, the size would wrap around
+// and the cut's index would state a few bytes for a sample of four gigabytes.
+void LargeSamples(const fs::path& directory) {
+  const auto invalid = absl::StatusCode::kInvalidArgument;
+  // Twenty pictures without sound, the index first: the last picture is the file's last bytes, so its
+  // size is restated and the file made as long as that.
+  const auto made = [&](bool hevc, uint64_t last_size, const std::string& name) {
+    test::SyntheticMp4 shape;
+    shape.hevc = hevc;
+    shape.index_first = true;
+    shape.pictures = 20;
+    shape.sound = false;
+    const fs::path plain = directory / (name + "-plain.mp4");
+    WriteFile(plain, test::MakeSyntheticMp4(shape));
+    const uint64_t last_at = IndexOf(plain).video.offset[19];
+    const fs::path path = Variant(directory, plain, name, [&](Fixture& fixture) {
+      std::string& sizes = Table(TrackOf(fixture.movie, "vide"), "stsz").payload;
+      Put(&sizes, sizes.size() - 4, last_size, 4);
+    });
+    fs::resize_file(path, last_at + last_size);
+    return path;
+  };
+  const std::vector<SpliceRange> all = {{0, kSecond}};
+  const uint64_t widest = 0xffffffff, unit = 6;
+
+  // The largest sample that takes the unit: the cut states it as the largest size there is.
+  const fs::path fits = made(true, widest - unit, "large-sample-closed");
+  const Mp4Index fits_index = IndexOf(fits);
+  const auto closed = PlanMp4Splice(fits, fits_index, all, {});
+  Check(closed.ok(), "The plan of a range whose last sample just takes the unit: " + closed.status().ToString());
+  Check(
+      closed->pieces.size() == 1 && closed->pieces[0].video_count == 20 && closed->pieces[0].end_of_sequence,
+      "A range that ends with a very large sample is closed");
+  // The write is stopped at its second question, when the index is written and no sample is: the
+  // index is read back from a file made as long as the plan says the cut is.
+  const fs::path cut = directory / "large-sample-closed-cut.mp4";
+  const int fd = ::open(cut.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+  Check(fd >= 0, "Cannot create " + cut.string());
+  int asked = 0;
+  const auto stopped = SpliceMp4(fits, fits_index, *closed, fd, [&] { return ++asked == 2; });
+  ::close(fd);
+  Check(absl::IsCancelled(stopped) && fs::file_size(cut) > 0, "A cut stopped after its index: " + stopped.ToString());
+  fs::resize_file(cut, closed->bytes);
+  const Mp4Index cut_index = IndexOf(cut);
+  Check(cut_index.video.samples() == 20, "The cut of a very large sample holds its twenty pictures");
+  for (size_t sample = 0; sample < 19; ++sample)
+    Check(cut_index.video.size[sample] == fits_index.video.size[sample], "The sizes before a very large sample");
+  Check(cut_index.video.size[19] == widest, "A very large sample and the unit are stated as one size");
+  Check(
+      cut_index.video.offset[19] + widest == closed->bytes && closed->bytes > (uint64_t{1} << 32),
+      "A cut ends with its last sample, the unit in it");
+
+  // One byte more, and the size has no room for the unit: the range is refused by its number, by a
+  // plan and by a write that is handed such a plan. A range that ends before that sample is planned
+  // as any other, and so is a plan that does not close the range.
+  const fs::path over = made(true, widest - unit + 1, "large-sample-refused");
+  const Mp4Index over_index = IndexOf(over);
+  const std::string too_large =
+      " ends with a picture too large for the 6 bytes that close an HEVC range: a cut states a sample's size in 32 "
+      "bits";
+  Refused(PlanMp4Splice(over, over_index, all, {}).status(), invalid, "Range 1" + too_large, "A sample too large");
+  Refused(
+      PlanMp4Splice(over, over_index, {{0, 300 * kMillisecond}, {0, kSecond}}, {}).status(),
+      invalid,
+      "Range 2" + too_large,
+      "A sample too large in a second range");
+  const auto before = PlanMp4Splice(over, over_index, {{0, 300 * kMillisecond}}, {});
+  Check(before.ok() && before->pieces[0].video_count == 9, "A range that ends before the sample that is too large");
+  const fs::path scratch = directory / "large-sample-refused-cut.mp4";
+  const auto write = [&](bool end_of_sequence) {
+    SplicePlan plan;
+    plan.pieces = {{0, 20, 0, 0, end_of_sequence}};
+    fs::remove(scratch);
+    const int out = ::open(scratch.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+    Check(out >= 0, "Cannot create " + scratch.string());
+    const auto status = SpliceMp4(over, over_index, plan, out, {});
+    ::close(out);
+    Check(fs::file_size(scratch) == 0, "A plan that is refused writes nothing");
+    return status;
+  };
+  Refused(write(true), invalid, "Range 1" + too_large, "A plan that closes a sample too large");
+  Refused(write(false), invalid, "The plan states another size than its cut file has", "A plan that does not close it");
+
+  // An H.264 range takes no unit: its last sample may be the largest there is.
+  const fs::path h264 = made(false, widest, "large-sample-h264");
+  const auto open_ended = PlanMp4Splice(h264, IndexOf(h264), all, {});
+  Check(
+      open_ended.ok() && open_ended->pieces[0].video_count == 20 && !open_ended->pieces[0].end_of_sequence &&
+          open_ended->bytes > (uint64_t{1} << 32),
+      "An H.264 range that ends with the largest sample there is");
+}
+
 void H264(const fs::path& directory, const fs::path& working, const fs::path& published) {
   FortyJoins(directory, published);
   IndexLast(directory, working, published);
@@ -3211,9 +3401,10 @@ void H264(const fs::path& directory, const fs::path& working, const fs::path& pu
 
 int main() {
   try {
-    // A splice that went wrong could write without end. The largest file here is a hole of a gigabyte.
+    // A splice that went wrong could write without end. The largest files here are holes of a little
+    // over four gigabytes: a sample of the largest size a table states, in a file that long.
     const struct rlimit largest_file {
-      rlim_t{3} << 30, rlim_t{3} << 30
+      rlim_t{5} << 30, rlim_t{5} << 30
     };
     Check(::setrlimit(RLIMIT_FSIZE, &largest_file) == 0, "Cannot bound the size of the test's files");
     // And few descriptors, so that one left open at every read is noticed.
@@ -3240,6 +3431,7 @@ int main() {
         H264(directory, working, published);
     }
     ShortLengths(root.path);
+    LargeSamples(root.path);
     Units(root.path);
     ParameterSets(root.path);
     WholeGroups(root.path);
