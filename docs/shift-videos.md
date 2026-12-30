@@ -927,14 +927,16 @@ list imported-scoresheet, archive game-a-program_4k_output-with-audio-3.mp4, whi
 home:17: 2 of 4 shifts: 2 left out as uncertain
 HSTREAM_SHIFTS stage=video player=home:17 done=214958080 total=382644318
 HSTREAM_SHIFTS stage=video player=home:17 done=382644318 total=382644318
+HSTREAM_SHIFTS stage=publish player=home:17 done=382644318 total=382644318 seconds=0
 home:17: wrote /home/me/Videos/game-a/shifts/game-a-shifts-home-17-program_4k-3-v1.mp4: 00:01:43.749 of video in 2 ranges, 382644318 bytes; its ranges begin 1.874 s early on average and 2.286 s at most
 ```
 
 The first line says which list is read, which archive is cut and where that
 archive begins in game time, with where that was read. The second says how
 many of the player's shifts the video holds. Then comes one progress line a
-second, `done` and `total` in bytes of the video, and the file that was
-written. After the last of several players one line sums up:
+second, `done` and `total` in bytes of the video ("Progress lines of a
+video", below), and the file that was written. After the last of several
+players one line sums up:
 `2 videos written, 1 current, 0 players with nothing to cut`.
 
 `--dry-run` prints the plan and writes nothing: each clip with the stay it is
@@ -1135,13 +1137,63 @@ How a video gets there:
    refused by name, and nothing is written through it.
 3. The plan's bytes have to fit the free space of the game's disk, or nothing
    is cut.
-4. The video is cut into `GAME/_hockeymon/shifts/work/export-XXXXXX/` and
-   synchronized, then linked into `GAME/shifts` under its version without
-   replacing a file, and its sidecar after it. A cut that is stopped or fails
-   leaves nothing in `GAME/shifts`. What a killed cut leaves under `work/` is
-   removed by the next shift command that writes.
+4. The video is cut into `GAME/_hockeymon/shifts/work/export-XXXXXX/`, handed
+   to the file system while it is written, and synchronized. Then it is
+   linked into `GAME/shifts` under its version without replacing a file, its
+   sidecar after it, and `GAME/shifts` is flushed. A video that is stopped, or
+   that fails before it has its name, leaves nothing in `GAME/shifts`. What a
+   killed command leaves under `work/`, which can be as large as the video,
+   is removed by the next shift command that writes into the game.
 
 The game's root gains the directory `shifts` and no file.
+
+One kind of failure comes after a video has its name, as for a cut ("What it
+takes and what it refuses", above). The video gets its name by one call, its
+sidecar by another, and the flush of `GAME/shifts` after both is what makes
+the names themselves last through a power cut. A video that has its name is
+not taken back:
+
+- Where the sidecar cannot be written or linked, the video stays without one.
+  The command says `the video is published as FILE, but its sidecar is not`,
+  with what failed, and ends with status 1. A video without a sidecar is no
+  plan's, so the same command again cuts the next version.
+- Where both have their names and the flush fails, both stay, whole. The
+  command says so and ends with status 1, and the same command again finds
+  the video current:
+
+```
+hstream-shifts video: the video is published as GAME/shifts/NAME.mp4, and its sidecar beside it, but a step after that failed: cannot synchronize GAME/shifts: Input/output error. The two files are left as they are
+```
+
+### Progress lines of a video
+
+Once a video's copy has begun, the command says a line every second until
+that video is published or given up, whatever it is waiting for, as `cut`
+does ("Progress lines, and a cut onto a network share"). Each line names the
+player:
+
+- `HSTREAM_SHIFTS stage=video player=SIDE:NUMBER done=N total=M`: N of the
+  video's M bytes are written. The last byte is said when it is written and,
+  where that write completes a piece that is handed to the file system, when
+  the hand-over is through; while that waits, the count before the last write
+  is said after each second.
+- `HSTREAM_SHIFTS stage=publish player=SIDE:NUMBER done=M total=M seconds=S`:
+  the video is being synchronized and given its name, and its sidecar after
+  it, for S seconds so far. It is said when that begins, with `seconds=0`,
+  and after each second of it.
+- `HSTREAM_SHIFTS stage=discard player=SIDE:NUMBER done=N total=M seconds=S`:
+  the video was stopped or has failed while it was copied or synchronized,
+  and what was staged is being closed and removed, for S seconds so far. It
+  is said only when that takes a second.
+
+Before a copy begins there is no progress line: while the command waits for
+another shift command that changes the game, it says that on its standard
+error once a second.
+
+The staged file is handed to the file system while it is written, 16 MiB at
+a time, as a cut's output is. So `done` counts bytes the disk or the share
+has, to within 40 MiB; the synchronization at the end has little left to
+wait for; and a video that is stopped gives up no more than that.
 
 ### What leaves the videos alone
 
@@ -1287,16 +1339,21 @@ ranges (5.4 GB), were cut from a 13.5 GB archive of 61 minutes in 19 seconds
 on a local disk. Planning reads the archive's index and nothing else: a dry
 run of one player took 0.04 seconds.
 
-On a network share the time is the share's, and `video` does not yet write as
-`cut` does ("Progress lines, and a cut onto a network share"): a video is
-staged whole and then synchronized in one call. Its progress lines count bytes
-the system has taken, not bytes the share has, so the last one comes early and
-is followed by a silence as long as sending the video; and a `video` that is
-stopped ends when the share's client has sent what was written so far, since
-closing the staged file sends it before the file is removed. That was not
-measured for `video`. For `cut`, which wrote the same way before it handed its
-output over in pieces, 4.9 GB were 39 to 94 s of silence and a stop took 23 to
-34 s.
+On a network share the time is the share's. Measured on one, with the game a
+private copy on the share, its 13.5 GB archive too: one player's video of
+5.4 GB in 16 ranges took 131 s where its ranges had to be read from the share,
+and 39 to 41 s in three runs where the host still held them in memory. In
+each of the four the command said a line every second (the longest time
+without one was 1.00 s), and 0.11 to 0.12 s of the run were the publication.
+Stopped a third and two thirds of the way, it ended 0.17 to 0.23 s after the
+signal in four tries, with nothing in `GAME/shifts` and nothing under `work/`.
+Killed half way, it left 2.8 GB under `work/`, which the next `video` removed
+before it began. Staged whole and synchronized in one call, as `video` wrote
+before it handed its file over in pieces, the same video took 42 s with its
+ranges in memory: the last progress line came after 1.7 s and 40 s without a
+line followed it, and stopped a second into the run, the command ended 23 and
+24 s after the signal, because closing the staged file sent what was written
+so far to the share before the file was removed.
 
 ### What was measured
 
@@ -1329,12 +1386,18 @@ output over in pieces, 4.9 GB were 39 to 94 s of silence and a stop took 23 to
 
 `video` stops as `cut` and `import` do, and looks for a stop before each
 player's plan as well, in a dry run too. A cut that is stopped has published
-nothing; players cut before it keep their videos.
+nothing; players cut before it keep their videos. Within a video a stop is
+taken between two pieces of the copy, 4 MiB each, and after the video's
+synchronization where it arrives during that. What was staged is then closed
+and removed: on a local disk that takes no time, and on a network share the
+close first sends what the share does not have yet, less than 40 MiB. As for
+`cut`, the command can be started with its standard input, output or error
+closed: no file of the game gets such a descriptor's number.
 
 | Exit status | Meaning |
 | --- | --- |
 | 0 | every video asked for is written or was current; with `--dry-run`, every plan is printed |
-| 1 | it failed: a file could not be read or written, a document of the game is not JSON, or the game's inventory could not be refreshed after the videos were written |
+| 1 | it failed: a file could not be read or written, a document of the game is not JSON, or the game's inventory could not be refreshed after the videos were written. The video it failed at is not in `GAME/shifts`, unless the command's line says that it is published: a step that failed after the video had its name ("Where a video is written and what it is called") |
 | 64 | the command line is not one the tool takes |
 | 65 | refused by name: an archive that is not the file the list knew, or whose start is recorded nowhere; two archives of the kind asked for; corrections of a kind this build does not know, or made on another clock; a `GAME/shifts` that is no directory of the game; a video larger than the free space; a player who was named and has no shift to cut |
 | 69 | not there: the game directory, the list, an archive to cut from, a player the list does not hold, a side without a shift; with `--own` the game's roster, its own side, or a dressed skater of that side |
@@ -1347,6 +1410,10 @@ not stop the others: the rest are cut, and the status is the first such
 finding's. It stays that where the inventory cannot be refreshed after the
 videos are written, which is said. With `--team` a player with nothing to cut
 is one line and no finding. Anything else ends the command at that player.
+
+The 75 for an archive that changed is `cut`'s: the archive's size is compared
+with the size its index was read at, when a video is planned and when its
+copy begins, and nothing else of a change is looked for.
 
 Every value comes from the baseline alone: no user overlay and no game setting
 is read, and none has a fallback in the program.
@@ -1365,8 +1432,10 @@ is read, and none has a fallback in the program.
 - Find shifts: a list comes from an import.
 - Tell whether a list's times are right. A video shows what the list says.
 - Remove an earlier version, or anything else it published.
-- Say a line every second, or stop within a second, while it writes onto a
-  network share: "Sizes and times to expect" says what happens there instead.
+- Clean up after being killed outright (SIGKILL, a power cut): what was
+  staged by then, as large as the video at most, stays under
+  `GAME/_hockeymon/shifts/work/` until the next shift command that writes
+  into the game removes it.
 
 ## A game's roster
 
@@ -1700,7 +1769,10 @@ model arrives").
 `src/libs/media/Mp4Splice.{h,cpp}` is the library: `ReadMp4Index` reads the
 movie box, `PlanMp4Splice` decides what each range holds and where it lands
 before a byte is written, `SpliceMp4` writes the file in one pass. It links no
-media library.
+media library. `src/libs/media/Writeback.h` hands the file that is written to
+the file system a stride at a time, from the splice's `written` callback:
+`cut` and the export of a player's video both write through it. What the two
+commands say meanwhile is the tool's, `src/apps/hstream-shifts/Progress.h`.
 
 `//src/libs/media:mp4_splice_test` holds every cut to its source twice. On an
 MP4 it writes by hand (`SyntheticMp4.h`), whose samples no encoder made, each
@@ -1779,8 +1851,10 @@ have the host's ffmpeg encode them, and say `SKIPPED` where it cannot
 (`docs/shift-detection.md`, "Tests"). A local
 disk answers at once where a share makes a cut wait, so the test preloads
 `slow_file_shim.so` (`SlowFileShim.c`) into the tool for those cases: it makes
-`fsync`, `close` and `sync_file_range` of the cut's output wait, records the
-`sync_file_range` calls the cut hands its output over with, and fails one of
+`fsync`, `close` and `sync_file_range` wait on a cut's output and on a video's
+staged file, which it finds below the game's `work/`; fails a synchronization
+of such a file where a case asks for one that fails; records the
+`sync_file_range` calls such a file is handed over with; and fails one of
 them where a case asks for a write the file system did not take. The libraries
 have `shift_documents_test`, `shift_storage_test`, `shift_import_test`,
 `shift_settings_test`, `shift_corrections_test`, `shift_roster_test`,

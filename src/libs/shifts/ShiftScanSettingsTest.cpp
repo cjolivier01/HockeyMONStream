@@ -118,6 +118,8 @@ void Scan() {
   Refused("[program_4k, program]", "[program_4k, program_4k]", routes);
   Refused("[program_4k, program]", "[]", routes);
   Refused("[program_4k, program]", "program_4k", routes);
+  Refused("[program_4k, program]", "[stitched, program]", routes);
+  Refused("[program_4k, program]", "{program_4k: 1}", routes);
   Check(
       ResolveScanSettings(Changed("[program_4k, program]", "[program_mobile]")).ok(),
       "the mobile copy is a Program picture");
@@ -162,6 +164,9 @@ void Scan() {
   Refused("torso: [0.15, 0.85, 0.15, 0.50]", "torso: [0.15, 0.85, high, 0.50]", bands);
   Refused("torso: [0.15, 0.85, 0.15, 0.50]", "\"upper body\": [0.15, 0.85, 0.15, 0.50]", bands);
   Refused("torso: [0.15, 0.85, 0.15, 0.50]", "torso: 0.5", bands);
+  Refused("torso: [0.15, 0.85, 0.15, 0.50]", "torso: {x0: 0, x1: 1, y0: 0, y1: 1}", bands);
+  // Two bands of one name.
+  Refused("band: [0.20, 0.80, 0.17, 0.42]", "torso: [0.20, 0.80, 0.17, 0.42]", bands);
   Refused("bands:\n      torso: [0.15, 0.85, 0.15, 0.50]\n      band: [0.20, 0.80, 0.17, 0.42]", "bands: {}", bands);
   Refused(
       "bands:\n      torso: [0.15, 0.85, 0.15, 0.50]\n      band: [0.20, 0.80, 0.17, 0.42]", "bands: [torso]", bands);
@@ -174,9 +179,31 @@ void Scan() {
       "a band may be the whole box");
   Refused("model: gate-v1", "model: \"gate v1\"", "shifts.scan.gate.model must be the name of a gate model");
   Refused("model: gate-v1", "model: [gate-v1]", "shifts.scan.gate.model must be the name of a gate model");
+  // A name is letters of either case, digits, underscores and hyphens, 32 of them at most.
+  for (const char* odd : {"gate~v1", "gate^v1", "gate@v1"})
+    Refused("model: gate-v1", std::string("model: ") + odd, "shifts.scan.gate.model must be the name of a gate model");
+  Refused(
+      "model: gate-v1", "model: " + std::string(33, 'a'), "shifts.scan.gate.model must be the name of a gate model");
+  const auto named = ResolveScanSettings(Changed("model: gate-v1", "model: Gate_V1"));
+  Check(named.ok() && named->gate_model == "Gate_V1", "a name with capitals and an underscore");
+  const auto long_name = ResolveScanSettings(Changed("model: gate-v1", "model: " + std::string(32, 'a')));
+  Check(long_name.ok() && long_name->gate_model.size() == 32, "a name of 32 letters");
   Refused("share: 0.5", "share: 0", "shifts.scan.gate.share must be a number above 0 and at most 1");
   Refused("share: 0.5", "share: 1.5", "shifts.scan.gate.share must be a number above 0 and at most 1");
   Refused("share: 0.5", "share: half", "shifts.scan.gate.share must be a number above 0 and at most 1");
+  // A number is digits, a point and up to six digits more: nothing else stands for the point, a number does not
+  // end in it, a seventh digit after it is none, and neither are more than nine before it, whatever they are
+  // read as without that.
+  Refused("share: 0.5", "share: 0x5", "shifts.scan.gate.share must be a number above 0 and at most 1");
+  Refused("share: 0.5", "share: 1.", "shifts.scan.gate.share must be a number above 0 and at most 1");
+  Refused(
+      "cpu_fraction: 0.5",
+      "cpu_fraction: 18446744073709551617",
+      "shifts.scan.cpu_fraction must be a number above 0 and at most 1");
+  Refused(
+      "summary_confidence: 0.65",
+      "summary_confidence: 0.0123456",
+      "shifts.scan.summary_confidence must be a number from 0 to 1");
   Check(ResolveScanSettings(Changed("share: 0.5", "share: 1"))->gate_share == 1.0, "a share of 1 reads every look");
   Refused("batch: 8", "batch: 0", "shifts.scan.batch must be a whole number from 1 to 64");
   Refused("batch: 8", "batch: 65", "shifts.scan.batch must be a whole number from 1 to 64");
