@@ -7,7 +7,7 @@
 //
 // What it holds:
 // - PrepareModels compiles the detector of the document's section, keeps it, writes the inference file's
-//   own name into the section, takes `workspace-size` out and fits Program's size; the builder of the
+//   own name into the section, takes `workspace-size` out and writes Program's size; the builder of the
 //   detector's bin then takes the kept detector and says nothing;
 // - the tracker's builder reads its tuning and the detector's component from the context its bin belongs
 //   to: the section's component where it names one, the inference file's own where it names none;
@@ -154,7 +154,7 @@ YAML::Node Pipeline(const std::string& detector) {
       "config-file: detector.yaml}\n"
       "ds-fieldmask: {enable: 1, gpu-id: 0}\n"
       "tracker: {enable: 1, gpu-id: 0}\n"
-      "hmplaycropper: {enable: 1, gpu-id: 0, output-width: \"5792\", output-height: \"3258\"}\n");
+      "hmplaycropper: {enable: 1, gpu-id: 0, output-width: \"7466\", output-height: \"4200\"}\n");
 }
 
 // The detector's section as the application's parser leaves it in a context, from the document model
@@ -739,7 +739,8 @@ int main(int argc, char** argv) {
     const YAML::Node cropper = stage.pipeline["hmplaycropper"];
     Expect(
         cropper["output-width"].Scalar() == "3840" && cropper["output-height"].Scalar() == "2160",
-        "Program's size is fitted inside the launcher's");
+        "Program's size is the launcher's box, in place of the configurator's 7466 by 4200: " +
+            cropper["output-width"].Scalar() + " by " + cropper["output-height"].Scalar());
     stage.Parse(*game);
     // The kept detector is the one the builder is given: taken and kept again here to be told from another.
     GstElement* kept = amd::TakeDetector(stage.request());

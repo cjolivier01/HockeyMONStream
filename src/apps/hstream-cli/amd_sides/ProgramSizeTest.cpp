@@ -1,6 +1,7 @@
 // Program's size on AMD (ProgramSize.h), on made-up documents: the launcher's box as a resolved document
-// gives it, and the configurator's size fitted inside it as the cropper's section is rewritten. No GPU.
-// docs/gpu-backend-one-application-plan.md, unit 25.
+// gives it, and that box written into the cropper's section as its size, whatever the configurator wrote
+// there. No GPU.
+// docs/gpu-backend-one-application-plan.md, units 25 and 25d.
 #include <iostream>
 #include <string>
 
@@ -55,11 +56,21 @@ std::string Sizes(
   return (w.IsDefined() ? w.Scalar() : std::string("-")) + "x" + (h.IsDefined() ? h.Scalar() : std::string("-"));
 }
 
-// The cropper's size after the fit, for a document and the size the configurator wrote; or the error.
-std::string Fitted(const YAML::Node& document, const std::string& width, const std::string& height) {
+// The cropper's size after the step, for a document and the size the configurator wrote; or the error.
+std::string Sized(const YAML::Node& document, const std::string& width, const std::string& height) {
   YAML::Node pipeline = Pipeline("  output-width: \"" + width + "\"\n  output-height: \"" + height + "\"\n");
   const absl::Status status = FitProgramSize(document, pipeline);
   return status.ok() ? Sizes(pipeline) : std::string(status.message());
+}
+
+// The cropper's two pairs after the step, as `size | ceiling`, for a document and what the configurator
+// wrote of the two; or the error.
+std::string Pairs(const YAML::Node& document, const std::string& written) {
+  YAML::Node pipeline = Pipeline(written);
+  const absl::Status status = FitProgramSize(document, pipeline);
+  return status.ok()
+      ? Sizes(pipeline) + " | " + Sizes(pipeline, "runtime-output-max-width", "runtime-output-max-height")
+      : std::string(status.message());
 }
 
 void TestTheBox() {
@@ -198,58 +209,110 @@ void TestTheBox() {
       "a `video_out` written as a text holds neither number: " + std::string(video.status().message()));
 }
 
-void TestTheFit() {
-  // The reference game's canvas is 12348 by 3258; the configurator's Program for it is 16:9 of the
-  // canvas's height.
-  Expect(
-      Fitted(Document(), "5792", "3258") == "3840x2160",
-      "the reference canvas's Program becomes the launcher's: " + Fitted(Document(), "5792", "3258"));
-  Expect(Fitted(Document(), "3414", "1920") == "3414x1920", "a Program inside the box is left as it is");
-  Expect(Fitted(Document(), "3840", "2160") == "3840x2160", "one that is the box is left as it is");
-  Expect(
-      Fitted(Document(), "12348", "3258") == "3840x1012",
-      "under no-crop the canvas's shape is kept: " + Fitted(Document(), "12348", "3258"));
-  Expect(Fitted(Document(), "2000", "3000") == "1440x2160", "a tall Program is fitted by its height");
-  Expect(
-      Fitted(Document("{width: 7680, height: 4320}"), "5792", "3258") == "5792x3258",
-      "a box of 7680 by 4320 leaves the application's size");
-  Expect(
-      Fitted(Document("{width: 3840, height: 2160}", "{output_width: 1920, output_height: 1080}"), "5792", "3258") ==
-          "1920x1080",
-      "video_out's box is fitted into");
-  Expect(
-      Fitted(Document("{width: 3840, height: 1000}"), "5792", "3258") == "1776x1000",
-      "a box of another shape keeps Program's shape");
-  Expect(
-      Fitted(Document(), "5790", "3256") == "3840x2158",
-      "the fitted size is even: " + Fitted(Document(), "5790", "3256"));
-  Expect(Fitted(Document(), "5", "3") == "4x2", "a small odd size is made even");
+void TestTheSize() {
+  // The launcher renders Program at its box and reads nothing of the canvas for it, so whatever the
+  // configurator wrote, the cropper's size is the box. The configurator's own sizes
+  // (Configurator::set_output_dimensions): 16:9 of the canvas's even height, cut to a whole even number and
+  // put inside 7680 by 4320; under `no-crop` the canvas itself put inside 7680 by 4320. Only where the
+  // even height is a multiple of 18 is that size 16 by 9 to the pixel.
+  struct Written {
+    const char* width;
+    const char* height;
+    const char* of;
+  };
+  for (const Written& written :
+       {Written{"5792", "3258", "the reference canvas, 12348 by 3258: 3258 is 18 times 181"},
+        Written{"7466", "4200", "a canvas 4200 high, no multiple of 18"},
+        Written{"7678", "4320", "a canvas 5139 high, no multiple of 18 and over the configurator's cap"},
+        Written{"5788", "3256", "a canvas 3256 high, no multiple of 18"},
+        Written{"3836", "2158", "a canvas 2158 high, just under the box"},
+        Written{"3554", "2000", "a canvas 2000 high, under the box: enlarged, as the launcher enlarges it"},
+        Written{"1920", "1080", "a canvas 1080 high, half the box"},
+        Written{"3840", "2160", "a Program that is the box"},
+        Written{"7680", "2026", "no-crop on the reference canvas: the whole panorama, mapped onto the box"},
+        Written{"7678", "2586", "no-crop on a canvas 15256 by 5139"},
+        Written{"12348", "3258", "a Program of the canvas's own size"},
+        Written{"2000", "3000", "a tall Program"},
+        Written{"5", "3", "a small odd size"},
+        Written{"1", "3258", "a size one wide"},
+        Written{"99999", "2", "a size two high"}}) {
+    const std::string sized = Sized(Document(), written.width, written.height);
+    Expect(
+        sized == "3840x2160",
+        std::string("the configurator's ") + written.width + " by " + written.height + " (" + written.of +
+            ") becomes the launcher's box: " + sized);
+  }
+  // Another box, whatever its shape and whichever is the larger: the box, not the configurator's size
+  // inside it.
+  struct Boxed {
+    const char* output;
+    const char* video;
+    const char* width;
+    const char* height;
+    const char* size;
+    const char* of;
+  };
+  const char* automatic = "{output_width: auto, output_height: null}";
+  const char* shipped = "{width: 3840, height: 2160}";
+  for (const Boxed& boxed :
+       {Boxed{"{width: 7680, height: 4320}", automatic, "5792", "3258", "7680x4320", "a box over the canvas's Program"},
+        Boxed{"{width: 7680, height: 4320}", automatic, "7678", "4320", "7680x4320", "a box two wider than it"},
+        Boxed{"{width: 1920, height: 1080}", automatic, "5792", "3258", "1920x1080", "a smaller box"},
+        Boxed{"{width: 3840, height: 1000}", automatic, "5792", "3258", "3840x1000", "a box that is not 16 by 9"},
+        Boxed{"{width: 1000, height: 3000}", automatic, "5792", "3258", "1000x3000", "a tall box"},
+        Boxed{"{width: 3840, height: 1000}", automatic, "7680", "2026", "3840x1000", "such a box under no-crop"},
+        Boxed{shipped, "{output_width: 1920, output_height: 1080}", "5792", "3258", "1920x1080", "video_out's two"},
+        Boxed{shipped, "{output_width: 1280, output_height: 1024}", "5792", "3258", "1280x1024", "of another shape"},
+        Boxed{shipped, "{output_width: 1000, output_height: auto}", "7466", "4200", "1000x562", "its width alone"},
+        Boxed{shipped, "{output_width: null, output_height: 1440}", "7466", "4200", "2560x1440", "its height alone"}}) {
+    const std::string sized = Sized(Document(boxed.output, boxed.video), boxed.width, boxed.height);
+    Expect(
+        sized == boxed.size,
+        std::string(boxed.of) + ", runtime.amd.output " + boxed.output + " under video_out " + boxed.video +
+            ", over the configurator's " + boxed.width + " by " + boxed.height + ": " + sized);
+  }
 
-  // The pair for a canvas that is sized as the run begins.
-  {
-    YAML::Node pipeline = Pipeline("  runtime-output-max-width: \"7680\"\n  runtime-output-max-height: \"4320\"\n");
-    const absl::Status status = FitProgramSize(Document(), pipeline);
-    Expect(
-        status.ok() && Sizes(pipeline, "runtime-output-max-width", "runtime-output-max-height") == "3840x2160" &&
-            Sizes(pipeline) == "-x-",
-        "the run's ceiling is fitted likewise, and no size is invented beside it: " + std::string(status.message()));
-  }
-  {
-    YAML::Node pipeline = Pipeline(
-        "  output-width: \"5792\"\n  output-height: \"3258\"\n  runtime-output-max-width: \"7680\"\n"
-        "  runtime-output-max-height: \"4320\"\n");
-    const absl::Status status = FitProgramSize(Document("{width: 1920, height: 1080}"), pipeline);
-    Expect(
-        status.ok() && Sizes(pipeline) == "1920x1080" &&
-            Sizes(pipeline, "runtime-output-max-width", "runtime-output-max-height") == "1920x1080",
-        "both pairs are fitted where both are there");
-  }
+  // A canvas the configurator did not know: it writes a ceiling and no size, and the cropper would size
+  // itself from its first picture, 16:9 of the canvas's even height inside the ceiling. The box is written
+  // as the size, so that it never does, and the ceiling is the box as well.
+  const std::string ceiling = "  runtime-output-max-width: \"7680\"\n  runtime-output-max-height: \"4320\"\n";
+  Expect(
+      Pairs(Document(), ceiling) == "3840x2160 | 3840x2160",
+      "a ceiling and no size: the box is the size, and the ceiling: " + Pairs(Document(), ceiling));
+  Expect(
+      Pairs(Document("{width: 1920, height: 1080}"), ceiling) == "1920x1080 | 1920x1080",
+      "under another box: " + Pairs(Document("{width: 1920, height: 1080}"), ceiling));
+  Expect(
+      Pairs(Document("{width: 3840, height: 1000}"), ceiling) == "3840x1000 | 3840x1000",
+      "under a box of another shape the ceiling is the box, not 16 by 9 inside it: " +
+          Pairs(Document("{width: 3840, height: 1000}"), ceiling));
+  Expect(
+      Pairs(
+          Document("{width: 7680, height: 4320}"),
+          "  runtime-output-max-width: 1920\n  runtime-output-max-height: 1080\n") == "7680x4320 | 7680x4320",
+      "a ceiling under the box is raised to it");
+  const std::string both =
+      "  output-width: \"7466\"\n  output-height: \"4200\"\n  runtime-output-max-width: \"7680\"\n"
+      "  runtime-output-max-height: \"4320\"\n";
+  Expect(
+      Pairs(Document(), both) == "3840x2160 | 3840x2160",
+      "a size and a ceiling: both are the box: " + Pairs(Document(), both));
+  Expect(
+      Pairs(Document("{width: 1920, height: 1080}"), both) == "1920x1080 | 1920x1080",
+      "and both another box: " + Pairs(Document("{width: 1920, height: 1080}"), both));
+  // Neither a size nor a ceiling: the box is the size there too, and no ceiling is made.
+  Expect(
+      Pairs(Document(), "") == "3840x2160 | -x-",
+      "no size and no ceiling: the box is written, and no ceiling: " + Pairs(Document(), ""));
+  Expect(
+      Pairs(Document(), "  output-width: \"7466\"\n  output-height: \"4200\"\n") == "3840x2160 | -x-",
+      "a size and no ceiling: no ceiling is made");
 
   // What is written, and what is left alone.
   {
-    YAML::Node pipeline = Pipeline("  output-width: 5792\n  output-height: 3258\n");
+    YAML::Node pipeline = Pipeline("  output-width: 7466\n  output-height: 4200\n");
     const YAML::Node handle = pipeline;
-    Expect(FitProgramSize(Document(), pipeline).ok(), "a size written as numbers is fitted");
+    Expect(FitProgramSize(Document(), pipeline).ok(), "a size written as numbers is replaced");
     const YAML::Node cropper = handle["hmplaycropper"];
     Expect(
         cropper["output-width"].Scalar() == "3840" && cropper["output-height"].Scalar() == "2160",
@@ -263,11 +326,24 @@ void TestTheFit() {
         "and so is the stitcher's section");
   }
   {
+    // A section in which the configurator wrote no size gains the two keys of the size and no other.
     YAML::Node pipeline = Pipeline("");
-    const std::string before = Text(pipeline);
+    const absl::Status status = FitProgramSize(Document(), pipeline);
+    const YAML::Node cropper = pipeline["hmplaycropper"];
     Expect(
-        FitProgramSize(Document(), pipeline).ok() && Text(pipeline) == before,
-        "a section with no size is left as it is");
+        status.ok() && Sizes(pipeline) == "3840x2160" && cropper.size() == 6 &&
+            !cropper["runtime-output-max-width"].IsDefined() && !cropper["runtime-output-max-height"].IsDefined() &&
+            cropper["no-crop"].Scalar() == "0" && cropper["num-output-buffers"].Scalar() == "3",
+        "a section with no size is given the box as its size, and nothing else: " + Text(cropper));
+  }
+  {
+    // `no-crop` is the launcher's too: the step leaves the switch as it is and writes the same box.
+    YAML::Node pipeline = YAML::Load(
+        "hmplaycropper: {enable: 1, gpu-id: 0, no-crop: 1, output-width: \"7680\", output-height: \"2026\"}\n");
+    const absl::Status status = FitProgramSize(Document(), pipeline);
+    Expect(
+        status.ok() && Sizes(pipeline) == "3840x2160" && pipeline["hmplaycropper"]["no-crop"].Scalar() == "1",
+        "under no-crop the size is the box and the switch stays: " + Text(pipeline["hmplaycropper"]));
   }
   {
     YAML::Node pipeline = YAML::Load("hmstitcher: {enable: 1}\n");
@@ -275,12 +351,12 @@ void TestTheFit() {
     Expect(
         FitProgramSize(Document(), pipeline).ok() && Text(pipeline) == before && !pipeline["hmplaycropper"].IsDefined(),
         "a pipeline with no cropper's section gets none");
-    // No box is asked for where there is nothing to fit.
+    // No box is asked for where there is no cropper to size.
     Expect(FitProgramSize(YAML::Node(), pipeline).ok(), "and needs no box");
   }
   {
     YAML::Node nothing;
-    Expect(FitProgramSize(Document(), nothing).ok(), "no pipeline is nothing to fit");
+    Expect(FitProgramSize(Document(), nothing).ok(), "no pipeline is nothing to size");
     YAML::Node list = YAML::Load("hmplaycropper: [1, 2]\n");
     Expect(FitProgramSize(Document(), list).ok(), "a cropper's section that is no map is left to the parser");
     YAML::Node text = YAML::Load("hmplaycropper: text\n");
@@ -311,12 +387,15 @@ void TestTheFit() {
             "pipeline.hmplaycropper.runtime-output-max-height is not a positive number"},
         Bad{"  output-width: \"5792\"\n  output-height: \"3258\"\n  runtime-output-max-height: \"4320\"\n",
             "pipeline.hmplaycropper.runtime-output-max-width is not a positive number"},
-        Bad{"  output-width: \"1\"\n  output-height: \"3258\"\n",
-            "pipeline.hmplaycropper.output-width and output-height, 1 by 3258, do not fit inside AMD's Program size "
-            "of 3840 by 2160"},
-        Bad{"  output-width: \"99999\"\n  output-height: \"2\"\n",
-            "pipeline.hmplaycropper.output-width and output-height, 99999 by 2, do not fit inside AMD's Program size "
-            "of 3840 by 2160"}}) {
+        Bad{"  output-width: \"5792\"\n  output-height: \"3258\"\n  runtime-output-max-width: \"7680\"\n"
+            "  runtime-output-max-height: high\n",
+            "pipeline.hmplaycropper.runtime-output-max-height is not a positive number"},
+        Bad{"  runtime-output-max-width: 0\n  runtime-output-max-height: \"4320\"\n",
+            "pipeline.hmplaycropper.runtime-output-max-width is not a positive number"},
+        // The size is read first: a document that lacks both a whole size and a whole ceiling is refused by
+        // the size's key.
+        Bad{"  output-width: \"5792\"\n  runtime-output-max-width: \"7680\"\n",
+            "pipeline.hmplaycropper.output-height is not a positive number"}}) {
     YAML::Node pipeline = Pipeline(bad.sizes);
     const std::string before = Text(pipeline);
     const absl::Status status = FitProgramSize(Document(), pipeline);
@@ -339,7 +418,7 @@ void TestTheFit() {
 
 int main() {
   TestTheBox();
-  TestTheFit();
+  TestTheSize();
   std::cout << checked << " checks, " << failures << " failed" << std::endl;
   return failures == 0 ? 0 : 1;
 }

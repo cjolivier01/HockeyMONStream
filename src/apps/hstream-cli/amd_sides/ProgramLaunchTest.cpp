@@ -1217,6 +1217,26 @@ int main(int argc, char** argv) {
       return (theirs.ok() ? std::to_string(theirs->width) + "x" + std::to_string(theirs->height) : "refused") + " | " +
           (mine.ok() ? std::to_string(mine->width) + "x" + std::to_string(mine->height) : "refused");
     };
+    // What the step itself writes for a launch (FitProgramSize, unit 25d): the box of the launch's resolved
+    // document in place of the configurator's size, whatever the canvas. Asked with the configurator's own
+    // size for a canvas whose Program is over the shipped box and is not 16 by 9 to the pixel (4200 high:
+    // 7466 by 4200) and for one under it (2000 high: 3554 by 2000), as `one and other`.
+    const auto stepped = [&](const std::vector<std::string>& options) -> std::string {
+      const auto launch = amd::ResolveProgramLaunch(Launch("game", options));
+      if (!launch.ok())
+        return launch.status().ToString();
+      std::string said;
+      for (const char* written :
+           {"output-width: \"7466\", output-height: \"4200\"", "output-width: \"3554\", output-height: \"2000\""}) {
+        YAML::Node pipeline = YAML::Load(std::string("hmplaycropper: {enable: 1, ") + written + "}");
+        const absl::Status status = amd::FitProgramSize(launch->configuration.values, pipeline);
+        const YAML::Node cropper = pipeline["hmplaycropper"];
+        said += std::string(said.empty() ? "" : " and ") +
+            (status.ok() ? cropper["output-width"].Scalar() + "x" + cropper["output-height"].Scalar()
+                         : std::string(status.message()));
+      }
+      return said;
+    };
     const auto configured = amd::ResolveProgramLaunch(Launch("game"));
     const YAML::Node output =
         configured.ok() ? configured->configuration.values["runtime"]["amd"]["output"] : YAML::Node();
@@ -1224,6 +1244,9 @@ int main(int argc, char** argv) {
     Expect(width > 0 && height > 0 && width * 9 == height * 16, "the baseline's Program size is 16 by 9");
     const std::string shipped = std::to_string(width) + "x" + std::to_string(height);
     Expect(sizes({}) == shipped + " | " + shipped, "a launch that names no size: " + sizes({}));
+    Expect(
+        stepped({}) == shipped + " and " + shipped,
+        "and the step writes that size on a canvas over the box and on one under it: " + stepped({}));
     struct Sized {
       std::vector<std::string> options;
       const char* size;
@@ -1241,6 +1264,11 @@ int main(int argc, char** argv) {
           sizes(sized.options) == both,
           sized.options.front() + ": the launcher's size and the step's: " + sizes(sized.options));
       Expect(!said_of(sized.options), sized.options.front() + ": the line plays: " + Said(said_of(sized.options)));
+      // A line that plays is sized by the step as the launcher sizes it, whatever the box's shape and
+      // whichever of the box and the canvas's Program is the larger.
+      Expect(
+          stepped(sized.options) == std::string(sized.size) + " and " + sized.size,
+          sized.options.front() + ": the step writes the launcher's size: " + stepped(sized.options));
     }
     // The layers say otherwise: the game's own two numbers under an option that names the configured size.
     // The launcher takes the option's; the document shows two numbers of `video_out`.
