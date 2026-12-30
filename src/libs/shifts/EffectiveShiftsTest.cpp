@@ -547,6 +547,24 @@ void States() {
   expect(
       beside->shifts[0].said_on_ms == 0 && beside->shifts[1].said_on_ms == 5000,
       "No time of the dropped shift is spoken for; the five seconds beside it are");
+  // A dropped shift that a later word takes back has only that word spoken for: not what was said in it before
+  // it was dropped, not what was said and taken out again while it lay dropped, and not what was said in a
+  // piece beside it that went.
+  effective = EffectiveShifts(List({{0, 60}}), Of({On(40, 55), Drop(0, 36), On(0, 30)}), kSettings);
+  const EffectivePlayer* back = FindPlayer(effective, {"home", "17"});
+  same(Shifts(back), "1:0-60 confirmed", "a shift dropped and taken back");
+  expect(back->shifts[0].said_on_ms == 30000, "What was said before the drop is not spoken for any more");
+  effective = EffectiveShifts(List({{0, 60}}), Of({Drop(0, 60), On(40, 50), Off(40, 50), On(0, 30)}), kSettings);
+  back = FindPlayer(effective, {"home", "17"});
+  same(Shifts(back), "1:0-60 confirmed", "a shift taken back after a word in it was taken out");
+  expect(back->shifts[0].said_on_ms == 30000, "A word that was taken out again is not spoken for");
+  effective = EffectiveShifts(
+      List({{0, 60}, {61, 121}}),
+      Of({Drop(61, 121), Say(StatementKind::kOn, 60000, 62000), Off(0, 57), On(91, 121)}),
+      kSettings);
+  back = FindPlayer(effective, {"home", "17"});
+  same(Shifts(back), "1:61-121 confirmed", "a shift taken back beside a piece that went");
+  expect(back->shifts[0].said_on_ms == 30000, "What was said in a piece that went is not spoken for");
   // Two shifts of a list that lie over each other and that nothing touched each keep what is their own.
   effective = EffectiveShifts(List({{0, 60, 0.9, false, 7}, {30, 90, 0.4, true, 2}}), Corrections{}, kSettings);
   const EffectivePlayer* over = FindPlayer(effective, {"home", "17"});
