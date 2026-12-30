@@ -39,9 +39,6 @@ const char* SolverDecoderName(SolverDecoder decoder);
 // A piece of a mask over the seconds grid: the seconds from `start` up to and not including `end`.
 struct SolverPiece {
   int64_t start = 0, end = 0;
-  friend bool operator==(const SolverPiece& a, const SolverPiece& b) {
-    return a.start == b.start && a.end == b.end;
-  }
 };
 // The pieces of a mask, in time order: each run of seconds that are set.
 std::vector<SolverPiece> MaskPieces(const std::vector<bool>& mask);
