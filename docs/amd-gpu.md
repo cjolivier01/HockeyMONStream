@@ -1950,11 +1950,12 @@ plays of a recording
 a recording the launch makes, a replay of a recording's tracks or of its
 detections, a camera planned over the replayed tracks, a managed run for the
 telemetry alone or into archives, and a recorded game played again under the
-finalizer. A desktop's launch whose own layer switches its recording off
-records nothing there either. A seek sent into such a run is carried out by
-neither program: each refuses it in its own words. Such a preview also plays
-the rink map on the archives, a camera framed by the rink map, a detector
-that passes frames by and an archive at the launcher's bitrate key
+finalizer. A seek sent into a run that records or replays is carried out by
+neither program: each refuses it in its own words. A desktop's launch whose
+own layer switches its recording off records nothing there either. Such a
+preview also plays the rink map on the archives, a camera framed by the rink
+map, a detector that passes frames by and an archive at the launcher's
+bitrate key
 ([below](#the-rink-map-rink-framing-an-interval-and-the-launchers-bitrate-in-the-one-application)).
 
 Refused by name at the start-up, before the game is claimed: a stitched
@@ -2209,7 +2210,12 @@ sink that discards beside a detector that passes frames by`, each with its
 key and `with RENDER and FAKE` in parentheses; the rink map and the key need
 an archive, which that line has not. A launch that draws the game's rink map
 on its archives and on its preview (the desktop's Rink checkbox) loads the
-map once: the preview's side takes the map the sinks' side loaded.
+map once: the preview's side takes the map the sinks' side loaded. What the
+launcher's resolver refuses of the rink map's settings (`output.rink-map`: a
+size, a position or a count of pool frames it does not take, a value that
+does not convert) is refused of every Program line before the game is
+claimed, in the launcher's words, whatever the line's sinks and with the map
+off too, as the launcher refuses it of every launch.
 
 The cases for these are seven more of `AmdRestCases.py`, played where a
 start gives it `--settings` and names none (`rink_map`,
