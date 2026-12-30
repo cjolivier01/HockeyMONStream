@@ -1,11 +1,18 @@
 """The recording cases beside a preview on a stand-in program: no GPU and no recording of a game.
 
 AmdRestPreviewCases.py is what says, on real hardware, what a Program launch with the render sink does with a
-recording, for the AMD launcher and for the one application in its own role. This holds those cases
-themselves, as AmdRestCaseTest.py holds the recording cases and with its `main`: to the stand-in
-(AmdRestStandIn.py), which shows a preview's records and takes what a run is told from its input, and which
-every case has to accept in both roles; and to the same program doing one thing wrong, which the case named
-beside each fault has to refuse, for the reason named.
+recording and with the settings' launches (the rink map on an archive, a camera framed by the rink map, a
+detector that passes frames by, an archive at the launcher's own bitrate key), for the AMD launcher and for
+the one application in its own role. This holds those cases themselves, as AmdRestCaseTest.py holds the
+recording cases and with its `main`: to the stand-in (AmdRestStandIn.py), which shows a preview's records and
+takes what a run is told from its input, and which every case has to accept in both roles; and to the same
+program doing one thing wrong, which the case named beside each fault has to refuse, for the reason named.
+
+    AmdRestPreviewCaseTest.py [--settings]
+
+A start holds one of the script's two sets of cases, as the script's own rules play one each: the recordings'
+cases beside a preview, or with `--settings` the settings' (amd_rest_preview_case_test and
+amd_rest_preview_settings_case_test).
 """
 
 import importlib.util
@@ -24,7 +31,11 @@ twin = beside("AmdRestCaseTest")
 # The launch that is told things while it plays under three windows is given a slower clock, so that its
 # steps fit its pairs.
 twin.PACES["replay_preview_tracks"] = 0.01
-HOLDS = "every expectation of the cases beside a preview holds against the stand-in"
+# The managed run whose preview is read from the program's own log, which goes with the publication: a slower
+# clock, so that the log stands long enough to be read.
+twin.PACES["rink_map_managed_preview"] = 0.02
+HOLDS = "every expectation of the %s cases beside a preview holds against the stand-in" % (
+    "settings'" if "--settings" in sys.argv[1:] else "recordings'")
 
 
 def cases():
@@ -33,11 +44,14 @@ def cases():
 
 def rows(module, accepted, refused, expect):
     """The cases beside a preview: each accepted in both roles, the ones that hold the one application to the
-    launcher accepted with the launcher beside it, and each fault refused by the case named beside it."""
-    for case in module.CASES:
+    launcher accepted with the launcher beside it, and each fault refused by the case named beside it. A row
+    whose case is not of the set this start holds is passed by."""
+    for case in module.CASES + module.SETTINGS_CASES:
         accepted(case, False, "the launcher's role")
         accepted(case, True, "the one application's role")
     expect(len(module.CASES) == 17, "seventeen cases beside a preview")
+    expect(len(module.SETTINGS_CASES) == 10 and not set(module.SETTINGS_CASES) & set(module.CASES),
+           "ten cases of the settings beside a preview, none of them a recordings' case")
     for case in ("replay_preview_tracks", "replay_preview_detections", "replay_preview_paced", "look_ahead_preview",
                  "archives_preview_managed", "replay_managed_preview", "look_ahead_managed_preview"):
         accepted(case, True, "the one application held to the launcher", launcher=True)
@@ -156,6 +170,95 @@ def rows(module, accepted, refused, expect):
     # A launcher that plans, where its admission refuses, beside the one application.
     refused(None, "look_ahead_preview", True, "the launcher's refusal", launcher=True, launcher_fault="launcher_plans")
 
+    # The settings' cases beside a preview. With the launcher beside the one application both make the launches,
+    # and their archives and recordings are compared.
+    for case in ("rink_map_preview", "rink_map_unavailable_preview", "rink_map_managed_preview",
+                 "rink_framing_preview", "rink_framing_unmapped_preview", "detector_interval_preview",
+                 "bitrate_key_preview", "rink_maps_preview", "settings_preview_alone"):
+        accepted(case, True, "the one application held to the launcher", launcher=True)
+    drew = "a channel that was shown drew nothing"
+    windows = "the windows' draws"
+    says = "what the run says of the preview's map"
+    tracker = "what the play tracker said of the map"
+    for fault, case, roles, named in (
+            # The settings' own cases with a preview on every line: what the settings' file holds of a case
+            # still fails it, and each launch of it that plays to its end is held to its preview.
+            ("map_not_drawn", "rink_map_preview", both, ("the map's ground",)),
+            ("no_players", "rink_map_preview", both, ("no players on a later frame's map",)),
+            ("preview_never_ready", "rink_map_preview", both, (ready,)),
+            ("preview_other_request", "rink_map_preview", both, (ready,)),
+            ("preview_draws_nothing", "rink_map_preview", both, (drew,)),
+            ("preview_no_draws", "rink_map_preview", both, (windows,)),
+            ("unavailable_silent", "rink_map_unavailable_preview", both, (
+                "what is said of a map that cannot be loaded",)),
+            ("preview_never_ready", "rink_map_unavailable_preview", both, (ready,)),
+            ("map_not_drawn", "rink_map_managed_preview", both, ("the map's ground",)),
+            ("registers_no_archive", "rink_map_managed_preview", both, ("what was published",)),
+            ("preview_never_ready", "rink_map_managed_preview", both, (ready,)),
+            ("preview_other_request", "rink_map_managed_preview", both, (ready,)),
+            ("framing_no_ready", "rink_framing_preview", both, (tracker,)),
+            ("framing_no_native", "rink_framing_preview", both, ("the framed and the native cameras",)),
+            ("refusal_says_more", "rink_framing_preview", (True,), ("the start-up's one line",)),
+            ("preview_never_ready", "rink_framing_preview", both, (ready,)),
+            ("preview_draws_nothing", "rink_framing_preview", both, (drew,)),
+            ("refusal_status", "rink_framing_unmapped_preview", both, ("the status of a refused launch",)),
+            ("refusal_touches", "rink_framing_unmapped_preview", (True,), (
+                "a launch refused before the claim changed the game",)),
+            ("interval_ignored", "detector_interval_preview", both, ("the pairs passed by",)),
+            ("interval_unbounded", "detector_interval_preview", both, ("the status of a refused launch",)),
+            ("preview_never_ready", "detector_interval_preview", both, (ready,)),
+            ("preview_no_draws", "detector_interval_preview", both, (windows,)),
+            ("key_ignored", "bitrate_key_preview", both, ("both archives are opened at the key's number",)),
+            ("encoder_holds", "bitrate_key_preview", both, ("the status of a launch whose key no encoder takes",)),
+            ("preview_never_ready", "bitrate_key_preview", both, (ready,)),
+            ("preview_other_request", "bitrate_key_preview", both, (ready,)),
+            # The rink map on a launch's archive and on its preview: how often the launch loads the map.
+            ("tool_not_run", "rink_maps_preview", both, ("ran Hugin's tool not at all",)),
+            ("preview_loads_its_own", "rink_maps_preview", both, (
+                "a launch with both maps does not load the game's map once",)),
+            ("map_never_ready", "rink_maps_preview", both, (says,)),
+            ("map_frame_missing", "rink_maps_preview", both, (says,)),
+            ("map_frame_twice", "rink_maps_preview", both, (says,)),
+            ("preview_map_on_archive", "rink_maps_preview", both, ("a map's ground where no map is drawn",)),
+            ("map_not_drawn", "rink_maps_preview", both, ("the map's ground",)),
+            ("says_unavailable", "rink_maps_preview", both, ("a map could not be loaded",)),
+            ("preview_never_ready", "rink_maps_preview", both, (ready,)),
+            ("archive_short", "rink_maps_preview", both, ("the archive's pictures",)),
+            # A preview that stands alone beside a recording, framed and with an interval.
+            ("framing_no_prepared", "settings_preview_alone", both, (tracker,)),
+            ("framing_no_native", "settings_preview_alone", both, ("the framed and the native cameras",)),
+            ("framing_settings", "settings_preview_alone", both, ("the settings framed with",)),
+            ("interval_ignored", "settings_preview_alone", both, ("the pairs passed by",)),
+            ("interval_loses_tracks", "settings_preview_alone", both, ("the tracks over the pairs passed by",)),
+            ("no_recording", "settings_preview_alone", both, ("the recording it announced",)),
+            ("preview_never_ready", "settings_preview_alone", both, (ready,)),
+            ("preview_draws_nothing", "settings_preview_alone", both, (drew,)),
+            # The two beside a preview and the sink that discards: the launcher plays, the application
+            # refuses the line at its start-up.
+            ("discard_plays", "settings_preview_discard", (True,), ("the status of a line the start-up refuses",)),
+            ("discard_status", "settings_preview_discard", (True,), ("the status of a line the start-up refuses",)),
+            ("discard_other_words", "settings_preview_discard", (True,), ("the refusal's one line",)),
+            ("discard_claims", "settings_preview_discard", (True,), ("what a refused line left",)),
+            ("discard_writes", "settings_preview_discard", (True,), ("the game is not as it was",)),
+            ("framing_no_ready", "settings_preview_discard", (False,), (tracker,)),
+            ("preview_never_ready", "settings_preview_discard", (False,), (ready,))):
+        for application in roles:
+            refused(fault, case, application, *named)
+    # The launcher beside the one application: a launcher whose archive or recording is not the application's,
+    # and one that loads the game's map twice for a launch with both maps.
+    refused(None, "rink_map_preview", True, "the two programs' archives are not the same", launcher=True,
+            launcher_fault="other_picture")
+    refused(None, "rink_maps_preview", True,
+            "the two programs' archives of the launch with both maps are not the same", launcher=True,
+            launcher_fault="other_picture")
+    refused(None, "rink_maps_preview", True, "launcher", "a launch with both maps does not load the game's map once",
+            launcher=True, launcher_fault="preview_loads_its_own")
+    refused(None, "rink_framing_preview", True, "the two programs' recordings of a framed run are not the same",
+            launcher=True, launcher_fault="framed_differs")
+    refused(None, "settings_preview_alone", True,
+            "the two programs' recordings beside a preview alone are not the same", launcher=True,
+            launcher_fault="framed_differs")
+
 
 if __name__ == "__main__":
-    sys.exit(twin.main([], sys.modules[__name__]))
+    sys.exit(twin.main(sys.argv[1:], sys.modules[__name__]))

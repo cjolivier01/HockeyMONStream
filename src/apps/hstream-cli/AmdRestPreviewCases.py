@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """The recording cases beside a preview, for the AMD launcher and for the one application.
 
-    AmdRestPreviewCases.py CLI [--one] [--launcher=PATH] [--finalizer=PATH] [--plan=PATH] [--probe=PATH] [CASE...]
+    AmdRestPreviewCases.py CLI [--one] [--settings] [--launcher=PATH] [--finalizer=PATH] [--plan=PATH]
+        [--probe=PATH] [CASE...]
 
 The launches of the recording cases (AmdRestCases.py) with the render sink on their line, as the desktop's
 Play makes them: a recording the launch makes, a replay in either mode and at the source's pace, a replay that
@@ -29,6 +30,7 @@ import json
 import math
 import os
 from pathlib import Path
+import shutil
 import sys
 import tempfile
 
@@ -67,6 +69,15 @@ CASES = ["telemetry_preview", "replay_preview_tracks", "replay_preview_detection
          "replay_managed_preview", "look_ahead_managed_preview", "paced_stop", "preview_discard",
          "replay_preview_seek", "telemetry_preview_seek"]
 
+# The settings' cases beside a preview, which a start plays with `--settings` where it names none: each of the
+# settings' own seven (AmdRestCases.py) with a preview on every line of it, and three of this file: a launch
+# with the rink map on its archive and the desktop's map on its preview, whose loads of the game's map are
+# counted; a preview that stands alone beside a recording, framed and with an interval; and the two beside a
+# preview and the sink that discards.
+SETTINGS_CASES = ["rink_map_preview", "rink_map_unavailable_preview", "rink_map_managed_preview",
+                  "rink_framing_preview", "rink_framing_unmapped_preview", "detector_interval_preview",
+                  "bitrate_key_preview", "rink_maps_preview", "settings_preview_alone", "settings_preview_discard"]
+
 # What each program says where the answer is one program's own, beside the recording cases' table.
 #   preview_seek  a seek sent into a run beside a preview that replays a recording or records, which neither
 #                 program carries out. The launcher looks first at whether the run records, and refuses with
@@ -82,7 +93,8 @@ CASES = ["telemetry_preview", "replay_preview_tracks", "replay_preview_detection
 #                 one line that the launch records nothing (the application; the launcher says nothing of it)
 #   discards      a recording beside a preview and the sink that discards (`RENDER,FAKE`): the launcher plays
 #                 it (None); the application's start-up refuses the line before it claims the game, in these
-#                 words by what the launch asks: a telemetry directory, a replay, a managed run
+#                 words by what the launch asks: a telemetry directory, a replay, a managed run; and, of the
+#                 settings' launches, a camera framed by the rink map and a detector that passes frames by
 ENDS_EARLY = "Telemetry replay: recording does not cover the requested end"
 SWITCHED_OFF = ("AMD session: this launch records no telemetry, as its own settings say "
                 "(hstream_ui.job.capture_telemetry): the directory %s is not written.")
@@ -92,7 +104,11 @@ DISCARDED = dict(
              "with RENDER and FAKE)",
     replayed="a preview and the sink that discards beside a recording's replay (telemetry.reuse.mode with RENDER "
              "and FAKE)",
-    managed="a preview and the sink that discards in a managed run (HSTREAM_JOB_MANIFEST with RENDER and FAKE)")
+    managed="a preview and the sink that discards in a managed run (HSTREAM_JOB_MANIFEST with RENDER and FAKE)",
+    framed="a preview and the sink that discards beside a camera framed by the rink map "
+           "(pipeline.ds-playtracker.private-properties.rink-camera-enable with RENDER and FAKE)",
+    interval="a preview and the sink that discards beside a detector that passes frames by "
+             "(pipeline.primary-gie.interval with RENDER and FAKE)")
 ANSWERS = {
     "launcher": dict(
         preview_seek=dict(records="HSTREAM_SEEK status=failed generation=%d reason=recording-telemetry",
@@ -193,9 +209,12 @@ class Beside:
     def __init__(self, discards=False):
         self.words = [*PREVIEW, previews().SOUND]
         self.discards = discards
+        # What each launch that was held to its preview showed: its name, the program's role, and Program's
+        # draws where the run's last lines were read.
+        self.seen = []
 
-    def env(self, case):
-        return beside_a_preview(case)
+    def env(self, case, more=None):
+        return beside_a_preview(case, more)
 
     def sinks(self, sinks):
         """The line's sinks with the render sink: in the place of the sink that discards, or beside it where
@@ -206,7 +225,9 @@ class Beside:
         return stopped_once(role, pairs)
 
     def shown(self, name, lines, role, whole=True):
-        return shown(name, lines, role, whole=whole)
+        draws = shown(name, lines, role, whole=whole)
+        self.seen.append([name, role, *(draws or [])])
+        return draws
 
 
 BESIDE = Beside()
@@ -982,6 +1003,282 @@ def preview_discard_case(context, name):
     print(json.dumps(told), flush=True)
 
 
+# ---------------------------------------------------------------------------------------------------------
+# The settings' launches beside a preview: the rink map on an archive, a camera framed by the rink map, a
+# detector that passes frames by, and an archive at the AMD launcher's own bitrate key.
+
+# The desktop's Rink checkbox, as its launch's environment has it, and what a run says of the map then: once
+# that the map is ready for the run the desktop named, and Program's channel once, of the first picture it
+# converts, that its map is drawn (AmdPreviewCases.py).
+PREVIEWS_MAP = {"HSTREAM_UI_PREVIEW_RINK_MAP": "1", "HSTREAM_UI_PREVIEW_RINK_MAP_RUN": "7",
+                "HSTREAM_UI_PREVIEW_RINK_MAP_SIZE": "compact", "HSTREAM_UI_PREVIEW_RINK_MAP_POSITION": "upper-right"}
+MAP_READY = "HSTREAM_RINK_MAP status=ready teams=unknown run=7"
+# Hugin's tool, which a load of the game's rink map runs, and the name a launch may give another by
+# (stitching/HuginProject.cpp).
+HUGINS_TOOL, TOOL_NAMED_BY = "pano_trafo", "HM_PANO_TRAFO"
+
+
+def settings_beside_a_preview_case(context, name):
+    """One of the settings' cases (AmdRestCases.py) with a preview on every line of it.
+
+    The case is the settings' own, played with a preview its context carries: every line of it has the render
+    sink beside its sinks and the desktop's window for Program, shown from the launch on, into no window and
+    with the sound to the device that plays nothing. It is held as the settings' file holds it, by both
+    programs and, with the launcher beside the one application, to the launcher's archives and recordings; and
+    every launch of it that plays to its end is held to its preview as well: Program's channel said once that
+    its window drew a first picture, under the request of the program that made the launch, and the run said
+    at its end that the window drew pictures. Under the finalizer, whose reading of its program's lines need
+    not have the last of them, the first picture alone. A launch that is refused shows nothing and is held to
+    nothing of a preview. After the case's own line, what each launch's preview showed is printed.
+    """
+    plain = name[:-len("_preview")]
+    beside = Beside()
+    context.beside = beside
+    try:
+        rest.play_case(context, plain)
+    finally:
+        context.beside = None
+    # A case whose every launch is refused has no preview to hold; any other held one for each launch it played.
+    assert beside.seen or plain == "rink_framing_unmapped", (name, "no launch of the case was held to its preview")
+    print(json.dumps(dict(case=name, role=context.role, of=plain, previews=beside.seen)), flush=True)
+
+
+def counted_tool(context, directory, tag):
+    """A script in the place of Hugin's tool that counts how often it is run and then is the tool: a launch is
+    given it by the name the library reads (HM_PANO_TRAFO). A stand-in program asks it for nothing but to have
+    been run. Returns the script and a function that says how many runs it counted so far."""
+    runs, script = Path(directory) / (tag + ".runs"), Path(directory) / (tag + ".tool")
+    lines = ["#!/bin/sh", "echo run >> '%s'" % runs]
+    if context.compiles:
+        real = "/usr/bin/" + HUGINS_TOOL
+        real = real if os.access(real, os.X_OK) else shutil.which(HUGINS_TOOL)
+        assert real, ("the case needs Hugin's tool", HUGINS_TOOL)
+        lines.append("exec '%s' \"$@\"" % real)
+    script.write_text("\n".join(lines) + "\n")
+    script.chmod(0o755)
+    return script, lambda: len(runs.read_text().splitlines()) if runs.exists() else 0
+
+
+def rink_maps_preview_case(context, name):
+    """The game's rink map on a launch's archive and on its preview: how often the launch loads the map.
+
+    Four launches into the Program archive beside a preview: with neither map, with the map on the archive
+    (`output.rink-map`), with the desktop's map on the preview (its Rink checkbox), and with both. Each is
+    given a script in the place of Hugin's tool that counts its runs, which is how a load of the game's map
+    shows. Held: a launch with neither runs the tool not at all; one with the archive's map, one with the
+    preview's and one with both run it equally often, so a launch with both maps loads the game's map once.
+    With the preview's map the run says once that the map is ready for the run the desktop named, and
+    Program's channel once that its map is drawn; without it neither is said. With the archive's map the
+    archive has the map's panel, its lines and its players; with the preview's map alone the archive is the
+    plain launch's. With the launcher beside the one application the launcher makes the four launches first,
+    held the same, and the two programs' archives of the launch with both maps are the same by the archive
+    comparer.
+    """
+    case = Case(context, name)
+    dimensions = rest.rink_dimensions(case)
+    held_to_launcher = context.application and context.launcher
+    limit = Fraction("0.1")
+    kind = "program"
+    launches_made = (("neither", False, False), ("archives", True, False), ("previews", False, True),
+                     ("both", True, True))
+
+    def four(cli, application, whose):
+        role = "one" if application else "launcher"
+        made, runs = {}, {}
+        for tag, archives, previews_map in launches_made:
+            what = " (%s, %s)" % (tag, whose)
+            directory = context.directory / ("%s-%s-%s-%s" % (name, context.role, whose, tag))
+            directory.mkdir()
+            tool, counted = counted_tool(context, directory, "tool")
+            env = beside_a_preview(case, {TOOL_NAMED_BY: str(tool), **(PREVIEWS_MAP if previews_map else {})})
+            line = case.line(cli, "RENDER," + rest.sinks_of([kind]), "-t=" + rest.spelled(limit),
+                             *rest.archive_words(directory, [kind]), *rest.map_words(archives), *PREVIEW,
+                             previews().SOUND)
+            run = case.launch(line, application=application, env=env)
+            try:
+                times, _ = case.held(run, limit, what)
+                shown(name + what, [line for _, line in run.log], role)
+                said = [line.strip() for _, line in run.log]
+                unavailable = [line for line in said
+                               if line.startswith((rest.MAP_RECORD, "HSTREAM_RINK_MAP status=unavailable"))]
+                assert not unavailable, (name, what, "a map could not be loaded", unavailable)
+                ready = [line for line in said if line.startswith("HSTREAM_RINK_MAP status=")]
+                drawn = [line for line in said if line.startswith("HSTREAM_RINK_MAP_FRAME ")]
+                wanted = ([MAP_READY], [(previews().MAP_DRAWN % "program").strip()]) if previews_map else ([], [])
+                assert (ready, drawn) == wanted, (name, what, "what the run says of the preview's map", ready, drawn)
+                context.archive(directory / rest.ARCHIVE_FILES[kind], len(times))
+            except BaseException:
+                print(text_of(run), file=sys.stderr)
+                raise
+            made[tag], runs[tag] = (directory, run), counted()
+        # What the launches loaded, said before it is held.
+        print(json.dumps(dict(counted=name, whose=whose, tool_runs=runs)), file=sys.stderr, flush=True)
+        assert runs["neither"] == 0, (name, whose, "a launch with no map ran Hugin's tool", runs)
+        assert runs["archives"] > 0, (name, whose, "a launch with the archive's map ran Hugin's tool not at all", runs)
+        assert runs["previews"] == runs["archives"], (
+            name, whose, "the preview's map is not loaded as often as the archive's", runs)
+        assert runs["both"] == runs["archives"], (
+            name, whose, "a launch with both maps does not load the game's map once", runs)
+        measures = {}
+        for tag, archives, _ in launches_made[1:]:
+            measured = context.map_measures(made[tag][0] / rest.ARCHIVE_FILES[kind],
+                                            made["neither"][0] / rest.ARCHIVE_FILES[kind], dimensions)
+            rest.map_held(name + " (%s, %s)" % (tag, whose), kind, measured, drawn=archives)
+            measures[tag] = measured
+        return made, runs, measures
+
+    told = dict(case=name, role=context.role)
+    their = None
+    if held_to_launcher:
+        their = four(context.launcher, False, "launcher")
+        told["launchers_tool_runs"] = their[1]
+    made, runs, measures = four(context.cli, context.application, context.role)
+    if held_to_launcher:
+        # Each of the application's launches found the launcher's compiled detector and compiled none.
+        keys = rest.model_keys(their[0]["both"][1])
+        for tag, (_, run) in made.items():
+            rest.one_detector(case, keys, rest.said_by(run), " (%s)" % tag)
+    told.update(exit=made["both"][1].code, frames=len(case.pairs(made["both"][1])), tool_runs=runs, maps=measures)
+    if held_to_launcher:
+        differ = context.compare(made["both"][0], their[0]["both"][0], kind)
+        assert differ is None, (name, "the two programs' archives of the launch with both maps are not the same",
+                                differ)
+        told["equal_to_the_launchers"] = True
+    told["changed"] = case.close()
+    print(json.dumps(told), flush=True)
+
+
+def settings_preview_alone_case(context, name):
+    """A preview that stands alone beside a recording the launch makes, framed and with an interval.
+
+    The desktop's Play with no output checked: the render sink alone, a telemetry directory, and one of the
+    two settings that need no archive. Framed by the game's rink map with all three adjustments, the run says
+    that the map is prepared and then that its frames are of the map's calibration, and its recording has, for
+    every sample with a camera, the frame it framed with as `program` and the native policy's as
+    `program-native`. With an interval of one, the recording has detections on every other sample and none
+    between, and tracks on every sample from the fourth on. Each launch shows Program in the desktop's window.
+    With the launcher beside the one application both make each launch under one compiled detector, and the
+    two recordings of each are the same to the bit.
+    """
+    case = Case(context, name)
+    held_to_launcher = context.application and context.launcher
+    limit = Fraction("0.251")
+    private = "--options=pipeline.ds-playtracker.private-properties."
+    settings = dict(
+        framed=["--options=" + rest.RINK_CAMERA + "enable=1",
+                *("--options=" + rest.RINK_CAMERA + setting + "=1"
+                  for setting in ("anticipate", "frame-goals", "adaptive-zoom"))],
+        interval=["--options=pipeline.primary-gie.interval=1"])
+
+    def play(cli, application, kind, whose):
+        role = "one" if application else "launcher"
+        what = " (%s, %s)" % (kind, whose)
+        label = "lifecycle-alone-" + kind
+        recordings = context.directory / ("%s-%s-%s-%s" % (name, context.role, kind, whose))
+        line = case.line(cli, "RENDER", "-t=" + rest.spelled(limit), *PREVIEW, previews().SOUND,
+                         private + "telemetry-db-dir=" + str(recordings), private + "telemetry-game-id=" + label,
+                         *settings[kind])
+        run = case.launch(line, application=application, env=beside_a_preview(case))
+        try:
+            times, _ = case.held(run, limit, what)
+            draws = shown(name + what, [line for _, line in run.log], role)
+            database = recordings / (label + "_telemetry-1.db")
+            assert case.announced(run, what) == database, (name, what, "the database", database)
+            said = [line.split()[1] for _, line in run.log if line.startswith("HSTREAM_RINK_CAMERA ")]
+            if kind == "framed":
+                assert said == ["status=prepared", "status=ready"], (
+                    name, what, "what the play tracker said of the map", said)
+                paired, apart = rest.framed_recording(case, database, len(times), name + what)
+                held = dict(framed=paired, apart=apart)
+            else:
+                assert not said, (name, what, "a run that does not frame said of the map", said)
+                kept = recording(database)
+                assert (kept.completed, kept.outcome) == (1, "end-of-stream") and len(times) >= 8, (
+                    name, what, kept.told())
+                counted = kept.query(
+                    "SELECT sample_id, detection_count, track_count FROM frames WHERE run_id = ? ORDER BY sample_id",
+                    kept.run)
+                assert [sample for sample, _, _ in counted] == list(range(1, len(times) + 1)), (name, what, counted)
+                # Every other pair is passed by; which of the two the first sample is comes from the graph.
+                phase = next((sample % 2 for sample, detections, _ in counted if detections), None)
+                assert phase is not None, (name, what, "no sample carries a detection", counted)
+                read = [detections for sample, detections, _ in counted if sample % 2 == phase]
+                passed_by = [detections for sample, detections, _ in counted if sample % 2 != phase]
+                assert max(passed_by) == 0 and max(read) > 0, (name, what, "the pairs passed by", counted)
+                carried = [tracks for sample, _, tracks in counted if sample >= 4]
+                assert carried and min(carried) > 0, (name, what, "the tracks over the pairs passed by", counted)
+                held = dict(read=len(read), passed=len(passed_by))
+        except BaseException:
+            print(text_of(run), file=sys.stderr)
+            raise
+        return database, run, line, dict(frames=len(times), draws=draws, **held)
+
+    told = dict(case=name, role=context.role, runs={})
+    for kind in ("framed", "interval"):
+        their = None
+        if held_to_launcher:
+            their = play(context.launcher, False, kind, "launcher")
+        database, run, _, held = play(context.cli, context.application, kind, context.role)
+        told["runs"][kind] = dict(exit=run.code, **held)
+        if held_to_launcher:
+            # The application's launch found the launcher's compiled detector and compiled none.
+            rest.one_detector(case, rest.model_keys(their[1]), rest.said_by(run), " (%s)" % kind)
+            differ = (rest.framed_recordings_differ if kind == "framed" else lifecycle().recordings_differ)(
+                database, their[0])
+            assert differ is None, (name, kind, "the two programs' recordings beside a preview alone are not the same",
+                                    differ)
+            told["runs"][kind]["equal_to_the_launchers"] = True
+    told["changed"] = case.close()
+    print(json.dumps(told), flush=True)
+
+
+def settings_preview_discard_case(context, name):
+    """A framed camera and a detector's interval beside a preview and the sink that discards (`RENDER,FAKE`), a
+    line the desktop does not send.
+
+    Two launches. The launcher plays each as it plays the same launch with the render sink alone: the framed
+    one says that the map is prepared and then ready, and each shows Program in the desktop's window. The one
+    application's start-up refuses each by name before it claims the game: status 78, the refusal's one line
+    and no other, no pair, no claim, and the game's saved state as it was, by every path's bytes and time.
+    """
+    case, harness, role = Case(context, name), lifecycle(), context.role
+    refuses = ANSWERS[role]["discards"]
+    limit = Fraction("0.251")
+    settings = dict(
+        framed=["--options=" + rest.RINK_CAMERA + "enable=1",
+                *("--options=" + rest.RINK_CAMERA + setting + "=1"
+                  for setting in ("anticipate", "frame-goals", "adaptive-zoom"))],
+        interval=["--options=pipeline.primary-gie.interval=1"])
+    told = dict(case=name, role=role, runs={})
+    for kind in ("framed", "interval"):
+        what = " (%s)" % kind
+        before = harness.saved_state(case.root, context.game)
+        run = case.launch(case.line(context.cli, "RENDER,FAKE", "-t=" + rest.spelled(limit), *PREVIEW,
+                                    previews().SOUND, *settings[kind]), env=beside_a_preview(case))
+        text = text_of(run)
+        try:
+            if refuses:
+                assert run.code == 78, (name, kind, "the status of a line the start-up refuses", run.code, text[-2000:])
+                assert text == REFUSED_AT_THE_START % refuses[kind] + "\n", (name, kind, "the refusal's one line",
+                                                                              text[-1500:])
+                assert not case.claimed() and not run.left, (name, kind, "what a refused line left", run.left)
+                assert harness.saved_state(case.root, context.game) == before, (name, kind,
+                                                                                 "the game is not as it was")
+                told["runs"][kind] = dict(exit=run.code, refused=True)
+            else:
+                times, _ = case.held(run, limit, what)
+                draws = shown(name + what, [line for _, line in run.log], role)
+                said = [line.split()[1] for _, line in run.log if line.startswith("HSTREAM_RINK_CAMERA ")]
+                assert said == (["status=prepared", "status=ready"] if kind == "framed" else []), (
+                    name, kind, "what the play tracker said of the map", said)
+                told["runs"][kind] = dict(exit=run.code, frames=len(times), draws=draws)
+        except BaseException:
+            print(text, file=sys.stderr)
+            raise
+    told["changed"] = case.close()
+    print(json.dumps(told), flush=True)
+
+
 def play_case(context, name):
     if name == "telemetry_preview":
         telemetry_preview_case(context, name)
@@ -1016,6 +1313,14 @@ def play_case(context, name):
         paced_stop_case(context, name)
     elif name == "preview_discard":
         preview_discard_case(context, name)
+    elif name == "rink_maps_preview":
+        rink_maps_preview_case(context, name)
+    elif name == "settings_preview_alone":
+        settings_preview_alone_case(context, name)
+    elif name == "settings_preview_discard":
+        settings_preview_discard_case(context, name)
+    elif name in SETTINGS_CASES:
+        settings_beside_a_preview_case(context, name)
     else:
         raise AssertionError(("recordings beside a preview", "no such case", name))
 
@@ -1032,7 +1337,9 @@ def main(arguments):
         for option in ("--launcher=", "--finalizer=", "--plan=", "--probe="):
             if word.startswith(option):
                 named[option[2:-1]] = os.path.abspath(word[len(option):])
-    cases = [word for word in words if not word.startswith("--")] or CASES
+    # A start that names no case plays the recordings' cases beside a preview, or with `--settings` the settings'.
+    cases = [word for word in words if not word.startswith("--")] or (
+        SETTINGS_CASES if "--settings" in words else CASES)
     game = os.environ["HSTREAM_AMD_TEST_GAME_ID"]
     start = os.environ["HSTREAM_AMD_TEST_START_SECONDS"]
     with tempfile.TemporaryDirectory(prefix="amd-rest-preview-") as directory:

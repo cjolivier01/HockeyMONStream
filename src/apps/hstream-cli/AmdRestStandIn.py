@@ -81,7 +81,13 @@ channel, a selection of layers, the keys `p` and `r`, which pause and resume the
 the launcher refuses, and `q`, at which the run stops behind the pair it has and ends as a run that reached
 its limit does. At the source's pace (`--render-realtime`) a pair takes the time of one. Beside the sink that
 discards (`RENDER,FAKE`) the launcher plays what a launch asks of a recording; the application refuses such a
-line by name before it claims the game, where the launch names a telemetry directory, replays or is managed.
+line by name before it claims the game, where the launch names a telemetry directory, replays or is managed,
+and where its camera is framed by the rink map or its detector passes frames by. Unit 31b's launches are
+played beside a preview that stands alone or beside archives as without one. With the desktop's preview map
+(HSTREAM_UI_PREVIEW_RINK_MAP=1) the run says once that the map is ready for the run the desktop named, and
+Program's channel says of the first picture it converts that its map is drawn. A load of the game's map runs
+Hugin's tool, which a launch may name (HM_PANO_TRAFO), twice: once a launch for the archives' map, and for the
+preview's map only where the launch loaded none for its archives.
 
 The finalizer runs a program under a manifest, for the telemetry alone or for archives, hands it its own
 input, keeps what the program prints in the run's working directory (`pipeline.log`) and publishes what the
@@ -118,7 +124,18 @@ DISCARDED = dict(
              "with RENDER and FAKE)",
     replayed="a preview and the sink that discards beside a recording's replay (telemetry.reuse.mode with RENDER "
              "and FAKE)",
-    managed="a preview and the sink that discards in a managed run (HSTREAM_JOB_MANIFEST with RENDER and FAKE)")
+    managed="a preview and the sink that discards in a managed run (HSTREAM_JOB_MANIFEST with RENDER and FAKE)",
+    framed="a preview and the sink that discards beside a camera framed by the rink map "
+           "(pipeline.ds-playtracker.private-properties.rink-camera-enable with RENDER and FAKE)",
+    interval="a preview and the sink that discards beside a detector that passes frames by "
+             "(pipeline.primary-gie.interval with RENDER and FAKE)")
+# The desktop's preview map (its Rink checkbox): what a run says once the map is prepared, and what Program's
+# channel says of the first picture it converts.
+MAP_READY = "HSTREAM_RINK_MAP status=ready teams=unknown run=%s"
+MAP_DRAWN = ("HSTREAM_RINK_MAP_FRAME channel=program run=%s status=ready "
+             "message=Mini-map drawing with matching playback geometry.")
+# How often one load of the game's rink map runs Hugin's tool.
+TOOL_RUNS_A_LOAD = 2
 # What the launcher says of a key it does not have.
 REFUSED_COMMAND = "runtime command failed: unsupported or malformed AMD Program command"
 # The request each program answers its launch's own selection of a channel by, and its words for that answer.
@@ -357,18 +374,22 @@ def program(words):
     plans = options.get("rink.camera.look_ahead.enabled") == "true"
     # A recording beside a preview and the sink that discards: the application's start-up refuses the line by
     # name, a replay before a managed run and that before a directory, and nothing is claimed or made.
+    def discarded(kind):
+        """The application's refusal of a line with a preview and the sink that discards, by what it asks."""
+        print(REFUSED_AT_THE_START % DISCARDED["managed" if fault == "discard_other_words" else kind],
+              file=sys.stderr)
+        state = Path(os.environ["HM_GAME_DIR"]) / game / "_hockeymon"
+        if fault == "discard_claims":
+            (state / "game-operation.yaml").write_text("owner: x\n")
+        if fault == "discard_writes":
+            (state / "manifest.json").write_bytes((state / "manifest.json").read_bytes())
+        return 1 if fault == "discard_status" else 78
+
     if application and discards and fault != "discard_plays":
         kind = ("replayed" if mode != "off" else "managed" if manifest else
                 "recorded" if options.get("pipeline.ds-playtracker.private-properties.telemetry-db-dir") else None)
         if kind:
-            print(REFUSED_AT_THE_START % DISCARDED["managed" if fault == "discard_other_words" else kind],
-                  file=sys.stderr)
-            state = Path(os.environ["HM_GAME_DIR"]) / game / "_hockeymon"
-            if fault == "discard_claims":
-                (state / "game-operation.yaml").write_text("owner: x\n")
-            if fault == "discard_writes":
-                (state / "manifest.json").write_bytes((state / "manifest.json").read_bytes())
-            return 1 if fault == "discard_status" else 78
+            return discarded(kind)
     if required and mode == "off":
         print("Historical telemetry was required but no reuse mode was selected", file=sys.stderr)
         return 78 if application else 1
@@ -474,8 +495,13 @@ def program(words):
             return refuse(NO_ADJUSTMENT)
         if not saved_map.exists():
             return refuse(CANNOT_START % NO_MAP)
-        if re.search(r"^calibration_revision: 0+$", saved_map.read_text(), re.M):
+        if re.search(r"^calibration_revision: 0+$", saved_map.read_text(), re.M) and not (application and discards):
             return refuse(CANNOT_START % OLDER_MAP, claimed=True)
+    # Beside a preview and the sink that discards the application's start-up refuses a framed camera and a
+    # detector's interval by name, behind what the launcher's readings refuse of them and before the game is
+    # claimed; the launcher plays both.
+    if application and discards and fault != "discard_plays" and (framed or interval):
+        return discarded("framed" if framed else "interval")
 
     rate = Fraction(*told["rate"])
     period = Fraction(10**9) / rate
@@ -579,9 +605,31 @@ def program(words):
     for path in archives.values():
         write_archive(dict(frames=0, partial=True), path)
 
+    def load_the_map():
+        """One load of the game's rink map: Hugin's tool, which a launch may name (HM_PANO_TRAFO), is run for
+        it, and the stand-in asks the tool for nothing but to have been run."""
+        tool = os.environ.get("HM_PANO_TRAFO")
+        if tool and fault != "tool_not_run":
+            for _ in range(TOOL_RUNS_A_LOAD):
+                subprocess.run([tool], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
     # The rink map on the archives: drawn where the launch asks for it and the game has its map's file; a game
     # without one gets one line and no map.
     mapped = options.get("output.rink-map.enable") == "true" and bool(kinds)
+    if mapped and saved_map.exists():
+        load_the_map()
+    # The desktop's preview map, where its checkbox asks for one of a launch with the desktop's windows: the
+    # map the launch loaded for its archives, where it loaded one, and else a load of its own; said once it is
+    # prepared.
+    previews_map = renders and os.environ.get("HSTREAM_UI_PREVIEW_RINK_MAP") == "1" and saved_map.exists()
+    map_run = os.environ.get("HSTREAM_UI_PREVIEW_RINK_MAP_RUN", "0")
+    if previews_map:
+        if not mapped or fault == "preview_loads_its_own":
+            load_the_map()
+        if fault != "map_never_ready":
+            say(MAP_READY % map_run)
+        if fault == "preview_map_on_archive":
+            mapped = bool(kinds)
     if mapped and not saved_map.exists():
         if fault != "unavailable_silent":
             words = "another reason" if fault == "unavailable_other_words" else "FAILED_PRECONDITION: " + NO_MAP
@@ -762,6 +810,9 @@ def program(words):
                 say("HSTREAM_RINK_CAMERA status=ready")
             if "stitched" in kinds:
                 say("HSTREAM_AMD_ARCHIVE sink=5 width=7680 height=2000 bitrate-kbps=%d" % bitrates["stitched"])
+        if renders and previews_map and len(times) == 1 and fault != "map_frame_missing":
+            for _ in range(2 if fault == "map_frame_twice" else 1):
+                say(MAP_DRAWN % map_run)
         if renders:
             # Program's picture is drawn where its channel is shown, and cleared where it is not; a channel
             # says once that its window drew, at the first pair after it was selected.

@@ -294,6 +294,10 @@ class Context:
             self, one, other, kinds))
         self.compiles = compiles
         self.lost_frames = lost_frames
+        # A preview that every launch of a case stands beside (AmdRestPreviewCases.py sets one for the cases
+        # it plays), or nothing: it gives a line its sinks and its words and a launch its environment, and
+        # says what is held of what a launch that played to its end showed.
+        self.beside = None
 
 
 class Case:
@@ -306,12 +310,17 @@ class Case:
         self.game = self.root / context.game
         self.before = harness.saved_state(self.root, context.game)
         self.kept = 0
+        # Which program made each launch, for what is held of a launch by its role.
+        self.roles = {}
 
     def line(self, cli, sinks, *more, start=True):
         context = self.context
-        return [cli, "-g", context.game, "--enable-sources=URI-MULTIPLE", "--enable-sinks=" + sinks,
+        beside = context.beside
+        return [cli, "-g", context.game, "--enable-sources=URI-MULTIPLE",
+                "--enable-sinks=" + (beside.sinks(sinks) if beside else sinks),
                 *(["--start-time=" + context.start] if start else []), lifecycle().PROGRAM_FAKE_DETECTOR,
-                "--options=runtime.amd.model_cache.directory=" + str(context.cache), *more]
+                "--options=runtime.amd.model_cache.directory=" + str(context.cache), *more,
+                *(beside.words if beside else [])]
 
     def environment(self, application, more=None):
         env = lifecycle().clean_environment()
@@ -326,10 +335,13 @@ class Case:
 
     def launch(self, args, steps=(), application=None, env=None):
         application = self.context.application if application is None else application
+        if self.context.beside:
+            env = self.context.beside.env(self, env)
         began = time.monotonic()
         run = launches().play(args, self.environment(application, env), steps, self.context.patience)
         # How long the launch lasted, from just before it was started until it had ended and been read.
         self.lasted = time.monotonic() - began
+        self.roles[id(run)] = "one" if application else "launcher"
         self.keep(text_of(run), "one" if application else "launcher")
         return run
 
@@ -379,6 +391,9 @@ class Case:
         # (5) The game is not claimed any more, and no process of the launch is left.
         assert not self.claimed(), (name, "claimed")
         assert not run.left, (name, "a process is left", run.left)
+        # (6) Beside a preview, what the preview showed.
+        if context.beside:
+            context.beside.shown(name, [line for _, line in run.log], self.roles.get(id(run), context.role))
         return times, int(complete[0].rsplit("=", 1)[1])
 
     def announced(self, run, what=""):
@@ -1536,6 +1551,8 @@ def rink_map_managed_case(context, name):
             assert "MIOpen Error" not in text, (name, "MIOpen could not keep its kernels")
             assert not case.claimed() and not run.left, (name, "what the run left", run.left)
             assert not any(line.startswith(MAP_RECORD) for line in followed.lines()), (name, "the map was unavailable")
+            if context.beside:
+                context.beside.shown(name, followed.lines(), role, whole=False)
             receipt_name = "hstream-job-" + run_id + ".yaml"
             receipt = yaml.safe_load((case.game / "_hockeymon" / receipt_name).read_text())
             assert receipt["state"] == "complete" and not work.exists(), (name, receipt["state"], str(work))

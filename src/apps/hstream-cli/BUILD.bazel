@@ -1698,6 +1698,72 @@ py_test(
     main = "AmdRestPreviewCaseTest.py",
 )
 
+# The settings' cases beside a preview, which the same script plays with `--settings`: each of the settings'
+# seven with the render sink on every line of it (the rink map on the archives of a launch and of a managed
+# run, a game whose map is gone, a camera framed by the rink map, a detector that passes frames by, an archive
+# at the launcher's own bitrate key), a launch with the map on its archive and the desktop's map on its
+# preview, whose loads of the game's map are counted, a preview that stands alone beside a recording, framed
+# and with an interval, and the two beside a preview and the sink that discards. They have rules of their own,
+# by role, so that each set stands inside its own rule's time. Every case plays a private copy of the game,
+# which has to have a reviewed rink map, and the host has to have Hugin's `pano_trafo`. First by the AMD
+# launcher asked for the shared graph.
+py_test(
+    name = "amd_rest_preview_settings_lifecycle_test",
+    timeout = "eternal",
+    srcs = HSTREAM_AMD_REST_PREVIEW_SRCS,
+    args = [
+        "$(location :hstream-cli)",
+        "--settings",
+        "--finalizer=$(location //src/apps/hstream-finalize:hstream-finalize)",
+        "--plan=$(location //src/libs/recording:look_ahead_camera_plan)",
+        "--probe=$(location //src/libs/media:clip_probe)",
+    ],
+    data = [":hstream-cli"] + HSTREAM_AMD_REST_TOOLS,
+    env_inherit = HSTREAM_AMD_REST_ENV,
+    main = "AmdRestPreviewCases.py",
+    tags = ["manual", "local", "gpu", "amd-only"],
+    target_compatible_with = AMD_ONLY,
+)
+
+# The same by the one application (`hstream-cli-one`) with the launcher beside it: each launch is made by both
+# programs under one compiled detector and at the same bitrates, the application's archives are held to the
+# launcher's by the archive comparer and its recordings to the launcher's to the bit, and each program's loads
+# of the game's map are counted.
+py_test(
+    name = "amd_rest_preview_settings_one_test",
+    timeout = "eternal",
+    srcs = HSTREAM_AMD_REST_PREVIEW_SRCS,
+    args = [
+        "$(location :hstream-cli-one)",
+        "--one",
+        "--settings",
+        "--launcher=$(location :hstream-cli)",
+        "--finalizer=$(location //src/apps/hstream-finalize:hstream-finalize)",
+        "--plan=$(location //src/libs/recording:look_ahead_camera_plan)",
+        "--probe=$(location //src/libs/media:clip_probe)",
+    ],
+    data = [":hstream-cli", ":hstream-cli-one"] + HSTREAM_AMD_REST_TOOLS,
+    env_inherit = HSTREAM_AMD_REST_ENV,
+    main = "AmdRestPreviewCases.py",
+    tags = ["manual", "local", "gpu", "amd-only"],
+    target_compatible_with = AMD_ONLY,
+)
+
+# Those cases against the stand-in program, as amd_rest_preview_case_test holds the recordings' cases beside a
+# preview: no GPU, no game and no backend.
+py_test(
+    name = "amd_rest_preview_settings_case_test",
+    timeout = "long",
+    srcs = HSTREAM_AMD_REST_PREVIEW_SRCS + [
+        "AmdRestCaseTest.py",
+        "AmdRestPreviewCaseTest.py",
+        "AmdRestStandIn.py",
+    ],
+    args = ["--settings"],
+    data = ["//src/libs/recording:schema.sql"],
+    main = "AmdRestPreviewCaseTest.py",
+)
+
 cc_test(
     name = "int8_sample_plan_test",
     srcs = ["Int8SamplePlanTest.cpp", "Int8SamplePlan.h"],
