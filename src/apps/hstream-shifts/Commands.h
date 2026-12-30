@@ -68,5 +68,7 @@ int Cut(const std::vector<std::string>& arguments);
 int Import(const std::vector<std::string>& arguments);
 // list GAME [--shifts NAME | --run N] [--json]
 int List(const std::vector<std::string>& arguments);
+// scan GAME [--run N | --database FILE --archive FILE [--pairing-asserted]] [--allow-drawn-picture] ...
+int Scan(const std::vector<std::string>& arguments);
 
 } // namespace hm::shifts_tool

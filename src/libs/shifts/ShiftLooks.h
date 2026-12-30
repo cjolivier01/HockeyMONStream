@@ -41,6 +41,10 @@ PictureBox MapToPicture(
 // fractions of the box; {0, 1, 0, 1} is the whole box. 0 for a part without an area.
 double InsideShare(const PictureBox& box, int picture_width, int picture_height, const BandFractions& part);
 inline constexpr BandFractions kWholeBox{0.0, 1.0, 0.0, 1.0};
+// The torso of a box: from 15 to 85 hundredths of its width and from 15 to 50 of its height. A look lies in
+// the picture where at least half of its torso does, and the gate's tenth number is the torso's share
+// inside. It is part of what those two mean, whatever bands a scan reads.
+inline constexpr BandFractions kTorso{0.15, 0.85, 0.15, 0.50};
 
 // A body's velocity from two of its boxes: the centre's x and the feet's y, in canvas pixels a second, over
 // the time between the two samples, which are given in nanoseconds of the run's clock. Without a time

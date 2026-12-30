@@ -27,7 +27,6 @@ CanvasBox Box(const double values[4]) {
   return {values[0], values[1], values[2], values[3]};
 }
 
-constexpr BandFractions kTorso{0.15, 0.85, 0.15, 0.50};
 constexpr BandFractions kBand{0.20, 0.80, 0.17, 0.42};
 
 void Mapping() {

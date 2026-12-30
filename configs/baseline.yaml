@@ -1536,3 +1536,64 @@ camera_experiments:
   # rink.camera / rink.tracking key it maps to, scaled into the units its
   # slider shows. The control list itself comes from CameraControlSpecs.h,
   # so there is nothing to restate here.
+
+# Per-player shift videos: what hstream-shifts reads. A shift is one player's
+# stay on the ice. A shift list says who was on from when to when, and a
+# player's video is the clips of his shifts, copied out of one archive without
+# decoding. The tool reads this section from the baseline alone: no user
+# overlay and no game setting changes it. docs/shift-videos.md has what each
+# value was measured against.
+shifts:
+  # The scan: one pass over a finished run's Program archive and its telemetry
+  # database that reads the sweater numbers into the run's evidence file.
+  # docs/shift-detection.md has what each value was measured against.
+  scan:
+    # The kinds of archive a scan reads: the first that the run published and
+    # that a scan takes. The 4K copy holds 94% of the reads the run's stitched
+    # archive gives and is the kind whose whole-game scans were measured; the
+    # master is the same picture at four times the decoding.
+    routes: [program_4k, program]
+    # A key picture is looked at where it lies at least this long after the
+    # last one that was. An NVIDIA run's archive has a key picture every half
+    # second and one more 267 ms after every eighth: all of them are taken.
+    minimum_look_interval_ms: 250
+    # An archive that gives fewer looks a second than this is scanned with a
+    # warning. With every second key picture of an NVIDIA run's archive, 1.05
+    # looks a second, a solver's score was 3 to 4 points lower; an AMD run's
+    # archive has a key picture once a second.
+    warn_below_looks_per_second: 1.9
+    # And one that gives fewer than this is not scanned. With every fourth key
+    # picture, 0.53 looks a second, the score was 9 to 11 points lower.
+    refuse_below_looks_per_second: 0.75
+    # The parts of a tracked box that are read, as fractions of the box: from
+    # x0 to x1 of its width and from y0 to y1 of its height. Both are read
+    # and a solver takes the surer answer: with the torso alone its score was
+    # 4 to 7 points lower, with the band alone about one.
+    bands:
+      torso: [0.15, 0.85, 0.15, 0.50]
+      band: [0.20, 0.80, 0.17, 0.42]
+    # Which looks are read. The gate scores every look from ten numbers that
+    # telemetry knows before a picture is decoded, and the share of the looks
+    # with the best scores is read. The better half holds about nine in ten of
+    # the reads that count (90.7 to 94% in six games) and cost a solver
+    # nothing, at half the reader's work.
+    gate:
+      model: gate-v1
+      share: 0.5
+    # The bands of one run of the recogniser. 8 was the fastest of 1, 8 and
+    # 64, and what is read does not depend on it.
+    batch: 8
+    # A scan computes on this share of the CPUs the process may use, with at
+    # most this many threads: past eight the reader gains a third for twice
+    # the cores, and a host that scans may be playing a game as well.
+    cpu_fraction: 0.5
+    maximum_threads: 8
+    # A read counts in the summary of numbers a scan prints where its
+    # confidence is at least this: the confidence from which a solver was
+    # measured to take a read.
+    summary_confidence: 0.65
+  # Play and periods, found from the run's tracked boxes ten times a second.
+  play:
+    # The fitted model, one file built into the tool: its weights, how its
+    # answer is decoded, and how the periods are picked.
+    model: play-v1

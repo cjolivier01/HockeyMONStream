@@ -405,3 +405,171 @@ cc_test(
         ":scan_cases",
     ],
 )
+
+# What a run drew into its own Program picture, as rectangles a band is held against.
+cc_library(
+    name = "overlays",
+    srcs = ["ShiftOverlays.cpp"],
+    hdrs = ["ShiftOverlays.h"],
+    include_prefix = "hstream/src/libs/shifts",
+    visibility = ["//visibility:public"],
+    deps = [
+        ":number_reader",
+        "//src/libs/scoreboard:placement",
+    ],
+)
+
+# What a scan reads in the launch configuration a run archived.
+cc_library(
+    name = "launch",
+    srcs = ["ShiftLaunch.cpp"],
+    hdrs = ["ShiftLaunch.h"],
+    include_prefix = "hstream/src/libs/shifts",
+    visibility = ["//visibility:public"],
+    deps = [
+        ":overlays",
+        "@com_google_absl//absl/status",
+        "@com_google_absl//absl/status:statusor",
+        "@yaml-cpp",
+    ],
+)
+
+# `shifts.scan` and `shifts.play` of the baseline, and how a scan's threads are split.
+cc_library(
+    name = "scan_settings",
+    srcs = ["ShiftScanSettings.cpp"],
+    hdrs = ["ShiftScanSettings.h"],
+    include_prefix = "hstream/src/libs/shifts",
+    visibility = ["//visibility:public"],
+    deps = [
+        ":json",
+        ":number_reader",
+        "@com_google_absl//absl/status",
+        "@com_google_absl//absl/status:statusor",
+        "@yaml-cpp",
+    ],
+)
+
+# Where a scan builds its evidence: a local disk that stays.
+cc_library(
+    name = "work_directory",
+    srcs = ["ShiftWorkDirectory.cpp"],
+    hdrs = ["ShiftWorkDirectory.h"],
+    include_prefix = "hstream/src/libs/shifts",
+    visibility = ["//visibility:public"],
+    deps = [
+        ":json",
+        "@com_google_absl//absl/status",
+        "@com_google_absl//absl/status:statusor",
+    ],
+)
+
+# One pass over a run's telemetry database: its samples, the tracked boxes a scan looks at, their velocities.
+cc_library(
+    name = "run",
+    srcs = ["ShiftRun.cpp"],
+    hdrs = ["ShiftRun.h"],
+    include_prefix = "hstream/src/libs/shifts",
+    visibility = ["//visibility:public"],
+    deps = [
+        ":evidence",
+        ":looks",
+        "//src/libs/recording",
+        "@com_google_absl//absl/status",
+        "@com_google_absl//absl/status:statusor",
+    ],
+)
+
+# The scan: a run's telemetry and a Program archive of it into an evidence file.
+cc_library(
+    name = "scan",
+    srcs = ["ShiftScan.cpp"],
+    hdrs = ["ShiftScan.h"],
+    # The share of a band inside the picture is taken here as the measured scanner took it.
+    copts = ["-ffp-contract=off"],
+    include_prefix = "hstream/src/libs/shifts",
+    visibility = ["//visibility:public"],
+    deps = [
+        ":colour",
+        ":evidence",
+        ":gate",
+        ":json",
+        ":launch",
+        ":looks",
+        ":number_reader",
+        ":overlays",
+        ":play",
+        ":run",
+        ":scan_settings",
+        ":storage",
+        "//src/libs/common:game_storage",
+        "//src/libs/media:keyframe_reader",
+        "//src/libs/media:mp4_splice",
+        "//src/libs/recording",
+        "//src/libs/recording:published_archives",
+        "@com_google_absl//absl/status",
+        "@com_google_absl//absl/status:statusor",
+        "@yaml-cpp",
+    ],
+)
+
+# The rectangles are bounds stated from numbers; the test draws what they bound with draw_display, which the
+# library itself does not link, and reads a launch key by key.
+cc_test(
+    name = "shift_overlays_test",
+    size = "small",
+    srcs = ["ShiftOverlaysTest.cpp"],
+    deps = [
+        ":launch",
+        ":overlays",
+        "//src/libs/draw_display:analytics_overlay",
+        "//src/libs/draw_display:analytics_overlay_atlas",
+        "//src/libs/draw_display:scorebug",
+        "//src/libs/draw_display:watermark",
+        "//src/libs/scoreboard:placement",
+        "//src/libs/scoreboard:reading_fields",
+        "//src/libs/scoreboard:teams",
+    ],
+)
+
+cc_test(
+    name = "shift_scan_settings_test",
+    size = "small",
+    srcs = ["ShiftScanSettingsTest.cpp"],
+    deps = [
+        ":scan_settings",
+        "@yaml-cpp",
+    ],
+)
+
+cc_test(
+    name = "shift_work_directory_test",
+    size = "small",
+    srcs = ["ShiftWorkDirectoryTest.cpp"],
+    deps = [":work_directory"],
+)
+
+# A made-up run for the scan's tests: its telemetry database, an archive's index made by hand, pictures by
+# formula and a reader of their pattern.
+cc_library(
+    name = "scan_game",
+    testonly = True,
+    hdrs = ["testdata/ShiftScanGame.h"],
+    deps = [
+        ":number_reader",
+        ":scan",
+        "//src/libs/media:keyframe_reader",
+        "//src/libs/media:mp4_splice",
+        "//src/libs/recording",
+    ],
+)
+
+cc_test(
+    name = "shift_run_test",
+    size = "small",
+    srcs = ["ShiftRunTest.cpp"],
+    deps = [
+        ":run",
+        ":scan_game",
+    ],
+)

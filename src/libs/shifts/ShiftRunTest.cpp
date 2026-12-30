@@ -1,0 +1,343 @@
+// The pass over a run's telemetry database, on a made-up run written from the recording library's schema:
+// the header and each refusal of it, the boxes of the instants and of the grid, each look's velocity from
+// the id's earliest and latest box in reach, cameras and rotations.
+#include "hstream/src/libs/shifts/ShiftRun.h"
+
+#include <unistd.h>
+
+#include <cstdlib>
+#include <iostream>
+#include <string>
+
+#include "src/libs/shifts/testdata/ShiftScanGame.h"
+
+namespace {
+namespace fs = std::filesystem;
+using namespace hm::shifts;
+using namespace hm::shifts::testdata;
+
+int failures = 0;
+
+void Check(bool condition, const std::string& what) {
+  if (condition)
+    return;
+  ++failures;
+  std::cerr << "FAIL: " << what << '\n';
+}
+
+bool Same(const CanvasBox& a, const CanvasBox& b) {
+  return a.left == b.left && a.top == b.top && a.width == b.width && a.height == b.height;
+}
+
+void Refused(const fs::path& root, const MadeUpRun& run, const std::string& run_id, const std::string& message) {
+  const fs::path file = root / "refused.db";
+  WriteRunDatabase(file, run);
+  const auto reader = RunReader::Open(file, run_id);
+  Check(
+      absl::IsFailedPrecondition(reader.status()) && reader.status().message() == file.string() + message,
+      "refused with `" + message + "`: " + std::string(reader.status().message()));
+}
+
+void Header(const fs::path& root) {
+  MadeUpRun run;
+  run.samples = 121;
+  run.launch = MadeUpLaunch();
+  const fs::path file = root / "game-a_telemetry-3.db";
+  WriteRunDatabase(file, run);
+  const auto reader = RunReader::Open(file, "");
+  Check(reader.ok(), "a run's database opens: " + std::string(reader.status().message()));
+  if (!reader.ok())
+    return;
+  const RunHeader& header = (*reader)->header();
+  Check(header.run_id == run.run_id && header.game_id == "game-a", "the run and the game it records");
+  Check(header.samples() == 121 && header.pts_ns[0] == 0 && header.pts_ns[120] == run.pts_ns(121), "every sample's time");
+  Check(header.frame_period_ns == 33333333, "the median time between two samples: " + std::to_string(header.frame_period_ns));
+  Check(header.canvas_width == 4000 && header.canvas_height == 1200, "the canvas");
+  Check(header.launch == run.launch && header.notes.empty(), "the launch it archived");
+  const auto named = RunReader::Open(file, run.run_id);
+  Check(named.ok() && (*named)->header().samples() == 121, "the run by its id");
+
+  const auto absent = RunReader::Open(root / "nothing.db", "");
+  Check(
+      absl::IsNotFound(absent.status()) && absent.status().message() == (root / "nothing.db").string() + " is not there",
+      "a database that is not there: " + std::string(absent.status().message()));
+  {
+    const fs::path other = root / "other.db";
+    sqlite3* db = nullptr;
+    sqlite3_open(other.c_str(), &db);
+    Sql(db, "PRAGMA application_id = 7; CREATE TABLE runs (run_id TEXT)");
+    sqlite3_close(db);
+    const auto wrong = RunReader::Open(other, "");
+    Check(
+        absl::IsDataLoss(wrong.status()) &&
+            wrong.status().message() ==
+                other.string() + " cannot be read as a telemetry database: Unsupported hockey telemetry database schema",
+        "a database of another kind: " + std::string(wrong.status().message()));
+  }
+
+  Refused(root, run, "0f000000-0000-4000-8000-00000000000f", " holds no run 0f000000-0000-4000-8000-00000000000f");
+  MadeUpRun two = run;
+  two.second_run = true;
+  Refused(root, two, "", " holds 2 completed runs: a scan takes a database of one run");
+  Refused(root, two, run.run_id, " holds 2 completed runs: a scan takes a database of one run");
+  two.second_run_completed = false;
+  {
+    const fs::path file2 = root / "second-unfinished.db";
+    WriteRunDatabase(file2, two);
+    Check(RunReader::Open(file2, "").ok(), "a second run that did not complete does not count");
+    const auto unfinished = RunReader::Open(file2, "0f000000-0000-4000-8000-000000000002");
+    Check(
+        absl::IsFailedPrecondition(unfinished.status()) &&
+            unfinished.status().message() ==
+                file2.string() + ": the run 0f000000-0000-4000-8000-000000000002 did not complete",
+        "a run that did not complete is not scanned: " + std::string(unfinished.status().message()));
+  }
+  MadeUpRun sought = run;
+  sought.sought_at_sample = 40;
+  Refused(root, sought, "", ": the run was sought, reset or changed its source at sample 40: a scan takes a run of one piece");
+  MadeUpRun none = run;
+  none.launch.clear();
+  {
+    const fs::path file3 = root / "no-launch.db";
+    WriteRunDatabase(file3, none);
+    const auto without = RunReader::Open(file3, "");
+    Check(
+        without.ok() && (*without)->header().launch.empty() &&
+            (*without)->header().notes == std::vector<std::string>{"the run archived no launch configuration"},
+        "a run that archived no launch says so");
+  }
+  // Rows that a run's database rules in and a scan does not take, made by hand behind a written database.
+  const auto damaged = [&](const std::string& sql, const std::string& message) {
+    const fs::path file4 = root / "damaged.db";
+    WriteRunDatabase(file4, run);
+    sqlite3* db = nullptr;
+    sqlite3_open(file4.c_str(), &db);
+    Sql(db, "PRAGMA foreign_keys=OFF; " + sql);
+    sqlite3_close(db);
+    const auto opened = RunReader::Open(file4, "");
+    Check(
+        absl::IsFailedPrecondition(opened.status()) && opened.status().message() == file4.string() + message,
+        "after `" + sql + "`: " + std::string(opened.status().message()));
+  };
+  damaged("DELETE FROM frames WHERE sample_id=50", ": the run's samples are not numbered 1, 2, 3 and so on: sample 51 stands where 50 should");
+  damaged("DELETE FROM frames WHERE sample_id=1", ": the run's samples are not numbered 1, 2, 3 and so on: sample 2 stands where 1 should");
+  damaged("UPDATE frames SET pts_ns=NULL WHERE sample_id=7", ": sample 7 has no time after the sample before it");
+  damaged("UPDATE frames SET pts_ns=pts_ns-40000000 WHERE sample_id=7", ": sample 7 has no time after the sample before it");
+  damaged("UPDATE frames SET reset_epoch=2 WHERE sample_id>=9", ": the run was sought, reset or changed its source at sample 9: a scan takes a run of one piece");
+  damaged("UPDATE frames SET source_id=1 WHERE sample_id>=10", ": the run was sought, reset or changed its source at sample 10: a scan takes a run of one piece");
+  damaged(
+      "INSERT INTO geometries SELECT run_id,2,width,height,coordinate_space,revision,NULL,NULL,NULL,mask_to_tracking FROM "
+      "geometries; UPDATE frames SET geometry_id=2 WHERE sample_id>=11",
+      ": the run's canvas changes at sample 11: a scan takes one canvas");
+  damaged("DELETE FROM frames WHERE sample_id>1", ": the run has fewer than two samples");
+  damaged("UPDATE runs SET sample_count=120", ": the run states 120 samples and holds 121");
+  damaged("DELETE FROM geometries", ": the run states no canvas");
+  damaged("UPDATE runs SET completed=0", " holds no completed run");
+  damaged(
+      "INSERT INTO config_events SELECT run_id,9,1,kind,key,value,artifact_name,artifact_contents FROM config_events "
+      "WHERE kind='run-configuration'; DELETE FROM frames WHERE sample_id>1",
+      ": the run has fewer than two samples");
+  {
+    const fs::path file5 = root / "two-launches.db";
+    WriteRunDatabase(file5, run);
+    sqlite3* db = nullptr;
+    sqlite3_open(file5.c_str(), &db);
+    Sql(db,
+        "INSERT INTO config_events SELECT run_id,9,1,kind,key,value,artifact_name,artifact_contents FROM config_events "
+        "WHERE kind='run-configuration'");
+    sqlite3_close(db);
+    const auto opened = RunReader::Open(file5, "");
+    Check(
+        opened.ok() && (*opened)->header().launch.empty() &&
+            (*opened)->header().notes ==
+                std::vector<std::string>{"the run archived more than one launch configuration: none of them is used"},
+        "a run that archived two launches uses neither");
+  }
+}
+
+void Tracks(const fs::path& root) {
+  MadeUpRun run;
+  run.samples = 301;
+  run.samples_without_camera = {46};
+  const fs::path file = root / "tracks.db";
+  WriteRunDatabase(file, run);
+  auto reader = RunReader::Open(file, "");
+  if (!reader.ok()) {
+    Check(false, "the database opens: " + std::string(reader.status().message()));
+    return;
+  }
+  // Instants at samples 1, 16, 31, ...; the grid at 1, 4, 7, ... as a run of this rate has it.
+  std::vector<int64_t> instants, grid;
+  for (int64_t sample = 1; sample <= 301; sample += 15)
+    instants.push_back(sample);
+  for (int64_t sample = 1; sample <= 301; sample += 3)
+    grid.push_back(sample);
+  int64_t told = 0, last_told = 0;
+  const auto tracks = (*reader)->ReadTracks(
+      instants,
+      grid,
+      [&](int64_t sample) {
+        ++told;
+        last_told = sample;
+      },
+      {});
+  Check(tracks.ok(), "the tracks are read: " + std::string(tracks.status().message()));
+  if (!tracks.ok())
+    return;
+  Check(tracks->track_rows == 301 * 9, "every row was passed over");
+  Check(told >= 1 && last_told <= 301, "the pass says how far it is");
+  Check(tracks->instants.size() == instants.size() && tracks->looks.size() == instants.size() * 9, "nine looks an instant");
+  Check(tracks->first_camera_sample == 3, "the first sample with a Program camera");
+  const int64_t reach = VelocityReach((*reader)->header().frame_period_ns);
+  Check(reach == 8, "a quarter of a second is 8 samples at 30 frames a second");
+  size_t at = 0;
+  for (size_t k = 0; k < tracks->instants.size(); ++k) {
+    const RunInstant& instant = tracks->instants[k];
+    const int sample = static_cast<int>(instants[k]);
+    const std::string row = "instant " + std::to_string(k) + " (sample " + std::to_string(sample) + ")";
+    Check(instant.sample_id == sample && instant.first_look == at && instant.looks == 9, row + ": its looks' place");
+    Check(instant.has_camera == run.has_camera(sample), row + ": whether it has a camera");
+    if (instant.has_camera)
+      Check(Same(instant.camera, run.camera(sample)), row + ": the Program camera's row, not another camera's");
+    Check(instant.has_rotation && instant.edge_left == 0 && instant.edge_right == 0, row + ": its rotation row");
+    for (int place = 0; place < 9; ++place) {
+      const RunLook& look = tracks->looks[at + static_cast<size_t>(place)];
+      const bool marker = place == 8;
+      const uint64_t id = marker ? run.marker_id(sample) : run.skater_id(place);
+      const CanvasBox box = marker ? run.marker(sample) : run.skater(place, sample);
+      Check(look.track_id == id && look.class_id == 0 && Same(look.box, box), row + ": look " + std::to_string(place));
+      Check(look.score == static_cast<float>(marker ? 0.75 : 0.5 + 0.0625 * place), row + ": its score");
+      // The velocity: the id's earliest and latest box within reach of the instant. A skater has a box at
+      // every sample; the marker's id changes with the sample's parity.
+      int earliest = std::max(1, sample - static_cast<int>(reach)), latest = std::min(run.samples, sample + static_cast<int>(reach));
+      if (marker) {
+        earliest += (earliest % 2) != (sample % 2);
+        latest -= (latest % 2) != (sample % 2);
+      }
+      const LookVelocity wanted = VelocityBetween(
+          marker ? run.marker(earliest) : run.skater(place, earliest),
+          run.pts_ns(earliest),
+          marker ? run.marker(latest) : run.skater(place, latest),
+          run.pts_ns(latest),
+          box);
+      Check(
+          look.velocity.x == wanted.x && look.velocity.y == wanted.y && look.velocity.dt == wanted.dt &&
+              look.velocity.speed_heights == wanted.speed_heights && wanted.dt > 0,
+          row + ": the velocity of look " + std::to_string(place));
+    }
+    at += 9;
+  }
+  // The grid's boxes, as the evidence keeps them.
+  Check(tracks->grid.size() == grid.size() * 9, "nine boxes a grid sample");
+  bool grid_right = tracks->grid.size() == grid.size() * 9;
+  for (size_t i = 0; grid_right && i < tracks->grid.size(); ++i) {
+    const EvidenceTrack& track = tracks->grid[i];
+    const int sample = static_cast<int>(grid[i / 9]), place = static_cast<int>(i % 9);
+    const CanvasBox box = place == 8 ? run.marker(sample) : run.skater(place, sample);
+    grid_right = track.sample_id == sample && track.ordinal == place && track.pts_ns == run.pts_ns(sample) &&
+        track.track_id == (place == 8 ? run.marker_id(sample) : run.skater_id(place)) && track.class_id == 0 &&
+        track.left == static_cast<double>(static_cast<float>(box.left)) && track.top == static_cast<double>(static_cast<float>(box.top)) &&
+        track.width == box.width && track.height == box.height;
+  }
+  Check(grid_right, "each as single precision holds it, with its sample's time");
+
+  // No instants and no grid; instants that are no samples; a stop.
+  const auto nothing = (*reader)->ReadTracks({}, {}, {}, {});
+  Check(nothing.ok() && nothing->looks.empty() && nothing->grid.empty() && nothing->first_camera_sample == 3, "nothing asked, nothing read");
+  for (const std::vector<int64_t>& bad : {std::vector<int64_t>{0}, {302}, {5, 5}, {9, 4}})
+    Check(
+        absl::IsInvalidArgument((*reader)->ReadTracks(bad, {}, {}, {}).status()) &&
+            absl::IsInvalidArgument((*reader)->ReadTracks({}, bad, {}, {}).status()),
+        "samples that are not ascending samples of the run are refused");
+  const auto stopped = (*reader)->ReadTracks(instants, grid, {}, [] { return true; });
+  Check(
+      absl::IsCancelled(stopped.status()) && stopped.status().message() == "stopped while the run's tracks were read",
+      "a stop ends the pass: " + std::string(stopped.status().message()));
+  // The last sample and the first: their reach ends at the run's ends.
+  const auto ends = (*reader)->ReadTracks({1, 301}, {}, {}, {});
+  Check(ends.ok() && ends->looks.size() == 18, "the run's first and last sample");
+  if (ends.ok() && ends->looks.size() == 18) {
+    const LookVelocity first =
+        VelocityBetween(run.skater(1, 1), run.pts_ns(1), run.skater(1, 9), run.pts_ns(9), run.skater(1, 1));
+    const LookVelocity last =
+        VelocityBetween(run.skater(1, 293), run.pts_ns(293), run.skater(1, 301), run.pts_ns(301), run.skater(1, 301));
+    Check(ends->looks[1].velocity.x == first.x && ends->looks[10].velocity.x == last.x, "have the boxes there are");
+  }
+
+  // A tracker id that is no number names its sample.
+  MadeUpRun bad = run;
+  bad.bad_track_id_sample = 20;
+  const fs::path bad_file = root / "bad-id.db";
+  WriteRunDatabase(bad_file, bad);
+  auto bad_reader = RunReader::Open(bad_file, "");
+  if (bad_reader.ok()) {
+    const auto refused = (*bad_reader)->ReadTracks(instants, grid, {}, {});
+    Check(
+        absl::IsFailedPrecondition(refused.status()) &&
+            refused.status().message() == bad_file.string() + ": a tracker id of sample 20 is no decimal number of 64 bits",
+        "a tracker id that is no number: " + std::string(refused.status().message()));
+  }
+  // An id of all 64 bits is kept; one bit more is refused.
+  {
+    const fs::path wide_file = root / "wide-id.db";
+    WriteRunDatabase(wide_file, run);
+    sqlite3* db = nullptr;
+    sqlite3_open(wide_file.c_str(), &db);
+    Sql(db, "UPDATE tracks SET tracking_id='18446744073709551615' WHERE sample_id=16 AND ordinal=2");
+    sqlite3_close(db);
+    {
+      // The reader holds its read transaction while it lives: it goes before the file is changed again.
+      auto wide = RunReader::Open(wide_file, "");
+      const auto read = wide.ok() ? (*wide)->ReadTracks({16}, {}, {}, {}) : absl::StatusOr<RunTracks>(wide.status());
+      Check(read.ok() && read->looks[2].track_id == UINT64_MAX, "an id of all 64 bits");
+      Check(read.ok() && read->looks[2].velocity.dt == 0 && std::isnan(read->looks[2].velocity.x), "an id seen once has no velocity");
+    }
+    sqlite3_open(wide_file.c_str(), &db);
+    Sql(db, "UPDATE tracks SET tracking_id='18446744073709551616' WHERE sample_id=16 AND ordinal=2");
+    sqlite3_close(db);
+    auto wider = RunReader::Open(wide_file, "");
+    Check(
+        wider.ok() && absl::IsFailedPrecondition((*wider)->ReadTracks({16}, {}, {}, {}).status()),
+        "one more than 64 bits hold is refused");
+  }
+  // A run without rotation rows, and one without cameras.
+  MadeUpRun bare = run;
+  bare.rotation_rows = false;
+  bare.first_camera_sample = 1000;
+  const fs::path bare_file = root / "bare.db";
+  WriteRunDatabase(bare_file, bare);
+  auto bare_reader = RunReader::Open(bare_file, "");
+  if (bare_reader.ok()) {
+    const auto read = (*bare_reader)->ReadTracks(instants, {}, {}, {});
+    Check(
+        read.ok() && read->first_camera_sample == 0 && !read->instants[3].has_camera && !read->instants[3].has_rotation,
+        "a run without cameras and rotations has neither");
+  }
+}
+
+} // namespace
+
+int main() {
+  const char* temporary = std::getenv("TEST_TMPDIR");
+  std::string made =
+      (fs::path(temporary != nullptr && *temporary != '\0' ? temporary : "/tmp") / "shift-run-XXXXXX").string();
+  if (::mkdtemp(made.data()) == nullptr) {
+    std::cerr << "FAIL: no directory for the test's files\n";
+    return 1;
+  }
+  try {
+    Header(made);
+    Tracks(made);
+  } catch (const std::exception& failure) {
+    ++failures;
+    std::cerr << "FAIL: " << failure.what() << '\n';
+  }
+  std::error_code ignored;
+  fs::remove_all(made, ignored);
+  if (failures != 0) {
+    std::cerr << failures << " checks failed\n";
+    return 1;
+  }
+  std::cout << "shift_run_test: every check passed\n";
+  return 0;
+}

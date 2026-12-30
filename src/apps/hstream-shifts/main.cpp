@@ -38,6 +38,12 @@ const Command kCommands[] = {
      "list GAME [--shifts NAME | --run N] [--json]",
      "Prints who has how many shifts in a list of the game, on the ice and in play, and what was left unnamed.",
      List},
+    {"scan",
+     "scan GAME [--run N | --database FILE --archive FILE [--pairing-asserted]] [--allow-drawn-picture]\n"
+     "      [--restart] [--work-dir DIR] [--game-start TIME] [--game-id ID]",
+     "Reads the sweater numbers of a finished run from its Program archive and its telemetry into the game's "
+     "evidence file.",
+     Scan},
 };
 
 volatile sig_atomic_t stop_signal = 0;
