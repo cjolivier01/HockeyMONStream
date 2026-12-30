@@ -1187,7 +1187,7 @@ output over in pieces, 4.9 GB were 39 to 94 s of silence and a stop took 23 to
 
 ### Stopping it and what it returns
 
-`video` stops as the other commands do, and looks for a stop before each
+`video` stops as `cut` and `import` do, and looks for a stop before each
 player's plan as well, in a dry run too. A cut that is stopped has published
 nothing; players cut before it keep their videos.
 
