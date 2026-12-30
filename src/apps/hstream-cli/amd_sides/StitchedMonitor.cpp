@@ -12,9 +12,9 @@ namespace {
 const PreviewChannelName kProgramsChannel{PreviewPicture::kProgram, 0};
 const PreviewChannelName kMonitorsChannel{PreviewPicture::kMonitor, 0};
 
-// Whether `element` is the element of the stitched monitor's channel.
+// Whether `element` is the element of the stitched monitor's channel. No element is no channel's.
 bool IsMonitor(GstElement* element) {
-  const auto channel = element ? ChannelOfPreviewElement(element) : std::nullopt;
+  const auto channel = ChannelOfPreviewElement(element);
   return channel && channel->picture == PreviewPicture::kMonitor;
 }
 } // namespace
@@ -31,7 +31,7 @@ PreviewChannelName RenderSinksChannel(const NvDsConfig& config) {
 }
 
 bool IsRenderSinksChannel(GstElement* channel) {
-  const auto name = channel ? ChannelOfPreviewElement(channel) : std::nullopt;
+  const auto name = ChannelOfPreviewElement(channel);
   return name && (name->picture == PreviewPicture::kProgram || name->picture == PreviewPicture::kMonitor);
 }
 

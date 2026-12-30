@@ -4,6 +4,8 @@
 // what the opener turns down before it makes anything. The configurations are the shipped structural file's
 // sections through the application's own functions for each kind of stage. Nothing is drawn: no device.
 // docs/gpu-backend-one-application-plan.md, unit 29b.
+#include <atomic>
+#include <cstdlib>
 #include <iostream>
 #include <memory>
 #include <string>
@@ -46,6 +48,20 @@ void Expect(bool ok, const std::string& what) {
   if (!ok) {
     ++failures;
     std::cerr << "FAILED: " << what << std::endl;
+  }
+}
+
+// The calls GLib and GStreamer refuse while the tests run: each is said as a critical message, and none is
+// expected here: a parent, a pad or caps that are not there are asked for nothing. The first few are
+// printed; under a sweep of single edits the first one ends the test.
+std::atomic<int> refused{0};
+
+void CountRefused(const gchar* domain, GLogLevelFlags, const gchar* message, gpointer) {
+  if (++refused <= 5)
+    std::cerr << "REFUSED: " << (domain ? domain : "") << ": " << (message ? message : "") << std::endl;
+  if (std::getenv("HSTREAM_TEST_ENDS_AT_FIRST_FAILURE")) {
+    std::cout << checks << " checks, a call was refused" << std::endl;
+    std::_Exit(1);
   }
 }
 
@@ -119,7 +135,9 @@ void TestTheStage() {
     Expect(On(shipped, stage), std::string("the shipped file has ") + stage + " on");
   const auto program = Read(shipped);
   Expect(!InstanceStreamIsThePanorama(*program), "Program's graph hands its sinks Program");
-  Expect(RenderSinksChannel(*program).picture == PreviewPicture::kProgram, "its render sink is Program's preview");
+  Expect(
+      RenderSinksChannel(*program).picture == PreviewPicture::kProgram && RenderSinksChannel(*program).camera == 0,
+      "its render sink is Program's preview, which names no camera");
 
   // A launch that only stitches: the application's own function for it switches all five off.
   for (const bool mask : {false, true}) {
@@ -131,8 +149,8 @@ void TestTheStage() {
     Expect(InstanceStreamIsThePanorama(*stitched), "a launch that only stitches hands its sinks the panorama");
     const PreviewChannelName channel = RenderSinksChannel(*stitched);
     Expect(
-        channel.picture == PreviewPicture::kMonitor && PreviewChannelText(channel) == "stitched",
-        "its render sink is the stitched monitor, named stitched");
+        channel.picture == PreviewPicture::kMonitor && channel.camera == 0 && PreviewChannelText(channel) == "stitched",
+        "its render sink is the stitched monitor, named stitched, which names no camera");
   }
 
   // A Program configuration whose cropper a layer switched off is neither: the question answers no, and
@@ -382,12 +400,29 @@ void TestThePicture() {
   {
     Sinks padless(false);
     Expect(gst_bin_add(GST_BIN(padless.bin), elements.monitor), "the monitor's element in sinks without a pad");
+    const int before = GST_OBJECT_REFCOUNT_VALUE(padless.bin);
     ExpectStatus(
         RenderSinksPictureOf(kMonitor, elements.monitor, 3840, 2160),
         absl::StatusCode::kFailedPrecondition,
         nowhere,
         "sinks without the pad");
+    Expect(
+        GST_OBJECT_REFCOUNT_VALUE(padless.bin) == before, "a look that finds no pad keeps no reference of the sinks");
     gst_bin_remove(GST_BIN(padless.bin), elements.monitor);
+  }
+  {
+    // A parent that is no element has no pad to be asked for: the monitor stands in no sinks.
+    GstPad* stranger = GST_PAD(gst_object_ref_sink(gst_pad_new("stranger", GST_PAD_SRC)));
+    Expect(
+        gst_object_set_parent(GST_OBJECT(elements.monitor), GST_OBJECT(stranger)),
+        "the monitor's element under a parent that is no element");
+    ExpectStatus(
+        RenderSinksPictureOf(kMonitor, elements.monitor, 3840, 2160),
+        absl::StatusCode::kFailedPrecondition,
+        nowhere,
+        "a parent that is no element");
+    gst_object_unparent(GST_OBJECT(elements.monitor));
+    gst_object_unref(stranger);
   }
   {
     // In the sinks, as the render sink's branch stands: nothing before the caps, then the panorama's size,
@@ -395,17 +430,32 @@ void TestThePicture() {
     Sinks sinks;
     Expect(gst_bin_add(GST_BIN(sinks.bin), elements.monitor), "the monitor's element in the sinks");
     sinks.Play();
+    GstPad* entry = gst_element_get_static_pad(sinks.bin, "sink");
+    // What a look holds of the sinks and of their pad, beside the test's own references.
+    const auto held = [&] {
+      return std::make_pair(GST_OBJECT_REFCOUNT_VALUE(sinks.bin), GST_OBJECT_REFCOUNT_VALUE(entry));
+    };
+    const auto before = held();
     ExpectStatus(
         RenderSinksPictureOf(kMonitor, elements.monitor, 3840, 2160),
         absl::StatusCode::kFailedPrecondition,
         "The panorama came to the sinks without its caps",
         "before the caps");
+    Expect(held() == before, "a look before the caps keeps no reference of the sinks or of their pad");
     sinks.Caps("video/x-raw, format=RGBA, width=12348, height=3258, framerate=30000/1001");
+    GstCaps* current = gst_pad_get_current_caps(entry);
+    const int caps_before = GST_CAPS_REFCOUNT_VALUE(current);
     const auto panorama = RenderSinksPictureOf(kMonitor, elements.monitor, 3840, 2160);
     Expect(
-        panorama.ok() && panorama->channel.picture == PreviewPicture::kMonitor && panorama->width == 12348 &&
-            panorama->height == 3258,
+        panorama.ok() && panorama->channel.picture == PreviewPicture::kMonitor && panorama->channel.camera == 0 &&
+            panorama->width == 12348 && panorama->height == 3258,
         "the panorama's size at the sinks' pad: " + panorama.status().ToString());
+    Expect(
+        held() == before && GST_CAPS_REFCOUNT_VALUE(current) == caps_before,
+        "a look at the panorama's size keeps no reference of the sinks, of their pad or of the caps: " +
+            std::to_string(GST_CAPS_REFCOUNT_VALUE(current)) + " of the caps where there were " +
+            std::to_string(caps_before));
+    gst_caps_unref(current);
     sinks.Caps("video/x-raw(memory:NVMM), format=RGBA, width=8192, height=2160, framerate=25/1");
     const auto other = RenderSinksPictureOf(kMonitor, elements.monitor, 3840, 2160);
     Expect(
@@ -420,6 +470,8 @@ void TestThePicture() {
         absl::StatusCode::kInvalidArgument,
         "The panorama came to the sinks with caps that are no picture's",
         "caps that are no picture's");
+    Expect(held() == before, "a look at caps that are no picture's keeps no reference of the sinks or of their pad");
+    gst_object_unref(entry);
     gst_element_set_state(sinks.bin, GST_STATE_NULL);
     gst_bin_remove(GST_BIN(sinks.bin), elements.monitor);
   }
@@ -470,11 +522,14 @@ int main(int argc, char** argv) {
     std::cerr << "usage: " << argv[0] << " ds_hockey_app_config.yaml" << std::endl;
     return 2;
   }
+  for (const char* domain : {"GStreamer", "GLib-GObject", "GLib"})
+    g_log_set_handler(domain, G_LOG_LEVEL_CRITICAL, CountRefused, nullptr);
   structural = YAML::LoadFile(argv[1]);
   TestTheStage();
   TestTheChannels();
   TestThePicture();
   TestTheOpener();
+  Expect(refused == 0, "no call of GLib's or GStreamer's was refused: " + std::to_string(refused.load()));
   std::cout << checks << " checks, " << failures << " failed" << std::endl;
   return failures ? 1 : 0;
 }
