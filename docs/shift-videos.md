@@ -1142,8 +1142,9 @@ nothing; players cut before it keep their videos.
 
 With several players, one who is not in the list or has nothing to cut does
 not stop the others: the rest are cut, and the status is the first such
-finding's. With `--team` a player with nothing to cut is one line and no
-finding. Anything else ends the command at that player.
+finding's. It stays that where the inventory cannot be refreshed after the
+videos are written, which is said. With `--team` a player with nothing to cut
+is one line and no finding. Anything else ends the command at that player.
 
 Every value comes from the baseline alone: no user overlay and no game setting
 is read, and none has a fallback in the program.
