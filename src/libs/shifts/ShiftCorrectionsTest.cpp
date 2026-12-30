@@ -514,6 +514,22 @@ void Saves() {
         absl::IsInvalidArgument(SaveCorrections(lock->get(), game, *second, second->document)),
         "A corrections file that is a directory");
     fs::remove(CorrectionsPath(game));
+    // Nor is one that is larger than a corrections file may be: said as that, by the document's name.
+    Spit(CorrectionsPath(game), std::string(kMaximumCorrectionsBytes + 1, ' '));
+    const absl::Status large = SaveCorrections(lock->get(), game, *second, second->document);
+    expect(
+        large.message().find("is larger than a game's corrections") != std::string::npos,
+        "A corrections file that is too large to compare with: " + Said(large));
+    fs::remove(CorrectionsPath(game));
+    // A tree that breaks a rule is refused where the save would print it, and nothing is written.
+    json::Node broken = json::Node::Object();
+    broken.Set("statements", json::Node::Text("none"));
+    const absl::Status unprinted = SaveCorrections(lock->get(), game, *first, broken);
+    expect(
+        absl::IsInvalidArgument(unprinted) &&
+            unprinted.message() == "the corrections to save: statements must be a list",
+        "A save of a tree that is no document: " + Said(unprinted));
+    expect(!fs::exists(CorrectionsPath(game)), "Nothing is written for it");
   }
 
   // The rule by itself: what was loaded against what is there now.
