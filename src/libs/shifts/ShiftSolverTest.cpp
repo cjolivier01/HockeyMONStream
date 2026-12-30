@@ -796,11 +796,19 @@ void TheMeasuredSuggestion() {
 // a dark sweater (0 and 0.50 in the two numbers) and four a light one (1 and 0.52), so the groups differ in
 // size and the second number's spread is a fiftieth of the first's. Four more bodies wear one-digit numbers,
 // which are placed by the two groups' means and have no part in finding them.
+struct Body {
+  int number;
+  // The sweater's first two colour numbers.
+  float first, second;
+  // What the first number is higher by at the second of a minute's two instants and lower by at the first;
+  // and a third number that varies with the body, where it is not the 0.5 of every other number.
+  float wobble = 0.0F, third = 0.5F;
+  // The colour lacks a number: no pixel of its region lies in the picture.
+  bool lacking = false;
+};
+Evidence BodiesEvidence(const std::vector<Body>& bodies);
+
 void TheTwoGroups() {
-  struct Body {
-    int number;
-    float first, second;
-  };
   const std::vector<Body> bodies = {
       {11, 0.0F, 0.50F},
       {12, 0.0F, 0.50F},
@@ -817,46 +825,7 @@ void TheTwoGroups() {
       // nearer the other as the numbers stand.
       {7, 0.9F, 0.50F},
       {8, 0.1F, 0.52F}};
-  Evidence evidence;
-  evidence.meta = {{"reader.stock", "made-up"}, {"band.band", "made-up"}, {"band.torso", "made-up"}};
-  for (int64_t minute = 0; minute < 10; ++minute)
-    for (const int64_t half : {0, 1}) {
-      EvidenceInstant instant;
-      instant.k = static_cast<int64_t>(evidence.instants.size());
-      instant.frame = instant.k * 30;
-      instant.sample_id = instant.frame + 1;
-      instant.pts_ns = minute * 60'000'000'000 + half * 500'000'000;
-      instant.archive_pts_ns = instant.pts_ns;
-      instant.looks = static_cast<int64_t>(bodies.size());
-      evidence.instants.push_back(instant);
-      for (size_t body = 0; body < bodies.size(); ++body) {
-        EvidenceLook look;
-        look.k = instant.k;
-        look.ordinal = static_cast<int64_t>(body);
-        look.track_id = 100 + body;
-        look.left = 100.0 * static_cast<double>(body);
-        look.top = 100;
-        look.width = 60;
-        look.height = 150;
-        look.score = 0.9;
-        look.source_height = 150;
-        look.in_source = true;
-        look.inside_box = 1;
-        look.colour.fill(0.5F);
-        look.colour[0] = bodies[body].first;
-        look.colour[1] = bodies[body].second;
-        evidence.looks.push_back(look);
-        EvidenceRead read;
-        read.k = instant.k;
-        read.ordinal = look.ordinal;
-        read.reader = "stock";
-        read.band = "torso";
-        read.inside = 1;
-        read.text = std::to_string(bodies[body].number);
-        read.confidence = 0.95;
-        evidence.reads.push_back(read);
-      }
-    }
+  const Evidence evidence = BodiesEvidence(bodies);
   const SolverEvidence view = Take(MakeSolverEvidence(evidence), "the evidence of ten bodies");
   SolverSuggestSettings settings = baseline.suggest;
   settings.weak_min_sightings = 5;
@@ -884,6 +853,97 @@ void TheTwoGroups() {
   Expect(!Take(SuggestRoster(view, baseline.front, settings), "too few looks").found, "120 looks where 121 are asked");
   settings.min_looks = 120;
   Expect(Take(SuggestRoster(view, baseline.front, settings), "looks enough").found, "120 looks where 120 are asked");
+
+  // Which group stands first hangs on the sign of the direction the looks vary most in, and the sign is the
+  // one that puts the direction's largest part above 0. Here the first colour number has by far the widest
+  // spread as it stands and is the least told by the sweater: it wobbles by 0.3 around 0.7 for the dark
+  // bodies and around 0.3 for the light ones, while the second and the third number say the sweater exactly,
+  // low for dark and high for light. So the largest part of the direction is the second number's, and the
+  // dark bodies, low in it, are the first side.
+  {
+    const std::vector<Body> wobbling = {
+        {11, 0.7F, 0.50F, 0.3F, 0.50F},
+        {12, 0.7F, 0.50F, 0.3F, 0.50F},
+        {21, 0.3F, 0.52F, 0.3F, 0.52F},
+        {22, 0.3F, 0.52F, 0.3F, 0.52F},
+        {23, 0.3F, 0.52F, 0.3F, 0.52F},
+        {24, 0.3F, 0.52F, 0.3F, 0.52F}};
+    const SolverEvidence wobbly = Take(MakeSolverEvidence(BodiesEvidence(wobbling)), "bodies that wobble");
+    const SolverSuggestion sides = Take(SuggestRoster(wobbly, baseline.front, baseline.suggest), "a wobbling number");
+    Expect(
+        sides.found && SuggestedSideText(sides.sides[0]) == "11,12" &&
+            SuggestedSideText(sides.sides[1]) == "21,22,23,24",
+        "The first side is the one low in the direction's largest part: " + SuggestedSideText(sides.sides[0]) + " | " +
+            SuggestedSideText(sides.sides[1]));
+  }
+  // A look whose colour lacks a number has no part in the two groups and belongs to no side: a body all of
+  // whose looks lack one is suggested for neither, however often its number is read.
+  {
+    std::vector<Body> some = bodies;
+    some.push_back({33, 0.0F, 0.50F, 0.0F, 0.5F, true});
+    const SolverEvidence lacking = Take(MakeSolverEvidence(BodiesEvidence(some)), "a body without a whole colour");
+    settings.min_looks = 40;
+    const SolverSuggestion sides =
+        Take(SuggestRoster(lacking, baseline.front, settings), "a colour that lacks a number");
+    Expect(
+        sides.found && SuggestedSideText(sides.sides[0]) == "5,7,11,12" &&
+            SuggestedSideText(sides.sides[1]) == "6,8,21,22,23,24",
+        "A body whose colour lacks a number is on no side: " + SuggestedSideText(sides.sides[0]) + " | " +
+            SuggestedSideText(sides.sides[1]));
+    settings.min_looks = 121;
+    Expect(
+        !Take(SuggestRoster(lacking, baseline.front, settings), "its looks do not count").found,
+        "And its looks are none of the looks the two groups are found from");
+  }
+}
+
+// Bodies seen at two instants half a second apart in each of ten minutes, each with its number read by the
+// stock reader and its sweater's two colour numbers; every other colour number is 0.5.
+Evidence BodiesEvidence(const std::vector<Body>& bodies) {
+  Evidence evidence;
+  evidence.meta = {{"reader.stock", "made-up"}, {"band.band", "made-up"}, {"band.torso", "made-up"}};
+  for (int64_t minute = 0; minute < 10; ++minute)
+    for (const int64_t half : {0, 1}) {
+      EvidenceInstant instant;
+      instant.k = static_cast<int64_t>(evidence.instants.size());
+      instant.frame = instant.k * 30;
+      instant.sample_id = instant.frame + 1;
+      instant.pts_ns = minute * 60'000'000'000 + half * 500'000'000;
+      instant.archive_pts_ns = instant.pts_ns;
+      instant.looks = static_cast<int64_t>(bodies.size());
+      evidence.instants.push_back(instant);
+      for (size_t body = 0; body < bodies.size(); ++body) {
+        EvidenceLook look;
+        look.k = instant.k;
+        look.ordinal = static_cast<int64_t>(body);
+        look.track_id = 100 + body;
+        look.left = 100.0 * static_cast<double>(body);
+        look.top = 100;
+        look.width = 60;
+        look.height = 150;
+        look.score = 0.9;
+        look.source_height = 150;
+        look.in_source = true;
+        look.inside_box = 1;
+        look.colour.fill(0.5F);
+        look.colour[0] = bodies[body].first + (half == 1 ? bodies[body].wobble : -bodies[body].wobble);
+        look.colour[1] = bodies[body].second;
+        look.colour[2] = bodies[body].third;
+        if (bodies[body].lacking)
+          look.colour[40] = std::numeric_limits<float>::quiet_NaN();
+        evidence.looks.push_back(look);
+        EvidenceRead read;
+        read.k = instant.k;
+        read.ordinal = look.ordinal;
+        read.reader = "stock";
+        read.band = "torso";
+        read.inside = 1;
+        read.text = std::to_string(bodies[body].number);
+        read.confidence = 0.95;
+        evidence.reads.push_back(read);
+      }
+    }
+  return evidence;
 }
 
 // ---- The list a solve writes.
@@ -1061,7 +1121,25 @@ void TheClock() {
       "No origin and no word");
   Expect(Take(SolveClockOf(evidence, int64_t{7'000'000}), "a clock").origin_ns == 7'000'000, "A person's word alone");
   evidence.meta["origin.ns"] = "-1";
-  Expect(!SolveClockOf(evidence, std::nullopt).ok(), "An origin before the game is none");
+  Expect(
+      Refuses(
+          SolveClockOf(evidence, std::nullopt).status(),
+          absl::StatusCode::kFailedPrecondition,
+          "The evidence states a game time before 0 for the start of its run"),
+      "An origin before the game is none");
+  evidence.meta["origin.ns"] = "0";
+  Expect(Take(SolveClockOf(evidence, std::nullopt), "a clock from 0").origin_ns == 0, "A run that begins the game");
+  // A first instant before the archive's first picture is none; a frame period of a nanosecond is one.
+  evidence.meta["run.frame_period_ns"] = "1";
+  evidence.instants[0].frame = 30;
+  Expect(
+      Take(SolveClockOf(evidence, std::nullopt), "a period of a nanosecond").first_sample_ns == 1'000'000'000 - 30,
+      "A frame period of one nanosecond");
+  evidence.instants[0].frame = -1;
+  Expect(
+      absl::IsFailedPrecondition(SolveClockOf(evidence, std::nullopt).status()),
+      "A first instant before the archive's first picture");
+  evidence.instants[0].frame = 0;
   evidence.meta["origin.ns"] = "12.5";
   Expect(
       Take(SolveClockOf(evidence, int64_t{7'000'000}), "a clock").origin_ns == 7'000'000,
@@ -1575,6 +1653,81 @@ void ASideNobodyTyped() {
     for (const Player& player : result.list.players)
       home_only = home_only && player.side == "home";
     Expect(home_only && result.list.away && result.list.away->matched_numbers == 0, "Only home's players are listed");
+  }
+  // The typed side wears the light sweaters, which stand second where nothing is known: its numbers are the
+  // known ones all the same, and the other side gets the dark sweaters' numbers.
+  {
+    const Evidence evidence = Scanned("number_the_roster_lacks");
+    const RosterSuggestion light = Take(SuggestGameRoster(evidence, RosterOf(kAway, ""), baseline), "home in light");
+    Expect(
+        light.first_is == "home" && SuggestedSideText(light.suggestion.sides[0]) == "31,32,33,34,35,36,37,38,39,41" &&
+            SuggestedSideText(light.suggestion.sides[1]) == "11,12,13,14,15,16,17,18,19,21",
+        "A typed home side in the light sweaters is the first side");
+    const RosterSuggestion away = Take(SuggestGameRoster(evidence, RosterOf("", kHome), baseline), "away in dark");
+    Expect(
+        away.first_is == "away" && SuggestedSideText(away.suggestion.sides[0]) == "11,12,13,14,15,16,17,18,19,21",
+        "A typed away side in the dark sweaters is the first side");
+    const SolveResult solved =
+        Take(SolveToList(evidence, RosterOf(kAway, ""), baseline, model, Request()), "home in light, away not typed");
+    Expect(
+        solved.suggested_side == "away" && SuggestedSideText(solved.suggested) == "11,12,13,14,15,16,17,18,19,21",
+        "The side nobody typed gets the numbers of the sweaters the typed side does not wear");
+    const SolveResult other =
+        Take(SolveToList(evidence, RosterOf("", kHome), baseline, model, Request()), "away in dark, home not typed");
+    Expect(
+        other.suggested_side == "home" && SuggestedSideText(other.suggested) == "31,32,33,34,35,36,37,38,39,41",
+        "Whichever side that is");
+  }
+  // One number to suggest: the sentence for one. Two bodies in dark sweaters and one in a light one.
+  {
+    Evidence evidence = BodiesEvidence({{11, 0.0F, 0.50F}, {12, 0.0F, 0.50F}, {21, 1.0F, 0.52F}});
+    evidence.meta["game.id"] = "game-a";
+    evidence.meta["run.id"] = kRunId;
+    evidence.meta["database.name"] = "game-a_telemetry-3.db";
+    evidence.meta["run.samples"] = "600";
+    evidence.meta["origin.ns"] = "0";
+    const SolveResult one =
+        Take(SolveToList(evidence, RosterOf("11,12", ""), baseline, model, Request()), "one number");
+    Expect(one.suggested_side == "away" && SuggestedSideText(one.suggested) == "21", "One number is suggested");
+    Expect(
+        one.list.warnings.size() >= 1 &&
+            one.list.warnings[0] ==
+                "the roster lists no player of away: its 1 number is what the evidence shows on the other sweaters, "
+                "a goalie's among them as a skater's. `roster --set away=LIST` says who played",
+        "The list says so of one number");
+    Expect(PlayerOf(one.list, "away", "21") != nullptr && one.shifts == 0, "He is listed; nothing tracks him here");
+    Expect(
+        Warns(one.list, "of the solver's three decoders only these had a say: lineup, presence"),
+        "And the list says which decoders had a say without tracks and play");
+    // The run has no origin of its own to begin before: a list of this evidence is one a reader takes.
+    Expect(ValidateShiftList(one.list).ok() && !one.list.source.archive, "A list without an archive's record");
+  }
+  // What a suggestion cannot be made from: rows a table rules out, and an evidence the stock reader did not
+  // read while the solver reads with another.
+  {
+    Evidence broken = Scanned("number_the_roster_lacks");
+    broken.instants[3].k = 9;
+    Expect(
+        absl::IsInvalidArgument(SuggestGameRoster(broken, RosterOf(kHome, ""), baseline).status()),
+        "A suggestion from rows a table rules out");
+    Evidence unread = Scanned("second_reader");
+    unread.meta.erase("reader.stock");
+    std::vector<EvidenceRead> pinned;
+    for (const EvidenceRead& read : unread.reads)
+      if (read.reader != "stock")
+        pinned.push_back(read);
+    unread.reads = pinned;
+    SolverSettings other = baseline;
+    other.front.readers = {"pinned"};
+    Expect(
+        absl::IsFailedPrecondition(SuggestGameRoster(unread, RosterOf(kHome, ""), other).status()),
+        "A suggestion from an evidence the stock reader did not read");
+    Expect(
+        absl::IsFailedPrecondition(SolveToList(unread, RosterOf(kHome, ""), other, model, Request()).status()),
+        "And a solve of a side nobody typed from such an evidence");
+    Expect(
+        SolveToList(unread, RosterOf(kHome, kAway), other, model, Request()).ok(),
+        "With both sides typed the same evidence is solved by the reader it has");
   }
   // SuggestGameRoster: which side is the listed one.
   {
@@ -2179,6 +2332,24 @@ void WhatAnEvidenceStates() {
     Expect(
         list.source.archive && list.source.archive->frames == frames,
         std::string("An archive's frames stated as `") + text + "`");
+  }
+  // What the evidence does not state, the list does not.
+  {
+    const ShiftList list = list_of("run.frame_period_ns", nullptr);
+    Expect(!list.clock.frame_rate, "No frame period: no frame rate");
+    Expect(!list_of("archive.name", nullptr).source.archive, "No archive's name: no record of an archive");
+    Expect(list_of("first_chapter.left", nullptr).clock.first_chapters.empty(), "One camera's first chapter is none");
+    Expect(list_of("first_chapter.right", nullptr).clock.first_chapters.empty(), "The other's alone neither");
+    Expect(
+        list_of("first_chapter.left", "GX010009.MP4").clock.first_chapters ==
+            std::vector<std::string>({"GX010009.MP4", "GX010002.MP4"}),
+        "Both cameras' first chapters, left before right");
+    // A camera's start is a row whose key goes on after `source_start.`.
+    const ShiftList starts = list_of("source_start.", "x");
+    Expect(
+        starts.clock.input_start_times &&
+            starts.clock.input_start_times.Names() == std::vector<std::string>({"GX010001.MP4", "GX010002.MP4"}),
+        "The cameras' starts by their chapters, and no start without a chapter's name");
   }
   // The picture's size: a look needs both, each a pixel at least.
   const auto looks = [](const ShiftList& list) {

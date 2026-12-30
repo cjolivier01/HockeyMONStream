@@ -366,17 +366,9 @@ int Solve(const std::vector<std::string>& words) {
   request.evidence_sha256 = read->sha256;
   request.created_utc = NowUtc();
   const auto solving = std::chrono::steady_clock::now();
-  // A line for the first step and the last, and between them one a second at most.
-  auto last_said = solving - std::chrono::seconds(2);
-  const auto progress = [&](int done, int total) {
-    const auto now = std::chrono::steady_clock::now();
-    if (done != 0 && done != total && now - last_said < std::chrono::seconds(1))
-      return;
-    last_said = now;
-    Progress(done, total);
-  };
+  // A line before each of the solver's four steps and one when the last is through.
   const auto solved = shifts::SolveToList(
-      read->evidence, roster->roster, settings->solver, settings->model, request, StopRequested, progress);
+      read->evidence, roster->roster, settings->solver, settings->model, request, StopRequested, Progress);
   if (!solved.ok())
     return Fail("solve", solved.status());
   const shifts::ShiftList& list = solved->list;
@@ -514,10 +506,6 @@ int Detect(const std::vector<std::string>& words) {
       scan.insert(scan.begin(), {option, *value});
   if (const int scanned = Scan(scan); scanned != kDone)
     return scanned;
-  if (StopRequested()) {
-    Say("detect", "stopped after the scan; its evidence is in the game, and `hstream-shifts solve` goes on from it");
-    return kStopped;
-  }
   // The solve needs a roster: without one the evidence says which numbers to type. The numbers that were
   // read are the scan's own last line, and `roster --suggest` prints them for a scan that ran earlier.
   const auto roster = shifts::LoadRoster(shifts::RosterPath(game));
