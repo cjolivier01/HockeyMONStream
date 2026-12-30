@@ -2,6 +2,7 @@
 
 extern "C" {
 #include <libavcodec/avcodec.h>
+#include <libavutil/imgutils.h>
 #include <libavutil/pixdesc.h>
 #include <libswscale/swscale.h>
 }
@@ -12,6 +13,7 @@ extern "C" {
 
 #include <algorithm>
 #include <cerrno>
+#include <climits>
 #include <cstring>
 #include <memory>
 #include <new>
@@ -32,6 +34,9 @@ constexpr int kLargestCodingBlock = 64;
 // reader refuses such a sample though it decodes. The archives are far below it: the largest key
 // sample of 72 published ones is 0.21 bytes a pixel.
 constexpr int64_t kMostBytesAPixel = 2;
+// What libavcodec adds to each plane of a picture it allocates itself (get_buffer.c, FFmpeg 6.1 and 8.0): 16
+// bytes, and one less than its widest line alignment, which is 64.
+constexpr size_t kPlaneSlack = 16 + 63;
 
 std::string LibavError(int code) {
   char text[AV_ERROR_MAX_STRING_SIZE]{};
@@ -89,17 +94,93 @@ struct KeyframeReader::State {
   AVFrame* rgb = nullptr;
   SwsContext* scaler = nullptr;
   int scaler_format = AV_PIX_FMT_NONE;
+  // The memory the decoders' pictures lie in: a pool a plane, for pictures of one format and size. It is
+  // the reader's and outlives every decoder, which takes its pictures' memory from it and gives it back.
+  // Freed with its decoder and taken anew by the next, that memory went back to the system and came from it
+  // again for some orders of reads and not for others, as glibc's allocator stood after the first ones:
+  // 11,000 to 15,000 page faults a read of a 3840x2160 HEVC key picture whose headers name four earlier
+  // pictures, each of which libavcodec makes up as a picture of its own, and 60 to 68 ms for such a read
+  // where it takes 40.
+  AVBufferPool* planes[4] = {};
+  int line_sizes[4] = {};
+  int pooled_format = AV_PIX_FMT_NONE, pooled_width = 0, pooled_height = 0;
+  // Whether a picture of the read under way found no memory here. libavcodec does not always say so: its
+  // H.264 decoder goes on without the picture and returns no error.
+  bool no_picture_memory = false;
 
   ~State() {
     sws_freeContext(scaler);
     av_frame_free(&rgb);
+    for (AVBufferPool*& plane : planes)
+      av_buffer_pool_uninit(&plane);
     if (fd >= 0)
       ::close(fd);
   }
 
+  // What libavcodec calls for the memory of each picture a decoder makes (get_buffer2). The picture gets a
+  // buffer a plane out of the reader's pools, laid out as libavcodec lays out its own (update_frame_pool
+  // in get_buffer.c): the size the decoder wants, line sizes that are multiples of what it asks for each
+  // plane, and the slack after each plane. A buffer is cleared before every use. A decoder that was just
+  // opened has its pictures in cleared memory, and so has this one: where libavcodec leaves a part of a
+  // picture undecoded, nothing of an earlier read is there.
+  static int PictureMemory(AVCodecContext* decoder, AVFrame* picture, int /*flags*/) {
+    State& state = *static_cast<State*>(decoder->opaque);
+    if (picture->format != state.pooled_format || picture->width != state.pooled_width ||
+        picture->height != state.pooled_height) {
+      int width = picture->width, height = picture->height, alignment[AV_NUM_DATA_POINTERS] = {};
+      avcodec_align_dimensions2(decoder, &width, &height, alignment);
+      int lines[4] = {};
+      for (bool aligned = false; !aligned;) {
+        const int filled = av_image_fill_linesizes(lines, decoder->pix_fmt, width);
+        if (filled < 0)
+          return filled;
+        // The next width to try: this one and its lowest set bit.
+        width += width & ~(width - 1);
+        aligned = true;
+        for (int plane = 0; plane < 4; ++plane)
+          aligned = aligned && lines[plane] % alignment[plane] == 0;
+      }
+      const ptrdiff_t wide[4] = {lines[0], lines[1], lines[2], lines[3]};
+      size_t sizes[4] = {};
+      const int sized = av_image_fill_plane_sizes(sizes, decoder->pix_fmt, height, wide);
+      if (sized < 0)
+        return sized;
+      for (int plane = 0; plane < 4; ++plane) {
+        av_buffer_pool_uninit(&state.planes[plane]);
+        state.line_sizes[plane] = lines[plane];
+      }
+      state.pooled_format = AV_PIX_FMT_NONE;
+      for (int plane = 0; plane < 4 && sizes[plane] > 0; ++plane) {
+        if (sizes[plane] > size_t{INT_MAX} - kPlaneSlack)
+          return AVERROR(EINVAL);
+        state.planes[plane] = av_buffer_pool_init(sizes[plane] + kPlaneSlack, nullptr);
+        if (!state.planes[plane]) {
+          state.no_picture_memory = true;
+          return AVERROR(ENOMEM);
+        }
+      }
+      state.pooled_format = picture->format;
+      state.pooled_width = picture->width;
+      state.pooled_height = picture->height;
+    }
+    // libavcodec lets go of what a picture has when this fails.
+    for (int plane = 0; plane < 4 && state.planes[plane]; ++plane) {
+      picture->buf[plane] = av_buffer_pool_get(state.planes[plane]);
+      if (!picture->buf[plane]) {
+        state.no_picture_memory = true;
+        return AVERROR(ENOMEM);
+      }
+      std::memset(picture->buf[plane]->data, 0, picture->buf[plane]->size);
+      picture->data[plane] = picture->buf[plane]->data;
+      picture->linesize[plane] = state.line_sizes[plane];
+    }
+    picture->extended_data = picture->data;
+    return 0;
+  }
+
   // Opens a decoder that has seen the track's configuration record and nothing else. The answer is
   // libavcodec's, below zero for a record its decoder does not take; `decoder` gets the decoder otherwise.
-  int OpenDecoder(Decoder* decoder) const {
+  int OpenDecoder(Decoder* decoder) {
     Decoder opening(avcodec_alloc_context3(codec));
     if (!opening)
       throw std::bad_alloc();
@@ -117,6 +198,9 @@ struct KeyframeReader::State {
     opening->err_recognition |= AV_EF_EXPLODE;
     // What the decoder may allocate for a picture: the size the index states, padded.
     opening->max_pixels = most_pixels;
+    // Its pictures lie in the reader's memory.
+    opening->opaque = this;
+    opening->get_buffer2 = &State::PictureMemory;
     const int opened = avcodec_open2(opening.get(), codec, nullptr);
     if (opened >= 0)
       *decoder = std::move(opening);
@@ -224,7 +308,8 @@ absl::StatusOr<RgbPicture> KeyframeReader::Read(int64_t sample) try {
 
   // What this call takes of libavcodec is its own and goes back before the call returns: the decoder's
   // picture first, then the sample's bytes, then the decoder. At a refusal that is as the call returns; where
-  // the sample gives a picture, as soon as that picture is converted (below).
+  // the sample gives a picture, as soon as that picture is converted (below). The memory the decoder's
+  // pictures lay in goes back to the reader's pools.
   Decoder decoder;
   std::unique_ptr<AVPacket, FreePacket> packet(av_packet_alloc());
   std::unique_ptr<AVFrame, FreeFrame> decoded(av_frame_alloc());
@@ -252,11 +337,15 @@ absl::StatusOr<RgbPicture> KeyframeReader::Read(int64_t sample) try {
 
   // The decoder takes the one sample and is told that nothing follows: its picture then comes out whatever
   // delay the stream states.
+  state.no_picture_memory = false;
   int result = avcodec_send_packet(decoder.get(), packet.get());
   if (result >= 0)
     result = avcodec_send_packet(decoder.get(), nullptr);
   if (result >= 0)
     result = avcodec_receive_frame(decoder.get(), decoded.get());
+  // Whatever libavcodec made of it, a picture that found no memory is why this read has none.
+  if (state.no_picture_memory)
+    throw std::bad_alloc();
   if (result == AVERROR_EOF)
     return absl::FailedPreconditionError(which + " gives no picture when it is decoded alone");
   if (result < 0)
@@ -320,10 +409,10 @@ absl::StatusOr<RgbPicture> KeyframeReader::Read(int64_t sample) try {
     return absl::DataLossError(which + " does not convert to RGB");
 
   // The decoder has done its part and goes now, with its picture and the sample's bytes, before the picture
-  // that is returned is laid out: a read then holds the two one after the other and not side by side. Kept
-  // until the call returns, the decoder's memory lay below the returned picture's, and with it there glibc's
-  // allocator gave memory back to the system and took it anew at every read: some 5,000 page faults a read
-  // of a 3840x2160 HEVC picture.
+  // that is returned is laid out: a read then holds a decoder's own memory and the returned picture one
+  // after the other and not side by side. Side by side, glibc's allocator gave memory back to the system and
+  // took it anew at every read, for some orders of reads and not for others: 6,000 page faults a read of a
+  // 3840x2160 HEVC picture, and a quarter more time.
   decoded.reset();
   packet.reset();
   decoder.reset();

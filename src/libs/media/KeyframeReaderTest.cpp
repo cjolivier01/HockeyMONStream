@@ -5,10 +5,11 @@
 // after a read of a sample that brought parameter sets of its own, whether those differ from the
 // configuration record's under one id or name other colours or none, and such a sample is its own
 // file's picture after the others; what the reader does not take is refused by name, a picture of which
-// libavcodec's H.264 decoder painted a part among it; and a reader starts no thread, keeps no
-// descriptor, holds no decoder and no picture of one between two reads and leaves no memory behind. On
-// an MP4 written by hand, on every host: no picture comes of made-up bytes, and a build without a
-// software decoder says that it has none.
+// libavcodec's H.264 decoder painted a part among it; what libavcodec leaves undecoded of a picture and
+// does not report shows nothing of an earlier read; and a reader starts no thread, keeps no descriptor,
+// holds no decoder between two reads, holds no more after three reads than after one, and leaves no
+// memory behind. On an MP4 written by hand, on every host: no picture comes of made-up bytes, and a
+// build without a software decoder says that it has none.
 #include "hstream/src/libs/media/KeyframeReader.h"
 #include "hstream/src/libs/media/Mp4Splice.h"
 #include "hstream/src/libs/media/SyntheticMp4.h"
@@ -179,6 +180,8 @@ struct Whole {
   AVPixelFormat format = AV_PIX_FMT_NONE;
   AVColorRange range = AVCOL_RANGE_UNSPECIFIED;
   AVColorSpace matrix = AVCOL_SPC_UNSPECIFIED;
+  // The bytes of the buffers libavcodec allocated for the planes of a picture, and of the largest of them.
+  int64_t memory = 0, plane = 0;
   std::vector<std::string> filtered; // every picture as the filter makes it, in the file's order
   std::vector<std::string> named; // and from the colours the test names, for eight-bit streams
 };
@@ -210,6 +213,11 @@ Whole DecodeWhole(const fs::path& path, const Colours& colours) {
       whole.format = static_cast<AVPixelFormat>(frame->format);
       whole.range = frame->color_range;
       whole.matrix = frame->colorspace;
+      if (whole.memory == 0)
+        for (int plane = 0; plane < AV_NUM_DATA_POINTERS && frame->buf[plane]; ++plane) {
+          whole.memory += static_cast<int64_t>(frame->buf[plane]->size);
+          whole.plane = std::max(whole.plane, static_cast<int64_t>(frame->buf[plane]->size));
+        }
       whole.filtered.push_back(Filtered(frame));
       if (frame->format == AV_PIX_FMT_YUV420P || frame->format == AV_PIX_FMT_YUVJ420P)
         whole.named.push_back(InFloatingPoint(frame, colours));
@@ -837,6 +845,102 @@ void MissingSlices(const fs::path& source, const std::string& what) {
   Same(Opened(source, index)->Read(key), whole, key, what + ": the picture with its four slices");
 }
 
+// An HEVC key picture of several slices, stated without all but its first. libavcodec's HEVC decoder does not
+// say that slices are missing, and the rows no slice decoded are what the picture's memory held before. The
+// reader's decoders take that memory from the reader, which clears it for every picture, as a decoder that
+// was just opened has its own cleared. So the picture is the same whatever the reader read before it, and
+// the one a reader of its own gives: nothing of an earlier read shows. Where a libavcodec does report the
+// missing slices, every such read is refused alike.
+void UndecodedPart(const fs::path& source, const std::string& what) {
+  const Mp4Index index = IndexOf(source);
+  const Whole whole = DecodeWhole(source, kBt709);
+  Check(index.codec == Mp4Index::Codec::kHevc && index.video.sync.size() == 3, what + ": the fixture");
+  const std::vector<uint32_t>& sync = index.video.sync;
+  const uint32_t key = sync[1];
+  const std::string sample = ReadFile(source).substr(index.video.offset[key], index.video.size[key]);
+  std::vector<Unit> slices;
+  for (const Unit& unit : UnitsOf(sample, true))
+    if (unit.type < 32)
+      slices.push_back(unit);
+  Check(slices.size() >= 2, what + ": the fixture's key picture has " + std::to_string(slices.size()) + " slices");
+  Mp4Index cut = index;
+  cut.video.size[key] = static_cast<uint32_t>(slices.front().end);
+  const auto alone = Opened(source, cut)->Read(key);
+  auto reader = Opened(source, cut);
+  Same(reader->Read(sync[0]), whole, sync[0], what + ": the first key picture");
+  const auto after_first = reader->Read(key);
+  Same(reader->Read(sync[2]), whole, sync[2], what + ": the last key picture");
+  const auto after_last = reader->Read(key);
+  const auto again = reader->Read(key);
+  for (const auto* read : {&after_first, &after_last, &again}) {
+    if (!alone.ok()) {
+      Check(read->status() == alone.status(), what + ": refused by a reader of its own and not after other reads");
+      continue;
+    }
+    Check(
+        read->ok(), what + ": a reader of its own has a picture, and after other reads: " + read->status().ToString());
+    Check(
+        (*read)->pixels == alone->pixels,
+        what + ": the rows that no slice decoded are not those a reader of its own gives: an earlier read shows");
+  }
+  if (alone.ok())
+    Check(Pixels(*alone) != whole.filtered[key], what + ": the picture without its slices is the whole picture");
+  else
+    std::cout << "NOTE: this libavcodec reports an HEVC picture with slices missing (" << alone.status()
+              << "); that its undecoded rows show no earlier read was not checked\n";
+}
+
+// Pictures of two sizes through one reader. The memory of the decoders' pictures is laid out for pictures of
+// one size, and anew when a picture of another size comes. The source here is made by hand: a file whole,
+// and after it a key sample of another file, of smaller pictures, behind that file's parameter sets; its
+// index is the first file's with that sample added. The smaller picture is read first, so that the memory
+// laid out for it is too little for the pictures read after it. It is refused as a picture of another size
+// than the index states, and the samples read after it and around its next read are their pictures.
+void TwoSizes(
+    const fs::path& directory,
+    const fs::path& first,
+    const fs::path& smaller,
+    const std::string& codec_name,
+    const std::string& what) {
+  const Mp4Index index = IndexOf(first), of_smaller = IndexOf(smaller);
+  const Whole whole = DecodeWhole(first, kBt709), whole_smaller = DecodeWhole(smaller, kBt709);
+  Check(
+      of_smaller.codec == index.codec && index.nal_length_size == 4 && of_smaller.nal_length_size == 4 &&
+          index.video.sync.size() >= 3 && of_smaller.video.sync.size() >= 2,
+      what + ": the two fixtures");
+  // A picture of the smaller file takes less memory than one of the first, as libavcodec lays it out.
+  Check(
+      whole_smaller.memory > 0 && whole_smaller.memory < whole.memory,
+      what + ": the second fixture's pictures take no less memory than the first's");
+  std::string bytes = ReadFile(first);
+  const std::string bytes_smaller = ReadFile(smaller);
+  const uint32_t key = of_smaller.video.sync[1];
+  const std::string own =
+      SetsOf(of_smaller) + bytes_smaller.substr(of_smaller.video.offset[key], of_smaller.video.size[key]);
+  Mp4Index joined = index;
+  const auto added = static_cast<uint32_t>(joined.video.samples());
+  joined.video.sync.push_back(added);
+  joined.video.offset.push_back(bytes.size());
+  joined.video.size.push_back(static_cast<uint32_t>(own.size()));
+  bytes += own;
+  joined.file_size = bytes.size();
+  const fs::path source = directory / (codec_name + "-two-sizes.mp4");
+  WriteFile(source, bytes);
+  auto reader = Opened(source, joined);
+  const std::vector<uint32_t>& sync = index.video.sync;
+  for (int round = 0; round < 2; ++round) {
+    Refused(
+        reader->Read(added).status(),
+        absl::StatusCode::kFailedPrecondition,
+        source.string() + ": video sample " + std::to_string(added) + " decodes to a picture of " +
+            std::to_string(of_smaller.width) + "x" + std::to_string(of_smaller.height) + " where the track states " +
+            std::to_string(index.width) + "x" + std::to_string(index.height),
+        what);
+    Same(reader->Read(sync[round]), whole, sync[round], what + ", after a smaller picture");
+    Same(reader->Read(sync[round + 1]), whole, sync[round + 1], what + ", after a smaller picture and another");
+  }
+}
+
 // A reader decodes on its caller's thread and starts none: it leaves none behind when it has read, and it
 // opens and reads where this process may start no thread at all, which is what tells of a thread that a
 // decoder starts and ends inside a read. And its file can be any descriptor, 0 among them, which it closes
@@ -905,6 +1009,64 @@ void SmallerIndex(const fs::path& source, const std::string& what) {
   NoPicture(source, index, key, what);
 }
 
+// A read asks libavutil for more than its sample: it opens a decoder, and the decoder's pictures take
+// their memory from the reader. Whatever block libavutil refuses on the way, the read ends by name and the
+// process goes on: under each of a row of limits on one block, from next to nothing to more than a read of
+// this file asks for, a first read of a reader gives the picture, or says that it does not fit in memory,
+// or that the sample does not decode, with libavcodec's words for no memory; and with the limit lifted the
+// same reader reads the picture. Under a limit one byte below the largest plane of a picture, which
+// libavcodec's H.264 decoder answers with no picture and no error, the read says that the picture does not
+// fit in memory.
+void RefusedBlocks(const fs::path& source, const std::string& what) {
+  const Mp4Index index = IndexOf(source);
+  const Whole whole = DecodeWhole(source, kBt709);
+  const uint32_t key = index.video.sync[1];
+  int pictures = 0, no_room = 0, no_decode = 0;
+  // The first limit is the byte below the largest plane, the row follows.
+  std::vector<size_t> limits = {static_cast<size_t>(whole.plane - 1)};
+  for (size_t limit = 64; limit < (size_t{16} << 20); limit += limit / 4)
+    limits.push_back(limit);
+  for (size_t at = 0; at < limits.size(); ++at) {
+    const size_t limit = limits[at];
+    auto reader = Opened(source, index);
+    av_max_alloc(limit);
+    const auto picture = reader->Read(key);
+    av_max_alloc(INT_MAX);
+    const std::string under =
+        what + ", a read where libavutil allocates no block above " + std::to_string(limit) + " bytes";
+    if (at == 0)
+      Refused(
+          picture.status(),
+          absl::StatusCode::kResourceExhausted,
+          "A picture of the key-frame reader does not fit in memory",
+          under + ", a byte less than the picture's largest plane");
+    if (picture.ok()) {
+      Same(picture, whole, key, under);
+      ++pictures;
+    } else if (picture.status().code() == absl::StatusCode::kResourceExhausted) {
+      Refused(
+          picture.status(),
+          absl::StatusCode::kResourceExhausted,
+          "A picture of the key-frame reader does not fit in memory",
+          under);
+      ++no_room;
+    } else {
+      Refused(
+          picture.status(),
+          absl::StatusCode::kDataLoss,
+          source.string() + ": video sample " + std::to_string(key) + " does not decode (Cannot allocate memory)",
+          under);
+      ++no_decode;
+    }
+    Same(reader->Read(key), whole, key, under + ", once it allocates again");
+  }
+  std::cout << what << ": under a row of limits on one block of libavutil's, " << no_room
+            << " first reads do not fit in memory, " << no_decode << " do not decode for no memory, and " << pictures
+            << " give the picture\n";
+  // The row reaches from limits no read fits under to limits every read fits under.
+  Check(pictures >= 3 && no_room >= 20, what + ": the limits on one block do not reach from too little to enough");
+}
+
 #if !defined(__SANITIZE_ADDRESS__)
 // How far this process may grow, held to `more` bytes beyond its size now for one call.
 template <typename Call>
@@ -964,35 +1126,6 @@ void NoRoom(const fs::path& directory, const fs::path& source) {
   av_max_alloc(INT_MAX);
   Refused(no_record, exhausted, reader_words, "No room for a configuration record of four megabytes");
   Check(KeyframeReader::Open(source, index).ok(), "A reader once libavutil allocates again");
-  // A read asks libavutil for more than its sample: it opens a decoder. Whatever block libavutil refuses on
-  // the way, the read ends by name and the process goes on: under each of a row of limits on one block, from
-  // next to nothing to more than a read of this file asks for, a read gives the picture, or says that it
-  // does not fit in memory, or that the sample does not decode, with libavcodec's words for no memory; and
-  // with the limit lifted the same reader reads the picture.
-  const Whole whole = DecodeWhole(source, kBt709);
-  const uint32_t key = index.video.sync[1];
-  auto reader = Opened(source, index);
-  int pictures = 0, refusals = 0;
-  for (size_t limit = 64; limit < (size_t{16} << 20); limit += limit / 4) {
-    av_max_alloc(limit);
-    const auto picture = reader->Read(key);
-    av_max_alloc(INT_MAX);
-    const std::string under = "A read where libavutil allocates no block above " + std::to_string(limit) + " bytes";
-    if (picture.ok())
-      Same(picture, whole, key, under);
-    else if (picture.status().code() == exhausted)
-      Refused(picture.status(), exhausted, picture_words, under);
-    else
-      Refused(
-          picture.status(),
-          absl::StatusCode::kDataLoss,
-          source.string() + ": video sample " + std::to_string(key) + " does not decode (Cannot allocate memory)",
-          under);
-    ++(picture.ok() ? pictures : refusals);
-    Same(reader->Read(key), whole, key, under + ", once it allocates again");
-  }
-  // The row reaches from limits no read fits under to limits every read fits under.
-  Check(pictures >= 3 && refusals >= 20, "The limits on one block do not reach from too little to enough");
   // A sample: 64 MiB, the largest a picture of 8192x4096 may be, in a file with a hole for it.
   const fs::path holed = directory / "holed.mp4";
   WriteFile(holed, ReadFile(source));
@@ -1059,14 +1192,21 @@ void LeavesNothing(const fs::path& source, const fs::path& grown) {
       "Fifty rounds of readers left " + std::to_string(after - before) + " bytes behind in this process");
 }
 // A reader holds a decoder only inside a read: Read opens one for its sample and closes it before it
-// returns, with a picture or with a refusal, and what the decoder allocated goes with it, its pictures among
-// it: 12.5 MB a picture at 3840x2160 and eight bits. So this process holds after a read what it held before
-// the reader's first one, and not a decoded picture more: after one read that gave a picture, after three,
-// and after a read that was refused once its sample had decoded, which here is a read under an index of
-// another width. What a reader does keep from its first picture on is its converter, far less than the
-// half of a picture that tells the two apart. Says what is wrong, or nothing.
+// returns, with a picture or with a refusal. What a reader keeps of its decoders is the memory their
+// pictures lay in, which the next decoder takes again, and beside it the reader's converter. So what this
+// process holds does not grow from read to read: after three reads of a sample it holds what it held after
+// one, and after a second read that was refused once its sample had decoded what it held after the first,
+// which here is a read under an index of another width. And after its first read a reader holds one
+// picture's memory more than before it, not a decoder with its tables as well: less than a picture and a
+// half, on a stream whose key pictures name no other picture (for one that does, libavcodec makes that one
+// up, a picture more). The memory itself is what libavcodec allocates for such a picture when it is left
+// to: a reader's first read, refused before the reader has a converter, leaves the bytes of the buffers
+// that libavcodec's own decoder gave a picture of this file, to within what three pools take for
+// themselves. Says what is wrong, or nothing.
 std::string NoDecoderBetweenReads(const fs::path& source, const std::string& what) {
   const Mp4Index index = IndexOf(source);
+  // The bytes of the buffers that libavcodec's own decoder gave a picture of this file.
+  const int64_t own = DecodeWhole(source, kBt709).memory;
   Check(index.video.sync.size() >= 2, what + ": the fixture's sync samples");
   const uint32_t key = index.video.sync[1];
   // A decoded picture of 4:2:0 at eight bits, without what the decoder lays around it.
@@ -1081,31 +1221,49 @@ std::string NoDecoderBetweenReads(const fs::path& source, const std::string& wha
   wider.width += 1;
   auto of_wider = Opened(source, wider);
   const auto before_refusal = static_cast<int64_t>(Held());
-  Refused(
-      of_wider->Read(key).status(),
-      absl::StatusCode::kFailedPrecondition,
-      source.string() + ": video sample " + std::to_string(key) + " decodes to a picture of " +
-          std::to_string(index.width) + "x" + std::to_string(index.height) + " where the track states " +
-          std::to_string(wider.width) + "x" + std::to_string(index.height),
-      what + ": a read under an index of another width");
-  const int64_t refused = static_cast<int64_t>(Held()) - before_refusal;
-  std::cout << what << ": this process holds " << none << " bytes before a reader's first read, " << one
-            << " after one read of a sample and " << three << " after three, and " << refused
-            << " more after a read that was refused once its sample had decoded; a decoded picture is " << decoded
-            << " bytes\n";
-  // Half a picture tells the two apart: a reader that lets go of its decoder leaves the counts about equal,
-  // and one that keeps the decoder, or a picture of it, leaves them a picture of the decoder's apart, which
-  // is the decoded picture and more.
-  std::string wrong;
-  const auto held = [&](int64_t more, const std::string& when) {
-    if (more >= decoded / 2)
-      wrong += (wrong.empty() ? "" : " ") + what + ": " + when + " this process holds " + std::to_string(more) +
-          " bytes more than before, where a decoded picture is " + std::to_string(decoded) +
-          " bytes: the reader keeps a decoder, or a picture of one, between two reads.";
+  const auto refusal = [&] {
+    Refused(
+        of_wider->Read(key).status(),
+        absl::StatusCode::kFailedPrecondition,
+        source.string() + ": video sample " + std::to_string(key) + " decodes to a picture of " +
+            std::to_string(index.width) + "x" + std::to_string(index.height) + " where the track states " +
+            std::to_string(wider.width) + "x" + std::to_string(index.height),
+        what + ": a read under an index of another width");
+    return static_cast<int64_t>(Held());
   };
-  held(one - none, "after a reader's first read");
-  held(three - none, "after a reader's third read");
-  held(refused, "after a read that was refused once its sample had decoded");
+  const int64_t refused_once = refusal(), refused_twice = refusal();
+  std::cout << what << ": this process holds " << none << " bytes before a reader's first read, " << one
+            << " after one read of a sample and " << three << " after three; " << refused_once - before_refusal
+            << " more after a first read that was refused once its sample had decoded, where libavcodec's own "
+               "buffers for a picture are "
+            << own << ", and " << refused_twice - refused_once << " more after a second; a decoded picture is "
+            << decoded << " bytes\n";
+  std::string wrong;
+  const auto held = [&](int64_t more, int64_t most, const std::string& when, const std::string& why) {
+    if (more >= most)
+      wrong += (wrong.empty() ? "" : " ") + what + ": " + when + " this process holds " + std::to_string(more) +
+          " bytes more, where a decoded picture is " + std::to_string(decoded) + " bytes: " + why + ".";
+  };
+  // Half a picture tells growth from none: a picture of a decoder's more is the decoded picture and more.
+  held(three - one, decoded / 2, "after three reads of a sample than after one", "what the reader keeps grows");
+  held(
+      refused_twice - refused_once,
+      decoded / 2,
+      "after a second read that was refused once its sample had decoded than after the first",
+      "what the reader keeps grows");
+  // A picture and a half tells one picture's memory from a decoder: a decoder that is kept holds that
+  // memory and its own tables, a picture and four fifths at the least here.
+  held(
+      one - none,
+      decoded * 3 / 2,
+      "after a reader's first read than before it",
+      "the reader keeps more than one picture's memory, a decoder with it");
+  // The reader's memory for a picture against libavcodec's own: the pools' own few hundred bytes apart.
+  const int64_t apart = refused_once - before_refusal - own;
+  if (own <= 0 || apart < 0 || apart >= 4096)
+    wrong += (wrong.empty() ? "" : " ") + what + ": a reader's first read leaves " +
+        std::to_string(refused_once - before_refusal) + " bytes where the buffers libavcodec allocates for a picture " +
+        "are " + std::to_string(own) + ": the memory of the reader's pictures is not laid out as libavcodec's.";
   return wrong;
 }
 #endif
@@ -1196,6 +1354,12 @@ int main() {
       MissingSlices(sliced, "H.264 of four slices");
       SmallerIndex(working, "H.264 under an index of smaller pictures");
       OneThreadAnyDescriptor(working);
+      // A decoder asks for blocks of some hundred kilobytes whatever the picture's size; a picture of
+      // 1920x1080 takes larger ones, so that there the picture's memory is what a limit refuses.
+      RefusedBlocks(working, "H.264");
+      const fs::path large = root.path / "h264-large.mp4";
+      Encode(large, H264(kTagged), "1920x1080", "1");
+      RefusedBlocks(large, "H.264 of 1920x1080");
 #if !defined(__SANITIZE_ADDRESS__)
       NoRoom(root.path, working);
 #endif
@@ -1218,6 +1382,9 @@ int main() {
       const fs::path odd = root.path / "h264-odd.mp4";
       Encode(odd, H264(kTagged), "166x90", "1");
       HeldToColours(odd, kBt709, {kBt601}, "H.264 of 166x90");
+      const fs::path small = root.path / "h264-small.mp4";
+      Encode(small, H264(kTagged), "96x64", "1");
+      TwoSizes(root.path, working, small, "h264", "H.264 of two picture sizes through one reader");
       // A pixel format the reader does not take.
       const fs::path dense = root.path / "h264-444.mp4";
       Encode(dense, H264({"-pix_fmt", "yuv444p"}), "160x96", "1");
@@ -1260,6 +1427,12 @@ int main() {
       const fs::path odd = root.path / "hevc-odd.mp4";
       Encode(odd, Hevc(kTagged), "166x90", "1");
       HeldToColours(odd, kBt709, {kBt601}, "HEVC of 166x90");
+      const fs::path small = root.path / "hevc-small.mp4";
+      Encode(small, Hevc(kTagged), "96x64", "1");
+      TwoSizes(root.path, published, small, "hevc", "HEVC of two picture sizes through one reader");
+      const fs::path sliced = root.path / "hevc-sliced.mp4";
+      Encode(sliced, Hevc(kTagged, "slices=4:"), "320x192", "1");
+      UndecodedPart(sliced, "HEVC of several slices, all but the first missing");
     } else {
       std::cout << "SKIPPED: this host cannot make or cannot decode an HEVC file (ffmpeg without libx265, or "
                    "libavcodec without a software decoder); the HEVC cases that decode did not run\n";
@@ -1296,11 +1469,12 @@ int main() {
     } else {
       std::cout << "SKIPPED: this host cannot make or cannot decode an H.264 file of ten bits; that case did not run\n";
     }
-    // What a reader holds between two reads, on pictures of 1280x720: a decoder, or one decoded picture of
-    // it, is at least 1,382,400 bytes there, far above what the allocator's count moves by between two reads
-    // and above what a reader's converter takes.
+    // What a reader holds between two reads, on pictures of 1280x720 whose key pictures name no other
+    // picture: a decoded picture is 1,382,400 bytes there, far above what the allocator's count moves by
+    // between two reads and above what a reader's converter takes.
     const std::string between =
-        "that a reader holds no decoder and no picture of one between two reads was not checked";
+        "that a reader holds no decoder between two reads, and no more after three reads than after one, was "
+        "not checked";
 #if defined(__GLIBC__) && !defined(__SANITIZE_ADDRESS__)
     std::string kept;
     for (const bool of_hevc : {false, true}) {
@@ -1314,7 +1488,7 @@ int main() {
         continue;
       }
       const fs::path source = root.path / (of_hevc ? "hevc-1280.mp4" : "h264-1280.mp4");
-      Encode(source, of_hevc ? Hevc(kTagged) : H264(kTagged), "1280x720", "1");
+      Encode(source, of_hevc ? Hevc(kTagged, "open-gop=0:") : H264(kTagged), "1280x720", "1");
       const std::string wrong = NoDecoderBetweenReads(source, codec + " of 1280x720");
       if (!wrong.empty())
         kept += (kept.empty() ? "" : " ") + wrong;

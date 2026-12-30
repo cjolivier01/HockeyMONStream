@@ -51,12 +51,12 @@ class KeyframeReader {
   // Every call opens a decoder of its own with the track's configuration record, gives it the one
   // sample, and closes it before it returns. So the picture is what a decoder that has seen the
   // record and this sample gives, whatever the reader read before, and between two calls a reader
-  // holds no decoder and no picture of one. A decoder kept from one sample to the next carries over
-  // what libavcodec keeps across a flush, and that is libavcodec's to decide, by codec and by
-  // version: the parameter sets an earlier sample brought of its own, as the key samples of the
-  // second half of a file joined of two encodes can; in its H.264 decoder the colours an earlier
-  // sequence parameter set named, for a later set that names none; in FFmpeg 6.1's HEVC decoder the
-  // film grain an earlier sample's message described.
+  // holds no decoder. A decoder kept from one sample to the next carries over what libavcodec keeps
+  // across a flush, and that is libavcodec's to decide, by codec and by version: the parameter sets
+  // an earlier sample brought of its own, as the key samples of the second half of a file joined of
+  // two encodes can; in its H.264 decoder the colours an earlier sequence parameter set named, for
+  // a later set that names none; in FFmpeg 6.1's HEVC decoder the film grain an earlier sample's
+  // message described.
   //
   // That is the picture a decode of the whole file shows at the sample wherever nothing of the file
   // before the sample bears on it. Where something does, the two differ, and Read gives the
@@ -70,9 +70,14 @@ class KeyframeReader {
   //    names none converts the second with the first's matrix and range. Read converts a sample by
   //    what the sets it is decoded with name, a sample of the second as one that names no colours.
   //  - libavcodec's HEVC decoder goes on adding the film grain that a message described with its
-  //    persistence flag set to pictures after that message's (FFmpeg 6.1: to each of them with one
-  //    decoder thread, to every n-th with n). Read adds the film grain the sample's own messages
-  //    describe.
+  //    persistence flag set to pictures after that message's (FFmpeg 8.0: to each of them; 6.1: to
+  //    each with one decoder thread, to every n-th with n). Read adds the film grain the sample's
+  //    own messages describe.
+  //
+  // What a reader keeps of its decoders is the memory their pictures lay in, which the next decoder
+  // takes again, cleared. That is one picture's memory, and one more for each earlier picture that
+  // the headers of an HEVC key picture name: libavcodec makes each of those up as a picture of its
+  // own when the key picture is decoded alone.
   //
   // Refused by name: a sample the track does not have (InvalidArgument); one the index does not
   // list as a sync sample; one that gives no picture when it is decoded alone, which is what a
@@ -96,8 +101,8 @@ class KeyframeReader {
   // returns no error and sets the frame's error flags, which Read looks at. What libavcodec neither
   // returns an error for nor marks comes back as a picture: bytes changed in a slice that still
   // read as valid syntax, in H.264 as in HEVC; and a slice that is missing, in HEVC and in an H.264
-  // picture coded as two fields, whose part of the picture is then what the decoder that was opened
-  // for the sample had in that picture's memory.
+  // picture coded as two fields, whose part of the picture is then the cleared memory the decoder was
+  // given for the picture, and nothing of an earlier read.
   //
   // Where the sample's own picture is the whole decode's (above), it is the one `ffmpeg -pix_fmt
   // rgb24` gives of that frame (FFmpeg 6.1; on x86-64 byte for byte). That is libswscale with its
