@@ -230,10 +230,11 @@ commit said nothing for 39 to 94 s; and a cut stopped part of the way took 23
 to 34 s to end, because closing its temporary sent what was written so far to
 the share before the file was removed. Cutting the temporary short first would
 not have helped: the share's client sends what is unwritten before it
-truncates. Handed over as it is written, the same cut took 37 s with a line
-every second, 0.05 s of them in the commit. On a local disk it took 8 s where
-it had taken 17, 15 of them in a commit that said nothing. How the cut is
-written changes nothing of its bytes.
+truncates. Handed over as it is written, the same cut took 37 and 46 s with a
+line every second, 0.05 s of them in the commit. On a local disk that other
+work kept busy it took 5 to 22 s in five runs, where five runs written the
+other way took 13 to 35 s, 10 to 32 of them in a commit that said nothing.
+How the cut is written changes nothing of its bytes.
 
 ### Masters of the older pipeline
 
@@ -297,10 +298,10 @@ A stop is taken between two pieces of the copy, 4 MiB each, and after the
 commit's synchronization where it arrives during that. The tool then closes
 and removes its temporary file, says `stopped; no file was written` and ends.
 On a local disk that takes no time. On a network share the close first sends
-what the share does not have yet, less than 40 MiB: a cut of 4.9 GB stopped a
-third and two thirds of the way ended 0.3 s and 0.2 s after the signal. A
-program that stops the tool should still give it a few seconds, and more on a
-slow share, before it sends SIGKILL.
+what the share does not have yet, less than 40 MiB: cuts of 4.9 GB stopped a
+third and two thirds of the way ended 0.1 to 0.3 s after the signal, in four
+tries. A program that stops the tool should still give it a few seconds, and
+more on a slow share, before it sends SIGKILL.
 
 A tool that is killed outright cannot clean up. Where the file system has
 unnamed temporary files, as the disks of a Linux host do, nothing is left: the
