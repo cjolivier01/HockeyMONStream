@@ -7,7 +7,7 @@ what is then cut from them.
 This page describes what exists. Today that is three parts of the detection that no command runs yet: the
 evidence file, which is what a scan of a run will write and what the solver will read; the play detector,
 which says when the puck was in play and where the periods are; and the first part of the solver, its front
-end and two of its three decoders. The scan and the rest of the solver arrive after them and get their
+end and its three decoders. The scan and the rest of the solver arrive after them and get their
 sections here.
 
 ## The evidence file
@@ -412,7 +412,8 @@ python3 src/libs/shifts/testdata/play_arithmetic_cases.py > src/libs/shifts/test
 ## The solver
 
 `src/libs/shifts/Solver*.{h,cpp}`, targets `//src/libs/shifts:solver_ground`, `:solver_model`,
-`:solver_settings`, `:solver_front`, `:solver_paths` and `:solver_presence`. No Qt and no GPU.
+`:solver_settings`, `:solver_front`, `:solver_paths`, `:solver_presence` and `:solver_lineup`. No Qt and
+no GPU.
 
 The solver turns a run's evidence and a roster into shifts: for each skater, from when to when he was on the
 ice. It is three decoders that look at the same evidence in three ways, over one front end, and a skater is
@@ -424,7 +425,7 @@ different seconds, which is why the majority is better than any one of them.
 - **Decoder L, "lineup"**, asks which five skaters of a team are on.
 
 What exists today is the ground all three stand on, the front end, decoder T with the two roster
-repairs that rest on it, and decoder P. Decoder L, the vote and the command that writes a shift list arrive
+repairs that rest on it, and decoders P and L. The vote and the command that writes a shift list arrive
 after them. So nothing here writes a document yet, and decoder T alone is no answer: where a player's number
 is not read, it has nothing to name him by.
 
