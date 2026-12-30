@@ -15,6 +15,8 @@ set -euo pipefail
 TOPDIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # shellcheck source=scripts/deepstream_artifact.sh
 source "${TOPDIR}/scripts/deepstream_artifact.sh"
+# shellcheck source=scripts/package_assets.sh
+source "${TOPDIR}/scripts/package_assets.sh"
 TARGET_UBUNTU=""
 DEEPSTREAM_DEB="${DEEPSTREAM_DEB:-}"
 OUTPUT_DIR=""
@@ -90,9 +92,26 @@ OUTPUT_DIR="$(readlink -f "${OUTPUT_DIR}")"
 SOURCE_SNAPSHOT="$(mktemp -d "${TMPDIR:-/tmp}/hstream-deb-source.XXXXXX")"
 DEEPSTREAM_CONTEXT="$(mktemp -d "${TMPDIR:-/tmp}/hstream-deepstream-context.XXXXXX")"
 IMAGE_ID_FILE="$(mktemp "${TMPDIR:-/tmp}/hstream-deb-image.XXXXXX")"
+# docker run writes the container's ID to a file and refuses one that exists,
+# so the name is one inside a directory of this build's own.
+CONTAINER_ID_DIR="$(mktemp -d "${TMPDIR:-/tmp}/hstream-deb-container.XXXXXX")"
+CONTAINER_ID_FILE="${CONTAINER_ID_DIR}/id"
 cleanup_snapshot() {
+  # Nothing ends this cleanup half done: a second signal, or the termination
+  # of this script arriving after its command has died of the same one, would
+  # end the shell where it stands.
+  trap "" HUP INT TERM PIPE
+  # A build that is ended by a termination leaves no container building behind
+  # it.  docker run passes the termination on to the container's first
+  # process, which is the entrypoint script: it has no handler for one, so the
+  # kernel does not deliver it, and the container would go on building after
+  # this script has ended.  A forced removal ends a container that runs and one
+  # that is created and not started yet.
+  if [[ -s "${CONTAINER_ID_FILE}" ]]; then
+    docker rm -f "$(cat "${CONTAINER_ID_FILE}")" >/dev/null 2>&1 || true
+  fi
   rm -rf -- "${SOURCE_SNAPSHOT}"
-  rm -rf -- "${DEEPSTREAM_CONTEXT}"
+  rm -rf -- "${DEEPSTREAM_CONTEXT}" "${CONTAINER_ID_DIR}"
   rm -f -- "${IMAGE_ID_FILE}"
 }
 trap cleanup_snapshot EXIT
@@ -127,25 +146,10 @@ if [[ "${TARGET_UBUNTU}" == "26.04" ]]; then
   fi
 fi
 
-# Native calibration models live in a content-addressed per-user cache that is
-# mounted read-only below, so the container cannot fetch one it is missing.
-# make_deb.sh requires every asset declared redistributable to exist and match
-# its digest, but those declarations are also on-demand: a machine that never
-# ran the matcher has no copy, and the staging step fails only after a full
-# compile.  Prefetch on the host against the same config make_deb.sh verifies,
-# so a missing or corrupt model is reported in seconds instead of at the end.
-MODEL_CACHE_SOURCE="${HSTREAM_MODEL_CACHE_DIR:-${HOME}/.hstream/models}"
-if python3 -c "import yaml" >/dev/null 2>&1; then
-  echo "[make_deb_docker] Prefetching package-owned pretrained assets into ${MODEL_CACHE_SOURCE}..."
-  "${TOPDIR}/scripts/setup_pretrained_assets.py" \
-    --redistributable-only \
-    --model-cache-dir="${MODEL_CACHE_SOURCE}" \
-    "${TOPDIR}/configs/ds_hockey_app_config.yaml"
-else
-  # Never turn a missing host interpreter into a build failure: make_deb.sh
-  # still verifies these assets, just later and with a less direct message.
-  echo "[make_deb_docker] WARNING: python3 with PyYAML is unavailable; skipping the pretrained asset prefetch." >&2
-fi
+# The model cache is mounted read-only below, so the container cannot fetch a
+# model it is missing: prefetch on the host (scripts/package_assets.sh).
+MODEL_CACHE_SOURCE="$(package_model_cache_dir)"
+prefetch_package_assets make_deb_docker
 
 image_tag="hstream-deb-builder:ubuntu${TARGET_UBUNTU}"
 volume_suffix="${TARGET_UBUNTU//./}"
@@ -174,6 +178,7 @@ docker volume create "${cache_volume}" >/dev/null
 
 docker_args=(
   --rm
+  --cidfile "${CONTAINER_ID_FILE}"
   --volume "${SOURCE_SNAPSHOT}:/source:ro"
   --volume "${OUTPUT_DIR}:/output"
   --volume "${cache_volume}:/root/.cache/bazel"
@@ -207,6 +212,8 @@ fi
 
 echo "[make_deb_docker] Building Ubuntu ${TARGET_UBUNTU} package..."
 docker run "${docker_args[@]}" "${image_id}"
+# The container has ended and removed itself: there is none left to end.
+rm -f -- "${CONTAINER_ID_FILE}"
 
 package_filename_version="${PACKAGE_VERSION#v}"
 package_filename_version="$(printf '%s' "${package_filename_version}" | sed -E 's/[^A-Za-z0-9.+:~-]+/./g; s/[.]+/./g; s/^[.]+//; s/[.]+$//')"
