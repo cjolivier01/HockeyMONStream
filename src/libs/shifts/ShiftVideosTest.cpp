@@ -2384,6 +2384,8 @@ void GameVideos() {
   put("i-v3.mov", t2);
   put("v1", t2);
   put("7.mp4", t2);
+  // And a name that is a version and nothing before it has that version.
+  put("-v7.mp4", t2);
   Spit(videos / (std::string("d-v1.mp4") + kVideoSidecarSuffix), "{");
   Spit(videos / "d-v1.mp4", "a video");
   Spit(videos / "f-v4.mp4", "a video without a sidecar");
@@ -2399,7 +2401,7 @@ void GameVideos() {
   same(
       order,
       "c-v3.mp4:3(absent) a-v1.mp4:1 7.mp4:0 b.mp4:0 e-vx.mp4:0 g-v1234567890.mp4:0 i-v3.mov:0 v1:0 a-v2.mp4:2 "
-      "a-v10.mp4:10 h-v123456789.mp4:123456789 ",
+      "-v7.mp4:7 a-v10.mp4:10 h-v123456789.mp4:123456789 ",
       "the game's videos, the oldest first");
   expect(
       found.unread == std::vector<std::string>({std::string("d-v1.mp4") + kVideoSidecarSuffix}) && !found.more,
