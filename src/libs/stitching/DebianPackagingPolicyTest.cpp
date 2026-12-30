@@ -30,7 +30,7 @@ bool expect(bool condition, const char* message) {
 } // namespace
 
 int main(int argc, char** argv) {
-  if (argc != 12) {
+  if (argc != 13) {
     std::cerr << "FAIL: expected desktop/Jetson/Windows build and release policy inputs\n";
     return 1;
   }
@@ -45,6 +45,7 @@ int main(int argc, char** argv) {
   const std::string windows_builder = read(argv[9]);
   const std::string windows_nsis = read(argv[10]);
   const std::string windows_powershell = read(argv[11]);
+  const std::string package_assets = read(argv[12]);
   bool ok = true;
   ok &= expect(
       contains(packager, " perl,") &&
@@ -102,13 +103,18 @@ int main(int argc, char** argv) {
           contains(packager, "\"${package_doc}/third_party/DeepStream-samples-MIT.txt\""),
       "desktop and Jetson packages must carry, beside their copyright file, the licence texts it names: DeepStream's "
       "licence file with the Apache-2.0 text, and the two MIT notices");
+  // The Docker runner fills the cache it mounts through scripts/package_assets.sh, which a deployment calls too.
   ok &= expect(
-      contains(docker_runner, ":/root/.hstream/models:ro") && contains(docker_runner, "HSTREAM_MODEL_CACHE_DIR"),
+      contains(docker_runner, ":/root/.hstream/models:ro") &&
+          contains(docker_runner, "MODEL_CACHE_SOURCE=\"$(package_model_cache_dir)\"") &&
+          contains(package_assets, "HSTREAM_MODEL_CACHE_DIR"),
       "immutable Docker build must expose the content-addressed native model cache read-only");
   ok &= expect(
-      contains(docker_runner, "setup_pretrained_assets.py") && contains(docker_runner, "--redistributable-only") &&
-          contains(docker_runner, "--model-cache-dir=\"${MODEL_CACHE_SOURCE}\"") &&
-          contains(docker_runner, "configs/ds_hockey_app_config.yaml"),
+      contains(docker_runner, "\nprefetch_package_assets make_deb_docker\n") &&
+          contains(package_assets, "setup_pretrained_assets.py") &&
+          contains(package_assets, "--redistributable-only") &&
+          contains(package_assets, "--model-cache-dir=\"${cache}\"") &&
+          contains(package_assets, "configs/ds_hockey_app_config.yaml"),
       "host must prefetch package-owned pretrained assets before the read-only cache is mounted");
   ok &= expect(
       contains(installer, "X-HStream-Target-Ubuntu") && !contains(installer, "libc6 (>= 2.43)") &&
