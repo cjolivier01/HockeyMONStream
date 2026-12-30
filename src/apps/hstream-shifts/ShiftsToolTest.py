@@ -762,6 +762,8 @@ def waits(tool, root, source, ranges, long):
     def stopped_in_commit(case, number):
         # A stop that arrives while the commit waits is taken when the wait ends: no file, and nothing
         # left. The lines go on meanwhile, so whoever asked for the stop sees that the cut is at work.
+        # The stop is sent a second into the wait, on the line that says so: sent on the commit's first
+        # line it can reach the cut before the commit has asked whether to begin.
         process = case.start("cut", source, case.out, ranges, stdout=subprocess.PIPE, env=slow(case, fsync=2500))
         heard = []
         for line in process.stdout:
@@ -770,6 +772,7 @@ def waits(tool, root, source, ranges, long):
                 # While it waits the cut holds its output's directory open once: what looked at the
                 # output's name beforehand has let go.
                 assert descriptors_of(process.pid, case.directory) == 1, os.listdir(f"/proc/{process.pid}/fd")
+            if line == publish_line(size, 1):
                 process.send_signal(number)
         errors = process.stderr.read()
         assert process.wait(timeout=60) == STOPPED and errors == STOPPED_LINE, (number, process.returncode, errors)
@@ -784,12 +787,12 @@ def waits(tool, root, source, ranges, long):
         heard = []
         for line in process.stdout:
             heard.append(line)
-            if line == publish_line(size):
+            if line == publish_line(size, 1):
                 process.send_signal(signal.SIGTERM)
         errors = process.stderr.read()
         assert process.wait(timeout=60) == STOPPED and errors == STOPPED_LINE, (process.returncode, errors)
         text = "".join(heard)
-        assert repeated(case, text, "publish", 1) == said[:5] and repeated(case, text, "discard", 2) == said[:5], text
+        assert repeated(case, text, "publish", 2) == said[:5] and repeated(case, text, "discard", 2) == said[:5], text
         assert f"HSTREAM_SHIFTS stage=discard done={size} total={size} seconds=1\n" in text, text
         assert case.left() == [], case.left()
 
@@ -800,13 +803,13 @@ def waits(tool, root, source, ranges, long):
         heard = []
         for line in process.stdout:
             heard.append(line)
-            if line == publish_line(size):
+            if line == publish_line(size, 1):
                 process.stdin.write("q\n")
                 process.stdin.flush()
         errors = process.stderr.read()
         assert process.wait(timeout=60) == STOPPED and errors == STOPPED_LINE, (process.returncode, errors)
         process.stdin.close()
-        assert repeated(case, "".join(heard), "publish", 1) == said[:5] and case.left() == [], (heard, case.left())
+        assert repeated(case, "".join(heard), "publish", 2) == said[:5] and case.left() == [], (heard, case.left())
 
     def slow_discard(case):
         # A cut that is stopped gives up its temporary, and closing that waits where the file system
@@ -852,9 +855,11 @@ def waits(tool, root, source, ranges, long):
         assert os.write(write_end, b"x" * (room - len(first))) == room - len(first)
         process = case.start("cut", source, case.out, ranges, stdout=write_end, env=slow(case, fsync=2500))
         os.close(write_end)
-        # The commit has begun once the pipe holds the tool's lines: then it takes no more.
+        # The commit has begun once the pipe holds the tool's lines: then it takes no more. The stop is
+        # sent after the second at which the thread that repeats has its first line to say.
         wait_until(lambda: fcntl.ioctl(read_end, termios.FIONREAD, bytes(4)) == struct.pack("i", room),
                    "the cut's first lines")
+        time.sleep(1.3)
         process.send_signal(signal.SIGTERM)
         try:
             status = process.wait(timeout=30)
