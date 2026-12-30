@@ -24811,10 +24811,18 @@ sample. An archive does not meet it: no launch puts a stop before the first
 pair of a run that writes one.
 
 **The pairs behind a stop.** How many pairs a program shows behind a stop is
-a count in the launcher and a time in the application. The launcher reads
-its input on the thread that plays its pairs, between two of them, and once
-a command has moved the run it reads no further until it has played a pair
-of the new place (`ProgramRuntimeControl::Service`): a stop it is launched
+a count in the launcher and a time in the application. The launcher plays a
+stitched playback, and a Program launch that is asked for the shared graph
+as the seek cases ask it, in one loop on the thread that hands the cameras'
+pairs on (`RunStreamingProgram`). A turn reads the input first
+(`ProgramRuntimeControl::Service`, which returns once a command has moved
+the run), then asks the cameras for room for a pair
+(`VaStereoGraphSource::AwaitRoom`) and hands one on where there is room; a
+turn that finds none goes back to the input with no pair played. The first
+ask behind a seek finds room: the seek has put new cameras in the place of
+the old (`VaStereoGraphSource::Replace`), room is their two queues below a
+limit of one pair at least (`VaStereoSourcePump`), the queues are new and
+empty, and only that thread fills them. So a stop the launcher is launched
 with comes before its first pair, and a stop written with a seek comes
 behind one pair of the new place. The application reads its input in its
 event function, every 40 ms, and not while its sources are replaced
@@ -24830,28 +24838,40 @@ pair, and more where the teardown is slower than the source's next pairs.
 six: in order from its first, each one period behind the one before it,
 behind the answer `failed ... pipeline-stopped`, with the stream's end in
 order and a last record of every pair. Both cases now hold the launcher to
-its count and the application to one pair at least; the pairs' order, the
-stream's end and the last record are held of both as before. The
-application's answer to the seek is its own order's where the stop is in its
-input before the replacement is published: the turn of the event function
-that publishes it (`advance_runtime_seek`) reads the input next, before the
-main loop can bring it a picture of the new place. `seek_then_quit`
-therefore writes the stop with the seek for both programs. It wrote the
-application's stop when it read the publication's line: a stop written then
-is read at a later turn, up to 40 ms on, and a seek whose first picture is
-handled before that turn is answered as carried out. The element's own
-count, one pair of a source that is finished before its first, is held where
-a test finishes the source itself (`va_stereo_source_element_graph_test`).
-The cases' twin plays the two cases against a stand-in that shows five pairs
-of the new place, and four of a stopped start, in the application's role;
-with the cases as they were, the twin fails five of its expectations, those
-two runs among them. On the Radeon 780M the seek's two rules pass whole by
-the build tool, the launcher's fifteen cases and the application's thirteen,
-and the two cases pass as pieces of their own by both programs on both
-Radeons. In every one of these launches the launcher showed one pair of the
-new place and no pair of a stopped start; the application, which reads a
-stop written with the seek as early as it reads any, showed one pair of the
-new place and one pair of a stopped stitched playback.
+its count and the application to one pair at least: behind a stopped seek
+the new place's pairs, from the first at or after the place, and of a
+stopped stitched playback one run of pairs from the launch's start. The
+pairs' order, the stream's end and the last record are held of both as
+before. The application's answer to the seek is its own order's where the
+stop is in its input before the replacement is published: the turn of the
+event function that publishes it (`advance_runtime_seek`) reads the input
+next, before the main loop can bring it a picture of the new place.
+`seek_then_quit` therefore writes the stop with the seek for both programs.
+It wrote the application's stop when it read the publication's line: a stop
+written then is read at a later turn, up to 40 ms on, and a seek whose first
+picture is handled before that turn is answered as carried out. The
+element's own count, one pair of a source that is finished before its first,
+is held where a test finishes the source itself
+(`va_stereo_source_element_graph_test`). The cases' twin plays the two cases
+against a stand-in that shows five pairs of the new place, and four of a
+stopped start, in the application's role, and against the same stand-in
+doing one thing wrong among several pairs: a count that leaves a number out
+or starts again, a pair that is left out or out of its order, a first pair
+off the launch's start, a last record with another count. With the cases as
+they were, the twin fails seven of its expectations, the five pairs and the
+four among them. On the Radeon 780M the seek's two rules passed whole by the
+build tool, the launcher's fifteen cases and the application's thirteen, and
+the two cases as pieces of their own by both programs on both Radeons; that
+was before `quit_at_launch` held the stopped start's one run. With that
+hold, at the tree this mend has when it is merged with master `85f109a58`,
+the application's rule passed whole on the 780M, thirteen cases, and the
+launcher's two stop cases as a piece. No launch of the mended cases showed
+more than one pair of the application behind a stop: its fourteen launches
+of `seek_then_quit` showed one pair of the new place each, its four stitched
+playbacks stopped at the launch one pair each, and the launcher showed one
+pair of the new place and none of a stopped start in every launch. That the
+application can show several is what the two runs of the case as it was
+showed, five pairs and six, and what the twin holds.
 
 **What each program answers.** Each row is a change of AMD behaviour at the
 cutover: the application's answer is its own, the one NVIDIA gets from the
@@ -24901,11 +24921,11 @@ Two more, beside a seek:
 - A stop before the first pair (`quit_at_launch`). A stitched playback: the
   launcher plays no pair and says a record of nought and `Playback did not
   start`; the one application plays the pairs that come out until its
-  sources are stopped, one at least, and says a record of them and `App run
-  successful`. A Program launch: the launcher's shared graph cancels it,
-  `hstream-cli: CANCELLED: Program stopped before its first completed
-  frame`, status 130; the one application plays one pair at least and ends
-  in order, status 0.
+  sources are stopped, one at least and in one run from the launch's start,
+  and says a record of them and `App run successful`. A Program launch: the
+  launcher's shared graph cancels it, `hstream-cli: CANCELLED: Program
+  stopped before its first completed frame`, status 130; the one application
+  plays one pair at least and ends in order, status 0.
 
 One answer of the one application's has no row, because no launch plays it:
 a seek that is asked once the stream's end has reached an output is
@@ -25110,7 +25130,7 @@ either backend.
 | An instance's sinks in the run's seek: a party from their making until they are forgotten; Program's preview given the first pair's time; a seek the preview cannot begin; the stream's end at the instance, as the run's seek is told | `amd_archive_launch_test`: 426 checks, 405 before |
 | The fifteen seek cases on a Radeon, by the launcher on its shared graph | `amd_seek_lifecycle_test` (manual) |
 | The thirteen that are the application's | `amd_seek_one_test` (manual) |
-| The seek cases themselves: a stand-in that plays and answers as each program does is accepted by every case in both roles, and fifty-six things it can do wrong are each refused by the case named beside it | `amd_seek_case_test`: 160 cases played |
+| The seek cases themselves: a stand-in that plays and answers as each program does is accepted by every case in both roles, and fifty-seven things it can do wrong are each refused by the case named beside it | `amd_seek_case_test`: 164 cases played |
 | The preview's cases with their seeks, by both programs on a Radeon | `amd_preview_lifecycle_test` and `amd_preview_one_test` (manual), [unit 28](#unit-28-preview)'s |
 | The preview's cases themselves, with the three new ones and their faults | `amd_preview_case_test`: 132 cases played, 94 before |
 | A capture behind a seek, by the one application on a Radeon | `amd_preview_capture_one_test` (manual) |
@@ -25633,12 +25653,18 @@ at the merge and at the head, `reading-tests-c20.txt`;
 `tests-ripper-m7e-tests.log`; on the Radeon RX 9060 XT `owed-ripper-x20.txt`
 with `hw-ripper-x20-TEST.log` and `rule-ripper-x20-JOB.log`; and on the
 Radeon 780M `owed-rocky-g20.txt` with `rule-rocky-g20-RULE.log`. The mend of
-the two stop cases has its logs under `mend/`: the twin,
-`twin-ripper-t2.log`, `tests-ripper-t1.log` and
-`test-ripper-t1-amd_seek_case_test-cuda.log`, and against the cases as they
-were `twin-ripper-red1.log`; the kinds, `cpu-chain-t1.txt`; the reading
-tests, `reading-tests-t1.txt`; on the Radeon 780M `owed-rocky-q1.txt` with
-`rule-rocky-q1-RULE.log`; on the Radeon RX 9060 XT `owed-ripper-p1.txt` with
+the two stop cases: the twin's own list of its plays at each commit,
+`twin-plays-t2.txt`; the twin at the first commit of tests,
+`tests-ripper-t1.log` and `test-ripper-t1-amd_seek_case_test-cuda.log`, and
+against master's cases `twin-ripper-red1.log`; the twin of the second
+against the cases before it and against master's, `twin-ripper-red2.log` and
+`twin-ripper-red3.log`; at the merge's tree, whose three scripts are the
+second commit's, `tests-ripper-mk.log` and
+`test-ripper-mk-amd_seek_case_test-cuda.log`; the kinds, `cpu-chain-t1.txt`
+and `cpu-chain-mk.txt`; the reading tests, `reading-tests-t1.txt` and
+`reading-tests-mk.txt`; on the Radeon 780M `owed-rocky-q1.txt` with
+`rule-rocky-q1-RULE.log` and, at the merge's tree, `owed-rocky-k1.txt` with
+`rule-rocky-k1-RULE.log`; on the Radeon RX 9060 XT `owed-ripper-p1.txt` with
 `rule-ripper-p1-JOB.log`; and the two launches whose pairs the paragraph
 names, `launch-ripper-f-seek-seek_then_quit-one-1.log` and
 `launch-ripper-f-seek-b2-seek_then_quit-one-1.log`.
@@ -25717,6 +25743,13 @@ names, `launch-ripper-f-seek-seek_then_quit-one-1.log` and
 - How many pairs the application shows behind a stop. The cases hold one at
   least, and the pairs' order; their number is the time the stage's teardown
   takes to reach the source, and no check bounds it.
+- A stop written a moment after the replacement is published, where the seek
+  is not answered yet or has just been answered. `seek_then_quit` as it was
+  sent that, by a timing, and no case plays it now. Read from the code and
+  held by no run: one statement behind the application's main loop answers a
+  seek that is still pending when the loop has ended (`failed ...
+  pipeline-stopped`), whichever turn read the stop, and a seek that was
+  answered before the stop stays answered.
 - A command that is written too late for a short run. The recordings' case
   writes its seek at the fourth frame record of a replay of sixty pairs
   (`replay_seek_held`): the seek has to be read before the run's last look
