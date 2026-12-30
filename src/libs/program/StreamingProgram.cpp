@@ -1048,6 +1048,7 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
                                  : r.preview->window,
         preview ? r.preview->gl_context : nullptr,
         std::nullopt};
+    sink.archive_queue = amd.compressed_queues.output;
     if (preview)
       sink.overlay_reference = r.preview->overlay_reference;
     // An output that writes nothing still reads and takes the recorded track,

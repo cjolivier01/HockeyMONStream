@@ -2031,7 +2031,10 @@ master the one application does not end there. And a run that is stopped
 before its first pair plays that pair and ends in order with its last
 record; at master the one application waits five seconds for the stream's
 end and ends with no last record. The launcher plays no pair of a stitched
-playback stopped so, and cancels a Program launch.
+playback stopped so, and cancels a Program launch. The application reads a
+stop every 40 ms and stops its sources when the stage is taken down, so the
+pairs that come out before that are played too: behind a stop it shows one
+pair at least, in order, and no fixed number of them.
 
 `amd_seek_one_test` plays the cases on a Radeon against `hstream-cli-one`,
 and `amd_seek_lifecycle_test` against the launcher on its shared graph; both
