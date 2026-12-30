@@ -295,6 +295,14 @@ plans its camera over the whole recording first. The planned camera holds
 still where one frame fits the play, leaves early for a rush and keeps the
 same average zoom. See [look-ahead camera](docs/look-ahead-camera.md).
 
+## Cut ranges out of a game video
+
+`hstream-shifts cut GAME.mp4 OUT.mp4 RANGES.txt` copies the time ranges a
+list names, such as one player's shifts, out of a published archive into one
+new MP4. Nothing is decoded: the pictures are the archive's own, no GPU is
+used, and twenty ranges of a 19 GB archive take seconds. Build it in a source
+checkout with `make hstream-shifts`. See [shift videos](docs/shift-videos.md).
+
 ## Side-by-side video comparisons
 
 Create a comparison MP4 from two already synchronized videos using Python 3,
