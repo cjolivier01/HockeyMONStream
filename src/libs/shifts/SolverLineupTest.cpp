@@ -310,6 +310,16 @@ SolverLineupStep Stop(
 
 void TheSteps() {
   SolverLineupSettings settings = lineup_baseline;
+  {
+    // No instant, no step; and one instant in a stretch of play is one step.
+    Hand none;
+    none.Play(10, 16).Period(10, 16);
+    Expect(LineupSteps(none.evidence, settings).empty(), "Without an instant there is no step");
+    Hand one;
+    one.Instants(12.0, 0.5, 1).Play(10, 16).Period(10, 16);
+    ExpectSteps(
+        LineupSteps(one.evidence, settings), {Step(true, kNone, true, 0, 1, 10.0, 16.0)}, "One instant: one step");
+  }
   // One period: a faceoff at 10, a whistle at 16, a faceoff at 20, a whistle at 24. An instant every half
   // second from 0.25 on, so two a second; a step of 1 second holds two instants.
   settings.step_seconds = 1.0;
@@ -1075,6 +1085,18 @@ void TheEvents() {
         trace.events.size() == 2 && trace.events[0].look == 3 && trace.events[0].text == 0 && trace.events[1].look == 4,
         "A text that spells no number is nobody's, a 0 among the numbers or not");
     Expect(trace.vocabulary.front() == "0", "0 is a text");
+    // And a look whose read does not reach the floor is no read of 0 either.
+    Hand floored;
+    floored.Instants(0.25, 0.5, 120).Play(30, 50).Period(30, 50);
+    floored.Skaters(kA, {0, 11, 12, 13, 14}).Skaters(kB, {21, 22, 23, 24, 25});
+    floored.Look(20).Read("0", 0.9);
+    floored.Look(21).Read("11", 0.5);
+    floored.Look(22);
+    SolverLineupTrace under;
+    floored.Solve(settings, &under);
+    Expect(
+        under.events.size() == 1 && under.events[0].look == 0 && under.events[0].text == 0,
+        "A read under the floor, and no read at all, are no event where a skater wears 0");
   }
   {
     // A reader that reads nothing at its floor is no channel; one that reads anything is, whatever it reads.
@@ -1408,6 +1430,23 @@ void TheAffinities() {
     Expect(together > 0.008 && together < 0.009, "More together than chance: above 0");
   }
   {
+    // The same where the period begins at its faceoff: the half second of play is the game's first step,
+    // and the two are read in it.
+    SolverLineupSettings at_once = settings;
+    at_once.pre_period_s = 0.0;
+    Hand hand;
+    hand.Instants(0.25, 0.5, 120).Play(30, 30.5).Period(30, 30.5);
+    hand.Skaters(kA, {11, 12, 13, 14, 15}).Skaters(kB, {31, 32, 33, 34, 35});
+    hand.Seen(60, kA, "11").Seen(60, kA, "12");
+    SolverLineupTrace trace;
+    hand.Solve(at_once, &trace);
+    std::vector<double> wanted(25, 0.0);
+    wanted[0 * 5 + 1] = wanted[1 * 5 + 0] = std::log((0.5 + smooth) / (0.5 * 0.5 / 1.0 + smooth));
+    Expect(
+        trace.steps.size() == 1 && trace.steps[0].play && trace.teams[0].rounds[1].affinity == wanted,
+        "A game of one step, of play: the two players' half second together counts");
+  }
+  {
     // An affinity is held inside the clip.
     SolverLineupSettings clipped = settings;
     clipped.line_clip = 0.005;
@@ -1650,23 +1689,25 @@ SolverCaseRun RunOf(const std::string& name) {
 }
 
 // A run of the decoder: a run of solver_cases.py, and what is set otherwise for the decoder: its settings,
-// and the game's periods, each from the first of its stretches of play to the last, counted from 0. A run
-// that names no period has the game's one.
+// its tables by age, and the game's periods, each from the first of its stretches of play to the last,
+// counted from 0. A run that names no period has the game's one.
 struct LineupRun {
   std::string name;
   SolverCaseRun base;
   SolverLineupSettings settings;
   std::vector<std::pair<size_t, size_t>> periods;
+  // The four tables by age: the model's, but for a run that has its own.
+  SolverModel::Lineup tables = model.lineup;
 };
-// The 22 runs of solver_cases.py, and the decoder's own fifteen: each a run of those with settings or
-// periods set otherwise.
+// The 22 runs of solver_cases.py, and the decoder's own sixteen: each a run of those with settings, tables
+// or periods set otherwise.
 std::vector<LineupRun> LineupRuns() {
   std::vector<LineupRun> runs;
   for (const auto& run : SolverCaseRuns())
-    runs.push_back({run.name, run, lineup_baseline, {}});
+    runs.push_back({run.name, run, lineup_baseline, {}, model.lineup});
   const auto extra = [&runs](const char* name, const char* base, std::vector<std::pair<size_t, size_t>> periods = {})
       -> SolverLineupSettings& {
-    runs.push_back({name, RunOf(base), lineup_baseline, std::move(periods)});
+    runs.push_back({name, RunOf(base), lineup_baseline, std::move(periods), model.lineup});
     return runs.back().settings;
   };
   // A roster of ten with room for seven.
@@ -1705,6 +1746,27 @@ std::vector<LineupRun> LineupRuns() {
   extra("tight_line_clip", "two_lines").line_clip = 0.3;
   // Silence costs a hundredth of a player's rate: less than what his number's background alone gives.
   extra("low_silence_weight", "few_reads").silence_weight = 0.01;
+  // Tables by age that turn at 0, 1, 2 and 3 s, where the model's are level, walked in steps of a second:
+  // whether a player who has just changed is new, or a second old, shows in the scores. At a stoppage a new
+  // player is likelier to leave and to enter than not, so a player who changed in one swap of a stoppage
+  // gains by leaving and entering again in the next: the age he has between the swaps shows too.
+  extra("steep_tables", "change_on_the_fly", {{0, 1}, {2, 4}}).step_seconds = 0.9;
+  SolverModel::Lineup& steep = runs.back().tables;
+  steep.stop_leave_by_age = {
+      {0, 0.7}, {1, 0.05}, {2, 0.2}, {3, 0.1}, {25, 0.339}, {52.5, 0.675}, {90, 0.8}, {150, 0.725}};
+  steep.stop_enter_by_rest = {
+      {0, 0.6}, {1, 0.02}, {2, 0.1}, {3, 0.03}, {52.5, 0.163}, {105, 0.29}, {210, 0.43}, {480, 0.205}};
+  steep.fly_leave_by_age = {
+      {0, 0.004}, {1, 0.0002}, {2, 0.001}, {3, 0.0004}, {37.5, 0.00125}, {70, 0.00852}, {115, 0.01335}, {150, 0.01002}};
+  steep.fly_enter_by_rest = {
+      {0, 0.002},
+      {1, 0.0001},
+      {2, 0.0008},
+      {3, 0.0002},
+      {52.5, 0.00036},
+      {105, 0.00288},
+      {210, 0.00445},
+      {480, 0.00317}};
   return runs;
 }
 
@@ -1733,7 +1795,7 @@ const LineupSolved& Solve(const LineupRun& run) {
         SolvePaths(entry->view, SolverCaseRoster(run.base, made.game), front, paths_baseline, model),
         run.name + ": the front end and decoder T");
     entry->lineup =
-        Take(SolveLineup(entry->paths.front, run.settings, model.lineup, {}, &entry->trace), run.name + ": decoder L");
+        Take(SolveLineup(entry->paths.front, run.settings, run.tables, {}, &entry->trace), run.name + ": decoder L");
   }
   return *entry;
 }
@@ -1747,7 +1809,7 @@ const LineupSolved& Solve(const std::string& name) {
 
 void TheMeasuredDecoder() {
   const auto runs = LineupRuns();
-  Expect(runs.size() == 37 && kLineupRuns.size() == runs.size(), "The table has a row for each of the 37 runs");
+  Expect(runs.size() == 38 && kLineupRuns.size() == runs.size(), "The table has a row for each of the 38 runs");
   size_t with_steps = 0, two_channels = 0, stays = 0, left_out = 0, periods = 0, several_periods = 0;
   for (const auto& run : runs) {
     const LineupSolved& solved = Solve(run);
@@ -1894,8 +1956,8 @@ void TheMeasuredDecoder() {
   }
   // The table is of games that have something in them.
   Expect(
-      with_steps == 35 && two_channels == 3 && periods == 43 && several_periods == 6 && stays > 1000 && left_out == 10,
-      "35 runs with steps, three with two channels, 43 periods, six runs with more than one, ten skaters left out");
+      with_steps == 36 && two_channels == 3 && periods == 45 && several_periods == 7 && stays > 1000 && left_out == 10,
+      "36 runs with steps, three with two channels, 45 periods, seven runs with more than one, ten skaters left out");
 }
 
 // ---- What the cases are for.

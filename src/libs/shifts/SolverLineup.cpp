@@ -2,7 +2,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <numeric>
+#include <set>
 #include <utility>
 
 #include "absl/strings/str_cat.h"
@@ -12,8 +14,8 @@ namespace {
 
 constexpr size_t kOnIce = SolverLineupLattice::kOnIce;
 constexpr size_t kAges = kSolverLineupAges;
-// The seconds since a path's last swap on the fly, where it has had none.
-constexpr double kNever = 1e6;
+// The seconds since a path's last swap on the fly, where it has had none: longer ago than any window.
+constexpr double kNever = std::numeric_limits<double>::infinity();
 // A play stretch belongs to the period its start lies in, to within this many seconds.
 constexpr double kPeriodSlack = 1e-6;
 // The least span of time a rate is taken over, in seconds.
@@ -39,13 +41,14 @@ double LookWeight(double z) {
 
 // A player's name is his number as it is spelled, or a placeholder's two characters. How often a player on
 // the ice is read as a text, over how often he is read as his own number: 1 for his own; `sub` for a text
-// of two characters of which one is his and one is not; `trunc` for one character of his two.
+// of two characters of which one is his and one is not; `trunc` for a text of one character that his name
+// holds, which is one of his two, since a name of one character holds no other.
 double Share(const std::string& own, const std::string& text, double sub, double trunc) {
   if (text == own)
     return 1.0;
   if (own.size() == 2 && text.size() == 2 && ((own[0] == text[0]) != (own[1] == text[1])))
     return sub;
-  if (own.size() == 2 && text.size() == 1 && (text[0] == own[0] || text[0] == own[1]))
+  if (text.size() == 1 && own.find(text) != std::string::npos)
     return trunc;
   return 0.0;
 }
@@ -144,12 +147,12 @@ absl::Status CheckTable(const char* name, const SolverAgeTable& table) {
   };
   if (table.empty())
     return refused("it has no knot");
-  for (size_t i = 0; i < table.size(); ++i) {
-    if (i > 0 && !(table[i][0] > table[i - 1][0]))
-      return refused("its knots do not ascend");
-    if (!(table[i][1] > 0 && table[i][1] < 1))
+  const auto not_after = [](const auto& knot, const auto& next) { return !(next[0] > knot[0]); };
+  if (std::adjacent_find(table.begin(), table.end(), not_after) != table.end())
+    return refused("its knots do not ascend");
+  for (const auto& knot : table)
+    if (!(knot[1] > 0 && knot[1] < 1))
       return refused("it holds a value that is no probability between 0 and 1");
-  }
   return absl::OkStatus();
 }
 
@@ -250,7 +253,7 @@ absl::Status Decode(
 
   // 2. The players heard at each step: their own number read in their team's colour. A bit a player, after
   // the first, which stands for the texts nobody of the team wears.
-  std::vector<uint32_t> heard(count, 0);
+  std::vector<uint32_t> heard(count);
   // 3. What each event says whoever of this team is on: its own background, and the other team's rate of
   // the text, from the other team's decoded set where it has one.
   std::vector<double> weight(events.size()), constant(events.size());
@@ -289,21 +292,25 @@ absl::Status Decode(
   }
 
   // 5. What entering on the fly costs, by rest; and from how many instants on a read is not recent.
-  std::vector<double> fly_in(kAges);
+  std::vector<double> fly_in;
   const double resting = static_cast<double>(std::max<size_t>(n - kOnIce, 1)) * settings.fly_enter_ref;
-  for (size_t age = 0; age < kAges; ++age)
-    fly_in[age] = -std::log(tables.fly_enter[age] / resting);
-  const double recent[2] = {
+  for (const double rate : tables.fly_enter)
+    fly_in.push_back(-std::log(rate / resting));
+  const double recent[] = {
       settings.fly_exit_recent_s[0] * instants_a_second, settings.fly_exit_recent_s[1] * instants_a_second};
 
   // 6. The walk, a period at a time. A period begins with every set level, nobody read yet and no swap on
   // the fly behind any path.
   decoded->resize(count);
   std::vector<double> said;
-  for (size_t begin = 0, end = 0; begin < count; begin = end) {
-    end = begin + 1;
-    while (end < count && !steps[end].first)
-      ++end;
+  // Each step's row among those its period keeps of where every set came from; none for a step that no
+  // change stands before.
+  std::vector<int64_t> back_row(count, -1);
+  for (size_t begin = 0; begin < count;) {
+    // The period runs up to the next step that is a period's first.
+    const auto next = std::find_if(
+        steps.begin() + static_cast<int64_t>(begin) + 1, steps.end(), [](const auto& step) { return step.first; });
+    const size_t end = static_cast<size_t>(next - steps.begin());
     std::vector<double> value(sets), since(sets * n), moved_since(sets * n), last_fly(sets, kNever);
     // The instants a player has gone unread are those up to now, less those up to his last read: whole
     // numbers, so nothing is lost by keeping the second.
@@ -311,9 +318,8 @@ absl::Status Decode(
     int32_t now = 0;
     std::vector<uint16_t> age(sets * n);
     std::vector<uint32_t> source(sets), composed(sets), carried(sets);
-    // Where each set came from: a row for each step that could change the sets, and each step's row.
+    // Where each set came from: a row for each of the period's steps that a change stands before.
     std::vector<uint16_t> back;
-    std::vector<int64_t> back_row(end - begin, -1);
     // A sum over all players of a set: one table's value for its members, another's for the others.
     const auto by_age = [&](size_t set, const std::vector<double>& member, const std::vector<double>& rest) {
       for (size_t player = 0; player < n; ++player)
@@ -372,8 +378,7 @@ absl::Status Decode(
           const auto out = [&](uint32_t set, uint8_t player) { return tables.stop_out[age[set * n + player]]; };
           const auto in = [&](uint32_t set, uint8_t player) { return tables.stop_in[age[set * n + player]]; };
           for (size_t swap = 0; swap < kOnIce; ++swap) {
-            for (size_t at = 0; at < sets * n; ++at)
-              age[at] = AgeOf(working[at]);
+            std::transform(working.begin(), working.end(), age.begin(), AgeOf);
             lattice.Swap(&value, 0.0, out, in, &source);
             // A swap in which no set takes another's place is the last, whatever it did to the scores: a
             // set whose member leaves and enters again is its own source, and may score higher for it.
@@ -398,7 +403,7 @@ absl::Status Decode(
           std::fill(last_fly.begin(), last_fly.end(), kNever);
         }
         if (step.before != SolverLineupChange::kNone) {
-          back_row[j - begin] = static_cast<int64_t>(back.size() / sets);
+          back_row[j] = static_cast<int64_t>(back.size() / sets);
           for (const uint32_t from : source)
             back.push_back(static_cast<uint16_t>(from));
           // What each set carries comes from its source; a player who came on or went off starts anew.
@@ -460,9 +465,10 @@ absl::Status Decode(
     }
     for (size_t j = end; j-- > begin;) {
       (*decoded)[j] = static_cast<uint32_t>(set);
-      if (back_row[j - begin] >= 0)
-        set = back[static_cast<size_t>(back_row[j - begin]) * sets + set];
+      if (back_row[j] >= 0)
+        set = back[static_cast<size_t>(back_row[j]) * sets + set];
     }
+    begin = end;
   }
   return absl::OkStatus();
 }
@@ -596,8 +602,10 @@ std::vector<SolverLineupStep> LineupSteps(const SolverEvidence& evidence, const 
   // L1.
   std::vector<SolverLineupStep> steps;
   const std::vector<double>& t = evidence.instant_t;
-  const double a_second =
-      t.size() > 1 ? static_cast<double>(t.size() - 1) / std::max(t.back() - t.front(), kShortestSpan) : 1.0;
+  if (t.empty())
+    return steps;
+  // The instants a second, from the first instant to the last; a game of one instant has one step, of it.
+  const double a_second = static_cast<double>(t.size() - 1) / std::max(t.back() - t.front(), kShortestSpan);
   const int64_t in_a_step = std::max<int64_t>(1, static_cast<int64_t>(RoundHalfEven(settings.step_seconds * a_second)));
   // The first instant at or after a time.
   const auto at_or_after = [&t](double time) {
@@ -649,10 +657,11 @@ std::vector<SolverLineupStep> LineupSteps(const SolverEvidence& evidence, const 
       }
     }
   }
-  // A step runs to the next step of its segment.
+  // A step runs to the next step of its segment, which begins before the segment ends; a segment's last
+  // runs to the segment's end, where the next segment begins.
   for (size_t j = 0; j + 1 < steps.size(); ++j)
-    if (steps[j + 1].t0 < steps[j].t1 && !steps[j + 1].first)
-      steps[j].t1 = steps[j + 1].t0;
+    if (!steps[j + 1].first)
+      steps[j].t1 = std::min(steps[j].t1, steps[j + 1].t0);
   return steps;
 }
 
@@ -850,18 +859,19 @@ absl::StatusOr<SolverLineup> SolveLineup(
         break;
       }
   std::array<std::vector<std::string>, 2> names;
-  std::vector<std::string> vocabulary;
+  // Each text once, the shorter first, and those of one length in their characters' order.
+  std::set<std::pair<size_t, std::string>> texts;
   for (const size_t t : {size_t{0}, size_t{1}}) {
     for (const int number : numbers[t])
       names[t].push_back(SolverText::OfNumber(number).str());
     for (size_t i = 0; names[t].size() < kOnIce; ++i)
       names[t].push_back(absl::StrCat("x", i));
-    vocabulary.insert(vocabulary.end(), names[t].begin(), names[t].end());
+    for (const std::string& name : names[t])
+      texts.insert({name.size(), name});
   }
-  std::sort(vocabulary.begin(), vocabulary.end(), [](const std::string& x, const std::string& y) {
-    return x.size() != y.size() ? x.size() < y.size() : x < y;
-  });
-  vocabulary.erase(std::unique(vocabulary.begin(), vocabulary.end()), vocabulary.end());
+  std::vector<std::string> vocabulary;
+  for (const auto& text : texts)
+    vocabulary.push_back(text.second);
   const auto text_of = [&vocabulary](const std::string& name) {
     return static_cast<size_t>(std::find(vocabulary.begin(), vocabulary.end(), name) - vocabulary.begin());
   };
@@ -890,13 +900,15 @@ absl::StatusOr<SolverLineup> SolveLineup(
     }
   }
   // The events of each step, in their own order: those of step j are by_step[first_of_step[j]] up to but
-  // not including by_step[first_of_step[j + 1]].
-  std::vector<size_t> by_step(events.size()), first_of_step(count + 1, 0);
-  std::iota(by_step.begin(), by_step.end(), size_t{0});
-  std::stable_sort(by_step.begin(), by_step.end(), [&](size_t x, size_t y) { return events[x].step < events[y].step; });
+  // not including by_step[first_of_step[j + 1]]. The looks of a later instant can lie in an earlier step,
+  // where one period's steps reach back over another's.
+  std::vector<size_t> by_step(events.size()), first_of_step(count + 1);
   for (const Event& event : events)
     ++first_of_step[static_cast<size_t>(event.step) + 1];
   std::partial_sum(first_of_step.begin(), first_of_step.end(), first_of_step.begin());
+  std::vector<size_t> filled(first_of_step.begin(), first_of_step.end());
+  for (size_t e = 0; e < events.size(); ++e)
+    by_step[filled[static_cast<size_t>(events[e].step)]++] = e;
 
   std::vector<Team> teams;
   for (const size_t t : {size_t{0}, size_t{1}}) {

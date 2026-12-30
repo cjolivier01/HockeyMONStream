@@ -4,8 +4,9 @@
 // and writes down what decoder L answered and what it worked out on the way. The program ran with the C
 // library's exp and log, which is what the port uses; with its array library's own vector exp and log it
 // answers the same digests, and the same sums to fifteen digits.
-// The first 22 runs are those of solver_cases.py. The others are a run of it with settings of the decoder or
-// the game's periods set otherwise; SolverLineupTest.cpp lists them. A digest is that of SolverCases.h.
+// The first 22 runs are those of solver_cases.py. The others are a run of it with settings of the decoder, its
+// tables by age or the game's periods set otherwise; SolverLineupTest.cpp lists them. A digest is that of
+// SolverCases.h.
 // SOLVER_LINEUP_CASE_RUN(run, whether the decoder has an answer, steps, digest of the steps, channels, texts,
 //                        events, digest of the events)
 // SOLVER_LINEUP_CASE_TEAM(run, team, players)
@@ -1339,3 +1340,40 @@ SOLVER_LINEUP_CASE_SKATER(low_silence_weight, 'B', 37, 2, 0xf951127f9dce13f5ull)
 SOLVER_LINEUP_CASE_SKATER(low_silence_weight, 'B', 38, 2, 0xf951127f9dce13f5ull)
 SOLVER_LINEUP_CASE_SKATER(low_silence_weight, 'B', 39, 2, 0xf951127f9dce13f5ull)
 SOLVER_LINEUP_CASE_SKATER(low_silence_weight, 'B', 41, 2, 0xf951127f9dce13f5ull)
+SOLVER_LINEUP_CASE_RUN(steep_tables, true, 340, 0xe49f7f44aa788940ull, 1, 20, 589, 0xfcb07017b66aeabfull)
+SOLVER_LINEUP_CASE_TEAM(steep_tables, 'A', 10)
+SOLVER_LINEUP_CASE_SETS(steep_tables, 'A', 1, 0xd1d6507413d50cbaull)
+SOLVER_LINEUP_CASE_SETS(steep_tables, 'A', 2, 0xd65301921859bd96ull)
+SOLVER_LINEUP_CASE_SETS(steep_tables, 'A', 3, 0xd65301921859bd96ull)
+SOLVER_LINEUP_CASE_SCORES(steep_tables, 'A', 1, 2, -1835.0501782366086, -471794.5587623863)
+SOLVER_LINEUP_CASE_SCORES(steep_tables, 'A', 2, 2, -1612.959720752558, -416445.5743767178)
+SOLVER_LINEUP_CASE_SCORES(steep_tables, 'A', 3, 2, -1611.7245438602902, -416151.10685786314)
+SOLVER_LINEUP_CASE_RATES(steep_tables, 'A', 2.312941119559121, 0.11060372090158985, 136.4195033832876)
+SOLVER_LINEUP_CASE_TEAM(steep_tables, 'B', 10)
+SOLVER_LINEUP_CASE_SETS(steep_tables, 'B', 1, 0x53b50d92d5d44b57ull)
+SOLVER_LINEUP_CASE_SETS(steep_tables, 'B', 2, 0xefcc967dbe3b389eull)
+SOLVER_LINEUP_CASE_SETS(steep_tables, 'B', 3, 0xefcc967dbe3b389eull)
+SOLVER_LINEUP_CASE_SCORES(steep_tables, 'B', 1, 2, -1675.407083771097, -431908.3491855897)
+SOLVER_LINEUP_CASE_SCORES(steep_tables, 'B', 2, 2, -1616.152646161941, -417593.264675488)
+SOLVER_LINEUP_CASE_SCORES(steep_tables, 'B', 3, 2, -1615.3181596642971, -417398.2156374181)
+SOLVER_LINEUP_CASE_RATES(steep_tables, 'B', 2.366866025055188, 0.09853637842876083, 142.94237010219294)
+SOLVER_LINEUP_CASE_SKATER(steep_tables, 'A', 11, 3, 0xcb6640fa299d713dull)
+SOLVER_LINEUP_CASE_SKATER(steep_tables, 'A', 12, 3, 0xc1e668fa299d713dull)
+SOLVER_LINEUP_CASE_SKATER(steep_tables, 'A', 13, 3, 0x20c360fa299d713dull)
+SOLVER_LINEUP_CASE_SKATER(steep_tables, 'A', 14, 3, 0x9499e0fa299d713dull)
+SOLVER_LINEUP_CASE_SKATER(steep_tables, 'A', 15, 3, 0x9499e0fa299d713dull)
+SOLVER_LINEUP_CASE_SKATER(steep_tables, 'A', 16, 2, 0x1293aa7f9dce13f5ull)
+SOLVER_LINEUP_CASE_SKATER(steep_tables, 'A', 17, 3, 0x8d39b0fa299d713dull)
+SOLVER_LINEUP_CASE_SKATER(steep_tables, 'A', 18, 2, 0xe6ea6a7f9dce13f5ull)
+SOLVER_LINEUP_CASE_SKATER(steep_tables, 'A', 19, 2, 0x173fea7f9dce13f5ull)
+SOLVER_LINEUP_CASE_SKATER(steep_tables, 'A', 21, 2, 0x399f6a7f9dce13f5ull)
+SOLVER_LINEUP_CASE_SKATER(steep_tables, 'B', 31, 3, 0x094938fa299d713dull)
+SOLVER_LINEUP_CASE_SKATER(steep_tables, 'B', 32, 3, 0x37b870fa299d713dull)
+SOLVER_LINEUP_CASE_SKATER(steep_tables, 'B', 33, 3, 0xcb6640fa299d713dull)
+SOLVER_LINEUP_CASE_SKATER(steep_tables, 'B', 34, 3, 0x356cf8fa299d713dull)
+SOLVER_LINEUP_CASE_SKATER(steep_tables, 'B', 35, 3, 0x9499e0fa299d713dull)
+SOLVER_LINEUP_CASE_SKATER(steep_tables, 'B', 36, 2, 0x173fea7f9dce13f5ull)
+SOLVER_LINEUP_CASE_SKATER(steep_tables, 'B', 37, 2, 0xe48d3a7f9dce13f5ull)
+SOLVER_LINEUP_CASE_SKATER(steep_tables, 'B', 38, 3, 0x2e1dc0fa299d713dull)
+SOLVER_LINEUP_CASE_SKATER(steep_tables, 'B', 39, 3, 0x061510fa299d713dull)
+SOLVER_LINEUP_CASE_SKATER(steep_tables, 'B', 41, 3, 0x8053d8fa299d713dull)
