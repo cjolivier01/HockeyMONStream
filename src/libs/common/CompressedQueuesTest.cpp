@@ -41,7 +41,9 @@ void TestConfiguration(const YAML::Node& baseline) {
   }
   auto config = YAML::Clone(baseline);
   config["playback"]["read_ahead"]["max_time_ms"] = 750;
-  config["playback"]["read_ahead"]["max_bytes"] = 123456;
+  config["playback"]["read_ahead"]["max_bytes"] = 1024;
+  Check(!hm::gst::ReadCompressedQueues(config).ok(), "Unsafe multiqueue byte cap accepted");
+  config["playback"]["read_ahead"]["max_bytes"] = 12345678;
   config["playback"]["read_ahead"]["max_buffers"] = 42;
   const auto custom = hm::gst::ReadCompressedQueues(config);
   Check(custom.ok(), "Overrides rejected");
@@ -53,7 +55,18 @@ void TestConfiguration(const YAML::Node& baseline) {
     guint64 time = 0;
     guint bytes = 0, count = 0;
     g_object_get(element, "max-size-time", &time, "max-size-bytes", &bytes, "max-size-buffers", &count, nullptr);
-    Check(time == 750 * GST_MSECOND && bytes == 123456 && count == 42, "Wrong reader limits");
+    Check(bytes == 12345678 && count == 42, "Wrong reader limits");
+    if (GST_IS_BIN(element)) {
+      Check(time == 0, "Hard time limit can starve a sibling during A/V preroll");
+      auto* caps = gst_caps_from_string("video/x-h264,framerate=30000/1001");
+      gboolean proceed = FALSE;
+      g_signal_emit_by_name(element, "autoplug-continue", nullptr, caps, &proceed);
+      gst_caps_unref(caps);
+      g_object_get(element, "max-size-buffers", &count, nullptr);
+      Check(proceed && count == 23, "Video rate did not set the packet target");
+    } else {
+      Check(time == 750 * GST_MSECOND, "Wrong video-only reader duration");
+    }
     gst_object_unref(element);
   }
 }
@@ -137,6 +150,28 @@ void TestArchive(bool buffered) {
   std::getline(stream, result);
   Check(result == "HVA", "Queue lost or reordered mux output");
 }
+
+// A write can fail after the muxer has already handed every packet to
+// the queue. The application must see an error before a successful EOS.
+void TestArchiveWriteError() {
+  auto* pipeline = gst_pipeline_new(nullptr);
+  auto* source = gst_element_factory_make("fakesrc", nullptr);
+  auto* file = gst_element_factory_make("filesink", nullptr);
+  g_object_set(source, "num-buffers", 32, "sizetype", 2, "sizemax", 4096, nullptr);
+  g_object_set(file, "location", "/dev/full", "async", FALSE, "sync", FALSE, nullptr);
+  gst_bin_add_many(GST_BIN(pipeline), source, file, nullptr);
+  Check(hm::gst::LinkArchiveWriter(GST_BIN(pipeline), source, file, {1024 * 1024, 64}), "Cannot link archive");
+  auto* bus = gst_element_get_bus(pipeline);
+  gst_element_set_state(pipeline, GST_STATE_PLAYING);
+  auto* message = gst_bus_timed_pop_filtered(bus, 5 * GST_SECOND, GstMessageType(GST_MESSAGE_EOS | GST_MESSAGE_ERROR));
+  Check(
+      message && GST_MESSAGE_TYPE(message) == GST_MESSAGE_ERROR && GST_MESSAGE_SRC(message) == GST_OBJECT(file),
+      "Missing file writer error");
+  gst_message_unref(message);
+  gst_object_unref(bus);
+  gst_element_set_state(pipeline, GST_STATE_NULL);
+  gst_object_unref(pipeline);
+}
 } // namespace
 
 int main(int argc, char** argv) {
@@ -146,6 +181,7 @@ int main(int argc, char** argv) {
     TestConfiguration(YAML::LoadFile(argv[1]));
     TestArchive(false);
     TestArchive(true);
+    TestArchiveWriteError();
     return 0;
   } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';

@@ -1506,6 +1506,47 @@ int run_decode_compose_encode(
   return 0;
 }
 
+// With a hard multiqueue time limit, AAC can fill the queue while the
+// decoder still needs more packets for the first picture or a flushing seek.
+bool short_read_ahead_seek(const fs::path& chapter) {
+  if (!make_synthetic_mp4(chapter, 8, 0, 440, false, 0, "640x360", 30, true))
+    return false;
+  NvDsSourceConfig config{};
+  configure_uri_multiple_source(config, {to_file_uri(chapter)}, 0, false);
+  config.read_ahead.time = 100 * GST_MSECOND;
+  NvDsSrcBin bin{};
+  bin.config = &config;
+  auto* source = make_uri_decode_element(&bin);
+  auto* pipeline = gst_pipeline_new(nullptr);
+  auto* audio = gst_element_factory_make("fakesink", "audio");
+  auto* video = gst_element_factory_make("fakesink", "video");
+  gst_bin_add_many(GST_BIN(pipeline), source, audio, video, nullptr);
+  g_object_set(source, "uri", config.uri, nullptr);
+  auto link = +[](GstElement*, GstPad* pad, gpointer data) {
+    auto* caps = gst_pad_get_current_caps(pad);
+    const auto* type = gst_structure_get_name(gst_caps_get_structure(caps, 0));
+    auto* sink = gst_bin_get_by_name(GST_BIN(data), g_str_has_prefix(type, "audio/") ? "audio" : "video");
+    auto* input = gst_element_get_static_pad(sink, "sink");
+    gst_pad_link(pad, input);
+    gst_object_unref(input);
+    gst_object_unref(sink);
+    gst_caps_unref(caps);
+  };
+  g_signal_connect(source, "pad-added", G_CALLBACK(link), pipeline);
+  const auto ready = [&] {
+    return gst_element_get_state(pipeline, nullptr, nullptr, 5 * GST_SECOND) == GST_STATE_CHANGE_SUCCESS;
+  };
+  const bool ok =
+      gst_element_set_state(pipeline, GST_STATE_PAUSED) != GST_STATE_CHANGE_FAILURE && ready() &&
+      gst_element_seek_simple(
+          pipeline, GST_FORMAT_TIME, GstSeekFlags(GST_SEEK_FLAG_FLUSH | GST_SEEK_FLAG_ACCURATE), 5 * GST_SECOND) &&
+      ready();
+  gst_element_set_state(pipeline, GST_STATE_NULL);
+  gst_object_unref(pipeline);
+  g_free(config.uri);
+  return ok;
+}
+
 int run_single_uri_multiple_source(const std::string& uri) {
   NvDsSourceConfig config{};
   configure_uri_multiple_source(config, {uri}, /*source_id=*/0, /*include_uri_list=*/false);
@@ -1576,7 +1617,7 @@ int run_single_uri_multiple_source(const std::string& uri) {
   if (rc != 0) {
     return rc;
   }
-  if (observed.time != config.read_ahead.time || observed.bytes != config.read_ahead.bytes ||
+  if (observed.time != 0 || observed.bytes != config.read_ahead.bytes ||
       observed.buffers != config.read_ahead.buffers) {
     std::cerr << "File decoder did not apply compressed read-ahead limits\n";
     return 5;
@@ -2409,6 +2450,12 @@ int main(int argc, char** argv) {
       !make_synthetic_mp4(shifted_b1, 1.2, 210, 784) || !make_synthetic_mp4(shifted_b2, 1.0, 240, 831) ||
       !make_synthetic_audio(audio, 3) || !make_synthetic_mp4(seek_chapter, 6, 45, 440)) {
     std::cerr << "Failed to generate synthetic mp4 chapters with ffmpeg\n";
+    fs::remove_all(tmpdir);
+    return 2;
+  }
+
+  if (!short_read_ahead_seek(tmpdir / "short_read_ahead.mp4")) {
+    std::cerr << "Short compressed read-ahead stalled A/V preroll or seek\n";
     fs::remove_all(tmpdir);
     return 2;
   }

@@ -1,5 +1,6 @@
 #include "hstream/src/libs/common/CompressedQueues.h"
 
+#include <algorithm>
 #include <stdexcept>
 #include <string>
 
@@ -7,6 +8,23 @@
 
 namespace hm::gst {
 namespace {
+// A hard time limit applies to every stream in decodebin's multiqueue. AAC
+// can hit it before a reordered video decoder prerolls, also after a seek.
+// A packet limit can grow while a sibling stream is starved. Derive it from
+// the compressed video rate, before any frame decimation. For an unknown
+// rate the configured buffer and byte limits still apply.
+gboolean VideoPacketTarget(GstElement* bin, GstPad*, GstCaps* caps, gpointer data) {
+  const auto& limits = *static_cast<const ReadAhead*>(data);
+  const auto* stream = gst_caps_get_size(caps) ? gst_caps_get_structure(caps, 0) : nullptr;
+  gint n, d;
+  if (stream && g_str_has_prefix(gst_structure_get_name(stream), "video/") &&
+      gst_structure_get_fraction(stream, "framerate", &n, &d) && n > 0 && d > 0) {
+    const auto packets = gst_util_uint64_scale_ceil(limits.time, n, GST_SECOND * d);
+    g_object_set(bin, "max-size-buffers", guint(std::min<guint64>(packets, limits.buffers)), nullptr);
+  }
+  return TRUE;
+}
+
 // A muxer can forward memory from the encoder's small capture pool. Holding
 // that memory while the disk is stalled would stop the encoder almost at once.
 // Copy only the compressed bytes and their file offsets, timestamps and flags.
@@ -57,10 +75,13 @@ absl::StatusOr<CompressedQueues> ReadCompressedQueues(const YAML::Node& config) 
     return guint(value);
   };
   try {
+    // Never shrink decodebin's automatic 8 MiB byte allowance. Unlike its
+    // packet threshold this is a hard stop, even during A/V preroll.
+    const auto bytes = bound("read_ahead.max_bytes");
+    if (bytes < 8 * 1024 * 1024)
+      return absl::InvalidArgumentError("playback.read_ahead.max_bytes must be at least 8388608 for A/V preroll");
     return CompressedQueues{
-        {GstClockTime(bound("read_ahead.max_time_ms", true)) * GST_MSECOND,
-         bound("read_ahead.max_bytes"),
-         bound("read_ahead.max_buffers")},
+        {GstClockTime(bound("read_ahead.max_time_ms", true)) * GST_MSECOND, bytes, bound("read_ahead.max_buffers")},
         {bound("archive_queue.max_bytes", true), bound("archive_queue.max_buffers")}};
   } catch (const std::exception& error) {
     return absl::InvalidArgumentError(error.what());
@@ -68,16 +89,21 @@ absl::StatusOr<CompressedQueues> ReadCompressedQueues(const YAML::Node& config) 
 }
 
 void ConfigureReadAhead(GstElement* element, ReadAhead limits) {
-  if (limits.time)
-    g_object_set(
+  if (!limits.time)
+    return;
+  g_object_set(element, "max-size-bytes", limits.bytes, "max-size-buffers", limits.buffers, nullptr);
+  if (GST_IS_BIN(element)) {
+    g_signal_connect_data(
         element,
-        "max-size-time",
-        limits.time,
-        "max-size-bytes",
-        limits.bytes,
-        "max-size-buffers",
-        limits.buffers,
-        nullptr);
+        "autoplug-continue",
+        G_CALLBACK(VideoPacketTarget),
+        new ReadAhead(limits),
+        [](gpointer data, GClosure*) { delete static_cast<ReadAhead*>(data); },
+        G_CONNECT_DEFAULT);
+  } else {
+    // The explicit VA queue has only video. Audio cannot block the demuxer.
+    g_object_set(element, "max-size-time", limits.time, nullptr);
+  }
 }
 
 bool LinkArchiveWriter(GstBin* bin, GstElement* mux, GstElement* sink, ArchiveQueue limits) {
@@ -86,10 +112,8 @@ bool LinkArchiveWriter(GstBin* bin, GstElement* mux, GstElement* sink, ArchiveQu
   auto* queue = gst_element_factory_make("queue", nullptr);
   if (!queue)
     return false;
-  if (!gst_bin_add(bin, queue)) {
-    gst_object_unref(queue);
+  if (!gst_bin_add(bin, queue))
     return false;
-  }
   // Container headers and rewrites have no media clock. Keep their order
   // with the audio/video data and drain the queue before EOS reaches the file.
   g_object_set(

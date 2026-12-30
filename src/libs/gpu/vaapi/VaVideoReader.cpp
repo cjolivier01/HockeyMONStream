@@ -69,10 +69,8 @@ struct Mp4Input {
   }
 };
 GstElement* AddElement(GstElement* pipeline, GstElement* element) {
-  if (element && !gst_bin_add(GST_BIN(pipeline), element)) {
-    gst_object_unref(element);
+  if (element && !gst_bin_add(GST_BIN(pipeline), element))
     return nullptr;
-  }
   return element;
 }
 } // namespace

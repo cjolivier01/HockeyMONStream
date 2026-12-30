@@ -23,8 +23,14 @@ before starting. A sustained throughput deficit still slows the pipeline.
 * **Input.** NVIDIA sets the compressed multiqueue limits through each file's
   `decodebin`. AMD puts a queue between the MP4 video parser and VA decoder.
   The decode benchmark uses the same settings. The baseline requests 6,000 ms
-  of media, 96 MiB and 512 buffers per stream. A high bitrate can reach the byte
-  limit first. At 60 fps processed at 150 fps, six seconds of media covers
+  of media, 96 MiB and 512 buffers per stream. NVIDIA converts the media time
+  to a packet target using the compressed video frame rate, capped at
+  `max_buffers`. With an unknown rate it uses the buffer and byte limits alone.
+  The packet target can grow if a sibling stream needs more data to start or
+  seek. A hard time limit on AAC could otherwise block video decoding.
+  `max_bytes` must be at least 8 MiB to preserve the reader's normal allowance.
+  Audio packet rate or high bitrate can reduce the buffered duration.
+  At 60 fps processed at 150 fps, six seconds of media covers
   about 2.4 seconds of wall time once filled. Set `playback.read_ahead.max_time_ms`
   to zero to restore the original reader.
 * **Output.** Each working archive gets a writer thread after the muxer with
