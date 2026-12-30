@@ -628,6 +628,10 @@ void Sidecars() {
   std::string more = *text;
   more.replace(more.find("\"side\""), 0, "\"later\" : {\"a\": [1, 2]},\n  ");
   expect(ParseVideoSidecar(more).ok(), "A member of a later build is passed over");
+  // The clips have to be there, also where another member holds what they held.
+  std::string renamed = *text;
+  renamed.replace(renamed.find("\"clips\""), 7, "\"clipz\"");
+  same(Said(ParseVideoSidecar(renamed).status()), "INVALID_ARGUMENT: clips is missing", "a sidecar without clips");
   // From a file: a fault carries the file's path, and a file that is not there is NotFound.
   const fs::path directory = Scratch();
   Spit(directory / "a.json", *text);
@@ -2376,6 +2380,10 @@ void GameVideos() {
   put("e-vx.mp4", t2);
   put("g-v1234567890.mp4", t2);
   put("h-v123456789.mp4", t2);
+  // Names that end otherwise, are shorter than an ending, or are digits alone have no version.
+  put("i-v3.mov", t2);
+  put("v1", t2);
+  put("7.mp4", t2);
   Spit(videos / (std::string("d-v1.mp4") + kVideoSidecarSuffix), "{");
   Spit(videos / "d-v1.mp4", "a video");
   Spit(videos / "f-v4.mp4", "a video without a sidecar");
@@ -2390,8 +2398,8 @@ void GameVideos() {
   // K of its -vK.mp4, nine digits at most.
   same(
       order,
-      "c-v3.mp4:3(absent) a-v1.mp4:1 b.mp4:0 e-vx.mp4:0 g-v1234567890.mp4:0 a-v2.mp4:2 a-v10.mp4:10 "
-      "h-v123456789.mp4:123456789 ",
+      "c-v3.mp4:3(absent) a-v1.mp4:1 7.mp4:0 b.mp4:0 e-vx.mp4:0 g-v1234567890.mp4:0 i-v3.mov:0 v1:0 a-v2.mp4:2 "
+      "a-v10.mp4:10 h-v123456789.mp4:123456789 ",
       "the game's videos, the oldest first");
   expect(
       found.unread == std::vector<std::string>({std::string("d-v1.mp4") + kVideoSidecarSuffix}) && !found.more,
@@ -2407,6 +2415,13 @@ void GameVideos() {
   expect(
       most.videos.size() == kMaximumListedVideos && most.more,
       "4,096 sidecars are read, and more are said to be there");
+  // Which are read is by their names, whatever order the file system lists them in: the last name is left out.
+  bool last = false, before_last = false;
+  for (const PublishedVideo& video : most.videos) {
+    last = last || video.file_name == "p-v999.mp4";
+    before_last = before_last || video.file_name == "p-v998.mp4";
+  }
+  expect(!last && before_last, "The sidecar whose name stands last is the one that is not read");
   expect(kMaximumListedVideos == 4096, "The limit as the document states it");
 }
 
@@ -2487,6 +2502,14 @@ void StillCurrent() {
   VideoSidecar unhashed = copy;
   unhashed.plan_sha256.clear();
   expect(!current(unhashed), "A sidecar without a plan's hash");
+  // Nor is it the cut of a player with nothing to cut, whose plan has no hash either.
+  expect(
+      !current(
+          unhashed,
+          {say(StatementKind::kOffShift, 2000, 8000),
+           say(StatementKind::kOffShift, 14000, 20000),
+           say(StatementKind::kOffShift, 31000, 40000)}),
+      "A sidecar without a hash and a player without a shift");
   // A review file is not held to what a player's video holds, nor the other way round.
   VideoSidecar copy_as_review = copy;
   copy_as_review.form = "review";

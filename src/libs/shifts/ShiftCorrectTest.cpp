@@ -713,11 +713,96 @@ void WhatAListThenShows() {
 }
 } // namespace
 
+void Corners() {
+  Game game;
+  // The same number on the other side is another player: he can be given a shift, and be the line-mate.
+  CorrectionRequest give = Of("home:17", CorrectionVerb::kGive, "2");
+  give.other = {"away", "17"};
+  expect(
+      Planned(give, game).find("off-shift home:17 500-560, on away:17 500-560 | home:17 away:17 |") == 0,
+      "A shift given to the other side's 17: " + Planned(give, game));
+  CorrectionRequest with = Of("home:9", CorrectionVerb::kSameAs);
+  with.other = {"away", "9"};
+  same(
+      Planned(with, game),
+      "on home:9 400-470 | home:9 | home:9 on the ice for the 1 shift a video of away:9 holds",
+      "the other side's 9 as the one he was on with");
+  // A number below the first is refused like one past the last, also where no command line can ask for it.
+  CorrectionRequest none = Of("home:17", CorrectionVerb::kDrop);
+  none.handle = {false, 0};
+  same(
+      Planned(none, game), "INVALID_ARGUMENT: home:17 has no shift 0 in the list shifts-3: he has 3 shifts", "shift 0");
+  none.handle = {true, -3};
+  same(
+      Planned(none, game),
+      "INVALID_ARGUMENT: home:17 has no candidate c-3 in the list shifts-3: he has 2 candidates",
+      "a candidate below the first");
+  // One candidate is said as one.
+  game.list.players[1].candidates = {Maybe(970, 990, 0.3)};
+  game.Refresh();
+  same(
+      Planned(Of("home:71", CorrectionVerb::kConfirm, "c2"), game),
+      "INVALID_ARGUMENT: home:71 has no candidate c2 in the list shifts-3: he has 1 candidate",
+      "a player with one candidate");
+  // A video of the other side's player with the same number is not his: its shift 2 is not asked.
+  game.Reset();
+  PublishedVideo other_side = ReviewFile();
+  other_side.sidecar.side = "away";
+  other_side.sidecar.clips = {Row(2, 1, 2)};
+  game.videos = {other_side};
+  expect(
+      Planned(Of("home:17", CorrectionVerb::kDrop, "2"), game).find("off-shift home:17 500-560 |") == 0,
+      "A video of away:17 says nothing of home:17's shift 2");
+
+  // How sure the list is of what a video names is said only where the list still has exactly that: a shift or
+  // a candidate with the video's span, of a player the list holds.
+  const auto said = [&](const PublishedVideo& video, const std::string& handle) {
+    const auto plan = PlanCorrection(Through(&video, CorrectionVerb::kConfirm, handle), game.context);
+    return plan.ok() ? plan->said : Said(plan.status());
+  };
+  PublishedVideo cut = ReviewFile();
+  cut.sidecar.clips = {Row(2, 500, 555), Row(3, 705, 760)};
+  cut.sidecar.candidates = {Row(1, 600, 630), Row(2, 810, 830)};
+  const std::string of = std::string(" of ") + kReviewFile + ": home:17 from ";
+  same(said(cut, "2"), "shift 2" + of + "00:08:20.000 to 00:09:15.000 of the game, 55.000 s: confirmed", "another end");
+  same(
+      said(cut, "3"),
+      "shift 3" + of + "00:11:45.000 to 00:12:40.000 of the game, 55.000 s: confirmed",
+      "another start");
+  same(
+      said(cut, "c1"),
+      "candidate c1" + of + "00:10:00.000 to 00:10:30.000 of the game, 30.000 s: confirmed",
+      "a candidate with another end");
+  same(
+      said(cut, "c2"),
+      "candidate c2" + of + "00:13:30.000 to 00:13:50.000 of the game, 20.000 s: confirmed",
+      "a candidate with another start");
+  // A video of a player the list does not hold: what it shows can still be said of him.
+  PublishedVideo stranger = ReviewFile();
+  stranger.sidecar.number = "55";
+  const std::string of55 = std::string(" of ") + kReviewFile + ": home:55 from ";
+  same(said(stranger, "2"), "shift 2" + of55 + "00:08:20.000 to 00:09:20.000 of the game, 60.000 s: confirmed", "55");
+  same(
+      said(stranger, "c1"),
+      "candidate c1" + of55 + "00:10:00.000 to 00:10:40.000 of the game, 40.000 s: confirmed",
+      "a candidate of a player the list does not hold");
+  // And of a player only a person's statements name, who is no player of the list and has no candidates there.
+  CorrectionRequest add = Of("home:55", CorrectionVerb::kOn);
+  add.typed = {100000, 160000};
+  game.corrections.statements = PlanCorrection(add, game.context)->statements;
+  game.Refresh();
+  same(
+      said(stranger, "c1"),
+      "candidate c1" + of55 + "00:10:00.000 to 00:10:40.000 of the game, 40.000 s: confirmed",
+      "a candidate of a player only statements name");
+}
+
 int main() {
   Handles();
   ThroughAVideo();
   ThroughTheList();
   WhatAListThenShows();
+  Corners();
   if (ok)
     std::cout << "shift_correct_test passed\n";
   return ok ? EXIT_SUCCESS : EXIT_FAILURE;

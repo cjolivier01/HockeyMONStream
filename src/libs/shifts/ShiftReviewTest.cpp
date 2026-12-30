@@ -270,6 +270,23 @@ void Orders() {
   same(ordered({}), "away:9/c1- home:08/c1- home:17/c2- home:17/c1-", "a list whose play is empty has none in play");
   for (const CandidateToReview& row : CandidatesToReview(list, effective))
     expect(row.in_play, "A list that carries no play has no candidate out of it");
+  // Two that are as sure and begin together: the home player's first, in both orders.
+  Player ours = Of("home", "9", {{0, 60, 0.4}});
+  ours.candidates = {Maybe(100, 130, 0.5)};
+  Player theirs = Of("away", "9", {{0, 60, 0.4}});
+  theirs.candidates = {Maybe(100, 130, 0.5)};
+  for (const ShiftList& sides : {List({ours, theirs}), List({theirs, ours})}) {
+    const EffectiveList both = Effective(sides);
+    const auto first = ShiftsToReview(both, Video(), kReview);
+    expect(first.size() == 2 && first[0].player->side == "home" && first[1].player->side == "away", "Home first");
+    const auto maybe = CandidatesToReview(sides, both);
+    expect(
+        maybe.size() == 2 && maybe[0].player->side == "home" && maybe[1].player->side == "away", "And its candidate");
+  }
+  // A player only a person's statements name is no player of the list: he has shifts and no candidates.
+  const EffectiveList named = Effective(list, {On("home:5", 700, 760)});
+  expect(FindPlayer(named, {"home", "5"}) != nullptr, "The player a statement names is in the effective list");
+  expect(CandidatesToReview(list, named).size() == 4, "And adds no candidate to the game's");
 }
 
 void Summaries() {
@@ -364,6 +381,22 @@ void Checks() {
   list.play->push_back({92000, 93000});
   checks = CheckList(list, Effective(list), nullptr, Video(), kReview);
   same(crowded(checks), "home 3 stretches 11000 ms, longest 40000-45000, most 7", "more than five skaters, in play");
+  // Play that begins where a crowd ends holds none of it: the six from 40 to 60 are in no play here.
+  list.play = std::vector<Span>{{60000, 85000}};
+  checks = CheckList(list, Effective(list), nullptr, Video(), kReview);
+  same(crowded(checks), "home 1 stretches 5000 ms, longest 80000-85000, most 6", "play that touches a crowd");
+  // The away side is counted as the home side is.
+  {
+    std::vector<Player> six;
+    for (const char* number : {"1", "2", "3", "4", "5", "6"})
+      six.push_back(Of("away", number, {{10, 30}}));
+    const ShiftList away = List(six);
+    same(
+        crowded(CheckList(away, Effective(away), nullptr, Video(), kReview)),
+        "away 1 stretches 20000 ms, longest 10000-30000, most 6",
+        "six away skaters");
+  }
+  list.play = std::vector<Span>{{0, 45000}, {50000, 55000}, {92000, 93000}};
   // A dropped shift is no skater on the ice, and a goalie a roster names is none either.
   list.play.reset();
   checks =
@@ -371,7 +404,9 @@ void Checks() {
   same(crowded(checks), "home 1 stretches 8000 ms, longest 90000-98000, most 6", "after two drops");
   expect(checks.back_soon.empty(), "A dropped shift is no return to the ice");
   Roster roster;
-  roster.home = {{"1"}, {"2"}, {"3"}, {"4"}, {"5"}, {"6"}, {"7", true}, {"30", true}, {"44"}, {"45", false, false}};
+  // Number 31 is a second goalie who never played: a goalie is not asked for a shift.
+  roster.home = {
+      {"1"}, {"2"}, {"3"}, {"4"}, {"5"}, {"6"}, {"7", true}, {"30", true}, {"31", true}, {"44"}, {"45", false, false}};
   roster.home[3].dressed = false;
   checks = CheckList(list, Effective(list), &roster, Video(), kReview);
   // Number 7 is a goalie by the roster: the stretch from 90 to 95 has six skaters, not seven, and 95 to 98 five.

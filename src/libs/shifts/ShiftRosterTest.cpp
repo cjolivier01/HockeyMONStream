@@ -586,6 +586,14 @@ void Saves() {
   fs::remove(file);
   status = SaveRoster(lock->get(), game, *loaded, RosterTreeToEdit(*loaded));
   expect(absl::IsAborted(status) && !fs::exists(file), "A save of a roster that was removed: " + Said(status));
+  // A file that cannot be read when the save looks at it again is that failure, not another editor's save.
+  Spit(file, second);
+  loaded = LoadRoster(file);
+  Spit(file, second + std::string(kMaximumRosterBytes, ' '));
+  status = SaveRoster(lock->get(), game, *loaded, RosterTreeToEdit(*loaded));
+  expect(
+      !status.ok() && !absl::IsAborted(status) && status.message().find("a game's roster") != std::string::npos,
+      "A roster that grew past what is read: " + Said(status));
   // The rule alone, as an editor that holds a document asks it.
   LoadedRoster held = Loaded(kExample);
   expect(CheckNoCompetingRosterSave(held, std::string(kExample)).ok(), "The file as it was loaded");
