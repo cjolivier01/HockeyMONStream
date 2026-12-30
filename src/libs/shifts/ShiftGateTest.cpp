@@ -109,12 +109,19 @@ void Models() {
   Refuses("\"cover\"", "8", "gate model: inputs[7] is not cover, the number this library computes there");
   Refuses("\"fit\": {", "\"fat\": {", "gate model: fit is not an object");
   Refuses("\"mean\"", "\"mien\"", "gate model: fit.mean is missing");
-  Refuses("[0, 1, 2, 3, 4, 5, 6, 7, 8, 9]", "[0, 1, 2, 3, 4, 5, 6, 7, 8]", "gate model: fit.mean is not a list of 10 numbers");
+  Refuses(
+      "[0, 1, 2, 3, 4, 5, 6, 7, 8, 9]",
+      "[0, 1, 2, 3, 4, 5, 6, 7, 8]",
+      "gate model: fit.mean is not a list of 10 numbers");
   Refuses("[0, 1, 2, 3, 4, 5, 6, 7, 8, 9]", "7", "gate model: fit.mean is not a list of 10 numbers");
   Refuses("[0, 1, 2, 3", "[0, 1, \"2\", 3", "gate model: fit.mean[2] is not a number");
   Refuses("\"scale\"", "\"scales\"", "gate model: fit.scale is missing");
-  Refuses("[1, 2, 4, 8, 1, 2, 4, 8, 1, 2]", "[1, 2, 4, 0, 1, 2, 4, 8, 1, 2]", "gate model: fit.scale[3] is not above zero");
-  Refuses("[1, 2, 4, 8, 1, 2, 4, 8, 1, 2]", "[1, 2, 4, 8, 1, 2, 4, 8, 1, -2]", "gate model: fit.scale[9] is not above zero");
+  Refuses(
+      "[1, 2, 4, 8, 1, 2, 4, 8, 1, 2]", "[1, 2, 4, 0, 1, 2, 4, 8, 1, 2]", "gate model: fit.scale[3] is not above zero");
+  Refuses(
+      "[1, 2, 4, 8, 1, 2, 4, 8, 1, 2]",
+      "[1, 2, 4, 8, 1, 2, 4, 8, 1, -2]",
+      "gate model: fit.scale[9] is not above zero");
   Refuses("\"coefficient\"", "\"coefficients\"", "gate model: fit.coefficient is missing");
   Refuses("-0.25, 4, -4]", "-0.25, 4, null]", "gate model: fit.coefficient[9] is not a number");
   Refuses("\"intercept\": 3", "\"intercept\": \"3\"", "gate model: fit.intercept is not a number");
@@ -149,8 +156,8 @@ void Inputs() {
       for (size_t input = 0; input < kGateInputs; ++input) {
         const double got = inputs[i * kGateInputs + input], wanted = DoubleOf(c.inputs[input]);
         // The logarithm is the platform's, and numpy has its own: the last bits may differ.
-        const bool same = input < 2 ? std::fabs(got - wanted) <= 1e-15 * std::fabs(wanted) + 1e-300
-                                    : BitsOf(got) == c.inputs[input];
+        const bool same =
+            input < 2 ? std::fabs(got - wanted) <= 1e-15 * std::fabs(wanted) + 1e-300 : BitsOf(got) == c.inputs[input];
         Check(same, row + ": " + GateInputNames()[input]);
       }
       const double score = GateScore(*model, inputs.data() + i * kGateInputs), wanted = DoubleOf(c.gate_score);

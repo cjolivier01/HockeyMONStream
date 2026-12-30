@@ -38,8 +38,8 @@ void Mapping() {
     const double angle = ProgramAngleDeg(camera, c.canvas_width, c.edge_left, c.edge_right);
     Check(BitsOf(angle) == c.angle, row + ": the angle");
     // The canvas's height plays no part in the Program picture's mapping.
-    const PictureBox mapped =
-        MapToPicture(box, camera, c.picture_width, c.picture_height, angle, c.canvas_width, 4503.0, c.edge_left, c.edge_right);
+    const PictureBox mapped = MapToPicture(
+        box, camera, c.picture_width, c.picture_height, angle, c.canvas_width, 4503.0, c.edge_left, c.edge_right);
     const double got[4] = {mapped.left, mapped.top, mapped.width, mapped.height};
     const float shares[3] = {
         static_cast<float>(InsideShare(mapped, c.picture_width, c.picture_height, kWholeBox)),

@@ -46,7 +46,10 @@ struct ScoreboardLaunch {
 // cropper shrinks one side of that to the board's own shape and never grows one. A generated scoreboard's
 // is the largest its zoom rule allows for the names. Each is a pixel wider on every side than the drawing can
 // be. A projected size that is no size gives the whole width or height.
-std::vector<OverlayRectangle> ScoreboardRectangles(const ScoreboardLaunch& launch, double output_width, double output_height);
+std::vector<OverlayRectangle> ScoreboardRectangles(
+    const ScoreboardLaunch& launch,
+    double output_width,
+    double output_height);
 
 // Whether a band, in pixels of a picture of that size, meets the rectangle.
 bool MeetsOverlay(const OverlayRectangle& rectangle, const PixelRect& band, int picture_width, int picture_height);

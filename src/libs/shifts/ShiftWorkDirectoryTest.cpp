@@ -43,13 +43,17 @@ void Kinds() {
   Check(NotALocalDisk(kExt4).empty() && NotALocalDisk(kXfs).empty(), "ext4 and XFS are local disks");
   Check(NotALocalDisk(kNfs) == "a network file system (NFS)", "NFS is none");
   Check(NotALocalDisk(kSmb) == "a network file system (SMB)", "nor SMB");
-  Check(NotALocalDisk(kCifs) == "a network file system (SMB)" && NotALocalDisk(kSmb2) == "a network file system (SMB)", "under its three numbers");
+  Check(
+      NotALocalDisk(kCifs) == "a network file system (SMB)" && NotALocalDisk(kSmb2) == "a network file system (SMB)",
+      "under its three numbers");
   Check(NotALocalDisk(kFuse) == "a file system served by a program (FUSE)", "nor FUSE");
   Check(NotALocalDisk(kTmpfs) == "memory, not a disk" && NotALocalDisk(kRamfs) == "memory, not a disk", "nor memory");
   const std::string name = WorkDirectoryName();
   const std::string start = "hstream-shifts-" + std::to_string(::geteuid()) + "-";
   Check(name.rfind(start, 0) == 0 && name.size() == start.size() + 16, "the per-user directory's name: " + name);
-  Check(name.find_first_not_of("0123456789abcdef", start.size()) == std::string::npos, "ends in sixteen hexadecimal digits");
+  Check(
+      name.find_first_not_of("0123456789abcdef", start.size()) == std::string::npos,
+      "ends in sixteen hexadecimal digits");
   Check(WorkDirectoryName() == name, "and is the same every time on one host");
 }
 
@@ -73,13 +77,17 @@ void Chosen(const fs::path& root) {
   auto chosen = ChooseWorkDirectory(request);
   Check(chosen.ok(), "a place is found: " + std::string(chosen.status().message()));
   if (chosen.ok()) {
-    Check(chosen->directory == disk / WorkDirectoryName(), "the first local disk with room: " + chosen->directory.string());
+    Check(
+        chosen->directory == disk / WorkDirectoryName(),
+        "the first local disk with room: " + chosen->directory.string());
     Check(chosen->warnings.empty(), "without a warning");
     struct stat status {};
     Check(
         ::lstat(chosen->directory.c_str(), &status) == 0 && S_ISDIR(status.st_mode) && (status.st_mode & 0777) == 0700,
         "its per-user directory is made, for this user alone");
-    Check(!fs::exists(share / WorkDirectoryName()) && !fs::exists(full / WorkDirectoryName()), "nothing is made in a place that was passed over");
+    Check(
+        !fs::exists(share / WorkDirectoryName()) && !fs::exists(full / WorkDirectoryName()),
+        "nothing is made in a place that was passed over");
   }
   // Room for exactly twice the evidence is room.
   answers.of[full.string()] = {kExt4, 2 * request.needed_bytes};
@@ -133,9 +141,9 @@ void Chosen(const fs::path& root) {
           chosen.status().message() ==
               "no local disk was found for the scan's work (" + (root / "absent").string() +
                   " is not a directory that is there; " + file.string() +
-                  " is not a directory that is there; relative/place is not a directory that is there; " + share.string() +
-                  " is a network file system (NFS); " + memory.string() + " is memory, not a disk; " + full.string() +
-                  " has no room for twice the evidence (500 MB are needed, 500 MB are free); " +
+                  " is not a directory that is there; relative/place is not a directory that is there; " +
+                  share.string() + " is a network file system (NFS); " + memory.string() + " is memory, not a disk; " +
+                  full.string() + " has no room for twice the evidence (500 MB are needed, 500 MB are free); " +
                   (root / "unasked").string() +
                   " cannot be asked what file system it is on): name a directory on a local disk with --work-dir",
       "no place qualifies: " + std::string(chosen.status().message()));
@@ -169,7 +177,8 @@ void Chosen(const fs::path& root) {
   chosen = ChooseWorkDirectory(request);
   Check(
       absl::IsFailedPrecondition(chosen.status()) &&
-          chosen.status().message() == (root / "absent").string() + " is not the full path of a directory that is there",
+          chosen.status().message() ==
+              (root / "absent").string() + " is not the full path of a directory that is there",
       "a named directory that is not there: " + std::string(chosen.status().message()));
   request.named = fs::path("relative");
   Check(absl::IsFailedPrecondition(ChooseWorkDirectory(request).status()), "nor a relative one");

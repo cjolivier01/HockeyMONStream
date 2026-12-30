@@ -118,10 +118,11 @@ absl::StatusOr<RunLaunch> ReadRunLaunch(const std::string& text) {
   if (On(At(cropper, {"plot-play-tracking"})))
     launch.drew.push_back("the play tracker's marks (plot-play-tracking)");
   // An analytics layer is drawn only where its feature runs.
-  for (const auto& [feature, layer] : {std::pair{"pose", "draw-pose"},
-                                       std::pair{"jersey", "draw-jerseys"},
-                                       std::pair{"action", "draw-actions"},
-                                       std::pair{"team", "draw-teams"}})
+  for (const auto& [feature, layer] :
+       {std::pair{"pose", "draw-pose"},
+        std::pair{"jersey", "draw-jerseys"},
+        std::pair{"action", "draw-actions"},
+        std::pair{"team", "draw-teams"}})
     if (On(At(analytics, {feature, "enable"})) && On(At(analytics, {layer})))
       launch.drew.push_back(std::string("labels of the ") + feature + " analytics (player-analytics." + layer + ")");
   if (On(At(root, {"resolved", "output", "rink-map", "enable"})))
@@ -150,9 +151,9 @@ absl::StatusOr<RunLaunch> ReadRunLaunch(const std::string& text) {
     launch.output_width = static_cast<int>(*width);
     launch.output_height = static_cast<int>(*height);
   }
-  launch.overlay_keys =
-      "output=" + (launch.output_width ? std::to_string(launch.output_width) + "x" + std::to_string(launch.output_height)
-                                       : std::string("unstated")) +
+  launch.overlay_keys = "output=" +
+      (launch.output_width ? std::to_string(launch.output_width) + "x" + std::to_string(launch.output_height)
+                           : std::string("unstated")) +
       " show-scoreboard=" + (board.shown ? "1" : "0") + " display=" + board.display + " position=" + board.position +
       " scoreboard-scale=" + (scale.IsDefined() ? Text(scale) : std::string("unstated")) +
       " scoreboard-projected-width=" + (board.projected_width.empty() ? "unstated" : board.projected_width) +

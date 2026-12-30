@@ -74,7 +74,8 @@ absl::StatusOr<std::unique_ptr<RunReader>> RunReader::Open(const fs::path& datab
     RunHeader& header = state->header;
     int64_t recorded_samples = 0;
     {
-      recording::Statement runs(state->database.get(), "SELECT run_id,game_id,completed,sample_count FROM runs ORDER BY run_id");
+      recording::Statement runs(
+          state->database.get(), "SELECT run_id,game_id,completed,sample_count FROM runs ORDER BY run_id");
       int64_t completed = 0;
       bool found = false;
       while (runs.Next()) {
@@ -237,7 +238,8 @@ absl::StatusOr<RunTracks> RunReader::ReadTracks(
       const int64_t sample = rows.Int(0);
       if (sample < current || sample < 1 || sample > header.samples())
         return absl::FailedPreconditionError(
-            name + ": a tracked box names sample " + std::to_string(sample) + ", which is not the run's or out of order");
+            name + ": a tracked box names sample " + std::to_string(sample) +
+            ", which is not the run's or out of order");
       if (tracks.track_rows % kRowsBetweenLooks == 0) {
         if (cancelled && cancelled())
           return absl::CancelledError("stopped while the run's tracks were read");

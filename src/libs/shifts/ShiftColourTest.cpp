@@ -34,8 +34,7 @@ void EveryColour() {
     size_t at = 0;
     for (int green = 0; green < 256; ++green) {
       for (int blue = 0; blue < 256; ++blue) {
-        const uint8_t rgb[3] = {
-            static_cast<uint8_t>(red), static_cast<uint8_t>(green), static_cast<uint8_t>(blue)};
+        const uint8_t rgb[3] = {static_cast<uint8_t>(red), static_cast<uint8_t>(green), static_cast<uint8_t>(blue)};
         uint8_t lab[3], hsv[3];
         RgbToLab8(rgb, lab);
         RgbToHsv8(rgb, hsv);
@@ -89,7 +88,9 @@ void Sums() {
 
 void Descriptors() {
   Check(ColourNames()[0] == "chest_L_mean" && ColourNames()[1] == "chest_L_median", "the first names");
-  Check(ColourNames()[7] == "chest_black" && ColourNames()[8] == "chest_grey" && ColourNames()[9] == "chest_white", "the plain shares");
+  Check(
+      ColourNames()[7] == "chest_black" && ColourNames()[8] == "chest_grey" && ColourNames()[9] == "chest_white",
+      "the plain shares");
   Check(ColourNames()[10] == "chest_dark_hue0" && ColourNames()[21] == "chest_dark_hue165", "the dark bins");
   Check(ColourNames()[22] == "chest_bright_hue0" && ColourNames()[33] == "chest_bright_hue165", "the bright bins");
   Check(ColourNames()[34] == "upper_L_mean" && ColourNames()[67] == "upper_bright_hue165", "the second region");
@@ -135,7 +136,8 @@ void Descriptors() {
   std::vector<uint8_t> padded(static_cast<size_t>(stride) * c.height, 0x5a);
   for (int y = 0; y < c.height; ++y)
     std::copy_n(packed.data() + static_cast<size_t>(y) * c.width * 3, c.width * 3, padded.data() + y * stride);
-  const auto wide = ColourDescriptor({padded.data(), c.width, c.height, stride}, {c.box[0], c.box[1], c.box[2], c.box[3]});
+  const auto wide =
+      ColourDescriptor({padded.data(), c.width, c.height, stride}, {c.box[0], c.box[1], c.box[2], c.box[3]});
   bool same = true;
   for (size_t value = 0; value < kColourValues; ++value)
     same = same && BitsOf(wide[value]) == c.values[value];

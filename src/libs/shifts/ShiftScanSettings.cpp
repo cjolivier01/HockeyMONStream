@@ -88,7 +88,10 @@ class Block {
   int64_t Whole(std::initializer_list<const char*> key, int64_t low, int64_t high, const char* unit) {
     const int64_t value = Millionths(Scalar(key)).value_or(-1);
     if (value < low * kMillion || value > high * kMillion || value % kMillion != 0)
-      Fail(key, std::string("must be a whole number") + unit + " from " + std::to_string(low) + " to " + std::to_string(high));
+      Fail(
+          key,
+          std::string("must be a whole number") + unit + " from " + std::to_string(low) + " to " +
+              std::to_string(high));
     return value / kMillion;
   }
   std::string Name(std::initializer_list<const char*> key, const char* what) {
@@ -186,8 +189,7 @@ absl::StatusOr<ScanSettings> ResolveScanSettings(const YAML::Node& baseline) {
   Block block(baseline, "scan");
   ScanSettings settings;
   settings.routes = block.Routes({"routes"});
-  settings.minimum_look_interval_ns =
-      block.Whole({"minimum_look_interval_ms"}, 0, 60000, " of milliseconds") * 1000000;
+  settings.minimum_look_interval_ns = block.Whole({"minimum_look_interval_ms"}, 0, 60000, " of milliseconds") * 1000000;
   settings.warn_below_looks_per_second = block.Number({"warn_below_looks_per_second"}, 0, 1000, false, "");
   settings.refuse_below_looks_per_second = block.Number({"refuse_below_looks_per_second"}, 0, 1000, false, "");
   settings.bands = block.Bands({"bands"});

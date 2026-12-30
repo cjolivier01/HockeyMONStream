@@ -96,7 +96,8 @@ absl::StatusOr<WorkDirectory> ChooseWorkDirectory(const WorkDirectoryRequest& re
     const auto filesystem = probe(place);
     if (const std::string why = filesystem ? NotALocalDisk(filesystem->type) : std::string(); !why.empty())
       chosen.warnings.push_back(
-          place.string() + " is " + why + ": a scan writes its work there all the same, as it was named, and is "
+          place.string() + " is " + why +
+          ": a scan writes its work there all the same, as it was named, and is "
           "slower for it or does not outlast this host's next start");
     return chosen;
   }
@@ -121,7 +122,8 @@ absl::StatusOr<WorkDirectory> ChooseWorkDirectory(const WorkDirectoryRequest& re
     passed += (passed.empty() ? "" : "; ") + place.string() + " " + why;
   }
   return absl::FailedPreconditionError(
-      "no local disk was found for the scan's work (" + (passed.empty() ? std::string("no place was looked at") : passed) +
+      "no local disk was found for the scan's work (" +
+      (passed.empty() ? std::string("no place was looked at") : passed) +
       "): name a directory on a local disk with --work-dir");
 }
 

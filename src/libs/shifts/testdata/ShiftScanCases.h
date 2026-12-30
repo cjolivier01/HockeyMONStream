@@ -157,7 +157,8 @@ struct ColourCase {
 };
 inline constexpr ColourCase kColourCases[] = {
 #undef SHIFT_COLOUR_CASE
-#define SHIFT_COLOUR_CASE(kind, width, height, left, top, w, h, ...) {kind, width, height, {left, top, w, h}, __VA_ARGS__},
+#define SHIFT_COLOUR_CASE(kind, width, height, left, top, w, h, ...) \
+  {kind, width, height, {left, top, w, h}, __VA_ARGS__},
 #include "src/libs/shifts/testdata/shift_scan_cases.inc"
 #undef SHIFT_COLOUR_CASE
 #define SHIFT_COLOUR_CASE(...)

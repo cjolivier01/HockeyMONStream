@@ -79,7 +79,10 @@ OverlayRectangle BrandMarkRectangle(double output_width, double output_height) {
   return rectangle;
 }
 
-std::vector<OverlayRectangle> ScoreboardRectangles(const ScoreboardLaunch& launch, double output_width, double output_height) {
+std::vector<OverlayRectangle> ScoreboardRectangles(
+    const ScoreboardLaunch& launch,
+    double output_width,
+    double output_height) {
   std::vector<OverlayRectangle> rectangles;
   if (!launch.shown || launch.display == "none" || !(output_width > 0) || !(output_height > 0))
     return rectangles;
@@ -92,9 +95,11 @@ std::vector<OverlayRectangle> ScoreboardRectangles(const ScoreboardLaunch& launc
   const double board_height = scale * Projected(launch.projected_height, output_height);
 
   // The generated scoreboard at its largest: the zoom rule's upper limit, the widest plate the names allow.
-  const double zoom = std::max(kBugSmallestZoom, std::min(output_width / kBugZoomWidth, output_height / kBugZoomHeight)) * scale;
+  const double zoom =
+      std::max(kBugSmallestZoom, std::min(output_width / kBugZoomWidth, output_height / kBugZoomHeight)) * scale;
   const double margin = std::min(kBugMarginZoom * zoom, kBugMarginShare * std::min(output_width, output_height));
-  const double names = static_cast<double>(launch.longest_team_name > kBugNameCells ? launch.longest_team_name - kBugNameCells : 0);
+  const double names =
+      static_cast<double>(launch.longest_team_name > kBugNameCells ? launch.longest_team_name - kBugNameCells : 0);
   const double bug_width = zoom * (kBugWidth + names * kBugNameCell + (launch.team_icon ? kBugIconWidth : 0.0));
   const double bug_height = zoom * kBugHeight;
 

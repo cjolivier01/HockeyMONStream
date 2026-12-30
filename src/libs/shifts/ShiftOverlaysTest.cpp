@@ -32,8 +32,17 @@ void Check(bool condition, const std::string& what) {
 struct Size {
   int width, height;
 };
-constexpr Size kSizes[] = {{1920, 1080}, {3840, 2160}, {3838, 2160}, {7678, 4320}, {7680, 4320},
-                           {1280, 720},  {2560, 1440}, {960, 540},   {1000, 1000}, {4096, 1716}};
+constexpr Size kSizes[] = {
+    {1920, 1080},
+    {3840, 2160},
+    {3838, 2160},
+    {7678, 4320},
+    {7680, 4320},
+    {1280, 720},
+    {2560, 1440},
+    {960, 540},
+    {1000, 1000},
+    {4096, 1716}};
 
 // Whether every command lies inside the rectangle, to a hundredth of a pixel.
 bool Inside(const CommandList& commands, const OverlayRectangle& rectangle, int width, int height, std::string* why) {
@@ -58,10 +67,20 @@ std::string Named(const Size& size) {
 }
 
 void BrandMark() {
-  for (const Size& size : {Size{1920, 1080}, Size{3840, 2160}, Size{7678, 4320}, Size{1280, 720}, Size{3338, 1878},
-                           Size{400, 300},   Size{300, 100},   Size{640, 80},    Size{200, 200}}) {
+  for (const Size& size :
+       {Size{1920, 1080},
+        Size{3840, 2160},
+        Size{7678, 4320},
+        Size{1280, 720},
+        Size{3338, 1878},
+        Size{400, 300},
+        Size{300, 100},
+        Size{640, 80},
+        Size{200, 200}}) {
     CommandList commands;
-    Check(hm::draw_display::AppendWatermark(&commands, size.width, size.height) && !commands.empty(), "the mark is drawn");
+    Check(
+        hm::draw_display::AppendWatermark(&commands, size.width, size.height) && !commands.empty(),
+        "the mark is drawn");
     const OverlayRectangle rectangle = BrandMarkRectangle(size.width, size.height);
     std::string why;
     Check(Inside(commands, rectangle, size.width, size.height, &why), "the brand mark at " + Named(size) + ": " + why);
@@ -111,11 +130,12 @@ struct Names {
   const char* away;
   bool icon;
 };
-constexpr Names kNames[] = {{"HOME", "AWAY", false},
-                            {"H", "A", false},
-                            {"A Much Longer Home Name", "AWAY", false},
-                            {"HOME", "Twenty Four Letters Long", true},
-                            {"HOME", "AWAY", true}};
+constexpr Names kNames[] = {
+    {"HOME", "AWAY", false},
+    {"H", "A", false},
+    {"A Much Longer Home Name", "AWAY", false},
+    {"HOME", "Twenty Four Letters Long", true},
+    {"HOME", "AWAY", true}};
 constexpr double kScales[] = {0.75, 1.0, 1.5, 2.0};
 constexpr Position kPositions[] = {Position::kUpperLeft, Position::kUpperCenter, Position::kUpperRight};
 constexpr const char* kPositionNames[] = {"upper-left", "upper-center", "upper-right"};
@@ -152,8 +172,8 @@ void GeneratedScoreboard() {
         for (size_t p = 0; p < 3; ++p) {
           for (const bool penalties : {false, true}) {
             CommandList commands;
-            const std::string row = Named(size) + " scale " + std::to_string(scale) + " " + kPositionNames[p] + " names " +
-                names.home + "/" + names.away;
+            const std::string row = Named(size) + " scale " + std::to_string(scale) + " " + kPositionNames[p] +
+                " names " + names.home + "/" + names.away;
             if (!hm::draw_display::AppendScorebug(
                     &commands, Board(penalties), Labels(names), size.width, size.height, kPositions[p], scale, 0, 0) ||
                 commands.empty())
@@ -164,7 +184,9 @@ void GeneratedScoreboard() {
             Check(rectangles.size() == 1 && rectangles[0].name == "generated-scoreboard", row + ": one rectangle");
             std::string why;
             if (rectangles.size() == 1)
-              Check(Inside(commands, rectangles[0], size.width, size.height, &why), "generated alone, " + row + ": " + why);
+              Check(
+                  Inside(commands, rectangles[0], size.width, size.height, &why),
+                  "generated alone, " + row + ": " + why);
           }
         }
       }
@@ -199,8 +221,8 @@ void BothScoreboards() {
               size.width, size.height, kPositions[p], scale, real_width, real_height, labels);
           if (!pair)
             continue;
-          const std::string row = Named(size) + " scale " + std::to_string(scale) + " " + kPositionNames[p] + " names " +
-              names.home + "/" + names.away;
+          const std::string row = Named(size) + " scale " + std::to_string(scale) + " " + kPositionNames[p] +
+              " names " + names.home + "/" + names.away;
           const auto rectangles = ScoreboardRectangles(launch, size.width, size.height);
           Check(rectangles.size() == 1 && rectangles[0].name == "scoreboards", row + ": one rectangle for the pair");
           if (rectangles.size() != 1)
@@ -228,7 +250,9 @@ void BothScoreboards() {
               continue;
             ++drawn;
             std::string why;
-            Check(Inside(commands, bound, size.width, size.height, &why), "generated beside a real board, " + row + ": " + why);
+            Check(
+                Inside(commands, bound, size.width, size.height, &why),
+                "generated beside a real board, " + row + ": " + why);
           }
         }
       }
@@ -268,7 +292,9 @@ void RealScoreboard() {
   // By hand: a tenth by a fifth of 7678 by 4320 at scale 1.
   ScoreboardLaunch launch = Launch(kNames[0], "real", "upper-left", 1.0);
   OverlayRectangle left = ScoreboardRectangles(launch, 7678, 4320)[0];
-  Check(left.left == 0 && std::fabs(left.right * 7678 - 768.8) < 1e-9 && std::fabs(left.bottom * 4320 - 865.0) < 1e-9, "upper left");
+  Check(
+      left.left == 0 && std::fabs(left.right * 7678 - 768.8) < 1e-9 && std::fabs(left.bottom * 4320 - 865.0) < 1e-9,
+      "upper left");
   launch.position = "upper-right";
   OverlayRectangle right = ScoreboardRectangles(launch, 7678, 4320)[0];
   Check(std::fabs(right.left * 7678 - (7678 - 767.8 - 1)) < 1e-9 && right.right == 1.0, "upper right");
@@ -280,7 +306,9 @@ void RealScoreboard() {
       "upper centre");
   launch.position = "somewhere";
   OverlayRectangle anywhere = ScoreboardRectangles(launch, 7678, 4320)[0];
-  Check(anywhere.left == 0 && anywhere.right == 1.0 && anywhere.name == "scoreboard", "a position nobody knows is the whole top");
+  Check(
+      anywhere.left == 0 && anywhere.right == 1.0 && anywhere.name == "scoreboard",
+      "a position nobody knows is the whole top");
   // Sizes in pixels, sizes that are none, and no size.
   launch.position = "upper-left";
   launch.projected_width = "640";
@@ -295,7 +323,9 @@ void RealScoreboard() {
   launch.projected_width = launch.projected_height = "";
   launch.scale = 1.0;
   OverlayRectangle eighth = ScoreboardRectangles(launch, 8000, 4000)[0];
-  Check(std::fabs(eighth.right * 8000 - 1001) < 1e-9 && std::fabs(eighth.bottom * 4000 - 501) < 1e-9, "no size is an eighth");
+  Check(
+      std::fabs(eighth.right * 8000 - 1001) < 1e-9 && std::fabs(eighth.bottom * 4000 - 501) < 1e-9,
+      "no size is an eighth");
   launch.scale = 0;
   Check(std::fabs(ScoreboardRectangles(launch, 8000, 4000)[0].right * 8000 - 1001) < 1e-9, "a scale that is none is 1");
   // Nothing where nothing is shown.
@@ -406,7 +436,9 @@ void Launches() {
   Check(
       launch->scoreboard.projected_width == "%10" && launch->scoreboard.projected_height == "%20",
       "of a tenth by a fifth");
-  Check(launch->scoreboard.longest_team_name == 14 && launch->scoreboard.team_icon, "the longer name's bytes, and an icon");
+  Check(
+      launch->scoreboard.longest_team_name == 14 && launch->scoreboard.team_icon,
+      "the longer name's bytes, and an icon");
   Check(launch->output_width == 7678 && launch->output_height == 4320, "the output's size");
   Check(
       launch->overlay_keys ==
@@ -414,17 +446,23 @@ void Launches() {
           "scoreboard-projected-width=%10 scoreboard-projected-height=%20 team-name-bytes=14 team-icon=1",
       "the keys as one line, without a name: " + launch->overlay_keys);
   Check(!launch->bf16_detector, "no BF16 detector");
-  Check(launch->detector_labels == "labels_three.txt" && launch->detector_classes == 3, "the label file's name and count");
+  Check(
+      launch->detector_labels == "labels_three.txt" && launch->detector_classes == 3,
+      "the label file's name and count");
   Check(launch->offset_left_ns == 18227309 && launch->offset_right_ns == 0, "both offsets, a number and decimal text");
   Check(
       launch->source_starts.size() == 2 && launch->source_starts[0].first == "LEFT0001.MP4" &&
           launch->source_starts[0].second == "1.5" && launch->source_starts[1].first == "RIGHT0001.MP4",
       "the source starts by chapter name, without where the chapter stood");
-  Check(launch->first_chapter_left == "LEFT0001.MP4" && launch->first_chapter_right == "RIGHT0001.MP4", "the first chapters");
+  Check(
+      launch->first_chapter_left == "LEFT0001.MP4" && launch->first_chapter_right == "RIGHT0001.MP4",
+      "the first chapters");
 
   // The rectangles: shares of the output the launch states.
   const auto rectangles = LaunchRectangles(*launch, 3840, 2160);
-  Check(rectangles.size() == 2 && rectangles[0].name == "brand" && rectangles[1].name == "scoreboards", "the mark and the pair");
+  Check(
+      rectangles.size() == 2 && rectangles[0].name == "brand" && rectangles[1].name == "scoreboards",
+      "the mark and the pair");
   if (rectangles.size() == 2) {
     const OverlayRectangle of_output = BrandMarkRectangle(7678, 4320);
     Check(rectangles[0].left == of_output.left && rectangles[0].top == of_output.top, "as shares of 7678 by 4320");
@@ -436,8 +474,7 @@ void Launches() {
       !of_picture.empty() && of_picture[0].left == BrandMarkRectangle(3840, 2160).left &&
           of_picture[0].left < rectangles[0].left,
       "then as shares of the picture's own size, which is the larger rectangle");
-  Check(
-      unstated.overlay_keys.rfind("output=unstated ", 0) == 0, "and the keys say so: " + unstated.overlay_keys);
+  Check(unstated.overlay_keys.rfind("output=unstated ", 0) == 0, "and the keys say so: " + unstated.overlay_keys);
 
   // What a launch drew, each by its key.
   const auto drew = [](const std::string& from, const std::string& to) {
@@ -448,7 +485,8 @@ void Launches() {
     return all;
   };
   Check(
-      drew("plot-player-tracking: 0", "plot-player-tracking: 1") == "boxes on the tracked players (plot-player-tracking)|",
+      drew("plot-player-tracking: 0", "plot-player-tracking: 1") ==
+          "boxes on the tracked players (plot-player-tracking)|",
       "boxes");
   Check(
       drew("plot-play-tracking: 0", "plot-play-tracking: true") == "the play tracker's marks (plot-play-tracking)|",
@@ -457,8 +495,12 @@ void Launches() {
       drew("enable: false\n      draw-pose: true", "enable: true\n      draw-pose: true") ==
           "labels of the pose analytics (player-analytics.draw-pose)|",
       "an analytics layer whose feature runs");
-  Check(drew("draw-teams: false", "draw-teams: true") == "labels of the team analytics (player-analytics.draw-teams)|", "teams");
-  Check(drew("draw-pose: true", "draw-pose: true\n      draw-actions: true") == "", "a layer whose feature does not run draws nothing");
+  Check(
+      drew("draw-teams: false", "draw-teams: true") == "labels of the team analytics (player-analytics.draw-teams)|",
+      "teams");
+  Check(
+      drew("draw-pose: true", "draw-pose: true\n      draw-actions: true") == "",
+      "a layer whose feature does not run draws nothing");
   Check(
       drew("draw-teams: false", "draw-teams: false\n      jersey:\n        enable: 1\n      draw-jerseys: 1") ==
           "labels of the jersey analytics (player-analytics.draw-jerseys)|",
@@ -485,7 +527,8 @@ void Launches() {
           .bf16_detector,
       "a BF16 inference file by its name");
   Check(
-      Changed("num-detected-classes: 3", "num-detected-classes: 3\n        hstream-prebuilt-precision: bf16").bf16_detector,
+      Changed("num-detected-classes: 3", "num-detected-classes: 3\n        hstream-prebuilt-precision: bf16")
+          .bf16_detector,
       "a BF16 inference file by what it declares");
 
   // Each key that is absent, read as the product was before the key.
@@ -494,16 +537,22 @@ void Launches() {
       old_board.scoreboard.position == "upper-left" && old_board.scoreboard.display == "real",
       "without position and display: a real board at the upper left");
   const RunLaunch no_names = Changed("          name: Greens\n", "");
-  Check(no_names.scoreboard.longest_team_name == 24 && no_names.scoreboard.team_icon, "without names: the widest plate");
+  Check(
+      no_names.scoreboard.longest_team_name == 24 && no_names.scoreboard.team_icon, "without names: the widest plate");
   const RunLaunch no_scale = Changed("      scoreboard-scale: 1.5\n", "");
   Check(no_scale.scoreboard.scale == 1.0, "without a scale: 1");
   Check(
-      no_scale.overlay_keys.find("scoreboard-scale=unstated") != std::string::npos, "and the keys say that it is unstated");
+      no_scale.overlay_keys.find("scoreboard-scale=unstated") != std::string::npos,
+      "and the keys say that it is unstated");
   const RunLaunch no_board = Changed("      show-scoreboard: 1\n", "");
-  Check(!no_board.scoreboard.shown && LaunchRectangles(no_board, 3840, 2160).size() == 1, "without show-scoreboard: none");
-  const RunLaunch no_offsets = Changed("      left-frame-offset-ns: 18227309\n      right-frame-offset-ns: \"0\"\n", "      x: 1\n");
+  Check(
+      !no_board.scoreboard.shown && LaunchRectangles(no_board, 3840, 2160).size() == 1,
+      "without show-scoreboard: none");
+  const RunLaunch no_offsets =
+      Changed("      left-frame-offset-ns: 18227309\n      right-frame-offset-ns: \"0\"\n", "      x: 1\n");
   Check(!no_offsets.offset_left_ns && !no_offsets.offset_right_ns, "without offsets: none");
-  const RunLaunch no_starts = Changed("    input_start_times:\n      /recordings/game-a/LEFT0001.MP4: 1.5\n      RIGHT0001.MP4: 0\n", "    x: 1\n");
+  const RunLaunch no_starts = Changed(
+      "    input_start_times:\n      /recordings/game-a/LEFT0001.MP4: 1.5\n      RIGHT0001.MP4: 0\n", "    x: 1\n");
   Check(no_starts.source_starts.empty(), "without source starts: none");
   const RunLaunch no_map = Changed("  output:\n    rink-map:\n      enable: false\n", "");
   Check(no_map.drew.empty(), "without the rink map's key: no rink map");

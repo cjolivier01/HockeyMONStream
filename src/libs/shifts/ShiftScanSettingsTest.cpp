@@ -66,8 +66,11 @@ void Scan() {
     return;
   Check(settings->routes == std::vector<std::string>({"program_4k", "program"}), "the routes in their order");
   Check(settings->minimum_look_interval_ns == 250'000'000, "the look interval in nanoseconds");
-  Check(settings->warn_below_looks_per_second == 1.9 && settings->refuse_below_looks_per_second == 0.75, "the two rates");
-  Check(settings->bands.size() == 2 && settings->bands[0].name == "torso" && settings->bands[1].name == "band", "the bands in the baseline's order");
+  Check(
+      settings->warn_below_looks_per_second == 1.9 && settings->refuse_below_looks_per_second == 0.75, "the two rates");
+  Check(
+      settings->bands.size() == 2 && settings->bands[0].name == "torso" && settings->bands[1].name == "band",
+      "the bands in the baseline's order");
   if (settings->bands.size() == 2) {
     const BandFractions& torso = settings->bands[0].fractions;
     const BandFractions& band = settings->bands[1].fractions;
@@ -84,7 +87,10 @@ void Scan() {
   Refused("    minimum_look_interval_ms: 250\n", "", "shifts.scan.minimum_look_interval_ms is missing");
   Refused("    warn_below_looks_per_second: 1.9\n", "", "shifts.scan.warn_below_looks_per_second is missing");
   Refused("    refuse_below_looks_per_second: 0.75\n", "", "shifts.scan.refuse_below_looks_per_second is missing");
-  Refused("    bands:\n      torso: [0.15, 0.85, 0.15, 0.50]\n      band: [0.20, 0.80, 0.17, 0.42]\n", "", "shifts.scan.bands is missing");
+  Refused(
+      "    bands:\n      torso: [0.15, 0.85, 0.15, 0.50]\n      band: [0.20, 0.80, 0.17, 0.42]\n",
+      "",
+      "shifts.scan.bands is missing");
   Refused("      model: gate-v1\n", "", "shifts.scan.gate.model is missing");
   Refused("      share: 0.5\n", "", "shifts.scan.gate.share is missing");
   Refused("    gate:\n      model: gate-v1\n      share: 0.5\n", "", "shifts.scan.gate.model is missing");
@@ -104,8 +110,10 @@ void Scan() {
   Refused("[program_4k, program]", "[]", routes);
   Refused("[program_4k, program]", "program_4k", routes);
   Check(
-      ResolveScanSettings(Changed("[program_4k, program]", "[program_mobile]")).ok(), "the mobile copy is a Program picture");
-  const std::string interval = "shifts.scan.minimum_look_interval_ms must be a whole number of milliseconds from 0 to 60000";
+      ResolveScanSettings(Changed("[program_4k, program]", "[program_mobile]")).ok(),
+      "the mobile copy is a Program picture");
+  const std::string interval =
+      "shifts.scan.minimum_look_interval_ms must be a whole number of milliseconds from 0 to 60000";
   Refused("minimum_look_interval_ms: 250", "minimum_look_interval_ms: 250.5", interval);
   Refused("minimum_look_interval_ms: 250", "minimum_look_interval_ms: 60001", interval);
   Refused("minimum_look_interval_ms: 250", "minimum_look_interval_ms: -1", interval);
@@ -113,11 +121,21 @@ void Scan() {
   Refused("minimum_look_interval_ms: 250", "minimum_look_interval_ms: [250]", interval);
   Refused("minimum_look_interval_ms: 250", "minimum_look_interval_ms:", interval);
   Check(
-      ResolveScanSettings(Changed("minimum_look_interval_ms: 250", "minimum_look_interval_ms: 0"))->minimum_look_interval_ns == 0,
+      ResolveScanSettings(Changed("minimum_look_interval_ms: 250", "minimum_look_interval_ms: 0"))
+              ->minimum_look_interval_ns == 0,
       "no interval takes every key picture");
-  Refused("warn_below_looks_per_second: 1.9", "warn_below_looks_per_second: fast", "shifts.scan.warn_below_looks_per_second must be a number from 0 to 1000");
-  Refused("warn_below_looks_per_second: 1.9", "warn_below_looks_per_second: 1001", "shifts.scan.warn_below_looks_per_second must be a number from 0 to 1000");
-  Refused("refuse_below_looks_per_second: 0.75", "refuse_below_looks_per_second: .75", "shifts.scan.refuse_below_looks_per_second must be a number from 0 to 1000");
+  Refused(
+      "warn_below_looks_per_second: 1.9",
+      "warn_below_looks_per_second: fast",
+      "shifts.scan.warn_below_looks_per_second must be a number from 0 to 1000");
+  Refused(
+      "warn_below_looks_per_second: 1.9",
+      "warn_below_looks_per_second: 1001",
+      "shifts.scan.warn_below_looks_per_second must be a number from 0 to 1000");
+  Refused(
+      "refuse_below_looks_per_second: 0.75",
+      "refuse_below_looks_per_second: .75",
+      "shifts.scan.refuse_below_looks_per_second must be a number from 0 to 1000");
   Refused(
       "refuse_below_looks_per_second: 0.75",
       "refuse_below_looks_per_second: 2",
@@ -133,13 +151,15 @@ void Scan() {
   Refused("torso: [0.15, 0.85, 0.15, 0.50]", "\"upper body\": [0.15, 0.85, 0.15, 0.50]", bands);
   Refused("torso: [0.15, 0.85, 0.15, 0.50]", "torso: 0.5", bands);
   Refused("bands:\n      torso: [0.15, 0.85, 0.15, 0.50]\n      band: [0.20, 0.80, 0.17, 0.42]", "bands: {}", bands);
-  Refused("bands:\n      torso: [0.15, 0.85, 0.15, 0.50]\n      band: [0.20, 0.80, 0.17, 0.42]", "bands: [torso]", bands);
+  Refused(
+      "bands:\n      torso: [0.15, 0.85, 0.15, 0.50]\n      band: [0.20, 0.80, 0.17, 0.42]", "bands: [torso]", bands);
   std::string nine = "bands:\n";
   for (int i = 0; i < 9; ++i)
     nine += "      b" + std::to_string(i) + ": [0, 1, 0, 1]\n";
   Refused("bands:\n      torso: [0.15, 0.85, 0.15, 0.50]\n      band: [0.20, 0.80, 0.17, 0.42]\n", nine, bands);
   Check(
-      ResolveScanSettings(Changed("torso: [0.15, 0.85, 0.15, 0.50]", "torso: [0, 1, 0, 1]")).ok(), "a band may be the whole box");
+      ResolveScanSettings(Changed("torso: [0.15, 0.85, 0.15, 0.50]", "torso: [0, 1, 0, 1]")).ok(),
+      "a band may be the whole box");
   Refused("model: gate-v1", "model: \"gate v1\"", "shifts.scan.gate.model must be the name of a gate model");
   Refused("model: gate-v1", "model: [gate-v1]", "shifts.scan.gate.model must be the name of a gate model");
   Refused("share: 0.5", "share: 0", "shifts.scan.gate.share must be a number above 0 and at most 1");
@@ -150,10 +170,18 @@ void Scan() {
   Refused("batch: 8", "batch: 65", "shifts.scan.batch must be a whole number from 1 to 64");
   Refused("cpu_fraction: 0.5", "cpu_fraction: 0", "shifts.scan.cpu_fraction must be a number above 0 and at most 1");
   Refused("cpu_fraction: 0.5", "cpu_fraction: 2", "shifts.scan.cpu_fraction must be a number above 0 and at most 1");
-  Refused("maximum_threads: 8", "maximum_threads: 0", "shifts.scan.maximum_threads must be a whole number from 1 to 256");
-  Refused("maximum_threads: 8", "maximum_threads: 257", "shifts.scan.maximum_threads must be a whole number from 1 to 256");
-  Refused("summary_confidence: 0.65", "summary_confidence: 1.1", "shifts.scan.summary_confidence must be a number from 0 to 1");
-  Refused("summary_confidence: 0.65", "summary_confidence: 0.1234567", "shifts.scan.summary_confidence must be a number from 0 to 1");
+  Refused(
+      "maximum_threads: 8", "maximum_threads: 0", "shifts.scan.maximum_threads must be a whole number from 1 to 256");
+  Refused(
+      "maximum_threads: 8", "maximum_threads: 257", "shifts.scan.maximum_threads must be a whole number from 1 to 256");
+  Refused(
+      "summary_confidence: 0.65",
+      "summary_confidence: 1.1",
+      "shifts.scan.summary_confidence must be a number from 0 to 1");
+  Refused(
+      "summary_confidence: 0.65",
+      "summary_confidence: 0.1234567",
+      "shifts.scan.summary_confidence must be a number from 0 to 1");
   // A baseline without the section, and one that is no map.
   Check(
       ResolveScanSettings(YAML::Load("workflow: {}")).status().message() == "shifts.scan.routes is missing",
@@ -212,7 +240,9 @@ void Hash() {
   Check(ScanSettingsHash(gate, *play) != hash, "and the gate model");
 
   Check(BandText({0.15, 0.85, 0.15, 0.5}) == "0.15 0.85 0.15 0.5", "a band as an evidence file states it");
-  Check(NumberText(0.1) == "0.1" && NumberText(2.0) == "2" && NumberText(1.0 / 3) == "0.3333333333333333", "numbers as their shortest text");
+  Check(
+      NumberText(0.1) == "0.1" && NumberText(2.0) == "2" && NumberText(1.0 / 3) == "0.3333333333333333",
+      "numbers as their shortest text");
 }
 
 void Threads() {
@@ -221,7 +251,8 @@ void Threads() {
     return;
   const auto split = [&](int cpus, bool managed) {
     const ScanThreads threads = SplitScanThreads(*settings, cpus, managed);
-    return std::to_string(threads.budget) + " " + std::to_string(threads.reader) + " " + std::to_string(threads.decoders);
+    return std::to_string(threads.budget) + " " + std::to_string(threads.reader) + " " +
+        std::to_string(threads.decoders);
   };
   // Half the CPUs, at most eight threads; the decoders take one of them, as two threads from three on.
   Check(split(32, false) == "8 7 2", "32 CPUs: " + split(32, false));

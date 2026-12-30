@@ -16,8 +16,8 @@ struct EmbeddedModel {
 };
 constexpr EmbeddedModel kModels[] = {{"gate-v1", kGateModelV1}};
 
-constexpr std::array<const char*, kGateInputs> kInputNames = {
-    "log_h", "log_h2", "speed", "speed2", "vy", "vy_towards", "vx", "cover", "score", "in_torso"};
+constexpr std::array<const char*, kGateInputs> kInputNames =
+    {"log_h", "log_h2", "speed", "speed2", "vy", "vy_towards", "vx", "cover", "score", "in_torso"};
 
 // What the ten numbers are. These belong to their definition, as their names do, not to a fit.
 constexpr double kSmallestHeight = 1.0; // a height below a pixel counts as one
