@@ -12,6 +12,37 @@ Nsight Compute provides per-kernel achieved occupancy and identifies register,
 shared-memory and block-size limits. These are different measurements; do not
 label a 100% `nvidia-smi` reading as 100% occupancy.
 
+## Buffering recorded files
+
+A brief network filesystem stall can idle the decoder or block the encoder.
+`playback.read_ahead` and `playback.archive_queue` in `configs/baseline.yaml`
+absorb short stalls in host memory. Neither changes the decoded frame queues,
+GPU surface pools, live inputs or preview pacing. Neither waits for a full queue
+before starting. A sustained throughput deficit still slows the pipeline.
+
+* **Input.** NVIDIA sets the compressed multiqueue limits through each file's
+  `decodebin`. AMD puts a queue between the MP4 video parser and VA decoder.
+  The decode benchmark uses the same settings. The baseline requests 6,000 ms
+  of media, 96 MiB and 512 buffers per stream. A high bitrate can reach the byte
+  limit first. At 60 fps processed at 150 fps, six seconds of media covers
+  about 2.4 seconds of wall time once filled. Set `playback.read_ahead.max_time_ms`
+  to zero to restore the original reader.
+* **Output.** Each working archive gets a writer thread after the muxer with
+  16 MiB and 1,024 buffers of capacity. The producer copies the compressed
+  container data so a stalled disk cannot tie up the encoder's capture pool.
+  A full queue blocks upstream. Byte seeks stay in order and EOS drains the
+  queue before finalization. Set `playback.archive_queue.max_bytes` to zero to
+  link each muxer directly to its file sink.
+
+These are GStreamer queue thresholds. Allow for a packet or buffer list crossing
+a threshold, in-flight buffers, and multiqueue growth to keep sibling streams
+from starving. To compare with the original behavior on the same recording,
+append both options to the CLI command.
+
+```sh
+--options=playback.read_ahead.max_time_ms=0 --options=playback.archive_queue.max_bytes=0
+```
+
 ## Batching and memory
 
 The normal URI-MULTIPLE graph supplies one exact camera pair to `hmstitcher`,

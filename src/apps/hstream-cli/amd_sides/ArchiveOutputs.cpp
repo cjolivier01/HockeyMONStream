@@ -151,6 +151,7 @@ absl::StatusOr<Described> Describe(
   sink.bitrate_kbps = settings.bitrate_kbps;
   sink.keyframe_interval = settings.keyframe_interval;
   sink.maximum_encoded_packet_bytes = device.maximum_encoded_packet_bytes;
+  sink.archive_queue = device.archive_queue;
   if (!sound)
     return described;
   // The track's format is its first chapter's, as the launcher takes it.

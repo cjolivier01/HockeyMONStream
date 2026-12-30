@@ -3539,6 +3539,10 @@ static void decodebin_child_added(GstChildProxy* child_proxy, GObject* object, g
     NVGSTDS_ERR_MSG_V("Failed to get properties for GPU %d", config->gpu_id);
   }
   if (g_strrstr(name, "decodebin") == name) {
+    // Set the limits on decodebin itself. It reapplies them to its compressed
+    // multiqueue after preroll and creates a new one at each chapter.
+    if (config->uri && g_str_has_prefix(config->uri, "file:"))
+      hm::gst::ConfigureReadAhead(GST_ELEMENT(object), config->read_ahead);
     g_signal_connect(G_OBJECT(object), "child-added", G_CALLBACK(decodebin_child_added), user_data);
   }
   if ((g_strrstr(name, "h264parse") == name) || (g_strrstr(name, "h265parse") == name)) {

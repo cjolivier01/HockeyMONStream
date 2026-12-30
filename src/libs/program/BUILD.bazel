@@ -300,7 +300,7 @@ cc_library(
     hdrs = ["VaProgramSink.h"],
     include_prefix = "hstream/src/libs/program",
     target_compatible_with = AMD_ONLY,
-    deps = [":preview_frame_capture", "//src/libs/common:gl_preview_sampling", "@mesa_interop//:gstreamer_gl", ":encoded_colorimetry", "//src/libs/common:paced_playback", "//src/libs/gpu/vaapi:va_output_pool", "//src/libs/gpu/vaapi:va_element", "//src/libs/media:mp4_audio_reader", "//src/libs/media:mp4_audio_edit"],
+    deps = ["//src/libs/common:compressed_queues", ":preview_frame_capture", "//src/libs/common:gl_preview_sampling", "@mesa_interop//:gstreamer_gl", ":encoded_colorimetry", "//src/libs/common:paced_playback", "//src/libs/gpu/vaapi:va_output_pool", "//src/libs/gpu/vaapi:va_element", "//src/libs/media:mp4_audio_reader", "//src/libs/media:mp4_audio_edit"],
 )
 
 cc_library(
@@ -343,7 +343,7 @@ cc_library(
     srcs = ["AmdProgramSettings.cpp"],
     hdrs = ["AmdProgramSettings.h"],
     include_prefix = "hstream/src/libs/program",
-    deps = ["//src/libs/common:config_path", "//src/libs/tracking:native_tracker", "//src/libs/gpu/migraphx:cache_config",
+    deps = ["//src/libs/common:compressed_queues", "//src/libs/common:config_path", "//src/libs/tracking:native_tracker", "//src/libs/gpu/migraphx:cache_config",
             "//src/libs/gpu/vaapi:va_import_mode", "@yaml-cpp"],
 )
 

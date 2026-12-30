@@ -533,6 +533,7 @@ void configure_uri_multiple_source(
     cfg.uri_list = g_strdup(uri_list.c_str());
   }
   cfg.uri = g_strdup(uris.front().c_str());
+  cfg.read_ahead = {6 * GST_SECOND, 8 * 1024 * 1024, 512};
 }
 
 int expect_encoded_file(
@@ -1554,9 +1555,31 @@ int run_single_uri_multiple_source(const std::string& uri) {
   GstPad* source_pad = gst_element_get_static_pad(src_parent.sub_bins[0].bin, "src");
   gst_pad_add_probe(source_pad, GST_PAD_PROBE_TYPE_BUFFER, count_buffers_probe, &counter, nullptr);
   gst_object_unref(source_pad);
+  // Observe the decoder after the production child-added handler has configured it.
+  hm::gst::ReadAhead observed{};
+  auto inspect = +[](GstChildProxy*, GObject* child, gchar* name, gpointer data) {
+    if (g_str_has_prefix(name, "decodebin")) {
+      auto* limits = static_cast<hm::gst::ReadAhead*>(data);
+      g_object_get(
+          child,
+          "max-size-time",
+          &limits->time,
+          "max-size-bytes",
+          &limits->bytes,
+          "max-size-buffers",
+          &limits->buffers,
+          nullptr);
+    }
+  };
+  g_signal_connect_after(src_parent.sub_bins[0].src_elem, "child-added", G_CALLBACK(inspect), &observed);
   const int rc = run_pipeline(pipeline, 15, &src_parent);
   if (rc != 0) {
     return rc;
+  }
+  if (observed.time != config.read_ahead.time || observed.bytes != config.read_ahead.bytes ||
+      observed.buffers != config.read_ahead.buffers) {
+    std::cerr << "File decoder did not apply compressed read-ahead limits\n";
+    return 5;
   }
   if (counter.buffers != 15) {
     std::cerr << "Single URI-MULTIPLE source emitted " << counter.buffers << " frames instead of 15\n";

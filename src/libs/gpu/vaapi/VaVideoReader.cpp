@@ -80,14 +80,24 @@ GstElement* AddElement(GstElement* pipeline, GstElement* element) {
 absl::StatusOr<VaMp4Input> AddVaMp4Input(
     GstElement* pipeline,
     VaVideoCodec codec,
-    const std::filesystem::path& render) {
+    const std::filesystem::path& render,
+    gst::ReadAhead read_ahead) {
   auto* file = AddElement(pipeline, gst_element_factory_make("filesrc", nullptr));
   auto* demux = AddElement(pipeline, gst_element_factory_make("qtdemux", nullptr));
   auto* parser =
       AddElement(pipeline, gst_element_factory_make(codec == VaVideoCodec::kHevc ? "h265parse" : "h264parse", nullptr));
   auto* decoder = AddElement(pipeline, MakeVaElement(codec == VaVideoCodec::kHevc ? "h265dec" : "h264dec", render));
-  if (!file || !demux || !parser || !decoder || !gst_element_link(file, demux) || !gst_element_link(parser, decoder))
+  if (!file || !demux || !parser || !decoder || !gst_element_link(file, demux))
     return absl::UnavailableError("Cannot build MP4 hardware decoder on " + render.string());
+  auto* before_decoder = parser;
+  if (read_ahead.time) {
+    before_decoder = AddElement(pipeline, gst_element_factory_make("queue", nullptr));
+    if (!before_decoder || !gst_element_link(parser, before_decoder))
+      return absl::UnavailableError("Cannot create compressed video read-ahead queue");
+    gst::ConfigureReadAhead(before_decoder, read_ahead);
+  }
+  if (!gst_element_link(before_decoder, decoder))
+    return absl::UnavailableError("Cannot link the MP4 hardware decoder");
   auto* input = new Mp4Input{pipeline, parser, {}};
   g_object_set_data_full(
       G_OBJECT(file), "hstream-mp4-input", input, [](gpointer p) { delete static_cast<Mp4Input*>(p); });
@@ -260,7 +270,7 @@ absl::StatusOr<std::unique_ptr<VaVideoReader>> VaVideoReader::Create(const VaVid
   auto impl = std::make_unique<Impl>(config);
   impl->pipeline = gst_pipeline_new(nullptr);
   impl->bus = gst_element_get_bus(impl->pipeline);
-  auto input = AddVaMp4Input(impl->pipeline, config.codec, render);
+  auto input = AddVaMp4Input(impl->pipeline, config.codec, render, config.read_ahead);
   if (!input.ok())
     return input.status();
   impl->input = *input;

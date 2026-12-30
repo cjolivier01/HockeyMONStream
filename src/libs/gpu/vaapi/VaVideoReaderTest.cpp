@@ -222,6 +222,7 @@ void Exercise(const std::filesystem::path& root, bool hevc, const std::string& r
       10 * GST_SECOND,
       10 * GST_MSECOND};
   Stream stream;
+  config.read_ahead = {6 * GST_SECOND, 1024 * 1024, 64};
   CheckBoundedPool(config, black, stream.value);
   // Capture the real sink's pad during construction so the test can stop
   // decoded frames upstream of the bounded appsink queue, without changing

@@ -560,6 +560,10 @@ void TestTheDocument(const char* baseline) {
       launch->device.maximum_encoded_packet_bytes == amd["maximum_encoded_packet_bytes"].as<size_t>(),
       "the largest packet is runtime.amd's");
   Expect(
+      launch->device.archive_queue.bytes == document["playback"]["archive_queue"]["max_bytes"].as<unsigned>() &&
+          launch->device.archive_queue.buffers == document["playback"]["archive_queue"]["max_buffers"].as<unsigned>(),
+      "the working file queue comes from playback.archive_queue");
+  Expect(
       launch->pending_events == 8 + amd["reader_queue_frames"].as<unsigned>(),
       "a branch's element keeps the launcher's count of events");
   Expect(
