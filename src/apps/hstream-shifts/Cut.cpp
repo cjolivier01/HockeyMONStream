@@ -453,11 +453,10 @@ int Cut(const std::vector<std::string>& arguments) {
       named = !written.ok() && known && ::lstat(destination.c_str(), &entry) == 0 && S_ISREG(entry.st_mode) &&
           entry.st_dev == file.st_dev && entry.st_ino == file.st_ino;
     }
-    if (!written.ok()) {
+    if (!written.ok() && !named) {
       // The temporary is closed and removed here, where a line still comes every second, and not when
-      // the command returns. A file that has its name is not removed: its descriptor is closed.
-      if (!named)
-        progress.Discard();
+      // the command returns.
+      progress.Discard();
       output->reset();
     }
   }
@@ -468,6 +467,9 @@ int Cut(const std::vector<std::string>& arguments) {
     // itself last through a power cut.
     Say(destination + " holds the whole cut and has its name, but the commit failed after that: " +
         std::string(written.message()) + ". The file is left as it is");
+    // A hidden temporary the commit could not remove is said as after a commit that ends well.
+    if (!(*output)->uncleaned_temporary().empty())
+      Say((*output)->uncleaned_temporary());
     return kFailed;
   }
   if (!written.ok())

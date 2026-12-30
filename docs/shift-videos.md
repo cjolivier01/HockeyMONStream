@@ -222,11 +222,10 @@ or read-only; it is opened for reading and nothing else.
 One kind of failure comes after that moment. The file gets its name by one
 call, and the commit then still flushes the directory, which is what makes the
 name itself last through a power cut. On a file system without unnamed
-temporary files, which a network share is, it first removes the hidden
-temporary and opens the file again under its name. (A temporary that cannot be
-removed is reported and fails nothing.) Where the flush or the reopening
-fails, the cut is whole and under its name, and the tool does not take it
-back. It says so, with what failed, and ends with status 1:
+temporary files, which a network share is, it first opens the file again
+under its name. Where the flush or the reopening fails, the cut is whole and
+under its name, and the tool does not take it back. It says so, with what
+failed, and ends with status 1:
 
 ```
 hstream-shifts cut: OUT.mp4 holds the whole cut and has its name, but the commit failed after that: Program output is published but directory flush failed: Input/output error. The file is left as it is
