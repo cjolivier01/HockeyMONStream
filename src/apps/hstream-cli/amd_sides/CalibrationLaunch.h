@@ -101,6 +101,9 @@ struct CalibratingLine {
 struct LaunchPipeline {
   std::string what;
   YAML::Node pipeline;
+  // The launch replays a recording's detections in this pipeline: its tracker tracks them, with the
+  // detector's section off (ReplayTracker.h).
+  bool tracks_a_recording = false;
 };
 
 // The pipelines a launch can make, of copies of `document`'s `pipeline`, each shaped by the application's
@@ -111,7 +114,14 @@ struct LaunchPipeline {
 // Configurator::enable_sections does both; the stitcher's flag on (above); and for a line of the panorama
 // alone, Program's stages off by the application's own configure_stitching_calibration_pipeline
 // (StitchingCalibrationMode.h). It is the graph the launch plays, and the one that calibrates where the
-// mask is of the first frame or none is made.
+// mask is of the first frame or none is made. Where Program's line replays a recording
+// (`telemetry.reuse.mode`), the application switches the detector's section off once it has opened the
+// recording, and the tracker's too for a replay of tracks (PipelineApp.cpp, behind TelemetryReplay::Open):
+// so does this, before the sides are asked. There the application also puts the recording's detector
+// interval in the section's place, which nothing knows before the recording is opened: with the section
+// off no side reads an interval, the launch's included. A selection that does not read shapes nothing: it
+// is the playing line's to refuse (ProgramLaunch.h). kReplayShapingStatements names the application's
+// statements, and amd_calibration_launch_test holds each to standing once in PipelineApp.cpp.
 //
 // "a pass of a mask of a selected time": that pipeline shaped further by the application's own
 // configure_rink_mask_preparation_pipeline, where the line makes a mask and the launch's
@@ -121,6 +131,17 @@ struct LaunchPipeline {
 // An error where the document has no pipeline, a sink of the line is no type's name, or the mask's time
 // does not read.
 absl::StatusOr<std::vector<LaunchPipeline>> PipelinesOf(const YAML::Node& document, const CalibratingLine& line);
+
+// The application's statements that PipelinesOf writes a second time for a recording's replay, as they
+// stand in PipelineApp.cpp: which launch replays, the detector's section switched off and its interval
+// replaced, and the tracker's section switched off for a replay of tracks.
+inline constexpr const char* kReplayShapingStatements[] = {
+    "if (replay_selection.mode != hm::recording::ReplayMode::kOff && !stitching_calibration_only_ &&",
+    "config[\"pipeline\"][\"primary-gie\"][\"enable\"] = 0;",
+    "config[\"pipeline\"][\"primary-gie\"][\"interval\"] = app_ctx->telemetry_replay->detector_interval();",
+    "if (replay_selection.mode == hm::recording::ReplayMode::kTracks)",
+    "config[\"pipeline\"][\"tracker\"][\"enable\"] = 0;",
+};
 
 // The rules of the sources' builder for the application's parsed settings, which the builder asks of what
 // it is handed. Each refuses with the builder's name (create_multi_source_bin) and is OK where the AMD
@@ -147,8 +168,11 @@ absl::Status TrackerRefused(const NvDsTrackerConfig& tracker);
 // their order. A value the parser would not read is left as the parser leaves it.
 absl::Status SourcesRefusedIn(const YAML::Node& pipeline);
 // The tracker, where its section is on: tracking without the detector (which the builder's side says where
-// the detector's section is off), then TrackerRefused. OK where the tracker is off.
-absl::Status TrackerRefusedIn(const YAML::Node& pipeline);
+// the detector's section is off), then TrackerRefused. OK where the tracker is off. A pipeline that tracks a
+// recording's detections (`tracks_a_recording`) has no detector and needs none: the builder reads the
+// recording there (ReplayTracker.h), and what the recording says is asked where the recording is read
+// (RecordingLaunch.h).
+absl::Status TrackerRefusedIn(const YAML::Node& pipeline, bool tracks_a_recording = false);
 
 // What an AMD side would refuse of one pipeline of a launch once the game is claimed, asked of the
 // launch's resolved `document` and that `pipeline` before it: nothing where no side would; else the first
@@ -172,7 +196,8 @@ absl::Status TrackerRefusedIn(const YAML::Node& pipeline);
 std::optional<std::string> SidesRefuse(
     const YAML::Node& document,
     const YAML::Node& pipeline,
-    const std::filesystem::path& config_directory);
+    const std::filesystem::path& config_directory,
+    bool tracks_a_recording = false);
 
 // What the AMD launcher turns a calibrating launch down for before it drops anything of the game, asked
 // with the launcher's own functions and said in its words ("a launch the AMD launcher refuses: ...");

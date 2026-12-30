@@ -155,7 +155,20 @@ absl::StatusOr<std::vector<LaunchPipeline>> PipelinesOf(const YAML::Node& docume
       own["hmstitcher"]["enable"] = 1;
     if (line.calibration_only)
       hm::pipeline_internal::configure_stitching_calibration_pipeline(own, line.with_mask);
-    pipelines.push_back({"the launch's own graph", own});
+    // A recording's replay is Program's line's, and the application shapes the graph for it once it has
+    // opened the recording: the detector off, and the tracker too where the recording's tracks are replayed.
+    bool tracks_a_recording = false;
+    if (!line.calibration_only) {
+      const auto replay = hm::recording::ReadReplaySelection(document);
+      if (replay.ok() && replay->mode != hm::recording::ReplayMode::kOff) {
+        own["primary-gie"]["enable"] = 0;
+        if (replay->mode == hm::recording::ReplayMode::kTracks)
+          own["tracker"]["enable"] = 0;
+        else
+          tracks_a_recording = true;
+      }
+    }
+    pipelines.push_back({"the launch's own graph", own, tracks_a_recording});
     if (line.MakesMask()) {
       const auto time = hm::stitching::read_rink_mask_frame_time(document);
       if (!time.ok())
@@ -262,14 +275,14 @@ absl::Status SourcesRefusedIn(const YAML::Node& pipeline) {
   return absl::OkStatus();
 }
 
-absl::Status TrackerRefusedIn(const YAML::Node& pipeline) {
+absl::Status TrackerRefusedIn(const YAML::Node& pipeline, bool tracks_a_recording) {
   if (!pipeline.IsDefined() || !pipeline.IsMap())
     return absl::OkStatus();
   const YAML::Node section = pipeline["tracker"];
   if (!section.IsDefined() || !section.IsMap() || !On(section["enable"]))
     return absl::OkStatus();
   if (const YAML::Node detector = pipeline["primary-gie"];
-      !detector.IsDefined() || !detector.IsMap() || !On(detector["enable"]))
+      !tracks_a_recording && (!detector.IsDefined() || !detector.IsMap() || !On(detector["enable"])))
     return Unsupported(kTrackerBuilder, "tracking without the detector");
   // As parse_tracker_yaml reads the three: the appearance switch as a boolean, else as 0 or 1; a section
   // that names none reads as neither.
@@ -290,7 +303,8 @@ absl::Status TrackerRefusedIn(const YAML::Node& pipeline) {
 std::optional<std::string> SidesRefuse(
     const YAML::Node& document,
     const YAML::Node& pipeline,
-    const std::filesystem::path& config_directory) {
+    const std::filesystem::path& config_directory,
+    bool tracks_a_recording) {
   try {
     const auto settings = hm::program::ResolveAmdProgramSettings(document);
     if (!settings.ok())
@@ -317,7 +331,7 @@ std::optional<std::string> SidesRefuse(
     }
     if (const absl::Status sources = SourcesRefusedIn(pipeline); !sources.ok())
       return Said(sources);
-    if (const absl::Status tracker = TrackerRefusedIn(pipeline); !tracker.ok())
+    if (const absl::Status tracker = TrackerRefusedIn(pipeline, tracks_a_recording); !tracker.ok())
       return Said(tracker);
   } catch (const std::exception& error) {
     return std::string("The launch's pipeline does not read: ") + error.what();
@@ -754,7 +768,8 @@ std::optional<std::string> CalibratingLaunchNotOpened(
   if (!pipelines.ok())
     return "a launch whose settings do not resolve: " + std::string(pipelines.status().message());
   for (const LaunchPipeline& made : *pipelines) {
-    if (const auto refused = SidesRefuse(launch.configuration.values, made.pipeline, config_directory))
+    if (const auto refused =
+            SidesRefuse(launch.configuration.values, made.pipeline, config_directory, made.tracks_a_recording))
       return "what an AMD side refuses once the game is claimed (" + made.what + "): " + *refused;
   }
   return std::nullopt;

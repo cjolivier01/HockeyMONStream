@@ -228,9 +228,11 @@ absl::StatusOr<std::vector<amd::LaunchPipeline>> PipelinesOf(
 std::optional<std::string> SidesRefuse(
     const YAML::Node& document,
     const YAML::Node& pipeline,
-    const fs::path& config_directory) {
-  return OfNodes(
-      {&document, &pipeline}, "SidesRefuse", [&] { return amd::SidesRefuse(document, pipeline, config_directory); });
+    const fs::path& config_directory,
+    bool tracks_a_recording = false) {
+  return OfNodes({&document, &pipeline}, "SidesRefuse", [&] {
+    return amd::SidesRefuse(document, pipeline, config_directory, tracks_a_recording);
+  });
 }
 std::optional<std::string> SolveToolMissing(const YAML::Node& document) {
   return OfNodes({&document}, "SolveToolMissing", [&] { return amd::SolveToolMissing(document); });
@@ -238,8 +240,8 @@ std::optional<std::string> SolveToolMissing(const YAML::Node& document) {
 absl::Status SourcesRefusedIn(const YAML::Node& pipeline) {
   return OfNodes({&pipeline}, "SourcesRefusedIn", [&] { return amd::SourcesRefusedIn(pipeline); });
 }
-absl::Status TrackerRefusedIn(const YAML::Node& pipeline) {
-  return OfNodes({&pipeline}, "TrackerRefusedIn", [&] { return amd::TrackerRefusedIn(pipeline); });
+absl::Status TrackerRefusedIn(const YAML::Node& pipeline, bool tracks_a_recording = false) {
+  return OfNodes({&pipeline}, "TrackerRefusedIn", [&] { return amd::TrackerRefusedIn(pipeline, tracks_a_recording); });
 }
 } // namespace asking
 
@@ -597,6 +599,22 @@ void TheTracker() {
       asking::TrackerRefusedIn(YAML::Load("primary-gie: {enable: 0}\ntracker: {enable: 0}\n")).ok(),
       "neither: nothing to build");
   Expect(asking::TrackerRefusedIn(YAML::Load("primary-gie: {enable: 1}\n")).ok(), "no tracker's section");
+  // A graph that tracks a recording's detections has no detector and needs none: the builder reads the
+  // recording there (ReplayTracker.h). The tracker's own rule is asked of it as of any tracker.
+  Expect(
+      asking::TrackerRefusedIn(YAML::Load("primary-gie: {enable: 0}\ntracker: {enable: 1}\n"), true).ok(),
+      "a tracker of a recording's detections beside a detector that is off");
+  Expect(asking::TrackerRefusedIn(YAML::Load("tracker: {enable: 1}\n"), true).ok(), "and beside no detector's section");
+  Expect(
+      Said(
+          asking::TrackerRefusedIn(
+              YAML::Load("primary-gie: {enable: 0}\ntracker: {enable: 1, reid-enable: 1}\n"), true)) ==
+          Tracker(appearance),
+      "the tracker of a recording's detections is asked its own rule");
+  Expect(
+      asking::TrackerRefusedIn(YAML::Load("primary-gie: {enable: 0}\ntracker: {enable: 0, reid-enable: 1}\n"), true)
+          .ok(),
+      "and nothing where it is off");
   // What is no pipeline and no section; and a switch that is null, which is off as model preparation reads
   // it (the application's parser does not take such a section, so the two readings are not compared).
   {
@@ -687,6 +705,87 @@ void TheShaping(const fs::path& configs) {
     Expect(
         !untyped.ok() && untyped.status().message().rfind("The launch's pipeline does not read: ", 0) == 0,
         "a sink's type that is a word: " + Said(untyped.status()));
+  }
+  // A recording's replay, as the application shapes the graph once it has opened the recording: on
+  // Program's line the detector's section is off, and the tracker's too where the recording's tracks are
+  // replayed; where its detections are, the graph tracks them. A section the document does not have is
+  // made, as the application makes it. The panorama's line replays nothing, and neither does a mode that
+  // is off or a selection that does not read.
+  {
+    const std::string both = "{primary-gie: {enable: 1}, tracker: {enable: 1}}";
+    const std::string detections = "{mode: detections, database: a.db, run_id: ''}";
+    const std::string tracks = "{mode: tracks, database: a.db, run_id: run}";
+    const auto shaped = [](const std::string& reuse, const std::string& sections, const amd::CalibratingLine& line) {
+      const auto made = asking::PipelinesOf(
+          YAML::Load(
+              "stitching: {rink_mask_frame_time: auto}\ntelemetry: {reuse: " + reuse + "}\npipeline: " + sections +
+              "\n"),
+          line);
+      if (!made.ok() || made->size() != 1)
+        return "not one pipeline: " + made.status().ToString();
+      const amd::LaunchPipeline& graph = made->front();
+      const auto section = [&](const char* name) {
+        return graph.pipeline[name].IsDefined() ? Switch(graph.pipeline, name) : std::string("no section");
+      };
+      return section("primary-gie") + " " + section("tracker") +
+          (graph.tracks_a_recording ? ", tracks a recording" : "");
+    };
+    Expect(
+        shaped(detections, both, Program()) == "0 1, tracks a recording",
+        "a replay of detections: the detector is off and the tracker tracks the recording: " +
+            shaped(detections, both, Program()));
+    Expect(
+        shaped(tracks, both, Program()) == "0 0",
+        "a replay of tracks: the detector and the tracker are off: " + shaped(tracks, both, Program()));
+    Expect(
+        shaped("{mode: 'off', database: '', run_id: ''}", both, Program()) == "1 1",
+        "a mode that is off shapes nothing: " + shaped("{mode: 'off', database: '', run_id: ''}", both, Program()));
+    Expect(
+        shaped("{mode: sometimes, database: a.db, run_id: ''}", both, Program()) == "1 1",
+        "a mode that is none shapes nothing");
+    Expect(
+        shaped("{mode: detections}", both, Program()) == "1 1",
+        "a selection without its database shapes nothing: " + shaped("{mode: detections}", both, Program()));
+    Expect(
+        shaped("{mode: tracks, database: '', run_id: run}", both, Program()) == "1 1",
+        "a run named with no database shapes nothing");
+    Expect(
+        shaped(detections, "{sink0: {enable: 1}}", Program()) == "0 no section, tracks a recording",
+        "a detector's section the document does not have is made, off, and no tracker's: " +
+            shaped(detections, "{sink0: {enable: 1}}", Program()));
+    Expect(
+        shaped(tracks, "{sink0: {enable: 1}}", Program()) == "0 0",
+        "and the tracker's too for a replay of tracks: " + shaped(tracks, "{sink0: {enable: 1}}", Program()));
+    // The panorama's line: the application replays nothing on it, and its stages are off by the stage's
+    // own shaping.
+    Expect(
+        shaped(detections, both, Panorama()) == "0 0",
+        "the panorama's line replays nothing: " + shaped(detections, both, Panorama()));
+    Expect(shaped(detections, both, Panorama(true)) == "0 0", "with its mask neither");
+    // A detector's section that is a number cannot be switched: no document the shaping reads, as the
+    // application's own statement does not write it.
+    const auto number = asking::PipelinesOf(
+        YAML::Load(
+            "stitching: {rink_mask_frame_time: auto}\ntelemetry: {reuse: " + detections +
+            "}\npipeline: {primary-gie: 5}\n"),
+        Program());
+    Expect(
+        !number.ok() && number.status().message().rfind("The launch's pipeline does not read: ", 0) == 0,
+        "a detector's section that is a number, under a replay: " + Said(number.status()));
+    // The pass of a mask of a selected time, which a launch that replays never makes (the application
+    // refuses a replay on a launch that calibrates): it tracks nothing.
+    const auto passes = asking::PipelinesOf(
+        YAML::Load(
+            "stitching: {rink_mask_frame_time: '-00:00:01'}\ntelemetry: {reuse: " + detections +
+            "}\npipeline: " + both + "\n"),
+        Program());
+    Expect(passes.ok() && passes->size() == 2, "a replay beside a mask of a selected time: " + Said(passes.status()));
+    if (passes.ok() && passes->size() == 2)
+      Expect(
+          passes->front().tracks_a_recording && !passes->back().tracks_a_recording &&
+              Switch(passes->back().pipeline, "primary-gie") == "0" &&
+              Switch(passes->back().pipeline, "tracker") == "0",
+          "the pass has no detector and no tracker, and tracks nothing");
   }
   const auto timed = amd::ResolveProgramLaunch(Launch("game"));
   const auto first = amd::ResolveProgramLaunch(Launch("game", {"stitching.rink_mask_frame_time=auto"}));
@@ -1044,6 +1143,55 @@ void TheSides(const fs::path& configs, const fs::path& root) {
   Expect(
       Said(asked({"pipeline.primary-gie.enable=0"}, Program())) == side(own, Tracker("tracking without the detector")),
       "tracking without the detector: " + Said(asked({"pipeline.primary-gie.enable=0"}, Program())));
+
+  // A recording's replay. The application switches the detector's section off once it has opened the
+  // recording, and for a replay of tracks the tracker's: what a side would say of a detector or a tracker
+  // the launch does not build is not said, and the tracker of a recording's detections is asked its own
+  // rule and for no detector.
+  {
+    const std::vector<std::string> detections{"telemetry.reuse.mode=detections", "telemetry.reuse.database=a.db"};
+    const std::vector<std::string> tracks{
+        "telemetry.reuse.mode=tracks", "telemetry.reuse.database=a.db", "telemetry.reuse.run_id=run"};
+    const auto and_also = [](std::vector<std::string> options, const std::string& more) {
+      options.push_back(more);
+      return options;
+    };
+    for (const auto& [replay, what] :
+         {std::pair<std::vector<std::string>, std::string>{detections, "a replay of detections"},
+          {tracks, "a replay of tracks"}}) {
+      Expect(!asked(replay, Program()), what + " is opened: " + Said(asked(replay, Program())));
+      // What the detector's side refuses of a launch that detects for itself.
+      for (const char* request :
+           {"pipeline.primary-gie.input-tensor-meta=1",
+            "pipeline.primary-gie.interval=2",
+            "pipeline.primary-gie.interval=-1",
+            "pipeline.primary-gie.enable=0"}) {
+        const auto said = asked(and_also(replay, request), Program());
+        Expect(!said, what + " beside " + request + ": the launch builds no detector: " + Said(said));
+      }
+      // MIOpen's kernels are the detector's: a launch that compiles none needs no cache for them.
+      const std::string kept = std::getenv("MIOPEN_CUSTOM_CACHE_DIR");
+      setenv("MIOPEN_CUSTOM_CACHE_DIR", (root / "a~b").c_str(), 1);
+      Expect(!asked(replay, Program()), what + " needs no kernel cache: " + Said(asked(replay, Program())));
+      setenv("MIOPEN_CUSTOM_CACHE_DIR", kept.c_str(), 1);
+      // What is asked of every graph is asked of this one.
+      Expect(
+          Said(asked(and_also(replay, "pipeline.source1.smart-record=1"), Program())) ==
+              side(own, Sources("smart recording")),
+          what + " beside smart recording");
+    }
+    const std::string tensor = "pipeline.tracker.input-tensor-meta=1";
+    Expect(
+        Said(asked(and_also(detections, tensor), Program())) ==
+            side(own, Tracker("a tracker that is handed its input as a tensor (input-tensor-meta)")),
+        "the tracker of a recording's detections is asked its own rule: " +
+            Said(asked(and_also(detections, tensor), Program())));
+    Expect(
+        !asked(and_also(tracks, tensor), Program()),
+        "a replay of tracks builds no tracker: " + Said(asked(and_also(tracks, tensor), Program())));
+    // The panorama's line replays nothing, and its graph is as it is without the selection.
+    Expect(!asked(detections, Panorama()), "the panorama's line beside a replay's selection");
+  }
 }
 
 // The AMD launcher's checks before its drop.
@@ -2020,18 +2168,23 @@ void TheFrames(const fs::path& settings, const fs::path& game, const YAML::Node&
   write(saved);
 }
 
-// The application's statements that the question above writes a second time stand, each once, in the
-// application's source: a change of one is then a change of the other.
+// The application's statements that the questions above write a second time (the places of a calibration's
+// frames, and the shape of a graph that replays a recording) stand, each once, in the application's source:
+// a change of one is then a change of the other.
 void TheApplicationsStatements(const char* source) {
   std::ifstream file(source);
   const std::string code((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
   Expect(!code.empty(), std::string("the application's source is read: ") + source);
-  for (const char* statement : amd::kCalibrationFrameStatements) {
+  const auto stands_once = [&](const char* statement) {
     const size_t first = code.find(statement);
     Expect(
         first != std::string::npos && code.find(statement, first + 1) == std::string::npos,
         std::string("the application's statement stands once: ") + statement);
-  }
+  };
+  for (const char* statement : amd::kCalibrationFrameStatements)
+    stands_once(statement);
+  for (const char* statement : amd::kReplayShapingStatements)
+    stands_once(statement);
 }
 
 // Documents no layer resolves to, as the launch's settings, as the saved game and as the layers below it,
