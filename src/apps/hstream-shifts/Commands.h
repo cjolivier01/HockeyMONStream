@@ -85,9 +85,13 @@ std::optional<std::chrono::milliseconds> AdmissionPatience(
 int Cut(const std::vector<std::string>& arguments);
 // import GAME --name NAME FILE --format table|times|list ...
 int Import(const std::vector<std::string>& arguments);
-// list GAME [--shifts NAME | --run N] [--json]
+// list GAME [--shifts NAME | --run N] [--player SIDE:NUMBER | --review N | --json] ...
 int List(const std::vector<std::string>& arguments);
-// video GAME (--player SIDE:NUMBER ... | --team SIDE) ...
+// video GAME (--player SIDE:NUMBER ... | --own | --team SIDE) ...
 int Video(const std::vector<std::string>& arguments);
+// roster GAME [--set SIDE=LIST ...] [--own SIDE] [--copy-from OTHER_GAME] [--show]
+int Roster(const std::vector<std::string>& arguments);
+// correct GAME (--video FILE | --player SIDE:NUMBER) (--confirm K | ...) | correct GAME (--undo | --redo)
+int Correct(const std::vector<std::string>& arguments);
 
 } // namespace hm::shifts_tool

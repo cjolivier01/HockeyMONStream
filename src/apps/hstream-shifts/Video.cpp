@@ -14,6 +14,7 @@
 #include "hstream/src/libs/common/GameStorage.h"
 #include "hstream/src/libs/shifts/ShiftClips.h"
 #include "hstream/src/libs/shifts/ShiftList.h"
+#include "hstream/src/libs/shifts/ShiftRoster.h"
 #include "hstream/src/libs/shifts/ShiftSettings.h"
 #include "hstream/src/libs/shifts/ShiftStorage.h"
 #include "hstream/src/libs/shifts/ShiftTime.h"
@@ -47,14 +48,18 @@ std::string Name(const shifts::PlayerKey& player) {
 // How many of a player's shifts a video holds, and why the others are left out.
 std::string Held(const shifts::PlayerVideoPlan& plan, shifts::Inclusion inclusion) {
   const shifts::ClipPlan& clips = plan.clips;
-  std::string text =
-      Name(plan.player) + ": " + std::to_string(clips.clips.size()) + " of " + Count(clips.shifts, "shift", "shifts");
+  const size_t shown_candidates = plan.sidecar.candidates.size();
+  std::string text = Name(plan.player) + ": " + std::to_string(clips.clips.size() - shown_candidates) + " of " +
+      Count(clips.shifts, "shift", "shifts");
+  // A review file shows the player's open candidates beside his shifts.
+  if (clips.candidates > 0)
+    text += " and " + std::to_string(shown_candidates) + " of " + Count(clips.candidates, "candidate", "candidates");
   std::string why;
   const auto add = [&](size_t count, const std::string& what) {
     if (count > 0)
       why += (why.empty() ? "" : ", ") + std::to_string(count) + " " + what;
   };
-  add(clips.not_taken, inclusion == shifts::Inclusion::kUncertain ? "in the player's video" : "left out as uncertain");
+  add(clips.not_taken, inclusion == shifts::Inclusion::kUncertain ? "not for review" : "left out as uncertain");
   add(clips.dropped, "dropped");
   add(clips.outside, "outside the archive");
   add(plan.unstartable, "with no picture in the archive that a cut can begin on");
@@ -103,7 +108,7 @@ int Video(const std::vector<std::string>& words) {
   const Arguments arguments(
       rest,
       {"--team", "--shifts", "--run", "--route", "--archive", "--game-id"},
-      {"--include-uncertain", "--only-uncertain", "--no-trim", "--dry-run"});
+      {"--own", "--include-uncertain", "--only-uncertain", "--no-trim", "--dry-run"});
   if (arguments.plain().size() != 1)
     throw UsageError{"video takes a game directory"};
   const fs::path game = arguments.plain()[0];
@@ -120,8 +125,9 @@ int Video(const std::vector<std::string>& words) {
   const auto team = arguments.Value("--team");
   if (team && !shifts::IsSide(*team))
     throw UsageError{"--team is home or away"};
-  if (players.empty() == !team.has_value())
-    throw UsageError{"video takes whose videos to cut: --player SIDE:NUMBER, once a player, or --team SIDE"};
+  const bool own = arguments.Flag("--own");
+  if (!players.empty() + team.has_value() + own != 1)
+    throw UsageError{"video takes whose videos to cut: --player SIDE:NUMBER, once a player, --own or --team SIDE"};
   shifts::VideoSourceRequest request;
   request.game = game;
   request.list = arguments.Value("--shifts").value_or("");
@@ -162,6 +168,9 @@ int Video(const std::vector<std::string>& words) {
   const auto correct = shifts::ResolveCorrectionSettings(baseline->values);
   if (!correct.ok())
     return of_baseline(std::string(correct.status().message()));
+  const auto review = shifts::ResolveReviewSettings(baseline->values);
+  if (!review.ok())
+    return of_baseline(std::string(review.status().message()));
   std::string fault;
   const auto patience = AdmissionPatience(*baseline, &fault);
   if (!patience) {
@@ -172,6 +181,7 @@ int Video(const std::vector<std::string>& words) {
     video->trim_to_play = false;
   request.routes = video->routes;
   request.correct = *correct;
+  request.review = *review;
 
   std::error_code error;
   if (!fs::is_directory(game, error))
@@ -188,9 +198,28 @@ int Video(const std::vector<std::string>& words) {
   };
   introduce();
 
+  // The own team is every dressed skater of the side the game's roster calls the owner's.
+  if (own) {
+    const auto roster = shifts::LoadRoster(shifts::RosterPath(game));
+    if (!roster.ok())
+      return Fail(roster.status());
+    if (roster->sha256.empty())
+      return Fail(absl::NotFoundError(
+          "the game has no roster, which says whose videos --own cuts: `hstream-shifts roster GAME --set SIDE=LIST "
+          "--own SIDE` types one"));
+    if (roster->roster.own.empty())
+      return Fail(absl::NotFoundError(
+          "the game's roster does not say which side is the owner's: `hstream-shifts roster GAME --own SIDE` does"));
+    for (const shifts::RosterPlayer& player : roster->roster.side(roster->roster.own))
+      if (player.dressed && !player.goalie)
+        players.push_back({roster->roster.own, player.number});
+    if (players.empty())
+      return Fail(
+          absl::NotFoundError("the game's roster lists no dressed skater of its own side, " + roster->roster.own));
+  }
   // A team is every player of the side that the list or a statement gives a shift, but its goalies.
-  const bool whole_team = team.has_value();
-  if (whole_team) {
+  const bool whole_team = team.has_value() || own;
+  if (team) {
     for (const shifts::EffectivePlayer& player : source->effective.players)
       if (player.side == *team && player.role != "goalie" && !player.shifts.empty())
         players.push_back({player.side, player.number});
@@ -225,6 +254,13 @@ int Video(const std::vector<std::string>& words) {
         // A player the list does not hold was named: the others are still cut, and the status says so.
         if (!absl::IsNotFound(plan.status()))
           return finish(Fail(plan.status()));
+        if (own) {
+          // A roster's player without a shift in the list is one line, as any player of a team with nothing
+          // to cut is.
+          std::cout << Name(player) + " has no shift\n" << std::flush;
+          ++nothing;
+          break;
+        }
         Say(std::string(plan.status().message()));
         status = status == kDone ? kMissing : status;
         break;
@@ -241,13 +277,18 @@ int Video(const std::vector<std::string>& words) {
       }
       std::string lines = Held(*plan, inclusion) + "\n";
       if (dry_run) {
-        for (size_t i = 0; i < plan->clips.clips.size(); ++i) {
-          const shifts::Clip& clip = plan->clips.clips[i];
-          lines += "  shift " + std::to_string(clip.shift) + ": on the ice " + shifts::FormatTime(clip.stay_start_ms) +
-              " to " + shifts::FormatTime(clip.stay_end_ms) + ", shown from " + shifts::FormatTime(clip.start_ms) +
-              " for " + shifts::FormatTime(clip.length_ms) + ", at " +
-              shifts::FormatTime(plan->sidecar.clips[i].at_ms) + " of the video, " +
-              shifts::ShiftStateName(clip.state) + "\n";
+        // The sidecar holds the shifts and the candidates apart, each in the plan's order.
+        size_t shift_row = 0, candidate_row = 0;
+        for (const shifts::Clip& clip : plan->clips.clips) {
+          const bool candidate = clip.candidate > 0;
+          const int64_t at_ms =
+              candidate ? plan->sidecar.candidates[candidate_row++].at_ms : plan->sidecar.clips[shift_row++].at_ms;
+          lines += (candidate ? "  candidate c" + std::to_string(clip.candidate) + ": one decoder shows him "
+                              : "  shift " + std::to_string(clip.shift) + ": on the ice ") +
+              shifts::FormatTime(clip.stay_start_ms) + " to " + shifts::FormatTime(clip.stay_end_ms) + ", shown from " +
+              shifts::FormatTime(clip.start_ms) + " for " + shifts::FormatTime(clip.length_ms) + ", at " +
+              shifts::FormatTime(at_ms) + " of the video" +
+              (candidate ? std::string() : std::string(", ") + shifts::ShiftStateName(clip.state)) + "\n";
         }
         const auto free = shifts::FreeBytes(game);
         if (!free.ok())

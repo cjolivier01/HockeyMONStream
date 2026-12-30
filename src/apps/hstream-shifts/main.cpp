@@ -1,5 +1,5 @@
-// hstream-shifts: cuts archives, keeps the lists of a game's shifts, cuts a video a player from a list and,
-// with later commands, finds and corrects shifts.
+// hstream-shifts: cuts archives, keeps the lists of a game's shifts and its roster, cuts a video a player from
+// a list, takes a person's corrections and, with later commands, finds shifts.
 // docs/shift-videos.md describes what a person does with it.
 #include <poll.h>
 #include <unistd.h>
@@ -36,14 +36,26 @@ const Command kCommands[] = {
      "Makes the game's list imported-NAME from a table of shifts, a player's list of times or a detector's document.",
      Import},
     {"list",
-     "list GAME [--shifts NAME | --run N] [--json]",
-     "Prints who has how many shifts in a list of the game, on the ice and in play, and what was left unnamed.",
+     "list GAME [--shifts NAME | --run N] [--player SIDE:NUMBER | --review N | --json]\n"
+     "      [--format times|chapters --player SIDE:NUMBER [--archive FILE] [--game-id ID]]",
+     "Prints a list of the game with its corrections applied: each player's shifts, what to check, what to review.",
      List},
     {"video",
-     "video GAME (--player SIDE:NUMBER ... | --team SIDE) [--shifts NAME | --run N] [--route KIND | --archive FILE]\n"
-     "      [--include-uncertain | --only-uncertain] [--no-trim] [--dry-run] [--game-id ID]",
+     "video GAME (--player SIDE:NUMBER ... | --own | --team SIDE) [--shifts NAME | --run N]\n"
+     "      [--route KIND | --archive FILE] [--include-uncertain | --only-uncertain] [--no-trim] [--dry-run]\n"
+     "      [--game-id ID]",
      "Cuts one video a player out of an archive of the game: the clips of his shifts, into GAME/shifts/.",
      Video},
+    {"roster",
+     "roster GAME [--set SIDE=LIST ...] [--own SIDE] [--copy-from OTHER_GAME] [--show]",
+     "Types, copies or shows the game's roster: the numbers each side wore, and which side is the owner's.",
+     Roster},
+    {"correct",
+     "correct GAME (--video FILE | --player SIDE:NUMBER) (--confirm K | --drop K | --give K --to SIDE:NUMBER |\n"
+     "      --on A-B | --off A-B | --same-as SIDE:NUMBER) [--clock game] [--shifts NAME | --run N]\n"
+     "  hstream-shifts correct GAME (--undo | --redo) [--shifts NAME | --run N]",
+     "Says of a shift that it is the player's, is not, or is another's, or when he was on the ice; or takes that back.",
+     Correct},
 };
 
 volatile sig_atomic_t stop_signal = 0;
