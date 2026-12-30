@@ -957,6 +957,29 @@ void TheTwoGroups() {
         "Nine sightings are enough for 31 and one short for 9: " + SuggestedSideText(sides.sides[0]) + " | " +
             SuggestedSideText(sides.sides[1]));
   }
+  // The evidence's first look and its first read count like every other: the body of both colours stands
+  // first here, dark at the first instant, and one sighting in one minute is asked for. With its first look
+  // or its first read left out, its first sighting would be all light and it would be the second side's.
+  {
+    const std::vector<Body> some = {
+        {44, 0.5F, 0.51F, 0.5F},
+        {11, 0.0F, 0.50F},
+        {12, 0.0F, 0.50F},
+        {21, 1.0F, 0.52F},
+        {22, 1.0F, 0.52F},
+        {23, 1.0F, 0.52F},
+        {24, 1.0F, 0.52F}};
+    const SolverEvidence divided = Take(MakeSolverEvidence(BodiesEvidence(some)), "a body of both colours, first");
+    SolverSuggestSettings once = baseline.suggest;
+    once.min_sightings = 1;
+    once.min_minutes = 1;
+    const SolverSuggestion sides = Take(SuggestRoster(divided, baseline.front, once), "one sighting is enough");
+    Expect(
+        sides.found && SuggestedSideText(sides.sides[0]) == "11,12" &&
+            SuggestedSideText(sides.sides[1]) == "21,22,23,24",
+        "The first look and the first read of the evidence count for their sighting: " +
+            SuggestedSideText(sides.sides[0]) + " | " + SuggestedSideText(sides.sides[1]));
+  }
   // Two numbers on one id that the side shows equally often: neither is the other misread, and both are
   // suggested. The body is read as 5 in its first five minutes and as 15 in its last five.
   {
