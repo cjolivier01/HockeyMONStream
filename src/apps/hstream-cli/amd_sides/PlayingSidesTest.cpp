@@ -4286,10 +4286,10 @@ void TheConfiguratorsCut(const char* source) {
 // The benchmark's device record (Sources.cpp, `HSTREAM_BENCHMARK_DEVICE name= node=`): the sources' side says
 // it for a launch that repeats one pair and for a detection benchmark's launch (unit 31c), and for no other.
 // The sources of a stitched playback, which is what a context here is, and of a launch that has Program's
-// stages on, are made with the mux's own line on the standard output and no record. A detection benchmark's
-// launch asks the device for the record before the sources are made:
+// stages on, are made with the mux's own line on the standard output and no record. A launch that repeats
+// one pair and a detection benchmark's launch ask the device for the record before the sources are made:
 // - a device no host has (the game's settings name device 97) does not answer: no record is said and no
-//   source is made, in the side's words. This row is the same on every host.
+//   source is made, in the side's words. These rows are the same on every host.
 // - the launch's own device answers as the host does, and the row takes either answer and holds it to its own
 //   words. Where a Radeon is in reach (a ROCm host's own test run, the AMD container) it answers: the record
 //   is said once, with a name and a render node that is there, and the sources are made. Where none is (a
@@ -4326,6 +4326,7 @@ void TheDeviceRecordOfABenchmark(const fs::path& games, const Chapters& chapters
   const std::string record = "HSTREAM_BENCHMARK_DEVICE";
   const std::string unanswered =
       "The cameras' source could not be made: Cannot identify the benchmark GPU (create_multi_source_bin)\n";
+  const std::string absent = "runtime:\n  amd:\n    gpu_id: 97\n";
   Made answer = made_with([](HmApp&) {});
   Expect(
       answer.printed.find(record) == std::string::npos,
@@ -4343,11 +4344,26 @@ void TheDeviceRecordOfABenchmark(const fs::path& games, const Chapters& chapters
   Expect(
       answer.made && answer.errors.empty(),
       "an ordinary launch's sources are made, and say no device record: " + answer.errors);
+  // A launch that repeats one pair asks its device: one no host has.
+  answer = made_with(
+      [](HmApp& app) {
+        app.config.hmsticher_config.repeat_fps_n = 60;
+        app.config.hmsticher_config.repeat_fps_d = 1;
+      },
+      "device-absent",
+      absent);
+  Expect(
+      answer.printed.find(record) == std::string::npos && !answer.made,
+      "a launch that repeats a pair asks its device, and one that is not there has no record and no source: " +
+          answer.printed);
+  Expect(
+      answer.errors == unanswered,
+      "the repeated pair's device that does not answer, in the side's words: " + answer.errors);
   // A detection benchmark's launch: the record is asked of the device before the sources are made.
   Expect(!hm::application::amd::run::DetectionsReported(), "the process is no detection benchmark's launch yet");
   hm::application::amd::run::ReportDetections();
   // A device no host has.
-  answer = made_with([](HmApp&) {}, "device-absent", "runtime:\n  amd:\n    gpu_id: 97\n");
+  answer = made_with([](HmApp&) {}, "device-absent", absent);
   Expect(
       answer.printed.find(record) == std::string::npos && !answer.made,
       "a detection benchmark's launch asks its device, and one that is not there has no record and no source: " +
