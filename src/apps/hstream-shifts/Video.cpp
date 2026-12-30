@@ -1,7 +1,6 @@
 // hstream-shifts video: one MP4 a player, the clips of his shifts in a list of the game, copied out of an
 // archive of the game into GAME/shifts/ without decoding.
 #include <algorithm>
-#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <iostream>
@@ -20,12 +19,11 @@
 #include "hstream/src/libs/shifts/ShiftTime.h"
 #include "hstream/src/libs/shifts/ShiftVideos.h"
 #include "src/apps/hstream-shifts/Commands.h"
+#include "src/apps/hstream-shifts/Progress.h"
 
 namespace hm::shifts_tool {
 namespace {
 namespace fs = std::filesystem;
-// One progress line a second, the tool's rule for every long command.
-constexpr auto kProgressInterval = std::chrono::seconds(1);
 // How often a player's plan is made again because the game's documents changed under it.
 constexpr int kMaximumPlans = 4;
 
@@ -85,6 +83,27 @@ std::string Size(const shifts::PlayerVideoPlan& plan) {
       Count(plan.sidecar.ranges.size(), "range", "ranges") + ", " + std::to_string(plan.splice.bytes) +
       " bytes; its ranges begin " + Seconds(early / static_cast<int64_t>(plan.asked.size())) +
       " s early on average and " + Seconds(most) + " s at most";
+}
+
+// One player's export, with the lines of a cut while it lasts: one a second whatever the export waits in,
+// from the copy's first write until the export returns. `stage=video` while the video is copied, then
+// `stage=publish`, or `stage=discard` where what was staged is given up; each line names the player. The
+// second thread has said its last line when this returns.
+absl::StatusOr<shifts::ExportedVideo> Export(
+    const shifts::VideoSource& source,
+    const shifts::PlayerVideoPlan& plan,
+    shifts::VideoExport how) {
+  std::optional<Progress> progress;
+  how.stage = [&](shifts::VideoStage stage) {
+    if (stage == shifts::VideoStage::kCopy)
+      progress.emplace(plan.splice.bytes, "video", " player=" + Name(plan.player));
+    else if (stage == shifts::VideoStage::kPublish)
+      progress->Publish();
+    else
+      progress->Discard();
+  };
+  how.progress = [&](uint64_t done, uint64_t) { progress->Copied(done); };
+  return shifts::ExportPlayerVideo(source, plan, how);
 }
 } // namespace
 
@@ -309,18 +328,8 @@ int Video(const std::vector<std::string>& words) {
         break;
       }
       std::cout << lines << std::flush;
-      auto reported = std::chrono::steady_clock::now();
-      how.progress = [&](uint64_t done, uint64_t total) {
-        const auto now = std::chrono::steady_clock::now();
-        if (done < total && now - reported < kProgressInterval)
-          return;
-        reported = now;
-        std::cout << "HSTREAM_SHIFTS stage=video player=" + Name(player) + " done=" + std::to_string(done) +
-                " total=" + std::to_string(total) + "\n"
-                  << std::flush;
-      };
       how.created_utc = NowUtc();
-      const auto exported = shifts::ExportPlayerVideo(*source, *plan, how);
+      const auto exported = Export(*source, *plan, how);
       if (!exported.ok())
         return finish(Fail(exported.status()));
       if (exported->outcome == shifts::VideoOutcome::kStale) {
