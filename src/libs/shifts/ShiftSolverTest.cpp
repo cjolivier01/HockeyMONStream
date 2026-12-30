@@ -897,6 +897,22 @@ void TheTwoGroups() {
             SuggestedSideText(sides.sides[1]) == "21,22,23,24",
         "A sighting of both colours is on no side: " + SuggestedSideText(sides.sides[0]) + " | " +
             SuggestedSideText(sides.sides[1]));
+    // The share that puts a sighting on a side is reached where it is met exactly. Asked for a half, the
+    // body's sightings, half on the second side, are the second side's.
+    SolverSuggestSettings share = baseline.suggest;
+    share.side_share = 0.5;
+    const SolverSuggestion half = Take(SuggestRoster(divided, baseline.front, share), "a share of a half");
+    Expect(
+        SuggestedSideText(half.sides[0]) == "11,12" && SuggestedSideText(half.sides[1]) == "21,22,23,24,44",
+        "A sighting with exactly the share of the second side's looks is the second side's: " +
+            SuggestedSideText(half.sides[0]) + " | " + SuggestedSideText(half.sides[1]));
+    // Asked for every look, a sighting none of whose looks is the second side's is the first side's.
+    share.side_share = 1.0;
+    const SolverSuggestion every = Take(SuggestRoster(divided, baseline.front, share), "a share of all");
+    Expect(
+        SuggestedSideText(every.sides[0]) == "11,12" && SuggestedSideText(every.sides[1]) == "21,22,23,24",
+        "A sighting with none of the second side's looks is the first side's where every look is asked for: " +
+            SuggestedSideText(every.sides[0]) + " | " + SuggestedSideText(every.sides[1]));
   }
   // A number that a side shows on the tracker ids of a number it shows more often is that number misread:
   // the body that wears 15 is read as 5 in its first four minutes and as 15 in the six after them, so 5
@@ -923,16 +939,55 @@ void TheTwoGroups() {
             SuggestedSideText(sides.sides[1]) == "21,22,23,31",
         "A number on the ids of a number the side shows more often is not suggested: " +
             SuggestedSideText(sides.sides[0]) + " | " + SuggestedSideText(sides.sides[1]));
-    // Where sharing an id rules nothing out, 5 is a number like another.
+    // Where sharing an id rules nothing out, 5 is a number like another; where it rules out a number all of
+    // whose sightings share one, 5 is that number, at exactly the share.
     few.max_shared = 1.01;
     sides = Take(SuggestRoster(misread, baseline.front, few), "no rule against a shared id");
     Expect(SuggestedSideText(sides.sides[0]) == "5,9,11,12,15", "Without the rule 5 is suggested too");
+    few.max_shared = 1.0;
+    sides = Take(SuggestRoster(misread, baseline.front, few), "every sighting on a shared id");
+    Expect(
+        SuggestedSideText(sides.sides[0]) == "9,11,12,15",
+        "A number all of whose sightings share an id is not suggested where all is the share asked for: " +
+            SuggestedSideText(sides.sides[0]));
     // With the baseline's thresholds a one-digit number needs ten sightings in six minutes.
     sides = Take(SuggestRoster(misread, baseline.front, baseline.suggest), "the baseline's thresholds");
     Expect(
         SuggestedSideText(sides.sides[0]) == "11,12,15" && SuggestedSideText(sides.sides[1]) == "21,22,23,31",
         "Nine sightings are enough for 31 and one short for 9: " + SuggestedSideText(sides.sides[0]) + " | " +
             SuggestedSideText(sides.sides[1]));
+  }
+  // Two numbers on one id that the side shows equally often: neither is the other misread, and both are
+  // suggested. The body is read as 5 in its first five minutes and as 15 in its last five.
+  {
+    const std::vector<Body> some = {
+        {11, 0.0F, 0.50F},
+        {12, 0.0F, 0.50F},
+        {15, 0.0F, 0.50F, 0.0F, 0.5F, false, 5, 5},
+        {21, 1.0F, 0.52F},
+        {22, 1.0F, 0.52F},
+        {23, 1.0F, 0.52F}};
+    const SolverEvidence level = Take(MakeSolverEvidence(BodiesEvidence(some)), "two numbers as often on an id");
+    SolverSuggestSettings few = baseline.suggest;
+    few.weak_min_sightings = 4;
+    few.weak_min_minutes = 4;
+    const SolverSuggestion sides = Take(SuggestRoster(level, baseline.front, few), "as often on one id");
+    Expect(
+        sides.found && SuggestedSideText(sides.sides[0]) == "5,11,12,15" &&
+            SuggestedSideText(sides.sides[1]) == "21,22,23",
+        "Two numbers a side shows equally often on one id are both suggested: " + SuggestedSideText(sides.sides[0]) +
+            " | " + SuggestedSideText(sides.sides[1]));
+  }
+  // Numbers that are known and that neither side holds say nothing of which side is the known team's: the
+  // two sides stay in their order.
+  {
+    const std::vector<int> known = {98, 99};
+    const SolverSuggestion sides =
+        Take(SuggestRoster(view, baseline.front, settings, &known), "known numbers nobody wears");
+    Expect(
+        SuggestedSideText(sides.sides[0]) == "5,7,11,12" && SuggestedSideText(sides.sides[1]) == "6,8,21,22,23,24",
+        "The sides keep their order where neither holds more of the known numbers: " +
+            SuggestedSideText(sides.sides[0]) + " | " + SuggestedSideText(sides.sides[1]));
   }
   // The first colour number is the same for everybody: the direction is found all the same, from the
   // numbers that vary.
@@ -968,6 +1023,24 @@ void TheTwoGroups() {
     Expect(
         !Take(SuggestRoster(lacking, baseline.front, settings), "its looks do not count").found,
         "And its looks are none of the looks the two groups are found from");
+    // Whichever number it lacks: the first of them, or the last.
+    settings.min_looks = 40;
+    for (const size_t lacked : {size_t{0}, kEvidenceColourValues - 1}) {
+      Evidence other = BodiesEvidence(some);
+      for (EvidenceLook& look : other.looks)
+        if (look.ordinal == static_cast<int64_t>(some.size() - 1)) {
+          look.colour[40] = 0.5F;
+          look.colour[lacked] = std::numeric_limits<float>::quiet_NaN();
+        }
+      const SolverEvidence without = Take(MakeSolverEvidence(other), "a body without one colour number");
+      const SolverSuggestion of_other =
+          Take(SuggestRoster(without, baseline.front, settings), "a colour that lacks one number");
+      Expect(
+          of_other.found && SuggestedSideText(of_other.sides[0]) == "5,7,11,12" &&
+              SuggestedSideText(of_other.sides[1]) == "6,8,21,22,23,24",
+          "A body whose colour lacks number " + std::to_string(lacked) +
+              " is on no side: " + SuggestedSideText(of_other.sides[0]) + " | " + SuggestedSideText(of_other.sides[1]));
+    }
   }
 }
 
@@ -1370,6 +1443,17 @@ void TheList() {
       "What a solve counts: the shifts, the candidates, the guesses, the seconds");
   Expect(looks == 50 && inferred == 0, "Every shift of this game has a read, and so a look");
   Expect(first_second == 10, "Ten shifts begin in the grid's first second, and so with the run");
+  // The same run where it begins at the game's first millisecond: those ten shifts begin at 0.
+  {
+    Evidence at_zero = evidence;
+    at_zero.meta["origin.ns"] = "0";
+    const ShiftList from_zero = Take(SolveToList(at_zero, roster, baseline, model, Request()), "a run from 0").list;
+    int64_t at_the_start = 0;
+    for (const Player& player : from_zero.players)
+      for (const Shift& shift : player.shifts)
+        at_the_start += shift.start_ms == 0;
+    Expect(at_the_start == 10, "A shift that begins with a run that begins at 0 of the game begins at 0");
+  }
   // The surest look: of the looks in the shift that read him, none is surer, and the first of the surest.
   {
     const Player& player = list.players[0];
@@ -1594,6 +1678,36 @@ void TheListsOfOtherGames() {
         "no_play: the list says which decoders had a say");
     Expect(ValidateShiftList(result.list).ok(), "no_play: a list all the same");
   }
+  // An evidence without an instant: no decoder has a say, and the list says so and holds the roster's players
+  // without a shift. Two game times hold no less of it than it has, so they are not refused.
+  {
+    Evidence evidence = Scanned("same_twice");
+    evidence.instants.clear();
+    evidence.looks.clear();
+    evidence.reads.clear();
+    evidence.tracks10.clear();
+    evidence.play.clear();
+    evidence.periods.clear();
+    const SolveResult result = Take(
+        SolveToList(evidence, RosterOf(kHome, kAway), baseline, model, Request()), "an evidence without an instant");
+    Expect(
+        result.shifts == 0 && result.candidates == 0 && result.list.players.size() == 20,
+        "No instant: the roster's players, and no shift");
+    Expect(
+        Warns(
+            result.list,
+            "of the solver's three decoders none had a say: the evidence holds no play, no tracked box or no look"),
+        "No instant: the list says that no decoder had a say");
+    Expect(ValidateShiftList(result.list).ok(), "No instant: a list all the same");
+    SolveRequest between = Request();
+    between.from_ms = 300000;
+    between.to_ms = 400000;
+    const auto cut = SolveToList(evidence, RosterOf(kHome, kAway), baseline, model, between);
+    Expect(
+        cut.ok() && cut->shifts == 0 &&
+            Warns(cut->list, "solved between two game times a person gave: what the evidence holds outside them"),
+        "No instant, between two game times: the same list, and not a refusal: " + cut.status().ToString());
+  }
   // What a scan noted of its run.
   {
     Evidence evidence = Scanned("same_twice");
@@ -1611,13 +1725,16 @@ void TheListsOfOtherGames() {
         Take(SolveToList(evidence, RosterOf(kHome, kAway), baseline, model, Request()), "same_twice with notes");
     const ShiftList& list = result.list;
     Expect(
-        Warns(list, "the run drew into its own picture and was scanned on a person's word"),
-        "The list says a drawn picture was allowed");
-    Expect(
-        Warns(list, "the run's frame rate is one the play model was not fitted on"),
-        "And a frame rate the play model does not know");
-    Expect(Warns(list, "the run's detector was a BF16 engine"), "And a detector that boxes bodies twice");
-    Expect(list.warnings.size() == 3, "Three warnings");
+        list.warnings ==
+            std::vector<std::string>(
+                {"the run drew into its own picture and was scanned on a person's word: a number that was drawn may "
+                 "have been read",
+                 "the run's frame rate is one the play model was not fitted on: the play and the periods are less "
+                 "sure",
+                 "the run's detector was a BF16 engine, which boxes some bodies twice: the solver was measured to "
+                 "score lower on such a run"}),
+        "The list says a drawn picture was allowed, a frame rate the play model does not know and a detector that "
+        "boxes bodies twice, and nothing else");
     Expect(
         list.source.generator && !list.source.generator->scanner, "A scanner's version of another form has no number");
     Expect(list.clock.frame_rate == std::pair<int64_t, int64_t>(30000, 1001), "29.97 frames a second");
@@ -1763,19 +1880,24 @@ void ASideNobodyTyped() {
     evidence.meta["database.name"] = "game-a_telemetry-3.db";
     evidence.meta["run.samples"] = "600";
     evidence.meta["origin.ns"] = "0";
-    // The chests' colours: forty looks of the dark sweaters and twenty of the light one.
+    // The chests' colours: forty looks of the dark sweaters and twenty of the light one. The evidence's first
+    // look, a dark one, has a chest of its own, which moves the dark side's mean by one in each of the three.
     for (EvidenceLook& look : evidence.looks) {
       const bool dark = look.track_id < 102;
       look.colour[4] = dark ? 200.0F : 20.0F;
       look.colour[5] = dark ? 100.0F : 30.0F;
       look.colour[6] = dark ? 50.0F : 40.0F;
     }
+    evidence.looks[0].colour[4] = 240.0F;
+    evidence.looks[0].colour[5] = 140.0F;
+    evidence.looks[0].colour[6] = 90.0F;
     const SolveResult one =
         Take(SolveToList(evidence, RosterOf("11,12", ""), baseline, model, Request()), "one number");
     Expect(
-        one.list.home && one.list.home->sweater_rgb == std::array<int64_t, 3>({200, 100, 50}) && one.list.away &&
+        one.list.home && one.list.home->sweater_rgb == std::array<int64_t, 3>({201, 101, 51}) && one.list.away &&
             one.list.away->sweater_rgb == std::array<int64_t, 3>({20, 30, 40}),
-        "A side's colour is the mean of its own looks' chests, of forty looks and of twenty");
+        "A side's colour is the mean of its own looks' chests, of forty looks and of twenty, the first look among "
+        "them");
     Expect(one.suggested_side == "away" && SuggestedSideText(one.suggested) == "21", "One number is suggested");
     Expect(
         one.list.warnings.size() >= 1 &&
@@ -2033,18 +2155,19 @@ void BetweenTwoGameTimes() {
   // five minutes of the game on.
   request.from_ms = 2 * 3600 * 1000;
   request.to_ms = 3 * 3600 * 1000;
-  const std::string nothing = "The evidence holds nothing between the two game times: its run lies from ";
+  const std::string nothing =
+      "The evidence holds nothing between the two game times: its run lies from 00:05:00.000 to 00:10:44.500 of the "
+      "game";
   const absl::Status after = SolveToList(evidence, roster, baseline, model, request).status();
   Expect(
-      absl::IsInvalidArgument(after) && after.message().substr(0, nothing.size()) == nothing &&
-          after.message().substr(nothing.size(), 12) == "00:05:00.000" &&
-          after.message().substr(after.message().size() - 12) == " of the game",
+      Refuses(after, absl::StatusCode::kInvalidArgument, nothing),
       "Two game times after the run: " + std::string(after.message()));
   request.from_ms = 0;
   request.to_ms = 299000;
+  const absl::Status before = SolveToList(evidence, roster, baseline, model, request).status();
   Expect(
-      absl::IsInvalidArgument(SolveToList(evidence, roster, baseline, model, request).status()),
-      "Two game times before the run");
+      Refuses(before, absl::StatusCode::kInvalidArgument, nothing),
+      "Two game times before the run: " + std::string(before.message()));
   // A period that lies outside the two game times is not in the list, and one they cut is cut. Two periods
   // here: the first two stretches of play, and the rest.
   {
@@ -2071,6 +2194,22 @@ void BetweenTwoGameTimes() {
       Expect(
           late.play && late.play->size() == halves.play.size() - 2 && (*late.play)[0].start_ms == *second.from_ms,
           "And the play from that game time on, its first stretch cut");
+      // One game time alone is two game times to the list: it says so either way.
+      const std::string said =
+          "solved between two game times a person gave: what the evidence holds outside them was left out";
+      Expect(
+          early.warnings == std::vector<std::string>({said}) && late.warnings == std::vector<std::string>({said}),
+          "A list solved up to a game time says so, and one solved from a game time on");
+      // Up to the very game time at which the second period begins: nothing of that period and of its play
+      // is left, and the list holds neither.
+      SolveRequest touching = Request();
+      touching.to_ms = game_ms(halves.play[2].start_ns);
+      const ShiftList until =
+          Take(SolveToList(halves, roster, baseline, model, touching), "up to a period's start").list;
+      Expect(
+          until.periods.size() == 1 && until.periods[0].number == 1 && until.play && until.play->size() == 2 &&
+              ValidateShiftList(until).ok(),
+          "Up to the game time a period begins at: nothing of that period, and nothing of its play");
     }
   }
   // One instant between them is a run to solve, however short.
@@ -2114,8 +2253,9 @@ int64_t Kept(double value, int64_t low, int64_t high) {
 // Every shift of the list shows the look it has to, or none: of the looks whose instants lie in the shift's
 // seconds and that read the skater's number in his side's colour, by any reader in use, the one a reader is
 // surest of, the first of those that are as sure; a look of an instant without a Program camera or without
-// a sample is none. Says how many looks it held.
-int64_t ExpectLooks(const std::string& what, const Whole& whole) {
+// a sample is none. Says how many looks it held, and counts in `uneven` the shifts whose votes have more than
+// three decimals before the list rounds them.
+int64_t ExpectLooks(const std::string& what, const Whole& whole, int64_t* uneven = nullptr) {
   const SolverFront& front = whole.solution.paths.front;
   const SolverVote& vote = whole.solution.vote;
   const ShiftList& list = whole.result.list;
@@ -2133,6 +2273,13 @@ int64_t ExpectLooks(const std::string& what, const Whole& whole) {
     for (size_t k = 0; k < player->shifts.size(); ++k) {
       const SolverVotedShift& voted = vote.shifts[i][k];
       const Shift& shift = player->shifts[k];
+      Expect(
+          shift.votes == RoundDecimals(voted.votes, 3) && shift.confidence == RoundDecimals(voted.confidence, 3) &&
+              shift.posterior == RoundDecimals(voted.posterior, 3),
+          who + ": the votes, the confidence and the posterior of shift " + std::to_string(k + 1) +
+              " to three decimals");
+      if (uneven && RoundDecimals(voted.votes, 4) != RoundDecimals(voted.votes, 3))
+        ++*uneven;
       bool any = false;
       double surest = 0;
       size_t at = 0;
@@ -2232,7 +2379,7 @@ void TheLooksAndTheColours() {
   both.front.min_confidence.pinned = 0.8;
   both.front.min_confidence.stock = 0.65;
   // Every shift of whole games: one reader, a number both sides wear, two readers.
-  int64_t held = 0;
+  int64_t held = 0, uneven = 0;
   for (const auto& [name, settings] : std::vector<std::pair<const char*, const SolverSettings*>>{
            {"two_lines", &baseline},
            {"number_on_both_teams", &baseline},
@@ -2249,10 +2396,25 @@ void TheLooksAndTheColours() {
       return joined;
     };
     const auto whole = WholeOf(Scanned(run.game), RosterOf(text(teams.a.skaters), text(teams.b.skaters)), *settings);
-    held += ExpectLooks(name, *whole);
+    held += ExpectLooks(name, *whole, &uneven);
     ExpectSweaters(name, *whole);
   }
   Expect(held > 150, "The looks of more than a hundred and fifty shifts were held");
+  Expect(uneven > 0, "Shifts whose votes have more than three decimals were among them: " + std::to_string(uneven));
+
+  // A Program camera that is not the whole canvas, and that pans and zooms from one instant to the next: a
+  // look's box in the picture is where that instant's camera puts it.
+  {
+    Evidence evidence = Scanned("two_lines");
+    for (EvidenceInstant& instant : evidence.instants) {
+      instant.camera_left = 200 + static_cast<double>(instant.k % 7) * 35;
+      instant.camera_top = 60 + static_cast<double>(instant.k % 3) * 20;
+      instant.camera_width = 3000 + static_cast<double>(instant.k % 5) * 100;
+      instant.camera_height = 750 + static_cast<double>(instant.k % 5) * 25;
+    }
+    const auto whole = WholeOf(std::move(evidence), roster, baseline);
+    Expect(ExpectLooks("a camera that pans", *whole) == 50, "The looks under a camera that pans were held");
+  }
 
   // An instant the picture cannot show a look of, each way it can be one: the surest look of a shift lies at
   // it, and the shift then shows another.
@@ -2283,6 +2445,30 @@ void TheLooksAndTheColours() {
         player != nullptr && !player->shifts.empty() &&
             (!player->shifts[0].best_look || player->shifts[0].best_look->sample_id != sample),
         std::string(what) + ": the shift's look is not at that instant");
+  }
+  // And an instant the picture does show, at the edge of each of those rules: the run's first sample, and a
+  // camera one pixel wide and one pixel high. The shift's look stays at it.
+  const std::vector<std::pair<const char*, std::function<void(Evidence&)>>> kept = {
+      // The run's first sample is this instant's alone: the evidence's first instant takes this one's.
+      {"the run's first sample",
+       [k, sample](Evidence& evidence) {
+         if (k != 0)
+           evidence.instants[0].sample_id = sample;
+         evidence.instants[k].sample_id = 1;
+       }},
+      {"a camera one pixel wide", [k](Evidence& evidence) { evidence.instants[k].camera_width = 1; }},
+      {"a camera one pixel high", [k](Evidence& evidence) { evidence.instants[k].camera_height = 1; }}};
+  for (const auto& [what, keep] : kept) {
+    Evidence evidence = Scanned("same_twice");
+    keep(evidence);
+    const int64_t at = evidence.instants[k].sample_id;
+    const auto whole = WholeOf(std::move(evidence), roster, baseline);
+    ExpectLooks(what, *whole);
+    const Player* player = PlayerOf(whole->result.list, "home", "11");
+    Expect(
+        player != nullptr && !player->shifts.empty() && player->shifts[0].best_look &&
+            player->shifts[0].best_look->sample_id == at,
+        std::string(what) + ": the shift's look is at that instant still");
   }
 
   // A box beyond what a list keeps: the surest look of the game lies a long way off the canvas and is
@@ -2341,6 +2527,92 @@ void TheLooksAndTheColours() {
     Expect(
         whole->result.list.home && whole->result.list.home->never_read == std::vector<std::string>({"7"}),
         "A text with a zero before it is not his number");
+  }
+
+  // A side's own spelling: away's 07 is 07 in the list, whatever home writes or does not.
+  {
+    const SolveResult result = Take(
+        SolveToList(
+            Scanned("one_digit_number"),
+            RosterOf("31,32,33,34,35,36,37,38,39,10", "11,12,13,07,15,16,17,18,19,21"),
+            baseline,
+            model,
+            Request()),
+        "away's 07");
+    const Player* seven = PlayerOf(result.list, "away", "07");
+    Expect(
+        seven != nullptr && !seven->shifts.empty() && PlayerOf(result.list, "away", "7") == nullptr &&
+            PlayerOf(result.list, "home", "07") == nullptr && PlayerOf(result.list, "home", "7") == nullptr,
+        "A number is spelled as its own side's roster spells it");
+  }
+
+  // A number nobody wears, read once and very surely on a home body while home's 11 is on: it is nobody's
+  // look, and 11's shift shows a look of 11.
+  {
+    const SolverVotedShift& on = plain->solution.vote.shifts[0][0];
+    Evidence evidence = Scanned("same_twice");
+    const std::string home = std::string(",") + kHome + ",";
+    size_t changed = 0;
+    for (size_t look = 0; look < evidence.looks.size() && changed == 0; ++look) {
+      const double second = std::floor(plain->view->look_t[look]);
+      if (second < static_cast<double>(on.start) || second >= static_cast<double>(on.end))
+        continue;
+      for (EvidenceRead& read : evidence.reads)
+        if (read.k == evidence.looks[look].k && read.ordinal == evidence.looks[look].ordinal && read.text != "11" &&
+            !read.text.empty() && home.find("," + read.text + ",") != std::string::npos) {
+          read.text = "99";
+          read.confidence = 0.9999;
+          ++changed;
+        }
+    }
+    Expect(changed > 0, "A read of another home number during the shift");
+    const auto whole = WholeOf(std::move(evidence), roster, baseline);
+    ExpectLooks("a number nobody wears", *whole);
+    const Player* player = PlayerOf(whole->result.list, "home", "11");
+    Expect(
+        player != nullptr && !player->shifts.empty() && player->shifts[0].best_look &&
+            player->shifts[0].best_look->text == "11" && player->shifts[0].best_look->confidence < 0.9999,
+        "A sure read of a number nobody wears is not the look of a shift");
+  }
+
+  // A look whose colour lacks a number is on neither side, however surely it reads a number: it is no look of
+  // a shift, and its chest, whatever its colour, is in neither side's colour.
+  for (const auto& [side, number] : std::vector<std::pair<const char*, const char*>>{{"home", "11"}, {"away", "31"}}) {
+    const std::string who = std::string(side) + ":" + number;
+    const Player* before = PlayerOf(plain->result.list, side, number);
+    Expect(
+        before != nullptr && !before->shifts.empty() && before->shifts[0].best_look.has_value(), who + " has a look");
+    if (before == nullptr || before->shifts.empty() || !before->shifts[0].best_look)
+      continue;
+    const int64_t shown = before->shifts[0].best_look->sample_id;
+    Evidence evidence = Scanned("same_twice");
+    size_t changed = 0;
+    for (EvidenceLook& look : evidence.looks) {
+      if (evidence.instants[static_cast<size_t>(look.k)].sample_id != shown)
+        continue;
+      bool his = false;
+      for (EvidenceRead& read : evidence.reads)
+        if (read.k == look.k && read.ordinal == look.ordinal && read.text == number) {
+          read.confidence = 0.9999;
+          his = true;
+        }
+      if (!his)
+        continue;
+      look.colour[40] = std::numeric_limits<float>::quiet_NaN();
+      look.colour[4] = 1e6F;
+      look.colour[5] = 1e6F;
+      look.colour[6] = 1e6F;
+      ++changed;
+    }
+    Expect(changed == 1, who + ": the look that was shown");
+    const auto whole = WholeOf(std::move(evidence), roster, baseline);
+    ExpectLooks(who + " without a whole colour", *whole);
+    ExpectSweaters(who + " without a whole colour", *whole);
+    const Player* player = PlayerOf(whole->result.list, side, number);
+    Expect(
+        player != nullptr && !player->shifts.empty() &&
+            (!player->shifts[0].best_look || player->shifts[0].best_look->sample_id != shown),
+        who + ": a look whose colour lacks a number is not the look of his shift");
   }
 
   // A side's colour stays within 0 and 255 whatever the colour numbers are.
@@ -2531,8 +2803,16 @@ void TheEvidenceBetweenTwoGameTimes() {
   const Roster roster = RosterOf(kHome, kAway);
   const int64_t none = -1;
   int64_t shifts = 0;
+  // The last two end at the very game time of an instant, the first of its second's two and the second of
+  // them: the instant is inside.
   for (const auto& [from, to] : std::vector<std::pair<int64_t, int64_t>>{
-           {400000, 480500}, {none, 430250}, {445000, none}, {300000, 345678}, {362750, 362750 + 1000}}) {
+           {400000, 480500},
+           {none, 430250},
+           {445000, none},
+           {300000, 345678},
+           {362750, 362750 + 1000},
+           {none, 430000},
+           {none, 430500}}) {
     const std::string what = "between " + std::to_string(from) + " and " + std::to_string(to);
     SolveRequest request = Request();
     if (from != none)
@@ -2629,64 +2909,126 @@ void TheEvidenceBetweenTwoGameTimes() {
         cut_here.source.evidence && cut_here.source.evidence->looks == static_cast<int64_t>(evidence.looks.size()),
         what + ": the looks of the whole evidence");
   }
-  Expect(shifts > 40, "Shifts of five solves between two game times were held");
+  Expect(shifts > 60, "Shifts of seven solves between two game times were held");
+
+  // A shift's first second is the shift's, and the evidence's first look is a look like another. The evidence
+  // cut by hand at a hundred seconds of the run begins in the play, so the shifts under way begin with it.
+  // Its first look is of the body that wears home's 16, which no reader reads at that instant: here one
+  // does, more surely than anywhere, and that look is the look of 16's shift.
+  {
+    Evidence begun =
+        CutByHand(evidence, (400000 - 300000 + 250) * int64_t{1000000}, std::numeric_limits<int64_t>::max());
+    const EvidenceLook first_look = begun.looks.front();
+    EvidenceRead sure;
+    sure.k = first_look.k;
+    sure.ordinal = first_look.ordinal;
+    sure.reader = "stock";
+    sure.band = "band";
+    sure.inside = 1;
+    sure.text = "16";
+    sure.confidence = 0.9999;
+    begun.reads.insert(begun.reads.begin(), sure);
+    const auto whole = WholeOf(std::move(begun), roster, baseline);
+    const int64_t held = ExpectLooks("an evidence that begins in the play", *whole);
+    // The shifts whose look lies in their first second.
+    int64_t in_the_first_second = 0;
+    for (size_t i = 0; i < whole->solution.paths.skaters.size(); ++i) {
+      const SolverSkater& skater = whole->solution.paths.skaters[i];
+      const Player* player =
+          PlayerOf(whole->result.list, skater.team == SolverTeam::kA ? "home" : "away", std::to_string(skater.number));
+      for (size_t k = 0; player != nullptr && k < player->shifts.size(); ++k) {
+        if (!player->shifts[k].best_look)
+          continue;
+        for (const EvidenceInstant& instant : whole->evidence.instants)
+          if (instant.sample_id == player->shifts[k].best_look->sample_id)
+            in_the_first_second += instant.pts_ns / 1000000000 == whole->solution.vote.shifts[i][k].start;
+      }
+    }
+    const Player* sixteen = PlayerOf(whole->result.list, "home", "16");
+    Expect(
+        first_look.k == 0 && sixteen != nullptr && !sixteen->shifts.empty() && sixteen->shifts[0].best_look &&
+            sixteen->shifts[0].best_look->sample_id == whole->evidence.instants.front().sample_id &&
+            sixteen->shifts[0].best_look->confidence == 0.9999 &&
+            sixteen->shifts[0].best_look->box[0] == std::llround(first_look.left) &&
+            sixteen->shifts[0].best_look->box[1] == std::llround(first_look.top),
+        "The evidence's first look, at its first instant, is the look of the shift it is the surest read of");
+    Expect(
+        held > 10 && in_the_first_second >= 2,
+        "Shifts whose surest look lies in their first second: " + std::to_string(in_the_first_second));
+  }
 }
 
 void ATurnedPicture() {
   // Every instant's picture turned by ten degrees about the camera's centre: a look's box in the picture has
-  // its centre where recording/ProgramView.h puts it, and stands upright.
-  Evidence evidence = Scanned("same_twice");
-  for (EvidenceInstant& instant : evidence.instants)
-    instant.angle_deg = 10;
-  const SolveResult result =
-      Take(SolveToList(evidence, RosterOf(kHome, kAway), baseline, model, Request()), "a turned picture");
-  // The same angle as the edges of a canvas of 8000 make it: twenty degrees at the left edge, the camera's
-  // centre half way to the middle.
-  hm::recording::ProgramView view;
-  view.canvas_width = 8000;
-  view.canvas_height = 1000;
-  view.left = 0;
-  view.top = 0;
-  view.width = 4000;
-  view.height = 1000;
-  view.edge_left = 20;
-  view.edge_right = 0;
-  size_t looks = 0, moved = 0;
-  for (const Player& player : result.list.players)
-    for (const Shift& shift : player.shifts) {
-      if (!shift.best_look)
-        continue;
-      const Look& look = *shift.best_look;
-      // The box on the canvas is whole pixels of what the evidence holds to a quarter pixel.
-      const EvidenceLook* seen = nullptr;
-      for (const EvidenceLook& candidate : evidence.looks)
-        if (evidence.instants[static_cast<size_t>(candidate.k)].sample_id == look.sample_id &&
-            std::llround(candidate.left) == look.box[0] && std::llround(candidate.top) == look.box[1])
-          seen = &candidate;
-      Expect(seen != nullptr, "A turned picture: the look's box is a look's of its instant");
-      if (!seen)
-        continue;
-      const auto centre = hm::recording::ProgramFraction(
-          view, hm::recording::ProgramRoute::kProgram, seen->left + seen->width / 2, seen->top + seen->height / 2);
-      Expect(
-          look.archive_box[0] == std::llround(centre.x * 2000 - 15) &&
-              look.archive_box[1] == std::llround(centre.y * 500 - 37.5) && look.archive_box[2] == 30 &&
-              look.archive_box[3] == 75,
-          "A turned picture: the box's centre is turned as the picture is, and the box stands upright");
-      moved +=
-          look.archive_box[0] != std::llround(seen->left / 2) || look.archive_box[1] != std::llround(seen->top / 2);
-      ++looks;
+  // its centre where recording/ProgramView.h puts it, and stands upright. Once with a camera of half the
+  // canvas from its left edge, once with a smaller camera that begins inside the canvas; both have their
+  // centre half way to the canvas's middle.
+  struct Camera {
+    double left, top, width, height;
+  };
+  for (const Camera& camera : {Camera{0, 0, 4000, 1000}, Camera{500, 100, 3000, 750}}) {
+    const std::string what = "A picture turned, the camera from " + std::to_string(static_cast<int>(camera.left));
+    Evidence evidence = Scanned("same_twice");
+    for (EvidenceInstant& instant : evidence.instants) {
+      instant.angle_deg = 10;
+      instant.camera_left = camera.left;
+      instant.camera_top = camera.top;
+      instant.camera_width = camera.width;
+      instant.camera_height = camera.height;
     }
-  Expect(
-      looks == 30 && moved >= 29,
-      "Every look of the turned picture lies elsewhere than in the picture that is not turned");
+    const SolveResult result =
+        Take(SolveToList(evidence, RosterOf(kHome, kAway), baseline, model, Request()), "a turned picture");
+    // The same angle as the edges of a canvas of 8000 make it: twenty degrees at the left edge, the camera's
+    // centre half way to the middle.
+    hm::recording::ProgramView view;
+    view.canvas_width = 8000;
+    view.canvas_height = 1000;
+    view.left = camera.left;
+    view.top = camera.top;
+    view.width = camera.width;
+    view.height = camera.height;
+    view.edge_left = 20;
+    view.edge_right = 0;
+    // A look of 60 by 150 on the canvas, in a picture of 2000 by 500.
+    const double scale_x = 2000 / camera.width, scale_y = 500 / camera.height;
+    size_t looks = 0, moved = 0;
+    for (const Player& player : result.list.players)
+      for (const Shift& shift : player.shifts) {
+        if (!shift.best_look)
+          continue;
+        const Look& look = *shift.best_look;
+        // The box on the canvas is whole pixels of what the evidence holds to a quarter pixel.
+        const EvidenceLook* seen = nullptr;
+        for (const EvidenceLook& candidate : evidence.looks)
+          if (evidence.instants[static_cast<size_t>(candidate.k)].sample_id == look.sample_id &&
+              std::llround(candidate.left) == look.box[0] && std::llround(candidate.top) == look.box[1])
+            seen = &candidate;
+        Expect(seen != nullptr, what + ": the look's box is a look's of its instant");
+        if (!seen)
+          continue;
+        const auto centre = hm::recording::ProgramFraction(
+            view, hm::recording::ProgramRoute::kProgram, seen->left + seen->width / 2, seen->top + seen->height / 2);
+        Expect(
+            look.archive_box[0] == std::llround(centre.x * 2000 - 30 * scale_x) &&
+                look.archive_box[1] == std::llround(centre.y * 500 - 75 * scale_y) &&
+                look.archive_box[2] == std::llround(60 * scale_x) && look.archive_box[3] == std::llround(150 * scale_y),
+            what + ": the box's centre is turned as the picture is, and the box stands upright");
+        moved += look.archive_box[0] != std::llround((seen->left - camera.left) * scale_x) ||
+            look.archive_box[1] != std::llround((seen->top - camera.top) * scale_y);
+        ++looks;
+      }
+    Expect(
+        looks == 30 && moved >= 29,
+        what + ": every look of the turned picture lies elsewhere than in the picture that is not turned");
+  }
 }
 
 void AFilesHash() {
   const char* scratch = std::getenv("TEST_TMPDIR");
   const std::string file = std::string(scratch ? scratch : "/tmp") + "/shift_solver_test.bytes";
   std::string bytes;
-  for (size_t i = 0; i < (size_t{3} << 20) + 5; ++i)
+  // Three pieces of a megabyte and one byte more, which is a piece of its own.
+  for (size_t i = 0; i < (size_t{3} << 20) + 1; ++i)
     bytes.push_back(static_cast<char>(i * 31 + i / 977));
   {
     FILE* out = std::fopen(file.c_str(), "wb");
@@ -2706,10 +3048,18 @@ void AFilesHash() {
       Take(FileSha256(file), "an empty file's hash") ==
           "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
       "The hash of a file without a byte");
-  std::remove(file.c_str());
-  Expect(absl::IsNotFound(FileSha256(file).status()), "A file that is not there");
+  // What cannot be hashed, each by its own words: a name below a file, a file that is not there, a directory.
   Expect(
-      absl::IsUnknown(FileSha256(std::string(scratch ? scratch : "/tmp")).status()),
+      Refuses(FileSha256(file + "/below").status(), absl::StatusCode::kUnknown, file + "/below: Not a directory"),
+      "A name below a file cannot be opened, which is another failure than a file that is not there");
+  std::remove(file.c_str());
+  Expect(
+      Refuses(FileSha256(file).status(), absl::StatusCode::kNotFound, file + ": No such file or directory"),
+      "A file that is not there");
+  const std::string directory = scratch ? scratch : "/tmp";
+  Expect(
+      Refuses(
+          FileSha256(directory).status(), absl::StatusCode::kUnknown, directory + " cannot be read: Is a directory"),
       "A directory cannot be read as a file");
 }
 

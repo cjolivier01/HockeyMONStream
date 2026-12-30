@@ -361,6 +361,18 @@ def solve_by_files(made):
     second = json.loads(out.read_text())
     second["created_utc"] = document["created_utc"]
     assert second == document, "the same solve twice"
+    # The most memory a solve says it held is what the kernel counted for the process, in megabytes of a
+    # million bytes: the count the kernel gives when the process has ended is no lower and hardly higher.
+    process = made.games.start("solve", "--evidence", made.evidence, "--roster", roster, "--out", out)
+    said, errors = process.stdout.read(), process.stderr.read()
+    _, status, usage = os.wait4(process.pid, 0)
+    process.returncode = os.waitstatus_to_exitcode(status)
+    process.stdout.close()
+    process.stderr.close()
+    assert (process.returncode, errors) == (DONE, ""), (process.returncode, errors)
+    peak = re.search(r"; peak memory (\d+\.\d) MB$", said.splitlines()[-1])
+    counted = usage.ru_maxrss * 1024 / 1e6
+    assert peak and counted - 1.0 <= float(peak.group(1)) <= counted + 0.06, (said.splitlines()[-1], counted)
 
     # What is missing ends with the status of something missing, and what cannot be read is refused.
     gone = made.root / "no-such-file"
@@ -502,6 +514,15 @@ def solve_by_files(made):
     later = json.loads(placed.read_text())
     assert all(shift["start_ms"] >= 310000 for player in later["players"] for shift in player["shifts"])
     assert later["play"][0][0] >= 310000 and later["play"][-1] == document["play"][-1], later["play"]
+    # A day is the latest game time there is, and it is one: up to it is the whole run.
+    result = made.games.run("solve", "--evidence", made.evidence, "--roster", roster, "--out", placed,
+                            "--to", "24:00:00")
+    assert result.returncode == DONE and result.stderr == "", result
+    assert base.shifts_of(json.loads(placed.read_text())) == base.shifts_of(document), "up to a day of the game"
+    result = made.games.run("solve", "--evidence", made.evidence, "--roster", roster, "--out", placed,
+                            "--to", "24:00:00.001")
+    assert (result.returncode, result.stdout) == (USAGE, "") and result.stderr.startswith(
+        "hstream-shifts solve: --to is a game time: [[H:]MM:]SS[.mmm]\n"), result
     result = made.games.run("solve", "--evidence", made.evidence, "--roster", roster, "--out", placed, "--to", "0")
     assert (result.returncode, result.stdout) == (REFUSED, ""), result
     assert re.fullmatch(r"hstream-shifts solve: The evidence holds nothing between the two game times: its run lies "
