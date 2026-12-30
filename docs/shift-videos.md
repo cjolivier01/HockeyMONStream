@@ -649,7 +649,9 @@ no claim of its own.
 
 Two commands that change one game's shift documents take turns through
 `_hockeymon/shifts/.lock`. The second waits and says once a second that it
-does; with `--no-wait` it ends with status 75 instead.
+does; with `--no-wait` it ends with status 75 instead. Every command takes
+`--no-wait`; `cut` and `list` change no game and never wait, so for them it
+changes nothing.
 
 `import` reads one setting, `workflow.poll_interval_ms` of the baseline: for
 that long it asks again while the game's admission is busy, which a save of
@@ -671,9 +673,11 @@ the inventory, a file named `.lock` and the game's admission lock already.
 
 ### Stopping them and what they return
 
-`import` and `list` stop as `cut` does: on Ctrl-C and SIGTERM, and under
+`import` stops as `cut` does: on Ctrl-C and SIGTERM, and under
 `--follow-stdin` on a line `q` or `quit` and at the end of the standard input.
-A stopped import has written no list.
+A stopped import has written no list. `list` does not look for a stop: it
+reads one document and prints it, takes `--follow-stdin` without reading its
+input, and ends with the status of what it did.
 
 | Exit status | Meaning |
 | --- | --- |
