@@ -1635,6 +1635,60 @@ void TheSides(const fs::path& configs, const fs::path& root) {
             said == unread + "stitching.mapping_backend must be a scalar value",
             "a mapping that is a list in the game's own settings: " + said);
         std::ofstream(settings, std::ios::binary) << before;
+        // A mask's time an earlier launch generated into the game's settings is taken back before the
+        // launch is read, as the configurator takes it back. One that no longer reads (a hand's edit of the
+        // game's file) is so not the launch's value: the layers' is read.
+        YAML::Node timed = YAML::Load(before);
+        timed["stitching"]["rink_mask_frame_time"] = "soon";
+        timed["hstream_ui"]["generated_rink_mask_frame_time"]["generated"] = "soon";
+        std::ofstream(settings) << timed;
+        const auto launch = amd::ResolveProgramLaunch(Launch("game"));
+        Expect(
+            launch.ok() && launch->restored.has_value() &&
+                !hm::stitching::read_rink_mask_frame_time(launch->configuration.values).ok() &&
+                hm::stitching::read_rink_mask_frame_time(launch->Restored().values).ok(),
+            "the playing resolution keeps a generated mask's time that does not read, and the configurator's "
+            "takes it back");
+        if (launch.ok())
+          Expect(
+              !amd::CalibrationValueDoesNotRead(*launch, Program()),
+              "the values are read of the launch as the configurator resolves it: " +
+                  Said(amd::CalibrationValueDoesNotRead(*launch, Program())));
+        std::ofstream(settings, std::ios::binary) << before;
+      }
+      // What the document holds as null. A switch that is null is none, and the readers take their default.
+      // A reference that is null is no scalar to the claim's reader, whose words name the key themselves and
+      // are said as they are.
+      if (plain.ok()) {
+        const auto with_null = [&](const std::string& key) {
+          amd::ProgramLaunch launch = *plain;
+          launch.configuration.values = YAML::Clone(plain->configuration.values);
+          launch.restored.reset();
+          std::vector<YAML::Node> path{launch.configuration.values};
+          size_t at = 0;
+          for (size_t dot; (dot = key.find('.', at)) != std::string::npos; at = dot + 1)
+            path.push_back(path.back()[key.substr(at, dot - at)]);
+          path.back()[key.substr(at)] = YAML::Node();
+          return launch;
+        };
+        for (const char* key : {"telemetry.enabled", "pipeline.hmplaycropper.show-scoreboard"}) {
+          const auto launch = with_null(key);
+          const auto held = hm::get_node(launch.configuration.values, key);
+          Expect(held && held->IsNull(), std::string("the document holds ") + key + " as null");
+          Expect(
+              !amd::CalibrationValueDoesNotRead(launch, Program()),
+              std::string(key) +
+                  " that is null is no switch to read: " + Said(amd::CalibrationValueDoesNotRead(launch, Program())));
+        }
+        const auto launch = with_null("stitching.stitch_frame_time");
+        const auto reference = hm::stitching::private_stitch_frame_time(launch.configuration.values);
+        Expect(
+            !reference.ok() && reference.status().message().find("stitching.stitch_frame_time") != std::string::npos,
+            "the claim's reader names the key for a reference that is no scalar: " + reference.status().ToString());
+        Expect(
+            Said(amd::CalibrationValueDoesNotRead(launch, Program())) == worded(reference.status()),
+            "a reference that is null, in the reader's words as they are: " +
+                Said(amd::CalibrationValueDoesNotRead(launch, Program())));
       }
     }
     // The same keys on a line the start-up sees play are the wider rule's: a side says what it makes of one.
@@ -1687,6 +1741,10 @@ void TheSides(const fs::path& configs, const fs::path& root) {
         "a value over a map, in two groups");
     row(twice({device + "=null", device + ".x=1"}), two_orders(device, device + ".x"), "the same in the other order");
     row(twice({device + "=null," + device + ".x=1"}), two_orders(device, device + ".x"), "and in one group");
+    // The setting below, written so that its key sorts before the other's: found whichever of the two is first.
+    row(twice({"pipeline.hmaudio..alsa-dest-device.x=1", device + "=null"}),
+        two_orders("pipeline.hmaudio..alsa-dest-device.x", device),
+        "a setting below another whose key sorts first");
     {
       // What the two orders make of the first line: the resolver's document holds a value there, and every
       // option applied in the order of its key holds a map.
@@ -1933,8 +1991,25 @@ void TheSides(const fs::path& configs, const fs::path& root) {
         game["pipeline"][archive]["enable"] = 1;
         std::ofstream(settings) << game;
         row(named({}), "nothing", "a sink's switch by the game's own settings");
+        // Nor is its type, which only the launch's own overlay is asked for: the game's is the type the
+        // sections are switched by.
+        game["pipeline"][archive]["type"] = plain->configuration.values["pipeline"][archive]["type"].as<int>();
+        std::ofstream(settings) << game;
+        row(named({}), "nothing", "a sink's type by the game's own settings");
+        // The stitching benchmark's shaping leaves the stitcher and the cameras as the document has them: a
+        // section that is on and is no sink does not make the sinks the launch's to switch.
+        YAML::Node stitched = YAML::Load(before);
+        stitched["pipeline"]["hmstitcher"]["enable"] = 1;
+        stitched["pipeline"][first]["enable"] = 1;
+        std::ofstream(settings) << stitched;
+        row(named({at(archive, "enable") + "=1"}, {}, true),
+            "nothing",
+            "the benchmark's line and a sink's switch, the stitcher and a camera on by the game's settings");
         std::ofstream(settings, std::ios::binary) << before;
       }
+      // A key of another top-level section is no sink's and no source's, whatever it looks like from its
+      // ninth letter on.
+      row(named({"sections.sink5.type=3", "sections.source1.enable=0"}), "nothing", "a key outside the pipeline");
 
       // What is shaped is then the document switched by type, as the application has it.
       const auto shaped = [&](const std::string& laid_over) -> std::optional<YAML::Node> {
@@ -2271,6 +2346,29 @@ void TheSight(const fs::path& settings, const fs::path& state, const fs::path& h
   row(see({first_frame}, forced(Program())),
       "solves masks own [--force-reconfigure]",
       "a forced Program launch with a mask of the first frame");
+  // A mask's time that an earlier launch generated into the game's settings is not the launch's: the
+  // configurator takes it back before it resolves the launch, so what is seen, and the graphs the launch can
+  // make, are of the layers' time. Here the generated time is the first frame's and the layers' a selected one.
+  {
+    YAML::Node generated = YAML::Clone(saved);
+    generated["stitching"]["rink_mask_frame_time"] = "auto";
+    generated["hstream_ui"]["generated_rink_mask_frame_time"]["generated"] = "auto";
+    write(generated);
+    row(see({}, forced(Program())),
+        "solves masks [--force-reconfigure]",
+        "a generated first-frame time is taken back: a forced launch calibrates in passes");
+    const auto launch = amd::ResolveProgramLaunch(Launch("game"));
+    Expect(launch.ok() && launch->restored.has_value(), "the game with a generated mask's time is resolved twice");
+    if (launch.ok()) {
+      const auto graphs =
+          asking::OfALaunch(*launch, "PipelinesOf", [&] { return amd::PipelinesOf(*launch, Program()); });
+      Expect(
+          graphs.ok() && graphs->size() == 2,
+          "and its graphs are the launch's own and a pass of a mask of a selected time: " +
+              (graphs.ok() ? std::to_string(graphs->size()) : graphs.status().ToString()));
+    }
+    write(saved);
+  }
   // A completion a desktop asks for, of a game that needs none: in the launch's own graph.
   row(see({}, Program(), true),
       "own [a completion the environment asks for (HSTREAM_CALIBRATION_PENDING)]",
@@ -2286,8 +2384,9 @@ void TheSight(const fs::path& settings, const fs::path& state, const fs::path& h
   // The saved state, where the game has one.
   //
   // PENDING UNDER ITS OWNER, ITS FILES NOT MARKED AS REMOVED: the configurator removes the generation's
-  // files whatever its stage and solves it from its input. Each fixture writes the state its row names: an
-  // owner (the fixture's game has one), `pending`, the stage, and no mark.
+  // files whatever its stage and makes its alignment again, from its input, or from its control points on
+  // where the stage is `features`. Each fixture writes the state its row names: an owner (the fixture's game
+  // has one), `pending`, the stage, and no mark.
   write(stated("pending", "input", "pending"));
   row(see({}, Program()), "solves masks [" + unmarked("input") + "]", "pending from the input, no mark");
   row(see({}, Panorama()), "solves own [" + unmarked("input") + "]", "and for the panorama");
@@ -3034,6 +3133,10 @@ void TheSavedOutput(const fs::path& settings, const fs::path& state, const YAML:
     timed["stitching"]["stitch_frame_time"] = "00:00:05";
     write(timed);
     row(kept({}, Program(), solves), refused, "a game that saves its own reference");
+    // The beginning named by the line is another time than that game's: published under a new owner.
+    row(kept({}, named(Program(), "00:00:00"), another),
+        "nothing",
+        "the beginning by the line, on a game whose own reference is another time");
     // No stitched output named: the solve has nothing to replace.
     YAML::Node unnamed = YAML::Clone(bare);
     unnamed["rink"].remove("stitched_output_generation");
@@ -4107,6 +4210,19 @@ void TheFrames(const fs::path& settings, const fs::path& game, const YAML::Node&
     row(outside({first_frame}, named(Program(), "-00:00:00.100"), solves),
         "nothing",
         "the line's reference stands before the settings'");
+    write(cameras);
+  }
+
+  {
+    // A mask's time an earlier launch generated into the game's settings is taken back first: the frame that
+    // is placed is the layers' time's, a second before the end, and not the generated first frame.
+    YAML::Node generated = YAML::Clone(cameras);
+    generated["stitching"]["rink_mask_frame_time"] = "auto";
+    generated["hstream_ui"]["generated_rink_mask_frame_time"]["generated"] = "auto";
+    write(generated);
+    row(outside({}, Program(), masks),
+        mask_outside("-00:00:01"),
+        "a generated first-frame time is taken back: the layers' time is placed");
     write(cameras);
   }
 

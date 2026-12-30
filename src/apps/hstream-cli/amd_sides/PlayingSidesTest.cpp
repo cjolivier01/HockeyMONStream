@@ -4295,7 +4295,43 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
                 "The AMD application does not yet support calibrating without Hugin's tools: HM_PANO_TRAFO", 0) == 0,
         "a solve without a tool of Hugin's is refused before the game is claimed: " + said);
     opened(playback, "the same game played, which runs no tool");
+    // The tools are looked for by the mapping the configurator resolves. A mapping an earlier launch generated
+    // into the game's settings, which the layers no longer give, is taken back first: the generated one here
+    // runs none of Hugin's tools behind the first, and the layers' needs the one that is not there.
+    WriteGame(
+        game,
+        std::string(kCompleteSettings) +
+            "  generated_stitching_backend_choices: {control_point_matcher: akaze-hamming, mapping_backend: "
+            "opencv-magsac}\n"
+            "stitching: {control_point_matcher: akaze-hamming, mapping_backend: opencv-magsac}\n");
+    {
+      std::optional<int> generated;
+      const std::string words =
+          Says("a tool of the layers' mapping", [&] { generated = Start(with({"--force-reconfigure"})); });
+      Expect(
+          generated && *generated == 78 &&
+              words.rfind(
+                  "The AMD application does not yet support calibrating without Hugin's tools: HM_PANO_TRAFO", 0) == 0,
+          "a solve of a game with a generated mapping looks for the tools of the layers' mapping: " + words);
+    }
+    WriteGame(game, kCompleteSettings);
     setenv("HM_PANO_TRAFO", "/bin/true", 1);
+    // One of the stitching library's switches at a value a solve refuses where it begins: said before the claim.
+    setenv("HM_STITCH_HANDOFF", "2", 1);
+    {
+      std::optional<int> switched;
+      const std::string words =
+          Says("a switch the solve does not know", [&] { switched = Start(with({"--force-reconfigure"})); });
+      Expect(
+          switched && *switched == 78 &&
+              words.rfind(
+                  "The AMD application does not yet support a solve the stitching library refuses where it begins: ",
+                  0) == 0 &&
+              words.find("HM_STITCH_HANDOFF") != std::string::npos,
+          "a solve under a switch of the library's at a value it does not know: " + words);
+    }
+    opened(playback, "the same switch on a launch that solves nothing");
+    unsetenv("HM_STITCH_HANDOFF");
     refused_for(
         with({"--force-reconfigure", "--options=pipeline.hmstitcher.calibration-frame-count=1"}),
         "a calibration's frame count that the two programs read differently: the AMD launcher takes 1 and the "
@@ -4315,6 +4351,27 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
         "a calibration under a count's variable that is not the settings'");
     opened(playback, "the same variable on a launch that calibrates nothing");
     unsetenv("HM_STITCH_CALIBRATION_FRAME_COUNT");
+  }
+  // What a reader throws before the game is claimed is a refusal by name, with the refusal's status. A launch
+  // from a directory that is no longer there: the file system's own call for the current directory throws.
+  // The directory is this test's own, and the test goes back to where it was before it asks anything else.
+  {
+    const fs::path before = fs::current_path();
+    const fs::path gone = games.parent_path() / "gone";
+    fs::create_directories(gone);
+    fs::current_path(gone);
+    fs::remove(gone);
+    std::optional<int> finished;
+    const std::string said = Says("a launch from a directory that is gone", [&] { finished = Start(playback); });
+    fs::current_path(before);
+    Expect(
+        finished && *finished == 78 &&
+            said.rfind(
+                "The AMD application does not yet support a launch that could not be read before its game is "
+                "claimed: ",
+                0) == 0,
+        "a launch from a directory that is no longer there is refused by name: " + said);
+    opened(playback, "the same line from a directory that is there");
   }
   // The end of the options, a word that stands alone, a group of letters, a letter with its value.
   refused(with({"--"}), "the end of the options");
@@ -4831,7 +4888,8 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
         "destroy its pipeline and make it again while saved plays, which no launch of the one application has done",
         "a line that asks for the timed remake");
     opened(with({"--options=pipeline.tests.pipeline-recreate-sec=0"}), "a timer of nought is none");
-    // The stitching benchmark's line is not asked: for it the application sets the key to nought itself.
+    // The stitching benchmark's line is asked of its pipeline as the application's own function leaves it,
+    // and that function sets the key to nought itself.
     const std::vector<std::string> benchmark{
         "p",
         "-g",

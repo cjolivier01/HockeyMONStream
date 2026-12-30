@@ -183,8 +183,8 @@
 //    ChoiceIsNotTheSavedCalibrations). Also behind the claim: a section's own `config-file`; a value of a
 //    layer that the application's parser of a section does not take; the places of the reference frame and of
 //    the mask's frame in the recording of a new game, of a forced calibration and of other source starts,
-//    whose cameras are found or synchronized only then (a saved game's are asked:
-//    CalibrationFrameOutsideRecording); a tool that is there and fails, and `nona` and `enblend` where the
+//    whose cameras are found or synchronized only then, a place past the shorter camera's length among them
+//    (a saved game's are asked: CalibrationFrameOutsideRecording); a failing tool, and `nona` and `enblend` where the
 //    in-process renderer declines a view; a section of the pipeline that the application's own parser does
 //    not take; the rink map of a framed launch where it does not fit the calibration the launch makes, which
 //    the map's load refuses as it refuses any map that is there and cannot be used (RinkFramingLaunch.h); a

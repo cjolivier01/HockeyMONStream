@@ -689,9 +689,9 @@ std::optional<std::string> CalibrationOfALaterPart(
 // PipelineApp.cpp, so that a change of a listed statement, here or there, is seen. A statement the
 // application adds beside one is not: the list holds what it names.
 //
-// Not asked, because nothing knows it before the game is claimed: the frames of a new game, of a forced
-// calibration and of other source starts, whose cameras are found or synchronized only then; and those of
-// a game only the configurator finds stale.
+// Not asked: the frames of a new game, of a forced calibration and of other source starts, whose cameras are
+// found or synchronized only once the game is claimed (a place past the shorter camera's whole length is
+// outside whatever the offsets come to, and is not asked either); and those of a game the configurator finds stale.
 std::optional<std::string> CalibrationFrameOutsideRecording(
     const ProgramLaunch& launch,
     const CalibratingLine& line,
@@ -783,7 +783,7 @@ inline constexpr const char* kCalibrationFrameStatements[] = {
 //     the new alignment's rink mask is refused its publication. The game is then left with an alignment
 //     its saved output is not of, and every later launch that makes its mask ends the same way ("Field mask
 //     does not match the current stitched-output generation"), the line that matches the new maps
-//     included: until a launch with `--force-reconfigure` no line of the one application plays that game;
+//     included, until a launch with `--force-reconfigure`; the panorama's line without its mask makes none;
 //   - a solver's choice on a game UNDER an owner: the configurator writes the launch's choices into the
 //     game's settings as generated ones and then refuses the launch against the claim ("Stitching backend
 //     choices were superseded for this calibration generation"). By then the game's settings and its
