@@ -232,9 +232,10 @@ the share before the file was removed. Cutting the temporary short first would
 not have helped: the share's client sends what is unwritten before it
 truncates. Handed over as it is written, the same cut took 37 and 46 s with a
 line every second, 0.05 s of them in the commit. On a local disk that other
-work kept busy it took 5 to 22 s in five runs, where five runs written the
-other way took 13 to 35 s, 10 to 32 of them in a commit that said nothing.
-How the cut is written changes nothing of its bytes.
+work kept busy it took 5 to 30 s in six runs, 16 s on average, where six runs
+written the other way took 13 to 35 s, 19 s on average, 10 to 32 s of them in
+a commit that said nothing: the time is the disk's either way. How the cut is
+written changes nothing of its bytes.
 
 ### Masters of the older pipeline
 
