@@ -337,6 +337,13 @@ the tool stops it and how the tool notices that the program is gone. Without
 the flag the standard input is not read, so `nohup`, `ssh -n` or a closed
 input do not stop a cut.
 
+The tool can be started with its standard input, output or error closed.
+Before a command opens a file, the tool opens `/dev/null` in the place of each
+of the three that is closed: what it says there is dropped, and no file of the
+cut gets such a descriptor's number, so no line of the tool is written into a
+file. Where `/dev/null` cannot be opened, the tool ends with status 1 before
+the command begins.
+
 A stop is taken between two pieces of the copy, 4 MiB each, and after the
 commit's synchronization where it arrives during that. The tool then closes
 and removes its temporary file, says `stopped; no file was written` and ends.

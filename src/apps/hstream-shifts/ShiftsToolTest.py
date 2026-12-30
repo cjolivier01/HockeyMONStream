@@ -168,11 +168,12 @@ def wait_until(holds, what):
     raise AssertionError(f"waited half a minute for {what}")
 
 
-def close_input():
-    try:
-        os.close(0)
-    except OSError:
-        pass
+def closing(numbers):
+    """What a child does just before it becomes the tool, which then starts with those descriptors closed."""
+    def close():
+        for number in numbers:
+            os.close(number)
+    return close
 
 
 def handles(pid, number):
@@ -181,6 +182,17 @@ def handles(pid, number):
         if line.startswith("SigCgt:"):
             return bool(int(line.split()[1], 16) & (1 << (number - 1)))
     return False
+
+
+def standard_descriptors(pid):
+    """What a process's standard input, output and error are open on, as the kernel tells it: None for a closed one."""
+    found = []
+    for number in range(3):
+        try:
+            found.append(os.readlink(f"/proc/{pid}/fd/{number}"))
+        except OSError:
+            found.append(None)
+    return found
 
 
 def descriptors_of(pid, path):
@@ -314,10 +326,15 @@ def cut_end_to_end(tool, root, source, ranges):
     result = deaf.run("cut", source, deaf.out, ranges, stdout=write_end)
     os.close(write_end)
     assert result.returncode == DONE and deaf.out.read_bytes() == plain, result
-    # With its standard input closed the tool's first file gets descriptor 0, and is a file like any other.
-    closed = Case(tool, root)
-    result = closed.run("cut", source, closed.out, ranges, stdin=None, preexec_fn=close_input)
-    assert result.returncode == DONE and closed.out.read_bytes() == plain, result
+    # Started with standard descriptors closed, the tool opens /dev/null in the place of each before it
+    # opens a file, so no file of the cut gets one of their numbers and the cut is made. A file gets the
+    # lowest free number: with the input and the output closed the cut's own file would be the output,
+    # and the ranges' lines would be written into it.
+    for numbers in ((0,), (1,), (2,), (0, 1), (0, 2), (1, 2), (0, 1, 2)):
+        closed = Case(tool, root)
+        result = closed.run("cut", source, closed.out, ranges, preexec_fn=closing(numbers))
+        assert result.returncode == DONE and closed.out.read_bytes() == plain, (numbers, result)
+        assert result.stderr == "" and closed.left() == ["cut.mp4"], (numbers, result.stderr, closed.left())
 
     # More ranges than a chapter list holds are cut without one, and the tool says so.
     many = root / "many.txt"
@@ -630,6 +647,15 @@ def failures(tool, root, source, ranges):
     assert result.returncode == REFUSED and result.stdout == "", result
     assert result.stderr == f"hstream-shifts cut: {case.out} exists, and cut does not replace a file\n", result.stderr
     assert case.left() == ["cut.mp4"] and case.out.read_bytes() == plain.out.read_bytes(), case.left()
+    # The tool's line about such a file goes to its error output and into no file. Started with its error
+    # and one other standard descriptor closed, the cut's own file would get the error's number and the line
+    # would be written into the cut: the tool opens /dev/null in their place before it opens a file.
+    for numbers in ((1, 2), (0, 2)):
+        case = Case(tool, root)
+        result = case.run("cut", source, case.out, ranges, env=slow(case, directory_error=errno.EIO),
+                          preexec_fn=closing(numbers))
+        assert result.returncode == FAILED and result.stderr == "", (numbers, result)
+        assert case.left() == ["cut.mp4"] and case.out.read_bytes() == plain.out.read_bytes(), (numbers, case.left())
 
 
 def stops(tool, root, source, ranges):
@@ -728,6 +754,19 @@ def stops(tool, root, source, ranges):
     process = case.start("cut", source, case.out, listing, stdout=subprocess.PIPE)
     wait_until(lambda: handles(process.pid, signal.SIGTERM), "the tool to set its handlers")
     assert signalled(process) == (STOPPED, STOPPED_LINE) and case.left() == [], case.left()
+    # Started with its three standard descriptors closed, the tool waits for such a list with /dev/null in
+    # the place of each: the list is the first file a cut opens, so no file of it can get one of their
+    # numbers. A stop ends the wait as before, and is said to nobody.
+    case = Case(tool, root)
+    listing = root / "ranges-closed.fifo"
+    os.mkfifo(listing)
+    process = case.start("cut", source, case.out, listing, stdout=subprocess.PIPE, preexec_fn=closing((0, 1, 2)))
+
+    def reopened():
+        return handles(process.pid, signal.SIGTERM) and standard_descriptors(process.pid) == ["/dev/null"] * 3
+
+    wait_until(reopened, "the tool to open /dev/null in the place of its standard descriptors")
+    assert signalled(process) == (STOPPED, "") and case.left() == [], case.left()
 
 
 def together(*cases):
