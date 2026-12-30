@@ -504,6 +504,14 @@ void TheSteps(const fs::path& games) {
     Expect(
         absl::IsUnimplemented(status) && status.message() == files_own(2),
         "an interval that only the inference file names is refused by the file: " + status.ToString());
+    // Nought alone is no interval: the least one, and one below nought, are refused as any other.
+    for (const int frames : {1, -1}) {
+      std::ofstream(inference) << "property:\n  gie-unique-id: 1\n  interval: " << frames << "\n";
+      status = models::IntervalIsTheSections(every);
+      Expect(
+          absl::IsUnimplemented(status) && status.message() == files_own(frames),
+          "a file's own interval of " + std::to_string(frames) + " is refused by the file: " + status.ToString());
+    }
     every.interval = 0;
     Expect(models::IntervalIsTheSections(every).ok(), "the section's 0 stands in the file's place");
     every.interval = 3;

@@ -190,6 +190,15 @@ void TestTheReading() {
   Expect(
       Read(Resolved("{pipeline: {hmstitcher: {num-output-buffers: [2]}}}")).rfind("error: ", 0) == 0,
       "a count that is a list");
+  // A number below nought is no count either: the launcher's graph reads the key as an unsigned number,
+  // which takes none, and so does this.
+  for (const char* below : {"-1", "-2"}) {
+    const std::string read =
+        Read(Resolved(std::string("{pipeline: {hmstitcher: {num-output-buffers: ") + below + "}}}"));
+    Expect(
+        read.rfind("error: pipeline.hmstitcher.num-output-buffers is no count: ", 0) == 0,
+        std::string("a count of ") + below + " is no count: " + read);
+  }
   {
     YAML::Node without = YAML::Clone(structural);
     without["hmstitcher"].remove("num-output-buffers");
