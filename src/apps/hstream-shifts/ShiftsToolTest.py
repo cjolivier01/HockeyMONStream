@@ -26,6 +26,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import platform
 import re
 import resource
 import shutil
@@ -2119,7 +2120,8 @@ def scan_no_pictures(made):
     result = made.scan(game)
     if result.returncode == MISSING:
         # A build whose libavcodec has no software decoder, the Jetson's, refuses by name before the long pass.
-        assert result.stdout == "", result
+        # An x86-64 host's libavcodec has one: a scan that says otherwise there is wrong.
+        assert platform.machine() != "x86_64" and result.stdout == "", (platform.machine(), result)
         (line,) = said(result.stderr)
         assert line.startswith("hstream-shifts scan: this build cannot decode the archive's pictures: ") and (
             line.endswith(". A scan reads published files: run it on a desktop that holds the game. import, list "

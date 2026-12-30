@@ -10,12 +10,16 @@
 #include <unistd.h>
 
 #include <atomic>
+#include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <iostream>
 #include <string>
+#include <thread>
+#include <vector>
 
 #include "hstream/src/libs/common/GameStorage.h"
 #include "hstream/src/libs/media/SyntheticMp4.h"
@@ -335,6 +339,19 @@ void Plans(const fs::path& root) {
         plain.ok() && plain->notes.count("allowed.drawn_picture") == 0,
         "the word alone, for a run that drew nothing, records nothing");
 
+    // Two things drawn are both named.
+    MadeUpRun twice = run;
+    twice.launch = Replaced(
+        Replaced(MadeUpLaunch(), "plot-player-tracking: 0", "plot-player-tracking: 1"),
+        "plot-play-tracking: 0",
+        "plot-play-tracking: 1");
+    PlanRefused(
+        MakeGame(root, "drew-twice", twice),
+        "the run drew into its own picture: boxes on the tracked players (plot-player-tracking); the play tracker's "
+        "marks (plot-play-tracking). Digits drawn there would be read as sweater numbers; --allow-drawn-picture scans "
+        "the run all the same",
+        "a launch that drew two things");
+
     MadeUpRun map = run;
     map.launch = MadeUpLaunch("  output:\n    rink-map:\n      enable: true\n");
     PlanRefused(
@@ -352,6 +369,126 @@ void Plans(const fs::path& root) {
         "the run was launched without the Program crop (no-crop): its Program picture is the whole canvas, turned, and "
         "no picture has been read through that mapping yet",
         "a run without the Program crop, whatever a person allows");
+  }
+  {
+    // A run in which nobody moves has no play to find.
+    MadeUpRun still = run;
+    still.nobody_moves = true;
+    PlanRefused(
+        MakeGame(root, "still", still),
+        "the run's play cannot be found: Nobody moves at any sample of this run: play cannot be estimated",
+        "a run in which nobody moves");
+  }
+  {
+    // A Program picture that is turned: each instant's angle is the edge's rotation scaled by where the camera
+    // looks, the boxes are mapped for it, and the plan says how far the picture was turned at most.
+    MadeUpRun turned = run;
+    turned.edge_left = 2.0;
+    turned.edge_right = -1.5;
+    const auto turning = Plan(MakeGame(root, "turned", turned));
+    Check(turning.ok(), "a run whose Program picture is turned is planned: " + std::string(turning.status().message()));
+    if (turning.ok()) {
+      double largest = 0;
+      bool angles = true, mapped = true;
+      for (size_t k = 0; k < turning->instants.size(); ++k) {
+        const PlannedInstant& instant = turning->instants[k];
+        const int sample = static_cast<int>(k) * 15 + 1;
+        if (!turned.has_camera(sample))
+          continue;
+        const CanvasBox view = turned.camera(sample);
+        const double angle = ProgramAngleDeg(view, turned.canvas_width, turned.edge_left, turned.edge_right);
+        largest = std::max(largest, std::fabs(angle));
+        angles = angles && instant.angle_deg == angle && angle != 0;
+        const PictureBox box = MapToPicture(
+            turned.skater(2, sample),
+            view,
+            kWidth,
+            kHeight,
+            angle,
+            turned.canvas_width,
+            turned.canvas_height,
+            turned.edge_left,
+            turned.edge_right);
+        const PlannedLook& look = turning->looks[instant.first_look + 2];
+        mapped = mapped && look.box.left == box.left && look.box.top == box.top && look.box.width == box.width &&
+            look.box.height == box.height;
+      }
+      Check(angles && largest > 0.5, "each instant has the angle of where its camera looks: " + NumberText(largest));
+      Check(mapped, "and its boxes are mapped through that angle");
+      Check(
+          turning->notes.count("rotation.largest_deg") == 1 &&
+              turning->notes.at("rotation.largest_deg") == NumberText(largest),
+          "the largest angle is noted");
+      char degrees[32];
+      std::snprintf(degrees, sizeof degrees, "%.2f", largest);
+      bool warned = false;
+      for (const std::string& warning : turning->warnings)
+        warned = warned ||
+            warning ==
+                std::string("the Program picture is turned by up to ") + degrees +
+                    " degrees at instants of this run: the boxes are mapped for it, and no reader was measured on a "
+                    "turned picture";
+      Check(warned, "with a warning that no reader was measured on a turned picture");
+    }
+  }
+  {
+    // What a launch states of its recordings and of its detector is bound: each chapter's start by the chapter's
+    // file name, each camera's first chapter, the detector's label file and its count of classes. A BF16
+    // detector is noted and warned of. A chapter whose name is longer than a key may be has no row.
+    MadeUpRun stated = run;
+    const std::string long_name(130, 'x');
+    stated.launch = MadeUpLaunch(
+        "    primary-gie:\n"
+        "      config-file: /configs/config_infer_yolov8s_hockey_bf16.yaml\n"
+        "  stitching:\n"
+        "    input_start_times:\n"
+        "      /videos/left/GX010001.MP4: \"00:00:05\"\n"
+        "      /videos/right/GX020001.MP4: 3.25\n"
+        "      /videos/" +
+        long_name +
+        ".MP4: \"1\"\n"
+        "  game:\n"
+        "    videos:\n"
+        "      left: [/videos/left/GX010001.MP4, /videos/left/GX010002.MP4]\n"
+        "      right: [/videos/right/GX020001.MP4]\n"
+        "referenced-files:\n"
+        "  - path: /configs/other.yaml\n"
+        "    contents: \"property:\\n  labelfile-path: /models/other.txt\\n  num-detected-classes: 9\\n\"\n"
+        "  - path: /configs/config_infer_yolov8s_hockey_bf16.yaml\n"
+        "    contents: \"property:\\n  labelfile-path: /models/labels_roles.txt\\n  num-detected-classes: 3\\n\"\n");
+    const auto stating = Plan(MakeGame(root, "stated", stated));
+    Check(
+        stating.ok(),
+        "a launch that states its recordings and its detector: " + std::string(stating.status().message()));
+    if (stating.ok()) {
+      const auto row = [&](const std::string& key) {
+        const auto found = stating->binding.find(key);
+        return found == stating->binding.end() ? std::string("(no row)") : found->second;
+      };
+      Check(
+          row("source_start.GX010001.MP4") == "00:00:05" && row("source_start.GX020001.MP4") == "3.25",
+          "each chapter's start, by its file name: " + row("source_start.GX010001.MP4") + ", " +
+              row("source_start.GX020001.MP4"));
+      Check(row("source_start." + long_name + ".MP4") == "(no row)", "but not one whose name is too long for a key");
+      Check(
+          row("first_chapter.left") == "GX010001.MP4" && row("first_chapter.right") == "GX020001.MP4",
+          "each camera's first chapter");
+      Check(
+          row("detector.labels") == "labels_roles.txt" && row("detector.classes") == "3",
+          "the detector's labels and classes, from the inference file the launch names: " + row("detector.labels") +
+              ", " + row("detector.classes"));
+      Check(stating->binding.size() == 30 + 6, "six rows more than a launch that states none of it");
+      Check(
+          stating->notes.count("detector.bf16") == 1 && stating->notes.at("detector.bf16") == "1",
+          "a BF16 detector is noted");
+      bool warned = false;
+      for (const std::string& warning : stating->warnings)
+        warned = warned ||
+            warning ==
+                "the run's detector was a BF16 engine: its boxes lie on a coarse lattice, and in the one such game "
+                "that was scanned many bodies were boxed twice at one instant";
+      Check(warned, "and warned of");
+    }
   }
   {
     MadeUpRun blind = run;
@@ -451,6 +588,26 @@ void Plans(const fs::path& root) {
         said.size() >= 2 && named && rising && said.front().done == 1 && said.back().done == run.samples,
         "the pass over the telemetry says how far it is, from the first sample to the last: " +
             std::to_string(said.size()) + " times");
+    // A run of 456 samples with nine tracked boxes each: the pass looks up every 4,096 rows, and row 4,096 is
+    // of the last sample. That it is through is said once all the same.
+    MadeUpRun edge = run;
+    edge.samples = 456;
+    const Game ending = MakeGame(root, "ending", edge);
+    auto ending_run = RunReader::Open(ending.database, "");
+    Check(ending_run.ok(), "the shorter run opens");
+    int through = 0;
+    const auto ended = PlanScan(
+        ending.sources,
+        **ending_run,
+        ending.archive,
+        Settings(),
+        Play(),
+        kReaderHash,
+        [&](const ScanProgress& now) { through += now.done == 456 ? 1 : 0; },
+        {});
+    Check(
+        ended.ok() && through == 1,
+        "a pass that looks up at its last sample says once that it is through: " + std::to_string(through));
   }
   {
     // A run that archived no launch: every key absent, and a warning that says so.
@@ -536,6 +693,36 @@ void Rates(const fs::path& root) {
                 "samples, and nobody has scored play found at this rate";
       Check(warned, "with a warning that its grid falls on whole samples");
     }
+  }
+  {
+    // Sixty frames a second and not 59.94: the grid takes a sample every sixth, as at the fitted rate, and
+    // lies on none of them.
+    MadeUpRun run;
+    run.samples = 901;
+    run.period_numerator = 1'000'000'000;
+    run.period_denominator = 60;
+    run.launch = MadeUpLaunch();
+    Game game;
+    game.run = run;
+    game.database = root / "rate-sixty.db";
+    WriteRunDatabase(game.database, run);
+    game.archive = MadeUpLooks(MadeUpIndex(run.samples - 1, 60000, 1000, Every(30, run.samples - 1), kWidth, kHeight));
+    game.sources.game_id = "game-a";
+    game.sources.database = game.database;
+    game.sources.archive = root / "rate.mp4";
+    game.sources.archive_route = "program_4k";
+    game.sources.pairing = "name";
+    const auto plan = Plan(game);
+    Check(plan.ok(), "a run at 60 frames a second is planned: " + std::string(plan.status().message()));
+    bool warned = false;
+    for (const std::string& warning : plan.ok() ? plan->warnings : std::vector<std::string>())
+      warned = warned ||
+          warning ==
+              "the run's frame rate is not the one the play model was fitted on: its ten-a-second grid falls between "
+              "samples, the nearest are taken, and the play is an estimate of unknown quality";
+    Check(
+        plan.ok() && warned && plan->notes.count("play.rate_unfitted") == 1,
+        "its grid falls between samples, which is said and noted");
   }
 }
 
@@ -652,6 +839,12 @@ bool Uncovered(const MadeUpRun& run, int sample, int place) {
 void Scans(const fs::path& root) {
   MadeUpRun run;
   run.samples_without_camera = {46};
+  // Picture 75 shows a part of the canvas where nobody is, and in picture 90 the last box of its sample lies
+  // outside the picture.
+  run.samples_with_camera_away = {76};
+  run.samples_with_marker_outside = {91};
+  // In picture 105 that box hangs in from above: a third of it is in the picture, and neither band.
+  run.samples_with_marker_above = {106};
   const Game game = MakeGame(root, "scan", run);
   const auto plan = Plan(game);
   if (!plan.ok()) {
@@ -676,8 +869,8 @@ void Scans(const fs::path& root) {
   Check(scanned.status.ok(), "the scan runs: " + std::string(scanned.status.message()));
   Check(scanned.counts.instants == total, "every instant was added");
   Check(
-      scanned.counts.pictures == total - 2,
-      "a picture is decoded for every instant that has a camera, and for no other: " +
+      scanned.counts.pictures == total - 3,
+      "a picture is decoded for every instant that has a camera and a look in its picture, and for no other: " +
           std::to_string(scanned.counts.pictures));
   Check(scanned.counts.bands == static_cast<int64_t>(reader.bands) && reader.bands > 0, "the bands went to the reader");
   Check(
@@ -686,6 +879,32 @@ void Scans(const fs::path& root) {
   Check(
       tellings >= 2 && first_told == 0 && largest_told == total && through == 1,
       "it says how far it is: at once, and once when it is through");
+  {
+    // A scan that lasts longer than a second says how far it is in between: each picture takes 25 ms here,
+    // and picture 30 a quarter of a second, longer than the reader waits for a picture before it looks up.
+    PatternReader patient;
+    std::atomic<int> between{0};
+    const Scanned waited = Scan(
+        game,
+        *plan,
+        root / "slow.work",
+        2,
+        patient,
+        {},
+        [](MadeUpPictures& pictures) {
+          pictures.read = [](int64_t frame) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(frame == 30 ? 250 : 25));
+          };
+        },
+        [&](const ScanProgress& progress) { between += progress.done > 0 && progress.done < total ? 1 : 0; });
+    Check(
+        waited.status.ok() && between >= 1,
+        "a scan of more than a second says how far it is before it is through: " + std::to_string(between));
+    Check(
+        waited.counts.decode_seconds > 1.0 && waited.counts.read_seconds > 0,
+        "and how long its pictures and its bands took: " + std::to_string(waited.counts.decode_seconds) + " s and " +
+            std::to_string(waited.counts.read_seconds) + " s");
+  }
   const auto evidence = ReadEvidence(whole);
   Check(evidence.ok(), "its evidence is read: " + std::string(evidence.status().message()));
   if (!evidence.ok())
@@ -732,6 +951,20 @@ void Scans(const fs::path& root) {
           look.colour[6] == rgb[2] && look.colour[kColourChestInside] == 1.0F;
     }
   }
+  // A look without a share in its instant's picture has no colour, whether a picture was decoded or not: the
+  // box left of picture 90, and all nine of picture 75.
+  size_t placeless = 0;
+  bool placeless_right = true;
+  for (const EvidenceLook& look : evidence->looks) {
+    if (look.inside_box > 0 || !run.has_camera(static_cast<int>(look.k) * 15 + 1))
+      continue;
+    ++placeless;
+    for (const float value : look.colour)
+      placeless_right = placeless_right && std::isnan(value);
+  }
+  Check(
+      placeless_right && placeless >= 10,
+      "a look outside its picture has no colour, the chest's share inside included: " + std::to_string(placeless));
   Check(looks_right, "each look is its sample's, with what the plan knew of it");
   Check(colours_right && coloured > 300, "a look's colour is its own box's: " + std::to_string(coloured) + " looks");
   Check(unplaced_right, "a look of an instant without a camera has no colour and no place");
@@ -778,6 +1011,51 @@ void Scans(const fs::path& root) {
       marked_right && marked > 50 && static_cast<int64_t>(marked) == scanned.counts.flagged,
       "the skater at the scoreboard's place is marked, and nobody else: " + std::to_string(marked));
   Check(scanned.counts.not_finite == 0, "no answer was no number");
+
+  // ---- Every look read: a band without a pixel in the picture goes to no reader and has its row all the
+  // ---- same, without a number. The box that hangs in from above is such a look, with both its bands.
+  {
+    ScanSettings all = Settings();
+    all.gate_share = 1.0;
+    const auto every = Plan(game, all);
+    Check(
+        every.ok() && every->looks_read == static_cast<int64_t>(every->looks.size()), "a share of 1 reads every look");
+    if (every.ok()) {
+      PatternReader counting;
+      const fs::path work = root / "every-look.work";
+      const Scanned read_all = Scan(game, *every, work, 2, counting);
+      const auto all_read = ReadEvidence(work);
+      Check(read_all.status.ok() && all_read.ok(), "the scan of every look: " + std::string(read_all.status.message()));
+      if (all_read.ok()) {
+        size_t with_pixels = 0, without = 0, hanging = 0;
+        bool empty_right = true;
+        for (const EvidenceRead& read : all_read->reads) {
+          if (read.inside > 0) {
+            ++with_pixels;
+            continue;
+          }
+          ++without;
+          hanging += read.k == 7 && read.ordinal == 8 ? 1 : 0;
+          empty_right = empty_right && read.text.empty() && read.confidence == 0 && std::isnan(read.logit1) &&
+              std::isnan(read.logit2) && !read.overlay;
+        }
+        Check(
+            all_read->reads.size() == 2 * every->looks.size() && with_pixels == counting.bands &&
+                with_pixels == static_cast<size_t>(read_all.counts.bands),
+            "a row a band for every look, and the reader was given the bands with pixels and no other: " +
+                std::to_string(with_pixels) + " of " + std::to_string(all_read->reads.size()));
+        Check(
+            empty_right && hanging == 2 && without > 20,
+            "a band above the picture's edge is a row without a number, of a look that is in the picture: " +
+                std::to_string(without) + " such rows");
+        const EvidenceLook& hung = all_read->looks[7 * 9 + 8];
+        Check(
+            hung.inside_box > 0.25 && hung.inside_box < 0.35 && !hung.in_source &&
+                hung.colour[kColourChestInside] == 0.0F && std::isnan(hung.colour[0]),
+            "that look has a third of its box in the picture, and no colour of a chest that is outside it");
+      }
+    }
+  }
 
   // ---- The same evidence from one decoding thread and from four.
   for (const int decoders : {1, 4}) {
@@ -872,6 +1150,72 @@ void Scans(const fs::path& root) {
     Check(
         resumed.status.ok() && continued.ok() && Differs(*evidence, *continued).empty(),
         "and a later scan goes on from what was kept");
+    // The last picture fails: its instant ends a group of bands, and the failure is the scan's answer all the
+    // same, with the instants before it kept.
+    {
+      PatternReader last_reader;
+      const int64_t last_frame = plan->instants.back().frame;
+      const Scanned last_failed =
+          Scan(game, *plan, root / "last-failed.work", 2, last_reader, {}, [&](MadeUpPictures& p) {
+            p.fail_at = last_frame;
+          });
+      Check(
+          absl::IsDataLoss(last_failed.status) &&
+              last_failed.status.message() ==
+                  "picture " + std::to_string(last_frame) + " of the archive: a made-up fault" &&
+              last_failed.counts.instants < total,
+          "the last picture fails: " + std::string(last_failed.status.message()));
+    }
+    // An instant the evidence does not take, a look whose score is no number: the scan ends with the writer's
+    // words and adds nothing after it.
+    {
+      ScanPlan odd = *plan;
+      odd.looks[odd.instants[40].first_look].look.score = std::nanf("");
+      PatternReader odd_reader;
+      const Scanned refused = Scan(game, odd, root / "odd.work", 2, odd_reader);
+      Check(
+          !refused.status.ok() && refused.status.message().find("score") != std::string::npos &&
+              refused.counts.instants <= 40,
+          "an instant the evidence refuses ends the scan: " + std::string(refused.status.message()) + " after " +
+              std::to_string(refused.counts.instants) + " instants");
+    }
+    // A work file that holds every instant and was not completed, as a scan leaves it that is killed between
+    // its last instant and its end: the next scan needs no picture to end it.
+    {
+      const fs::path work = root / "unended.work";
+      PatternReader whole_reader;
+      {
+        auto unended = EvidenceWriter::Open(work, plan->binding);
+        ScanThreads two{3, 1, 2};
+        const absl::Status scan = RunScan(
+            *plan,
+            two,
+            whole_reader,
+            [&]() -> absl::StatusOr<std::unique_ptr<PictureSource>> {
+              return std::unique_ptr<PictureSource>(new MadeUpPictures(run, kWidth, kHeight));
+            },
+            **unended,
+            {},
+            {},
+            nullptr);
+        Check(scan.ok() && (*unended)->instants() == total && !(*unended)->complete(), "a scan without its end");
+      }
+      auto again = EvidenceWriter::Open(work, plan->binding);
+      ScanCounts counts;
+      ScanThreads two{3, 1, 2};
+      const absl::Status ended = RunScan(
+          *plan,
+          two,
+          whole_reader,
+          [] { return absl::UnknownError("no source is asked for"); },
+          **again,
+          {},
+          {},
+          &counts);
+      Check(
+          ended.ok() && counts.instants == 0 && counts.pictures == 0,
+          "a file with every instant is ended without a picture: " + std::string(ended.message()));
+    }
     // A source that cannot be made, and a picture of another size.
     PatternReader unused;
     auto writer = EvidenceWriter::Open(root / "no-source.work", plan->binding);
@@ -899,6 +1243,43 @@ void Scans(const fs::path& root) {
         absl::IsDataLoss(wrong_size) &&
             wrong_size.message() == "picture 15 of the archive is 320 by 180, not the size its index states",
         "a picture of another size than the index states: " + std::string(wrong_size.message()));
+    // Either side alone is another size.
+    for (const auto& [width, height] : {std::pair{320, kHeight}, std::pair{kWidth, 180}}) {
+      const fs::path one_side = root / ("side-" + std::to_string(width) + "-" + std::to_string(height) + ".work");
+      auto side_writer = EvidenceWriter::Open(one_side, plan->binding);
+      const absl::Status status = RunScan(
+          *plan,
+          threads,
+          unused,
+          [&, width = width, height = height]() -> absl::StatusOr<std::unique_ptr<PictureSource>> {
+            return std::unique_ptr<PictureSource>(new MadeUpPictures(run, width, height));
+          },
+          **side_writer,
+          {},
+          {},
+          nullptr);
+      Check(
+          absl::IsDataLoss(status) &&
+              status.message() ==
+                  "picture 15 of the archive is " + std::to_string(width) + " by " + std::to_string(height) +
+                      ", not the size its index states",
+          "a picture with one side of another size: " + std::string(status.message()));
+    }
+  }
+  // ---- Few looks read: the bands of sixteen instants go to the reader together, however few they are.
+  {
+    ScanSettings few = Settings();
+    few.gate_share = 0.05;
+    const auto sparse = Plan(game, few);
+    Check(sparse.ok(), "a share of a twentieth is planned");
+    if (sparse.ok()) {
+      PatternReader counting;
+      const Scanned read_few = Scan(game, *sparse, root / "few.work", 2, counting);
+      Check(
+          read_few.status.ok() && counting.bands < 64 * 4 && counting.calls >= 6,
+          "the reader is called for every sixteen instants: " + std::to_string(counting.calls) + " calls for " +
+              std::to_string(counting.bands) + " bands of " + std::to_string(total) + " instants");
+    }
   }
   // ---- An answer that is no number is no read, and is counted.
   {
@@ -943,6 +1324,47 @@ void Scans(const fs::path& root) {
   }
 }
 
+// How many instants a work file holds for a reader that opens it beside its writer: the ones that are
+// committed. -1 where it cannot be asked.
+int64_t CommittedInstants(const fs::path& work) {
+  sqlite3* db = nullptr;
+  int64_t count = -1;
+  if (sqlite3_open_v2(work.c_str(), &db, SQLITE_OPEN_READONLY, nullptr) == SQLITE_OK) {
+    sqlite3_busy_timeout(db, 10000);
+    sqlite3_stmt* statement = nullptr;
+    if (sqlite3_prepare_v2(db, "SELECT count(*) FROM instants", -1, &statement, nullptr) == SQLITE_OK &&
+        sqlite3_step(statement) == SQLITE_ROW)
+      count = sqlite3_column_int64(statement, 0);
+    sqlite3_finalize(statement);
+  }
+  sqlite3_close(db);
+  return count;
+}
+
+// Work is committed every 512 instants: a scan that is killed afterwards has lost what came after and no more.
+void Commits(const fs::path& root) {
+  MadeUpRun run;
+  run.samples = 15 * 570 + 2;
+  const Game game = MakeGame(root, "long", run);
+  const auto plan = Plan(game);
+  Check(plan.ok() && plan->instants.size() == 570, "a run of 570 instants is planned");
+  if (!plan.ok())
+    return;
+  const fs::path work = root / "long.work";
+  std::atomic<int64_t> seen{-2};
+  PatternReader reader;
+  // When a decoding thread comes to instant 560 the reader has taken more than 512, the decoders being at
+  // most 24 ahead: the first 512 are in the file for anybody who opens it, and nothing after them.
+  const Scanned scanned = Scan(game, *plan, work, 2, reader, {}, [&](MadeUpPictures& pictures) {
+    pictures.read = [&](int64_t frame) {
+      if (frame == 15 * 560)
+        seen = CommittedInstants(work);
+    };
+  });
+  Check(scanned.status.ok(), "the long scan runs: " + std::string(scanned.status.message()));
+  Check(seen == 512, "512 instants are committed while the scan is at its 560th: " + std::to_string(seen.load()));
+}
+
 void Archives(const fs::path& root) {
   using hm::media::test::MakeSyntheticMp4;
   using hm::media::test::SyntheticMp4;
@@ -959,6 +1381,12 @@ void Archives(const fs::path& root) {
   const auto looks = LookAtArchive(plain, settings);
   Check(looks.ok(), "an archive is looked at: " + std::string(looks.status().message()));
   if (looks.ok()) {
+    // A source of pictures for an archive that has gone since its index was read is none, and says why: that
+    // the file cannot be opened, or, in a build without a software decoder, that it has none.
+    const auto gone = ArchivePictures(root / "gone.mp4", looks->index)();
+    Check(
+        !gone.ok() && !gone.status().message().empty(),
+        "a source for an archive that is not there: " + std::string(gone.status().message()));
     Check(
         looks->frames.size() == 36 && looks->frames[0] == 0 && looks->frames[1] == 10 && looks->frames[35] == 350,
         "every key picture is a look");
@@ -1070,11 +1498,19 @@ void Numbers() {
   read(2, 3, "band", "4", 0.7);
   read(2, 3, "torso", "5", 0.7); // as sure: the first counts
   read(3, 0, "band", "9", 0.95);
-  const auto numbers = NumbersRead(evidence, 0.65);
-  std::string all;
-  for (const ReadNumber& number : numbers)
-    all += number.text + ":" + std::to_string(number.looks) + " ";
-  Check(all == "9:3 17:2 4:1 ", "the numbers read, most often first: " + all);
+  read(4, 0, "band", "21", 0.7);
+  read(4, 0, "torso", "22", 0.9); // the surer band is the second
+  read(5, 0, "band", "", 0);
+  read(5, 0, "torso", "", 0); // a look that was read and showed no number
+  const auto listed = [&](double floor) {
+    std::string all;
+    for (const ReadNumber& number : NumbersRead(evidence, floor))
+      all += number.text + ":" + std::to_string(number.looks) + " ";
+    return all;
+  };
+  Check(listed(0.65) == "9:3 17:2 22:1 4:1 ", "the numbers read, most often first: " + listed(0.65));
+  // Without a floor every look that showed a number counts, and a look that showed none still does not.
+  Check(listed(0) == "9:3 17:2 22:1 4:1 8:1 ", "with a floor of nothing: " + listed(0));
   Check(NumbersRead(Evidence(), 0.65).empty(), "no reads, no numbers");
   Check(NumbersRead(evidence, 0.96).empty(), "a floor above every read");
 }
@@ -1200,14 +1636,20 @@ void Games(const fs::path& root) {
       "/elsewhere/game-a-program_4k_output-with-audio-2.mp4\n");
   receipt("hstream-job-b.yaml", "state: complete\nartifacts:\n  - destination: /elsewhere/game-a_telemetry-3.db\n");
   receipt("hstream-job-c.yaml", "state: complete\nartifacts: [");
+  receipt("hstream-job-e.yaml", "- a list\n- and no receipt\n");
+  receipt("hstream-job-f.yaml", "just a line of text\n");
+  receipt(
+      "hstream-job-g.yaml",
+      "state: complete\nartifacts:\n  - /elsewhere/game-a_telemetry-3.db\n  - "
+      "/elsewhere/game-a-program_4k_output-with-audio-2.mp4\n");
   receipt(
       "other-job.yaml",
       "state: complete\nartifacts:\n  - destination: /elsewhere/game-a_telemetry-3.db\n  - destination: "
       "/elsewhere/game-a-program_4k_output-with-audio-2.mp4\n");
   Check(
       absl::IsFailedPrecondition(FindGameScanSources(request, settings).status()),
-      "a receipt that did not complete, one that names one file, one that cannot be read and a file of another name "
-      "are no proof");
+      "a receipt that did not complete, one that names one file, one that cannot be read, a list, a line of text, "
+      "artifacts that are no maps and a file of another name are no proof");
   receipt(
       "hstream-job-d.yaml",
       "state: complete\nartifacts:\n  - kind: telemetry\n    destination: /elsewhere/game-a_telemetry-3.db\n  - kind: "
@@ -1245,16 +1687,53 @@ void Games(const fs::path& root) {
               "game-a-program_4k_output-with-audio-3.mp4 is still being published: scan it when its run has finished",
       "an archive that is still being published: " + std::string(found.status().message()));
   fs::remove(state / "game-a-program_4k_output-with-audio-3.mp4.hstream-pin");
+  // The run's master, which is published as its tracking output, and its mobile copy are Program pictures
+  // too, whatever the routes are.
+  touch("game-a-program_mobile_output-with-audio-3.mp4");
+  for (const auto& [kind, name] :
+       {std::pair<std::string, std::string>{"program", "game-a-tracking_output-with-audio-3.mp4"},
+        std::pair<std::string, std::string>{"program_mobile", "game-a-program_mobile_output-with-audio-3.mp4"}}) {
+    request.archive = name;
+    found = FindGameScanSources(request, settings);
+    Check(
+        found.ok() && found->archives.size() == 1 && found->archives[0].route == kind &&
+            found->archives[0].path == game / name,
+        "a named " + kind + " archive is taken: " + std::string(found.status().message()));
+  }
+  fs::remove(game / "game-a-program_mobile_output-with-audio-3.mp4");
   request.archive = game / "nothing.mp4";
-  Check(absl::IsNotFound(FindGameScanSources(request, settings).status()), "an archive that is not there");
+  found = FindGameScanSources(request, settings);
+  Check(
+      absl::IsNotFound(found.status()) && found.status().message() == (game / "nothing.mp4").string() + " is not there",
+      "an archive that is not there: " + std::string(found.status().message()));
+  // A name without a directory is a file of the game; a path with one is taken as it is written.
+  request.archive = "elsewhere/game-a-program_4k_output-with-audio-3.mp4";
+  found = FindGameScanSources(request, settings);
+  Check(
+      absl::IsNotFound(found.status()) &&
+          found.status().message() == "elsewhere/game-a-program_4k_output-with-audio-3.mp4 is not there",
+      "a path with a directory is not looked for in the game: " + std::string(found.status().message()));
+  request.archive = game / "nothing.mp4";
   request.database = game / "nothing.db";
-  Check(absl::IsNotFound(FindGameScanSources(request, settings).status()), "a database that is not there");
+  found = FindGameScanSources(request, settings);
+  Check(
+      absl::IsNotFound(found.status()) && found.status().message() == (game / "nothing.db").string() + " is not there",
+      "a database that is not there: " + std::string(found.status().message()));
   request.archive.reset();
-  Check(absl::IsInvalidArgument(FindGameScanSources(request, settings).status()), "a database without its archive");
+  found = FindGameScanSources(request, settings);
+  Check(
+      absl::IsInvalidArgument(found.status()) &&
+          found.status().message() == "--database and --archive name a pair: give both or neither",
+      "a database without its archive: " + std::string(found.status().message()));
   request.archive = game / "game-a-program_4k_output-with-audio-3.mp4";
   request.database = game / "game-a_telemetry-3.db";
   request.run = 3;
-  Check(absl::IsInvalidArgument(FindGameScanSources(request, settings).status()), "a run's number beside its files");
+  found = FindGameScanSources(request, settings);
+  Check(
+      absl::IsInvalidArgument(found.status()) &&
+          found.status().message() ==
+              "--run names the game's run by its number; --database and --archive name its files",
+      "a run's number beside its files: " + std::string(found.status().message()));
   request.run.reset();
   request.database.reset();
   request.archive.reset();
@@ -1364,6 +1843,7 @@ int main() {
     Plans(made);
     Rates(made);
     Scans(made);
+    Commits(made);
     Archives(made);
     Numbers();
     Games(made);

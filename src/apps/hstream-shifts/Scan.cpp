@@ -187,10 +187,12 @@ bool WorkWasBegun(const std::optional<std::string>& named, const std::string& wo
   return false;
 }
 
+// The most memory the process held, in megabytes of a million bytes, as a file's size is said: the kernel
+// counts it in units of 1024 bytes.
 double PeakResidentMegabytes() {
   struct rusage usage {};
   ::getrusage(RUSAGE_SELF, &usage);
-  return static_cast<double>(usage.ru_maxrss) / 1024.0;
+  return static_cast<double>(usage.ru_maxrss) * 1024.0 / 1e6;
 }
 
 std::string OneDecimal(double value) {

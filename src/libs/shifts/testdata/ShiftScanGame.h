@@ -35,8 +35,14 @@ struct MadeUpRun {
   // The first sample with a Program camera row, and samples after it that have none.
   int first_camera_sample = 3;
   std::vector<int> samples_without_camera;
+  // Samples at which the Program camera looks at a part of the canvas where nobody is; samples at which the
+  // box whose id tells the parity, the last of its sample, lies outside the camera's picture; and samples at
+  // which that box hangs into the picture from above with its lowest third, both its bands above the edge.
+  std::vector<int> samples_with_camera_away, samples_with_marker_outside, samples_with_marker_above;
   bool rotation_rows = true;
   double edge_left = 0, edge_right = 0;
+  // Nobody moves: every box stands where it stands at sample 1, and the camera does not pan.
+  bool nobody_moves = false;
   // The launch configuration the run archived; empty: none.
   std::string launch;
   // A second run in the same database, completed or not.
@@ -45,14 +51,24 @@ struct MadeUpRun {
   int bad_track_id_sample = 0;
   // A sample at which the run was sought; 0: none.
   int sought_at_sample = 0;
+  // The run's seek epoch and the source its frames come from, which a run that began after a seek, or on its
+  // second source, has other than 0 from its first sample on.
+  int seek_epoch = 0, source_id = 0;
 
   int64_t pts_ns(int sample) const {
     return static_cast<int64_t>(sample - 1) * period_numerator / period_denominator;
   }
-  // The Program camera of a sample: 1600 by 900, panning to the right and back.
-  CanvasBox camera(int sample) const {
-    const int phase = sample % 120;
+  // Where the skaters are: a box of 1600 by 900 that pans to the right and back. It is the Program camera of
+  // every sample but those at which the camera looks away, to the canvas's right end.
+  CanvasBox stage(int sample) const {
+    const int phase = nobody_moves ? 1 : sample % 120;
     return {200.0 + 12.0 * (phase < 60 ? phase : 120 - phase), 150.0, 1600.0, 900.0};
+  }
+  CanvasBox camera(int sample) const {
+    for (const int away : samples_with_camera_away)
+      if (away == sample)
+        return {3300.0, 100.0, 640.0, 360.0};
+    return stage(sample);
   }
   // A skater's id and box at a sample. Skaters with an even place are large and slow, the others small and
   // quick; skater 0 stands at the picture's upper left, where a launch draws its scoreboard. Every skater
@@ -63,8 +79,8 @@ struct MadeUpRun {
   CanvasBox skater(int place, int sample) const {
     const bool large = place % 2 == 0;
     const double period = large ? 240.0 : 90.0;
-    const double swing = std::sin(2 * M_PI * sample / period) * (large ? 60.0 : 200.0);
-    const CanvasBox view = camera(sample);
+    const double swing = std::sin(2 * M_PI * (nobody_moves ? 1 : sample) / period) * (large ? 60.0 : 200.0);
+    const CanvasBox view = stage(sample);
     // Whole eighths of a pixel, so that a box is the same number however it is read.
     const double left = std::round((view.left + 60.0 + 190.0 * place + swing) * 8) / 8;
     const double top = place == 0 ? view.top + 10.0 : 420.0 + 12.0 * place;
@@ -75,7 +91,13 @@ struct MadeUpRun {
     return 90 + static_cast<uint64_t>(sample % 2);
   }
   CanvasBox marker(int sample) const {
-    const CanvasBox view = camera(sample);
+    const CanvasBox view = stage(sample);
+    for (const int outside : samples_with_marker_outside)
+      if (outside == sample)
+        return {view.left - 500.0, view.top + 600.0, 80.0, 200.0};
+    for (const int above : samples_with_marker_above)
+      if (above == sample)
+        return {view.left + 700.0, view.top - 140.0, 80.0, 200.0};
     return {view.left + 700.0, view.top + 600.0, 80.0, 200.0};
   }
   bool has_camera(int sample) const {
@@ -129,11 +151,11 @@ inline void WriteRunDatabase(const std::filesystem::path& file, const MadeUpRun&
         "INSERT INTO geometries VALUES (" + id + ",1," + std::to_string(run.canvas_width) + "," +
             std::to_string(run.canvas_height) + ",'stitched','made-up',NULL,NULL,NULL,'identity')");
     for (int sample = 1; sample <= run.samples; ++sample) {
-      const int seek = run.sought_at_sample != 0 && sample >= run.sought_at_sample ? 1 : 0;
+      const int seek = run.seek_epoch + (run.sought_at_sample != 0 && sample >= run.sought_at_sample ? 1 : 0);
       Sql(db,
-          "INSERT INTO frames VALUES (" + id + "," + std::to_string(sample) + ",0," + std::to_string(sample - 1) +
-              ",NULL,NULL," + std::to_string(run.pts_ns(sample)) + ",NULL," + std::to_string(seek) + ",1,1,0," +
-              std::to_string(run.skaters + 1) + ")");
+          "INSERT INTO frames VALUES (" + id + "," + std::to_string(sample) + "," + std::to_string(run.source_id) +
+              "," + std::to_string(sample - 1) + ",NULL,NULL," + std::to_string(run.pts_ns(sample)) + ",NULL," +
+              std::to_string(seek) + ",1,1,0," + std::to_string(run.skaters + 1) + ")");
       int ordinal = 0;
       const auto box = [&](uint64_t track, const CanvasBox& at, double score) {
         const std::string name = sample == run.bad_track_id_sample && ordinal == 0 ? std::string("'seven'")

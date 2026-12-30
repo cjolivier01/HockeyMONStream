@@ -52,14 +52,14 @@ constexpr size_t kMaximumReceiptBytes = size_t{4} << 20;
 // Says how far a stage is: at its first step, then at most once a second, and once when it is through.
 class Teller {
  public:
-  Teller(const ScanTold& told, const char* stage, int64_t total) : told_(told), stage_(stage), total_(total) {}
+  Teller(const ScanTold& told, const char* stage, int64_t total)
+      : told_(told), stage_(stage), total_(total), last_(std::chrono::steady_clock::now() - kToldEvery) {}
   void operator()(int64_t done) {
     if (!told_ || through_)
       return;
     const auto now = std::chrono::steady_clock::now();
-    if (said_ && done != total_ && now - last_ < kToldEvery)
+    if (done != total_ && now - last_ < kToldEvery)
       return;
-    said_ = true;
     through_ = done == total_;
     last_ = now;
     told_({stage_, done, total_});
@@ -69,7 +69,7 @@ class Teller {
   const ScanTold& told_;
   const char* stage_;
   int64_t total_;
-  bool said_ = false, through_ = false;
+  bool through_ = false;
   std::chrono::steady_clock::time_point last_;
 };
 
@@ -90,9 +90,9 @@ std::string Rate(double value) {
   return text;
 }
 
-// A value the evidence keeps as a double, or as none.
+// A value the evidence keeps as a double. One that is no number stays none: the evidence's NaN.
 double Kept(float value) {
-  return std::isnan(value) ? kNoEvidenceValue : static_cast<double>(value);
+  return static_cast<double>(value);
 }
 
 struct Stopwatch {
@@ -134,11 +134,12 @@ Decoded Decode(const ScanPlan& plan, int64_t k, PictureSource& source) {
   std::array<float, kColourValues> none;
   none.fill(kNoColour);
   decoded.colours.assign(instant.looks, none);
-  // A picture is decoded only where a look has a place in it.
+  // A picture is decoded only where a look has a place in it. The looks of an instant without a Program
+  // camera have none.
   bool needed = false;
   for (size_t i = 0; i < instant.looks && !needed; ++i)
     needed = plan.looks[instant.first_look + i].inside_box > 0;
-  if (!instant.placed || !needed)
+  if (!needed)
     return decoded;
   const Stopwatch watch;
   auto picture = source.Read(instant.frame);
@@ -164,16 +165,11 @@ Decoded Decode(const ScanPlan& plan, int64_t k, PictureSource& source) {
     if (!look.read)
       continue;
     for (size_t band = 0; band < plan.bands.size(); ++band) {
-      // A band is read where some of it lies inside the picture.
-      if (!(InsideShare(look.box, plan.picture_width, plan.picture_height, plan.bands[band].fractions) > 0))
-        continue;
+      // A band is read where it has a pixel in the picture: its rectangle, cut to the picture.
       const auto rectangle = BandRectangle(look.box, plan.bands[band].fractions);
-      if (!rectangle)
-        continue;
-      auto crop = CutRectangle(view, *rectangle);
-      if (!crop)
-        continue;
-      decoded.bands.push_back({i, band, *rectangle, std::move(*crop)});
+      auto crop = rectangle ? CutRectangle(view, *rectangle) : std::nullopt;
+      if (crop)
+        decoded.bands.push_back({i, band, *rectangle, std::move(*crop)});
     }
   }
   decoded.seconds = watch.seconds();
@@ -193,18 +189,15 @@ class Decoders {
     for (auto& source : sources_)
       threads_.emplace_back([this, &source] { Work(*source); });
   }
+  // The threads end with the picture each is at.
   ~Decoders() {
-    Stop();
-  }
-  void Stop() {
     {
       const std::lock_guard<std::mutex> lock(mutex_);
       stopped_ = true;
     }
     changed_.notify_all();
     for (std::thread& thread : threads_)
-      if (thread.joinable())
-        thread.join();
+      thread.join();
   }
   // Instant `k`, which is the next the reader takes, where it is decoded within the wait.
   std::optional<Decoded> Take(int64_t k) {
@@ -879,7 +872,6 @@ absl::Status RunScan(
     }
     tell(k - static_cast<int64_t>(group.size()));
   }
-  decoders.Stop();
   if (!status.ok()) {
     // What was added is kept: a scan that is started again goes on after it.
     const absl::Status kept = writer.Commit();

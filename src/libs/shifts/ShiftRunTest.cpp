@@ -304,6 +304,51 @@ void Tracks(const fs::path& root) {
                 bad_file.string() + ": a tracker id of sample 20 is no decimal number of 64 bits",
         "a tracker id that is no number: " + std::string(refused.status().message()));
   }
+  // Neither is an id of no digits, nor one of 21 digits, whatever number its zeros leave.
+  for (const char* id : {"", "000000000000000000001"}) {
+    const fs::path odd_file = root / "odd-id.db";
+    WriteRunDatabase(odd_file, run);
+    sqlite3* db = nullptr;
+    sqlite3_open(odd_file.c_str(), &db);
+    Sql(db, std::string("UPDATE tracks SET tracking_id='") + id + "' WHERE sample_id=16 AND ordinal=2");
+    sqlite3_close(db);
+    auto odd = RunReader::Open(odd_file, "");
+    const auto refused = odd.ok() ? (*odd)->ReadTracks({16}, {}, {}, {}) : absl::StatusOr<RunTracks>(odd.status());
+    Check(
+        absl::IsFailedPrecondition(refused.status()) &&
+            refused.status().message() ==
+                odd_file.string() + ": a tracker id of sample 16 is no decimal number of 64 bits",
+        std::string("a tracker id `") + id + "`: " + std::string(refused.status().message()));
+  }
+  // A run that began after a seek, on its second source: its epoch and its source are what they are at its
+  // first sample, and a run of one piece all the same.
+  {
+    MadeUpRun later = run;
+    later.seek_epoch = 5;
+    later.source_id = 2;
+    const fs::path later_file = root / "later.db";
+    WriteRunDatabase(later_file, later);
+    const auto opened = RunReader::Open(later_file, "");
+    Check(opened.ok(), "a run whose seek epoch and source are not 0: " + std::string(opened.status().message()));
+  }
+  // The reader pins what it reads: while it lives, nobody else changes the database under its pass.
+  {
+    const fs::path pinned_file = root / "pinned.db";
+    WriteRunDatabase(pinned_file, run);
+    auto pinned = RunReader::Open(pinned_file, "");
+    Check(pinned.ok(), "the run opens");
+    sqlite3* db = nullptr;
+    sqlite3_open(pinned_file.c_str(), &db);
+    const int changed = sqlite3_exec(db, "UPDATE runs SET producer = 'another'", nullptr, nullptr, nullptr);
+    Check(changed == SQLITE_BUSY, "a change beside an open reader is turned away: " + std::to_string(changed));
+    sqlite3_close(db);
+    pinned->reset();
+    sqlite3_open(pinned_file.c_str(), &db);
+    Check(
+        sqlite3_exec(db, "UPDATE runs SET producer = 'another'", nullptr, nullptr, nullptr) == SQLITE_OK,
+        "and taken when the reader has gone");
+    sqlite3_close(db);
+  }
   // An id of all 64 bits is kept; one bit more is refused.
   {
     const fs::path wide_file = root / "wide-id.db";
