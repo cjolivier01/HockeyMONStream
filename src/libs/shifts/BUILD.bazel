@@ -296,3 +296,71 @@ cc_test(
         "@yaml-cpp",
     ],
 )
+
+# ---- Decoder P of the solver, "presence": how probably each skater is on the ice, second by second.
+# docs/shift-detection.md, "Decoder P: presence".
+
+cc_library(
+    name = "solver_presence",
+    srcs = ["SolverPresence.cpp"],
+    hdrs = ["SolverPresence.h"],
+    copts = SOLVER_COPTS,
+    include_prefix = "hstream/src/libs/shifts",
+    visibility = ["//visibility:public"],
+    deps = [
+        ":solver_front",
+        ":solver_ground",
+        ":solver_model",
+        ":solver_paths",
+        ":solver_settings",
+        "@com_google_absl//absl/status",
+        "@com_google_absl//absl/status:statusor",
+        "@com_google_absl//absl/strings",
+    ],
+)
+
+# What the measured solver's decoder P made of the made-up games: testdata/solver_presence_cases.py names
+# the runs, which are testdata/solver_cases.py's and some that change the decoder's settings, and writes the
+# table from that program's answers.
+cc_library(
+    name = "solver_presence_cases",
+    testonly = True,
+    hdrs = ["testdata/SolverPresenceCases.h"],
+    textual_hdrs = ["testdata/solver_presence_cases.inc"],
+)
+
+# The table is of the runs its script names, with the settings it gives them.
+py_test(
+    name = "solver_presence_cases_test",
+    size = "small",
+    srcs = [
+        "testdata/solver_cases.py",
+        "testdata/solver_presence_cases.py",
+    ],
+    args = [
+        "check",
+        "$(location testdata/solver_presence_cases.inc)",
+    ],
+    data = ["testdata/solver_presence_cases.inc"],
+    main = "testdata/solver_presence_cases.py",
+)
+
+cc_test(
+    name = "solver_presence_test",
+    size = "small",
+    srcs = ["SolverPresenceTest.cpp"],
+    args = ["$(location //configs:baseline.yaml)"],
+    copts = SOLVER_COPTS,
+    data = ["//configs:baseline.yaml"],
+    deps = [
+        ":solver_cases",
+        ":solver_front",
+        ":solver_ground",
+        ":solver_model",
+        ":solver_paths",
+        ":solver_presence",
+        ":solver_presence_cases",
+        ":solver_settings",
+        "@yaml-cpp",
+    ],
+)

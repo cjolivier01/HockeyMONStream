@@ -233,4 +233,95 @@ absl::StatusOr<SolverPathsSettings> ResolveSolverPathsSettings(const YAML::Node&
   return settings;
 }
 
+namespace {
+namespace presence {
+
+// A bound: a number as every other of the section is written, and, where bounds below 0 are taken, with a
+// minus sign before it. nullopt for anything else.
+std::optional<double> Bound(const std::string& text, bool below) {
+  if (!below || text.empty() || text[0] != '-')
+    return Decimal(text);
+  const std::optional<double> value = Decimal(text.substr(1));
+  return value ? std::optional<double>(-*value) : std::nullopt;
+}
+
+// A key of `shifts.solver.presence` that holds two bounds: a list of two numbers from `low` to `high`, the
+// first no larger than the second. With `above`, a bound of 0 is refused.
+absl::Status Bounds(
+    const YAML::Node& baseline,
+    const char* key,
+    int64_t low,
+    int64_t high,
+    bool above,
+    SolverPresenceSettings::Bounds* bounds) {
+  const std::string name = std::string("shifts.solver.presence.") + key;
+  const YAML::Node list = At(baseline, {"shifts", "solver", "presence", key});
+  if (!list.IsDefined())
+    return absl::InvalidArgumentError(name + " is missing");
+  // What is no number is in no range; an entry that is no scalar has no text, and no text is no number.
+  double values[2] = {std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::quiet_NaN()};
+  if (list.IsSequence() && list.size() == 2)
+    for (size_t i = 0; i < 2; ++i)
+      values[i] = Bound(list[i].Scalar(), low < 0).value_or(std::numeric_limits<double>::quiet_NaN());
+  const auto inside = [&](double value) {
+    return value >= static_cast<double>(low) && value <= static_cast<double>(high) && !(above && value == 0);
+  };
+  if (!inside(values[0]) || !inside(values[1]) || values[0] > values[1])
+    return absl::InvalidArgumentError(
+        name +
+        (above ? " must be a list of two numbers above 0 and at most " + std::to_string(high)
+               : " must be a list of two numbers from " + std::to_string(low) + " to " + std::to_string(high)) +
+        ", the lower first");
+  bounds->low = values[0];
+  bounds->high = values[1];
+  return absl::OkStatus();
+}
+
+} // namespace presence
+} // namespace
+
+absl::StatusOr<SolverPresenceSettings> ResolveSolverPresenceSettings(const YAML::Node& baseline) {
+  Block block(baseline, "presence");
+  SolverPresenceSettings settings;
+  settings.chain_gap_s = block.Number("chain_gap_s", 3600);
+  settings.contest_margin_s = block.Number("contest_margin_s", 3600);
+  settings.colour_sighting_cap = block.Number("colour_sighting_cap", 1000);
+  settings.shift_mean_s = block.Number("shift_mean_s", 3600, true);
+  settings.shift_phases = block.Whole("shift_phases", 1, 100);
+  settings.rest_phases = block.Whole("rest_phases", 1, 100);
+  settings.skaters_on = block.Whole("skaters_on", 1, 100);
+  settings.boundary_at_stoppage = block.Number("boundary_at_stoppage", 1);
+  settings.switch_cap = block.Number("switch_cap", 1);
+  settings.period_lead_s = block.Number("period_lead_s", 3600);
+  settings.period_tail_s = block.Number("period_tail_s", 3600);
+  settings.price_iterations = block.Whole("price_iterations", 1, 1000);
+  settings.price_step = block.Number("price_step", 1000);
+  settings.price_step_halves_after = block.Number("price_step_halves_after", 1000000, true);
+  settings.price_min_stretch_s = block.Number("price_min_stretch_s", 3600);
+  // The first fault is the one that is told, whichever kind of key it is in.
+  absl::Status fault = block.status();
+  if (fault.ok())
+    fault = presence::Bounds(baseline, "price_bounds", -1000, 1000, false, &settings.price_bounds);
+  settings.sync_beta = block.Number("sync_beta", 1000);
+  settings.sync_window_s = block.Whole("sync_window_s", 0, 60);
+  settings.sync_damping = block.Number("sync_damping", 1);
+  settings.player_prior_sightings = block.Number("player_prior_sightings", 1000000, true);
+  if (fault.ok())
+    fault = block.status();
+  if (fault.ok())
+    fault = presence::Bounds(baseline, "player_multiplier_bounds", 0, 1000, true, &settings.player_multiplier_bounds);
+  settings.mate_weight = block.Number("mate_weight", 1000);
+  settings.mate_clip = block.Number("mate_clip", 1000);
+  settings.mate_smoothing_s = block.Number("mate_smoothing_s", 86400);
+  settings.mate_source_min_sightings = block.Number("mate_source_min_sightings", 1000000);
+  settings.mate_rounds = block.Whole("mate_rounds", 0, 10);
+  settings.mate_damping = block.Number("mate_damping", 1);
+  settings.on_threshold = block.Number("on_threshold", 1);
+  if (fault.ok())
+    fault = block.status();
+  if (!fault.ok())
+    return fault;
+  return settings;
+}
+
 } // namespace hm::shifts

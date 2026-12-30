@@ -1669,3 +1669,71 @@ shifts:
       exit_entry_after_s: 1
       # A shorter stay is dropped.
       min_shift_s: 3
+    # Decoder P: how probably each skater is on the ice, second by second.
+    presence:
+      # Reads of one number on one tracker id are one sighting while two in
+      # a row lie this many seconds apart or less.
+      chain_gap_s: 5
+      # Another number read on the id within this many seconds of a sighting
+      # contests it: a sighting read less often than that number is dropped.
+      contest_margin_s: 5
+      # The summed colour log-odds of a sighting's looks stay inside this.
+      colour_sighting_cap: 6
+      # The mean length of a stay on the ice, in seconds.
+      shift_mean_s: 82
+      # The phases a stay on the ice passes through ...
+      shift_phases: 3
+      # ... and a rest: the more phases, the less its length varies.
+      rest_phases: 5
+      # The skaters a team has on the ice: what the price holds each team's
+      # count to and, with the roster's size, how long a rest is.
+      skaters_on: 5
+      # The share of changes that fall into a stoppage.
+      boundary_at_stoppage: 0.8
+      # A change is never more probable than this in one second.
+      switch_cap: 0.5
+      # A period counts from this many seconds before its detected start ...
+      period_lead_s: 30
+      # ... to this many after its end; outside the periods nobody is shown.
+      period_tail_s: 10
+      # The passes over all players in each round; the price, the sync and
+      # the mates move after each.
+      price_iterations: 30
+      # What a play stretch's price moves in the first pass for each skater
+      # too many or too few, in nats ...
+      price_step: 1
+      # ... and half of it after this many passes.
+      price_step_halves_after: 20
+      # A play stretch shorter than this pays as one of this many seconds.
+      price_min_stretch_s: 10
+      # A play stretch's price stays inside these two: what filling an empty
+      # place is worth at most, and what a sixth skater costs at most.
+      price_bounds: [-3, 20]
+      # A change is this much more probable for each team-mate expected to
+      # change nearby; 0 switches that off ...
+      sync_beta: 3
+      # ... nearby being this many seconds either way.
+      sync_window_s: 6
+      # How far the sync moves towards its new value after each pass.
+      sync_damping: 0.5
+      # A player's own rates of being sighted are held to the model's by this
+      # many sightings ...
+      player_prior_sightings: 5
+      # ... and stay inside these two multiples of them.
+      player_multiplier_bounds: [0.1, 4]
+      # The weight of who else is on, as the well-read team-mates tell it; 0
+      # switches that off.
+      mate_weight: 0.8
+      # What one team-mate tells stays inside this, in nats, either way ...
+      mate_clip: 3
+      # ... and is held to his own share of the play by this many seconds.
+      mate_smoothing_s: 60
+      # A team-mate is well read when his sightings of two reads or more
+      # weigh this much in all.
+      mate_source_min_sightings: 10
+      # The rounds in which team-mates count.
+      mate_rounds: 2
+      # How far their weight moves towards its new value after each pass.
+      mate_damping: 0.5
+      # A skater is shown in a second from this probability of being on.
+      on_threshold: 0.45
