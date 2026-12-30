@@ -425,8 +425,8 @@ different seconds, which is why the majority is better than any one of them.
 
 What exists today is the ground all three stand on, the front end, and decoder T with the two roster
 repairs that rest on it. Decoders P and L, the vote and the command that writes a shift list arrive after
-them. So nothing here writes a document yet, and decoder T alone is no answer: it names a player only where
-his number is read on a body.
+them. So nothing here writes a document yet, and decoder T alone is no answer: where a player's number is
+not read, it has nothing to name him by.
 
 ### What it takes
 
@@ -459,9 +459,10 @@ With the shipped settings that is the stock reader alone, its `torso` and `band`
 **Whose sweater a look shows.** Nothing is configured about colours. The solver learns them inside each
 game from the reads themselves: a look whose read is a two-digit number that one team lists and the other
 does not is labelled with that team. From the labelled looks' 69 colour numbers it fits a linear
-discriminant between the two teams, and every look then gets one number, the log-odds that its sweater is
-team A's, scaled by `front.colour_temper` and kept inside `front.colour_look_cap`. A look read both ways by
-two readers labels nothing, and neither does a look whose colour is not whole.
+discriminant between the two teams, and a look whose colour is whole then gets one number, the log-odds
+that its sweater is team A's, scaled by `front.colour_temper` and kept inside `front.colour_look_cap`. A
+look read both ways by two readers labels nothing. A look whose colour is not whole labels nothing either,
+and its number is 0: it says nothing.
 
 A team needs `front.colour_min_labels` labelled looks, 20. Where one has fewer, or every number is on both
 rosters, **no colour model is fitted** and colour says nothing: the teams are told apart by the roster
@@ -507,7 +508,7 @@ therefore does not trust an id across a contact.
    at the faceoff; one first seen later in play began there, as a change on the fly. A stay last seen in
    play lasts to the whistle, unless a team-mate came on on the fly more than `paths.exit_entry_after_s`
    after it was last seen: then it ends `paths.exit_lag_s`, 3.5 s, after he came. A stay seen in a stoppage
-   begins or ends where it was seen. Only a stay at probability `paths.extend_min`, 0.7, is moved.
+   begins or ends where it was seen. A stay under probability `paths.extend_min`, 0.7, is not moved.
 10. **Shifts.** Stays shorter than `paths.min_shift_s` are dropped; stays that touch, or that only a stoppage
     separates, are one shift.
 
@@ -537,7 +538,11 @@ nothing is replaced then.
 
 ### The settings and the model
 
-Every number the solver uses is in one of two places.
+Each number that was tuned or fitted is in one of two places. Numbers that are part of the method itself
+and were not tuned stand in the code: for example a look's 0.051 s of slack and 0.26 s of reach around a
+segment, the 0.8 of a window that its rows have to span and the fifth row at which a window is tried, the
+half second by which a stay is moved past a faceoff and a whistle, and the 0.1001 s between two samples of
+the tracks.
 
 **Set by hand or by a sweep: `shifts.solver` of `configs/baseline.yaml`.** The keys are named as the
 measured program named its parameters, a block a part: `shifts.solver.front` and `shifts.solver.paths`
@@ -584,14 +589,14 @@ reader needs them fitted again.
 
 Decoder T is one of three, and these are its own limits; the vote exists because of them.
 
-- **A player whose number is not read is never named by it.** A bare back, a number hidden by a fold, a
+- **A player whose number is not read is not named by it.** A bare back, a number hidden by a fold, a
   one-digit number on a dark sweater: decoder T has no sighting of him, and the other two decoders have to
   place him from who else is on.
 - **Two numbers read often on one body leave it unnamed.** The reads of one number on one segment count up
   to a cap; a body on which a second number is misread often reaches the cap for both, and neither player
   is probable enough to be a sighting.
 - **A change on the fly is found late.** The leaving player is hardly read in his last seconds, and his
-  stay is ended only once the player who came for him has been seen.
+  stay is ended when the player who came for him is first seen, not when he left.
 - **A roster line for somebody who is not there** stays, unless a discovered number takes its place. And a
   discovered number is a suggestion: a misread that passes every test above would be added.
 - **A number worn on both teams** is placed by colour alone; the few looks of a body that get the other
@@ -602,25 +607,28 @@ Decoder T is one of three, and these are its own limits; the vote exists because
   spread thin.
 - **The play detector's mistakes are inherited**: a stay is moved to a faceoff and a whistle that the play
   detector found.
-- **Five skaters a team are not assumed here, and nothing else about hockey either**: decoder T is content
-  with three or seven players of a team at once. The other two decoders know better.
+- **Five skaters a team are not assumed here**: decoder T is content with three or seven players of a team
+  at once. The other two decoders know better.
 
 ### The port
 
 The front end and decoder T are a port of a Python program written with numpy, and they are held to that
 program, not to a description of it.
 
-- Every rule that orders or rounds is the program's: halves go to the even number, a tie goes to the first
-  of equals, every sort keeps the order of equals, an interval `[start, end)` covers second `s` when
+- The rules that order and round are the program's: halves go to the even number, a tie goes to the first
+  of equals, a sort keeps the order of equals, an interval `[start, end)` covers second `s` when
   `start <= s + 0.5 < end`, a stretch of play is play from its rounded start up to its rounded end, a time
-  in a stoppage belongs to the stretch before it. `SolverGround.h` holds them, each with its test.
+  in a stoppage belongs to the stretch before it. `SolverGround.h` holds the ones that are functions, each
+  with its test.
 - The targets are compiled with `-ffp-contract=off`, as the play detector is.
-- So the segments, each look's segment, the count of reads on each segment and the bounds of every shift
-  are the program's **bit for bit**. The colour values and the probabilities are not: the program solves
-  the discriminant's 69 equations and multiplies through a linear algebra library, and has exponentials
-  and logarithms of its own; here the equations are solved by a Cholesky factor and every sum is taken in
-  order. A look's colour value differed by at most 0.0000000001 and a probability by at most
-  0.000000000003 on three recorded games, and no decision differed.
+- So the segments and each look's segment are the program's **bit for bit**. The colour values and the
+  probabilities are not: the program solves the discriminant's 69 equations and multiplies through a linear
+  algebra library, and has exponentials and logarithms of its own; here the equations are solved by a
+  Cholesky factor and sums are taken in order. A look's colour value differed by at most 0.0000000001 and
+  a probability by at most 0.000000000003 on three recorded games, and no decision differed. The count of
+  reads on a segment and a shift's two bounds have no such arithmetic in them (a bound is a sum or a
+  difference of the tracks' times and the play's): they are the program's bit for bit wherever the
+  probabilities fall on the same side of the method's thresholds, as they did in each comparison made.
 - Three things are done otherwise than the program does them, on purpose. Tracker ids are ordered as the
   unsigned numbers they are, which is the program's order for every id below 2^63. A look is matched to a
   segment by comparing its id and its time, where the program compares one number made of both, which loses
