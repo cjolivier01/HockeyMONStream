@@ -260,7 +260,7 @@ absl::Status Bounds(
   if (!list.IsDefined())
     return absl::InvalidArgumentError(name + " is missing");
   // What is no number is in no range; an entry that is no scalar has no text, and no text is no number.
-  double values[2] = {std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::quiet_NaN()};
+  double values[] = {std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::quiet_NaN()};
   if (list.IsSequence() && list.size() == 2)
     for (size_t i = 0; i < 2; ++i)
       values[i] = Bound(list[i].Scalar()).value_or(std::numeric_limits<double>::quiet_NaN());

@@ -39,16 +39,10 @@ double SightingGain(double weight, const std::array<double, 2>& rate, double mul
 // The pieces of a mask: each run of seconds that are set, from its first to one past its last.
 std::vector<std::pair<size_t, size_t>> Pieces(const std::vector<bool>& mask) {
   std::vector<std::pair<size_t, size_t>> pieces;
-  for (size_t first = 0; first < mask.size();) {
-    if (!mask[first]) {
-      ++first;
-      continue;
-    }
-    size_t past = first;
-    while (past < mask.size() && mask[past])
-      ++past;
-    pieces.emplace_back(first, past);
-    first = past;
+  for (auto first = std::find(mask.begin(), mask.end(), true); first != mask.end();) {
+    const auto past = std::find(first, mask.end(), false);
+    pieces.emplace_back(first - mask.begin(), past - mask.begin());
+    first = std::find(past, mask.end(), true);
   }
   return pieces;
 }
@@ -140,15 +134,14 @@ SolverSightings PresenceSightings(const SolverFront& front, const SolverPresence
   SolverSightings sightings;
   // The first row of each sighting; and one past the last row of all.
   std::vector<size_t> starts;
-  if (count > 0)
-    starts.push_back(0);
-  for (size_t i = 1; i < count; ++i)
-    if (track[i] != track[i - 1] || number[i] != number[i - 1] || t[i] - t[i - 1] > settings.chain_gap_s)
-      starts.push_back(i);
-  starts.push_back(count);
   const double cap = settings.colour_sighting_cap;
-  for (size_t s = 0; s + 1 < starts.size(); ++s) {
-    const size_t first = starts[s], past = starts[s + 1];
+  for (size_t first = 0; first < count;) {
+    // A sighting takes in the rows of its id and number that follow one another within the gap.
+    size_t past = first + 1;
+    while (past < count && track[past] == track[first] && number[past] == number[first] &&
+           t[past] - t[past - 1] <= settings.chain_gap_s)
+      ++past;
+    starts.push_back(first);
     sightings.track.push_back(track[first]);
     sightings.number.push_back(number[first]);
     sightings.t0.push_back(t[first]);
@@ -157,7 +150,9 @@ SolverSightings PresenceSightings(const SolverFront& front, const SolverPresence
     sightings.stock.push_back(
         std::count(stock.begin() + static_cast<int64_t>(first), stock.begin() + static_cast<int64_t>(past), true));
     sightings.colour.push_back(Bounded(colour_before[past] - colour_before[first], -cap, cap));
+    first = past;
   }
+  starts.push_back(count);
 
   // The contest: among the rows of a sighting's id that can contest and lie around it, the most that
   // any one other number has.
@@ -185,7 +180,7 @@ SolverSightings PresenceSightings(const SolverFront& front, const SolverPresence
 
 size_t SolverSightingMark(int64_t reads, int64_t stock) {
   // 1,0  1,1  2,0  2,1  2,2  3,0  3,1  3,2
-  constexpr size_t kFirst[3] = {0, 2, 5};
+  constexpr size_t kFirst[] = {0, 2, 5};
   const int64_t many = std::min<int64_t>(reads, 3);
   return kFirst[many - 1] + static_cast<size_t>(std::min<int64_t>(stock, std::min<int64_t>(2, many)));
 }
@@ -202,7 +197,7 @@ SolverSkaterSightings SkaterSightings(
     const SolverSkater& skater,
     int64_t seconds) {
   // P3. A number both teams list cannot be placed without colour.
-  bool listed[2] = {false, false};
+  bool listed[] = {false, false};
   for (const auto& identity : front.identities)
     if (identity.number == skater.number)
       listed[static_cast<size_t>(identity.team)] = true;
@@ -433,7 +428,7 @@ std::vector<double> PresenceSync(
   // Over its mean: that of the periods' seconds of play for a second of play, and of their other seconds
   // for another; a second of a period is among the seconds of its kind, so each mean it is divided by is
   // of one second at least.
-  double sum[2] = {0.0, 0.0}, count[2] = {0.0, 0.0};
+  double sum[] = {0.0, 0.0}, count[] = {0.0, 0.0};
   for (size_t second = 0; second < sync.size(); ++second)
     if (active[second]) {
       sum[play[second]] += sync[second];
@@ -571,15 +566,15 @@ absl::StatusOr<SolverPresence> SolvePresence(
   const std::vector<bool>& active = presence.active;
 
   // Each team's chain.
-  std::array<size_t, 2> team_size = {0, 0};
+  size_t team_size[] = {0, 0};
   std::vector<size_t> team(players);
   for (size_t p = 0; p < players; ++p) {
     team[p] = static_cast<size_t>(skaters[p].team);
     ++team_size[team[p]];
   }
-  std::array<SolverPresenceChain, 2> chain;
-  for (const size_t side : {size_t{0}, size_t{1}}) {
-    chain[side] = PresenceChainOf(team_size[side], settings);
+  const SolverPresenceChain chain[] = {
+      PresenceChainOf(team_size[0], settings), PresenceChainOf(team_size[1], settings)};
+  for (const size_t side : {size_t{0}, size_t{1}})
     if (team_size[side] > 0 && !(chain[side].rest_advance <= 1.0))
       return Refused(absl::StrCat(
           "shifts.solver.presence.rest_phases ",
@@ -591,7 +586,6 @@ absl::StatusOr<SolverPresence> SolvePresence(
           ": a rest of ",
           static_cast<double>(settings.rest_phases) / chain[side].rest_advance,
           " seconds has a second for each of its phases at least"));
-  }
 
   // P1 to P3. Each skater's sightings.
   const SolverSightings sightings = PresenceSightings(front, settings);
@@ -615,7 +609,7 @@ absl::StatusOr<SolverPresence> SolvePresence(
   std::vector<double> mates(players * seconds, 0.0), sync(players * seconds, 1.0), changes(players * seconds);
   presence.posterior.resize(players * seconds);
   std::vector<double>& posterior = presence.posterior;
-  std::array<std::vector<double>, 2> price = {std::vector<double>(seconds, 0.0), std::vector<double>(seconds, 0.0)};
+  std::vector<double> price[] = {std::vector<double>(seconds, 0.0), std::vector<double>(seconds, 0.0)};
   // For each receiver, his team's sources and what each tells of him: nothing before the rounds in which
   // team-mates count.
   struct Told {

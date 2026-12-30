@@ -920,6 +920,53 @@ void TheChain() {
     Expect(Near(came, 1.0, 1e-9), "He comes on once, where the seconds turn");
   }
   {
+    // What brings a second to a sum of 1 is the sum of every phase, the first one too, and of the phases
+    // alone. One phase of a rest and one of a stay, seconds that say off as loudly as a second can.
+    SolverPresenceChain chain;
+    chain.on_share = 0.5;
+    {
+      // No change is open: the rest holds everything from the first second on, and the stay's part runs
+      // out of the numbers a double has. He is off for certain in each of the 25 seconds, and changes in
+      // none.
+      const size_t seconds = 25;
+      const std::vector<double> loud(seconds, -40.0), closed(seconds, 0.0);
+      std::vector<double> posterior(seconds, -1.0), changes(seconds, -1.0);
+      PresencePosteriors(
+          chain,
+          loud.data(),
+          closed.data(),
+          closed.data(),
+          static_cast<int64_t>(seconds),
+          posterior.data(),
+          changes.data());
+      Expect(
+          posterior == std::vector<double>(seconds, 0.0) && changes == std::vector<double>(seconds, 0.0),
+          "Twenty-five seconds at e to -40 with no change open: off in each, a 0 and no other number");
+    }
+    {
+      // A rest ends at each second as probably as not, and a stay never: what the seconds after one say of
+      // a rest halves with each second, 1,200 times over, and is still a number.
+      const size_t seconds = 1200;
+      const std::vector<double> loud(seconds, -40.0), half(seconds, 0.5), closed(seconds, 0.0);
+      std::vector<double> posterior(seconds, -1.0), changes(seconds, -1.0);
+      PresencePosteriors(
+          chain,
+          loud.data(),
+          half.data(),
+          closed.data(),
+          static_cast<int64_t>(seconds),
+          posterior.data(),
+          changes.data());
+      bool sound = true;
+      for (size_t t = 0; t < seconds; ++t)
+        sound = sound && posterior[t] >= 0 && posterior[t] < 1e-15 && changes[t] >= 0 && changes[t] < 1e-15;
+      Expect(sound, "Twelve hundred seconds at e to -40 with a rest that ends half the time: off in each");
+      Expect(
+          Near(posterior[seconds - 1], std::exp(-40.0), 1e-30) && Near(changes[seconds - 1], std::exp(-40.0), 1e-30),
+          "And in the last one as probably on as e to -40 leaves him, having come on at it");
+    }
+  }
+  {
     // One second.
     SolverPresenceChain chain;
     chain.rest_phases = 5;
@@ -1262,6 +1309,9 @@ void TheCleanUp() {
   Expect(
       clean("0001111100", 3, 5) == "0001111100" && clean("1111100000", 3, 5) == "1111100000",
       "What lies before the first piece and after the last is no hole");
+  Expect(
+      clean("10011111", 3, 5) == "11111111" && clean("11111001", 3, 5) == "11111111",
+      "A hole right after the mask's first second, or right before its last, is one");
   Expect(
       clean("111101111", 0.5, 0) == "111101111" && clean("111101111", 1, 0) == "111111111",
       "A hole of the gap's length is closed, a longer one is not");
@@ -1860,9 +1910,9 @@ void TheMeasuredDecoder() {
     }
   }
   Expect(
-      ran == 30 && changed == kSolverPresenceCaseSettings.size() && changed == 61 && cells == 198866 &&
-          shown == 100309 && dropped == 9 && read_by_two == 120 && uncounted == 443 && outside == 20 &&
-          bounded == 5360 && from_the_start == 1,
+      ran == 30 && changed == kSolverPresenceCaseSettings.size() && changed == 61 && cells == 201666 &&
+          shown == 101755 && dropped == 9 && read_by_two == 120 && uncounted == 440 && outside == 20 &&
+          bounded == 5433 && from_the_start == 1,
       "The runs make decoder P run, with other settings, sightings of two readers, sightings that do not count, "
       "colours at their bound, seconds outside a period, play in the grid's first second and pieces to clean up: " +
           std::to_string(ran) + " ran, " + std::to_string(changed) + " settings changed, " + std::to_string(cells) +

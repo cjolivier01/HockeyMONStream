@@ -41,7 +41,7 @@ MERGE_GAP_S, MIN_SHIFT_S = 3, 5
 # value, each at one of its own. One changes the evidence instead: with `faceoff_s`, the run's first play
 # stretch and its period begin at that second, so that the grid's first second is play.
 MORE = [
-    dict(name="play_from_the_start", of="same_twice", settings={}, faceoff_s=0),
+    dict(name="play_from_the_start", of="two_lines", settings={}, faceoff_s=0),
     dict(name="no_mates", of="two_lines", settings={"mate_weight": 0}),
     dict(name="no_sync", of="change_on_the_fly", settings={"sync_beta": 0}),
     dict(name="one_phase", of="two_lines", settings={"shift_phases": 1, "rest_phases": 1}),
@@ -89,7 +89,8 @@ def setting_rows(run):
     for key in sorted(run["settings"]):
         value = run["settings"][key]
         pair = value if isinstance(value, list) else [value, 0]
-        rows.append("SOLVER_PRESENCE_CASE_SETTING(%s, %s, %s, %s)" % (run["name"], key, number(pair[0]), number(pair[1])))
+        rows.append(
+            "SOLVER_PRESENCE_CASE_SETTING(%s, %s, %s, %s)" % (run["name"], key, number(pair[0]), number(pair[1])))
     return rows
 
 
@@ -99,11 +100,16 @@ def write_table(results_path):
     print("// Made by solver_presence_cases.py from what the measured solver's decoder P answered: do not edit.")
     print("// SOLVER_PRESENCE_CASE_CLEANUP(the hole the vote's clean-up closes, the piece it drops, in seconds)")
     print("// SOLVER_PRESENCE_CASE_SETTING(run, key of shifts.solver.presence, its value, a pair's second value)")
-    print("// SOLVER_PRESENCE_CASE_FACEOFF(run, the second at which its first play stretch and its period begin instead)")
-    print("// SOLVER_PRESENCE_CASE_RUN(run, the run of solver_cases.py it is made of, whether the decoder ran, seconds,")
-    print("//                          seconds of play, seconds of a period, sightings, digest of them, sum of their colour)")
-    print("// SOLVER_PRESENCE_CASE_SKATER(run, team, number, his sightings, his covered seconds, his multiplier on the ice,")
-    print("//                             and off it, sum of his probabilities, their sum weighted by the second, seconds")
+    print("// SOLVER_PRESENCE_CASE_FACEOFF(run, the second at which its first play stretch and its period begin"
+          " instead)")
+    print("// SOLVER_PRESENCE_CASE_RUN(run, the run of solver_cases.py it is made of, whether the decoder ran,"
+          " seconds,")
+    print("//                          seconds of play, seconds of a period, sightings, digest of them, sum of"
+          " their colour)")
+    print("// SOLVER_PRESENCE_CASE_SKATER(run, team, number, his sightings, his covered seconds, his multiplier"
+          " on the ice,")
+    print("//                             and off it, sum of his probabilities, their sum weighted by the second,"
+          " seconds")
     print("//                             shown, digest of them, seconds shown after the clean-up, digest of them,")
     print("//                             the least distance of a probability from the threshold)")
     print("SOLVER_PRESENCE_CASE_CLEANUP(%d, %d)" % (MERGE_GAP_S, MIN_SHIFT_S))
@@ -129,7 +135,9 @@ def write_table(results_path):
                 weighted += p * float(second % 97 + 1)
             on = [second for second, shown in enumerate(skater["on"]) if shown]
             cleaned = [second for second, shown in enumerate(skater["cleaned"]) if shown]
-            print("SOLVER_PRESENCE_CASE_SKATER(%s, '%s', %d, %d, %d, %s, %s, %s, %s, %d, 0x%016xull, %d, 0x%016xull, %s)" % (
+            row = ("SOLVER_PRESENCE_CASE_SKATER(%s, '%s', %d, %d, %d, %s, %s, %s, %s, "
+                   "%d, 0x%016xull, %d, 0x%016xull, %s)")
+            print(row % (
                 run["name"], skater["team"], skater["number"], skater["sightings"], skater["covered"],
                 number(skater["multipliers"][0]), number(skater["multipliers"][1]), number(total), number(weighted),
                 len(on), solver_cases.digest_words(on), len(cleaned), solver_cases.digest_words(cleaned),
