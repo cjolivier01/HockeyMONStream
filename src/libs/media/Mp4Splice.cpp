@@ -890,6 +890,7 @@ void WriteTrack(
     offsets.Add(static_cast<uint32_t>(offset));
     has_offsets |= offset != 0;
     has_negative_offsets |= offset < 0;
+    // With the unit a sample still fits 32 bits: CheckPlan refuses a plan in which one would not.
     sizes.push_back(static_cast<uint32_t>(table.size[sample] + added));
     if (!table.every_sample_syncs && table.syncs(sample))
       sync.push_back(static_cast<uint32_t>(sizes.size()));
@@ -1009,8 +1010,10 @@ void CheckPlan(const Mp4Index& index, const SplicePlan& plan) {
   for (const auto& chapter : plan.chapters)
     if (chapter.title.size() > kMaximumSpliceChapterTitleBytes)
       Reject("The plan holds a chapter title longer than a chapter list takes");
+  const uint64_t unit = EndOfSequenceUnit(index).size();
   uint64_t pictures = 0, frames = 0;
-  for (const auto& piece : plan.pieces) {
+  for (size_t number = 0; number < plan.pieces.size(); ++number) {
+    const auto& piece = plan.pieces[number];
     if (piece.video_first < 0 || piece.video_count < 1 ||
         static_cast<uint64_t>(piece.video_first) + static_cast<uint64_t>(piece.video_count) > video.samples())
       Reject("The plan names pictures the index does not hold");
@@ -1019,6 +1022,13 @@ void CheckPlan(const Mp4Index& index, const SplicePlan& plan) {
       Reject("The plan names sound frames the index does not hold");
     if (piece.end_of_sequence && index.codec != Mp4Index::Codec::kHevc)
       Reject("The plan closes a range of a stream that is not HEVC");
+    // The unit that closes a range becomes part of the range's last sample, and a cut states a sample's
+    // size in 32 bits as its source does: a sample that large is no picture, and is not made larger.
+    if (piece.end_of_sequence &&
+        video.size[static_cast<size_t>(piece.video_first + piece.video_count - 1)] > kWidest32 - unit)
+      Reject(
+          "Range " + std::to_string(number + 1) + " ends with a picture too large for the " + std::to_string(unit) +
+          " bytes that close an HEVC range: a cut states a sample's size in 32 bits");
     pictures += static_cast<uint64_t>(piece.video_count);
     frames += static_cast<uint64_t>(piece.audio_count);
     // A cut is no larger than a file the splice reads.

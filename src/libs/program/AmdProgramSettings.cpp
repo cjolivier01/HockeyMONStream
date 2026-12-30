@@ -34,6 +34,10 @@ absl::StatusOr<AmdProgramSettings> ResolveAmdProgramSettings(const YAML::Node& c
   try {
     AmdProgramSettings result;
     result.gpu_id = Integer<int>(config, "gpu_id", true);
+    const auto queues = gst::ReadCompressedQueues(config);
+    if (!queues.ok())
+      return queues.status();
+    result.compressed_queues = *queues;
     result.reader_queue_frames = Integer<unsigned>(config, "reader_queue_frames");
     result.graph_reader_pool_frames = Integer<unsigned>(config, "graph_reader_pool_frames");
     if (result.graph_reader_pool_frames < 2)
