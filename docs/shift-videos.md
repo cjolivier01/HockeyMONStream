@@ -1498,8 +1498,9 @@ home:4: 1 shift, on ice 00:00:18.000
 ```
 
 With every command taken back, `list` prints what it printed before the
-first, and a video that is cut then is the first video's bytes again, under
-the next version.
+first, but for the state of a video that was cut in between, which is out of
+date now. A video that is cut then is the first video's bytes again, under the
+next version, and `list` prints its first bytes.
 
 ### What it does to a game, and what it refuses
 

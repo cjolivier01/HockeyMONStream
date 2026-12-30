@@ -4356,6 +4356,19 @@ def video_states(games, maker):
     assert errors == corrected + why.format("correct"), errors
     (game / "elsewhere.mp4").rename(archive)
     assert state() == ("video current", listed), state()
+    # A video that was cut from another archive of the list's run, which nothing but its name ties to the run:
+    # what tells its state knows the game's id as `video` does, and with it where that archive begins.
+    mobile = "game-a-program_mobile_output-with-audio-3.mp4"
+    subprocess.run([str(maker), "h264", str(game / mobile), "1800", "index-first"], check=True, timeout=60)
+    result = games.run("video", game, "--player", "home:4", "--archive", mobile)
+    assert result.returncode == DONE and "home:4: wrote " in result.stdout, result
+    assert state("4") == ("video current", listed), state("4")
+    # Named by a point, a game has no id to read: its videos are not checked, and that is said.
+    result = games.run("list", ".", cwd=game)
+    assert result.returncode == DONE and result.stdout.count(", video not checked\n") == 2, result
+    assert result.stderr == listed + "".join(
+        f"hstream-shifts list: whether the videos cut from {name} are current is not checked: the game's id cannot be "
+        "read from its directory, and the archives are named by it\n" for name in (mobile, ARCHIVE)), result.stderr
     # A game without a video asks nothing of an archive.
     for video in sorted(shifts.iterdir()):
         video.unlink()
@@ -4508,8 +4521,22 @@ def correction_corners(games, maker):
     assert code == DONE and out[0].endswith(": dropped"), (code, out, errors)
     code, out, errors = correct("--undo", "--shifts", "imported-second", of=game)
     assert code == DONE and out[0].startswith("took back action ") and out[-1] == "home:22: no shifts", (code, out)
-    assert json.loads((game / "_hockeymon" / "shifts" / "corrections.json").read_text())["statements"][-1]["void"]
-    # A sidecar whose video is gone is no video to cut again: it is not named, by `correct` or by `list`.
+    statements = game / "_hockeymon" / "shifts" / "corrections.json"
+    assert json.loads(statements.read_text())["statements"][-1]["void"]
+    code, out, errors = correct("--redo", "--shifts", "imported-second", of=game)
+    assert code == DONE and out[0].startswith("brought back action "), (code, out, errors)
+    assert "void" not in json.loads(statements.read_text())["statements"][-1]
+    assert correct("--undo", "--shifts", "imported-second", of=game)[0] == DONE
+    # A sidecar whose video is gone is no video to cut again: it is not named, by `correct` or by `list`. Number
+    # 4's video is current until his shift is dropped, and would be named then if it stood there.
+    fourth = game / "shifts" / video_name(4)
+    assert games.run("video", game, "--player", "home:4", "--shifts", "imported-first").returncode == DONE
+    assert games.run("list", game, "--player", "home:4", "--shifts", "imported-first").stdout.splitlines()[-1] == (
+        f"{fourth.name}: current")
+    fourth.unlink()
+    code, out, errors = correct("--player", "home:4", "--drop", "1", "--shifts", "imported-first", of=game)
+    assert code == DONE and out[0].endswith(": dropped") and len(out) == 2, out
+    assert fourth.name not in games.run("list", game, "--player", "home:4", "--shifts", "imported-first").stdout
     first.unlink()
     code, out, errors = correct("--video", first.name, "--drop", "1", "--shifts", "imported-first", of=game)
     assert code == DONE and not any("current" in line or "out of date" in line for line in out), out
@@ -4563,14 +4590,17 @@ def roster_corners(games):
     assert result.returncode == DONE and result.stdout == (
         f"saved the roster as revision 1: {theirs}\nroster revision 1, no own side\nhome: 4,g31\naway:\n"), result
     document = json.loads(theirs.read_text())
-    document["teams"]["home"]["players"][0]["known_as"] = {"scoresheet": "14", "analyst": "41"}
-    document["teams"]["home"]["players"][1]["known_as"] = {"scoresheet": "1"}
+    document["teams"]["home"]["players"][0]["known_as"] = {"analyst": "41"}
+    document["teams"]["home"]["players"][1]["known_as"] = {"scoresheet": "1", "analyst": "13"}
+    document["teams"]["away"] = {"players": [{"number": "9", "known_as": {"scoresheet": "2"}},
+                                             {"number": "12", "known_as": {"scoresheet": "21"}}]}
     theirs.write_text(json.dumps(document))
     result = games.run("roster", other, "--show")
     assert (result.returncode, result.stderr) == (DONE, ""), result
-    assert result.stdout == ("roster revision 1, no own side\nhome: 4,g31\naway:\n"
-                             "home, known as: 4 is 14 on the scoresheet, 4 is 41 in the analyst's table, 31 is 1 on the "
-                             "scoresheet\n"), result.stdout
+    assert result.stdout == ("roster revision 1, no own side\nhome: 4,g31\naway: 9,12\n"
+                             "home, known as: 4 is 41 in the analyst's table, 31 is 1 on the scoresheet, 31 is 13 in "
+                             "the analyst's table\n"
+                             "away, known as: 9 is 2 on the scoresheet, 12 is 21 on the scoresheet\n"), result.stdout
 
     # After `--` every word is a plain one: a second plain word is no game directory, and nothing is typed.
     fresh = games.new()
