@@ -4,10 +4,11 @@ Shift detection finds when each player is on the ice from a finished run's publi
 numbers out of the run's Program archive and turns them, with a roster, into shifts; `docs/shift-videos.md` is
 what is then cut from them.
 
-This page describes what exists. Today that is two parts of the detection that no command runs yet: the
-evidence file, which is what a scan of a run will write and what the solver will read, and the play detector,
-which says when the puck was in play and where the periods are. The scan and the solver arrive after them and
-get their sections here.
+This page describes what exists. Today that is three parts of the detection that no command runs yet: the
+evidence file, which is what a scan of a run will write and what the solver will read; the play detector,
+which says when the puck was in play and where the periods are; and the first part of the solver, its front
+end and the first of its three decoders. The scan and the rest of the solver arrive after them and get their
+sections here.
 
 ## The evidence file
 
@@ -407,3 +408,275 @@ and Python 3.12 or later, which is why no test runs it:
 ```
 python3 src/libs/shifts/testdata/play_arithmetic_cases.py > src/libs/shifts/testdata/play_arithmetic_cases.inc
 ```
+
+## The solver
+
+`src/libs/shifts/Solver*.{h,cpp}`, targets `//src/libs/shifts:solver_ground`, `:solver_model`,
+`:solver_settings`, `:solver_front` and `:solver_paths`. No Qt and no GPU.
+
+The solver turns a run's evidence and a roster into shifts: for each skater, from when to when he was on the
+ice. It is three decoders that look at the same evidence in three ways, over one front end, and a skater is
+shown in a second when two of the three show him. No decoder refines another; their wrong seconds are
+different seconds, which is why the majority is better than any one of them.
+
+- **Decoder T, "paths"**, asks who each tracked body is. It is described below.
+- **Decoder P, "presence"**, asks, for each skater and second, how probably he is on.
+- **Decoder L, "lineup"**, asks which five skaters of a team are on.
+
+What exists today is the ground all three stand on, the front end, and decoder T with the two roster
+repairs that rest on it. Decoders P and L, the vote and the command that writes a shift list arrive after
+them. So nothing here writes a document yet, and decoder T alone is no answer: it names a player only where
+his number is read on a body.
+
+### What it takes
+
+- **The evidence**, as `ReadEvidence` returns it. `MakeSolverEvidence` turns it into the arrays the decoders
+  walk: the instants' times, each look with its tracker id, its 69 colour numbers and whether its box lies in
+  the picture, the reads by reader and band, the ten-a-second tracks, the play and the periods. Times become
+  seconds. **A read the scan marked as meeting something the run drew into its own picture is left out**: a
+  digit of a scoreboard is no number on a sweater.
+- **A roster**: two teams, each with the numbers its skaters and its goalies wear, 0 to 99
+  (`SolverRoster`). The teams are called A and B, and nothing says which sweater is which: the solver finds
+  that out. A number named twice counts once, and a goalie's number is no skater's of the same team. Goalies
+  are listed so that their numbers are not taken for a skater's; no decoder gives a goalie a shift. The
+  document that holds a roster arrives later; the solver takes numbers.
+- **Settings**: `shifts.solver` of the baseline (below).
+- **A model**: the numbers that were fitted on games whose shifts somebody had written down (below).
+
+A read's text keeps its characters: `07` is not `7`, and a roster's 7 is read only as `7`.
+
+### The front end
+
+The front end decides two things for all three decoders.
+
+**What a read is.** A reader gives a text and a confidence for each band of a look. For each reader in use
+(`front.readers`) and each look, the bands are taken in the order `front.rules` names them, and the surer
+band's text is the reader's; of two equally sure, the first band's. A band without a text has no
+confidence. The text is a **read** when its confidence reaches the reader's floor (`front.min_confidence`).
+With the shipped settings that is the stock reader alone, its `torso` and `band` crops, from confidence
+0.65.
+
+**Whose sweater a look shows.** Nothing is configured about colours. The solver learns them inside each
+game from the reads themselves: a look whose read is a two-digit number that one team lists and the other
+does not is labelled with that team. From the labelled looks' 69 colour numbers it fits a linear
+discriminant between the two teams, and every look then gets one number, the log-odds that its sweater is
+team A's, scaled by `front.colour_temper` and kept inside `front.colour_look_cap`. A look read both ways by
+two readers labels nothing, and neither does a look whose colour is not whole.
+
+A team needs `front.colour_min_labels` labelled looks, 20. Where one has fewer, or every number is on both
+rosters, **no colour model is fitted** and colour says nothing: the teams are told apart by the roster
+alone, and a number both teams wear cannot be placed. The front end reports how many looks labelled each
+team, whether a model was fitted, and how many of the labelled looks the model puts on their own label's
+side.
+
+The colour's labels depend on who is listed, so the front end is made again whenever the list of players
+changes.
+
+### Decoder T: bodies and stays
+
+A tracker id is not a person: when two players pass, the tracker may hand one's id to the other. Decoder T
+therefore does not trust an id across a contact.
+
+1. **Segments.** Two boxes of one ten-a-second sample that overlap by `paths.iou_cut` of their union, 0.3,
+   are in contact. An id's contact samples that lie `paths.contact_merge_s` or less apart are one contact,
+   with the samples between them. Every id is cut wherever it goes into or out of a contact. A piece is a
+   **segment**: one body, as far as the tracks can say.
+2. **Chains.** An id's next segment is probably the same body: at `paths.p_stay_into`, 0.95, going into a
+   contact and at `paths.p_stay_out`, 0.9, coming out of one.
+3. **Standing still.** A body whose centre and feet stay inside 0.6 of its height for ten seconds, most of
+   them in play, is standing: a goalie, a player in the penalty box, a bench in view. A segment that stands
+   through its play is no skater, whatever number is read on it (`paths.park_*`).
+4. **Looks.** A look belongs to the segment of its id that holds its time.
+5. **What a look says.** A read of a two-digit number other than 10 weighs for the player who wears it: more
+   when the reader is sure (`paths.conf_hi`, 0.95), and, for the stock reader, a little even under its floor
+   (`paths.conf_min_stock`, `paths.w2_stock_min`). All reads of one number on one segment weigh at most
+   `paths.w_segment_cap`. A one-digit number and a 10 are weak: readers give them where only half a number
+   shows. They are weighed by how often the reader gives them, in this game, on bodies that are surely
+   somebody whose number shares no digit with them (`paths.hit_rate`, `paths.w1_*`, `paths.sure_body`).
+6. **Colour.** The log-odds of a segment's looks are summed, kept inside `paths.colour_segment_cap`, and
+   count for the players of that team and against the other's.
+7. **Who each segment is.** Each segment is one of the listed players, or nobody of the roster (an official,
+   a player the roster lacks), which is `paths.p_other`, 0.3, before anything is read. Reads, colour and
+   standing still are weighed, and what is read on one segment counts for the segments chained to it. The
+   result is a probability for each segment and player, exact for the chain model.
+8. **Stays.** A skater's segments at probability `paths.node_min`, 0.5, or more are sightings of him. In
+   time order they are joined into a stay when they overlap, when both lie in one stoppage, or when both lie
+   in one play stretch and are probably one stay: the further apart, the less probably
+   (`paths.same_stay_g50_s`, `paths.same_stay_slope_s`, `paths.bridge_min`).
+9. **Where a stay begins and ends.** A stay first seen within `paths.snap_start_s`, 22 s, of a faceoff began
+   at the faceoff; one first seen later in play began there, as a change on the fly. A stay last seen in
+   play lasts to the whistle, unless a team-mate came on on the fly more than `paths.exit_entry_after_s`
+   after it was last seen: then it ends `paths.exit_lag_s`, 3.5 s, after he came. A stay seen in a stoppage
+   begins or ends where it was seen. Only a stay at probability `paths.extend_min`, 0.7, is moved.
+10. **Shifts.** Stays shorter than `paths.min_shift_s` are dropped; stays that touch, or that only a stoppage
+    separates, are one shift.
+
+### Numbers the roster lacks, and the numbers they replace
+
+A scoresheet is typed before the game. It can print a number nobody wears where another is worn. Decoder
+T's first result is used to repair that, before any decoder gives its answer:
+
+- **A number is discovered** when the stock reader keeps giving a two-digit number that a team does not
+  list, on bodies of that team's colour, and no listed number explains it: at least
+  `paths.discover_min_looks` looks at confidence `paths.discover_confidence` or more, on at least
+  `paths.discover_min_segments` bodies with two such looks each, each body's colour at
+  `paths.discover_colour` for that team; at most `paths.discover_max_explained` of the looks on bodies that
+  are already a listed player; no listed one-digit team-mate whose digit it holds read on those bodies too
+  often; and, where the other team lists the number, enough looks beside those on the other team's colour.
+  Numbers are added one at a time, the most read first, at most `paths.discover_rounds`; after each the
+  front end and the decoder are run again, because the next candidate may have been this one misread. A
+  discovered number is added at the end of the list, as a skater.
+- **A listed number is replaced** for each number discovered on a team: among that team's listed two-digit
+  skaters whose stays by decoder T last `paths.replace_max_stay_s`, 60 s, or less in all, the one seen
+  least is taken off the roster (the shortest stays first, then the fewest instants that read him, then the
+  smaller number).
+
+Both are reported: the numbers discovered, with how many looks and bodies spoke for each, and the numbers
+taken off. A person should confirm them. Setting `paths.discover_min_looks` to 0 switches discovery off, and
+nothing is replaced then.
+
+### The settings and the model
+
+Every number the solver uses is in one of two places.
+
+**Set by hand or by a sweep: `shifts.solver` of `configs/baseline.yaml`.** The keys are named as the
+measured program named its parameters, a block a part: `shifts.solver.front` and `shifts.solver.paths`
+today. `ResolveSolverFrontSettings` and `ResolveSolverPathsSettings` read them, and
+`ResolveSolverModelId` reads `shifts.solver.model`. Nothing has a value of its own in the code: a key that
+is missing is refused by its name, and so is one that is not what it has to be, with what it has to be. A
+number is written in digits, with a point where it has a fraction, and in no other way: no sign, no
+exponent, no zero before another digit. The baseline says in a line or two what each key is.
+
+| block | keys | what they are |
+| --- | --- | --- |
+| `front` | `readers`, `rules`, `min_confidence.<reader>` | which readers and bands are used, and from which confidence a text is a read |
+| `front` | `colour_ridge`, `colour_min_labels`, `colour_temper`, `colour_look_cap` | the colour model: the ridge of its discriminant, the labels a team needs, the scale and the bound of a look's log-odds |
+| `paths` | `iou_cut`, `contact_merge_s` | where an id is cut |
+| `paths` | `p_stay_into`, `p_stay_out`, `p_other` | the chains, and how probably a body is nobody of the roster |
+| `paths` | `park_window_s`, `park_range_bh`, `park_play_share`, `park_penalty` | what standing still is, and what it counts against a skater |
+| `paths` | `conf_hi`, `w_segment_cap`, `conf_min_stock`, `w2_stock_min` | reads of two-digit numbers |
+| `paths` | `hit_rate.<reader>`, `invented_floor`, `rate_prior_looks`, `w1_scale`, `w1_cap`, `w1_hi_bonus`, `sure_body` | reads of one-digit numbers and of 10 |
+| `paths` | `colour_segment_cap` | a segment's colour |
+| `paths` | `discover_confidence`, `discover_min_looks`, `discover_min_segments`, `discover_colour`, `discover_max_explained`, `discover_digit_ratio`, `discover_other_team_share`, `discover_rounds` | numbers the roster lacks |
+| `paths` | `replace_max_stay_s` | listed numbers a discovered one replaces |
+| `paths` | `node_min`, `same_stay_g50_s`, `same_stay_slope_s`, `bridge_min`, `extend_min`, `snap_start_s`, `exit_lag_s`, `exit_entry_after_s`, `min_shift_s` | from a player's segments to his stays and shifts |
+
+The solver knows two readers by name, `stock` and `pinned`: the stock reader is the one the product scans
+with, and the names are the ones the evidence's reads carry. A reader or a band in use that the evidence
+neither declares in its meta rows (`reader.<name>`, `band.<name>`) nor has a read of is refused by name. The
+second reader's keys and weights are there because the solver was measured with one reader and with two; the
+shipped list of readers is the stock reader alone.
+
+**Fitted on labelled games: the model, `src/libs/shifts/models/solver-v1.json`.** It holds, for all three
+decoders, what was measured on games whose shifts had been written down by hand: decoder T's weights of a
+two-digit read (`w2_stock`, `w2_pinned`, `w2_agree`), decoder P's table of sighting rates, decoder L's four
+tables by age, and the weights of a shift's and a candidate's confidence. Each block says where its numbers
+come from, and the file says which games by their role: three development games and three validation games,
+with two more kept apart and scored once after every number was fixed. The file is embedded when the
+library is built. `LoadSolverModel("solver-v1")` answers it, an id the build does not hold is refused by
+name, and a member that is missing or is not what it has to be is refused by its name. The rate table and
+the confidence weights are for about two looks a second of the stock reader: another look rate or another
+reader needs them fitted again.
+
+### What they get wrong
+
+Decoder T is one of three, and these are its own limits; the vote exists because of them.
+
+- **A player whose number is not read is never named by it.** A bare back, a number hidden by a fold, a
+  one-digit number on a dark sweater: decoder T has no sighting of him, and the other two decoders have to
+  place him from who else is on.
+- **Two numbers read often on one body leave it unnamed.** The reads of one number on one segment count up
+  to a cap; a body on which a second number is misread often reaches the cap for both, and neither player
+  is probable enough to be a sighting.
+- **A change on the fly is found late.** The leaving player is hardly read in his last seconds, and his
+  stay is ended only once the player who came for him has been seen.
+- **A roster line for somebody who is not there** stays, unless a discovered number takes its place. And a
+  discovered number is a suggestion: a misread that passes every test above would be added.
+- **A number worn on both teams** is placed by colour alone; the few looks of a body that get the other
+  team's colour go to the other team's player.
+- **Without a colour model**, where both teams list the same numbers, decoder T names nobody whose number
+  both teams list.
+- **A detector that boxes one body twice** makes contacts everywhere, so segments are short and reads are
+  spread thin.
+- **The play detector's mistakes are inherited**: a stay is moved to a faceoff and a whistle that the play
+  detector found.
+- **Five skaters a team are not assumed here, and nothing else about hockey either**: decoder T is content
+  with three or seven players of a team at once. The other two decoders know better.
+
+### The port
+
+The front end and decoder T are a port of a Python program written with numpy, and they are held to that
+program, not to a description of it.
+
+- Every rule that orders or rounds is the program's: halves go to the even number, a tie goes to the first
+  of equals, every sort keeps the order of equals, an interval `[start, end)` covers second `s` when
+  `start <= s + 0.5 < end`, a stretch of play is play from its rounded start up to its rounded end, a time
+  in a stoppage belongs to the stretch before it, Python's compensated `sum` adds the lengths of a player's
+  shifts. `SolverGround.h` holds them, each with its test.
+- The targets are compiled with `-ffp-contract=off`, as the play detector is.
+- So the segments, each look's segment, the count of reads on each segment and the bounds of every shift
+  are the program's **bit for bit**. The colour values and the probabilities are not: the program solves
+  the discriminant's 69 equations and multiplies through a linear algebra library, and has exponentials
+  and logarithms of its own; here the equations are solved by a Cholesky factor and every sum is taken in
+  order. A look's colour value differed by at most 0.0000000001 and a probability by at most
+  0.000000000003 on three recorded games, and no decision differed.
+- Two things are done otherwise than the program does them, on purpose. Tracker ids are ordered as the
+  unsigned numbers they are, which is the program's order for every id below 2^63. And a look is matched to
+  a segment by comparing its id and its time, where the program compares one number made of both, which
+  loses the time's last microsecond.
+
+Held against the program outside the repository, on three recorded games, with the roster of numbers worn
+and with a scoresheet's roster, with one reader and with two: decoder T's seconds for every skater were the
+program's in every one of 384,717 cells of skater and second, and so were the numbers discovered and
+replaced, the labelled looks and the agreement of the colour model.
+
+On one thread the front end and decoder T take 0.13 to 0.34 s for a game of an hour to an hour and a half,
+with 27,000 to 47,000 segments; reading the evidence file and making the arrays takes 0.5 to 0.8 s, and the
+process holds 220 to 340 MB at its largest, most of it the evidence as it is read.
+
+### Tests, and making the table again
+
+All on made-up numbers.
+
+- `//src/libs/shifts:solver_ground_test`: the rounding, the first of equals, the seconds an interval
+  covers, the play clock at a faceoff's and a whistle's own time, the roster's order, what is taken of an
+  evidence and each thing it refuses.
+- `//src/libs/shifts:solver_model_test`: each number of solver-v1 by its value, an id the build lacks, and
+  each member a model's text can lack or hold wrongly, by its name.
+- `//src/libs/shifts:solver_settings_test`: the baseline resolves to the numbers the measured program ran
+  with; each key missing, written as a list, a map, a signed number, an exponent, with a zero in front, and
+  at and beyond both ends of what it may be, by its whole message.
+- `//src/libs/shifts:solver_front_test`: which band's text is a read, a tie included; which looks label a
+  team; a colour model of one colour number against its arithmetic done by hand; how many labels are
+  enough; whose reads are a player's with and without a colour model.
+- `//src/libs/shifts:solver_paths_test`: each rule of decoder T at the number where it turns, on tracks,
+  looks and beliefs made by hand: a contact at exactly the cut and a little under it, contacts five and six
+  steps apart, a body that drifts by exactly 0.6 of its height, a look 0.248 s and 0.258 s into a cut, a
+  read at each confidence where its weight changes, the chain's probabilities against counting every
+  assignment, a weak number's weight against its formula, each test of a discovery at its number and one
+  short of it, sightings 36 and 37 s apart, a stay first seen 22.0 and 22.1 s after a faceoff, an entry a
+  second and just over a second after a stay was last seen, a stay of 3 s and of 2.999 s.
+
+`solver_front_test` and `solver_paths_test` also hold the port to the program on made-up games.
+`src/libs/shifts/testdata/solver_cases.py` makes 20 games by formula: two teams of ten skaters in two lines
+that take turns, tracked ten times a second and looked at twice a second, read in bursts. Each game is one
+thing the solver has to get right: a number worn by both teams, a change on the fly, a roster line nobody
+wears, a number the roster lacks, two of them, a listed number that is read now and then and never worn, a
+player who is never read, a goalie in his crease, a standing body that reads a skater's number, a
+team-mate who is misread, a one-digit number and a 10, few reads, two teams with the same numbers, an empty
+roster, no play, a short bench, a second reader that reads nothing and one that reads, sweaters that are
+nearly alike. `testdata/SolverCases.h` makes the same games in C++ with the same integers, and
+`testdata/solver_cases.inc` is what the Python program answered for 22 runs of them: the labelled looks,
+the agreement and the summed colour values; the segments and each look's segment by digest; the counted
+reads by digest and the probabilities by a weighted sum; the numbers discovered and replaced; and for every
+skater the instants that read him and decoder T's shifts, their bounds by digest. `solver_paths_test` then
+checks, on the same games, what each was made for: the claims of the Python program's own test, as far as
+they are decoder T's. `//src/libs/shifts:solver_cases_test` holds the table to the script: the script still
+makes the games the table was written from.
+
+The Python program is not part of the repository, so the table cannot be made by a test. To make it again,
+with that program at hand: `python3 src/libs/shifts/testdata/solver_cases.py games` prints the runs, their
+games and their rosters; the program's front end and first decoder are run on each, with its discovery and
+replacement; and `python3 src/libs/shifts/testdata/solver_cases.py table RESULTS.json` writes the table
+from what it answered. A changed game needs the same change in `SolverCases.h`; the digest of each game
+says whether the two agree.
