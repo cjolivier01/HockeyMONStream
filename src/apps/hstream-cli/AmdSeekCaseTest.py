@@ -262,6 +262,8 @@ def main():
                 ("stopped_seek_reads_on", "seek_then_quit", False, ("the runs of pairs",)),
                 ("stopped_seek_two_pairs", "seek_then_quit", False, ("the pairs of the new place",)),
                 ("stopped_seek_waits", "seek_then_quit", True, ("the stream's end did not come",)),
+                ("old_frame_after_seek", "seek_then_quit", True, ("a pair off its place",)),
+                ("old_frame_after_seek", "seek_then_quit", False, ("a pair off its place",)),
                 ("no_answer", "seek_then_quit", False, ("the answers",)),
                 ("lands_early", "seek_then_quit", False, ("the pair after the seek",)),
                 ("lands_early", "seek_then_quit", True, ("the pair after the seek",)),
@@ -271,7 +273,8 @@ def main():
             refused(fault, case, application, *named)
         # The application's pairs behind a stop are open in their number and in nothing else: among several
         # the count leaves none out, each lies one period behind the one before it, the last record counts
-        # them all, and a seek that a stop came with is not answered as carried out.
+        # them all, and a seek that a stop came with is not answered as carried out. The pairs of a stopped
+        # start are one run of pairs, whose count does not start again, from the launch's start.
         for fault, case, named, more in (
                 ("stopped_seek_gap", "seek_then_quit", ("the pairs do not count from nought",), dict(stop_pairs=4)),
                 ("stopped_seek_skips", "seek_then_quit", ("a pair off its place",), dict(stop_pairs=4)),
@@ -280,7 +283,9 @@ def main():
                 ("stopped_seek_answered", "seek_then_quit", ("the answer of a seek that a stop came behind",),
                  dict(stop_pairs=4)),
                 ("gap", "quit_at_launch", ("the pairs do not count from nought",), dict(first_pairs=6)),
-                ("wrong_last_record", "quit_at_launch", ("the last record",), dict(first_pairs=4))):
+                ("wrong_last_record", "quit_at_launch", ("the last record",), dict(first_pairs=4)),
+                ("quit_counts_again", "quit_at_launch", ("the runs of pairs",), dict(first_pairs=4)),
+                ("first_late", "quit_at_launch", ("the first pair",), dict(first_pairs=4))):
             refused(fault, case, True, *named, **more)
         # A jump that is read before the first pair and carried out all the same.
         refused("jump_at_launch_taken", "seek_at_launch", True, "a jump before the first pair", plays_first=0)

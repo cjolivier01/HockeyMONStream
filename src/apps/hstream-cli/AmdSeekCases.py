@@ -116,10 +116,17 @@ DETECTOR = "--options=pipeline.primary-gie.config-file=config_infer_yolov8_hocke
 #                 one at least (stop_counted), and says, as of any run that ended in order, that it was
 #                 successful
 #   stop_counted  whether the pairs a program shows behind a stop are a number its own order makes. The
-#                 launcher reads its input between two pairs, on the thread that plays them, and reads no
-#                 further once a command has moved the run until it has played a pair of the new place:
-#                 no pair before a stop it is launched with, one of the new place before a stop written
-#                 with a seek. The application reads its input every 40 ms, and not while its sources are
+#                 launcher plays every launch of the two stop cases on its shared graph
+#                 (RunStreamingProgram), in one loop on the thread that hands the cameras' pairs on. A turn
+#                 reads the input first (ProgramRuntimeControl::Service, which returns once a command has
+#                 moved the run), then asks the cameras for room for a pair
+#                 (VaStereoGraphSource::AwaitRoom) and hands one on where there is room; a turn that finds
+#                 none goes back to the input with no pair played. The first ask behind a seek finds room:
+#                 the seek has put new cameras in the place of the old (VaStereoGraphSource::Replace),
+#                 room is their two queues below a limit of one pair at least (VaStereoSourcePump), the
+#                 queues are new and empty, and only this thread fills them. So the launcher shows no pair
+#                 before a stop it is launched with, and one of the new place before a stop written with a
+#                 seek. The application reads its input every 40 ms, and not while its sources are
 #                 replaced; a stop ends its main loop, and its sources are stopped behind that. It shows
 #                 the pairs that come out until then, which is a time and no count: one at least, since
 #                 its source ends no stream before its first pair
@@ -1075,8 +1082,8 @@ def quit_at_launch_case(context, name):
     and by itself: the pairs its program plays at such a stop, one last record with their number, the
     program's own word beside it, and nothing that says the stream's end did not come. The launcher reads
     its input before it plays a pair: none. The application's source ends no stream before its first pair,
-    and plays on until the stop has reached it: the first, and as many more as came out by then
-    (ANSWERS, stop_counted). The launcher is asked for no runner here.
+    and plays on until the stop has reached it: one run of pairs from the launch's start, the first and as
+    many more as came out by then (ANSWERS, stop_counted). The launcher is asked for no runner here.
 
     Then the same stop given with a Program launch. The launcher's shared graph cancels such a launch: its
     own line and status, no pair and no last record. The application ends in order behind the pairs it has
@@ -1095,6 +1102,12 @@ def quit_at_launch_case(context, name):
         played, word = context.answers["stopped_first"]
         assert frames == played if context.answers["stop_counted"] else frames >= played, (
             name, "the pairs of a run stopped before its first pair", frames, played)
+        if not context.answers["stop_counted"]:
+            # Pairs whose number is a time are one run of pairs all the same: their count does not start
+            # again, and the first lies at the launch's start.
+            assert len(pairs) == 1, (name, "the runs of pairs", [len(times) for times in pairs])
+            assert 0 <= pairs[0][0] - context.origin < context.period, (
+                name, "the first pair", pairs[0][0], float(context.origin))
         assert word in [line for _, line in runs[0].log], (
             name, "the program's word for a run stopped before its first pair", text[-2000:])
         runs.append(case.launch(case.line("FAKE"), first="q\n"))
@@ -1125,10 +1138,12 @@ def stood_at_its_end(text):
 def seek_then_quit_case(context, name):
     """A stop behind a seek: after thirty pairs a seek two seconds into the run and `q`, in one write, in
     a Program launch and in a stitched playback, both into the sink that discards. Either program reads the
-    stop where the new place's source stands before its first pair. The launcher serves a seek and then
-    plays a pair of the new place before it reads on. The application reads no input while its sources are
-    replaced, and the call that publishes the replacement reads the input next: the stop is in it, so the
-    application reads it before it can have seen a picture of the new place. (A stop that is a signal
+    stop where the new place's source stands before its first pair. The launcher's turn that has served the
+    seek (ProgramRuntimeControl::Service) asks the new place's cameras for room for a pair
+    (VaStereoGraphSource::AwaitRoom), which cameras that a seek has just made have, and hands one pair on
+    before the next turn reads on (ANSWERS, stop_counted). The application reads no input while its sources
+    are replaced, and the call that publishes the replacement reads the input next: the stop is in it, so
+    the application reads it before it can have seen a picture of the new place. (A stop that is a signal
     reaches the application while the sources are still being replaced: that is another path, on which it
     discards its pipeline without an end, and the case sends none.)
 

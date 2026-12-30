@@ -481,7 +481,10 @@ def main():
             ended(0)
         if application == (fault != "quit_other_pairs"):
             # The application's pairs until its sources are stopped: its first, or as many as it is told.
-            for _ in range(told.get("first_pairs", 1) if application else 1):
+            for shown in range(told.get("first_pairs", 1) if application else 1):
+                if shown == 2 and fault == "quit_counts_again":
+                    # The count of a stopped start's pairs starts again from nought.
+                    state["sequence"] = 0
                 if more_to_deliver():
                     deliver()
             total = state["total"]
