@@ -609,9 +609,9 @@ absl::StatusOr<ShiftList> ImportShifts(const ImportRequest& request) {
     shifts += player.shifts.size();
   if (shifts == 0)
     return Refuse("holds no shift");
-  // The rules a list has for one row were asked above, of the row where it stands in the file, and a player's
-  // shifts and candidates are in a list's order because Sorted() put them there. What the list's rules can
-  // still refuse is of the list as a whole: what the request gave it (the game's id, when it was made, the
+  // What a list's rules ask of a row's members was asked above, of the row where it stands in the file, and a
+  // player's shifts and candidates are in a list's order because Sorted() put them there. What the list's rules
+  // can still refuse is of the list as a whole: what the request gave it (the game's id, when it was made, the
   // archive and where the clock begins), and a period or a stretch of play that begins before the one before
   // it has ended.
   if (const absl::Status rules = ValidateShiftList(list); !rules.ok())

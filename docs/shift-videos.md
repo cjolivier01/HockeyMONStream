@@ -582,18 +582,18 @@ clips, because that is what such lists have been.
 
 A file that breaks a rule is refused by the place of the fault: `line 4: the
 number is not a player's number: one or two digits, or u1 to u9`, or for a
-detector's document `players[3].shifts[0].end is at or before its start`.
-Nothing is written then.
+detector's document `players[3].shifts[0].end is at or before its start`. A
+team's report and its members are named with the team's name
+(`teams.A.never_read[1]`), which is a name `--teams` gave a side, or `home` or
+`away`. Nothing is written then.
 
-A text the import cannot read is never repeated, since it can be a name. What
-a refusal does say of the file's own text is what the import has read as a
-word it knows: the name of a column that a table's header gives twice (`line 1
-names the column side twice`); the side and the number of a row that is one
-shift more than its player may have (`line 258 is one shift more than a player
-may have (256): home:17`); the `clock` of a detector's document where it is
-one of the two and not the command line's; and a team's name in the place of
-the team's report and of its members (`teams.A.never_read[1]`), which is a
-name `--teams` gave a side, or `home` or `away`.
+Beside the place, a refusal repeats no text the import cannot read, since it
+can be a name. Of what the import can read it repeats three things: the name
+of a column that a table's header gives twice (`line 1 names the column side
+twice`); the side and the number of a row that is one shift more than its
+player may have (`line 258 is one shift more than a player may have (256):
+home:17`); and the `clock` of a detector's document where it is one of the two
+and not the command line's.
 
 Refused by name: a shift that ends at or before its start; a time past
 24 hours of game time; a file without any shift; a table without one of its
