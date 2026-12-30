@@ -927,7 +927,9 @@ def waits(tool, root, source, ranges, long):
 
     # The thread that repeats is told when the cut is over: a cut does not wait out that thread's
     # second. The commit waits 1.3 s, so that the thread has said a line and sleeps toward its next,
-    # 0.7 s away; five cuts, so that a busy host has to delay each of them to hide it.
+    # 0.7 s away; five cuts, so that a busy host has to delay each of them to hide it. Their outputs
+    # lie in memory, where the commit's own synchronization takes no time: on a busy disk it took the
+    # half second that tells the two apart, for all five at once.
     took = []
 
     def timed(case):
@@ -935,9 +937,11 @@ def waits(tool, root, source, ranges, long):
         assert case.run("cut", source, case.out, ranges, env=slow(case, fsync=1300)).returncode == DONE
         took.append(time.monotonic() - began)
 
-    cases = [Case(tool, root) for _ in range(5)]
-    together(*[lambda case=case: timed(case) for case in cases])
-    assert 1.3 <= min(took) < 1.8, f"five cuts whose commit waits 1.3 s took {sorted(took)} s"
+    if os.access("/dev/shm", os.W_OK | os.X_OK):
+        with tempfile.TemporaryDirectory(dir="/dev/shm") as memory:
+            cases = [Case(tool, Path(memory)) for _ in range(5)]
+            together(*[lambda case=case: timed(case) for case in cases])
+        assert 1.3 <= min(took) < 1.8, f"five cuts whose commit waits 1.3 s took {sorted(took)} s"
 
     # The lines that are repeated come from a second thread. A process that may start none cuts all the
     # same and says what the working thread says: that the commit has begun, and nothing while it waits.
