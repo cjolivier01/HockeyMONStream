@@ -13,11 +13,24 @@ namespace {
 // A packet limit can grow while a sibling stream is starved. Derive it from
 // the compressed video rate, before any frame decimation. For an unknown
 // rate the configured buffer and byte limits still apply.
-constexpr char kVideoTargetSet[] = "hstream-video-packet-target-set";
+constexpr char kVideoTarget[] = "hstream-video-packet-target";
 
 void FinishPacketTarget(GstElement* bin, gpointer data) {
-  if (!g_object_get_data(G_OBJECT(bin), kVideoTargetSet))
-    g_object_set(bin, "max-size-buffers", GPOINTER_TO_UINT(data), nullptr);
+  auto* target = g_object_get_data(G_OBJECT(bin), kVideoTarget);
+  if (!target) {
+    target = data;
+    g_object_set(bin, "max-size-buffers", GPOINTER_TO_UINT(target), nullptr);
+  }
+
+  // decodebin may already have configured its multiqueue before the parser
+  // reported the rate. Its property setter alone can leave that queue at 1.
+  auto* queues = gst_bin_iterate_all_by_element_factory_name(GST_BIN(bin), "multiqueue");
+  const auto apply = [](const GValue* item, gpointer count) {
+    g_object_set(g_value_get_object(item), "max-size-buffers", GPOINTER_TO_UINT(count), nullptr);
+  };
+  while (gst_iterator_foreach(queues, apply, target) == GST_ITERATOR_RESYNC)
+    gst_iterator_resync(queues);
+  gst_iterator_free(queues);
 }
 
 gboolean VideoPacketTarget(GstElement* bin, GstPad*, GstCaps* caps, gpointer data) {
@@ -27,8 +40,9 @@ gboolean VideoPacketTarget(GstElement* bin, GstPad*, GstCaps* caps, gpointer dat
   if (stream && g_str_has_prefix(gst_structure_get_name(stream), "video/") &&
       gst_structure_get_fraction(stream, "framerate", &n, &d) && n > 0 && d > 0) {
     const auto packets = gst_util_uint64_scale_ceil(limits.time, n, GST_SECOND * d);
-    g_object_set_data(G_OBJECT(bin), kVideoTargetSet, GINT_TO_POINTER(1));
-    g_object_set(bin, "max-size-buffers", guint(std::min<guint64>(packets, limits.buffers)), nullptr);
+    const auto target = guint(std::min<guint64>(packets, limits.buffers));
+    g_object_set_data(G_OBJECT(bin), kVideoTarget, GUINT_TO_POINTER(target));
+    g_object_set(bin, "max-size-buffers", target, nullptr);
   }
   return TRUE;
 }

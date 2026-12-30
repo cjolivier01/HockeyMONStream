@@ -47,6 +47,14 @@ void TestConfiguration(const YAML::Node& baseline) {
   config["playback"]["read_ahead"]["max_buffers"] = 42;
   const auto custom = hm::gst::ReadCompressedQueues(config);
   Check(custom.ok(), "Overrides rejected");
+  // Model a multiqueue that decodebin configured before the parser reported
+  // the rate. Check the active child separately from its parent property.
+  const auto add_queue = [](GstElement* bin) {
+    auto* queue = gst_element_factory_make("multiqueue", nullptr);
+    Check(queue && gst_bin_add(GST_BIN(bin), queue), "Missing compressed multiqueue");
+    g_object_set(queue, "max-size-buffers", 1u, nullptr);
+    return queue;
+  };
   for (const char* factory : {"decodebin", "queue"}) {
     auto* element = gst_element_factory_make(factory, nullptr);
     Check(element, "Missing input element");
@@ -59,6 +67,7 @@ void TestConfiguration(const YAML::Node& baseline) {
     if (GST_IS_BIN(element)) {
       Check(count == 1, "Reader filled before the frame rate was known");
       Check(time == 0, "Hard time limit can starve a sibling during A/V preroll");
+      auto* queue = add_queue(element);
       auto* caps = gst_caps_from_string("video/x-h264,framerate=30000/1001");
       gboolean proceed = FALSE;
       g_signal_emit_by_name(element, "autoplug-continue", nullptr, caps, &proceed);
@@ -66,6 +75,8 @@ void TestConfiguration(const YAML::Node& baseline) {
       g_signal_emit_by_name(element, "no-more-pads");
       g_object_get(element, "max-size-buffers", &count, nullptr);
       Check(proceed && count == 23, "Video rate did not set the packet target");
+      g_object_get(queue, "max-size-buffers", &count, nullptr);
+      Check(count == 23, "Late frame rate did not reach the active multiqueue");
     } else {
       Check(count == 42 && time == 750 * GST_MSECOND, "Wrong video-only reader duration");
     }
@@ -73,11 +84,14 @@ void TestConfiguration(const YAML::Node& baseline) {
   }
   auto* unknown = gst_element_factory_make("decodebin", nullptr);
   hm::gst::ConfigureReadAhead(unknown, custom->input);
+  auto* queue = add_queue(unknown);
   g_signal_emit_by_name(unknown, "no-more-pads");
   guint fallback = 0;
   g_object_get(unknown, "max-size-buffers", &fallback, nullptr);
-  gst_object_unref(unknown);
   Check(fallback == 42, "Missing frame rate did not use the configured buffer limit");
+  g_object_get(queue, "max-size-buffers", &fallback, nullptr);
+  Check(fallback == 42, "Missing frame rate left the active multiqueue at one packet");
+  gst_object_unref(unknown);
 }
 
 struct Writer {
