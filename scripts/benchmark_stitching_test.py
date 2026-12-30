@@ -1818,9 +1818,40 @@ if args[0] == "--benchmark-decode":
         time.sleep(0.3)
     if fixture != "no timing":
         print("Timing: 2 s per camera, the first 0.5 s not counted (warmup)", flush=True)
+    if fixture == "timing twice":
+        time.sleep(0.3)
+        print("Timing: 2 s per camera, the first 0.5 s not counted (warmup)", flush=True)
     for name, frames, rate in (("left", 50, "100.00"), ("right", 51, "102.00")):
         print("Camera %s: decoded %d frames, %s FPS (warmup)" % (name, frames, rate), flush=True)
+    if fixture == "bad byte":
+        sys.stdout.buffer.write(b"a line with a byte that is no UTF-8: \\xff\\n")
+        sys.stdout.buffer.flush()
+    if fixture == "reads events":
+        # What the suite keeps of the benchmark's lines is in its file while the benchmark still runs.
+        deadline, kept = time.monotonic() + 5, 0
+        while kept < 2 and time.monotonic() < deadline:
+            time.sleep(0.05)
+            try:
+                with open(os.environ["FIXTURE_EVENTS"]) as events:
+                    kept = sum("decoded" in line for line in events)
+            except OSError:
+                kept = 0
+        print("The suite's events held %d of the two rates while the benchmark ran" % kept, flush=True)
     if fixture == "never ends":
+        with open(os.environ["FIXTURE_PID"], "w") as pid:
+            pid.write(str(os.getpid()))
+        time.sleep(600)
+    if fixture == "ends slowly":
+        # A benchmark that takes a moment to end when it is interrupted, and leaves a mark when it has.
+        import signal
+
+        def ended(*_):
+            time.sleep(0.3)
+            with open(os.environ["FIXTURE_PID"] + ".ended", "w") as mark:
+                mark.write("ended")
+            sys.exit(0)
+
+        signal.signal(signal.SIGINT, ended)
         with open(os.environ["FIXTURE_PID"], "w") as pid:
             pid.write(str(os.getpid()))
         time.sleep(600)
@@ -2152,6 +2183,9 @@ class SharedGraphTest(unittest.TestCase):
                              ("decode", 100.0, [100.0, 102.0], None))
             self.assertEqual(baseline["command"], [str(cli), "--benchmark-decode", "game", "--seconds=2"])
             self.assertEqual([sample["fps"] for sample in baseline["samples"]], [[100.0, 0.0], [100.0, 102.0]])
+            # A baseline's result has the keys every run's has: it built no canvas and no stitcher said a line.
+            saved = json.loads((output / "decode-r1/result.json").read_text())
+            self.assertEqual((saved["canvas"], saved["compute"]), ([], []))
             # What the benchmark printed is kept: its log, and each line with the moment it came.
             printed = (output / "decode-r1/stdout.log").read_text().splitlines()
             self.assertEqual((printed[0], printed[-1]), ("Camera left: 1 chapter(s), starting at left.mp4",
@@ -2351,6 +2385,110 @@ class SharedGraphTest(unittest.TestCase):
             self.assertEqual(counters.amd_device, self.device[1])
             self.assertIs(seen[1][2], counters)
             self.assertGreater(seen[0][3], 1)
+
+    def test_the_baselines_lines_are_kept_as_they_come_whatever_their_bytes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            environment, argv, _ = self.shared_suite(root)
+            # A line with a byte that is no UTF-8 is a line: it is kept with the byte replaced, and the run counts.
+            environment["FIXTURE_DECODE"] = "bad byte"
+            error, text = self.run_shared_suite(environment, argv + ["--shared-graph", "--seconds=2",
+                                                                     "--repetitions=1"])
+            self.assertIsNone(error, text)
+            self.assertIn("a line with a byte that is no UTF-8: \ufffd",
+                          (root / "output/decode-r1/stdout.log").read_text().splitlines())
+            self.assertTrue(json.loads((root / "output/decode-r1/result.json").read_text())["valid"])
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            environment, argv, _ = self.shared_suite(root)
+            # Each line is in the suite's file of events when it has been read, not only when the run has ended:
+            # the benchmark itself finds both of its rates there while it still runs.
+            environment["FIXTURE_DECODE"] = "reads events"
+            environment["FIXTURE_EVENTS"] = str(root / "output/decode-r1/events.jsonl")
+            error, text = self.run_shared_suite(environment, argv + ["--shared-graph", "--seconds=2",
+                                                                     "--repetitions=1"])
+            self.assertIsNone(error, text)
+            self.assertIn("The suite's events held 2 of the two rates while the benchmark ran",
+                          (root / "output/decode-r1/stdout.log").read_text().splitlines())
+
+    def test_the_baselines_timed_run_begins_where_the_benchmark_first_says_so(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            environment, argv, _ = self.shared_suite(root)
+            environment["FIXTURE_DECODE"] = "timing twice"
+            error, text = self.run_shared_suite(environment, argv + ["--shared-graph", "--seconds=2",
+                                                                     "--repetitions=1"])
+            self.assertIsNone(error, text)
+            events = [json.loads(line) for line in (root / "output/decode-r1/events.jsonl").read_text().splitlines()]
+            said = [event["elapsed"] for event in events if event["line"].startswith("Timing: ")]
+            self.assertEqual(len(said), 2)
+            self.assertLess(said[0], said[1])
+            # The line said again moves nothing: the run's first frame is the moment it was first said.
+            self.assertEqual(json.loads((root / "output/decode-r1/result.json").read_text())["first_frame"], said[0])
+
+    def test_a_decode_baseline_that_cannot_be_launched_says_the_launchs_own_error(self):
+        launch = subprocess.Popen
+
+        def refused(argv, *arguments, **options):
+            if "--benchmark-decode" in argv:
+                raise OSError("the benchmark cannot be launched")
+            return launch(argv, *arguments, **options)
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            environment, argv, _ = self.shared_suite(root)
+            with mock.patch.object(bench.subprocess, "Popen", refused), self.assertRaises(OSError) as raised:
+                self.run_shared_suite(environment, argv + ["--shared-graph", "--seconds=2", "--repetitions=1"])
+            # No process was started: the error is the launch's own, and the run's result is written with it.
+            self.assertEqual(str(raised.exception), "the benchmark cannot be launched")
+            saved = json.loads((root / "output/decode-r1/result.json").read_text())
+            self.assertEqual((saved["valid"], saved["error"]), (False, "the benchmark cannot be launched"))
+            self.assertEqual((root / "launches.log").read_text().splitlines(), ["--benchmark-backend"])
+
+    def test_an_error_without_words_is_said_by_its_name(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            environment, argv, _ = self.shared_suite(root)
+            environment["FIXTURE_DECODE"] = "never ends"
+            environment["FIXTURE_PID"] = str(root / "pid")
+            asked = bench.check_cancelled
+
+            def interrupted_once_it_runs():
+                if (root / "pid").exists():
+                    raise KeyboardInterrupt()
+                asked()
+
+            with mock.patch.object(bench, "check_cancelled", interrupted_once_it_runs), \
+                 self.assertRaises(KeyboardInterrupt):
+                self.run_shared_suite(environment, argv + ["--shared-graph", "--seconds=2", "--repetitions=1",
+                                                           "--timeout=5"])
+            with self.assertRaises(ProcessLookupError):
+                os.kill(int((root / "pid").read_text()), 0)
+            saved = json.loads((root / "output/decode-r1/result.json").read_text())
+            self.assertEqual((saved["valid"], saved["error"]), (False, "KeyboardInterrupt"))
+
+    def test_an_interrupted_decode_baseline_is_given_its_time_to_end(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            environment, argv, _ = self.shared_suite(root)
+            # The benchmark takes a moment to end on the interrupt: the suite waits for it and kills nothing.
+            environment["FIXTURE_DECODE"] = "ends slowly"
+            environment["FIXTURE_PID"] = str(root / "pid")
+            asked = bench.check_cancelled
+
+            def cancelled_once_it_runs():
+                if (root / "pid").exists():
+                    raise bench.Cancelled(signal.SIGTERM)
+                asked()
+
+            with mock.patch.object(bench, "check_cancelled", cancelled_once_it_runs), \
+                 self.assertRaises(bench.Cancelled):
+                self.run_shared_suite(environment, argv + ["--shared-graph", "--seconds=2", "--repetitions=1",
+                                                           "--timeout=5"])
+            self.assertEqual((root / "pid.ended").read_text(), "ended")
+            with self.assertRaises(ProcessLookupError):
+                os.kill(int((root / "pid").read_text()), 0)
+            self.cancelled_at_the_baseline(root)
 
     def test_a_cancelled_decode_baseline_ends_the_benchmark(self):
         # A cancellation that comes while the benchmark decodes ends its whole session and the suite.
