@@ -48,6 +48,7 @@
 #include "src/apps/hstream-cli/ApplicationStartup.h"
 #include "src/apps/hstream-cli/PlayerFrameScan.h"
 #include "src/apps/hstream-cli/amd_sides/ArchiveLaunch.h"
+#include "src/apps/hstream-cli/amd_sides/LauncherStitcher.h"
 #include "src/apps/hstream-cli/amd_sides/PreviewAttach.h"
 #include "src/apps/hstream-cli/amd_sides/PreviewBranch.h"
 #include "src/apps/hstream-cli/amd_sides/PreviewTestOutput.h"
@@ -4028,6 +4029,14 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
               "each as a word of its own, no channel shown, at the source's pace, with a start and a limit"}}) {
       unprepared();
       draws(stitched_into(sinks, more), gl, why);
+      // The reading of this line keeps what the AMD launcher gives its stitcher for model preparation, as
+      // Program's does (LauncherStitcher.h, unit 25b): the structural file's two output buffers, where the
+      // memory profile of a card of at most 8 GiB would give one.
+      const auto stitcher = hm::application::amd::KeptLauncherStitcher();
+      Expect(
+          stitcher && stitcher->output_buffers == 2,
+          why + ": the reading keeps the launcher's two output buffers for the stitcher: " +
+              (stitcher ? std::to_string(stitcher->output_buffers) : std::string("nothing kept")));
     }
     // A launch that draws into no window: none is made, on the display the preview's side opens.
     unprepared();
