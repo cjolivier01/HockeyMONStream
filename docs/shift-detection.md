@@ -699,3 +699,192 @@ games and their rosters; the program's front end and first decoder are run on ea
 replacement; and `python3 src/libs/shifts/testdata/solver_cases.py table RESULTS.json` writes the table
 from what it answered. A changed game needs the same change in `SolverCases.h`; the digest of each game
 says whether the two agree.
+
+### Decoder P: presence
+
+`src/libs/shifts/SolverPresence.{h,cpp}`, target `//src/libs/shifts:solver_presence`. No Qt and no GPU.
+
+Decoder P follows no body. It asks of each skater, second by second, how probably he is on the ice, from
+four things it knows about hockey: a number read on a body is a sighting of its player; a stay on the ice and
+a rest last about so long; five skaters of a team are on; and team-mates change together, in lines that
+stay together. It starts from the front end and the list of skaters that decoder T's roster repairs left
+(`SolvePaths`), so all three decoders speak of the same players.
+
+1. **Sightings.** A read counts here whether its number is on the roster or not, as long as it reaches its
+   reader's floor: a number nobody wears still says that the body shows another number. Reads of one number
+   on one tracker id that lie `presence.chain_gap_s`, 5 s, or less apart are one **sighting**. It has its
+   reads, how many of them the stock reader gave, and a colour: the colour values of its looks summed and
+   kept inside `presence.colour_sighting_cap`. `07` and `7` are one number here: a sighting is of what the
+   text is worth.
+2. **A contested sighting is dropped.** Where another number is read on the same id from
+   `presence.contest_margin_s`, 5 s, before the sighting to 5 s after it, and one such number has more reads
+   there than the sighting has, the sighting is a misread and counts for nobody. Only the reads that can be
+   trusted contest: those of a two-digit number other than 10, and those the stock reader gave.
+3. **What a sighting says.** A skater's sightings are those of his number. Each weighs by how probably its
+   sweater is his team's: the logistic of its colour; without a colour model, 1 for a number only his team
+   lists and a half for a number both list. A sighting has a **mark**: its reads (1, 2, 3 or more) and how
+   many of them were the stock reader's (0, 1, 2 or more). The model holds, for each mark and for three
+   classes of number (two digits other than 10; 10; one digit), how many such sightings a second come of a
+   player who is on, and of one who is off. A sighting speaks for its skater by the ratio of the two, spread
+   over its seconds; a second of a period that no sighting covers speaks a little against him, by the
+   difference of all the rates. A sighting of three reads or more of a two-digit number, two of them the
+   stock reader's, comes a hundred times as often of a player who is on as of one who is off; a single read
+   of a one-digit number by the stock reader 1.6 times as often, and one by the other reader as often of
+   either.
+4. **Periods.** A period counts from `presence.period_lead_s`, 30 s, before its detected start to
+   `presence.period_tail_s`, 10 s, after its end. Outside the periods no absence counts against anybody,
+   and nobody is shown. Where no period was detected every second counts.
+5. **Stays and rests.** A skater is a chain that is on or off. A stay lasts `presence.shift_mean_s`, 82 s,
+   on average, and a rest as much longer as he is more often off than on, which follows from how many
+   skaters his team lists against the `presence.skaters_on`, five, it has on. A stay passes through
+   `presence.shift_phases` phases and a rest through `presence.rest_phases`, so that neither ends as soon
+   as it began. Changes are made cheap where they happen: `presence.boundary_at_stoppage`, four in five,
+   fall into a stoppage. No change is more probable than `presence.switch_cap` in one second. The
+   probabilities are exact for this chain.
+6. **Five on the ice.** Each team has a price in each second of play. After each pass over the skaters it
+   rises where the team's expected count is over five and falls where it is under (`presence.price_step`,
+   `presence.price_step_halves_after`, inside `presence.price_bounds`), and a skater pays his team's price
+   for being on in that second, divided by the seconds of the play stretch around it, so that the price is
+   what a whole stretch costs; a stretch shorter than `presence.price_min_stretch_s` divides as one of that
+   length. That is how a skater nobody reads gets ice time: his team is one short without him.
+7. **Team-mates change together.** A skater's change is made more probable in the seconds in which
+   changes of his team-mates are expected within `presence.sync_window_s`, 6 s, either way
+   (`presence.sync_beta`, `presence.sync_damping`).
+8. **A skater's own rates.** After the first round each skater's rates are scaled by what was seen of him:
+   his sightings in play against what the model expected in the seconds without one
+   (`presence.player_prior_sightings`, `presence.player_multiplier_bounds`). A player whose number the
+   readers like is expected to be sighted more often, and his silence then says more.
+9. **Lines.** In the last rounds the team-mates the readers know well tell about the others: a skater
+   with a two-digit number other than 10 and sightings of two reads or more that weigh
+   `presence.mate_source_min_sightings` in all. From the round before, the decoder measures how often such
+   a team-mate is on while a skater is on and while he is off, and then counts the team-mate's being on,
+   or off, for or against the skater (`presence.mate_weight`, `presence.mate_clip`,
+   `presence.mate_smoothing_s`, `presence.mate_damping`).
+10. **Rounds.** Two rounds, and `presence.mate_rounds` more in which team-mates count, of
+    `presence.price_iterations` passes each: 120 passes with the shipped settings.
+11. **Its answer.** A skater is shown in a second where his probability reaches `presence.on_threshold`,
+    0.45, inside a period. The vote takes those seconds after its own clean-up (`CleanedMask`: a hole of a
+    few seconds between two shown pieces is closed, then a piece of a few seconds is dropped; the two
+    numbers are the vote's and arrive with it), and the probabilities themselves for a shift's confidence.
+
+`SolvePresence` is the decoder; `PresenceMask` gives a skater's seconds as the vote takes them. Each step is
+a function of its own with its test (`PresenceSightings`, `SkaterSightings`, `SkaterLogOdds`,
+`PresencePosteriors`, `MovePresencePrice`, `PresenceSync`, `SkaterMultipliers`, `IsMateSource`, `MateSays`
+and the smaller ones beside them). It can be stopped between two passes. It holds five numbers for each
+skater and second, its answer among them: about 6 MB for thirty skaters and an hour and a half.
+
+**Its settings** are `shifts.solver.presence` of the baseline, named as the measured program named them,
+read by `ResolveSolverPresenceSettings` with the rules of the other blocks. Two keys hold a pair of bounds,
+written as a list of two numbers, the lower first; `price_bounds` is the one key of `shifts.solver` whose
+numbers may carry a minus sign. One parameter of the measured program is no key: its `support_min_lr` fed a
+list that nothing read. **Its fitted numbers** are the model's `presence.rate_init`: the table of sighting
+rates, 48 numbers.
+
+| keys | what they are |
+| --- | --- |
+| `chain_gap_s`, `contest_margin_s`, `colour_sighting_cap` | what a sighting is, what contests one, the bound of its colour |
+| `shift_mean_s`, `shift_phases`, `rest_phases`, `skaters_on` | how long a stay lasts, the phases of a stay and of a rest, the skaters a team has on |
+| `boundary_at_stoppage`, `switch_cap` | where changes fall, and the most probable a change is in one second |
+| `period_lead_s`, `period_tail_s` | the seconds before and after a detected period that belong to it |
+| `price_iterations`, `price_step`, `price_step_halves_after`, `price_min_stretch_s`, `price_bounds` | the passes of a round, and the price that holds a team's count |
+| `sync_beta`, `sync_window_s`, `sync_damping` | team-mates changing together |
+| `player_prior_sightings`, `player_multiplier_bounds` | a skater's own rates |
+| `mate_weight`, `mate_clip`, `mate_smoothing_s`, `mate_source_min_sightings`, `mate_rounds`, `mate_damping` | what well-read team-mates tell |
+| `on_threshold` | the probability from which a skater is shown |
+
+**What the decoder refuses**, by name: a model whose table holds a rate that is not above 0; settings with
+no phase for a stay or a rest; and phases that would pass more than once a second, which is more phases of
+a stay than its mean seconds, or more phases of a rest than a team's mean rest has seconds. The last depends
+on the roster: a team that lists few skaters rests briefly.
+
+**What it gets wrong.**
+
+- **A change on the fly.** The chain prefers changes at stoppages, and a leaving player is hardly read in
+  his last seconds. In the made-up game with one change on the fly, decoder P keeps the player who left
+  on for 26 of the 27 s that are left of that play stretch, and shows the one who came for him in the
+  last of them alone. Decoder T is the one that sees an entry on the fly.
+- **It does not know standing from skating.** A goalie whose number is read as a skater's, a player in the
+  penalty box: their sightings count like any other. Decoder T refuses them.
+- **Five are always assumed.** In a penalty kill one of the shown skaters is wrong, and with a sixth
+  skater on the ice one is missing.
+- **A roster line for somebody who is not there** can be given ice time where his team is short, because
+  the price fills the count with whoever is listed.
+- **A sighting is of a tracker id.** Reads of a number on one id five seconds apart are one sighting, also
+  where the id passed to another body in between.
+- **A number worn on both teams** is placed by colour; without a colour model its sightings count half for
+  each team's player, and both are shown alike.
+- **A period found wrongly** moves what counts: a minute outside the detected periods has no absence and
+  nobody shown.
+- **The rate table is for one look rate and one reader**: about two looks a second of the stock reader.
+
+**The port.** Decoder P is held to the Python program as the front end and decoder T are, with the same
+rules of rounding and order and with `-ffp-contract=off`.
+
+- The sightings are the program's **bit for bit**: which reads are one, their times, their counts and what
+  contests them. So are the seconds a sighting covers.
+- A sighting's colour is taken as the program takes it, as the difference of two running sums over all
+  reads, and a skater's share of a sighting, where his own rates are scaled, likewise. The sums' rounding
+  decides something there: a sighting whose looks' colours cancel is his team's or not by it.
+- Every other sum is taken in order, where the program's are taken in pairs or by a linear algebra
+  library, and the exponentials and logarithms are the platform's. The probabilities therefore differ in
+  their last digits: by at most 1.2e-15 on the made-up games and by at most 3.2e-13 on three recorded
+  games.
+- Done otherwise than the program does, on purpose: tracker ids are ordered as the unsigned numbers they
+  are; a text of nothing is no read whatever the floor, where the program stops with an error once a
+  floor of 0 lets one through; a grid shorter than the window of the sync is solved, where the program
+  stops; and the refusals above, where the program computes on with probabilities over 1.
+
+Held against the program outside the repository, on three recorded games of 61 to 84 minutes, each with
+the roster of numbers worn and with a scoresheet's roster, with one reader and with two: twelve
+comparisons, of 26 to 31 skaters and of 109,920 to 144,043 cells of a skater and a second, 1,546,196 cells
+in all. In each of the twelve the program was run beside the port. The sightings, 4,162 to 18,415 of them,
+were the program's bit for bit; the seconds shown were the program's in every cell, before the vote's
+clean-up and after it; and the nearest that a probability of the program came to the threshold was 4.5e-7,
+over a million times what the two differ by. For the six comparisons with the roster of numbers worn the
+program's answers are kept: the kept seconds were the port's in every cell, and so were the kept
+probabilities, which are in single precision, with the port's rounded to it.
+
+On one thread decoder P takes about a second for a game of an hour to an hour and a half with 26 to 31
+skaters, where the program takes 11 to 16 s. The process's largest size is unchanged by it: the evidence
+as it is read is larger than anything the decoder holds.
+
+**Tests, and making the table again.** All on made-up numbers.
+
+- `//src/libs/shifts:solver_presence_test`: each rule at the number where it turns, on looks, reads and
+  probabilities made by hand: reads exactly 5 s apart and one step of a double more; a contesting read
+  exactly at the window's ends and one step outside; which reads contest; the marks; a sighting's weight for
+  each team, at exactly a half, and without a colour model; what a second with and without a sighting says,
+  inside a period and outside; the chain's probabilities against counting every way a chain of up to eight
+  phases can pass through its seconds, a chain of twenty thousand seconds, chains whose numbers run to the
+  ends of what a double holds, and the bound of 40 at one step of a double either side; a team's share on
+  the ice at both of its bounds; where changes fall at one second in a thousand and in a thousand and one;
+  the price at and beyond its bounds; the sync's window at the grid's ends; who is a source at exactly ten
+  sightings; what a team-mate tells at its bounds; a skater's own rates at both bounds; the clean-up of a
+  mask hole by hole; the decoder stopped at a chosen pass; and each thing it cannot run with, by its whole
+  message.
+- The same test holds the port to the program on the made-up games of `solver_cases.py`.
+  `src/libs/shifts/testdata/solver_presence_cases.py` names 31 runs: the 22 of `solver_cases.py` with the
+  baseline's settings, one whose play begins in the grid's first second, and 8 that change decoder P's
+  settings (no mates, no sync, no source, a chain of one phase each and of eleven, periods that leave
+  seconds out, and two that move 26 of the 28 keys each, so that each of the 28 is at another value in
+  one run at least). The decoder runs in 30 of them; the one with an empty roster has nobody to solve for.
+  `testdata/solver_presence_cases.inc` is what the Python program's decoder P answered for each: the
+  sightings by digest; for every skater his sightings, his covered seconds, his own multipliers, the sum of
+  his probabilities, plain and weighted by the second, and the seconds he is shown, before and after the
+  vote's clean-up, by digest. The table also says how near a probability came to the threshold, and the
+  test refuses a table in which one came nearer than two programs may differ. It then checks what the
+  cases were made for, as far as that is decoder P's: every skater of two lines shown exactly as he plays;
+  a number worn by both teams shown for each in its own stretches; a listed number nobody wears shown in
+  no second; a player who is never read shown all the same, from the count and his line; a second reader
+  that reads nothing changing nothing.
+- `//src/libs/shifts:solver_presence_cases_test` holds the table to the script: its runs and the settings
+  each changes.
+- `//src/libs/shifts:solver_settings_test` has the block's rows: each key against the number the measured
+  program ran with, missing, malformed and at both ends of what it may be, and the two pairs of bounds.
+
+To make the table again, with the Python program at hand: `python3
+src/libs/shifts/testdata/solver_presence_cases.py runs` prints the runs with the settings each changes;
+for each, the program's front end, first decoder, discovery and replacement are run on the game of
+`solver_cases.py`, then its decoder P with those settings and its clean-up; and `python3
+src/libs/shifts/testdata/solver_presence_cases.py table RESULTS.json` writes the table from what it
+answered.

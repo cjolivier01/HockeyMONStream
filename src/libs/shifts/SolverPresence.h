@@ -258,7 +258,8 @@ absl::StatusOr<SolverPresence> SolvePresence(
 // seconds is dropped.
 std::vector<bool> CleanedMask(const std::vector<bool>& mask, double gap, double shortest);
 
-// A skater's seconds as decoder P shows them to the vote: `on`, cleaned up.
+// A skater's seconds as decoder P shows them to the vote: `on`, cleaned up. Of a decoder that ran: one
+// that did not has no mask for the vote to count, and no second to ask for.
 std::vector<bool> PresenceMask(const SolverPresence& presence, size_t skater, double gap, double shortest);
 
 } // namespace hm::shifts
