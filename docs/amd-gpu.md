@@ -2241,7 +2241,8 @@ The detection benchmark is the application's, as on NVIDIA: the stitched
 playback with the MIGraphX detector on every stitched frame, into the sink
 that discards, and no stage that consumes a detection. The launch says what
 it measures in the launcher's record, the card it runs on, and at its end the
-frames that reached the sink and the objects the detector put on them:
+frames that reached the sink and the objects the detector's component put on
+the frames that left the detector, a seek's runs together:
 
 ```text
 HSTREAM_PIPELINE_MODE mode=detection-benchmark downstream-video-stages=disabled
@@ -2266,8 +2267,15 @@ Where the two programs differ:
   words (a rotated stitched output, stitching that is off, a replay of a
   recording), and everything a stitched playback's line is refused for. A
   detector AMD does not prepare ends the launch at model preparation, with
-  status 3, behind the claim: the game is left as a refused playback leaves
-  it, with no claim.
+  status 3 where the launcher's is 1, behind the claim: the game is left as
+  a playback leaves it, six paths of its state changed, with no claim.
+- The record's inference file. Named through a link of another name, it is
+  said by the name the launch's settings give it in the application's record
+  and by the link's target in the launcher's. For a file named by its own
+  name the two records are the same line.
+- The progress screen's option. The launcher's parser takes `--progress-ui`
+  on a benchmark's line and its benchmark draws no screen; the application's
+  line admits the option, and the application is handed it.
 - `--benchmark-stitching` is the launcher's. The application's stitching
   benchmarks are its stitched playback, which the stitching driver's
   streaming suite measures with `--shared-graph`, and the repeated pair
@@ -2276,9 +2284,12 @@ Where the two programs differ:
   does. The drivers read a run without the record by the host's one AMD
   display device.
 
-`amd_detection_benchmark_test` holds the two answers and the count without a
-device, `amd_benchmark_text_test` holds the start-up's decode benchmark and
-the three refusals to the launcher's text, and the manual
+`amd_detection_benchmark_test` holds the functions behind the two answers
+and the count without a device, `amd_sides_test` asks the two answers
+themselves of a file named from a directory, `amd_benchmark_text_test` holds
+the statements the start-up finishes the decode benchmark with, its handler
+of GLib's log, the VA plugin's file it hands that benchmark and the three
+refusals to the launcher's text, and the manual
 `decode_benchmark_one_test` runs the decode benchmark's hardware test against
 `hstream-cli-one` on a Radeon.
 

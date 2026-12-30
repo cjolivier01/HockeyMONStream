@@ -2177,7 +2177,7 @@ class SharedGraphTest(unittest.TestCase):
             result = BenchmarkTest.run_suite(self, environment, argv)
         # The suite asks for the device of its own index, once.
         index = int(next((word.split("=", 1)[1] for word in argv if word.startswith("--gpu-id=")), 0))
-        self.assertEqual([call.args for call in asked.call_args_list], [(index,)])
+        self.assertEqual(asked.call_args_list, [mock.call(index)])
         return result
 
     def test_whole_streaming_suite_by_the_shared_application(self):
@@ -2780,6 +2780,12 @@ class SharedGraphTest(unittest.TestCase):
     def test_the_repeated_pair_suite_names_the_program_itself(self):
         # Master's own suite runs the shared application on AMD with the option or without, by its own lines,
         # and takes its card from the record its runs say.
+        # The suite's stand-in says its five samples 0.03 s apart, and a run of 0.3 s counts the ones it has
+        # read by its end: on a busy host that can be fewer than the three a run needs. This row's stand-in
+        # says them in one write, so the run counts them by their number and not by the clock.
+        pause = ', flush=True)\n    time.sleep(0.03)\n'
+        self.assertEqual(SUITE_RUNTIME.count(pause), 1)
+        at_once = SUITE_RUNTIME.replace(pause, ')\nsys.stdout.flush()\n')
         launches = []
         for option in ([], ["--shared-graph"]):
             with tempfile.TemporaryDirectory() as directory:
@@ -2787,6 +2793,8 @@ class SharedGraphTest(unittest.TestCase):
                 environment, argv = BenchmarkTest.suite(self, root)
                 environment["GPU_TYPE"] = "amd"
                 (root / "build/bazel-bin/src/apps/hstream-cli/hstream-cli").write_text(NOT_RUN)
+                for tool in ("run.sh", "bazel-bin/src/apps/hstream-cli/hstream-cli-one"):
+                    (root / "build" / tool).write_text(at_once)
                 plugin = self.videoprep_plugin(root)
                 with mock.patch.object(bench, "host_amd_device", side_effect=AssertionError("the record names it")):
                     error, text = BenchmarkTest.run_suite(self, environment, argv + option + [

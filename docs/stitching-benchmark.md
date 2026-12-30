@@ -276,10 +276,11 @@ make benchmark-stitching GAME_ID=caha-golden-bears GPU_TYPE=amd BENCHMARK_ARGS=-
 ```
 
 The target then builds `hstream-cli-one`; with `--runner` the driver expects it
-beside that runner's `bazel-bin`, where the launcher is. The option does
-nothing on NVIDIA, whose program is the shared application already, and
-`cli_name` in `scripts/benchmark_stitching.py` is the one place the cutover
-changes.
+beside that runner's `bazel-bin`, where the launcher is. On NVIDIA, whose
+program is the shared application already, the option changes no launch and
+no reading, and `cli_name` in `scripts/benchmark_stitching.py` is the one
+place the cutover changes. Every suite's `metadata.json` and `summary.json`
+have the option among their `settings`, as `shared_graph`.
 
 A streaming stitching case is then the application's unpaced stitched playback
 into the sink that discards: the line the repeated-pair suite gives that
@@ -287,7 +288,13 @@ application, with `--stitching-calibration-only` in place of the repeat. The
 log is the application's and the runner reads it as it reads NVIDIA's: the one
 FPS column, `HSTREAM_PIPELINE_MODE mode=stitching-calibration-only`, the
 enabled stages (the two sources, the stitcher and the sink), `App run
-successful` and the stitcher's record. The source baseline is the
+successful` and the stitcher's record. The application writes its rate line
+in pieces, and on AMD it says a frame record for every picture from another
+thread: now and then a record lands between the line's beginning and its
+rates, and the log has `**PERF:` on a line by itself, the record, and the
+rates on a line of their own. The runner reads those rates as the rate line
+they are (`RateLines`), and the run's log keeps the lines as they came. The
+source baseline is the
 [decode benchmark](decode-benchmark.md) for the run's seconds, counted by its
 own result lines: each camera's decoder by itself, with no conversion and no
 pairing, and the slower camera's rate. It decodes each camera from its first

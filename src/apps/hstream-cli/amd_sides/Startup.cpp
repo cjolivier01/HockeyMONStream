@@ -114,13 +114,13 @@
 //    A stitched playback into a window is no line yet.
 // 10. A benchmark (unit 31c, BenchmarkLaunch.h). The decode benchmark, `--benchmark-decode GAME ...`, ends
 //    in this call: once the runtime is selected it is finished as the launcher's main finishes it, under
-//    diagnostics of its own, and claims no game. The application's detection benchmark goes on: its flag
-//    on the stitched playback's line without the stage's, into the sink that discards and with a time
-//    limit, is read from the table of options on as that playback, under item 6's rules for the line, and
-//    three things the launcher's benchmark ends a launch for are refused before the claim, in its words: a
-//    stitched output that is rotated, stitching that is off, a recording's replay. A detector the AMD
-//    build does not prepare meets model preparation. What item 6 leaves of a game meets a stitcher that
-//    only loads: the configurator checks no saved map for it and marks nothing for a calibration.
+//    diagnostics of its own, and claims no game. The detection benchmark's flag on the stitched playback's
+//    line, into the sink that discards and with a time limit, is read as that playback under item 6's
+//    rules, and three things the launcher's benchmark ends a launch for are refused before the claim, in
+//    its words: a rotated stitched output, stitching that is off, a replay. A detector the AMD build does
+//    not prepare meets model preparation. Of what item 6 leaves of a game, the configurator still drops a
+//    stale game's rink masks, stitched still and canvas keys and still asks for a view edit a lower layer
+//    names; it does not check the maps for the stitcher's start and claims no calibration. None was played.
 // 11. Every other launch is refused by name, before diagnostics, before GStreamer and before a game is
 //    claimed: a launch that wrote a game's configuration and then ended at a refusal would leave the game
 //    changed for nothing.

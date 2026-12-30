@@ -1400,7 +1400,7 @@ class SharedGraphTest(unittest.TestCase):
             result = DetectionBenchmarkTest.run_suite(self, environment, argv)
         # The suite asks for the device of its own index, once.
         index = int(next((word.split("=", 1)[1] for word in argv if word.startswith("--gpu-id=")), 0))
-        self.assertEqual([call.args for call in asked.call_args_list], [(index,)])
+        self.assertEqual(asked.call_args_list, [mock.call(index)])
         return result
 
     def test_a_suite_reads_a_rate_line_that_a_record_cut(self):

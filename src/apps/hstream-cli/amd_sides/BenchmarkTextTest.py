@@ -92,7 +92,7 @@ def main(launcher_file, finish_file, benchmark_file, startup_file):
     expect(ours is not None, "the side has its FinishDecodeBenchmark, with the plugin's file by the launcher's name")
     if theirs is not None and ours is not None:
         # What GLib and GStreamer log goes into the launch's diagnostics by the launcher's handler, installed
-        # before GStreamer starts.
+        # before GStreamer starts, by a statement of the function's own: behind a condition it installs nothing.
         handler, installed = (statement(code(text), "g_log_set_default_handler(") for text in (launcher, finish))
         expect(handler is not None and installed is not None and " ".join(installed) == " ".join(handler),
                "the side's handler of GLib's log is the launcher's:\n  the side: %s\n  launcher: %s" % (
@@ -104,6 +104,9 @@ def main(launcher_file, finish_file, benchmark_file, startup_file):
         expect("g_log_set_default_handler" in ours and "gst_init" in ours and
                ours.index("g_log_set_default_handler") < ours.index("gst_init"),
                "the side installs the handler before GStreamer starts")
+        before = ours[:ours.index("g_log_set_default_handler")] if "g_log_set_default_handler" in ours else [""]
+        expect(before[-1:] in ([], [";"]) and before.count("{") == before.count("}"),
+               "the side installs the handler in a statement of its own, under no condition")
         expect("gst_init" in ours, "the side's function starts GStreamer")
         if "gst_init" in ours:
             ours = ours[ours.index("gst_init"):]
