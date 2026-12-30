@@ -281,12 +281,29 @@ class Case:
         return sorted(os.listdir(self.directory))
 
 
-def main(tool, maker, baseline, schema):
+# The cases are two tests of one source, so that each ends sooner and a change to `roster`, `correct` or what
+# `list` shows for review is told without the waits of the cuts: `cut-import-video` and
+# `roster-correct-review`.
+PARTS = ("cut-import-video", "roster-correct-review")
+
+
+def main(tool, maker, baseline, schema, part):
+    assert part in PARTS, part
     # A tool that went wrong could write without end: no file here is larger than a few megabytes.
     resource.setrlimit(resource.RLIMIT_FSIZE, (1 << 26, 1 << 26))
     # Under Bazel the scratch is the test's own directory.
     with tempfile.TemporaryDirectory(dir=os.environ.get("TEST_TMPDIR")) as directory:
         root = Path(directory)
+        if part == "roster-correct-review":
+            games = Games(tool, root, baseline, schema)
+            rosters(games)
+            corrections(games)
+            through_videos(games, maker)
+            review_files(games, maker)
+            own_team(games, maker)
+            video_states(games, maker)
+            list_checks(games)
+            return
         source = written(maker, "h264", root / "source.mp4")
         ranges = root / "ranges.txt"
         # The format the owner's tool writes, with what else a list may hold: a comment, blank lines, a
@@ -324,14 +341,6 @@ def main(tool, maker, baseline, schema):
         video_refusals(games, maker)
         video_stops(games, maker)
         video_configuration(games, maker)
-
-        rosters(games)
-        corrections(games)
-        through_videos(games, maker)
-        review_files(games, maker)
-        own_team(games, maker)
-        video_states(games, maker)
-        list_checks(games)
 
 
 def cut_end_to_end(tool, root, source, ranges):
@@ -4408,7 +4417,7 @@ def list_checks(games):
 if __name__ == "__main__":
     # A failed expectation ends the test with a status, not the interpreter with an exception.
     try:
-        main(*(Path(argument).resolve() for argument in sys.argv[1:5]))
+        main(*(Path(argument).resolve() for argument in sys.argv[1:5]), sys.argv[5])
     except Exception:  # pylint: disable=broad-except
         traceback.print_exc()
         sys.exit(1)

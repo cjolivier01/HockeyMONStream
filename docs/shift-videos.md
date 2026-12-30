@@ -1666,11 +1666,15 @@ of a game's archives and the telemetry database an archive's name pairs it
 with. The desktop's `ArchiveCatalog` and the Highlights tracking read through
 it, so the tool and the desktop cannot come to two readings of one name.
 
-`src/apps/hstream-shifts/` is the tool, one source a command.
-`//src/apps/hstream-shifts:shifts_tool_test` runs the built tool: `cut` on
-hand-written MP4s, `import`, `list`, `video`, `roster` and `correct` on games
-it makes in a temporary directory, with telemetry databases written from the
-recording schema and archives written by hand. It needs no ffmpeg. A local
+`src/apps/hstream-shifts/` is the tool, one source a command. Two tests of
+one source (`ShiftsToolTest.py`) run the built tool:
+`//src/apps/hstream-shifts:shifts_tool_test` has the cases of `cut` on
+hand-written MP4s and of `import`, `list` and `video` on games it makes in a
+temporary directory, with telemetry databases written from the recording
+schema and archives written by hand;
+`//src/apps/hstream-shifts:shifts_correct_tool_test` has the cases of
+`roster`, of `correct`, of what `list` shows of a corrected list and for
+review, and of the review file. They need no ffmpeg. A local
 disk answers at once where a share makes a cut wait, so the test preloads
 `slow_file_shim.so` (`SlowFileShim.c`) into the tool for those cases: it makes
 `fsync`, `close` and `sync_file_range` of the cut's output wait, records the

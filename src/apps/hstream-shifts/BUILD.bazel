@@ -50,24 +50,34 @@ cc_binary(
 )
 
 # The built tool on MP4s written by hand and on made-up games, so on every host: a cut end to end, a list
-# imported and printed, each exit status the commands can give, what stops them and what they leave.
-py_test(
-    name = "shifts_tool_test",
-    # Seconds of it are waits the shim makes, and every cut synchronizes a file on the host's disk.
-    size = "medium",
-    srcs = ["ShiftsToolTest.py"],
-    args = [
-        "$(location :hstream-shifts)",
-        "$(location //src/libs/media:synthetic_mp4_file)",
-        "$(location //configs:baseline.yaml)",
-        "$(location //src/libs/recording:schema.sql)",
-    ],
-    data = [
-        ":hstream-shifts",
-        ":slow_file_shim.so",
-        "//configs:baseline.yaml",
-        "//src/libs/media:synthetic_mp4_file",
-        "//src/libs/recording:schema.sql",
-    ],
-    main = "ShiftsToolTest.py",
-)
+# imported and printed, a roster typed and a list corrected, each exit status the commands can give, what
+# stops them and what they leave. One source, two tests: `shifts_tool_test` holds the cases of `cut`, `import`,
+# the first of `list` and `video`; `shifts_correct_tool_test` those of `roster`, `correct`, what `list` shows
+# of a corrected list and of what is for review, and the review file.
+[
+    py_test(
+        name = name,
+        # Seconds of it are waits the shim makes, and every cut synchronizes a file on the host's disk.
+        size = "medium",
+        srcs = ["ShiftsToolTest.py"],
+        args = [
+            "$(location :hstream-shifts)",
+            "$(location //src/libs/media:synthetic_mp4_file)",
+            "$(location //configs:baseline.yaml)",
+            "$(location //src/libs/recording:schema.sql)",
+            part,
+        ],
+        data = [
+            ":hstream-shifts",
+            ":slow_file_shim.so",
+            "//configs:baseline.yaml",
+            "//src/libs/media:synthetic_mp4_file",
+            "//src/libs/recording:schema.sql",
+        ],
+        main = "ShiftsToolTest.py",
+    )
+    for name, part in (
+        ("shifts_tool_test", "cut-import-video"),
+        ("shifts_correct_tool_test", "roster-correct-review"),
+    )
+]
