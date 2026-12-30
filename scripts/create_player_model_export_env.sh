@@ -19,6 +19,8 @@ if command -v uv >/dev/null 2>&1; then
 else
   "$export_env/bin/python" -m pip install --no-deps -r "$script_dir/player_model_export_requirements.txt"
 fi
-"$export_env/bin/python" -c 'import torch, torchvision, mmcv, onnx, onnxruntime, timm, nltk, pytorch_lightning; print("Exporter dependencies loaded")'
+# ONNX Runtime's package sends what a process runs to Microsoft unless this is set before it is imported
+# (docs/user-storage.md).
+ORT_DISABLE_TELEMETRY=1 "$export_env/bin/python" -c 'import torch, torchvision, mmcv, onnx, onnxruntime, timm, nltk, pytorch_lightning; print("Exporter dependencies loaded")'
 "$export_env/bin/python" -m pip freeze --all > "$export_env/player-model-export-freeze.txt"
 echo "Created $export_env; base GPU packages are inherited without changing them."

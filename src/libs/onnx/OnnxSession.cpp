@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cstdlib>
+#include <cstring>
 #include <iostream>
 #include <limits>
 #include <sstream>
@@ -25,12 +27,37 @@ int cpu_inference_thread_count() {
   return available > 1 ? static_cast<int>(available - 1) : 1;
 }
 
+// ONNX Runtime 1.30 and later hold an event client that sends what a process loads and runs, and on what, to
+// Microsoft's collector, and keeps a store in the home for it (docs/user-storage.md). With this variable at 1
+// the runtime never makes the client. It reads the variable once, when the process makes its first
+// environment. Its own DisableTelemetryEvents() is too late and too little: the client is made with the
+// environment, and what it has queued by then is still sent.
+constexpr char kRuntimeTelemetrySwitch[] = "ORT_DISABLE_TELEMETRY";
+
+// True when the variable reads 1 on return. It is written only where it does not already: the C library does
+// not promise that a setenv() is safe against a getenv() on another thread.
+bool switch_runtime_telemetry_off() {
+  const char* const value = std::getenv(kRuntimeTelemetrySwitch);
+  return (value != nullptr && std::strcmp(value, "1") == 0) || ::setenv(kRuntimeTelemetrySwitch, "1", 1) == 0;
+}
+
+// Written when this library is loaded: for a program that links it that is before main(), where a process
+// normally has one thread, and the children the program starts from then on inherit the switch, whichever
+// copy of the runtime a child loads. A value in the environment that would keep the client on is replaced.
+[[maybe_unused]] const bool runtime_telemetry_off_at_load = switch_runtime_telemetry_off();
+
 Ort::Env& environment() {
   // Keep this one environment for the process lifetime. CUDA is loaded lazily
   // after Env construction, so its static destructors can run before Env's.
   // Releasing Env at exit then calls provider Shutdown on already-freed state
   // (observed with ORT 1.30). Sessions and tensors still release normally.
-  static Ort::Env* const env = new Ort::Env(ORT_LOGGING_LEVEL_WARNING, "hstream");
+  static Ort::Env* const env = [] {
+    // Looked at again here, where the runtime reads it: a caller can have changed the variable since this
+    // library was loaded. No environment is made without the switch.
+    if (!switch_runtime_telemetry_off())
+      throw Ort::Exception(std::string("ONNX Runtime's telemetry could not be switched off"), ORT_FAIL);
+    return new Ort::Env(ORT_LOGGING_LEVEL_WARNING, "hstream");
+  }();
   return *env;
 }
 
