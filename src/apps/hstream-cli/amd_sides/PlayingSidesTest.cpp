@@ -49,6 +49,7 @@
 #include "src/apps/hstream-cli/PlayerFrameScan.h"
 #include "src/apps/hstream-cli/amd_sides/ArchiveBitrate.h"
 #include "src/apps/hstream-cli/amd_sides/ArchiveLaunch.h"
+#include "src/apps/hstream-cli/amd_sides/BenchmarkLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/PreviewAttach.h"
 #include "src/apps/hstream-cli/amd_sides/PreviewBranch.h"
 #include "src/apps/hstream-cli/amd_sides/PreviewTestOutput.h"
@@ -3898,6 +3899,205 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
       unsetenv("HM_CONFIG_ROOT");
     }
   }
+  // The detection benchmark (unit 31c): the benchmark's flag on a playback's line, with a time limit, into
+  // the sink that discards and without the stage's flag, which the application sets for a benchmark itself.
+  // The line is read as the stitched playback's is, and what the AMD launcher's own benchmark would end the
+  // launch for is refused before the claim in the launcher's words.
+  {
+    const std::vector<std::string> benchmark{
+        "p",
+        "--benchmark-detection",
+        "-g",
+        "saved",
+        "--enable-sources=URI-MULTIPLE",
+        "--enable-sinks=FAKE",
+        "--time-limit=86400"};
+    const auto measured = [&](std::vector<std::string> more) {
+      std::vector<std::string> line = benchmark;
+      line.insert(line.end(), more.begin(), more.end());
+      return line;
+    };
+    const std::string launchers = "a benchmark the AMD launcher refuses: ";
+    const std::string unrotated =
+        launchers + "A benchmark measures the unrotated stitch: its settings rotate the stitched output "
+                    "(stitching.post_stitch_rotate_degrees)";
+    {
+      const auto read = hm::program::ParseAmdPipelineOptions(benchmark, false);
+      Expect(
+          read.ok() && read->benchmark_detection && !read->benchmark_stitching && !read->calibration_only &&
+              read->limit && read->sinks == std::set<std::string>{"FAKE"},
+          "the launcher reads the line as its detection benchmark into the sink that discards, with a limit");
+      // What the start-up reads such a line as from its table on (BenchmarkLaunch.h): the stitched playback's,
+      // with everything else of the line as it was; a line that is no benchmark's is itself; a benchmark
+      // into another sink, beside the sink that discards too, or without a limit is no line.
+      if (read.ok()) {
+        const auto line = hm::application::amd::ReadAsItsPlayback(*read);
+        Expect(
+            line && !line->benchmark_detection && line->calibration_only && line->sinks == read->sinks &&
+                line->limit == read->limit && line->limit_nearest == read->limit_nearest && line->game == read->game &&
+                line->options == read->options && line->start == read->start,
+            "a benchmark's line is read as the stitched playback's");
+        hm::program::AmdPipelineOptions other = *read;
+        other.benchmark_detection = false;
+        auto same = hm::application::amd::ReadAsItsPlayback(other);
+        Expect(
+            same && !same->benchmark_detection && !same->calibration_only && same->sinks == other.sinks,
+            "a line that is no benchmark's is read as itself: Program's");
+        other.calibration_only = true;
+        other.sinks = {"FAKE", "RENDER"};
+        other.limit.reset();
+        same = hm::application::amd::ReadAsItsPlayback(other);
+        Expect(
+            same && !same->benchmark_detection && same->calibration_only && same->sinks == other.sinks && !same->limit,
+            "a line that is no benchmark's is read as itself: the stitched playback's, whatever its sinks");
+        other = *read;
+        other.sinks = {"ENCODE_FILE"};
+        Expect(!hm::application::amd::ReadAsItsPlayback(other), "a benchmark into an archive is no line");
+        other.sinks = {"ENCODE_FILE", "FAKE"};
+        Expect(!hm::application::amd::ReadAsItsPlayback(other), "a benchmark into two sinks is no line");
+        other.sinks.clear();
+        Expect(!hm::application::amd::ReadAsItsPlayback(other), "a benchmark into no sink is no line");
+        other = *read;
+        other.limit.reset();
+        Expect(!hm::application::amd::ReadAsItsPlayback(other), "a benchmark without a limit is no line");
+      }
+    }
+    opened(benchmark, "the detection benchmark of a saved game");
+    // The line a driver writes: a start, the device, no pacing, no recording, the rate's interval and the
+    // inference file, each option in a word of its own. None of the keys is one of the calibration's.
+    opened(
+        measured(
+            {"--start-time=1",
+             "--options=runtime.amd.gpu_id=0",
+             "--options=playback.realtime=false",
+             "--options=telemetry.enabled=false",
+             "--options=pipeline.application.enable-perf-measurement=1",
+             "--options=pipeline.application.perf-measurement-interval-sec=1",
+             "--options=pipeline.primary-gie.config-file=/configs/config_infer_yolov8m_hockey_roles_fp16.yaml"}),
+        "the detection benchmark as a driver writes it");
+    opened(measured({"--clip-end-time", "0:03", "-s", "0:01"}), "a benchmark with a clip's end beside its limit");
+    // No line the application's own benchmark takes without a limit: the launcher's takes a clip's end
+    // for one.
+    refused(
+        {"p", "--benchmark-detection", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=FAKE"},
+        "a benchmark without a time limit");
+    refused(
+        {"p",
+         "--benchmark-detection",
+         "-g",
+         "saved",
+         "--enable-sources=URI-MULTIPLE",
+         "--enable-sinks=FAKE",
+         "--clip-end-time=0:03"},
+        "a benchmark with a clip's end and no limit");
+    // The stage's flag beside the benchmark's is refused by the launcher's parser; the flag takes no value;
+    // the sink is the one that discards, alone; the sources are named; the launcher's stitching benchmark
+    // is no option of the application's; a benchmark replays nothing and is no managed run.
+    refused(measured({"--stitching-calibration-only"}), "the stage's flag beside the benchmark's");
+    refused(
+        {"p",
+         "--benchmark-detection=1",
+         "-g",
+         "saved",
+         "--enable-sources=URI-MULTIPLE",
+         "--enable-sinks=FAKE",
+         "--time-limit=86400"},
+        "the benchmark's flag given a value");
+    refused(
+        {"p",
+         "--benchmark-detection",
+         "-g",
+         "saved",
+         "--enable-sources=URI-MULTIPLE",
+         "--enable-sinks=ENCODE_FILE",
+         "--time-limit=86400"},
+        "a benchmark into an archive");
+    refused(
+        {"p",
+         "--benchmark-detection",
+         "-g",
+         "saved",
+         "--enable-sources=URI-MULTIPLE",
+         "--enable-sinks=FAKE,ENCODE_FILE",
+         "--time-limit=86400"},
+        "a benchmark into an archive beside the sink that discards");
+    refused(
+        {"p", "--benchmark-detection", "-g", "saved", "--enable-sinks=FAKE", "--time-limit=86400"},
+        "a benchmark without its sources");
+    refused(measured({"--benchmark-stitching"}), "the launcher's stitching benchmark beside the detection benchmark");
+    refused(
+        {"p",
+         "--benchmark-stitching",
+         "-g",
+         "saved",
+         "--enable-sources=URI-MULTIPLE",
+         "--enable-sinks=FAKE",
+         "--time-limit=86400"},
+        "the launcher's stitching benchmark");
+    refused(measured({"--require-telemetry-replay"}), "a benchmark that requires a replay");
+    refused(measured({"--stitch-rotate-degrees=0"}), "a benchmark with a rotation named on the line");
+    refused(measured({"--gpu-id", "0"}), "a benchmark with NVIDIA's option for the device");
+    setenv("HSTREAM_JOB_MANIFEST", "/no/such/manifest.json", 1);
+    refused(benchmark, "a benchmark as a managed run");
+    unsetenv("HSTREAM_JOB_MANIFEST");
+    setenv("HSTREAM_CALIBRATION_PENDING", "1", 1);
+    refused(benchmark, "a benchmark with a calibration left pending for the launch");
+    unsetenv("HSTREAM_CALIBRATION_PENDING");
+    // What the launcher's benchmark ends a launch for, in the launcher's words: a rotation, whichever layer
+    // names it, and also the saved output's own, at which the stitched playback is opened.
+    refused_for(
+        measured({"--options=stitching.post_stitch_rotate_degrees=1.5"}), unrotated, "a benchmark at a rotation");
+    WriteGame(
+        game,
+        std::string(kCompleteSettings) +
+            "stitching: {post_stitch_rotate_degrees: 1.5, generated_field_mask_post_stitch_rotate_degrees: 1.5}\n");
+    opened(playback, "the stitched playback of a game saved at a rotation");
+    refused_for(benchmark, unrotated, "the benchmark of a game saved at a rotation");
+    // Stitching that is off: the detector reads stitched frames.
+    WriteGame(game, std::string(kCompleteSettings) + "stitching: {enabled: false}\n");
+    refused_for(
+        benchmark, launchers + "The detection benchmark measures stitched frames", "a benchmark of a game not stitched");
+    WriteGame(game, kCompleteSettings);
+    // A replay takes the detector's place, and one whose selection does not read is the reader's to refuse.
+    refused_for(
+        measured({"--options=telemetry.reuse.mode=detections", "--options=telemetry.reuse.database=a.db"}),
+        launchers + "The detection benchmark needs a detector: turn off historical telemetry reuse",
+        "a benchmark that replays a recording's detections");
+    refused_for(
+        measured({"--options=telemetry.reuse.mode=tracks", "--options=telemetry.reuse.database=a.db"}),
+        launchers + "The detection benchmark needs a detector: turn off historical telemetry reuse",
+        "a benchmark that replays a recording's tracks");
+    refused_for(
+        measured({"--options=telemetry.reuse.mode=sometimes"}),
+        launchers + "Telemetry replay: unknown reuse mode: sometimes",
+        "a benchmark whose replay's selection does not read");
+    // The stitched playback's rules hold for it: no setting of the calibration is named, the saved
+    // calibration is complete, and no rotation is left authorized.
+    refused_for(
+        measured({"--options=stitching.calibration_frame_count=3"}),
+        naming("stitching.calibration_frame_count"),
+        "a benchmark that names a setting of the calibration");
+    opened(
+        measured({"--options=stitching.blend_mode=alpha", "--options=stitching.use_cuda_pano_n=true"}),
+        "a benchmark that names the blend and the stitcher");
+    WriteGame(game, std::string(kCompleteSettings) + "rink: {stitched_output_pending_generation: an-output}\n");
+    refused_for(
+        benchmark,
+        "finishing a rotation of the stitched output: the saved settings of saved hold "
+        "rink.stitched_output_pending_generation, a rotation that was authorized while the game played and neither "
+        "published nor taken back",
+        "a benchmark of a game with a rotation left authorized");
+    WriteGame(
+        game,
+        "game:\n  videos:\n    left: [GX010107.MP4]\n    right: [GX010106.MP4]\n"
+        "hstream_ui:\n  stitching_calibration:\n    status: pending\n");
+    refused_for(
+        benchmark,
+        "calibrating: the saved stitching calibration of saved is not complete (status pending)",
+        "a benchmark of a game whose calibration is pending");
+    WriteGame(game, kCompleteSettings);
+    opened(benchmark, "the detection benchmark of the saved game again");
+  }
   refused(
       {"p", "-g", "saved", "--enable-sources=URI", "--enable-sinks=FAKE", "--stitching-calibration-only"},
       "another kind of source");
@@ -4189,6 +4389,126 @@ void TheConfiguratorsCut(const char* source) {
 }
 } // namespace
 
+// The benchmark's device record (Sources.cpp, `HSTREAM_BENCHMARK_DEVICE name= node=`): the sources' side says
+// it for a launch that repeats one pair and for a detection benchmark's launch (unit 31c), and for no other.
+// The sources of a stitched playback, which is what a context here is, and of a launch that has Program's
+// stages on, are made with the mux's own line on the standard output and no record. A launch that repeats
+// one pair and a detection benchmark's launch ask the device for the record before the sources are made:
+// - a device no host has (the game's settings name device 97) does not answer: no record is said and no
+//   source is made, in the side's words. These rows are the same on every host.
+// - the launch's own device answers as the host does, and the row takes either answer and holds it to its own
+//   words. Where a Radeon is in reach (a ROCm host's own test run, the AMD container) it answers: the record
+//   is said once, with a name and a render node that is there, and the sources are made. Where none is (a
+//   container without a GPU, a host without one) it does not: no record, no source, the same sentence.
+// A launch that says neither the record nor that sentence has not asked.
+// Called last: from its record on, the process is a detection benchmark's launch.
+void TheDeviceRecordOfABenchmark(const fs::path& games, const Chapters& chapters) {
+  Application application;
+  const auto preview = application.MakePreview();
+  struct Made {
+    bool made = false;
+    std::string errors;
+    std::string printed;
+  };
+  const auto made_with = [&](const std::function<void(HmApp&)>& change,
+                             const std::string& game = "device",
+                             const std::string& saved = "") {
+    const auto context = Context(games, game, chapters, saved);
+    application.stage_contexts[0] = {context};
+    change(*context);
+    NvDsSrcParentBin& bin = context->pipeline.multi_src_bin;
+    gboolean made = FALSE;
+    Made answer;
+    answer.printed = Written(STDOUT_FILENO, [&] {
+      answer.errors =
+          Written(STDERR_FILENO, [&] { made = create_multi_source_bin(2, context->config.multi_source_config, &bin); });
+    });
+    if (made)
+      release_uri_playlist_generation_state(&bin);
+    application.stage_contexts[0].clear();
+    answer.made = made != FALSE;
+    return answer;
+  };
+  const std::string record = "HSTREAM_BENCHMARK_DEVICE";
+  const std::string unanswered =
+      "The cameras' source could not be made: Cannot identify the benchmark GPU (create_multi_source_bin)\n";
+  const std::string absent = "runtime:\n  amd:\n    gpu_id: 97\n";
+  Made answer = made_with([](HmApp&) {});
+  Expect(
+      answer.printed.find(record) == std::string::npos,
+      "a stitched playback: no device record is said: " + answer.printed);
+  Expect(
+      answer.made && answer.errors.empty(),
+      "a stitched playback's sources are made, and say no device record: " + answer.errors);
+  answer = made_with([](HmApp& app) {
+    app.config.primary_gie_config.enable = TRUE;
+    app.config.tracker_config.enable = TRUE;
+  });
+  Expect(
+      answer.printed.find(record) == std::string::npos,
+      "a launch with Program's stages: no device record is said: " + answer.printed);
+  Expect(
+      answer.made && answer.errors.empty(),
+      "an ordinary launch's sources are made, and say no device record: " + answer.errors);
+  // A launch that repeats one pair asks its device: one no host has.
+  answer = made_with(
+      [](HmApp& app) {
+        app.config.hmsticher_config.repeat_fps_n = 60;
+        app.config.hmsticher_config.repeat_fps_d = 1;
+      },
+      "device-absent",
+      absent);
+  Expect(
+      answer.printed.find(record) == std::string::npos && !answer.made,
+      "a launch that repeats a pair asks its device, and one that is not there has no record and no source: " +
+          answer.printed);
+  Expect(
+      answer.errors == unanswered,
+      "the repeated pair's device that does not answer, in the side's words: " + answer.errors);
+  // A detection benchmark's launch: the record is asked of the device before the sources are made.
+  Expect(!hm::application::amd::run::DetectionsReported(), "the process is no detection benchmark's launch yet");
+  hm::application::amd::run::ReportDetections();
+  // A device no host has.
+  answer = made_with([](HmApp&) {}, "device-absent", absent);
+  Expect(
+      answer.printed.find(record) == std::string::npos && !answer.made,
+      "a detection benchmark's launch asks its device, and one that is not there has no record and no source: " +
+          answer.printed);
+  Expect(answer.errors == unanswered, "a device that does not answer is said in the side's words: " + answer.errors);
+  // The launch's own device: the host's answer.
+  answer = made_with([](HmApp&) {});
+  if (answer.printed.find(record) != std::string::npos) {
+    // It answers: one record, `HSTREAM_BENCHMARK_DEVICE name=NAME node=/dev/dri/by-path/pci-ADDRESS-render`.
+    std::vector<std::string> records;
+    std::istringstream lines(answer.printed);
+    for (std::string line; std::getline(lines, line);)
+      if (line.find(record) != std::string::npos)
+        records.push_back(line);
+    const std::string name = record + " name=", node = " node=";
+    bool whole = records.size() == 1 && records[0].rfind(name, 0) == 0;
+    if (whole) {
+      const size_t at = records[0].find(node + "/dev/dri/by-path/pci-");
+      const std::string render = "-render";
+      whole = at != std::string::npos && at > name.size() && records[0].size() > render.size() &&
+          records[0].compare(records[0].size() - render.size(), render.size(), render) == 0 &&
+          fs::exists(records[0].substr(at + node.size()));
+    }
+    Expect(
+        whole, "a device that answers is said once, by its name and by a render node that is there: " + answer.printed);
+    Expect(
+        answer.made && answer.errors.empty(),
+        "a detection benchmark's sources are made where its device answers: " + answer.errors);
+    // For a reader of this run: which answer it held.
+    std::cout << "the benchmark's device answers on this host: " << (records.empty() ? record : records[0])
+              << std::endl;
+  } else {
+    // It does not, as the device no host has.
+    Expect(!answer.made, "a detection benchmark's launch makes no source where its device does not answer");
+    Expect(answer.errors == unanswered, "and says so in the side's words: " + answer.errors);
+    std::cout << "the benchmark's device does not answer on this host" << std::endl;
+  }
+}
+
 int main(int argc, char** argv) {
   gst_init(&argc, &argv);
   if (argc != 2) {
@@ -4230,6 +4550,8 @@ int main(int argc, char** argv) {
   TheCommandBytes();
   // Last: a launch that goes on changes what a converter's name answers for the rest of the process.
   TheLaunchTheStartUpOpens(games);
+  // And after it: from here on the process is a detection benchmark's launch.
+  TheDeviceRecordOfABenchmark(games, chapters);
   std::error_code ignored;
   fs::remove_all(root, ignored);
   std::cout << checked << " checks, " << failures << " failed" << std::endl;

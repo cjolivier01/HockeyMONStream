@@ -112,10 +112,19 @@
 //    or for none at all, and Xlib told of its threads; the record keeps that the launch draws
 //    (StartUpRecord.h), which is the preview's side's answer to the application's question for a renderer.
 //    A stitched playback into a window is no line yet.
-// 10. Every other launch is refused by name, before diagnostics, before GStreamer and before a game is
+// 10. A benchmark (unit 31c, BenchmarkLaunch.h). The decode benchmark, `--benchmark-decode GAME ...`, ends
+//    in this call: once the runtime is selected it is finished as the launcher's main finishes it, under
+//    diagnostics of its own, and claims no game. The detection benchmark's flag on the stitched playback's
+//    line, into the sink that discards and with a time limit, is read as that playback under item 6's
+//    rules, and three things the launcher's benchmark ends a launch for are refused before the claim, in
+//    its words: a rotated stitched output, stitching that is off, a replay. A detector the AMD build does
+//    not prepare meets model preparation. Of what item 6 leaves of a game, the configurator still drops a
+//    stale game's rink masks, stitched still and canvas keys and still asks for a view edit a lower layer
+//    names; it does not check the maps for the stitcher's start and claims no calibration. None was played.
+// 11. Every other launch is refused by name, before diagnostics, before GStreamer and before a game is
 //    claimed: a launch that wrote a game's configuration and then ended at a refusal would leave the game
 //    changed for nothing.
-// docs/gpu-backend-one-application-plan.md, units 22 to 26, 28 and 31b.
+// docs/gpu-backend-one-application-plan.md, units 22 to 26, 28, 31b and 31c.
 #include "src/apps/hstream-cli/ApplicationStartup.h"
 
 #include <glib.h>
@@ -166,6 +175,7 @@
 #include "src/apps/hstream-cli/PipelineRuntimePaths.h"
 #include "src/apps/hstream-cli/RunningExecutablePath.h"
 #include "src/apps/hstream-cli/StitcherOnePassConfig.h"
+#include "src/apps/hstream-cli/amd_sides/BenchmarkLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/PreviewSettings.h"
 #include "src/apps/hstream-cli/amd_sides/ProgramLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/RecordingLaunch.h"
@@ -430,6 +440,8 @@ bool IsAPlaybackLine(int argc, char* argv[]) {
       // A recording's replay may be required of a line, by a flag both tables take bare (RecordingLaunch.h).
       for (const char* recording : hm::application::amd::kRecordingFlags)
         flag = flag || name == recording;
+      // The detection benchmark's flag, which both tables take bare (BenchmarkLaunch.h, unit 31c).
+      flag = flag || name == hm::application::amd::kDetectionBenchmarkFlag;
       if (flag) {
         if (has_value)
           return false;
@@ -583,7 +595,12 @@ std::optional<std::string> Playback(
     return *file;
   if (!read.ok())
     return std::nullopt;
-  const hm::program::AmdPipelineOptions& launch = *read;
+  // A detection benchmark's line is read from here on as the stitched playback's, which is the stage the
+  // application plays for it, or is no line (BenchmarkLaunch.h, unit 31c).
+  const auto line = hm::application::amd::ReadAsItsPlayback(*read);
+  if (!line)
+    return std::nullopt;
+  const hm::program::AmdPipelineOptions& launch = *line;
   // The launcher's reading: a playback into the sink that discards, alone, or Program into its archives
   // (the Program archive, the 4K copy, the mobile copy, the stitched archive: any of them and no other
   // sink), with no window.
@@ -648,6 +665,10 @@ std::optional<std::string> Playback(
   if (!resolved.ok())
     return std::string(launch.calibration_only ? "a stitched playback" : "a Program launch") +
         " whose settings do not resolve: " + std::string(resolved.status().message());
+  // What the AMD launcher's own benchmark would end the launch for, in its words (BenchmarkLaunch.h).
+  if (read->benchmark_detection)
+    if (const auto refused = hm::application::amd::DetectionBenchmarkNotRun(*resolved))
+      return *refused;
   if (!launch.calibration_only) {
     // The two forms of a scoreboard that a line into archives plays are played into archives alone: with a
     // preview beside them no launch has.
@@ -807,6 +828,9 @@ std::optional<int> hm::application::StartUp(int argc, char* argv[]) {
       amd::SayUnsupported("hm::application::StartUp", playback->c_str());
       return amd::kRefusedLaunch;
     }
+  } else {
+    // The decode benchmark ends here, as it ends in the launcher's main (BenchmarkLaunch.h, unit 31c).
+    return amd::FinishDecodeBenchmark(argc, argv, record.va_plugin);
   }
   std::string asked;
   for (int index = 1; index < argc; ++index)
