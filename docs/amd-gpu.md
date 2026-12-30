@@ -1754,8 +1754,12 @@ What differs from the launcher's Program into `FAKE`, and is kept:
 - `FAKE` is a plain discard sink, as NVIDIA's is. The launcher's discard
   output converts each picture and reads the sound, so the two programs' rates
   into `FAKE` are not one measure.
-- Program's size is the configurator's fitted inside the launcher's Program
-  box, 3840 by 2160 as shipped. The box is the launcher's: a number of
+- Program's size is the launcher's Program box, 3840 by 2160 as shipped,
+  whatever the stitched canvas: model preparation writes the box in the
+  place of the size the configurator made from the canvas, so the picture
+  is the launcher's also under `no-crop` and in a box that is not 16 by 9,
+  where the launcher maps the panorama, or the camera's 16 by 9 rectangle,
+  onto the box each axis by itself. The box is the launcher's: a number of
   `video_out.output_width` or `output_height` stands in for the configured
   one where a layer above it gives one, and one of the two alone takes the
   other from the configured shape. A line on which the launcher's layers
