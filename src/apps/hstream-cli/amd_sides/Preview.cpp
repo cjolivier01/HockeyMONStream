@@ -499,24 +499,28 @@ class AmdPreview final : public hm::application::Preview {
         GameDirectory(application_.game_id && *application_.game_id ? *application_.game_id : "");
     // The desktop's rink map, where its checkbox asks for it: prepared before anything plays.
     application_.rink_map_preview_active = false;
-    const auto choice = ResolvePreviewRinkMap(
-        document, built->environment, context.config.player_analytics_config.analytics.home_is_dark);
-    if (!choice.ok())
-      return choice.status();
-    // A stage whose stream is the panorama prepares none and says nothing of one (unit 29b): its render sink
-    // is the stitched monitor, which draws no map, and it has no Program and no tracked Stitched to draw one.
-    if (application_.rink_map_preview_requested && *choice && !InstanceStreamIsThePanorama(context.config)) {
-      auto prepared =
-          hm::stitching::LoadPlaybackRinkMap(directory, [this] { return g_atomic_int_get(&application_.cintr) != 0; });
-      if (prepared.ok()) {
-        built->rink_map = PreviewRinkMap{std::move(*prepared), **choice};
-        application_.rink_map_preview_active = true;
-        g_print("HSTREAM_RINK_MAP status=ready teams=unknown run=%s\n", (*choice)->run_text.c_str());
-      } else {
-        g_printerr(
-            "HSTREAM_RINK_MAP status=unavailable run=%s message=%s\n",
-            (*choice)->run_text.c_str(),
-            prepared.status().ToString().c_str());
+    // A stage whose stream is the panorama reads nothing of the desktop's rink map (unit 29b): its render
+    // sink is the stitched monitor, which draws no map, and it has no Program and no tracked Stitched to draw
+    // one. The checkbox's variables are not resolved for it, whatever they hold: the launch plays as without
+    // them, as the AMD launcher's stitched playback does, which never reads them.
+    if (!InstanceStreamIsThePanorama(context.config)) {
+      const auto choice = ResolvePreviewRinkMap(
+          document, built->environment, context.config.player_analytics_config.analytics.home_is_dark);
+      if (!choice.ok())
+        return choice.status();
+      if (application_.rink_map_preview_requested && *choice) {
+        auto prepared = hm::stitching::LoadPlaybackRinkMap(
+            directory, [this] { return g_atomic_int_get(&application_.cintr) != 0; });
+        if (prepared.ok()) {
+          built->rink_map = PreviewRinkMap{std::move(*prepared), **choice};
+          application_.rink_map_preview_active = true;
+          g_print("HSTREAM_RINK_MAP status=ready teams=unknown run=%s\n", (*choice)->run_text.c_str());
+        } else {
+          g_printerr(
+              "HSTREAM_RINK_MAP status=unavailable run=%s message=%s\n",
+              (*choice)->run_text.c_str(),
+              prepared.status().ToString().c_str());
+        }
       }
     }
     // The Rink layer's mask is the saved one of the stitched output the launch plays, which the game's

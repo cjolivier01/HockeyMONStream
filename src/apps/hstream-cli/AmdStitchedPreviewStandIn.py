@@ -176,6 +176,10 @@ def main():
         size = native(pictures[name])
         if fault == "wrong_size" and name == "source1":
             size = (size[0] + 2, size[1])
+        # With `monitor_size` the monitor's own picture is not the budget's: the launcher says that size in
+        # its record, and the monitor's channel says it in its answers.
+        if fault == "monitor_size" and name == "stitched":
+            size = (size[0] + 2, size[1])
         channels[name] = dict(shown=not desktop, request=0, owed=False, again=False, pictures=0, cleared=0,
                               size=size, mask=False, drawn=0, captures=[])
     run = dict(at=first, end=first + count, sequence=0, pairs=0, paused=False, stopping=False, closed=False,
@@ -272,7 +276,8 @@ def main():
                       else " message=This run has no preview of that channel")
             say("runtime preview frame unavailable channel=%s path=%s%s" % (asked_as, path, reason))
         elif (not channels[name]["shown"] and not (fault == "hidden_captured" and name == "source0")) or (
-                fault == "capture_unavailable" and run["epoch"] > 1):
+                fault == "capture_unavailable" and run["epoch"] > 1) or (
+                fault == "main_no_picture" and asked_as == "main"):
             say("runtime preview frame unavailable channel=%s path=%s message=GPU preview has not presented "
                 "a frame" % (asked_as, path))
         elif channels[name]["drawn"] or fault == "hidden_captured":
@@ -322,6 +327,9 @@ def main():
                 run["due"] = time.monotonic()
             if fault == "no_resumed" and not pause:
                 return
+            # With `pause_late` the run stands at once and says so later than a desktop waits for it.
+            if fault == "pause_late" and pause:
+                time.sleep(told.get("late", 5.5))
             say("HSTREAM_PROCESS_PAUSE status=%s generation=%d" % ("prepared" if pause else "resumed", generation))
         elif name in ("p", "r") and len(words) == 1:
             # The application's two keys: its pipeline waits in PAUSED, and plays again. The launcher has none.
@@ -363,7 +371,10 @@ def main():
             # With `seek_no_ready` it is not.
             if run["selected"] and fault != "seek_no_ready":
                 channels[run["selected"]]["owed"] = True
-            answered = "HSTREAM_SEEK status=ok generation=%s position_ns=%s" % (words[2], words[1])
+            # With `seek_said_elsewhere` a seek to a place is acknowledged a second further on than the place
+            # it was asked for, and lands where it was asked.
+            said_at = int(words[1]) + (10**9 if fault == "seek_said_elsewhere" and name == "@seek" else 0)
+            answered = "HSTREAM_SEEK status=ok generation=%s position_ns=%d" % (words[2], said_at)
             if not application:
                 # The launcher answers before it reads a pair of the new place.
                 say(answered)
@@ -481,7 +492,7 @@ def main():
             os.environ.get("HSTREAM_UI_PREVIEW_RINK_MAP_RUN", "0"))
     # The start: what each program says of the stage, the announcement and the launch's own selection.
     if not application and fault != "no_size":
-        say("HSTREAM_AMD_STITCHED_PREVIEW width=%d height=%d" % native(pictures["stitched"]))
+        say("HSTREAM_AMD_STITCHED_PREVIEW width=%d height=%d" % channels["stitched"]["size"])
     if application or fault == "stage_said":
         if fault != "no_stage":
             say("HSTREAM_PIPELINE_MODE mode=stitching-calibration-only downstream-video-stages=disabled")

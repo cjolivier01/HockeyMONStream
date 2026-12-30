@@ -2336,6 +2336,36 @@ void TheStitchedMonitorOfAStage(const fs::path& games, const Chapters& chapters)
             " prepares no rink map on Program's stage and says nothing of one: " + refusal.ToString() + err + out);
     unsetenv("HSTREAM_UI_PREVIEW_RINK_MAP");
   }
+  // The checkbox's other variables: a run that is no number, a size and a place the map has not. Program's
+  // stage reads the choice and refuses each by name; the monitor's stage reads none of them (below).
+  struct Wrong {
+    const char* name;
+    const char* value;
+    const char* words;
+  };
+  const std::vector<Wrong> wrong{
+      {"HSTREAM_UI_PREVIEW_RINK_MAP_RUN", "seven", "HSTREAM_UI_PREVIEW_RINK_MAP_RUN is a run number"},
+      {"HSTREAM_UI_PREVIEW_RINK_MAP_SIZE", "huge", "The preview rink mini-map has no size huge or no position "},
+      {"HSTREAM_UI_PREVIEW_RINK_MAP_POSITION", "middle", " or no position middle"}};
+  for (const Wrong& one : wrong) {
+    setenv("HSTREAM_UI_PREVIEW_RINK_MAP", "1", 1);
+    setenv(one.name, one.value, 1);
+    Application other;
+    const auto programs = other.MakePreview();
+    const auto stage = Context(games, std::string("monitor-rink-map-") + one.value, chapters);
+    OfProgramsStage(*stage);
+    other.stage_contexts[0] = {stage};
+    other.windows["program"] = 41943047;
+    other.rink_requested = true;
+    absl::Status refusal;
+    Silent(one.name, [&] { refusal = programs->Build({stage}, false, false); });
+    Expect(
+        !refusal.ok() && !absl::IsUnimplemented(refusal) &&
+            std::string(refusal.message()).find(one.words) != std::string::npos && !other.rink_active,
+        std::string("Program's stage refuses ") + one.name + "=" + one.value + " by name: " + refusal.ToString());
+    unsetenv(one.name);
+    unsetenv("HSTREAM_UI_PREVIEW_RINK_MAP");
+  }
   {
     // What the builder refuses by name on such a stage, and what its channel and its facts are.
     Application application;
@@ -2375,6 +2405,27 @@ void TheStitchedMonitorOfAStage(const fs::path& games, const Chapters& chapters)
     Expect(
         said.empty() && printed.empty() && !application.rink_active,
         "a stage whose stream is the panorama says nothing of a rink map and has none: " + said + printed);
+    // Nor are the checkbox's other variables read there, as the launcher's stitched playback reads none: with
+    // each value Program's stage refuses (above) the build is the one without it, and says nothing, with the
+    // application's request for a map and without it.
+    for (const bool requested : {true, false}) {
+      application.rink_requested = requested;
+      for (const Wrong& one : wrong) {
+        setenv(one.name, one.value, 1);
+        absl::Status with;
+        std::string out;
+        const std::string err = Written(STDERR_FILENO, [&] {
+          out = Written(STDOUT_FILENO, [&] { with = preview->Build(contexts, false, false); });
+        });
+        Expect(
+            with.code() == built.code() && with.message() == built.message() && err.empty() && out.empty() &&
+                !application.rink_active,
+            std::string("a stage whose stream is the panorama reads no ") + one.name +
+                (requested ? " with the application's request: " : " without the application's request: ") +
+                with.ToString() + err + out);
+        unsetenv(one.name);
+      }
+    }
     unsetenv("HSTREAM_UI_PREVIEW_RINK_MAP");
     application.rink_requested = false;
 
@@ -4341,6 +4392,11 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
              {"RENDER", {"--render-window-id=41943046"}, "egl x11 -", "a stitched playback into a window it names"},
              {"RENDER", {windows, "--ui-preview-active=stitched"}, "egl x11 -", "under the desktop's channels"},
              {"RENDER", {windows, "--ui-preview-active=source0"}, "egl x11 -", "with a camera shown first"},
+             // The windows named twice: the last list is the launch's, as both option tables keep the last.
+             {"RENDER",
+              {"--ui-preview-windows=program:41943047,stitched:41943048", windows, "--ui-preview-active=stitched"},
+              "egl x11 -",
+              "the desktop's windows named twice, the first with Program's and the last without"},
              {"RENDER,FAKE",
               {"--ui-preview-windows",
                "stitched:7,source0:8,source1:9",
@@ -4434,6 +4490,16 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
              {"--ui-preview-windows", "program:7,stitched:8,source0:9", "--ui-preview-active", "program"},
              {"--ui-preview-windows=program:7"}})
       refused_for(stitched_into("RENDER", more), programs, "a window for Program on a stitched playback: " + more[0]);
+    // The windows named twice, the last with Program's: the last list is the launch's (the other way round
+    // the line is opened, above).
+    refused_for(
+        stitched_into(
+            "RENDER",
+            {"--ui-preview-windows=stitched:41943048",
+             "--ui-preview-windows=program:41943047,stitched:41943048",
+             "--ui-preview-active=stitched"}),
+        programs,
+        "the desktop's windows named twice, the last with Program's");
     // A name that only begins as Program's is no window for Program: such a line is the parser's to refuse.
     refused(
         stitched_into("RENDER", {"--ui-preview-windows=programs:7,stitched:8", "--ui-preview-active=stitched"}),

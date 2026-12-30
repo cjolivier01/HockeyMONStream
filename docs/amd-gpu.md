@@ -2069,9 +2069,10 @@ launcher's own output for this stage
 (`VaProgramBridge::CreateStitchedMonitor`) behind the branch Program's
 preview has on a Program launch (`amd_sides/StitchedMonitor.h`). It shows
 the whole panorama with the brand mark at the size the desktop's preview
-budget allows, keeps the source's pace with `--render-realtime` and plays
-one camera's recorded track. Without `--ui-preview-windows` the launch has
-that one window, the preview's own or the one `--render-window-id` names.
+budget allows, is opened as the launcher's paced output with
+`--render-realtime` and plays one camera's recorded track. Without
+`--ui-preview-windows` the launch has that one window, the preview's own or
+the one `--render-window-id` names.
 With it the monitor is the channel `stitched`, and each camera the desktop
 names a window for has its channel behind the sources. Such a launch has no
 Program, and no other Stitched is attached: Stitched's own channel takes the
@@ -2102,32 +2103,39 @@ that, and is kept:
 - The monitor is given the stage's stream, which is eight bits unless a
   stitched archive is written, as on NVIDIA; the launcher asks its stitcher
   for the ten-bit panorama. Either is one conversion of the stitcher's, and
-  the monitor fits either into the same ten-bit picture. The plan's section
-  has a capture of each program's monitor against its camera frames, and
-  the two pictures' means with a tone and without.
+  the monitor fits either into the same ten-bit picture. The stitcher cuts
+  the eight-bit panorama where no tone is applied and rounds the ten-bit
+  one, so without a tone the application's picture is the launcher's less
+  one level in 45 to 47 of 100 samples, and never more than two levels off.
+  The plan's section has a capture of each program's monitor against its
+  camera frames, the two pictures' means with a tone and without, and one
+  pair compared sample by sample.
 - The desktop's Rink checkbox (`HSTREAM_UI_PREVIEW_RINK_MAP=1`) brings no map
-  on this line in either program, and neither says a word of one: the
-  monitor draws none.
+  on this line in either program, whatever its other variables hold, and
+  neither says a word of one: the monitor draws none.
 - The monitor's fit runs beside a stitch more often than in the launcher.
   The launcher's stitcher hands its panorama to the monitor on its own
   thread, so the fit is on the card before the next stitch; in the
   application the panorama passes the two queues of the sinks' bin first.
   On the Radeon RX 9060 XT, under Stitched's window with the fit by area,
   the application's runs played 52.1 to 56.6 pairs a second where the
-  launcher's played 54.7 to 56.5; into the sink that discards the two play
-  one rate. Nothing is changed for it here: the plan's section has the
-  readings, and it is a row of the cutover's gate.
+  launcher's played 54.7 to 56.5, and into the sink that discards the two
+  played one rate; none of these is a counted reading. Nothing is changed
+  for it here: the plan's section has the readings, and it is a row of the
+  cutover's gate.
 
 Refused by name at the start-up, before the game is claimed: an archive
-beside the window, which the launcher's parser turns down too; a window for
-Program among the desktop's, which the launcher plays beside Stitched's
-window and has no channel for; a managed run, which the launcher refuses
-once its finalizer has made the manifest (`Archive publication requires a
-video sink`, or `Publication requires telemetry capture` for the telemetry
-alone); and the stitching benchmark with the render sink, which plays into
-the sink that discards alone. Refused as a launch: `--show` and
-`--show-scaled`, which the launcher plays, and the settings of a calibration
-that the desktop's own line names
+beside the window where the line names it among its sinks, which the
+launcher's parser turns down too (an option of the line that switches an
+archive's section on is not seen: the plan's section has what such a launch
+does); a window for Program among the desktop's, which the launcher plays
+beside Stitched's window and has no channel for; a managed run, which the
+launcher refuses once its finalizer has made the manifest (`Archive
+publication requires a video sink`, or `Publication requires telemetry
+capture` for the telemetry alone); and the stitching benchmark with the
+render sink, which plays into the sink that discards alone. Refused as a
+launch: `--show` and `--show-scaled`, which the launcher plays, and the
+settings of a calibration that the desktop's own line names
 ([unit 30](gpu-backend-one-application-plan.md#unit-30-calibration)).
 
 `AmdStitchedPreviewCases.py` holds the cases as functions of a program and

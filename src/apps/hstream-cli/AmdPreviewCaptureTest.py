@@ -703,7 +703,8 @@ def calibration_case(cli, game, start, directory, verifier, report_only, one=Fal
         note(first, "calibration-stitched")
         if one:
             # `main` is the render sink's picture to the application, which has no channel `program` here to
-            # name it: a picture of the window's size, with no identity and no receipt.
+            # name it: the monitor's picture, reduced by the application's own saving of a preview's frame to
+            # fit 1600 by 900, with no identity and no receipt. No run has a window, and no size is held.
             plain = run.capture("main", directory / "calibration-main.png")
             assert "refused" not in plain and "generation" not in plain and "receipt" not in plain, (
                 "the stitched monitor by the name main", plain)
