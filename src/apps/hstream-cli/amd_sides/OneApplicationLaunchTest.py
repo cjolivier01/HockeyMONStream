@@ -1055,29 +1055,24 @@ def main():
     program_refused([named, "--options=hstream_ui.job.capture_telemetry=false"], recorded,
                     "the same line of a desktop's launch that switches its recording off", switched_off,
                     line=discarded, HSTREAM_UI_PARENT_PID=str(os.getpid()), HSTREAM_UI_PREVIEW_OVERLAYS="")
-    # Beside a preview, each of the four settings a line without the render sink plays since unit 31b is
-    # refused by its name (SettingsBesideAPreview.h): the rink map on an archive, a camera framed by the rink
-    # map, a detector that passes frames by, and an archive at the launcher's own bitrate key. The game has
-    # its map's file, so that a framed line is one the readings before this one play.
+    # The four settings a line without the render sink plays since unit 31b (the rink map on an archive, a
+    # camera framed by the rink map, a detector that passes frames by, an archive at the launcher's own bitrate
+    # key) are played beside a preview that stands alone or beside archives (unit 31e): such a line goes on
+    # past the start-up and is launched by no row here. Beside a preview and the sink that discards a framed
+    # camera and an interval are refused by name (SettingsBesideAPreview.h). The game has its map's file, so
+    # that a framed line is one the readings before this one play.
     mapped = dict(switched_off)
     mapped["_hockeymon/rink-map.yaml"] = "a map\n"
-
-    def setting_beside(what, key):
-        return f"a preview beside {what} ({key} with the render sink)"
-
-    program_refused(["--enable-sinks=RENDER,ENCODE_FILE", "--options=output.rink-map.enable=true"],
-                    setting_beside("the rink map on an archive", "output.rink-map.enable"),
-                    "a preview beside the rink map on an archive", mapped, line=PROGRAM_OF)
     program_refused([framing],
-                    setting_beside("a camera framed by the rink map",
-                           "pipeline.ds-playtracker.private-properties.rink-camera-enable"),
-                    "a preview beside a camera framed by the rink map", mapped, line=preview)
+                    beside + "beside a camera framed by the rink map "
+                    "(pipeline.ds-playtracker.private-properties.rink-camera-enable with RENDER and FAKE)",
+                    "a preview and the sink that discards beside a camera framed by the rink map", mapped,
+                    line=discarded)
     program_refused(["--options=pipeline.primary-gie.interval=1"],
-                    setting_beside("a detector that passes frames by", "pipeline.primary-gie.interval"),
-                    "a preview beside a detector that passes frames by", mapped, line=preview)
-    program_refused(["--enable-sinks=RENDER,ENCODE_FILE", "--options=runtime.amd.output.bitrate_kbps=20000"],
-                    setting_beside("an archive at the launcher's bitrate key", "runtime.amd.output.bitrate_kbps"),
-                    "a preview beside an archive at the launcher's bitrate key", mapped, line=PROGRAM_OF)
+                    beside + "beside a detector that passes frames by "
+                    "(pipeline.primary-gie.interval with RENDER and FAKE)",
+                    "a preview and the sink that discards beside a detector that passes frames by", mapped,
+                    line=discarded)
     refused_at_the_start(PROGRAM, game=switched_off, HSTREAM_CALIBRATION_PENDING="1")
 
     # A rotation of the stitched output that is not the one the game's saved output is of, for both lines.

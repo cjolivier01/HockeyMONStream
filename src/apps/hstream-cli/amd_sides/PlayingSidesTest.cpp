@@ -49,6 +49,7 @@
 #include "src/apps/hstream-cli/PlayerFrameScan.h"
 #include "src/apps/hstream-cli/amd_sides/ArchiveBitrate.h"
 #include "src/apps/hstream-cli/amd_sides/ArchiveLaunch.h"
+#include "src/apps/hstream-cli/amd_sides/ArchiveRinkMap.h"
 #include "src/apps/hstream-cli/amd_sides/PreviewAttach.h"
 #include "src/apps/hstream-cli/amd_sides/PreviewBranch.h"
 #include "src/apps/hstream-cli/amd_sides/PreviewTestOutput.h"
@@ -2047,6 +2048,75 @@ void ThePreviewsChannelsAcrossASeek(const fs::path& games, const Chapters& chapt
   application.stage_contexts[0].clear();
 }
 
+// The desktop's preview map in a launch whose instance keeps the game's map for its archives (Preview.cpp,
+// unit 31e): the builder takes the map the sinks' element keeps and loads none of its own, as the AMD
+// launcher hands its archives' map to its preview. Where the element keeps none the builder loads its own:
+// of this test's game, which has no map, it says that there is none.
+void ThePreviewTakesTheArchivesMap(const fs::path& games, const Chapters& chapters) {
+  using namespace hm::application::amd;
+  setenv("HSTREAM_UI_PREVIEW_RINK_MAP", "1", 1);
+  setenv("HSTREAM_UI_PREVIEW_RINK_MAP_RUN", "7", 1);
+  for (const bool kept : {true, false}) {
+    const std::string name = kept ? "mapped" : "unmapped";
+    Application application;
+    application.rink_requested = true;
+    const auto preview = application.MakePreview();
+    const auto context = Context(games, name, chapters);
+    application.stage_contexts[0] = {context};
+    const std::vector<std::shared_ptr<HmApp>> contexts{context};
+    NvDsConfig& config = context->config;
+    NvDsPipeline& pipeline = context->pipeline;
+    NvDsSinkBin& sinks = pipeline.instance_bins[0].sink_bin;
+    pipeline.pipeline = gst_pipeline_new(name.c_str());
+    config.num_sink_sub_bins = 1;
+    config.sink_bin_sub_bin_config[0].enable = TRUE;
+    config.sink_bin_sub_bin_config[0].type = NV_DS_SINK_RENDER_EGL;
+    ArchiveLaunch launch;
+    launch.program = {3840, 2160, 25, 1};
+    launch.device = {0, 8, 30 * GST_SECOND, 100 * GST_MSECOND, 32u << 20};
+    launch.pending_events = 16;
+    launch.default_keyframe_interval = 60;
+    absl::Status made;
+    Silent("the sinks of an instance with a render sink", [&] {
+      made = MakeLaunchArchiveSinks(1, config.sink_bin_sub_bin_config, &sinks, 0, launch, TheArchiveRun());
+    });
+    Expect(made.ok(), name + ": the sinks with a render sink are made: " + made.ToString());
+    if (!made.ok())
+      break;
+    gst_bin_add(GST_BIN(pipeline.pipeline), sinks.bin);
+    // The map an instance that writes archives keeps with its sinks' element (ArchiveRinkMap.h).
+    auto archives = std::make_shared<ArchiveRinkMap>();
+    archives->map = std::make_shared<hm::stitching::PlaybackRinkMap>();
+    if (kept)
+      Expect(KeepArchiveRinkMap(sinks.bin, archives, 0, {}), "the instance's sinks keep the game's map");
+    application.windows["program"] = 41943047;
+    absl::Status built;
+    std::string said;
+    const std::string complained = Written(
+        STDERR_FILENO, [&] { said = Written(STDOUT_FILENO, [&] { built = preview->Build(contexts, false, false); }); });
+    Expect(built.ok(), name + ": Program's preview with the desktop's map is built: " + built.ToString());
+    const bool ready = said.find("HSTREAM_RINK_MAP status=ready teams=unknown run=7\n") != std::string::npos;
+    const bool unavailable = complained.find("HSTREAM_RINK_MAP status=unavailable run=7 message=") != std::string::npos;
+    if (kept)
+      Expect(
+          ready && !unavailable && application.rink_active,
+          "the preview takes the map its instance's sinks keep and loads none: " + said + complained);
+    else
+      Expect(
+          !ready && unavailable && !application.rink_active,
+          "a preview whose instance keeps no map loads its own, which this game has not: " + said + complained);
+    Written(STDOUT_FILENO, [&] { preview->EndWindows(0, nullptr); });
+    application.routes.forget_routes();
+    application.channels.clear();
+    Silent("the launch's sinks go", [&] { ForgetLaunchArchiveSinks(); });
+    gst_object_unref(pipeline.pipeline);
+    pipeline.pipeline = nullptr;
+    application.stage_contexts[0].clear();
+  }
+  unsetenv("HSTREAM_UI_PREVIEW_RINK_MAP");
+  unsetenv("HSTREAM_UI_PREVIEW_RINK_MAP_RUN");
+}
+
 // The preview's builder on a stage's pipeline, as far as nothing stands in the graph: what it refuses by
 // name before it attaches anything, in the order it asks, and that a refusal leaves no channel.
 void ThePreviewOfAStage(const fs::path& games, const Chapters& chapters) {
@@ -3361,17 +3431,19 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
         fs::remove(manifest);
         unsetenv("HSTREAM_JOB_MANIFEST");
       }
-      // The four settings a line without a preview plays since unit 31b are refused beside a preview, each by
-      // its name (SettingsBesideAPreview.h), with the game as it was: the rink map on an archive, a camera
-      // framed by the rink map, a detector that passes frames by and an archive at the launcher's own bitrate
-      // key. A preview alone has no archive to draw the map on, as the sink that discards has none, and a key
-      // that decides no archive's bitrate changes nothing: both are opened.
+      // The four settings a line without a preview plays since unit 31b are played beside a preview that
+      // stands alone or beside archives (unit 31e): the rink map on an archive, a camera framed by the rink
+      // map, a detector that passes frames by and an archive at the launcher's own bitrate key. Beside a
+      // preview and the sink that discards, a framed camera and an interval are refused, each by its name
+      // (SettingsBesideAPreview.h), with the game as it was; the map and the key need an archive, which that
+      // line has not, and are passed over there.
       {
-        const auto beside = [](const std::string& what, const std::string& key) {
-          return "a preview beside " + what + " (" + key + " with the render sink)";
+        const auto discarded = [](const std::string& what, const std::string& key) {
+          return "a preview and the sink that discards beside " + what + " (" + key + " with RENDER and FAKE)";
         };
         const std::string mapped = "--options=output.rink-map.enable=true";
         const std::string framed = "--options=pipeline.ds-playtracker.private-properties.rink-camera-enable=1";
+        const std::string interval = "--options=pipeline.primary-gie.interval=1";
         const std::string keyed = "--options=runtime.amd.output.bitrate_kbps=20000";
         // The game has its map's file, so that a framed line is one the readings before this one play.
         std::ofstream(game / "_hockeymon" / "rink-map.yaml") << "a map\n";
@@ -3398,49 +3470,57 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
           return text;
         };
         const std::string before = listing();
-        for (const char* sinks : {"RENDER,ENCODE_FILE", "ENCODE_STITCHED_FILE,RENDER"})
-          refused_for(
-              preview(sinks, {mapped}),
-              beside("the rink map on an archive", "output.rink-map.enable"),
-              std::string("the rink map on an archive beside a preview: ") + sinks);
+        refused_for(
+            preview("RENDER,FAKE", {framed}),
+            discarded(
+                "a camera framed by the rink map", "pipeline.ds-playtracker.private-properties.rink-camera-enable"),
+            "a camera framed by the rink map beside a preview and the sink that discards");
+        refused_for(
+            preview("FAKE,RENDER", {interval}),
+            discarded("a detector that passes frames by", "pipeline.primary-gie.interval"),
+            "a detector that passes frames by beside the sink that discards and a preview");
+        refused_for(
+            preview("RENDER,FAKE", {framed, interval, mapped, keyed}),
+            discarded(
+                "a camera framed by the rink map", "pipeline.ds-playtracker.private-properties.rink-camera-enable"),
+            "the four together beside a preview and the sink that discards: framing is said");
+        // What the launcher refuses of such a launch is said in its words, behind the preview as without one.
         for (const char* sinks : {"RENDER", "RENDER,FAKE", "RENDER,ENCODE_FILE"})
           refused_for(
-              preview(sinks, {framed}),
-              beside(
-                  "a camera framed by the rink map", "pipeline.ds-playtracker.private-properties.rink-camera-enable"),
-              std::string("a camera framed by the rink map beside a preview: ") + sinks);
-        for (const char* sinks : {"RENDER", "RENDER,ENCODE_PROGRAM_4K_FILE"})
-          refused_for(
-              preview(sinks, {"--options=pipeline.primary-gie.interval=1"}),
-              beside("a detector that passes frames by", "pipeline.primary-gie.interval"),
-              std::string("a detector that passes frames by beside a preview: ") + sinks);
-        for (const char* sinks : {"RENDER,ENCODE_FILE", "ENCODE_PROGRAM_4K_FILE,RENDER"})
-          refused_for(
-              preview(sinks, {keyed}),
-              beside("an archive at the launcher's bitrate key", "runtime.amd.output.bitrate_kbps"),
-              std::string("the launcher's bitrate key beside a preview and an archive it decides: ") + sinks);
-        // What the launcher refuses of such a launch is said in its words, behind the preview as without one.
-        refused_for(
-            preview("RENDER", {framed, "--options=pipeline.ds-playtracker.private-properties.rink-camera-zoom=1"}),
-            "a Program launch the AMD launcher refuses: "
-            "pipeline.ds-playtracker.private-properties.rink-camera-zoom is not a rink-framing setting",
-            "a name that is no rink-framing setting, on a preview's line");
+              preview(sinks, {framed, "--options=pipeline.ds-playtracker.private-properties.rink-camera-zoom=1"}),
+              "a Program launch the AMD launcher refuses: "
+              "pipeline.ds-playtracker.private-properties.rink-camera-zoom is not a rink-framing setting",
+              std::string("a name that is no rink-framing setting, on a preview's line: ") + sinks);
         Expect(
             !before.empty() && listing() == before,
             "the refusals beside a preview left the game as it was, by every file's size, time and bytes");
+        // Each of the four beside a preview that stands alone or beside archives is opened, with its preview.
+        const auto shown = [&](const char* sinks, const std::vector<std::string>& more, const std::string& why) {
+          unprepared();
+          draws(preview(sinks, more), "egl - -", why + ": " + sinks);
+          unprepared();
+        };
+        for (const char* sinks : {"RENDER,ENCODE_FILE", "ENCODE_STITCHED_FILE,RENDER"})
+          shown(sinks, {mapped}, "the rink map on an archive beside a preview");
+        for (const char* sinks : {"RENDER", "RENDER,ENCODE_FILE"})
+          shown(sinks, {framed}, "a camera framed by the rink map beside a preview");
+        for (const char* sinks : {"RENDER", "RENDER,ENCODE_PROGRAM_4K_FILE"})
+          shown(sinks, {interval}, "a detector that passes frames by beside a preview");
+        for (const char* sinks : {"RENDER,ENCODE_FILE", "ENCODE_PROGRAM_4K_FILE,RENDER"})
+          shown(sinks, {keyed}, "the launcher's bitrate key beside a preview and an archive it decides");
+        shown("RENDER,ENCODE_FILE", {framed, interval, mapped, keyed}, "the four together beside a preview");
+        Expect(listing() == before, "and the start-up made nothing in the game for them");
         fs::remove(game / "_hockeymon" / "rink-map.yaml");
-        unprepared();
-        draws(preview("RENDER", {mapped}), "egl - -", "a preview alone, with the rink map named");
-        unprepared();
-        draws(preview("RENDER,FAKE", {mapped}), "egl - -", "a preview and the sink that discards, with the rink map named");
-        unprepared();
-        draws(preview("RENDER", {keyed}), "egl - -", "a preview alone, with the launcher's bitrate key named");
-        unprepared();
-        draws(
-            preview("RENDER,ENCODE_PROGRAM_MOBILE_FILE", {keyed}),
-            "egl - -",
+        // A line that writes no archive has nothing to draw the map on, and a key that decides no archive's
+        // bitrate changes nothing.
+        shown("RENDER", {mapped}, "a preview alone, with the rink map named");
+        shown("RENDER,FAKE", {mapped}, "a preview and the sink that discards, with the rink map named");
+        shown("RENDER", {keyed}, "a preview alone, with the launcher's bitrate key named");
+        shown("RENDER,FAKE", {keyed}, "a preview and the sink that discards, with the launcher's bitrate key named");
+        shown(
+            "RENDER,ENCODE_PROGRAM_MOBILE_FILE",
+            {keyed},
             "a preview beside the mobile copy, whose bitrate the key does not decide");
-        unprepared();
       }
       // Unit 25's rule holds on a preview's line: no setting the calibration is made from.
       refused_for(
@@ -4310,6 +4390,7 @@ int main(int argc, char** argv) {
   TheSinks();
   TheWindowsOfARenderSink(games, chapters);
   ThePreviewsChannelsAcrossASeek(games, chapters);
+  ThePreviewTakesTheArchivesMap(games, chapters);
   ThePreviewOfAStage(games, chapters);
   TheLastRecordOfAStage(games, chapters);
   TheBuildersOfProgramsBins(games, chapters);
