@@ -41,14 +41,14 @@ double LookWeight(double z) {
 
 // A player's name is his number as it is spelled, or a placeholder's two characters. How often a player on
 // the ice is read as a text, over how often he is read as his own number: 1 for his own; `sub` for a text
-// of two characters of which one is his and one is not; `trunc` for a text of one character that his name
-// holds, which is one of his two, since a name of one character holds no other.
+// of two characters of which one is his and one is not; `trunc` for another text that his name holds,
+// which is one character of his two: a name holds no other text of its own length, and none longer.
 double Share(const std::string& own, const std::string& text, double sub, double trunc) {
   if (text == own)
     return 1.0;
   if (own.size() == 2 && text.size() == 2 && ((own[0] == text[0]) != (own[1] == text[1])))
     return sub;
-  if (text.size() == 1 && own.find(text) != std::string::npos)
+  if (own.find(text) != std::string::npos)
     return trunc;
   return 0.0;
 }
@@ -206,11 +206,12 @@ void FirstRates(const std::vector<Event>& events, double instants, const SolverL
 
 // L6. One decode of one team with the channels `use`: the best sequence of sets, period by period. Every
 // set carries, from its best path, the seconds since each player came on or went off, the instants since
-// his number was last read or he came on, and the seconds since the path's last swap on the fly.
+// his number was last read or he came on, and the seconds since the path's last swap on the fly. The
+// events come step by step: those of step j from first_of_step[j] up to but not including
+// first_of_step[j + 1].
 absl::Status Decode(
     const std::vector<SolverLineupStep>& steps,
     const std::vector<Event>& events,
-    const std::vector<size_t>& by_step,
     const std::vector<size_t>& first_of_step,
     double instants_a_second,
     const Team& team,
@@ -443,8 +444,8 @@ absl::Status Decode(
       for (const size_t c : use) {
         std::vector<size_t> of;
         for (size_t i = first_of_step[j]; i < first_of_step[j + 1]; ++i)
-          if (static_cast<size_t>(events[by_step[i]].channel) == c)
-            of.push_back(by_step[i]);
+          if (static_cast<size_t>(events[i].channel) == c)
+            of.push_back(i);
         said.resize(of.size());
         for (size_t set = 0; set < sets; ++set) {
           for (size_t i = 0; i < of.size(); ++i) {
@@ -899,16 +900,17 @@ absl::StatusOr<SolverLineup> SolveLineup(
            weight_a[look]});
     }
   }
-  // The events of each step, in their own order: those of step j are by_step[first_of_step[j]] up to but
-  // not including by_step[first_of_step[j + 1]]. The looks of a later instant can lie in an earlier step,
-  // where one period's steps reach back over another's.
-  std::vector<size_t> by_step(events.size()), first_of_step(count + 1);
+  // The events step by step for the decodes, each step's in their own order: those of step j are
+  // in_steps[first_of_step[j]] up to but not including in_steps[first_of_step[j + 1]]. The looks of a later
+  // instant can lie in an earlier step, where one period's steps reach back over another's.
+  std::vector<size_t> first_of_step(count + 1);
   for (const Event& event : events)
     ++first_of_step[static_cast<size_t>(event.step) + 1];
   std::partial_sum(first_of_step.begin(), first_of_step.end(), first_of_step.begin());
-  std::vector<size_t> filled(first_of_step.begin(), first_of_step.end());
-  for (size_t e = 0; e < events.size(); ++e)
-    by_step[filled[static_cast<size_t>(events[e].step)]++] = e;
+  std::vector<size_t> filled = first_of_step;
+  std::vector<Event> in_steps(events.size());
+  for (const Event& event : events)
+    in_steps[filled[static_cast<size_t>(event.step)]++] = event;
 
   std::vector<Team> teams;
   for (const size_t t : {size_t{0}, size_t{1}}) {
@@ -976,8 +978,7 @@ absl::StatusOr<SolverLineup> SolveLineup(
       std::vector<uint32_t> decoded;
       if (const auto status = Decode(
               steps,
-              events,
-              by_step,
+              in_steps,
               first_of_step,
               instants_a_second,
               teams[t],

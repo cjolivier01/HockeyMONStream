@@ -1699,8 +1699,8 @@ struct LineupRun {
   // The four tables by age: the model's, but for a run that has its own.
   SolverModel::Lineup tables = model.lineup;
 };
-// The 22 runs of solver_cases.py, and the decoder's own sixteen: each a run of those with settings, tables
-// or periods set otherwise.
+// The 22 runs of solver_cases.py, and the decoder's own seventeen: each a run of those with settings,
+// tables or periods set otherwise.
 std::vector<LineupRun> LineupRuns() {
   std::vector<LineupRun> runs;
   for (const auto& run : SolverCaseRuns())
@@ -1746,6 +1746,13 @@ std::vector<LineupRun> LineupRuns() {
   extra("tight_line_clip", "two_lines").line_clip = 0.3;
   // Silence costs a hundredth of a player's rate: less than what his number's background alone gives.
   extra("low_silence_weight", "few_reads").silence_weight = 0.01;
+  // Steps of a second, and a swap on the fly cheaper for a second and a half after another: in the next
+  // step and in no later one.
+  {
+    SolverLineupSettings& settings = extra("short_burst_window", "change_on_the_fly");
+    settings.step_seconds = 0.9;
+    settings.fly_burst_window_s = 1.5;
+  }
   // Tables by age that turn at 0, 1, 2 and 3 s, where the model's are level, walked in steps of a second:
   // whether a player who has just changed is new, or a second old, shows in the scores. At a stoppage a new
   // player is likelier to leave and to enter than not, so a player who changed in one swap of a stoppage
@@ -1809,7 +1816,7 @@ const LineupSolved& Solve(const std::string& name) {
 
 void TheMeasuredDecoder() {
   const auto runs = LineupRuns();
-  Expect(runs.size() == 38 && kLineupRuns.size() == runs.size(), "The table has a row for each of the 38 runs");
+  Expect(runs.size() == 39 && kLineupRuns.size() == runs.size(), "The table has a row for each of the 39 runs");
   size_t with_steps = 0, two_channels = 0, stays = 0, left_out = 0, periods = 0, several_periods = 0;
   for (const auto& run : runs) {
     const LineupSolved& solved = Solve(run);
@@ -1956,8 +1963,8 @@ void TheMeasuredDecoder() {
   }
   // The table is of games that have something in them.
   Expect(
-      with_steps == 36 && two_channels == 3 && periods == 45 && several_periods == 7 && stays > 1000 && left_out == 10,
-      "36 runs with steps, three with two channels, 45 periods, seven runs with more than one, ten skaters left out");
+      with_steps == 37 && two_channels == 3 && periods == 46 && several_periods == 7 && stays > 1000 && left_out == 10,
+      "37 runs with steps, three with two channels, 46 periods, seven runs with more than one, ten skaters left out");
 }
 
 // ---- What the cases are for.
