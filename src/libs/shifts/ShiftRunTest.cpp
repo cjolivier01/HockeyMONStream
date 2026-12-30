@@ -135,6 +135,8 @@ void Header(const fs::path& root) {
       "DELETE FROM frames WHERE sample_id=1",
       ": the run's samples are not numbered 1, 2, 3 and so on: sample 2 stands where 1 should");
   damaged("UPDATE frames SET pts_ns=NULL WHERE sample_id=7", ": sample 7 has no time after the sample before it");
+  // The first sample has no sample before it, and no time is no time there too.
+  damaged("UPDATE frames SET pts_ns=NULL WHERE sample_id=1", ": sample 1 has no time after the sample before it");
   damaged(
       "UPDATE frames SET pts_ns=pts_ns-40000000 WHERE sample_id=7",
       ": sample 7 has no time after the sample before it");
@@ -264,9 +266,9 @@ void Tracks(const fs::path& root) {
         track.track_id == (place == 8 ? run.marker_id(sample) : run.skater_id(place)) && track.class_id == 0 &&
         track.left == static_cast<double>(static_cast<float>(box.left)) &&
         track.top == static_cast<double>(static_cast<float>(box.top)) && track.width == box.width &&
-        track.height == box.height;
+        track.height == box.height && track.score == (place == 8 ? 0.75 : 0.5 + 0.0625 * place);
   }
-  Check(grid_right, "each as single precision holds it, with its sample's time");
+  Check(grid_right, "each as single precision holds it, with its sample's time and its score");
 
   // No instants and no grid; instants that are no samples; a stop.
   const auto nothing = (*reader)->ReadTracks({}, {}, {}, {});
@@ -308,6 +310,75 @@ void Tracks(const fs::path& root) {
         VelocityBetween(run.skater(1, 293), run.pts_ns(293), run.skater(1, 301), run.pts_ns(301), run.skater(1, 301));
     Check(ends->looks[1].velocity.x == first.x && ends->looks[10].velocity.x == last.x, "have the boxes there are");
   }
+  // Two instants nearer to each other than a velocity reaches, at the run's end, where both wait for the last
+  // box: each look's velocity is from its own instant's reach, though the boxes of the instant before it are
+  // still held.
+  const auto near = (*reader)->ReadTracks({295, 301}, {}, {}, {});
+  Check(near.ok() && near->looks.size() == 18, "two instants six samples apart");
+  if (near.ok() && near->looks.size() == 18) {
+    const LookVelocity earlier =
+        VelocityBetween(run.skater(1, 287), run.pts_ns(287), run.skater(1, 301), run.pts_ns(301), run.skater(1, 295));
+    const LookVelocity later =
+        VelocityBetween(run.skater(1, 293), run.pts_ns(293), run.skater(1, 301), run.pts_ns(301), run.skater(1, 301));
+    Check(
+        near->looks[1].velocity.x == earlier.x && near->looks[1].velocity.dt == earlier.dt && earlier.dt > later.dt,
+        "the first one's from sample 287 on");
+    Check(
+        near->looks[10].velocity.x == later.x && near->looks[10].velocity.dt == later.dt,
+        "the second one's from sample 293 on: " + std::to_string(near->looks[10].velocity.dt));
+  }
+  // An instant at a sample without a tracked box has no looks, the instant after it has its own, and the grid
+  // has no box of that sample.
+  {
+    const fs::path empty_file = root / "no-boxes.db";
+    WriteRunDatabase(empty_file, run);
+    sqlite3* db = nullptr;
+    sqlite3_open(empty_file.c_str(), &db);
+    Sql(db, "DELETE FROM tracks WHERE sample_id=31; DELETE FROM replay_frames WHERE sample_id=31");
+    sqlite3_close(db);
+    auto empty = RunReader::Open(empty_file, "");
+    const auto read = empty.ok() ? (*empty)->ReadTracks({16, 31, 46}, {28, 31, 34}, {}, {})
+                                 : absl::StatusOr<RunTracks>(empty.status());
+    Check(
+        read.ok() && read->instants.size() == 3 && read->looks.size() == 18 && read->grid.size() == 18,
+        "a run with a sample that has no tracked box is read: " + std::string(read.status().message()));
+    if (read.ok() && read->instants.size() == 3 && read->looks.size() == 18 && read->grid.size() == 18) {
+      Check(
+          read->instants[0].first_look == 0 && read->instants[0].looks == 9 && read->instants[1].first_look == 9 &&
+              read->instants[1].looks == 0 && read->instants[1].has_camera && read->instants[2].first_look == 9 &&
+              read->instants[2].looks == 9,
+          "the instant without a box has no looks, and its camera");
+      // Its sample has no rotation row either: it has none, whatever the samples before it have.
+      Check(
+          read->instants[0].has_rotation && !read->instants[1].has_rotation && read->instants[2].has_rotation,
+          "an instant whose sample has no rotation row has no rotation");
+      Check(
+          read->looks[9].track_id == run.skater_id(0) && Same(read->looks[9].box, run.skater(0, 46)),
+          "the looks after it are the next instant's");
+      Check(
+          read->grid[8].sample_id == 28 && read->grid[9].sample_id == 34, "and the grid goes on with the next sample");
+    }
+    // An instant after the run's last tracked box has no looks either, and the one before it the boxes there are.
+    if (empty.ok())
+      empty->reset();
+    sqlite3_open(empty_file.c_str(), &db);
+    Sql(db, "DELETE FROM tracks WHERE sample_id>290");
+    sqlite3_close(db);
+    auto ending = RunReader::Open(empty_file, "");
+    const auto last =
+        ending.ok() ? (*ending)->ReadTracks({286, 301}, {}, {}, {}) : absl::StatusOr<RunTracks>(ending.status());
+    Check(
+        last.ok() && last->instants.size() == 2 && last->looks.size() == 9 && last->instants[1].first_look == 9 &&
+            last->instants[1].looks == 0,
+        "an instant after the last tracked box has no looks: " + std::string(last.status().message()));
+    if (last.ok() && last->looks.size() == 9) {
+      const LookVelocity wanted =
+          VelocityBetween(run.skater(1, 278), run.pts_ns(278), run.skater(1, 290), run.pts_ns(290), run.skater(1, 286));
+      Check(
+          last->looks[1].velocity.x == wanted.x && last->looks[1].velocity.dt == wanted.dt,
+          "the instant before it has its velocity from the boxes there are");
+    }
+  }
 
   // A tracker id that is no number names its sample.
   MadeUpRun bad = run;
@@ -323,8 +394,9 @@ void Tracks(const fs::path& root) {
                 bad_file.string() + ": a tracker id of sample 20 is no decimal number of 64 bits",
         "a tracker id that is no number: " + std::string(refused.status().message()));
   }
-  // Neither is an id of no digits, nor one of 21 digits, whatever number its zeros leave.
-  for (const char* id : {"", "000000000000000000001"}) {
+  // Neither is an id of no digits, nor one of 21 digits, whatever number its zeros leave, nor a sign alone,
+  // nor a zero with a blank after it.
+  for (const char* id : {"", "000000000000000000001", "-", "0 "}) {
     const fs::path odd_file = root / "odd-id.db";
     WriteRunDatabase(odd_file, run);
     sqlite3* db = nullptr;
@@ -368,6 +440,20 @@ void Tracks(const fs::path& root) {
             refused.status().message() ==
                 beyond_file.string() + ": a tracked box names sample 302, which is not the run's or out of order",
         "a tracked box of a sample past the run's last: " + std::string(refused.status().message()));
+    // And so is one of a sample before the run's first. The reader goes before the file is changed again.
+    if (beyond.ok())
+      beyond->reset();
+    sqlite3_open(beyond_file.c_str(), &db);
+    Sql(db, "PRAGMA foreign_keys=OFF; UPDATE tracks SET sample_id=0 WHERE sample_id=302");
+    sqlite3_close(db);
+    auto before = RunReader::Open(beyond_file, "");
+    const auto early =
+        before.ok() ? (*before)->ReadTracks({16}, {}, {}, {}) : absl::StatusOr<RunTracks>(before.status());
+    Check(
+        absl::IsFailedPrecondition(early.status()) &&
+            early.status().message() ==
+                beyond_file.string() + ": a tracked box names sample 0, which is not the run's or out of order",
+        "a tracked box of a sample before the run's first: " + std::string(early.status().message()));
   }
   // A run that began after a seek, on its second source: its epoch and its source are what they are at its
   // first sample, and a run of one piece all the same.
@@ -422,6 +508,38 @@ void Tracks(const fs::path& root) {
     Check(
         wider.ok() && absl::IsFailedPrecondition((*wider)->ReadTracks({16}, {}, {}, {}).status()),
         "one more than 64 bits hold is refused");
+  }
+  // The rotation of each edge, as the run states the two.
+  {
+    MadeUpRun turned = run;
+    turned.edge_left = 2.0;
+    turned.edge_right = -1.5;
+    const fs::path turned_file = root / "turned.db";
+    WriteRunDatabase(turned_file, turned);
+    auto opened = RunReader::Open(turned_file, "");
+    const auto read =
+        opened.ok() ? (*opened)->ReadTracks({16}, {}, {}, {}) : absl::StatusOr<RunTracks>(opened.status());
+    Check(
+        read.ok() && read->instants[0].has_rotation && read->instants[0].edge_left == 2.0 &&
+            read->instants[0].edge_right == -1.5,
+        "the left edge's rotation and the right edge's");
+  }
+  // A database that lacks a table the pass reads is refused by what SQLite says of it.
+  {
+    const fs::path short_file = root / "no-rotations.db";
+    WriteRunDatabase(short_file, run);
+    sqlite3* db = nullptr;
+    sqlite3_open(short_file.c_str(), &db);
+    Sql(db, "DROP TABLE replay_frames");
+    sqlite3_close(db);
+    auto opened = RunReader::Open(short_file, "");
+    const auto read =
+        opened.ok() ? (*opened)->ReadTracks({16}, {}, {}, {}) : absl::StatusOr<RunTracks>(opened.status());
+    Check(
+        absl::IsDataLoss(read.status()) &&
+            read.status().message() ==
+                short_file.string() + " cannot be read as a telemetry database: no such table: replay_frames",
+        "a database without the table of rotations: " + std::string(read.status().message()));
   }
   // A run without rotation rows, and one without cameras.
   MadeUpRun bare = run;

@@ -11,6 +11,8 @@
 #include <map>
 #include <string>
 
+#include "hstream/src/libs/shifts/ShiftJson.h"
+
 namespace {
 namespace fs = std::filesystem;
 using namespace hm::shifts;
@@ -55,6 +57,11 @@ void Kinds() {
       name.find_first_not_of("0123456789abcdef", start.size()) == std::string::npos,
       "ends in sixteen hexadecimal digits");
   Check(WorkDirectoryName() == name, "and is the same every time on one host");
+  // The digits are of this host's name: two hosts that share a disk have a directory each.
+  char host[256] = {};
+  Check(
+      ::gethostname(host, sizeof(host) - 1) == 0 && name.substr(start.size()) == json::Sha256Hex(host).substr(0, 16),
+      "the first sixteen digits of its host name's hash");
 }
 
 void Chosen(const fs::path& root) {
@@ -130,6 +137,37 @@ void Chosen(const fs::path& root) {
       "a link of its name: " + std::string(chosen.status().message()));
   fs::remove(second / WorkDirectoryName());
 
+  // A place that takes no new directory: its per-user directory cannot be made, and the system's reason is said.
+  if (::geteuid() != 0) {
+    const fs::path closed = root / "closed";
+    fs::create_directory(closed);
+    ::chmod(closed.c_str(), 0500);
+    answers.of[closed.string()] = {kExt4, 100 * kGigabyte};
+    request.probe = answers.probe();
+    request.candidates = {closed};
+    chosen = ChooseWorkDirectory(request);
+    Check(
+        absl::IsFailedPrecondition(chosen.status()) &&
+            chosen.status().message() ==
+                "no local disk was found for the scan's work (" + closed.string() +
+                    " its per-user directory cannot be made: Permission denied): name a directory on a local disk "
+                    "with --work-dir",
+        "a place that takes no directory: " + std::string(chosen.status().message()));
+    request.named = closed;
+    chosen = ChooseWorkDirectory(request);
+    Check(
+        absl::IsFailedPrecondition(chosen.status()) &&
+            chosen.status().message() ==
+                closed.string() +
+                    " cannot hold a scan's work: its per-user directory cannot be made: Permission denied",
+        "the same place, named: " + std::string(chosen.status().message()));
+    request.named.reset();
+    ::chmod(closed.c_str(), 0700);
+  } else {
+    std::cout << "SKIPPED: the test runs as root, for whom every directory takes a new one: a place whose "
+                 "per-user directory cannot be made was not tried\n";
+  }
+
   // Nothing qualifies: every place with why.
   answers.of[full.string()] = {kExt4, kGigabyte / 2};
   request.probe = answers.probe();
@@ -184,6 +222,29 @@ void Chosen(const fs::path& root) {
   Check(absl::IsFailedPrecondition(ChooseWorkDirectory(request).status()), "nor a relative one");
   request.named = file;
   Check(absl::IsFailedPrecondition(ChooseWorkDirectory(request).status()), "nor a file");
+  // A relative path is no place where it names a directory from where the command stands, either: neither as
+  // the directory a person names nor as a place to look at.
+  {
+    const fs::path stood = fs::current_path();
+    fs::current_path(root);
+    request.named = fs::path("disk");
+    chosen = ChooseWorkDirectory(request);
+    Check(
+        absl::IsFailedPrecondition(chosen.status()) &&
+            chosen.status().message() == "disk is not the full path of a directory that is there",
+        "a relative path to a directory that is there, named: " + std::string(chosen.status().message()));
+    request.named.reset();
+    request.candidates = {"disk"};
+    chosen = ChooseWorkDirectory(request);
+    Check(
+        absl::IsFailedPrecondition(chosen.status()) &&
+            chosen.status().message() ==
+                "no local disk was found for the scan's work (disk is not a directory that is there): name a "
+                "directory on a local disk with --work-dir",
+        "and as a place to look at: " + std::string(chosen.status().message()));
+    request.candidates = {disk};
+    fs::current_path(stood);
+  }
   ::chmod((full / WorkDirectoryName()).c_str(), 0777);
   request.named = full;
   chosen = ChooseWorkDirectory(request);
