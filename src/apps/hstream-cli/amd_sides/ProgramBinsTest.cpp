@@ -141,7 +141,13 @@ GstElement* Behind(GstElement* bin, const char* pad) {
 
 // What every one of the three bins is: a new bin of that name, the application's to add to its pipeline,
 // that holds `element` alone under its name and shows the element's two pads.
-void ExpectBin(GstElement* bin, GstElement* element, const char* bin_name, const char* element_name) {
+// `references` is how many hold the element: the bin alone, or the bin and the slot that keeps a detector.
+void ExpectBin(
+    GstElement* bin,
+    GstElement* element,
+    const char* bin_name,
+    const char* element_name,
+    int references = 1) {
   const std::string told = std::string(bin_name) + ": ";
   Expect(bin && GST_IS_BIN(bin) && NameOf(bin) == bin_name, told + "the bin has its name: " + NameOf(bin));
   if (!bin || !GST_IS_BIN(bin))
@@ -150,7 +156,9 @@ void ExpectBin(GstElement* bin, GstElement* element, const char* bin_name, const
   Expect(element && NameOf(element) == element_name, told + "the element has its name: " + NameOf(element));
   Expect(element && GST_OBJECT_PARENT(element) == GST_OBJECT(bin), told + "the bin holds the element");
   Expect(GST_BIN_NUMCHILDREN(bin) == 1, told + "and nothing else");
-  Expect(element && GST_OBJECT_REFCOUNT_VALUE(element) == 1, told + "by the element's one reference");
+  Expect(
+      element && GST_OBJECT_REFCOUNT_VALUE(element) == references,
+      told + "by a reference of its own: " + std::to_string(element ? GST_OBJECT_REFCOUNT_VALUE(element) : 0));
   Expect(GST_ELEMENT(bin)->numpads == 2, told + "the bin has two pads");
   Expect(Behind(bin, "sink") == element, told + "its pad sink is the element's");
   Expect(Behind(bin, "src") == element, told + "its pad src is the element's");
@@ -204,27 +212,75 @@ void TestTheDetectorsBin(const fs::path& directory) {
   };
   ReleaseDetector();
 
-  // The detector model preparation kept is the bin's: nothing is made and nothing is said.
+  // The detector model preparation kept is the bin's: nothing is made and nothing is said. The slot keeps
+  // it beside the bin, and the bin of a pipeline that is built again gets the same element (unit 25b).
   {
     ended = 0;
     GstElement* kept = Watched(NewStandInDetector());
     KeepDetector(detector.request(), kept);
     NvDsPrimaryGieBin bin = StaleDetectorBin();
     absl::Status status;
-    const std::string said = Said([&] { status = BuildDetectorBin(&detector.config, make, &bin); });
+    std::string said = Said([&] { status = BuildDetectorBin(&detector.config, make, &bin); });
     Expect(status.ok(), "the detector's bin is built around the kept detector: " + status.ToString());
     Expect(made == 0 && said.empty(), "nothing is made and nothing is said: " + said);
     Expect(bin.primary_gie == kept, "the bin's detector is the kept one");
-    ExpectBin(bin.bin, bin.primary_gie, "primary_gie_bin", "primary_gie");
+    ExpectBin(bin.bin, bin.primary_gie, "primary_gie_bin", "primary_gie", 2);
     Expect(
         bin.queue == nullptr && bin.nvvidconv == nullptr && bin.capsfilter == nullptr,
         "the struct is written whole: NVIDIA's other members are null");
-    Expect(TakeDetector(detector.request()) == nullptr, "the slot is empty: the bin took what was kept");
     Expect(ended == 0, "the detector lives in its bin");
     WatchPads(bin.primary_gie);
+    // The probe that gives the detector's objects their border stands on the element's own pad.
+    GstPad* out = gst_element_get_static_pad(kept, "src");
+    const int probes = GST_PAD(out)->num_probes;
+    Expect(probes == 1, "the detector's pad has the borders' probe: " + std::to_string(probes));
+    // While this bin stands, a builder that asks again makes its own and says so.
+    {
+      NvDsPrimaryGieBin other{};
+      said = Said([&] { status = BuildDetectorBin(&detector.config, make, &other); });
+      Expect(
+          status.ok() && made == 1 && said == detector.line() && other.primary_gie == product && product != kept,
+          "a builder that asks while the first bin stands makes one and says so: " + said);
+      gst_object_unref(other.bin);
+      Expect(ended == 1, "and what it made ends with its bin");
+    }
+    // The application releases what was prepared once the pipeline has its models: the detector stands
+    // in the bin and stays kept.
+    ReleaseDetector();
+    Expect(GST_OBJECT_REFCOUNT_VALUE(kept) == 2, "a release while the bin stands lets nothing go");
+    // The pipeline is destroyed: the detector outlives its bin, with its pads.
     gst_object_unref(bin.bin);
-    Expect(ended == 1, "and ends with it");
+    Expect(ended == 1 && pads_ended == 0, "the kept detector outlives its bin, with its two pads");
+    Expect(
+        GST_OBJECT_PARENT(kept) == nullptr && GST_OBJECT_REFCOUNT_VALUE(kept) == 1 && !gst_pad_is_linked(out),
+        "it is in no bin, held by the slot alone, and its pads are linked to nothing");
+    // The pipeline is built again: the same element in a new bin, nothing made, nothing said, and the
+    // borders' probe once, not twice.
+    made = 0;
+    bin = StaleDetectorBin();
+    said = Said([&] { status = BuildDetectorBin(&detector.config, make, &bin); });
+    Expect(status.ok() && made == 0 && said.empty(), "a bin built again makes nothing and says nothing: " + said);
+    Expect(bin.primary_gie == kept, "its detector is the same element");
+    ExpectBin(bin.bin, bin.primary_gie, "primary_gie_bin", "primary_gie", 2);
+    Expect(
+        GST_PAD(out)->num_probes == probes,
+        "the borders' probe is on the element once: " + std::to_string(GST_PAD(out)->num_probes));
+    // And a third time.
+    gst_object_unref(bin.bin);
+    bin = StaleDetectorBin();
+    said = Said([&] { status = BuildDetectorBin(&detector.config, make, &bin); });
+    Expect(
+        status.ok() && made == 0 && said.empty() && bin.primary_gie == kept && GST_PAD(out)->num_probes == probes,
+        "and a third bin gets it the same way");
+    gst_object_unref(out);
+    gst_object_unref(bin.bin);
+    Expect(ended == 1, "it is kept still when its last bin is gone");
+    // The pass ends: the release finds it free and lets it go, and its pads with it.
+    ReleaseDetector();
+    Expect(ended == 2, "the release at the pass's end lets it go: " + std::to_string(ended));
     Expect(pads_ended == 2, "and so do its two pads: " + std::to_string(pads_ended));
+    Expect(TakeDetector(detector.request()) == nullptr, "and the slot is empty");
+    made = 0;
   }
   // Nothing is kept: the builder makes its detector and says so in one line.
   {
@@ -907,9 +963,10 @@ void TestTheBorder(const Game& game) {
 // What leaves a detector's bin whose stand-in adds two detections as `component`: how many of them carry
 // the border, and how many are as the writer left them. `section` is the component the bin's section
 // names, or 0 for a section that names none. With `shared` a second reference to the buffer is held while
-// it passes, so that nothing may write it.
+// it passes, so that nothing may write it. `probes` is how many probes the detector's own `src` pad has
+// once its bin is built: the one that gives the border, or none.
 struct Left {
-  int bordered = -1, bare = -1;
+  int bordered = -1, bare = -1, probes = -1;
 };
 Left LeavesTheDetectorsBin(const Game& game, const fs::path& directory, int section, int component, bool shared) {
   DetectorCase detector(directory);
@@ -929,6 +986,11 @@ Left LeavesTheDetectorsBin(const Game& game, const fs::path& directory, int sect
   Expect(status.ok(), "the detector's bin is built: " + status.ToString());
   if (!status.ok())
     return {};
+  int probes = -1;
+  if (GstPad* pad = gst_element_get_static_pad(bin.primary_gie, "src")) {
+    probes = static_cast<int>(GST_PAD(pad)->num_probes);
+    gst_object_unref(pad);
+  }
   Graph graph({bin.bin});
   Expect(graph.open, "the detector's bin plays: " + BusError(graph.pipeline));
   GstBuffer* buffer = gst_buffer_new();
@@ -950,6 +1012,7 @@ Left LeavesTheDetectorsBin(const Game& game, const fs::path& directory, int sect
       left.bare += Bare(*object);
     }
   }
+  left.probes = probes;
   if (second)
     gst_buffer_unref(second);
   return left;
@@ -958,6 +1021,7 @@ Left LeavesTheDetectorsBin(const Game& game, const fs::path& directory, int sect
 void TestTheBinsBorder(const Game& game, const fs::path& directory) {
   Left left = LeavesTheDetectorsBin(game, directory, 5, 5, false);
   Expect(left.bordered == 2 && left.bare == 0, "what leaves the detector's bin carries the detector's border");
+  Expect(left.probes == 1, "its pad has the one probe that gives it: " + std::to_string(left.probes));
   left = LeavesTheDetectorsBin(game, directory, 5, 5, true);
   Expect(
       left.bordered == 2 && left.bare == 0,
@@ -968,6 +1032,7 @@ void TestTheBinsBorder(const Game& game, const fs::path& directory) {
   Expect(
       left.bordered == 0 && left.bare == 2,
       "an element that is no panorama detector, in a section that names no component: nothing is given");
+  Expect(left.probes == 0, "and no probe is put on its pad: " + std::to_string(left.probes));
 }
 
 // What leaves the tracker's bin on a frame the detector passed by is the tracker's own object, and it

@@ -13,6 +13,8 @@
 #include "src/apps/hstream-cli/amd_sides/ArchiveSettings.h"
 #include "src/apps/hstream-cli/amd_sides/ArchiveSinks.h"
 #include "src/apps/hstream-cli/amd_sides/AudioRoute.h"
+#include "src/apps/hstream-cli/amd_sides/MonitorSound.h"
+#include "src/apps/hstream-cli/amd_sides/PreviewBranch.h"
 #include "src/apps/hstream-cli/amd_sides/RunRecord.h"
 #include "yaml-cpp/yaml.h"
 
@@ -36,6 +38,14 @@
 // stream claims (the AMD launcher's rule).
 // When the sinks are destroyed (destroy_sink_bin) what was kept is forgotten.
 //
+// A render sink is Program's preview (PreviewBranch.h, unit 28), in the same bin and by the same steps but
+// for what an archive alone has: it has no settings of an encoder, no file and no record at the launch.
+// Its branch's bin is the element of the preview's `program` channel, which the launch's preview makes.
+// Its output is opened at the run's first Program picture from the run's record and from what the
+// launch's preview knows by then (its window, its display, the rink map), with the recorded track the
+// instance's archives carry, played on the device the audio's block names: a preview with sound and an
+// archive beside it read the same camera. A sink that discards may stand beside it.
+//
 // A file the launch made that no output took goes again: where the sinks' own refusals turn the launch
 // down, where the sinks are forgotten before an output took it (a stop or an error before the first
 // picture), where the process ends with its sinks never destroyed (a launch that a later builder turns
@@ -44,7 +54,7 @@
 // as that output left it: whole, or as far as it was written where the run is stopped. A process that
 // ends without its exit handlers (a kill, an abort, _exit) leaves the empty file a launch made, and the
 // next launch takes it.
-// docs/gpu-backend-one-application-plan.md, unit 26.
+// docs/gpu-backend-one-application-plan.md, units 26 and 28.
 namespace hm::application::amd {
 
 // What a launch gives every archive of an instance. The seam's function reads it: Program's picture from
@@ -100,11 +110,27 @@ struct ArchiveRun {
       guint pending_events,
       ArchivePictureTaken taken)>
       open_stitched;
+  // Program's preview, for a configuration with a render sink. The sinks are not made for one without
+  // these three.
+  // The element of the preview's `program` channel, by the name its branch has (NewProgramPreviewChannel
+  // with the launch's parts): a floating reference. Asked once, while the sinks are made.
+  std::function<GstElement*(const char* name)> preview_channel;
+  // What the launch's preview gives the output: asked at the run's first Program picture.
+  std::function<absl::StatusOr<ProgramPreview>()> preview;
+  // Opens the output (OpenPreviewOutput).
+  std::function<absl::StatusOr<std::unique_ptr<PreviewOutput>>(
+      const PreviewOutputSettings& settings,
+      const PreviewClock& clock,
+      const std::optional<PreviewSound>& sound,
+      const std::optional<PreviewRinkMap>& rink_map,
+      GstElement* handoff,
+      PreviewPictureTaken taken)>
+      open_preview;
 };
 ArchiveRun TheArchiveRun();
 
-// Whether the configuration enables an archive for source `index`: such an instance's sinks are made here,
-// and any other instance's are not.
+// Whether the configuration enables an archive or a render sink for source `index`: such an instance's
+// sinks are made here, and any other instance's are not.
 bool HasArchiveSink(guint count, const NvDsSinkSubBinConfig* configs, guint index);
 
 // The sinks of an instance with archives, as create_sink_bin is asked for them. Each Program archive's
@@ -115,7 +141,9 @@ bool HasArchiveSink(guint count, const NvDsSinkSubBinConfig* configs, guint inde
 //
 // Refused by name: what ArchiveSettings.h and ArchiveSinks.h refuse. At the first panorama, as an error of
 // the bin's: a panorama that is not the stitcher's ten-bit one, by name, and what the settings refuse of
-// the panorama's size.
+// the panorama's size. At the first Program picture, as an error of the bin's: what the preview's settings
+// refuse of Program's picture and of the desktop's bounds (PreviewSettings.h), and a preview that plays an
+// instance's sound without the device it plays on.
 absl::Status MakeLaunchArchiveSinks(
     guint count,
     NvDsSinkSubBinConfig* configs,
@@ -127,10 +155,26 @@ absl::Status MakeLaunchArchiveSinks(
 // Whether `sinks` is an instance this side made archives for.
 bool HasLaunchArchiveSinks(const NvDsSinkBin* sinks);
 
-// One enabled audio block of an instance with archives, as create_hmaudio_bin is asked for it: the camera
-// whose sound the instance's archives carry is kept, and nothing is put into a graph. Refused by name what
-// AudioRoute.h refuses, a second block for the instance, and bounds that cannot be read.
-absl::Status RouteLaunchAudio(const NvDsHmAudioConfig& block, const NvDsSinkBin* sinks);
+// One enabled audio block of an instance with archives or a preview, as create_hmaudio_bin is asked for it:
+// the camera whose sound the instance's outputs carry is kept, and nothing is put into a graph. `monitor`
+// is how Program's preview plays that sound (MonitorSound.h): kept for an instance with a render sink, and
+// not read for any other. Refused by name what AudioRoute.h refuses, a second block for the instance, and
+// bounds that cannot be read.
+absl::Status RouteLaunchAudio(
+    const NvDsHmAudioConfig& block,
+    const NvDsSinkBin* sinks,
+    const std::optional<MonitorSound>& monitor = std::nullopt);
+
+// Whether the instance of `sinks` has a render sink: Program's preview is among its outputs.
+bool HasLaunchPreview(const NvDsSinkBin* sinks);
+
+// The element of the preview's `program` channel of the instance of `sinks`, with a reference of the
+// caller's; null for an instance without a render sink.
+GstElement* LaunchPreviewChannel(const NvDsSinkBin* sinks);
+
+// Mutes the sound Program's preview of the instance of `sinks` plays, or lets it be heard. How many
+// branches took it: 1 where the instance's preview plays the instance's sound, else 0.
+guint MuteLaunchPreview(const NvDsSinkBin* sinks, bool muted);
 
 // The sinks are destroyed: every instance is forgotten. A file no output took is closed, and removed where
 // this launch made it. The outputs themselves are the bins' and go with them. A process that ends with

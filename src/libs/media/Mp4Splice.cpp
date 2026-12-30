@@ -237,15 +237,16 @@ class Bits {
     for (; count > 0; --count, ++at_) {
       if (at_ / 8 >= bytes_.size())
         throw BadBox{"holds a sequence parameter set that ends early"};
-      value = (value << 1) | ((bytes_[at_ / 8] >> (7 - at_ % 8)) & 1u);
+      // A checked read: what these bytes hold comes from a file.
+      value = (value << 1) | ((bytes_.at(at_ / 8) >> (7 - at_ % 8)) & 1u);
     }
     return value;
   }
   void Skip(int count) {
     Take(count);
   }
-  // A number in the code that writes small ones short: as many zero bits as the number has bits after
-  // its first, a one, then those bits.
+  // A number in the code that writes small ones short: as many zero bits as the number plus one has
+  // bits after its first, then the number plus one.
   uint32_t Counted() {
     int zeros = 0;
     while (Take(1) == 0)
@@ -370,26 +371,33 @@ struct TopLevel {
 };
 TopLevel ReadTopLevel(const File& file) {
   TopLevel top;
+  // What is wrong with the file where its boxes end without a movie box. A file that has shown no
+  // file type box by then is most likely no MP4 at all: a list of ranges given as the source, say.
+  // The four bytes where a box has its name are then no name, and they are not repeated.
+  const auto fault = [&](const std::string& what) {
+    return file.name() +
+        (top.file_type.empty() ? " is not an MP4: it holds neither a file type box nor a movie box" : what);
+  };
   uint64_t at = 0;
   for (int boxes = 0; at < file.size(); ++boxes) {
     if (boxes >= kMaximumBoxesBeforeMovie)
-      Damage(file.name() + " holds no movie box among its first boxes");
+      Damage(fault(" holds no movie box among its first boxes"));
     if (file.size() - at < 8)
-      Damage(file.name() + " ends inside a box header");
+      Damage(fault(" ends inside a box header"));
     const std::string head = file.Read(at, 8);
     uint64_t size = Number(head.substr(0, 4));
     const std::string type = head.substr(4);
     uint64_t header = 8;
     if (size == 1) {
       if (file.size() - at < 16)
-        Damage(file.name() + " ends inside a box header");
+        Damage(fault(" ends inside a box header"));
       size = Number(file.Read(at + 8, 8));
       header = 16;
     } else if (size == 0) {
       size = file.size() - at;
     }
     if (size < header)
-      Damage(file.name() + " holds a box (" + Shown(type) + ") smaller than its own header");
+      Damage(fault(" holds a box (" + Shown(type) + ") smaller than its own header"));
     if (type == "moof")
       Refuse(file.name() + " is a fragmented MP4: a splice takes a file with one index");
     const bool movie = type == "moov";
@@ -403,10 +411,10 @@ TopLevel ReadTopLevel(const File& file) {
         return top;
     }
     if (size > file.size() - at)
-      Damage(file.name() + " ends inside its " + Shown(type) + " box, before any movie box");
+      Damage(fault(" ends inside its " + Shown(type) + " box, before any movie box"));
     at += size;
   }
-  Damage(file.name() + " holds no movie box");
+  Damage(fault(" holds no movie box"));
 }
 
 // The tables of a sample table box as one row a sample.
@@ -1284,12 +1292,27 @@ absl::StatusOr<SplicePlan> PlanMp4Splice(
       const std::string label = "Chapter " + std::to_string(number + 1);
       if (chapter.title.size() > kMaximumSpliceChapterTitleBytes)
         Reject(label + " has a title longer than " + std::to_string(kMaximumSpliceChapterTitleBytes) + " bytes");
+      const auto holds = [&](size_t range) {
+        return chapter.source_ns >= plan.ranges[range].start_ns && chapter.source_ns < plan.ranges[range].end_ns;
+      };
       size_t in = 0;
-      while (in < plan.ranges.size() &&
-             (chapter.source_ns < plan.ranges[in].start_ns || chapter.source_ns >= plan.ranges[in].end_ns))
-        ++in;
-      if (in == plan.ranges.size())
-        Reject(label + " (" + Clock(chapter.source_ns) + ") lies in no range");
+      if (chapter.range) {
+        // The chapter's own range: its time may lie in ranges before that one too.
+        in = *chapter.range;
+        if (in >= plan.ranges.size())
+          Reject(
+              label + " names range " + std::to_string(in + 1) + ", and the cut has " +
+              std::to_string(plan.ranges.size()));
+        if (!holds(in))
+          Reject(
+              label + " (" + Clock(chapter.source_ns) + ") lies outside range " + std::to_string(in + 1) +
+              ", which it names");
+      } else {
+        while (in < plan.ranges.size() && !holds(in))
+          ++in;
+        if (in == plan.ranges.size())
+          Reject(label + " (" + Clock(chapter.source_ns) + ") lies in no range");
+      }
       plan.chapters.push_back({plan.range_at_ns[in] + chapter.source_ns - plan.ranges[in].start_ns, chapter.title});
     }
     std::stable_sort(

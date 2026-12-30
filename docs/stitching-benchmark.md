@@ -9,7 +9,7 @@ make benchmark-stitching GAME_ID=caha-golden-bears
 The target builds `hstream-cli` for NVIDIA desktop, ARM64/SBSA, Jetson or AMD ROCm.
 On AMD it also prepares Program’s private GStreamer VA runtime, or uses the
 runtime selected with `HSTREAM_AMD_VA_RUNTIME`.
-Both `benchmark-stitching` and `benchmark-decode` select NVIDIA when present and AMD
+The stitching and decode targets select NVIDIA when present and AMD
 on AMD-only hosts. Use `GPU_TYPE=amd` or `GPU_TYPE=nvidia` to override detection.
 The stitching benchmark runs Laplacian, alpha and hard seam, each on both of
 hm-cupano's stitchers for the game's two cameras, plus a source/decode
@@ -20,6 +20,61 @@ workspace output bases. The target does not repoint the checkout's `bazel-bin`,
 so shared checkouts can retain their desktop and Jetson builds.
 Detection, tracking, crop, overlays, audio, display and encoding are disabled.
 The runner checks the enabled stages and rejects an unexpected graph.
+
+## Measure stitching without continuous decoding
+
+```sh
+make benchmark-stitching-only GAME_ID=caha-golden-bears
+```
+
+Use this target when both stitchers keep up with the decoders. It runs the
+same six seam and stitcher combinations with one synchronized pair per run.
+The report omits the source baseline and its comparisons. It goes under
+`~/benchmarks/stitching-only-<game>-<host>-<timestamp>/`. Both targets take
+the same `BENCHMARK_ARGS`. To choose a different pair and run a short check,
+use
+
+```sh
+make benchmark-stitching-only GAME_ID=caha-golden-bears \
+  BENCHMARK_ARGS='--start-time=00:04:30 --seconds=10 --repetitions=1'
+```
+
+The driver passes `--benchmark-stitching-only` to the shared application.
+Until the AMD launcher cutover, the AMD build uses `hstream-cli-one` for
+this target. The native readers seek to the saved playback start or the
+requested time, decode through preroll and deliver one pair through the
+usual mux and input conversion. They then wait at the playlist's
+interruptible frame limit. The timed graph is
+
+```text
+BatchRepeat → hmstitcher → discard
+```
+
+`BatchRepeat` runs a GStreamer source pad task. Each output references the
+same GPU storage and gets private batch metadata, advancing timestamps and
+frame numbers. Two buffer headers bound the work in flight. The input
+chain returns immediately after starting the task, so the readers can
+deliver end-of-stream when the driver interrupts the run. The first
+camera or pipeline end-of-stream stops the task before passing the event
+downstream. Flushing and state changes also wake a task waiting for a free
+header. A run must last through the timed interval and log exactly one
+`HSTREAM_BATCH_REPEAT inputs=1 sources=2 outputs=…` record with at least
+two outputs. A repeat record that arrives before the timed interrupt
+invalidates the run even if the process takes longer to exit.
+
+The game must have a saved calibration marked complete, with no pending
+view edit. The shared application validates the maps at the configured
+width and disables one-pass calibration. Missing or stale maps fail the
+run without starting a solve or clearing cached rink geometry. The
+benchmark enforces one unpaced fake sink after applying the game's
+settings. It rejects command-line or overlay changes to calibration
+inputs such as frame count or output rotation. The seam and stitcher
+choices affect rendering only.
+
+FPS measures completed panoramas. It includes the cost of scheduling,
+metadata and output handling. Reusing the same pixels can benefit GPU
+caches. Use `benchmark-stitching` to measure sustained throughput on
+changing pictures with the decoders running.
 
 ## The two stitchers
 
@@ -119,8 +174,9 @@ than that. The default start is the saved Playback start. Runs are sequential,
 with the case order reversed in alternate repetitions. At least three counted
 samples must remain. A coarser `--perf-interval` leaves fewer of them:
 `--seconds=20 --perf-interval=5` counts three, or two and fails, depending on
-where the first sample with frames falls against the interval. A recording
-that ends inside the run ends it early, and the last sample of such a run,
+where the first sample with frames falls against the interval. In the
+streaming benchmark a recording that ends inside the run ends it early,
+and the last sample of such a run,
 which the end can cut short, is left out. The one exception is a recording
 that ends so late that its runtime is still exiting when the run is over: the
 runner cannot tell the two ends apart, and counts that sample if it is stamped
@@ -134,9 +190,9 @@ retire the active run and retain its failed result before the benchmark exits;
 a hangup the caller already ignores, as under `nohup`, does not.
 Loading the calibration before the first frame comes on top of the minute.
 A runtime that crashes or is killed is reported with its exit status, the
-signal behind it and the last line it wrote. An NVIDIA runtime then leaves its
-claim on the private copy of the game, and the runner drops it; the AMD
-benchmark takes none.
+signal behind it and the last line it wrote. The runner removes any claim
+the shared application left on the private copy of the game. The AMD
+launcher takes none.
 
 ```sh
 make benchmark-stitching GAME_ID=caha-golden-bears \
@@ -153,7 +209,8 @@ python3 scripts/benchmark_stitching.py --game-id=caha-golden-bears \
   --runner=/path/to/runtime/run.sh --output=/path/to/new/results
 ```
 
-Reports default to `~/benchmarks/stitching-<game>-<host>-<timestamp>/`:
+The streaming benchmark saves reports under
+`~/benchmarks/stitching-<game>-<host>-<timestamp>/` by default.
 
 - `REPORT.md` and `summary.json`: each stitching case's FPS and repetition
   range, GPU busy with its run range, and bottleneck evidence, and the source
@@ -190,8 +247,8 @@ maximum clock does not establish saturation. The benchmark does not change
 power modes or clocks. Run on an otherwise idle machine and compare the same
 recording, calibration, configuration, start point and precision across hosts.
 
-AMD runs the paired Program VA readers with the saved clock, start and camera
-offsets for all seven cases. The baseline discards the synchronized pairs after
+For `benchmark-stitching` the AMD launcher runs the paired Program VA readers
+with the saved clock, start and camera offsets for all seven cases. The baseline discards the synchronized pairs after
 VA conversion. The six stitching cases also run the production HIP FP16
 stitcher stage, with the case's hm-cupano stitcher, and release each completed
 panorama. They preserve saved map geometry,

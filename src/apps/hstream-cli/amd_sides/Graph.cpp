@@ -27,6 +27,7 @@
 #include "src/apps/hstream-cli/amd_sides/PreparedDetector.h"
 #include "src/apps/hstream-cli/amd_sides/ProgramBins.h"
 #include "src/apps/hstream-cli/amd_sides/Refusal.h"
+#include "src/apps/hstream-cli/amd_sides/ReplayTracker.h"
 #include "src/apps/hstream-cli/amd_sides/ResolvedDocument.h"
 #include "src/apps/hstream-cli/deepstream_app.h"
 
@@ -131,8 +132,9 @@ gboolean create_primary_gie_bin(NvDsGieConfig* config, NvDsPrimaryGieBin* bin) {
   const auto launch = LaunchOf(bin, kWhat);
   if (!launch.ok())
     return amd::Built(kFunction, kWhat, launch.status());
-  // The detector model preparation kept for this configuration; where none is kept, as where the
-  // application builds a pipeline again, one made now, with no stop to interrupt the compile.
+  // The detector model preparation kept for this configuration, which a pipeline that is built again
+  // gets too; where none is kept, or a bin that still stands has it, one made now, with no stop to
+  // interrupt the compile.
   const amd::DetectorMaker make = amd::PanoramaDetectorMaker(
       launch->settings.maximum_inference_io_bytes, launch->settings.model_cache, std::function<bool()>());
   return amd::Built(kFunction, kWhat, amd::BuildDetectorBin(config, make, bin));
@@ -148,10 +150,10 @@ gboolean create_tracking_bin(NvDsTrackerConfig* config, NvDsTrackerBin* bin) {
   const auto launch = LaunchOf(bin, kWhat);
   if (!launch.ok())
     return amd::Built(kFunction, kWhat, launch.status());
-  // A launch that replays a recording's detections tracks them with another component and a seeded
-  // tracker: no such launch is played yet.
-  if (launch->context->telemetry_replay)
-    return amd::Built(kFunction, kWhat, amd::Unsupported(kFunction, "tracking a recording's replayed detections"));
+  // A launch that replays a recording's detections tracks them: the component is the recording's detector's,
+  // and its interval is held to the tracker's lost-frame budget (ReplayTracker.h).
+  if (const auto& replay = launch->context->telemetry_replay)
+    return amd::Built(kFunction, kWhat, amd::BuildReplayTrackerBin(config, launch->settings.tracker, *replay, bin));
   if (!launch->context->config.primary_gie_config.enable)
     return amd::Built(kFunction, kWhat, amd::Unsupported(kFunction, "tracking without the detector"));
   const auto component = DetectorsComponent(launch->context->config.primary_gie_config);

@@ -1,13 +1,15 @@
 // Model preparation and the frame sampler for AMD, in the one application (ModelPreparation.h). A launch
 // is prepared in steps (ModelSteps.h has them and their order): its sections are held to one device; a
 // section that runs a model AMD prepares none for is refused by its name; Program's size as AMD renders
-// it is written into the document; the detector is compiled, kept for the builder of its bin and written
-// into the document (unit 25); and the graph's plugins are loaded. The compile is the launch's `models`
-// stage: a stop interrupts it, and a detector the AMD build cannot run ends the launch before a graph
-// exists. What was kept and not taken is let go when the application releases what was prepared. The
-// low-memory profile keeps the detector in force: on AMD a detector's precision is its inference file's
-// own. No frame is sampled yet.
-// docs/gpu-backend-one-application-plan.md, units 22 to 25.
+// it is written into the document, and the stitcher's output buffers as the AMD launcher has them, with
+// the workspace a layer chooses (unit 25b); the detector is compiled, kept for the builder of its bin and
+// written into the document (unit 25); and the graph's plugins are loaded. The compile is the launch's
+// `models` stage: a stop interrupts it, and a detector the AMD build cannot run ends the launch before a
+// graph exists. The kept detector is let go when the application releases what was prepared and no bin
+// has it: a pipeline that is built again is given the same element (PreparedDetector.h).
+// The low-memory profile keeps the detector in force: on AMD a detector's precision is its inference
+// file's own. No frame is sampled yet.
+// docs/gpu-backend-one-application-plan.md, units 22 to 25 and 25b.
 #include "src/apps/hstream-cli/ModelPreparation.h"
 
 #include <utility>
@@ -16,7 +18,9 @@
 #include "hstream/src/libs/program/AmdProgramSettings.h"
 #include "src/apps/hstream-cli/amd_sides/ModelSteps.h"
 #include "src/apps/hstream-cli/amd_sides/PanoramaCopy.h"
+#include "src/apps/hstream-cli/amd_sides/RecordingLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/Refusal.h"
+#include "src/apps/hstream-cli/amd_sides/ReplayTracker.h"
 #include "src/apps/hstream-cli/amd_sides/ResolvedDocument.h"
 #include "src/apps/hstream-cli/deepstream_app.h"
 
@@ -230,6 +234,10 @@ absl::Status PrepareModels(
     return one;
   if (const absl::Status none = amd::models::NoOtherModel(pipeline, preparation.recorded_tracks); !none.ok())
     return none;
+  // A launch the AMD launcher records nothing of, a desktop's that switched its recording off, records
+  // nothing here either: the telemetry directory is taken out of the play tracker's section, and the launch
+  // says so once (RecordingLaunch.h).
+  amd::DropSwitchedOffRecording(pipeline);
   // Program's size is the cropper's: a launch whose cropper is off renders no Program, and its section is
   // left as the configurator wrote it.
   if (pipeline.IsMap()) {
@@ -239,6 +247,12 @@ absl::Status PrepareModels(
       if (const absl::Status size = amd::FitProgramSize(resolved, pipeline); !size.ok())
         return size;
     }
+    // The stitcher's output buffers are the AMD launcher's, and its workspace a layer's choice by the
+    // launcher's key, where the stitcher is on and the launch's layers were read (LauncherStitcher.h):
+    // written, like the size, before the parse.
+    if (const YAML::Node stitcher = sections["hmstitcher"];
+        stitcher.IsDefined() && stitcher.IsMap() && On(stitcher["enable"]))
+      amd::GiveStitcherTheLaunchers(resolved, pipeline, amd::KeptLauncherStitcher());
   }
   const auto detector = amd::models::DetectorOf(pipeline, config_directory);
   if (!detector.ok())
@@ -259,7 +273,9 @@ absl::Status PrepareModels(
 }
 
 void ReleasePreparedModels() {
-  // A detector no builder took: its last reference frees the model.
+  // The kept detector, where it is free: one no builder took, at the application's first call, and at
+  // the pass's end the one whose pipeline is gone. Its last reference frees the model. One that stands in
+  // a bin stays kept for a pipeline that is made again (PreparedDetector.h).
   amd::ReleaseDetector();
 }
 
@@ -276,6 +292,10 @@ absl::Status CheckDetectorDevice(const _AppCtx& app, std::set<unsigned>&) {
   // detector always prepares its own input, on the one device the launch runs on, which model
   // preparation held every section to: there is nothing to check, and no device is marked as checked.
   //
+  // The tracks a recording's replay puts on a picture are counted for the run's last record from here on
+  // (ReplayTracker.h): a replay of tracks has no tracker's bin to count them. Once a bin, however often
+  // this is asked of it.
+  amd::CountReplayedTracks(app.telemetry_replay.get(), app.pipeline.dsplaytracker_bin.bin);
   // The application asks this of a stage's context once the stage's bins stand and before a picture
   // flows, and of AMD's sides it is the one asked then. Where the stitcher's bin makes Program a copy of
   // a ten-bit panorama, the copy's converter is given here what the shared builder does not give it

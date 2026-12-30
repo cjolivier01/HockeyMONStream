@@ -1,5 +1,123 @@
 load("@rules_cc//cc:defs.bzl", "cc_library", "cc_test")
 
+# Shift lists: which player was on the ice from when to when, the documents that say so and where a game keeps
+# them. No Qt and no GPU: every target builds for both GPU backends and in the plain Jetson build.
+# docs/shift-videos.md describes the documents and the tool that reads and writes them.
+
+INCLUDE_PREFIX = "hstream/src/libs/shifts"
+
+# The JSON of the documents, over JSON-GLib: status returns, numbers written either way, an editable tree,
+# indented output.
+cc_library(
+    name = "json",
+    srcs = ["ShiftJson.cpp"],
+    hdrs = ["ShiftJson.h"],
+    include_prefix = INCLUDE_PREFIX,
+    visibility = ["//visibility:public"],
+    deps = [
+        "//src/libs/common:json_syntax",
+        "@com_google_absl//absl/status",
+        "@com_google_absl//absl/status:statusor",
+        "@glib",
+        "@json_glib",
+    ],
+)
+
+# Times as a person writes them, read exactly.
+cc_library(
+    name = "time",
+    srcs = ["ShiftTime.cpp"],
+    hdrs = ["ShiftTime.h"],
+    include_prefix = INCLUDE_PREFIX,
+    visibility = ["//visibility:public"],
+)
+
+cc_library(
+    name = "documents",
+    srcs = ["ShiftList.cpp"],
+    hdrs = ["ShiftList.h"],
+    include_prefix = INCLUDE_PREFIX,
+    visibility = ["//visibility:public"],
+    deps = [
+        ":json",
+        ":time",
+        "@com_google_absl//absl/status",
+        "@com_google_absl//absl/status:statusor",
+    ],
+)
+
+cc_test(
+    name = "shift_documents_test",
+    srcs = ["ShiftDocumentsTest.cpp"],
+    deps = [
+        ":documents",
+        ":json",
+        ":time",
+    ],
+)
+
+# Where a game keeps its shift documents: names, the lock, saves, which list a command reads, a run's origin
+# and an archive's start.
+cc_library(
+    name = "storage",
+    srcs = ["ShiftStorage.cpp"],
+    hdrs = ["ShiftStorage.h"],
+    include_prefix = INCLUDE_PREFIX,
+    visibility = ["//visibility:public"],
+    deps = [
+        ":documents",
+        ":json",
+        ":time",
+        "//src/libs/common:game_operation_owner",
+        "//src/libs/common:game_storage",
+        "//src/libs/common:rewritten_time",
+        "//src/libs/recording",
+        "//src/libs/recording:published_archives",
+        "@com_google_absl//absl/status",
+        "@com_google_absl//absl/status:statusor",
+        "@yaml-cpp",
+    ],
+)
+
+cc_test(
+    name = "shift_storage_test",
+    srcs = ["ShiftStorageTest.cpp"],
+    deps = [
+        ":documents",
+        ":storage",
+        "//src/libs/common:game_operation_owner",
+        "//src/libs/common:game_storage",
+        "//src/libs/recording",
+        "@yaml-cpp",
+    ],
+)
+
+# Lists from other sources: a table, one player's times, a detector's document.
+cc_library(
+    name = "import",
+    srcs = ["ShiftImport.cpp"],
+    hdrs = ["ShiftImport.h"],
+    include_prefix = INCLUDE_PREFIX,
+    visibility = ["//visibility:public"],
+    deps = [
+        ":documents",
+        ":json",
+        ":time",
+        "@com_google_absl//absl/status",
+        "@com_google_absl//absl/status:statusor",
+    ],
+)
+
+cc_test(
+    name = "shift_import_test",
+    srcs = ["ShiftImportTest.cpp"],
+    deps = [
+        ":documents",
+        ":import",
+        ":json",
+    ],
+)
+
 # ---- The number reader: a band of a tracked box, resized as Pillow 13 resizes and read by a text recogniser on
 # the CPU. docs/shift-detection.md.
 
