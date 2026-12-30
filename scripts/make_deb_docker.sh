@@ -97,9 +97,12 @@ IMAGE_ID_FILE="$(mktemp "${TMPDIR:-/tmp}/hstream-deb-image.XXXXXX")"
 CONTAINER_ID_DIR="$(mktemp -d "${TMPDIR:-/tmp}/hstream-deb-container.XXXXXX")"
 CONTAINER_ID_FILE="${CONTAINER_ID_DIR}/id"
 cleanup_snapshot() {
-  # Nothing ends this cleanup half done: a second signal, or the termination
-  # of this script arriving after its command has died of the same one, would
-  # end the shell where it stands.
+  # A hangup, an interrupt, a termination or a broken pipe does not end this
+  # shell while it cleans up: a second one, or the termination of this script
+  # arriving after its command has died of the same one, would end it where it
+  # stands.  The removal below is another program: the Docker client takes an
+  # interrupt and a termination whatever it inherits, and one that reaches it
+  # before its request has left it leaves the container running.
   trap "" HUP INT TERM PIPE
   # A build that is ended by a termination leaves no container building behind
   # it.  docker run passes the termination on to the container's first

@@ -904,12 +904,20 @@ print_summary() {
 #   bash 5.2 sets the wait up makes that bash send itself the interrupt
 #   without end.  A command runs beside the script instead and is waited for
 #   with the wait builtin, which a trapped signal ends at once.
-# - A job is signalled once.  A build that gets a second termination while it
-#   cleans up after the first is ended on the spot, and leaves its container
-#   building.  So stop_jobs runs deaf to the signals whose traps call it, in
-#   the exit trap and in abandon_jobs, and does nothing once it has run.
-# stop_jobs has one exception to the first rule, for a list it cannot write.
-# start_job's substitution makes the jobs' directory, before the first job.
+# - A job is signalled once.  A second termination can cut short the cleanup
+#   a build makes after the first: bash ends the Jetson build's cleanup on the
+#   spot, and the Docker client that removes a build's container takes a
+#   termination whatever the shell that started it ignores.  Then a build
+#   directory can stay on the Jetson, or a container can go on building.  So
+#   stop_jobs runs deaf to the signals whose traps call it, in the exit trap
+#   and in abandon_jobs, and does nothing once it has run.
+# stop_jobs has one exception to the first rule, for a list it cannot write
+# or read back.  start_job's substitution makes the jobs' directory, before
+# the first job.  The script waits for those two in the ordinary way, and for
+# the rm with which clear_jobs removes the jobs' directory.  That is three
+# exceptions to the third rule: start_job's comes before the first job,
+# stop_jobs runs only where the script ignores the interrupt, and the other
+# callers of clear_jobs call it once every job has ended.
 # The functions go by bash's list of this shell's own jobs, so they work in
 # the shell that started the jobs and in no subshell of it.
 
@@ -949,10 +957,10 @@ start_job() {
 # itself: it has a job from the moment the job exists, it has no job that has
 # ended, and it does not take another process, which got the number of a job
 # that ended long ago, for the job.  A command the script runs beside itself
-# is on the list while it runs.  Fails where the list cannot be written: jobs
-# does not say when its own writing failed, so a line follows the list that
-# echo writes, which does say, and that line is looked for when the list is
-# read.
+# is on the list while it runs.  Fails where the list cannot be written or
+# read back: jobs does not say when its own writing failed, so a line follows
+# the list that echo writes, which does say, and that line is looked for when
+# the list is read.
 list_running_jobs() {
   local pid
   RUNNING_JOBS=""
@@ -1008,7 +1016,7 @@ finish_jobs() {
       # Ask before reading, so that what a job wrote before it ended is read
       # after it ended.
       if ! list_running_jobs; then
-        abandon_jobs 1 "the list of running jobs cannot be written in ${JOB_DIR}; the jobs were ended."
+        abandon_jobs 1 "the list of running jobs cannot be written or read back in ${JOB_DIR}; the jobs were ended."
       fi
       ended=1
       job_ended "${index}" "${RUNNING_JOBS}" || ended=0
@@ -1049,16 +1057,48 @@ finish_jobs() {
   done
 }
 
-# End a job with everything it started: a termination to the process group
-# the job leads.  A negative number names a process group.  -1 names every
-# process this account may signal, and 0 this script's own group, so only the
-# number of a process other than the first will do.  A command the script
-# runs beside itself is on bash's list too and leads no group: it is ended by
-# its own number, which is its own for as long as bash lists it.
+# Whether the kernel can be asked about a process here: there is a /proc, and
+# it knows this shell by the number bash has for it.  The /proc of another
+# process namespace does not.
+proc_is_there() {
+  local stat
+  read -r stat 2> /dev/null < /proc/self/stat || return 1
+  [[ "${stat%% *}" == "${BASHPID}" ]]
+}
+
+# End a job with everything it started: a termination to the process group the
+# job leads.  A negative number names a process group.  -1 names every process
+# this account may signal, and 0 this script's own group, so only the number
+# of a process other than the first will do.
+#
+# The number comes from a list that bash wrote a moment ago, and bash has gone
+# on reaping since: a number it has reaped is free for the kernel to give to
+# another process.  So the kernel is asked what the number is, just before it
+# is signalled, and it is signalled only where it is a child of this shell
+# that leads a process group.  A job is one.  A command the script runs beside
+# itself is on bash's list as well, is a child too and leads no group:
+# stop_jobs ends it another way.  A number that is no process any more is not
+# signalled either, and with it what a job whose own shell has just ended
+# left in its group.  Of what the kernel says the first line is read, so a
+# process whose name holds a line break is read wrongly; no job has such a
+# name.  Where there is no /proc to ask, the number is signalled as bash
+# listed it.
 end_job() {
   local pid="$1"
+  local stat parent group
   if [[ ! "${pid}" =~ ^[1-9][0-9]*$ ]] || (( pid <= 1 )); then return 0; fi
-  kill -TERM -- "-${pid}" 2>/dev/null || kill -TERM -- "${pid}" 2>/dev/null || true
+  if proc_is_there; then
+    read -r stat 2> /dev/null < "/proc/${pid}/stat" || return 0
+    # After the name, which is in parentheses and may hold any character,
+    # come the state, the parent and the process group.
+    stat="${stat##*) }"
+    stat="${stat#* }"
+    parent="${stat%% *}"
+    stat="${stat#* }"
+    group="${stat%% *}"
+    if [[ "${parent}" != "${BASHPID}" || "${group}" != "${pid}" ]]; then return 0; fi
+  fi
+  kill -TERM -- "-${pid}" 2>/dev/null || true
   # A process that is stopped takes the termination once it goes on.
   kill -CONT -- "-${pid}" 2>/dev/null || true
 }
@@ -1077,12 +1117,20 @@ stop_jobs() {
       end_job "${pid}"
     done <<< "${RUNNING_JOBS}"
   else
-    # The list could not be written.  A command substitution is the way left
-    # to read it, and better than jobs that run on.
+    # The list could not be written or read back.  A command substitution is
+    # the way left to read it, and better than jobs that run on.
     for pid in $(jobs -pr); do
       end_job "${pid}"
     done
   fi
+  # A command the script runs beside itself: finish_jobs has four, one at a
+  # time.  It is ended through bash's own record of it, which the word its
+  # command begins with names, and not by its number: bash signals such a
+  # command only while it has not reaped it, and the number of one it has
+  # reaped may be another process's.  At a closed terminal the command has
+  # mostly died of the hangup by now.  A job's command begins with a brace.
+  kill -TERM %cat %tail %sleep 2> /dev/null || true
+  kill -CONT %cat %tail %sleep 2> /dev/null || true
   clear_jobs
 }
 
@@ -1373,7 +1421,8 @@ main() {
 # job terminated in that moment ran this script's exit trap, which ended the
 # other jobs a second time and removed the jobs' directory, and the command a
 # job had just started outlived the termination.  Set last, a job in that
-# moment is ended by the signal.
+# moment is ended by the signal, unless bash loses the signal there: of the
+# terminations aimed at that moment, one in 600 to 2000 was lost.
 end_jobs_with_script() {
   trap 'trap "" HUP INT TERM PIPE; exit 129' HUP
   trap 'trap "" HUP INT TERM PIPE; exit 130' INT
