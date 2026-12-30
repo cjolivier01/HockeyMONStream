@@ -41,7 +41,16 @@ line may hold are held to both programs' `--help`, which have to give each the s
 
 From unit 26 the start-up also opens Program into its archives (the Program archive, the 4K copy, the mobile
 copy, the stitched archive), in a managed run too. Those launches need a device as well; what is made here is
-what stays refused beside them: another sink among the archives, the rink map on an archive.
+what stays refused beside them: another sink among the archives.
+
+From unit 31b the start-up also opens the rink map on an archive, a camera framed by the rink map, a detector
+that passes frames by and an archive at the AMD launcher's own bitrate key. Those launches need a device too.
+What is made here is what stays refused of each, in the launcher's words (a detector's interval the launcher's
+admission refuses, what the launcher's resolver refuses of the framing's settings, a framed launch of a game
+that has no rink map, what the launcher's resolver of its archives refuses of a line that names the key), and
+each opened line with a frame count named beside it, which is refused for the frame count: the last thing the
+start-up asks, so nothing before it refused the line. On a line with the render sink each of the four is
+refused by its name, as no launch has played one beside a preview.
 """
 import hashlib
 import os
@@ -925,9 +934,36 @@ def main():
     program_refused(["--options=pipeline.player-analytics.pose.enable=1"],
                     "what the AMD launcher's admission refuses: AMD Program does not yet support player analytics; "
                     "disable pipeline.player-analytics.pose.enable", "Program with player analytics", switched_off)
-    program_refused(["--options=pipeline.primary-gie.interval=2"],
-                    "what the one application does not play yet: AMD Program currently requires "
-                    "pipeline.primary-gie.interval=0", "Program with a detector that passes frames by", switched_off)
+    # A detector that passes frames by is played from unit 31b on, inside the launcher's admission's bound: an
+    # interval below nought, and one of the tracker's lost-frame budget (the baseline's 30), are the
+    # admission's to refuse.
+    admission = "what the AMD launcher's admission refuses: "
+    program_refused(["--options=pipeline.primary-gie.interval=-1"],
+                    admission + "pipeline.primary-gie.interval must not be negative",
+                    "Program with a detector's interval below nought", switched_off)
+    program_refused(["--options=pipeline.primary-gie.interval=30"],
+                    admission + "pipeline.primary-gie.interval=30 waits 31 frames for the next detection, which "
+                    "runtime.amd.tracker.keep_lost_frames=30 does not let a track that missed one live",
+                    "Program with a detector's interval of the tracker's budget", switched_off)
+    # A camera framed by the rink map is played from unit 31b on. What the launcher's resolver refuses of the
+    # play tracker's rink-framing settings is refused in its words, for a launch that does not frame too; and
+    # a framed launch of a game that has no rink map's file, in the words the launcher ends such a launch with.
+    framing = "--options=pipeline.ds-playtracker.private-properties.rink-camera-enable=1"
+    adjustments = ["--options=pipeline.ds-playtracker.private-properties.rink-camera-" + name + "=0"
+                   for name in ("anticipate", "frame-goals", "adaptive-zoom")]
+    program_refused([framing], launchers + "Rink-aware framing cannot start: Save a reviewed rink map before using "
+                    "rink-aware framing or the mini-map. Open Rink map and goals to review and save the map, or turn "
+                    "off rink-aware framing.", "Program framed by the rink map, of a game without a map", switched_off)
+    program_refused([framing, *adjustments],
+                    launchers + "Select a rink-framing adjustment or turn off rink-aware framing",
+                    "Program framed by the rink map with no adjustment", switched_off)
+    program_refused(["--options=pipeline.ds-playtracker.private-properties.rink-camera-anticipation=1"],
+                    launchers + "pipeline.ds-playtracker.private-properties.rink-camera-anticipation is not a "
+                    "rink-framing setting", "Program with a rink-framing setting that is none", switched_off)
+    program_refused(["--options=pipeline.ds-playtracker.rink-camera-enable=1"],
+                    launchers + "pipeline.ds-playtracker.rink-camera-enable is not read there; set "
+                    "pipeline.ds-playtracker.private-properties.rink-camera-enable",
+                    "Program with a rink-framing setting beside its group", switched_off)
     run = launch(*PROGRAM, "--settings-overlay=" + os.path.join(root, "no-overlay.yaml"), game=switched_off)
     expect(run.status == 78 and run.out == "" and run.made == [] and
            run.err.startswith("The AMD application does not yet support a Program launch whose settings do not "
@@ -1009,6 +1045,29 @@ def main():
     program_refused(["--options=pipeline.ds-playtracker.private-properties.telemetry-db-dir=../home/recordings"],
                     "a preview beside a recording the launch makes (a telemetry directory with the render sink)",
                     "a preview whose launch records into a directory it names", switched_off, line=preview)
+    # Beside a preview, each of the four settings a line without the render sink plays since unit 31b is
+    # refused by its name (SettingsBesideAPreview.h): the rink map on an archive, a camera framed by the rink
+    # map, a detector that passes frames by, and an archive at the launcher's own bitrate key. The game has
+    # its map's file, so that a framed line is one the readings before this one play.
+    mapped = dict(switched_off)
+    mapped["_hockeymon/rink-map.yaml"] = "a map\n"
+
+    def beside(what, key):
+        return f"a preview beside {what} ({key} with the render sink)"
+
+    program_refused(["--enable-sinks=RENDER,ENCODE_FILE", "--options=output.rink-map.enable=true"],
+                    beside("the rink map on an archive", "output.rink-map.enable"),
+                    "a preview beside the rink map on an archive", mapped, line=PROGRAM_OF)
+    program_refused([framing],
+                    beside("a camera framed by the rink map",
+                           "pipeline.ds-playtracker.private-properties.rink-camera-enable"),
+                    "a preview beside a camera framed by the rink map", mapped, line=preview)
+    program_refused(["--options=pipeline.primary-gie.interval=1"],
+                    beside("a detector that passes frames by", "pipeline.primary-gie.interval"),
+                    "a preview beside a detector that passes frames by", mapped, line=preview)
+    program_refused(["--enable-sinks=RENDER,ENCODE_FILE", "--options=runtime.amd.output.bitrate_kbps=20000"],
+                    beside("an archive at the launcher's bitrate key", "runtime.amd.output.bitrate_kbps"),
+                    "a preview beside an archive at the launcher's bitrate key", mapped, line=PROGRAM_OF)
     refused_at_the_start(PROGRAM, game=switched_off, HSTREAM_CALIBRATION_PENDING="1")
 
     # A rotation of the stitched output that is not the one the game's saved output is of, for both lines.
@@ -1080,36 +1139,29 @@ def main():
                                  "  scoreboard: {perspective_polygon: [[0, 0], [0, 0], [0, 0], [0, 0]]}\n" + recorded))
     # Unit 26: Program into its archives (the Program archive, the 4K copy, the mobile copy, the stitched
     # archive: any of them and no other sink) is Program's line too, read and refused by the same rules
-    # before the game is claimed, and it may be a managed run's. One thing more is refused by name: the
-    # rink map on an archive.
+    # before the game is claimed, and it may be a managed run's. The rink map on an archive is drawn from unit
+    # 31b on: its line goes on, and settings of the map that do not resolve stay the resolver's to refuse.
     for sinks in ("ENCODE_FILE", "ENCODE_PROGRAM_4K_FILE", "ENCODE_PROGRAM_MOBILE_FILE", ARCHIVES, STITCHED,
                   ARCHIVES + "," + STITCHED):
         line = ["--enable-sinks=" + sinks]
         program_refused(line, calibrating("no saved rink mask"), f"Program into {sinks} without a rink mask",
                         complete, line=PROGRAM_OF)
-        program_refused(line + ["--options=output.rink-map.enable=true"],
-                        "the rink map on an archive (output.rink-map)", f"Program into {sinks} with the rink map",
-                        switched_off, line=PROGRAM_OF)
-    program_refused(["--enable-sinks=" + ARCHIVES, "--options=output.rink-map.enable=true", "--start-time=60", "-t",
-                     "4", "--label=x"], "the rink map on an archive (output.rink-map)",
-                    "a managed run of Program into its archives with the rink map", switched_off, line=PROGRAM_OF,
-                    HSTREAM_JOB_MANIFEST=os.path.join(root, "no-manifest.yaml"))
     program_refused(["--enable-sinks=" + ARCHIVES, "--options=output.rink-map.size=huge"],
                     "a Program launch the AMD launcher refuses: Invalid output.rink-map size, position or "
                     "pool-frames (2..32)", "Program into its archives with a rink map that does not resolve",
                     switched_off, line=PROGRAM_OF)
-    # The launcher's own bitrate named by a layer: the launcher writes its Program archive and its 4K copy at
-    # it, the one application's archives take their sink's, so a line the launcher would write at it is
-    # refused by name before the game is claimed. The key in the game's own settings is such a layer too.
-    by_key = "an archive's bitrate by the AMD launcher's own key (runtime.amd.output.bitrate_kbps)"
-    for sinks in ("ENCODE_FILE", "ENCODE_PROGRAM_4K_FILE", ARCHIVES, ARCHIVES + "," + STITCHED):
-        program_refused(["--enable-sinks=" + sinks, "--options=runtime.amd.output.bitrate_kbps=20000"], by_key,
-                        f"Program into {sinks} at the launcher's own bitrate", switched_off, line=PROGRAM_OF)
-    program_refused(["--enable-sinks=ENCODE_PROGRAM_4K_FILE", "--options=runtime.amd.output.bitrate_kbps=20000",
-                     "--options=pipeline.sink2.bitrate=30000000"], by_key,
-                    "the 4K copy at the launcher's own bitrate beside another sink's", switched_off, line=PROGRAM_OF)
-    program_refused(["--enable-sinks=ENCODE_PROGRAM_4K_FILE"], by_key,
-                    "the 4K copy of a game whose settings name the launcher's own bitrate",
+    # The launcher's own bitrate named by a layer (unit 31b): the line is opened, and the launcher's own
+    # resolver of its archives is asked what it writes the Program archive and the 4K copy at. What that
+    # resolver refuses of such a line is refused in its words before the game is claimed: an archive the
+    # launcher does not write, which is an H.264 one here. The key in the game's own settings is such a layer too.
+    not_hevc = launchers + "AMD archives require a nonnegative sink ID and hardware HEVC"
+    for sinks, sink in (("ENCODE_FILE", 2), ("ENCODE_PROGRAM_4K_FILE", 6), (ARCHIVES + "," + STITCHED, 2)):
+        program_refused(["--enable-sinks=" + sinks, "--options=runtime.amd.output.bitrate_kbps=20000",
+                         f"--options=pipeline.sink{sink}.codec=1"], not_hevc,
+                        f"Program into {sinks} at the launcher's own bitrate, with an H.264 archive", switched_off,
+                        line=PROGRAM_OF)
+    program_refused(["--enable-sinks=ENCODE_PROGRAM_4K_FILE", "--options=pipeline.sink6.codec=1"], not_hevc,
+                    "an H.264 4K copy of a game whose settings name the launcher's own bitrate",
                     program_game(PROGRAM_SETTINGS +
                                  "  scoreboard: {perspective_polygon: [[0, 0], [0, 0], [0, 0], [0, 0]]}\n"
                                  "runtime: {amd: {output: {bitrate_kbps: 20000}}}\n"), line=PROGRAM_OF)
@@ -1269,11 +1321,26 @@ def main():
                         program_game(PROGRAM_SETTINGS +
                                      "  scoreboard: {perspective_polygon: [[0, 0], [0, 0], [0, 0], [0, 0]]}\n"
                                      "  stitched_output_pending_authorization_id: one\n"), line=PROGRAM_OF)
-    # The archives' own refusals come first: a line that names the rink map and a frame count is refused for
-    # the map.
-    program_refused(["--enable-sinks=" + ARCHIVES, "--options=output.rink-map.enable=true", counted],
-                    "the rink map on an archive (output.rink-map)",
-                    "Program into its archives with the rink map and a frame count", switched_off, line=PROGRAM_OF)
+    # What unit 31b opens, each with a frame count named beside it: the line is refused for the frame count,
+    # which the start-up asks last, so the rink map on an archive, the launcher's own bitrate, a detector that
+    # passes frames by and a camera framed by the rink map of a game that has its map's file refuse no line.
+    mapped = dict(switched_off)
+    mapped["_hockeymon/rink-map.yaml"] = "a map\n"
+    for words, name, game in (
+            (["--enable-sinks=" + ARCHIVES, "--options=output.rink-map.enable=true"], "the rink map", switched_off),
+            (["--enable-sinks=" + ARCHIVES + "," + STITCHED, "--options=output.rink-map.enable=true",
+              "--start-time=60", "-t", "4", "--label=x"], "the rink map on its four archives", switched_off),
+            (["--enable-sinks=" + ARCHIVES, "--options=runtime.amd.output.bitrate_kbps=20000"],
+             "the launcher's own bitrate", switched_off),
+            (["--enable-sinks=" + ARCHIVES, "--options=pipeline.primary-gie.interval=2"],
+             "a detector that passes frames by", switched_off),
+            (["--enable-sinks=FAKE", "--options=pipeline.primary-gie.interval=1"],
+             "a detector that passes a frame by, into the sink that discards", switched_off),
+            (["--enable-sinks=" + ARCHIVES, framing], "a camera framed by the rink map", mapped),
+            (["--enable-sinks=FAKE", framing], "a camera framed by the rink map, into the sink that discards",
+             mapped)):
+        program_refused([*words, counted], naming("stitching.calibration_frame_count"),
+                        f"Program with {name} and a frame count", game, line=PROGRAM_OF)
     # A scoreboard in use on a line into archives (unit 26): saved corners at which the board is drawn are
     # played there, where the line into the sink that discards is refused for them (above). A line that goes
     # on needs a device, so here it also names a frame count, and the refusal names the frame count: the

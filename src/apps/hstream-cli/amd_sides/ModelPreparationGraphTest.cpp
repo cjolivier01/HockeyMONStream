@@ -13,6 +13,8 @@
 //   to: the section's component where it names one, the inference file's own where it names none;
 // - frames pass the three bins the seams made, the tracker's count is the run's record's
 //   `track-observations`, and nothing is checked of the detector's device;
+// - a section that names an interval is prepared as any other's, and its frames pass: the detector reads
+//   one and passes that many by (unit 31b);
 // - a pipeline that is built again is given the kept detector, the same element, and nothing is made or
 //   said for it (unit 25b); one that is built with nothing kept makes its detector in the builder, which
 //   says so;
@@ -702,22 +704,26 @@ int main(int argc, char** argv) {
   const std::string builds = "The AMD application prepares the detector of " + inference.string() +
       " as its bin is built: none was kept for it\n";
 
-  // A section that names an interval: a detector that passes frames by is refused before anything is
-  // compiled, and nothing is kept or written for it.
+  // A section that names an interval (unit 31b): its detector is prepared as any other's, passes that many
+  // frames by after each one it reads, and the tracker carries its tracks over them.
   {
     Stage stage("seams", "interval: 1, gie-unique-id: 7, ");
-    const absl::Status refused = stage.Prepare(directory);
+    const absl::Status prepared = stage.Prepare(directory);
+    Expect(prepared.ok(), "a launch whose detector passes frames by is prepared: " + prepared.ToString());
+    const YAML::Node section = stage.pipeline["primary-gie"];
     Expect(
-        absl::IsUnimplemented(refused) &&
-            refused.message() ==
-                "The AMD application does not yet support a detector that passes frames by "
-                "(pipeline.primary-gie.interval is 1) (hm::application::PrepareModels)",
-        "a launch whose detector passes frames by is refused by its key: " + refused.ToString());
+        section["config-file"].Scalar() == inference.string() && section["interval"].as<int>() == 1,
+        "its section keeps the interval and names the inference file by its own name");
+    stage.Parse(*game);
     Expect(
-        amd::TakeDetector(stage.section_request(directory)) == nullptr &&
-            stage.pipeline["primary-gie"]["config-file"].Scalar() == "detector.yaml" &&
-            stage.pipeline["primary-gie"]["workspace-size"].IsDefined(),
-        "nothing is kept for it and its section is as it was");
+        stage.request().interval == 1 && stage.request() == stage.section_request(directory),
+        "the application's parse asks for the detector that was prepared, with its interval");
+    // The detector is the kept one, which outlives its pipeline (unit 25b); the release behind it lets it go.
+    BuildAndPlay("an interval of one", stage, *game, panorama, 6, 7, "", true);
+    hm::application::ReleasePreparedModels();
+    Expect(
+        amd::TakeDetector(stage.request()) == nullptr,
+        "an interval of one: the release behind the pipeline empties the slot");
   }
   // Model preparation's way: the section names an interval of nought and a component of its own.
   {
