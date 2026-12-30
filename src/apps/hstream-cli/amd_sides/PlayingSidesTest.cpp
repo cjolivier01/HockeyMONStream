@@ -2308,6 +2308,33 @@ void TheStitchedMonitorOfAStage(const fs::path& games, const Chapters& chapters)
         "Program's stage answers the desktop's request for a rink map: " + err + out);
     unsetenv("HSTREAM_UI_PREVIEW_RINK_MAP");
   }
+  // The request is the application's and the choice is the desktop's variable's: Program's stage prepares a
+  // map where it has both, and with one of the two it prepares none and says nothing of one.
+  for (const bool variable : {true, false}) {
+    if (variable)
+      setenv("HSTREAM_UI_PREVIEW_RINK_MAP", "1", 1);
+    Application other;
+    const auto programs = other.MakePreview();
+    const auto stage =
+        Context(games, variable ? "monitor-rink-map-not-asked" : "monitor-rink-map-not-chosen", chapters);
+    OfProgramsStage(*stage);
+    other.stage_contexts[0] = {stage};
+    other.windows["program"] = 41943047;
+    other.rink_requested = !variable;
+    absl::Status refusal;
+    std::string out;
+    const std::string err = Written(STDERR_FILENO, [&] {
+      out = Written(STDOUT_FILENO, [&] { refusal = programs->Build({stage}, false, false); });
+    });
+    Expect(
+        absl::IsUnimplemented(refusal) && out.find("HSTREAM_RINK_MAP") == std::string::npos &&
+            err.find("HSTREAM_RINK_MAP") == std::string::npos && !other.rink_active,
+        std::string(
+            variable ? "the desktop's variable without the application's request"
+                     : "the application's request without the desktop's variable") +
+            " prepares no rink map on Program's stage and says nothing of one: " + refusal.ToString() + err + out);
+    unsetenv("HSTREAM_UI_PREVIEW_RINK_MAP");
+  }
   {
     // What the builder refuses by name on such a stage, and what its channel and its facts are.
     Application application;
@@ -4197,6 +4224,12 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
         stitched_into("RENDER", {"--options=pipeline.sink1.sync=0"}),
         "a render sink's clock by its own section (pipeline.sink1.sync)",
         "a stitched playback whose line names the render sink's clock");
+    // A line without the render sink shows no monitor and is not read for that section, as Program's is not.
+    unprepared();
+    opened(
+        stitched_into("FAKE", {"--options=pipeline.sink1.sync=0"}),
+        "a stitched playback into the sink that discards, with the render sink's clock named");
+    unprepared();
     // An archive beside the window, by the first archive the line names.
     for (const auto& [sinks, archive] : std::vector<std::pair<std::string, std::string>>{
              {"RENDER,ENCODE_FILE", "ENCODE_FILE"},

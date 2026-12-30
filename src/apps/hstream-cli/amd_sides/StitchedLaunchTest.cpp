@@ -32,11 +32,11 @@ std::string Said(const std::optional<std::string>& words) {
   return words ? *words : std::string("(nothing)");
 }
 
-// What the line is refused with under an environment of the test's own.
-std::optional<std::string> Refused(
+// What a process's words are refused with under an environment of the test's own: the first of them is the
+// program's own name, and no word stands behind the last.
+std::optional<std::string> RefusedOfAProcess(
     std::vector<std::string> words,
     const std::map<std::string, std::string>& environment = {}) {
-  words.insert(words.begin(), "hstream-cli-one");
   std::vector<char*> pointers;
   for (std::string& word : words)
     pointers.push_back(word.data());
@@ -46,6 +46,14 @@ std::optional<std::string> Refused(
         const auto found = environment.find(name);
         return found == environment.end() ? nullptr : found->second.c_str();
       });
+}
+
+// What the line is refused with under an environment of the test's own.
+std::optional<std::string> Refused(
+    std::vector<std::string> words,
+    const std::map<std::string, std::string>& environment = {}) {
+  words.insert(words.begin(), "hstream-cli-one");
+  return RefusedOfAProcess(std::move(words), environment);
 }
 
 // The line of a stitched playback with these sinks, and more.
@@ -120,6 +128,20 @@ void TestTheLine() {
   Expect(
       !Refused({"-g", "game", "--enable-sinks=RENDER,ENCODE_FILE", "--stitching-calibration-only=1"}),
       "the stage's flag with a value is no flag");
+  // The program's own name is no word of the line, whatever the program is called.
+  Expect(
+      !RefusedOfAProcess({"--stitching-calibration-only", "-g", "game", "--enable-sinks=RENDER,ENCODE_FILE"}),
+      "a program called as the stage's flag is written plays Program's line");
+  Expect(
+      !RefusedOfAProcess({"--benchmark-stitching-only", "-g", "game", "--enable-sinks=RENDER"}),
+      "and one called as the benchmark's flag is written runs no benchmark");
+  // An option that is the line's last word has no value, and nothing behind the line's end is read for one.
+  Expect(
+      !Refused(Stitched("RENDER", {"--ui-preview-windows"})),
+      "the desktop's windows named as the line's last word are no window for Program");
+  Expect(
+      !Refused({"-g", "game", "--stitching-calibration-only", "--enable-sinks"}),
+      "the sinks named as the line's last word are no render sink");
 
   // The stitching benchmark with the render sink.
   for (const auto& line : std::vector<std::vector<std::string>>{
