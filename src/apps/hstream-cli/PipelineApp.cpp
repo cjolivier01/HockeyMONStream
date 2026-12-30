@@ -27,6 +27,7 @@
 #include "hstream/src/apps/apps-common/NativePreviewResolution.h"
 #include "hstream/src/apps/hstream-cli/benchmark/DecodeBenchmark.h"
 #include "hstream/src/libs/common/BaselineConfig.h"
+#include "hstream/src/libs/common/CompressedQueues.h"
 #include "hstream/src/libs/common/GameOperationOwner.h"
 #include "hstream/src/libs/common/OutputLabel.h"
 #include "hstream/src/libs/common/PacedPlayback.h"
@@ -1315,6 +1316,8 @@ absl::Status PipelineApplication::configureInstances(
       // clean-only eligible context reapplies them here so CLI source/sink
       // values still win over loaded subconfigs.
       HM_RETURN_IF_ERROR(apply_pipeline_options());
+      if (benchmark_stitching_only_)
+        HM_RETURN_IF_ERROR(app_ctx->configurator().prepare_stitching_benchmark());
       if (!playback_defaults_resolved_ && !stage_playback_start_resolved) {
         const auto playback = app_ctx->configurator().config()["playback"];
         try {
@@ -1330,7 +1333,8 @@ absl::Status PipelineApplication::configureInstances(
           if (current_stage_ >= 0) {
             const bool paced_default = playback["realtime"].as<bool>();
             ui_preview_realtime_ = ui_preview_realtime_ ||
-                (!encode_job_ && !headless_render_video_ && !benchmark_detection_ && paced_default);
+                (!encode_job_ && !headless_render_video_ && !benchmark_detection_ && !benchmark_stitching_only_ &&
+                 paced_default);
             if (clip_end_time_ns_ > 0) {
               // The limit has to cover the clip's length, which is taken from the two times read to the
               // nearest nanosecond.
@@ -1359,8 +1363,12 @@ absl::Status PipelineApplication::configureInstances(
         hm::pipeline_internal::configure_detection_benchmark_pipeline(app_ctx->configurator().config()["pipeline"]);
         g_print("HSTREAM_PIPELINE_MODE mode=detection-benchmark downstream-video-stages=disabled\n");
       } else if (stitching_calibration_only_ && current_stage_ >= 0) {
-        hm::pipeline_internal::configure_stitching_calibration_pipeline(
-            app_ctx->configurator().config()["pipeline"], stitching_calibration_with_ice_mask_);
+        const auto pipeline = app_ctx->configurator().config()["pipeline"];
+        if (benchmark_stitching_only_)
+          hm::pipeline_internal::configure_stitching_benchmark_pipeline(pipeline);
+        else
+          hm::pipeline_internal::configure_stitching_calibration_pipeline(
+              pipeline, stitching_calibration_with_ice_mask_);
         g_print(
             "HSTREAM_PIPELINE_MODE mode=stitching-calibration-only "
             "downstream-video-stages=disabled\n");
@@ -1468,6 +1476,11 @@ absl::Status PipelineApplication::configureInstances(
         hm::pipeline_internal::suppress_player_analytics(app_ctx->configurator().config()["pipeline"]);
       if (stitching_player_scan_output_)
         hm::pipeline_internal::configure_stitching_player_scan_pipeline(app_ctx->configurator().config()["pipeline"]);
+      if (benchmark_stitching_only_) {
+        if (app_ctx->configurator().uses_calibration_position())
+          return absl::FailedPreconditionError("Complete stitching calibration before the stitching benchmark");
+        hm::pipeline_internal::configure_stitching_benchmark_pipeline(app_ctx->configurator().config()["pipeline"]);
+      }
       if (benchmark_detection_) {
         // The detector runs on the stitched panorama; a launch without the stitcher has no such frame.
         if (!hm::pipeline_internal::stage_enabled(app_ctx->configurator().config()["pipeline"]["hmstitcher"]))
@@ -1687,6 +1700,12 @@ absl::Status PipelineApplication::configureInstances(
         app_ctx->return_value = -1;
         return absl::InternalError("Failed to parse config file");
       }
+      hm::gst::CompressedQueues queues;
+      HM_ASSIGN_OR_RETURN(queues, hm::gst::ReadCompressedQueues(config));
+      for (guint i = 0; i < app_ctx->config.num_source_sub_bins; ++i)
+        app_ctx->config.multi_source_config[i].read_ahead = queues.input;
+      for (guint i = 0; i < app_ctx->config.num_sink_sub_bins; ++i)
+        app_ctx->config.sink_bin_sub_bin_config[i].encoder_config.archive_queue = queues.output;
     } else if (g_str_has_suffix(app_ctx->app_config_file().c_str(), ".txt")) {
       if (!parse_config_file(&app_ctx->config, app_ctx->app_config_file().c_str())) {
         NVGSTDS_ERR_MSG_V("Failed to parse config file '%s'", app_ctx->app_config_file().c_str());
@@ -1959,6 +1978,15 @@ absl::Status PipelineApplication::createPipelines(
     hm::diagnostics::Breadcrumb("pipeline", "create instance=" + std::to_string(i));
     set_render_playback_realtime(
         ui_preview_realtime_, app_contexts[i]->configurator().stitching_calibration_required());
+    if (benchmark_stitching_only_) {
+      auto& config = app_contexts[i]->config;
+      const auto& clock = config.multi_source_config[0];
+      if (!config.hmsticher_config.enable || config.num_source_sub_bins != 2 || clock.camera_fps_n <= 0 ||
+          clock.camera_fps_d <= 0)
+        return absl::FailedPreconditionError("The stitching benchmark needs two cameras and a saved calibration");
+      config.hmsticher_config.repeat_fps_n = clock.camera_fps_n;
+      config.hmsticher_config.repeat_fps_d = clock.camera_fps_d;
+    }
     if (!create_pipeline(
             app_contexts[i].get(),
             nullptr,
@@ -2039,7 +2067,15 @@ absl::Status PipelineApplication::createPipelines(
     HM_RETURN_IF_ERROR(
         app_contexts[i]->configurator().prepare_initial_pipeline_position(
             app_contexts[i]->pipeline, app_contexts[i]->config, initial_position_ns));
-    bound_playback_frames(app_contexts[i].get());
+    if (benchmark_stitching_only_) {
+      // Park the readers at the existing interruptible pair barrier. EOS from
+      // their normal retirement ends the repeater's independent source task.
+      auto& sources = app_contexts[i]->pipeline.multi_src_bin;
+      if (!hm::sources::ExactPair(&sources) || !set_uri_playlist_frame_limit(&sources, 1))
+        return absl::FailedPreconditionError("Cannot limit the benchmark to one synchronized camera pair");
+    } else {
+      bound_playback_frames(app_contexts[i].get());
+    }
     if (hm::sources::InitialOffsetsConfigured(&app_contexts[i]->pipeline.multi_src_bin) &&
         !arm_uri_playlist_initial_seeks(&app_contexts[i]->pipeline.multi_src_bin)) {
       return absl::InternalError("Failed to arm initial URI-playlist chapter seeks before preroll");
@@ -2948,6 +2984,13 @@ absl::Status PipelineApplication::run(int argc, char* argv[]) {
        &stitching_calibration_only_,
        "Build a stitching-only graph without Program detection, tracking, field-mask, crop, or overlay stages",
        nullptr},
+      {"benchmark-stitching-only",
+       0,
+       0,
+       G_OPTION_ARG_NONE,
+       &benchmark_stitching_only_,
+       "Measure stitching by repeating the first converted camera pair into the saved stitcher",
+       nullptr},
       {"benchmark-detection",
        0,
        0,
@@ -3333,17 +3376,18 @@ absl::Status PipelineApplication::run(int argc, char* argv[]) {
   }
   time_limit_ns_ = hm::application::TimeLimitNanoseconds();
 
-  if (benchmark_detection_) {
-    if (stitching_calibration_only_ || stitching_calibration_with_ice_mask_ || stitching_materialize_selected_frames_ ||
+  if (benchmark_detection_ || benchmark_stitching_only_) {
+    if ((benchmark_detection_ && benchmark_stitching_only_) || stitching_calibration_only_ ||
+        stitching_calibration_with_ice_mask_ || stitching_materialize_selected_frames_ ||
         stitching_player_scan_output_ || int8_sample_output_ || force_reconfigure_ || clean_stitching_artifacts_ ||
         clean_stitching_from_control_points_ || clean_stitching_expected_invalidation_id_ || stitch_frame_time ||
         !ui_preview_window_ids_.empty() || !web_preview_run_id_.empty() || !source_render_window_ids_.empty() ||
         render_window_id_ || headless_render_video_ || encode_job_ || show_ || show_scaled_scale_ > 0 ||
         show_stitching_scale_ > 0 || show_playtracker_scale_ > 0 || ui_preview_realtime_ || time_limit_ns_ == 0)
       return absl::InvalidArgumentError(
-          "The detection benchmark needs a time limit and cannot run calibration, cleanup, scans, previews, pacing "
-          "or publication");
-    // Everything Program adds after the detector is off, as in a stitching-only run.
+          std::string(benchmark_detection_ ? "The detection benchmark" : "The stitching benchmark") +
+          " needs a time limit and cannot run calibration, cleanup, scans, previews, pacing or publication");
+    // Start from the same graph with the Program stages disabled.
     stitching_calibration_only_ = TRUE;
   }
   if (stitching_materialize_selected_frames_) {
@@ -3594,6 +3638,9 @@ absl::Status PipelineApplication::run(int argc, char* argv[]) {
       if (benchmark_detection_) {
         hm::pipeline_internal::configure_detection_benchmark_pipeline(
             hm::pipeline_internal::pipeline_asset_root(config));
+      } else if (benchmark_stitching_only_) {
+        hm::pipeline_internal::configure_stitching_benchmark_pipeline(
+            hm::pipeline_internal::pipeline_asset_root(config));
       } else if (stitching_calibration_only_) {
         // Prune Program child configs before discovery. The rink model declared
         // directly by the hockey config remains required for camera orientation;
@@ -3644,6 +3691,11 @@ absl::Status PipelineApplication::run(int argc, char* argv[]) {
 
   if (int8_sample_output_ && (stage_app_contexts_.size() != 1 || stage_app_contexts_.begin()->first < 0))
     return absl::InvalidArgumentError("INT8 sampling requires one ordinary stage");
+  if (benchmark_stitching_only_ &&
+      (enabled_sink_types_.size() != 1 || enabled_sink_types_.front() != std::set<NvDsSinkType>{NV_DS_SINK_FAKE} ||
+       stage_app_contexts_.size() != 1 || stage_app_contexts_.begin()->first < 0 ||
+       stage_app_contexts_.begin()->second.size() != 1))
+    return absl::InvalidArgumentError("The stitching benchmark requires a single pipeline with --enable-sinks=FAKE");
   if (benchmark_detection_ &&
       (stage_app_contexts_.size() != 1 || stage_app_contexts_.begin()->first < 0 ||
        stage_app_contexts_.begin()->second.size() != 1))
@@ -3939,6 +3991,9 @@ void PipelineApplication::bound_playback_frames(HmApp* app) {
 // on while a picture is still queued in their workers, and the batch demux refuses a picture that arrives after
 // it. With nothing left between the cameras and the outputs there is no picture for the event to pass.
 bool PipelineApplication::bounded_playback_delivered() {
+  // The single input pair starts this run. Only the output clock or a stop ends it.
+  if (benchmark_stitching_only_)
+    return false;
   const auto stage = stage_app_contexts_.find(current_stage_);
   if (stage == stage_app_contexts_.end())
     return false;

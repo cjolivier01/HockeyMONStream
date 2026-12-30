@@ -135,6 +135,39 @@ void Run(const fs::path& root) {
   Check(
       Find(inventory, "_hockeymon/hstream-stitch-scratch/nested/frame.png")["role"].as<std::string>() == "temporary",
       "scratch children inherit directory role");
+  // The shift documents lean on three of these roles as they stand: a document under `shifts/` is saved
+  // state, the directory's lock is recovery state, and what stands under its `work` directory is temporary.
+  fs::create_directories(StatePath(game, "shifts/work"));
+  std::ofstream(StatePath(game, "shifts/shifts-3.json")) << "a list";
+  std::ofstream(StatePath(game, "shifts/.lock"));
+  std::ofstream(StatePath(game, "shifts/work/shifts-3.json.tmp")) << "half a list";
+  Check(RefreshManifest(game, "shifts").ok(), "inventory the shift directory");
+  inventory = Inventory(game);
+  const auto role = [&](const std::string& path) { return Find(inventory, path)["role"].as<std::string>(); };
+  Check(role("_hockeymon/shifts") == "saved-state", "the shift directory is saved state");
+  Check(role("_hockeymon/shifts/shifts-3.json") == "saved-state", "a shift document is saved state");
+  Check(role("_hockeymon/shifts/.lock") == "recovery", "the shift lock is recovery state");
+  Check(role("_hockeymon/shifts/work") == "temporary", "the shift work directory is temporary");
+  Check(role("_hockeymon/shifts/work/shifts-3.json.tmp") == "temporary", "what stands under work is temporary");
+  Check(
+      Find(inventory, "_hockeymon/shifts/shifts-3.json")["producer"].as<std::string>() == "shifts",
+      "a new row has the producer that refreshed the inventory");
+  // Whoever is about to make a name in private state can ask what a refresh will list it as: InventoryRole
+  // answers for a path what the scan wrote for it, in every row here that nobody registered.
+  size_t foretold = 0;
+  for (const auto& entry : inventory["files"]) {
+    const auto listed = entry["role"].as<std::string>();
+    if (listed == "input-reference" || listed == "published")
+      continue;
+    Check(InventoryRole(entry["path"].as<std::string>()) == listed, "a refresh lists a path as InventoryRole says");
+    ++foretold;
+  }
+  Check(foretold >= 12, "the roles of the game's own rows were compared");
+  Check(
+      InventoryRole("_hockeymon/shifts/imported-a.json") == "saved-state" &&
+          InventoryRole("_hockeymon/shifts/imported-journal.json") == "recovery" &&
+          InventoryRole("_hockeymon/shifts/work/imported-a.json.tmp") == "temporary",
+      "a name that is not there yet is answered for as one that is");
   std::ofstream(game / "published.mp4") << "output";
   Check(RegisterPublished(game, game / "published.mp4", "publication", "run-1").ok(), "register output");
   Check(RefreshManifest(game, "stitching").ok(), "preserve publication registration");

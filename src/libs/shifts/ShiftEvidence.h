@@ -155,6 +155,11 @@ inline constexpr char kSettingsSha256[] = "settings.sha256"; // the hash of the 
 inline constexpr char kScannerVersion[] = "scanner.version";
 inline constexpr char kOverlayPrefix[] = "overlay."; // then a name: a rectangle the run drew into, and its launch keys
 inline constexpr char kPlayModel[] = "play.model"; // the play model's id
+inline constexpr char kGateModel[] = "gate.model"; // the gate model's id
+inline constexpr char kGateShare[] = "gate.share"; // the share of the looks that is read
+inline constexpr char kColourColumns[] = "colour.columns"; // the names of a look's 69 colour numbers, in order
+inline constexpr char kDetectorLabels[] = "detector.labels"; // the label file's name the run's launch states
+inline constexpr char kDetectorClasses[] = "detector.classes"; // and its count of classes
 
 // What a scan found and what a person allowed. A scan writes these with EvidenceWriter::SetMeta.
 inline constexpr char kInstantsBeforeCamera[] = "instants.before_camera"; // instants before the first camera row
@@ -164,6 +169,8 @@ inline constexpr char kLooksPerSecond[] = "looks_per_second"; // what the archiv
 inline constexpr char kDetectorBf16[] = "detector.bf16"; // "1": the run's detector was a BF16 engine
 inline constexpr char kPlayRateUnfitted[] = "play.rate_unfitted"; // "1": a frame rate the play model was not fitted on
 inline constexpr char kAllowedDrawnPicture[] = "allowed.drawn_picture"; // "1": scanned on a person's word
+inline constexpr char kGateThreshold[] = "gate.threshold"; // the score from which a look was read
+inline constexpr char kLooksRead[] = "looks.read"; // how many looks the gate kept
 } // namespace evidence_key
 
 // A meta row's text, and the same as a whole number. NotFound names a key the rows lack; InvalidArgument

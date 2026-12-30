@@ -23,9 +23,17 @@
 // process's pause is more than a reason: the source is held between two pairs and the sinks' outputs are
 // paused, through the run's pause (RunPause.h), which a stop ends before the source is finished.
 //
-// The replacement of the sources at a seek, a single playlist's start, sources that are added while the
-// graph runs and the two test hooks are refused by name where they are asked for.
-// docs/gpu-backend-one-application-plan.md, units 22 to 24 and 27.
+// A seek replaces the element (SeekSteps.h): the nine steps of the application's seek are asked of that
+// file's steps, with what only this side can do for them: make a source for a run that goes on, let go of
+// what is kept of one, end its waits, and wait for the new one's reader. The new source is held before it
+// starts, so that no pair of the new place leaves it before the application has published the replacement;
+// the worker's last step waits until it stands in that hold, its reader made and at its place; and it is
+// let go when the application asks for the sources' start positions, which it does on its main context
+// after the publication. The run's outputs meet the seek in RunSeek.h.
+//
+// A single playlist's start, sources that are added while the graph runs and the two test hooks are refused
+// by name where they are asked for.
+// docs/gpu-backend-one-application-plan.md, units 22 to 24, 27 and 29.
 #include "src/apps/apps-common/ApplicationSources.h"
 
 #include <algorithm>
@@ -42,6 +50,7 @@
 #include "absl/status/statusor.h"
 #include "hstream/src/apps/apps-common/deepstream_sources.h"
 #include "hstream/src/libs/gpu/AmdRuntime.h"
+#include "hstream/src/libs/gpu/Runtime.h"
 #include "hstream/src/libs/gpu/vaapi/VaHipFrame.h"
 #include "hstream/src/libs/media/CutFrameOffset.h"
 #include "hstream/src/libs/media/Mp4VideoTrack.h"
@@ -54,12 +63,15 @@
 #include "src/apps/hstream-cli/amd_sides/ResolvedDocument.h"
 #include "src/apps/hstream-cli/amd_sides/RunPause.h"
 #include "src/apps/hstream-cli/amd_sides/RunRecord.h"
+#include "src/apps/hstream-cli/amd_sides/RunSeek.h"
+#include "src/apps/hstream-cli/amd_sides/SeekSteps.h"
 #include "src/apps/hstream-cli/amd_sides/StartUpRecord.h"
 #include "src/apps/hstream-cli/amd_sides/WaitReasons.h"
 #include "src/apps/hstream-cli/deepstream_app.h"
 
 namespace {
 using hm::application::amd::RunPause;
+using hm::application::amd::RunSeek;
 using hm::application::amd::SayResourceErrorFromAnotherThread;
 using hm::application::amd::SayUnsupported;
 using hm::application::amd::Unsupported;
@@ -83,6 +95,12 @@ struct Kept {
   hm::application::amd::WaitReasons reasons;
   // The source's place in the process's pause (RunPause.h), or 0 before it has one.
   uint64_t party = 0;
+  // Who holds the source between two pairs: the process's pause, and a seek, whose new source is held
+  // until the application has published it. The element has one hold: it stands while either asks.
+  bool held_for_pause = false, held_for_publication = false;
+  // How long one operation of the source may take (`runtime.amd.operation_timeout_ms`): the reader's own
+  // bound, and so the bound of a seek's wait for the new source's reader.
+  GstClockTime operation = 0;
 };
 
 // Asked from the thread that builds or destroys the graph, from the thread that dispatches the bus, and,
@@ -124,6 +142,72 @@ GstElement* ProcessPaused(const NvDsSrcParentBin* bin, bool paused) {
   return GST_ELEMENT(gst_object_ref(found->second.element));
 }
 
+// Who asks for the bin's source to be held between two pairs.
+enum class HoldFor { kPause, kPublication };
+
+// The two askers' words reach the element in the order they were said: this lock is held from the
+// reckoning of what they come to until the element has been told. A hold's wait for the source's thread
+// is inside it. The askers do not speak at once in a run: the application refuses a pause while a seek is
+// pending, and this side a seek while the process is paused.
+std::mutex hold_mutex;
+
+// One asker holds the bin's source or lets it go, and the element is told what the two askers come to: it
+// is held while either asks. A hold waits up to `wait` for the source's thread to stand
+// (VaStereoSourceElement::Hold); the answer is whether it stands, and true where the bin has no source.
+bool HoldSource(const NvDsSrcParentBin* bin, HoldFor asker, bool held, GstClockTime wait) {
+  std::lock_guard order(hold_mutex);
+  GstElement* element = nullptr;
+  bool either = false;
+  {
+    std::lock_guard lock(kept_mutex);
+    const auto found = kept.find(bin);
+    if (found == kept.end() || !found->second.element)
+      return true;
+    Kept& record = found->second;
+    (asker == HoldFor::kPause ? record.held_for_pause : record.held_for_publication) = held;
+    either = record.held_for_pause || record.held_for_publication;
+    element = GST_ELEMENT(gst_object_ref(record.element));
+  }
+  const bool stands = VaStereoSourceElement::Hold(element, either, wait);
+  gst_object_unref(element);
+  return stands;
+}
+
+// Whether the bin's source is held for the publication of a seek's replacement.
+bool HeldForPublication(const NvDsSrcParentBin* bin) {
+  std::lock_guard lock(kept_mutex);
+  const auto found = kept.find(bin);
+  return found != kept.end() && found->second.held_for_publication;
+}
+
+// A seek's new source, held for the publication and just started, stands in its hold: its thread has made
+// its reader and put it at its place. Waited for as long as one operation of the reader may take, on the
+// seek's worker, so that the reader's making is part of the replacement and the application publishes a
+// source that has only to be let go: its allowance for the first picture then holds that picture's way
+// alone. A source that nothing holds for a publication is not waited for.
+//
+// A thread that has ended ends the wait too, and at once. One that failed says so itself, as its element's
+// error, which is on the pipeline's bus when this returns: the application ends the run on it where it
+// next looks at its bus, which is at the publication. One whose waits the application ended (it ends them
+// on the thread that posts any error, and at a stop) reports nothing: the application knows what it
+// stopped for. Neither is this step's failure. The step fails where the bound passes and the source still
+// does not stand.
+absl::Status AwaitStanding(const NvDsSrcParentBin* bin) {
+  GstClockTime bound = 0;
+  {
+    std::lock_guard lock(kept_mutex);
+    const auto found = kept.find(bin);
+    if (found == kept.end() || !found->second.element || !found->second.held_for_publication)
+      return absl::OkStatus();
+    bound = found->second.operation;
+  }
+  // The publication's own asker asks again, with time to wait: the hold is as it was.
+  if (HoldSource(bin, HoldFor::kPublication, true, bound))
+    return absl::OkStatus();
+  return absl::DeadlineExceededError(
+      "its reader was not made and at its place within " + std::to_string(bound / GST_MSECOND) + " ms");
+}
+
 // The source's part in a pause of the process (RunPause.h): its waits stand, and its cameras read no
 // further pair until the resume. The pairs it took before stay in the graph. A source that cannot be
 // held within an operation's time has failed the run: an error of its element, and the pause is undone
@@ -135,9 +219,9 @@ RunPause::Party PauseParty(const NvDsSrcParentBin* bin, GstClockTime timeout) {
     GstElement* element = ProcessPaused(bin, true);
     if (!element)
       return false;
-    const bool stands = VaStereoSourceElement::Hold(element, true, timeout);
+    const bool stands = HoldSource(bin, HoldFor::kPause, true, timeout);
     if (!stands) {
-      VaStereoSourceElement::Hold(element, false, 0);
+      HoldSource(bin, HoldFor::kPause, false, 0);
       if (GstElement* again = ProcessPaused(bin, false))
         gst_object_unref(again);
       // Said from another thread: this runs under the pause's lock (ElementError.h).
@@ -151,7 +235,7 @@ RunPause::Party PauseParty(const NvDsSrcParentBin* bin, GstClockTime timeout) {
   };
   party.resume = [bin]() -> absl::Status {
     if (GstElement* element = ProcessPaused(bin, false)) {
-      VaStereoSourceElement::Hold(element, false, 0);
+      HoldSource(bin, HoldFor::kPause, false, 0);
       gst_object_unref(element);
     }
     return absl::OkStatus();
@@ -213,8 +297,10 @@ absl::StatusOr<bool> TenBitStitch(const HmStitcherConfig& stitcher) {
   return ten_bit;
 }
 
-// The sources of a pipeline, made: the bin filled and the side's record kept.
-absl::Status MakeSources(guint count, NvDsSourceConfig* configs, NvDsSrcParentBin* bin) {
+// The sources of a pipeline, made: the bin filled and the side's record kept. `sought` says that the run
+// goes on: a seek puts these where the sources before them stood, and the run's record keeps what came out
+// (RunRecord.h, Sought).
+absl::Status MakeSources(guint count, NvDsSourceConfig* configs, NvDsSrcParentBin* bin, bool sought = false) {
   static constexpr char kFunction[] = "create_multi_source_bin";
   if (!configs || !bin)
     return absl::InvalidArgumentError("The sources were asked for without their configuration or their bin");
@@ -323,9 +409,18 @@ absl::Status MakeSources(guint count, NvDsSourceConfig* configs, NvDsSrcParentBi
   if (!ten_bit.ok())
     return ten_bit.status();
   settings.gpu_id = static_cast<unsigned>(amd->gpu_id);
+  if (context->config.hmsticher_config.repeat_fps_n) {
+    char pci[32]{};
+    hipDeviceProp_t properties{};
+    if (hipDeviceGetPCIBusId(pci, sizeof(pci), settings.gpu_id) != hipSuccess ||
+        hipGetDeviceProperties(&properties, settings.gpu_id) != hipSuccess)
+      return absl::InternalError("Cannot identify the benchmark GPU");
+    g_print("HSTREAM_BENCHMARK_DEVICE name=%s node=/dev/dri/by-path/pci-%s-render\n", properties.name, pci);
+  }
   settings.decoded_format = *ten_bit ? GST_VIDEO_FORMAT_P010_10LE : GST_VIDEO_FORMAT_NV12;
   settings.queued_pairs = amd->reader_queue_frames;
   settings.reader_pool_frames = amd->graph_reader_pool_frames;
+  settings.read_ahead = amd->compressed_queues.input;
   settings.operation_timeout = amd->operation_timeout_ns;
   settings.cancellation_poll = amd->cancellation_poll_ns;
   // The cameras stay open until every pair has come out at the sinks (RunRecord.h), and that wait is
@@ -342,12 +437,17 @@ absl::Status MakeSources(guint count, NvDsSourceConfig* configs, NvDsSrcParentBi
   // application destroys the sinks (destroy_sink_bin comes before the release in its teardown). That
   // order is the application's: nothing in the record holds it.
   GstElement* made = GST_ELEMENT(gst_object_ref_sink(*element));
-  hm::application::amd::run::Begin([made]() -> std::optional<hm::application::amd::run::FirstPair> {
+  auto first_pair = [made]() -> std::optional<hm::application::amd::run::FirstPair> {
     const auto first = VaStereoSourceElement::FirstPair(made);
     if (!first)
       return std::nullopt;
     return hm::application::amd::run::FirstPair{first->time, first->cameras};
-  });
+  };
+  // At a seek the record's function was let go before the element it named went (ReleaseSources).
+  if (sought)
+    hm::application::amd::run::Sought(std::move(first_pair));
+  else
+    hm::application::amd::run::Begin(std::move(first_pair));
   // The cameras' recordings, for a sink that reads a camera's sound itself.
   hm::application::amd::run::Recorded(
       {{settings.cameras[0].chapters, settings.cameras[1].chapters},
@@ -360,10 +460,18 @@ absl::Status MakeSources(guint count, NvDsSourceConfig* configs, NvDsSrcParentBi
     Kept& record = kept[bin];
     replaced = record.element;
     left = record.party;
+    // A seek's source takes what the application said of the bin's waits (ReleaseSources); any other source
+    // begins with nothing said. Not the process's pause, which the source before it may have left written
+    // there: that is the run's, and reaches this source through its place in the run's pause, below, as it
+    // stands now. Kept, a pause that ended while the bin had no source would never end for this one.
+    hm::application::amd::WaitReasons reasons = sought ? record.reasons : hm::application::amd::WaitReasons();
+    reasons.PauseProcess(false, g_get_monotonic_time());
     record = {};
+    record.reasons = reasons;
     record.element = made;
     record.rate = rates;
     record.pair = pair;
+    record.operation = settings.operation_timeout;
   }
   // The source takes its place in the process's pause: one that is made while the process is paused is
   // held from its start. Never with the lock above held: a party is asked under the pause's own.
@@ -384,7 +492,7 @@ absl::Status MakeSources(guint count, NvDsSourceConfig* configs, NvDsSrcParentBi
   bin->lossless_nvstreammux = TRUE;
   // Every camera is converted on its own pad, to its own size and to the stitcher's packed format, whether
   // the two are of one size or of two. The graph reads that from each source's stitch input size, and
-  // then puts no converter of its own before the stitcher: on AMD that one cannot take the mux's batch.
+  // then puts no converter of its own before the stitcher: one there would pass the mux's batch through.
   for (guint camera = 0; camera < 2; ++camera) {
     if (!configs[camera].stitch_input_width || !configs[camera].stitch_input_height) {
       configs[camera].stitch_input_width = settings.cameras[camera].display_width;
@@ -392,6 +500,68 @@ absl::Status MakeSources(guint count, NvDsSourceConfig* configs, NvDsSrcParentBi
     }
   }
   return absl::OkStatus();
+}
+
+// What the side kept for a bin goes: its place in the process's pause, and the element's last reference
+// where the pipeline has let it go. At a seek (`replaced`) one thing stays for the source that takes the
+// place: what the application said of the bin's waits. It says its pipeline's pause and a stage's two
+// phases once each, when one begins and when it ends, of the bin and not of a source: one that holds while
+// the source is replaced holds for the new source too, with its depth and with the time the last
+// calibration phase ended, and its end is still to come. One that is said while the bin has no source is
+// kept the same way. The process's pause is the run's (RunPause.h) and no part of this: the source that
+// goes leaves it without being resumed, and what its place wrote here is dropped where the next source is
+// made (MakeSources).
+void ReleaseSources(NvDsSrcParentBin* bin, bool replaced) {
+  GstElement* element = nullptr;
+  uint64_t party = 0;
+  {
+    std::lock_guard lock(kept_mutex);
+    const auto found = kept.find(bin);
+    if (found == kept.end())
+      return;
+    element = found->second.element;
+    party = found->second.party;
+    if (replaced) {
+      const hm::application::amd::WaitReasons reasons = found->second.reasons;
+      found->second = {};
+      found->second.reasons = reasons;
+    } else {
+      kept.erase(found);
+    }
+  }
+  RunPause::OfTheRun().Leave(party);
+  if (element)
+    gst_object_unref(element);
+}
+
+// What a making said, as the application is told it: a refusal is its own sentence; anything else names the
+// function it stopped.
+gboolean Made(const absl::Status& made) {
+  if (made.ok())
+    return TRUE;
+  Say(absl::IsUnimplemented(made)
+          ? std::string(made.message())
+          : "The cameras' source could not be made: " + std::string(made.message()) + " (create_multi_source_bin)");
+  return FALSE;
+}
+
+// The nine steps of a seek over this side's sources (SeekSteps.h), with what only this side can do for
+// them. A seek's source is made for a run that goes on. Before a source goes, the run's record lets go of
+// the function that names it: the record holds no reference, and at a seek nothing else ends the function
+// before the element. The last step waits until the new source stands in the hold the arming put it in.
+hm::application::amd::SeekSteps& Steps() {
+  static auto* const steps = new hm::application::amd::SeekSteps(
+      {[](guint count, NvDsSourceConfig* configs, NvDsSrcParentBin* bin) -> gboolean {
+         return Made(MakeSources(count, configs, bin, /*sought=*/true));
+       },
+       [](NvDsSrcParentBin* bin) {
+         hm::application::amd::run::ForgetSource();
+         ReleaseSources(bin, /*replaced=*/true);
+       },
+       [](NvDsSrcParentBin* bin) { cancel_uri_playlist_frame_barrier(bin); },
+       [](NvDsSrcParentBin* bin) { return AwaitStanding(bin); }},
+      &RunSeek::OfTheRun());
+  return *steps;
 }
 } // namespace
 
@@ -451,9 +621,10 @@ gboolean InitialOffsetsConfigured(const NvDsSrcParentBin* sources) {
   return sources->uri_playlist_initial_offsets_configured;
 }
 
-gboolean InitialSeekPending(NvDsSrcParentBin*) {
-  // The reader is positioned before its first pair: no seek is made afterwards.
-  return FALSE;
+gboolean InitialSeekPending(NvDsSrcParentBin* sources) {
+  // The reader is positioned before its first pair: no seek is made afterwards. What is pending is the
+  // hold of a seek's new source, which the application lets go by asking for the start positions.
+  return HeldForPublication(sources);
 }
 
 gboolean RecoverFromError(NvDsSrcParentBin*, GstMessage*, const GError*, const gchar*, gboolean) {
@@ -465,59 +636,46 @@ void TearDown(NvDsSrcParentBin*) {
   // Nothing of an element is kept that the next pipeline's sources would take for their own.
 }
 
-gboolean SeekBegin(NvDsSrcParentBin*, SeekSkipsPad, gpointer, SeekRecord*) {
-  SayUnsupported("hm::sources::SeekBegin", "beginning a seek of the sources");
-  return FALSE;
+// The nine steps of a seek: SeekSteps.h, over this side's sources.
+gboolean SeekBegin(NvDsSrcParentBin* sources, SeekSkipsPad skip, gpointer data, SeekRecord* record) {
+  return Steps().Begin(sources, skip, data, record);
 }
 
-gboolean SeekConfigure(NvDsSrcParentBin*, NvDsStreammuxConfig*) {
-  SayUnsupported("hm::sources::SeekConfigure", "configuring the sources of a seek");
-  return FALSE;
+void SeekFlush(NvDsSrcParentBin* sources, const SeekRecord& record) {
+  Steps().Flush(sources, record);
 }
 
-gboolean SeekCreate(NvDsSrcParentBin*, GstElement*, guint, NvDsSourceConfig*) {
-  SayUnsupported("hm::sources::SeekCreate", "creating the sources of a seek");
-  return FALSE;
+gboolean SeekStop(NvDsSrcParentBin* sources) {
+  return Steps().Stop(sources);
 }
 
-void SeekFlush(NvDsSrcParentBin*, const SeekRecord&) {
-  SayUnsupported("hm::sources::SeekFlush", "flushing behind the sources of a seek");
+void SeekUnlink(NvDsSrcParentBin* sources, const SeekRecord& record) {
+  Steps().Unlink(sources, record);
 }
 
-gboolean SeekLink(NvDsSrcParentBin*, const SeekRecord&) {
-  SayUnsupported("hm::sources::SeekLink", "linking the sources of a seek");
-  return FALSE;
+gboolean SeekRemove(NvDsSrcParentBin* sources, GstElement* pipeline) {
+  return Steps().Remove(sources, pipeline);
 }
 
-gboolean SeekRemove(NvDsSrcParentBin*, GstElement*) {
-  SayUnsupported("hm::sources::SeekRemove", "removing the sources a seek replaces");
-  return FALSE;
+gboolean SeekCreate(NvDsSrcParentBin* sources, GstElement* pipeline, guint count, NvDsSourceConfig* configs) {
+  return Steps().Create(sources, pipeline, count, configs);
 }
 
-gboolean SeekStart(NvDsSrcParentBin*) {
-  SayUnsupported("hm::sources::SeekStart", "starting the sources of a seek");
-  return FALSE;
+gboolean SeekConfigure(NvDsSrcParentBin* sources, NvDsStreammuxConfig* mux) {
+  return Steps().Configure(sources, mux);
 }
 
-gboolean SeekStop(NvDsSrcParentBin*) {
-  SayUnsupported("hm::sources::SeekStop", "stopping the sources for a seek");
-  return FALSE;
+gboolean SeekLink(NvDsSrcParentBin* sources, const SeekRecord& record) {
+  return Steps().Link(sources, record);
 }
 
-void SeekUnlink(NvDsSrcParentBin*, const SeekRecord&) {
-  SayUnsupported("hm::sources::SeekUnlink", "unlinking the sources a seek replaces");
+gboolean SeekStart(NvDsSrcParentBin* sources) {
+  return Steps().Start(sources);
 }
 } // namespace hm::sources
 
 gboolean create_multi_source_bin(guint count, NvDsSourceConfig* configs, NvDsSrcParentBin* bin) {
-  const absl::Status made = MakeSources(count, configs, bin);
-  if (made.ok())
-    return TRUE;
-  // A refusal is its own sentence; anything else names the function it stopped.
-  Say(absl::IsUnimplemented(made)
-          ? std::string(made.message())
-          : "The cameras' source could not be made: " + std::string(made.message()) + " (create_multi_source_bin)");
-  return FALSE;
+  return Made(MakeSources(count, configs, bin));
 }
 
 gboolean create_nvmultiurisrcbin_bin(guint, NvDsSourceConfig*, NvDsSrcParentBin*) {
@@ -526,22 +684,9 @@ gboolean create_nvmultiurisrcbin_bin(guint, NvDsSourceConfig*, NvDsSrcParentBin*
 }
 
 void release_uri_playlist_generation_state(NvDsSrcParentBin* bin) {
-  // What the side kept for this bin goes: its place in the process's pause, and the element's last
-  // reference where the pipeline has let it go.
-  GstElement* element = nullptr;
-  uint64_t party = 0;
-  {
-    std::lock_guard lock(kept_mutex);
-    const auto found = kept.find(bin);
-    if (found == kept.end())
-      return;
-    element = found->second.element;
-    party = found->second.party;
-    kept.erase(found);
-  }
-  RunPause::OfTheRun().Leave(party);
-  if (element)
-    gst_object_unref(element);
+  // The pipeline these sources were in goes down: a seek that was under way is over with it.
+  RunSeek::OfTheRun().End();
+  ReleaseSources(bin, /*replaced=*/false);
 }
 
 gboolean configure_uri_playlist_initial_offsets(
@@ -645,12 +790,22 @@ UriPlaylistFrameLimitState uri_playlist_frame_limit_state(NvDsSrcParentBin* bin,
   return URI_PLAYLIST_FRAMES_UNBOUNDED;
 }
 
-gboolean arm_uri_playlist_initial_seeks(NvDsSrcParentBin*, gboolean) {
-  // Nothing to arm: the reader is positioned before it reads.
+gboolean arm_uri_playlist_initial_seeks(NvDsSrcParentBin* bin, gboolean hold_for_publication) {
+  // A start has nothing to arm: the reader is positioned before it reads. A seek's new source is held
+  // before it starts: it makes its reader and takes its place, and hands the graph no pair until the
+  // application has published the replacement and asks for the start positions. The application
+  // completes a seek on the first picture it sees after the publication; a pair that left the source
+  // before that would pass unseen.
+  if (hold_for_publication)
+    HoldSource(bin, HoldFor::kPublication, true, 0);
   return TRUE;
 }
 
-gboolean seek_uri_playlist_initial_positions(NvDsSrcParentBin*) {
+gboolean seek_uri_playlist_initial_positions(NvDsSrcParentBin* bin) {
+  // The cameras are placed already. This lets a seek's new source go, on the thread that asks, without
+  // waiting for anything: the seek is over for the pipeline, and its first pair comes next.
+  HoldSource(bin, HoldFor::kPublication, false, 0);
+  RunSeek::OfTheRun().End();
   return TRUE;
 }
 

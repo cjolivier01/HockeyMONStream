@@ -133,7 +133,7 @@ const GstMetaInfo* decoded_frame_sequence_meta_get_info() {
   return info == kRegistrationFailed ? nullptr : reinterpret_cast<const GstMetaInfo*>(info);
 }
 
-const GstHmDecodedFrameSequenceMeta* find_sequence_meta(GstBuffer* buffer) {
+GstHmDecodedFrameSequenceMeta* find_sequence_meta(GstBuffer* buffer) {
   if (!buffer) {
     return nullptr;
   }
@@ -144,7 +144,7 @@ const GstHmDecodedFrameSequenceMeta* find_sequence_meta(GstBuffer* buffer) {
   gpointer state = nullptr;
   while (GstMeta* meta = gst_buffer_iterate_meta(buffer, &state)) {
     if (meta->info == expected_info) {
-      return reinterpret_cast<const GstHmDecodedFrameSequenceMeta*>(meta);
+      return reinterpret_cast<GstHmDecodedFrameSequenceMeta*>(meta);
     }
   }
   return nullptr;
@@ -199,6 +199,22 @@ std::optional<DecodedFrameSequence> decoded_frame_sequence(const NvDsFrameMeta* 
     }
   }
   return std::nullopt;
+}
+
+bool advance_decoded_frame_sequence(NvDsFrameMeta* frame, guint64 offset) {
+  for (auto* item = frame->frame_user_meta_list; item; item = item->next) {
+    auto* user = static_cast<NvDsUserMeta*>(item->data);
+    if (!user || user->base_meta.meta_type != static_cast<NvDsMetaType>(NVDS_BUFFER_GST_AS_FRAME_USER_META))
+      continue;
+    auto* buffer = static_cast<GstBuffer*>(user->user_meta_data);
+    if (auto* meta = find_sequence_meta(buffer)) {
+      if (!gst_buffer_is_writable(buffer) || meta->source_id != frame->source_id ||
+          meta->sequence != static_cast<guint64>(frame->frame_num) || meta->sequence > G_MAXUINT64 - offset)
+        return false;
+      meta->sequence += offset;
+    }
+  }
+  return true;
 }
 
 } // namespace hm

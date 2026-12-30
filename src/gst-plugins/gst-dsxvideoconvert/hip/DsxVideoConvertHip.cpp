@@ -83,10 +83,10 @@ const gchar* conversion_refusal(const GstDsxVideoConvert* self, const GstStructu
 
 } // namespace
 
-// The element asks this only where it has something to do to the picture: caps that are equal on both
-// sides, with no crop, no flip and pass-through not disabled, hand each buffer on as it is, and such a
-// converter is asked for neither a named colorimetry nor a pool bound, because it reads no pixel and
-// makes no pool.
+// The element asks this only where it has something to do to the picture: caps that say one picture on
+// both sides (PassThroughCaps.h), with no crop, no flip and pass-through not disabled, hand each buffer on
+// as it is, and such a converter is asked for neither a named colorimetry nor a pool bound, because it
+// reads no pixel and makes no pool.
 bool dsx_hip_validate_caps(const GstDsxVideoConvert* self, const GstStructure* input, gchar** error_message) {
   const gchar* refusal = conversion_refusal(self, input);
   return !refusal || fail(error_message, refusal);

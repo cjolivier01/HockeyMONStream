@@ -227,6 +227,7 @@ hm::gpu::VaVideoReaderConfig Reader(
       launch.amd.reader_queue_frames,
       launch.amd.operation_timeout_ns,
       launch.amd.cancellation_poll_ns};
+  reader.read_ahead = launch.amd.compressed_queues.input;
   if (streaming)
     reader.maximum_output_surfaces = launch.amd.graph_reader_pool_frames;
   return reader;
@@ -1923,7 +1924,9 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
              : args.preview_windows.empty() ? args.window
                                             : args.preview_windows.at("program"),
          offscreen && name == "RENDER" ? offscreen->context() : nullptr,
-         sink_audio});
+         sink_audio,
+         std::nullopt,
+         launch.amd.compressed_queues.output});
     outputs.push_back(Take(std::move(output)));
     if (name == "RENDER")
       preview_output = outputs.back().get();

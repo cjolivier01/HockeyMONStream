@@ -137,6 +137,12 @@ use those copies under the terms they received.
   `configs/player-models/licenses/`. Current Debian and Jetson packages
   depend on the distribution's Hugin tools. Consult the notices accompanying
   older releases that bundled Hugin.
+- The shift number reader's model is the PARSeq scene text recogniser's
+  published weights, converted to ONNX and fetched on first use. Code and
+  weights are under the Apache License 2.0. Its notice is in
+  `third_party/native_model_licenses/NOTICE.txt`, and
+  `docs/shift-number-reader.json` records where the file comes from and the
+  terms of the data it was trained on, as far as they could be read.
 - In a Debian or Jetson package this file is
   `/usr/share/doc/hstream/copyright`. `LICENSE.md` is beside it, and so are
   three texts it names, at the same paths under that directory:
