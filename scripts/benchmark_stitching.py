@@ -111,7 +111,8 @@ def duration(seconds):
 
 def timing(args):
     """What a run is, for the header."""
-    return (f"{args.repetitions} repetitions · each run {args.seconds:g} s from its first frame, "
+    count = "1 repetition" if args.repetitions == 1 else f"{args.repetitions} repetitions"
+    return (f"{count} · each run {args.seconds:g} s from its first frame, "
             f"the first quarter ({args.warmup:g} s) warmup")
 
 
@@ -123,12 +124,13 @@ def run_sentence(args):
             "is left out.")
 
 
-def stages(backend, case=None):
+def stages(backend, case=None, stitching_only=False):
     """The GPU stages of a case, or of the suite as a whole."""
     decode = pipeline.stage("DEC", backend, count=2)
     if case is not None and case.mode == "decode":
         return [decode, pipeline.stage("STITCH", backend, role="off")]
-    return [decode, pipeline.stage("STITCH", backend, case.title if case else "", role="measured")]
+    source = pipeline.stage("REPEAT", backend, "one GPU pair") if stitching_only else decode
+    return [source, pipeline.stage("STITCH", backend, case.title if case else "", role="measured")]
 
 
 class Console:
@@ -141,6 +143,7 @@ class Console:
         self.round = self.mode = self.live = self.current = None
         self.first_frame = self.first_frame_at = None
         self.rows = {}
+        self.stitching_only = False
         self.completed = self.total = self.seconds = self.warmup = 0
         self.suite_started = time.monotonic()
         self.last_refresh = 0
@@ -171,20 +174,25 @@ class Console:
 
     @contextmanager
     def watch(self, args):
-        self.rows = {case.name: {"case": case, "done": 0, "fps": None, "status": "queued"} for case in cases()}
+        self.stitching_only = getattr(args, "stitching_only", False)
+        self.rows = {case.name: {"case": case, "done": 0, "fps": None, "status": "queued"}
+                     for case in cases(self.stitching_only)}
         self.total = len(self.rows) * args.repetitions
         self.completed, self.repetitions = 0, args.repetitions
         self.seconds, self.warmup = args.seconds, args.warmup
         self.backend = getattr(args, "gpu_type", "nvidia")
         self.suite_started = time.monotonic()
-        self.title = f"Stitching benchmark · {args.game_id} · {platform.node()}"
+        title = "Stitching only" if self.stitching_only else "Stitching benchmark"
+        self.title = f"{title} · {args.game_id} · {platform.node()}"
         self.write(f"\n{self.title}", "1;36")
         self.write(f"GPU: {getattr(args, 'gpu_name', 'unavailable')}. "
                    f"Calibrated overlap: {format_overlap(getattr(args, 'overlap', None))}.")
         self.write(timing(args))
-        self.console.print(Text("Pipeline: ") + pipeline.line(stages(self.backend), encoding=self.encoding),
-                           soft_wrap=True)
-        self.write(f"          {pipeline.LEGEND}.")
+        drawing = stages(self.backend, stitching_only=self.stitching_only)
+        label = "Timed pipeline: " if self.stitching_only else "Pipeline: "
+        self.console.print(Text(label) + pipeline.line(drawing, encoding=self.encoding), soft_wrap=True)
+        self.write("          Decode and conversion run once before timing." if self.stitching_only else
+                   f"          {pipeline.LEGEND}.")
         # Manual refresh stays on the reader thread and is capped at 2 Hz. No
         # rendering thread competes with the workload or survives cancellation.
         if self.color:
@@ -293,15 +301,18 @@ class Console:
             table.add_column(f"{stitcher_title(blend_n)} FPS", justify="right")
             table.add_column("Runs")
         if self.rows:
-            rate, runs = self.cell(Case("decode"))
-            baseline = Text.assemble(baseline, " · ", rate, " FPS · " if rate.plain != "—" else " · ", runs)
+            if "decode" in self.rows:
+                rate, runs = self.cell(Case("decode"))
+                baseline = Text.assemble(baseline, " · ", rate, " FPS · " if rate.plain != "—" else " · ", runs)
             for mode in MODES:
                 table.add_row(mode_title(mode),
                               *(text for blend_n in stitchers() for text in self.cell(Case(mode, blend_n))))
         # What the GPU is doing in this run: the stitcher's box is coloured as the stage
         # under test, and dimmed and marked off while the source baseline runs without it.
-        return self.panel("Stitching Calibration", stages(getattr(self, "backend", "nvidia"), self.current),
-                          "discard", status, progress, baseline, table)
+        drawing = stages(getattr(self, "backend", "nvidia"), self.current, self.stitching_only)
+        if self.stitching_only:
+            return self.panel("Stitching only", drawing, "discard", status, progress, table)
+        return self.panel("Stitching Calibration", drawing, "discard", status, progress, baseline, table)
 
     def summary(self, summary, report):
         def rate(case):
@@ -329,17 +340,19 @@ class Console:
             self.write(f"Source/decode baseline: {summary['decode']['fps']:.2f} FPS per camera" +
                        (f" · GPU busy {busy}" if busy != "—" else ""), "1;32")
         # Cases at one rate, as those that decoding limits, are told apart by how busy they kept the GPU.
-        evidence = Table(title="GPU load and bottleneck evidence", box=box.SIMPLE, header_style="bold cyan")
+        evidence = Table(title="GPU load" if self.stitching_only else "GPU load and bottleneck evidence",
+                         box=box.SIMPLE, header_style="bold cyan")
         evidence.add_column("Seam", no_wrap=True)
         evidence.add_column("Stitcher", no_wrap=True)
         evidence.add_column("GPU busy", no_wrap=True, justify="right")
         evidence.add_column("Run range", no_wrap=True, justify="right")
-        evidence.add_column("Evidence", style="yellow")
-        for case in cases()[1:]:
+        if not self.stitching_only:
+            evidence.add_column("Evidence", style="yellow")
+        for case in cases(stitching_only=True):
             row = summary.get(case.name)
             if row:
                 evidence.add_row(mode_title(case.mode), stitcher_title(case.blend_n), gpu_load(row),
-                                 gpu_load_range(row), row["bottleneck"])
+                                 gpu_load_range(row), *([] if self.stitching_only else [row["bottleneck"]]))
         self.console.print(evidence)
         self.write(f"Report: {report}", "1;36")
 
@@ -422,10 +435,11 @@ class Case:
         return N_CAMERA_STITCHER if self.blend_n else DEDICATED_STITCHERS[CAMERAS]
 
 
-def cases():
+def cases(stitching_only=False):
     # The stitchers of one seam run one after the other, so that the two rates compared are
     # measured close together.
-    return [Case("decode")] + [Case(mode, blend_n) for mode in MODES for blend_n in stitchers()]
+    stitching = [Case(mode, blend_n) for mode in MODES for blend_n in stitchers()]
+    return stitching if stitching_only else [Case("decode"), *stitching]
 
 
 def digest(path):
@@ -584,6 +598,11 @@ def run_build_command(argv):
         stop_group(process)
 
 
+def cli_name(args):
+    # The shared GStreamer graph is built separately on AMD until the launcher cutover.
+    return "hstream-cli-one" if args.gpu_type == "amd" and getattr(args, "stitching_only", False) else "hstream-cli"
+
+
 def build_runtime(args, *, prepare_stitching=False, prepare_detection=False, targets=()):
     """Keep host-specific binaries and launch links out of a shared checkout."""
     key = hashlib.sha256(str(REPO).encode()).hexdigest()[:16]
@@ -617,7 +636,7 @@ def build_runtime(args, *, prepare_stitching=False, prepare_detection=False, tar
     if jobs:
         flags.append(f"--jobs={jobs}")
     argv = shlex.split(args.bazel) + [f"--output_user_root={root}", "build"] + flags
-    argv += [f"--symlink_prefix={runtime}/bazel-", "//src/apps/hstream-cli:hstream-cli", *targets]
+    argv += [f"--symlink_prefix={runtime}/bazel-", f"//src/apps/hstream-cli:{cli_name(args)}", *targets]
     CONSOLE.write("Building the native release CLI", "1;36")
     run_build_command(argv)
     shutil.copy2(REPO / "run.sh", runtime / "run.sh")
@@ -780,7 +799,8 @@ def decode_config(game, playlists, formats):
 
 
 def command(args, case, overlay):
-    if args.gpu_type == "amd":
+    repeat = getattr(args, "stitching_only", False)
+    if args.gpu_type == "amd" and not repeat:
         result = [str(args.binary), "--benchmark-stitching", f"--game-id={args.game_id}",
                   "--enable-sinks=FAKE", f"--time-limit={NATIVE_TIME_LIMIT_SECONDS}",
                   f"--options=runtime.amd.gpu_id={args.gpu_id}",
@@ -792,19 +812,30 @@ def command(args, case, overlay):
         if args.start_time is not None:
             result.append(f"--start-time={args.start_time}")
         return result
-    result = [str(args.runner), f"--game-id={args.game_id}", "--stitching-calibration-only",
-              "--enable-sinks=FAKE", f"--time-limit={NATIVE_TIME_LIMIT_SECONDS}", f"--gpu-id={args.gpu_id}",
-              "--options=playback.realtime=false", "--options=telemetry.enabled=false",
-              "--options=pipeline.hmaudio.enable=0,pipeline.hmaudio0.enable=0",
-              f"--options=pipeline.application.enable-perf-measurement=1,pipeline.application.perf-measurement-interval-sec={args.perf_interval}",
-              "--options=pipeline.hmstitcher.show=0"]
+    amd = args.gpu_type == "amd"
+    result = [str(args.binary if amd else args.runner), f"--game-id={args.game_id}",
+              "--benchmark-stitching-only" if repeat else "--stitching-calibration-only",
+              "--enable-sinks=FAKE", f"--time-limit={NATIVE_TIME_LIMIT_SECONDS}"]
+    if amd:
+        result += ["--enable-sources=URI-MULTIPLE", f"--options=runtime.amd.gpu_id={args.gpu_id}"]
+    else:
+        result.append(f"--gpu-id={args.gpu_id}")
+    result += ["--options=playback.realtime=false", "--options=telemetry.enabled=false",
+               "--options=pipeline.hmaudio.enable=0,pipeline.hmaudio0.enable=0",
+               "--options=pipeline.application.enable-perf-measurement=1,"
+               f"pipeline.application.perf-measurement-interval-sec={args.perf_interval}"]
+    if not amd:
+        result.append("--options=pipeline.hmstitcher.show=0")
     if args.start_time is not None:
         result.append(f"--start-time={args.start_time}")
     if case.mode == "decode":
         result += [f"--settings-overlay={overlay}", "--options=stitching.enabled=false"]
     else:
-        result += [f"--stitcher-blend-mode={case.mode}", "--options=stitching.enabled=true",
-                   f"--options=stitching.use_cuda_pano_n={'true' if case.blend_n else 'false'}"]
+        blend = "--options=stitching.blend_mode" if amd else "--stitcher-blend-mode"
+        result.append(f"{blend}={case.mode}")
+        if not amd:
+            result.append("--options=stitching.enabled=true")
+        result.append(f"--options=stitching.use_cuda_pano_n={'true' if case.blend_n else 'false'}")
     return result
 
 
@@ -882,9 +913,21 @@ def measured_rates(steady, columns, interval, backend="nvidia"):
     return [statistics.mean(r["fps"][i] for r in steady) for i in range(columns)]
 
 
-def validate_log(text, case, backend="nvidia"):
+def validate_log(text, case, backend="nvidia", stitching_only=False):
     """Require the run's own account of what it ran to be the case: its stages and its stitcher."""
-    validate_graph(text, case, backend)
+    validate_graph(text, case, backend, stitching_only)
+    repeats = [line for line in text.splitlines() if line.startswith("HSTREAM_BATCH_REPEAT ")]
+    if stitching_only:
+        record = re.fullmatch(r"HSTREAM_BATCH_REPEAT inputs=1 sources=2 outputs=(\d+)",
+                              repeats[0] if len(repeats) == 1 else "")
+        if not record or int(record[1]) < 2:
+            raise ValueError("Runtime did not repeat exactly one camera pair")
+        # build_stitcher announces only the two non-Laplacian modes.
+        modes = set(re.findall(r"^hmstitcher: blend mode (\S+)$", text, re.M))
+        if (modes or {"laplacian"}) != {case.mode}:
+            raise ValueError(f"Runtime did not confirm the requested seam: {case.mode}")
+    elif repeats:
+        raise ValueError("Unexpected repeated input in the streaming benchmark")
     # The stitcher is stated on every stitching launch, and the runtime says which class it
     # built. A stitching run that built the other one, or none, measured something else, and
     # so did a baseline run that built one.
@@ -896,13 +939,13 @@ def validate_log(text, case, backend="nvidia"):
         raise ValueError(f"Runtime built {named(built)}, not {named(expected)}")
 
 
-def validate_graph(text, case, backend="nvidia"):
+def validate_graph(text, case, backend="nvidia", stitching_only=False):
     """Require the stages of `case`, and no others, in a run that completed.
 
     On AMD that is the benchmark's record of its seam. Either stitcher passes: a caller
     that leaves that choice to the game's saved configuration checks only this.
     """
-    if backend == "amd":
+    if backend == "amd" and not stitching_only:
         expected = f"HSTREAM_STITCH_BENCHMARK backend=amd source=va-stereo mode={case.mode} sink=discard"
         if expected not in text.splitlines() or not re.search(r"^HSTREAM_STITCH_BENCHMARK_COMPLETE frames=[1-9]\d*$", text, re.M):
             raise ValueError(f"AMD runtime did not complete the requested case: {expected}")
@@ -1183,11 +1226,19 @@ def run_case(args, case, repetition, env, overlay, calibration):
     result = {"case": case.name, "mode": case.mode, "blend_n": case.blend_n, "stitcher": case.stitcher,
               "repetition": repetition, "command": argv, "samples": [], "valid": False}
 
+    repeat = getattr(args, "stitching_only", False)
+
+    def check_end(line):
+        # The element reports its count when its task stops. Teardown can
+        # keep stdout open until after the deadline even on an early EOS.
+        if line.startswith("HSTREAM_BATCH_REPEAT ") and "finish_requested" not in result:
+            raise ValueError("Repeated input stopped before the timed run finished")
+
     def validate(text):
-        validate_log(text, case, args.gpu_type)
+        validate_log(text, case, args.gpu_type, repeat)
         return 2 if case.mode == "decode" and args.gpu_type == "nvidia" else 1
 
-    return measure(args, out, argv, env, result, calibration, CONSOLE, validate)
+    return measure(args, out, argv, env, result, calibration, CONSOLE, validate, check_end if repeat else None)
 
 
 def measure(args, out, argv, env, result, calibration, console, validate, on_line=None):
@@ -1207,6 +1258,9 @@ def measure(args, out, argv, env, result, calibration, console, validate, on_lin
     """
     run_env = dict(env, GST_DEBUG_DUMP_DOT_DIR=str(out), GST_DEBUG_NO_COLOR="1")
     telemetry = Telemetry(out, args.gpu_id, args.gpu_type)
+    # Both builds of the shared graph report completed output FPS. Only the AMD
+    # launcher's reader loop reports native pairs and interval-ns.
+    rates_source = "shared" if getattr(args, "stitching_only", False) else args.gpu_type
     console.telemetry = telemetry
     process = None
     began = time.monotonic()
@@ -1216,8 +1270,10 @@ def measure(args, out, argv, env, result, calibration, console, validate, on_lin
     try:
         telemetry.start()
         with (out / "stdout.log").open("w") as log, (out / "events.jsonl").open("w") as events:
-            process = subprocess.Popen(argv, cwd=args.runner.parent, env=run_env, stdout=subprocess.PIPE,
-                                       stderr=subprocess.STDOUT, start_new_session=True)
+            # The CLI treats single letters on stdin as playback controls. A piped shell script
+            # must not pause the timed graph or have its next command consumed by the player.
+            process = subprocess.Popen(argv, cwd=args.runner.parent, env=run_env, stdin=subprocess.DEVNULL,
+                                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
             with selectors.DefaultSelector() as selector:
                 selector.register(process.stdout, selectors.EVENT_READ)
                 pending = b""
@@ -1256,7 +1312,7 @@ def measure(args, out, argv, env, result, calibration, console, validate, on_lin
                                     telemetry.amd_device = Path("/sys/class/drm") / Path(device[2]).resolve().name / "device"
                             if on_line:
                                 on_line(line)
-                            sample = perf_sample(line, elapsed, args.gpu_type)
+                            sample = perf_sample(line, elapsed, rates_source)
                             if sample:
                                 result["samples"].append(sample)
                                 if started is None and first_frame(sample):
@@ -1272,9 +1328,9 @@ def measure(args, out, argv, env, result, calibration, console, validate, on_lin
         columns = validate(text)
         steady = steady_samples(result["samples"], args.warmup, finish)
         result["steady_samples"] = steady
-        rates = measured_rates(steady, columns, args.perf_interval, args.gpu_type)
+        rates = measured_rates(steady, columns, args.perf_interval, rates_source)
         result["fps"] = min(rates)
-        if args.gpu_type == "amd":
+        if args.gpu_type == "amd" or getattr(args, "stitching_only", False):
             result["fps_per_pair"] = rates[0]
         else:
             result["fps_per_source"] = rates
@@ -1325,7 +1381,8 @@ def bottleneck(fps, ceiling, hardware):
 
 def write_report(args, runs, metadata):
     summary = {}
-    for case in cases():
+    repeat = getattr(args, "stitching_only", False)
+    for case in cases(repeat):
         measured = [r for r in runs if r["case"] == case.name and r["valid"]]
         if not measured:
             continue
@@ -1340,52 +1397,69 @@ def write_report(args, runs, metadata):
             summary[case.name]["gpu_busy_range"] = [min(busy), max(busy)]
     ceiling = summary.get("decode", {}).get("fps", 0)
     baseline_load = gpu_load(summary.get("decode"))
-    lines = ["# Stitching benchmark", "", f"Game: `{args.game_id}`. Host: `{platform.node()}`. Status: **{metadata.get('status', 'running')}**.",
-             f"GPU: **{metadata.get('gpu_name', 'unavailable')}**. Calibrated overlap: **{format_overlap(metadata.get('overlap_percent'))}**.", "",
-             f"Pipeline: `{pipeline.line(stages(metadata.get('gpu_type', 'nvidia'))).plain}`. "
-             f"{pipeline.LEGEND[:1].upper()}{pipeline.LEGEND[1:]}.", "",
-             f"Source/decode baseline: **{ceiling:.2f} FPS per camera** " +
-             ("(synchronized VA pairs)." if metadata.get("gpu_type") == "amd" else "(slower camera, never the sum).") +
-             (f" GPU busy: {baseline_load}." if baseline_load != "—" else ""), "",
-             f"| Seam | Stitcher | FPS | Run range | % of source baseline | {COMPARISON} | GPU busy | "
-             "GPU busy range | Evidence |",
-             "|---|---|---:|---:|---:|---:|---:|---:|---|"]
-    for case in cases()[1:]:
+    title = "Stitching only" if repeat else "Stitching benchmark"
+    graph = stages(metadata.get("gpu_type", "nvidia"), stitching_only=repeat)
+    lines = [f"# {title}", "", f"Game: `{args.game_id}`. Host: `{platform.node()}`. Status: **{metadata.get('status', 'running')}**.",
+             f"GPU: **{metadata.get('gpu_name', 'unavailable')}**. Calibrated overlap: **{format_overlap(metadata.get('overlap_percent'))}**.", ""]
+    if repeat:
+        lines += [f"Timed pipeline: `{pipeline.line(graph).plain}`.", "",
+                  "Each run decodes and converts one synchronized pair before timing. The stitcher reads the same "
+                  "GPU surfaces for every panorama. FPS counts completed output, including pipeline overhead. "
+                  "The repeated input can benefit from cache reuse.", "",
+                  f"| Seam | Stitcher | FPS | Run range | {COMPARISON} | GPU busy | GPU busy range |",
+                  "|---|---|---:|---:|---:|---:|---:|"]
+    else:
+        lines += [f"Pipeline: `{pipeline.line(graph).plain}`. "
+                  f"{pipeline.LEGEND[:1].upper()}{pipeline.LEGEND[1:]}.", "",
+                  f"Source/decode baseline: **{ceiling:.2f} FPS per camera** " +
+                  ("(synchronized VA pairs)." if metadata.get("gpu_type") == "amd" else "(slower camera, never the sum).") +
+                  (f" GPU busy: {baseline_load}." if baseline_load != "—" else ""), "",
+                  f"| Seam | Stitcher | FPS | Run range | % of source baseline | {COMPARISON} | GPU busy | "
+                  "GPU busy range | Evidence |",
+                  "|---|---|---:|---:|---:|---:|---:|---:|---|"]
+    for case in cases(stitching_only=True):
         if case.name not in summary:
             continue
         row = summary[case.name]
-        same_rate = len({Fraction(f["r_frame_rate"]) for f in metadata["source_formats"]}) == 1
-        row["bottleneck"] = (bottleneck(row["fps"], ceiling, row["hardware"]) if same_rate else
-                             "Mixed source clocks: compare per-camera rates separately")
-        percentage = 100 * row["fps"] / ceiling if ceiling else 0
-        # The N-camera stitcher against the dedicated one on the same seam.
         faster = change(row, summary.get(Case(case.mode).name)) if case.blend_n else None
-        lines.append(f"| {case.mode} | {stitcher_title(case.blend_n)} | "
-                     f"{row['fps']:.2f} | {row['min_fps']:.2f}–{row['max_fps']:.2f} | {percentage:.1f}% | "
-                     f"{f'{faster:+.1f}%' if faster is not None else '—'} | {gpu_load(row)} | "
-                     f"{gpu_load_range(row)} | {row['bottleneck']} |")
-    amd = metadata.get("gpu_type") == "amd"
-    dedicated = DEDICATED_STITCHERS.get(CAMERAS)
-    lines += ["", (f"Each seam is measured on two of hm-cupano's stitchers, on the same {CAMERAS} "
-                   f"cameras: `{dedicated}` ({stitcher_title(False)}), which is written for that count, and "
-                   if dedicated else
-                   f"hm-cupano has no stitcher written for {CAMERAS} cameras. Each seam is measured on ") +
-              f"`{N_CAMERA_STITCHER}` ({stitcher_title(True)}), which takes two to eight and blends with the "
-              "`cudaBlendN` kernels. `stitching.use_cuda_pano_n` chooses between them: a stitching run counts "
-              "only when its log names the class it was asked for, and a run of the source baseline only when its "
-              "log names none. Two cases that both run at the source baseline are limited by decoding, and their "
-              "rates say nothing about the stitchers. GPU busy then does: it is the share of the measured time the "
-              "GPU was working, as its driver reports it, with SM occupancy where the GPU has that counter, and at "
-              "one rate the lower figure is the cheaper stitcher. Its range over a stitching case's runs is beside "
-              "it: one much wider than another case's is a run during which something else used the GPU.", "",
-              run_sentence(args) + " Case order reverses on alternate repetitions.", "",
-              ("AMD reads synchronized camera pairs through the Program VA readers. The baseline discards each pair "
-               "after VA conversion. Each stitching case also runs the saved HIP FP16 stitcher and releases its "
-               "completed panorama. All cases use the same camera alignment, geometry and start. "
-               "The AMD driver supplies GPU and memory busy counters when available." if amd else
-               "NVIDIA runs unpaced Stitching Calibration with fake sinks. The source baseline retains decoding, "
-               "conversion and muxing and omits stereo alignment trims. Mixed clocks require per-camera interpretation. "
-               "High GPU utilization alone cannot distinguish compute from memory bandwidth."), "",
+        line = (f"| {case.mode} | {stitcher_title(case.blend_n)} | "
+                f"{row['fps']:.2f} | {row['min_fps']:.2f}–{row['max_fps']:.2f} | ")
+        if not repeat:
+            same_rate = len({Fraction(f["r_frame_rate"]) for f in metadata["source_formats"]}) == 1
+            row["bottleneck"] = (bottleneck(row["fps"], ceiling, row["hardware"]) if same_rate else
+                                 "Mixed source clocks: compare per-camera rates separately")
+            percentage = 100 * row["fps"] / ceiling if ceiling else 0
+            line += f"{percentage:.1f}% | "
+        line += f"{f'{faster:+.1f}%' if faster is not None else '—'} | {gpu_load(row)} | {gpu_load_range(row)} |"
+        lines.append(line if repeat else line + f" {row['bottleneck']} |")
+    if repeat:
+        lines += ["", f"Each run lasts {args.seconds:g} wall seconds from its first FPS sample with frames. "
+                  f"Only intervals that start after the {args.warmup:g} s warmup count. "
+                  "Case order reverses on alternate repetitions.", ""]
+    else:
+        amd = metadata.get("gpu_type") == "amd"
+        dedicated = DEDICATED_STITCHERS.get(CAMERAS)
+        lines += ["", (f"Each seam is measured on two of hm-cupano's stitchers, on the same {CAMERAS} "
+                       f"cameras: `{dedicated}` ({stitcher_title(False)}), which is written for that count, and "
+                       if dedicated else
+                       f"hm-cupano has no stitcher written for {CAMERAS} cameras. Each seam is measured on ") +
+                  f"`{N_CAMERA_STITCHER}` ({stitcher_title(True)}), which takes two to eight and blends with the "
+                  "`cudaBlendN` kernels. `stitching.use_cuda_pano_n` chooses between them: a stitching run counts "
+                  "only when its log names the class it was asked for, and a run of the source baseline only when its "
+                  "log names none. Two cases that both run at the source baseline are limited by decoding, and their "
+                  "rates say nothing about the stitchers. GPU busy then does: it is the share of the measured time the "
+                  "GPU was working, as its driver reports it, with SM occupancy where the GPU has that counter, and at "
+                  "one rate the lower figure is the cheaper stitcher. Its range over a stitching case's runs is beside "
+                  "it: one much wider than another case's is a run during which something else used the GPU.", "",
+                  run_sentence(args) + " Case order reverses on alternate repetitions.", "",
+                  ("AMD reads synchronized camera pairs through the Program VA readers. The baseline discards each pair "
+                   "after VA conversion. Each stitching case also runs the saved HIP FP16 stitcher and releases its "
+                   "completed panorama. All cases use the same camera alignment, geometry and start. "
+                   "The AMD driver supplies GPU and memory busy counters when available." if amd else
+                   "NVIDIA runs unpaced Stitching Calibration with fake sinks. The source baseline retains decoding, "
+                   "conversion and muxing and omits stereo alignment trims. Mixed clocks require per-camera interpretation. "
+                   "High GPU utilization alone cannot distinguish compute from memory bandwidth."), ""]
+    lines += [
               "`metadata.json` records hardware, build/config fingerprints and source formats. Each run retains its command, "
               "log and timestamped FPS. NVIDIA runs also retain available hardware samples and pipeline DOT graphs. The recording is linked into a private snapshot; "
               "original calibration files are copied with timestamps. GPU and SM occupancy are sampled every "
@@ -1399,6 +1473,8 @@ def write_report(args, runs, metadata):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--game-id", required=True)
+    parser.add_argument("--stitching-only", action="store_true",
+                        help="repeat one converted camera pair and omit the source/decode baseline")
     parser.add_argument("--games-root", type=Path, default=Path(os.environ.get("HM_GAME_DIR", str(Path.home() / "Videos"))))
     parser.add_argument("--runner", type=Path, help="run.sh beside this build's bazel-bin")
     parser.add_argument("--build", action="store_true", help="build in a host-specific cache before running")
@@ -1423,14 +1499,15 @@ def main(argv=None):
         parser.error("Use either --build or --runner")
     args.gpu_type = gpu_type(os.environ.get("GPU_TYPE"))
     args.runner = (build_runtime(args, prepare_stitching=True) if args.build else args.runner or REPO / "run.sh").resolve()
-    binary = args.runner.parent / "bazel-bin/src/apps/hstream-cli/hstream-cli"
+    binary = args.runner.parent / "bazel-bin/src/apps/hstream-cli" / cli_name(args)
     if not binary.is_file():
-        parser.error(f"Build hstream-cli first: missing {binary}")
+        parser.error(f"Build {cli_name(args)} first: missing {binary}")
     args.binary = binary
     check_backend(binary, args.gpu_type)
     source = (args.games_root / args.game_id).resolve()
+    suite = "stitching-only" if args.stitching_only else "stitching"
     args.output = (args.output or Path.home() / "benchmarks" /
-                   f"stitching-{args.game_id}-{platform.node()}-{time.strftime('%Y%m%d-%H%M%S')}").resolve()
+                   f"{suite}-{args.game_id}-{platform.node()}-{time.strftime('%Y%m%d-%H%M%S')}").resolve()
     if args.output == source or source in args.output.parents:
         parser.error("Place benchmark output outside the source game")
     args.output.mkdir(parents=True, exist_ok=False)
@@ -1440,7 +1517,7 @@ def main(argv=None):
     args.gpu_name = gpu_name(args.gpu_id) if args.gpu_type == "nvidia" else f"AMD GPU {args.gpu_id}"
     formats = [video_info(args.game / playlist[0]) for playlist in playlists]
     overlay = args.output / "decode.yaml"
-    if args.gpu_type == "nvidia":
+    if args.gpu_type == "nvidia" and not args.stitching_only:
         overlay.write_text(yaml.safe_dump(decode_config(args.game, playlists, formats)))
     env = run_environment(args.output / "games",
                           os.environ.get("HM_CONFIG_ROOT", str(args.runner.parent / "configs")))
@@ -1464,17 +1541,24 @@ def main(argv=None):
         if p.is_file():
             shutil.copy2(p, saved_configs / f"{index}-{p.name}")
     metadata["canvas_provenance"] = (args.game / "_hockeymon/stitching_canvas_provenance").read_text()
-    plugin = args.runner.parent / "bazel-bin/src/gst-plugins/gst-videoprep/libnvdsgst_videoprep.so"
-    metadata["plugin_sha256"] = digest(plugin) if args.gpu_type == "nvidia" and plugin.is_file() else None
-    runtime_files = {str(p): digest(p) for p in ((binary,) if args.gpu_type == "amd" else (binary, plugin, args.runner)) if p.is_file()}
+    plugin_name = "libgsthstreamvideoprep.so" if args.gpu_type == "amd" else "libnvdsgst_videoprep.so"
+    plugin = args.runner.parent / "bazel-bin/src/gst-plugins/gst-videoprep" / plugin_name
+    files = [binary]
+    if args.gpu_type == "nvidia":
+        files.extend([plugin, args.runner])
+    elif args.stitching_only:
+        files.append(plugin)
+    runtime_files = {str(p): digest(p) for p in files if p.is_file()}
+    metadata["plugin_sha256"] = runtime_files.get(str(plugin))
     metadata["runtime_hashes"] = runtime_files
     (args.output / "metadata.json").write_text(json.dumps(metadata, indent=2) + "\n")
     calibration = fingerprints(args.game / "_hockeymon", CALIBRATION_PATTERNS)
     runs = []
     try:
         with CONSOLE.watch(args):
+            selected = cases(args.stitching_only)
             for repetition in range(1, args.repetitions + 1):
-                order = cases() if repetition % 2 else list(reversed(cases()))
+                order = selected if repetition % 2 else reversed(selected)
                 for case in order:
                     check_cancelled()
                     if {str(p): digest(p) for p in configs if p.is_file()} != metadata["config_hashes"]:

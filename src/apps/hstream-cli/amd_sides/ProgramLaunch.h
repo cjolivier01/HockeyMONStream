@@ -30,10 +30,11 @@
 // the one application for AMD does not calibrate yet, and the application's configurator would drop a
 // saved mask before an AMD side could refuse. So is a launch that replays a recording, one the launcher's
 // admission refuses, one that asks for what the launcher's shared graph plays and the one application has
-// not been shown to play yet (a camera framed by the rink map, the diagnostic drawings, a detector that
-// passes frames by, a rotated stitched output), one that needs the scoreboard's selector, and one whose
-// scoreboard is in use at all: no launch of the one application has played a scoreboard.
-// docs/gpu-backend-one-application-plan.md, unit 25.
+// not been shown to play yet (a camera framed by the rink map, a detector that passes frames by, a rotated
+// stitched output), one that needs the scoreboard's selector, and one whose scoreboard is in use at all:
+// no launch of the one application has played a scoreboard. A launch's diagnostic drawings are played
+// (unit 28): the players' boxes, the play tracker's drawing and the cropper's play tracking.
+// docs/gpu-backend-one-application-plan.md, units 25 and 28.
 namespace hm::application::amd {
 
 // A Program launch as the start-up resolved it.
@@ -157,18 +158,7 @@ std::optional<std::string> SavedRotationLeftAuthorized(const ProgramLaunch& laun
 // account's settings changes nothing for it.
 std::optional<std::string> LaunchNamesTheCalibration(const ProgramLaunch& launch);
 
-// The settings a stitching calibration is made from, as dotted paths: each names itself and every key
-// below it. What the configurator compares a launch with before it keeps a saved calibration, and what
-// holds the calibration's state.
-inline constexpr const char* kCalibrationSettings[] = {
-    "stitching",
-    "hstream_ui",
-    "game.videos",
-    "game.stitching",
-    "video_in.projection",
-    "video_in.rotate_degrees",
-    "pipeline.hmstitcher",
-};
+using hm::config::kCalibrationSettings;
 
 // One setting among them that a playback line's options and overlay may name: the key, with every key
 // below it, and why it is open.
@@ -216,6 +206,14 @@ inline constexpr OpenSetting kOpenPlaybackSettings[] = {
     // refused on a line until the unit that plays it.
     {"hstream_ui.job.capture_telemetry",
      "the job's telemetry choice, which the exporter and the desktop put on every line: no calibration reads it"},
+    // Unit 28, whose capture plays it (amd_preview_capture_one_test): asked so, the stitcher says on each
+    // frame which two camera frames it is of, and a preview's capture names them in its receipt. The AMD
+    // launcher asks its stitcher itself; an NVIDIA launch names the property on its line, and a launch of
+    // the one application does as that one does. The stitcher reads it as it plays, and no calibration's
+    // identity holds it. Every other private property of the stitcher stays refused on a line.
+    {"pipeline.hmstitcher.private-properties.emit-frame-pair-meta",
+     "whether the stitcher says each frame's two camera frames, which a capture's receipt names: no calibration "
+     "reads it"},
 };
 
 // Whether a playback line's options and overlay may name the setting at `path`, a dotted path as the
@@ -251,5 +249,37 @@ bool PlaybackMayName(const std::string& path);
 // H.264 (`video_out.prefer_h264`), which the configurator settles on the device. The structural file's own
 // values of the two fields are no layer's: the outputs write MP4, Main 10 and High whatever they are.
 std::optional<std::string> ProgramArchivesNotWritten(const ProgramLaunch& launch, const std::set<std::string>& sinks);
+
+// Why the one application does not show the preview of a resolved Program launch whose line has the render
+// sink, as the words of a refusal; nothing where it shows it (unit 28).
+//
+// A render sink's own size, clock or lateness: `width`, `height`, `sync` or `qos` of a render sink's section
+// that a layer above the baseline names. An NVIDIA launch sizes the window its sink opens by the first two,
+// keeps the paced clock at a sink only where `sync` is on, and has the sink drop a late picture by `qos`. The
+// AMD preview's picture has the size `desktop_preview` allows, it keeps the source's pace where the launch
+// asks for normal speed and nowhere else, and what it does with a late picture is its own sink's rule: a
+// launch that names one of the four would be shown otherwise than it asks, without a word. The AMD launcher
+// reads none of them and plays such a launch; this refuses it by name. The structural file's own values are
+// no layer's. The section's other keys name NVIDIA's device, its memory and its display plane
+// (`gpu-id`, `nvbuf-memory-type`, `color-range`, `conn-id`, `plane-id`, `set-mode`) or the instance's one
+// source (`source-id`, `link-to-demux`), and are passed over: an AMD launch has one device
+// (runtime.amd.gpu_id), one source, and draws into the desktop's window or into none.
+std::optional<std::string> ProgramPreviewNotShown(const ProgramLaunch& launch);
+
+// Why the one application does not play what a resolved Program launch has to do with a recording beside a
+// preview, as the words of a refusal; nothing where the launch has nothing of that kind. `game_id` is the
+// line's and `into_archives` whether the line writes archives. Asked for a line that has the render sink,
+// after RecordingLaunchNotPlayed has said what the AMD launcher refuses of the same launch.
+//
+// What a launch asks of a recording is played by a line without the render sink (RecordingLaunch.h), and a
+// preview by a line that asks none of it: no launch has played the two together. Refused by name, each until
+// a unit plays it (unit 31e of the plan): a recording's replay, and with it a camera planned over one; a
+// managed run (`HSTREAM_JOB_MANIFEST`, where it names a manifest), for the telemetry alone or beside
+// archives; and a recording the launch makes itself, where the AMD launcher's resolver gives it a directory.
+// The AMD launcher plays each of them.
+std::optional<std::string> RecordingNotPlayedBesideAPreview(
+    const ProgramLaunch& launch,
+    const std::string& game_id,
+    bool into_archives);
 
 } // namespace hm::application::amd

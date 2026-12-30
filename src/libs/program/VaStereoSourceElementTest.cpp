@@ -123,8 +123,10 @@ void TestMade() {
         Expect(VaStereoSourceElement::Hold(element, true, 30 * GST_SECOND), "a hold with nothing at work");
       }) < 2000,
       "a hold with nothing at work returns at once");
+  Expect(VaStereoSourceElement::Held(element), "the element says that it is held");
   Expect(VaStereoSourceElement::Hold(element, true, 0), "a second hold, with no time to wait");
   Expect(VaStereoSourceElement::Hold(element, false, 0), "a hold let go with nothing at work");
+  Expect(!VaStereoSourceElement::Held(element), "and that it is held no longer");
   Expect(kept && !kept->wait_clock && !kept->pairs_out, "a source made with no clock and no count keeps none");
   // An end of stream for an element that is not at work is the bin's to hand on, not this element's
   // to keep: nothing waits for it afterwards.
@@ -276,6 +278,9 @@ void TestOtherElements() {
             "another bin is not held");
       }) < 2000,
       "another bin is not waited for by a hold");
+  Expect(
+      !VaStereoSourceElement::Held(other) && !VaStereoSourceElement::Held(nullptr),
+      "and answers that nothing holds it");
   gst_object_unref(other);
 }
 } // namespace

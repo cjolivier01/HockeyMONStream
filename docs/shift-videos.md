@@ -36,10 +36,15 @@ range 2: 00:15:02.000 to 00:15:41.000 begins 4.010 s early, at 00:00:47.297 of t
 range 3: 00:18:30.500 to 00:19:04.000 begins 1.463 s early, at 00:01:30.324 of the cut
 HSTREAM_SHIFTS stage=cut done=56500600 total=438204992
 HSTREAM_SHIFTS stage=cut done=438204992 total=438204992
+HSTREAM_SHIFTS stage=publish done=438204992 total=438204992 seconds=0
 cut 3 ranges into OUT.mp4: 00:02:05.287 of video, 438204992 bytes; the sound ends 0.002 s after the video
 ```
 
-`done` and `total` are bytes of `OUT.mp4`.
+`done` and `total` are bytes of `OUT.mp4`. `stage=cut` is the copy.
+`stage=publish` says that every byte is written and that the file is being
+synchronized and given its name; where that takes time the line comes again
+each second, with the seconds it has taken so far. "Progress lines" below has
+what a program that reads these lines can rely on.
 
 ### What a cut is
 
@@ -131,7 +136,10 @@ of more than 255 ranges is cut without chapters, and the tool says so.
 
 Ranges are cut in the order of the list and each as it stands. Two ranges
 that overlap show the time they share twice, and a range that begins right
-after another repeats the lead-in before its start.
+after another repeats the lead-in before its start. Each range's chapter
+stands in that range, also where its start is a time an earlier range of the
+list shows too: the second of two ranges that overlap, a range listed twice, a
+range whose start lies in the lead-in of one before it.
 
 ### The list of ranges
 
@@ -196,6 +204,45 @@ same directory and gives it its name only when the cut is complete, so a cut
 that is stopped or fails leaves no `OUT.mp4`. The source can be on a share or
 read-only; it is opened for reading and nothing else.
 
+### Progress lines, and a cut onto a network share
+
+Once the copy has begun the tool says a line every second until it ends,
+whatever it is waiting for. A program that reads them can take a few seconds
+without a line for a tool that hangs.
+
+- `HSTREAM_SHIFTS stage=cut done=N total=M`: N of the cut's M bytes are
+  written. The last byte is said at once.
+- `HSTREAM_SHIFTS stage=publish done=M total=M seconds=S`: the file is being
+  synchronized and given its name, for S seconds so far. It is said when that
+  begins, with `seconds=0`, and after each second of it.
+- `HSTREAM_SHIFTS stage=discard done=N total=M seconds=S`: the cut was stopped
+  or has failed and what it wrote is being removed, for S seconds so far. It
+  is said only when that takes a second.
+
+The lines that are repeated come from a thread of their own, because the
+waits they are for are single calls of the system. That thread writes a line
+only when the output takes it at once: a program that has stopped reading
+misses lines, and can still stop the tool.
+
+The tool hands the cut to the file system while it writes it, 16 MiB at a
+time, and waits for each piece when the next one is written. So `done` counts
+bytes the disk or the share has, to within 40 MiB; the commit at the end has
+little left to wait for; and a cut that is stopped gives up no more than
+that. Without it the system keeps a cut in memory until something asks
+for it to be written out, which on a network share is one call that lasts as
+long as sending everything. Measured on a share, 4.9 GB, with the source in
+memory: written that way, the copy was reported complete after 2 s, then the
+commit said nothing for 39 to 94 s; and a cut stopped part of the way took 23
+to 34 s to end, because closing its temporary sent what was written so far to
+the share before the file was removed. Cutting the temporary short first would
+not have helped: the share's client sends what is unwritten before it
+truncates. Handed over as it is written, the same cut took 37 and 46 s with a
+line every second, 0.05 s of them in the commit. On a local disk that other
+work kept busy it took 5 to 30 s in six runs, 16 s on average, where six runs
+written the other way took 13 to 35 s, 19 s on average, 10 to 32 s of them in
+a commit that said nothing: the time is the disk's either way. How the cut is
+written changes nothing of its bytes.
+
 ### Masters of the older pipeline
 
 HEVC masters of an older pipeline (`tracking_output-with-audio-N.mp4`, most
@@ -254,6 +301,25 @@ the tool stops it and how the tool notices that the program is gone. Without
 the flag the standard input is not read, so `nohup`, `ssh -n` or a closed
 input do not stop a cut.
 
+A stop is taken between two pieces of the copy, 4 MiB each, and after the
+commit's synchronization where it arrives during that. The tool then closes
+and removes its temporary file, says `stopped; no file was written` and ends.
+On a local disk that takes no time. On a network share the close first sends
+what the share does not have yet, less than 40 MiB: cuts of 4.9 GB stopped a
+third and two thirds of the way ended 0.1 to 0.3 s after the signal, in four
+tries. A program that stops the tool should still give it a few seconds, and
+more on a slow share, before it sends SIGKILL.
+
+A tool that is killed outright cannot clean up. Where the file system has
+unnamed temporary files, as the disks of a Linux host do, nothing is left: the
+temporary has no name, and the system frees it with the process. On a file
+system without them, which a network share is, two hidden entries stay beside
+`OUT.mp4`: the file `.hstream-program-output-XXXXXX`, which holds what was cut
+so far and can be as large as the cut, and the empty directory
+`.hstream-program-cleanup-XXXXXX`. The tool does not remove them later, also
+not when it cuts into the same directory again. Remove them by hand when no
+cut into that directory is running: `rm` the file, `rmdir` the directory.
+
 | Exit status | Meaning |
 | --- | --- |
 | 0 | the cut is in `OUT.mp4` |
@@ -282,7 +348,8 @@ input do not stop a cut.
 - Clean up after being killed outright (SIGKILL, a power cut) on a file
   system without unnamed temporary files, which a network share is: a hidden
   `.hstream-program-output-…` file and a `.hstream-program-cleanup-…`
-  directory can stay beside `OUT.mp4` and can be removed.
+  directory stay beside `OUT.mp4` until somebody removes them. "Stopping it
+  and what it returns" says how.
 
 ## A game's shift lists
 
@@ -706,5 +773,10 @@ it, so the tool and the desktop cannot come to two readings of one name.
 `//src/apps/hstream-shifts:shifts_tool_test` runs the built tool: `cut` on
 hand-written MP4s, `import` and `list` on games it makes in a temporary
 directory, with telemetry databases written from the recording schema. It
-needs no ffmpeg. The libraries have `shift_documents_test`,
-`shift_storage_test`, `shift_import_test` and `published_archives_test`.
+needs no ffmpeg. A local disk answers at once where a share makes a cut wait,
+so the test preloads `slow_file_shim.so` (`SlowFileShim.c`) into the tool for
+those cases: it makes `fsync`, `close` and `sync_file_range` of the cut's
+output wait, records the `sync_file_range` calls the cut hands its output over
+with, and fails one of them where a case asks for a write the file system did
+not take. The libraries have `shift_documents_test`, `shift_storage_test`,
+`shift_import_test` and `published_archives_test`.

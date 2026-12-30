@@ -43,7 +43,7 @@ STRING = re.compile(r'"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])\'')
 # The questions each function asks, and how often it is written there.
 ASKED = {
     "PipelineApp.cpp": {
-        "PipelineApplication::createPipelines": {"ExactPair": 2, "InitialOffsetsConfigured": 1},
+        "PipelineApplication::createPipelines": {"ExactPair": 3, "InitialOffsetsConfigured": 1},
         "PipelineApplication::bound_playback_frames": {"PairFrameRate": 1, "ExactPair": 1},
         "PipelineApplication::playback_horizon_ns": {"ExactPair": 1},
         "PipelineApplication::collect_progress_metrics": {"HasPlaylist": 1},
