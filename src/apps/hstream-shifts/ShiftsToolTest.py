@@ -26,6 +26,7 @@ from, what a person's statements take out of it, and each exit status the comman
 correction of each verb through the list and through a video's sidecar, what `list` then shows, and every word
 undone until `list` prints its first bytes again; the shifts and candidates to review, a review file with its
 candidates, and the videos of the roster's own side; each exit status the commands can give.
+
 `scan` on a made-up run: a telemetry database written from the shipped schema, an archive that this host's
 ffmpeg encodes from pictures drawn here, in which one standing player's sweater shows three stripes, and a
 graph of three nodes that stands in for the reader's model and reads those stripes as a number
@@ -2282,7 +2283,8 @@ VIDEO_TABLE = ("side,number,start,end,confidence\n"
                "home,22,20,28,0.2\n"
                "away,9,5,50,\n")
 INTRODUCED = f"list imported-first, archive {ARCHIVE}, which begins at 00:05:00.000 of the game (sidecar)\n"
-# The baseline's `shifts` section as it ships, key by key, with the one other key the tool reads.
+# What `video`, `list` and `correct` read of the baseline's `shifts` section, as it ships, key by key, with the one
+# other key the tool reads.
 SHIFT_KEYS = {"video": (("trim_to_play", "true"), ("lead_in_seconds", "3"), ("tail_seconds", "5"),
                         ("maximum_stoppage_seconds", "60"), ("merge_gap_seconds", "30"), ("include_inferred", "false"),
                         ("routes", "[program_4k, program, program_mobile, stitched]"), ("minimum_confidence", "0.5")),
@@ -5106,6 +5108,8 @@ def list_checks(games):
     assert result.stderr.startswith("hstream-shifts list: the list is on another clock than the game's corrections "
                                     "were made on: right_offset_ns is 50000000 in the list and 16683333 in the "
                                     "corrections"), result.stderr
+
+
 # ---- scan: a made-up run, an archive whose pictures are drawn here, and a stand-in for the number reader.
 
 PICTURE_WIDTH, PICTURE_HEIGHT = 640, 360

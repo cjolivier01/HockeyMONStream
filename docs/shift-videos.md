@@ -1773,7 +1773,10 @@ temporary directory, with telemetry databases written from the recording
 schema and archives written by hand;
 `//src/apps/hstream-shifts:shifts_correct_tool_test` has the cases of
 `roster`, of `correct`, of what `list` shows of a corrected list and for
-review, and of the review file. They need no ffmpeg. A local
+review, and of the review file. They need no ffmpeg, but for the cases of
+`scan`, which `shifts_tool_test` has as well: the scans that read pictures
+have the host's ffmpeg encode them, and say `SKIPPED` where it cannot
+(`docs/shift-detection.md`, "Tests"). A local
 disk answers at once where a share makes a cut wait, so the test preloads
 `slow_file_shim.so` (`SlowFileShim.c`) into the tool for those cases: it makes
 `fsync`, `close` and `sync_file_range` of the cut's output wait, records the
