@@ -386,6 +386,25 @@ bool IsImportName(std::string_view name) {
   return true;
 }
 
+std::optional<ImportNameConflict> FindImportNameConflict(std::string_view name) {
+  // The inventory lists paths from the game's directory on: `_hockeymon/shifts/imported-NAME.json`.
+  const fs::path game;
+  const std::string directory = game_storage::InventoryRole(ShiftDirectory(game));
+  const auto role = [&](std::string_view part) {
+    return game_storage::InventoryRole(ListPath(game, ImportedListName(std::string(part))));
+  };
+  ImportNameConflict conflict;
+  conflict.role = role(name);
+  if (conflict.role == directory)
+    return std::nullopt;
+  // The whole name is the last part asked, so a part is always found.
+  for (size_t length = 1; length <= name.size() && conflict.word.empty(); ++length)
+    for (size_t at = 0; at + length <= name.size() && conflict.word.empty(); ++at)
+      if (role(name.substr(at, length)) == conflict.role)
+        conflict.word = std::string(name.substr(at, length));
+  return conflict;
+}
+
 std::string ImportedListName(const std::string& import_name) {
   return kImported + import_name;
 }

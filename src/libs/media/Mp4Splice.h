@@ -78,10 +78,16 @@ struct Mp4Index {
 // Reads the index of an MP4: its movie box and nothing of its media. Refuses by name, with
 // FailedPrecondition, a file that is whole and that the splice does not take: a fragmented file, a
 // file with no video track or with two, video that is neither HEVC nor H.264, a second sound track,
-// sound that is not AAC, pictures presented in another order than they are decoded, a track with
-// more than one sample description or more than one edit, and a video description without its
-// parameter sets. A file that is not there is NotFound; one that is not what its boxes say is DataLoss,
-// and so is one that is no MP4 at all, which is said without repeating bytes of it as a box's name.
+// sound in another sample entry than mp4a, pictures presented in another order than they are decoded,
+// a track with more than one sample description or with an edit after the one that plays its media,
+// and a video description without its parameter sets. A file that is not there is NotFound; one that
+// is not what its boxes say is DataLoss, and so is one that is no MP4 at all, which is said without
+// repeating bytes of it as a box's name.
+//
+// mp4a is the entry AAC has, and the published archives' sound is AAC. What else such an entry can
+// hold, MP3 for one, is not told from it: the entry's object type is not read, and such sound is cut
+// as AAC is, frame by frame. Empty edits before the one that plays a track's media are taken: they
+// say that the track begins late.
 //
 // The order of the pictures is taken from two places. The track's times: a file whose times present
 // its pictures in another order than its samples is refused. And, for HEVC, the stream: an index can
@@ -162,10 +168,13 @@ struct SplicePlan {
 // to start on an IDR picture (H.264, HEVC with `idr_only`, a stream that may reorder its pictures),
 // and the last bytes of each HEVC range, so it takes the source beside its index. InvalidArgument
 // names a range that holds no picture, is empty or reversed or begins before zero, a chapter that
-// lies in no range or outside the range it names, and a cut of more samples than a file may hold;
-// FailedPrecondition a range with no picture to start on, a cut that would begin on a picture with a
-// negative composition offset, and a join that would present a picture before the one before it. A
-// source that changed since its index was read is Aborted.
+// lies in no range or outside the range it names, a cut of more samples than a file may hold, and an
+// HEVC range whose last sample, with the unit that closes the range, would be larger than the 32 bits
+// a sample's size is stated in; FailedPrecondition a range with no picture to start on, a cut that
+// would begin on a picture with a negative composition offset, and a join that would present a
+// picture before the one before it. A source whose size is no longer the one its index was read at is
+// Aborted. Nothing else of a change is looked for: of a source changed in place, the bytes that lie
+// there then are copied by the index that was read before.
 absl::StatusOr<SplicePlan> PlanMp4Splice(
     const std::filesystem::path& source,
     const Mp4Index& index,

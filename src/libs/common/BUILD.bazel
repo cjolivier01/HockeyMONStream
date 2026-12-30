@@ -21,6 +21,24 @@ cc_test(
 )
 
 cc_library(
+    name = "compressed_queues",
+    srcs = ["CompressedQueues.cpp"],
+    hdrs = ["CompressedQueues.h"],
+    include_prefix = INCLUDE_PREFIX,
+    visibility = ["//visibility:public"],
+    deps = [":config_path", "@gstreamer", "@com_google_absl//absl/status:statusor", "@yaml-cpp"],
+)
+
+cc_test(
+    name = "compressed_queues_test",
+    srcs = ["CompressedQueuesTest.cpp"],
+    size = "small",
+    args = ["$(location //configs:baseline.yaml)"],
+    data = ["//configs:baseline.yaml"],
+    deps = [":compressed_queues", "@yaml-cpp"],
+)
+
+cc_library(
     name = "paced_playback_config",
     srcs = ["PacedPlaybackConfig.cpp"],
     hdrs = ["PacedPlaybackConfig.h"],

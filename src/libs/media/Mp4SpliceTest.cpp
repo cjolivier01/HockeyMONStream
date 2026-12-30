@@ -1282,7 +1282,7 @@ void Arguments(const fs::path& directory, const fs::path& published) {
   Check(got == static_cast<ssize_t>(tiny->bytes) && piped.substr(4, 4) == "ftyp", "What came through the pipe");
   Interrupted(published, index, *good, ReadFile(scratch_copy));
 
-  // A source that changed after its index was read is not cut.
+  // A source whose size changed after its index was read is not cut.
   const fs::path grown = directory / "grown.mp4";
   fs::copy_file(published, grown);
   const Mp4Index before = IndexOf(grown);
@@ -1601,7 +1601,7 @@ void Refusals(const fs::path& directory, const fs::path& working, const fs::path
         "Cannot open " + locked.string() + ": Permission denied",
         "A file that cannot be opened");
   }
-  // How many boxes are passed over before the index, and how large the first box may be.
+  // How many boxes are passed over before the index, and how large the file type box may be.
   const auto with_front = [&](const std::string& name, const std::string& front) {
     Fixture fixture = whole;
     fixture.before = front + fixture.before.substr(32);
@@ -1625,12 +1625,12 @@ void Refusals(const fs::path& directory, const fs::path& working, const fs::path
   const Mp4Index large_type = IndexOf(with_front("large-type", typed(4096)));
   Check(
       large_type.file_type.size() == 4096 && large_type.video.offset[0] == IndexOf(working).video.offset[0] + 4064,
-      "A first box of 4096 bytes");
+      "A file type box of 4096 bytes");
   RefusedRead(
       with_front("larger-type", typed(4097)),
       refused,
       "has a ftyp box larger than the splice reads",
-      "A first box of 4097 bytes");
+      "A file type box of 4097 bytes");
   // An index of more than a gigabyte, as a file with a hole says it has.
   const fs::path huge = file("huge-index", type + Big(1, 4) + "moov" + Big((uint64_t{1} << 30) + 1, 8));
   fs::resize_file(huge, 32 + (uint64_t{1} << 30) + 1);
@@ -3292,6 +3292,101 @@ void ShortLengths(const fs::path& directory) {
   }
 }
 
+// The unit that closes an HEVC range becomes part of the range's last sample, and a cut states a
+// sample's size in 32 bits, as its source does. No picture is near that size; a file can say that one
+// is, and here such a file is a hole. A range is closed where its last sample and the unit still fit
+// 32 bits, and refused by name where they do not: written all the same, the size would wrap around
+// and the cut's index would state a few bytes for a sample of four gigabytes.
+void LargeSamples(const fs::path& directory) {
+  const auto invalid = absl::StatusCode::kInvalidArgument;
+  // Twenty pictures without sound, the index first: the last picture is the file's last bytes, so its
+  // size is restated and the file made as long as that.
+  const auto made = [&](bool hevc, uint64_t last_size, const std::string& name) {
+    test::SyntheticMp4 shape;
+    shape.hevc = hevc;
+    shape.index_first = true;
+    shape.pictures = 20;
+    shape.sound = false;
+    const fs::path plain = directory / (name + "-plain.mp4");
+    WriteFile(plain, test::MakeSyntheticMp4(shape));
+    const uint64_t last_at = IndexOf(plain).video.offset[19];
+    const fs::path path = Variant(directory, plain, name, [&](Fixture& fixture) {
+      std::string& sizes = Table(TrackOf(fixture.movie, "vide"), "stsz").payload;
+      Put(&sizes, sizes.size() - 4, last_size, 4);
+    });
+    fs::resize_file(path, last_at + last_size);
+    return path;
+  };
+  const std::vector<SpliceRange> all = {{0, kSecond}};
+  const uint64_t widest = 0xffffffff, unit = 6;
+
+  // The largest sample that takes the unit: the cut states it as the largest size there is.
+  const fs::path fits = made(true, widest - unit, "large-sample-closed");
+  const Mp4Index fits_index = IndexOf(fits);
+  const auto closed = PlanMp4Splice(fits, fits_index, all, {});
+  Check(closed.ok(), "The plan of a range whose last sample just takes the unit: " + closed.status().ToString());
+  Check(
+      closed->pieces.size() == 1 && closed->pieces[0].video_count == 20 && closed->pieces[0].end_of_sequence,
+      "A range that ends with a very large sample is closed");
+  // The write is stopped at its second question, when the index is written and no sample is: the
+  // index is read back from a file made as long as the plan says the cut is.
+  const fs::path cut = directory / "large-sample-closed-cut.mp4";
+  const int fd = ::open(cut.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+  Check(fd >= 0, "Cannot create " + cut.string());
+  int asked = 0;
+  const auto stopped = SpliceMp4(fits, fits_index, *closed, fd, [&] { return ++asked == 2; });
+  ::close(fd);
+  Check(absl::IsCancelled(stopped) && fs::file_size(cut) > 0, "A cut stopped after its index: " + stopped.ToString());
+  fs::resize_file(cut, closed->bytes);
+  const Mp4Index cut_index = IndexOf(cut);
+  Check(cut_index.video.samples() == 20, "The cut of a very large sample holds its twenty pictures");
+  for (size_t sample = 0; sample < 19; ++sample)
+    Check(cut_index.video.size[sample] == fits_index.video.size[sample], "The sizes before a very large sample");
+  Check(cut_index.video.size[19] == widest, "A very large sample and the unit are stated as one size");
+  Check(
+      cut_index.video.offset[19] + widest == closed->bytes && closed->bytes > (uint64_t{1} << 32),
+      "A cut ends with its last sample, the unit in it");
+
+  // One byte more, and the size has no room for the unit: the range is refused by its number, by a
+  // plan and by a write that is handed such a plan. A range that ends before that sample is planned
+  // as any other, and so is a plan that does not close the range.
+  const fs::path over = made(true, widest - unit + 1, "large-sample-refused");
+  const Mp4Index over_index = IndexOf(over);
+  const std::string too_large =
+      " ends with a picture too large for the 6 bytes that close an HEVC range: a cut states a sample's size in 32 "
+      "bits";
+  Refused(PlanMp4Splice(over, over_index, all, {}).status(), invalid, "Range 1" + too_large, "A sample too large");
+  Refused(
+      PlanMp4Splice(over, over_index, {{0, 300 * kMillisecond}, {0, kSecond}}, {}).status(),
+      invalid,
+      "Range 2" + too_large,
+      "A sample too large in a second range");
+  const auto before = PlanMp4Splice(over, over_index, {{0, 300 * kMillisecond}}, {});
+  Check(before.ok() && before->pieces[0].video_count == 9, "A range that ends before the sample that is too large");
+  const fs::path scratch = directory / "large-sample-refused-cut.mp4";
+  const auto write = [&](bool end_of_sequence) {
+    SplicePlan plan;
+    plan.pieces = {{0, 20, 0, 0, end_of_sequence}};
+    fs::remove(scratch);
+    const int out = ::open(scratch.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+    Check(out >= 0, "Cannot create " + scratch.string());
+    const auto status = SpliceMp4(over, over_index, plan, out, {});
+    ::close(out);
+    Check(fs::file_size(scratch) == 0, "A plan that is refused writes nothing");
+    return status;
+  };
+  Refused(write(true), invalid, "Range 1" + too_large, "A plan that closes a sample too large");
+  Refused(write(false), invalid, "The plan states another size than its cut file has", "A plan that does not close it");
+
+  // An H.264 range takes no unit: its last sample may be the largest there is.
+  const fs::path h264 = made(false, widest, "large-sample-h264");
+  const auto open_ended = PlanMp4Splice(h264, IndexOf(h264), all, {});
+  Check(
+      open_ended.ok() && open_ended->pieces[0].video_count == 20 && !open_ended->pieces[0].end_of_sequence &&
+          open_ended->bytes > (uint64_t{1} << 32),
+      "An H.264 range that ends with the largest sample there is");
+}
+
 void H264(const fs::path& directory, const fs::path& working, const fs::path& published) {
   FortyJoins(directory, published);
   IndexLast(directory, working, published);
@@ -3306,9 +3401,10 @@ void H264(const fs::path& directory, const fs::path& working, const fs::path& pu
 
 int main() {
   try {
-    // A splice that went wrong could write without end. The largest file here is a hole of a gigabyte.
+    // A splice that went wrong could write without end. The largest files here are holes of a little
+    // over four gigabytes: a sample of the largest size a table states, in a file that long.
     const struct rlimit largest_file {
-      rlim_t{3} << 30, rlim_t{3} << 30
+      rlim_t{5} << 30, rlim_t{5} << 30
     };
     Check(::setrlimit(RLIMIT_FSIZE, &largest_file) == 0, "Cannot bound the size of the test's files");
     // And few descriptors, so that one left open at every read is noticed.
@@ -3335,6 +3431,7 @@ int main() {
         H264(directory, working, published);
     }
     ShortLengths(root.path);
+    LargeSamples(root.path);
     Units(root.path);
     ParameterSets(root.path);
     WholeGroups(root.path);

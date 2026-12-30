@@ -15,6 +15,7 @@
 #include <functional>
 #include <iostream>
 #include <limits>
+#include <map>
 #include <string>
 #include <thread>
 #include <vector>
@@ -820,6 +821,78 @@ void Documents(const fs::path& root) {
       "A command that does not wait writes nothing while the lock is held");
 }
 
+void ListedNames(const fs::path& root) {
+  // The game's inventory tells what a file is by parts of its name. An import whose document it would list as
+  // something else than it lists the shift directory is found, with what it would be listed as and the part
+  // of the name that does it: the shortest such part, and the first of two as short.
+  const auto found = [](const std::string& name) {
+    const auto conflict = FindImportNameConflict(name);
+    return conflict ? conflict->word + " " + conflict->role : std::string("none");
+  };
+  const std::vector<std::pair<std::string, std::string>> names = {
+      {"journal", "journal recovery"},
+      {"2026-journal-b", "journal recovery"},
+      {"journals", "journal recovery"},
+      {"recovery", "recovery recovery"},
+      {"a_recovery_1", "recovery recovery"},
+      {"hstream-finalize-1", "hstream-finalize- recovery"},
+      {"a-hstream-finalize-", "hstream-finalize- recovery"},
+      {"recovery-journal", "journal recovery"},
+      {"journal-recovery", "journal recovery"},
+      {"journaljournal", "journal recovery"},
+      {"hstream-finalize-recovery", "recovery recovery"},
+      {"xrecoveryjournalx", "journal recovery"},
+      {std::string(25, 'a') + "journal", "journal recovery"},
+      // What only comes near a word the inventory knows, or holds one where the inventory looks for it
+      // at a name's beginning or as the whole name, is an import's name like any other.
+      {"a", "none"},
+      {"final", "none"},
+      {"journa", "none"},
+      {"ournal", "none"},
+      {"jour-nal", "none"},
+      {"recover", "none"},
+      {"ecovery", "none"},
+      {"hstream-finalize", "none"},
+      {"hstream_finalize-1", "none"},
+      {"finalize-1", "none"},
+      {"lock", "none"},
+      {"a-lock", "none"},
+      {"work", "none"},
+      {"hstream-job-1", "none"},
+      {"hstream-runtime", "none"},
+      {"hstream-stitch-1", "none"},
+      {"hstream-rink-1", "none"},
+      {"play_tracker_config", "none"},
+      {"manifest", "none"},
+      {std::string(32, 'j'), "none"}};
+  for (const auto& [name, said] : names)
+    expect(
+        IsImportName(name) && found(name) == said,
+        "What the inventory makes of an import named " + name + ": " + found(name) + ", expected " + said);
+
+  // The answers are the inventory's own: each of those documents, written into a game, is listed with the
+  // role that was foretold, and a name without a conflict with the role of the shift directory.
+  const fs::path game = root / "listed-names";
+  fs::create_directories(game);
+  for (const auto& [name, said] : names)
+    expect(
+        WriteDocument(game, ImportedListName(name) + ".json", "{}", std::chrono::milliseconds(300), {}).ok(),
+        "A document named for " + name + " must be written");
+  const YAML::Node inventory = YAML::LoadFile(hm::game_storage::StatePath(game, "manifest.json").string());
+  std::map<std::string, std::string> roles;
+  for (const auto& entry : inventory["files"])
+    roles[entry["path"].as<std::string>()] = entry["role"].as<std::string>();
+  const std::string directory = roles["_hockeymon/shifts"];
+  expect(directory == "saved-state", "The shift directory is listed as saved state: " + directory);
+  for (const auto& [name, said] : names) {
+    const std::string listed = roles["_hockeymon/shifts/" + ImportedListName(name) + ".json"];
+    const auto conflict = FindImportNameConflict(name);
+    expect(
+        conflict ? listed == conflict->role && listed != directory : listed == directory,
+        "The inventory lists the document of an import named " + name + " as " + listed + "; foretold: " + found(name));
+  }
+}
+
 void Origins(const fs::path& root) {
   const std::string argued =
       "game-at-launch: {hstream_ui: {playback_start_time: '00:05:50', job: {arguments: "
@@ -1563,6 +1636,7 @@ int main() {
   part("The saves", [&] { Saves(root); });
   part("The look for an owner", [&] { Owners(root); });
   part("A document's write", [&] { Documents(root); });
+  part("The names the inventory knows", [&] { ListedNames(root); });
   part("A run's origin", [&] { Origins(root); });
   part("An archive's start", [&] { Archives(root); });
   part("The bindings", [&] { Bindings(root); });
