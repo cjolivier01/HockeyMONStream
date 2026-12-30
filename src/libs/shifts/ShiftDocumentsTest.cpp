@@ -2,6 +2,7 @@
 // number here is made up.
 #include <unistd.h>
 
+#include <cerrno>
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
@@ -16,6 +17,14 @@
 #include "hstream/src/libs/shifts/ShiftJson.h"
 #include "hstream/src/libs/shifts/ShiftList.h"
 #include "hstream/src/libs/shifts/ShiftTime.h"
+
+// The C library says how much of its memory the process holds since glibc 2.33.
+#if defined(__GLIBC__)
+#if __GLIBC_PREREQ(2, 33)
+#include <malloc.h>
+#define SHIFT_DOCUMENTS_TEST_COUNTS_MEMORY 1
+#endif
+#endif
 
 namespace fs = std::filesystem;
 using namespace hm::shifts;
@@ -601,6 +610,25 @@ void Json(const fs::path& root) {
           "INVALID_ARGUMENT: " + (root / "long.json").string() +
               " is larger than a made-up file (199999 bytes at most)",
       "A file one byte above the largest size is refused");
+  // The error number an earlier call left says nothing of a read that worked.
+  errno = EINTR;
+  const auto after_interruption = json::ReadFile(root / "long.json", long_text.size(), "a made-up file");
+  errno = 0;
+  expect(
+      after_interruption.ok() && *after_interruption == long_text,
+      "A file is read whole while the error number still says that a call was interrupted");
+  // A process whose standard input is closed is given descriptor 0 for the next file it opens: a file like
+  // any other.
+  const int kept_input = ::dup(STDIN_FILENO);
+  ::close(STDIN_FILENO);
+  const auto through_zero = json::ReadFile(root / "small.json", 8, "a made-up file");
+  if (kept_input >= 0) {
+    ::dup2(kept_input, STDIN_FILENO);
+    ::close(kept_input);
+  }
+  expect(
+      through_zero.ok() && *through_zero == "{\"a\": 1}",
+      "A file is read through descriptor 0: " + Said(through_zero.status()));
 
   expect(
       json::Sha256Hex("abc") == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" &&
@@ -2252,6 +2280,69 @@ void Edges() {
       Said(ValidateShiftList(imported)) == "INVALID_ARGUMENT: source.format must name the format that was imported",
       "A format's name of 33 bytes");
 }
+
+// The bytes the process holds of the C library's allocator; 0 where the library does not say, and under a tool
+// that puts its own allocator in the library's place.
+size_t HeldBytes() {
+#ifdef SHIFT_DOCUMENTS_TEST_COUNTS_MEMORY
+  return ::mallinfo2().uordblks;
+#else
+  return 0;
+#endif
+}
+
+void GivesBack() {
+  // A parse, a node and its copies, a list of names, a print and a hash give back what they took: the same work
+  // done thousands of times leaves the process holding what it held after the first two hundred rounds. A layer
+  // that kept a node, a list of names, a parser, a printed text or a hash of each round would hold more with
+  // every round.
+  std::string text = "{";
+  for (int i = 0; i < 12; ++i)
+    text += "\"member-" + std::to_string(i) + "\": [" + std::to_string(i) +
+        ", 0.5, \"a made-up text\", true, null, {\"k\": 1}], ";
+  text += "\"last\": {}}";
+  size_t seen = 0;
+  const auto round = [&] {
+    const auto parsed = json::Parse(text);
+    if (!parsed.ok())
+      return;
+    const json::Node copy = *parsed;
+    json::Node moved = copy;
+    const json::Node taken = std::move(moved);
+    for (const std::string& name : taken.Names())
+      seen += taken.Member(name).Size() + taken.Member(name).Element(2).text().size();
+    json::Node list = json::Node::Array();
+    list.Add(json::Node::Text("a made-up text"));
+    list.Add(json::Node::Whole(5));
+    list.Add(json::Node::Real(0.5));
+    list.Add(json::Node::Truth(true));
+    json::Node made = json::Node::Object();
+    made.Set("list", list);
+    made.Set("again", list);
+    made.Remove("again");
+    seen += json::Print(made).size() + json::Print(taken).size() + json::Sha256Hex(text).size();
+    absl::Status fault;
+    json::Fields fields(taken, "", &fault);
+    seen += fields.Array("member-3", 8).Size() + fields.Object("last").Names().size() + (fault.ok() ? 1 : 0);
+  };
+  round();
+  const size_t a_round = seen;
+  const int warming = 200, counted = 5000;
+  for (int i = 1; i < warming; ++i)
+    round();
+  const size_t before = HeldBytes();
+  for (int i = 0; i < counted; ++i)
+    round();
+  const long long more = static_cast<long long>(HeldBytes()) - static_cast<long long>(before);
+  expect(
+      a_round > 1000 && seen == a_round * static_cast<size_t>(warming + counted),
+      "Every round reads and prints the same: " + std::to_string(a_round) + " a round, " + std::to_string(seen) +
+          " in all");
+  expect(
+      more <= 65536,
+      "The JSON layer gives back what it takes: " + std::to_string(more) + " bytes more are held after " +
+          std::to_string(counted) + " rounds");
+}
 } // namespace
 
 int main() {
@@ -2264,6 +2355,7 @@ int main() {
   Rules();
   Members();
   Edges();
+  GivesBack();
   fs::remove_all(root);
   return ok ? 0 : 1;
 }
