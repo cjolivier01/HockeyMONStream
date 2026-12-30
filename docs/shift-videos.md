@@ -870,8 +870,9 @@ list's own archive also has to be the file the list knew: the same size and
 the same number of pictures, or the video is refused. Any other archive is
 cut only where its start is recorded, in a receipt, a database of its run or
 its sidecar, as an import reads it; `video` then says that the archive is
-taken to be on the list's clock. No start is assumed, and `video` takes no
-`--archive-start`.
+taken to be on the list's clock. So is an archive of the list's own run
+where the list states no origin of its clock, without that sentence. No start
+is assumed, and `video` takes no `--archive-start`.
 
 A list imported with `--clock game` names no archive, so `--archive` says
 which one to cut.
