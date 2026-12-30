@@ -630,14 +630,15 @@ program, not to a description of it.
   two totals differ in their last place at most, which decides something only where a total equals the
   limit, or another total, to that place.
 
-Held against the program outside the repository, on three recorded games, with the roster of numbers worn
-and with a scoresheet's roster, with one reader and with two: decoder T's seconds for every skater were the
-program's in every one of 384,717 cells of skater and second, and so were the numbers discovered and
-replaced, the labelled looks and the agreement of the colour model.
+Held against the program outside the repository, on three recorded games, each with the roster of numbers
+worn and with a scoresheet's roster, with one reader and with two: twelve comparisons. Decoder T's seconds
+for every skater were the program's in every one of them, 1,546,196 cells of skater and second in all, and
+so were the numbers discovered and replaced, the labelled looks and the agreement of the colour model.
 
-On one thread the front end and decoder T take 0.13 to 0.34 s for a game of an hour to an hour and a half,
-with 27,000 to 47,000 segments; reading the evidence file and making the arrays takes 0.5 to 0.8 s, and the
-process holds 220 to 340 MB at its largest, most of it the evidence as it is read.
+On one thread the front end and decoder T take between a tenth and half of a second for a game of an hour
+to an hour and a half, with 27,000 to 47,000 segments; reading the evidence file and making the arrays
+takes under a second, and the process holds up to 350 MB at its largest, most of it the evidence as it is
+read.
 
 ### Tests, and making the table again
 
