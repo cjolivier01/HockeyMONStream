@@ -194,6 +194,10 @@ void TheActiveSeconds() {
   Expect(
       count(PresenceActive({{100.0, 200.0}}, settings, 50)) == 50,
       "A period that covers no second of the grid is as none: every second counts");
+  Expect(
+      count(PresenceActive({{100.0, 200.0}}, settings, 70)) == 70 &&
+          count(PresenceActive({{100.0, 200.0}}, settings, 71)) == 1,
+      "Also one that begins right after the grid's last second; a second later it covers that second alone");
   {
     settings.period_lead_s = 0;
     settings.period_tail_s = 0;
@@ -679,6 +683,34 @@ void ASkatersMultipliers() {
         "A sighting's share is taken from the running sums, as the measured program takes it");
   }
   {
+    // The running sums begin at nothing: probabilities as small as these would be lost in sums that began
+    // anywhere else.
+    const std::vector<double> faint(10, 1e-20);
+    SolverSkaterSightings one;
+    one.covered = Mask("0000000000");
+    one.sighting = {0};
+    one.weight = {1.0};
+    one.mark = {0};
+    one.first = {2};
+    one.last = {3};
+    settings.player_prior_sightings = 1e-30;
+    double before2 = 0.0, before4 = 0.0, all = 0.0;
+    for (size_t second = 0; second < 10; ++second) {
+      all += 1e-20;
+      if (second == 1)
+        before2 = all;
+      if (second == 3)
+        before4 = all;
+    }
+    const double share = (before4 - before2) / 2.0;
+    const auto of = SkaterMultipliers(one, rates, faint.data(), Mask("1111111111"), settings);
+    Expect(
+        share > 0.9e-20 && of[0] == (share + 1e-30) / (rate_on * all + 1e-30) && of[0] > 0.2 && of[0] < 0.25,
+        "A probability of 1e-20 a second counts: seen on by about 1e-20 against 0.45 * 1e-19 expected");
+    Expect(of[1] == ((1.0 - share) + 1e-30) / (rate_off * (10.0 - all) + 1e-30), "And off by what is left of 1");
+    settings.player_prior_sightings = 5;
+  }
+  {
     // The bounds.
     settings.player_prior_sightings = 0.03125;
     const auto low = SkaterMultipliers(
@@ -718,6 +750,17 @@ void ASkatersMultipliers() {
     Expect(
         of[0] == 5.0 / (rate_on * open_on + 5.0) && of[1] == 5.0 / (rate_off * open_off + 5.0),
         "Open are the play seconds no sighting covers");
+  }
+  {
+    // The grid's first second counts like any other: with play from it, the sighting of seconds 0 and 1
+    // has him on by (0.5 + 0.25) / 2, and the seconds 0 and 1 are open too.
+    const std::vector<bool> early = Mask("1111111100");
+    const double on = 0.5 * 0.75 + 1.0 * 0.375 + 0.75 * 0.125, off = 0.5 * 0.25 + 1.0 * 0.625 + 0.75 * 0.875;
+    const double open = 0.5 + 0.25 + 0.75 + 0.25 + 0.125 + 0.0;
+    const auto of = SkaterMultipliers(own, rates, posterior.data(), early, settings);
+    Expect(
+        of[0] == (on + 5.0) / (rate_on * open + 5.0) && of[1] == (off + 5.0) / (rate_off * (6.0 - open) + 5.0),
+        "A sighting in the grid's first second counts, and that second is open");
   }
 }
 
@@ -995,6 +1038,9 @@ void WhereChangesFall() {
         "No play: every change falls evenly into the seconds there are");
     const auto all = PresenceChangeShares(Mask("1111"), Mask("1111"), settings);
     Expect(all.play == 1.0 - 0.8 && all.stoppage == 0.8 / 1e-3, "All play");
+    const auto one = PresenceChangeShares(Mask("1011"), Mask("0100"), settings);
+    Expect(
+        one.stoppage == 0.8 && one.play == (1.0 - 0.8) / 1e-3, "One second of a period, which is no play: all of it");
     const auto outside = PresenceChangeShares(Mask("0101"), Mask("0000"), settings);
     Expect(outside.play == 1.0 - 0.8 && outside.stoppage == 0.8 / 1e-3, "No second of a period: as all play");
     settings.boundary_at_stoppage = 0.25;
@@ -1150,7 +1196,7 @@ void TheMates() {
   {
     // What a source tells: over the play seconds 0 to 3; seconds 4 and 5 are no play.
     const std::vector<double> receiver = {1.0, 1.0, 0.0, 0.0, 1.0, 1.0}, source = {1.0, 0.5, 0.5, 0.0, 1.0, 1.0};
-    const std::vector<size_t> play = {0, 1, 2, 3};
+    const std::vector<bool> play = Mask("111100");
     const auto says = MateSays(receiver.data(), source.data(), play, settings);
     // Both on 1.5 s, the receiver 2 s, the source 2 s of 4: a share of a half.
     const double while_on = (1.5 + 60.0 * 0.5) / (2.0 + 60.0), while_off = (0.5 + 60.0 * 0.5) / (2.0 + 60.0);
@@ -1163,11 +1209,18 @@ void TheMates() {
     settings.mate_smoothing_s = 4;
     const auto less = MateSays(receiver.data(), source.data(), play, settings);
     Expect(less.on == std::log((1.5 + 2.0) / 6.0) - std::log((0.5 + 2.0) / 6.0), "The smoothing is the setting's");
+    // Over other seconds of play they are another pair; and without play nothing is told.
+    const auto later = MateSays(receiver.data(), source.data(), Mask("001111"), settings);
+    Expect(
+        later.on == std::log((2.0 + 4.0 * 0.625) / 6.0) - std::log((0.5 + 4.0 * 0.625) / 6.0),
+        "Only the seconds of play count: of four, both are on two, the receiver two, the source two and a half");
+    const auto none = MateSays(receiver.data(), source.data(), Mask("000000"), settings);
+    Expect(none.on == 0.0 && none.off == 0.0, "Without a second of play nothing is told");
   }
   {
     // The bounds: shares inside 0.001 and 0.999, logarithms inside the clip.
     const std::vector<double> receiver = {1.0, 1.0, 0.0, 0.0}, source = {1.0, 1.0, 0.0, 0.0};
-    const std::vector<size_t> play = {0, 1, 2, 3};
+    const std::vector<bool> play = Mask("1111");
     settings = baseline;
     settings.mate_smoothing_s = 0;
     settings.mate_clip = 100;
@@ -1326,6 +1379,13 @@ void TheDecoder() {
     const auto nothing =
         Take(SolvePresence(empty.front, {{SolverTeam::kA, 11}}, baseline, model.presence), "no instant");
     Expect(!nothing.ran && nothing.seconds == 1 && nothing.posterior.empty(), "Nor without an instant");
+    // One instant is enough.
+    Seen once;
+    once.front.identities = Listed({11}, {31});
+    once.Look(0.25, 1);
+    const auto one = Take(SolvePresence(once.front, {{SolverTeam::kA, 11}}, baseline, model.presence), "one instant");
+    Expect(
+        one.ran && one.seconds == 2 && one.posterior.size() == 2, "With one instant it runs, on a grid of two seconds");
   }
   {
     // A game without play, without a period and without a read still runs.
@@ -1502,7 +1562,7 @@ void WhatItCannotRunWith() {
         refuses(
             settings,
             model.presence,
-            "shifts.solver.presence.rest_phases 17 for team A's 3 skaters: a rest of 16.4 seconds has a second "
+            "shifts.solver.presence.rest_phases 17 for team A, which lists 3: a rest of 16.4 seconds has a second "
             "for each of its phases at least"),
         "Seventeen phases in a rest of 16.4 s");
     settings.rest_phases = 16;
@@ -1524,28 +1584,61 @@ void WhatItCannotRunWith() {
         Refuses(
             SolvePresence(seen.front, twelve, settings, model.presence).status(),
             absl::StatusCode::kInvalidArgument,
-            "Decoder P cannot run with shifts.solver.presence.rest_phases 100 for team B's 7 skaters: a rest of "
+            "Decoder P cannot run with shifts.solver.presence.rest_phases 100 for team B, which lists 7: a rest of "
             "32.8 seconds has a second for each of its phases at least"),
         "And not that of a team of seven; the team is named");
+    // A rest that has exactly a second for each phase is taken: of ten skaters half are on, and a rest is as
+    // long as a stay.
+    std::vector<SolverSkater> ten;
+    for (int n = 11; n < 21; ++n)
+      ten.push_back({SolverTeam::kB, n});
+    settings.rest_phases = 82;
+    Expect(
+        PresenceChainOf(10, settings).rest_advance == 1.0 &&
+            SolvePresence(seen.front, ten, settings, model.presence).ok(),
+        "82 phases in a rest of 82 s pass once a second, which is allowed");
+    settings.rest_phases = 83;
+    Expect(
+        Refuses(
+            SolvePresence(seen.front, ten, settings, model.presence).status(),
+            absl::StatusCode::kInvalidArgument,
+            "Decoder P cannot run with shifts.solver.presence.rest_phases 83 for team B, which lists 10: a rest of 82 "
+            "seconds has a second for each of its phases at least"),
+        "And 83 are not");
+    settings.rest_phases = 100;
+    twelve.resize(1);
+    Expect(
+        Refuses(
+            SolvePresence(seen.front, twelve, settings, model.presence).status(),
+            absl::StatusCode::kInvalidArgument,
+            "Decoder P cannot run with shifts.solver.presence.rest_phases 100 for team B, which lists 1: a rest of "
+            "16.4 seconds has a second for each of its phases at least"),
+        "Nor that of a team of one");
   }
 }
 
 // ---- The measured program's decoder P, on the made-up games.
 
-// A game of SolverCases.h with what a run of it gives the front end and decoder T.
+// A game of SolverCases.h with what a run of it gives the front end and decoder T. With a faceoff, its
+// first play stretch and its period begin at that second instead.
 struct Made {
   SolverCaseGame game;
   SolverEvidence view;
 };
-const Made& GameOf(const std::string& name) {
-  static std::map<std::string, Made> made;
+const Made& GameOf(const std::string& name, int64_t faceoff = -1) {
+  static std::map<std::pair<std::string, int64_t>, Made> made;
   static const auto games = SolverCaseGames();
-  const auto found = made.find(name);
+  const auto found = made.find({name, faceoff});
   if (found != made.end())
     return found->second;
-  Made& game = made[name];
+  Made& game = made[{name, faceoff}];
   game.game = MakeSolverCaseGame(games.at(name));
-  game.view = Take(MakeSolverEvidence(SolverCaseEvidence(game.game)), name + ": the evidence");
+  Evidence evidence = SolverCaseEvidence(game.game);
+  if (faceoff >= 0) {
+    evidence.play.at(0).start_ns = faceoff * 1000000000;
+    evidence.periods.at(0).start_ns = faceoff * 1000000000;
+  }
+  game.view = Take(MakeSolverEvidence(evidence), name + ": the evidence");
   return game;
 }
 SolverCaseRun RunOf(const std::string& name) {
@@ -1556,20 +1649,20 @@ SolverCaseRun RunOf(const std::string& name) {
   std::exit(1);
 }
 // The front end and decoder T of a run, once.
-const SolverPaths& PathsOf(const std::string& name) {
-  static std::map<std::string, SolverPaths> solved;
-  const auto found = solved.find(name);
+const SolverPaths& PathsOf(const std::string& name, int64_t faceoff) {
+  static std::map<std::pair<std::string, int64_t>, SolverPaths> solved;
+  const auto found = solved.find({name, faceoff});
   if (found != solved.end())
     return found->second;
   const SolverCaseRun run = RunOf(name);
-  const Made& made = GameOf(run.game);
+  const Made& made = GameOf(run.game, faceoff);
   SolverFrontSettings settings = front_baseline;
   if (run.both) {
     settings.readers = {"pinned", "stock"};
     settings.min_confidence.pinned = 0.8;
     settings.min_confidence.stock = 0.65;
   }
-  return solved[name] = Take(
+  return solved[{name, faceoff}] = Take(
              SolvePaths(made.view, SolverCaseRoster(run, made.game), settings, paths_baseline, model),
              name + ": decoder T");
 }
@@ -1646,7 +1739,11 @@ const Decoded& DecodedOf(const char* run) {
   }
   Decoded& made = decoded[name];
   size_t changed = 0;
-  made.paths = &PathsOf(row->of);
+  int64_t faceoff = -1;
+  for (const auto& moved : kSolverPresenceCaseFaceoffs)
+    if (name == moved.run)
+      faceoff = moved.second;
+  made.paths = &PathsOf(row->of, faceoff);
   made.settings = SettingsOf(name, &changed);
   made.presence =
       Take(SolvePresence(made.paths->front, made.paths->skaters, made.settings, model.presence), name + ": decoder P");
@@ -1669,7 +1766,7 @@ void TheMeasuredDecoder() {
         runs[i].name == kSolverPresenceCaseRuns[i].run && runs[i].name == kSolverPresenceCaseRuns[i].of,
         "The table's run " + std::to_string(i) + " is the made-up games' " + runs[i].name);
   size_t ran = 0, cells = 0, changed = 0, shown = 0, dropped = 0, read_by_two = 0, uncounted = 0, outside = 0,
-         bounded = 0;
+         bounded = 0, from_the_start = 0;
   for (const auto& row : kSolverPresenceCaseRuns) {
     const std::string name = row.run;
     const Decoded& made = DecodedOf(row.run);
@@ -1691,6 +1788,7 @@ void TheMeasuredDecoder() {
             std::count(presence.active.begin(), presence.active.end(), true) == row.active,
         name + ": the seconds of play and of a period");
     outside += static_cast<size_t>(row.seconds - row.active);
+    from_the_start += presence.play[0] ? 1 : 0;
 
     // The sightings, bit for bit; their colour to the digits two front ends share.
     const SolverSightings sightings = PresenceSightings(made.paths->front, made.settings);
@@ -1762,14 +1860,16 @@ void TheMeasuredDecoder() {
     }
   }
   Expect(
-      ran == 29 && changed == kSolverPresenceCaseSettings.size() && changed == 61 && cells == 194746 &&
-          shown == 98235 && dropped == 9 && read_by_two == 120 && uncounted == 433 && outside == 20 && bounded == 5243,
+      ran == 30 && changed == kSolverPresenceCaseSettings.size() && changed == 61 && cells == 198866 &&
+          shown == 100309 && dropped == 9 && read_by_two == 120 && uncounted == 443 && outside == 20 &&
+          bounded == 5360 && from_the_start == 1,
       "The runs make decoder P run, with other settings, sightings of two readers, sightings that do not count, "
-      "colours at their bound, seconds outside a period and pieces to clean up: " +
+      "colours at their bound, seconds outside a period, play in the grid's first second and pieces to clean up: " +
           std::to_string(ran) + " ran, " + std::to_string(changed) + " settings changed, " + std::to_string(cells) +
           " cells, " + std::to_string(shown) + " shown, " + std::to_string(dropped) + " skaters cleaned up, " +
           std::to_string(read_by_two) + " sightings of two readers, " + std::to_string(uncounted) + " uncounted, " +
-          std::to_string(outside) + " seconds outside, " + std::to_string(bounded) + " bounded");
+          std::to_string(outside) + " seconds outside, " + std::to_string(bounded) + " bounded, " +
+          std::to_string(from_the_start) + " with play from the start");
 }
 
 // ---- What the cases are for: the measured program's own claims, as far as they are decoder P's.

@@ -236,10 +236,11 @@ absl::StatusOr<SolverPathsSettings> ResolveSolverPathsSettings(const YAML::Node&
 namespace {
 namespace presence {
 
-// A bound: a number as every other of the section is written, and, where bounds below 0 are taken, with a
-// minus sign before it. nullopt for anything else.
-std::optional<double> Bound(const std::string& text, bool below) {
-  if (!below || text.empty() || text[0] != '-')
+// A bound: a number as every other of the section is written, or one with a minus sign before it, which a
+// range that begins at 0 then refuses. nullopt for anything else. A text's element at its size is a zero
+// character, which is no minus sign.
+std::optional<double> Bound(const std::string& text) {
+  if (text[0] != '-')
     return Decimal(text);
   const std::optional<double> value = Decimal(text.substr(1));
   return value ? std::optional<double>(-*value) : std::nullopt;
@@ -262,7 +263,7 @@ absl::Status Bounds(
   double values[2] = {std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::quiet_NaN()};
   if (list.IsSequence() && list.size() == 2)
     for (size_t i = 0; i < 2; ++i)
-      values[i] = Bound(list[i].Scalar(), low < 0).value_or(std::numeric_limits<double>::quiet_NaN());
+      values[i] = Bound(list[i].Scalar()).value_or(std::numeric_limits<double>::quiet_NaN());
   const auto inside = [&](double value) {
     return value >= static_cast<double>(low) && value <= static_cast<double>(high) && !(above && value == 0);
   };

@@ -87,8 +87,7 @@ SolverSightings PresenceSightings(const SolverFront& front, const SolverPresence
   const SolverEvidence& evidence = *front.evidence;
   const size_t looks = evidence.looks();
 
-  // P1. One row for each look and number read on it, by look and then by number; a text of nothing is
-  // no number.
+  // P1. One row for each look and number read on it, in the looks' order; a text of nothing is no number.
   struct Row {
     size_t look;
     int number;
@@ -110,31 +109,24 @@ SolverSightings PresenceSightings(const SolverFront& front, const SolverPresence
       else
         same->stock = same->stock || stock;
     }
-    std::stable_sort(rows.begin() + static_cast<int64_t>(first), rows.end(), [](const Row& a, const Row& b) {
-      return a.number < b.number;
-    });
   }
 
-  // P2. The rows by tracker id, number and time; equal ones stay as the looks stand.
+  // P2. The rows by tracker id and number. The looks stand in the order of their instants, so the rows of
+  // one id and one number stay in the order of their times.
   std::vector<size_t> order(rows.size());
   std::iota(order.begin(), order.end(), size_t{0});
   std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) {
-    const uint64_t track_a = evidence.look_track[rows[a].look], track_b = evidence.look_track[rows[b].look];
-    if (track_a != track_b)
-      return track_a < track_b;
-    if (rows[a].number != rows[b].number)
-      return rows[a].number < rows[b].number;
-    return evidence.look_t[rows[a].look] < evidence.look_t[rows[b].look];
+    return std::make_pair(evidence.look_track[rows[a].look], rows[a].number) <
+        std::make_pair(evidence.look_track[rows[b].look], rows[b].number);
   });
   const size_t count = order.size();
   std::vector<uint64_t> track(count);
   std::vector<int> number(count);
   std::vector<double> t(count);
   std::vector<bool> stock(count), contester(count);
-  // The colour and the stock reads summed from the first row on: a sighting's are the difference of two
-  // of these, as the measured program takes them.
-  std::vector<double> colour_before(count + 1, 0.0);
-  std::vector<int64_t> stock_before(count + 1, 0);
+  // The colour summed from the first row on: a sighting's is the difference of two of these sums, as the
+  // measured program takes it.
+  std::vector<double> colour_before = {0.0};
   for (size_t i = 0; i < count; ++i) {
     const Row& row = rows[order[i]];
     track[i] = evidence.look_track[row.look];
@@ -142,15 +134,16 @@ SolverSightings PresenceSightings(const SolverFront& front, const SolverPresence
     t[i] = evidence.look_t[row.look];
     stock[i] = row.stock;
     contester[i] = IsTwoDigitNumber(row.number) || row.stock;
-    colour_before[i + 1] = colour_before[i] + front.z[row.look];
-    stock_before[i + 1] = stock_before[i] + (row.stock ? 1 : 0);
+    colour_before.push_back(colour_before.back() + front.z[row.look]);
   }
 
   SolverSightings sightings;
   // The first row of each sighting; and one past the last row of all.
   std::vector<size_t> starts;
-  for (size_t i = 0; i < count; ++i)
-    if (i == 0 || track[i] != track[i - 1] || number[i] != number[i - 1] || t[i] - t[i - 1] > settings.chain_gap_s)
+  if (count > 0)
+    starts.push_back(0);
+  for (size_t i = 1; i < count; ++i)
+    if (track[i] != track[i - 1] || number[i] != number[i - 1] || t[i] - t[i - 1] > settings.chain_gap_s)
       starts.push_back(i);
   starts.push_back(count);
   const double cap = settings.colour_sighting_cap;
@@ -161,13 +154,13 @@ SolverSightings PresenceSightings(const SolverFront& front, const SolverPresence
     sightings.t0.push_back(t[first]);
     sightings.t1.push_back(t[past - 1]);
     sightings.reads.push_back(static_cast<int64_t>(past - first));
-    sightings.stock.push_back(stock_before[past] - stock_before[first]);
+    sightings.stock.push_back(
+        std::count(stock.begin() + static_cast<int64_t>(first), stock.begin() + static_cast<int64_t>(past), true));
     sightings.colour.push_back(Bounded(colour_before[past] - colour_before[first], -cap, cap));
   }
 
   // The contest: among the rows of a sighting's id that can contest and lie around it, the most that
   // any one other number has.
-  sightings.contest.assign(sightings.size(), 0);
   const double margin = settings.contest_margin_s;
   std::array<int64_t, 100> counted{};
   for (size_t s = 0; s < sightings.size();) {
@@ -183,7 +176,7 @@ SolverSightings PresenceSightings(const SolverFront& front, const SolverPresence
       for (size_t row = first_row; row < past_row; ++row)
         if (contester[row] && number[row] != sightings.number[mine] && t[row] >= from && t[row] <= to)
           most = std::max(most, ++counted[static_cast<size_t>(number[row])]);
-      sightings.contest[mine] = most;
+      sightings.contest.push_back(most);
     }
     s = past;
   }
@@ -437,24 +430,17 @@ std::vector<double> PresenceSync(
       near += others[other];
     sync[static_cast<size_t>(second)] = 1.0 + settings.sync_beta * near;
   }
-  // Its mean is 1 over the periods' seconds of play, and over their other seconds.
-  for (const bool in_play : {true, false}) {
-    double sum = 0.0, count = 0.0;
-    for (size_t second = 0; second < sync.size(); ++second)
-      if (active[second] && play[second] == in_play) {
-        sum += sync[second];
-        count += 1.0;
-      }
-    if (count == 0)
-      continue;
-    const double mean = sum / count;
-    for (size_t second = 0; second < sync.size(); ++second)
-      if (active[second] && play[second] == in_play)
-        sync[second] /= mean;
-  }
+  // Over its mean: that of the periods' seconds of play for a second of play, and of their other seconds
+  // for another; a second of a period is among the seconds of its kind, so each mean it is divided by is
+  // of one second at least.
+  double sum[2] = {0.0, 0.0}, count[2] = {0.0, 0.0};
   for (size_t second = 0; second < sync.size(); ++second)
-    if (!active[second])
-      sync[second] = 1.0;
+    if (active[second]) {
+      sum[play[second]] += sync[second];
+      count[play[second]] += 1.0;
+    }
+  for (size_t second = 0; second < sync.size(); ++second)
+    sync[second] = active[second] ? sync[second] / (sum[play[second]] / count[play[second]]) : 1.0;
   return sync;
 }
 
@@ -472,16 +458,20 @@ bool IsMateSource(
 SolverMateSays MateSays(
     const double* receiver,
     const double* source,
-    const std::vector<size_t>& play_seconds,
+    const std::vector<bool>& play,
     const SolverPresenceSettings& settings) {
   // P8. Over the play seconds: both on; the receiver on; the source on.
-  double both = 0.0, receiver_on = 0.0, source_on = 0.0;
-  for (const size_t second : play_seconds) {
-    both += receiver[second] * source[second];
-    receiver_on += receiver[second];
-    source_on += source[second];
-  }
-  const double seconds = static_cast<double>(play_seconds.size());
+  double both = 0.0, receiver_on = 0.0, source_on = 0.0, seconds = 0.0;
+  for (size_t second = 0; second < play.size(); ++second)
+    if (play[second]) {
+      both += receiver[second] * source[second];
+      receiver_on += receiver[second];
+      source_on += source[second];
+      seconds += 1.0;
+    }
+  // Without play there is nothing to tell from.
+  if (seconds == 0)
+    return {};
   const double share = source_on / seconds;
   const double smoothing = settings.mate_smoothing_s;
   const double most = 1.0 - kLeastMateShare;
@@ -579,10 +569,6 @@ absl::StatusOr<SolverPresence> SolvePresence(
   presence.active = PresenceActive(evidence.periods, settings, presence.seconds);
   const std::vector<bool>& play = presence.play;
   const std::vector<bool>& active = presence.active;
-  std::vector<size_t> play_seconds;
-  for (size_t second = 0; second < seconds; ++second)
-    if (play[second])
-      play_seconds.push_back(second);
 
   // Each team's chain.
   std::array<size_t, 2> team_size = {0, 0};
@@ -600,9 +586,9 @@ absl::StatusOr<SolverPresence> SolvePresence(
           settings.rest_phases,
           " for team ",
           std::string(1, SolverTeamName(side == 0 ? SolverTeam::kA : SolverTeam::kB)),
-          "'s ",
+          ", which lists ",
           team_size[side],
-          " skaters: a rest of ",
+          ": a rest of ",
           static_cast<double>(settings.rest_phases) / chain[side].rest_advance,
           " seconds has a second for each of its phases at least"));
   }
@@ -626,8 +612,8 @@ absl::StatusOr<SolverPresence> SolvePresence(
   // Per skater and second: what his sightings say, what his team-mates tell, how much more probably he
   // changes, and his posteriors. Per team and second: the price of its play stretch.
   std::vector<std::vector<double>> log_odds(players);
-  std::vector<double> mates(players * seconds, 0.0), sync(players * seconds, 1.0), changes(players * seconds, 0.0);
-  presence.posterior.assign(players * seconds, 0.0);
+  std::vector<double> mates(players * seconds, 0.0), sync(players * seconds, 1.0), changes(players * seconds);
+  presence.posterior.resize(players * seconds);
   std::vector<double>& posterior = presence.posterior;
   std::array<std::vector<double>, 2> price = {std::vector<double>(seconds, 0.0), std::vector<double>(seconds, 0.0)};
   // For each receiver, his team's sources and what each tells of him: nothing before the rounds in which
@@ -644,14 +630,14 @@ absl::StatusOr<SolverPresence> SolvePresence(
   int64_t passes = 0;
   for (int64_t round = 0; round < rounds; ++round) {
     // P8. What the team-mates tell, from the round before; it stays as it is inside a round. A player is
-    // no witness of himself, and without play there is nothing to tell from.
-    if (round > 1 && !play_seconds.empty())
+    // no witness of himself.
+    if (round > 1)
       for (size_t p = 0; p < players; ++p) {
         told[p].clear();
         for (size_t q = 0; q < players; ++q)
           if (q != p && team[q] == team[p] && source[q])
             told[p].push_back(
-                {q, MateSays(posterior.data() + p * seconds, posterior.data() + q * seconds, play_seconds, settings)});
+                {q, MateSays(posterior.data() + p * seconds, posterior.data() + q * seconds, play, settings)});
       }
     for (size_t p = 0; p < players; ++p)
       log_odds[p] = SkaterLogOdds(own[p], *rates[p], presence.multipliers[p][0], presence.multipliers[p][1], active);
@@ -679,10 +665,11 @@ absl::StatusOr<SolverPresence> SolvePresence(
             posterior.data() + p * seconds,
             changes.data() + p * seconds);
       }
-      // P8. What the team-mates tell now, a second of play paying its share of its stretch.
+      // P8. What the team-mates tell now, a second paying its share of its play stretch, which is nothing
+      // outside play.
       for (size_t p = 0; p < players; ++p) {
         double* row = mates.data() + p * seconds;
-        for (const size_t second : play_seconds) {
+        for (size_t second = 0; second < seconds; ++second) {
           double on = 0.0, off = 0.0;
           for (const auto& mate : told[p]) {
             const double there = posterior[mate.source * seconds + second];
@@ -738,12 +725,13 @@ absl::StatusOr<SolverPresence> SolvePresence(
 }
 
 std::vector<bool> CleanedMask(const std::vector<bool>& mask, double gap, double shortest) {
-  // V2. Each hole is judged on the mask as it is given.
-  std::vector<bool> cleaned = mask;
-  const auto shown = Pieces(mask);
-  for (size_t i = 0; i + 1 < shown.size(); ++i)
-    if (static_cast<double>(shown[i + 1].first - shown[i].second) <= gap)
-      Fill(&cleaned, {shown[i].second, shown[i + 1].first}, true);
+  // V2. A hole is a run of seconds that are not shown with a shown second on either side; each is judged on
+  // the mask as it is given.
+  std::vector<bool> cleaned = mask, hidden = mask;
+  hidden.flip();
+  for (const auto& hole : Pieces(hidden))
+    if (hole.first > 0 && hole.second < mask.size() && static_cast<double>(hole.second - hole.first) <= gap)
+      Fill(&cleaned, hole, true);
   for (const auto& piece : Pieces(cleaned))
     if (static_cast<double>(piece.second - piece.first) < shortest)
       Fill(&cleaned, piece, false);

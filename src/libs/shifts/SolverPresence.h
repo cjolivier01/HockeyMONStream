@@ -62,8 +62,9 @@ struct SolverSightings {
   }
 };
 // A read of a reader in use is a row; two readers that give one number on one look are one row. The rows
-// are ordered by tracker id, number and time, equal ones as the looks stand, and a sighting is a run of
-// one id and one number whose rows lie `chain_gap_s` or less apart, one after the other.
+// are ordered by tracker id and number, those of one id and number as the looks stand, which is by time,
+// and a sighting is a run of one id and one number whose rows lie `chain_gap_s` or less apart, one after
+// the other.
 SolverSightings PresenceSightings(const SolverFront& front, const SolverPresenceSettings& settings);
 
 // A sighting's mark, as the model's rate table orders them (SolverMarkNames): its reads, of which 3 stand
@@ -206,14 +207,14 @@ bool IsMateSource(const SolverSkater& skater, const SolverSkaterSightings& own, 
 // What one such team-mate tells about a receiver, as two bounded logarithms: `on` for the seconds the
 // team-mate is on and `off` for those he is off. From how probably each of the two is on over the play
 // seconds: how often the team-mate is on while the receiver is, and while he is not, each held to the
-// team-mate's own share of the play by `mate_smoothing_s`.
+// team-mate's own share of the play by `mate_smoothing_s`. Nothing without a second of play.
 struct SolverMateSays {
   double on = 0, off = 0;
 };
 SolverMateSays MateSays(
     const double* receiver,
     const double* source,
-    const std::vector<size_t>& play_seconds,
+    const std::vector<bool>& play,
     const SolverPresenceSettings& settings);
 
 // ---- Decoder P.

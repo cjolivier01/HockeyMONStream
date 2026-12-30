@@ -11,11 +11,12 @@ exponentials and logarithms share.
 
 usage:
   python3 solver_presence_cases.py runs
-      the runs as JSON: each a name, the run of solver_cases.py it is made of and the settings it changes
+      the runs as JSON: each a name, the run of solver_cases.py it is made of, the settings it changes and,
+      for one, the second its play is made to begin at
   python3 solver_presence_cases.py table RESULTS.json > solver_presence_cases.inc
       RESULTS.json  what the measured program answered for each run, as the tool beside the program writes it
   python3 solver_presence_cases.py check solver_presence_cases.inc
-      whether the table's runs and their settings are this script's: the test
+      whether the table's runs, their settings and their faceoffs are this script's: the test
       //src/libs/shifts:solver_presence_cases_test
 
 A digest is solver_cases.py's: FNV-1a's step taken a 64-bit word at a time.
@@ -37,8 +38,10 @@ MERGE_GAP_S, MIN_SHIFT_S = 3, 5
 # Runs of decoder P beside those of solver_cases.py: a name, the run it is made of, and the settings of
 # `shifts.solver.presence` it changes. Each changes what the baseline's values leave untried: no mates, no
 # sync, a chain of one phase and of many, periods that leave seconds out, and every setting at another
-# value, each at one of its own.
+# value, each at one of its own. One changes the evidence instead: with `faceoff_s`, the run's first play
+# stretch and its period begin at that second, so that the grid's first second is play.
 MORE = [
+    dict(name="play_from_the_start", of="same_twice", settings={}, faceoff_s=0),
     dict(name="no_mates", of="two_lines", settings={"mate_weight": 0}),
     dict(name="no_sync", of="change_on_the_fly", settings={"sync_beta": 0}),
     dict(name="one_phase", of="two_lines", settings={"shift_phases": 1, "rest_phases": 1}),
@@ -70,6 +73,12 @@ def runs():
     return out + [dict(run) for run in MORE]
 
 
+def faceoff_rows(run):
+    if "faceoff_s" not in run:
+        return []
+    return ["SOLVER_PRESENCE_CASE_FACEOFF(%s, %d)" % (run["name"], run["faceoff_s"])]
+
+
 def number(value):
     """A double as C++ reads it back to the same bits."""
     return repr(float(value))
@@ -90,6 +99,7 @@ def write_table(results_path):
     print("// Made by solver_presence_cases.py from what the measured solver's decoder P answered: do not edit.")
     print("// SOLVER_PRESENCE_CASE_CLEANUP(the hole the vote's clean-up closes, the piece it drops, in seconds)")
     print("// SOLVER_PRESENCE_CASE_SETTING(run, key of shifts.solver.presence, its value, a pair's second value)")
+    print("// SOLVER_PRESENCE_CASE_FACEOFF(run, the second at which its first play stretch and its period begin instead)")
     print("// SOLVER_PRESENCE_CASE_RUN(run, the run of solver_cases.py it is made of, whether the decoder ran, seconds,")
     print("//                          seconds of play, seconds of a period, sightings, digest of them, sum of their colour)")
     print("// SOLVER_PRESENCE_CASE_SKATER(run, team, number, his sightings, his covered seconds, his multiplier on the ice,")
@@ -99,7 +109,7 @@ def write_table(results_path):
     print("SOLVER_PRESENCE_CASE_CLEANUP(%d, %d)" % (MERGE_GAP_S, MIN_SHIFT_S))
     for run in runs():
         r = results[run["name"]]
-        for row in setting_rows(run):
+        for row in setting_rows(run) + faceoff_rows(run):
             print(row)
         words = []
         s = r["sightings"]
@@ -136,16 +146,16 @@ def check(table_path):
             elif line.startswith("SOLVER_PRESENCE_CASE_RUN("):
                 fields = [x.strip() for x in line[len("SOLVER_PRESENCE_CASE_RUN("):line.rindex(")")].split(",")]
                 listed.append((fields[0], fields[1]))
-            elif line.startswith("SOLVER_PRESENCE_CASE_SETTING("):
+            elif line.startswith("SOLVER_PRESENCE_CASE_SETTING(") or line.startswith("SOLVER_PRESENCE_CASE_FACEOFF("):
                 settings.append(line.strip())
     want = [(run["name"], run["of"]) for run in runs()]
-    want_settings = [row for run in runs() for row in setting_rows(run)]
+    want_settings = [row for run in runs() for row in setting_rows(run) + faceoff_rows(run)]
     status = 0
     if listed != want:
         print("the table's runs are not this script's: %s against %s" % (listed, want))
         status = 1
     if settings != want_settings:
-        print("the table's settings are not this script's: %s against %s" % (settings, want_settings))
+        print("the table's settings and faceoffs are not this script's: %s against %s" % (settings, want_settings))
         status = 1
     if cleanup != ["SOLVER_PRESENCE_CASE_CLEANUP(%d, %d)" % (MERGE_GAP_S, MIN_SHIFT_S)]:
         print("the table's clean-up is not this script's: %s" % cleanup)

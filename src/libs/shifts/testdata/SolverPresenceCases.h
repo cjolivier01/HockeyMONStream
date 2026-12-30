@@ -2,9 +2,9 @@
 
 // What the measured shift solver's decoder P made of the made-up games of SolverCases.h. SolverPresence.cpp
 // is a port of a decoder that was written and measured in Python; solver_presence_cases.py names the runs,
-// which are solver_cases.py's and a few more that change the decoder's settings, a tool beside that program
-// hands them to it, and solver_presence_cases.inc is what it answered. Nothing here is by hand, and nothing
-// is of a real game.
+// which are solver_cases.py's and a few more that change the decoder's settings or where the play begins, a
+// tool beside that program hands them to it, and solver_presence_cases.inc is what it answered. Nothing here is by
+// hand, and nothing is of a real game.
 
 #include <cstddef>
 #include <cstdint>
@@ -22,6 +22,10 @@ struct SolverPresenceCaseSettingRow {
   const char* run;
   const char* key;
   double value, second;
+};
+struct SolverPresenceCaseFaceoffRow {
+  const char* run;
+  int64_t second;
 };
 struct SolverPresenceCaseRunRow {
   const char* run;
@@ -48,6 +52,7 @@ struct SolverPresenceCaseSkaterRow {
 
 #define SOLVER_PRESENCE_CASE_CLEANUP(...)
 #define SOLVER_PRESENCE_CASE_SETTING(...)
+#define SOLVER_PRESENCE_CASE_FACEOFF(...)
 #define SOLVER_PRESENCE_CASE_RUN(...)
 #define SOLVER_PRESENCE_CASE_SKATER(...)
 
@@ -64,6 +69,13 @@ inline const std::vector<SolverPresenceCaseSettingRow> kSolverPresenceCaseSettin
 #include "src/libs/shifts/testdata/solver_presence_cases.inc"
 #undef SOLVER_PRESENCE_CASE_SETTING
 #define SOLVER_PRESENCE_CASE_SETTING(...)
+};
+inline const std::vector<SolverPresenceCaseFaceoffRow> kSolverPresenceCaseFaceoffs = {
+#undef SOLVER_PRESENCE_CASE_FACEOFF
+#define SOLVER_PRESENCE_CASE_FACEOFF(run, second) {#run, second},
+#include "src/libs/shifts/testdata/solver_presence_cases.inc"
+#undef SOLVER_PRESENCE_CASE_FACEOFF
+#define SOLVER_PRESENCE_CASE_FACEOFF(...)
 };
 inline const std::vector<SolverPresenceCaseRunRow> kSolverPresenceCaseRuns = {
 #undef SOLVER_PRESENCE_CASE_RUN
@@ -110,6 +122,7 @@ inline const std::vector<SolverPresenceCaseSkaterRow> kSolverPresenceCaseSkaters
 };
 #undef SOLVER_PRESENCE_CASE_CLEANUP
 #undef SOLVER_PRESENCE_CASE_SETTING
+#undef SOLVER_PRESENCE_CASE_FACEOFF
 #undef SOLVER_PRESENCE_CASE_RUN
 #undef SOLVER_PRESENCE_CASE_SKATER
 
