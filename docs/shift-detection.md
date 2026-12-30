@@ -301,13 +301,13 @@ same rows; the scan, when it arrives, fixes each value's text.
   among.
 - **What SQLite refuses.** An addition SQLite refuses is undone alone, the status carries SQLite's words, and
   the writer stands where it stood: a row a table rules out, a file another writer has locked, a directory
-  in which no journal can be made. A write that fails is another matter: SQLite gives up the whole
-  transaction with the statement, whichever call the statement was of (an instant, the tracks, a meta row,
-  the file's mark), and what was added since the last commit is gone. The writer asks SQLite at every call
-  whether the transaction it began still stands. Where it does not, or where a commit could not be
-  finished, the writer no longer knows what is in the file: every later call that adds, sets, commits or
-  completes says so and does nothing (`...; open the work file again`), and the next `Open` answers what
-  SQLite kept.
+  in which no journal can be made. A write that fails is another matter: with it SQLite can give up the
+  whole transaction, whichever call the statement was of (an instant, the tracks, a meta row, the file's
+  mark), and what was added since the last commit is then gone. Before it adds, sets, commits or completes
+  anything, the writer asks SQLite whether the transaction it began still stands. Where it does not, or
+  where a commit could not be finished, the writer no longer knows what is in the file: every later call
+  that adds, sets, commits or completes says so and does nothing (`...; open the work file again`), and the
+  next `Open` answers what SQLite kept.
 - **The binding.** `Open` takes what the scan is bound to as meta rows. A new file records them. A file that
   is there is continued only under the same ones, key for key and value for value; otherwise `Open` names the
   first key that differs, and never a value, and changes nothing.
