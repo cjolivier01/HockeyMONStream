@@ -31,7 +31,7 @@ int cpu_inference_thread_count() {
 // Microsoft's collector, and keeps a store in the home for it (docs/user-storage.md). With this variable at 1
 // the runtime never makes the client. It reads the variable once, when the process makes its first
 // environment. Its own DisableTelemetryEvents() is too late and too little: the client is made with the
-// environment, and what it has queued by then is still sent.
+// environment, and a probe that made the call right after still asked for the collector.
 constexpr char kRuntimeTelemetrySwitch[] = "ORT_DISABLE_TELEMETRY";
 
 // True when the variable reads 1 on return. It is written only where it does not already: the C library does
