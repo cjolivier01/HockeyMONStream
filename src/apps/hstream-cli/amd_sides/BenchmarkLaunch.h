@@ -22,14 +22,14 @@
 // playback's rules for the line's words, its environment and its game (a saved calibration that is
 // complete, the saved output's rotation, the saved maps' canvas, no rotation left authorized, no setting
 // of the calibration named) and refuses it in the stitched playback's words (settings that do not resolve
-// are "a stitched playback whose settings do not resolve"). It opens it only where the AMD launcher's own
-// benchmark would not refuse the launch: what that benchmark ends a launch for is refused before the claim
-// in the launcher's words, read here from the resolved launch: a stitched output that is rotated, a launch
-// whose stitching is off, and a launch that replays a recording, which has no detector to measure.
+// are "a stitched playback whose settings do not resolve"). Of what the AMD launcher's own benchmark ends a
+// launch for, three things are refused here before the claim, in the launcher's words, read from the
+// resolved launch: a stitched output that is rotated, a launch whose stitching is off, and a launch that
+// replays a recording, which has no detector to measure.
 //
 // What the start-up does not see meets model preparation, behind the claim: a detector the AMD build does
 // not prepare (a prebuilt precision) and what the detector's section asks that AMD's detector does not do.
-// Such a launch leaves its game as a refused playback leaves it. The detector's interval is not among
+// Such a launch leaves its game as a playback leaves it, and no claim. The detector's interval is not among
 // these: the application writes the section's interval as 0 for a benchmark's pipeline before the models
 // are prepared (DetectionBenchmark.h of the application), and the section's number stands in the inference
 // file's place (DetectorRequest.h), so a benchmark's detector reads every frame whatever interval the
@@ -43,12 +43,12 @@ namespace hm::application::amd {
 // The decode benchmark, from the diagnostics it starts to its status: what the AMD launcher's main does for
 // `--benchmark-decode GAME ...` once the runtime is selected (AmdPipelineApp.cpp), for a launch that ends in
 // the start-up. `selected_va_plugin` is the file the runtime's selection chose for the VA plugin
-// (StartUpRecord.h). The diagnostics are a cleanup's, with one handler more: the benchmark says its
-// records through g_print, and they go into the log as the application's own go. Then the launcher's
-// statements: GStreamer starts, the VA plugin has to be the one the selection chose, loaded from that
-// file, and the shared benchmark reads its own command line and decodes. A benchmark on another VA plugin
-// gives numbers nobody can tell from right ones. amd_benchmark_text_test holds the statements from
-// gst_init on to the launcher's text.
+// (StartUpRecord.h). The diagnostics are a cleanup's with two handlers more: what the benchmark says through
+// g_print and what GLib or GStreamer logs go into the log, the second by the launcher's handler. Then the
+// launcher's statements: GStreamer starts, the VA plugin has to be the one the selection chose, loaded from
+// that file, and the shared benchmark decodes. A benchmark on another VA plugin gives numbers nobody can tell
+// from right ones. amd_benchmark_text_test holds that handler, the statements from gst_init on and the file
+// the start-up hands over to the launcher's text.
 int FinishDecodeBenchmark(int argc, char* argv[], const std::filesystem::path& selected_va_plugin);
 
 // The launch a line is read as from the start-up's table of options on: `launch` itself where its line is

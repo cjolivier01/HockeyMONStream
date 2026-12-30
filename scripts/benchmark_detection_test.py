@@ -1387,8 +1387,12 @@ class SharedGraphTest(unittest.TestCase):
         return environment, argv + ["--shared-graph", "--models=distilled-hockey-roles-s", "--repetitions=1"], cli
 
     def run_shared_suite(self, environment, argv, device=None):
-        with mock.patch.object(bench, "host_amd_device", return_value=device or self.device):
-            return DetectionBenchmarkTest.run_suite(self, environment, argv)
+        with mock.patch.object(bench, "host_amd_device", return_value=device or self.device) as asked:
+            result = DetectionBenchmarkTest.run_suite(self, environment, argv)
+        # The suite asks for the device of its own index, once.
+        index = int(next((word.split("=", 1)[1] for word in argv if word.startswith("--gpu-id=")), 0))
+        self.assertEqual([call.args for call in asked.call_args_list], [(index,)])
+        return result
 
     def test_whole_suite_by_the_shared_application(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -1472,12 +1476,12 @@ class SharedGraphTest(unittest.TestCase):
             environment, argv, _ = self.shared_fixture(root)
             environment["FIXTURE_NO_DEVICE_RECORD"] = "1"
             with mock.patch.object(bench, "TELEMETRY_INTERVAL_SECONDS", 0):
-                code, text = self.run_shared_suite(environment, argv, ("AMD GPU 0", None))
+                code, text = self.run_shared_suite(environment, argv + ["--gpu-id=1"], ("AMD GPU 1", None))
             self.assertEqual(code, 0, text)
             summary = json.loads((root / "output/summary.json").read_text())
             self.assertTrue(all(run["valid"] and not run["hardware"] for run in summary["runs"]))
             metadata = json.loads((root / "output/metadata.json").read_text())
-            self.assertEqual((metadata["gpu_name"], metadata["settings"]["amd_device"]), ("AMD GPU 0", None))
+            self.assertEqual((metadata["gpu_name"], metadata["settings"]["amd_device"]), ("AMD GPU 1", None))
 
     def test_a_run_of_the_shared_application_that_measured_something_else_fails_its_case(self):
         for misreport, case, message in (

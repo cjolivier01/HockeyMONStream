@@ -34,6 +34,17 @@ int FinishDecodeBenchmark(int argc, char* argv[], const std::filesystem::path& s
       std::fflush(stderr);
     }
   });
+  g_log_set_default_handler(
+      +[](const gchar* domain, GLogLevelFlags level, const gchar* message, gpointer data) {
+        const char* category = (level & (G_LOG_LEVEL_ERROR | G_LOG_LEVEL_CRITICAL))
+            ? "glib-error"
+            : ((level & G_LOG_LEVEL_WARNING) ? "glib-warning" : (domain ? domain : "glib"));
+        hm::diagnostics::Log(category, message ? message : "");
+        if (level & (G_LOG_LEVEL_ERROR | G_LOG_LEVEL_CRITICAL | G_LOG_FLAG_FATAL))
+          hm::diagnostics::Breadcrumb(category, message ? message : "");
+        g_log_default_handler(domain, level, message, data);
+      },
+      nullptr);
   if (!hm::diagnostics::Directory().empty())
     g_printerr("HStream diagnostics: %s\n", hm::diagnostics::Directory().c_str());
   SayStartUpRecord();

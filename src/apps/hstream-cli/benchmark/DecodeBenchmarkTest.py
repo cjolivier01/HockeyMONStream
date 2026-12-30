@@ -214,6 +214,7 @@ def check_records_are_logged(cli, env):
     launcher's main does for its launches. The log's writer is a thread no producer waits for: a record that
     meets it at its queue is dropped and counted, and the process gives it a tenth of a second at its exit.
     A log that says it dropped records, or that the writer did not finish, is not held to its records.
+    One line says which it was, so that a run's log shows whether the comparison was made.
     """
     run = subprocess.run([cli, "--benchmark-decode", "n2"], env=env, capture_output=True, text=True, timeout=60)
     assert run.returncode == 0 and "Simultaneous decode: " in run.stdout, run
@@ -225,11 +226,15 @@ def check_records_are_logged(cli, env):
     finished = crumbs.is_file() and any(
         record.split(" ", 3)[2:3] == ["process-exit"] for record in crumbs.read_text().splitlines())
     if "diagnostics dropped-records=" in events or not finished:
+        print("the launch's diagnostics: not held to the benchmark's lines, the log %s" % (
+            "says it dropped records" if "diagnostics dropped-records=" in events else "was cut at the exit"),
+            flush=True)
         return
     # A record is a time, a thread, a category and a message, in which the end of a line is a space.
     records = [line.split(" ", 3) for line in events.splitlines()]
     logged = [record[3].rstrip() for record in records if len(record) == 4 and record[2] == "stdout"]
     assert logged == run.stdout.splitlines(), (logged, run.stdout)
+    print("the launch's diagnostics: the log holds the benchmark's %d lines" % len(logged), flush=True)
 
 
 def main(cli, configs, one=False):

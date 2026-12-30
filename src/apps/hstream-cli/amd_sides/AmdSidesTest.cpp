@@ -18,6 +18,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <functional>
 #include <iostream>
 #include <map>
@@ -467,8 +468,8 @@ void ModelsPreviewAndGraph() {
       "no application, no resolved document");
   Silent("ReleasePreparedModels", [] { ReleasePreparedModels(); });
   // The detection benchmark's two questions are answered (unit 31c; amd_detection_benchmark_test holds the
-  // answers): asked of no section, each says what it could not read, on no stream, and the second says no
-  // record.
+  // functions behind the two answers): asked of no section, each says what it could not read, on no
+  // stream, and the second says no record.
   Silent("hm::application::SelectedBenchmarkDetector", [&] {
     const absl::Status selected = SelectedBenchmarkDetector(YAML::Node(), path).status();
     Expect(
@@ -482,6 +483,33 @@ void ModelsPreviewAndGraph() {
         reported.code() == absl::StatusCode::kInvalidArgument &&
             reported.message() == "pipeline.primary-gie is not a map",
         "the detection benchmark's record of no section: " + reported.ToString());
+  });
+  // Asked of a section whose inference file is named from the configuration's directory, each reads the
+  // file in that directory: the first answers the record's words, and the second, while no detector is
+  // kept, refuses with the file's own name. What the second hands on of the words that were selected
+  // stands in the record alone, which a kept detector says: amd_model_preparation_graph_test asks that on
+  // a device.
+  const std::filesystem::path models =
+      std::filesystem::path(std::getenv("TEST_TMPDIR") ? std::getenv("TEST_TMPDIR") : "/tmp") /
+      ("amd-sides-detector-" + std::to_string(getpid()));
+  std::filesystem::create_directories(models);
+  std::ofstream(models / "half.yaml") << "property:\n  network-mode: 2\n";
+  const YAML::Node named = YAML::Load("config-file: half.yaml\n");
+  Silent("hm::application::SelectedBenchmarkDetector", [&] {
+    const auto selected = SelectedBenchmarkDetector(named, models);
+    Expect(
+        selected.ok() && *selected == "config=half.yaml precision=fp16 tiled=0",
+        "the detection benchmark's detector of a file named from the directory: " + selected.status().ToString());
+  });
+  Silent("hm::application::ReportDetectionBenchmark", [&] {
+    const absl::Status reported = ReportDetectionBenchmark(named, models, "x");
+    Expect(
+        reported.code() == absl::StatusCode::kFailedPrecondition &&
+            reported.message() ==
+                "The detection benchmark's record: no detector is kept for " +
+                    std::filesystem::canonical(models / "half.yaml").string(),
+        "the detection benchmark's record of a file named from the directory, with nothing kept: " +
+            reported.ToString());
   });
   // The sides read nothing of the application they are handed but its stitcher bin, which is none here:
   // room for one is enough.

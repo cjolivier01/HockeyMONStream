@@ -61,6 +61,7 @@ line and status and the game as it was. LAUNCHER is asked the same and has to an
 """
 import hashlib
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -390,7 +391,10 @@ def main():
                f"{name}: the check of the VA plugin ends the decode benchmark: {run.status} {run.out!r} {run.err!r}")
         expect(run.noted(), f"{name}: the decode benchmark selected its runtime and has one log: {run.notes}")
         game_untouched(run, name)
-        expect(run.session is not None and "-hstream-cli-" in run.session.name,
+        # The session's name whole: the launcher's name stands between the time and the six characters of
+        # the directory's own, so a name that only begins with the launcher's is another name.
+        expect(run.session is not None and
+               re.fullmatch(r"run-[0-9]+-hstream-cli-[A-Za-z0-9]{6}", run.session.name) is not None,
                f"{name}: the diagnostics are kept under the launcher's name: {run.session}")
         said = [f"HStream diagnostics: {run.session}"] + [note.rstrip("\n") for note in run.notes]
         expect(run.logged("stderr", said), f"{name}: the log holds the lines the launch said through GLib: {run.held}")

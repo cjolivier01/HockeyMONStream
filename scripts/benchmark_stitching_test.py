@@ -1856,7 +1856,7 @@ if args[0] == "--benchmark-decode":
             pid.write(str(os.getpid()))
         time.sleep(600)
     if fixture == "dies":
-        print("the decoders gave up", flush=True)
+        print("the decoders gave up", file=sys.stderr, flush=True)
         sys.exit(3)
     if fixture == "recalibrates":
         with open(os.path.join(os.environ["FIXTURE_GAMES"], "game", "_hockeymon", "seam_file.png"), "ab") as seam:
@@ -2163,8 +2163,12 @@ class SharedGraphTest(unittest.TestCase):
         return environment, argv, programs / "hstream-cli-one"
 
     def run_shared_suite(self, environment, argv, device=None):
-        with mock.patch.object(bench, "host_amd_device", return_value=device or self.device):
-            return BenchmarkTest.run_suite(self, environment, argv)
+        with mock.patch.object(bench, "host_amd_device", return_value=device or self.device) as asked:
+            result = BenchmarkTest.run_suite(self, environment, argv)
+        # The suite asks for the device of its own index, once.
+        index = int(next((word.split("=", 1)[1] for word in argv if word.startswith("--gpu-id=")), 0))
+        self.assertEqual([call.args for call in asked.call_args_list], [(index,)])
+        return result
 
     def test_whole_streaming_suite_by_the_shared_application(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -23,8 +23,8 @@
 //       sink=discard model=ONNX                     once the models are prepared, before the graph is made
 //   HSTREAM_DETECTION_BENCHMARK_COMPLETE frames=N detections=M
 //                                                   after the run's last record, for a run that ended well
-// The second is the run's record's (RunRecord.h): N is the pictures that reached the sink and M the objects
-// the detector put on them, counted where they leave the detector.
+// The second is the run's record's (RunRecord.h): N is the pictures that reached the sink, a seek's runs of
+// pairs together, and M the objects the detector's component put on the frames that left the detector.
 //
 // The numbers are not the launcher's benchmark's: that one is a loop of its own over raw pairs and the
 // launcher's own stitch stage, and this is the application's graph.

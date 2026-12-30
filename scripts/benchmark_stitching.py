@@ -897,8 +897,8 @@ def streaming_command(args, case, overlay):
     A stitching case is the line `command` writes for that application's repeated-pair suite, with the stitched
     playback's stage in place of the repeat: unpaced, into the sink that discards, with no recording and no
     sound branch, the seam and the stitcher stated. The source baseline is the native decode benchmark for the
-    run's seconds: each camera's decoder by itself, which is what NVIDIA's baseline measures; the application
-    builds no graph without a stitcher on AMD.
+    run's seconds: each camera's decoder by itself, where NVIDIA's baseline keeps conversion and muxing; the
+    application builds no graph without a stitcher on AMD.
     """
     if case.mode == "decode":
         return [str(args.binary), "--benchmark-decode", args.game_id, "--seconds=" + decode_seconds(args.seconds)]
