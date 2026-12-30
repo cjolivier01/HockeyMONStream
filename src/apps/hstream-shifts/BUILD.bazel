@@ -15,6 +15,7 @@ cc_binary(
         "Scan.cpp",
         "Shown.cpp",
         "Shown.h",
+        "Solve.cpp",
         "Video.cpp",
         "main.cpp",
     ],
@@ -37,6 +38,9 @@ cc_binary(
         "//src/libs/shifts:scan",
         "//src/libs/shifts:scan_settings",
         "//src/libs/shifts:settings",
+        "//src/libs/shifts:solver",
+        "//src/libs/shifts:solver_model",
+        "//src/libs/shifts:solver_settings",
         "//src/libs/shifts:storage",
         "//src/libs/shifts:time",
         "//src/libs/shifts:videos",
@@ -94,3 +98,33 @@ cc_binary(
         ("shifts_correct_tool_test", "roster-correct-review"),
     )
 ]
+
+# The built tool where it finds shifts: `solve` on one of the solver's made-up games written as an evidence
+# file, so on every host, with what `list`, `correct` and `video` then make of the detected list; and
+# `detect` and `roster --suggest` on the made-up run the scan's cases use, where the host can scan it. The
+# cases are a source of their own that takes its games, its scans and its helpers from ShiftsToolTest.py.
+py_test(
+    name = "shifts_solve_tool_test",
+    size = "medium",
+    srcs = [
+        "ShiftsSolveToolTest.py",
+        "ShiftsToolTest.py",
+    ],
+    args = [
+        "$(location :hstream-shifts)",
+        "$(location //src/libs/media:synthetic_mp4_file)",
+        "$(location //configs:baseline.yaml)",
+        "$(location //src/libs/recording:schema.sql)",
+        "$(location //src/libs/shifts:number_reader_stand_ins)",
+        "$(location //src/libs/shifts:solver_cases_script)",
+    ],
+    data = [
+        ":hstream-shifts",
+        "//configs:baseline.yaml",
+        "//src/libs/media:synthetic_mp4_file",
+        "//src/libs/recording:schema.sql",
+        "//src/libs/shifts:number_reader_stand_ins",
+        "//src/libs/shifts:solver_cases_script",
+    ],
+    main = "ShiftsSolveToolTest.py",
+)

@@ -91,11 +91,25 @@ int Import(const std::vector<std::string>& arguments);
 int List(const std::vector<std::string>& arguments);
 // video GAME (--player SIDE:NUMBER ... | --own | --team SIDE) ...
 int Video(const std::vector<std::string>& arguments);
-// roster GAME [--set SIDE=LIST ...] [--own SIDE] [--copy-from OTHER_GAME] [--show]
+// roster GAME [--set SIDE=LIST ...] [--own SIDE] [--copy-from OTHER_GAME] [--show] | roster GAME --suggest [--run N]
 int Roster(const std::vector<std::string>& arguments);
 // correct GAME (--video FILE | --player SIDE:NUMBER) (--confirm K | ...) | correct GAME (--undo | --redo)
 int Correct(const std::vector<std::string>& arguments);
 // scan GAME [--run N | --database FILE --archive FILE [--pairing-asserted]] [--allow-drawn-picture] ...
 int Scan(const std::vector<std::string>& arguments);
+// solve GAME [--run N] ... | solve --evidence FILE --roster FILE --out FILE ...
+int Solve(const std::vector<std::string>& arguments);
+// detect GAME [--run N] ...: the scan, and then the solve where the game has a roster
+int Detect(const std::vector<std::string>& arguments);
+
+// What `roster GAME --suggest` prints, and `detect` for a game without a roster: the numbers the evidence of
+// the game's run shows again and again on each of two sweater colours, as a roster is typed, and every number
+// the scan read. `command` is the command that says it. The status the command ends with: done; something
+// missing where the game holds no evidence; a refusal where it holds more than one run's and no number says
+// which.
+int PrintRosterSuggestion(
+    const std::string& command,
+    const std::filesystem::path& game,
+    const std::optional<int64_t>& run);
 
 } // namespace hm::shifts_tool

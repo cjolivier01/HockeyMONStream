@@ -1,0 +1,824 @@
+#!/usr/bin/env python3
+"""Runs the built hstream-shifts where it finds shifts: `solve`, `detect` and `roster --suggest`.
+
+On evidence written here, so on every host: one of the solver's made-up games
+(//src/libs/shifts:solver_cases_script: two teams of ten skaters, two lines each, four minutes) as an evidence
+file, an archive written by hand under the name the evidence states, and a roster typed with `roster`. What
+`solve` takes and refuses with each exit status it can give, the list it writes with explicit files and into a
+game, what the inventory then names, a solve stopped before it writes, a side nobody typed, and then the way a
+person goes on: `list`, `list --review`, `correct`, `video`.
+
+On the scan's made-up run (ShiftsToolTest.py: a telemetry database from the shipped schema, an archive this
+host's ffmpeg encodes, a graph that stands in for the reader): `detect` on a game without a roster, which
+scans, prints what the evidence suggests and ends with the status of something missing; `roster --suggest`;
+the roster typed; `detect` again, which finds the scan done and solves; then `list`, `correct` and `video` on
+the detected list. These cases say SKIPPED where the host cannot scan, as the scan's own do.
+
+Every game, player and number is made up.
+"""
+
+import hashlib
+import importlib.util
+import json
+import os
+from pathlib import Path
+import re
+import resource
+import shutil
+import sqlite3
+import struct
+import subprocess
+import sys
+import tempfile
+import traceback
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import ShiftsToolTest as base  # noqa: E402  pylint: disable=wrong-import-position
+
+DONE, FAILED, USAGE, REFUSED, MISSING, TRY_LATER, CONFIGURATION, STOPPED = 0, 1, 64, 65, 69, 75, 78, 130
+
+# The tables of an evidence file of version 1, as src/libs/shifts/ShiftEvidence.cpp makes them.
+EVIDENCE_TABLES = """
+CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;
+CREATE TABLE instants (k INTEGER PRIMARY KEY, frame INTEGER NOT NULL, sample_id INTEGER NOT NULL,
+  pts_ns INTEGER NOT NULL, archive_pts_ns INTEGER NOT NULL, camera_left REAL, camera_top REAL,
+  camera_width REAL, camera_height REAL, angle_deg REAL NOT NULL, looks INTEGER NOT NULL);
+CREATE TABLE looks (k INTEGER NOT NULL, ordinal INTEGER NOT NULL, track_id INTEGER NOT NULL,
+  class_id INTEGER NOT NULL, left REAL NOT NULL, top REAL NOT NULL, width REAL NOT NULL, height REAL NOT NULL,
+  score REAL NOT NULL, source_height REAL NOT NULL, in_source INTEGER NOT NULL, inside_box REAL NOT NULL,
+  velocity_x REAL, velocity_y REAL, velocity_dt REAL NOT NULL, speed_heights REAL, colour BLOB NOT NULL,
+  PRIMARY KEY (k, ordinal)) WITHOUT ROWID;
+CREATE TABLE reads (k INTEGER NOT NULL, ordinal INTEGER NOT NULL, reader TEXT NOT NULL, band TEXT NOT NULL,
+  inside REAL NOT NULL, overlay INTEGER NOT NULL, text TEXT NOT NULL, confidence REAL NOT NULL,
+  logit1 REAL, logit2 REAL, PRIMARY KEY (k, ordinal, reader, band)) WITHOUT ROWID;
+CREATE TABLE tracks10 (sample_id INTEGER NOT NULL, ordinal INTEGER NOT NULL, pts_ns INTEGER NOT NULL,
+  track_id INTEGER NOT NULL, class_id INTEGER NOT NULL, left REAL NOT NULL, top REAL NOT NULL,
+  width REAL NOT NULL, height REAL NOT NULL, score REAL NOT NULL, PRIMARY KEY (sample_id, ordinal)) WITHOUT ROWID;
+CREATE TABLE play (start_ns INTEGER PRIMARY KEY, end_ns INTEGER NOT NULL) WITHOUT ROWID;
+CREATE TABLE periods (number INTEGER PRIMARY KEY, start_ns INTEGER NOT NULL, end_ns INTEGER NOT NULL) WITHOUT ROWID;
+"""
+
+RUN = "0f000000-0000-4000-8000-00000000000b"
+ARCHIVE = "game-a-program_4k_output-with-audio-3.mp4"
+DATABASE = "game-a_telemetry-3.db"
+# The game time of the run's first sample: five minutes into the recording.
+ORIGIN_MS = 300000
+# The made-up game's first instant, which is the archive's first picture, lies a quarter of a second into the
+# run's clock: the run's second s is this long after the origin.
+FIRST_SAMPLE_MS = 250
+HOME = "11,12,13,14,15,16,17,18,19,21"
+AWAY = "31,32,33,34,35,36,37,38,39,41"
+SOLVE = ("solve GAME [--run N] [--from TIME] [--to TIME]\n"
+         "  hstream-shifts solve --evidence FILE --roster FILE --out FILE [--game-start TIME] [--from TIME] "
+         "[--to TIME]")
+DETECT = "detect GAME [--run N] [--work-dir DIR] [--game-id ID]"
+
+
+def write_evidence(path, game, archive=None, origin=True, complete=True, frames_apart=15, **more):
+    """One of the solver's made-up games as an evidence file: every box 60 by 150 pixels of a canvas of 4000 by
+    1000 that the Program camera shows whole, a read row where the stock reader read something, one period."""
+    if path.exists():
+        path.unlink()
+    database = sqlite3.connect(path)
+    assert database.execute("PRAGMA journal_mode=DELETE").fetchone()[0] == "delete"
+    database.execute("PRAGMA application_id=%d" % 0x48534556)
+    database.execute("PRAGMA user_version=1")
+    database.executescript(EVIDENCE_TABLES)
+    counts = {}
+    for look in game["looks"]:
+        counts[look[0]] = counts.get(look[0], 0) + 1
+    database.executemany("INSERT INTO instants VALUES (?,?,?,?,?,0,0,4000,1000,0,?)",
+                         [(k, frames_apart * k, frames_apart * k + 1, ns, ns, counts.get(k, 0))
+                          for k, ns in enumerate(game["instants"])])
+    reads = []
+    for k, ordinal, track, left, top, colour, band, torso, _ in game["looks"]:
+        database.execute("INSERT INTO looks VALUES (?,?,?,0,?,?,60,150,0.9,150,1,1,NULL,NULL,0,NULL,?)",
+                         (k, ordinal, track, left / 4, top / 4, struct.pack("<69f", *(c / 1000 for c in colour))))
+        for name, (text, confidence) in (("band", band), ("torso", torso)):
+            if text:
+                reads.append((k, ordinal, "stock", name, 1.0, 0, text, confidence / 1024, None, None))
+    database.executemany("INSERT INTO reads VALUES (?,?,?,?,?,?,?,?,?,?)", reads)
+    database.executemany("INSERT INTO tracks10 VALUES (?,?,?,?,0,?,?,60,150,0.9)",
+                         [(sample, ordinal, ns, track, left / 4, top / 4)
+                          for sample, ordinal, ns, track, left, top in game["tracks"]])
+    database.executemany("INSERT INTO play VALUES (?,?)", game["play"])
+    if game["play"]:
+        database.execute("INSERT INTO periods VALUES (1,?,?)", (game["play"][0][0], game["play"][-1][1]))
+    bound = {
+        "run.id": RUN, "game.id": "game-a", "database.name": DATABASE, "run.samples": "12400",
+        "run.frame_period_ns": "16683333", "canvas.width": "4000", "canvas.height": "1000",
+        "reader.stock": "made-up", "band.torso": "made-up", "band.band": "made-up",
+        "scanner.version": "scan-1", "play.model": "play-v1",
+        "offset.left_ns": "18227309", "offset.right_ns": "0",
+    }
+    if origin:
+        bound["origin.ns"] = str(ORIGIN_MS * 1000000)
+        bound["origin.source"] = "launch.start-time-ns"
+    if archive is not None:
+        bound.update({"archive.name": archive.name, "archive.size": str(archive.stat().st_size),
+                      "archive.frames": "6300", "archive.route": "program_4k", "archive.pairing": "name",
+                      "archive.width": "2000", "archive.height": "500"})
+    bound.update(more)
+    rows = dict(bound)
+    rows["binding"] = "".join(key + "\n" for key in sorted(bound))
+    rows["tracks"] = "1"
+    if complete:
+        rows["complete"] = "1"
+    database.executemany("INSERT INTO meta VALUES (?,?)", sorted(rows.items()))
+    database.commit()
+    database.close()
+    return path
+
+
+def progress(text):
+    """The progress lines of a solve's output as (done, total), and its other lines."""
+    steps, others = [], []
+    for line in text.splitlines():
+        step = re.fullmatch(r"HSTREAM_SHIFTS stage=solve done=(\d+) total=(\d+)", line)
+        if step:
+            steps.append((int(step.group(1)), int(step.group(2))))
+        else:
+            others.append(line)
+    return steps, others
+
+
+class Solves:
+    """What the solve cases share: the made-up game, its evidence, an archive under the name the evidence
+    states, and the games the tool is run on."""
+
+    def __init__(self, games, maker, cases):
+        self.games = games
+        self.maker = maker
+        self.root = games.root / "solves"
+        self.root.mkdir()
+        self.game = cases.make_game(**cases.GAMES["same_twice"])
+        # Three and a half minutes of pictures, 30 a second, a key picture every third of a second.
+        self.archive = self.root / ARCHIVE
+        subprocess.run([str(maker), "h264", str(self.archive), "6300", "index-first"], check=True, timeout=60)
+        self.evidence = write_evidence(self.root / "shifts-3.evidence", self.game, self.archive)
+        # The same teams over ten minutes, for what needs a number to show again and again.
+        self.long = write_evidence(self.root / "long.evidence", cases.make_game(seed=6, minutes=10))
+        self.shipped = (games.shipped / "baseline.yaml").read_text()
+
+    def roster(self, home=HOME, away=AWAY, own="home"):
+        """A roster's file, typed with the tool into a game of its own."""
+        game = self.games.new()
+        sides = [word for side, players in (("home", home), ("away", away)) if players is not None
+                 for word in ("--set", f"{side}={players}")]
+        result = self.games.run("roster", game, *sides, *(["--own", own] if own else []))
+        assert result.returncode == DONE, result
+        return game / "_hockeymon" / "shifts" / "roster.json"
+
+    def new_game(self, home=HOME, away=AWAY, evidence=None, name="shifts-3.evidence", archive=True):
+        """A game that holds the run's archive, its evidence and a roster."""
+        game = self.games.new()
+        if archive:
+            os.link(self.archive, game / ARCHIVE)
+        if home is not None or away is not None:
+            sides = [word for side, players in (("home", home), ("away", away)) if players is not None
+                     for word in ("--set", f"{side}={players}")]
+            result = self.games.run("roster", game, *sides, "--own", "home")
+            assert result.returncode == DONE, result
+        shifts = game / "_hockeymon" / "shifts"
+        shifts.mkdir(parents=True, exist_ok=True)
+        if name:
+            shutil.copyfile(evidence or self.evidence, shifts / name)
+        return game
+
+    def baseline(self, *changes):
+        """A configuration root whose baseline is the shipped one with keys changed or taken out."""
+        text = self.shipped
+        for path, value in changes:
+            text = base.changed(text, path, value)
+        return self.games.config(text)
+
+
+def solved_lines(result, evidence, where, skaters=20, shifts=30, inferred=0, candidates=4, revision=1):
+    """Holds what a solve that ended well said, and gives its lines after the first."""
+    assert result.returncode == DONE and result.stderr == "", result
+    steps, lines = progress(result.stdout)
+    assert steps[0] == (0, 4) and steps[-1] == (4, 4) and steps == sorted(set(steps)), steps
+    assert lines[0] == (f"solved {evidence} with the roster of revision {revision}: {skaters} skaters, {shifts} shifts "
+                        f"of which {inferred} without a read, {candidates} candidates: {where}"), lines[0]
+    assert re.fullmatch(r"reading the evidence took \d+\.\d s, the solve \d+\.\d s; peak memory \d+\.\d MB",
+                        lines[-1]), lines[-1]
+    return lines[1:-1]
+
+
+def check_list(document, evidence_name, evidence_file, roster_file):
+    """What every list a solve of the made-up game wrote has to hold."""
+    assert document["schema"] == "hstream-shifts-v1" and document["game_id"] == "game-a", document["schema"]
+    assert document["bounds"] == "stay" and document["play_source"] == "telemetry", document["bounds"]
+    assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", document["created_utc"]), document["created_utc"]
+    source = document["source"]
+    assert (source["kind"], source["database"], source["run_id"], source["sample_count"]) == (
+        "detected", DATABASE, RUN, 12400), source
+    assert source["evidence"] == {
+        "name": evidence_name, "sha256": hashlib.sha256(evidence_file.read_bytes()).hexdigest(),
+        "looks": len(sqlite3.connect(evidence_file).execute("SELECT 1 FROM looks").fetchall())}, source["evidence"]
+    generator = source["generator"]
+    assert (generator["revision"], generator["solver"], generator["scanner"], generator["play_model"]) == (
+        "solve-1", "solver-v1", 1, "play-v1"), generator
+    assert re.fullmatch("[0-9a-f]{64}", generator["parameters_sha256"]), generator
+    # The roster's hash: the numbers with their roles and whether they are dressed, home before away.
+    roster = json.loads(roster_file.read_text())
+    lines = "hstream-shift-roster-numbers-v1\n"
+    for side in ("home", "away"):
+        for player in sorted(roster["teams"].get(side, {}).get("players", []), key=lambda player: player["number"]):
+            lines += "%s %s %s %s\n" % (side, player["number"], player.get("role", "skater"),
+                                        "dressed" if player.get("dressed", True) else "not-dressed")
+    assert generator["roster_sha256"] == hashlib.sha256(lines.encode()).hexdigest(), generator
+    assert document["clock"]["origin_ns"] == ORIGIN_MS * 1000000, document["clock"]
+    assert document["clock"]["frame_rate"] == [60000, 1001], document["clock"]
+    assert (document["clock"]["left_offset_ns"], document["clock"]["right_offset_ns"]) == (18227309, 0)
+    # The play and the period of the made-up game, in game time.
+    at = lambda second: ORIGIN_MS + second * 1000 - FIRST_SAMPLE_MS  # noqa: E731
+    assert document["play"] == [[at(10), at(60)], [at(80), at(130)], [at(150), at(200)]], document["play"]
+    assert document["periods"] == [{"number": 1, "start_ms": at(10), "end_ms": at(200)}], document["periods"]
+    for player in document["players"]:
+        before = None
+        for shift in player["shifts"]:
+            # Whole seconds of the run's clock, in game time; a shift does not begin before the run does.
+            assert shift["start_ms"] == ORIGIN_MS or (shift["start_ms"] - at(0)) % 1000 == 0, shift
+            assert (shift["end_ms"] - at(0)) % 1000 == 0 and shift["end_ms"] - shift["start_ms"] >= 4750, shift
+            assert before is None or before < shift["start_ms"], shift
+            before = shift["end_ms"]
+            assert 0 <= shift["confidence"] <= 1 and shift["inferred"] == (shift["reads"] == 0), shift
+            assert round(shift["confidence"], 3) == shift["confidence"], shift
+            if "best_look" in shift:
+                look = shift["best_look"]
+                assert shift["start_ms"] <= look["time_ms"] < shift["end_ms"] and look["text"] == player["number"]
+                assert look["box"][2:] == [60, 150] and look["archive_box"][2:] == [30, 75], look
+
+
+def numbers(document, side):
+    return [player["number"] for player in document["players"] if player["side"] == side]
+
+
+def shifts_in(document):
+    return sum(len(player["shifts"]) for player in document["players"])
+
+
+def solve_usage(made):
+    usage = f"Usage: hstream-shifts {SOLVE} [--no-wait] [--follow-stdin]\n"
+    takes = "solve takes a game directory, or --evidence FILE --roster FILE --out FILE"
+    together = "--evidence FILE, --roster FILE and --out FILE go together: a solve without a game takes all three"
+    one = ("a solve takes a game directory, with --run N where it has more than one run's evidence, or the three "
+           "files and no game")
+    game = made.new_game()
+    roster = game / "_hockeymon" / "shifts" / "roster.json"
+    files = ("--evidence", made.evidence, "--roster", roster, "--out", made.root / "never.json")
+    for words, said in (
+            ((), takes), ((game, game), takes),
+            (("--evidence", made.evidence), together), (("--out", "x.json", "--roster", roster), together),
+            ((game, *files), one), ((*files, "--run", "3"), one),
+            (("--evidence", "", "--roster", roster, "--out", "x.json"),
+             "--evidence, --roster and --out each name a file"),
+            ((game, "--run", "three"), "--run is a run's number"),
+            ((game, "--game-start", "5:00"),
+             "--game-start goes with --evidence: the evidence a scan left in a game states where its run begins"),
+            ((*files, "--game-start", "soon"), "--game-start is a game time: [[H:]MM:]SS[.mmm]"),
+            ((game, "--from", "25:00:00"), "--from is a game time: [[H:]MM:]SS[.mmm]"),
+            ((game, "--to", "x"), "--to is a game time: [[H:]MM:]SS[.mmm]"),
+            ((game, "--from", "10:00", "--to", "10:00"), "--to is a game time after --from"),
+            ((game, "--shifts", "x"), "unknown option --shifts"),
+            ((game, "--run", "3", "--run", "4"), "--run is given twice")):
+        result = made.games.run("solve", *words)
+        assert (result.returncode, result.stdout) == (USAGE, ""), (words, result)
+        assert result.stderr == f"hstream-shifts solve: {said}\n" + usage, (words, result.stderr)
+    assert not (made.root / "never.json").exists() and base.tree(game / "_hockeymon" / "shifts") == [
+        ".lock", "roster.json", "shifts-3.evidence", "work"], base.tree(game / "_hockeymon")
+    result = made.games.run("solve", "--help")
+    assert (result.returncode, result.stderr) == (DONE, ""), result
+    assert result.stdout == usage + ("Finds each player's shifts from a run's evidence and the game's roster, and "
+                                     "writes them as the run's list.\n"), result.stdout
+    usage = f"Usage: hstream-shifts {DETECT} [--no-wait] [--follow-stdin]\n"
+    for words, said in (((), "detect takes a game directory"), ((game, game), "detect takes a game directory"),
+                        ((game, "--run", "x"), "--run is a run's number"),
+                        ((game, "--restart"), "unknown option --restart")):
+        result = made.games.run("detect", *words)
+        assert (result.returncode, result.stdout) == (USAGE, ""), (words, result)
+        assert result.stderr == f"hstream-shifts detect: {said}\n" + usage, (words, result.stderr)
+    result = made.games.run("detect", "-h")
+    assert (result.returncode, result.stderr) == (DONE, ""), result
+    assert result.stdout == usage + ("Scans a finished run and solves it; for a game without a roster it prints the "
+                                     "numbers to type one from.\n"), result.stdout
+
+
+def solve_by_files(made):
+    """A solve without a game: an evidence file, a roster's file and where the list goes."""
+    roster = made.roster()
+    out = made.root / "explicit.json"
+    result = made.games.run("solve", "--evidence", made.evidence, "--roster", roster, "--out", out)
+    lines = solved_lines(result, "shifts-3.evidence", out)
+    home = re.fullmatch(r"home: 10 skaters, (\d+) shifts; fewer than five named in 0\.0% of the play", lines[0])
+    away = re.fullmatch(r"away: 10 skaters, (\d+) shifts; fewer than five named in 0\.0% of the play", lines[1])
+    assert home and away and int(home.group(1)) + int(away.group(1)) == 30 and len(lines) == 2, lines
+    document = json.loads(out.read_text())
+    check_list(document, "shifts-3.evidence", made.evidence, roster)
+    assert numbers(document, "home") == HOME.split(",") and numbers(document, "away") == AWAY.split(","), document
+    assert shifts_in(document) == 30 and sum(len(p.get("candidates", [])) for p in document["players"]) == 4
+    assert all("best_look" in shift for player in document["players"] for shift in player["shifts"]), "a look a shift"
+    assert document["source"]["archive"] == {
+        "name": ARCHIVE, "route": "program_4k", "pairing": "name", "frames": 6300,
+        "size": made.archive.stat().st_size, "start_time_ms": ORIGIN_MS, "width": 2000, "height": 500}
+    assert set(document["teams"]) == {"home", "away"} and "warnings" not in document, document.get("warnings")
+    for side in ("home", "away"):
+        team = document["teams"][side]
+        assert team["matched_numbers"] == 10 and len(team["sweater_rgb"]) == 3, team
+        assert team["decided_by"].startswith("the colour of the sweaters, learnt in this game"), team
+    # Nothing is left beside the list, and the same solve again writes the same list but for when it was made.
+    assert sorted(path.name for path in made.root.iterdir() if path.name.startswith("explicit")) == ["explicit.json"]
+    again = made.games.run("solve", "--evidence", made.evidence, "--roster", roster, "--out", out)
+    assert again.returncode == DONE, again
+    second = json.loads(out.read_text())
+    second["created_utc"] = document["created_utc"]
+    assert second == document, "the same solve twice"
+
+    # What is missing ends with the status of something missing, and what cannot be read is refused.
+    gone = made.root / "no-such-file"
+    result = made.games.run("solve", "--evidence", gone, "--roster", roster, "--out", made.root / "x.json")
+    assert (result.returncode, result.stdout) == (MISSING, "") and result.stderr.startswith(
+        f"hstream-shifts solve: {gone} is not there"), result
+    result = made.games.run("solve", "--evidence", made.evidence, "--roster", gone, "--out", made.root / "x.json")
+    assert (result.returncode, result.stdout, result.stderr) == (
+        MISSING, "", f"hstream-shifts solve: {gone} is not there: --roster names a roster's file\n"), result
+    result = made.games.run("solve", "--evidence", roster, "--roster", roster, "--out", made.root / "x.json")
+    assert (result.returncode, result.stdout) == (REFUSED, ""), result
+    assert "is not a shift evidence file" in result.stderr, result
+    unfinished = write_evidence(made.root / "unfinished.evidence", made.game, made.archive, complete=False)
+    result = made.games.run("solve", "--evidence", unfinished, "--roster", roster, "--out", made.root / "x.json")
+    assert (result.returncode, result.stdout) == (REFUSED, "") and result.stderr.endswith(
+        "unfinished.evidence is not complete: the scan that wrote it did not finish\n"), result
+    result = made.games.run(
+        "solve", "--evidence", made.evidence, "--roster", made.evidence, "--out", made.root / "x.json")
+    assert result.returncode in (REFUSED, FAILED) and result.stdout == "", result
+    # A roster that lists nobody, and one the solver cannot take.
+    nobody = made.roster(home=None, away=None)
+    result = made.games.run("solve", "--evidence", made.evidence, "--roster", nobody, "--out", made.root / "x.json")
+    assert (result.returncode, result.stdout, result.stderr) == (
+        MISSING, "", "hstream-shifts solve: The roster lists no player of either side: `hstream-shifts roster GAME "
+        "--set SIDE=LIST` types a side, and `roster GAME --suggest` prints the numbers the evidence shows\n"), result
+    twice = made.roster(home="7,07,11")
+    result = made.games.run("solve", "--evidence", made.evidence, "--roster", twice, "--out", made.root / "x.json")
+    assert (result.returncode, result.stdout, result.stderr) == (
+        REFUSED, "", "hstream-shifts solve: The roster lists home:7 and home:07 as dressed: a read cannot tell the "
+        "two apart, so they are one number to the solver. Mark one of them as not dressed, or take it out\n"), result
+    # A directory that is not there to write into.
+    result = made.games.run("solve", "--evidence", made.evidence, "--roster", roster, "--out", gone / "x.json")
+    assert result.returncode == FAILED and result.stderr.startswith(
+        f"hstream-shifts solve: {gone / 'x.json'} cannot be made: "), result
+    assert not (made.root / "x.json").exists() and not gone.exists()
+
+    # An evidence that does not state where its run begins needs a person's word for it.
+    unplaced = write_evidence(made.root / "unplaced.evidence", made.game, made.archive, origin=False)
+    result = made.games.run("solve", "--evidence", unplaced, "--roster", roster, "--out", made.root / "x.json")
+    assert (result.returncode, result.stdout, result.stderr) == (
+        REFUSED, "", "hstream-shifts solve: The evidence does not state the game time at which its run begins: say "
+        "it with --game-start TIME\n"), result
+    placed = made.root / "placed.json"
+    result = made.games.run(
+        "solve", "--evidence", unplaced, "--roster", roster, "--out", placed, "--game-start", "5:00")
+    assert result.returncode == DONE, result
+    document_placed = json.loads(placed.read_text())
+    assert document_placed["clock"]["origin_source"] == "person" and document_placed["play"] == document["play"]
+    assert base.shifts_of(document_placed) == base.shifts_of(document), "the same shifts with a person's start"
+    result = made.games.run("solve", "--evidence", made.evidence, "--roster", roster, "--out", made.root / "x.json",
+                            "--game-start", "4:00")
+    assert result.returncode == REFUSED and result.stderr.startswith(
+        "hstream-shifts solve: The evidence states that its run begins at 300000000000 ns of the game "
+        "(launch.start-time-ns), and the start that was given is 240000000000 ns"), result
+
+    # Between two game times: what lies outside is left out, and the list says so.
+    part = made.root / "part.json"
+    result = made.games.run("solve", "--evidence", made.evidence, "--roster", roster, "--out", part,
+                            "--from", "6:10", "--to", "7:45")
+    assert result.returncode == DONE and result.stderr == "", result
+    assert ("warning: solved between two game times a person gave: what the evidence holds outside them was left "
+            "out") in result.stdout.splitlines(), result.stdout
+    cut = json.loads(part.read_text())
+    # The run's seconds 70.25 to 165.25: the second stretch of play whole, and the third up to the end.
+    assert cut["play"] == [[300000 + 80000 - 250, 300000 + 130000 - 250], [300000 + 150000 - 250, 465000]], cut["play"]
+    assert 0 < shifts_in(cut) < 30 and cut["warnings"] == [
+        "solved between two game times a person gave: what the evidence holds outside them was left out"], (
+            cut["warnings"])
+    assert all(370000 <= shift["start_ms"] < shift["end_ms"] <= 465000
+               for player in cut["players"] for shift in player["shifts"]), base.shifts_of(cut)
+    assert any(shift["start_ms"] == 370000 for player in cut["players"] for shift in player["shifts"])
+    return document
+
+
+def solve_in_a_game(made, by_files):
+    """`solve GAME`: the game's evidence and its roster into the run's list, and then what a person does."""
+    game = made.new_game()
+    shifts = game / "_hockeymon" / "shifts"
+    listed = shifts / "shifts-3.json"
+    root_before = sorted(os.listdir(game))
+    result = made.games.run("solve", game)
+    lines = solved_lines(result, "shifts-3.evidence", listed)
+    assert len(lines) == 2 and lines[0].startswith("home: 10 skaters, ") and lines[1].startswith("away: 10 skaters, ")
+    # The game gained its list and nothing else, and the inventory names it with the producer `shifts`.
+    assert sorted(os.listdir(game)) == root_before, os.listdir(game)
+    assert base.tree(shifts) == [".lock", "roster.json", "shifts-3.evidence", "shifts-3.json", "work"], (
+        base.tree(shifts))
+    assert base.inventory(game) == [
+        ("_hockeymon/shifts", "directory", "saved-state", "shifts"),
+        ("_hockeymon/shifts/.lock", "file", "recovery", "shifts"),
+        ("_hockeymon/shifts/roster.json", "file", "saved-state", "shifts"),
+        ("_hockeymon/shifts/shifts-3.evidence", "file", "saved-state", "shifts"),
+        ("_hockeymon/shifts/shifts-3.json", "file", "saved-state", "shifts"),
+        ("_hockeymon/shifts/work", "directory", "temporary", "shifts")], base.inventory(game)
+    document = json.loads(listed.read_text())
+    check_list(document, "shifts-3.evidence", shifts / "shifts-3.evidence", shifts / "roster.json")
+    # The same shifts as the solve by files gave: the same evidence and the same numbers.
+    assert base.shifts_of(document) == base.shifts_of(by_files), "a game's solve and a solve by files"
+    assert document["source"]["generator"]["parameters_sha256"] == by_files["source"]["generator"]["parameters_sha256"]
+
+    # --run names the run; a run the game has no evidence of is missing.
+    result = made.games.run("solve", game, "--run", "3")
+    assert result.returncode == DONE and result.stderr == "", result
+    result = made.games.run("solve", game, "--run", "4")
+    assert (result.returncode, result.stdout, result.stderr) == (
+        MISSING, "", f"hstream-shifts solve: {game} has no evidence of run 4: `hstream-shifts scan` reads a run's "
+        "numbers into one\n"), result
+
+    # What a person does next. `list` reads the detected list like any other.
+    result = made.games.run("list", game)
+    assert result.returncode == DONE and result.stderr == "", result
+    said = result.stdout
+    assert said.startswith(f"shifts-3: game game-a, detected in run {RUN} of {DATABASE}, made "), said
+    assert f"the archive {ARCHIVE} begins at 00:05:00.000 of the game (launch.start-time-ns)\n" in said, said
+    assert re.search(r"^home: sweaters #[0-9a-f]{6}, told apart by the colour of the sweaters, learnt in this game "
+                     r"from the looks that read a number only one side's roster lists$", said, re.M), said
+    assert len(re.findall(r"^  \d\d +\d shifts?, ", said, re.M)) == 20, said
+    assert "periods estimated from the play (telemetry): 1 from 00:05:09.750 to 00:08:19.750\n" in said, said
+    result = made.games.run("list", game, "--player", "home:11")
+    assert result.returncode == DONE and result.stderr == "", result
+    first = [shift for player in document["players"] if (player["side"], player["number"]) == ("home", "11")
+             for shift in player["shifts"]]
+    assert result.stdout.startswith("home:11 in shifts-3: %d shifts, " % len(first)), result.stdout
+    assert len(re.findall(r"^ +\d+  period 1  ", result.stdout, re.M)) == len(first), result.stdout
+    result = made.games.run("list", game, "--review", "5")
+    assert result.returncode == DONE and result.stderr == "", result
+    assert re.match(r"shifts-3: \d of \d+ shifts? for review, the least sure first\n", result.stdout), result.stdout
+    assert "4 of 4 candidates, the surest first" in result.stdout, result.stdout
+    result = made.games.run("list", game, "--json")
+    summary = json.loads(result.stdout)
+    assert (summary["list"], summary["source"], len(summary["players"])) == ("shifts-3", "detected", 20), summary
+
+    # `correct` takes a word about a detected shift, and `list` then shows it.
+    result = made.games.run("correct", game, "--player", "home:11", "--drop", "1")
+    assert result.returncode == DONE, result
+    assert result.stdout.startswith("shift 1 of home:11 in the list shifts-3: "), result.stdout
+    result = made.games.run("list", game, "--player", "home:11")
+    assert result.returncode == DONE and re.search(r"^ +1  .*dropped", result.stdout, re.M), result.stdout
+    assert made.games.run("correct", game, "--undo").returncode == DONE
+
+    # `video` cuts the player's shifts out of the run's archive, which the list names.
+    result = made.games.run("video", game, "--player", "home:11")
+    assert result.returncode == DONE, result
+    videos = sorted(path.name for path in (game / "shifts").iterdir())
+    assert videos == ["game-a-shifts-home-11-program_4k-3-v1.mp4",
+                      "game-a-shifts-home-11-program_4k-3-v1.mp4.hstream-shift-video.json"], videos
+    sidecar = json.loads((game / "shifts" / videos[1]).read_text())
+    assert sidecar["list"] == {"name": "shifts-3.json",
+                               "sha256": hashlib.sha256(listed.read_bytes()).hexdigest()}, sidecar["list"]
+    assert len(sidecar["clips"]) == len(first) and sidecar["archive"]["name"] == ARCHIVE, sidecar["clips"]
+    # A solve again replaces the list, and the video is then cut from the same shifts: nothing to do.
+    result = made.games.run("solve", game)
+    assert result.returncode == DONE, result
+    assert base.shifts_of(json.loads(listed.read_text())) == base.shifts_of(document)
+    assert sorted(os.listdir(game)) == sorted(root_before + ["shifts"]), os.listdir(game)
+    return game
+
+
+def solve_refusals(made):
+    """What keeps a solve of a game from writing, each with its status; nothing is written."""
+    # No evidence; no roster; a roster of nobody.
+    game = made.new_game(name=None)
+    result = made.games.run("solve", game)
+    assert (result.returncode, result.stdout, result.stderr) == (
+        MISSING, "", f"hstream-shifts solve: {game} has no evidence: `hstream-shifts scan` reads a run's numbers "
+        "into one\n"), result
+    game = made.new_game(home=None, away=None)
+    result = made.games.run("solve", game)
+    assert (result.returncode, result.stdout, result.stderr) == (
+        MISSING, "", "hstream-shifts solve: the game has no roster: `hstream-shifts roster GAME --set SIDE=LIST` "
+        "types a side of one, and `roster GAME --suggest` prints the numbers the evidence shows\n"), result
+    assert base.tree(game / "_hockeymon" / "shifts") == ["shifts-3.evidence"], base.tree(game / "_hockeymon")
+    result = made.games.run("solve", made.root / "no-game")
+    assert (result.returncode, result.stderr) == (
+        MISSING, f"hstream-shifts solve: {made.root / 'no-game'} is not a game directory\n"), result
+    # The evidence of two runs: a number says which.
+    game = made.new_game()
+    shifts = game / "_hockeymon" / "shifts"
+    shutil.copyfile(made.evidence, shifts / "shifts-5.evidence")
+    shutil.copyfile(made.evidence, shifts / "shifts--night-5.evidence")
+    (shifts / "imported-first.evidence").write_text("no evidence of a run")
+    result = made.games.run("solve", game)
+    assert (result.returncode, result.stdout, result.stderr) == (
+        REFUSED, "", f"hstream-shifts solve: {game} has the evidence of more than one run: shifts-3.evidence, "
+        "shifts--night-5.evidence, shifts-5.evidence. Say which with --run N\n"), result
+    result = made.games.run("solve", game, "--run", "5")
+    assert (result.returncode, result.stdout, result.stderr) == (
+        REFUSED, "", f"hstream-shifts solve: {game} has the evidence of more than one run of the number 5: "
+        "shifts--night-5.evidence, shifts-5.evidence. Solve one of them by its file: --evidence FILE --roster FILE "
+        "--out FILE\n"), result
+    result = made.games.run("solve", game, "--run", "3")
+    assert result.returncode == DONE and (shifts / "shifts-3.json").exists(), result
+    assert not (shifts / "shifts-5.json").exists() and not (shifts / "shifts--night-5.json").exists()
+
+    # An operation that owns the game, and another shift command that holds the lock.
+    game = made.new_game()
+    shifts = game / "_hockeymon" / "shifts"
+    owner = game / "_hockeymon" / "game-operation.yaml"
+    owner.write_text(base.OWNER)
+    result = made.games.run("solve", game)
+    assert (result.returncode, result.stdout) == (TRY_LATER, ""), result
+    assert result.stderr == "hstream-shifts solve:" + base.OWNED, result.stderr
+    assert not (shifts / "shifts-3.json").exists()
+    owner.unlink()
+    with open(shifts / ".lock", "r+b") as lock:
+        base.fcntl.flock(lock, base.fcntl.LOCK_EX)
+        result = made.games.run("solve", game, "--no-wait")
+        assert result.returncode == TRY_LATER and not (shifts / "shifts-3.json").exists(), result
+        assert result.stderr.startswith("hstream-shifts solve: "), result.stderr
+    # A solve that is stopped writes nothing: with --follow-stdin, the end of its input stops it.
+    result = made.games.run("solve", game, "--follow-stdin")
+    assert (result.returncode, result.stderr) == (
+        STOPPED, "hstream-shifts solve: stopped; nothing was written\n"), result
+    assert progress(result.stdout) == ([(0, 4)], []) and not (shifts / "shifts-3.json").exists(), result.stdout
+    # And without it the end of its input stops nothing.
+    result = made.games.run("solve", game)
+    assert result.returncode == DONE and (shifts / "shifts-3.json").exists(), result
+
+
+def solve_configuration(made):
+    """Every value comes from the baseline: a key that is missing or malformed ends a solve with its name."""
+    game = made.new_game()
+    listed = game / "_hockeymon" / "shifts" / "shifts-3.json"
+    for path, value, said in (
+            (("shifts", "solver", "vote", "votes_needed"), None, "shifts.solver.vote.votes_needed is missing"),
+            (("shifts", "solver", "vote", "merge_gap_s"), "x",
+             "shifts.solver.vote.merge_gap_s must be a number from 0 to 3600"),
+            (("shifts", "solver", "vote"), None, "shifts.solver.vote.votes_needed is missing"),
+            (("shifts", "solver", "suggest", "min_looks"), "0",
+             "shifts.solver.suggest.min_looks must be a whole number from 1 to 1000000"),
+            (("shifts", "solver", "lineup", "max_skaters"), None, "shifts.solver.lineup.max_skaters is missing"),
+            (("shifts", "solver", "presence", "on_threshold"), "2",
+             "shifts.solver.presence.on_threshold must be a number from 0 to 1"),
+            (("shifts", "solver", "paths", "iou_cut"), None, "shifts.solver.paths.iou_cut is missing"),
+            (("shifts", "solver", "front", "readers"), "[other]",
+             "shifts.solver.front.readers must be a list of the readers in use, in order: one or both of stock and "
+             "pinned, each once"),
+            (("shifts", "solver", "model"), None, "shifts.solver.model is missing"),
+            (("shifts", "solver"), None, "shifts.solver.model is missing")):
+        config = made.baseline((path, value))
+        result = made.games.run("solve", game, config=config)
+        assert (result.returncode, result.stdout) == (CONFIGURATION, ""), (path, result)
+        assert result.stderr == f"hstream-shifts solve: {said} (the baseline is {config / 'baseline.yaml'})\n", (
+            result.stderr)
+        assert not listed.exists()
+    config = made.baseline((("shifts", "solver", "model"), "solver-v9"))
+    result = made.games.run("solve", game, config=config)
+    assert (result.returncode, result.stdout) == (MISSING, "") and result.stderr.startswith(
+        "hstream-shifts solve: This build holds no solver model solver-v9 (it holds solver-v1)"), result
+    config = made.baseline((("workflow", "poll_interval_ms"), "0"))
+    result = made.games.run("solve", game, config=config)
+    assert (result.returncode, result.stdout) == (CONFIGURATION, "") and "workflow.poll_interval_ms" in result.stderr
+    # A solve by files writes into no game and asks for no patience.
+    roster = game / "_hockeymon" / "shifts" / "roster.json"
+    out = made.root / "no-patience.json"
+    result = made.games.run("solve", "--evidence", made.evidence, "--roster", roster, "--out", out, config=config)
+    assert result.returncode == DONE and out.exists(), result
+    assert not listed.exists()
+    # Another setting gives another list, and the list says that its parameters are others.
+    config = made.baseline((("shifts", "solver", "vote", "votes_needed"), "3"))
+    result = made.games.run("solve", game, config=config)
+    assert result.returncode == DONE, result
+    strict = json.loads(listed.read_text())
+    result = made.games.run("solve", game)
+    assert result.returncode == DONE, result
+    usual = json.loads(listed.read_text())
+    assert strict["source"]["generator"]["parameters_sha256"] != usual["source"]["generator"]["parameters_sha256"]
+    assert base.shifts_of(strict) != base.shifts_of(usual), "three votes show other seconds than two"
+
+
+def a_side_nobody_typed(made):
+    """Away without a player: its numbers are what the evidence shows, and the solve and the list say so."""
+    # Ten minutes of the made-up game: long enough for every number to show again and again.
+    game = made.new_game(away=None, evidence=made.long, archive=False)
+    shifts = game / "_hockeymon" / "shifts"
+    home, away = HOME.split(","), AWAY.split(",")
+    # `roster --suggest` prints the two sides, the typed one first, and every number that was read.
+    result = made.games.run("roster", game, "--suggest")
+    assert result.returncode == DONE and result.stderr == "", result
+    lines = result.stdout.splitlines()
+    assert lines[:5] == [
+        "the numbers shifts-3.evidence shows again and again, on each of two sweater colours:",
+        "  on the sweaters of home, which the roster lists: " + HOME,
+        "  on the other sweaters: " + AWAY,
+        "a goalie's number is among them as a skater's: type it as g and the number. As they stand:",
+        f"  hstream-shifts roster {game} --set away={AWAY}"], lines
+    read = re.fullmatch(r"numbers read, with the looks that read each \((\d+) numbers\): (.+)", lines[5])
+    assert read and len(lines) == 6, lines
+    counted = dict(word.split(":") for word in read.group(2).split())
+    assert int(read.group(1)) == len(counted) and set(home + away) <= set(counted), counted
+    assert [int(looks) for looks in counted.values()] == sorted(map(int, counted.values()), reverse=True), counted
+    assert base.tree(shifts) == [".lock", "roster.json", "shifts-3.evidence", "work"], "a suggestion writes nothing"
+
+    result = made.games.run("solve", game)
+    assert result.returncode == DONE and result.stderr == "", result
+    _, lines = progress(result.stdout)
+    assert re.fullmatch(r"away: 10 skaters, \d+ shifts; fewer than five named in \d+\.\d% of the play; nobody on the "
+                        r"roster, its numbers taken from the evidence: " + AWAY, lines[2]), lines[2]
+    warning = ("warning: the roster lists no player of away: its 10 numbers are what the evidence shows on the other "
+               "sweaters, a goalie's among them as a skater's. `roster --set away=LIST` says who played")
+    assert lines[3] == warning and len(lines) == 5, lines
+    document = json.loads((shifts / "shifts-3.json").read_text())
+    assert numbers(document, "away") == away and numbers(document, "home") == home, document["players"]
+    assert document["warnings"] == [warning[len("warning: "):]], document["warnings"]
+    assert all(player["shifts"] for player in document["players"]), "every player of both sides has a shift"
+    # `list` shows the warning, and has no roster's side to check away against.
+    result = made.games.run("list", game)
+    assert result.returncode == DONE and warning in result.stdout.splitlines(), result.stdout
+    assert "is not on the roster" not in result.stdout, result.stdout
+
+    # Without a roster at all nothing says which side is which.
+    game = made.new_game(home=None, away=None, evidence=made.long, archive=False)
+    result = made.games.run("roster", game, "--suggest", "--run", "3")
+    assert result.returncode == DONE and result.stderr == "", result
+    lines = result.stdout.splitlines()
+    assert sorted(lines[1:3]) in (sorted(["  one side:  " + HOME, "  the other: " + AWAY]),
+                                  sorted(["  one side:  " + AWAY, "  the other: " + HOME])), lines
+    one = lines[1][len("  one side:  "):]
+    assert lines[3] == ("nothing says which of the two is home. A goalie's number is among them as a skater's: type "
+                        "it as g and the number. As they stand:"), lines
+    assert lines[4] == (f"  hstream-shifts roster {game} --set home={one} "
+                        f"--set away={AWAY if one == HOME else HOME}"), lines[4]
+    assert base.tree(game / "_hockeymon" / "shifts") == ["shifts-3.evidence"], "a suggestion writes nothing"
+    # Four minutes of the game show no number often enough: the sides without one are said, and nothing to type.
+    short = made.new_game(away=None)
+    result = made.games.run("roster", short, "--suggest")
+    assert result.returncode == DONE and result.stdout.splitlines()[:4] == [
+        "the numbers shifts-3.evidence shows again and again, on each of two sweater colours:",
+        "  on the sweaters of home, which the roster lists: no number",
+        "  on the other sweaters: no number",
+        "no number shows often enough for a side to be typed from it"], result
+    result = made.games.run("solve", short)
+    assert result.returncode == DONE, result
+    _, lines = progress(result.stdout)
+    assert lines[2].startswith("away: 0 skaters, 0 shifts") and lines[2].endswith(
+        "; nobody on the roster and no number to suggest"), lines[2]
+    assert lines[3] == ("warning: the roster lists no player of away, and the evidence shows no number often enough on "
+                        "the other sweaters to suggest one: away has no player, and a number both sides wear cannot "
+                        "be placed"), lines[3]
+    # What `roster --suggest` takes and refuses.
+    usage = f"Usage: hstream-shifts {base.ROSTER} [--no-wait] [--follow-stdin]\n"
+    alone = "--suggest prints the numbers a scan read and writes nothing: it goes with --run N alone"
+    for words, said in ((("--suggest", "--show"), alone), (("--suggest", "--set", "home=4"), alone),
+                        (("--suggest", "--own", "home"), alone), (("--suggest", "--copy-from", game), alone),
+                        (("--run", "3"), "--run goes with --suggest: it names the run whose evidence is read"),
+                        (("--suggest", "--run", "x"), "--run is a run's number")):
+        result = made.games.run("roster", game, *words)
+        assert (result.returncode, result.stdout) == (USAGE, ""), (words, result)
+        assert result.stderr == f"hstream-shifts roster: {said}\n" + usage, (words, result.stderr)
+    result = made.games.run("roster", game, "--suggest", "--run", "4")
+    assert (result.returncode, result.stdout, result.stderr) == (
+        MISSING, "", f"hstream-shifts roster: {game} has no evidence of run 4: `hstream-shifts scan` reads a run's "
+        "numbers into one\n"), result
+    result = made.games.run("roster", made.root / "no-game", "--suggest")
+    assert (result.returncode, result.stderr) == (
+        MISSING, f"hstream-shifts roster: {made.root / 'no-game'} is not a game directory\n"), result
+    # A baseline without a key of the suggestion.
+    config = made.baseline((("shifts", "solver", "suggest", "side_share"), None))
+    result = made.games.run("roster", game, "--suggest", config=config)
+    assert (result.returncode, result.stdout, result.stderr) == (
+        CONFIGURATION, "", "hstream-shifts roster: shifts.solver.suggest.side_share is missing (the baseline is "
+        f"{config / 'baseline.yaml'})\n"), result
+    # Evidence that shows too little to tell two sides apart.
+    config = made.baseline((("shifts", "solver", "suggest", "min_looks"), "1000000"))
+    result = made.games.run("roster", game, "--suggest", config=config)
+    assert result.returncode == DONE and re.match(
+        r"shifts-3\.evidence shows too few repeated reads of two-digit numbers for two sides to be told apart by their "
+        r"sweaters: no roster is suggested\nnumbers read, with the looks that read each \(\d+ numbers\): ",
+        result.stdout), result
+
+
+def detect_end_to_end(made, scans):
+    """`detect` on the scan's made-up run: without a roster, then with one; and the way on to a video."""
+    game = scans.game()
+    shifts = game / "_hockeymon" / "shifts"
+    evidence = shifts / "shifts-3.evidence"
+    work = scans.work_of(game)
+    # Without a roster: the scan, what the evidence suggests, and the status of something missing.
+    result = scans.run("detect", game, "--work-dir", work)
+    assert result.returncode == MISSING, result
+    lines = [line for line in result.stdout.splitlines() if not line.startswith("HSTREAM_SHIFTS")]
+    assert re.fullmatch(r"scanned 60 instants and 360 looks, of which the gate kept \d+: .+", lines[0]), lines
+    # One player's number, read on one tracker id all through: one sighting, which is too few for a number
+    # to be suggested. What the scan read is said all the same.
+    assert lines[-5:] == [
+        "the numbers shifts-3.evidence shows again and again, on each of two sweater colours:",
+        "  one side:  no number", "  the other: no number",
+        "no number shows often enough for a side to be typed from it",
+        "numbers read, with the looks that read each (1 number): 17:60"], lines
+    said = base.said(result.stderr)
+    assert said[-1] == (f"hstream-shifts detect: the game has no roster, and shifts are found for the numbers of one: "
+                        f"type it with `hstream-shifts roster {game} --set SIDE=LIST`, a side at least, and run "
+                        f"`hstream-shifts solve {game}`"), said
+    assert evidence.exists() and base.tree(shifts) == [".lock", "shifts-3.evidence", "work"], base.tree(shifts)
+    before = evidence.stat()
+    result = scans.run("roster", game, "--suggest")
+    assert result.returncode == DONE and result.stdout.splitlines()[-1] == (
+        "numbers read, with the looks that read each (1 number): 17:60"), result
+    # The roster typed from it; `detect` again finds the scan done and solves.
+    assert scans.run("roster", game, "--set", "home=17", "--own", "home").returncode == DONE
+    result = scans.run("detect", game, "--work-dir", work)
+    assert result.returncode == DONE, result
+    steps, lines = progress(result.stdout)
+    assert lines[0] == (f"{evidence} is the evidence of this run, archive, reader and settings already: nothing was "
+                        "scanned. --restart scans the run anew"), lines
+    assert steps[0] == (0, 4) and steps[-1] == (4, 4), steps
+    assert lines[1] == ("solved shifts-3.evidence with the roster of revision 1: 1 skater, 1 shift of which 0 "
+                        f"without a read, 0 candidates: {shifts / 'shifts-3.json'}"), lines[1]
+    assert lines[2].startswith("home: 1 skater, 1 shift; fewer than five named in 99.9% of the play"), lines[2]
+    assert lines[3].startswith("away: 0 skaters, 0 shifts"), lines[3]
+    assert lines[4] == ("warning: the roster lists no player of away, and the evidence shows no number often enough "
+                        "on the other sweaters to suggest one: away has no player, and a number both sides wear "
+                        "cannot be placed"), lines[4]
+    assert lines[5] == ("warning: the two sides' sweaters could not be told apart by colour: too few looks read a "
+                        "number only one side's roster lists. A number both sides wear cannot be placed"), lines[5]
+    assert len(lines) == 7, lines
+    assert (evidence.stat().st_ino, evidence.stat().st_mtime_ns) == (before.st_ino, before.st_mtime_ns)
+    document = json.loads((shifts / "shifts-3.json").read_text())
+    # The run begins at 171 s of the game and lasts a quarter of a minute: one shift of the standing player
+    # whose number the pictures show, from the run's first sample on.
+    (player,) = document["players"]
+    assert (player["side"], player["number"]) == ("home", "17") and len(player["shifts"]) == 1, player
+    shift = player["shifts"][0]
+    assert shift["start_ms"] == 171000 and 171000 + 13000 <= shift["end_ms"] <= 171000 + 17000, shift
+    assert shift["reads"] >= 50 and not shift["inferred"] and shift["best_look"]["text"] == "17", shift
+    assert document["source"]["database"] == base.SCAN_DATABASE and document["source"]["run_id"] == base.SCAN_RUN
+    assert document["source"]["archive"]["name"] == base.SCAN_ARCHIVE and document["clock"]["origin_ns"] == 171000000000
+    assert document["source"]["evidence"]["sha256"] == hashlib.sha256(evidence.read_bytes()).hexdigest()
+    assert base.inventory(game) == [
+        ("_hockeymon/shifts", "directory", "saved-state", "shifts"),
+        ("_hockeymon/shifts/.lock", "file", "recovery", "shifts"),
+        ("_hockeymon/shifts/roster.json", "file", "saved-state", "shifts"),
+        ("_hockeymon/shifts/shifts-3.evidence", "file", "saved-state", "shifts"),
+        ("_hockeymon/shifts/shifts-3.json", "file", "saved-state", "shifts"),
+        ("_hockeymon/shifts/work", "directory", "temporary", "shifts")], base.inventory(game)
+    # list, correct and video on the detected list.
+    result = scans.run("list", game)
+    assert result.returncode == DONE and result.stdout.startswith(
+        f"shifts-3: game game-a, detected in run {base.SCAN_RUN} of {base.SCAN_DATABASE}, made "), result
+    assert re.search(r"^  17  1 shift, ", result.stdout, re.M), result.stdout
+    result = scans.run("correct", game, "--player", "home:17", "--confirm", "1")
+    assert result.returncode == DONE, result
+    result = scans.run("video", game, "--player", "home:17")
+    assert result.returncode == DONE, result
+    videos = sorted(path.name for path in (game / "shifts").iterdir())
+    assert videos == ["game-a-shifts-home-17-program_4k-3-v1.mp4",
+                      "game-a-shifts-home-17-program_4k-3-v1.mp4.hstream-shift-video.json"], videos
+    assert (game / "shifts" / videos[0]).stat().st_size > 10000, videos
+
+
+def main(tool, maker, baseline, schema, table, cases_script):
+    # A tool that went wrong could write without end: no file here is larger than a few megabytes.
+    resource.setrlimit(resource.RLIMIT_FSIZE, (1 << 26, 1 << 26))
+    spec = importlib.util.spec_from_file_location("solver_cases", cases_script)
+    cases = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(cases)
+    with tempfile.TemporaryDirectory(dir=os.environ.get("TEST_TMPDIR")) as directory:
+        root = Path(directory)
+        games = base.Games(tool, root, baseline, schema)
+        made = Solves(games, maker, cases)
+        solve_usage(made)
+        by_files = solve_by_files(made)
+        solve_in_a_game(made, by_files)
+        solve_refusals(made)
+        solve_configuration(made)
+        a_side_nobody_typed(made)
+
+        scans = base.Scans(games, maker, table)
+        if not base.scan_no_pictures(scans):
+            print("SKIPPED: this build decodes no picture in software, so `scan` refuses every archive by name: "
+                  "`detect` did not run")
+            return
+        if scans.archive is None:
+            print("SKIPPED: this host's ffmpeg encodes no H.264 from the pictures the test draws: `detect` did not "
+                  "run")
+            return
+        detect_end_to_end(made, scans)
+
+
+if __name__ == "__main__":
+    # A failed expectation ends the test with a status, not the interpreter with an exception.
+    try:
+        main(*(Path(argument).resolve() for argument in sys.argv[1:7]))
+    except Exception:  # pylint: disable=broad-except
+        traceback.print_exc()
+        sys.exit(1)

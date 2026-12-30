@@ -1,5 +1,5 @@
 // hstream-shifts: cuts archives, keeps the lists of a game's shifts and its roster, cuts a video a player from
-// a list, takes a person's corrections and, with later commands, finds shifts.
+// a list, takes a person's corrections, and finds a run's shifts: a scan of its Program archive, then a solve.
 // docs/shift-videos.md describes what a person does with it.
 #include <fcntl.h>
 #include <poll.h>
@@ -48,8 +48,10 @@ const Command kCommands[] = {
      "Cuts one video a player out of an archive of the game: the clips of his shifts, into GAME/shifts/.",
      Video},
     {"roster",
-     "roster GAME [--set SIDE=LIST ...] [--own SIDE] [--copy-from OTHER_GAME] [--show]",
-     "Types, copies or shows the game's roster: the numbers each side wore, and which side is the owner's.",
+     "roster GAME [--set SIDE=LIST ...] [--own SIDE] [--copy-from OTHER_GAME] [--show]\n"
+     "  hstream-shifts roster GAME --suggest [--run N]",
+     "Types, copies or shows the game's roster: the numbers each side wore, and which side is the owner's; or "
+     "prints the numbers a scan read, as a roster to type.",
      Roster},
     {"correct",
      "correct GAME (--video FILE | --player SIDE:NUMBER) (--confirm K | --drop K | --give K --to SIDE:NUMBER |\n"
@@ -63,6 +65,15 @@ const Command kCommands[] = {
      "Reads the sweater numbers of a finished run from its Program archive and its telemetry into the game's "
      "evidence file.",
      Scan},
+    {"solve",
+     "solve GAME [--run N] [--from TIME] [--to TIME]\n"
+     "  hstream-shifts solve --evidence FILE --roster FILE --out FILE [--game-start TIME] [--from TIME] [--to TIME]",
+     "Finds each player's shifts from a run's evidence and the game's roster, and writes them as the run's list.",
+     Solve},
+    {"detect",
+     "detect GAME [--run N] [--work-dir DIR] [--game-id ID]",
+     "Scans a finished run and solves it; for a game without a roster it prints the numbers to type one from.",
+     Detect},
 };
 
 volatile sig_atomic_t stop_signal = 0;

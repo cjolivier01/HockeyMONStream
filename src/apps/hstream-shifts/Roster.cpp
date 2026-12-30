@@ -69,10 +69,24 @@ int Roster(const std::vector<std::string>& words) {
       rest.push_back(word);
     }
   }
-  const Arguments arguments(rest, {"--own", "--copy-from"}, {"--show"});
+  const Arguments arguments(rest, {"--own", "--copy-from", "--run"}, {"--show", "--suggest"});
   if (arguments.plain().size() != 1)
     throw UsageError{"roster takes a game directory"};
   const fs::path game = arguments.plain()[0];
+  // --suggest prints what a scan read and changes nothing: it goes alone, but for the run's number.
+  if (arguments.Flag("--suggest")) {
+    if (!typed.empty() || arguments.Value("--own") || arguments.Value("--copy-from") || arguments.Flag("--show"))
+      throw UsageError{"--suggest prints the numbers a scan read and writes nothing: it goes with --run N alone"};
+    std::optional<int64_t> run;
+    if (const auto text = arguments.Value("--run"))
+      run = RunNumber(*text);
+    std::error_code missing;
+    if (!fs::is_directory(game, missing))
+      return Fail(absl::NotFoundError(game.string() + " is not a game directory"));
+    return PrintRosterSuggestion("roster", game, run);
+  }
+  if (arguments.Value("--run"))
+    throw UsageError{"--run goes with --suggest: it names the run whose evidence is read"};
   std::vector<std::pair<std::string, std::vector<shifts::RosterPlayer>>> sides;
   for (const std::string& text : typed) {
     const size_t equals = text.find('=');

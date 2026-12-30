@@ -35,6 +35,9 @@ a scan stopped in its middle and gone on with, and what keeps a finished scan ou
 read pictures say SKIPPED on a host whose ffmpeg encodes no H.264, and on a build that decodes none in
 software, where `scan` refuses every archive by name; what a scan refuses before it reads a picture is held
 on every host.
+
+`solve`, `detect` and `roster --suggest` have their lines of the usage here. What they do is held by
+ShiftsSolveToolTest.py, a test of its own, which makes its games with this file's.
 """
 
 import errno
@@ -78,8 +81,10 @@ VIDEO = ("video GAME (--player SIDE:NUMBER ... | --own | --team SIDE) [--shifts 
          "      [--route KIND | --archive FILE] [--include-uncertain | --only-uncertain] [--no-trim] [--dry-run]\n"
          "      [--game-id ID]")
 VIDEO_SUMMARY = "Cuts one video a player out of an archive of the game: the clips of his shifts, into GAME/shifts/.\n"
-ROSTER = "roster GAME [--set SIDE=LIST ...] [--own SIDE] [--copy-from OTHER_GAME] [--show]"
-ROSTER_SUMMARY = "Types, copies or shows the game's roster: the numbers each side wore, and which side is the owner's.\n"
+ROSTER = ("roster GAME [--set SIDE=LIST ...] [--own SIDE] [--copy-from OTHER_GAME] [--show]\n"
+          "  hstream-shifts roster GAME --suggest [--run N]")
+ROSTER_SUMMARY = ("Types, copies or shows the game's roster: the numbers each side wore, and which side is the "
+                  "owner's; or prints the numbers a scan read, as a roster to type.\n")
 CORRECT = ("correct GAME (--video FILE | --player SIDE:NUMBER) (--confirm K | --drop K | --give K --to SIDE:NUMBER |\n"
            "      --on A-B | --off A-B | --same-as SIDE:NUMBER) [--clock game] [--shifts NAME | --run N]\n"
            "  hstream-shifts correct GAME (--undo | --redo) [--shifts NAME | --run N]")
@@ -89,6 +94,14 @@ SCAN = ("scan GAME [--run N | --database FILE --archive FILE [--pairing-asserted
         "      [--restart] [--work-dir DIR] [--game-start TIME] [--game-id ID]")
 SCAN_SUMMARY = ("Reads the sweater numbers of a finished run from its Program archive and its telemetry into the "
                 "game's evidence file.\n")
+SOLVE = ("solve GAME [--run N] [--from TIME] [--to TIME]\n"
+         "  hstream-shifts solve --evidence FILE --roster FILE --out FILE [--game-start TIME] [--from TIME] "
+         "[--to TIME]")
+SOLVE_SUMMARY = ("Finds each player's shifts from a run's evidence and the game's roster, and writes them as the "
+                 "run's list.\n")
+DETECT = "detect GAME [--run N] [--work-dir DIR] [--game-id ID]"
+DETECT_SUMMARY = ("Scans a finished run and solves it; for a game without a roster it prints the numbers to type "
+                  "one from.\n")
 ALL = ("Usage: hstream-shifts COMMAND ... [--no-wait] [--follow-stdin]\n"
        "  hstream-shifts cut SOURCE.mp4 OUT.mp4 RANGES.txt [--any-key-picture]\n"
        "      " + SUMMARY +
@@ -98,6 +111,8 @@ ALL = ("Usage: hstream-shifts COMMAND ... [--no-wait] [--follow-stdin]\n"
        "  hstream-shifts " + ROSTER + "\n      " + ROSTER_SUMMARY +
        "  hstream-shifts " + CORRECT + "\n      " + CORRECT_SUMMARY +
        "  hstream-shifts " + SCAN + "\n      " + SCAN_SUMMARY +
+       "  hstream-shifts " + SOLVE + "\n      " + SOLVE_SUMMARY +
+       "  hstream-shifts " + DETECT + "\n      " + DETECT_SUMMARY +
        "A command stops on SIGINT and SIGTERM. With --follow-stdin it also stops on a line `q` or `quit`\n"
        "and at the end of its standard input. A command that changes a game waits while another shift\n"
        "command changes the same game; with --no-wait it ends with status 75 instead.\n"
@@ -3455,7 +3470,10 @@ def rosters(games):
                             ((game, "--copy-from"), "--copy-from needs a value"),
                             ((game, "--show=yes"), "--show takes no value"),
                             ((game, "--show", "--show"), "--show is given twice"),
-                            ((game, "--suggest"), "unknown option --suggest"),
+                            ((game, "--suggest", "--show"), "--suggest prints the numbers a scan read and writes "
+                             "nothing: it goes with --run N alone"),
+                            ((game, "--run", "3"), "--run goes with --suggest: it names the run whose evidence is "
+                             "read"),
                             ((game, "--known-as", "scoresheet"), "unknown option --known-as")):
         result = games.run("roster", *arguments)
         assert result.returncode == USAGE and result.stdout == "", (arguments, result)
