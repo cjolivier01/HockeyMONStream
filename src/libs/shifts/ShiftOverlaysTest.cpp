@@ -6,6 +6,7 @@
 
 #include <cmath>
 #include <iostream>
+#include <limits>
 #include <memory>
 #include <string>
 #include <vector>
@@ -211,6 +212,30 @@ void GeneratedScoreboard() {
       "longer names and an icon widen the bound");
   const ScoreboardLaunch unstated;
   Check(unstated.longest_team_name == 24 && unstated.team_icon, "which is what a launch without names gets");
+
+  // The bound is no wider than the drawing can be. At 1920 by 1080 and scale 1 the zoom is 1 and the margin
+  // 14: names of four characters or fewer add nothing, each character past four adds 14 pixels and an icon 28;
+  // alone and centred the scoreboard is its own width, with a pixel either side.
+  const ScoreboardLaunch four = Launch(kNames[0], "generated", "upper-left", 1.0);
+  const double right = ScoreboardRectangles(four, 1920, 1080)[0].right * 1920;
+  Check(
+      std::fabs(right - (354 + 14 + 1)) < 1e-9, "the generated scoreboard at the upper left: " + std::to_string(right));
+  ScoreboardLaunch one = four, six = four, icon = four, centred = four;
+  one.longest_team_name = 1;
+  six.longest_team_name = 6;
+  icon.team_icon = true;
+  centred.position = "upper-center";
+  Check(ScoreboardRectangles(one, 1920, 1080)[0].right * 1920 == right, "a name of one character is as wide as four");
+  Check(
+      std::fabs(ScoreboardRectangles(six, 1920, 1080)[0].right * 1920 - (right + 28)) < 1e-9,
+      "two characters past four are 28 pixels");
+  Check(
+      std::fabs(ScoreboardRectangles(icon, 1920, 1080)[0].right * 1920 - (right + 28)) < 1e-9, "an icon is 28 pixels");
+  const OverlayRectangle middle = ScoreboardRectangles(centred, 1920, 1080)[0];
+  Check(
+      std::fabs(middle.left * 1920 - (783 - 1)) < 1e-9 && std::fabs(middle.right * 1920 - (783 + 354 + 1)) < 1e-9,
+      "centred it is 354 wide and a pixel either side: " + std::to_string(middle.left * 1920) + " to " +
+          std::to_string(middle.right * 1920));
 }
 
 void BothScoreboards() {
@@ -316,6 +341,9 @@ void RealScoreboard() {
   Check(
       anywhere.left == 0 && anywhere.right == 1.0 && anywhere.name == "scoreboard",
       "a position nobody knows is the whole top");
+  Check(
+      ScoreboardRectangles(launch, 7678, 4320).size() == 1 && std::fabs(anywhere.bottom * 4320 - 865.0) < 1e-9,
+      "one rectangle, as high as the board and a pixel");
   // Sizes in pixels, sizes that are none, and no size.
   launch.position = "upper-left";
   launch.projected_width = "640";
@@ -327,6 +355,10 @@ void RealScoreboard() {
   launch.projected_height = "%";
   OverlayRectangle unreadable = ScoreboardRectangles(launch, 7678, 4320)[0];
   Check(unreadable.right == 1.0 && unreadable.bottom == 1.0, "a size that is none is the whole extent");
+  launch.projected_width = "640px";
+  launch.projected_height = "%20 or so";
+  OverlayRectangle trailing = ScoreboardRectangles(launch, 7678, 4320)[0];
+  Check(trailing.right == 1.0 && trailing.bottom == 1.0, "and so is a number with something after it");
   launch.projected_width = launch.projected_height = "";
   launch.scale = 1.0;
   OverlayRectangle eighth = ScoreboardRectangles(launch, 8000, 4000)[0];
@@ -335,6 +367,8 @@ void RealScoreboard() {
       "no size is an eighth");
   launch.scale = 0;
   Check(std::fabs(ScoreboardRectangles(launch, 8000, 4000)[0].right * 8000 - 1001) < 1e-9, "a scale that is none is 1");
+  launch.scale = std::numeric_limits<double>::infinity();
+  Check(std::fabs(ScoreboardRectangles(launch, 8000, 4000)[0].right * 8000 - 1001) < 1e-9, "and so is one without end");
   // Nothing where nothing is shown.
   launch.shown = false;
   Check(ScoreboardRectangles(launch, 7678, 4320).empty(), "no scoreboard, no rectangle");
@@ -364,6 +398,12 @@ void Meeting() {
   Check(MeetsOverlay(rectangle, {149, 60, 160, 70}, 200, 100), "a band one pixel inside its right edge");
   Check(MeetsOverlay(rectangle, {0, 0, 200, 100}, 200, 100), "a band that covers it");
   Check(!MeetsOverlay(rectangle, {0, 0, 50, 50}, 200, 100), "a band far from it");
+  // A rectangle at the picture's top, as a scoreboard's is: what lies below it does not meet it.
+  const OverlayRectangle top{"scoreboard", 0.0, 0.0, 0.5, 0.25};
+  Check(MeetsOverlay(top, {10, 10, 20, 20}, 200, 100), "a band inside a rectangle at the top");
+  Check(MeetsOverlay(top, {10, 24, 20, 40}, 200, 100), "a band one pixel inside its bottom edge");
+  Check(!MeetsOverlay(top, {10, 25, 20, 40}, 200, 100), "a band that begins at its bottom edge");
+  Check(!MeetsOverlay(top, {10, 60, 20, 70}, 200, 100), "a band below it");
 }
 
 constexpr char kLaunch[] = R"yaml(
@@ -491,6 +531,25 @@ void Launches() {
           of_picture[0].left < rectangles[0].left,
       "then as shares of the picture's own size, which is the larger rectangle");
   Check(unstated.overlay_keys.rfind("output=unstated ", 0) == 0, "and the keys say so: " + unstated.overlay_keys);
+  // An output's size is stated by both sides, each from 1 to 65536; any other is none.
+  for (const auto& [from, to] :
+       {std::pair<std::string, std::string>{"      output-width: 7678\n", ""},
+        {"      output-height: 4320\n", ""},
+        {"output-width: 7678", "output-width: 0"},
+        {"output-width: 7678", "output-width: -5"},
+        {"output-width: 7678", "output-width: 65537"},
+        {"output-height: 4320", "output-height: 0"},
+        {"output-height: 4320", "output-height: -5"},
+        {"output-height: 4320", "output-height: 65537"}}) {
+    const RunLaunch odd = Changed(from, to);
+    Check(
+        odd.output_width == 0 && odd.output_height == 0 && odd.overlay_keys.rfind("output=unstated ", 0) == 0,
+        "`" + to + "` in place of `" + from + "` states no output size: " + odd.overlay_keys);
+  }
+  const RunLaunch largest = Changed(
+      "      output-width: 7678\n      output-height: 4320\n",
+      "      output-width: 65536\n      output-height: 65536\n");
+  Check(largest.output_width == 65536 && largest.output_height == 65536, "the largest output a launch states");
 
   // What a launch drew, each by its key.
   const auto drew = [](const std::string& from, const std::string& to) {
@@ -531,8 +590,10 @@ void Launches() {
       "a rink map");
   Check(drew("plot-player-tracking: 0", "plot-player-tracking: [1]") != "", "a switch nobody can read counts as on");
   Check(drew("plot-player-tracking: 0", "plot-player-tracking: off") == "", "off is off");
+  Check(drew("plot-player-tracking: 0", "plot-player-tracking: No") == "", "and so is No");
   Check(drew("plot-player-tracking: 0", "plot-player-tracking: False") == "", "and so is False");
   Check(drew("plot-player-tracking: 0", "plot-player-tracking:") == "", "a key without a value is off");
+  Check(drew("plot-player-tracking: 0", "plot-player-tracking: \"\"") == "", "and so is one whose value is no text");
   Check(Changed("no-crop: 0", "no-crop: 1").no_crop, "a launch without the Program crop");
   Check(!Changed("no-crop: 0", "no-crop: false").no_crop, "and one with it");
 
@@ -555,6 +616,10 @@ void Launches() {
   const RunLaunch no_names = Changed("          name: Greens\n", "");
   Check(
       no_names.scoreboard.longest_team_name == 24 && no_names.scoreboard.team_icon, "without names: the widest plate");
+  const RunLaunch one_name = Changed("          name: The Other Side\n", "");
+  Check(
+      one_name.scoreboard.longest_team_name == 24 && one_name.scoreboard.team_icon,
+      "without the away side's name alone: the widest plate too");
   const RunLaunch no_scale = Changed("      scoreboard-scale: 1.5\n", "");
   Check(no_scale.scoreboard.scale == 1.0, "without a scale: 1");
   Check(
@@ -564,6 +629,13 @@ void Launches() {
   Check(
       !no_board.scoreboard.shown && LaunchRectangles(no_board, 3840, 2160).size() == 1,
       "without show-scoreboard: none");
+  Check(
+      no_board.overlay_keys.find(" show-scoreboard=0 ") != std::string::npos,
+      "and the keys say so: " + no_board.overlay_keys);
+  Check(
+      Changed("      scoreboard-projected-width: \"%10\"\n", "")
+              .overlay_keys.find(" scoreboard-projected-width=unstated ") != std::string::npos,
+      "a projected width that is not stated");
   const RunLaunch no_offsets =
       Changed("      left-frame-offset-ns: 18227309\n      right-frame-offset-ns: \"0\"\n", "      x: 1\n");
   Check(!no_offsets.offset_left_ns && !no_offsets.offset_right_ns, "without offsets: none");
@@ -580,12 +652,30 @@ void Launches() {
   Check(
       !Changed("left-frame-offset-ns: 18227309", "left-frame-offset-ns: [18227309]").offset_left_ns, "a list is none");
   Check(Changed("scoreboard-scale: 1.5", "scoreboard-scale: 1.2.5").scoreboard.scale == 0, "a scale with two points");
+  Check(Changed("scoreboard-scale: 1.5", "scoreboard-scale: 1.5x").scoreboard.scale == 0, "nor one with a letter");
+  Check(
+      Changed("scoreboard-scale: 1.5", "scoreboard-scale: 2").scoreboard.scale == 2 &&
+          Changed("scoreboard-scale: 1.5", "scoreboard-scale: 2.").scoreboard.scale == 2,
+      "a scale without a point, and one that ends in its point");
+  // A whole number is digits, with a sign before them or without: no letter, no point, and no more than 63
+  // bits hold.
+  for (const char* text : {"1822x309", "1.5", "18 227", "9223372036854775808", "-", ""}) {
+    Check(
+        !Changed("left-frame-offset-ns: 18227309", std::string("left-frame-offset-ns: \"") + text + "\"")
+             .offset_left_ns,
+        std::string("an offset of `") + text + "` is none");
+  }
+  Check(
+      Changed("left-frame-offset-ns: 18227309", "left-frame-offset-ns: 9223372036854775807").offset_left_ns ==
+          INT64_MAX,
+      "the largest offset 63 bits hold");
   // An icon of either side widens the generated scoreboard; none does not.
   Check(!Changed("icon: aGVsbG8", "icon: \"\"").scoreboard.team_icon, "no icon on either side");
+  const RunLaunch home_icon = Changed(
+      "          icon: \"\"\n        away:\n          name: The Other Side\n          icon: aGVsbG8\n",
+      "          icon: aGk\n        away:\n          name: The Other Side\n          icon: \"\"\n");
   Check(
-      Changed("          icon: \"\"\n        away:", "          icon: aGk\n        away:").scoreboard.team_icon &&
-          Changed("          icon: \"\"\n        away:", "          icon: aGk\n        away:")
-                  .overlay_keys.find("team-icon=1") != std::string::npos,
+      home_icon.scoreboard.team_icon && home_icon.overlay_keys.find("team-icon=1") != std::string::npos,
       "an icon of the home side alone");
   Check(
       Changed("icon: aGVsbG8", "icon: \"\"").overlay_keys.find("team-icon=0") != std::string::npos,
@@ -627,6 +717,22 @@ void Launches() {
       Changed("num-detected-classes: 3", "num-detected-classes: 3\n        model-engine-file: /c/d_gpu0_bf16.engine")
           .bf16_detector,
       "a BF16 engine named in the inference file");
+  // Archived files that are a map and no list name no inference file.
+  const RunLaunch mapped = Changed(
+      "referenced-files:\n  - path: /cache/config_infer_detector_fp16.runtime.yaml\n    status: captured\n",
+      "referenced-files:\n  first:\n    path: /cache/config_infer_detector_fp16.runtime.yaml\n    status: captured\n");
+  Check(mapped.detector_labels.empty() && mapped.detector_classes == 0, "archived files that are a map");
+  // A source start whose time is no text, and one whose chapter is no text, are none; a camera without a
+  // chapter has no first one.
+  const RunLaunch odd_starts = Changed(
+      "      /recordings/game-a/LEFT0001.MP4: 1.5\n      RIGHT0001.MP4: 0\n",
+      "      /recordings/game-a/LEFT0001.MP4: [1.5]\n      ? [a, b]\n      : 2\n      RIGHT0001.MP4: 0\n");
+  Check(
+      odd_starts.source_starts.size() == 1 && odd_starts.source_starts[0].first == "RIGHT0001.MP4" &&
+          odd_starts.source_starts[0].second == "0",
+      "a start that is a list, and one of a chapter that is a list: " +
+          std::to_string(odd_starts.source_starts.size()));
+  Check(Changed("right: [RIGHT0001.MP4]", "right: []").first_chapter_right.empty(), "a camera with no chapters");
   // Source starts and chapters that are not written as a launch writes them are none.
   Check(
       Changed(
@@ -646,6 +752,14 @@ void Launches() {
           nothing->overlay_keys == "no launch archived",
       "a run that archived no launch: every key absent");
   Check(nothing.ok() && LaunchRectangles(*nothing, 3840, 2160).size() == 1, "which leaves the brand mark");
+  // A launch whose keys stand under what is no map states none of them.
+  for (const char* text : {"resolved: 7\n", "resolved:\n  pipeline: none\n", "resolved:\n  pipeline: [a, b]\n"}) {
+    const auto stated = ReadRunLaunch(text);
+    Check(
+        stated.ok() && stated->archived && !stated->scoreboard.shown && stated->drew.empty() && !stated->no_crop &&
+            stated->output_width == 0 && !stated->offset_left_ns,
+        std::string("a launch that is `") + text + "` states nothing: " + std::string(stated.status().message()));
+  }
   const auto broken = ReadRunLaunch("a: [1,");
   Check(
       absl::IsFailedPrecondition(broken.status()) &&

@@ -553,7 +553,10 @@ cc_test(
     name = "shift_work_directory_test",
     size = "small",
     srcs = ["ShiftWorkDirectoryTest.cpp"],
-    deps = [":work_directory"],
+    deps = [
+        ":json",
+        ":work_directory",
+    ],
 )
 
 # A made-up run for the scan's tests: its telemetry database, an archive's index made by hand, pictures by

@@ -390,6 +390,57 @@ void Plans(const fs::path& root) {
         "a run in which nobody moves");
   }
   {
+    // Skaters who also move down the picture and up again, and two cameras without a size: the gate takes a
+    // look's speed down the picture as the plan has it, and a camera row without a width or without a height
+    // gives its instant no place.
+    const Game falling = MakeGame(root, "falling", run);
+    {
+      sqlite3* db = nullptr;
+      sqlite3_open(falling.database.c_str(), &db);
+      Sql(db,
+          "UPDATE tracks SET top = top + 2 * (sample_id % 45) WHERE tracking_id IN ('11','13','15','17'); "
+          "UPDATE cameras SET width=0 WHERE sample_id=61 AND role='program'; "
+          "UPDATE cameras SET height=0 WHERE sample_id=76 AND role='program'");
+      sqlite3_close(db);
+    }
+    const auto fell = Plan(falling);
+    Check(fell.ok(), "a run whose skaters move down the picture is planned: " + std::string(fell.status().message()));
+    if (fell.ok()) {
+      std::vector<double> own;
+      bool down = false, up = false;
+      for (size_t k = 0; k < fell->instants.size(); ++k) {
+        std::vector<GateLook> looks;
+        for (size_t i = 0; i < 9; ++i) {
+          const PlannedLook& look = fell->looks[k * 9 + i];
+          down = down || look.look.velocity.y > 1;
+          up = up || look.look.velocity.y < -1;
+          looks.push_back(
+              {look.look.box,
+               look.look.velocity.x,
+               look.look.velocity.y,
+               look.look.velocity.speed_heights,
+               look.source_height,
+               look.look.score,
+               look.in_torso});
+        }
+        std::vector<double> inputs(9 * kGateInputs);
+        GateInputs(looks.data(), 9, inputs.data());
+        for (size_t i = 0; i < 9; ++i)
+          own.push_back(GateScore(*LoadGateModel("gate-v1"), inputs.data() + i * kGateInputs));
+      }
+      const double own_threshold = GateThreshold(own, 0.5);
+      bool gated = fell->gate_threshold == own_threshold;
+      for (size_t i = 0; i < fell->looks.size(); ++i)
+        gated = gated && fell->looks[i].read == !(own[i] < own_threshold);
+      Check(down && up && gated, "the gate takes each look's speed down the picture, and up it");
+      Check(
+          fell->instants[4].has_camera && !fell->instants[4].placed && fell->instants[5].has_camera &&
+              !fell->instants[5].placed && fell->notes.at("instants.skipped") == "3",
+          "a camera without a width, and one without a height, give their instants no place: " +
+              fell->notes.at("instants.skipped") + " skipped");
+    }
+  }
+  {
     // A Program picture that is turned: each instant's angle is the edge's rotation scaled by where the camera
     // looks, the boxes are mapped for it, and the plan says how far the picture was turned at most.
     MadeUpRun turned = run;
@@ -444,9 +495,10 @@ void Plans(const fs::path& root) {
   {
     // What a launch states of its recordings and of its detector is bound: each chapter's start by the chapter's
     // file name, each camera's first chapter, the detector's label file and its count of classes. A BF16
-    // detector is noted and warned of. A chapter whose name is longer than a key may be has no row.
+    // detector is noted and warned of. A chapter whose name is longer than a key may be has no row, and neither
+    // has one whose start is longer than a value may be.
     MadeUpRun stated = run;
-    const std::string long_name(130, 'x');
+    const std::string long_name(130, 'x'), long_start(65537, '7');
     stated.launch = MadeUpLaunch(
         "    primary-gie:\n"
         "      config-file: /configs/config_infer_yolov8s_hockey_bf16.yaml\n"
@@ -457,6 +509,9 @@ void Plans(const fs::path& root) {
         "      /videos/" +
         long_name +
         ".MP4: \"1\"\n"
+        "      /videos/left/GX010003.MP4: \"" +
+        long_start +
+        "\"\n"
         "  game:\n"
         "    videos:\n"
         "      left: [/videos/left/GX010001.MP4, /videos/left/GX010002.MP4]\n"
@@ -480,6 +535,7 @@ void Plans(const fs::path& root) {
           "each chapter's start, by its file name: " + row("source_start.GX010001.MP4") + ", " +
               row("source_start.GX020001.MP4"));
       Check(row("source_start." + long_name + ".MP4") == "(no row)", "but not one whose name is too long for a key");
+      Check(row("source_start.GX010003.MP4") == "(no row)", "nor one whose start is too long for a value");
       Check(
           row("first_chapter.left") == "GX010001.MP4" && row("first_chapter.right") == "GX020001.MP4",
           "each camera's first chapter");
@@ -631,7 +687,8 @@ void Plans(const fs::path& root) {
     }
     const auto plan_bare = Plan(unarchived);
     Check(
-        plan_bare.ok() && plan_bare->overlays.size() == 1 && plan_bare->binding.count("offset.left_ns") == 0,
+        plan_bare.ok() && plan_bare->overlays.size() == 1 && plan_bare->binding.count("offset.left_ns") == 0 &&
+            plan_bare->binding.count("offset.right_ns") == 0,
         "a run without a launch has the brand mark alone, and no offsets");
     bool warned = false, said = false;
     for (const std::string& warning : plan_bare.ok() ? plan_bare->warnings : std::vector<std::string>()) {
@@ -1079,6 +1136,104 @@ void Scans(const fs::path& root) {
             (same.ok() ? Differs(*evidence, *same) : std::string(same.status().message())));
   }
 
+  // ---- Every instant and every look of the evidence is the plan's, value by value, for a run whose Program
+  // ---- picture is turned and one of whose boxes is of another class.
+  {
+    MadeUpRun turned = run;
+    turned.edge_left = 2.0;
+    turned.edge_right = -1.5;
+    const Game turning = MakeGame(root, "scan-turned", turned);
+    auto planned = Plan(turning);
+    Check(planned.ok(), "the turned run is planned: " + std::string(planned.status().message()));
+    if (planned.ok()) {
+      planned->looks[4].look.class_id = 2;
+      PatternReader any;
+      const fs::path work = root / "turned.work";
+      const Scanned turned_scan = Scan(turning, *planned, work, 2, any);
+      const auto stored = ReadEvidence(work);
+      Check(
+          turned_scan.status.ok() && stored.ok() && stored->instants.size() == planned->instants.size() &&
+              stored->looks.size() == planned->looks.size(),
+          "the turned run is scanned: " + std::string(turned_scan.status.message()));
+      if (stored.ok() && stored->instants.size() == planned->instants.size() &&
+          stored->looks.size() == planned->looks.size()) {
+        bool instants_same = true, looks_same = true;
+        double largest = 0;
+        for (size_t k = 0; k < planned->instants.size(); ++k) {
+          const PlannedInstant& from = planned->instants[k];
+          const EvidenceInstant& instant = stored->instants[k];
+          largest = std::max(largest, std::fabs(instant.angle_deg));
+          instants_same = instants_same && instant.k == static_cast<int64_t>(k) && instant.frame == from.frame &&
+              instant.sample_id == from.sample_id && instant.pts_ns == from.pts_ns &&
+              instant.archive_pts_ns == from.archive_pts_ns && instant.angle_deg == from.angle_deg &&
+              instant.looks == static_cast<int64_t>(from.looks) &&
+              (from.has_camera ? instant.camera_left == from.camera.left && instant.camera_top == from.camera.top &&
+                       instant.camera_width == from.camera.width && instant.camera_height == from.camera.height
+                               : std::isnan(instant.camera_left) && std::isnan(instant.camera_top) &&
+                       std::isnan(instant.camera_width) && std::isnan(instant.camera_height));
+          for (size_t i = 0; i < from.looks; ++i) {
+            const PlannedLook& look = planned->looks[from.first_look + i];
+            const EvidenceLook& kept = stored->looks[from.first_look + i];
+            looks_same = looks_same && kept.k == static_cast<int64_t>(k) && kept.ordinal == static_cast<int64_t>(i) &&
+                kept.track_id == look.look.track_id && kept.class_id == look.look.class_id &&
+                kept.left == look.look.box.left && kept.top == look.look.box.top && kept.width == look.look.box.width &&
+                kept.height == look.look.box.height && kept.score == static_cast<double>(look.look.score) &&
+                kept.source_height == static_cast<double>(look.source_height) &&
+                kept.in_source == (look.in_torso >= 0.5F) && kept.inside_box == static_cast<double>(look.inside_box) &&
+                SameNumber(kept.velocity_x, static_cast<double>(look.look.velocity.x)) &&
+                SameNumber(kept.velocity_y, static_cast<double>(look.look.velocity.y)) &&
+                kept.velocity_dt == static_cast<double>(look.look.velocity.dt) &&
+                SameNumber(kept.speed_heights, static_cast<double>(look.look.velocity.speed_heights));
+          }
+        }
+        Check(instants_same && largest > 0.5, "each instant as the plan has it, its angle among it");
+        Check(looks_same && stored->looks[4].class_id == 2, "each look as the plan has it, its class among it");
+      }
+    }
+  }
+
+  // ---- A read is marked where its band meets any of the plan's rectangles, whichever of them stands last.
+  {
+    ScanPlan swapped = *plan;
+    std::swap(swapped.overlays[0], swapped.overlays[1]);
+    PatternReader any;
+    const Scanned other = Scan(game, swapped, root / "swapped.work", 2, any);
+    Check(
+        other.status.ok() && other.counts.flagged == scanned.counts.flagged && other.counts.flagged > 50,
+        "the same reads are marked with the rectangles in the other order: " + std::to_string(other.counts.flagged));
+  }
+
+  // ---- The decoders stay within 24 instants of the reader, however slow it is: while the reader is at its
+  // ---- first bands, which are of sixteen instants at most, no picture past instant 39 is asked for.
+  {
+    struct SlowAtFirst : PatternReader {
+      std::function<void()> first;
+      absl::StatusOr<std::vector<NumberRead>> Read(
+          const std::vector<RgbCrop>& crops,
+          const std::function<bool()>& cancelled = {}) override {
+        if (calls == 0 && first)
+          first();
+        return PatternReader::Read(crops, cancelled);
+      }
+    } slow;
+    std::atomic<int64_t> farthest{-1}, farthest_at_first{-1};
+    slow.first = [&] {
+      std::this_thread::sleep_for(std::chrono::milliseconds(500));
+      farthest_at_first = farthest.load();
+    };
+    const Scanned held = Scan(game, *plan, root / "ahead.work", 2, slow, {}, [&](MadeUpPictures& pictures) {
+      pictures.read = [&](int64_t frame) {
+        int64_t seen = farthest.load();
+        while (frame > seen && !farthest.compare_exchange_weak(seen, frame)) {
+        }
+      };
+    });
+    Check(
+        held.status.ok() && farthest_at_first >= 0 && farthest_at_first <= 15 * 39 && farthest == 15 * (total - 1),
+        "while the reader is at its first bands the decoders are at picture " +
+            std::to_string(farthest_at_first.load()) + " at most, of " + std::to_string(15 * (total - 1)));
+  }
+
   // ---- A scan that is stopped goes on where its work file ends, to the evidence an unbroken scan writes.
   {
     const fs::path work = root / "stopped.work";
@@ -1192,6 +1347,39 @@ void Scans(const fs::path& root) {
           !refused.status.ok() && refused.counts.instants == 0 && pictures_read == 0 && unused_reader.calls == 0,
           "tracks the evidence refuses: " + std::string(refused.status.message()) + ", " +
               std::to_string(pictures_read.load()) + " pictures read");
+    }
+    // A work file that somebody reads beside the scan takes no commit: the tracks are not in, and the scan ends
+    // with the writer's failure before it asks for a source of pictures.
+    {
+      const fs::path work = root / "read-beside.work";
+      auto writer = EvidenceWriter::Open(work, plan->binding);
+      Check(writer.ok(), "the work file opens: " + std::string(writer.status().message()));
+      sqlite3* beside = nullptr;
+      Check(
+          sqlite3_open_v2(work.c_str(), &beside, SQLITE_OPEN_READONLY, nullptr) == SQLITE_OK, "and a reader beside it");
+      Sql(beside, "BEGIN; SELECT count(*) FROM meta");
+      PatternReader unused_reader;
+      ScanThreads two{3, 1, 2};
+      int asked = 0;
+      const absl::Status uncommitted = writer.ok() ? RunScan(
+                                                         *plan,
+                                                         two,
+                                                         unused_reader,
+                                                         [&]() -> absl::StatusOr<std::unique_ptr<PictureSource>> {
+                                                           ++asked;
+                                                           return absl::UnknownError("no source is asked for");
+                                                         },
+                                                         **writer,
+                                                         {},
+                                                         {},
+                                                         nullptr)
+                                                   : writer.status();
+      Sql(beside, "COMMIT");
+      sqlite3_close(beside);
+      Check(
+          absl::IsUnavailable(uncommitted) && asked == 0,
+          "tracks that cannot be committed end the scan: " + std::string(uncommitted.message()) + ", " +
+              std::to_string(asked) + " sources asked for");
     }
     // A stop that is there from the start, for a scan of one instant: nothing is added, although that
     // instant would be the scan's last.
@@ -1383,6 +1571,32 @@ void Scans(const fs::path& root) {
               std::to_string(counting.bands) + " bands of " + std::to_string(total) + " instants");
     }
   }
+  // ---- No look read: the reader is asked for nothing, and every look is stored all the same.
+  {
+    ScanPlan unread = *plan;
+    for (PlannedLook& look : unread.looks)
+      look.read = false;
+    PatternReader idle;
+    const fs::path work = root / "unread.work";
+    const Scanned nothing_read = Scan(game, unread, work, 2, idle);
+    const auto stored = ReadEvidence(work);
+    Check(
+        nothing_read.status.ok() && idle.calls == 0 && nothing_read.counts.bands == 0 && stored.ok() &&
+            stored->reads.empty() && stored->looks.size() == plan->looks.size(),
+        "a scan whose gate keeps no look asks the reader for nothing: " + std::to_string(idle.calls) + " calls");
+  }
+  // ---- A note the work file does not take, one under a name the scan is bound to, ends the scan with the
+  // ---- writer's words when the last instant is in.
+  {
+    ScanPlan odd = *plan;
+    odd.notes["run.id"] = "another run";
+    PatternReader any;
+    const Scanned refused = Scan(game, odd, root / "odd-note.work", 2, any);
+    Check(
+        absl::IsInvalidArgument(refused.status) && refused.status.message().find("run.id") != std::string::npos &&
+            refused.counts.instants == total,
+        "a note the work file refuses: " + std::string(refused.status.message()));
+  }
   // ---- An answer that is no number is no read, and is counted.
   {
     const fs::path work = root / "not-finite.work";
@@ -1530,6 +1744,29 @@ void Archives(const fs::path& root) {
       absl::IsFailedPrecondition(one.status()) &&
           one.status().message().rfind("one.mp4 gives 0.00 looks a second, from 1 key pictures", 0) == 0,
       "an archive with one key picture: " + std::string(one.status().message()));
+  // An archive without a key picture has no look.
+  SyntheticMp4 keyless;
+  keyless.hevc = true;
+  keyless.slice = [](uint32_t) { return 1; };
+  const auto none = LookAtArchive(file("keyless.mp4", keyless), settings);
+  Check(
+      absl::IsFailedPrecondition(none.status()) &&
+          none.status().message().rfind("keyless.mp4 gives 0.00 looks a second, from 0 key pictures", 0) == 0,
+      "an archive without a key picture: " + std::string(none.status().message()));
+  // Two key pictures that are shown at one time, as composition offsets can state them, are refused by the
+  // index's reader: two looks of an archive that is taken have time between them.
+  SyntheticMp4 same;
+  same.hevc = true;
+  same.sync = {0, 1};
+  same.composition_offsets = {512, 0};
+  settings.minimum_look_interval_ns = 0;
+  const auto together = LookAtArchive(file("together.mp4", same), settings);
+  const std::string_view at_one_time = " presents two pictures at one time";
+  Check(
+      !together.ok() && together.status().message().size() > at_one_time.size() &&
+          together.status().message().substr(together.status().message().size() - at_one_time.size()) == at_one_time,
+      "an archive whose two key pictures are shown at one time: " + std::string(together.status().message()));
+  settings = Settings();
   // A stream that may show its pictures in another order.
   SyntheticMp4 reordering;
   reordering.hevc = true;
@@ -1756,6 +1993,9 @@ void Games(const fs::path& root) {
       "state: running\nartifacts:\n  - destination: /elsewhere/game-a_telemetry-3.db\n  - destination: "
       "/elsewhere/game-a-program_4k_output-with-audio-2.mp4\n");
   receipt("hstream-job-b.yaml", "state: complete\nartifacts:\n  - destination: /elsewhere/game-a_telemetry-3.db\n");
+  receipt(
+      "hstream-job-j.yaml",
+      "state: complete\nartifacts:\n  - destination: /elsewhere/game-a-program_4k_output-with-audio-2.mp4\n");
   receipt("hstream-job-c.yaml", "state: complete\nartifacts: [");
   receipt("hstream-job-e.yaml", "- a list\n- and no receipt\n");
   fs::create_directory(state / "hstream-job-h.yaml"); // a receipt's name on what cannot be read as a file
@@ -1768,18 +2008,29 @@ void Games(const fs::path& root) {
       "other-job.yaml",
       "state: complete\nartifacts:\n  - destination: /elsewhere/game-a_telemetry-3.db\n  - destination: "
       "/elsewhere/game-a-program_4k_output-with-audio-2.mp4\n");
+  receipt(
+      "hstream-job-i.yaml.new",
+      "state: complete\nartifacts:\n  - destination: /elsewhere/game-a_telemetry-3.db\n  - destination: "
+      "/elsewhere/game-a-program_4k_output-with-audio-2.mp4\n");
   Check(
       absl::IsFailedPrecondition(FindGameScanSources(request, settings).status()),
-      "a receipt that did not complete, one that names one file, one that cannot be read, a list, a line of text, "
-      "artifacts that are no maps and a file of another name are no proof");
+      "a receipt that did not complete, one that names the database alone, one that names the archive alone, one "
+      "that cannot be read, a list, a line of text, artifacts that are no maps, a file of another name and a "
+      "receipt's name with another ending are no proof");
   receipt(
       "hstream-job-d.yaml",
-      "state: complete\nartifacts:\n  - kind: telemetry\n    destination: /elsewhere/game-a_telemetry-3.db\n  - kind: "
-      "video\n    destination: /elsewhere/game-a-program_4k_output-with-audio-2.mp4\n");
+      "state: complete\nartifacts:\n  - a line that is no artifact\n  - kind: telemetry\n    destination: "
+      "/elsewhere/game-a_telemetry-3.db\n  - kind: video\n    destination: "
+      "/elsewhere/game-a-program_4k_output-with-audio-2.mp4\n");
   found = FindGameScanSources(request, settings);
   Check(
       found.ok() && found->archives[0].pairing == "receipt",
-      "a completed receipt that names both, wherever the game stood then");
+      "a completed receipt that names both, wherever the game stood then, whatever else stands among its artifacts");
+  // The receipt is what pairs them, a person's word beside it or not.
+  request.pairing_asserted = true;
+  found = FindGameScanSources(request, settings);
+  Check(found.ok() && found->archives[0].pairing == "receipt", "a receipt outranks a person's word");
+  request.pairing_asserted = false;
 
   // What a person names and a scan does not take.
   request.archive = game / "game-a-stitched_output-with-audio-3.mp4";
@@ -1828,6 +2079,15 @@ void Games(const fs::path& root) {
   Check(
       absl::IsNotFound(found.status()) && found.status().message() == (game / "nothing.mp4").string() + " is not there",
       "an archive that is not there: " + std::string(found.status().message()));
+  // A directory is no file, whatever its name.
+  fs::create_directory(game / "game-a-program_4k_output-with-audio-7.mp4");
+  request.archive = game / "game-a-program_4k_output-with-audio-7.mp4";
+  found = FindGameScanSources(request, settings);
+  Check(
+      absl::IsNotFound(found.status()) &&
+          found.status().message() == (game / "game-a-program_4k_output-with-audio-7.mp4").string() + " is not there",
+      "a directory with an archive's name: " + std::string(found.status().message()));
+  fs::remove(game / "game-a-program_4k_output-with-audio-7.mp4");
   // A name without a directory is a file of the game; a path with one is taken as it is written.
   request.archive = "elsewhere/game-a-program_4k_output-with-audio-3.mp4";
   found = FindGameScanSources(request, settings);
@@ -1882,6 +2142,15 @@ void Games(const fs::path& root) {
           found.status().message().substr(found.status().message().size() - 58) ==
               ". --game-start TIME says at which game time the run begins",
       "a run that records no start: " + std::string(found.status().message()));
+  // A completed receipt in the game that names the database says when the run began.
+  fs::create_directories(hm::game_storage::StateDirectory(other));
+  std::ofstream(hm::game_storage::StateDirectory(other) / "hstream-job-s.yaml")
+      << "state: complete\nstart_time_ms: 7000\nartifacts:\n  - destination: /elsewhere/game-b_telemetry-1.db\n";
+  found = FindGameScanSources(second, settings);
+  Check(
+      found.ok() && found->origin.ns == 7'000'000'000 && found->origin.source == "receipt",
+      "a start a receipt of the game states: " + std::string(found.status().message()));
+  fs::remove(hm::game_storage::StateDirectory(other) / "hstream-job-s.yaml");
   second.game_start_ns = 5'000'000'000;
   found = FindGameScanSources(second, settings);
   Check(found.ok() && found->origin.ns == 5'000'000'000 && found->origin.source == "person", "a start a person gives");
@@ -1965,7 +2234,18 @@ void Games(const fs::path& root) {
                   "the game where the directory's name is not its id)",
       "a game without a database: " + std::string(found.status().message()));
   none.game = root / "nowhere";
-  Check(absl::IsNotFound(FindGameScanSources(none, settings).status()), "a directory that is not there");
+  found = FindGameScanSources(none, settings);
+  Check(
+      absl::IsNotFound(found.status()) &&
+          found.status().message() == (root / "nowhere").string() + " is not a game directory",
+      "a directory that is not there: " + std::string(found.status().message()));
+  std::ofstream(root / "a-file") << "x";
+  none.game = root / "a-file";
+  found = FindGameScanSources(none, settings);
+  Check(
+      absl::IsNotFound(found.status()) &&
+          found.status().message() == (root / "a-file").string() + " is not a game directory",
+      "a file is no game: " + std::string(found.status().message()));
 
   // ---- Publication: a complete work file becomes the game's evidence; one that is not complete does not.
   MadeUpRun whole;
@@ -2007,6 +2287,32 @@ void Games(const fs::path& root) {
   Check(
       PublishGameEvidence(game, work, "shifts-3.evidence", std::chrono::milliseconds(50), waiting).ok(),
       "a second publication replaces the first");
+  // A shift directory that takes no new directory: the work directory cannot be made, and the system says why.
+  if (::geteuid() != 0) {
+    fs::remove(ShiftDirectory(game) / "work");
+    ::chmod(ShiftDirectory(game).c_str(), 0500);
+    published = PublishGameEvidence(game, work, "shifts-3.evidence", std::chrono::milliseconds(50), waiting);
+    ::chmod(ShiftDirectory(game).c_str(), 0700);
+    Check(
+        absl::IsUnknown(published) &&
+            published.message() == "cannot make " + (ShiftDirectory(game) / "work").string() + ": Permission denied",
+        "a work directory that cannot be made: " + std::string(published.message()));
+  } else {
+    std::cout << "SKIPPED: the test runs as root, for whom every directory takes a new one: a shift directory "
+                 "whose work directory cannot be made was not tried\n";
+  }
+  // A game whose inventory cannot be refreshed has its evidence all the same, and both are said.
+  {
+    const fs::path unlisted = root / "unlisted";
+    fs::create_directories(hm::game_storage::StateDirectory(unlisted) / ".manifest.lock");
+    published = PublishGameEvidence(unlisted, work, "shifts-3.evidence", std::chrono::milliseconds(50), waiting);
+    Check(
+        absl::IsUnknown(published) &&
+            published.message().rfind(
+                "shifts-3.evidence is published, but the game's inventory could not be refreshed: ", 0) == 0 &&
+            fs::exists(ShiftDirectory(unlisted) / "shifts-3.evidence"),
+        "evidence whose game's inventory cannot be refreshed: " + std::string(published.message()));
+  }
   // A stop before the lock is asked for writes nothing.
   Waiting stopping;
   stopping.cancelled = [] { return true; };
