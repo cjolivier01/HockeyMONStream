@@ -26,7 +26,7 @@ int ExitStatusOf(const absl::Status& status);
 // command asks before every piece of long work.
 bool StopRequested();
 
-// A command line a command does not take. main prints the message under the command's synopsis.
+// A command line a command does not take. main prints the message and, under it, the command's synopsis.
 struct UsageError {
   std::string message;
 };
