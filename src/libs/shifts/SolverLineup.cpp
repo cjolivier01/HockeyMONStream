@@ -466,10 +466,17 @@ absl::Status Decode(
       if (of.empty())
         continue;
       said.resize(of.size());
+      // A set's rate of a text is most often that of the set before it, and then so is what the event says:
+      // the logarithm is taken where the rate changes. No rate is below 0.
+      std::vector<double> rate_before(of.size(), -1.0);
       for (size_t set = 0; set < sets; ++set) {
         for (size_t i = 0; i < of.size(); ++i) {
           const size_t e = of[i];
-          said[i] = std::log(constant[e] + weight[e] * from_set[c][set * texts + static_cast<size_t>(events[e].text)]);
+          const double rate = from_set[c][set * texts + static_cast<size_t>(events[e].text)];
+          if (rate != rate_before[i]) {
+            rate_before[i] = rate;
+            said[i] = std::log(constant[e] + weight[e] * rate);
+          }
         }
         value[set] = value[set] + LineupSum(said.data(), said.size());
       }
