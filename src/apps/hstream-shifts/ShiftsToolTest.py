@@ -30,6 +30,7 @@ import os
 from pathlib import Path
 import re
 import resource
+import select
 import signal
 import sqlite3
 import stat
@@ -2868,38 +2869,83 @@ def video_stops(games, maker):
     def changing(contents):
         """A video of home:17 in a new game whose list becomes each of `contents` in turn while the command waits.
 
-        None where the command came to the lock before the test took it again: it then cut the list it had
-        planned with, which is right and is not what the case asks.
+        The command says that it reads the documents again right after it has let go of the lock, and reads
+        them once it has said so. Its lines to stderr go through a pipe that is full whenever the test does
+        not hold the lock, so it cannot say that line, and cannot read on, before the test has the lock again
+        and listens. None where a line came through all the same before the test listened (a second without
+        the processor): the command then cut the list it had planned with, which is right and is not what
+        the case asks.
         """
         game = video_game(games, maker)
         list_file = game / "_hockeymon" / "shifts" / "imported-first.json"
         said = games.file("said.txt", "")
         lock = os.open(list_file.parent / ".lock", os.O_RDWR)
         fcntl.flock(lock, fcntl.LOCK_EX)
-        errors, lost = "", False
+        read_end, write_end = os.pipe()
+        os.set_blocking(read_end, False)
+        # The test fills the pipe through an opening of its own: the command's end has to stay one that waits.
+        filler = os.open(f"/proc/self/fd/{write_end}", os.O_WRONLY | os.O_NONBLOCK)
+        heard = b""
+
+        def fill():
+            for piece in (b"\0" * 65536, b"\0" * 4096, b"\0"):
+                try:
+                    while True:
+                        os.write(filler, piece)
+                except BlockingIOError:
+                    pass
+
+        def listen(seconds, before=None):
+            """What the command has said, without what fills the pipe and without the lines it says while it
+            waits: read until it says more than `before`, for so many seconds at most."""
+            nonlocal heard
+            deadline = time.monotonic() + seconds
+            while True:
+                try:
+                    piece = os.read(read_end, 1 << 16)
+                except BlockingIOError:
+                    piece = None
+                if piece:
+                    heard += piece
+                    continue
+                text = heard.replace(b"\0", b"").decode().replace(waiting_line, "")
+                left = deadline - time.monotonic()
+                if piece == b"" or (text != before and text.endswith("\n")) or left <= 0:
+                    return text
+                select.select([read_end], [], [], left)
+
+        lost = False
         with open(said, "w") as out:
             command = subprocess.Popen([str(games.tool), "video", str(game), "--player", "home:17",
                                         "--include-uncertain"], env=games.environment(None), text=True,
-                                       stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.PIPE)
+                                       stdin=subprocess.DEVNULL, stdout=out, stderr=write_end)
             for number, content in enumerate(contents, 1):
                 # The command has planned with the list as it stands, and waits for the lock or is about to.
                 wait_until(lambda: said.read_text().count("home:17: ") >= number or command.poll() is not None,
                            "the command to plan")
-                lost = command.poll() is not None
-                if lost:
-                    break
+                before = listen(0)
                 list_file.write_bytes(content)
-                fcntl.flock(lock, fcntl.LOCK_UN)
-                line = command.stderr.readline()
-                while line == waiting_line:
-                    line = command.stderr.readline()
-                errors += line
-                if line != changed_line:
+                answer = ""
+                while not answer and command.poll() is None:
+                    # The lock is let go for a moment, with the pipe full. If the command took it meanwhile, it
+                    # has found its plan stale, let go and waits to say so: with the lock back, the test listens.
+                    fill()
+                    fcntl.flock(lock, fcntl.LOCK_UN)
+                    time.sleep(0.1)
+                    fcntl.flock(lock, fcntl.LOCK_EX)
+                    answer = listen(0.3, before)[len(before):]
+                lost = not answer
+                if answer != changed_line:
                     break
-                fcntl.flock(lock, fcntl.LOCK_EX)
             os.close(lock)
-            errors += command.stderr.read().replace(waiting_line, "")
+            os.close(write_end)
+            os.close(filler)
+            os.set_blocking(read_end, True)
+            while piece := os.read(read_end, 1 << 16):
+                heard += piece
+            os.close(read_end)
             status = command.wait(timeout=60)
+        errors = heard.replace(b"\0", b"").decode().replace(waiting_line, "")
         return None if lost else (status, said.read_text(), errors, game)
 
     def settled(contents):
@@ -2907,7 +2953,7 @@ def video_stops(games, maker):
             ended = changing(contents)
             if ended:
                 return ended
-        raise AssertionError("eight times in a row the command took the lock before the test did")
+        raise AssertionError("eight times in a row the command read the list before the test changed it")
 
     status, out, errors, game = settled(versions[:3])
     again = game / "shifts" / video_name(17)
