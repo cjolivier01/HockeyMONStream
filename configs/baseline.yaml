@@ -1536,3 +1536,136 @@ camera_experiments:
   # rink.camera / rink.tracking key it maps to, scaled into the units its
   # slider shows. The control list itself comes from CameraControlSpecs.h,
   # so there is nothing to restate here.
+
+# Per-player shift videos: what hstream-shifts reads.
+shifts:
+  # The shift solver: each player's shifts from a run's evidence and a roster,
+  # by three decoders over one front end. Every value here was set by hand or
+  # by a sweep on recorded games and is named as the measured program named
+  # it; the numbers that were fitted on labelled games are the model file.
+  # docs/shift-detection.md says what each value does.
+  solver:
+    # The file of fitted numbers: src/libs/shifts/models/<this id>.json.
+    model: solver-v1
+    # The front end: what a read is, and which team a look's sweater is.
+    front:
+      # The readers whose reads are used, in order: stock, pinned, or both.
+      readers: [stock]
+      # The bands a reader's text may come from; the surer text wins, the
+      # first band a tie.
+      rules: [torso, band]
+      # The confidence a text must reach to be a read, by reader.
+      min_confidence:
+        pinned: 0.8
+        stock: 0.65
+      # The ridge added to the covariance in the two teams' colour
+      # discriminant.
+      colour_ridge: 0.1
+      # The labelled looks a team needs before a discriminant is fitted.
+      colour_min_labels: 20
+      # A look's colour log-odds are multiplied by this ...
+      colour_temper: 0.5
+      # ... and kept inside this, either way.
+      colour_look_cap: 3
+    # Decoder T: who each tracked body is, and each player's stays.
+    paths:
+      # Two boxes of one ten-a-second sample that overlap by this much of
+      # their union are in contact: both tracker ids are cut there.
+      iou_cut: 0.3
+      # Contact samples of one id this many seconds apart or less are one
+      # contact.
+      contact_merge_s: 0.5
+      # How probably an id is the same body from a free piece into a contact.
+      p_stay_into: 0.95
+      # The same out of a contact.
+      p_stay_out: 0.9
+      # The prior share of bodies that are nobody of the roster.
+      p_other: 0.3
+      # A body stands still when, for this many seconds ...
+      park_window_s: 10
+      # ... its centre and its feet stay inside this many body heights ...
+      park_range_bh: 0.6
+      # ... with this share of the window in detected play.
+      park_play_share: 0.8
+      # The log-odds against a skater for a body that stands still throughout
+      # its play.
+      park_penalty: 30
+      # The confidence from which a read is a sure read.
+      conf_hi: 0.95
+      # The reads of one number on one body never weigh more than this.
+      w_segment_cap: 8
+      # The stock reader's two-digit texts count from this confidence on ...
+      conf_min_stock: 0.5
+      # ... with this weight below the reader's floor; 0 leaves them out.
+      w2_stock_min: 1.5
+      # The share of a player's looks taken to read his one-digit number or
+      # 10, by reader.
+      hit_rate:
+        pinned: 0.05
+        stock: 0.03
+      # The rate at which a reader invents such a number is never taken below
+      # this ...
+      invented_floor: 0.0002
+      # ... and is smoothed by this many looks.
+      rate_prior_looks: 500
+      # Such a number weighs this times the logarithm of the hit rate over
+      # the invented rate ...
+      w1_scale: 0.4
+      # ... at most this ...
+      w1_cap: 4
+      # ... and this much more at a sure read.
+      w1_hi_bonus: 0.5
+      # The posterior from which a body is surely a two-digit player, for
+      # measuring those rates.
+      sure_body: 0.95
+      # The summed colour log-odds of a body's looks stay inside this.
+      colour_segment_cap: 6
+      # A number the roster lacks: the stock reader's confidence from which a
+      # look counts for it.
+      discover_confidence: 0.8
+      # Looks of the number on bodies of one team's colour that it needs; 0
+      # discovers nothing.
+      discover_min_looks: 12
+      # Bodies with two such looks that it needs.
+      discover_min_segments: 4
+      # The colour log-odds for that team a body needs to count.
+      discover_colour: 3
+      # At most this share of the looks may lie on bodies a listed number
+      # explains.
+      discover_max_explained: 0.3
+      # A listed one-digit team-mate whose digit the number holds must be
+      # read on those bodies less than this often, per look of the number.
+      discover_digit_ratio: 0.5
+      # A number the other team lists needs this many such looks per look of
+      # it on bodies of the other team's colour.
+      discover_other_team_share: 0.25
+      # Numbers are added one at a time, the most read first, at most this
+      # many.
+      discover_rounds: 6
+      # A discovered number takes the place of a listed two-digit number
+      # whose stays last this many seconds or less in all.
+      replace_max_stay_s: 60
+      # The posterior from which a body is a sighting of a player.
+      node_min: 0.5
+      # Two sightings in one play stretch this many seconds apart are one
+      # stay half of the time ...
+      same_stay_g50_s: 35
+      # ... on a logistic curve of this slope.
+      same_stay_slope_s: 7
+      # Two sightings are joined when the probability that both are real and
+      # one stay reaches this.
+      bridge_min: 0.45
+      # A stay is moved to the faceoff and the whistle, and counts as an
+      # entry on the fly, from this probability.
+      extend_min: 0.7
+      # A stay first seen this many seconds or less after a faceoff began at
+      # the faceoff.
+      snap_start_s: 22
+      # A stay ends this many seconds after the next team-mate was first seen
+      # coming on on the fly; without one, at the whistle.
+      exit_lag_s: 3.5
+      # Such an entry counts when it comes more than this many seconds after
+      # the stay was last seen.
+      exit_entry_after_s: 1
+      # A shorter stay is dropped.
+      min_shift_s: 3

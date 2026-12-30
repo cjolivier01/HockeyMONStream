@@ -1,0 +1,623 @@
+// Holds the shift solver's front end three ways. To its description: which band's text is a reader's read,
+// which looks label the two teams' colour, when a colour model is fitted, whose reads count for a player.
+// To arithmetic that can be done by hand: a colour model of one number. And to the program it was ported
+// from: the colour model of each made-up game of solver_cases.py comes out as that program's did.
+// usage: solver_front_test BASELINE.yaml
+#include "hstream/src/libs/shifts/SolverFront.h"
+
+#include <cmath>
+#include <cstdlib>
+#include <iostream>
+#include <limits>
+#include <map>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "src/libs/shifts/testdata/SolverCases.h"
+#include "yaml-cpp/yaml.h"
+
+namespace {
+using namespace hm::shifts;
+using namespace hm::shifts::testdata;
+
+int failures = 0;
+void Expect(bool ok, const std::string& what) {
+  if (ok)
+    return;
+  ++failures;
+  std::cerr << "FAILED: " << what << '\n';
+}
+template <class T>
+T Take(absl::StatusOr<T> value, const std::string& what) {
+  if (!value.ok()) {
+    std::cerr << "FAILED: " << what << ": " << value.status().ToString() << '\n';
+    std::exit(1);
+  }
+  return std::move(*value);
+}
+bool Refuses(const absl::Status& status, absl::StatusCode code, const std::string& words) {
+  if (status.code() == code && status.message() == words)
+    return true;
+  std::cerr << "  answered: " << status.ToString() << '\n';
+  return false;
+}
+bool Near(double a, double b, double tolerance = 1e-9) {
+  return std::fabs(a - b) <= tolerance * std::max(1.0, std::fabs(b));
+}
+const float kNoColour = std::numeric_limits<float>::quiet_NaN();
+
+// An evidence made by hand: instants half a second apart, looks with a colour whose first number is given
+// and whose others are nothing, and reads by reader and band.
+struct Hand {
+  SolverEvidence evidence;
+  // A look at instant `k`, which is made if it is not there yet. Its 69 colour numbers are `colour`, 0, 0, ...
+  size_t Look(size_t k, float colour = 0.0f, uint64_t track = 1) {
+    while (evidence.instant_t.size() <= k)
+      evidence.instant_t.push_back(0.25 + 0.5 * static_cast<double>(evidence.instant_t.size()));
+    evidence.look_instant.push_back(static_cast<int64_t>(k));
+    evidence.look_t.push_back(evidence.instant_t[k]);
+    evidence.look_track.push_back(track);
+    evidence.look_in_source.push_back(true);
+    evidence.look_colour.push_back(colour);
+    evidence.look_colour.insert(
+        evidence.look_colour.end(), kEvidenceColourValues - 1, std::isnan(colour) ? colour : 0.0f);
+    for (auto& column : evidence.reads) {
+      column.text.emplace_back();
+      column.confidence.push_back(0.0);
+    }
+    return evidence.looks() - 1;
+  }
+  void Read(size_t look, const char* reader, const char* band, const char* text, double confidence) {
+    SolverBandReads* column = nullptr;
+    for (auto& have : evidence.reads)
+      if (have.reader == reader && have.band == band)
+        column = &have;
+    if (!column) {
+      evidence.reads.emplace_back();
+      column = &evidence.reads.back();
+      column->reader = reader;
+      column->band = band;
+      column->text.assign(evidence.looks(), SolverText());
+      column->confidence.assign(evidence.looks(), 0.0);
+    }
+    column->text[look] = *SolverText::Of(text);
+    column->confidence[look] = confidence;
+    Know(reader, band);
+  }
+  void Know(const std::string& reader, const std::string& band) {
+    if (!reader.empty() &&
+        std::find(evidence.readers.begin(), evidence.readers.end(), reader) == evidence.readers.end())
+      evidence.readers.push_back(reader);
+    if (!band.empty() && std::find(evidence.bands.begin(), evidence.bands.end(), band) == evidence.bands.end())
+      evidence.bands.push_back(band);
+  }
+};
+
+SolverFrontSettings Settings() {
+  SolverFrontSettings settings;
+  settings.readers = {"stock"};
+  settings.rules = {"torso", "band"};
+  settings.min_confidence.pinned = 0.8;
+  settings.min_confidence.stock = 0.65;
+  settings.colour_ridge = 0.1;
+  settings.colour_min_labels = 20;
+  settings.colour_temper = 0.5;
+  settings.colour_look_cap = 3.0;
+  return settings;
+}
+std::vector<SolverIdentity> Listed(
+    std::initializer_list<int> a_skaters,
+    std::initializer_list<int> b_skaters,
+    std::initializer_list<int> a_goalies = {},
+    std::initializer_list<int> b_goalies = {}) {
+  SolverRoster roster;
+  roster.a.skaters = a_skaters;
+  roster.a.goalies = a_goalies;
+  roster.b.skaters = b_skaters;
+  roster.b.goalies = b_goalies;
+  return Take(SolverIdentities(roster), "a roster");
+}
+
+// ---- F2: what a read is.
+
+void TheReads() {
+  Hand hand;
+  for (size_t i = 0; i < 12; ++i)
+    hand.Look(i);
+  // look, torso text, torso confidence, band text, band confidence; and what the stock reader's read is.
+  struct Row {
+    const char* torso;
+    double torso_confidence;
+    const char* band;
+    double band_confidence;
+    const char* text;
+    double confidence;
+  };
+  const Row rows[] = {
+      {"17", 0.9, "18", 0.8, "17", 0.9}, // the surer band: the first
+      {"17", 0.8, "18", 0.9, "18", 0.9}, // the surer band: the second
+      {"17", 0.8, "18", 0.8, "17", 0.8}, // equally sure: the first listed
+      {"", 0.0, "18", 0.3, "18", 0.3}, // nothing in the first band
+      {"17", 0.3, "", 0.0, "17", 0.3}, // nothing in the second
+      {"", 0.0, "", 0.0, "", 0.0}, // nothing in either
+      {"", 0.95, "18", 0.2, "18", 0.2}, // a confidence without a text is none
+      {"17", 0.2, "", 0.95, "17", 0.2}, // the same in the second band
+      {"", 0.0, "18", 0.0, "", 0.0}, // a text of no confidence does not take nothing's place
+      {"17", 0.0, "", 0.0, "17", 0.0}, // but the first band's text stands, whatever its confidence
+      {"7", 0.65, "07", 0.65, "7", 0.65}, // texts keep their characters
+      {"17", 0.6499, "17", 0.65, "17", 0.65},
+  };
+  for (size_t i = 0; i < 12; ++i) {
+    hand.Read(i, "stock", "torso", rows[i].torso, rows[i].torso_confidence);
+    hand.Read(i, "stock", "band", rows[i].band, rows[i].band_confidence);
+  }
+  SolverFrontSettings settings = Settings();
+  auto reads = Take(SolverReadsOf(hand.evidence, settings), "the reads");
+  Expect(
+      reads.size() == 1 && reads[0].reader == "stock" && reads[0].floor == 0.65, "One reader in use, with its floor");
+  Expect(reads[0].text.size() == 12 && reads[0].confidence.size() == 12, "A read a look");
+  for (size_t i = 0; i < 12; ++i)
+    Expect(
+        reads[0].text[i] == *SolverText::Of(rows[i].text) && reads[0].confidence[i] == rows[i].confidence,
+        "Look " + std::to_string(i) + ": the surer band's text, the first band's on a tie");
+  const bool counts[] = {true, true, true, false, false, false, false, false, false, false, true, true};
+  for (size_t i = 0; i < 12; ++i)
+    Expect(reads[0].Counts(i) == counts[i], "Look " + std::to_string(i) + " is a read from the floor on");
+
+  // The bands the other way round: a tie goes to the band, and the band's text stands at no confidence.
+  settings.rules = {"band", "torso"};
+  reads = Take(SolverReadsOf(hand.evidence, settings), "the reads, the band first");
+  Expect(reads[0].text[2] == SolverText::OfNumber(18) && reads[0].confidence[2] == 0.8, "Equally sure: the band now");
+  Expect(
+      reads[0].text[0] == SolverText::OfNumber(17) && reads[0].text[1] == SolverText::OfNumber(18), "The surer still");
+  Expect(reads[0].text[8] == SolverText::OfNumber(18) && reads[0].confidence[8] == 0.0, "The first band's text stands");
+  Expect(reads[0].text[9].empty() && reads[0].confidence[9] == 0.0, "And the second's does not take its place");
+  // One band alone.
+  settings.rules = {"band"};
+  reads = Take(SolverReadsOf(hand.evidence, settings), "the band alone");
+  Expect(
+      reads[0].text[0] == SolverText::OfNumber(18) && reads[0].confidence[0] == 0.8 && reads[0].text[4].empty() &&
+          reads[0].confidence[7] == 0.0,
+      "With one band in use the other is not read");
+
+  // Two readers, each with its own floor, in the settings' order.
+  hand.Read(0, "pinned", "band", "44", 0.8);
+  hand.Read(1, "pinned", "band", "44", 0.7999);
+  settings = Settings();
+  settings.readers = {"pinned", "stock"};
+  reads = Take(SolverReadsOf(hand.evidence, settings), "two readers");
+  Expect(reads.size() == 2 && reads[0].reader == "pinned" && reads[1].reader == "stock", "The readers in order");
+  Expect(reads[0].floor == 0.8 && reads[1].floor == 0.65, "Each reader's own floor");
+  Expect(reads[0].Counts(0) && !reads[0].Counts(1) && !reads[0].Counts(2), "The second reader's reads");
+  Expect(reads[0].text[0] == SolverText::OfNumber(44) && reads[0].text[2].empty(), "And its texts");
+  Expect(reads[1].text[0] == SolverText::OfNumber(17), "The stock reader's are as before");
+  settings.readers = {"stock", "pinned"};
+  reads = Take(SolverReadsOf(hand.evidence, settings), "two readers, the other way");
+  Expect(reads[0].reader == "stock" && reads[1].reader == "pinned" && reads[1].floor == 0.8, "The other order");
+
+  // A reader the evidence declares and has no row of reads nothing.
+  Hand silent;
+  silent.Look(0);
+  silent.Read(0, "stock", "band", "17", 0.9);
+  silent.Know("pinned", "torso");
+  settings = Settings();
+  settings.readers = {"pinned", "stock"};
+  reads = Take(SolverReadsOf(silent.evidence, settings), "a reader without a row");
+  Expect(reads[0].text[0].empty() && reads[0].confidence[0] == 0.0 && !reads[0].Counts(0), "It reads nothing");
+  Expect(reads[1].text[0] == SolverText::OfNumber(17) && reads[1].Counts(0), "The other reads");
+
+  // A reader or a band in use that the evidence does not know.
+  const auto refused = [&](const SolverEvidence& evidence, const std::string& words) {
+    Expect(Refuses(SolverReadsOf(evidence, settings).status(), absl::StatusCode::kFailedPrecondition, words), words);
+  };
+  Hand one;
+  one.Look(0);
+  one.Read(0, "stock", "band", "17", 0.9);
+  settings = Settings();
+  refused(one.evidence, "The evidence has no band torso (it has band)");
+  settings.rules = {"band", "legs"};
+  refused(one.evidence, "The evidence has no band legs (it has band)");
+  settings.rules = {"band"};
+  settings.readers = {"pinned", "stock"};
+  refused(one.evidence, "The evidence has no reader pinned (it has stock)");
+  settings.readers = {"stock", "third"};
+  refused(silent.evidence, "The evidence has no reader third (it has stock, pinned)");
+  settings.readers = {"stock"};
+  refused(SolverEvidence(), "The evidence has no reader stock (it has none)");
+  Hand nameless;
+  nameless.Know("stock", "");
+  refused(nameless.evidence, "The evidence has no band band (it has none)");
+  Expect(SolverReadsOf(one.evidence, settings).ok(), "What the evidence knows is taken");
+}
+
+// ---- F3: the colour.
+
+// Looks whose colour's first number is `colours[i]`, each read as `texts[i]` by the stock reader in the band.
+Hand Coloured(const std::vector<std::pair<const char*, float>>& looks, double confidence = 0.9) {
+  Hand hand;
+  hand.Know("stock", "band");
+  hand.Know("", "torso");
+  for (size_t i = 0; i < looks.size(); ++i) {
+    hand.Look(i, looks[i].second);
+    hand.Read(i, "stock", "band", looks[i].first, confidence);
+  }
+  return hand;
+}
+
+void TheLabels() {
+  SolverFrontSettings settings = Settings();
+  settings.colour_min_labels = 2;
+  // Team A lists 17 and 21 and goalie 30; team B lists 44, 21 and goalie 35. A 7 and a 10 on team A.
+  const auto identities = Listed({17, 21, 7, 10}, {44, 21}, {30}, {35});
+  // Which reads label: 17 and 30 team A, 44 and 35 team B; not 21 (both list it), not 7 or 10, not 99 (nobody).
+  const std::vector<std::pair<const char*, float>> looks = {
+      {"17", 1.0f},
+      {"30", 3.0f},
+      {"44", -1.0f},
+      {"35", -3.0f}, // the four labels
+      {"21", 50.0f},
+      {"7", 50.0f},
+      {"10", 50.0f},
+      {"99", 50.0f},
+      {"", 50.0f},
+      {"07", 50.0f},
+      {"1", 50.0f},
+      {"71", 50.0f}};
+  Hand hand = Coloured(looks);
+  auto colour = Take(
+      SolverColourOf(hand.evidence, Take(SolverReadsOf(hand.evidence, settings), "reads"), identities, settings),
+      "the colour");
+  Expect(
+      colour.report.labelled_a == 2 && colour.report.labelled_b == 2 && colour.report.fitted,
+      "Two looks label each team: a number one team lists and the other does not, a goalie's too");
+  Expect(colour.z.size() == looks.size(), "A value a look");
+
+  // By hand: one colour number, team A at 1 and 3, team B at -1 and -3. Its mean is 0 and its deviation
+  // sqrt(5); every other number is 0 everywhere and counts for nothing. The discriminant's score of a
+  // look at x is 4 x / (1 + ridge * deviation^2).
+  const double deviation = std::sqrt(5.0) + 1e-6;
+  const auto score = [&](double x) { return 4.0 * x / (1.0 + settings.colour_ridge * deviation * deviation); };
+  Expect(Near(colour.z[0], 0.5 * score(1.0), 1e-12), "A look at 1: half its score, " + std::to_string(colour.z[0]));
+  Expect(Near(colour.z[2], 0.5 * score(-1.0), 1e-12), "A look at -1: the same below zero");
+  Expect(colour.z[1] == 3.0 && colour.z[3] == -3.0, "A look at 3 and one at -3 are kept inside the bound");
+  Expect(colour.z[4] == 3.0 && colour.z[8] == 3.0, "A look without a label has its colour's value too");
+  Expect(colour.report.agreement_with_labels == 1.0, "Every labelled look lies on its label's side");
+  Expect(
+      colour.report.chest_lab_a == (std::array<double, 3>{2.0, 0.0, 0.0}) &&
+          colour.report.chest_lab_b == (std::array<double, 3>{-2.0, 0.0, 0.0}),
+      "The mean chest colour of each team's labelled looks");
+
+  // The scale and the bound.
+  settings.colour_temper = 1.0;
+  settings.colour_look_cap = 1000.0;
+  colour = Take(
+      SolverColourOf(hand.evidence, Take(SolverReadsOf(hand.evidence, settings), "reads"), identities, settings),
+      "the colour, at full scale");
+  Expect(
+      Near(colour.z[0], score(1.0), 1e-12) && Near(colour.z[1], score(3.0), 1e-12) &&
+          Near(colour.z[3], score(-3.0), 1e-12) && Near(colour.z[4], score(50.0), 1e-12),
+      "At a scale of 1 and a wide bound a look has its score");
+  settings.colour_look_cap = 2.0;
+  colour = Take(
+      SolverColourOf(hand.evidence, Take(SolverReadsOf(hand.evidence, settings), "reads"), identities, settings),
+      "the colour, bounded at 2");
+  Expect(
+      colour.z[1] == 2.0 && colour.z[3] == -2.0 && colour.z[4] == 2.0 && Near(colour.z[2], -2.0, 1e-12),
+      "The bound holds both ways");
+  settings.colour_ridge = 1.0;
+  settings.colour_look_cap = 1000.0;
+  colour = Take(
+      SolverColourOf(hand.evidence, Take(SolverReadsOf(hand.evidence, settings), "reads"), identities, settings),
+      "the colour, at a ridge of 1");
+  Expect(Near(colour.z[0], 4.0 / (1.0 + deviation * deviation), 1e-12), "A larger ridge, a smaller score");
+
+  // A look read both ways has no label, and one whose colour is not whole has neither label nor value.
+  settings = Settings();
+  settings.colour_min_labels = 2;
+  settings.readers = {"stock", "pinned"};
+  Hand both = Coloured(looks);
+  both.Read(0, "pinned", "band", "44", 0.9); // the stock reader says 17 of team A, the second one 44 of team B
+  both.Read(8, "pinned", "band", "17", 0.9); // only the second reader reads it: a label
+  both.Read(4, "pinned", "band", "17", 0.79); // under the second reader's floor: none
+  both.Read(2, "pinned", "band", "35", 0.9); // both say team B
+  colour = Take(
+      SolverColourOf(both.evidence, Take(SolverReadsOf(both.evidence, settings), "reads"), identities, settings),
+      "the colour with two readers");
+  Expect(
+      colour.report.labelled_a == 2 && colour.report.labelled_b == 2,
+      "A look read both ways labels neither team, and another reader's read labels as well");
+  Expect(
+      colour.report.chest_lab_a[0] == 26.5 && colour.report.chest_lab_b[0] == -2.0,
+      "Team A's labelled looks are now the ones at 3 and at 50");
+  // The other order of the readers gives the same labels.
+  settings.readers = {"pinned", "stock"};
+  const auto other = Take(
+      SolverColourOf(both.evidence, Take(SolverReadsOf(both.evidence, settings), "reads"), identities, settings),
+      "the colour, the readers the other way round");
+  Expect(
+      other.report.labelled_a == 2 && other.report.labelled_b == 2 && other.report.chest_lab_a[0] == 26.5,
+      "The readers' order changes no label");
+
+  settings = Settings();
+  settings.colour_min_labels = 2;
+  std::vector<std::pair<const char*, float>> holes = looks;
+  holes.push_back({"17", kNoColour});
+  holes.push_back({"44", kNoColour});
+  Hand holed = Coloured(holes);
+  // One number of a look's colour missing is enough: the look at 3 loses its last number.
+  holed.evidence.look_colour[1 * kEvidenceColourValues + 68] = std::numeric_limits<float>::infinity();
+  colour = Take(
+      SolverColourOf(holed.evidence, Take(SolverReadsOf(holed.evidence, settings), "reads"), identities, settings),
+      "the colour with holes");
+  Expect(
+      colour.report.labelled_a == 1 && colour.report.labelled_b == 2 && !colour.report.fitted,
+      "A look whose colour is not whole labels nobody: team A has one label left, too few");
+  for (const double z : colour.z)
+    Expect(z == 0.0, "Without a model every look's value is 0");
+  Expect(colour.report.agreement_with_labels == 0.0 && colour.report.chest_lab_a[0] == 0.0, "And nothing is reported");
+  holed.Read(4, "stock", "band", "17", 0.9); // a second label for team A: the look at 50
+  colour = Take(
+      SolverColourOf(holed.evidence, Take(SolverReadsOf(holed.evidence, settings), "reads"), identities, settings),
+      "the colour with holes, fitted");
+  Expect(colour.report.fitted && colour.report.labelled_a == 2, "With two labels a team the model is fitted");
+  Expect(
+      colour.z[1] == 0.0 && colour.z[12] == 0.0 && colour.z[13] == 0.0, "A look without a whole colour has no value");
+  // Team A's labels now lie at 1 and at 50, team B's at -1 and -3: the two sides part half way between
+  // the teams' means, at 11.75.
+  Expect(colour.z[4] > 0 && colour.z[2] < 0 && colour.z[0] < 0 && colour.z[11] > 0, "The others have");
+
+  // How many labels a team needs: exactly as many is enough.
+  settings = Settings();
+  for (const int64_t needed : {2, 3}) {
+    settings.colour_min_labels = needed;
+    colour = Take(
+        SolverColourOf(hand.evidence, Take(SolverReadsOf(hand.evidence, settings), "reads"), identities, settings),
+        "the colour at a number of labels");
+    Expect(
+        colour.report.fitted == (needed == 2), "Two labels a team: fitted where two are needed, not where three are");
+  }
+  // The smaller team decides.
+  std::vector<std::pair<const char*, float>> uneven = looks;
+  uneven.push_back({"17", 2.0f});
+  Hand lopsided = Coloured(uneven);
+  settings.colour_min_labels = 3;
+  colour = Take(
+      SolverColourOf(
+          lopsided.evidence, Take(SolverReadsOf(lopsided.evidence, settings), "reads"), identities, settings),
+      "three labels against two");
+  Expect(
+      colour.report.labelled_a == 3 && colour.report.labelled_b == 2 && !colour.report.fitted,
+      "Three labels for one team and two for the other are too few where three are needed");
+
+  // A read under the floor labels nothing.
+  settings = Settings();
+  settings.colour_min_labels = 2;
+  Hand unsure = Coloured(looks, 0.6499);
+  colour = Take(
+      SolverColourOf(unsure.evidence, Take(SolverReadsOf(unsure.evidence, settings), "reads"), identities, settings),
+      "reads under the floor");
+  Expect(
+      colour.report.labelled_a == 0 && colour.report.labelled_b == 0 && !colour.report.fitted,
+      "A text under the reader's floor is no read and labels nothing");
+  Hand at_floor = Coloured(looks, 0.65);
+  colour = Take(
+      SolverColourOf(
+          at_floor.evidence, Take(SolverReadsOf(at_floor.evidence, settings), "reads"), identities, settings),
+      "reads at the floor");
+  Expect(colour.report.labelled_a == 2 && colour.report.fitted, "A text at the floor is a read");
+
+  // Agreement: two labelled looks of four lie on the other side.
+  const std::vector<std::pair<const char*, float>> mixed = {
+      {"17", 3.0f},
+      {"17", 2.0f},
+      {"17", 1.0f},
+      {"17", -2.5f},
+      {"44", -3.0f},
+      {"44", -2.0f},
+      {"44", -1.0f},
+      {"44", 2.5f}};
+  Hand crossed = Coloured(mixed);
+  colour = Take(
+      SolverColourOf(crossed.evidence, Take(SolverReadsOf(crossed.evidence, settings), "reads"), identities, settings),
+      "labels on both sides");
+  Expect(
+      colour.report.fitted && colour.report.agreement_with_labels == 0.75,
+      "Six of eight labelled looks lie on their label's side: " + std::to_string(colour.report.agreement_with_labels));
+  Expect(
+      colour.z[3] < 0 && colour.z[7] > 0 && colour.z[0] > 0 && colour.z[4] < 0, "The two that do not, and two that do");
+  Expect(
+      colour.report.chest_lab_a[0] == 0.9 && colour.report.chest_lab_b[0] == -0.9,
+      "The mean of 3, 2, 1 and -2.5 is 0.875: to one decimal 0.9");
+
+  // A ridge of nothing and colour numbers that never vary: the discriminant has no solution.
+  settings.colour_ridge = 0.0;
+  Expect(
+      Refuses(
+          SolverColourOf(hand.evidence, Take(SolverReadsOf(hand.evidence, settings), "reads"), identities, settings)
+              .status(),
+          absl::StatusCode::kInvalidArgument,
+          "The colour model has no solution: the ridge of its discriminant, colour_ridge, has to be above 0"),
+      "Without a ridge a colour number that never varies has no solution");
+  Expect(
+      Refuses(
+          MakeSolverFront(hand.evidence, identities, settings).status(),
+          absl::StatusCode::kInvalidArgument,
+          "The colour model has no solution: the ridge of its discriminant, colour_ridge, has to be above 0"),
+      "And the front end says the same");
+  // Nobody listed: no label, no model.
+  settings = Settings();
+  settings.colour_min_labels = 1;
+  colour = Take(
+      SolverColourOf(hand.evidence, Take(SolverReadsOf(hand.evidence, settings), "reads"), {}, settings),
+      "nobody listed");
+  Expect(
+      colour.report.labelled_a == 0 && colour.report.labelled_b == 0 && !colour.report.fitted,
+      "Nobody listed: no label");
+}
+
+// ---- The front end as a whole, and whose reads are a player's.
+
+void TheFront() {
+  SolverFrontSettings settings = Settings();
+  settings.colour_min_labels = 2;
+  const auto identities = Listed({17, 7}, {44, 7});
+  // Six instants. Team A's colour is at 1 and 3, team B's at -1 and -3.
+  Hand hand;
+  hand.Know("stock", "band");
+  hand.Know("pinned", "torso");
+  const auto look = [&](size_t k, float colour, const char* text, double confidence = 0.9) {
+    const size_t at = hand.Look(k, colour);
+    hand.Read(at, "stock", "band", text, confidence);
+    return at;
+  };
+  look(0, 1.0f, "17");
+  look(0, 3.0f, "17");
+  look(1, -1.0f, "44");
+  look(1, -3.0f, "44");
+  look(2, 2.0f, "7"); // a 7 in team A's colour
+  look(2, 2.5f, "7"); // and another at the same instant
+  look(3, -2.0f, "7"); // a 7 in team B's colour
+  look(4, kNoColour, "7"); // a 7 without a colour
+  look(5, 2.0f, "07"); // no 7
+  look(5, 2.0f, "7", 0.6); // a 7 under the floor
+  const size_t second = look(5, 2.0f, "");
+  SolverFront front = Take(MakeSolverFront(hand.evidence, identities, settings), "the front end");
+  Expect(
+      front.evidence == &hand.evidence && front.identities == identities,
+      "The front end knows its evidence and its list");
+  Expect(front.fitted() && front.colour.labelled_a == 2 && front.colour.labelled_b == 2, "The colour model is fitted");
+  Expect(front.reads.size() == 1 && front.z.size() == hand.evidence.looks(), "One reader, a value a look");
+  Expect(
+      front.Reader("stock") == &front.reads[0] && !front.Reader("pinned") && !front.Reader(""), "A reader by its name");
+  Expect(front.z[4] > 0 && front.z[6] < 0 && front.z[7] == 0.0, "A look's side");
+
+  using Instants = std::vector<int64_t>;
+  Expect(OwnReadInstants(front, SolverTeam::kA, 17) == Instants({0}), "Two looks at one instant are one instant");
+  Expect(OwnReadInstants(front, SolverTeam::kB, 44) == Instants({1}), "Team B's 44");
+  Expect(OwnReadInstants(front, SolverTeam::kB, 17).empty(), "No 17 in team B's colour");
+  Expect(OwnReadInstants(front, SolverTeam::kA, 44).empty(), "No 44 in team A's");
+  Expect(
+      OwnReadInstants(front, SolverTeam::kA, 7) == Instants({2}), "Team A's 7: the look in its colour, at the floor");
+  Expect(OwnReadInstants(front, SolverTeam::kB, 7) == Instants({3}), "Team B's 7: the look in its colour");
+  Expect(OwnReadInstants(front, SolverTeam::kA, 99).empty(), "Nobody reads 99");
+  // The second reader's reads count too, at its own floor.
+  hand.Read(second, "pinned", "torso", "7", 0.8);
+  hand.Read(7, "pinned", "torso", "17", 0.7999);
+  settings.readers = {"stock", "pinned"};
+  settings.rules = {"band", "torso"};
+  front = Take(MakeSolverFront(hand.evidence, identities, settings), "the front end with two readers");
+  Expect(OwnReadInstants(front, SolverTeam::kA, 7) == Instants({2, 5}), "A read by either reader counts");
+  Expect(OwnReadInstants(front, SolverTeam::kA, 17) == Instants({0}), "But not one under its reader's floor");
+  Expect(front.Reader("pinned") == &front.reads[1], "The second reader by its name");
+
+  // Without a colour model every read of the number counts, for both teams alike.
+  settings = Settings();
+  settings.colour_min_labels = 3;
+  front = Take(MakeSolverFront(hand.evidence, identities, settings), "the front end without a colour model");
+  Expect(!front.fitted(), "Two labels a team are too few now");
+  Expect(
+      OwnReadInstants(front, SolverTeam::kA, 7) == Instants({2, 3, 4}) &&
+          OwnReadInstants(front, SolverTeam::kB, 7) == Instants({2, 3, 4}),
+      "Every read of 7 counts for both teams' 7");
+  Expect(OwnReadInstants(front, SolverTeam::kB, 17) == Instants({0}), "And team B's 17 has team A's reads");
+
+  // What the reads refuse, the front end refuses.
+  settings.readers = {"third"};
+  Expect(
+      Refuses(
+          MakeSolverFront(hand.evidence, identities, settings).status(),
+          absl::StatusCode::kFailedPrecondition,
+          "The evidence has no reader third (it has stock, pinned)"),
+      "A reader the evidence does not know is refused by the front end too");
+}
+
+// ---- The measured solver's colour model of each made-up game.
+
+void TheMeasuredColour(const SolverFrontSettings& baseline) {
+  const auto games = SolverCaseGames();
+  std::map<std::string, SolverCaseGame> made;
+  for (const auto& entry : games)
+    made[entry.first] = MakeSolverCaseGame(entry.second);
+  size_t fitted = 0, uneven = 0;
+  for (const auto& run : SolverCaseRuns()) {
+    const SolverCaseGame& game = made.at(run.game);
+    const SolverEvidence view = Take(MakeSolverEvidence(SolverCaseEvidence(game)), run.name + ": the evidence");
+    SolverFrontSettings settings = baseline;
+    if (run.both)
+      settings.readers = {"pinned", "stock"};
+    // The identities the measured solver ended with: the skaters of the table, and the roster's goalies.
+    std::vector<SolverIdentity> identities;
+    for (const auto& row : kSolverCaseSkaters)
+      if (run.name == row.run)
+        identities.push_back({row.team == 'A' ? SolverTeam::kA : SolverTeam::kB, row.number, false});
+    const SolverRoster roster = SolverCaseRoster(run, game);
+    for (const int number : roster.a.goalies)
+      identities.push_back({SolverTeam::kA, number, true});
+    for (const int number : roster.b.goalies)
+      identities.push_back({SolverTeam::kB, number, true});
+    const SolverFront front = Take(MakeSolverFront(view, identities, settings), run.name + ": the front end");
+    const SolverCaseColourRow* row = nullptr;
+    for (const auto& have : kSolverCaseColours)
+      if (run.name == have.run)
+        row = &have;
+    if (!row) {
+      Expect(false, run.name + ": the table has no colour row");
+      continue;
+    }
+    const auto& report = front.colour;
+    Expect(
+        report.labelled_a == row->labelled_a && report.labelled_b == row->labelled_b,
+        run.name + ": the labelled looks, " + std::to_string(report.labelled_a) + " and " +
+            std::to_string(report.labelled_b));
+    Expect(report.fitted == row->fitted, run.name + ": whether a model was fitted");
+    Expect(
+        report.agreement_with_labels == row->agreement,
+        run.name + ": the agreement with the labels, " + std::to_string(report.agreement_with_labels));
+    for (size_t c = 0; c < 3; ++c)
+      Expect(
+          report.chest_lab_a[c] == row->chest[c] && report.chest_lab_b[c] == row->chest[3 + c],
+          run.name + ": the chest's colour " + std::to_string(c));
+    double sum = 0.0, absolute = 0.0;
+    for (const double z : front.z) {
+      sum += z;
+      absolute += std::fabs(z);
+    }
+    Expect(
+        Near(sum, row->z_sum) && Near(absolute, row->z_abs),
+        run.name + ": the looks' values, summed " + std::to_string(sum) + " and without sign " +
+            std::to_string(absolute));
+    for (const auto& skater : kSolverCaseSkaters)
+      if (run.name == skater.run)
+        Expect(
+            static_cast<int64_t>(
+                OwnReadInstants(front, skater.team == 'A' ? SolverTeam::kA : SolverTeam::kB, skater.number).size()) ==
+                skater.instants,
+            run.name + ": the instants that read " + std::string(1, skater.team) + " " + std::to_string(skater.number));
+    fitted += report.fitted ? 1 : 0;
+    uneven += report.fitted && report.agreement_with_labels < 1.0 ? 1 : 0;
+  }
+  Expect(
+      fitted >= 15 && uneven >= 2, "The games fit a colour model, and two of them one that is not sure of every look");
+}
+
+} // namespace
+
+int main(int argc, char** argv) {
+  if (argc != 2) {
+    std::cerr << "usage: solver_front_test BASELINE.yaml\n";
+    return 2;
+  }
+  const SolverFrontSettings baseline =
+      Take(ResolveSolverFrontSettings(YAML::LoadFile(argv[1])), "the baseline's front block");
+  TheReads();
+  TheLabels();
+  TheFront();
+  TheMeasuredColour(baseline);
+  if (failures) {
+    std::cerr << failures << " expectations failed\n";
+    return 1;
+  }
+  std::cout << "solver_front_test: all expectations hold\n";
+  return 0;
+}

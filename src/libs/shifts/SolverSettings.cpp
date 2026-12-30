@@ -1,0 +1,237 @@
+#include "hstream/src/libs/shifts/SolverSettings.h"
+
+#include <algorithm>
+#include <charconv>
+#include <initializer_list>
+#include <optional>
+
+#include "absl/status/status.h"
+
+namespace hm::shifts {
+namespace {
+
+// A member of the baseline by its path, without adding what is not there. No node where a part of the path
+// is missing or stands under something that is no map.
+YAML::Node At(const YAML::Node& node, std::initializer_list<const char*> path) {
+  YAML::Node value = node;
+  for (const char* name : path) {
+    if (!value.IsMap())
+      return YAML::Node(YAML::NodeType::Undefined);
+    const YAML::Node child = static_cast<const YAML::Node&>(value)[name];
+    if (!child.IsDefined())
+      return YAML::Node(YAML::NodeType::Undefined);
+    value.reset(child);
+  }
+  return value;
+}
+
+// How many digits a number may have before its point and after it.
+constexpr size_t kMostDigits = 9;
+
+// The digits a text has from `at` on, as many as there are; `at` moves past them.
+size_t Digits(const std::string& text, size_t* at) {
+  const size_t first = *at;
+  while (*at < text.size() && text[*at] >= '0' && text[*at] <= '9')
+    ++*at;
+  return *at - first;
+}
+
+// The digits a number begins with: one to nine, and no 0 before another digit, which one version of YAML
+// reads as a number of base eight. 0 for anything else.
+size_t WholeDigits(const std::string& text, size_t* at) {
+  const size_t digits = Digits(text, at);
+  if (digits > kMostDigits || (digits > 1 && text[0] == '0'))
+    return 0;
+  return digits;
+}
+
+// A number written in digits, with a point and more digits where it has a fraction, and nothing else: no
+// sign, no exponent, no other base, none of the spellings two versions of YAML read apart. nullopt for
+// anything else.
+std::optional<double> Decimal(const std::string& text) {
+  size_t at = 0;
+  if (WholeDigits(text, &at) == 0)
+    return std::nullopt;
+  if (at < text.size()) {
+    if (text[at++] != '.')
+      return std::nullopt;
+    const size_t fraction = Digits(text, &at);
+    if (fraction == 0 || fraction > kMostDigits || at != text.size())
+      return std::nullopt;
+  }
+  double value = 0;
+  std::from_chars(text.data(), text.data() + text.size(), value);
+  return value;
+}
+
+// The keys of one block of `shifts.solver`, each read once. The first fault is kept; what is read after
+// it is not used.
+class Block {
+ public:
+  Block(const YAML::Node& baseline, const char* block)
+      : node_(At(baseline, {"shifts", "solver", block})), name_(std::string("shifts.solver.") + block) {}
+  absl::Status status() const {
+    return fault_;
+  }
+  // A number from `low` to `high`; with `above` the lowest itself is refused.
+  double Number(const std::string& key, int64_t low, int64_t high, bool above = false) {
+    // What is no number is below every range.
+    const double value = Decimal(Scalar(key)).value_or(-1.0);
+    if (value < static_cast<double>(low) || value > static_cast<double>(high) ||
+        (above && value == static_cast<double>(low)))
+      Fail(
+          key,
+          above ? "must be a number above " + std::to_string(low) + " and at most " + std::to_string(high)
+                : "must be a number from " + std::to_string(low) + " to " + std::to_string(high));
+    return value;
+  }
+  // A whole number from `low` to `high`.
+  int64_t Whole(const std::string& key, int64_t low, int64_t high) {
+    const std::string text = Scalar(key);
+    size_t at = 0;
+    int64_t value = -1;
+    if (WholeDigits(text, &at) > 0 && at == text.size())
+      value = std::stoll(text);
+    if (value < low || value > high)
+      Fail(key, "must be a whole number from " + std::to_string(low) + " to " + std::to_string(high));
+    return value;
+  }
+  // A number for each of the two readers.
+  SolverByReader ByReader(const std::string& key, int64_t low, int64_t high, bool above = false) {
+    SolverByReader values;
+    values.pinned = Number(key + "." + kSolverPinnedReader, low, high, above);
+    values.stock = Number(key + "." + kSolverStockReader, low, high, above);
+    return values;
+  }
+  // A list of one or more names, each once. With `readers`, each is one of the two readers.
+  std::vector<std::string> Names(const std::string& key, bool readers) {
+    const YAML::Node list = Member(key);
+    std::vector<std::string> names;
+    bool usable = list.IsSequence() && list.size() > 0;
+    for (size_t i = 0; usable && i < list.size(); ++i) {
+      // An entry that is no scalar has no text, and no text is no name.
+      const std::string name = list[i].Scalar();
+      usable = !name.empty() && std::find(names.begin(), names.end(), name) == names.end() &&
+          (!readers || name == kSolverStockReader || name == kSolverPinnedReader);
+      names.push_back(name);
+    }
+    if (!usable)
+      Fail(
+          key,
+          readers ? "must be a list of the readers in use, in order: one or both of stock and pinned, each once"
+                  : "must be a list of the bands a reader's text may come from, in order: one or more names, each "
+                    "once");
+    return names;
+  }
+
+ private:
+  void Fail(const std::string& key, const std::string& what) {
+    if (fault_.ok())
+      fault_ = absl::InvalidArgumentError(name_ + "." + key + " " + what);
+  }
+  // A key of the block, or of a map in it where the key holds a point.
+  YAML::Node Member(const std::string& key) {
+    YAML::Node member = node_;
+    size_t from = 0;
+    while (member.IsDefined() && from <= key.size()) {
+      const size_t point = std::min(key.find('.', from), key.size());
+      member.reset(At(member, {key.substr(from, point - from).c_str()}));
+      from = point + 1;
+    }
+    if (!member.IsDefined())
+      Fail(key, "is missing");
+    return member;
+  }
+  // A key's text. A list, a map and a key with nothing after it have none, and neither has a key that is
+  // missing: no reader takes an empty text.
+  std::string Scalar(const std::string& key) {
+    return Member(key).Scalar();
+  }
+
+  YAML::Node node_;
+  std::string name_;
+  absl::Status fault_;
+};
+
+} // namespace
+
+double SolverByReader::Of(std::string_view reader) const {
+  if (reader == kSolverPinnedReader)
+    return pinned;
+  if (reader == kSolverStockReader)
+    return stock;
+  return 0.0;
+}
+
+absl::StatusOr<std::string> ResolveSolverModelId(const YAML::Node& baseline) {
+  const YAML::Node model = At(baseline, {"shifts", "solver", "model"});
+  if (!model.IsDefined())
+    return absl::InvalidArgumentError("shifts.solver.model is missing");
+  if (model.Scalar().empty())
+    return absl::InvalidArgumentError("shifts.solver.model must be the id of a solver model");
+  return model.Scalar();
+}
+
+absl::StatusOr<SolverFrontSettings> ResolveSolverFrontSettings(const YAML::Node& baseline) {
+  Block block(baseline, "front");
+  SolverFrontSettings settings;
+  settings.readers = block.Names("readers", true);
+  settings.rules = block.Names("rules", false);
+  settings.min_confidence = block.ByReader("min_confidence", 0, 1);
+  settings.colour_ridge = block.Number("colour_ridge", 0, 1000, true);
+  settings.colour_min_labels = block.Whole("colour_min_labels", 1, 1000000);
+  settings.colour_temper = block.Number("colour_temper", 0, 1000);
+  settings.colour_look_cap = block.Number("colour_look_cap", 0, 1000);
+  if (!block.status().ok())
+    return block.status();
+  return settings;
+}
+
+absl::StatusOr<SolverPathsSettings> ResolveSolverPathsSettings(const YAML::Node& baseline) {
+  Block block(baseline, "paths");
+  SolverPathsSettings settings;
+  settings.iou_cut = block.Number("iou_cut", 0, 1, true);
+  settings.contact_merge_s = block.Number("contact_merge_s", 0, 3600);
+  settings.p_stay_into = block.Number("p_stay_into", 0, 1);
+  settings.p_stay_out = block.Number("p_stay_out", 0, 1);
+  settings.p_other = block.Number("p_other", 0, 1);
+  settings.park_window_s = block.Number("park_window_s", 0, 3600, true);
+  settings.park_range_bh = block.Number("park_range_bh", 0, 1000);
+  settings.park_play_share = block.Number("park_play_share", 0, 1);
+  settings.park_penalty = block.Number("park_penalty", 0, 1000);
+  settings.conf_hi = block.Number("conf_hi", 0, 1);
+  settings.w_segment_cap = block.Number("w_segment_cap", 0, 1000);
+  settings.conf_min_stock = block.Number("conf_min_stock", 0, 1);
+  settings.w2_stock_min = block.Number("w2_stock_min", 0, 1000);
+  settings.hit_rate = block.ByReader("hit_rate", 0, 1, true);
+  settings.invented_floor = block.Number("invented_floor", 0, 1, true);
+  settings.rate_prior_looks = block.Number("rate_prior_looks", 0, 1000000, true);
+  settings.w1_scale = block.Number("w1_scale", 0, 1000);
+  settings.w1_cap = block.Number("w1_cap", 0, 1000);
+  settings.w1_hi_bonus = block.Number("w1_hi_bonus", 0, 1000);
+  settings.sure_body = block.Number("sure_body", 0, 1);
+  settings.colour_segment_cap = block.Number("colour_segment_cap", 0, 1000);
+  settings.discover_confidence = block.Number("discover_confidence", 0, 1);
+  settings.discover_min_looks = block.Whole("discover_min_looks", 0, 1000000);
+  settings.discover_min_segments = block.Whole("discover_min_segments", 0, 1000000);
+  settings.discover_colour = block.Number("discover_colour", 0, 1000);
+  settings.discover_max_explained = block.Number("discover_max_explained", 0, 1);
+  settings.discover_digit_ratio = block.Number("discover_digit_ratio", 0, 1000);
+  settings.discover_other_team_share = block.Number("discover_other_team_share", 0, 1000);
+  settings.discover_rounds = block.Whole("discover_rounds", 0, 100);
+  settings.replace_max_stay_s = block.Number("replace_max_stay_s", 0, 86400);
+  settings.node_min = block.Number("node_min", 0, 1);
+  settings.same_stay_g50_s = block.Number("same_stay_g50_s", 0, 3600);
+  settings.same_stay_slope_s = block.Number("same_stay_slope_s", 0, 3600, true);
+  settings.bridge_min = block.Number("bridge_min", 0, 1);
+  settings.extend_min = block.Number("extend_min", 0, 1);
+  settings.snap_start_s = block.Number("snap_start_s", 0, 3600);
+  settings.exit_lag_s = block.Number("exit_lag_s", 0, 3600);
+  settings.exit_entry_after_s = block.Number("exit_entry_after_s", 0, 3600);
+  settings.min_shift_s = block.Number("min_shift_s", 0, 3600);
+  if (!block.status().ok())
+    return block.status();
+  return settings;
+}
+
+} // namespace hm::shifts

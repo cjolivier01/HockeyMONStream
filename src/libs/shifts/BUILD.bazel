@@ -102,3 +102,196 @@ py_test(
     data = ["testdata/play_stretches_cases.inc"],
     main = "testdata/play_stretches_cases.py",
 )
+
+# ---- The solver: from a run's evidence and a roster to each player's shifts. docs/shift-detection.md, "The
+# solver". Three decoders over one front end; what is here is the ground they share, the front end and the
+# first decoder. No Qt and no GPU: every target builds for both GPU backends and in the plain Jetson build.
+
+# The solver's model file as a string a source can include, as the play model is.
+genrule(
+    name = "solver_model_v1_header",
+    srcs = ["models/solver-v1.json"],
+    outs = ["SolverModelV1.h"],
+    cmd = "(echo 'constexpr const char* kSolverModelV1 = R\"json('; cat $(location models/solver-v1.json); echo ')json\";') > $@",
+)
+
+# The solver is a port of a program written with numpy and is held to that program's results: each product
+# and each sum is one IEEE operation, as there, never a fused multiply-add.
+SOLVER_COPTS = ["-ffp-contract=off"]
+
+# The conventions of rounding and of time, the roster as numbers, the evidence as the decoders walk it.
+cc_library(
+    name = "solver_ground",
+    srcs = ["SolverGround.cpp"],
+    hdrs = ["SolverGround.h"],
+    copts = SOLVER_COPTS,
+    include_prefix = "hstream/src/libs/shifts",
+    visibility = ["//visibility:public"],
+    deps = [
+        ":evidence",
+        "@com_google_absl//absl/status",
+        "@com_google_absl//absl/status:statusor",
+        "@com_google_absl//absl/strings",
+    ],
+)
+
+# The numbers that were fitted on labelled games, for all three decoders and their vote.
+cc_library(
+    name = "solver_model",
+    srcs = [
+        "SolverModel.cpp",
+        ":solver_model_v1_header",
+    ],
+    hdrs = ["SolverModel.h"],
+    include_prefix = "hstream/src/libs/shifts",
+    visibility = ["//visibility:public"],
+    deps = [
+        "@com_google_absl//absl/status",
+        "@com_google_absl//absl/status:statusor",
+        "@com_google_absl//absl/strings",
+        "@glib",
+        "@json_glib",
+    ],
+)
+
+# `shifts.solver` of the baseline, one resolver a block.
+cc_library(
+    name = "solver_settings",
+    srcs = ["SolverSettings.cpp"],
+    hdrs = ["SolverSettings.h"],
+    include_prefix = "hstream/src/libs/shifts",
+    visibility = ["//visibility:public"],
+    deps = [
+        "@com_google_absl//absl/status",
+        "@com_google_absl//absl/status:statusor",
+        "@yaml-cpp",
+    ],
+)
+
+# What a read is, and which team a look's sweater is.
+cc_library(
+    name = "solver_front",
+    srcs = ["SolverFront.cpp"],
+    hdrs = ["SolverFront.h"],
+    copts = SOLVER_COPTS,
+    include_prefix = "hstream/src/libs/shifts",
+    visibility = ["//visibility:public"],
+    deps = [
+        ":solver_ground",
+        ":solver_settings",
+        "@com_google_absl//absl/status",
+        "@com_google_absl//absl/status:statusor",
+        "@com_google_absl//absl/strings",
+    ],
+)
+
+# Decoder T: bodies and stays, the numbers the roster lacks and the listed numbers they replace.
+cc_library(
+    name = "solver_paths",
+    srcs = ["SolverPaths.cpp"],
+    hdrs = ["SolverPaths.h"],
+    copts = SOLVER_COPTS,
+    include_prefix = "hstream/src/libs/shifts",
+    visibility = ["//visibility:public"],
+    deps = [
+        ":solver_front",
+        ":solver_ground",
+        ":solver_model",
+        ":solver_settings",
+        "@com_google_absl//absl/status",
+        "@com_google_absl//absl/status:statusor",
+    ],
+)
+
+cc_test(
+    name = "solver_ground_test",
+    size = "small",
+    srcs = ["SolverGroundTest.cpp"],
+    deps = [
+        ":evidence",
+        ":solver_ground",
+    ],
+)
+
+cc_test(
+    name = "solver_model_test",
+    size = "small",
+    srcs = ["SolverModelTest.cpp"],
+    args = ["$(location models/solver-v1.json)"],
+    data = ["models/solver-v1.json"],
+    # A call GLib refuses ends the test: the library reads a model with JSON-GLib and may not misuse it.
+    env = {"G_DEBUG": "fatal-criticals"},
+    deps = [":solver_model"],
+)
+
+cc_test(
+    name = "solver_settings_test",
+    size = "small",
+    srcs = ["SolverSettingsTest.cpp"],
+    args = ["$(location //configs:baseline.yaml)"],
+    data = ["//configs:baseline.yaml"],
+    deps = [
+        ":solver_settings",
+        "@yaml-cpp",
+    ],
+)
+
+# Made-up games and what the solver that was measured made of them: testdata/solver_cases.py makes the games
+# and writes the table from that program's answers, and the header makes the same games in C++.
+cc_library(
+    name = "solver_cases",
+    testonly = True,
+    hdrs = ["testdata/SolverCases.h"],
+    textual_hdrs = ["testdata/solver_cases.inc"],
+    deps = [
+        ":evidence",
+        ":solver_ground",
+    ],
+)
+
+cc_test(
+    name = "solver_front_test",
+    size = "small",
+    srcs = ["SolverFrontTest.cpp"],
+    args = ["$(location //configs:baseline.yaml)"],
+    copts = SOLVER_COPTS,
+    data = ["//configs:baseline.yaml"],
+    deps = [
+        ":solver_cases",
+        ":solver_front",
+        ":solver_ground",
+        ":solver_settings",
+        "@yaml-cpp",
+    ],
+)
+
+# The table is of the games its script makes.
+py_test(
+    name = "solver_cases_test",
+    size = "small",
+    srcs = ["testdata/solver_cases.py"],
+    args = [
+        "check",
+        "$(location testdata/solver_cases.inc)",
+    ],
+    data = ["testdata/solver_cases.inc"],
+    main = "testdata/solver_cases.py",
+)
+
+cc_test(
+    name = "solver_paths_test",
+    size = "small",
+    srcs = ["SolverPathsTest.cpp"],
+    args = ["$(location //configs:baseline.yaml)"],
+    copts = SOLVER_COPTS,
+    data = ["//configs:baseline.yaml"],
+    deps = [
+        ":solver_cases",
+        ":solver_front",
+        ":solver_ground",
+        ":solver_model",
+        ":solver_paths",
+        ":solver_settings",
+        "@yaml-cpp",
+    ],
+)
