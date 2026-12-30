@@ -1294,17 +1294,15 @@ void TheSides(const fs::path& configs, const fs::path& root) {
   Expect(
       Said(asked({"pipeline.tests.file-loop=1"}, Program())) == side(own, Sources("a recording that plays in a loop")),
       "a launch that loops: " + Said(asked({"pipeline.tests.file-loop=1"}, Program())));
-  // A source the line gives the cameras' type: the application enabled its sources by type before the
-  // line's options, so that source stays off and the launch has its two cameras.
+  // A source the line gives the cameras' type: the line's sources are named by --enable-sources alone, and
+  // the option is refused by its name before a side is asked (the block of a line's sinks and sources, below).
   Expect(
-      !asked({"pipeline.source2.type=3"}, Program()),
-      "a source the line gives the cameras' type is no third playlist: " +
-          Said(asked({"pipeline.source2.type=3"}, Program())));
-  Expect(
-      Said(asked({"pipeline.source2.type=3", "pipeline.source2.enable=1"}, Program())) ==
-          side(own, Sources("a launch of 3 sources")),
-      "and one the line also switches on is: " +
-          Said(asked({"pipeline.source2.type=3", "pipeline.source2.enable=1"}, Program())));
+      Said(asked({"pipeline.source2.type=3"}, Program()))
+              .rfind(
+                  "a sink or a source that a setting of the launch's own names: the launch's options name "
+                  "pipeline.source2.type, ",
+                  0) == 0,
+      "a source the line gives the cameras' type: " + Said(asked({"pipeline.source2.type=3"}, Program())));
   Expect(
       Said(asked({"pipeline.tracker.input-tensor-meta=1"}, Program())) ==
           side(own, Tracker("a tracker that is handed its input as a tensor (input-tensor-meta)")),
@@ -1462,8 +1460,10 @@ void TheSides(const fs::path& configs, const fs::path& root) {
         "a width that is odd, on a line that plays: the side's own words");
   }
 
-  // IN THE APPLICATION'S ORDER: the sources and sinks are enabled by type on the layers below the launch's
-  // own, and the launch's own leaves then stand.
+  // A LINE'S SINKS AND SOURCES ARE NAMED BY ITS TWO OPTIONS ALONE. The application applies the launch's
+  // overlay, then switches the `sink*` and `source*` sections by the line's two options, then applies the
+  // line's other options: a setting of the launch's own that would leave those sections other than the
+  // document switched by type is refused by its name, for every line.
   {
     const int recorded = static_cast<int>(NV_DS_SOURCE_URI_MULTIPLE);
     const auto plain = amd::ResolveProgramLaunch(Launch("game"));
@@ -1487,67 +1487,185 @@ void TheSides(const fs::path& configs, const fs::path& root) {
         cameras.size() == 2 && !discards.empty() && !archives.empty(),
         "the structural file has the two cameras' sources, the sink that discards and others: " +
             std::to_string(cameras.size()) + " " + discards + " " + std::to_string(archives.size()));
-    const auto shaped = [&](const std::vector<std::string>& options) -> std::optional<YAML::Node> {
-      const auto launch = amd::ResolveProgramLaunch(Launch("game", options));
-      if (!launch.ok())
-        return std::nullopt;
-      const auto made = asking::OfALaunch(*launch, "PipelinesOf", [&] { return amd::PipelinesOf(*launch, Program()); });
-      if (!made.ok() || made->empty())
-        return std::nullopt;
-      return made->front().pipeline;
+    const std::string after =
+        "the application applies an option after it has switched those sections by the two, so "
+        "the section would be as the option says";
+    const std::string other_sections =
+        "the application switches the sections by their types once the overlay is "
+        "applied, so the line's two options would switch other sections";
+    const std::string own_file =
+        "the application loads a section's own file once the sections are switched, and it "
+        "brings sections of its own";
+    const std::string untyped =
+        "the section has no type, so the line's two options do not switch it and the "
+        "overlay's switch stands";
+    const std::string another_kind = "the setting brings sources of another kind than the recorded cameras";
+    const std::string a_list = "the setting brings sources from a list of its own";
+    const auto switched = [](const std::string& key, bool by_option, const std::string& why) {
+      return "a sink or a source that a setting of the launch's own names: the launch's " +
+          std::string(by_option ? "options name " : "overlay names ") + key +
+          ", and a line's sinks and sources are named by --enable-sinks and --enable-sources alone (" + why + ")";
     };
-    const auto is = [&](const std::vector<std::string>& options, const std::string& section, const std::string& on) {
-      const auto graph = shaped(options);
-      return graph && Switch(*graph, section) == on;
+    // The question of a launch with these options and this overlay's text, on the benchmark's line or not.
+    const fs::path overlay = root / "sinks-overlay.yaml";
+    const auto named =
+        [&](const std::vector<std::string>& options, const std::string& laid = {}, bool benchmark = false) {
+          auto read = Launch("game", options);
+          if (!laid.empty()) {
+            std::ofstream(overlay) << laid;
+            read.settings_overlay = overlay.string();
+          }
+          const auto launch = amd::ResolveProgramLaunch(read);
+          std::string said = launch.ok() ? Said(
+                                               asking::OfALaunch(
+                                                   *launch,
+                                                   "LineNamesItsSinksOrSources",
+                                                   [&] { return amd::LineNamesItsSinksOrSources(*launch, benchmark); }))
+                                         : "unresolved: " + launch.status().ToString();
+          fs::remove(overlay);
+          return said;
+        };
+    const auto row = [&](const std::string& said, const std::string& expected, const std::string& what) {
+      Expect(said == expected, what + ": " + said);
     };
-    const auto counted = [&](const std::vector<std::string>& options) {
-      const auto graph = shaped(options);
-      return graph ? Said(asking::SourcesRefusedIn(*graph)) : std::string("not shaped");
-    };
+    row(named({}), "nothing", "a line that names nothing");
+    row(named(test_line), "nothing", "the AMD launcher's test line");
     if (cameras.size() == 2 && !discards.empty() && !archives.empty()) {
       const std::string first = cameras[0], second = cameras[1], archive = archives[0];
+      const auto at = [](const std::string& section, const char* key) { return "pipeline." + section + "." + key; };
+      // By an option: a section's switch or its type stands as the option writes it.
+      row(named({at(archive, "enable") + "=1"}),
+          switched(at(archive, "enable"), true, after),
+          "an archive switched on");
+      row(named({at(discards, "enable") + "=0"}), switched(at(discards, "enable"), true, after), "the line's sink off");
+      row(named({at(discards, "type") + "=3"}), switched(at(discards, "type"), true, after), "the line's sink retyped");
+      row(named({at(second, "enable") + "=0"}), switched(at(second, "enable"), true, after), "a camera switched off");
+      row(named({at(second, "type") + "=1"}), switched(at(second, "type"), true, after), "a camera retyped");
+      row(named({"pipeline.source9.enable=1"}),
+          switched("pipeline.source9.enable", true, after),
+          "a source the line makes");
+      row(named({"pipeline.sink9.type=3", "pipeline.sink9.enable=1"}),
+          switched("pipeline.sink9.enable", true, after),
+          "a sink the line makes: the first such key in the ranks' order");
+      if (!other_sources.empty())
+        row(named({at(other_sources[0], "enable") + "=1"}),
+            switched(at(other_sources[0], "enable"), true, after),
+            "a source of another type switched on");
+      // An option beside the test line's own: said whatever else the line names.
+      {
+        auto more = test_line;
+        more.push_back(at(archive, "enable") + "=1");
+        row(named(more), switched(at(archive, "enable"), true, after), "the test line and an archive switched on");
+      }
+      // What an option may name of such a section: everything but its switch and its type.
+      row(named({at(discards, "sync") + "=0", at(first, "smart-record") + "=0"}), "nothing", "other keys of them");
+      row(named({at(archive, "config-file") + "=other.yaml"}), "nothing", "an option's file, which is not loaded");
+      // A section that only begins like one, and a key above a section.
+      row(named({"pipeline.streammux.enable=1", "pipeline.hmaudio.enable=0"}), "nothing", "another section's switch");
+      row(named({"pipeline.sinks=1"}), "nothing", "a key of the pipeline that is no section's");
+      // The two settings that bring sources of another kind, by either spelling the parser takes.
+      row(named({"pipeline.application.use-nvmultiurisrcbin=1"}),
+          switched("pipeline.application.use-nvmultiurisrcbin", true, another_kind),
+          "the sources of nvmultiurisrcbin");
+      row(named({"pipeline.application.use_nvmultiurisrcbin=0"}),
+          switched("pipeline.application.use_nvmultiurisrcbin", true, another_kind),
+          "by its other spelling, whatever its value");
+      row(named({"pipeline.source.csv-file-path=/tmp/cameras.csv"}),
+          switched("pipeline.source.csv-file-path", true, a_list),
+          "a list of sources");
+      row(named({at(first, "csv-file-path") + "=/tmp/cameras.csv"}),
+          switched(at(first, "csv-file-path"), true, a_list),
+          "which any source's section brings");
+      row(named({at(discards, "csv-file-path") + "=x"}), "nothing", "and no sink's");
+      // BY THE OVERLAY, which the application applies before it switches the sections.
+      const auto laid = [](const std::string& section, const std::string& settings) {
+        return "pipeline:\n  " + section + ": {" + settings + "}\n";
+      };
+      row(named({}, laid(archive, "type: " + std::to_string(static_cast<int>(NV_DS_SINK_FAKE)))),
+          switched(at(archive, "type"), false, other_sections),
+          "the overlay gives an archive the line's sink's type");
+      row(named({}, laid(second, "type: 1")),
+          switched(at(second, "type"), false, other_sections),
+          "the overlay retypes a camera");
+      row(named({}, laid(archive, "enable: 1")), "nothing", "the overlay's switch of a section that has a type");
+      row(named({}, laid(second, "enable: 0")), "nothing", "and of a camera: the switching writes both over");
+      row(named({}, laid("sink9", "enable: 1")),
+          switched("pipeline.sink9.enable", false, untyped),
+          "the overlay's switch of a section it makes without a type");
+      row(named({}, laid("source9", "enable: 1, uri: 'file:///x'")),
+          switched("pipeline.source9.enable", false, untyped),
+          "and of a source it makes");
+      row(named({}, laid("sink9", "enable: 1, type: 3")),
+          switched("pipeline.sink9.type", false, other_sections),
+          "one it makes with a type is refused for the type");
+      row(named({}, laid(first, "config-file: other.yaml")),
+          switched(at(first, "config-file"), false, own_file),
+          "the overlay's file of a camera's section");
+      row(named({}, laid(discards, "config_file: other.yaml")),
+          switched(at(discards, "config_file"), false, own_file),
+          "and of a sink's, by its other spelling");
+      row(named({}, laid(discards, "sync: 0")), "nothing", "another key of a sink by the overlay");
+      row(named({}, "pipeline:\n  application: {use-nvmultiurisrcbin: 1}\n"),
+          switched("pipeline.application.use-nvmultiurisrcbin", false, another_kind),
+          "nvmultiurisrcbin by the overlay");
+      // An option and the overlay name one key: the option's is what stands.
+      row(named({at(archive, "enable") + "=1"}, laid(archive, "enable: 0")),
+          switched(at(archive, "enable"), true, after),
+          "a switch by both is the option's");
+      // The stitching benchmark's line: its sinks are the application's own to switch, its sources are not.
+      row(named({at(archive, "enable") + "=1"}, {}, true), "nothing", "the benchmark's line and a sink's switch");
+      row(named({}, laid(archive, "type: 1"), true), "nothing", "and a sink's type by the overlay");
+      row(named({at(second, "enable") + "=0"}, {}, true),
+          switched(at(second, "enable"), true, after),
+          "the benchmark's line and a camera switched off");
+      // A layer below the launch's own is in the document before the sections are switched: not asked.
+      {
+        const fs::path settings = root / "games" / "game" / "_hockeymon" / "config.yaml";
+        std::string before;
+        {
+          std::ifstream input(settings, std::ios::binary);
+          before.assign((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+        }
+        YAML::Node game = YAML::Load(before);
+        game["pipeline"][archive]["enable"] = 1;
+        std::ofstream(settings) << game;
+        row(named({}), "nothing", "a sink's switch by the game's own settings");
+        std::ofstream(settings, std::ios::binary) << before;
+      }
+
+      // What is shaped is then the document switched by type, as the application has it.
+      const auto shaped = [&](const std::string& laid_over) -> std::optional<YAML::Node> {
+        auto read = Launch("game");
+        if (!laid_over.empty()) {
+          std::ofstream(overlay) << laid_over;
+          read.settings_overlay = overlay.string();
+        }
+        const auto launch = amd::ResolveProgramLaunch(read);
+        fs::remove(overlay);
+        if (!launch.ok())
+          return std::nullopt;
+        const auto made =
+            asking::OfALaunch(*launch, "PipelinesOf", [&] { return amd::PipelinesOf(*launch, Program()); });
+        if (!made.ok() || made->empty())
+          return std::nullopt;
+        return made->front().pipeline;
+      };
+      const auto is = [&](const std::string& laid_over, const std::string& section, const std::string& on) {
+        const auto graph = shaped(laid_over);
+        return graph && Switch(*graph, section) == on;
+      };
       Expect(is({}, first, "1") && is({}, second, "1"), "by type alone both cameras are on");
       Expect(is({}, discards, "1") && is({}, archive, "0"), "and of the sinks the line's alone");
-      // A camera the line switches off stays off: the application enabled it by its type first.
-      const std::string off = "pipeline." + second + ".enable=0";
-      Expect(is({off}, second, "0") && is({off}, first, "1"), "a camera the line switches off is off");
-      Expect(counted({off}) == Sources("a launch of 1 sources"), "one source is left: " + counted({off}));
       Expect(
-          Said(asked({off}, Program())) == side(own, Sources("a launch of 1 sources")),
-          "said before the claim on a line that plays: " + Said(asked({off}, Program())));
-      {
-        // The document alone, where the launch's own leaves are not known, is shaped by type over them.
-        const auto launch = amd::ResolveProgramLaunch(Launch("game", {off}));
-        const auto made = launch.ok() ? asking::PipelinesOf(launch->configuration.values, Program())
-                                      : absl::StatusOr<std::vector<amd::LaunchPipeline>>(launch.status());
-        Expect(
-            made.ok() && !made->empty() && Switch(made->front().pipeline, second) == "1",
-            "the document alone is switched by type whatever it holds");
-      }
-      // A source of another type that the line switches on, and one the line makes: a third source.
-      if (!other_sources.empty()) {
-        const std::string on = "pipeline." + other_sources[0] + ".enable=1";
-        Expect(is({on}, other_sources[0], "1"), "a source of another type that the line switches on is on");
-        Expect(counted({on}) == Sources("a launch of 3 sources"), "three sources: " + counted({on}));
-      }
-      Expect(
-          is({"pipeline.source9.enable=1"}, "source9", "1") &&
-              counted({"pipeline.source9.enable=1"}) == Sources("a launch of 3 sources"),
-          "a source the line makes is a third: " + counted({"pipeline.source9.enable=1"}));
-      // A type the line names does not switch: the section is switched by the type the layers below give it.
-      Expect(
-          is({"pipeline." + second + ".type=1"}, second, "1"),
-          "a camera whose type the line changes was enabled by its own type before");
-      if (!other_sources.empty())
-        Expect(
-            is({"pipeline." + other_sources[0] + ".type=" + std::to_string(recorded)}, other_sources[0], "0"),
-            "a source the line gives the cameras' type was switched off by its own type before");
-      // The sinks likewise: one the line switches on stands beside the line's own.
-      const std::string written = "pipeline." + archive + ".enable=1";
-      Expect(is({written}, archive, "1") && is({written}, discards, "1"), "a sink the line switches on is on");
-      Expect(
-          is({"pipeline." + discards + ".enable=0"}, discards, "0"),
-          "and the line's own sink that the line switches off is off");
+          is(laid(archive, "enable: 1"), archive, "0") && is(laid(second, "enable: 0"), second, "1"),
+          "the overlay's switch of a section that has a type is written over by the type");
+      // Through the whole question of a line that plays, said before any side is asked.
+      row(Said(asked({at(second, "enable") + "=0"}, Program())),
+          switched(at(second, "enable"), true, after),
+          "a camera switched off on a line that plays");
+      row(Said(asked({at(archive, "enable") + "=1"}, Panorama())),
+          switched(at(archive, "enable"), true, after),
+          "an archive switched on beside the panorama");
     }
   }
 }
@@ -2716,6 +2834,72 @@ void ThePlansAndThePrompts(const fs::path& settings, const YAML::Node& saved) {
     unsetenv(prompt);
     row(prompted(solves), "nothing", std::string(prompt) + " not set");
   }
+
+  // THE REVIEW OF A SAVED ICE MASK before Program (SavedMaskReviewIsALaterParts): the AMD launcher opens it
+  // where the variable is exactly 1 and the saved mask is not marked reviewed. Refused by name for Program's
+  // line that plays; the panorama's line is not asked, and a launch that calibrates is the prompts' rule's.
+  {
+    const std::string unreviewed =
+        "the review of a saved ice mask before Program is a later part's: "
+        "HSTREAM_RINK_MASK_PAINT_FLOW asks for it, and the saved rink mask of game is "
+        "not marked reviewed (rink.mask_frame.manually_reviewed)";
+    // The question of the game with `mark` put into its mask's record as it is written (nothing where empty).
+    const auto reviewed =
+        [&](const std::string& mark, const amd::CalibratingLine& line, const amd::SeenCalibration& seen) {
+          YAML::Node game = YAML::Clone(saved);
+          if (!mark.empty())
+            game["rink"]["mask_frame"]["manually_reviewed"] = YAML::Load(mark);
+          write(game);
+          const auto launch = amd::ResolveProgramLaunch(Launch("game", {no_board}));
+          return launch.ok() ? Said(
+                                   asking::OfALaunch(
+                                       *launch,
+                                       "SavedMaskReviewIsALaterParts",
+                                       [&] { return amd::SavedMaskReviewIsALaterParts(*launch, line, seen); }))
+                             : "unresolved: " + launch.status().ToString();
+        };
+    // The four: the variable at 1 or not, the mask marked or not.
+    setenv("HSTREAM_RINK_MASK_PAINT_FLOW", "1", 1);
+    row(reviewed("", Program(), plays), unreviewed, "the review asked, the mask not marked");
+    row(reviewed("true", Program(), plays), "nothing", "the review asked, the mask marked reviewed");
+    unsetenv("HSTREAM_RINK_MASK_PAINT_FLOW");
+    row(reviewed("", Program(), plays), "nothing", "no review asked, the mask not marked");
+    row(reviewed("true", Program(), plays), "nothing", "no review asked, the mask marked reviewed");
+    // The variable as the stitching library reads it: exactly 1.
+    for (const char* other : {"0", "", "true", "yes", "2", "01", " 1"}) {
+      setenv("HSTREAM_RINK_MASK_PAINT_FLOW", other, 1);
+      row(reviewed("", Program(), plays), "nothing", std::string("the variable as `") + other + "` asks for none");
+    }
+    setenv("HSTREAM_RINK_MASK_PAINT_FLOW", "1", 1);
+    // The mark as the launcher's call reads it: a boolean, and not there where it is none.
+    for (const char* mark : {"false", "0", "1", "reviewed", "[true]", "{a: true}", "~"})
+      row(reviewed(mark, Program(), plays), unreviewed, std::string("a mark of ") + mark + " is no mark");
+    for (const char* mark : {"yes", "on", "True"})
+      row(reviewed(mark, Program(), plays), "nothing", std::string("a mark of ") + mark + " is one");
+    {
+      // A game whose mask has no record, and one whose record is no map.
+      YAML::Node bare = YAML::Clone(saved);
+      bare["rink"].remove("mask_frame");
+      write(bare);
+      const auto launch = amd::ResolveProgramLaunch(Launch("game", {no_board}));
+      row(launch.ok() ? Said(amd::SavedMaskReviewIsALaterParts(*launch, Program(), plays)) : "unresolved",
+          unreviewed,
+          "a mask without a record is not marked");
+      bare["rink"]["mask_frame"] = "text";
+      write(bare);
+      const auto texted = amd::ResolveProgramLaunch(Launch("game", {no_board}));
+      row(texted.ok() ? Said(amd::SavedMaskReviewIsALaterParts(*texted, Program(), plays)) : "unresolved",
+          unreviewed,
+          "a record that is no map holds no mark");
+    }
+    // The panorama's line is not asked: the launcher's review stands in Program's path alone.
+    row(reviewed("", Panorama(), plays), "nothing", "the panorama's line");
+    row(reviewed("", Panorama(true), plays), "nothing", "and with its mask");
+    // A launch the start-up sees calibrate is the prompts' rule's, which refuses it by its own name.
+    for (const auto* seen : {&solves, &masks})
+      row(reviewed("", Program(), *seen), "nothing", "a launch that calibrates is another rule's");
+    unsetenv("HSTREAM_RINK_MASK_PAINT_FLOW");
+  }
   write(saved);
 }
 
@@ -2779,6 +2963,24 @@ void ThePanoramasRecording(const fs::path& settings, const YAML::Node& saved) {
     const std::string said = remade({std::string("pipeline.tests.pipeline-recreate-sec=") + some});
     Expect(said == timer(some), std::string("a timer of ") + some + ": " + said);
   }
+  // The stitching benchmark's line is asked of its pipeline as the application's own function leaves it
+  // once everything of the launch is applied, and that function sets the timer to nought (TheShaping has
+  // what it makes of a pipeline that asks for the remake): whatever names the key, the benchmark's launch
+  // asks for no remake.
+  const auto benchmarked = [&](const std::vector<std::string>& options) {
+    const auto launch = amd::ResolveProgramLaunch(Launch("game", options));
+    return launch.ok() ? Said(
+                             asking::OfALaunch(
+                                 *launch,
+                                 "PipelineMadeAgainOnATimer",
+                                 [&] { return amd::PipelineMadeAgainOnATimer(*launch, /*benchmark=*/true); }))
+                       : "unresolved: " + launch.status().ToString();
+  };
+  for (const char* some : {"5", "soon"}) {
+    const std::string option = std::string("pipeline.tests.pipeline-recreate-sec=") + some;
+    Expect(benchmarked({option}) == "nothing", "the benchmark's line and a timer of " + std::string(some));
+    Expect(remade({option}) == timer(some), "which any other line is refused for");
+  }
   {
     // A layer of settings can name it too: the game's own.
     YAML::Node layered = YAML::Clone(saved);
@@ -2786,6 +2988,7 @@ void ThePanoramasRecording(const fs::path& settings, const YAML::Node& saved) {
     std::ofstream(settings) << layered << '\n';
     Expect(remade({}) == timer("7"), "a timer the game's own settings name: " + remade({}));
     Expect(remade({"pipeline.tests.pipeline-recreate-sec=0"}) == "nothing", "which the line's option takes back");
+    Expect(benchmarked({}) == "nothing", "and which the benchmark's line is not asked for");
     std::ofstream(settings) << saved << '\n';
   }
 }

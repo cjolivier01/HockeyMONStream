@@ -92,28 +92,41 @@ bool TheLaunchNames(const hm::config::ProgramConfiguration& launch, const std::s
   return rank != launch.ranks.end() && rank->second >= kLaunchRank;
 }
 
-// The setting at `path` in the layers below the launch's own, the nearest that names it; nothing where
-// none does. The layers are the resolver's snapshots in their order, the launch's own the last.
-std::optional<YAML::Node> BelowTheLaunch(const hm::config::ProgramConfiguration& launch, const std::string& path) {
-  for (size_t layer = launch.layers.size(); layer-- > 1;) {
-    if (const auto named = get_node(launch.layers[layer - 1], path); named && named->IsDefined())
-      return named;
+// The pipeline of the stitching benchmark's line as the application leaves it once everything of the launch
+// is applied: a copy of `pipeline` shaped by the application's own function for that line
+// (hm::pipeline_internal::configure_stitching_benchmark_pipeline, which the application calls after the
+// line's options). What that function sets, no setting of the launch has a say in.
+YAML::Node AsTheBenchmarkShapes(const YAML::Node& pipeline) {
+  YAML::Node shaped = YAML::Clone(pipeline);
+  hm::pipeline_internal::configure_stitching_benchmark_pipeline(shaped);
+  return shaped;
+}
+
+// Whether that shaping leaves the pipeline's sinks its own, whatever the launch's settings say of one: every
+// `sink*` section off but `sink0`, which is on and discards.
+bool BenchmarkSwitchesItsSinks(const YAML::Node& pipeline) {
+  if (!pipeline.IsDefined() || !pipeline.IsMap())
+    return false;
+  const YAML::Node shaped = AsTheBenchmarkShapes(pipeline);
+  bool discards = false;
+  for (const auto& entry : shaped) {
+    const std::string& name = entry.first.Scalar();
+    const YAML::Node section = entry.second;
+    if (!Begins(name, "sink") || !section.IsMap())
+      continue;
+    const bool on = On(section["enable"]);
+    if (name == "sink0")
+      discards = on && hm::get_node_value(section, "type", 0) == static_cast<int>(NV_DS_SINK_FAKE);
+    else if (on)
+      return false;
   }
-  return std::nullopt;
+  return discards;
 }
 
 // Switches the `prefix` sections of a pipeline on where their `type` is one of `types` and off where it is
 // another, as Configurator::enable_sections does for a line's sources and sinks: a section without a type
 // is left as it is, and so is every section where the line names no type.
-//
-// With `launch`, in the application's order: it enables by type before it applies the launch's own options,
-// so the type that counts is the one the layers below the launch give the section, and a switch the launch
-// names itself stands as the document has it.
-void EnableByType(
-    YAML::Node pipeline,
-    const std::string& prefix,
-    const std::set<int>& types,
-    const hm::config::ProgramConfiguration* launch = nullptr) {
+void EnableByType(YAML::Node pipeline, const std::string& prefix, const std::set<int>& types) {
   if (types.empty())
     return;
   for (auto entry : pipeline) {
@@ -121,18 +134,8 @@ void EnableByType(
       continue;
     YAML::Node section = entry.second;
     constexpr int kNone = std::numeric_limits<int>::max();
-    int type = hm::get_node_value(section, "type", kNone);
-    const std::string at = "pipeline." + entry.first.Scalar();
-    if (launch && TheLaunchNames(*launch, at + ".type")) {
-      // Read as the section's own is read.
-      YAML::Node lower(YAML::NodeType::Map);
-      if (const auto below = BelowTheLaunch(*launch, at + ".type"))
-        lower["type"] = YAML::Clone(*below);
-      type = hm::get_node_value(lower, "type", kNone);
-    }
+    const int type = hm::get_node_value(section, "type", kNone);
     if (type == kNone)
-      continue;
-    if (launch && TheLaunchNames(*launch, at + ".enable"))
       continue;
     section["enable"] = types.count(type) ? "1" : "0";
   }
@@ -196,15 +199,76 @@ std::optional<std::string> CalibrationNamesOutsideItsTable(const ProgramLaunch& 
   return std::nullopt;
 }
 
-namespace {
+std::optional<std::string> LineNamesItsSinksOrSources(const ProgramLaunch& launch, bool benchmark) {
+  const auto refusal = [](const std::string& path, bool by_option, const char* why) {
+    return "a sink or a source that a setting of the launch's own names: the launch's " +
+        std::string(by_option ? "options name " : "overlay names ") + path +
+        ", and a line's sinks and sources are named by --enable-sinks and --enable-sources alone (" + why + ")";
+  };
+  static constexpr std::string_view kPipeline = "pipeline.";
+  try {
+    // The stitching benchmark's sinks are the application's own to switch, after everything of the launch:
+    // asked of the launch's document as the application's function leaves it.
+    const bool own_sinks = benchmark && BenchmarkSwitchesItsSinks(launch.configuration.values["pipeline"]);
+    for (const auto& [path, rank] : launch.configuration.ranks) {
+      if (rank < kLaunchRank || !Begins(path, kPipeline))
+        continue;
+      const size_t dot = path.find('.', kPipeline.size());
+      if (dot == std::string::npos)
+        continue;
+      const std::string section = path.substr(kPipeline.size(), dot - kPipeline.size());
+      // The section's own key that the leaf is, or is below.
+      const std::string key = path.substr(dot + 1, path.find('.', dot + 1) - dot - 1);
+      // A leaf is the options' where an option's key is it or stands above it; else it is the overlay's.
+      const bool by_option =
+          std::any_of(launch.option_keys.begin(), launch.option_keys.end(), [&](const std::string& option) {
+            return IsOrBelow(path, option);
+          });
+      if (section == "application" && Names(key, "use_nvmultiurisrcbin"))
+        return refusal(path, by_option, "the setting brings sources of another kind than the recorded cameras");
+      const bool source = Begins(section, "source");
+      if (!source && (own_sinks || !Begins(section, "sink")))
+        continue;
+      if (source && key == "csv-file-path")
+        return refusal(path, by_option, "the setting brings sources from a list of its own");
+      if (by_option) {
+        if (key == "enable" || key == "type")
+          return refusal(
+              path,
+              true,
+              "the application applies an option after it has switched those sections by the two, so the "
+              "section would be as the option says");
+        continue;
+      }
+      if (key == "type")
+        return refusal(
+            path,
+            false,
+            "the application switches the sections by their types once the overlay is applied, so the line's "
+            "two options would switch other sections");
+      if (Names(key, "config_file"))
+        return refusal(
+            path,
+            false,
+            "the application loads a section's own file once the sections are switched, and it brings sections "
+            "of its own");
+      if (key == "enable") {
+        const auto type = get_node(launch.configuration.values, std::string(kPipeline) + section + ".type");
+        if (!type || !type->IsDefined() || type->IsNull())
+          return refusal(
+              path,
+              false,
+              "the section has no type, so the line's two options do not switch it and the overlay's switch "
+              "stands");
+      }
+    }
+  } catch (const std::exception& error) {
+    return "a launch whose settings do not resolve: " + std::string(error.what());
+  }
+  return std::nullopt;
+}
 
-// The pipelines of `document`, shaped as the header says. `launch` is the resolved configuration the
-// document is of, where there is one: its ranks say which leaves are the launch's own and its layers what
-// stands below them.
-absl::StatusOr<std::vector<LaunchPipeline>> Shaped(
-    const YAML::Node& document,
-    const CalibratingLine& line,
-    const hm::config::ProgramConfiguration* launch) {
+absl::StatusOr<std::vector<LaunchPipeline>> PipelinesOf(const YAML::Node& document, const CalibratingLine& line) {
   try {
     const YAML::Node resolved = document["pipeline"];
     if (!resolved.IsDefined() || !resolved.IsMap())
@@ -218,8 +282,8 @@ absl::StatusOr<std::vector<LaunchPipeline>> Shaped(
     }
     std::vector<LaunchPipeline> pipelines;
     YAML::Node own = YAML::Clone(resolved);
-    EnableByType(own, "source", {static_cast<int>(NV_DS_SOURCE_URI_MULTIPLE)}, launch);
-    EnableByType(own, "sink", sinks, launch);
+    EnableByType(own, "source", {static_cast<int>(NV_DS_SOURCE_URI_MULTIPLE)});
+    EnableByType(own, "sink", sinks);
     if (own["hmstitcher"].IsMap())
       own["hmstitcher"]["enable"] = 1;
     if (line.calibration_only) {
@@ -258,14 +322,8 @@ absl::StatusOr<std::vector<LaunchPipeline>> Shaped(
   }
 }
 
-} // namespace
-
-absl::StatusOr<std::vector<LaunchPipeline>> PipelinesOf(const YAML::Node& document, const CalibratingLine& line) {
-  return Shaped(document, line, nullptr);
-}
-
 absl::StatusOr<std::vector<LaunchPipeline>> PipelinesOf(const ProgramLaunch& launch, const CalibratingLine& line) {
-  return Shaped(launch.Restored().values, line, &launch.Restored());
+  return PipelinesOf(launch.Restored().values, line);
 }
 
 absl::Status SourceCountRefused(unsigned count) {
@@ -656,7 +714,7 @@ absl::StatusOr<SeenCalibration> SeeCalibration(
         solve("the line's reference is another time than the calibration's (--stitch-frame-time)");
       } else if (*status == "pending" && !owner->empty() && !cleaned) {
         // Whatever its stage: the configurator removes the files of a pending generation that has an owner
-        // and no mark, and solves it from its input.
+        // and no mark, and makes its alignment again.
         solve(
             "the calibration is pending under its owner and its files are not yet removed (stage " +
             (from->empty() ? std::string("input") : *from) + ")");
@@ -733,9 +791,16 @@ std::optional<std::string> SolveCannotReplaceTheSavedOutput(
   return std::nullopt;
 }
 
-std::optional<std::string> PipelineMadeAgainOnATimer(const ProgramLaunch& launch) {
+std::optional<std::string> PipelineMadeAgainOnATimer(const ProgramLaunch& launch, bool benchmark) {
   try {
-    const auto timer = get_node(launch.configuration.values, "pipeline.tests.pipeline-recreate-sec");
+    // The stitching benchmark's line: the timer as the application's own shaping of that line leaves it, in
+    // a document of its own.
+    const YAML::Node& values = launch.configuration.values;
+    YAML::Node shaped(YAML::NodeType::Map);
+    const bool reshaped = benchmark && values.IsMap() && values["pipeline"].IsDefined() && values["pipeline"].IsMap();
+    if (reshaped)
+      shaped["pipeline"] = AsTheBenchmarkShapes(values["pipeline"]);
+    const auto timer = get_node(reshaped ? shaped : values, "pipeline.tests.pipeline-recreate-sec");
     if (!timer || !timer->IsDefined())
       return std::nullopt;
     // Nought, as the application's parser reads the number, asks for none; anything else is refused, a
@@ -946,6 +1011,36 @@ std::optional<std::string> CalibrationOfALaterPart(
     return "a launch the AMD launcher refuses: Program startup configuration: " + std::string(error.what());
   }
   return std::nullopt;
+}
+
+std::optional<std::string> SavedMaskReviewIsALaterParts(
+    const ProgramLaunch& launch,
+    const CalibratingLine& line,
+    const SeenCalibration& seen) {
+  // Program's line alone, where the start-up sees it play: the launcher's review stands in Program's path,
+  // and a launch that calibrates under the variable is CalibrationOfALaterPart's.
+  if (line.calibration_only || seen.Calibrates())
+    return std::nullopt;
+  const char* asked = std::getenv("HSTREAM_RINK_MASK_PAINT_FLOW");
+  if (!asked || std::string_view(asked) != "1")
+    return std::nullopt;
+  // The mark, as the launcher's call reads it: a boolean, and not there where it is absent or none.
+  bool reviewed = false;
+  try {
+    const YAML::Node& saved = launch.saved;
+    if (saved.IsMap() && saved["rink"].IsDefined() && saved["rink"].IsMap()) {
+      const YAML::Node frame = saved["rink"]["mask_frame"];
+      if (frame.IsDefined() && frame.IsMap())
+        reviewed = frame["manually_reviewed"].as<bool>(false);
+    }
+  } catch (const std::exception&) {
+    // A record that does not read holds no mark.
+  }
+  if (reviewed)
+    return std::nullopt;
+  return "the review of a saved ice mask before Program is a later part's: HSTREAM_RINK_MASK_PAINT_FLOW asks for "
+         "it, and the saved rink mask of " +
+      launch.game.filename().string() + " is not marked reviewed (rink.mask_frame.manually_reviewed)";
 }
 
 std::optional<std::string> CalibrationFrameOutsideRecording(
@@ -1335,9 +1430,12 @@ std::optional<std::string> CalibratingLaunchNotOpened(
     const std::filesystem::path& config_directory,
     bool calibrates) {
   // What the line names: the closed table for a launch the start-up sees calibrate, the wider rule of a
-  // line that plays for one it does not.
+  // line that plays for one it does not. And its sinks and sources by its two options alone, whatever the
+  // line: what is shaped below is then what the application shapes.
   if (const auto named = calibrates ? CalibrationNamesOutsideItsTable(launch) : CalibratingLineNamesMore(launch))
     return named;
+  if (const auto switched = LineNamesItsSinksOrSources(launch, line.benchmark))
+    return switched;
   if (const auto turned_down = LauncherTurnsDown(launch, line))
     return turned_down;
   const auto pipelines = PipelinesOf(launch, line);

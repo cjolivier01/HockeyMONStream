@@ -1459,10 +1459,47 @@ def main():
     # switch is refused by the key. The sample application's timed remake is refused on every line. And a
     # game under no owner that has lost every mapping file, whose settings still name a stitched output: the
     # solve could not replace it. Each with everything as it was.
-    playback_refused(["--force-reconfigure", "--options=pipeline.source1.enable=0"],
-                     "calibrating: the launch's options or overlay name pipeline.source1.enable, and a launch that "
+    playback_refused(["--force-reconfigure", "--options=pipeline.hmaudio.enable=0"],
+                     "calibrating: the launch's options or overlay name pipeline.hmaudio.enable, and a launch that "
                      "calibrates game names only the settings its table opens (kOpenCalibrationSettings)",
                      "a forced calibration that names a section's switch", complete)
+    # A line's sinks and sources are named by its two options alone: the application applies a line's other
+    # options after it has switched the pipeline's sinks and sources by those two, so one that names a sink's
+    # or a source's switch or type would make a sink or a source the start-up never saw. Refused by its name
+    # on every kind of line, with everything as it was.
+    def switched(key, why="the application applies an option after it has switched those sections by the two, so "
+                          "the section would be as the option says"):
+        return ("a sink or a source that a setting of the launch's own names: the launch's options name " + key +
+                ", and a line's sinks and sources are named by --enable-sinks and --enable-sources alone (" + why +
+                ")")
+    archive_on = "--options=pipeline.sink5.enable=1"
+    playback_refused([archive_on], switched("pipeline.sink5.enable"),
+                     "a stitched playback that switches an archive on by an option", complete)
+    playback_refused(["--force-reconfigure", archive_on], switched("pipeline.sink5.enable"),
+                     "a forced calibration that switches an archive on by an option", complete)
+    program_refused([archive_on], switched("pipeline.sink5.enable"),
+                    "Program into the sink that discards that switches an archive on by an option", switched_off)
+    program_refused(["--enable-sinks=RENDER", archive_on], switched("pipeline.sink5.enable"),
+                    "Program under a preview that switches an archive on by an option", switched_off,
+                    line=PROGRAM_OF)
+    program_refused(["--enable-sinks=" + ARCHIVES, "--options=pipeline.sink1.type=3"],
+                    switched("pipeline.sink1.type"),
+                    "Program into its archives that gives another sink a file's type", switched_off,
+                    line=PROGRAM_OF)
+    playback_refused(["--options=pipeline.source1.enable=0"], switched("pipeline.source1.enable"),
+                     "a stitched playback that switches a camera off", complete)
+    # The review of a saved ice mask before Program is a later part's (the prompts): where the environment
+    # asks for it as the stitching library reads the request, and the saved mask is not marked reviewed, the
+    # AMD launcher opens the review and waits for its operator. Refused by name, with everything as it was.
+    program_refused([], "the review of a saved ice mask before Program is a later part's: "
+                    "HSTREAM_RINK_MASK_PAINT_FLOW asks for it, and the saved rink mask of game is not marked "
+                    "reviewed (rink.mask_frame.manually_reviewed)",
+                    "Program under the review's variable, its saved mask not marked reviewed", switched_off,
+                    HSTREAM_RINK_MASK_PAINT_FLOW="1")
+    program_refused(["--options=pipeline.application.use-nvmultiurisrcbin=1"],
+                    switched("pipeline.application.use-nvmultiurisrcbin",
+                             "the setting brings sources of another kind than the recorded cameras"),
+                    "Program with sources of another kind", switched_off)
     playback_refused(["--options=pipeline.tests.pipeline-recreate-sec=5"],
                      "a pipeline that is made again on a timer (pipeline.tests.pipeline-recreate-sec 5): the "
                      "application would destroy its pipeline and make it again while game plays, which no launch of "

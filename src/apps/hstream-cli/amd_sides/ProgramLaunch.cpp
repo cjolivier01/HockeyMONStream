@@ -141,6 +141,15 @@ absl::StatusOr<ProgramLaunch> ResolveProgramLaunch(const hm::program::AmdPipelin
     if (!configuration.ok())
       return configuration.status();
     launch.configuration = std::move(*configuration);
+    // The keys of the line's options, split as the resolver has just split them.
+    for (const std::string& group : options.options) {
+      for (size_t at = 0; at <= group.size();) {
+        const size_t comma = std::min(group.find(',', at), group.size());
+        const std::string item = group.substr(at, comma - at);
+        launch.option_keys.insert(item.substr(0, item.find('=')));
+        at = comma + 1;
+      }
+    }
     // As the application's configurator resolves the launch: the choices a calibration generated into the
     // game's settings are taken back before the layers are merged. A game that holds none is resolved once.
     if (YAML::Node own = YAML::Clone(launch.saved); hm::stitching::RestoreCalibrationBackendChoices(own)) {

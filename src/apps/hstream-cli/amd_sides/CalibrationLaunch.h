@@ -187,18 +187,51 @@ struct LaunchPipeline {
 // does not read.
 absl::StatusOr<std::vector<LaunchPipeline>> PipelinesOf(const YAML::Node& document, const CalibratingLine& line);
 
-// The same of a resolved launch, shaped IN THE APPLICATION'S ORDER: the application enables the line's
-// sources and sinks by type before it applies the launch's own options (PipelineApp.cpp:
-// Configurator::enable_sections for each, then apply_pipeline_options), so a section's switch or type that
-// the line names stands as the line names it, whatever its type enabled. Here: a section is switched by the
-// type it has in the layers below the launch's own (the resolver's snapshots, the nearest that names it),
-// and not at all where the launch's own leaves name its switch; then the rest, as above. So what a rule
-// reads of a source or a sink here is what the application's parser is handed: a line that switches a
-// camera off leaves one source, and one that switches a third on leaves three. The document is the
-// launch's as the configurator resolves it (ProgramLaunch::restored), for the mask's time.
-// What is not shaped here: a section's own `config-file`, which the application loads between the two
-// steps (Configurator::load_sub_configs): a layer that brings one is the application's to read.
+// The same of a resolved launch: of the launch's document as the configurator resolves it
+// (ProgramLaunch::restored), for the mask's time.
+//
+// THE APPLICATION'S ORDER. The application applies the launch's overlay, then switches the line's sources
+// and sinks by their types, then loads the own file of each such section that is on, then applies the
+// line's options (PipelineApp.cpp: Configurator::apply_settings_overlay, enable_sections for each,
+// load_sub_configs, apply_config_options). A setting of the launch's own that would leave those sections
+// other than this document switched by type is refused before this is asked (LineNamesItsSinksOrSources).
+// What is left of the launch's own there is the overlay's switch of a section that has a type, which the
+// application writes over as the switching here does. So what a rule reads of a source or a sink here is
+// what the application's parser is handed.
+// What is not shaped here: the own `config-file` of a source's or a sink's section that a layer below the
+// launch's brings, which the application expands into sections of their own: those are the application's
+// to read.
 absl::StatusOr<std::vector<LaunchPipeline>> PipelinesOf(const ProgramLaunch& launch, const CalibratingLine& line);
+
+// Why a launch is not opened for a sink or a source that a setting of its own names, as the words of a
+// refusal; nothing where the line's sinks and sources are named by its two options alone. For EVERY line
+// the start-up opens, a playing one first of all.
+//
+// The start-up reads a line's sinks and sources from `--enable-sinks` and `--enable-sources`, and so does the
+// AMD launcher: its outputs are the line's sinks whatever a section's switch says (it reads a sink's section
+// only for the settings of an output the line names), and it plays such a line. The application switches the
+// pipeline's `sink*` and `source*` sections by those two (Configurator::enable_sections: a section is on
+// where its `type` is one of the line's and off where it is another; one without a type is left as it is)
+// AFTER it has applied the launch's overlay and BEFORE it applies the line's options. So a setting of the
+// launch's own can make a sink or a source that no reading of the start-up saw:
+// `--options=pipeline.sink5.enable=1` switches an archive on beside whatever the line names, with no word
+// from the sinks' side. Refused by name, each with the reason:
+//   - an OPTION that names the `enable` or the `type` of such a section: it stands as it is written;
+//   - the OVERLAY's `type` of such a section: it decides which sections the line's two options switch;
+//   - the OVERLAY's `enable` of such a section that has no `type`: the two options do not switch it. One
+//     of a section that has a type is written over by the switching and is not refused;
+//   - the OVERLAY's `config-file` of such a section: the application loads it once the sections are
+//     switched, and it brings sections of its own. An option's is applied after that and loads nothing;
+//   - from either, the two settings that bring sources of another kind:
+//     `pipeline.application.use-nvmultiurisrcbin` and a source section's `csv-file-path`.
+// Which leaves are the options' is ProgramLaunch::option_keys; the rest of the launch's own rank is the
+// overlay's. A layer below the launch's own is no concern of this: it is in the document before the
+// sections are switched, and the start-up shapes the same document (PipelinesOf).
+// `benchmark` says that the line is the stitching benchmark's: its sinks are not asked where the
+// application's own shaping of that line leaves every sink off but one that discards, whatever the launch
+// says of one (PipelineMadeAgainOnATimer has the function and how it is asked); its sources are asked as
+// any line's.
+std::optional<std::string> LineNamesItsSinksOrSources(const ProgramLaunch& launch, bool benchmark = false);
 
 // The application's statements that PipelinesOf writes a second time for a recording's replay, as they
 // stand in PipelineApp.cpp: which launch replays, the detector's section switched off and its interval
@@ -362,15 +395,17 @@ struct SeenCalibration {
 // for one that is pending from another stage than the mask's, and for one that is neither pending nor
 // complete.
 //
-// A PENDING STATE UNDER AN OWNER. The configurator removes the files of every pending generation that has
-// an owner and is not marked as cleaned (`artifacts_invalidated` not true), whatever its stage, and solves
-// it from its input (Configurator::complete_configuration: `auto_clean_pending_invalidation` asks for no
-// stage). A program leaves that state: the planner writes `artifacts_invalidated` false exactly where it
-// plans a cleanup and keeps the saved stage, so a preset saved on a game that was pending from its mask,
-// or a Play that ends between the publication and its cleanup, leaves `pending`, `rink-mask` and no mark
-// under the owner. Such a state is a solve here. With the mark (a desktop's claim for a mask alone, the
-// configurator's own) the stage decides: another stage than the mask's is a solve, and the mask's is
-// decided by the mask, below. The flag is read as the configurator reads it: 0, 1 or a YAML boolean.
+// A PENDING STATE UNDER AN OWNER. The configurator removes the files of every pending generation that has an
+// owner and is not marked as cleaned (`artifacts_invalidated` not true), whatever its stage, and makes its
+// alignment again: from its input, or from its control points on where the stage is `features`
+// (Configurator::complete_configuration: `auto_clean_pending_invalidation` asks for no stage, and the stage
+// only says how much is removed). A program leaves that state: the planner writes `artifacts_invalidated`
+// false exactly where it plans a cleanup and keeps the saved stage, so a preset saved on a game that was
+// pending from its mask, or a Play that ends between the publication and its cleanup, leaves `pending`,
+// `rink-mask` and no mark under the owner. Such a state is a solve here. With the mark (a desktop's claim for
+// a mask alone, the configurator's own) the stage decides: another stage than the mask's is a solve, and the
+// mask's is decided by the mask, below. The flag is read as the configurator reads it: 0, 1 or a YAML
+// boolean.
 //
 // THE MASK. Else, where the line makes a mask, the mask alone is made where the configurator would not
 // play the saved one. Its test is the stitching library's (ConfigureStitching.cpp, the visit of a current
@@ -446,9 +481,16 @@ std::optional<std::string> SolveCannotReplaceTheSavedOutput(
 // what model preparation keeps for one pipeline (the detector's check, a replay's count, the panorama's
 // copy) is kept once. So a launch whose settings resolve the key to anything but the number nought is
 // refused by name, on every line, whichever layer names it, until a unit plays a timed remake. The AMD
-// launcher does not read the key and plays such a line. The stitching benchmark's line is not asked: for it
-// the application sets the key to nought itself (configure_stitching_benchmark_pipeline).
-std::optional<std::string> PipelineMadeAgainOnATimer(const ProgramLaunch& launch);
+// launcher does not read the key and plays such a line.
+//
+// THE STITCHING BENCHMARK'S LINE (`benchmark`) is asked of its document as the application's own function
+// leaves it, here and in LineNamesItsSinksOrSources: the application shapes that line's pipeline after the
+// line's options (hm::pipeline_internal::configure_stitching_benchmark_pipeline, through
+// use_only_fake_sink: every `sink*` and `hmaudio*` section off, one sink that discards, the timed remake
+// and the loop at nought), so what it sets no setting of the launch has a say in. The start-up shapes its
+// copy of the document with that function itself: nothing of it is written a second time, and a change of
+// the function changes the answers here.
+std::optional<std::string> PipelineMadeAgainOnATimer(const ProgramLaunch& launch, bool benchmark = false);
 
 // Why the panorama's line is not opened for what it says of a recording, as the words of a refusal; nothing
 // where the application reads it. Once the game is claimed the application reads the replay's selection and
@@ -501,6 +543,24 @@ std::optional<std::string> CalibrationOfALaterPart(
     const SeenCalibration& seen,
     bool writes_or_shows,
     bool managed = false);
+
+// Why Program's line is not opened for the review of a saved ice mask, as the words of a refusal; nothing
+// where no review is asked, where the mask is marked reviewed, where the line is the panorama's, and where
+// the start-up sees the launch calibrate (a calibration under a prompt's variable is
+// CalibrationOfALaterPart's).
+//
+// With HSTREAM_RINK_MASK_PAINT_FLOW at exactly 1, which is the stitching library's own test for the request
+// (rink_mask_review_requested), the AMD launcher opens the review of the game's saved rink mask before it
+// plays Program, where the mask is not marked reviewed, and waits for its operator
+// (hm::stitching::review_saved_field_mask, which the launcher calls in Program's path alone; the mark is
+// `rink.mask_frame.manually_reviewed`, read as a boolean and taken for not there where it is absent or
+// none). The prompts of a calibration are a later part's of the plan's unit 30 (30b), and until that part
+// decides what the one application does there such a launch is not opened. With the mask marked reviewed,
+// or with the variable at any other value, both programs play the line.
+std::optional<std::string> SavedMaskReviewIsALaterParts(
+    const ProgramLaunch& launch,
+    const CalibratingLine& line,
+    const SeenCalibration& seen);
 
 // Why a launch the start-up sees calibrate is not opened for a frame its calibration is made from, as the
 // words of a refusal; nothing where the frames are in the recording, and nothing where that cannot be known
@@ -715,10 +775,10 @@ std::optional<std::string> SavedCalibrationBindsAnother(
 // Why a resolved launch that may calibrate is not opened, of everything above that every such line is
 // asked; nothing where it is: what its options and overlay name (the closed table where the start-up sees
 // the launch calibrate, `calibrates`: CalibrationNamesOutsideItsTable; the wider rule of a line that plays
-// where it does not: CalibratingLineNamesMore), the launcher's checks before its drop (LauncherTurnsDown),
-// and what an AMD side would refuse of each pipeline the launch can make, shaped in the application's
-// order (PipelinesOf of the launch, SidesRefuse), under "what an AMD side refuses once the game is claimed
-// (WHICH PIPELINE): ".
+// where it does not: CalibratingLineNamesMore; and no sink and no source, whatever the line:
+// LineNamesItsSinksOrSources), the launcher's checks before its drop (LauncherTurnsDown), and what an AMD
+// side would refuse of each pipeline the launch can make, as the application shapes it (PipelinesOf of the
+// launch, SidesRefuse), under "what an AMD side refuses once the game is claimed (WHICH PIPELINE): ".
 std::optional<std::string> CalibratingLaunchNotOpened(
     const ProgramLaunch& launch,
     const CalibratingLine& line,

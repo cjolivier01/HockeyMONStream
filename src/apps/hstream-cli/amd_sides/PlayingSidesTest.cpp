@@ -3253,6 +3253,40 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
         "Program of a game with a rotation left authorized");
     masked("");
     opened(program, "and the same game without it");
+    // The review of a saved ice mask before Program (unit 30a: the prompts are a later part's). With the
+    // variable at exactly 1 the AMD launcher opens the review of a saved mask that is not marked reviewed
+    // and waits for its operator: Program's line is refused by name for that one of the four, and opened
+    // for the other three. A stitched playback's line is not asked: the launcher's review stands in
+    // Program's path alone.
+    {
+      const auto marked = [&](const std::string& mark) {
+        masked("");
+        if (mark.empty())
+          return;
+        const fs::path config = game / "_hockeymon" / "config.yaml";
+        std::ifstream input(config);
+        std::string text((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+        const std::string head = "mask_frame: {";
+        text.replace(text.find(head), head.size(), head + "manually_reviewed: " + mark + ", ");
+        std::ofstream(config) << text;
+      };
+      const std::string unreviewed =
+          "the review of a saved ice mask before Program is a later part's: HSTREAM_RINK_MASK_PAINT_FLOW asks for it, "
+          "and the saved rink mask of saved is not marked reviewed (rink.mask_frame.manually_reviewed)";
+      setenv("HSTREAM_RINK_MASK_PAINT_FLOW", "1", 1);
+      marked("");
+      refused_for(program, unreviewed, "Program under the review's variable, its saved mask not marked reviewed");
+      opened(playback, "a stitched playback under the review's variable is not asked");
+      marked("true");
+      opened(program, "Program under the review's variable, its saved mask marked reviewed");
+      setenv("HSTREAM_RINK_MASK_PAINT_FLOW", "0", 1);
+      marked("");
+      opened(program, "the variable at another value, the saved mask not marked reviewed");
+      marked("true");
+      opened(program, "the variable at another value, the saved mask marked reviewed");
+      unsetenv("HSTREAM_RINK_MASK_PAINT_FLOW");
+      masked("");
+    }
     // Program with a preview (unit 28): a render sink among the line's sinks, alone, with the sink that
     // discards beside it or with archives beside it, and the four options a preview's line may hold, each
     // in a form both tables read alike. A launch that is opened with a preview is given what the AMD
@@ -4585,21 +4619,80 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
   // THE KIND CLOSED BY CONSTRUCTION (CalibrationLaunch.h), as the start-up says each.
   {
     // The closed table: a launch the start-up sees calibrate names only the settings its table opens. A
-    // forced line that switches a camera off is refused by the key; the same option on a line that plays
-    // is the wider rule's, and the sources' side says what it makes of the one camera that is left.
+    // forced line that switches the sound off is refused by the key; the same option on a line that plays
+    // is the wider rule's, which opens it.
     WriteGame(game, kCompleteSettings);
     refused_for(
-        with({"--force-reconfigure", "--options=pipeline.source1.enable=0"}),
-        "calibrating: the launch's options or overlay name pipeline.source1.enable, and a launch that calibrates "
+        with({"--force-reconfigure", "--options=pipeline.hmaudio.enable=0"}),
+        "calibrating: the launch's options or overlay name pipeline.hmaudio.enable, and a launch that calibrates "
         "saved names only the settings its table opens (kOpenCalibrationSettings)",
         "a forced line that names a section's switch");
+    opened(with({"--options=pipeline.hmaudio.enable=0"}), "the same option on a line that plays");
+    // A LINE'S SINKS AND SOURCES ARE NAMED BY ITS TWO OPTIONS ALONE. The application applies a line's other
+    // options after it has switched the pipeline's sinks and sources by those two, so an option that names a
+    // sink's or a source's switch or type would make one that nothing here saw: refused by its name on
+    // every kind of line, before anything else of the launch is asked.
     {
-      std::string one = Refusal("create_multi_source_bin", "a launch of 1 sources");
-      one.pop_back();
+      const auto named = [](const std::string& who, const std::string& key, const std::string& why) {
+        return "a sink or a source that a setting of the launch's own names: the launch's " + who + " " + key +
+            ", and a line's sinks and sources are named by --enable-sinks and --enable-sources alone (" + why + ")";
+      };
+      const std::string after =
+          "the application applies an option after it has switched those sections by the two, "
+          "so the section would be as the option says";
+      const auto line = [](const std::string& sinks, std::vector<std::string> more) {
+        std::vector<std::string> words{"p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=" + sinks};
+        words.insert(words.end(), more.begin(), more.end());
+        return words;
+      };
+      const std::string on = "--options=pipeline.sink5.enable=1";
+      const std::string refusal = named("options name", "pipeline.sink5.enable", after);
+      refused_for(with({on}), refusal, "an archive switched on beside the stitched playback");
+      refused_for(line("FAKE", {on}), refusal, "an archive switched on beside Program into the sink that discards");
+      refused_for(line("RENDER", {on}), refusal, "an archive switched on beside Program under a preview");
+      refused_for(line("ENCODE_FILE", {on}), refusal, "an archive switched on beside Program's archive");
+      refused_for(with({"--force-reconfigure", on}), refusal, "an archive switched on by a forced line");
+      refused_for(
+          with({"--options=pipeline.sink1.type=3"}),
+          named("options name", "pipeline.sink1.type", after),
+          "a sink given another type");
       refused_for(
           with({"--options=pipeline.source1.enable=0"}),
-          "what an AMD side refuses once the game is claimed (the launch's own graph): " + one,
-          "the same option on a line that plays: the camera the line switches off stays off");
+          named("options name", "pipeline.source1.enable", after),
+          "a camera switched off");
+      refused_for(
+          line("FAKE", {"--options=pipeline.application.use-nvmultiurisrcbin=1"}),
+          named(
+              "options name",
+              "pipeline.application.use-nvmultiurisrcbin",
+              "the setting brings sources of another kind than the recorded cameras"),
+          "sources of another kind");
+      // By the overlay, which the application applies before it switches the sections: its type of a section
+      // decides what the line's two options switch; its switch of a section that has a type is written over.
+      const fs::path retyping = games.parent_path() / "retyping.yaml",
+                     switching = games.parent_path() / "switching.yaml";
+      std::ofstream(retyping) << "pipeline:\n  sink5: {type: 1}\n";
+      std::ofstream(switching) << "pipeline:\n  sink5: {enable: 1}\n";
+      refused_for(
+          with({"--settings-overlay", retyping.string()}),
+          named(
+              "overlay names",
+              "pipeline.sink5.type",
+              "the application switches the sections by their types once the overlay is applied, so the line's two "
+              "options would switch other sections"),
+          "an overlay that gives an archive the type of the sink that discards");
+      opened(with({"--settings-overlay", switching.string()}), "an overlay's switch of a sink that has a type");
+      // The stitching benchmark's line: the application switches its sinks itself, and not its sources.
+      {
+        std::vector<std::string> benchmark = line("FAKE", {"--benchmark-stitching-only", "-t=1"});
+        benchmark.push_back(on);
+        opened(benchmark, "the stitching benchmark's line with a sink's switch");
+        benchmark.back() = "--options=pipeline.source1.enable=0";
+        refused_for(
+            benchmark,
+            named("options name", "pipeline.source1.enable", after),
+            "the stitching benchmark's line with a camera switched off");
+      }
     }
     opened(
         with({"--force-reconfigure", "--options=telemetry.enabled=0,pipeline.hmplaycropper.show-scoreboard=0"}),

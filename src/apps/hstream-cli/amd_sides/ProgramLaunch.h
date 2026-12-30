@@ -72,6 +72,12 @@ struct ProgramLaunch {
   const hm::config::ProgramConfiguration& Restored() const {
     return restored ? *restored : configuration;
   }
+
+  // The settings the line's `--options` name, each by its key as it is written there. The launch's own rank
+  // is these and the leaves of its overlay, and the application takes the two at different times: the
+  // overlay before it switches the line's sources and sinks by their types, the options after
+  // (PipelineApp.cpp; CalibrationLaunch.h, LineNamesItsSinksOrSources).
+  std::set<std::string> option_keys;
 };
 
 // Resolves a Program launch of the launcher's reading of the command line, writing nothing. An error
