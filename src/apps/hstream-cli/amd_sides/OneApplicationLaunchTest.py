@@ -1382,6 +1382,29 @@ def main():
     playback_refused([], conflicts.format("HM_MAX_CONTROL_POINTS"),
                      "a new game with another number of control points in the environment", new_game,
                      HM_MAX_CONTROL_POINTS="7", **TOOLS)
+    # No solve is opened that a changed choice asks for (unit 30a). A calibration saved under a claim of its
+    # owner, made with the control points' two filters on: a line that names neither asks for the baseline's,
+    # which the application's configurator refuses once the game is written. Said before the claim, in its
+    # words; a line that names the claim's own filters is opened, and that needs a device.
+    claimed = complete_game(COMPLETE_SETTINGS +
+                            "    backend_generation:\n"
+                            "      invalidation_id: 8829c680-ca2d-4a48-90ac-4c39669a597e\n"
+                            "      control_point_matcher: akaze-hamming\n"
+                            "      control_point_filtering: {epipolar_ransac: true, homography_consistency: true}\n")
+    superseded = ("a launch the application's configurator refuses: Stitching backend choices were superseded for "
+                  "this calibration generation (the launch asks for {} and the saved calibration of game was "
+                  "reserved with {})")
+    filtering = "the control points' filtering {{epipolar-ransac={}, homography-consistency={}}}"
+    playback_refused([], superseded.format(filtering.format("false", "false"), filtering.format("true", "true")),
+                     "a line that names no filter, on a calibration reserved with both", claimed)
+    playback_refused(["--options=stitching.control_point_filtering.epipolar_ransac=true"],
+                     superseded.format(filtering.format("true", "false"), filtering.format("true", "true")),
+                     "a line that names one of the claim's two filters", claimed)
+    playback_refused(["--options=stitching.control_point_filtering.epipolar_ransac=true,"
+                      "stitching.control_point_filtering.homography_consistency=true,"
+                      "stitching.control_point_matcher=loftr"],
+                     superseded.format("the matcher loftr", "the matcher akaze-hamming"),
+                     "another matcher than the claim's", claimed)
     # The four options of a line that calibrates (unit 30a). A reference that is no time and an owner that is
     # not the saved calibration's are refused by name before anything is claimed; so is a calibration the
     # line forces of a game whose view edit is pending, which is a later part's. (A line with one of the

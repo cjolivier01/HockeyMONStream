@@ -89,6 +89,10 @@ struct CalibratingLine {
   // The time of the solve's reference frame, where the line names one (`--stitch-frame-time`), as it is
   // written there.
   std::optional<std::string> reference;
+  // Where the launch plays from, in nanoseconds, where the line names it (`--start-time`).
+  std::optional<uint64_t> start_ns;
+  // The owner the line names for the calibration (`--clean-expected-invalidation-id`), where it names one.
+  std::optional<std::string> owner;
 
   // A launch of Program makes the rink mask; one of the panorama alone where it is asked for it.
   bool MakesMask() const {
@@ -261,6 +265,9 @@ struct SeenCalibration {
   bool in_its_own_graph = false;
   // Why the launch calibrates, in a few words; empty where nothing shows that it does.
   std::string why;
+  // The line names a reference that is another time than the game's: the application's configurator then
+  // saves a pending calibration under a new owner, whatever else the launch is (ReferenceSavesAnotherCount).
+  bool another_reference = false;
 
   bool Calibrates() const {
     return solves || masks || in_its_own_graph;
@@ -279,8 +286,13 @@ struct SeenCalibration {
 // of its alignment, for a reference the line names that is another time than the one the game's
 // calibration has, for a saved state that is pending from another stage than the mask's and for one that
 // is neither pending nor complete. Else, where the line makes a mask, the mask alone is made for a game
-// without one, with one whose saved state is pending or omitted, and with one of another frame time than
-// the launch's.
+// without one and for one whose mask is of another frame time than the launch's: by the mask's file and
+// its recorded time, as the configurator decides it, and not by what the saved state says of the mask. A
+// state that says the mask is pending or omitted beside a mask that is there and is the launch's is played
+// by the application: a desktop marks a game so and removes the file, and a completion a desktop asks for
+// of a complete calibration leaves `rink_mask_status: pending` and `artifacts_invalidated: true` in the
+// game with the mask as it was (Configurator::complete_configuration, claim_runtime_calibration), which
+// nothing clears. The AMD launcher goes by the saved state there and makes the mask again.
 //
 // The reference: the application's configurator publishes the calibration as pending from its input where
 // the line's time is another than the game's (Configurator::reconcile_stitch_frame_time_override). Which
@@ -296,7 +308,9 @@ absl::StatusOr<SeenCalibration> SeeCalibration(
 // nothing where this unit opens it. Each is a later part's of the plan's unit 30:
 //   - a view edit that is pending (the saved request, or a calibration pending from the stage `canvas`),
 //     and saved maps of another canvas width than the launch's settings ask for, for which the
-//     configurator publishes such a request (30b);
+//     configurator publishes such a request (30b). The width is asked of every launch whose game has
+//     maps, one that makes its alignment again included: no launch of the one application has made a
+//     calibration at another canvas than the saved one's (ChoiceIsNotTheSavedCalibrations has the rule);
 //   - an archive or a preview on a launch that calibrates in the graph it asks for (30b): the passes of a
 //     mask of a selected time discard, and the launch's own graph is then a saved game's playback;
 //   - a scoreboard that is drawn or read at saved corners on a launch that makes the alignment (30d): a new
@@ -331,6 +345,23 @@ std::optional<std::string> CalibrationOfALaterPart(
 // behind an alignment that was made first. The AMD launcher plans both before it drops anything of the game
 // (hm::program::PlanCalibrationPositions).
 //
+// A third place is no statement of the application's: where a pipeline that calibrates is put for a
+// reference that is NOT counted from the end. It is put at the reference, or where the launch plays from
+// if the reference is the recording's beginning (hm::pipeline_internal::stitch_frame_initial_position,
+// which is called here), and the AMD source has no pair at or past its length: it refuses a place past it
+// and ends a start at it, or behind its last pair, as a failure (VaStereoVideo::Seek,
+// VaStereoSourceElement). By then the configurator has published the game as pending for a line whose
+// reference is another time than the game's, and has removed what the calibration had. So a place that is
+// CERTAIN to have no pair is refused here, in the launcher's words: one at or past the cameras' common
+// length as the chapters' frames give it, `min over the cameras of (frames - offset) * period`, the length
+// the mask's branch below reads. The source's own length is that number or within half a frame's period of
+// it on either side (its first pair is at the first frame of camera 0 at or after its offset, and the
+// other camera's frame is that one less the offsets' rounded difference: media::PlanStereoFrames), and it
+// has a pair only up to one period before its length; so no pair the source would play is refused, and
+// what lies between its last pair and that number stays the source's to place. Asked where the launch
+// makes its alignment or calibrates in the graph it asks for; a pass that only makes a mask of a selected
+// time is put at the mask's frame.
+//
 // Asked where the game's saved settings hold its cameras and their offsets
 // (hm::program::HasSavedProgramCalibrationSources) and the launch calibrates with them: not under
 // `--force-reconfigure` and not where the launch's source starts are other than the ones the saved offsets
@@ -345,8 +376,11 @@ std::optional<std::string> CalibrationOfALaterPart(
 //   - for the reference, the window each camera has from its offset on
 //     (hm::stitching::CameraRecordingWindowAt), which is not remembered: a launch with a reference from
 //     the end opens its chapters' containers a second time;
-//   - for the mask, each chapter's length as the application remembers it
-//     (hm::application::RecordedChapterLength), and hm::stitching::ResolveRinkMaskFrameTime.
+//   - for the mask, and for a reference that is not counted from the end, each chapter's length as the
+//     application remembers it (hm::application::RecordedChapterLength), and for the mask
+//     hm::stitching::ResolveRinkMaskFrameTime: a launch whose reference is from the beginning opens no
+//     container that the application's own ask of the chapters' lengths would not open, and that ask then
+//     finds them remembered.
 // A chapter that does not read says nothing here, at its header or at its length: the application says it,
 // and no other reader is given such a file.
 // The two tests over those readings are the application's own statements, written here a second time:
@@ -380,6 +414,107 @@ inline constexpr const char* kCalibrationFrameStatements[] = {
     "subtract_duration_ns(source_duration, hmstitcher_source_offset_ns(app->config.hmsticher_config, index)));",
     "HM_ASSIGN_OR_RETURN(rink_mask_position_ns_, hm::stitching::ResolveRinkMaskFrameTime(*offset, duration));",
 };
+
+// Why a launch is not opened for a choice of the calibration that is not the saved calibration's own, as
+// the words of a refusal; nothing where the launch's choices are the saved ones, and nothing where the game
+// saves no calibration to compare with (a new game, a cleaned one).
+//
+// This unit opens no solve that a changed choice asks for. The application's configurator decides by the
+// launch's settings what a launch does to a saved calibration, and for another matcher or another filter of
+// the control points it does one of two things, each shown by a launch (the plan's section, unit 30a):
+//   - where the saved state holds a claim of its owner (`hstream_ui.stitching_calibration.backend_generation`
+//     with the state's `invalidation_id`: a desktop's game, the AMD launcher's), it refuses the launch once
+//     the game is claimed and its settings are written: "Stitching backend choices were superseded for this
+//     calibration generation". Said here first, in those words, with both values;
+//   - where the game has no such claim (a first solve of the application's own saves no state), it finds the
+//     saved maps in need of regeneration and makes the alignment again with nothing removed, and the rink
+//     mask of that alignment cannot be published: the stitching library replaces a saved output that is
+//     complete only for a calibration that is pending (ConfigureStitching.cpp, "Cannot replace a completed
+//     stitched-output generation outside a pending calibration epoch"). The pass's source then waits out
+//     its time, and the game is left with the new alignment and the old mask. Refused here by name.
+// The choices compared are the two a line may name (kOpenCalibrationSettings): the matcher
+// (`stitching.control_point_matcher`) and the control points' geometric filtering
+// (`stitching.control_point_filtering`), each as the launch's resolved document has it, whichever layer
+// names it, read with the stitching library's readers (ParseControlPointMatcher,
+// read_control_point_filtering). The saved calibration's own are read from the claim, where the saved
+// state has one of its owner (its `control_point_matcher` and `control_point_filtering`), and else from
+// the canvas record of the game's maps (HuginProject::ReadCanvasProvenanceAtDirectory of the state
+// directory, read without a lock: its matcher, and its filtering or, where an older record has none, the
+// filtering that matcher had then, LegacyControlPointFiltering, as the library's own comparison takes it).
+// A calibration made from manual control points has no filtering to compare (the library's comparison
+// leaves it out), and neither has a claim from before the filters were recorded.
+//
+// The canvas is the same rule and is asked by CalibrationOfALaterPart, with the launcher's own comparison of
+// the saved maps' width; the count is CountIsNotTheSavedGames's.
+//
+// Not compared, because no line the start-up opens names them and the game names its own: the mapping, the
+// projection and its framing, the cameras' optics. And what a lower layer can change without the game
+// naming it (the selection's method, the matcher's resolution and provider): a game for which the
+// account's settings change one of those after its calibration is the configurator's to find, as a stale
+// game is.
+std::optional<std::string> ChoiceIsNotTheSavedCalibrations(const ProgramLaunch& launch);
+
+// Why a launch is not opened for the number of frame pairs its calibration is solved from, against what the
+// saved game holds, as the words of a refusal; nothing where the game's count is the launch's.
+//
+//   - A saved frame plan (`stitching.calibration_frame_selection`): a count of the command line's rank that
+//     is not the plan's number of pairs makes the configurator remove the plan and publish the game as
+//     pending from its input (Configurator::reconcile_selected_frame_count_override, read from the code; of
+//     its four spellings a line may name two, and the last one in its order that the line names counts, as
+//     there). No launch of the one application has replaced a plan: refused by name until one has.
+//   - A reference by the line that is another time than the game's (`seen.another_reference`): the
+//     configurator saves a pending calibration whose frame count is the SAVED GAME's, whatever the launch
+//     asks for (Configurator::reconcile_stitch_frame_time_override, with
+//     hm::stitching::saved_or_environment_stitching_calibration_frame_count of the game's saved settings
+//     alone: the saved state's count, else the game's own `stitching.calibration_frame_count`, else
+//     HM_STITCH_CALIBRATION_FRAME_COUNT, else the baseline's). The launch's own count
+//     (`stitching.calibration_frame_count` as its settings resolve it) is then another, and the configurator
+//     refuses the launch for the two, with the game already published as pending. Refused here with both
+//     numbers and where each comes from. A line whose reference is the game's own is not asked: the
+//     configurator saves nothing for it.
+//   - A count the application's own reader refuses, a saved one that conflicts with the settings'
+//     (hm::stitching::saved_or_environment_stitching_calibration_frame_count of the resolved document): the
+//     configurator reads it for every launch that has a stitcher, so it is said for every line, in the
+//     words FrameCountReadTwoWays says it for a solve.
+std::optional<std::string> CountIsNotTheSavedGames(
+    const ProgramLaunch& launch,
+    const CalibratingLine& line,
+    const SeenCalibration& seen);
+
+// Why a launch is not opened for what the saved calibration binds a launch to, as the words of a refusal;
+// nothing where the launch is what the saved game holds it to. Each is a refusal of the application's
+// configurator once the game is claimed, in the stitching library's words, read from the code (the plan's
+// section has the lines); said here first, with the library's own readers:
+//   - THE CAPTURE'S REFERENCE AND PLAYBACK START. A claim records where its capture began and at which
+//     reference (`backend_generation.playback_start_ns`, `.stitch_frame_time`), and the configurator binds
+//     a launch that captures under that claim to both (hm::stitching::bind_stitching_capture_reference:
+//     "Playback start differs from the reserved calibration inputs", "Stitch-frame time differs from the
+//     reserved calibration reference"): a calibration that is pending under its owner, and a complete one
+//     that has to capture again (a file of the alignment is missing). The library's function is called on
+//     a copy of the saved game, marked as the configurator marks a complete calibration it captures again,
+//     with the launch's reference and start. Not asked of a forced launch, which stages a new owner, nor
+//     of a line whose reference is another time, which the configurator publishes under a new owner.
+//   - THE OWNER ON A FORCED LINE. `--force-reconfigure` with the owner the line names: the configurator
+//     stages no new capture and cleans under that owner, which the library refuses for a calibration that
+//     is not pending (hm::stitching::validate_pending_stitching_invalidation: "Stitching invalidation was
+//     superseded"), after the launch's choices were published.
+//   - THE OWNER ON A LINE THAT NAMES ANOTHER REFERENCE, where the saved calibration is bound to a reference
+//     and is not complete: "Stitch-frame time differs from the reserved calibration reference"
+//     (Configurator::reconcile_stitch_frame_time_override).
+//   - A SAVED FRAME PLAN and a reference by the line that is another time: "The saved player-rich frames
+//     fix the reference time ..." (the same function; hm::stitching::player_frame_selection_fingerprint
+//     says whether the game has a plan).
+//   - THE GAME'S OWN REFERENCE. A game without an owner whose own settings hold
+//     `stitching.stitch_frame_time`, on a launch that captures and whose settings resolve to another time
+//     (an option names the key; the line's own reference is published under an owner and is not this):
+//     "The calibration reference differs from the saved game. Use --stitch-frame-time to replace it."
+//     (Configurator::complete_configuration, claim_runtime_calibration). Under `--force-reconfigure` that
+//     refusal comes after the forced clean has removed the calibration's files, so it is asked of a forced
+//     line too.
+std::optional<std::string> SavedCalibrationBindsAnother(
+    const ProgramLaunch& launch,
+    const CalibratingLine& line,
+    const SeenCalibration& seen);
 
 // Why a resolved launch that may calibrate is not opened, of everything above that every such line is
 // asked; nothing where it is: what its options and overlay name (CalibratingLineNamesMore), the launcher's

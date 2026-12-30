@@ -127,7 +127,15 @@
 //    variables a desktop sets. And what of a calibration is not played yet is refused by name: a view edit
 //    that is pending and saved maps of another canvas; an archive or a preview on a launch that calibrates
 //    in the graph it asks for; a managed run and a recording's replay on a launch that calibrates; and a
-//    scoreboard whose saved corners a new alignment retires. What the start-up cannot know stays behind the
+//    scoreboard whose saved corners a new alignment retires. No solve is opened that a changed choice asks
+//    for: a matcher or a filter of the control points that is not the saved calibration's own, saved maps
+//    of another canvas, and a count that is not the saved game's are refused by name
+//    (ChoiceIsNotTheSavedCalibrations, CountIsNotTheSavedGames), because the configurator either refuses
+//    such a launch once the game is written or makes an alignment whose rink mask it cannot publish. What
+//    stays open is what a launch has shown to finish: a game that is new, pending, stale or short of a file,
+//    a forced calibration, a mask alone and a mask of another time, and a reference by the line that is
+//    another time than the game's, where its place is in the recording and its count is the one the
+//    configurator saves. What the start-up cannot know stays behind the
 //    claim, where a failure leaves the game pending for the next launch to calibrate: a game only the
 //    configurator finds stale that meets one of those refusals in a side; the places of the reference frame
 //    and of the mask's frame in the
@@ -751,7 +759,9 @@ std::optional<std::string> Playback(
       launch.calibration_with_mask,
       launch.force_reconfigure,
       launch.sinks,
-      launch.saved_stitch_time};
+      launch.saved_stitch_time,
+      launch.start,
+      launch.expected_invalidation};
   const auto seen = hm::application::amd::SeeCalibration(*resolved, line, completion_asked);
   if (!seen.ok())
     return std::string(launch.calibration_only ? "a stitched playback" : "a Program launch") +
@@ -830,6 +840,20 @@ std::optional<std::string> Playback(
         std::string(configs.status().message());
   if (const auto refused = hm::application::amd::CalibratingLaunchNotOpened(*resolved, line, *configs))
     return *refused;
+  // Behind what the line may name: this unit opens no solve that a changed choice asks for, a matcher or a
+  // filter of the control points
+  // that is not the saved calibration's own, and a count that is not the saved game's (a frame plan's; the
+  // one the configurator saves for a reference by the line). The configurator would refuse such a launch
+  // once the game is written, or make an alignment whose mask it cannot publish.
+  if (const auto choice = hm::application::amd::ChoiceIsNotTheSavedCalibrations(*resolved))
+    return *choice;
+  if (const auto count = hm::application::amd::CountIsNotTheSavedGames(*resolved, line, *seen))
+    return *count;
+  // What the saved calibration binds a launch to, which the configurator refuses once the game is claimed:
+  // its capture's reference and playback start, its owner on a forced line or one of another reference, a
+  // saved frame plan's reference, and the game's own reference.
+  if (const auto bound = hm::application::amd::SavedCalibrationBindsAnother(*resolved, line, *seen))
+    return *bound;
   // Where the calibration's frames are in the recording, for a game whose cameras are saved: the one
   // question that opens the recording's chapters, so the last of them.
   if (const auto outside = hm::application::amd::CalibrationFrameOutsideRecording(*resolved, line, *seen))

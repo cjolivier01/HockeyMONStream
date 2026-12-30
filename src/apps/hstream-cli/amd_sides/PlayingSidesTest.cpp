@@ -4397,6 +4397,88 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
         "cameras of saved have behind their saved offsets)",
         "a reference a second before the end of cameras that have a fifth of a second");
     opened(with({"--stitch-frame-time=-00:00:00.100"}), "a reference a tenth of a second before their end");
+    // A reference counted from the beginning is where the pipeline that calibrates is put: at or past the
+    // cameras' length it has no pair.
+    refused_for(
+        with({"--stitch-frame-time=00:00:01"}),
+        "a calibration whose reference frame is outside the recording: First calibration frame is outside the "
+        "synchronized recording (--stitch-frame-time 00:00:01, at or past the end of the 0.200 s that the saved "
+        "cameras of saved have behind their saved offsets)",
+        "a reference a second from the beginning of cameras that have a fifth of a second");
+    opened(with({"--stitch-frame-time=00:00:00.100"}), "a reference a tenth of a second from their beginning");
+    // A reference by the line that is another time makes the configurator save a pending calibration with
+    // the saved game's count, here the baseline's: a line that asks for another count is refused.
+    {
+      const std::string why = "a reference by the line and a count by the line that the configurator would not save";
+      std::optional<int> finished;
+      const std::string said = Says(why, [&] {
+        finished = Start(with(
+            {"--stitch-frame-time=00:00:00.100",
+             "--options=stitching.calibration_frame_count=1,pipeline.hmstitcher.calibration-frame-count=1"}));
+      });
+      Expect(
+          finished && *finished == 78 &&
+              said.find("a calibration's frame count that a reference by the line would save as another") !=
+                  std::string::npos &&
+              said.find("(the baseline) and the launch asks for 1 ") != std::string::npos,
+          why + ": " + said);
+      opened(
+          with({"--options=stitching.calibration_frame_count=1,pipeline.hmstitcher.calibration-frame-count=1"}),
+          "the same count on a line of the game's own reference");
+    }
+  }
+  // No solve is opened that a changed choice asks for (CalibrationLaunch.h). A calibration saved under a
+  // claim of its owner, with the control points' two filters on: a line that names neither asks for the
+  // baseline's, which the configurator refuses once the game is written; said here first.
+  {
+    const std::string claimed = replaced(
+        "    invalidation_id: 8829c680-ca2d-4a48-90ac-4c39669a597e\n",
+        "    invalidation_id: 8829c680-ca2d-4a48-90ac-4c39669a597e\n"
+        "    backend_generation:\n"
+        "      invalidation_id: 8829c680-ca2d-4a48-90ac-4c39669a597e\n"
+        "      control_point_matcher: akaze-hamming\n"
+        "      control_point_filtering: {epipolar_ransac: true, homography_consistency: true}\n");
+    WriteGame(game, claimed);
+    const std::string both = "--options=stitching.control_point_filtering.epipolar_ransac=true,"
+                             "stitching.control_point_filtering.homography_consistency=true";
+    opened(with({both}), "the filters the saved calibration was reserved with");
+    refused_for(
+        with({}),
+        "a launch the application's configurator refuses: Stitching backend choices were superseded for this "
+        "calibration generation (the launch asks for the control points' filtering {epipolar-ransac=false, "
+        "homography-consistency=false} and the saved calibration of saved was reserved with the control points' "
+        "filtering {epipolar-ransac=true, homography-consistency=true})",
+        "a line that names no filter, on a calibration reserved with both");
+    WriteGame(game, kCompleteSettings);
+  }
+  // What the saved calibration binds a launch to (CalibrationLaunch.h), each the configurator's refusal once
+  // the game is claimed, said here first in the stitching library's words. The saved owner on a forced line:
+  // the forced clean runs under it, and a complete calibration is not pending. And the game's own reference
+  // against another by an option, on a forced line of a game without an owner: there the configurator's
+  // refusal comes after its forced clean.
+  {
+    WriteGame(game, kCompleteSettings);
+    refused_for(
+        with({"--force-reconfigure", "--clean-expected-invalidation-id=8829c680-ca2d-4a48-90ac-4c39669a597e"}),
+        "a launch the application's configurator refuses: Stitching invalidation was superseded",
+        "a forced line with the owner of a complete calibration");
+    WriteGame(
+        game,
+        "game:\n"
+        "  videos:\n"
+        "    left: [GX010107.MP4, GX020107.MP4]\n"
+        "    right: [GX010106.MP4]\n"
+        "  stitching:\n"
+        "    frame_offsets: {left: 1.062687, right: 0}\n"
+        "stitching:\n"
+        "  stitch_frame_time: '00:00:05'\n");
+    opened(with({"--force-reconfigure"}), "a forced line of a game that saves its own reference and no owner");
+    refused_for(
+        with({"--force-reconfigure", "--options=stitching.stitch_frame_time=00:00:10"}),
+        "a launch the application's configurator refuses: The calibration reference differs from the saved game. "
+        "Use --stitch-frame-time to replace it.",
+        "the same with another reference by an option");
+    WriteGame(game, kCompleteSettings);
   }
   // Parts of the saved state that are of another kind than the one read do not resolve, in the reader's
   // words.
