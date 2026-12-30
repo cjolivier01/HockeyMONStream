@@ -603,9 +603,9 @@ boxes): 0.04 s for the signals and 0.14 s for the rest.
 - **the measured detector**: a made-up game of 13,340 samples and 158,417 boxes goes through the library and
   has to give the table the Python program wrote for it: 15 stretches and three periods to the hundredth of
   a second, and the digest of every signal and of every input of every sample;
-- **the arithmetic**: numbers with numpy's and Python's answers, on which a simpler sum, interpolation of a
-  quantile, total or filling of a gap answers otherwise, and so does a product fused into the sum after it
-  (below);
+- **the arithmetic**: numbers with numpy's and Python's answers. On all but four of the rows a simpler sum,
+  interpolation of a quantile, total or filling of a gap answers otherwise, and on four a product fused into
+  the sum after it does (below);
 - **corners and boundaries**: a run's first sample in the path, in the usual number of boxes and in a break's
   last seconds; a mean over one sample; a set-up near the run's start; a comparison at its own number (a
   speed of exactly 0.35 and of exactly 1, a set-up at its two thresholds, a stretch at exactly the guard's
