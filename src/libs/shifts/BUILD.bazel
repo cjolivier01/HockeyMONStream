@@ -185,10 +185,12 @@ cc_library(
     srcs = [
         "EffectiveShifts.cpp",
         "ShiftClips.cpp",
+        "ShiftReview.cpp",
     ],
     hdrs = [
         "EffectiveShifts.h",
         "ShiftClips.h",
+        "ShiftReview.h",
     ],
     include_prefix = INCLUDE_PREFIX,
     visibility = ["//visibility:public"],
@@ -203,6 +205,17 @@ cc_test(
     name = "effective_shifts_test",
     size = "small",
     srcs = ["EffectiveShiftsTest.cpp"],
+    deps = [
+        ":documents",
+        ":effective",
+        ":settings",
+    ],
+)
+
+cc_test(
+    name = "shift_review_test",
+    size = "small",
+    srcs = ["ShiftReviewTest.cpp"],
     deps = [
         ":documents",
         ":effective",
@@ -240,6 +253,39 @@ cc_library(
         "//src/libs/recording:published_archives",
         "@com_google_absl//absl/status",
         "@com_google_absl//absl/status:statusor",
+    ],
+)
+
+# What a person's one command says of a game's shifts: a number resolved through a video's sidecar or the
+# list, and the statements a verb appends.
+cc_library(
+    name = "correct",
+    srcs = ["ShiftCorrect.cpp"],
+    hdrs = ["ShiftCorrect.h"],
+    include_prefix = INCLUDE_PREFIX,
+    visibility = ["//visibility:public"],
+    deps = [
+        ":documents",
+        ":effective",
+        ":settings",
+        ":time",
+        ":videos",
+        "@com_google_absl//absl/status",
+        "@com_google_absl//absl/status:statusor",
+    ],
+)
+
+cc_test(
+    name = "shift_correct_test",
+    size = "small",
+    srcs = ["ShiftCorrectTest.cpp"],
+    deps = [
+        ":correct",
+        ":documents",
+        ":effective",
+        ":json",
+        ":settings",
+        ":videos",
     ],
 )
 

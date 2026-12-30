@@ -216,6 +216,91 @@ absl::StatusOr<std::string> PrintCorrectionsForSave(const LoadedCorrections& loa
   return text;
 }
 
+json::Node CorrectionsTreeToEdit(const LoadedCorrections& loaded) {
+  if (loaded.document)
+    return loaded.document;
+  // The members a save owns stand first; the save gives them their values.
+  Node tree = Node::Object();
+  tree.Set("schema", Node::Text(kCorrectionsSchema));
+  tree.Set("revision", Node::Whole(0));
+  return tree;
+}
+
+int64_t AppendAction(
+    json::Node* tree,
+    const Corrections& loaded,
+    const std::vector<Statement>& statements,
+    const Clock& list_clock) {
+  // What defines game time, as far as the list in use says more of it than the document does.
+  Node clock = tree->Member("clock");
+  if (!clock.IsObject())
+    clock = Node::Object();
+  const Node stated = BuildClock(list_clock);
+  for (const char* member : {"frame_rate", "left_offset_ns", "right_offset_ns", "input_start_times", "first_chapters"})
+    if (!clock.Member(member) && stated.Member(member))
+      clock.Set(member, stated.Member(member));
+  if (!clock.Names().empty())
+    tree->Set("clock", clock);
+  tree->Set("redo", Node::Array());
+  Node rows = tree->Member("statements");
+  if (!rows.IsArray()) {
+    rows = Node::Array();
+    tree->Set("statements", rows);
+  }
+  // Actions stand in ascending order, so the last statement has the highest.
+  const int64_t action = (loaded.statements.empty() ? 0 : loaded.statements.back().action) + 1;
+  for (const Statement& statement : statements) {
+    Node row = Node::Object();
+    row.Set("action", Node::Whole(action));
+    row.Set("kind", Node::Text(statement.kind == StatementKind::kOn ? "on" : "off"));
+    if (statement.kind != StatementKind::kOn)
+      row.Set("scope", Node::Text(statement.kind == StatementKind::kOffShift ? "shift" : "span"));
+    row.Set("side", Node::Text(statement.side));
+    row.Set("number", Node::Text(statement.number));
+    row.Set("start_ms", Node::Whole(statement.start_ms));
+    row.Set("end_ms", Node::Whole(statement.end_ms));
+    row.Set("created_utc", Node::Text(statement.created_utc));
+    rows.Add(row);
+  }
+  return action;
+}
+
+absl::StatusOr<int64_t> UndoAction(json::Node* tree, const Corrections& loaded) {
+  std::optional<int64_t> action;
+  for (const Statement& statement : loaded.statements)
+    if (!statement.undone)
+      action = statement.action;
+  if (!action)
+    return absl::NotFoundError("the game's corrections hold no statement that is applied: there is nothing to undo");
+  const Node rows = tree->Member("statements");
+  for (size_t i = 0; i < loaded.statements.size(); ++i)
+    if (loaded.statements[i].action == *action)
+      rows.Element(i).Set("void", Node::Truth(true));
+  Node redo = tree->Member("redo");
+  if (!redo.IsArray()) {
+    redo = Node::Array();
+    tree->Set("redo", redo);
+  }
+  redo.Add(Node::Whole(*action));
+  return *action;
+}
+
+absl::StatusOr<int64_t> RedoAction(json::Node* tree, const Corrections& loaded) {
+  if (loaded.redo.empty())
+    return absl::NotFoundError(
+        "the game's corrections hold no action that was undone and can be brought back: there is nothing to redo");
+  const int64_t action = loaded.redo.back();
+  const Node rows = tree->Member("statements");
+  for (size_t i = 0; i < loaded.statements.size(); ++i)
+    if (loaded.statements[i].action == action)
+      rows.Element(i).Remove("void");
+  Node redo = Node::Array();
+  for (size_t i = 0; i + 1 < loaded.redo.size(); ++i)
+    redo.Add(Node::Whole(loaded.redo[i]));
+  tree->Set("redo", redo);
+  return action;
+}
+
 absl::Status CheckSameClock(const Clock& corrections, const Clock& list, bool* compared) {
   *compared = false;
   const auto differs = [](const std::string& what) {

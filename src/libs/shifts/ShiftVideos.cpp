@@ -9,11 +9,13 @@
 #include <cerrno>
 #include <cstring>
 #include <random>
+#include <tuple>
 #include <utility>
 
 #include "hstream/src/libs/recording/PublishedArchives.h"
 #include "hstream/src/libs/shifts/ShiftGrammar.h"
 #include "hstream/src/libs/shifts/ShiftJson.h"
+#include "hstream/src/libs/shifts/ShiftReview.h"
 #include "hstream/src/libs/shifts/ShiftRules.h"
 #include "hstream/src/libs/shifts/ShiftTime.h"
 
@@ -134,7 +136,7 @@ std::string NothingToCut(const PlayerKey& player, const ClipPlan& plan, size_t u
       why += (why.empty() ? "" : ", ") + std::to_string(count) + " " + what;
   };
   add(plan.not_taken,
-      inclusion == Inclusion::kUncertain ? "in the player's video, which a review file leaves out"
+      inclusion == Inclusion::kUncertain ? "not for review, which a review file leaves out"
                                          : "left out as uncertain, which --include-uncertain takes");
   add(plan.dropped, "dropped");
   add(plan.outside, "outside the archive");
@@ -294,6 +296,18 @@ std::string RandomSuffix() {
   return suffix;
 }
 
+// The two lists of a sidecar that say what stands where in the video: a shift a row of `clips`, and in a
+// review file a candidate a row of `candidates`. The rows are alike but for three names.
+struct ClipRows {
+  std::vector<VideoClip> VideoSidecar::*rows;
+  const char* name; // the member that holds the rows
+  const char* what; // the member that holds a row's number, and what its id begins with
+  const char* span; // the member that holds what the row is of, from when to when
+  const char* spans; // and what that is called
+};
+constexpr ClipRows kShiftRows{&VideoSidecar::clips, "clips", "shift", "stay_ms", "stay"};
+constexpr ClipRows kCandidateRows{&VideoSidecar::candidates, "candidates", "candidate", "span_ms", "span"};
+
 // A file's bytes and their hash as the game holds them now; an empty hash where the file is not there.
 absl::StatusOr<std::string> HashNow(const fs::path& file, size_t maximum, const std::string& what) {
   const auto bytes = json::ReadFile(file, maximum, what);
@@ -379,32 +393,37 @@ absl::Status ValidateVideoSidecar(const VideoSidecar& sidecar) {
   }
   rules.Require(at == sidecar.duration_ms, "duration_ms", "must be the length of the ranges together");
 
-  rules.Limit("clips", sidecar.clips.size(), kMaximumVideoClips);
-  const std::string id = "shift:" + sidecar.side + ":" + sidecar.number + ":";
-  for (size_t i = 0; i < sidecar.clips.size(); ++i) {
-    const VideoClip& clip = sidecar.clips[i];
-    const std::string row = At("clips", i);
-    rules.Range(row + ".shift", clip.shift, 1, kMaximumCount);
-    rules.Range(row + ".period", clip.period, 0, 99);
-    rules.Range(row + ".stay_ms[0]", clip.stay_start_ms, 0, kMaximumTimeMs);
-    rules.Range(row + ".stay_ms[1]", clip.stay_end_ms, 0, kMaximumTimeMs);
-    rules.Require(clip.stay_start_ms < clip.stay_end_ms, row + ".stay_ms[1]", "must be after " + row + ".stay_ms[0]");
-    rules.Require(
-        clip.id == id + std::to_string(clip.stay_start_ms / 1000),
-        row + ".id",
-        "must be shift:SIDE:NUMBER:SECOND of the video's player and the second its stay begins in");
-    rules.Range(row + ".range", clip.range, 0, static_cast<int64_t>(sidecar.ranges.size()) - 1);
-    if (rules.status().ok()) {
-      const VideoRange& range = sidecar.ranges[static_cast<size_t>(clip.range)];
+  for (const ClipRows& kind : {kShiftRows, kCandidateRows}) {
+    const std::vector<VideoClip>& clips = sidecar.*kind.rows;
+    rules.Limit(kind.name, clips.size(), kMaximumVideoClips);
+    const std::string id = std::string(kind.what) + ":" + sidecar.side + ":" + sidecar.number + ":";
+    const std::string span = std::string(".") + kind.span;
+    for (size_t i = 0; i < clips.size(); ++i) {
+      const VideoClip& clip = clips[i];
+      const std::string row = At(kind.name, i);
+      rules.Range(row + "." + kind.what, clip.shift, 1, kMaximumCount);
+      rules.Range(row + ".period", clip.period, 0, 99);
+      rules.Range(row + span + "[0]", clip.stay_start_ms, 0, kMaximumTimeMs);
+      rules.Range(row + span + "[1]", clip.stay_end_ms, 0, kMaximumTimeMs);
+      rules.Require(clip.stay_start_ms < clip.stay_end_ms, row + span + "[1]", "must be after " + row + span + "[0]");
       rules.Require(
-          clip.at_ms >= range.at_ms && clip.at_ms < range.at_ms + (range.end_ms - range.start_ms),
-          row + ".at_ms",
-          "must lie in the clip's range");
+          clip.id == id + std::to_string(clip.stay_start_ms / 1000),
+          row + ".id",
+          std::string("must be ") + kind.what + ":SIDE:NUMBER:SECOND of the video's player and the second its " +
+              kind.spans + " begins in");
+      rules.Range(row + ".range", clip.range, 0, static_cast<int64_t>(sidecar.ranges.size()) - 1);
+      if (rules.status().ok()) {
+        const VideoRange& range = sidecar.ranges[static_cast<size_t>(clip.range)];
+        rules.Require(
+            clip.at_ms >= range.at_ms && clip.at_ms < range.at_ms + (range.end_ms - range.start_ms),
+            row + ".at_ms",
+            "must lie in the clip's range");
+      }
+      rules.Require(
+          !clip.title.empty() && clip.title.size() <= media::kMaximumSpliceChapterTitleBytes && IsLine(clip.title, 255),
+          row + ".title",
+          "must be a line of at most 255 bytes");
     }
-    rules.Require(
-        !clip.title.empty() && clip.title.size() <= media::kMaximumSpliceChapterTitleBytes && IsLine(clip.title, 255),
-        row + ".title",
-        "must be a line of at most 255 bytes");
   }
   return rules.status();
 }
@@ -440,23 +459,28 @@ absl::StatusOr<std::string> PrintVideoSidecar(const VideoSidecar& sidecar) {
     ranges.Add(row);
   }
   root.Set("ranges", ranges);
-  Node clips = Node::Array();
-  for (const VideoClip& clip : sidecar.clips) {
-    Node row = Node::Object();
-    row.Set("shift", Whole(clip.shift));
-    row.Set("id", Node::Text(clip.id));
-    if (clip.period > 0)
-      row.Set("period", Whole(clip.period));
-    Node stay = Node::Array();
-    stay.Add(Whole(clip.stay_start_ms));
-    stay.Add(Whole(clip.stay_end_ms));
-    row.Set("stay_ms", stay);
-    row.Set("range", Whole(clip.range));
-    row.Set("at_ms", Whole(clip.at_ms));
-    row.Set("title", Node::Text(clip.title));
-    clips.Add(row);
+  for (const ClipRows& kind : {kShiftRows, kCandidateRows}) {
+    // A video without candidates has no such member: a player's video, and a review file of shifts alone.
+    if (kind.rows == &VideoSidecar::candidates && sidecar.candidates.empty())
+      continue;
+    Node clips = Node::Array();
+    for (const VideoClip& clip : sidecar.*kind.rows) {
+      Node row = Node::Object();
+      row.Set(kind.what, Whole(clip.shift));
+      row.Set("id", Node::Text(clip.id));
+      if (clip.period > 0)
+        row.Set("period", Whole(clip.period));
+      Node stay = Node::Array();
+      stay.Add(Whole(clip.stay_start_ms));
+      stay.Add(Whole(clip.stay_end_ms));
+      row.Set(kind.span, stay);
+      row.Set("range", Whole(clip.range));
+      row.Set("at_ms", Whole(clip.at_ms));
+      row.Set("title", Node::Text(clip.title));
+      clips.Add(row);
+    }
+    root.Set(kind.name, clips);
   }
-  root.Set("clips", clips);
   std::string text = json::Print(root);
   if (text.size() > kMaximumVideoSidecarBytes)
     return absl::InvalidArgumentError(
@@ -505,23 +529,28 @@ absl::StatusOr<VideoSidecar> ParseVideoSidecar(std::string_view text) {
     range.at_ms = row.Whole("at_ms", INT64_MIN, INT64_MAX);
     sidecar.ranges.push_back(range);
   }
-  const Node clips = top.Array("clips", kMaximumVideoClips);
-  for (size_t i = 0; i < clips.Size() && fault.ok(); ++i) {
-    const std::string place = At("clips", i);
-    Fields row(clips.Element(i), place, &fault);
-    VideoClip clip;
-    clip.shift = row.Whole("shift", INT64_MIN, INT64_MAX);
-    clip.id = row.Text("id", kMaximumTextBytes);
-    clip.period = row.WholeIf("period", INT64_MIN, INT64_MAX).value_or(0);
-    const Node stay = row.Array("stay_ms", 2);
-    if (row.ok() && stay.Size() != 2)
-      row.Fail("stay_ms", "must be the stay's start and its end");
-    clip.stay_start_ms = json::WholeElement(stay, 0, place + ".stay_ms[0]", INT64_MIN, INT64_MAX, &fault);
-    clip.stay_end_ms = json::WholeElement(stay, 1, place + ".stay_ms[1]", INT64_MIN, INT64_MAX, &fault);
-    clip.range = row.Whole("range", INT64_MIN, INT64_MAX);
-    clip.at_ms = row.Whole("at_ms", INT64_MIN, INT64_MAX);
-    clip.title = row.Text("title", kMaximumTextBytes);
-    sidecar.clips.push_back(std::move(clip));
+  for (const ClipRows& kind : {kShiftRows, kCandidateRows}) {
+    // The clips have to be there; the candidates are a review file's, and a file without them has none.
+    const Node clips = kind.rows == &VideoSidecar::clips ? top.Array(kind.name, kMaximumVideoClips)
+                                                         : top.ArrayIf(kind.name, kMaximumVideoClips);
+    const std::string span = std::string(".") + kind.span;
+    for (size_t i = 0; i < clips.Size() && fault.ok(); ++i) {
+      const std::string place = At(kind.name, i);
+      Fields row(clips.Element(i), place, &fault);
+      VideoClip clip;
+      clip.shift = row.Whole(kind.what, INT64_MIN, INT64_MAX);
+      clip.id = row.Text("id", kMaximumTextBytes);
+      clip.period = row.WholeIf("period", INT64_MIN, INT64_MAX).value_or(0);
+      const Node stay = row.Array(kind.span, 2);
+      if (row.ok() && stay.Size() != 2)
+        row.Fail(kind.span, std::string("must be the ") + kind.spans + "'s start and its end");
+      clip.stay_start_ms = json::WholeElement(stay, 0, place + span + "[0]", INT64_MIN, INT64_MAX, &fault);
+      clip.stay_end_ms = json::WholeElement(stay, 1, place + span + "[1]", INT64_MIN, INT64_MAX, &fault);
+      clip.range = row.Whole("range", INT64_MIN, INT64_MAX);
+      clip.at_ms = row.Whole("at_ms", INT64_MIN, INT64_MAX);
+      clip.title = row.Text("title", kMaximumTextBytes);
+      (sidecar.*kind.rows).push_back(std::move(clip));
+    }
   }
   if (!fault.ok())
     return fault;
@@ -547,9 +576,96 @@ std::optional<int64_t> GameTimeAt(const VideoSidecar& sidecar, int64_t position_
   return std::nullopt;
 }
 
+PublishedVideos ListVideos(const std::filesystem::path& game) {
+  PublishedVideos found;
+  const fs::path directory = game / kVideoDirectory;
+  const std::string_view suffix = kVideoSidecarSuffix;
+  std::vector<std::string> sidecars;
+  for (const std::string& name : Entries(directory))
+    if (name.size() > suffix.size() && name.compare(name.size() - suffix.size(), suffix.size(), suffix) == 0)
+      sidecars.push_back(name);
+  // In the order of their names, so that which are read of a directory that holds too many does not depend
+  // on the order a file system lists them in.
+  std::sort(sidecars.begin(), sidecars.end());
+  for (const std::string& name : sidecars) {
+    if (found.videos.size() + found.unread.size() >= kMaximumListedVideos) {
+      found.more = true;
+      break;
+    }
+    auto sidecar = ReadVideoSidecar(directory / name);
+    if (!sidecar.ok()) {
+      found.unread.push_back(name);
+      continue;
+    }
+    PublishedVideo video;
+    video.file_name = name.substr(0, name.size() - suffix.size());
+    // The K of a name that ends -vK.mp4, K at most nine digits.
+    const std::string& file = video.file_name;
+    size_t at = file.size() >= 4 && file.compare(file.size() - 4, 4, ".mp4") == 0 ? file.size() - 4 : 0;
+    int64_t place = 1;
+    for (; at > 0 && Digit(file[at - 1]) && place <= 100'000'000; --at, place *= 10)
+      video.version += (file[at - 1] - '0') * place;
+    if (at < 2 || file.compare(at - 2, 2, "-v") != 0)
+      video.version = 0;
+    struct stat status {};
+    video.present = ::lstat((directory / file).c_str(), &status) == 0 && S_ISREG(status.st_mode);
+    video.sidecar = std::move(*sidecar);
+    found.videos.push_back(std::move(video));
+  }
+  std::stable_sort(
+      found.videos.begin(), found.videos.end(), [](const PublishedVideo& left, const PublishedVideo& right) {
+        return std::tie(left.sidecar.created_utc, left.version, left.file_name) <
+            std::tie(right.sidecar.created_utc, right.version, right.file_name);
+      });
+  return found;
+}
+
+bool HoldsWhatTheListSays(
+    const VideoSidecar& sidecar,
+    const ShiftList& list,
+    const EffectiveList& effective,
+    const VideoSettings& video,
+    const ReviewSettings& review) {
+  const EffectivePlayer* player = FindPlayer(effective, {sidecar.side, sidecar.number});
+  if (!player)
+    return false;
+  // No video shows time a person removed.
+  for (const VideoRange& range : sidecar.ranges)
+    if (CoveredOf(player->off_time, range.start_ms, range.end_ms) > 0)
+      return false;
+  // What a row of the video is told by: its number and what it is of, from when to when.
+  using Rows = std::vector<std::tuple<int64_t, int64_t, int64_t>>;
+  const auto held = [](const std::vector<VideoClip>& clips) {
+    Rows rows;
+    for (const VideoClip& clip : clips)
+      rows.emplace_back(clip.shift, clip.stay_start_ms, clip.stay_end_ms);
+    std::sort(rows.begin(), rows.end());
+    return rows;
+  };
+  const bool is_review = sidecar.form == "review";
+  Rows certain, standing, for_review, candidates;
+  for (const EffectiveShift& shift : player->shifts) {
+    const std::tuple<int64_t, int64_t, int64_t> row{shift.number, shift.start_ms, shift.end_ms};
+    if (shift.state != ShiftState::kDropped)
+      standing.push_back(row);
+    if (InPlayersVideo(shift, video))
+      certain.push_back(row);
+    if (ForReview(shift, video, review))
+      for_review.push_back(row);
+  }
+  if (const Player* listed = ListedPlayer(list, *player))
+    for (const NumberedCandidate& open : OpenCandidates(*listed, *player))
+      candidates.emplace_back(open.number, open.candidate->start_ms, open.candidate->end_ms);
+  const Rows shown = held(sidecar.clips);
+  if (is_review)
+    return shown == for_review && held(sidecar.candidates) == candidates;
+  return sidecar.candidates.empty() && (shown == certain || shown == standing);
+}
+
 absl::StatusOr<VideoSource> OpenVideoSource(const VideoSourceRequest& request) {
   VideoSource source;
   source.game = request.game;
+  source.review = request.review;
   const auto chosen = ChooseList(request.game, request.list, request.run);
   if (!chosen.ok())
     return chosen.status();
@@ -732,7 +848,7 @@ absl::StatusOr<PlayerVideoPlan> PlanPlayerVideo(
     return absl::NotFoundError("the list " + source.list_name + " holds no player " + PlayerName(key));
   PlayerVideoPlan plan;
   plan.player = key;
-  plan.clips = PlanClips(*player, source.list, settings, inclusion, source.times);
+  plan.clips = PlanClips(*player, source.list, settings, inclusion, source.times, source.review);
   if (const absl::Status fitted = Fit(source, &plan.clips, &plan.unstartable); !fitted.ok())
     return fitted;
   if (plan.clips.clips.empty()) {
@@ -798,9 +914,11 @@ absl::StatusOr<PlayerVideoPlan> PlanPlayerVideo(
     sidecar.ranges.push_back(range);
   }
   for (const Clip& clip : plan.clips.clips) {
+    const ClipRows& kind = clip.candidate > 0 ? kCandidateRows : kShiftRows;
     VideoClip made;
-    made.shift = clip.shift;
-    made.id = "shift:" + key.side + ":" + key.number + ":" + std::to_string(clip.stay_start_ms / 1000);
+    made.shift = clip.candidate > 0 ? clip.candidate : clip.shift;
+    made.id =
+        std::string(kind.what) + ":" + key.side + ":" + key.number + ":" + std::to_string(clip.stay_start_ms / 1000);
     made.period = clip.period;
     made.stay_start_ms = clip.stay_start_ms;
     made.stay_end_ms = clip.stay_end_ms;
@@ -808,7 +926,7 @@ absl::StatusOr<PlayerVideoPlan> PlanPlayerVideo(
     const int64_t into = (clip.start_ms - origin) * kMillisecond - plan.splice.ranges[clip.range].start_ns;
     made.at_ms = Rounded(plan.splice.range_at_ns[clip.range] + into);
     made.title = clip.title;
-    sidecar.clips.push_back(std::move(made));
+    (sidecar.*kind.rows).push_back(std::move(made));
   }
   plan.sha256 = PlanSha256(source.archive_name, sidecar.archive_size, origin, plan.asked, plan.clips.clips);
   sidecar.plan_sha256 = plan.sha256;

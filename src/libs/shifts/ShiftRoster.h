@@ -99,7 +99,8 @@ std::string PrintRosterSide(const std::vector<RosterPlayer>& players);
 // Each changes the tree where it stands and keeps what it does not speak of: members a newer build wrote,
 // and what another source calls a player whose number stays.
 
-// The tree an edit begins from: the loaded document, or a new object for a game without a roster.
+// The tree an edit begins from: the loaded document itself, which the edit then changes where it stands, or a
+// new object for a game without a roster. What was loaded takes one edit and one save.
 json::Node RosterTreeToEdit(const LoadedRoster& loaded);
 // Gives a side these players, in this order. A player whose number the side held keeps his other members.
 void SetRosterSide(json::Node* tree, const std::string& side, const std::vector<RosterPlayer>& players);
