@@ -1,6 +1,7 @@
 #include "DecodeSource.h"
 #include "hstream/src/apps/apps-common/deepstream_config_yaml.h"
 #include "hstream/src/apps/apps-common/deepstream_sources.h"
+#include "hstream/src/libs/common/CompressedQueues.h"
 
 namespace hm::benchmark {
 namespace {
@@ -9,6 +10,9 @@ struct Source {
   NvDsSrcBin bin{};
   Source() {
     bin.config = &config;
+  }
+  ~Source() {
+    g_free(config.uri);
   }
 };
 
@@ -63,18 +67,21 @@ absl::Status LinkDecodeSource(
   }
   if (!parse_source_yaml(&state->config, properties, path.parent_path().string()))
     return absl::InvalidArgumentError("Invalid URI decoder configuration");
+  const auto queues = gst::ReadCompressedQueues(config);
+  if (!queues.ok())
+    return queues.status();
+  state->config.read_ahead = queues->input;
+  auto* uri = state->config.uri = gst_filename_to_uri(path.c_str(), nullptr);
+  if (!uri)
+    return absl::InvalidArgumentError("Invalid recording path: " + path.string());
   auto* src = make_uri_decode_element(&state->bin);
   if (!src)
     return absl::UnavailableError("Missing GStreamer URI decoder");
   gst_bin_add(GST_BIN(pipeline), src);
   g_object_set_data_full(
       G_OBJECT(src), "hstream-source-state", state.release(), [](gpointer p) { delete static_cast<Source*>(p); });
-  auto* uri = gst_filename_to_uri(path.c_str(), nullptr);
-  if (!uri)
-    return absl::InvalidArgumentError("Invalid recording path: " + path.string());
   auto* caps = gst_caps_from_string("video/x-raw(memory:NVMM)");
   g_object_set(src, "uri", uri, "caps", caps, "expose-all-streams", TRUE, nullptr);
-  g_free(uri);
   gst_caps_unref(caps);
   g_signal_connect(src, "autoplug-select", G_CALLBACK(Select), nullptr);
   g_signal_connect(src, "pad-added", G_CALLBACK(PadAdded), sink);

@@ -7,31 +7,90 @@ cc_binary(
     name = "hstream-shifts",
     srcs = [
         "Commands.h",
+        "Correct.cpp",
         "Cut.cpp",
+        "Import.cpp",
+        "List.cpp",
+        "Roster.cpp",
+        "Scan.cpp",
+        "Shown.cpp",
+        "Shown.h",
+        "Video.cpp",
         "main.cpp",
     ],
     visibility = ["//visibility:public"],
     deps = [
+        "//src/libs/common:baseline_config",
+        "//src/libs/common:game_storage",
         "//src/libs/media:mp4_splice",
         "//src/libs/program:file_output",
+        "//src/libs/recording:published_archives",
+        "//src/libs/shifts:correct",
+        "//src/libs/shifts:documents",
+        "//src/libs/shifts:effective",
+        "//src/libs/shifts:evidence",
+        "//src/libs/shifts:import",
+        "//src/libs/shifts:json",
+        "//src/libs/shifts:number_reader",
+        "//src/libs/shifts:reader_cpus",
+        "//src/libs/shifts:run",
+        "//src/libs/shifts:scan",
+        "//src/libs/shifts:scan_settings",
+        "//src/libs/shifts:settings",
+        "//src/libs/shifts:storage",
+        "//src/libs/shifts:time",
+        "//src/libs/shifts:videos",
+        "//src/libs/shifts:work_directory",
         "@com_google_absl//absl/status",
         "@com_google_absl//absl/status:statusor",
+        "@yaml-cpp",
     ],
 )
 
-# The built tool on MP4s written by hand, so on every host: a cut end to end, each exit status the
-# command can give, and what stops it.
-py_test(
-    name = "shifts_tool_test",
-    size = "small",
-    srcs = ["ShiftsToolTest.py"],
-    args = [
-        "$(location :hstream-shifts)",
-        "$(location //src/libs/media:synthetic_mp4_file)",
-    ],
-    data = [
-        ":hstream-shifts",
-        "//src/libs/media:synthetic_mp4_file",
-    ],
-    main = "ShiftsToolTest.py",
+# Preloaded by the tool test to make the calls on a command's output wait or fail as they do on a
+# network share, and to record how the output is handed to the file system.
+cc_binary(
+    name = "slow_file_shim.so",
+    testonly = True,
+    srcs = ["SlowFileShim.c"],
+    linkopts = ["-ldl"],
+    linkshared = True,
 )
+
+# The built tool on MP4s written by hand and on made-up games, so on every host: a cut end to end, a list
+# imported and printed, a roster typed and a list corrected, a made-up run scanned with a graph that stands in
+# for the reader's model, each exit status the commands can give, what stops them and what they leave. One
+# source, two tests: `shifts_tool_test` holds the cases of `cut`, `import`, the first of `list`, `video` and
+# `scan`; `shifts_correct_tool_test` those of `roster`, `correct`, what `list` shows of a corrected list and
+# of what is for review, and the review file. The scans that read pictures need this host's ffmpeg to encode
+# the pictures the test draws and this build to decode them; where either cannot, the test says SKIPPED and
+# holds what `scan` refuses.
+[
+    py_test(
+        name = name,
+        # Seconds of it are waits the shim makes, and every cut synchronizes a file on the host's disk.
+        size = "medium",
+        srcs = ["ShiftsToolTest.py"],
+        args = [
+            "$(location :hstream-shifts)",
+            "$(location //src/libs/media:synthetic_mp4_file)",
+            "$(location //configs:baseline.yaml)",
+            "$(location //src/libs/recording:schema.sql)",
+            "$(location //src/libs/shifts:number_reader_stand_ins)",
+            part,
+        ],
+        data = [
+            ":hstream-shifts",
+            ":slow_file_shim.so",
+            "//configs:baseline.yaml",
+            "//src/libs/media:synthetic_mp4_file",
+            "//src/libs/recording:schema.sql",
+            "//src/libs/shifts:number_reader_stand_ins",
+        ],
+        main = "ShiftsToolTest.py",
+    )
+    for name, part in (
+        ("shifts_tool_test", "cut-import-video"),
+        ("shifts_correct_tool_test", "roster-correct-review"),
+    )
+]

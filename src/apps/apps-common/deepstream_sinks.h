@@ -32,6 +32,7 @@
 #include <gst/gst.h>
 
 #include "deepstream_config.h"
+#include "hstream/src/libs/common/CompressedQueues.h"
 #include "hstream/src/libs/program/ArchiveInterpolation.h"
 
 #include <memory>
@@ -109,6 +110,7 @@ typedef struct {
   guint copy_meta;
   NvDsEncOutputIOMode output_io_mode;
   gint sw_preset;
+  hm::gst::ArchiveQueue archive_queue{};
 } NvDsSinkEncoderConfig;
 
 typedef struct {

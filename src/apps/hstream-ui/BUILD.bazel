@@ -902,7 +902,12 @@ cc_library(
     copts = COMMON_COPTS,
     target_compatible_with = QT_UI_COMPATIBILITY,
     visibility = ["//visibility:public"],
-    deps = [":highlight_plan", "//src/libs/recording", "@qt//:qt_core"],
+    deps = [
+        ":highlight_plan",
+        "//src/libs/recording",
+        "//src/libs/recording:published_archives",
+        "@qt//:qt_core",
+    ],
 )
 
 cc_library(
@@ -953,6 +958,33 @@ cc_test(
     copts = COMMON_COPTS,
     target_compatible_with = QT_UI_COMPATIBILITY,
     deps = [":archive_catalog", "//src/libs/recording", "@qt//:qt_core"],
+)
+
+# The function the Highlights export cleans a file's name with, as HighlightsDialog.cpp has it: taken out of
+# that source by its text, so that a test holds it without the dialog, which needs a GPU. A player's shift
+# video is named by the same rule, written a second time without Qt (//src/libs/shifts:videos).
+genrule(
+    name = "safe_file_component_source",
+    srcs = ["HighlightsDialog.cpp"],
+    outs = ["SafeFileComponent.inc"],
+    cmd = "awk '/^QString safeFileComponent\\(QString value\\) \\{$$/ {found = 1} found {print} found && /^}$$/ {exit}' $< > $@ && " +
+          "grep -q '^}$$' $@",
+)
+
+cc_test(
+    name = "safe_file_component_test",
+    size = "small",
+    srcs = [
+        "SafeFileComponentTest.cpp",
+        ":safe_file_component_source",
+    ],
+    copts = COMMON_COPTS,
+    target_compatible_with = QT_UI_COMPATIBILITY,
+    deps = [
+        "//src/libs/shifts:file_component_cases",
+        "//src/libs/shifts:videos",
+        "@qt//:qt_core",
+    ],
 )
 
 cc_test(
@@ -1012,7 +1044,13 @@ cc_library(
     hdrs = ["HighlightTracking.h"],
     copts = COMMON_COPTS,
     target_compatible_with = QT_UI_COMPATIBILITY,
-    deps = [":highlight_plan", "//src/libs/recording:recording", "@qt//:qt_core"],
+    deps = [
+        ":highlight_plan",
+        "//src/libs/recording:program_view",
+        "//src/libs/recording:published_archives",
+        "//src/libs/recording:recording",
+        "@qt//:qt_core",
+    ],
 )
 
 cc_library(
@@ -1468,6 +1506,7 @@ cc_test(
         "//src/libs/common:gpu_memory_profile",
         "//src/libs/publication",
         "//src/libs/recording:recording",
+        "//src/libs/shifts:storage",
         "//src/libs/stitching:canvas_constraint_check",
         "//src/libs/stitching:player_frame_selection",
         "//src/libs/stitching:video_discovery",
@@ -1872,7 +1911,7 @@ cc_library(
     hdrs = ["WebJobSpec.h"],
     copts = COMMON_COPTS,
     target_compatible_with = QT_UI_COMPATIBILITY,
-    deps = ["@qt//:qt_core"],
+    deps = ["//src/libs/common:runtime_console", "@qt//:qt_core"],
 )
 
 cc_test(
@@ -2003,6 +2042,28 @@ cc_test(
     srcs = ["WebJobSpecTest.cpp"],
     copts = COMMON_COPTS,
     linkopts = ["-Wl,--wrap=fsync", "-Wl,--wrap=read"],
+    linkstatic = True,
+    target_compatible_with = QT_UI_COMPATIBILITY,
+    deps = [":web_job_spec", "@qt//:qt_core"],
+)
+
+# A live session's record beside the other writers of the run's log. Linked
+# statically with the five calls a record goes out through wrapped, to pin
+# them; the sessions' source is read as text, for where it names a record.
+cc_test(
+    name = "web_job_record_test",
+    srcs = ["WebJobRecordTest.cpp"],
+    args = ["$(location WebJobMain.cpp)"],
+    copts = COMMON_COPTS,
+    data = ["WebJobMain.cpp"],
+    linkopts = [
+        "-pthread",
+        "-Wl,--wrap=flockfile",
+        "-Wl,--wrap=funlockfile",
+        "-Wl,--wrap=fputs",
+        "-Wl,--wrap=fputc",
+        "-Wl,--wrap=fflush",
+    ],
     linkstatic = True,
     target_compatible_with = QT_UI_COMPATIBILITY,
     deps = [":web_job_spec", "@qt//:qt_core"],

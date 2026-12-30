@@ -6,7 +6,7 @@ launcher, and for the one application held to the launcher under one compiled de
 themselves: to a program that plays as the two do (AmdProgramFakeStandIn.py), which every case has to accept
 in both roles, and to the same program doing one thing wrong, which the case named beside each fault has to
 refuse. The stand-in's numbers depend on the bytes of the compiled detector it loaded, so the two roles agree
-only because the case gives the application the launcher's compiled detector.
+only because both ask the model cache for one key, and the application finds what the launcher compiled.
 """
 
 from fractions import Fraction
@@ -21,7 +21,8 @@ import tempfile
 RATE = Fraction(60000, 1001)
 RECORDING = {"rate": [RATE.numerator, RATE.denominator], "phase_ns": 2020838, "pairs": 2000, "pace": 0.003}
 START = "3"
-KEYS = {False: "a" * 64, True: "b" * 64}
+# The name both programs give their compiled detector in the model cache, and another.
+KEY, ANOTHER_KEY = "a" * 64, "b" * 64
 
 
 def harness():
@@ -34,7 +35,7 @@ def harness():
 
 def program(directory, name, application, fault=None, key=None):
     """A launcher for the stand-in in one role, with one fault or none."""
-    told = dict(RECORDING, application=application, fault=fault, key=key or KEYS[application],
+    told = dict(RECORDING, application=application, fault=fault, key=key or KEY,
                 schema=str(Path("src/libs/recording/schema.sql").resolve()))
     path = directory / name
     path.write_text("#!/bin/sh\nPROGRAM_FAKE_STAND_IN={} exec {} -B {} \"$@\"\n".format(
@@ -97,14 +98,11 @@ def main():
                 expect(False, f"{what}: {case} refuses it")
 
         # A program that plays as Program does is accepted by every case, in both roles. In the application's
-        # role the two programs name their detector by different keys, and agree all the same.
+        # role the two programs name their detector by one key, and the application finds the launcher's.
         for case in lifecycle.PROGRAM_FAKE_CASES:
             accepted(case, launcher, None, "the launcher's role")
             accepted(case, one, launcher, "the one application's role")
         expect(len(lifecycle.PROGRAM_FAKE_CASES) == 3, "three cases")
-        # Two programs of one key share the launcher's entry without a copy.
-        accepted("program_fake_bounded", program(programs, "one-same-key", True, key=KEYS[False]), launcher,
-                 "an application that names its detector as the launcher does")
 
         # One thing wrong, in the launcher's role: the case named refuses it, for the reason named.
         bounded, quit = "program_fake_bounded", "program_fake_quit"
@@ -141,10 +139,16 @@ def main():
                 ("rectangle", bounded, (against, "program:")),
                 ("detection", bounded, (against, "detections:")),
                 ("sample_time", bounded, ("the samples' times",)),
-                ("compiles_its_own", bounded, ("the application's detector was not the cache's",)),
+                ("compiles_its_own", bounded, ("the application's detector was not the launcher's compiled one",)),
                 ("one_more", bounded, ()),
                 ("stranger", bounded, ("changed in the game",))):
             refused(case, program(programs, "one-" + fault, True, fault), launcher, fault, *named)
+        # An application that names its detector by a key of its own compiles its own: every case refuses it,
+        # a stopped run's too, which compares no recording.
+        for case in lifecycle.PROGRAM_FAKE_CASES:
+            refused(case, program(programs, "one-own-key-" + case, True, key=ANOTHER_KEY), launcher,
+                    "a key of the application's own", "the application's detector was not the launcher's compiled one",
+                    ANOTHER_KEY)
         # Two recordings that hold one run are a recording and its copy, which say equal of anything: the
         # comparison refuses them, and the case with it.
         refused(bounded, program(programs, "one-same_run", True, "same_run"),

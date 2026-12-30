@@ -20,6 +20,22 @@ using LeafRanks = std::map<std::string, int>;
 YAML::Node MergeNodes(const YAML::Node& base, const YAML::Node& overlay, bool warn_if_key_not_in_dest);
 void RecordLeafRanks(const YAML::Node& overlay, const std::string& prefix, int rank, LeafRanks& ranks);
 
+// The settings a stitching calibration is made from, as dotted paths: each names itself and every key
+// below it. What the configurator compares a launch with before it keeps a saved calibration, and what
+// holds the calibration's state.
+inline constexpr const char* kCalibrationSettings[] = {
+    "stitching",
+    "hstream_ui",
+    "game.videos",
+    "game.stitching",
+    "video_in.projection",
+    "video_in.rotate_degrees",
+    "pipeline.hmstitcher",
+};
+
+// A whole section also names any calibration setting below it.
+bool NamesCalibrationSetting(const std::string& path);
+
 bool IsStitchingCleanupOption(const std::string& path);
 bool HasExplicitControlPointLimit(const LeafRanks& ranks);
 

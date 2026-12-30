@@ -200,6 +200,16 @@ absl::Status GatherCalibrationPlaylists(
   } catch (const YAML::Exception& error) {
     return absl::InvalidArgumentError("Invalid stitching.sync_method: " + std::string(error.what()));
   }
+  const auto persist = [&]() -> absl::Status {
+    if (!context.persist)
+      return absl::OkStatus();
+    const auto status = context.persist();
+    if (!status.ok() && context.generation.empty()) {
+      std::cerr << "Warnings: failed to save private config: " << status << std::endl;
+      return absl::OkStatus();
+    }
+    return status;
+  };
   const auto saved_chapters = [&](const char* path) {
     if (!context.require_pending)
       return std::vector<std::string>{};
@@ -261,12 +271,7 @@ absl::Status GatherCalibrationPlaylists(
     private_changed = remove_yaml_key_path(context.saved, {"stitching", "frame_offsets"}) || private_changed;
     private_changed = remove_yaml_key_path(context.saved, {"game", "stitching", "source_identity"}) || private_changed;
     if (private_changed) {
-      auto spp_status = context.persist();
-      if (!spp_status.ok()) {
-        if (!context.generation.empty())
-          return spp_status;
-        std::cerr << "Warnings: failed to save private config: " << spp_status << std::endl;
-      }
+      HM_RETURN_IF_ERROR(persist());
     }
   }
 
@@ -309,12 +314,7 @@ absl::Status GatherCalibrationPlaylists(
   if ((explicit_left || explicit_right) && !left_files.empty() && !right_files.empty()) {
     context.saved["game"]["videos"]["left"] = left_files;
     context.saved["game"]["videos"]["right"] = right_files;
-    auto spp_status = context.persist();
-    if (!spp_status.ok()) {
-      if (!context.generation.empty())
-        return spp_status;
-      std::cerr << "Warnings: failed to save private config: " << spp_status << std::endl;
-    }
+    HM_RETURN_IF_ERROR(persist());
   }
 
   // What each recording is before the inference reads a frame of it.
@@ -332,12 +332,7 @@ absl::Status GatherCalibrationPlaylists(
     // writes no record of its own.
     remove_yaml_key_path(context.effective, {"game", "stitching", "source_identity"});
     if (remove_yaml_key_path(context.saved, {"game", "stitching", "source_identity"})) {
-      auto spp_status = context.persist();
-      if (!spp_status.ok()) {
-        if (!context.generation.empty())
-          return spp_status;
-        std::cerr << "Warnings: failed to save private config: " << spp_status << std::endl;
-      }
+      HM_RETURN_IF_ERROR(persist());
     }
     const auto cameras = camera_playlists(videos);
     sources_read = BindSourceChapters(game_dir, cameras);
@@ -377,7 +372,7 @@ absl::Status GatherCalibrationPlaylists(
           (void)ReadCameraTrackFormat(chapter);
       });
     }
-    YAML::Node* staged = context.require_pending ? &context.saved : nullptr;
+    YAML::Node* staged = (context.require_pending || !context.persist) ? &context.saved : nullptr;
     HM_RETURN_IF_ERROR(
         context.create_rink_inference ? configure_game_orientation(
                                             game_dir,
@@ -419,12 +414,7 @@ absl::Status GatherCalibrationPlaylists(
     if (!left_files.empty() && !right_files.empty()) {
       context.saved["game"]["videos"]["left"] = left_files;
       context.saved["game"]["videos"]["right"] = right_files;
-      auto spp_status = context.persist();
-      if (!spp_status.ok()) {
-        if (!context.generation.empty())
-          return spp_status;
-        std::cerr << "Warnings: failed to save private config: " << spp_status << std::endl;
-      }
+      HM_RETURN_IF_ERROR(persist());
     }
   }
 
@@ -496,12 +486,7 @@ absl::Status GatherCalibrationPlaylists(
           context.effective["game"]["stitching"]["source_identity"] = YAML::Clone(record);
         }
       }
-      auto spp_status = context.persist();
-      if (!spp_status.ok()) {
-        if (!context.generation.empty())
-          return spp_status;
-        std::cerr << "Warnings: failed to save private config: " << spp_status << std::endl;
-      }
+      HM_RETURN_IF_ERROR(persist());
     } else if (context.launch_frame_offsets) {
       context.effective["game"]["stitching"]["input_start_times"] = WriteCameraSourceStarts(source_starts);
     }

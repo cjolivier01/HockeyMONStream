@@ -29,6 +29,7 @@
 
 #include "deepstream_config.h"
 #include "deepstream_dewarper.h"
+#include "hstream/src/libs/common/CompressedQueues.h"
 
 #include <optional>
 #include <string>
@@ -120,6 +121,7 @@ typedef struct NvDsSourceConfig {
   /** Video format to be applied at nvvideoconvert source pad. */
   gchar* video_format;
   gchar* media_type;
+  hm::gst::ReadAhead read_ahead{};
 } NvDsSourceConfig;
 
 typedef struct NvDsSrcParentBin NvDsSrcParentBin;

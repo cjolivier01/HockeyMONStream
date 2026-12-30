@@ -371,26 +371,33 @@ struct TopLevel {
 };
 TopLevel ReadTopLevel(const File& file) {
   TopLevel top;
+  // What is wrong with the file where its boxes end without a movie box. A file that has shown no
+  // file type box by then is most likely no MP4 at all: a list of ranges given as the source, say.
+  // The four bytes where a box has its name are then no name, and they are not repeated.
+  const auto fault = [&](const std::string& what) {
+    return file.name() +
+        (top.file_type.empty() ? " is not an MP4: it holds neither a file type box nor a movie box" : what);
+  };
   uint64_t at = 0;
   for (int boxes = 0; at < file.size(); ++boxes) {
     if (boxes >= kMaximumBoxesBeforeMovie)
-      Damage(file.name() + " holds no movie box among its first boxes");
+      Damage(fault(" holds no movie box among its first boxes"));
     if (file.size() - at < 8)
-      Damage(file.name() + " ends inside a box header");
+      Damage(fault(" ends inside a box header"));
     const std::string head = file.Read(at, 8);
     uint64_t size = Number(head.substr(0, 4));
     const std::string type = head.substr(4);
     uint64_t header = 8;
     if (size == 1) {
       if (file.size() - at < 16)
-        Damage(file.name() + " ends inside a box header");
+        Damage(fault(" ends inside a box header"));
       size = Number(file.Read(at + 8, 8));
       header = 16;
     } else if (size == 0) {
       size = file.size() - at;
     }
     if (size < header)
-      Damage(file.name() + " holds a box (" + Shown(type) + ") smaller than its own header");
+      Damage(fault(" holds a box (" + Shown(type) + ") smaller than its own header"));
     if (type == "moof")
       Refuse(file.name() + " is a fragmented MP4: a splice takes a file with one index");
     const bool movie = type == "moov";
@@ -404,10 +411,10 @@ TopLevel ReadTopLevel(const File& file) {
         return top;
     }
     if (size > file.size() - at)
-      Damage(file.name() + " ends inside its " + Shown(type) + " box, before any movie box");
+      Damage(fault(" ends inside its " + Shown(type) + " box, before any movie box"));
     at += size;
   }
-  Damage(file.name() + " holds no movie box");
+  Damage(fault(" holds no movie box"));
 }
 
 // The tables of a sample table box as one row a sample.
@@ -883,6 +890,7 @@ void WriteTrack(
     offsets.Add(static_cast<uint32_t>(offset));
     has_offsets |= offset != 0;
     has_negative_offsets |= offset < 0;
+    // With the unit a sample still fits 32 bits: CheckPlan refuses a plan in which one would not.
     sizes.push_back(static_cast<uint32_t>(table.size[sample] + added));
     if (!table.every_sample_syncs && table.syncs(sample))
       sync.push_back(static_cast<uint32_t>(sizes.size()));
@@ -1002,8 +1010,10 @@ void CheckPlan(const Mp4Index& index, const SplicePlan& plan) {
   for (const auto& chapter : plan.chapters)
     if (chapter.title.size() > kMaximumSpliceChapterTitleBytes)
       Reject("The plan holds a chapter title longer than a chapter list takes");
+  const uint64_t unit = EndOfSequenceUnit(index).size();
   uint64_t pictures = 0, frames = 0;
-  for (const auto& piece : plan.pieces) {
+  for (size_t number = 0; number < plan.pieces.size(); ++number) {
+    const auto& piece = plan.pieces[number];
     if (piece.video_first < 0 || piece.video_count < 1 ||
         static_cast<uint64_t>(piece.video_first) + static_cast<uint64_t>(piece.video_count) > video.samples())
       Reject("The plan names pictures the index does not hold");
@@ -1012,6 +1022,13 @@ void CheckPlan(const Mp4Index& index, const SplicePlan& plan) {
       Reject("The plan names sound frames the index does not hold");
     if (piece.end_of_sequence && index.codec != Mp4Index::Codec::kHevc)
       Reject("The plan closes a range of a stream that is not HEVC");
+    // The unit that closes a range becomes part of the range's last sample, and a cut states a sample's
+    // size in 32 bits as its source does: a sample that large is no picture, and is not made larger.
+    if (piece.end_of_sequence &&
+        video.size[static_cast<size_t>(piece.video_first + piece.video_count - 1)] > kWidest32 - unit)
+      Reject(
+          "Range " + std::to_string(number + 1) + " ends with a picture too large for the " + std::to_string(unit) +
+          " bytes that close an HEVC range: a cut states a sample's size in 32 bits");
     pictures += static_cast<uint64_t>(piece.video_count);
     frames += static_cast<uint64_t>(piece.audio_count);
     // A cut is no larger than a file the splice reads.
@@ -1285,12 +1302,27 @@ absl::StatusOr<SplicePlan> PlanMp4Splice(
       const std::string label = "Chapter " + std::to_string(number + 1);
       if (chapter.title.size() > kMaximumSpliceChapterTitleBytes)
         Reject(label + " has a title longer than " + std::to_string(kMaximumSpliceChapterTitleBytes) + " bytes");
+      const auto holds = [&](size_t range) {
+        return chapter.source_ns >= plan.ranges[range].start_ns && chapter.source_ns < plan.ranges[range].end_ns;
+      };
       size_t in = 0;
-      while (in < plan.ranges.size() &&
-             (chapter.source_ns < plan.ranges[in].start_ns || chapter.source_ns >= plan.ranges[in].end_ns))
-        ++in;
-      if (in == plan.ranges.size())
-        Reject(label + " (" + Clock(chapter.source_ns) + ") lies in no range");
+      if (chapter.range) {
+        // The chapter's own range: its time may lie in ranges before that one too.
+        in = *chapter.range;
+        if (in >= plan.ranges.size())
+          Reject(
+              label + " names range " + std::to_string(in + 1) + ", and the cut has " +
+              std::to_string(plan.ranges.size()));
+        if (!holds(in))
+          Reject(
+              label + " (" + Clock(chapter.source_ns) + ") lies outside range " + std::to_string(in + 1) +
+              ", which it names");
+      } else {
+        while (in < plan.ranges.size() && !holds(in))
+          ++in;
+        if (in == plan.ranges.size())
+          Reject(label + " (" + Clock(chapter.source_ns) + ") lies in no range");
+      }
       plan.chapters.push_back({plan.range_at_ns[in] + chapter.source_ns - plan.ranges[in].start_ns, chapter.title});
     }
     std::stable_sort(

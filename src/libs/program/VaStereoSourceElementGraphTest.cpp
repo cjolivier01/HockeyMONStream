@@ -1,8 +1,9 @@
 // The stereo source element (VaStereoSourceElement.h) playing synthetic chapters on the device, into a
 // sink that discards: the pairs it delivers from a start and from offsets, a number of pairs and none
 // after them, the end at the recording's end, a finish and an end-of-stream event behind the pairs taken,
-// an end that waits for the pairs its owner counts out, an interruption in each of the thread's waits, a
-// failure as a message of the element, and a stop from each state.
+// an end that waits for the pairs its owner counts out, a source finished before its first pair, which
+// hands that pair on and ends behind it, an interruption in each of the thread's waits, a failure as a
+// message of the element, a start that has no pair among them, and a stop from each state.
 #include <gstnvdsmeta.h>
 #include <nvbufsurface.h>
 
@@ -36,6 +37,8 @@ constexpr unsigned kFirstChapter = 3, kPairs = 24;
 
 long checks = 0;
 int failures = 0;
+// The warnings and criticals GStreamer's own log domain has written: an event sent out of its order is one.
+std::atomic<unsigned> gstreamer_complaints{0};
 
 void Expect(bool ok, const std::string& what) {
   ++checks;
@@ -83,6 +86,11 @@ struct Graph {
   std::condition_variable changed;
   std::vector<Pair> pairs;
   bool hold = false, end_at_sink = false;
+  // The ends that reached the sink, whether the stream's start came before the first of them, and the
+  // warnings elements posted.
+  unsigned ends_at_sink = 0;
+  bool start_at_sink = false, start_before_end = false;
+  std::atomic<unsigned> warnings{0};
 
   explicit Graph(const VaStereoSourceSettings& settings) {
     auto made = VaStereoSourceElement::Create(settings);
@@ -95,6 +103,15 @@ struct Graph {
     gst_pad_add_probe(
         pad, GstPadProbeType(GST_PAD_PROBE_TYPE_BUFFER | GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM), AtSink, this, nullptr);
     gst_object_unref(pad);
+    gst_bus_set_sync_handler(
+        bus,
+        [](GstBus*, GstMessage* message, gpointer data) {
+          if (GST_MESSAGE_TYPE(message) == GST_MESSAGE_WARNING)
+            ++static_cast<Graph*>(data)->warnings;
+          return GST_BUS_PASS;
+        },
+        this,
+        nullptr);
   }
   ~Graph() {
     Release();
@@ -107,8 +124,13 @@ struct Graph {
     auto& self = *static_cast<Graph*>(data);
     std::unique_lock lock(self.mutex);
     if (GST_PAD_PROBE_INFO_TYPE(info) & GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM) {
-      if (GST_EVENT_TYPE(GST_PAD_PROBE_INFO_EVENT(info)) == GST_EVENT_EOS)
+      if (GST_EVENT_TYPE(GST_PAD_PROBE_INFO_EVENT(info)) == GST_EVENT_STREAM_START)
+        self.start_at_sink = true;
+      if (GST_EVENT_TYPE(GST_PAD_PROBE_INFO_EVENT(info)) == GST_EVENT_EOS) {
+        if (!self.ends_at_sink++)
+          self.start_before_end = self.start_at_sink;
         self.end_at_sink = true;
+      }
       self.changed.notify_all();
       return GST_PAD_PROBE_OK;
     }
@@ -165,6 +187,14 @@ struct Graph {
   bool EndAtSink() {
     std::lock_guard lock(mutex);
     return end_at_sink;
+  }
+  unsigned EndsAtSink() {
+    std::lock_guard lock(mutex);
+    return ends_at_sink;
+  }
+  bool StartBeforeEnd() {
+    std::lock_guard lock(mutex);
+    return start_before_end;
   }
   // Waits for a message of one of the kinds; the caller frees it.
   GstMessage* Message(GstMessageType kinds, std::chrono::milliseconds wait) {
@@ -490,6 +520,87 @@ void TestHeld(const Files& files) {
   }
 }
 
+// A stream has a pair before its end: a source that is finished before it has handed a pair on hands its
+// first pair on, held or not, and ends the stream behind it. (Its chain's mux sends the stream's end from a
+// task that an input's first pair starts: an end queued with no pair before it never left the element.)
+void TestFinishedBeforeItsFirstPair(const Files& files) {
+  const auto live = hm_dsbase_live_surfaces();
+  const unsigned complaints = gstreamer_complaints;
+  for (const bool by_event : {false, true}) {
+    // Finished, or sent an end-of-stream event, while it is held before its first pair.
+    Graph graph(Settings(files));
+    Expect(VaStereoSourceElement::Position(graph.element, 5 * kFrame, {0, 0}).ok(), "a start");
+    Expect(VaStereoSourceElement::Hold(graph.element, true, 0), "a hold before the start");
+    Expect(graph.Play(), "the graph plays");
+    Expect(
+        graph.Quiet(300ms) && VaStereoSourceElement::Pairs(graph.element) == 0 && graph.Arrived() == 0,
+        "a source held before its start takes no pair and ends nothing");
+    if (by_event)
+      Expect(gst_element_send_event(graph.pipeline, gst_event_new_eos()), "the end-of-stream event is taken");
+    else
+      VaStereoSourceElement::Finish(graph.element, 5 * GST_SECOND);
+    const std::string how = by_event ? "sent an end-of-stream event" : "finished";
+    Expect(graph.Ends(), "a source " + how + " before its first pair ends the stream, at the sink and on the bus");
+    Expect(
+        graph.Arrived() == 1 && VaStereoSourceElement::Pairs(graph.element) == 1 && graph.EndsAtSink() == 1,
+        "its first pair, and one end: " + std::to_string(graph.Arrived()) + " pairs, " +
+            std::to_string(graph.EndsAtSink()) + " ends");
+    {
+      std::lock_guard lock(graph.mutex);
+      Expect(
+          graph.pairs.size() == 1 && graph.pairs[0].time == 0 && graph.pairs[0].sequence == 0 &&
+              graph.pairs[0].left_source == LeftSource(5) && graph.pairs[0].right_source == 5 * kFrame,
+          "the pair is the first at the start");
+    }
+    Expect(graph.StartBeforeEnd(), "the stream's start reached the sink before its end");
+    // A second end-of-stream event is not handed on either: the source has ended the stream.
+    Expect(gst_element_send_event(graph.pipeline, gst_event_new_eos()), "a second end-of-stream event is taken");
+    std::this_thread::sleep_for(300ms);
+    Expect(graph.EndsAtSink() == 1, "and no second end reaches the sink: " + std::to_string(graph.EndsAtSink()));
+    Expect(graph.warnings == 0, "no element posts a warning");
+    Expect(graph.Stop() < 5000, "a source that ended so stops at once");
+  }
+  {
+    // Finished straight after its start, with no hold: the stream ends behind what was taken, which is
+    // one pair at least.
+    Graph graph(Settings(files));
+    Expect(graph.Play(), "the graph plays");
+    VaStereoSourceElement::Finish(graph.element, 5 * GST_SECOND);
+    Expect(graph.Ends(), "a source finished straight after its start ends the stream");
+    Expect(
+        graph.Arrived() >= 1 && graph.Arrived() == VaStereoSourceElement::Pairs(graph.element) &&
+            graph.EndsAtSink() == 1,
+        "the pairs it took, " + std::to_string(graph.Arrived()) + ", then one end");
+    Expect(graph.Stop() < 5000, "and stops at once");
+  }
+  {
+    // A source that has handed a pair on is finished between two pairs, as before: no pair more.
+    Graph graph(Settings(files));
+    graph.Hold();
+    Expect(graph.Play() && graph.Until([&] { return graph.Arrived() == 1; }), "the first pair reaches the held sink");
+    const uint64_t taken = graph.Full();
+    VaStereoSourceElement::Finish(graph.element, 0);
+    graph.Release();
+    Expect(graph.Ends() && graph.Arrived() == taken, "a source finished behind pairs ends behind those pairs");
+  }
+  {
+    // In a paused graph the first pair waits in the sink and the end behind it: stopping the graph then
+    // frees the source's thread at once.
+    Graph graph(Settings(files));
+    Expect(VaStereoSourceElement::Hold(graph.element, true, 0), "a hold before the start");
+    Expect(graph.Play(GST_STATE_PAUSED), "the graph pauses");
+    VaStereoSourceElement::Finish(graph.element, 0);
+    Expect(graph.Until([&] { return graph.Arrived() == 1; }), "the first pair reaches the paused sink");
+    GstMessage* ended = graph.Message(GST_MESSAGE_EOS, 300ms);
+    Expect(!ended, "a paused sink does not say the end yet");
+    if (ended)
+      gst_message_unref(ended);
+    Expect(graph.Stop() < 5000, "a paused graph with a finished source's first pair in its sink stops at once");
+  }
+  Expect(hm_dsbase_live_surfaces() == live, "every surface of these graphs is back");
+  Expect(gstreamer_complaints == complaints, "GStreamer complains of nothing: no event is out of its order");
+}
+
 // The wait for the last pairs is measured on the owner's clock where the owner gives one: while that clock
 // stands the wait does not run out, however long it lasts, and it runs out once the clock has run.
 void TestTheOwnersClock(const Files& files) {
@@ -599,6 +710,20 @@ void TestFailures(const Files& files) {
   settings.cameras[0].fps_n = 30;
   fails(settings, 0, "plays at 25/1 frames a second, and its source was made for 30/1");
   fails(Settings(files), (kPairs + 1) * kFrame, "exceeds the synchronized video duration");
+  // A start with no pair at or after it: the recording's end itself, the middle of the time behind its
+  // last pair, and a nanosecond behind that pair. The source has nothing to play and says so, in the
+  // launcher's words for such a start; no pair comes, and no end. (An end queued by a source that handed
+  // no pair on never left the chain: the graph then waited for it for good.)
+  for (const GstClockTime start : {kPairs * kFrame, (kPairs - 1) * kFrame + kFrame / 2, (kPairs - 1) * kFrame + 1})
+    fails(Settings(files), start, "The requested start has no complete stereo frame");
+  {
+    // The last pair itself is a start like any other: one pair, then the end.
+    Graph graph(Settings(files));
+    Expect(
+        VaStereoSourceElement::Position(graph.element, (kPairs - 1) * kFrame, {0, 0}).ok() && graph.Play(),
+        "a start at the last pair");
+    Expect(graph.Ends() && graph.Arrived() == 1, "the last pair alone, then the end");
+  }
 }
 
 void TestStops(const Files& files) {
@@ -639,6 +764,7 @@ int Run(const Files& files) {
   TestEndsBehindThePairsTaken(files, /*by_event=*/true);
   TestKeepsItsEndForThePairsOut(files);
   TestHeld(files);
+  TestFinishedBeforeItsFirstPair(files);
   TestTheOwnersClock(files);
   TestInterruptions(files);
   TestFailures(files);
@@ -649,6 +775,14 @@ int Run(const Files& files) {
 
 int main(int argc, char** argv) {
   gst_init(&argc, &argv);
+  g_log_set_handler(
+      "GStreamer",
+      GLogLevelFlags(G_LOG_LEVEL_WARNING | G_LOG_LEVEL_CRITICAL),
+      [](const gchar* domain, GLogLevelFlags level, const gchar* message, gpointer) {
+        ++gstreamer_complaints;
+        g_log_default_handler(domain, level, message, nullptr);
+      },
+      nullptr);
   if (argc != 2) {
     std::cout << "usage: " << argv[0] << " <the converter's plugin>" << std::endl;
     return 2;
