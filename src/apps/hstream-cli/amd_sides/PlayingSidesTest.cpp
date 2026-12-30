@@ -3253,11 +3253,34 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
         "Program of a game with a rotation left authorized");
     masked("");
     opened(program, "and the same game without it");
-    // The review of a saved ice mask before Program (unit 30a: the prompts are a later part's). With the
-    // variable at exactly 1 the AMD launcher opens the review of a saved mask that is not marked reviewed
-    // and waits for its operator: Program's line is refused by name for that one of the four, and opened
-    // for the other three. A stitched playback's line is not asked: the launcher's review stands in
-    // Program's path alone.
+    // A calibration a desktop left pending is completed in the launch's own graph, and the start-up hands
+    // the request on to what it sees of the calibration: of this game, which has its mask, the line into an
+    // archive calibrates under the request alone, and that is a later part's.
+    {
+      const std::vector<std::string> archive{
+          "p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=ENCODE_PROGRAM_4K_FILE"};
+      const std::string completed =
+          "calibrating in the graph that plays, with an archive or a preview on it: saved would be calibrated in the "
+          "launch's own graph (a completion the environment asks for (HSTREAM_CALIBRATION_PENDING))";
+      setenv("HSTREAM_CALIBRATION_PENDING", "1", 1);
+      refused_for(
+          archive, completed, "a calibration left pending for Program into an archive, of a game with its mask");
+      setenv("HSTREAM_CALIBRATION_PENDING", "0", 1);
+      {
+        std::optional<int> finished;
+        const std::string said = Says("no completion", [&] { finished = Start(archive); });
+        Expect(
+            said.find("calibrating in the graph that plays") == std::string::npos,
+            "the same line without the request calibrates nothing: " + said);
+      }
+      unsetenv("HSTREAM_CALIBRATION_PENDING");
+    }
+    // The review of a saved ice mask (unit 30a: the prompts are a later part's). With the variable of the
+    // mask's review at exactly 1, a saved mask that is not marked reviewed is one the application's
+    // configurator makes again under the prompt, and the AMD launcher opens its review: the start-up sees the
+    // launch calibrate and refuses it by name as every calibration under a prompt's variable, on Program's
+    // line and on the panorama's line with its mask. With the mask marked, or the variable at another
+    // value, each line plays. The panorama alone makes no mask and is not asked.
     {
       const auto marked = [&](const std::string& mark) {
         masked("");
@@ -3271,17 +3294,22 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
         std::ofstream(config) << text;
       };
       const std::string unreviewed =
-          "the review of a saved ice mask before Program is a later part's: HSTREAM_RINK_MASK_PAINT_FLOW asks for it, "
-          "and the saved rink mask of saved is not marked reviewed (rink.mask_frame.manually_reviewed)";
+          "calibrating with a prompt: HSTREAM_RINK_MASK_PAINT_FLOW asks for it, and saved would be calibrated (the "
+          "saved rink mask is not marked reviewed and HSTREAM_RINK_MASK_PAINT_FLOW asks for its review "
+          "(rink.mask_frame.manually_reviewed)) with its operator's leveling, crop or ice-mask review";
+      const std::vector<std::string> masking = with({"--stitching-calibration-with-ice-mask"});
       setenv("HSTREAM_RINK_MASK_PAINT_FLOW", "1", 1);
       marked("");
       refused_for(program, unreviewed, "Program under the review's variable, its saved mask not marked reviewed");
-      opened(playback, "a stitched playback under the review's variable is not asked");
+      refused_for(masking, unreviewed, "the panorama with its mask under the review's variable, the mask not marked");
+      opened(playback, "a stitched playback under the review's variable makes no mask and is not asked");
       marked("true");
       opened(program, "Program under the review's variable, its saved mask marked reviewed");
+      opened(masking, "the panorama with its mask under the review's variable, the mask marked reviewed");
       setenv("HSTREAM_RINK_MASK_PAINT_FLOW", "0", 1);
       marked("");
       opened(program, "the variable at another value, the saved mask not marked reviewed");
+      opened(masking, "and the panorama with its mask");
       marked("true");
       opened(program, "the variable at another value, the saved mask marked reviewed");
       unsetenv("HSTREAM_RINK_MASK_PAINT_FLOW");
@@ -4628,6 +4656,50 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
         "saved names only the settings its table opens (kOpenCalibrationSettings)",
         "a forced line that names a section's switch");
     opened(with({"--options=pipeline.hmaudio.enable=0"}), "the same option on a line that plays");
+    // The table names leaves and closes the values too: a key below one of its keys is no key of it, and
+    // each key's value is read as the application reads it before the game is claimed. Three lines that
+    // ended behind the game's writes: a table key made a map on a forced line; a filter that is no YAML
+    // boolean on a line of another reference; a reference that is no time on a forced line.
+    {
+      const auto unread = [&](const std::vector<std::string>& line, const std::string& part, const std::string& why) {
+        std::optional<int> finished;
+        const std::string said = Says(why, [&] { finished = Start(line); });
+        Expect(
+            finished && *finished == 78 &&
+                said.find("calibrating with a setting that does not read: " + part) != std::string::npos,
+            why + ": " + said);
+      };
+      refused_for(
+          with({"--force-reconfigure", "--options=pipeline.hmaudio.alsa-dest-device.x=1"}),
+          "calibrating: the launch's options or overlay name pipeline.hmaudio.alsa-dest-device.x, and a launch that "
+          "calibrates saved names only the settings its table opens (kOpenCalibrationSettings)",
+          "the sound device made a map on a forced line");
+      unread(
+          with({"--stitch-frame-time=00:00:05", "--options=stitching.control_point_filtering.epipolar_ransac=1"}),
+          "Invalid stitching.control_point_filtering: ",
+          "a filter spelled 1 on a line of another reference");
+      unread(
+          with({"--force-reconfigure", "--options=stitching.stitch_frame_time=no-time"}),
+          "stitching.stitch_frame_time: ",
+          "a reference that is no time on a forced line");
+      // A reference that the claim's reader takes as a time and the application's strict one does not: the
+      // application would clean, claim a capture bound to five seconds and then end at its strict read.
+      for (const char* loose : {"5", "1:30", "00:00:05.5"})
+        unread(
+            with({"--force-reconfigure", std::string("--options=stitching.stitch_frame_time=") + loose}),
+            "Invalid stitching.stitch_frame_time: ",
+            std::string("a reference of ") + loose + " on a forced line");
+      const fs::path listed = games.parent_path() / "listed.yaml";
+      std::ofstream(listed) << "pipeline:\n  hmaudio:\n    alsa-dest-device: [a, b]\n";
+      unread(
+          with({"--force-reconfigure", "--settings-overlay", listed.string()}),
+          "pipeline.hmaudio.alsa-dest-device is a list where the application reads one value",
+          "the sound device made a list by the overlay on a forced line");
+      // On a line that plays none of it is asked: the same filter is a playback's line's to name.
+      opened(
+          with({"--options=stitching.control_point_filtering.epipolar_ransac=true"}),
+          "a filter by its own name on a line that plays");
+    }
     // A LINE'S SINKS AND SOURCES ARE NAMED BY ITS TWO OPTIONS ALONE. The application applies a line's other
     // options after it has switched the pipeline's sinks and sources by those two, so an option that names a
     // sink's or a source's switch or type would make one that nothing here saw: refused by its name on
@@ -4682,7 +4754,8 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
               "options would switch other sections"),
           "an overlay that gives an archive the type of the sink that discards");
       opened(with({"--settings-overlay", switching.string()}), "an overlay's switch of a sink that has a type");
-      // The stitching benchmark's line: the application switches its sinks itself, and not its sources.
+      // The stitching benchmark's line: the application gives each sink its switch and type itself, and not
+      // its sources; a sink's own file by the overlay is loaded before that, and is asked as on any line.
       {
         std::vector<std::string> benchmark = line("FAKE", {"--benchmark-stitching-only", "-t=1"});
         benchmark.push_back(on);
@@ -4692,7 +4765,61 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
             benchmark,
             named("options name", "pipeline.source1.enable", after),
             "the stitching benchmark's line with a camera switched off");
+        const fs::path filed = games.parent_path() / "filed.yaml";
+        std::ofstream(filed) << "pipeline:\n  sink0: {config-file: none.yaml}\n";
+        benchmark.back() = "--settings-overlay";
+        benchmark.push_back(filed.string());
+        refused_for(
+            benchmark,
+            named(
+                "overlay names",
+                "pipeline.sink0.config-file",
+                "the application loads a section's own file once the sections are switched, and it brings sections "
+                "of its own"),
+            "the stitching benchmark's line with a file of its sink's by the overlay");
       }
+      // A key as it is written is not the setting: the resolver's setter and the application's drop an empty
+      // component, so each of these is the archive's switch, or the camera's, and is refused as the plain
+      // spelling is, on a line that plays.
+      for (const char* written : {"pipeline..sink5.enable", ".pipeline.sink5.enable", "pipeline.sink5.enable."})
+        refused_for(
+            with({std::string("--options=") + written + "=1"}),
+            refusal,
+            std::string("an archive switched on by the key ") + written);
+      for (const char* written : {"pipeline..source1.enable", ".pipeline.source1.enable", "pipeline.source1.enable."})
+        refused_for(
+            line("FAKE", {std::string("--options=") + written + "=0"}),
+            named("options name", "pipeline.source1.enable", after),
+            std::string("a camera switched off by the key ") + written);
+    }
+    // TWO OPTIONS THAT NAME ONE SETTING, or a setting and one below it: the launcher's resolver applies a
+    // line's option groups in the line's order and the application every option in the order of its key, so
+    // the two could read two documents. On a forced line the sound device made a value by the second group
+    // would be a map to the application, whose parser of the section reads a text with no handler, once the
+    // forced clean has removed the calibration: refused before the game is claimed, on any line.
+    {
+      const auto two_orders = [](const std::string& one, const std::string& other) {
+        return "options that the two programs apply in two orders: the line's options name " + one + " and " + other +
+            ", of which one is the other's setting or a setting below it; the AMD launcher applies a line's option "
+            "groups in the line's order and the application applies every option in the order of its key, so the "
+            "two would not read one document";
+      };
+      const std::string device = "pipeline.hmaudio.alsa-dest-device";
+      refused_for(
+          with({"--force-reconfigure", "--options=" + device + ".x=1", "--options=" + device + "=null"}),
+          two_orders(device, device + ".x"),
+          "the sound device a map by one group and a value by the next, on a forced line");
+      refused_for(
+          with({"--options=" + device + ".x=1", "--options=" + device + "=null"}),
+          two_orders(device, device + ".x"),
+          "the same on a line that plays");
+      refused_for(
+          with({"--options=telemetry.enabled=0", "--options=telemetry..enabled=1"}),
+          two_orders("telemetry..enabled", "telemetry.enabled"),
+          "one setting by two spellings");
+      opened(
+          with({"--options=pipeline.hmaudio.enable=1", "--options=pipeline.hmaudio.enable=0"}),
+          "one key twice, written alike: both programs take the later group's");
     }
     opened(
         with({"--force-reconfigure", "--options=telemetry.enabled=0,pipeline.hmplaycropper.show-scoreboard=0"}),

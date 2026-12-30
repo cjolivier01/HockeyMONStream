@@ -1,6 +1,7 @@
 #pragma once
 
 #include <filesystem>
+#include <map>
 #include <optional>
 #include <set>
 #include <string>
@@ -73,12 +74,24 @@ struct ProgramLaunch {
     return restored ? *restored : configuration;
   }
 
-  // The settings the line's `--options` name, each by its key as it is written there. The launch's own rank
-  // is these and the leaves of its overlay, and the application takes the two at different times: the
-  // overlay before it switches the line's sources and sinks by their types, the options after
-  // (PipelineApp.cpp; CalibrationLaunch.h, LineNamesItsSinksOrSources).
+  // The settings the line's `--options` name: the leaves of the options' own layer, made and recorded as the
+  // resolver makes and records it (hm::set_node_value for each key, which drops an empty component, so that
+  // `pipeline..sink5.enable` is `pipeline.sink5.enable`; hm::config::RecordLeafRanks). A key is held here as
+  // the setting it is, never as it is written. The launch's own rank is these and the leaves of its
+  // overlay, and the application takes the two at different times: the overlay before it switches the
+  // line's sources and sinks by their types, the options after (PipelineApp.cpp; CalibrationLaunch.h,
+  // LineNamesItsSinksOrSources).
   std::set<std::string> option_keys;
+
+  // Each key of the line's options as it is written, with the setting it is: the written key's components
+  // that are not empty, joined again (OptionSetting). Two programs apply a line's options in two orders
+  // (CalibrationLaunch.h, LineOptionsNameOneSettingTwice), which is told from the written keys.
+  std::map<std::string, std::string> option_settings;
 };
+
+// The setting a key of `--options` is, as hm::set_node_value takes it: the key's components between its
+// dots, the empty ones dropped, joined by one dot each. Nothing for a key of dots alone, which sets nothing.
+std::string OptionSetting(const std::string& written);
 
 // Resolves a Program launch of the launcher's reading of the command line, writing nothing. An error
 // where a layer cannot be read or the layers do not resolve, in the loader's words where it has them.

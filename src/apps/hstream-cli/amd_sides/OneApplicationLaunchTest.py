@@ -1488,14 +1488,60 @@ def main():
                     line=PROGRAM_OF)
     playback_refused(["--options=pipeline.source1.enable=0"], switched("pipeline.source1.enable"),
                      "a stitched playback that switches a camera off", complete)
-    # The review of a saved ice mask before Program is a later part's (the prompts): where the environment
-    # asks for it as the stitching library reads the request, and the saved mask is not marked reviewed, the
-    # AMD launcher opens the review and waits for its operator. Refused by name, with everything as it was.
-    program_refused([], "the review of a saved ice mask before Program is a later part's: "
-                    "HSTREAM_RINK_MASK_PAINT_FLOW asks for it, and the saved rink mask of game is not marked "
-                    "reviewed (rink.mask_frame.manually_reviewed)",
-                    "Program under the review's variable, its saved mask not marked reviewed", switched_off,
-                    HSTREAM_RINK_MASK_PAINT_FLOW="1")
+    # The table of a launch that calibrates names leaves and closes the values too: three lines that ended
+    # behind the game's writes are refused before the game is claimed, with everything as it was. A table
+    # key made a map on a forced line; a filter that is no YAML boolean on a line of another reference; a
+    # reference that is no time on a forced line.
+    playback_refused(["--force-reconfigure", "--options=pipeline.hmaudio.alsa-dest-device.x=1"],
+                     "calibrating: the launch's options or overlay name pipeline.hmaudio.alsa-dest-device.x, and a "
+                     "launch that calibrates game names only the settings its table opens "
+                     "(kOpenCalibrationSettings)",
+                     "a forced calibration that makes the sound device a map", complete)
+    for arguments, part, name in (
+            (["--stitch-frame-time=00:00:05", "--options=stitching.control_point_filtering.epipolar_ransac=1"],
+             "Invalid stitching.control_point_filtering: ", "a filter spelled 1 on a line of another reference"),
+            (["--force-reconfigure", "--options=stitching.stitch_frame_time=no-time"],
+             "stitching.stitch_frame_time: ", "a reference that is no time on a forced line"),
+            # A time to the claim's reader and none to the application's strict one, which it asks once the
+            # game is cleaned and claimed.
+            (["--force-reconfigure", "--options=stitching.stitch_frame_time=5"],
+             "Invalid stitching.stitch_frame_time: ", "a reference of 5 on a forced line")):
+        run = launch(*PLAYBACK, *arguments, game=complete)
+        said = "The AMD application does not yet support calibrating with a setting that does not read: " + part
+        expect(run.status == 78 and run.err.startswith(said) and
+               run.err.endswith(" (hm::application::StartUp)\n"),
+               f"{name}: refused by name with 78: {run.status} {run.err!r}")
+        expect(run.out == "" and run.made == [] and (run.notes, run.diagnostics) == ([], 0),
+               f"{name}: everything is as it was: {run.out!r} {run.made} {run.notes}")
+    # The review of a saved ice mask is a later part's (the prompts): where the environment asks for it as the
+    # stitching library reads the request and the saved mask is not marked reviewed, the application's
+    # configurator makes the mask again under the prompt and the AMD launcher opens the saved mask's review.
+    # The start-up sees the launch calibrate and refuses it by name as every calibration under a prompt's
+    # variable, on Program's line and on the panorama's line with its mask, with everything as it was.
+    unreviewed = ("calibrating with a prompt: HSTREAM_RINK_MASK_PAINT_FLOW asks for it, and game would be calibrated "
+                  "(the saved rink mask is not marked reviewed and HSTREAM_RINK_MASK_PAINT_FLOW asks for its review "
+                  "(rink.mask_frame.manually_reviewed)) with its operator's leveling, crop or ice-mask review")
+    program_refused([], unreviewed, "Program under the review's variable, its saved mask not marked reviewed",
+                    switched_off, HSTREAM_RINK_MASK_PAINT_FLOW="1")
+    playback_refused(["--stitching-calibration-with-ice-mask"], unreviewed,
+                     "the panorama with its mask under the review's variable, the saved mask not marked reviewed",
+                     switched_off, HSTREAM_RINK_MASK_PAINT_FLOW="1")
+    # A key as it is written is not the setting: the resolver's setter and the application's drop an empty
+    # component of a key, so this is the archive's switch, refused as the plain spelling is.
+    playback_refused(["--options=pipeline..sink5.enable=1"], switched("pipeline.sink5.enable"),
+                     "a stitched playback that switches an archive on by a key with an empty component", complete)
+    program_refused(["--options=.pipeline.source1.enable.=0"], switched("pipeline.source1.enable"),
+                    "Program that switches a camera off by a key with empty components", switched_off)
+    # Two options that name a setting and one below it: the launcher's resolver applies a line's option groups
+    # in the line's order and the application every option in the order of its key. The sound device, a value
+    # by the second group, would be a map to the application, once the forced clean has removed the calibration.
+    device = "pipeline.hmaudio.alsa-dest-device"
+    playback_refused(["--force-reconfigure", f"--options={device}.x=1", f"--options={device}=null"],
+                     f"options that the two programs apply in two orders: the line's options name {device} and "
+                     f"{device}.x, of which one is the other's setting or a setting below it; the AMD launcher "
+                     "applies a line's option groups in the line's order and the application applies every option "
+                     "in the order of its key, so the two would not read one document",
+                     "a forced calibration whose options make the sound device a value and a map", complete)
     program_refused(["--options=pipeline.application.use-nvmultiurisrcbin=1"],
                     switched("pipeline.application.use-nvmultiurisrcbin",
                              "the setting brings sources of another kind than the recorded cameras"),

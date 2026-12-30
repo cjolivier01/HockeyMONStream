@@ -141,14 +141,33 @@ absl::StatusOr<ProgramLaunch> ResolveProgramLaunch(const hm::program::AmdPipelin
     if (!configuration.ok())
       return configuration.status();
     launch.configuration = std::move(*configuration);
-    // The keys of the line's options, split as the resolver has just split them.
-    for (const std::string& group : options.options) {
-      for (size_t at = 0; at <= group.size();) {
-        const size_t comma = std::min(group.find(',', at), group.size());
-        const std::string item = group.substr(at, comma - at);
-        launch.option_keys.insert(item.substr(0, item.find('=')));
-        at = comma + 1;
+    // The line's options once more, as the resolver has just applied them: each group's items in the order
+    // of their keys, the groups in the line's order, each key set with hm::set_node_value, and the layer's
+    // leaves recorded as the resolver records them. The written keys are kept beside, each with the setting
+    // it is.
+    {
+      YAML::Node layer(YAML::NodeType::Map);
+      for (const std::string& group : options.options) {
+        std::map<std::string, std::string> items;
+        for (size_t at = 0; at <= group.size();) {
+          const size_t comma = std::min(group.find(',', at), group.size());
+          const std::string item = group.substr(at, comma - at);
+          const size_t equals = item.find('=');
+          // The resolver has refused an item that is no key and value.
+          if (equals != std::string::npos && equals != 0)
+            items.emplace(item.substr(0, equals), item.substr(equals + 1));
+          at = comma + 1;
+        }
+        for (const auto& [written, value] : items) {
+          layer = hm::set_node_value(layer, written, value);
+          launch.option_settings.emplace(written, OptionSetting(written));
+        }
       }
+      // The rank is the launch's own; only the leaves' paths are kept.
+      hm::config::LeafRanks leaves;
+      hm::config::RecordLeafRanks(layer, {}, 3, leaves);
+      for (const auto& [path, rank] : leaves)
+        launch.option_keys.insert(path);
     }
     // As the application's configurator resolves the launch: the choices a calibration generated into the
     // game's settings are taken back before the layers are merged. A game that holds none is resolved once.
@@ -381,6 +400,20 @@ std::optional<std::string> SavedRotationLeftAuthorized(const ProgramLaunch& laun
       return held(std::string("rink.") + key);
   }
   return std::nullopt;
+}
+
+std::string OptionSetting(const std::string& written) {
+  std::string setting;
+  for (size_t at = 0; at <= written.size();) {
+    const size_t dot = std::min(written.find('.', at), written.size());
+    if (dot > at) {
+      if (!setting.empty())
+        setting += '.';
+      setting.append(written, at, dot - at);
+    }
+    at = dot + 1;
+  }
+  return setting;
 }
 
 bool PlaybackMayName(const std::string& path) {

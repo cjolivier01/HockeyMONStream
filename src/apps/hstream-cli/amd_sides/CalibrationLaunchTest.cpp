@@ -318,7 +318,10 @@ void TheTable() {
     Expect(calibrations.count(key) + others.count(key) == 1, key + " is one of the thirteen");
     // The closed table of a launch that calibrates, and the wider rule of a line that plays.
     Expect(amd::CalibrationMayName(key), "a launch that calibrates may name " + key);
-    Expect(amd::CalibrationMayName(key + ".below"), "and a key below " + key);
+    // The table names leaves: a key below one of its keys is none of it, and neither is a key that only
+    // begins like one.
+    Expect(!amd::CalibrationMayName(key + ".below"), "and no key below " + key);
+    Expect(!amd::CalibrationMayName(key + "s"), "nor a key that begins like " + key);
     Expect(amd::CalibratingLineMayName(key), "a line that plays may name " + key);
     Expect(amd::CalibratingLineMayName(key + ".below"), "and a key below " + key);
     // Of the calibration's own settings a playback line names none but by this table; the others it names
@@ -1453,11 +1456,269 @@ void TheSides(const fs::path& configs, const fs::path& root) {
       }
       fs::remove(overlay);
     }
+    // THE TABLE'S VALUES (CalibrationValueDoesNotRead): a name is not a value. Each key's value is read as
+    // the application reads it once the game is written, in the reader's words.
+    {
+      const std::string unread = "calibrating with a setting that does not read: ";
+      const auto plain = amd::ResolveProgramLaunch(Launch("game"));
+      Expect(plain.ok(), "the game resolves for the values' rows");
+      // No key below a table key, by an option: said as a key outside the table.
+      for (const amd::OpenSetting& open : amd::kOpenCalibrationSettings) {
+        const std::string below = std::string(open.key) + ".x";
+        Expect(
+            Said(calibrating({below + "=1"}, Program())) == outside(below),
+            "a key below " + std::string(open.key) + ": " + Said(calibrating({below + "=1"}, Program())));
+      }
+      // A list or a map at a table key, by the overlay: nothing the application reads there. An empty map
+      // is a leaf of the launch's own rank at the key itself.
+      const fs::path overlay = root / "values-overlay.yaml";
+      const auto nested = [](const std::string& key, const std::string& value) {
+        std::string text, close;
+        size_t at = 0;
+        for (size_t dot; (dot = key.find('.', at)) != std::string::npos; at = dot + 1) {
+          text += "{" + key.substr(at, dot - at) + ": ";
+          close += "}";
+        }
+        return text + "{" + key.substr(at) + ": " + value + "}" + close + "\n";
+      };
+      for (const amd::OpenSetting& open : amd::kOpenCalibrationSettings) {
+        for (const auto& [value, kind] : {std::pair<const char*, const char*>{"[1]", "a list"}, {"{}", "a map"}}) {
+          std::ofstream(overlay) << nested(open.key, value);
+          const std::string said = Said(calibrating({}, Program(), overlay));
+          // The launch may not resolve with such a value: the loader's own refusal is said then, earlier.
+          Expect(
+              said == unread + open.key + " is " + kind + " where the application reads one value" ||
+                  said.rfind("INVALID_ARGUMENT: ", 0) == 0,
+              std::string(open.key) + " as " + kind + " by the overlay: " + said);
+        }
+      }
+      fs::remove(overlay);
+      // A value of the wrong kind, by an option, in the words of the reader the application reads it with.
+      const auto worded = [&](const absl::Status& status) { return unread + std::string(status.message()); };
+      const auto with = [&](const std::string& option) {
+        const auto launch = amd::ResolveProgramLaunch(Launch("game", {option}));
+        Expect(launch.ok(), "a launch with " + option + " resolves: " + launch.status().ToString());
+        return launch.ok() ? std::optional<amd::ProgramLaunch>(*launch) : std::nullopt;
+      };
+      const auto value_row = [&](const std::string& option, const std::string& expected) {
+        const std::string said = Said(calibrating({option}, Program()));
+        Expect(said == expected && said.size() > unread.size(), "a launch that calibrates and " + option + ": " + said);
+        // The same option on a line that plays is not asked for its value.
+        const std::string playing = Said(asked({option}, Program()));
+        Expect(playing.rfind(unread, 0) != 0, "which a line that plays is not asked: " + playing);
+      };
+      if (const auto launch = with("stitching.control_point_matcher=none-such"))
+        value_row(
+            "stitching.control_point_matcher=none-such",
+            worded(hm::stitching::ParseControlPointMatcher("none-such").status()));
+      for (const char* filter : {"epipolar_ransac", "homography_consistency"}) {
+        // The natural spelling of a switch that is no YAML boolean.
+        const std::string option = std::string("stitching.control_point_filtering.") + filter + "=1";
+        if (const auto launch = with(option))
+          value_row(option, worded(hm::stitching::read_control_point_filtering(launch->Restored().values).status()));
+      }
+      if (const auto launch = with("stitching.calibration_frame_count=many"))
+        value_row(
+            "stitching.calibration_frame_count=many",
+            worded(
+                hm::stitching::saved_or_environment_stitching_calibration_frame_count(launch->Restored().values)
+                    .status()));
+      if (const auto launch = with("pipeline.hmstitcher.calibration-frame-count=many"))
+        value_row(
+            "pipeline.hmstitcher.calibration-frame-count=many",
+            worded(hm::program::ResolveCalibrationFrameCount(launch->configuration).status()));
+      if (const auto launch = with("stitching.max_output_width=wide"))
+        value_row(
+            "stitching.max_output_width=wide",
+            worded(hm::program::ResolveCalibrationMaxWidth(launch->configuration).status()));
+      // The reference's reader says the mask's time for a text that is no time: the key stands before its words.
+      if (const auto launch = with("stitching.stitch_frame_time=no-time")) {
+        const auto reference = hm::stitching::private_stitch_frame_time(launch->Restored().values);
+        Expect(
+            !reference.ok() && reference.status().message().find("stitching.stitch_frame_time") == std::string::npos,
+            "the library's words for a reference that is no time name no key: " + reference.status().ToString());
+        value_row(
+            "stitching.stitch_frame_time=no-time",
+            unread + "stitching.stitch_frame_time: " + std::string(reference.status().message()));
+      }
+      // The reference is read twice by the application: by the claim's reader, whose grammar is the mask's
+      // time's, and by its own strict one once the game is cleaned and claimed. A time of the first grammar
+      // that the strict reader does not take is refused in the strict reader's words.
+      for (const char* loose : {"5", "1:30", "00:00:05.5", "0:00:05", "-1"}) {
+        const std::string option = std::string("stitching.stitch_frame_time=") + loose;
+        if (const auto launch = with(option)) {
+          const auto claims = hm::stitching::private_stitch_frame_time(launch->Restored().values);
+          const auto strict = amd::calibration::ReferenceTime(launch->Restored().values);
+          Expect(
+              claims.ok() && !strict.ok(),
+              std::string("the claim's reader takes ") + loose +
+                  " and the strict one does not: " + claims.status().ToString() + " | " + strict.status().ToString());
+          value_row(option, worded(strict.status()));
+        }
+      }
+      for (const char* key : {"telemetry.enabled", "pipeline.hmplaycropper.show-scoreboard"})
+        value_row(std::string(key) + "=maybe", unread + key + " is no switch: it reads as 0, 1 or a boolean");
+      // What reads: the switches by each spelling, and the three texts by any one value.
+      for (const char* option :
+           {"telemetry.enabled=0",
+            "telemetry.enabled=1",
+            "telemetry.enabled=true",
+            "telemetry.enabled=false",
+            "pipeline.hmplaycropper.show-scoreboard=0",
+            "pipeline.hmplaycropper.show-scoreboard=false",
+            "pipeline.hmaudio.alsa-dest-device=1",
+            "pipeline.hmaudio.alsa-dest-device=hstream_null",
+            "stitching.control_point_filtering.epipolar_ransac=false",
+            "stitching.calibration_frame_count=2",
+            "stitching.max_output_width=2048",
+            "stitching.stitch_frame_time=00:00:30",
+            "stitching.stitch_frame_time=00:00:05.500"})
+        Expect(
+            !calibrating({option}, Program()),
+            std::string("a value that reads (") + option + "): " + Said(calibrating({option}, Program())));
+      // A mask's time that does not read is said where the launch's settings are first read, and here too.
+      {
+        const auto launch = with("stitching.rink_mask_frame_time=soon");
+        const std::string said = Said(calibrating({"stitching.rink_mask_frame_time=soon"}, Program()));
+        Expect(said != "nothing", "a mask's time that does not read: " + said);
+      }
+      // The three lines of the review, each on a launch the start-up sees calibrate.
+      {
+        // A filter that does not read, on a line whose reference is another time: the configurator would
+        // publish the game as pending before the library's preparation refuses the filter.
+        amd::CalibratingLine referenced = Program();
+        referenced.reference = "00:00:05";
+        const std::string option = "stitching.control_point_filtering.epipolar_ransac=1";
+        const auto launch = with(option);
+        const std::string said = Said(calibrating({option}, referenced));
+        Expect(
+            launch && said == worded(hm::stitching::read_control_point_filtering(launch->Restored().values).status()),
+            "a filter spelled 1 on a line of another reference: " + said);
+        // The line's own reference is the launch's: a reference of the settings that is no time is not read.
+        Expect(
+            !calibrating({"stitching.stitch_frame_time=no-time"}, referenced),
+            "a reference by an option beside the line's own is not the launch's: " +
+                Said(calibrating({"stitching.stitch_frame_time=no-time"}, referenced)));
+        // A table key made a map, on a forced line.
+        amd::CalibratingLine forced = Program();
+        forced.forced = true;
+        Expect(
+            Said(calibrating({"pipeline.hmaudio.alsa-dest-device.x=1"}, forced)) ==
+                outside("pipeline.hmaudio.alsa-dest-device.x"),
+            "the sound device made a map on a forced line: " +
+                Said(calibrating({"pipeline.hmaudio.alsa-dest-device.x=1"}, forced)));
+        // The settings' reference that is no time, on a forced line: in the reader's words, which name the
+        // mask's time for such a text, behind the key.
+        const auto untimed = with("stitching.stitch_frame_time=no-time");
+        Expect(
+            untimed &&
+                Said(calibrating({"stitching.stitch_frame_time=no-time"}, forced)) ==
+                    unread + "stitching.stitch_frame_time: " +
+                        std::string(
+                            hm::stitching::private_stitch_frame_time(untimed->Restored().values).status().message()),
+            "a reference that is no time on a forced line: " +
+                Said(calibrating({"stitching.stitch_frame_time=no-time"}, forced)));
+      }
+      // A choice of a lower layer that does not read is said in the library's words too: the game's own.
+      {
+        const fs::path settings = root / "games" / "game" / "_hockeymon" / "config.yaml";
+        std::string before;
+        {
+          std::ifstream input(settings, std::ios::binary);
+          before.assign((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+        }
+        YAML::Node game = YAML::Load(before);
+        game["stitching"]["mapping_backend"] = YAML::Load("[nona]");
+        std::ofstream(settings) << game;
+        const std::string said = Said(calibrating({}, Program()));
+        Expect(
+            said == unread + "stitching.mapping_backend must be a scalar value",
+            "a mapping that is a list in the game's own settings: " + said);
+        std::ofstream(settings, std::ios::binary) << before;
+      }
+    }
     // The same keys on a line the start-up sees play are the wider rule's: a side says what it makes of one.
     Expect(
         Said(asked({"video_out.output_width=7"}, Program())) ==
             side(own, "video_out.output_width is not a positive even number"),
         "a width that is odd, on a line that plays: the side's own words");
+  }
+
+  // TWO OPTIONS THAT NAME ONE SETTING (LineOptionsNameOneSettingTwice). The launcher's resolver applies a
+  // line's option groups in the line's order; the application applies every option in the order of its key.
+  // Two keys that are one setting, or a setting and one below it, can so make two documents of one line.
+  {
+    // The setting a written key is: what the library's setter makes of it.
+    for (const char* written :
+         {"a.b.c", "a..b.c", ".a.b.c", "a.b.c.", "..a...b..c..", "a", "a.", ".a", ".", "...", "", "a b.c d"}) {
+      const YAML::Node made = hm::set_node_value(YAML::Node(YAML::NodeType::Map), written, "1");
+      hm::config::LeafRanks leaves;
+      hm::config::RecordLeafRanks(made, {}, 3, leaves);
+      const std::string setting = leaves.empty() ? std::string() : leaves.begin()->first;
+      Expect(
+          leaves.size() <= 1 && amd::OptionSetting(written) == setting,
+          std::string("the setting of the key `") + written + "` is the setter's: " + amd::OptionSetting(written) +
+              " and " + setting);
+    }
+    const auto twice = [&](const std::vector<std::string>& groups) -> std::string {
+      const auto launch = amd::ResolveProgramLaunch(Launch("game", groups));
+      if (!launch.ok())
+        return "unresolved: " + launch.status().ToString();
+      return Said(asking::OfALaunch(*launch, "LineOptionsNameOneSettingTwice", [&] {
+        return amd::LineOptionsNameOneSettingTwice(*launch);
+      }));
+    };
+    const auto two_orders = [](const std::string& one, const std::string& other) {
+      return "options that the two programs apply in two orders: the line's options name " + one + " and " + other +
+          ", of which one is the other's setting or a setting below it; the AMD launcher applies a line's option "
+          "groups in the line's order and the application applies every option in the order of its key, so the "
+          "two would not read one document";
+    };
+    const auto row = [&](const std::string& said, const std::string& expected, const std::string& what) {
+      Expect(said == expected, what + ": " + said);
+    };
+    row(twice({}), "nothing", "a line without options");
+    row(twice(test_line), "nothing", "the AMD launcher's test line");
+    const std::string device = "pipeline.hmaudio.alsa-dest-device";
+    // A setting and one below it, in two groups: the resolver's document has the later group's, a value; the
+    // application's order of keys puts the longer key last, a map where its parser of the section reads a text.
+    row(twice({device + ".x=1", device + "=null"}),
+        two_orders(device, device + ".x"),
+        "a value over a map, in two groups");
+    row(twice({device + "=null", device + ".x=1"}), two_orders(device, device + ".x"), "the same in the other order");
+    row(twice({device + "=null," + device + ".x=1"}), two_orders(device, device + ".x"), "and in one group");
+    {
+      // What the two orders make of the first line: the resolver's document holds a value there, and every
+      // option applied in the order of its key holds a map.
+      const auto launch = amd::ResolveProgramLaunch(Launch("game", {device + ".x=1", device + "=null"}));
+      const auto resolved = launch.ok() ? hm::get_node(launch->configuration.values, device) : std::nullopt;
+      YAML::Node by_key(YAML::NodeType::Map);
+      for (const auto& [written, value] : std::map<std::string, std::string>{{device + ".x", "1"}, {device, "null"}})
+        by_key = hm::set_node_value(by_key, written, value);
+      const auto ordered = hm::get_node(by_key, device);
+      Expect(
+          resolved && resolved->IsScalar() && ordered && ordered->IsMap(),
+          "the line's order gives a value at the sound device and the keys' order a map");
+    }
+    // Two keys that are one setting, written differently, with two values.
+    row(twice({"stitching.calibration_frame_count=2", "stitching..calibration_frame_count=4"}),
+        two_orders("stitching..calibration_frame_count", "stitching.calibration_frame_count"),
+        "one setting by two spellings");
+    row(twice({"telemetry.enabled.=0,telemetry.enabled=1"}),
+        two_orders("telemetry.enabled", "telemetry.enabled."),
+        "and in one group");
+    // The same key written the same way in two groups: both programs take the later group's.
+    row(twice({"telemetry.enabled=0", "telemetry.enabled=1"}), "nothing", "one key twice, written alike");
+    // Settings that do not meet, a key that only begins like another, and a key of dots alone.
+    row(twice(
+            {"stitching.control_point_filtering.epipolar_ransac=true",
+             "stitching.control_point_filtering.homography_consistency=true"}),
+        "nothing",
+        "two settings of one map");
+    row(twice({"pipeline.hmaudio.alsa-dest-device=null", "pipeline.hmaudio.alsa-dest-device-2=x"}),
+        "nothing",
+        "a key that only begins like another");
+    row(twice({"...=1", "telemetry.enabled=0"}), "nothing", "a key of dots alone sets nothing");
   }
 
   // A LINE'S SINKS AND SOURCES ARE NAMED BY ITS TWO OPTIONS ALONE. The application applies the launch's
@@ -1612,12 +1873,54 @@ void TheSides(const fs::path& configs, const fs::path& root) {
       row(named({at(archive, "enable") + "=1"}, laid(archive, "enable: 0")),
           switched(at(archive, "enable"), true, after),
           "a switch by both is the option's");
-      // The stitching benchmark's line: its sinks are the application's own to switch, its sources are not.
+      // A KEY AS IT IS WRITTEN is not the setting. The resolver's setter and the application's drop an empty
+      // component of a key, so each of these spellings is the archive's switch, and the camera's: the leaf is
+      // the options' by the setting it is, and is refused as the plain spelling is.
+      const auto spelled = [](const std::string& section, const char* key) {
+        return std::vector<std::string>{
+            "pipeline.." + section + "." + key,
+            ".pipeline." + section + "." + key,
+            "pipeline." + section + "." + key + ".",
+            "pipeline." + section + ".." + key,
+            "..pipeline.." + section + ".." + key + ".."};
+      };
+      for (const std::string& written : spelled(archive, "enable"))
+        row(named({written + "=1"}),
+            switched(at(archive, "enable"), true, after),
+            "an archive switched on by the key " + written);
+      for (const std::string& written : spelled(second, "enable"))
+        row(named({written + "=0"}),
+            switched(at(second, "enable"), true, after),
+            "a camera switched off by the key " + written);
+      for (const std::string& written : spelled(discards, "type"))
+        row(named({written + "=3"}),
+            switched(at(discards, "type"), true, after),
+            "the line's sink retyped by the key " + written);
+      // And beside the overlay's switch of the same section, which by itself is written over: the option's
+      // stands, however its key is spelled.
+      row(named({"pipeline.." + archive + ".enable=1"}, laid(archive, "enable: 0")),
+          switched(at(archive, "enable"), true, after),
+          "a switch by the overlay and by an option whose key has an empty component is the option's");
+      // The stitching benchmark's line: a sink's switch and type are the application's own to set, after
+      // everything of the launch. Its sources are not, and nothing else of a sink is: a sink's own file by
+      // the overlay is loaded before the shaping, and is asked as on any line.
       row(named({at(archive, "enable") + "=1"}, {}, true), "nothing", "the benchmark's line and a sink's switch");
       row(named({}, laid(archive, "type: 1"), true), "nothing", "and a sink's type by the overlay");
+      row(named({}, laid("sink9", "enable: 1"), true),
+          "nothing",
+          "and the overlay's switch of a sink without a type: the shaping switches every sink");
       row(named({at(second, "enable") + "=0"}, {}, true),
           switched(at(second, "enable"), true, after),
           "the benchmark's line and a camera switched off");
+      row(named({}, laid(discards, "config-file: none.yaml"), true),
+          switched(at(discards, "config-file"), false, own_file),
+          "the benchmark's line and the overlay's file of the sink that discards");
+      row(named({}, laid(archive, "config_file: none.yaml"), true),
+          switched(at(archive, "config_file"), false, own_file),
+          "and of another sink, by the other spelling");
+      row(named({}, laid(first, "config-file: none.yaml"), true),
+          switched(at(first, "config-file"), false, own_file),
+          "and of a camera's section");
       // A layer below the launch's own is in the document before the sections are switched: not asked.
       {
         const fs::path settings = root / "games" / "game" / "_hockeymon" / "config.yaml";
@@ -2092,6 +2395,37 @@ void TheSight(const fs::path& settings, const fs::path& state, const fs::path& h
     const std::string no_name = "masks [the saved rink mask names no kept frame (rink.mask_frame.input_id)]";
     const std::string not_kept = "masks [the frame the saved rink mask was made from is not kept (rink-mask-input)]";
     row(see({}, Program()), "[]", "the game as it is saved plays its mask");
+    // THE REVIEW the environment asks for, the library's first condition: with the variable at exactly 1 a
+    // saved mask that is not marked reviewed is not played, on either line that makes a mask.
+    {
+      const std::string unreviewed =
+          "masks [the saved rink mask is not marked reviewed and HSTREAM_RINK_MASK_PAINT_FLOW asks for its review "
+          "(rink.mask_frame.manually_reviewed)]";
+      setenv("HSTREAM_RINK_MASK_PAINT_FLOW", "1", 1);
+      row(see({}, Program()), unreviewed, "the review asked, the mask not marked: Program's line");
+      row(see({}, Panorama(true)), unreviewed, "and the panorama's line with its mask");
+      row(see({}, Panorama()), "[]", "which the panorama alone does not ask");
+      // The mark as the library's visit reads it: a boolean of the frame's record, none where it is none.
+      for (const char* mark : {"true", "yes", "on", "True"}) {
+        const std::string text = mark;
+        with([&](YAML::Node rink) { rink["mask_frame"]["manually_reviewed"] = YAML::Load(text); });
+        row(see({}, Program()), "[]", "a mask marked " + text + " is played under the review's variable");
+        row(see({}, Panorama(true)), "[]", "and by the panorama's line with its mask");
+      }
+      for (const char* mark : {"false", "0", "1", "reviewed", "[true]", "{a: true}", "~"}) {
+        const std::string text = mark;
+        with([&](YAML::Node rink) { rink["mask_frame"]["manually_reviewed"] = YAML::Load(text); });
+        row(see({}, Program()), unreviewed, "a mark of " + text + " is no mark");
+      }
+      // The variable as the library reads it: exactly 1.
+      write(saved);
+      for (const char* other : {"0", "", "true", "yes", "2", "01", " 1"}) {
+        setenv("HSTREAM_RINK_MASK_PAINT_FLOW", other, 1);
+        row(see({}, Program()), "[]", std::string("the variable as `") + other + "` asks for no review");
+      }
+      unsetenv("HSTREAM_RINK_MASK_PAINT_FLOW");
+      row(see({}, Program()), "[]", "no review asked, the mask not marked");
+    }
     with([](YAML::Node rink) { rink["mask_frame"].remove("recording_time_ns"); });
     row(see({}, Program()), no_record, "a timed mask without the time of its frame");
     row(see({}, Panorama(true)), no_record, "and for the panorama with its mask");
@@ -2802,6 +3136,60 @@ void ThePlansAndThePrompts(const fs::path& settings, const YAML::Node& saved) {
     }
   }
 
+  // MANUAL CONTROL POINTS and the fingerprint of retained frame inputs, in the game's own file, on a launch
+  // that solves: the stitcher reads both where it starts, behind the game's writes. No launch of the one
+  // application has solved from either.
+  {
+    const std::string set(64, 'a');
+    // What is said of a launch on the game with `key` of its saved `stitching` set to `value` (YAML).
+    const auto saving = [&](const char* key, const std::string& value, const amd::SeenCalibration& seen) {
+      auto launch = amd::ResolveProgramLaunch(Launch("game", {no_board}));
+      if (!launch.ok())
+        return "unresolved: " + launch.status().ToString();
+      launch->saved["stitching"][key] = YAML::Load(value);
+      return Said(amd::CalibrationOfALaterPart(*launch, Program(), seen, false, false));
+    };
+    const auto manual = [](const std::string& read) {
+      return "calibrating a game that saves manual control points: game saves the matches its calibration is "
+             "solved from (stitching.manual_control_points" +
+          read +
+          "), and the launch makes the alignment (--force-reconfigure); no launch of the one application has "
+          "solved from a manual set";
+    };
+    const std::string retained =
+        "calibrating a game that saves the fingerprint of its frame inputs: game names the retained frames its "
+        "calibration is solved from (stitching.calibration_frame_inputs_fingerprint), and the launch makes the "
+        "alignment (--force-reconfigure); no launch of the one application has solved from retained frames";
+    row(saving("manual_control_points", set, solves), manual(""), "a manual set on a launch that solves");
+    for (const auto* seen : {&plays, &masks, &renamed})
+      row(saving("manual_control_points", set, *seen), "nothing", "a manual set on a launch that does not solve");
+    // A reference that does not read is refused in the library's own words, which the stitcher's start and
+    // the configurator's preparation of the choices would say behind the game's writes.
+    row(saving("manual_control_points", "short", solves),
+        manual(": Invalid manual control-point fingerprint"),
+        "a reference to a manual set that is no fingerprint");
+    row(saving("manual_control_points", "[" + set + "]", solves),
+        manual(": Manual control points must identify a saved match set"),
+        "a reference that is a list");
+    row(saving("calibration_frame_inputs_fingerprint", "abc", solves), retained, "retained frame inputs, on a solve");
+    for (const auto* seen : {&plays, &masks})
+      row(saving("calibration_frame_inputs_fingerprint", "abc", *seen), "nothing", "which a launch that plays keeps");
+    row(saving("calibration_frame_inputs_fingerprint", "~", solves), "nothing", "a fingerprint that is null is none");
+    {
+      // With a frame plan too, the plan's rule speaks first.
+      auto launch = amd::ResolveProgramLaunch(Launch("game", {no_board}));
+      if (launch.ok()) {
+        launch->saved["stitching"]["calibration_frame_inputs_fingerprint"] = "abc";
+        launch->saved["stitching"]["calibration_frame_selection"]["selected"].push_back("a pair");
+        row(Said(amd::CalibrationOfALaterPart(*launch, Program(), solves, false, false)),
+            planned("the launch makes the alignment (--force-reconfigure)"),
+            "retained inputs beside their plan: the plan's rule");
+      } else {
+        Expect(false, "the game resolves: " + launch.status().ToString());
+      }
+    }
+  }
+
   // The prompts: a variable the stitching library takes for the request, on a launch that calibrates.
   const auto prompted = [&](const amd::SeenCalibration& seen, bool shows = false) {
     const auto launch = amd::ResolveProgramLaunch(Launch("game", {no_board}));
@@ -2835,69 +3223,45 @@ void ThePlansAndThePrompts(const fs::path& settings, const YAML::Node& saved) {
     row(prompted(solves), "nothing", std::string(prompt) + " not set");
   }
 
-  // THE REVIEW OF A SAVED ICE MASK before Program (SavedMaskReviewIsALaterParts): the AMD launcher opens it
-  // where the variable is exactly 1 and the saved mask is not marked reviewed. Refused by name for Program's
-  // line that plays; the panorama's line is not asked, and a launch that calibrates is the prompts' rule's.
+  // THE REVIEW OF A SAVED ICE MASK: with the variable of the mask's review at exactly 1, a saved mask that is
+  // not marked reviewed is one the launch makes again (SeeCalibration), and a calibration under a prompt's
+  // variable is refused: on Program's line and on the panorama's with its mask, by the one sentence. The AMD
+  // launcher opens the review of the saved mask on Program's line there.
   {
     const std::string unreviewed =
-        "the review of a saved ice mask before Program is a later part's: "
-        "HSTREAM_RINK_MASK_PAINT_FLOW asks for it, and the saved rink mask of game is "
-        "not marked reviewed (rink.mask_frame.manually_reviewed)";
-    // The question of the game with `mark` put into its mask's record as it is written (nothing where empty).
-    const auto reviewed =
-        [&](const std::string& mark, const amd::CalibratingLine& line, const amd::SeenCalibration& seen) {
-          YAML::Node game = YAML::Clone(saved);
-          if (!mark.empty())
-            game["rink"]["mask_frame"]["manually_reviewed"] = YAML::Load(mark);
-          write(game);
-          const auto launch = amd::ResolveProgramLaunch(Launch("game", {no_board}));
-          return launch.ok() ? Said(
-                                   asking::OfALaunch(
-                                       *launch,
-                                       "SavedMaskReviewIsALaterParts",
-                                       [&] { return amd::SavedMaskReviewIsALaterParts(*launch, line, seen); }))
-                             : "unresolved: " + launch.status().ToString();
-        };
-    // The four: the variable at 1 or not, the mask marked or not.
-    setenv("HSTREAM_RINK_MASK_PAINT_FLOW", "1", 1);
-    row(reviewed("", Program(), plays), unreviewed, "the review asked, the mask not marked");
-    row(reviewed("true", Program(), plays), "nothing", "the review asked, the mask marked reviewed");
-    unsetenv("HSTREAM_RINK_MASK_PAINT_FLOW");
-    row(reviewed("", Program(), plays), "nothing", "no review asked, the mask not marked");
-    row(reviewed("true", Program(), plays), "nothing", "no review asked, the mask marked reviewed");
-    // The variable as the stitching library reads it: exactly 1.
-    for (const char* other : {"0", "", "true", "yes", "2", "01", " 1"}) {
-      setenv("HSTREAM_RINK_MASK_PAINT_FLOW", other, 1);
-      row(reviewed("", Program(), plays), "nothing", std::string("the variable as `") + other + "` asks for none");
-    }
-    setenv("HSTREAM_RINK_MASK_PAINT_FLOW", "1", 1);
-    // The mark as the launcher's call reads it: a boolean, and not there where it is none.
-    for (const char* mark : {"false", "0", "1", "reviewed", "[true]", "{a: true}", "~"})
-      row(reviewed(mark, Program(), plays), unreviewed, std::string("a mark of ") + mark + " is no mark");
-    for (const char* mark : {"yes", "on", "True"})
-      row(reviewed(mark, Program(), plays), "nothing", std::string("a mark of ") + mark + " is one");
-    {
-      // A game whose mask has no record, and one whose record is no map.
-      YAML::Node bare = YAML::Clone(saved);
-      bare["rink"].remove("mask_frame");
-      write(bare);
+        "calibrating with a prompt: HSTREAM_RINK_MASK_PAINT_FLOW asks for it, and game would be calibrated (the "
+        "saved rink mask is not marked reviewed and HSTREAM_RINK_MASK_PAINT_FLOW asks for its review "
+        "(rink.mask_frame.manually_reviewed)) with its operator's leveling, crop or ice-mask review";
+    // What the start-up sees of the game with `mark` put into its mask's record as it is written (nothing
+    // where empty), and what the later part's question says of that.
+    const auto reviewed = [&](const std::string& mark, const amd::CalibratingLine& line) -> std::string {
+      YAML::Node game = YAML::Clone(saved);
+      if (!mark.empty())
+        game["rink"]["mask_frame"]["manually_reviewed"] = YAML::Load(mark);
+      write(game);
       const auto launch = amd::ResolveProgramLaunch(Launch("game", {no_board}));
-      row(launch.ok() ? Said(amd::SavedMaskReviewIsALaterParts(*launch, Program(), plays)) : "unresolved",
-          unreviewed,
-          "a mask without a record is not marked");
-      bare["rink"]["mask_frame"] = "text";
-      write(bare);
-      const auto texted = amd::ResolveProgramLaunch(Launch("game", {no_board}));
-      row(texted.ok() ? Said(amd::SavedMaskReviewIsALaterParts(*texted, Program(), plays)) : "unresolved",
-          unreviewed,
-          "a record that is no map holds no mark");
-    }
-    // The panorama's line is not asked: the launcher's review stands in Program's path alone.
-    row(reviewed("", Panorama(), plays), "nothing", "the panorama's line");
-    row(reviewed("", Panorama(true), plays), "nothing", "and with its mask");
-    // A launch the start-up sees calibrate is the prompts' rule's, which refuses it by its own name.
-    for (const auto* seen : {&solves, &masks})
-      row(reviewed("", Program(), *seen), "nothing", "a launch that calibrates is another rule's");
+      if (!launch.ok())
+        return "unresolved: " + launch.status().ToString();
+      const auto seen = amd::SeeCalibration(*launch, line, false);
+      if (!seen.ok())
+        return "unseen: " + seen.status().ToString();
+      return Said(asking::OfALaunch(*launch, "CalibrationOfALaterPart", [&] {
+        return amd::CalibrationOfALaterPart(*launch, line, *seen, false);
+      }));
+    };
+    // The four: the variable at 1 or not, the mask marked or not; on each line that makes a mask.
+    setenv("HSTREAM_RINK_MASK_PAINT_FLOW", "1", 1);
+    row(reviewed("", Program()), unreviewed, "the review asked, the mask not marked: Program's line");
+    row(reviewed("", Panorama(true)), unreviewed, "and the panorama's line with its mask");
+    row(reviewed("", Panorama()), "nothing", "the panorama alone makes no mask and is not asked");
+    row(reviewed("true", Program()), "nothing", "the review asked, the mask marked reviewed");
+    row(reviewed("true", Panorama(true)), "nothing", "and for the panorama's line with its mask");
+    unsetenv("HSTREAM_RINK_MASK_PAINT_FLOW");
+    row(reviewed("", Program()), "nothing", "no review asked, the mask not marked");
+    row(reviewed("true", Program()), "nothing", "no review asked, the mask marked reviewed");
+    setenv("HSTREAM_RINK_MASK_PAINT_FLOW", "0", 1);
+    row(reviewed("", Program()), "nothing", "the variable at another value, the mask not marked");
+    row(reviewed("", Panorama(true)), "nothing", "and for the panorama's line with its mask");
     unsetenv("HSTREAM_RINK_MASK_PAINT_FLOW");
   }
   write(saved);
