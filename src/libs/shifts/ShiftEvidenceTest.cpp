@@ -53,8 +53,8 @@ T Take(absl::StatusOr<T> value, const std::string& what) {
   Fine(value.status(), what);
   return std::move(*value);
 }
-// Every sentence the library refuses with, with * where a file's name, a number, a key or the words of
-// SQLite or of the system stand. A refusal is held to one of them from its first letter to its last.
+// Every sentence a case here makes the library say, with * where a file's name, a number, a key or the words
+// of SQLite or of the system stand. A refusal is held to one of them from its first letter to its last.
 const char* const kSentences[] = {
     "An evidence key is 1 to * bytes on one line",
     "The evidence key * is the file's own",
@@ -92,7 +92,11 @@ const char* const kSentences[] = {
     "* holds more than * periods",
     "* is closed: nothing can be added to it",
     "* is complete: nothing can be added to it",
+    "Evidence limits need room for a file's own meta rows: * rows, a key of * bytes and a value of * byte",
     "A binding holds at most * keys",
+    "A binding's keys hold at most * bytes, a line each",
+    "The evidence key * is one meta row too many: a scan writes at most *",
+    "* holds * meta rows of its scan, and a writer takes at most *",
     "* is not a shift evidence work file",
     "* is a shift evidence work file of version *; this build writes version 1",
     "* is journalled as *; an evidence work file has a rollback journal",
@@ -141,6 +145,7 @@ const char* const kSentences[] = {
     // What a writer says once SQLite has left its transaction in a state the writer cannot know.
     "*: disk I/O error; open the work file again",
     "*: an addition could not be undone; open the work file again",
+    "*: SQLite gave up what was added since the last commit; open the work file again",
 };
 // Whether `text` is `pattern`, in which * stands for anything.
 bool Like(std::string_view text, std::string_view pattern) {
@@ -1327,7 +1332,7 @@ void WriterRefusals() {
   small.tracks = 499;
   small.play_stretches = 4;
   small.periods = 2;
-  small.meta_rows = 3;
+  small.meta_rows = 7; // a binding of three keys, one row a scan sets, and the file's own three
   small.meta_key_bytes = 10;
   small.meta_value_bytes = 12;
   small.name_bytes = 5;
@@ -1336,9 +1341,9 @@ void WriterRefusals() {
   const fs::path bounded = directory / "bounded.sqlite-work";
   Expect(
       Refuses(
-          EvidenceWriter::Open(bounded, {{"a", "1"}, {"b", "2"}, {"c", "3"}, {"d", "4"}}, small).status(),
+          EvidenceWriter::Open(bounded, {{"a", "1"}, {"b", "2"}, {"c", "3"}, {"d", "4"}, {"e", "5"}}, small).status(),
           absl::StatusCode::kInvalidArgument,
-          "at most 3 keys") &&
+          "A binding holds at most 4 keys") &&
           Refuses(
               EvidenceWriter::Open(bounded, {{"a-key-of-11", "1"}}, small).status(),
               absl::StatusCode::kInvalidArgument,
@@ -1347,12 +1352,66 @@ void WriterRefusals() {
               EvidenceWriter::Open(bounded, {{"a", "a value of 13"}}, small).status(),
               absl::StatusCode::kInvalidArgument,
               "more than 12 bytes") &&
+          Refuses(
+              EvidenceWriter::Open(bounded, {{"aaaaaa", "1"}, {"b", "2"}, {"c", "3"}, {"d", "4"}}, small).status(),
+              absl::StatusCode::kInvalidArgument,
+              "A binding's keys hold at most 12 bytes, a line each") &&
           !fs::exists(bounded),
       "A binding is held to the limits before a file is made");
-  auto limited = Take(EvidenceWriter::Open(bounded, tiny, small), "a writer with small limits");
   const auto too_much = [&](const absl::Status& status, const std::string& words) {
     Expect(Refuses(status, absl::StatusCode::kInvalidArgument, words), words + ": " + status.ToString());
   };
+  {
+    // Limits without room for the file's own three rows make no file: two rows, a key of seven bytes, a
+    // value of none. With exactly that room a file is made, takes no row of a scan's, opens again and reads.
+    const auto limits = [](int64_t rows, size_t key_bytes, size_t value_bytes) {
+      EvidenceLimits least;
+      least.meta_rows = rows;
+      least.meta_key_bytes = key_bytes;
+      least.meta_value_bytes = value_bytes;
+      return least;
+    };
+    const fs::path file = directory / "least.sqlite-work";
+    const std::string room =
+        "Evidence limits need room for a file's own meta rows: 3 rows, a key of 8 bytes and a value of 1 byte";
+    for (const EvidenceLimits& without : {limits(2, 8, 1), limits(3, 7, 1), limits(3, 8, 0)})
+      too_much(EvidenceWriter::Open(file, {}, without).status(), room);
+    Expect(!fs::exists(file), "Limits without room for a file's own meta rows make no file");
+    const EvidenceLimits least = limits(3, 8, 1);
+    too_much(EvidenceWriter::Open(file, {{"a", "1"}}, least).status(), "A binding holds at most 0 keys");
+    {
+      auto none = Take(EvidenceWriter::Open(file, {}, least), "a writer with room for the file's own rows alone");
+      too_much(none->SetMeta("a", "1"), "The evidence key a is one meta row too many: a scan writes at most 0");
+      Fine(none->WriteTracks({}, {}, {}), "the tracks' mark");
+      Fine(none->Complete(), "the file's mark");
+    }
+    const auto again = EvidenceWriter::Open(file, {}, least);
+    const auto meta = ReadEvidenceMeta(file, least);
+    Expect(
+        again.ok() && (*again)->complete() && meta.ok() && meta->size() == 3 && ReadEvidence(file, least).ok(),
+        "A file of its own three rows opens again and reads under limits of three rows: " + again.status().ToString() +
+            " " + meta.status().ToString());
+  }
+  {
+    // A binding of as many keys as the limits take, whose keys are together as long as a value may be: the
+    // file takes no row of the scan's beside them, and opens again and reads under the same limits.
+    const EvidenceMeta four = {{"aaaaa", "1"}, {"b", "2"}, {"c", "3"}, {"d", "4"}};
+    const fs::path file = directory / "four.sqlite-work";
+    {
+      auto full = Take(EvidenceWriter::Open(file, four, small), "a binding that fills the limits");
+      too_much(full->SetMeta("e", "1"), "The evidence key e is one meta row too many: a scan writes at most 4");
+      Fine(full->WriteTracks({}, {}, {}), "the tracks' mark");
+      Fine(full->Complete(), "the file's mark");
+    }
+    const auto again = EvidenceWriter::Open(file, four, small);
+    const auto meta = ReadEvidenceMeta(file, small);
+    Expect(
+        again.ok() && (*again)->complete() && meta.ok() && meta->size() == 7 &&
+            meta->at(evidence_key::kBinding) == "aaaaa\nb\nc\nd\n" && ReadEvidence(file, small).ok(),
+        "A file whose binding fills the limits opens again and reads under them: " + again.status().ToString() + " " +
+            meta.status().ToString());
+  }
+  auto limited = Take(EvidenceWriter::Open(bounded, tiny, small), "a writer with small limits");
   const auto one = [&](int64_t k,
                        size_t count,
                        const std::string& reader = "stock",
@@ -1394,12 +1453,48 @@ void WriterRefusals() {
   too_much(limited->WriteTracks({}, {}, made.periods), "at most 2 periods");
   too_much(limited->SetMeta("a-key-of-11", "1"), "1 to 10 bytes");
   too_much(limited->SetMeta("d", "a value of 13"), "more than 12 bytes");
+  // The scan's rows: the binding's three and one more. That one is set again in its place; another is one
+  // too many, committed or not.
+  Fine(limited->SetMeta("d", "4"), "the one row of the scan's that the limits have room for");
+  Fine(limited->SetMeta("d", "twelve bytes"), "the same row again, with a value of twelve bytes");
+  too_much(limited->SetMeta("e", "1"), "The evidence key e is one meta row too many: a scan writes at most 4");
+  Fine(limited->Commit(), "a commit");
+  too_much(limited->SetMeta("e", "1"), "The evidence key e is one meta row too many: a scan writes at most 4");
+  Fine(limited->SetMeta("d", "5"), "the row that is in, set once more");
   Fine(
       limited->WriteTracks(
           std::vector<EvidenceTrack>(made.tracks10.begin(), made.tracks10.end() - 1),
           std::vector<EvidenceStretch>(made.play.begin(), made.play.end() - 1),
           std::vector<EvidencePeriod>(made.periods.begin(), made.periods.end() - 1)),
       "tracks, play and periods of exactly the limits' size");
+  Fine(limited->Complete(), "the file's mark");
+  {
+    // What a writer put in under its limits, the next writer and a reader take under the same: every count
+    // is the limits' own.
+    const auto again = EvidenceWriter::Open(bounded, tiny, small);
+    Expect(
+        again.ok() && (*again)->complete() && (*again)->instants() == 3,
+        "A file filled to its writer's limits opens again under them: " + again.status().ToString());
+    const auto taken = ReadEvidence(bounded, small);
+    Expect(
+        taken.ok() && taken->meta.size() == 7 && taken->meta.at("d") == "5" && taken->instants.size() == 3 &&
+            taken->looks.size() == 30 && taken->reads.size() == 40 && taken->tracks10.size() == 499 &&
+            taken->play.size() == 4 && taken->periods.size() == 2,
+        "And a reader under the writer's limits takes all of it: " + taken.status().ToString());
+  }
+  {
+    // A file that is opened again knows the scan's rows that are in: the row that is in is set again, and a
+    // new one is one too many.
+    const fs::path file = directory / "resumed.sqlite-work";
+    {
+      auto first = Take(EvidenceWriter::Open(file, tiny, small), "a work file with small limits");
+      Fine(first->SetMeta("d", "4"), "the scan's one row");
+      Fine(first->Commit(), "a commit");
+    }
+    auto next = Take(EvidenceWriter::Open(file, tiny, small), "the work file again");
+    Fine(next->SetMeta("d", "5"), "the row that is in, set again");
+    too_much(next->SetMeta("e", "1"), "The evidence key e is one meta row too many: a scan writes at most 4");
+  }
 
   // What is no work file is not continued, and is left as it is.
   const fs::path words = directory / "words.sqlite-work";
@@ -1668,14 +1763,28 @@ void Corners() {
         writer->instants() == 1 && !writer->has_tracks() && !writer->complete(),
         "An instant that was not committed is not in the file: " + std::to_string(writer->instants()));
   }
+  // The file holds seven meta rows: the binding's key, the row that lists it and the scan's five. Limits of
+  // six take no file of seven. Limits of eight take the seven and not the two marks that are still to come:
+  // the scan's six rows and the file's own three are nine.
   EvidenceLimits few;
-  few.meta_rows = 3;
+  few.meta_rows = 6;
   opens(
       work,
       absl::StatusCode::kFailedPrecondition,
-      work.string() + " holds more than 3 meta rows",
+      work.string() + " holds more than 6 meta rows",
       "A work file with more meta rows than its writer takes",
       few);
+  few.meta_rows = 8;
+  opens(
+      work,
+      absl::StatusCode::kFailedPrecondition,
+      work.string() + " holds 6 meta rows of its scan, and a writer takes at most 5",
+      "A work file whose marks the limits have no room for",
+      few);
+  few.meta_rows = 9;
+  Expect(
+      Take(EvidenceWriter::Open(work, one_key, few), "the work file under limits of nine meta rows")->instants() == 1,
+      "A work file whose rows and marks the limits have room for is continued");
   const fs::path unbound = changed(work, "DELETE FROM meta WHERE key = 'binding'");
   opens(
       unbound,
@@ -1774,6 +1883,18 @@ void Corners() {
         "A second writer is told that the file is locked");
     Fine(first->WriteTracks(made.tracks10, made.play, made.periods), "the first writer's tracks");
     Fine(first->Commit(), "its commit");
+    // The second writer was opened before those tracks were in and does not know of them: its own are
+    // refused by the table's key, in SQLite's words, and it has none.
+    const absl::Status twice = second->WriteTracks(made.tracks10, made.play, made.periods);
+    Expect(
+        says(
+            twice,
+            absl::StatusCode::kInvalidArgument,
+            "The ten-a-second tracks of " + file.string() +
+                ": UNIQUE constraint failed: tracks10.sample_id, tracks10.ordinal") &&
+            !second->has_tracks(),
+        "A second writer's tracks are refused once the first writer's are in: " + twice.ToString());
+    second.reset();
     auto third = Open(file);
     Fine(Append(*first, made, 1), "another instant of the first writer");
     Expect(
@@ -2032,6 +2153,106 @@ void Failures() {
         "And the writer takes nothing after it: " + after.ToString());
     writer.reset();
     Expect(Open(file)->instants() == 1, "The next writer finds the instant that was committed");
+  }
+  // While one of these lives no file of the process grows past one page.
+  struct OnePage {
+    struct rlimit limit;
+    rlim_t usual;
+    OnePage() {
+      Require(::getrlimit(RLIMIT_FSIZE, &limit) == 0, "The limit on a file's size");
+      usual = limit.rlim_cur;
+      limit.rlim_cur = 4096;
+      Require(::setrlimit(RLIMIT_FSIZE, &limit) == 0, "A limit of one page");
+    }
+    ~OnePage() {
+      limit.rlim_cur = usual;
+      Require(::setrlimit(RLIMIT_FSIZE, &limit) == 0, "The usual limit again");
+    }
+  };
+  const std::string gave_up = ": SQLite gave up what was added since the last commit; open the work file again";
+  {
+    // A meta row whose journal cannot be written. SQLite gives up the whole transaction with it, the two
+    // instants that were added and not committed too, so the writer's count is of instants that are gone:
+    // the row is not set, whatever is asked next is refused, and the next writer finds the last commit.
+    const fs::path directory = Scratch("full-at-a-row");
+    const fs::path file = directory / "work.sqlite-work";
+    auto writer = Open(file);
+    Fine(Append(*writer, made, 0), "the first instant");
+    Fine(writer->Commit(), "a commit");
+    Fine(Append(*writer, made, 1), "a second instant");
+    Fine(Append(*writer, made, 2), "a third");
+    absl::Status row;
+    {
+      const OnePage limit;
+      row = writer->SetMeta("late", "1");
+    }
+    const absl::Status instant = Append(*writer, made, 3);
+    const absl::Status tracks = writer->WriteTracks(made.tracks10, made.play, made.periods);
+    const absl::Status later = writer->SetMeta("later", "1");
+    const absl::Status commit = writer->Commit();
+    const absl::Status mark = writer->Complete();
+    Expect(
+        says(row, absl::StatusCode::kUnknown, file.string() + ": disk I/O error"),
+        "A meta row whose journal cannot be written is not set: " + row.ToString());
+    const std::string unknown = file.string() + gave_up;
+    Expect(
+        says(instant, absl::StatusCode::kUnknown, unknown) && says(tracks, absl::StatusCode::kUnknown, unknown) &&
+            says(later, absl::StatusCode::kUnknown, unknown) && says(commit, absl::StatusCode::kUnknown, unknown) &&
+            says(mark, absl::StatusCode::kUnknown, unknown) && !writer->has_tracks() && !writer->complete(),
+        "And the writer takes nothing after it, not an instant, the tracks, a row, a commit or the file's mark: " +
+            instant.ToString() + " " + tracks.ToString() + " " + later.ToString() + " " + commit.ToString() + " " +
+            mark.ToString());
+    writer.reset();
+    {
+      const auto next = EvidenceWriter::Open(file, Binding());
+      Expect(
+          next.ok() && (*next)->instants() == 1 && !(*next)->has_tracks() && !(*next)->complete() &&
+              (*next)->WriteTracks(made.tracks10, made.play, made.periods).ok() && (*next)->Complete().ok(),
+          "The next writer finds the instant that was committed and nothing of what came after, and completes " +
+              std::string("the file: ") + next.status().ToString());
+    }
+    const auto read = ReadEvidence(file);
+    Expect(
+        read.ok() && read->instants.size() == 1 && read->meta.count("late") == 0 && read->meta.count("later") == 0,
+        "And the file holds neither row and no instant that was not committed: " + read.status().ToString());
+  }
+  {
+    // The file's mark whose journal cannot be written, with two instants added and not committed. No call
+    // completed the file: it is not complete to this writer, to a reader, to a publication or to the next
+    // writer, however often the mark is asked for.
+    const fs::path directory = Scratch("full-at-the-mark");
+    const fs::path file = directory / "work.sqlite-work";
+    auto writer = Open(file);
+    Fine(Append(*writer, made, 0), "the first instant");
+    Fine(writer->WriteTracks(made.tracks10, made.play, made.periods), "the tracks");
+    Fine(writer->Commit(), "a commit");
+    Fine(Append(*writer, made, 1), "a second instant");
+    Fine(Append(*writer, made, 2), "a third");
+    absl::Status mark;
+    {
+      const OnePage limit;
+      mark = writer->Complete();
+    }
+    const absl::Status again = writer->Complete();
+    Expect(
+        says(mark, absl::StatusCode::kUnknown, file.string() + ": disk I/O error") && !writer->complete(),
+        "A mark whose journal cannot be written is not set: " + mark.ToString());
+    Expect(
+        says(again, absl::StatusCode::kUnknown, file.string() + gave_up) && !writer->complete(),
+        "And asking again completes nothing: " + again.ToString());
+    writer.reset();
+    const absl::Status unread = ReadEvidence(file).status();
+    const absl::Status unpublished = PublishEvidence(file, directory / "part", directory / "published.evidence");
+    Expect(
+        Refuses(unread, absl::StatusCode::kFailedPrecondition, "not complete") &&
+            Refuses(unpublished, absl::StatusCode::kFailedPrecondition, "not complete") &&
+            Listing(directory) == std::set<std::string>{"work.sqlite-work"},
+        "A file whose mark was not set is not read and not published: " + unread.ToString() + " " +
+            unpublished.ToString());
+    const auto next = EvidenceWriter::Open(file, Binding());
+    Expect(
+        next.ok() && (*next)->instants() == 1 && (*next)->has_tracks() && !(*next)->complete(),
+        "And the next writer finds the last commit: one instant, the tracks, no mark: " + next.status().ToString());
   }
 }
 

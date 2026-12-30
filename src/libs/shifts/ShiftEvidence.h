@@ -41,6 +41,10 @@ struct EvidenceLimits {
   int64_t tracks = 8388608;
   int64_t play_stretches = 4096;
   int64_t periods = 16;
+  // Meta rows, the file's own three among them (evidence_key::kBinding, kTracks and kComplete), so a scan's
+  // rows, its binding's keys and what it sets with SetMeta, are at most three fewer. A reader measures the
+  // file's own rows like a scan's: a writer is given limits of three rows, 8 bytes a key and 1 byte a value
+  // at least, and a binding whose keys, listed a line each in the row kBinding, are no longer than a value.
   int64_t meta_rows = 4096;
   size_t meta_key_bytes = 128, meta_value_bytes = 65536;
   size_t name_bytes = 32; // a reader's id, a band's name
@@ -195,12 +199,14 @@ struct Evidence {
 // together (WriteTracks, `has_tracks()`). What was added and not committed is gone after an interruption,
 // whether the process ended or the writer was destroyed.
 //
-// What SQLite refuses comes back in SQLite's words after the file's name. An addition it refuses is undone
-// alone and the writer stands where it stood: InvalidArgument for a row a table rules out, Unavailable for a
-// file another writer has locked, Unknown for anything else, such as a directory in which no journal can
-// be made. Where SQLite gives up the whole transaction (a write that fails) or cannot finish a commit, the
-// writer no longer knows what is in the file: every later call answers a status that ends in "open the
-// work file again", and the next Open answers what SQLite kept.
+// What SQLite refuses comes back in SQLite's words after the file's name: InvalidArgument for a row a table
+// rules out, Unavailable for a file another writer has locked, ResourceExhausted where SQLite calls the disk
+// full, DataLoss where it calls the file damaged, Unknown for anything else, such as a directory in which no
+// journal can be made. An addition SQLite refuses is undone alone and the writer stands where it stood.
+// Where SQLite gives up the whole transaction with a statement (a write that fails), whichever call the
+// statement was of, or cannot finish a commit, the writer no longer knows what is in the file: every later
+// call that adds, sets, commits or completes answers a status that ends in "open the work file again", and
+// the next Open answers what SQLite kept.
 //
 // One writer a file, used from one thread.
 class EvidenceWriter {
@@ -209,7 +215,9 @@ class EvidenceWriter {
   // run, the archive, the readers, the settings. A new file records it. A file that is there is continued
   // only under the same binding, key for key and value for value: FailedPrecondition names the first key
   // that differs and never a value. A file that is no evidence work file is refused by name too. A file
-  // that another writer is adding to answers Unavailable at the next addition.
+  // that another writer is adding to answers Unavailable at the next addition. InvalidArgument, before any
+  // file is made, for limits without room for a file's own meta rows and for a binding the limits do not
+  // take; FailedPrecondition for a file that holds more meta rows than the limits take.
   static absl::StatusOr<std::unique_ptr<EvidenceWriter>> Open(
       const std::filesystem::path& work_file,
       const EvidenceMeta& binding,
@@ -238,7 +246,9 @@ class EvidenceWriter {
       const std::vector<EvidenceTrack>& tracks,
       const std::vector<EvidenceStretch>& play,
       const std::vector<EvidencePeriod>& periods);
-  // Sets a meta row that is not part of the binding, with what was added since the last commit.
+  // Sets a meta row that is not part of the binding, with what was added since the last commit. A row that
+  // was set is set again in its place. InvalidArgument for a key or a value the limits do not take, and for
+  // a new row where the scan's rows are as many as the limits take.
   absl::Status SetMeta(std::string_view key, std::string_view value);
   // Makes what was added since the last commit durable.
   absl::Status Commit();
@@ -266,12 +276,17 @@ absl::Status PublishEvidence(
 
 // Reads a published file, read-only, and leaves nothing beside it. NotFound for a file that is not there.
 // FailedPrecondition names a file that is not evidence (no SQLite database, another application id), one of
-// another version, one in SQLite's write-ahead mode, one a scan did not finish, and one that holds more
-// than a reader takes. DataLoss names what a file holds that its tables rule out.
+// another version, one in SQLite's write-ahead mode, one with a journal beside it, one a scan did not
+// finish, and one that holds more rows of a table than a reader takes or a meta row longer than it takes.
+// DataLoss names what a file holds that its tables rule out, and three of the limits are among that: an
+// instant that states more looks than `looks_an_instant`, and a reader's id, a band's name or a read's text
+// longer than `name_bytes` and `text_bytes`. DataLoss is also whatever SQLite refuses while the file is read.
 absl::StatusOr<Evidence> ReadEvidence(
     const std::filesystem::path& file,
     const EvidenceLimits& limits = EvidenceLimits());
-// The meta rows alone, under the same refusals.
+// The meta rows alone, under those of ReadEvidence's refusals that need no other table: a file that is not
+// there, its kind, its version, its journal mode, a journal beside it, its mark, the limits on meta rows, and
+// what SQLite refuses while the meta rows are read.
 absl::StatusOr<EvidenceMeta> ReadEvidenceMeta(
     const std::filesystem::path& file,
     const EvidenceLimits& limits = EvidenceLimits());
