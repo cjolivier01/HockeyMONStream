@@ -28001,13 +28001,16 @@ files of the settings' twin; and the compile command lines are identical,
 merge of it, and on x86-64 of master `85f109a58` against the fourth merge,
 with 9,869 outputs and 2,100 command lines, where both twins pass under
 CUDA. Of the unit's files, what changes between the code head and that merge
-is nothing a CUDA build compiles ([Measure](#unit-31b-measure)).
+is nothing a CUDA build compiles, and of the files a CUDA build compiles
+that the fifth merge's master changes none is the unit's
+([Measure](#unit-31b-measure)).
 
 **The launcher keeps its bytes.** Under ROCm the launcher's two programs and
 the eight objects of their own sources are the same bytes at master
-`85f109a58` and at the fourth merge, as they are at master `28b142392` and
-at the code head ([Measure](#unit-31b-measure)). The unit changes no library
-the launcher links: not `program/StreamingProgram`, `VaProgramBridge`,
+`17ea2f693` and at the fifth merge, as they are at master `85f109a58` and at
+the fourth merge and at master `28b142392` and at the code head
+([Measure](#unit-31b-measure)). The unit changes no library the launcher
+links: not `program/StreamingProgram`, `VaProgramBridge`,
 `VaArchiveRinkMap`, `ProgramRinkFraming`, `ProgramArchiveConfig`,
 `gst-rink-map`, `gst-hminfer` or `gst-hmtracker`. The start-up asks
 `ProgramRinkFraming`'s and `ProgramArchiveConfig`'s resolvers and the
@@ -28199,11 +28202,14 @@ that command with the rink map on the archive, F3 with the camera framed by
 the rink map and its three adjustments, F6 with a detector's interval of
 one; for each the launcher is asked for its shared graph.
 
-| Floor | Device | The launcher: frames a second | Median | Peak memory above the idle device | The one application: frames a second | Median | Peak memory above the idle device |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| F2, the rink map on the archive | Radeon 780M | 4.42, 4.45, 4.44 | 4.44 | 1,900 MiB | 5.14, 5.16, 5.17 | 5.16 | 1,901 MiB |
-| F3, a camera framed by the rink map | Radeon 780M | 4.40, 4.43, 4.43 | 4.43 | 1,903 MiB | 5.14, 5.17, 5.15 | 5.15 | 1,807 MiB |
-| F6, a detector's interval of one | Radeon 780M | 6.34, 6.36, 6.38 | 6.36 | 1,901 MiB | 7.52, 7.54, 7.47 | 7.52 | 1,901 MiB |
+| Floor | Device | Both programs as built at | The launcher: frames a second | Median | Peak memory above the idle device | The one application: frames a second | Median | Peak memory above the idle device |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| F2, the rink map on the archive | Radeon 780M | `f2451d97e` | 4.42, 4.45, 4.44 | 4.44 | 1,900 MiB | 5.14, 5.16, 5.17 | 5.16 | 1,901 MiB |
+| F3, a camera framed by the rink map | Radeon 780M | `f2451d97e` | 4.40, 4.43, 4.43 | 4.43 | 1,903 MiB | 5.14, 5.17, 5.15 | 5.15 | 1,807 MiB |
+| F6, a detector's interval of one | Radeon 780M | `f2451d97e` | 6.34, 6.36, 6.38 | 6.36 | 1,901 MiB | 7.52, 7.54, 7.47 | 7.52 | 1,901 MiB |
+| F2, the rink map on the archive | Radeon RX 9060 XT | `5666ac30a` | 5.89, 5.98 | 5.94 | 5,874 MiB | 6.00, 6.02 | 6.01 | 5,522 MiB |
+| F3, a camera framed by the rink map | Radeon RX 9060 XT | `5666ac30a` | 5.97, 5.91 | 5.94 | 5,868 MiB | 6.03, 6.01 | 6.02 | 5,516 MiB |
+| F6, a detector's interval of one | Radeon RX 9060 XT | `5666ac30a` | 11.01, 10.99, 10.87 | 10.99 | 5,891 MiB | 10.89, 10.68, 10.64 | 10.68 | 5,540 MiB |
 
 The Radeon 780M's readings are of the two programs as `f2451d97e` builds
 them: three counted runs a program after one launch that is not counted, one
@@ -28212,19 +28218,47 @@ program after the other. By the medians: F2: the one application's median is
 the launcher's; F6: the one application's median is 18.4% above the
 launcher's.
 
-On the RX 9060 XT the three floors are not read yet, by either program: six
-readings for [unit 32](#unit-32-cutover)'s gate. So far one run of each by
-each program there (the launcher of master `4a7ea71dd`, the one application
-of `908db8afd`), the two back to back, made to size the floors and not
-counted: F6: the launcher 10.89 frames a second with 5,891 MiB at its peak,
-the one application 10.53 with 5,360; F2: the launcher 5.93 frames a second
-with 5,874 MiB at its peak, the one application 5.85 with 5,366; F3: the
-launcher 6.01 frames a second with 5,868 MiB at its peak, the one
-application 5.80 with 5,360. In each of the three the one application reads
-under the launcher, by 3.4%, 1.4% and 3.4%, with 508 to 531 MiB less at its
-peak. The two programs' stitchers were not given the same there: the
-application's had the memory profile's one output buffer, the launcher's two
-([unit 25b](#unit-25b-the-launchers-settings-in-model-preparation)).
+On the RX 9060 XT the floors are of both programs as `5666ac30a`, [the
+fourth merge](#unit-31b-the-fourth-merge), builds them, their runs in turn,
+each program's launch that is not counted made before. Those programs'
+stitchers have two output buffers ([unit
+25b](#unit-25b-the-launchers-settings-in-model-preparation)), which each of
+the application's runs says in its own log, and the programs have neither
+the read-ahead nor the archive queue of the fifth merge's master
+(https://github.com/cjolivier01/HockeyMONStream/pull/815). [The fifth
+merge](#unit-31b-the-fifth-merge) brings both programs that read-ahead and
+that queue, and no floor on either Radeon was read with them. The table has
+the runs that are counted.
+
+F2: counted, the launcher 5.895 and 5.984 and the one application 5.999 and
+6.024; run against run the application reads 0.3% to 2.2% above the
+launcher, by the medians 1.2% above, with 5,522 MiB at its peak against the
+launcher's 5,874; `compare` of the counted runs, the launcher's as the base,
+says `within the budget`. F3: counted, the launcher 5.969 and 5.907 and the
+one application 6.025 and 6.009; run against run the application reads 0.7%
+to 2.0% above the launcher, by the medians 1.3% above, with 5,516 MiB at its
+peak against the launcher's 5,868; `compare` of the counted runs, the
+launcher's as the base, says `within the budget`. F6: counted, the launcher
+11.006, 10.991 and 10.870 and the one application 10.890, 10.684 and 10.644;
+run against run the application reads from 3.3% under to 0.2% above the
+launcher, by the medians 2.8% under, with 5,540 and 5,555 MiB at its peak
+against the launcher's 5,889 and 5,891; `compare` of the counted runs, the
+launcher's as the base, says `frame rate 10.684 is more than 2.30% below the
+base's 10.991`. Not counted: the launcher's 10.922 and the application's
+10.813 and 10.850.
+
+Before the fourth merge, one run of each by each program there (the launcher
+of master `4a7ea71dd`, the one application of `908db8afd`), the two back to
+back, made to size the floors and not counted: F6: the launcher 10.89 frames
+a second with 5,891 MiB at its peak, the one application 10.53 with 5,360;
+F2: the launcher 5.93 frames a second with 5,874 MiB at its peak, the one
+application 5.85 with 5,366; F3: the launcher 6.01 frames a second with
+5,868 MiB at its peak, the one application 5.80 with 5,360. In each of the
+three the one application reads under the launcher, by 3.4%, 1.4% and 3.4%,
+with 508 to 531 MiB less at its peak. The two programs' stitchers were not
+given the same there: the application's had the memory profile's one output
+buffer, the launcher's two ([unit
+25b](#unit-25b-the-launchers-settings-in-model-preparation)).
 
 Each rate is over the span of the game between its program's first and last
 progress record: for the launcher, which prints one a pair, 19.97 of the
@@ -28238,22 +28272,34 @@ application's first and last record. Over those frames, run by run in the
 order the runs were made, the application is above the launcher by 15.9% to
 16.5% in F2, 16.0% to 16.7% in F3 and 17.0% to 18.6% in F6 on the Radeon
 780M, and in the RX 9060 XT's single runs under it by 3.4% in F6, 1.4% in F2
-and 3.5% in F3. `hstream-cli-one` ships nowhere; it is held to the
-launcher's numbers at the cutover ([unit 32](#unit-32-cutover)).
+and 3.5% in F3. In the RX 9060 XT's counted runs the launcher's rate is over
+19.97 seconds and the application's over 19.02 to 19.57; over its own frames
+the application is 0.2% to 2.2% above in F2, 0.6% to 2.0% above in F3 and
+from 3.3% under to 0.2% above in F6.
+
+`hstream-cli-one` ships nowhere; it is held to the launcher's numbers at the
+cutover ([unit 32](#unit-32-cutover)). What that gate has to meet of these
+floors is F6 on the RX 9060 XT, where the one application's counted median
+is 2.8% under the launcher's and outside `compare`'s budget; this unit
+changes no code for it.
 
 <a id="unit-31b-measure"></a>
 **Measure.** Master `4a7ea71dd`, which holds [unit
-31a](#unit-31a-recordings), was the unit's base while it was written. Four
+31a](#unit-31a-recordings), was the unit's base while it was written. Five
 masters are merged into it: `fd486026b`, which mends a row of a hardware
 test of that unit's (`9842a59bd`); `30919a0cc`, which holds [unit
 25c](#unit-25c-the-converters-pass-through-completed) and [unit
 28](#unit-28-preview) (`f2451d97e`); `28b142392`, which holds [unit
 29](#unit-29-seek) and a change of the stitching benchmark
-(https://github.com/cjolivier01/HockeyMONStream/pull/810) (`a0cb85ff1`); and
+(https://github.com/cjolivier01/HockeyMONStream/pull/810) (`a0cb85ff1`);
 `85f109a58`, which holds [unit
 25b](#unit-25b-the-launchers-settings-in-model-preparation) and a change of
 the web job's records
-(https://github.com/cjolivier01/HockeyMONStream/pull/806) (`5666ac30a`). Two
+(https://github.com/cjolivier01/HockeyMONStream/pull/806) (`5666ac30a`); and
+`17ea2f693`, which holds the change of [unit 29](#unit-29-seek)'s stop cases
+(https://github.com/cjolivier01/HockeyMONStream/pull/813) and queues in host
+memory for the cameras' compressed input and for an archive's working file
+(https://github.com/cjolivier01/HockeyMONStream/pull/815) (`b8d12adbc`). Two
 commits stand between the third merge and the fourth. `c91735c8e`, which the
 measures below call the code head: in the sinks' side the rink map's
 settings are resolved once, by the map's load for an instance that writes an
@@ -28274,11 +28320,15 @@ master `85f109a58` against `5666ac30a`, ran what a merge by hand owes: the
 package's tests that need no device, the kinds, the pairs by hash under ROCm
 and on x86-64, and on the RX 9060 XT the unit's own rules, the hardware test
 of model preparation and the Program cases into the sink that discards ([At
-the fourth merge](#unit-31b-the-fourth-merge)). Each paragraph below says of
-which commit it is. Hosts: `ripper` (x86-64 builds, AMD's outputs by hash,
-and the Radeon RX 9060 XT, every run on it inside a container that reaches
-no other GPU), `rocky` (ROCm's test set, and the Radeon 780M) and `stubby`
-(the Jetson, natively).
+the fourth merge](#unit-31b-the-fourth-merge)). At the fifth merge, master
+`17ea2f693` against `b8d12adbc`: the package's tests that need no device,
+the kinds, the pair by hash under ROCm, and on the RX 9060 XT the unit's own
+rules, the hardware test of the archives' sinks and the Program cases into
+the sink that discards ([At the fifth merge](#unit-31b-the-fifth-merge)).
+Each paragraph below says of which commit it is. Hosts: `ripper` (x86-64
+builds, AMD's outputs by hash, and the Radeon RX 9060 XT, every run on it
+inside a container that reaches no other GPU), `rocky` (ROCm's test set, and
+the Radeon 780M) and `stubby` (the Jetson, natively).
 
 The first merge is git's own, with nothing resolved by hand. The second
 meets unit 28 in seven places of six files of the sides, each resolved by
@@ -28338,9 +28388,19 @@ interval held three elements to end with their pipeline, and holds the mask
 and the tracker to end with it and the release behind it to empty the slot,
 as master's row of the file's component does.
 
+The fifth merge meets master in one place, joined by hand:
+
+| Place | What met | What the merge has |
+| --- | --- | --- |
+| `amd_sides/ArchiveOutputs.h` 85 to 90 | a member each side adds at the end of `ArchiveDevice`: master the queue of an archive's working file, this unit the rink map every output draws | master's member, then this unit's. The order is master's: its `ArchiveLaunch.cpp` fills the struct by position, with the queue as its sixth value, and this unit's sinks' side sets the map by its name |
+
+Everything else of that merge is git's own, the six other files both sides
+change among it (`ArchiveOutputs.cpp`, `PlayingSidesTest.cpp`, the package's
+build file and three documents).
+
 Against master each merge is the unit's own files and nothing else: 33 files
-at the code head, the same paths as at `f2451d97e`, and at the fourth merge
-the same 33 beside the three documents.
+at the code head, the same paths as at `f2451d97e`, and at the fourth and
+the fifth merge the same 33 beside the three documents.
 
 *For NVIDIA, on x86-64.* `//...` under CUDA at master `30919a0cc` and then
 at `f2451d97e` in one output root with no cache, every output hashed: the
@@ -28522,12 +28582,12 @@ before the second merge change no case and no line a case plays (the cases'
 rules, the refusals on a line with the render sink, a comment); the second
 merge and the commit on the third change the lines of the sinks' side that
 load the map, and the cases ran again by the build tool at `f2451d97e`, at
-the code head and at the fourth merge, below. Fourteen runs on each, each
-with status 0, none with a claim left on the game the cases copy, a process
-left running or a line of `MIOpen Error`. Runs of the cases before these, on
-builds of the unit's commits before that one and in part at earlier texts of
-the cases' script, are in the logs and are not counted here. Their numbers
-are the gate's, above.
+the code head and at the fourth and the fifth merge, below. Fourteen runs on
+each, each with status 0, none with a claim left on the game the cases copy,
+a process left running or a line of `MIOpen Error`. Runs of the cases before
+these, on builds of the unit's commits before that one and in part at
+earlier texts of the cases' script, are in the logs and are not counted
+here. Their numbers are the gate's, above.
 
 *By the build tool.* On the Radeon RX 9060 XT, the sides' hardware tests and
 the one application's case sets of the units on master under this one, each
@@ -28562,24 +28622,26 @@ merge joins by hand.
 | `amd_seek_one_test` |  | 7 cases, `seek_discard` to `seek_then_pause`, 246.1 s; 3 cases, `seek_at_launch`, `seek_twenty`, `seek_camera`, 142.5 s; `start_at_end` and `quit_at_launch` pass, `seek_then_quit` as said below, 136.6 s |
 
 Every run counted here passed but one case of the seek's set.
-`seek_then_quit` sends the application its stop when a seek's replacement is
-published and holds exactly one pair of the new place; its Program run at
-the code head shows the seek answered `HSTREAM_SEEK status=failed
-generation=1 reason=pipeline-stopped`, then six pairs of the new place in
-order from its first, the stream's end, and the last record with the count
-of all 50 pairs, and the case stops at its count of one. That count is the
-case's as master has it;
-https://github.com/cjolivier01/HockeyMONStream/pull/813 holds the
-application to its pairs in order and to one at least. The set's twelve
-other cases pass, between its three pieces. Two more runs at the code head
-are in the logs and are not counted here: one of the piece `bitrate_key` of
-`amd_rest_settings_one_test`, and one of `amd_seek_one_test` whole. When the
-build tool returns, nothing of a rule's test is left running, its copy of
-the game holds no claim, and no launch has said `MIOpen Error`.
-`amd_stitched_source_graph_test` passes at the code head with 903 checks,
-the rows of the bin's own converter among them. The unit's third rule, the
-twin `amd_rest_settings_case_test`, needs no device: it is among the
-package's tests without a device and in the CUDA build, above.
+`seek_then_quit`, as the code head had it, sent the application its stop
+when a seek's replacement was published and held exactly one pair of the new
+place; its Program run at the code head shows the seek answered
+`HSTREAM_SEEK status=failed generation=1 reason=pipeline-stopped`, then six
+pairs of the new place in order from its first, the stream's end, and the
+last record with the count of all 50 pairs, and the case stopped at its
+count of one. The case as master has it since holds the application to the
+pairs' order and to one pair at least, not to their number
+(https://github.com/cjolivier01/HockeyMONStream/pull/813, [the pairs behind
+a stop](#unit-29-seek)); the fifth merge brings that change, and the case
+was not run again. The set's twelve other cases pass, between its three
+pieces. Two more runs at the code head are in the logs and are not counted
+here: one of the piece `bitrate_key` of `amd_rest_settings_one_test`, and
+one of `amd_seek_one_test` whole. When the build tool returns, nothing of a
+rule's test is left running, its copy of the game holds no claim, and no
+launch has said `MIOpen Error`. `amd_stitched_source_graph_test` passes at
+the code head with 903 checks, the rows of the bin's own converter among
+them. The unit's third rule, the twin `amd_rest_settings_case_test`, needs
+no device: it is among the package's tests without a device and in the CUDA
+build, above.
 
 <a id="unit-31b-the-fourth-merge"></a>
 *At the fourth merge.* What was run at it, master `85f109a58` against
@@ -28650,6 +28712,65 @@ package's tests without a device and in the CUDA build, above.
   master's under ROCm is the one application's or a test that links the
   sides, and those tests ran, above.
 
+<a id="unit-31b-the-fifth-merge"></a>
+*At the fifth merge.* What was run at it, master `17ea2f693` against
+`b8d12adbc`:
+
+- Without a device, each by hand in a container that reaches no GPU: every
+  test rule of the package that is neither manual nor NVIDIA's, 79 rules,
+  each with status 0. Among them `amd_playing_sides_test` with 3,442 checks,
+  `amd_resolved_document_test` with 305, `amd_archive_sinks_test` with
+  1,172, `amd_archive_launch_test` with 427, where master's row holds its
+  queue in the device this unit's map is a member of,
+  `amd_archive_outputs_test` with 85, `amd_archive_rink_map_test` with 81
+  and `amd_archive_bitrate_test` with 228; the launch test of the built
+  programs with 703 launches; the settings' twin with 142 cases played and
+  the recording cases' twin with 197. The two tests that read the
+  application's shared files pass on the merge's tree: 21 functions of 3
+  files ask the seam at 45 places and read no member of the source bin, and
+  the four shared files say none of 11 words.
+- The target kinds: 1,540 rules, of which a CUDA build has 1,304 and leaves
+  out 235 as AMD-only and 1 by a constraint of its own, and a ROCm build has
+  1,179 and leaves out 361 as NVIDIA-only.
+- Master against the merge by hash under ROCm, `//...` and the launcher's
+  streaming program, in the root of the unit's own pair with no cache: of
+  master's 9,787 outputs 9,595 are the same bytes at the merge; 192 differ,
+  every one of them the one application's (the sides' library and its
+  objects, `hstream-cli-one`, the capture program and the 31 tests that
+  compile or link the sides); 165 exist only at the merge. The launcher's
+  two programs and the eight objects of their own sources are the same bytes
+  at both: master's change of the launcher is in each. Of the 2,192 compile
+  command lines both have, 1,720 are identical and 472 differ, each by one
+  or both of two include directories more, those of the launcher's two
+  resolvers that the sides now ask (`rink_framing` and `archive_config` of
+  `src/libs/program`), with nothing taken away and what both have in the
+  same order: the lines of the sides' library, of `hstream-cli-one`, of the
+  capture program and of 31 tests that compile the sides' headers; the merge
+  has 124 more.
+- On the RX 9060 XT, by the build tool, each run counted with what its own
+  log shows it played: `amd_rest_settings_lifecycle_test`: 7 cases, 257.4 s;
+  `amd_rest_settings_one_test`: 5 cases, all but `bitrate_key` and
+  `rink_map_managed`, 254.8 s; `bitrate_key`, 177.3 s; `rink_map_managed`,
+  77.9 s; `amd_archive_sinks_graph_test`: 206 checks, 9.2 s;
+  `amd_program_fake_one_test`: 5 cases, 228.4 s. Each passed, with nothing
+  of a test left running, no claim on its copy of the game and no `MIOpen
+  Error`. The archives of these runs are written through master's queue for
+  an archive's working file: the cases hold the two programs' archives to
+  each other by the comparer, as before, and the managed run's published
+  archive to the launcher's. The other rules of the table above were not run
+  again at this merge either.
+- No pair was made under CUDA, on x86-64 or on the Jetson. Of master's files
+  a CUDA build compiles or runs (`PipelineApp.cpp`, the source and the sink
+  bin with their headers, `common/CompressedQueues.*`, the NVIDIA decode
+  benchmark's source, three tests and the seek cases' three scripts), none
+  is one of this unit's. The package's build file, which both change, master
+  in the application's list of dependencies and this unit in its rules,
+  merges by itself, and the three files of the sides both change are
+  AMD-only.
+- The ROCm test set by id was not run again, as at the fourth merge. The
+  floors were not read again: the RX 9060 XT's are of the fourth merge's
+  programs, which have neither master's read-ahead nor its archive queue.
+
 **The logs.** Each count above is a line of a log of the unit's evidence,
 which is not in the repository. By measure: the merges,
 `merge-m2-conflicts.txt`, `merge-m3-conflicts.txt` and
@@ -28681,9 +28802,15 @@ by the build tool, `rule-ripper-NAME.log` with the rule's own log
 `kinds-ripper-rocm-rh7.log`, `shacmp-ripper-rocm-rb5-rh7.txt`,
 `launcher-ripper-rb5-rh7.txt`, `cmdcmp-ripper-rocm-rb5-rh7.txt`,
 `shacmp-ripper-x86-xb5-xh7.txt`, `cmdcmp-ripper-x86-xb5-xh7.txt` and
-`test-ripper-xh7-twin-cuda.log`; the floors, the result files under `runs/`
-with each run's own log, and the spans read from them,
-`spans-rocky-780m.txt` and `spans-ripper-hint.txt`.
+`test-ripper-xh7-twin-cuda.log`; the fifth merge, `merge-m6-conflicts.txt`
+and `tests-ripper-m6-a.log` to `-f.log`, `reading-m6.log`,
+`kinds-ripper-cuda-xh9.log`, `kinds-ripper-rocm-rh9.log`,
+`shacmp-ripper-rocm-rb9-rh9.txt`, `launcher-ripper-rb9-rh9.txt` and
+`cmdcmp-ripper-rocm-rb9-rh9.txt`; the floors, the result files under `runs/`
+with each run's own log, the spans read from them, `spans-rocky-780m.txt`
+and `spans-ripper-hint.txt`, and for the RX 9060 XT every run with what
+counts and `compare` of the counted runs, `rxruns-m5.txt` and
+`rxcompare-m5.txt`.
 
 <a id="unit-31b-what-no-check-holds"></a>
 **What no check holds.**
@@ -28732,7 +28859,8 @@ with each run's own log, and the spans read from them,
   detector controls send the keys the cases send; the desktop starts the
   launcher until the cutover.
 - The rate of the one application beyond the floors above, and its memory
-  beyond their peak; on the RX 9060 XT the counted floors are not read yet.
+  beyond their peak; no floor is read of the programs as the fifth merge
+  builds them, with its master's read-ahead and archive queue.
 
 **Not done here.** The player scan and the benchmarks are [unit
 31c](#unit-31c-the-player-scan-and-the-benchmarks); both lifecycle lists
