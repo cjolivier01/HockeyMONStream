@@ -131,7 +131,8 @@ def colour_descriptor(frame, sbox, cv2):
         hb = np.minimum(Hh // (180 // HUE_BINS), HUE_BINS - 1)
         dark = coloured & (V < V_DARK_COLOURED)
         out[o + 10:o + 10 + HUE_BINS] = np.bincount(hb[dark], minlength=HUE_BINS)[:HUE_BINS] / n
-        out[o + 10 + HUE_BINS:o + 10 + 2 * HUE_BINS] = np.bincount(hb[coloured & ~dark], minlength=HUE_BINS)[:HUE_BINS] / n
+        out[o + 10 + HUE_BINS:o + 10 + 2 * HUE_BINS] = (
+            np.bincount(hb[coloured & ~dark], minlength=HUE_BINS)[:HUE_BINS] / n)
     c = COLOUR_REGIONS[0]
     out[-1] = inside_fraction(sbox, (frame.shape[1], frame.shape[0]), c[1], c[2], c[3], c[4])
     return out
@@ -263,21 +264,45 @@ def colour_digest():
     return hashlib.sha256("".join(digests).encode()).hexdigest()
 
 
+LIMIT = 118
+
+
+def wrapped(row):
+    """A row of the table in lines of at most LIMIT columns, broken after a comma; what follows a break is
+    indented. A row is one invocation of a macro, which may run over lines."""
+    if len(row) <= LIMIT or row.startswith("//"):
+        return [row]
+    lines, line = [], ""
+    for part in row.split(", "):
+        if line and len(line) + 2 + len(part) + 1 > LIMIT:
+            lines.append(line + ",")
+            line = "    " + part.lstrip(" ")
+        else:
+            line = line + ", " + part if line else part
+    lines.append(line)
+    return lines
+
+
 def main():
     out = []
-    out.append(f"// Made by {GENERATOR}: do not edit. What the scanner that was measured computes for made-up looks and")
-    out.append("// pictures (numpy %s, OpenCV %s). Single-precision results are their bit patterns, 0x7fc00000 standing for" % (np.__version__, cv2.__version__))
-    out.append("// any NaN; double-precision numbers are hexadecimal literals or bit patterns.")
+    out.append(f"// Made by {GENERATOR}: do not edit. What the scanner that was measured")
+    out.append("// computes for made-up looks and pictures (numpy %s, OpenCV %s). Single-precision results are their"
+               % (np.__version__, cv2.__version__))
+    out.append("// bit patterns, 0x7fc00000 standing for any NaN; double-precision numbers are hexadecimal literals")
+    out.append("// or bit patterns. A row is one invocation of a macro and may run over lines.")
     out.append("")
-    out.append("// SHIFT_COLOUR_DIGEST(sha256): OpenCV's eight-bit Lab and HSV of every colour, hashed as the script says.")
+    out.append(
+        "// SHIFT_COLOUR_DIGEST(sha256): OpenCV's eight-bit Lab and HSV of every colour, hashed as the script says.")
     out.append('SHIFT_COLOUR_DIGEST("%s")' % colour_digest())
     out.append("")
 
     out.append("// SHIFT_SUM_CASE(seed, count, bits): numpy's sum of `count` single-precision numbers of a sequence.")
-    for i, count in enumerate([0, 1, 2, 7, 8, 9, 15, 16, 17, 127, 128, 129, 136, 255, 256, 257, 1000, 4095, 4096, 4097]):
+    counts = [0, 1, 2, 7, 8, 9, 15, 16, 17, 127, 128, 129, 136, 255, 256, 257, 1000, 4095, 4096, 4097]
+    for i, count in enumerate(counts):
         rng = Lcg(1000 + i)
         values = np.array([rng.single(100.0) for _ in range(count)], dtype=np.float32)
-        out.append("SHIFT_SUM_CASE(%d, %d, %s)" % (1000 + i, count, bits32(np.add.reduce(values) if count else np.float32(0))))
+        total = np.add.reduce(values) if count else np.float32(0)
+        out.append("SHIFT_SUM_CASE(%d, %d, %s)" % (1000 + i, count, bits32(total)))
     out.append("")
 
     out.append("// SHIFT_MAP_CASE(box, camera, picture width, height, canvas width, edge left, edge right, angle bits,")
@@ -293,10 +318,12 @@ def main():
         edge_l, edge_r = (0.0, 0.0) if i < 16 else (rng.eighths(-4, 4), rng.eighths(-4, 4))
         angle = program_angle_deg(cam, canvas_w, edge_l, edge_r) + 0.0
         sbox = canvas_to_program(box, cam, size, angle)
-        shares = [np.float32(inside_fraction(sbox, size))] + [np.float32(inside_fraction(sbox, size, r[1], r[2], r[3], r[4])) for r in RULES]
-        out.append("SHIFT_MAP_CASE(%s, %s, %s, %s,  %s, %s, %s, %s,  %d, %d,  %s, %s, %s,  %s,  %s, %s, %s, %s,  %s, %s, %s)" % (
-            *[exact(v) for v in box], *[exact(v) for v in cam], size[0], size[1], exact(canvas_w), exact(edge_l), exact(edge_r),
-            bits64(angle), *[bits64(v) for v in sbox], *[bits32(v) for v in shares]))
+        shares = [np.float32(inside_fraction(sbox, size))] + [
+            np.float32(inside_fraction(sbox, size, r[1], r[2], r[3], r[4])) for r in RULES]
+        row = "SHIFT_MAP_CASE(%s, %s, %s, %s,  %s, %s, %s, %s,  %d, %d,  %s, %s, %s,  %s,  %s, %s, %s, %s,  %s, %s, %s)"
+        out.append(row % (
+            *[exact(v) for v in box], *[exact(v) for v in cam], size[0], size[1], exact(canvas_w), exact(edge_l),
+            exact(edge_r), bits64(angle), *[bits64(v) for v in sbox], *[bits32(v) for v in shares]))
     out.append("")
 
     out.append("// SHIFT_VELOCITY_CASE(earlier box, its time in ns, later box, its time in ns, the look's box,")
@@ -304,7 +331,8 @@ def main():
     rng = Lcg(3000)
     for i in range(16):
         a = (rng.eighths(0, 14000), rng.eighths(0, 4000), rng.eighths(20, 400), rng.eighths(40, 900))
-        b = (a[0] + rng.eighths(-200, 200), a[1] + rng.eighths(-100, 100), a[2] + rng.eighths(-10, 10), a[3] + rng.eighths(-20, 20))
+        b = (a[0] + rng.eighths(-200, 200), a[1] + rng.eighths(-100, 100), a[2] + rng.eighths(-10, 10),
+             a[3] + rng.eighths(-20, 20))
         box = (a[0] + 1.0, a[1] + 1.0, a[2], a[3] + rng.eighths(-5, 5))
         t_a = 1000000000 + rng.next() * 1000
         t_b = t_a + (0 if i == 3 else -16683333 if i == 7 else 16683333 * (1 + rng.next() % 30) + rng.next() % 3)
@@ -352,37 +380,44 @@ def main():
     for case, count in enumerate([1, 2, 3, 6, 12, 1, 5]):
         looks = []
         for i in range(count):
-            box = (rng.eighths(0, 3000), rng.eighths(0, 1500), rng.eighths(1, 500) if case != 5 else 0.5, rng.eighths(1, 1000) if case != 5 else 0.75)
+            box = (rng.eighths(0, 3000), rng.eighths(0, 1500), rng.eighths(1, 500) if case != 5 else 0.5,
+                   rng.eighths(1, 1000) if case != 5 else 0.75)
             if case == 4 and i % 3 == 1:  # the same box twice, and a box inside another
                 box = looks[-1][0]
             none = (i % 4 == 2)
-            vel = (np.float32(np.nan), np.float32(np.nan)) if none else (np.float32(rng.double(-3000, 3000)), np.float32(rng.double(-3000, 3000)))
+            vel = (np.float32(np.nan), np.float32(np.nan)) if none else (
+                np.float32(rng.double(-3000, 3000)), np.float32(rng.double(-3000, 3000)))
             speed = np.float32(np.nan) if none else np.float32(rng.double(0, 9))
             src_h = np.float32(0.0) if i % 5 == 4 else np.float32(rng.double(0.5, 900))
             looks.append((box, vel, speed, src_h, np.float32(rng.double(0.2, 1.0)), np.float32(rng.next() % 5 / 4.0)))
         L = {"box": np.array([l[0] for l in looks], np.float64), "vel": np.array([l[1] for l in looks], np.float32),
-             "speed_bh": np.array([l[2] for l in looks], np.float32), "src_h": np.array([l[3] for l in looks], np.float32),
-             "score": np.array([l[4] for l in looks], np.float32), "in_torso": np.array([l[5] for l in looks], np.float32),
+             "speed_bh": np.array([l[2] for l in looks], np.float32),
+             "src_h": np.array([l[3] for l in looks], np.float32),
+             "score": np.array([l[4] for l in looks], np.float32),
+             "in_torso": np.array([l[5] for l in looks], np.float32),
              "k": np.zeros(count, np.int64)}
         X, _ = gate_features(L)
         # The measured scanner's score of each look, with the model this library embeds.
-        score = ((X - np.array(model["fit"]["mean"])) / np.array(model["fit"]["scale"])) @ np.array(model["fit"]["coefficient"]) + model["fit"]["intercept"]
+        fit = model["fit"]
+        score = ((X - np.array(fit["mean"])) / np.array(fit["scale"])) @ np.array(fit["coefficient"]) + fit["intercept"]
         out.append("SHIFT_GATE_INSTANT(%d, %d)" % (case, count))
         for i, l in enumerate(looks):
             out.append("SHIFT_GATE_LOOK(%d,  %s, %s, %s, %s,  %s, %s, %s, %s, %s, %s,  {%s},  %s)" % (
-                case, *[exact(v) for v in l[0]], bits32(l[1][0]), bits32(l[1][1]), bits32(l[2]), bits32(l[3]), bits32(l[4]), bits32(l[5]),
-                ", ".join(bits64(v) for v in X[i]), bits64(score[i])))
+                case, *[exact(v) for v in l[0]], bits32(l[1][0]), bits32(l[1][1]), bits32(l[2]), bits32(l[3]),
+                bits32(l[4]), bits32(l[5]), ", ".join(bits64(v) for v in X[i]), bits64(score[i])))
     out.append("")
 
-    out.append("// SHIFT_QUANTILE_CASE(seed, count, share, bits): numpy's quantile at 1 - share of `count` doubles of a sequence.")
+    out.append("// SHIFT_QUANTILE_CASE(seed, count, share, bits): numpy's quantile at 1 - share of `count` doubles")
+    out.append("//   of a sequence.")
     case = 0
     for count in (1, 2, 3, 4, 10, 11, 1000, 1001):
         for share in (0.5, 0.3, 0.7, 1.0, 0.05):
             rng = Lcg(6000 + case)
             scores = np.array([rng.double(-10.0, 10.0) for _ in range(count)], dtype=np.float64)
-            out.append("SHIFT_QUANTILE_CASE(%d, %d, %s, %s)" % (6000 + case, count, exact(share), bits64(np.quantile(scores, 1.0 - share))))
+            quantile = np.quantile(scores, 1.0 - share)
+            out.append("SHIFT_QUANTILE_CASE(%d, %d, %s, %s)" % (6000 + case, count, exact(share), bits64(quantile)))
             case += 1
-    sys.stdout.write("\n".join(out) + "\n")
+    sys.stdout.write("\n".join(line for row in out for line in wrapped(row)) + "\n")
 
 
 if __name__ == "__main__":
