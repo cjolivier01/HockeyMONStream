@@ -2037,6 +2037,14 @@ def scan_configuration(made):
              "workflow.poll_interval_ms must be a whole number of milliseconds from 1 to 60000"),
             (("workflow", "poll_interval_ms"), "[1000]",
              "workflow.poll_interval_ms must be a whole number of milliseconds from 1 to 60000"),
+            (("workflow", "poll_interval_ms"), "'060000'",
+             "workflow.poll_interval_ms must be a whole number of milliseconds from 1 to 60000"),
+            (("workflow", "poll_interval_ms"), "a1",
+             "workflow.poll_interval_ms must be a whole number of milliseconds from 1 to 60000"),
+            (("workflow", "poll_interval_ms"), "'1/'",
+             "workflow.poll_interval_ms must be a whole number of milliseconds from 1 to 60000"),
+            (("workflow", "poll_interval_ms"), "''",
+             "workflow.poll_interval_ms must be a whole number of milliseconds from 1 to 60000"),
             (("workflow", "poll_interval_ms"), None,
              "workflow.poll_interval_ms must be a whole number of milliseconds from 1 to 60000"),
             (("workflow",), None, "workflow.poll_interval_ms must be a whole number of milliseconds from 1 to 60000"),
@@ -2182,6 +2190,18 @@ def scan_no_pictures(made):
         (kept, lock) = made.kept(game)
         assert re.fullmatch(rf"{SCAN_RUN}-[0-9a-f]{{16}}\.evidence-work", kept) and lock == f"{SCAN_RUN}.scanning"
         result = made.scan(game)
+    # Work that is no work file any more is not gone on with and not taken away: the scan says which file and
+    # what drops it.
+    damaged = made.per_user(game) / kept
+    damaged.write_bytes(b"no work of a scan\n" * 300)
+    result = made.scan(game)
+    assert result.returncode == FAILED and progress(result.stdout)[1] == [], result
+    assert said(result.stderr)[-1] == (f"hstream-shifts scan: {damaged}: file is not a database (--restart drops this "
+                                       "work and scans the run anew)"), result.stderr
+    assert made.kept(game) == [kept, lock] and damaged.stat().st_size == 5400, made.kept(game)
+    result = made.scan(game, "--restart")
+    assert result.returncode == FAILED and progress(result.stdout)[0][-1] == ("scan", 0, 12), result
+    assert made.kept(game) == [kept, lock] and damaged.stat().st_size != 5400, made.kept(game)
     return True
 
 
@@ -2323,7 +2343,7 @@ def scan_again(made, game, whole):
     # the files named by the run's id and the work's ending with something between them. A note of that run,
     # a name with nothing between the two, and the work of another run stay as they are.
     directory = made.per_user(game)
-    strangers = [directory / f"{SCAN_RUN}-notes.txt", directory / f"{SCAN_RUN}-.evidence-work",
+    strangers = [directory / f"{SCAN_RUN}-0123456789abcdef.evidence-notes", directory / f"{SCAN_RUN}-.evidence-work",
                  directory / f"{SCAN_RUN[:-1]}b-0123456789abcdef.evidence-work"]
     for stranger in strangers:
         stranger.write_text("not this scan's work\n")

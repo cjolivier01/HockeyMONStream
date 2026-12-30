@@ -67,8 +67,9 @@ std::optional<std::chrono::milliseconds> AdmissionPatience(const YAML::Node& bas
     text = baseline["workflow"]["poll_interval_ms"].Scalar();
   } catch (const YAML::Exception&) {
   }
+  // Up to five digits; no digit at all is an interval of nothing, which is below the least.
   int64_t interval = 0;
-  bool usable = !text.empty() && text.size() <= 5;
+  bool usable = text.size() <= 5;
   for (const char digit : text) {
     usable = usable && digit >= '0' && digit <= '9';
     interval = interval * 10 + (digit - '0');
@@ -405,7 +406,7 @@ int Scan(const std::vector<std::string>& words) {
   }
   auto writer = shifts::EvidenceWriter::Open(work_file, plan->binding);
   if (!writer.ok())
-    return Fail(writer.status());
+    return Fail(writer.status(), "--restart drops this work and scans the run anew");
   const std::string kept = "the work is kept in " + work_file.string() + ": scan again to go on";
   if ((*writer)->instants() > 0 && !(*writer)->complete())
     Say("going on after instant " + std::to_string((*writer)->instants()) + " of " +

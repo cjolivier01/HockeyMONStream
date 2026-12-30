@@ -152,6 +152,9 @@ void Header(const fs::path& root) {
   damaged("DELETE FROM frames WHERE sample_id>1", ": the run has fewer than two samples");
   damaged("UPDATE runs SET sample_count=120", ": the run states 120 samples and holds 121");
   damaged("DELETE FROM geometries", ": the run states no canvas");
+  // A canvas without a width or a height, which the schema's own rule keeps out of a database it wrote.
+  damaged("PRAGMA ignore_check_constraints=ON; UPDATE geometries SET width=0", ": the run states no canvas");
+  damaged("PRAGMA ignore_check_constraints=ON; UPDATE geometries SET height=0", ": the run states no canvas");
   damaged("UPDATE runs SET completed=0", " holds no completed run");
   damaged(
       "INSERT INTO config_events SELECT run_id,9,1,kind,key,value,artifact_name,artifact_contents FROM config_events "

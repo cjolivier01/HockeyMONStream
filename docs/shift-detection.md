@@ -199,6 +199,8 @@ look interval, the scanner's version, what the launch drew. Work is committed ev
 - **Other conditions.** Work of the same run under another binding (another archive, other settings, another
   reader) is not continued and not removed: the scan says where it is and which key differs. `--restart`
   drops the run's work and scans anew.
+- **Work that is damaged**, a file of the scan's name that SQLite does not open, is not gone on with and
+  not taken away: the scan fails with the file's name, and `--restart` drops it.
 - **One scan of a run at a time** works in a work directory. A second ends with status 75; so does one with
   `--restart`, which would take the first one's work away.
 - **A work directory that takes no lock file, or that cannot be listed,** fails the scan with status 1 and the
@@ -325,9 +327,9 @@ with them and without them.
 stopped by a signal when half of its instants were done, and kept 3,881 of the 7,718 in its work file. The
 next `scan` went on after instant 3,881, added the other 3,837 and published. Its evidence is the unbroken
 scan's in every row of every table; the two files are not the same bytes, because their instants were
-committed at other places. Three whole scans of the game gave the same file, byte for byte: by three builds
-of the tool, hours apart, with work directories on two paths, the last one begun with `--restart` over the
-evidence of the scan before it.
+committed at other places. Four whole scans of the game gave the same file, byte for byte: by four builds
+of the tool, hours apart, with work directories on two paths, the last two begun with `--restart` over the
+evidence of the scan before.
 
 ### Tests
 
