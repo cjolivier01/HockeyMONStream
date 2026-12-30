@@ -2013,11 +2013,27 @@ All on made-up numbers.
   canvas, puts a player's reads under the reader's floor and writes a number with a zero before it. It holds
   a side's colour to the mean it takes itself, beyond 0 and 255 too, and to the colours of forty looks of
   one side and twenty of the other set by hand; a solve between two game times to the solve of the evidence
-  it cuts by hand, five times; a run of two periods solved up to a game time between them, which keeps the
+  it cuts by hand, seven times; a run of two periods solved up to a game time between them, which keeps the
   first whole and nothing of the second, and from a game time inside the second, which keeps that period and
   its play from the game time on; two game times with nothing between them to their refusal; a roster's
   numbers that are none; and what an evidence states of its frame period, its scanner, its archive's frames
   and its picture's size, at the edges of each.
+- The edges that single edits of the sources showed open are held one by one in the same test. For the
+  list: a Program camera that is not the whole canvas and that pans from instant to instant, in a straight
+  picture and in a turned one; a look at the run's first sample and under a camera one pixel wide or high,
+  which is shown; the surest look of a shift in the shift's first second, and the evidence's first look as
+  a shift's look, on an evidence that begins in the play; a very sure read of a number nobody wears, which
+  is nobody's look; a look whose colour lacks a number, which is no shift's look and whose chest is in
+  neither side's colour; a number as away's own roster spells it; a run that begins at 0 of the game, whose
+  first shifts begin at 0; votes with more than three decimals; an evidence without an instant, in which no
+  decoder has a say; a solve up to the very game time a period begins at, which holds nothing of it, and up
+  to an instant's own game time, which holds the instant; one game time alone, which the list warns of as
+  of two; the warnings of a scan's notes and the refusals of two game times by their whole sentences; and
+  what cannot be hashed, each by its words, with a file whose last piece is one byte. For the suggestion: a
+  sighting with exactly the share of a side's looks that is asked for; a number all of whose sightings
+  share an id, where all is the share asked for; two numbers a side shows equally often on one id, which
+  are both suggested; known numbers that neither side holds, which leave the sides in their order; and a
+  colour that lacks its first number or its last.
 - `//src/libs/shifts:solver_settings_test` has the two blocks' keys, each missing and malformed by its whole
   message, and the text the settings hash is taken of.
 - `//src/libs/shifts:solver_vote_cases_test` holds the table to the script that names its runs.
