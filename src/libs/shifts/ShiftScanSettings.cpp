@@ -131,9 +131,9 @@ class Block {
         usable = usable && IsName(band.name) && numbers.IsSequence() && numbers.size() == 4;
         double value[4] = {0, 0, 0, 0};
         for (size_t i = 0; usable && i < 4; ++i) {
-          const auto millionths = Millionths(numbers[i].Scalar());
-          usable = millionths && *millionths <= kMillion;
-          value[i] = static_cast<double>(millionths.value_or(0)) / static_cast<double>(kMillion);
+          const int64_t millionths = Millionths(numbers[i].Scalar()).value_or(-1);
+          usable = millionths >= 0 && millionths <= kMillion;
+          value[i] = static_cast<double>(millionths) / static_cast<double>(kMillion);
         }
         band.fractions = {value[0], value[1], value[2], value[3]};
         usable = usable && value[0] < value[1] && value[2] < value[3];

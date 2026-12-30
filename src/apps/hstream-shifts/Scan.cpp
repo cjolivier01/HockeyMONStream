@@ -60,18 +60,18 @@ int Fail(const absl::Status& status, const std::string& kept = "") {
 
 // How long a busy game admission is asked again: the baseline's poll interval. The key has no fallback here.
 std::optional<std::chrono::milliseconds> AdmissionPatience(const YAML::Node& baseline) {
-  int64_t interval = 0;
-  bool usable = false;
-  // A key that is not there is a node that throws when it is asked what it is.
+  // The key's text. A key that is not there is a node that throws when it is asked for its text, and has
+  // none; neither has a list or a map.
+  std::string text;
   try {
-    const std::string text = baseline["workflow"]["poll_interval_ms"].Scalar();
-    usable = !text.empty() && text.size() <= 5;
-    for (const char digit : text) {
-      usable = usable && digit >= '0' && digit <= '9';
-      interval = interval * 10 + (digit - '0');
-    }
+    text = baseline["workflow"]["poll_interval_ms"].Scalar();
   } catch (const YAML::Exception&) {
-    usable = false;
+  }
+  int64_t interval = 0;
+  bool usable = !text.empty() && text.size() <= 5;
+  for (const char digit : text) {
+    usable = usable && digit >= '0' && digit <= '9';
+    interval = interval * 10 + (digit - '0');
   }
   if (!usable || interval < 1 || interval > 60000)
     return std::nullopt;
@@ -244,10 +244,10 @@ int Scan(const std::vector<std::string>& words) {
   if (request.pairing_asserted && !request.database)
     throw UsageError{"--pairing-asserted goes with --database and --archive: it says the two are of one run"};
   if (const auto start = arguments.Value("--game-start")) {
-    const auto time = shifts::ParseTime(*start);
-    if (!time || *time > shifts::kMaximumTimeMs)
+    const int64_t time = shifts::ParseTime(*start).value_or(-1);
+    if (time < 0 || time > shifts::kMaximumTimeMs)
       throw UsageError{"--game-start is the game time at which the run begins: [[H:]MM:]SS[.mmm]"};
-    request.game_start_ns = *time * 1'000'000;
+    request.game_start_ns = time * 1'000'000;
   }
   const auto work_named = arguments.Value("--work-dir");
 
@@ -386,12 +386,6 @@ int Scan(const std::vector<std::string>& words) {
   const auto lock = RunLock::Take(work_directory->directory, run_id);
   if (!lock.ok())
     return Fail(lock.status());
-  // A command that ends with no work of the run kept leaves no lock file either.
-  const auto ended = [&](int status) {
-    if (const auto left = WorkFilesOf(work_directory->directory, run_id); left.ok() && left->empty())
-      (*lock)->Remove();
-    return status;
-  };
   const auto begun_before = WorkFilesOf(work_directory->directory, run_id);
   if (!begun_before.ok())
     return Fail(begun_before.status());
@@ -411,7 +405,7 @@ int Scan(const std::vector<std::string>& words) {
   }
   auto writer = shifts::EvidenceWriter::Open(work_file, plan->binding);
   if (!writer.ok())
-    return ended(Fail(writer.status()));
+    return Fail(writer.status());
   const std::string kept = "the work is kept in " + work_file.string() + ": scan again to go on";
   if ((*writer)->instants() > 0 && !(*writer)->complete())
     Say("going on after instant " + std::to_string((*writer)->instants()) + " of " +

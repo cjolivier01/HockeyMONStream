@@ -2319,10 +2319,21 @@ def scan_again(made, game, whole):
     assert result.returncode == REFUSED and progress(result.stdout)[1] == [], result
     assert said(result.stderr)[-1] == (f"hstream-shifts scan: {made.work}/no-such-directory is not the full path of "
                                        "a directory that is there"), result.stderr
-    # Asked for, the scan is made anew and gives the same evidence.
+    # Asked for, the scan is made anew and gives the same evidence. What it takes away first is the run's work:
+    # the files named by the run's id and the work's ending with something between them. A note of that run,
+    # a name with nothing between the two, and the work of another run stay as they are.
+    directory = made.per_user(game)
+    strangers = [directory / f"{SCAN_RUN}-notes.txt", directory / f"{SCAN_RUN}-.evidence-work",
+                 directory / f"{SCAN_RUN[:-1]}b-0123456789abcdef.evidence-work"]
+    for stranger in strangers:
+        stranger.write_text("not this scan's work\n")
     result = made.scan(game, "--restart")
     finished(result, evidence, 60, 360, 60)
     assert evidence.stat().st_ino != before.st_ino and tables(evidence) == whole
+    assert made.kept(game) == sorted(stranger.name for stranger in strangers), made.kept(game)
+    for stranger in strangers:
+        assert stranger.read_text() == "not this scan's work\n", stranger
+        stranger.unlink()
     assert inventory(game) == list(SCANNED) and made.kept(game) == [], (inventory(game), made.kept(game))
     # Other settings are another scan: fewer of the looks are read, an archive with fewer looks a second
     # than the baseline wishes is scanned with a warning, and the new evidence takes the old one's place.
