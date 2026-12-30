@@ -1727,6 +1727,23 @@ void Exports() {
   expect(FreeBytes(game).ok() && *FreeBytes(game) > 0, "The game's filesystem says how much is free");
   expect(!FreeBytes(game / "no-such-directory").ok(), "A directory that is not there has no free space to say");
 
+  // A tree deeper than an export stages is not an export's leaving: the next export removes what lies one
+  // directory deep and leaves what lies deeper, with the directories that hold it.
+  {
+    const fs::path deep = NewGame();
+    SaveList(deep, Imported({{10000, 25000}}));
+    const fs::path under = deep / "_hockeymon" / "shifts" / "work";
+    fs::create_directories(under / "tree" / "deeper");
+    Spit(under / "tree" / "file", "x");
+    Spit(under / "tree" / "deeper" / "file", "x");
+    const auto from = OpenVideoSource(Request(deep));
+    const auto only = PlanPlayerVideo(*from, kPlayer, Video(), Inclusion::kCertain);
+    const size_t open = OpenDescriptors();
+    expect(ExportPlayerVideo(*from, *only, How()).ok(), "An export beside a deeper tree");
+    same(Tree(under), "tree\ntree/deeper\ntree/deeper/file\n", "what the export left under work/");
+    expect(OpenDescriptors() == open, "The cleaning leaves no directory open");
+  }
+
   // A sidecar whose video is gone names no current video, in a directory that holds no video at all too: the
   // plan is cut again, under the version after the one the sidecar's name takes.
   {

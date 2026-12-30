@@ -317,7 +317,7 @@ absl::Status Agrees(const std::string& what, int64_t person_ms, const Origin& re
 }
 
 // Removes what a directory holds, directories and what they hold included, `depth` directories deep: an
-// export stages its file in a directory of its own.
+// export stages its files in a directory of its own. A directory that lies deeper stays, with those above it.
 void Empty(int directory, int depth) {
   DIR* listing = ::fdopendir(::dup(directory));
   if (!listing)
@@ -529,8 +529,9 @@ absl::StatusOr<int> ShiftLock::OpenWork() {
   if (work < 0)
     return absl::FailedPreconditionError(
         place_ + "/" + kWork + " is not a directory of the game: " + std::strerror(errno));
-  // What stands here was written under this lock by a process that died before it gave it its name.
-  Empty(work, 2);
+  // What stands here was written under this lock by a process that died before it gave it its name: files,
+  // and an export's directory with its files.
+  Empty(work, 1);
   return work;
 }
 

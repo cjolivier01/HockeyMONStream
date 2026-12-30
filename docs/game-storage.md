@@ -403,7 +403,9 @@ directory and holds no absolute path. It holds no person's name either
 Every change of a document is made under `.lock`, an exclusive `flock` on a
 descriptor that is open for writing, which a lock over NFS needs. What stands
 under `work/` was written under that lock, so the command that holds it
-removes what it finds there: it is what a process that died left. The
+removes what it finds there: it is what a process that died left. That is
+files, and a directory with its files, as an export stages them; a directory
+that lies deeper is no command's and stays. The
 directory, the lock and `work/` are created with the first document, for
 their owner alone (0700, a file 0600), as `_hockeymon` itself is.
 

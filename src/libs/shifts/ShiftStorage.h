@@ -75,8 +75,9 @@ class ShiftLock {
   absl::Status Save(const std::string& file_name, std::string_view bytes);
 
   // `work/` of the shift directory, where everything is written before it gets its name: made where it is
-  // not there and emptied, directories and what they hold included, since what stands in it was written
-  // under this lock by a process that died. The descriptor is the caller's to close.
+  // not there and emptied of its files and of its directories with their files, which is what a document's
+  // save and a video's export put there, since what stands in it was written under this lock by a process
+  // that died. What lies deeper is nobody's of these and stays. The descriptor is the caller's to close.
   absl::StatusOr<int> OpenWork();
 
  private:
