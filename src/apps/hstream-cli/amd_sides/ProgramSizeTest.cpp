@@ -130,6 +130,11 @@ void TestTheBox() {
         Refused{"{output_width: wide, output_height: auto}", "video_out.output_width is not a positive even number"},
         Refused{"{output_width: [1920], output_height: auto}", "video_out.output_width is not a positive even number"},
         Refused{"{output_width: auto, output_height: 1081}", "video_out.output_height is not a positive even number"},
+        Refused{"{output_width: 1920, output_height: 1080.5}", "video_out.output_height is not a positive even number"},
+        Refused{"{output_width: 1920, output_height: -1080}", "video_out.output_height is not a positive even number"},
+        Refused{"{output_width: 1920, output_height: 0}", "video_out.output_height is not a positive even number"},
+        Refused{"{output_width: auto, output_height: high}", "video_out.output_height is not a positive even number"},
+        Refused{"{output_width: auto, output_height: [1080]}", "video_out.output_height is not a positive even number"},
         Refused{"{output_width: 1921, output_height: auto}", "video_out.output_width is not a positive even number"},
         // 2 * 2160 / 3840 is 1, and the even number below it is none.
         Refused{
@@ -355,8 +360,18 @@ void TestTheSize() {
     Expect(FitProgramSize(YAML::Node(), pipeline).ok(), "and needs no box");
   }
   {
+    // A pipeline that is no map is not read for a section, and is left what it was.
     YAML::Node nothing;
-    Expect(FitProgramSize(Document(), nothing).ok(), "no pipeline is nothing to size");
+    Expect(
+        FitProgramSize(Document(), nothing).ok() && nothing.IsNull(), "no pipeline is nothing to size, and stays none");
+    YAML::Node word = YAML::Load("text");
+    Expect(
+        FitProgramSize(Document(), word).ok() && word.IsScalar() && word.Scalar() == "text",
+        "a pipeline written as a text is left alone");
+    YAML::Node listed = YAML::Load("[hmplaycropper, 2]");
+    Expect(
+        FitProgramSize(Document(), listed).ok() && listed.IsSequence() && listed.size() == 2,
+        "and so is one written as a list");
     YAML::Node list = YAML::Load("hmplaycropper: [1, 2]\n");
     Expect(FitProgramSize(Document(), list).ok(), "a cropper's section that is no map is left to the parser");
     YAML::Node text = YAML::Load("hmplaycropper: text\n");
@@ -383,6 +398,11 @@ void TestTheSize() {
             "pipeline.hmplaycropper.output-width is not a positive number"},
         Bad{"  output-width: [5792]\n  output-height: 3258\n",
             "pipeline.hmplaycropper.output-width is not a positive number"},
+        // Ten digits are no size: nine are the most a number is read from.
+        Bad{"  output-width: \"1000000000\"\n  output-height: \"3258\"\n",
+            "pipeline.hmplaycropper.output-width is not a positive number"},
+        Bad{"  output-width: \"5792\"\n  output-height: 1000000000\n",
+            "pipeline.hmplaycropper.output-height is not a positive number"},
         Bad{"  runtime-output-max-width: \"7680\"\n",
             "pipeline.hmplaycropper.runtime-output-max-height is not a positive number"},
         Bad{"  output-width: \"5792\"\n  output-height: \"3258\"\n  runtime-output-max-height: \"4320\"\n",
