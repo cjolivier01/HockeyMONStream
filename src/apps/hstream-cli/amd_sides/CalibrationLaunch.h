@@ -177,7 +177,8 @@ absl::Status TrackerRefusedIn(const YAML::Node& pipeline, bool tracks_a_recordin
 // What an AMD side would refuse of one pipeline of a launch once the game is claimed, asked of the
 // launch's resolved `document` and that `pipeline` before it: nothing where no side would; else the first
 // refusal, in the side's own words. `config_directory` is where the document's file names start, the
-// structural file's directory.
+// structural file's directory, and `tracks_a_recording` what PipelinesOf says of the pipeline: its tracker
+// tracks a recording's detections.
 //
 // In the order the application asks its sides. Model preparation's steps (ModelSteps.h), each the side's
 // own function: `runtime.amd` resolves; every section of the graph names the launch's one device; no
@@ -187,10 +188,11 @@ absl::Status TrackerRefusedIn(const YAML::Node& pipeline, bool tracks_a_recordin
 // (TrackerRefusedIn).
 //
 // Not asked here, each by its name. What a check of the start-up's own asks: the archives
-// (ProgramArchivesNotWritten), the scoreboard's forms, a replay. What needs the game claimed: the cameras'
-// playlists. What the application's own parser of a pipeline's section does not take (a tracker's switch
-// that is a word, a dewarper's name with no number): that parser ends the launch, and the readings here
-// say nothing of such a value. What only the machine answers: the compile and an inference file the
+// (ProgramArchivesNotWritten), the scoreboard's forms, and of a replay everything but the shape it gives
+// the pipeline (RecordingLaunch.h). What needs the game claimed: the cameras' playlists, and what a
+// recording holds. What the application's own parser of a pipeline's section does not take (a tracker's
+// switch that is a word, a dewarper's name with no number): that parser ends the launch, and the readings
+// here say nothing of such a value. What only the machine answers: the compile and an inference file the
 // compile's own reading refuses, the graph's plugins, the VA plugin, a chapter's header, the device's
 // memory.
 std::optional<std::string> SidesRefuse(
