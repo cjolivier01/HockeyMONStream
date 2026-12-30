@@ -634,6 +634,7 @@ HSTREAM_AMD_SIDES_SRCS = glob(
     "amd_sides/DetectionBenchmark.h",
     "amd_sides/BenchmarkLaunch.h",
     "amd_sides/GatedPairs.h",
+    "amd_sides/ScanGraph.h",
 ]
 
 # What the sides need of the AMD launcher's own, behind the application's dependencies: its reading of a
@@ -3787,4 +3788,47 @@ cc_test(
     tags = ["amd-only"],
     target_compatible_with = AMD_ONLY,
     deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS,
+)
+
+# The player scan's graph, asked of a context whose pipeline is bins around stand-ins: each identity against
+# the function the AMD launcher's scan calls with the launcher's arguments, the words for two-tile
+# inference, the mask's two ratios, what the adapter refuses and where it says so, the elements it names and
+# the count it begins, and the scan both applications share run through it, with the pairs its gate drops
+# counted at the detector's bin. The detector says what it runs through a stand-in's word. No GPU.
+cc_test(
+    name = "amd_scan_graph_test",
+    size = "small",
+    srcs = ["amd_sides/ScanGraphTest.cpp"] + HSTREAM_AMD_SIDES_TEST_SRCS,
+    copts = HSTREAM_CLI_COPTS,
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS + [
+        "//src/libs/program:saved_stitcher_test_game",
+    ],
+)
+
+# What the scan's sides say in words that another file has too, read from both sources: what a launch adds to
+# the detector's own configuration, token by token against the AMD launcher's scan; the reading of one of the
+# mask's ratios, token by token against the builder of the mask's bin; and the sentence for a detector that
+# was compiled without the model cache, a string of the launcher's source. It reads four files and runs
+# nothing.
+py_test(
+    name = "amd_scan_text_test",
+    size = "small",
+    srcs = ["amd_sides/ScanTextTest.py"],
+    args = [
+        "$(location AmdPlayerFrameScan.cpp)",
+        "$(location amd_sides/ProgramBins.cpp)",
+        "$(location amd_sides/ScanGraph.cpp)",
+        "$(location amd_sides/ScanGraph.h)",
+    ],
+    data = [
+        "AmdPlayerFrameScan.cpp",
+        "amd_sides/ProgramBins.cpp",
+        "amd_sides/ScanGraph.cpp",
+        "amd_sides/ScanGraph.h",
+    ],
+    main = "amd_sides/ScanTextTest.py",
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
 )
