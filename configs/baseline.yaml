@@ -1566,7 +1566,7 @@ shifts:
     # The video runs from this long before a clip's start: a detected puck
     # drop is within 1.3 to 1.6 s nine times in ten, and a change on the fly
     # is known to about three seconds. The cut itself then begins on the IDR
-    # picture before that, up to 4.3 s earlier in an NVIDIA run's archive.
+    # picture before that, up to 256 frames earlier in an NVIDIA run's archive.
     lead_in_seconds: 3
     # And to this long after its end: a detected whistle is within 3.7 to
     # 5.2 s nine times in ten, and late after goals.

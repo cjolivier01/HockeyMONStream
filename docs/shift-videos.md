@@ -885,8 +885,9 @@ is the index all the same.
 ### Where a range really begins
 
 A cut copies pictures, so a range begins on the IDR picture at or before its
-start ("What a cut is", above): up to 4.3 seconds early in an NVIDIA run's
-archive. Over the 329 ranges of one game's 30 skaters it was 2.35 seconds on
+start ("What a cut is", above): up to 256 frames early in an NVIDIA run's
+archive, 4.3 seconds at 59.94 frames a second. Over the 329 ranges of one
+game's 30 skaters, of an archive at that rate, it was 2.35 seconds on
 average and 4.26 at most. That is on top of the lead-in. The line that names
 a video says by how much its ranges begin early, so an archive whose IDR
 pictures are far apart shows there: a file with one IDR picture, its first,
@@ -911,8 +912,8 @@ Three things follow, and `video` does them before it asks for the cut:
   out with it.
 
 So no picture that begins in a player's off-time is in his video. A picture
-is on the screen for a sixtieth of a second: the last one before off-time
-begins is shown for as long as any other.
+is on the screen for one frame, a sixtieth of a second at 59.94 frames a
+second: the last one before off-time begins is shown for as long as any other.
 
 ### Which archive it is cut from
 
@@ -1213,7 +1214,8 @@ is read, and none has a fallback in the program.
 ### What it cannot do
 
 - Begin a clip exactly at its lead-in. A range begins on an IDR picture, up to
-  4.3 seconds earlier in today's archives.
+  256 frames earlier in today's archives: 4.3 seconds at 59.94 frames a
+  second.
 - Draw anything: no name, no title card, no marker on the player. Every
   picture is the archive's. Chapters are the only labels, and phones and video
   hosts do not show a file's chapters.
