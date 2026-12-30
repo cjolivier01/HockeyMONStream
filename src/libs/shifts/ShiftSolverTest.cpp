@@ -805,6 +805,9 @@ struct Body {
   float wobble = 0.0F, third = 0.5F;
   // The colour lacks a number: no pixel of its region lies in the picture.
   bool lacking = false;
+  // Another number that is read on the body in its first minutes, as a reader misreads one; and in how many
+  // of the ten minutes the body is seen at all.
+  int other = -1, other_minutes = 0, minutes = 10;
 };
 Evidence BodiesEvidence(const std::vector<Body>& bodies);
 
@@ -895,6 +898,42 @@ void TheTwoGroups() {
         "A sighting of both colours is on no side: " + SuggestedSideText(sides.sides[0]) + " | " +
             SuggestedSideText(sides.sides[1]));
   }
+  // A number that a side shows on the tracker ids of a number it shows more often is that number misread:
+  // the body that wears 15 is read as 5 in its first four minutes and as 15 in the six after them, so 5
+  // stands on the id of 15 in all four of its sightings and is not suggested, and 15, which the side shows
+  // more often, is. And a one-digit number needs more sightings than a two-digit one: 9 and 31 are each seen
+  // in nine minutes, which is enough for 31 and one short for 9.
+  {
+    const std::vector<Body> some = {
+        {11, 0.0F, 0.50F},
+        {12, 0.0F, 0.50F},
+        {15, 0.0F, 0.50F, 0.0F, 0.5F, false, 5, 4},
+        {9, 0.0F, 0.50F, 0.0F, 0.5F, false, -1, 0, 9},
+        {21, 1.0F, 0.52F},
+        {22, 1.0F, 0.52F},
+        {23, 1.0F, 0.52F},
+        {31, 1.0F, 0.52F, 0.0F, 0.5F, false, -1, 0, 9}};
+    const SolverEvidence misread = Take(MakeSolverEvidence(BodiesEvidence(some)), "a number misread");
+    SolverSuggestSettings few = baseline.suggest;
+    few.weak_min_sightings = 4;
+    few.weak_min_minutes = 4;
+    SolverSuggestion sides = Take(SuggestRoster(misread, baseline.front, few), "a number misread on an id");
+    Expect(
+        sides.found && SuggestedSideText(sides.sides[0]) == "9,11,12,15" &&
+            SuggestedSideText(sides.sides[1]) == "21,22,23,31",
+        "A number on the ids of a number the side shows more often is not suggested: " +
+            SuggestedSideText(sides.sides[0]) + " | " + SuggestedSideText(sides.sides[1]));
+    // Where sharing an id rules nothing out, 5 is a number like another.
+    few.max_shared = 1.01;
+    sides = Take(SuggestRoster(misread, baseline.front, few), "no rule against a shared id");
+    Expect(SuggestedSideText(sides.sides[0]) == "5,9,11,12,15", "Without the rule 5 is suggested too");
+    // With the baseline's thresholds a one-digit number needs ten sightings in six minutes.
+    sides = Take(SuggestRoster(misread, baseline.front, baseline.suggest), "the baseline's thresholds");
+    Expect(
+        SuggestedSideText(sides.sides[0]) == "11,12,15" && SuggestedSideText(sides.sides[1]) == "21,22,23,31",
+        "Nine sightings are enough for 31 and one short for 9: " + SuggestedSideText(sides.sides[0]) + " | " +
+            SuggestedSideText(sides.sides[1]));
+  }
   // The first colour number is the same for everybody: the direction is found all the same, from the
   // numbers that vary.
   {
@@ -945,9 +984,11 @@ Evidence BodiesEvidence(const std::vector<Body>& bodies) {
       instant.sample_id = instant.frame + 1;
       instant.pts_ns = minute * 60'000'000'000 + half * 500'000'000;
       instant.archive_pts_ns = instant.pts_ns;
-      instant.looks = static_cast<int64_t>(bodies.size());
+      const int64_t before = static_cast<int64_t>(evidence.looks.size());
       evidence.instants.push_back(instant);
       for (size_t body = 0; body < bodies.size(); ++body) {
+        if (minute >= bodies[body].minutes)
+          continue;
         EvidenceLook look;
         look.k = instant.k;
         look.ordinal = static_cast<int64_t>(body);
@@ -973,10 +1014,11 @@ Evidence BodiesEvidence(const std::vector<Body>& bodies) {
         read.reader = "stock";
         read.band = "torso";
         read.inside = 1;
-        read.text = std::to_string(bodies[body].number);
+        read.text = std::to_string(minute < bodies[body].other_minutes ? bodies[body].other : bodies[body].number);
         read.confidence = 0.95;
         evidence.reads.push_back(read);
       }
+      evidence.instants.back().looks = static_cast<int64_t>(evidence.looks.size()) - before;
     }
   return evidence;
 }
@@ -1721,8 +1763,19 @@ void ASideNobodyTyped() {
     evidence.meta["database.name"] = "game-a_telemetry-3.db";
     evidence.meta["run.samples"] = "600";
     evidence.meta["origin.ns"] = "0";
+    // The chests' colours: forty looks of the dark sweaters and twenty of the light one.
+    for (EvidenceLook& look : evidence.looks) {
+      const bool dark = look.track_id < 102;
+      look.colour[4] = dark ? 200.0F : 20.0F;
+      look.colour[5] = dark ? 100.0F : 30.0F;
+      look.colour[6] = dark ? 50.0F : 40.0F;
+    }
     const SolveResult one =
         Take(SolveToList(evidence, RosterOf("11,12", ""), baseline, model, Request()), "one number");
+    Expect(
+        one.list.home && one.list.home->sweater_rgb == std::array<int64_t, 3>({200, 100, 50}) && one.list.away &&
+            one.list.away->sweater_rgb == std::array<int64_t, 3>({20, 30, 40}),
+        "A side's colour is the mean of its own looks' chests, of forty looks and of twenty");
     Expect(one.suggested_side == "away" && SuggestedSideText(one.suggested) == "21", "One number is suggested");
     Expect(
         one.list.warnings.size() >= 1 &&
@@ -1992,6 +2045,34 @@ void BetweenTwoGameTimes() {
   Expect(
       absl::IsInvalidArgument(SolveToList(evidence, roster, baseline, model, request).status()),
       "Two game times before the run");
+  // A period that lies outside the two game times is not in the list, and one they cut is cut. Two periods
+  // here: the first two stretches of play, and the rest.
+  {
+    Evidence halves = evidence;
+    Expect(halves.play.size() >= 4, "The game has four stretches of play");
+    if (halves.play.size() >= 4) {
+      const auto game_ms = [](int64_t run_ns) { return 300000 + run_ns / 1000000 - 250; };
+      halves.periods = {
+          {1, halves.play[0].start_ns, halves.play[1].end_ns}, {2, halves.play[2].start_ns, halves.play.back().end_ns}};
+      SolveRequest first = Request();
+      first.to_ms = game_ms(halves.play[1].end_ns) + 1000;
+      const ShiftList early = Take(SolveToList(halves, roster, baseline, model, first), "the first period").list;
+      Expect(
+          early.periods.size() == 1 && early.periods[0].number == 1 &&
+              early.periods[0].end_ms == game_ms(halves.play[1].end_ns) && ValidateShiftList(early).ok(),
+          "Up to a game time between two periods: the first period, whole");
+      SolveRequest second = Request();
+      second.from_ms = game_ms(halves.play[2].start_ns) + 2000;
+      const ShiftList late = Take(SolveToList(halves, roster, baseline, model, second), "the second period").list;
+      Expect(
+          late.periods.size() == 1 && late.periods[0].number == 2 && late.periods[0].start_ms == *second.from_ms &&
+              late.periods[0].end_ms == game_ms(halves.play.back().end_ns) && ValidateShiftList(late).ok(),
+          "From a game time inside the second period: that period, from the game time on");
+      Expect(
+          late.play && late.play->size() == halves.play.size() - 2 && (*late.play)[0].start_ms == *second.from_ms,
+          "And the play from that game time on, its first stretch cut");
+    }
+  }
   // One instant between them is a run to solve, however short.
   request.from_ms = 300000;
   request.to_ms = 300100;
@@ -2156,6 +2237,7 @@ void TheLooksAndTheColours() {
            {"two_lines", &baseline},
            {"number_on_both_teams", &baseline},
            {"near_colours", &baseline},
+           {"no_colour_labels", &baseline},
            {"second_reader", &both},
            {"change_on_the_fly", &both}}) {
     const SolverCaseRun run = RunOf(name);

@@ -396,6 +396,44 @@ def solve_by_files(made):
         locked.chmod(0o600)
         assert (result.returncode, result.stdout, result.stderr) == (
             FAILED, "", f"hstream-shifts solve: {locked}: Permission denied\n"), result
+    # An evidence file that changes while a solve reads it, as a scan that publishes it anew changes it: the
+    # list would name one file's hash and hold another's shifts, so the solve ends and says to solve again.
+    # First a file whose time of change moves on all the while, then one that is replaced all the while by a
+    # copy of itself with its own times, which is another file of the same size and time.
+    moving = made.root / "moving.evidence"
+    changed = f"hstream-shifts solve: {moving} changed while it was read: a scan published it anew. Solve again\n"
+
+    def touched(stop):
+        when = 10 ** 18
+        while not stop.is_set():
+            when += 1000
+            os.utime(moving, ns=(when, when))
+
+    def replaced(stop):
+        copy = made.root / "moving.copy"
+        while not stop.is_set():
+            shutil.copy2(moving, copy)
+            os.replace(copy, moving)
+
+    for changing in (touched, replaced):
+        shutil.copyfile(made.evidence, moving)
+        stop = base.threading.Event()
+        changer = base.threading.Thread(target=changing, args=(stop,))
+        changer.start()
+        try:
+            # A solve that reads between two changes finds nothing changed and solves: one that meets a
+            # change comes within a few tries.
+            results = []
+            while len(results) < 40 and (not results or results[-1].returncode == DONE):
+                results.append(made.games.run(
+                    "solve", "--evidence", moving, "--roster", roster, "--out", made.root / "moved.json"))
+        finally:
+            stop.set()
+            changer.join()
+        assert all((result.returncode, result.stderr) == (DONE, "") for result in results[:-1]), (
+            changing.__name__, results)
+        assert (results[-1].returncode, results[-1].stdout, results[-1].stderr) == (TRY_LATER, "", changed), (
+            changing.__name__, results[-1])
     # A roster that lists nobody, and one the solver cannot take.
     nobody = made.roster(home=None, away=None)
     result = made.games.run("solve", "--evidence", made.evidence, "--roster", nobody, "--out", made.root / "x.json")
@@ -1060,7 +1098,8 @@ def detect_end_to_end(made, scans):
     # One side typed is a roster to solve with, whichever side it is.
     assert scans.run("roster", game, "--set", "home=", "--set", "away=17").returncode == DONE
     result = scans.run("detect", game, "--work-dir", work)
-    assert result.returncode == DONE and "solved shifts-3.evidence with the roster of revision " in result.stdout, result
+    assert result.returncode == DONE, result
+    assert "solved shifts-3.evidence with the roster of revision " in result.stdout, result.stdout
     assert any(line.startswith("away: 1 skater, 1 shift") for line in result.stdout.splitlines()), result.stdout
     # A roster of nobody again: the suggestion needs the solver's settings, and says which is missing.
     assert scans.run("roster", game, "--set", "away=").returncode == DONE
