@@ -28,9 +28,12 @@
 // whose stitching is off, and a launch that replays a recording, which has no detector to measure.
 //
 // What the start-up does not see meets model preparation, behind the claim: a detector the AMD build does
-// not prepare (a prebuilt precision, an interval of the inference file's own) and what the detector's
-// section asks that AMD's detector does not do. Such a launch leaves its game as a refused playback leaves
-// it.
+// not prepare (a prebuilt precision) and what the detector's section asks that AMD's detector does not do.
+// Such a launch leaves its game as a refused playback leaves it. The detector's interval is not among
+// these: the application writes the section's interval as 0 for a benchmark's pipeline before the models
+// are prepared (DetectionBenchmark.h of the application), and the section's number stands in the inference
+// file's place (DetectorRequest.h), so a benchmark's detector reads every frame whatever interval the
+// launch's settings or the inference file name.
 //
 // `--benchmark-stitching` is no option of the application's: its stitching benchmark is the stitched
 // playback's own line, and a line that holds the word is refused as any launch the start-up does not open.
