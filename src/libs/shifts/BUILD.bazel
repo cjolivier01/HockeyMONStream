@@ -301,3 +301,107 @@ py_test(
     data = ["testdata/play_stretches_cases.inc"],
     main = "testdata/play_stretches_cases.py",
 )
+
+# ---- The scan: a run's Program archive and its telemetry into an evidence file. docs/shift-detection.md.
+# No Qt and no GPU: every target here builds for both GPU backends and in the plain Jetson build. What is
+# a port of the scanner that was measured is compiled without fused multiply-adds, as the reader is, so
+# that a number comes out as that program's numpy computed it.
+
+# Where a tracked box lies in the Program picture, how much of it the picture shows, how fast it moves.
+cc_library(
+    name = "looks",
+    srcs = ["ShiftLooks.cpp"],
+    hdrs = ["ShiftLooks.h"],
+    copts = ["-ffp-contract=off"],
+    include_prefix = "hstream/src/libs/shifts",
+    visibility = ["//visibility:public"],
+    deps = [
+        ":number_reader",
+        "//src/libs/recording:program_view",
+    ],
+)
+
+# The colour of a sweater as 69 numbers.
+cc_library(
+    name = "colour",
+    srcs = ["ShiftColour.cpp"],
+    hdrs = ["ShiftColour.h"],
+    copts = ["-ffp-contract=off"],
+    include_prefix = "hstream/src/libs/shifts",
+    visibility = ["//visibility:public"],
+    deps = [
+        ":looks",
+        ":number_reader",
+    ],
+)
+
+# The gate's model as a string a source can include, as the play model's is.
+genrule(
+    name = "gate_model_v1_header",
+    srcs = ["models/gate-v1.json"],
+    outs = ["GateModelV1.h"],
+    cmd = "(echo 'constexpr const char* kGateModelV1 = R\"json('; cat $(location models/gate-v1.json); echo ')json\";') > $@",
+)
+
+# Which looks are worth a read: ten numbers of telemetry, a fitted score and the threshold of a share.
+cc_library(
+    name = "gate",
+    srcs = [
+        "ShiftGate.cpp",
+        ":gate_model_v1_header",
+    ],
+    hdrs = ["ShiftGate.h"],
+    copts = ["-ffp-contract=off"],
+    include_prefix = "hstream/src/libs/shifts",
+    visibility = ["//visibility:public"],
+    deps = [
+        ":json",
+        ":looks",
+        "@com_google_absl//absl/status",
+        "@com_google_absl//absl/status:statusor",
+    ],
+)
+
+# What the scanner that was measured computes for made-up looks and pictures: testdata/shift_scan_cases.py
+# runs that program's functions and writes the table, and the header makes the same pictures in C++.
+cc_library(
+    name = "scan_cases",
+    testonly = True,
+    hdrs = ["testdata/ShiftScanCases.h"],
+    textual_hdrs = ["testdata/shift_scan_cases.inc"],
+)
+
+cc_test(
+    name = "shift_looks_test",
+    size = "small",
+    srcs = ["ShiftLooksTest.cpp"],
+    deps = [
+        ":looks",
+        ":scan_cases",
+        "//src/libs/recording:program_view",
+    ],
+)
+
+cc_test(
+    name = "shift_colour_test",
+    size = "small",
+    srcs = ["ShiftColourTest.cpp"],
+    deps = [
+        ":colour",
+        ":json",
+        ":scan_cases",
+    ],
+)
+
+cc_test(
+    name = "shift_gate_test",
+    size = "small",
+    srcs = ["ShiftGateTest.cpp"],
+    # The test makes the table's sequences again, a product and a sum each, as the script's Python did.
+    copts = ["-ffp-contract=off"],
+    deps = [
+        ":gate",
+        ":json",
+        ":scan_cases",
+    ],
+)
