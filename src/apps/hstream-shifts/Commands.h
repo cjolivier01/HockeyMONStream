@@ -37,7 +37,7 @@ bool StopRequested();
 // on the game, it ends with kTryLater instead.
 bool NoWait();
 
-// A command line a command does not take. main prints the message under the command's synopsis.
+// A command line a command does not take. main prints the message and, under it, the command's synopsis.
 struct UsageError {
   std::string message;
 };
