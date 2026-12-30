@@ -4592,7 +4592,8 @@ The AMD encoder (`vah265enc`) makes every key picture one: set as a run sets
 it (`b-frames=0`, `key-int-max` from `runtime.amd.output.keyframe_interval`,
 60 frames in the baseline) on a Radeon 780M it wrote an IDR picture every 60
 frames and a parameter set that holds no picture back. So a range cut from
-such an archive begins up to a second before the wanted start. An NVIDIA
+such an archive begins up to 60 frames before the wanted start, which is a
+second at 59.94 frames a second and two at 29.97. At 59.94 an NVIDIA
 run's HEVC archive has an IDR picture every 256 frames and other key pictures
 between them, so a range of it begins up to 4.3 s early. The encoder was
 measured by itself: no archive of an AMD run was at hand. See
