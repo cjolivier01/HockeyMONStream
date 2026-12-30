@@ -86,6 +86,9 @@ def main():
             cli = program(programs, "%s-%s-%d" % (role, fault or "plays", count[0]), application, fault, **more)
             context = module.stitched_context(cli, application, "twin", START, scratch / f"run-{count[0]}", rate=RATE,
                                               patience=60, reads=reads)
+            # The waits of the case that plays to the recording's end, short: the stand-in's recording ends
+            # half a second on, and a run that has to be told to end is told after two seconds.
+            context.pace = context.pace._replace(tail=0.5, end_wait=2.0)
             # A case prints what it found: the test prints its own lines.
             with contextlib.redirect_stdout(io.StringIO()):
                 module.play_case(context, case)
@@ -115,7 +118,7 @@ def main():
         for case in module.CASES:
             accepted(case, False, "the launcher's role")
             accepted(case, True, "the one application's role")
-        expect(len(module.CASES) == 8, "eight cases")
+        expect(len(module.CASES) == 9, "nine cases")
         # An application that reads its input before its first pair is accepted as one that reads it later.
         accepted("stitched_window", True, "an application that reads its input before its first pair", plays_first=0)
         # An application that answers a seek before the new place's first pair, as the launcher does, or far
@@ -127,6 +130,14 @@ def main():
         stopped = "the preview stopped answering at step"
         answers = "the channels' answers are not the steps' own"
         for fault, case, application, named in (
+                # The keys between two branches' ends under the monitor with the sink that discards. A bin
+                # that drops the end a branch says again never says its own: the run has to be told to end.
+                # Branches that end at once leave the keys nothing to fall between, and so does a run that
+                # does not say what its bin is given.
+                ("end_lost", "stitched_key_pause_at_end", True, ("did not end by the stream's end",)),
+                ("ends_at_once", "stitched_key_pause_at_end", True, ("did not fall between two ends",)),
+                ("no_bin_lines", "stitched_key_pause_at_end", True, ("did not fall between two ends",)),
+                ("tracks", "stitched_key_pause_at_end", False, ("the last record of a stage without a tracker",)),
                 # What each program says of the stage: the launcher's record of the monitor's size, missing or
                 # said by the application; the application's record of the stage, missing or said by the
                 # launcher; and a track observed on a stage without a tracker.

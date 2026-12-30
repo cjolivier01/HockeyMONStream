@@ -38,6 +38,9 @@ struct Controls {
   std::function<void(bool)> when_paused;
   // Set by a test: run on the thread that asks the output whether it is ready, before it answers.
   std::function<void()> when_asked_ready;
+  // Set by a test: run on the output's own thread when it has read the stream's end, before it hands the
+  // end back to the element it reads: until it returns, the element has not said its end.
+  std::function<void()> when_at_end;
   absl::StatusOr<hm::program::PreviewFrameCapture> capture =
       absl::NotFoundError("GPU preview has not presented a frame");
   std::optional<hm::preview::CaptureMetadata> metadata;
@@ -217,6 +220,13 @@ class StandIn final : public PreviewOutput {
       if (item)
         gst_mini_object_unref(item);
       if (end) {
+        std::function<void()> first;
+        {
+          std::lock_guard<std::mutex> lock(controls_->mutex);
+          first = controls_->when_at_end;
+        }
+        if (first)
+          first();
         hm::program::EndProgramHandoff(handoff_, GST_FLOW_EOS);
         return;
       }

@@ -19,6 +19,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -2142,6 +2143,65 @@ void TestTheProcessEnd(const fs::path& scratch, const char* self, const char* ba
       "a file an output took stays where the process ends with its sinks never destroyed, and so does the one "
       "the launch found");
 }
+
+// The pipeline to PAUSED and back between two branches' ends, through the launch's own channel (unit 26c): a
+// render sink with the sink that discards beside it, as the stitched monitor and as Program's preview. The
+// sink that discards ends when the stream's end reaches it; the channel ends when its output has read to
+// the end, which the test holds. A pipeline on its way to PAUSED forgets the end it was given, and the
+// sinks' bin is given it again when the pipeline plays: the pipeline's end comes once the channel's has.
+void TestAPauseBetweenTwoEndsUnderAWindow(const fs::path& scratch) {
+  for (const bool monitors : {true, false}) {
+    const std::string kind = monitors ? "the stitched monitor" : "Program's preview";
+    Instance instance(scratch / (monitors ? "monitor-keys" : "preview-keys"), {0, kPreview});
+    ArchiveLaunch launch = Launch();
+    if (monitors) {
+      launch.render_sinks = PreviewChannelName{PreviewPicture::kMonitor, 0};
+      instance.run.channel_kind = launch.render_sinks;
+      instance.program_caps = "video/x-raw(memory:NVMM),format=RGBA,width=12348,height=3258,framerate=60000/1001";
+    }
+    const absl::Status made = instance.Make(launch);
+    Expect(made.ok(), kind + " beside the sink that discards: the sinks are made: " + made.ToString());
+    if (!made.ok())
+      return;
+    std::atomic<bool> at_end{false}, go_on{false};
+    {
+      std::lock_guard<std::mutex> lock(instance.run.controls->mutex);
+      instance.run.controls->when_at_end = [&] {
+        at_end = true;
+        while (!go_on)
+          g_usleep(1000);
+      };
+    }
+    instance.Start();
+    instance.Push(0);
+    Expect(Until([&] { return instance.run.controls->pictures == 1; }), kind + ": the first picture opens its output");
+    gst_app_src_end_of_stream(GST_APP_SRC(instance.source));
+    Expect(Until([&] { return at_end.load(); }), kind + ": its output has read to the stream's end, and holds it");
+    // The sink that discards has said its end by now, and the bin was given it: the stream's end reached both
+    // branches together.
+    g_usleep(200000);
+    Expect(!instance.Ended(), kind + ": the pipeline has no end while the channel has not said its own");
+    const auto to = [&](GstState state) {
+      return gst_element_set_state(instance.pipeline, state) != GST_STATE_CHANGE_FAILURE &&
+          gst_element_get_state(instance.pipeline, nullptr, nullptr, 10 * GST_SECOND) == GST_STATE_CHANGE_SUCCESS;
+    };
+    Expect(to(GST_STATE_PAUSED) && to(GST_STATE_PLAYING), kind + ": the pipeline waits and plays again");
+    g_usleep(200000);
+    Expect(!instance.Ended(), kind + ": and still has no end");
+    go_on = true;
+    Expect(
+        Until([&] { return instance.Ended(); }),
+        kind +
+            ": the pipeline's end comes once the channel has said its end, though the sink that discards had "
+            "ended before the pipeline waited");
+    Expect(
+        instance.Errors().empty() && instance.run.Ends() == 1,
+        kind + ": with no error, and the run's end said once: " + std::to_string(instance.run.Ends()));
+    gst_element_set_state(instance.pipeline, GST_STATE_NULL);
+    ForgetLaunchArchiveSinks();
+  }
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -2174,6 +2234,7 @@ int main(int argc, char** argv) {
   TestRefused(scratch);
   TestForgotten(scratch);
   TestTheProcessEnd(scratch, argv[0], argv[1]);
+  TestAPauseBetweenTwoEndsUnderAWindow(scratch);
   fs::remove_all(scratch);
   std::cout << checks << " checks, " << failures << " failed" << std::endl;
   return failures ? 1 : 0;
