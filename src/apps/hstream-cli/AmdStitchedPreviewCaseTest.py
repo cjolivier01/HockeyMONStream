@@ -1,11 +1,11 @@
 """The stitched preview's cases on a stand-in program: no GPU and no recording.
 
 AmdStitchedPreviewCases.py is what says, on real hardware, that a stitched playback with the render sink shows
-its panorama, answers the desktop's protocol on its own channels, plays its sound, keeps the source's pace, is
-paused and sought: for the AMD launcher, and for the one application in its own role. This holds the cases
-themselves: to a program that plays and answers as each of the two does (AmdStitchedPreviewStandIn.py), which
-every case has to accept in both roles, and to the same program doing one thing wrong, which the case named
-beside each fault has to refuse, for the reason named.
+its panorama, answers the desktop's protocol on its own channels, plays its sound, does not play ahead of its
+source at normal speed, is paused and sought: for the AMD launcher, and for the one application in its own
+role. This holds the cases themselves: to a program that plays and answers as each of the two does
+(AmdStitchedPreviewStandIn.py), which every case has to accept in both roles, and to the same program doing one
+thing wrong, which the case named beside each fault has to refuse, for the reason named.
 """
 
 import contextlib
@@ -158,20 +158,28 @@ def main():
                 # A channel's size that is not the budget's.
                 ("wrong_size", "stitched_protocol", False, ("the sizes",)),
                 ("wrong_size", "stitched_protocol", True, ("the sizes",)),
-                # The captures: `main` answered as the other program answers it; a channel the stage has
-                # not, refused in the other program's words; a hidden camera with a picture.
+                # The monitor's own size that is not the budget's: the launcher says it in its record, and the
+                # monitor's channel in its answers.
+                ("monitor_size", "stitched_window", False, ("the monitor's size",)),
+                ("monitor_size", "stitched_protocol", True, ("the sizes",)),
+                # The captures: `main` answered as the other program answers it, or without a picture; a
+                # channel the stage has not, refused in the other program's words; a hidden camera with a
+                # picture.
                 ("main_other", "stitched_protocol", False, ("main is not the same window",)),
                 ("main_other", "stitched_protocol", True, ("main has an identity",)),
+                ("main_no_picture", "stitched_protocol", True, ("the capture of main",)),
                 ("program_other", "stitched_protocol", False, ("the capture of a channel the stage has not",)),
                 ("program_other", "stitched_protocol", True, ("the capture of a channel the stage has not",)),
                 ("hidden_captured", "stitched_protocol", True, ("the capture of a hidden camera",)),
                 ("capture_old_request", "stitched_protocol", False, ("the capture of Stitched",)),
                 # The process's pause: a run that goes on while it should stand, a paused window that goes on
-                # to another picture, a resume that is never acknowledged.
+                # to another picture, a pause that is acknowledged later than a desktop waits for it, a resume
+                # that is never acknowledged.
                 ("pause_plays_on", "stitched_protocol", False, ("a pair was reported while the run was paused",)),
                 ("pause_plays_on", "stitched_pause", True, ("a pair was reported while the run was paused",)),
                 ("paused_changes", "stitched_pause", False, ("a paused run changed its picture",)),
                 ("paused_changes", "stitched_pause", True, ("a paused run changed its picture",)),
+                ("pause_late", "stitched_pause", False, ("the pause was acknowledged late",)),
                 ("no_resumed", "stitched_pause", True, (stopped,)),
                 ("no_resumed", "stitched_realtime", False, (stopped,)),
                 # A window without channels that a request hides, or that answers after its first pair, and
@@ -202,7 +210,8 @@ def main():
                 ("plays_on_after_stop", "stitched_discard", True, ("not stopped",)),
                 # The desktop's seek check: a picture that stands between two captures, a capture whose time
                 # goes on counting behind a seek, one without a picture, one under another request, a seek
-                # that lands elsewhere, a run that plays ahead behind one, and a seek that is never answered.
+                # that lands elsewhere, one that is acknowledged at another place than it was asked for, a run
+                # that plays ahead behind one, and a seek that is never answered.
                 ("capture_stands", "stitched_desktop_seeks", True,
                  ("the picture did not advance between two captures",)),
                 ("capture_stands", "stitched_desktop_seeks", False,
@@ -215,6 +224,8 @@ def main():
                 ("capture_old_request", "stitched_desktop_seeks", True,
                  ("a capture is not under the request that showed the channel",)),
                 ("seek_elsewhere", "stitched_desktop_seeks", True, ("the seek landed on another pair",)),
+                ("seek_said_elsewhere", "stitched_desktop_seeks", True,
+                 ("the seek at the resume was acknowledged at another place",)),
                 ("ahead_after_seek", "stitched_desktop_seeks", True, ("the run played ahead of the source by",)),
                 ("ahead_after_seek", "stitched_desktop_seeks", False, ("the run played ahead of the source by",)),
                 ("seek_unanswered", "stitched_desktop_seeks", True, (stopped,)),

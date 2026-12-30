@@ -3619,10 +3619,10 @@ py_test(
 # The stitched playback's preview cases of the lifecycle list (AmdStitchedPreviewCases.py), by the AMD
 # launcher: `--stitching-calibration-only` with the render sink. A window of the launch's own; the desktop's
 # channels over the stitched monitor and the cameras, with the layers, the mute, a pause and four captures; a
-# paced run with sound, held to the source's pace; the process's pause; the keys that pause a pipeline; the
-# sink that discards beside the window; the desktop's seek check; and the desktop's Rink checkbox, which
-# brings no map. Every preview draws into no window and plays to a device that plays nothing; every case
-# plays a private copy of the game.
+# run at normal speed with sound, refused where it plays ahead of its source; the process's pause; the keys
+# that pause a pipeline; the sink that discards beside the window; the desktop's seek check; and the
+# desktop's Rink checkbox, which brings no map. Every preview draws into no window and plays to a device
+# that plays nothing; every case plays a private copy of the game.
 py_test(
     name = "amd_stitched_preview_lifecycle_test",
     srcs = [

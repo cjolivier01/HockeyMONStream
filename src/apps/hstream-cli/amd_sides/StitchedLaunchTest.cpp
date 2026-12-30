@@ -14,6 +14,7 @@
 
 namespace {
 using hm::application::amd::ProgramLaunch;
+using hm::application::amd::ProgramPreviewNotShown;
 using hm::application::amd::StitchedPreviewLineRefused;
 using hm::application::amd::StitchedPreviewNotShown;
 
@@ -189,6 +190,23 @@ void TestTheLine() {
            {"--ui-preview-windows=stitched:8", "--label=program:7"}})
     Expect(!Refused(Stitched("RENDER", more)), "no window for Program: " + more[0]);
 
+  // The windows named twice: the last list is the launch's, as both option tables keep the last of an option
+  // that is given twice. The sinks named twice are read the same way here; the start-up opens no line that
+  // names them twice.
+  Expect(
+      Refused(Stitched("RENDER", {"--ui-preview-windows=stitched:8", "--ui-preview-windows=program:7,stitched:8"})) ==
+          kPrograms,
+      "the windows named twice, the last with Program's: a window for Program");
+  Expect(
+      !Refused(Stitched("RENDER", {"--ui-preview-windows=program:7,stitched:8", "--ui-preview-windows", "stitched:8"})),
+      "the windows named twice, the first with Program's and the last without: no window for Program");
+  Expect(
+      Refused(Stitched("FAKE", {"--enable-sinks=RENDER,ENCODE_FILE"})) == Archive("ENCODE_FILE"),
+      "the sinks named twice, the last with the window and an archive: an archive beside the window");
+  Expect(
+      !Refused(Stitched("RENDER,ENCODE_FILE", {"--enable-sinks", "FAKE"})),
+      "the sinks named twice, the last without a render sink: not asked");
+
   // A managed run: a manifest that is named. One that is named nothing is no managed run.
   Expect(Refused(Stitched("RENDER"), managed) == kManaged, "a managed run of a stitched playback under a window");
   Expect(Refused(Stitched("FAKE,RENDER"), managed) == kManaged, "and with the sink that discards beside the window");
@@ -254,13 +272,20 @@ void TestTheRenderSinksSection() {
   other.configuration.ranks["pipeline.sink2.sync"] = 3;
   other.configuration.ranks["pipeline.sink0.sync"] = 3;
   Expect(!StitchedPreviewNotShown(other), "an archive's and a discarding sink's clock are no render sink's");
-  // Settings that do not read are said in this line's name.
+  // Settings that do not read are said in this line's name: the sentence of Program's preview with its
+  // first words replaced, and the whole of it.
   ProgramLaunch unread = launch;
   unread.configuration.values["pipeline"]["sink1"]["type"] = "a window";
   const auto said = StitchedPreviewNotShown(unread);
+  const auto of_program = ProgramPreviewNotShown(unread);
+  const std::string programs = "a Program launch whose settings do not read: ";
+  const bool worded = of_program && of_program->size() > programs.size() && of_program->rfind(programs, 0) == 0;
+  Expect(worded, "Program's preview says a render sink's type that is no number in its own name: " + Said(of_program));
   Expect(
-      said && said->rfind("a stitched playback whose settings do not read: ", 0) == 0,
-      "a render sink's type that is no number: " + Said(said));
+      said && worded &&
+          *said == "a stitched playback whose settings do not read: " + of_program->substr(programs.size()),
+      "a render sink's type that is no number, the whole sentence: " + Said(said));
+  Expect(said && said->find("Program") == std::string::npos, "and the sentence names no Program launch: " + Said(said));
 }
 } // namespace
 
