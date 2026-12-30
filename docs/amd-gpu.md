@@ -4604,10 +4604,14 @@ states that twice in the configuration its database archives
 (`program/ProgramRunConfiguration`): `launch.start-time-ns`, the start that
 was asked for, and `launch.first-sample-time-ns`, the game time of its first
 sample, which lies up to one frame after it. `hstream-shifts import --clock
-archive` reads the first sample's time where a run has it, so a list tied to
-an AMD run's archive counts from the run's first pair and not from the start
-that was asked for. An NVIDIA run records the start that was asked for alone.
-See `docs/shift-videos.md`.
+archive` asks a completed receipt that names the archive first, and the
+receipt of a managed run states the start that was asked for: with that
+receipt in the game, a list tied to an AMD run's archive counts from the start
+that was asked for. Where no completed receipt names the archive, the import
+reads the run's database, the first sample's time before the start that was
+asked for, and the list counts from the run's first pair, up to one frame
+later. An NVIDIA run records the start that was asked for alone. See
+`docs/shift-videos.md`.
 
 ### Scoreboard selection on AMD
 

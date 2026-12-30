@@ -20,7 +20,7 @@
 // by member.
 //
 // Times are game time, the position in the synchronized recording, in whole milliseconds. A player is a side
-// and the number worn; no member holds a person's name or a text a person typed.
+// and the number worn; a list has no member for a person's name, a note or a title.
 namespace hm::shifts {
 
 inline constexpr char kShiftListSchema[] = "hstream-shifts-v1";

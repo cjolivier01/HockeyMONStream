@@ -434,9 +434,8 @@ Three things hold for every list:
   number is the one worn in this game: one or two digits, with a zero before
   it kept (`7`, `07` and `00` are three numbers), or `u1` to `u9` for a
   sweater that shows none. On a command line that is `home:17`.
-- **No name.** No member of a list holds a person's name, and none holds a
-  note or a title somebody typed. "A game registered with the web service",
-  below, says why.
+- **No name.** A list has no member for a person's name, and none for a note
+  or a title. "A game registered with the web service", below, says why.
 - **Times are game time**, the position in the synchronized recording, in
   whole milliseconds. It is the clock of the scoreboard timeline too. It is
   not the position in an archive: an archive begins at the start its run was
@@ -645,12 +644,15 @@ Which list is read:
   where it is the game's only list. A game with more than one list to choose
   from is answered with their names.
 
-`--json` prints the same as one JSON object, schema
-`hstream-shifts-summary-v1`: the list's name, `game_id`, `created_utc`,
-`source`, `bounds`, and for each player `side`, `number`, `role` where the
-list has one, `shifts`, `on_ice_ms` (or `clips_ms`), `in_play_ms` where the
-list carries play, `inferred` and `candidates`; then `unnamed` (a `side` where
-the row has one, `stretches`, `length_ms`) and `warnings`.
+`--json` prints the players, the unnamed time and the warnings as one JSON
+object, schema `hstream-shifts-summary-v1`: the list's name, `game_id`,
+`created_utc`, `source`, `bounds`, and for each player `side`, `number`,
+`role` where the list has one, `shifts`, `on_ice_ms` (or `clips_ms`),
+`in_play_ms` where the list carries play, `inferred` and `candidates`; then
+`unnamed` (a `side` where the row has one, `stretches`, `length_ms`) and
+`warnings`. That is less than the text has: what an import was made from or
+which run a detection is of, where the archive or the run begins, the periods,
+a side's report and the numbers on no roster are not in it.
 
 `list` writes nothing into the game and takes no lock: a list is replaced
 whole, so a reader finds the list from before a save or the one after it.
@@ -682,20 +684,27 @@ Players stand home before away and by number within a side, and a player's
 shifts by their start. A shift runs from `start_ms` up to and not including
 `end_ms`.
 
-The only real numbers are confidences. They are written to three decimals,
-and the JSON library then prints the nearest double with seventeen digits, so
-`0.93` stands in the file as `0.93000000000000005`. A reader takes `1` and
-`1.0` alike.
+The real numbers of a list are `confidence`, `posterior`, `explained` and
+`votes`: confidences and other shares from 0 to 1, and a mean from 0 to 16.
+They are written to three decimals, and the JSON library then prints the
+nearest double with seventeen digits, so `0.93` stands in the file as
+`0.93000000000000005`. A reader takes `1` and `1.0` alike. A number in a
+detected list's `input_start_times` is not rounded: that member stands as it
+was given.
 
 ### What the commands do to a game
 
 What `import` leaves in a game is under its `_hockeymon`: the list in
-`_hockeymon/shifts/`, written whole through `_hockeymon/shifts/work/`; the
-shift lock beside it; and the game's inventory, `_hockeymon/manifest.json`,
-where the list stands as saved state of the producer `shifts`. The game's
-root gains no file. A game that had no private state gets its `_hockeymon`
-with the first list, and the desktop shows such a game as it shows a game
-without settings.
+`_hockeymon/shifts/`, written whole through `_hockeymon/shifts/work/`, a
+directory that stays; the shift lock beside the list,
+`_hockeymon/shifts/.lock`; the game's inventory, `_hockeymon/manifest.json`,
+where the list stands as saved state of the producer `shifts`, with the
+inventory's lock, `_hockeymon/.manifest.lock`; and the game's admission lock,
+`_hockeymon/.game-operation.lock`, which the look for an owner makes in a game
+that has private state, so a game that had none gets it with its second
+import. The game's root gains no file. A game that had no private state gets
+its `_hockeymon` with the first list, and the desktop shows such a game as it
+shows a game without settings.
 
 Before it writes, `import` looks whether an operation owns the game: a Play, a
 calibration, an export. If one does, nothing is written and the import ends
@@ -725,7 +734,8 @@ for download and copies them into the workspace of each operation that copies
 the game's state. That is why a list holds numbers and no names: the tool
 cannot know whether a game is or will be registered. Of what an import leaves
 in a game, the list is the one file the service takes for new: it passes over
-the inventory, a file named `.lock` and the game's admission lock already.
+the inventory and its lock, a file named `.lock` and the game's admission lock
+already.
 
 ### Stopping them and what they return
 
@@ -758,11 +768,11 @@ one 75 is its own, a source that changed after its index was read.
 ### What was measured
 
 A detector's document of a whole game, 136 KB with 340 shifts of 32 players,
-411 candidates and 74 unnamed rows, was imported into a copy of its game on a
-local disk in 0.03 to 0.06 seconds, the start of its archive read from a
-1.8 GB telemetry database in that time, and listed in under 0.01 seconds. The
-list is 193 KB. Each of the 340 intervals stands in it at the document's
-seconds plus the archive's start, to the millisecond.
+411 candidates and 74 unnamed rows, was imported beside a copy of its run's
+telemetry database, 1.8 GB on a local disk, in 0.03 to 0.06 seconds, the start
+of its archive read from that database in that time, and listed in under
+0.01 seconds. The list is 193 KB. Each of the 340 intervals stands in it at
+the document's seconds plus the archive's start, to the millisecond.
 
 Where the import found an archive's start was held to five real runs of
 different ages: for each, the start it read from the run's database is the one

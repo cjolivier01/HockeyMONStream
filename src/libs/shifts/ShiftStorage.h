@@ -144,7 +144,7 @@ absl::StatusOr<Origin> FindRunOrigin(const RunOriginRequest& request);
 
 // Game time of the first picture of an archive of the game: a completed receipt that names it; else the
 // origin of the run whose database the archive's name pairs it with; else its own sidecar; else the person's
-// word, in whole milliseconds. NotFound where none of them says: no start is assumed.
+// word, in whole milliseconds. FailedPrecondition where none of them says: no start is assumed.
 struct ArchiveStartRequest {
   std::filesystem::path game;
   std::string game_id;
@@ -154,8 +154,9 @@ struct ArchiveStartRequest {
 absl::StatusOr<Origin> FindArchiveStart(const ArchiveStartRequest& request);
 
 // Whether a detected list is the list of a run in `database`: the run's identifier, its number of samples and
-// its origin, which the list's clock has to begin at to the millisecond. FailedPrecondition says which of the
-// three is another's, with both values.
+// its origin, which the list's clock has to begin at to the millisecond. Where one of the three is another's,
+// FailedPrecondition says which: with both values for the samples and the origin, and with the list's run for
+// the identifier.
 absl::Status CheckRunBinding(
     const ShiftList& list,
     const std::filesystem::path& game,
