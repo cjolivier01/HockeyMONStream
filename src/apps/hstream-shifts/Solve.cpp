@@ -422,7 +422,8 @@ int Solve(const std::vector<std::string>& words) {
 int PrintRosterSuggestion(
     const std::string& command,
     const std::filesystem::path& game,
-    const std::optional<int64_t>& run) {
+    const std::optional<int64_t>& run,
+    bool numbers_read) {
   const auto baseline = baseline_config::load();
   if (!baseline.ok()) {
     Say(command, std::string(baseline.status().message()));
@@ -488,10 +489,12 @@ int PrintRosterSuggestion(
                           : "  hstream-shifts roster " + place + typed + "\n";
   }
   // Every number the scan read, most read first: what the two sides were taken from, and what they left out.
-  const auto numbers = shifts::NumbersRead(*evidence, scan->summary_confidence);
-  said += numbers.empty()
-      ? "no number was read with a confidence of " + shifts::NumberText(scan->summary_confidence) + " or more\n"
-      : shifts::NumbersSummary(numbers, kSummaryNumbers) + "\n";
+  if (numbers_read) {
+    const auto numbers = shifts::NumbersRead(*evidence, scan->summary_confidence);
+    said += numbers.empty()
+        ? "no number was read with a confidence of " + shifts::NumberText(scan->summary_confidence) + " or more\n"
+        : shifts::NumbersSummary(numbers, kSummaryNumbers) + "\n";
+  }
   std::cout << said << std::flush;
   return kDone;
 }
@@ -515,12 +518,13 @@ int Detect(const std::vector<std::string>& words) {
     Say("detect", "stopped after the scan; its evidence is in the game, and `hstream-shifts solve` goes on from it");
     return kStopped;
   }
-  // The solve needs a roster: without one the evidence says which numbers to type.
+  // The solve needs a roster: without one the evidence says which numbers to type. The numbers that were
+  // read are the scan's own last line, and `roster --suggest` prints them for a scan that ran earlier.
   const auto roster = shifts::LoadRoster(shifts::RosterPath(game));
   if (!roster.ok())
     return Fail("detect", roster.status());
   if (roster->roster.home.empty() && roster->roster.away.empty()) {
-    if (const int suggested = PrintRosterSuggestion("detect", game, run); suggested != kDone)
+    if (const int suggested = PrintRosterSuggestion("detect", game, run, false); suggested != kDone)
       return suggested;
     Say("detect",
         "the game has no roster, and shifts are found for the numbers of one: type it with `hstream-shifts roster " +

@@ -103,13 +103,14 @@ int Solve(const std::vector<std::string>& arguments);
 int Detect(const std::vector<std::string>& arguments);
 
 // What `roster GAME --suggest` prints, and `detect` for a game without a roster: the numbers the evidence of
-// the game's run shows again and again on each of two sweater colours, as a roster is typed, and every number
-// the scan read. `command` is the command that says it. The status the command ends with: done; something
-// missing where the game holds no evidence; a refusal where it holds more than one run's and no number says
-// which.
+// the game's run shows again and again on each of two sweater colours, as a roster is typed, and with
+// `numbers_read` every number the scan read, which a scan that has just run has said itself. `command` is the
+// command that says it. The status the command ends with: done; something missing where the game holds no
+// evidence; a refusal where it holds more than one run's and no number says which.
 int PrintRosterSuggestion(
     const std::string& command,
     const std::filesystem::path& game,
-    const std::optional<int64_t>& run);
+    const std::optional<int64_t>& run,
+    bool numbers_read);
 
 } // namespace hm::shifts_tool

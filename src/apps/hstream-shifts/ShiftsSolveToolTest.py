@@ -720,11 +720,12 @@ def detect_end_to_end(made, scans):
     assert re.fullmatch(r"scanned 60 instants and 360 looks, of which the gate kept \d+: .+", lines[0]), lines
     # One player's number, read on one tracker id all through: one sighting, which is too few for a number
     # to be suggested. What the scan read is said all the same.
+    # The scan says the numbers it read, once: the suggestion does not say them again.
     assert lines[-5:] == [
+        "numbers read, with the looks that read each (1 number): 17:60",
         "the numbers shifts-3.evidence shows again and again, on each of two sweater colours:",
         "  one side:  no number", "  the other: no number",
-        "no number shows often enough for a side to be typed from it",
-        "numbers read, with the looks that read each (1 number): 17:60"], lines
+        "no number shows often enough for a side to be typed from it"], lines
     said = base.said(result.stderr)
     assert said[-1] == (f"hstream-shifts detect: the game has no roster, and shifts are found for the numbers of one: "
                         f"type it with `hstream-shifts roster {game} --set SIDE=LIST`, a side at least, and run "

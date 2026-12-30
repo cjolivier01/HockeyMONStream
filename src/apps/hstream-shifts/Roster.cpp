@@ -83,7 +83,7 @@ int Roster(const std::vector<std::string>& words) {
     std::error_code missing;
     if (!fs::is_directory(game, missing))
       return Fail(absl::NotFoundError(game.string() + " is not a game directory"));
-    return PrintRosterSuggestion("roster", game, run);
+    return PrintRosterSuggestion("roster", game, run, true);
   }
   if (arguments.Value("--run"))
     throw UsageError{"--run goes with --suggest: it names the run whose evidence is read"};
