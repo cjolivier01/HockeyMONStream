@@ -13,6 +13,13 @@ saved state and reserves an owner for every calibration. The application goes by
 state only under an owner the game or its line has, refuses an owner that is not the saved one's before it
 takes the game, and ends an interrupted calibration with a status of its own.
 
+A calibration records the choices it was made with, the control points' two filters: in the claim of its
+saved state where it has an owner, and in the record of its maps. A line's reference that is not the saved
+calibration's is refused by the launcher and solved again by the application, which refuses one past the
+recording's end before it takes the game (the stand-in's recording is six hours long). A line whose filter
+is not the saved calibration's is played by the launcher, which reads no filter for a playback, and
+refused by the application before it takes the game.
+
 CALIBRATION_STAND_IN is JSON: `application` (true: the one application's role), `fault` (a name or null),
 `pace` (seconds between two records), `answers` (the role's row of the cases' table).
 """
@@ -33,6 +40,10 @@ ALIGNMENT = ["hm_project.pto", "mapping_0000.tif", "mapping_0001.tif", "seam_fil
 MAPS = ["mapping_0000.tif", "mapping_0001.tif"]
 MASK = "rink_mask_0.png"
 PAIRS = 15
+# The stand-in's recording, in seconds: a reference at or past it has no pair.
+LENGTH = 6 * 3600
+FILTERS = ("stitching.control_point_filtering.epipolar_ransac",
+           "stitching.control_point_filtering.homography_consistency")
 
 
 def say(text):
@@ -112,6 +123,27 @@ class Launch:
         return ("stitching-calibration-only" not in self.flags and self.mask_time() == "auto" and
                 float(self.values.get("start-time", "0")) == 0 and self.reference() == "00:00:00")
 
+    def named_reference(self):
+        """The reference the line itself names (`--stitch-frame-time`), or nothing."""
+        return self.values.get("stitch-frame-time")
+
+    def filtering(self):
+        """The control points' two filters as the launch asks for them: the baseline has both off."""
+        return [self.options.get(key, "false") == "true" for key in FILTERS]
+
+    def made_with(self, calibration):
+        """The filters the saved calibration was made with, and whether its claim says so: the claim's where
+        the saved state has one, else the maps' record's, else nothing."""
+        claimed = (calibration.get("backend_generation") or {}).get("control_point_filtering")
+        if claimed is not None:
+            return list(claimed), True
+        record = self.state / "stitching_canvas_provenance"
+        if record.exists():
+            for line in record.read_text().splitlines():
+                if line.startswith("control-point-filtering="):
+                    return [word == "1" for word in line.partition("=")[2].split(",")], False
+        return None, False
+
     def expected_owner(self):
         return (self.values.get("clean-expected-invalidation-id") or
                 os.environ.get("HSTREAM_CALIBRATION_INVALIDATION_ID"))
@@ -167,7 +199,8 @@ class Launch:
                 continue
             (self.state / name).write_text("%s of %s\n" % (name, owner))
         (self.state / "stitching_canvas_provenance").write_text(
-            "version=2\nmax-output-width=%s\ncanvas-width=%s\n" % (width, width))
+            "version=2\nmax-output-width=%s\ncanvas-width=%s\ncontrol-point-filtering=%d,%d\n" % (
+                width, width, *self.filtering()))
         if not kept:
             (self.state / "stitching_generation_id").write_text(uuid.uuid4().hex)
         saved.setdefault("game", {})["videos"] = dict(left=["left.mp4"], right=["right.mp4"])
@@ -177,7 +210,8 @@ class Launch:
             return
         calibration = saved.setdefault("hstream_ui", {}).setdefault("stitching_calibration", {})
         calibration["invalidation_id"] = owner
-        calibration["backend_generation"] = dict(stitch_frame_time=self.solved_reference())
+        calibration["backend_generation"] = dict(stitch_frame_time=self.solved_reference(),
+                                                 control_point_filtering=self.filtering())
         saved.setdefault("stitching", {})["stitch_frame_time"] = self.solved_reference()
 
     def mask(self, saved):
@@ -221,7 +255,20 @@ class Launch:
             # The launcher: every calibration has an owner and a saved state, and the state decides.
             if status and expected and expected != owner and self.fault != "wrong_owner_plays":
                 return "refuse", (1, "hstream-cli: ABORTED: Stitching invalidation was superseded")
+            made, _ = self.made_with(calibration)
+            if self.fault == "choice_other" and present and made is not None and made != self.filtering():
+                # The launcher reads no filter for a playback; a faulty one calibrates again for it.
+                return "solve", str(uuid.uuid4())
+            has = (calibration.get("backend_generation") or {}).get("stitch_frame_time", "00:00:00")
+            edits = (status == "complete" and present and "force-reconfigure" not in self.flags and
+                     self.named_reference() not in (None, has))
+            if edits and self.fault != "reference_edit_other":
+                # The launcher plays a complete calibration at its own reference and at no other.
+                return "refuse", (1, "hstream-cli: FAILED_PRECONDITION: AMD playback requires --stitch-frame-time "
+                                     "to match the saved calibration reference")
             if not status:
+                what, owner = "solve", str(uuid.uuid4())
+            elif edits:
                 what, owner = "solve", str(uuid.uuid4())
             elif "force-reconfigure" in self.flags:
                 what, owner = "solve", owner if self.fault == "forced_keeps" else str(uuid.uuid4())
@@ -252,6 +299,48 @@ class Launch:
                                       "holds: the line names the owner %s and the saved calibration of %s has %s "
                                       "(Stitching invalidation was superseded) (hm::application::StartUp)" % (
                                           expected, self.game.name, owner or "none"))
+            # No solve is opened that a changed choice asks for: a filter that is not the saved
+            # calibration's own is refused before the game is taken, in the configurator's words where the
+            # saved state has a claim, and by name where the game has none.
+            made, claimed = self.made_with(calibration)
+            if made is not None and made != self.filtering() and self.fault != "choice_other":
+                words = ("a launch the application's configurator refuses: Stitching backend choices were "
+                         "superseded for this calibration generation" if claimed else
+                         "calibrating again for another choice of the calibration")
+                if self.fault == "choice_writes":
+                    saved.setdefault("stitching", {})["control_point_filtering"] = dict(
+                        zip(("epipolar_ransac", "homography_consistency"), self.filtering()))
+                    self.write(saved)
+                return "refuse", (78, "The AMD application does not yet support %s: the launch asks for the "
+                                      "control points' filtering %s and the saved calibration of %s has %s "
+                                      "(hm::application::StartUp)" % (
+                                          words, self.filtering(), self.game.name, made))
+            # A reference by the line that is another time than the game's: the calibration is made again
+            # under a new owner; one at or past the recording's end has no pair and is refused first.
+            has = (calibration.get("backend_generation") or {}).get("stitch_frame_time") or (
+                saved.get("stitching") or {}).get("stitch_frame_time", "00:00:00")
+            edits = (self.named_reference() not in (None, has) and present and
+                     "force-reconfigure" not in self.flags)
+            if edits:
+                hours, minutes, seconds = (float(part) for part in self.named_reference().split(":"))
+                if hours * 3600 + minutes * 60 + seconds >= LENGTH:
+                    if self.fault == "past_end_drops":
+                        # As before the place was asked: the game is published as pending with that
+                        # reference and what its calibration had is removed, before the launch is refused.
+                        calibration.update(status="pending", stale_from="input", invalidation_id=str(uuid.uuid4()))
+                        saved.setdefault("hstream_ui", {})["stitching_calibration"] = calibration
+                        saved.setdefault("stitching", {})["stitch_frame_time"] = self.named_reference()
+                        self.write(saved)
+                        for name in ALIGNMENT + [MASK]:
+                            (self.state / name).unlink(missing_ok=True)
+                    return "refuse", (78, "The AMD application does not yet support a calibration whose "
+                                          "reference frame is outside the recording: First calibration frame "
+                                          "is outside the synchronized recording (--stitch-frame-time %s) "
+                                          "(hm::application::StartUp)" % self.named_reference())
+                if self.fault == "reference_edit_other":
+                    return "refuse", (1, "hstream-cli: FAILED_PRECONDITION: AMD playback requires "
+                                         "--stitch-frame-time to match the saved calibration reference")
+                return "solve", str(uuid.uuid4())
             if self.fault == "forced_owns" and "force-reconfigure" in self.flags:
                 owner = str(uuid.uuid4())
             if self.fault == "state_written" and owner is None:

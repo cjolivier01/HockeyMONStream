@@ -27,6 +27,7 @@ amd_calibration_case_test plays every case against a stand-in program (AmdCalibr
 """
 
 from collections import Counter, namedtuple
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -47,11 +48,17 @@ from AmdProgramLifecycleTest import clean_environment
 
 CASES = ["fresh", "pending", "stale", "missing_file", "mask_only", "retimed", "stopped", "owner_stopped",
          "restart", "kept", "restart_edit", "completed", "forced", "reference", "owner", "with_mask", "desk_pending",
-         "archive", "preview"]
+         "archive", "preview", "reference_edit", "choice_edit"]
 
 # The stages of a solve and of a rink mask, by the names the stitcher's records give them.
 SOLVE = ["input", "orientation", "features", "matching", "optimizer", "projection", "canvas"]
 MASK = "rink-mask"
+
+# The launcher's words for a line's reference that is not the saved calibration's.
+REFERENCE_FIXED = "AMD playback requires --stitch-frame-time to match the saved calibration reference"
+
+# A reference past the end of any recording that is shorter than a day, and the last the grammar takes.
+PAST_END = "23:59:59"
 
 # What each program says where the answer is the launcher's own.
 #   state          when a calibration is saved with a state of its own (`hstream_ui.stitching_calibration`:
@@ -76,6 +83,18 @@ MASK = "rink-mask"
 #   completed      the stages a launch says, each with its last status, where a desktop asks for the
 #                  completion of a calibration that is complete already: none for the launcher; the
 #                  application's stitcher finds the mask and says that stage complete, with no start
+#   reference_edit a line's reference that is another time than a complete calibration's, inside the
+#                  recording: the launcher `refuses` the line with a status and words and leaves the game as
+#                  it was; the application `solves` again at that reference, as its configurator does on
+#                  NVIDIA
+#   past_end       the status and the words of a launch whose reference by the line is past the recording's
+#                  end, on a complete calibration: the launcher's refusal of every reference that is not the
+#                  saved one's; the application's start-up's, before it claims the game
+#   choice_edit    a line whose choice of the calibration (a filter of the control points) is not the saved
+#                  calibration's own: the launcher `plays` and the choice does nothing; the application
+#                  `refuses` before it claims the game, with a status and the words for a game whose
+#                  calibration is saved under an owner (`owned`) and for one the program calibrated itself
+#                  (`own`)
 #   restart_edit   who holds a game that is edited while its playback restarts: the launcher's own check of
 #                  its four edits (AmdOnePassCalibrationTest.check_db_restart_edit), which holds the launcher's
 #                  records and the words of its three refusals. What the application says of those edits is its
@@ -87,11 +106,18 @@ ANSWERS = {
                      restart=[("calibration", "complete"), ("playback-restart", "started"),
                               ("playback-restart", "complete")],
                      interrupted=128 + signal.SIGINT, mask_only="masks", forced_owner="new",
-                     completed={}, restart_edit=check_db_restart_edit),
+                     completed={}, restart_edit=check_db_restart_edit,
+                     reference_edit=("refuses", 1, REFERENCE_FIXED), past_end=(1, REFERENCE_FIXED),
+                     choice_edit=("plays",)),
     "one": dict(state="owned", stale=("calibrates",), pending_owner="kept",
                 restart=[("calibration", "complete"), ("playback-restart", "complete")],
                 interrupted=1, mask_only="plays", forced_owner="none",
-                completed={MASK: "complete"}, restart_edit=None),
+                completed={MASK: "complete"}, restart_edit=None,
+                reference_edit=("solves",),
+                past_end=(78, "First calibration frame is outside the synchronized recording"),
+                choice_edit=("refuses", 78,
+                             dict(owned="Stitching backend choices were superseded for this calibration generation",
+                                  own="calibrating again for another choice of the calibration"))),
 }
 
 # The cases a role does not play, each with why. Named by hand such a case fails with that sentence.
@@ -250,6 +276,12 @@ class Case:
         again. (The identity beside them does not tell that for a solve without an owner: two such solves of
         one pair of frames have one identity.)"""
         return tuple((name, (self.state / name).stat().st_mtime_ns) for name in MAPS)
+
+    def listing(self):
+        """Every file of the game's saved state with its size and its bytes' hash: two listings are equal
+        where a launch made, removed and wrote nothing."""
+        return {str(path.relative_to(self.state)): (path.stat().st_size, hashlib.sha256(path.read_bytes()).hexdigest())
+                for path in sorted(self.state.rglob("*")) if path.is_file()} if self.state.is_dir() else {}
 
     def archives(self):
         """The video files a launch of this case wrote: everything below the case's root that is a video by
@@ -721,6 +753,80 @@ def desk_pending(case):
     assert case.owner() == named, (case.name, "the desktop's owner was replaced")
     assert case.maps() != maps, (case.name, "the maps were not made again")
     return dict(frames=frames)
+
+
+def unplayed(case, run, status, words, before, what):
+    """A launch that is refused and leaves the game as it was: its status and words, no record of a
+    calibration, no pair, and the game's state listed before and after and the same."""
+    case.ended(run, status, what)
+    text = text_of(run)
+    assert words in text, (case.name, what, "the refusal's words", text[-3000:])
+    assert not re.search(r"^HSTREAM_CALIBRATION stage=", text, re.M), (case.name, what, "a record", text[-3000:])
+    assert "HSTREAM_AMD_FRAME " not in text and "HSTREAM_AMD_COMPLETE " not in text, (case.name, what, "a pair")
+    after = case.listing()
+    changed = sorted(name for name in set(before) | set(after) if before.get(name) != after.get(name))
+    assert not changed, (case.name, what, "the launch changed the game", changed)
+
+
+def reference_edit(case):
+    """A reference by the line on a game whose calibration is complete and saved under an owner. One that is
+    another time, inside the recording: the launcher refuses the line and leaves the game as it was; the
+    application publishes the calibration as pending, removes what it had and solves again at that reference.
+    One past the recording's end: both refuse, the game listed before and after and the same."""
+    case.calibrated(owned=True)
+    owner, maps, before = case.owner(), case.maps(), case.listing()
+    run = case.launch(case.line("--stitch-frame-time=00:00:05"))
+    answer = case.context.answers["reference_edit"]
+    if answer[0] == "refuses":
+        unplayed(case, run, answer[1], answer[2], before, "another reference by the line")
+        frames = 0
+    else:
+        case.ended_well(run, "another reference by the line")
+        frames = case.played(run, "another reference by the line")
+        case.solved(run, "another reference by the line")
+        state = case.state_saved()
+        assert state and state["invalidation_id"] and state["invalidation_id"] != owner, (
+            case.name, "the owner of the calibration made again", owner, state)
+        assert (case.saved().get("stitching") or {}).get("stitch_frame_time") == "00:00:05", (
+            case.name, "the reference was not saved", case.saved().get("stitching"))
+        assert case.maps() != maps, (case.name, "the maps were not made again")
+    status, words = case.context.answers["past_end"]
+    before = case.listing()
+    past = case.launch(case.line("--stitch-frame-time=" + PAST_END))
+    unplayed(case, past, status, words, before, "a reference past the recording's end")
+    return dict(frames=frames, answer=answer[0])
+
+
+def choice_edit(case):
+    """A line whose choice of the calibration is not the saved calibration's own: one filter of the control
+    points turned off. On a game whose calibration is saved under an owner, and on one the program calibrated
+    itself. The launcher plays each and the choice does nothing. The application opens no solve that a changed
+    choice asks for: it refuses each before it claims the game, the game listed before and after and the
+    same."""
+    answer = case.context.answers["choice_edit"]
+    found = {}
+    for kind in ("owned", "own"):
+        game = case if kind == "owned" else Case(case.context, case.name + "_own")
+        game.calibrated(owned=kind == "owned")
+        line = game.line()
+        on = "stitching.control_point_filtering.epipolar_ransac=true"
+        assert sum(word.count(on) for word in line) == 1, (case.name, "the line names the filter once", line)
+        changed = [word.replace(on, on[:-len("true")] + "false") for word in line]
+        owner, maps, before = game.owner(), game.maps(), game.listing()
+        run = game.launch(changed)
+        what = "another filter than the calibration's, a game of the kind `%s`" % kind
+        if answer[0] == "refuses":
+            unplayed(game, run, answer[1], answer[2][kind], before, what)
+            found[kind] = 0
+        else:
+            game.ended_well(run, what)
+            text = text_of(run)
+            assert not re.search(r"^HSTREAM_CALIBRATION stage=", text, re.M), (case.name, what, "a record")
+            summary = re.search(r"^HSTREAM_AMD_COMPLETE frames=(\d+) track-observations=(\d+)$", text, re.M)
+            assert summary and int(summary[1]) > 0, (case.name, what, "the game was not played", text[-3000:])
+            assert game.maps() == maps and game.owner() == owner, (case.name, what, "the calibration was replaced")
+            found[kind] = int(summary[1])
+    return dict(frames=found["owned"], own=found["own"], answer=answer[0])
 
 
 def keep_game(case):
