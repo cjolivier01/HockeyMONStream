@@ -15,8 +15,9 @@ or fail and records them; a local file system answers them at once.
 `import` and `list` on games made here: a table, one player's times and a detector's document become lists
 under `_hockeymon/shifts/`, the game's inventory names them with the producer `shifts`, the game's root gains
 no file, and each exit status the two commands can give is given. A game's id and an archive's name that are
-not UTF-8 are refused before a list is written. Every game, player and number is made up; SOMEBODY stands
-where a sheet holds a person's name.
+not UTF-8 are refused before a list is written. What `list` prints is its result: it fails where that cannot
+be written, and it stops, before it prints and while its output waits. Every game, player and number is made
+up; SOMEBODY stands where a sheet holds a person's name.
 """
 
 import errno
@@ -206,6 +207,14 @@ def handles(pid, number):
     return False
 
 
+def sleeps(pid):
+    """Whether a process waits in a call that a signal ends, as the kernel tells it."""
+    try:
+        return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] == "S"
+    except OSError:
+        return False
+
+
 def standard_descriptors(pid):
     """What a process's standard input, output and error are open on, as the kernel tells it: None for a closed one."""
     found = []
@@ -300,6 +309,7 @@ def main(tool, maker, baseline, schema):
         import_times(games)
         import_a_document(games)
         lists(games)
+        list_output(games)
         other_encodings(games)
         import_usage(games)
         import_refusals(games)
@@ -1767,6 +1777,155 @@ def lists(games):
     # After `--` a word is the game, whatever it looks like.
     result = games.run("list", "--", "--json")
     assert result.returncode == MISSING and result.stderr == "hstream-shifts list: --json is not a game directory\n"
+
+
+def list_output(games):
+    """What `list` prints is its result: it ends well when all of it is written, and it stops as every command does.
+
+    A write that fails is the command's failure. A stop is a signal, and under --follow-stdin a line `q` or the
+    end of the input: it is looked for before anything is printed and while the output takes nothing.
+    """
+    game = games.new()
+    shifts = game / "_hockeymon" / "shifts"
+    assert games.run("import", game, "--name", "a", games.table, "--format", "table", "--clock",
+                     "game").returncode == DONE
+    stopped = "hstream-shifts list: stopped before the list was printed to its end\n"
+
+    def not_written(code):
+        return f"hstream-shifts list: cannot write the list to the standard output: {os.strerror(code)}\n"
+
+    def run(*words, **options):
+        options.setdefault("stdin", subprocess.DEVNULL)
+        return subprocess.run([str(games.tool), "list", str(game), *words], env=games.environment(None),
+                              stderr=subprocess.PIPE, timeout=60, **options)
+
+    def start(*words, **options):
+        options.setdefault("stdin", subprocess.DEVNULL)
+        return subprocess.Popen([str(games.tool), "list", str(game), *words], env=games.environment(None),
+                                stderr=subprocess.PIPE, **options)
+
+    def ended(process):
+        """A started command's status and what it said, or a failed expectation where it does not end."""
+        try:
+            status = process.wait(timeout=30)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+            raise AssertionError("a list that was asked to stop did not end") from None
+        errors = process.stderr.read().decode()
+        process.stderr.close()
+        return status, errors
+
+    def held(read_end):
+        """What a pipe holds once nobody writes to it any more."""
+        pieces = b""
+        while True:
+            piece = os.read(read_end, 1 << 16)
+            if not piece:
+                break
+            pieces += piece
+        os.close(read_end)
+        return pieces
+
+    whole = run(stdout=subprocess.PIPE)
+    assert whole.returncode == DONE and whole.stderr == b"" and whole.stdout.startswith(b"imported-a: game game-a, ")
+
+    # An output that takes nothing, as a full disk: nothing is printed, which is said, and the command fails.
+    for words in ((), ("--json",)):
+        with open("/dev/full", "wb") as full:
+            result = run(*words, stdout=full)
+        assert (result.returncode, result.stderr.decode()) == (FAILED, not_written(errno.ENOSPC)), (words, result)
+    # A reader that is gone: the tool takes no signal for it, and says what the write said.
+    read_end, write_end = os.pipe()
+    os.close(read_end)
+    result = run(stdout=write_end)
+    os.close(write_end)
+    assert (result.returncode, result.stderr.decode()) == (FAILED, not_written(errno.EPIPE)), result
+
+    # The end of a followed input is a stop, and so is a line `q` on it: both are seen before anything is
+    # printed. A line that is no command, with the input still open, stops nothing.
+    result = run("--follow-stdin", stdout=subprocess.PIPE)
+    assert (result.returncode, result.stdout, result.stderr.decode()) == (STOPPED, b"", stopped), result
+    for line, status, printed, said in ((b"q\n", STOPPED, b"", stopped), (b"quit\r\n", STOPPED, b"", stopped),
+                                        (b"x\nqq\n", DONE, whole.stdout, "")):
+        read_end, write_end = os.pipe()
+        os.write(write_end, line)
+        result = run("--follow-stdin", stdin=read_end, stdout=subprocess.PIPE)
+        os.close(read_end)
+        os.close(write_end)
+        assert (result.returncode, result.stdout, result.stderr.decode()) == (status, printed, said), (line, result)
+
+    # A signal while the output waits: it goes into a pipe that takes no more, and the tool is asleep there
+    # when the signal is sent. The command stops, and the pipe has none of its text.
+    for number in (signal.SIGINT, signal.SIGTERM):
+        read_end, write_end = full_pipe()
+        process = start(stdout=write_end)
+        os.close(write_end)
+        wait_until(lambda: handles(process.pid, number) and sleeps(process.pid), "list to wait for its output")
+        process.send_signal(number)
+        assert ended(process) == (STOPPED, stopped), number
+        assert held(read_end).strip(b"x") == b"", number
+    # A line `q` in that state, where no signal wakes the tool: it looks for a stop while it waits.
+    read_end, write_end = full_pipe()
+    input_read, input_write = os.pipe()
+    process = start("--follow-stdin", stdin=input_read, stdout=write_end)
+    os.close(write_end)
+    os.close(input_read)
+    wait_until(lambda: handles(process.pid, signal.SIGTERM) and sleeps(process.pid), "list to wait for its output")
+    os.write(input_write, b"q\n")
+    assert ended(process) == (STOPPED, stopped)
+    os.close(input_write)
+    assert held(read_end).strip(b"x") == b""
+
+    # A list of more than one piece of output: 128 players and 64 warnings. The tool reads any list that keeps
+    # the format, whoever wrote it.
+    long = json.loads((shifts / "imported-a.json").read_text())
+    long["players"] = [{"side": side, "number": str(number),
+                        "shifts": [{"start_ms": 1000 * number, "end_ms": 1000 * number + 500, "confidence": 1.0,
+                                    "inferred": True}]} for side in ("home", "away") for number in range(64)]
+    long["warnings"] = [f"warning {number} of a long list: " + "w" * 160 for number in range(64)]
+    (shifts / "imported-long.json").write_text(json.dumps(long))
+    named = ("--shifts", "imported-long")
+    expected = (f"imported-long: game game-a, imported from a table, made {long['created_utc']}\n"
+                "an interval is a stay on the ice\n")
+    for side in ("home", "away"):
+        expected += side + "\n" + "".join(f"  {number:<4}1 shift, on ice 00:00:00.500, 1 without a read\n"
+                                          for number in range(64))
+    expected += "".join(f"warning: {warning}\n" for warning in long["warnings"])
+    assert len(expected) > 3 * 4096, len(expected)
+    # Every byte of it is printed, through a pipe and into a file, and as JSON it is one whole document.
+    reference = run(*named, stdout=subprocess.PIPE)
+    assert (reference.returncode, reference.stderr) == (DONE, b"") and reference.stdout.decode() == expected, reference
+    into = games.root / "long-list.txt"
+    with open(into, "wb") as file:
+        assert run(*named, stdout=file).returncode == DONE
+    assert into.read_bytes() == reference.stdout
+    summary = run(*named, "--json", stdout=subprocess.PIPE)
+    assert summary.returncode == DONE and len(summary.stdout) > 3 * 4096, len(summary.stdout)
+    assert len(json.loads(summary.stdout)["players"]) == 128 and summary.stdout.endswith(b"}\n")
+    # A stop in the middle of it. The output is a pipe of one buffer, which the first piece fills: the tool
+    # waits to print the second, a line `q` stops it, and the pipe holds the list's first piece and no more.
+    read_end, write_end = os.pipe()
+    fcntl.fcntl(write_end, fcntl.F_SETPIPE_SZ, 4096)
+    input_read, input_write = os.pipe()
+    process = start(*named, "--follow-stdin", stdin=input_read, stdout=write_end)
+    os.close(write_end)
+    os.close(input_read)
+    wait_until(lambda: fcntl.ioctl(read_end, termios.FIONREAD, bytes(4)) == struct.pack("i", 4096)
+               and sleeps(process.pid), "the list's first piece")
+    os.write(input_write, b"q\n")
+    assert ended(process) == (STOPPED, stopped)
+    os.close(input_write)
+    assert held(read_end) == reference.stdout[:4096]
+    # A reader that reads late hears all of it: the tool waited, and nothing stopped it.
+    read_end, write_end = os.pipe()
+    fcntl.fcntl(write_end, fcntl.F_SETPIPE_SZ, 4096)
+    process = start(*named, stdout=write_end)
+    os.close(write_end)
+    wait_until(lambda: fcntl.ioctl(read_end, termios.FIONREAD, bytes(4)) == struct.pack("i", 4096)
+               and sleeps(process.pid), "the list's first piece")
+    assert held(read_end) == reference.stdout
+    assert ended(process) == (DONE, "")
 
 
 def other_encodings(games):

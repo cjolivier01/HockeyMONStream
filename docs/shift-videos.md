@@ -652,8 +652,8 @@ list has one, `shifts`, `on_ice_ms` (or `clips_ms`), `in_play_ms` where the
 list carries play, `inferred` and `candidates`; then `unnamed` (a `side` where
 the row has one, `stretches`, `length_ms`) and `warnings`.
 
-`list` writes nothing and takes no lock: a list is replaced whole, so a
-reader finds the list from before a save or the one after it.
+`list` writes nothing into the game and takes no lock: a list is replaced
+whole, so a reader finds the list from before a save or the one after it.
 
 ### The document
 
@@ -706,8 +706,8 @@ no claim of its own.
 Two commands that change one game's shift documents take turns through
 `_hockeymon/shifts/.lock`. The second waits and says once a second that it
 does; with `--no-wait` it ends with status 75 instead. Every command takes
-`--no-wait`; `cut` and `list` change no game and never wait, so for them it
-changes nothing.
+`--no-wait`; `cut` and `list` change no game and never wait for that lock, so
+for them it changes nothing.
 
 `import` reads one setting, `workflow.poll_interval_ms` of the baseline: for
 that long it asks again while the game's admission is busy, which a save of
@@ -729,16 +729,22 @@ the inventory, a file named `.lock` and the game's admission lock already.
 
 ### Stopping them and what they return
 
-`import` stops as `cut` does: on Ctrl-C and SIGTERM, and under
+`import` and `list` stop as `cut` does: on Ctrl-C and SIGTERM, and under
 `--follow-stdin` on a line `q` or `quit` and at the end of the standard input.
-A stopped import has written no list. `list` does not look for a stop: it
-reads one document and prints it, takes `--follow-stdin` without reading its
-input, and ends with the status of what it did.
+A stopped import has written no list. `list` looks for a stop before it prints
+and while its output is not ready for more, as the pipe to a pager is that
+nobody scrolls: there a signal is seen at once, and a line or the end of the
+input within a tenth of a second. A stopped `list` says so, and has printed
+the beginning of its text or none of it.
+
+What `list` prints is its result, so it ends with status 0 only when all of
+it is written. Where a write fails, on a full disk or because whoever read
+the output is gone, it says what the system said and ends with status 1.
 
 | Exit status | Meaning |
 | --- | --- |
 | 0 | the list is written; the list is printed |
-| 1 | it failed: a file could not be read or written, or a list in the game is not JSON |
+| 1 | it failed: a file could not be read or written, `list` could not write its output, or a list in the game is not JSON |
 | 64 | the command line is not one the tool takes |
 | 65 | refused by name: a line or a member of the imported file, a game id or an archive name that is not UTF-8, an archive start that is neither recorded nor given, a given start that is not the recorded one, a list of another schema, more than one list to choose from |
 | 69 | the game directory, the file to import or the list asked for is not there |
