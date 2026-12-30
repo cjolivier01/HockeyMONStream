@@ -14,8 +14,8 @@ run, a seek under a generation that is not new, a seek while the process is paus
 seek, a seek and a jump that are in the input at the launch, a seek to the last pair as a case of its own),
 as functions of a program and its role. Two cases seek nothing: `start_at_end` launches a run where the
 recording has no pair, which no seek can ask for and a launch can, and `quit_at_launch` stops a run before
-its cameras have handed a pair on. `seek_then_quit` is the same stop behind a seek, which finds the new
-place's source before its first pair.
+its cameras have handed a pair on. `seek_then_quit` is the same stop behind a seek, written with it, which
+finds the new place's source before its first pair.
 
 What both programs are held to alike is written once. Where the answer is the launcher's own, the case names
 what each program says (ANSWERS): those are the differences between the two at a seek, and nothing else is.
@@ -108,12 +108,28 @@ DETECTOR = "--options=pipeline.primary-gie.config-file=config_infer_yolov8_hocke
 #                 cancels it, with a line and a status of its own, and plays nothing; the application ends
 #                 in order behind the pairs it has played, which are one at least
 #   stopped_seek  the answer of a seek that a stop in the same write came behind: the launcher carries the
-#                 seek out and answers it; the application says that its pipeline was stopped. Both show
-#                 one pair of the new place and end in order
+#                 seek out and answers it; the application says that its pipeline was stopped. Both end
+#                 in order behind the pairs of the new place they show (stop_counted)
 #   stopped_first a stitched playback that is stopped before its first pair: how many pairs it plays, and
 #                 what it says beside its last record. The launcher plays none and says that its playback
 #                 did not start. The application's source ends no stream before its first pair: it plays
-#                 one, and says, as of any run that ended in order, that it was successful
+#                 one at least (stop_counted), and says, as of any run that ended in order, that it was
+#                 successful
+#   stop_counted  whether the pairs a program shows behind a stop are a number its own order makes. The
+#                 launcher plays every launch of the two stop cases on its shared graph
+#                 (RunStreamingProgram), in one loop on the thread that hands the cameras' pairs on. A turn
+#                 reads the input first (ProgramRuntimeControl::Service, which returns once a command has
+#                 moved the run), then asks the cameras for room for a pair
+#                 (VaStereoGraphSource::AwaitRoom) and hands one on where there is room; a turn that finds
+#                 none goes back to the input with no pair played. The first ask behind a seek finds room:
+#                 the seek has put new cameras in the place of the old (VaStereoGraphSource::Replace),
+#                 room is their two queues below a limit of one pair at least (VaStereoSourcePump), the
+#                 queues are new and empty, and only this thread fills them. So the launcher shows no pair
+#                 before a stop it is launched with, and one of the new place before a stop written with a
+#                 seek. The application reads its input every 40 ms, and not while its sources are
+#                 replaced; a stop ends its main loop, and its sources are stopped behind that. It shows
+#                 the pairs that come out until then, which is a time and no count: one at least, since
+#                 its source ends no stream before its first pair
 REFUSED = "HSTREAM_SEEK status=%s generation=%%d reason=%s\n"
 ANSWERS = {
     "launcher": dict(
@@ -127,7 +143,7 @@ ANSWERS = {
         past_end=("hstream-cli: OUT_OF_RANGE: Seek exceeds the synchronized video duration\n", 1),
         stopped_first=(0, "HSTREAM_CALIBRATION stage=playback-restart status=failed message=Playback did not start\n"),
         stopped_program=("hstream-cli: CANCELLED: Program stopped before its first completed frame\n", 130),
-        stopped_seek=None),
+        stopped_seek=None, stop_counted=True),
     "one": dict(
         past="moved", margin=10**9, in_turn=False, position="asked", limit="position", answer_first=None,
         at_launch=False, recording=REFUSED % ("rejected", "telemetry-capture-active"),
@@ -138,7 +154,7 @@ ANSWERS = {
         no_pair=("ERROR from multi_src_bin: The requested start has no complete stereo frame\n", 13),
         past_end=("ERROR from multi_src_bin: Seek exceeds the synchronized video duration\n", 13),
         stopped_first=(1, "App run successful\n"), stopped_program=("App run successful\n", 0),
-        stopped_seek="HSTREAM_SEEK status=failed generation=%d reason=pipeline-stopped"),
+        stopped_seek="HSTREAM_SEEK status=failed generation=%d reason=pipeline-stopped", stop_counted=False),
 }
 # The cases that are the launcher's alone: a seek to the last pair and one to the recording's end cannot be
 # asked of the application, whose last place lies `margin` before the horizon.
@@ -1061,12 +1077,13 @@ def start_at_end_case(context, name):
 
 def quit_at_launch_case(context, name):
     """A stop given with the launch: `q` and a line end in the input of a stitched playback into the sink
-    that discards. Such a launch has no model to make ready, so the run reads the stop before its cameras
-    have handed a pair on: the place a stop behind a seek finds a new source in. The run ends in order
-    and by itself: the pairs its program plays at such a stop (none in the launcher, the first in the
-    application, whose source ends no stream before its first pair), one last record with their number,
-    the program's own word beside it, and nothing that says the stream's end did not come. The launcher is
-    asked for no runner here.
+    that discards. Such a launch has no model to make ready, so the run reads the stop where its cameras
+    have handed no pair on yet: the place a stop behind a seek finds a new source in. The run ends in order
+    and by itself: the pairs its program plays at such a stop, one last record with their number, the
+    program's own word beside it, and nothing that says the stream's end did not come. The launcher reads
+    its input before it plays a pair: none. The application's source ends no stream before its first pair,
+    and plays on until the stop has reached it: one run of pairs from the launch's start, the first and as
+    many more as came out by then (ANSWERS, stop_counted). The launcher is asked for no runner here.
 
     Then the same stop given with a Program launch. The launcher's shared graph cancels such a launch: its
     own line and status, no pair and no last record. The application ends in order behind the pairs it has
@@ -1083,7 +1100,14 @@ def quit_at_launch_case(context, name):
         assert not stood_at_its_end(text), (name, "the stream's end did not come", text[-2000:])
         frames = sum(len(times) for times in pairs)
         played, word = context.answers["stopped_first"]
-        assert frames == played, (name, "the pairs of a run stopped before its first pair", frames, played)
+        assert frames == played if context.answers["stop_counted"] else frames >= played, (
+            name, "the pairs of a run stopped before its first pair", frames, played)
+        if not context.answers["stop_counted"]:
+            # Pairs whose number is a time are one run of pairs all the same: their count does not start
+            # again, and the first lies at the launch's start.
+            assert len(pairs) == 1, (name, "the runs of pairs", [len(times) for times in pairs])
+            assert 0 <= pairs[0][0] - context.origin < context.period, (
+                name, "the first pair", pairs[0][0], float(context.origin))
         assert word in [line for _, line in runs[0].log], (
             name, "the program's word for a run stopped before its first pair", text[-2000:])
         runs.append(case.launch(case.line("FAKE"), first="q\n"))
@@ -1112,17 +1136,23 @@ def stood_at_its_end(text):
 
 
 def seek_then_quit_case(context, name):
-    """A stop behind a seek: after thirty pairs a seek two seconds into the run, and `q` where the new
-    place's source stands before its first pair, in a Program launch and in a stitched playback, both into
-    the sink that discards. The launcher serves a seek and then looks at the new place before it reads on,
-    so its stop is written with the seek. The application is sent its stop when it says that the
-    replacement is published: its new source then stands made, and its first pair is a reader's opening
-    away. (A stop that reaches the application while the sources are still being replaced is another path:
-    the application then discards its pipeline without an end, and the case does not send one there.)
+    """A stop behind a seek: after thirty pairs a seek two seconds into the run and `q`, in one write, in
+    a Program launch and in a stitched playback, both into the sink that discards. Either program reads the
+    stop where the new place's source stands before its first pair. The launcher's turn that has served the
+    seek (ProgramRuntimeControl::Service) asks the new place's cameras for room for a pair
+    (VaStereoGraphSource::AwaitRoom), which cameras that a seek has just made have, and hands one pair on
+    before the next turn reads on (ANSWERS, stop_counted). The application reads no input while its sources
+    are replaced, and the call that publishes the replacement reads the input next: the stop is in it, so
+    the application reads it before it can have seen a picture of the new place. (A stop that is a signal
+    reaches the application while the sources are still being replaced: that is another path, on which it
+    discards its pipeline without an end, and the case sends none.)
 
-    Either program shows one pair of the new place, the first at or after it, and ends in order with one
-    last record of every pair. The seek's answer is its program's: the launcher carries the seek out and
-    answers with the place of that pair, and the application says that its pipeline was stopped.
+    Either program ends in order, with the new place's pairs from the first at or after it and with one
+    last record of every pair. The seek's answer and the pairs' number are its program's (ANSWERS,
+    stopped_seek and stop_counted). The launcher carries the seek out, answers with the place of the one
+    pair it shows, and shows no other. The application says that its pipeline was stopped; its sources are
+    stopped some time behind that, and it shows the pairs that came out by then: the first, since its
+    source ends no stream before it, and as many more as there were.
     """
     case, answers = Case(context, name), context.answers
     place = 2 * 10**9
@@ -1134,17 +1164,15 @@ def seek_then_quit_case(context, name):
             if kind == "stitched":
                 env.pop("HSTREAM_AMD_PROGRAM_RUNNER", None)
                 line = case.stitched()
-            if context.application:
-                steps = [(30, "@seek %d 1" % place), ("HSTREAM_SEEK_RECREATION status=published generation=1\n", "q")]
-            else:
-                steps = [(30, "@seek %d 1\nq" % place)]
+            steps = [(30, "@seek %d 1\nq" % place)]
             runs.append(play(line, env, steps, context.patience))
             case.keep(text_of(runs[-1]))
             pairs = case.held(runs[-1], steps=len(steps), timelines=2)
             text = text_of(runs[-1])
             assert not stood_at_its_end(text), (name, kind, "the stream's end did not come", text[-2000:])
-            assert len(pairs[0]) >= 30 and len(pairs[1]) == 1, (
-                name, kind, "one pair of the new place", [len(times) for times in pairs])
+            assert len(pairs[0]) >= 30, (name, kind, "the pairs before the seek", [len(times) for times in pairs])
+            assert len(pairs[1]) == 1 if answers["stop_counted"] else len(pairs[1]) >= 1, (
+                name, kind, "the pairs of the new place", [len(times) for times in pairs])
             low, high = at_or_after(context, place)
             assert low <= pairs[1][0] < high, (name, kind, "the pair after the seek", pairs[1][0], float(low))
             if answers["stopped_seek"]:

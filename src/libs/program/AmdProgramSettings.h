@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <optional>
 
+#include "hstream/src/libs/common/CompressedQueues.h"
 #include "hstream/src/libs/gpu/migraphx/MigraphxCacheConfig.h"
 #include "hstream/src/libs/gpu/vaapi/VaImportMode.h"
 #include "hstream/src/libs/tracking/NativeTracker.h"
@@ -22,6 +23,7 @@ struct AmdProgramSettings {
   gpu::VaImportMode va_import;
   std::optional<gpu::MigraphxCacheConfig> model_cache;
   tracking::TrackerConfig tracker;
+  gst::CompressedQueues compressed_queues;
 };
 
 absl::StatusOr<AmdProgramSettings> ResolveAmdProgramSettings(const YAML::Node& effective_config);

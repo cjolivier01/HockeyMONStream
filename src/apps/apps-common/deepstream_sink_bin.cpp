@@ -1375,7 +1375,10 @@ static gboolean create_encode_file_bin(
     goto done;
   }
 
-  NVGSTDS_LINK_ELEMENT(bin->mux, bin->sink);
+  if (!hm::gst::LinkArchiveWriter(GST_BIN(bin->bin), bin->mux, bin->sink, config->archive_queue)) {
+    NVGSTDS_ERR_MSG_V("Failed to link the archive writer");
+    goto done;
+  }
 
   NVGSTDS_BIN_ADD_GHOST_PAD(bin->bin, bin->queue, "sink");
 

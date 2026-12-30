@@ -1,4 +1,5 @@
 #include "DecodeSource.h"
+#include "hstream/src/libs/common/CompressedQueues.h"
 #include "hstream/src/libs/gpu/Runtime.h"
 #include "hstream/src/libs/gpu/vaapi/VaVideoReader.h"
 #include "hstream/src/libs/media/Mp4VideoTrack.h"
@@ -19,8 +20,14 @@ absl::Status LinkDecodeSource(
   if (!track.ok())
     return track.status();
   const auto codec = track->codec == media::VideoCodec::kHevc ? gpu::VaVideoCodec::kHevc : gpu::VaVideoCodec::kH264;
+  const auto queues = gst::ReadCompressedQueues(config);
+  if (!queues.ok())
+    return queues.status();
   auto input = gpu::AddVaMp4Input(
-      pipeline, codec, std::filesystem::canonical(std::string("/dev/dri/by-path/pci-") + pci + "-render"));
+      pipeline,
+      codec,
+      std::filesystem::canonical(std::string("/dev/dri/by-path/pci-") + pci + "-render"),
+      queues->input);
   if (!input.ok())
     return input.status();
   input->SetFile(path);

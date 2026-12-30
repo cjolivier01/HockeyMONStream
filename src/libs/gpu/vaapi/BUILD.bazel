@@ -57,7 +57,7 @@ cc_library(
     hdrs = ["VaVideoReader.h"],
     include_prefix = "hstream/src/libs/gpu/vaapi",
     target_compatible_with = AMD_ONLY,
-    deps = [":va_element", "//src/libs/media:display_transform_headers", "@gstreamer", "@com_google_absl//absl/status:statusor"],
+    deps = ["//src/libs/common:compressed_queues", ":va_element", "//src/libs/media:display_transform_headers", "@gstreamer", "@com_google_absl//absl/status:statusor"],
 )
 
 cc_test(
