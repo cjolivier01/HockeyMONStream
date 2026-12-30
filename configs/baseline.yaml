@@ -1934,3 +1934,58 @@ shifts:
       # A team with more skaters keeps this many, the most read: the decoder
       # walks every set of five of them, 15,504 sets for 20.
       max_skaters: 20
+    # The vote: a skater is shown in a second when enough of the three
+    # decoders show him, and what is shown becomes his shifts.
+    vote:
+      # The decoders that must show him. Two of three scored 2.7 and 1.7
+      # points above the best decoder alone on two sets of games; all three
+      # lose shown time that is right.
+      votes_needed: 2
+      # A hole of this many seconds or less between two shown pieces of a
+      # skater is closed ...
+      merge_gap_s: 3
+      # ... and a piece that is then shorter than this many seconds is
+      # dropped: it is no shift.
+      min_shift_s: 5
+      # A stretch of play in which fewer than five skaters of a team are
+      # shown is listed as unnamed from this many seconds on.
+      unnamed_min_s: 5
+    # A roster from the evidence alone: the numbers each of the two sweater
+    # colours shows again and again. It is what `roster --suggest` prints,
+    # and what a side nobody typed is solved with. On six games it found 88%
+    # of the numbers worn and added 5% that nobody wore; a goalie's number is
+    # among them as a skater's.
+    suggest:
+      # A look counts from this confidence of the stock reader, whatever the
+      # solver's own floor is.
+      confidence: 0.8
+      # A sighting is a number read on one tracker id at instants this many
+      # seconds apart or less ...
+      chain_gap_s: 5
+      # ... which counts when it holds this many reads or more ...
+      min_reads: 2
+      # ... and no other number is read more often on the id within this many
+      # seconds of it.
+      contest_margin_s: 5
+      # The two sides are the two groups the sweater colours of the looks of
+      # counting sightings of two-digit numbers other than 10 fall into. With
+      # fewer such looks than this nothing is suggested ...
+      min_looks: 40
+      # ... and the grouping stops after this many rounds where it has not
+      # settled before.
+      rounds: 50
+      # A sighting belongs to a side when this share of its looks do.
+      side_share: 0.7
+      # A two-digit number other than 10 is suggested for a side that shows it
+      # in this many sightings ...
+      min_sightings: 5
+      # ... which begin in this many different minutes.
+      min_minutes: 4
+      # A one-digit number or 10 needs more of both: a reader also makes them
+      # of a number half hidden.
+      weak_min_sightings: 10
+      weak_min_minutes: 6
+      # A number is not suggested where a number the side shows more often
+      # stands on the tracker ids of this share of its sightings: it is that
+      # number misread, 15 beside a 5.
+      max_shared: 0.4

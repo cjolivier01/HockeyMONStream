@@ -4,6 +4,9 @@
 #include <initializer_list>
 #include <limits>
 #include <optional>
+#include <string>
+#include <utility>
+#include <vector>
 
 #include "absl/status/status.h"
 #include "absl/strings/numbers.h"
@@ -409,6 +412,85 @@ absl::StatusOr<SolverLineupSettings> ResolveSolverLineupSettings(const YAML::Nod
   so_far();
   if (!fault.ok())
     return fault;
+  return settings;
+}
+
+absl::StatusOr<SolverVoteSettings> ResolveSolverVoteSettings(const YAML::Node& baseline) {
+  Block block(baseline, "vote");
+  SolverVoteSettings settings;
+  settings.votes_needed = block.Whole("votes_needed", 1, 3);
+  settings.merge_gap_s = block.Number("merge_gap_s", 3600);
+  settings.min_shift_s = block.Number("min_shift_s", 3600);
+  settings.unnamed_min_s = block.Number("unnamed_min_s", 3600);
+  if (!block.status().ok())
+    return block.status();
+  return settings;
+}
+
+absl::StatusOr<SolverSuggestSettings> ResolveSolverSuggestSettings(const YAML::Node& baseline) {
+  Block block(baseline, "suggest");
+  SolverSuggestSettings settings;
+  settings.confidence = block.Number("confidence", 1);
+  settings.min_reads = block.Whole("min_reads", 1, 1000);
+  settings.chain_gap_s = block.Number("chain_gap_s", 3600);
+  settings.contest_margin_s = block.Number("contest_margin_s", 3600);
+  settings.min_looks = block.Whole("min_looks", 1, 1000000);
+  settings.rounds = block.Whole("rounds", 1, 1000);
+  settings.side_share = block.Number("side_share", 1);
+  settings.min_sightings = block.Whole("min_sightings", 1, 1000000);
+  settings.min_minutes = block.Whole("min_minutes", 1, 1000000);
+  settings.weak_min_sightings = block.Whole("weak_min_sightings", 1, 1000000);
+  settings.weak_min_minutes = block.Whole("weak_min_minutes", 1, 1000000);
+  settings.max_shared = block.Number("max_shared", 1);
+  if (!block.status().ok())
+    return block.status();
+  return settings;
+}
+
+namespace {
+
+// Every value under a node, a line each: `key=text`, a key in a map named with a point and a list's entry
+// with its place in brackets. What has no text, a key with nothing after it, is a line without one.
+void SectionLines(const YAML::Node& node, const std::string& name, std::vector<std::string>* lines) {
+  if (node.IsMap()) {
+    for (const auto& entry : node)
+      SectionLines(entry.second, name.empty() ? entry.first.Scalar() : name + "." + entry.first.Scalar(), lines);
+  } else if (node.IsSequence()) {
+    for (size_t i = 0; i < node.size(); ++i)
+      SectionLines(node[i], name + "[" + std::to_string(i) + "]", lines);
+  } else {
+    lines->push_back(name + "=" + node.Scalar());
+  }
+}
+
+} // namespace
+
+absl::StatusOr<SolverSettings> ResolveSolverSettings(const YAML::Node& baseline) {
+  SolverSettings settings;
+  // Each block as it is resolved, or the first fault.
+  absl::Status fault;
+  const auto take = [&fault](auto resolved, auto* into) {
+    if (!fault.ok())
+      return;
+    if (resolved.ok())
+      *into = std::move(*resolved);
+    else
+      fault = resolved.status();
+  };
+  take(ResolveSolverModelId(baseline), &settings.model);
+  take(ResolveSolverFrontSettings(baseline), &settings.front);
+  take(ResolveSolverPathsSettings(baseline), &settings.paths);
+  take(ResolveSolverPresenceSettings(baseline), &settings.presence);
+  take(ResolveSolverLineupSettings(baseline), &settings.lineup);
+  take(ResolveSolverVoteSettings(baseline), &settings.vote);
+  take(ResolveSolverSuggestSettings(baseline), &settings.suggest);
+  if (!fault.ok())
+    return fault;
+  std::vector<std::string> lines;
+  SectionLines(At(baseline, {"shifts", "solver"}), "", &lines);
+  std::sort(lines.begin(), lines.end());
+  for (const std::string& line : lines)
+    settings.text += line + "\n";
   return settings;
 }
 

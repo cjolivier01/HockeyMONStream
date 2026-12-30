@@ -937,6 +937,220 @@ void TheLineup(const YAML::Node& baseline) {
   Expect(Refuses(resolve(YAML::Load("shifts: {solver: 3}")), first), "With a number for the solver, for decoder L");
 }
 
+// ---- `shifts.solver.vote` and `shifts.solver.suggest`: the vote of the three decoders, and a roster from
+// the evidence alone.
+
+// One number of either block: its key, what the measured program ran with, what the resolver takes for it,
+// and how its block's resolver gives it.
+struct VoteKey {
+  const char* name;
+  double value;
+  int low, high;
+  bool whole; // a whole number
+  std::function<double(const SolverVoteSettings&)> vote;
+  std::function<double(const SolverSuggestSettings&)> suggest;
+};
+#define VOTE(member) [](const SolverVoteSettings& s) { return static_cast<double>(s.member); }, nullptr
+#define SUGGEST(member) nullptr, [](const SolverSuggestSettings& s) { return static_cast<double>(s.member); }
+
+const std::vector<VoteKey> kVote = {
+    {"votes_needed", 2, 1, 3, true, VOTE(votes_needed)},
+    {"merge_gap_s", 3.0, 0, 3600, false, VOTE(merge_gap_s)},
+    {"min_shift_s", 5.0, 0, 3600, false, VOTE(min_shift_s)},
+    {"unnamed_min_s", 5.0, 0, 3600, false, VOTE(unnamed_min_s)},
+};
+const std::vector<VoteKey> kSuggest = {
+    {"confidence", 0.8, 0, 1, false, SUGGEST(confidence)},
+    {"chain_gap_s", 5.0, 0, 3600, false, SUGGEST(chain_gap_s)},
+    {"min_reads", 2, 1, 1000, true, SUGGEST(min_reads)},
+    {"contest_margin_s", 5.0, 0, 3600, false, SUGGEST(contest_margin_s)},
+    {"min_looks", 40, 1, 1000000, true, SUGGEST(min_looks)},
+    {"rounds", 50, 1, 1000, true, SUGGEST(rounds)},
+    {"side_share", 0.7, 0, 1, false, SUGGEST(side_share)},
+    {"min_sightings", 5, 1, 1000000, true, SUGGEST(min_sightings)},
+    {"min_minutes", 4, 1, 1000000, true, SUGGEST(min_minutes)},
+    {"weak_min_sightings", 10, 1, 1000000, true, SUGGEST(weak_min_sightings)},
+    {"weak_min_minutes", 6, 1, 1000000, true, SUGGEST(weak_min_minutes)},
+    {"max_shared", 0.4, 0, 1, false, SUGGEST(max_shared)},
+};
+
+void TheVoteOrTheSuggestion(const YAML::Node& baseline, const char* block, const std::vector<VoteKey>& keys) {
+  const bool vote = std::string(block) == "vote";
+  // Each key the baseline holds under the block has its row above: none is unread.
+  Expect(
+      baseline["shifts"]["solver"][block].size() == keys.size(),
+      std::string("The block ") + block + " holds its numbers, each with a row here, and nothing else");
+  const auto resolve = [vote](const YAML::Node& root) {
+    return vote ? ResolveSolverVoteSettings(root).status() : ResolveSolverSuggestSettings(root).status();
+  };
+  const auto value = [vote](const YAML::Node& root, const VoteKey& key) {
+    return vote ? key.vote(Take(ResolveSolverVoteSettings(root), "the vote block"))
+                : key.suggest(Take(ResolveSolverSuggestSettings(root), "the suggest block"));
+  };
+  for (const VoteKey& key : keys) {
+    const std::string name = std::string("shifts.solver.") + block + "." + key.name;
+    const std::string must =
+        Must(name, Key{key.name, key.value, key.low, key.high, false, key.whole, nullptr, nullptr});
+    const auto with = [&](const std::string& text) {
+      YAML::Node root = Section(baseline);
+      root["shifts"]["solver"][block][key.name] = text;
+      return root;
+    };
+    Expect(value(baseline, key) == key.value, name + " is what the measured program ran with");
+    {
+      YAML::Node root = Section(baseline);
+      root["shifts"]["solver"][block].remove(key.name);
+      Expect(Refuses(resolve(root), name + " is missing"), name + " is missing");
+    }
+    // What is no number, or is one that two versions of YAML read apart.
+    for (const char* text :
+         {"x",   "-1", "+1",   "1e3",   "2e-4", ".5", "5.",   "1,5",        "0x10",         "1 ",  " 1", "1.5.2",
+          "007", "01", "00.5", "1_000", "~",    "",   "true", "1234567890", "0.1234567890", "inf", "nan"})
+      Expect(Refuses(resolve(with(text)), must), name + " as '" + text + "' is refused");
+    {
+      YAML::Node root = Section(baseline);
+      root["shifts"]["solver"][block][key.name] = YAML::Load("[1, 2]");
+      Expect(Refuses(resolve(root), must), name + " as a list is refused");
+      root["shifts"]["solver"][block][key.name] = YAML::Load("{a: 1}");
+      Expect(Refuses(resolve(root), must), name + " as a map is refused");
+    }
+    // The range: its lowest and its highest, and just outside.
+    const std::string low = std::to_string(key.low), high = std::to_string(key.high);
+    Expect(resolve(with(low)).ok() && value(with(low), key) == key.low, name + " takes its lowest");
+    Expect(resolve(with(high)).ok() && value(with(high), key) == key.high, name + " takes its highest");
+    Expect(Refuses(resolve(with(std::to_string(key.high + 1))), must), name + " above its highest");
+    if (key.whole) {
+      Expect(Refuses(resolve(with(std::to_string(key.low - 1))), must), name + " below its lowest");
+      Expect(Refuses(resolve(with("2.0")), must), name + " takes no fraction");
+      Expect(Refuses(resolve(with("2.5")), must), name + " takes no half");
+      Expect(value(with(std::to_string(key.low + 1)), key) == key.low + 1, name + " reads a whole number");
+    } else {
+      Expect(Refuses(resolve(with(high + ".000000001")), must), name + " a little above its highest");
+      Expect(value(with("0.125"), key) == 0.125, name + " reads a fraction");
+      Expect(value(with("0.000000001"), key) == 1e-9, name + " reads nine decimals");
+      Expect(value(with("1"), key) == 1.0, name + " reads a whole number");
+      Expect(value(with("1.0"), key) == 1.0, name + " reads a whole number with a point");
+    }
+  }
+  // Without the block, and with something else in its place: the block's first key is missing.
+  const std::string first = std::string("shifts.solver.") + block + "." + keys[0].name + " is missing";
+  {
+    YAML::Node root = Section(baseline);
+    root["shifts"]["solver"].remove(block);
+    Expect(Refuses(resolve(root), first), std::string("Without the block ") + block);
+    root["shifts"]["solver"][block] = "text";
+    Expect(Refuses(resolve(root), first), std::string("With text for the block ") + block);
+    root["shifts"]["solver"][block] = YAML::Load("[1, 2]");
+    Expect(Refuses(resolve(root), first), std::string("With a list for the block ") + block);
+  }
+  Expect(Refuses(resolve(YAML::Node()), first), std::string("Without anything, for the block ") + block);
+  Expect(
+      Refuses(resolve(YAML::Load("shifts: {solver: 3}")), first),
+      std::string("With a number for the solver, for the block ") + block);
+  // The first fault is the one that is told.
+  {
+    YAML::Node root = Section(baseline);
+    root["shifts"]["solver"][block][keys[0].name] = "x";
+    root["shifts"]["solver"][block].remove(keys.back().name);
+    Expect(
+        Refuses(
+            resolve(root),
+            Must(
+                std::string("shifts.solver.") + block + "." + keys[0].name,
+                Key{keys[0].name, keys[0].value, keys[0].low, keys[0].high, false, keys[0].whole, nullptr, nullptr})),
+        std::string("Of two faults of the block ") + block + " the first is told");
+  }
+}
+
+// The section whole: every block resolved, the first fault in the blocks' order, and the section's text.
+void TheSection(const YAML::Node& baseline) {
+  const SolverSettings settings = Take(ResolveSolverSettings(baseline), "the section");
+  Expect(settings.model == "solver-v1", "The section's model");
+  Expect(
+      settings.front.readers == std::vector<std::string>({"stock"}) && settings.paths.iou_cut == 0.30 &&
+          settings.presence.on_threshold == 0.45 && settings.lineup.max_skaters == 20 &&
+          settings.vote.votes_needed == 2 && settings.suggest.min_looks == 40,
+      "Every block of the section is resolved");
+  // The text: every value a line, a key in a map with a point, a list's entry with its place, in the order
+  // of the lines' bytes.
+  size_t lines = 0;
+  bool ordered = true;
+  std::string before;
+  for (size_t at = 0; at < settings.text.size();) {
+    const size_t end = settings.text.find('\n', at);
+    const std::string line = settings.text.substr(at, end - at);
+    ordered = ordered && before < line && line.find('=') != std::string::npos;
+    before = line;
+    ++lines;
+    at = end + 1;
+  }
+  size_t values = 1; // the model
+  for (const char* block : {"front", "paths", "presence", "lineup", "vote", "suggest"})
+    for (const auto& entry : baseline["shifts"]["solver"][block])
+      values += entry.second.IsScalar() ? 1 : entry.second.size();
+  Expect(lines == values && lines == 123, "The section's text has a line a value: " + std::to_string(lines));
+  Expect(
+      ordered && !settings.text.empty() && settings.text.back() == '\n', "The lines stand in the order of their bytes");
+  for (const char* line :
+       {"model=solver-v1\n",
+        "front.readers[0]=stock\n",
+        "front.rules[0]=torso\n",
+        "front.rules[1]=band\n",
+        "front.min_confidence.stock=0.65\n",
+        "paths.iou_cut=0.3\n",
+        "presence.price_bounds[0]=-3\n",
+        "presence.price_bounds[1]=20\n",
+        "lineup.fly_exit_recent_cost[0]=2.3\n",
+        "lineup.confuse_trunc.pinned=0.1\n",
+        "vote.votes_needed=2\n",
+        "suggest.side_share=0.7\n"})
+    Expect(
+        ("\n" + settings.text).find(std::string("\n") + line) != std::string::npos,
+        std::string("The section's text holds the line ") + line);
+  // Another value is another text; a comment and the keys' order are none.
+  {
+    YAML::Node root = Section(baseline);
+    root["shifts"]["solver"]["vote"]["merge_gap_s"] = "4";
+    const SolverSettings other = Take(ResolveSolverSettings(root), "another gap");
+    Expect(other.text != settings.text && other.vote.merge_gap_s == 4, "Another value gives another text");
+    Expect(
+        Take(ResolveSolverSettings(Section(baseline)), "the section alone").text == settings.text,
+        "The section alone gives the same text");
+    YAML::Node turned;
+    for (const char* block : {"suggest", "vote", "lineup", "presence", "paths", "front", "model"})
+      turned["shifts"]["solver"][block] = YAML::Clone(baseline["shifts"]["solver"][block]);
+    Expect(
+        Take(ResolveSolverSettings(turned), "the blocks in another order").text == settings.text,
+        "The blocks' order changes nothing");
+  }
+  // The first fault, in the blocks' order: the model, the front end, decoder T, P, L, the vote, the suggestion.
+  const std::vector<std::pair<const char*, std::string>> blocks = {
+      {"model", "shifts.solver.model is missing"},
+      {"front", "shifts.solver.front.readers is missing"},
+      {"paths", "shifts.solver.paths.iou_cut is missing"},
+      {"presence", "shifts.solver.presence.chain_gap_s is missing"},
+      {"lineup", "shifts.solver.lineup.step_seconds is missing"},
+      {"vote", "shifts.solver.vote.votes_needed is missing"},
+      {"suggest", "shifts.solver.suggest.confidence is missing"}};
+  for (size_t first = 0; first < blocks.size(); ++first) {
+    YAML::Node root = Section(baseline);
+    // This block and every later one are missing: the first is told.
+    for (size_t i = first; i < blocks.size(); ++i)
+      root["shifts"]["solver"].remove(blocks[i].first);
+    Expect(
+        Refuses(ResolveSolverSettings(root).status(), blocks[first].second),
+        std::string("Without the blocks from ") + blocks[first].first + " on, the first is told");
+    root = Section(baseline);
+    root["shifts"]["solver"].remove(blocks[first].first);
+    Expect(
+        Refuses(ResolveSolverSettings(root).status(), blocks[first].second),
+        std::string("Without the block ") + blocks[first].first + " alone");
+  }
+  Expect(
+      Refuses(ResolveSolverSettings(YAML::Node()).status(), "shifts.solver.model is missing"),
+      "Without anything, the section");
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -959,6 +1173,9 @@ int main(int argc, char** argv) {
   TheModel(baseline);
   ThePresenceBlock(baseline);
   TheLineup(baseline);
+  TheVoteOrTheSuggestion(baseline, "vote", kVote);
+  TheVoteOrTheSuggestion(baseline, "suggest", kSuggest);
+  TheSection(baseline);
   if (failures) {
     std::cerr << failures << " expectations failed\n";
     return 1;

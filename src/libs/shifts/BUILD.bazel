@@ -1102,3 +1102,152 @@ cc_test(
         "@yaml-cpp",
     ],
 )
+
+# ---- The solver whole: the vote of the three decoders, a roster from the evidence alone, and the shift
+# list a solve makes of a run's evidence and a game's roster. docs/shift-detection.md, "The vote".
+
+cc_library(
+    name = "solver_vote",
+    srcs = ["SolverVote.cpp"],
+    hdrs = ["SolverVote.h"],
+    copts = SOLVER_COPTS,
+    include_prefix = "hstream/src/libs/shifts",
+    visibility = ["//visibility:public"],
+    deps = [
+        ":solver_front",
+        ":solver_ground",
+        ":solver_lineup",
+        ":solver_model",
+        ":solver_paths",
+        ":solver_presence",
+        ":solver_settings",
+        "@com_google_absl//absl/status",
+        "@com_google_absl//absl/status:statusor",
+    ],
+)
+
+# A roster from the evidence alone: the numbers each of two sweater colours shows again and again.
+cc_library(
+    name = "solver_suggest",
+    srcs = ["SolverSuggest.cpp"],
+    hdrs = ["SolverSuggest.h"],
+    copts = SOLVER_COPTS,
+    include_prefix = "hstream/src/libs/shifts",
+    visibility = ["//visibility:public"],
+    deps = [
+        ":solver_front",
+        ":solver_ground",
+        ":solver_lineup",
+        ":solver_presence",
+        ":solver_settings",
+        "@com_google_absl//absl/status",
+        "@com_google_absl//absl/status:statusor",
+    ],
+)
+
+# From a run's evidence and a game's roster to the run's shift list.
+cc_library(
+    name = "solver",
+    srcs = ["ShiftSolver.cpp"],
+    hdrs = ["ShiftSolver.h"],
+    copts = SOLVER_COPTS,
+    include_prefix = "hstream/src/libs/shifts",
+    visibility = ["//visibility:public"],
+    deps = [
+        ":documents",
+        ":evidence",
+        ":json",
+        ":solver_front",
+        ":solver_ground",
+        ":solver_model",
+        ":solver_paths",
+        ":solver_settings",
+        ":solver_suggest",
+        ":solver_vote",
+        "@com_google_absl//absl/status",
+        "@com_google_absl//absl/status:statusor",
+        "@com_google_absl//absl/strings",
+        "@glib",
+    ],
+)
+
+# The vote's rules on masks made by hand.
+cc_test(
+    name = "solver_vote_test",
+    size = "small",
+    srcs = ["SolverVoteTest.cpp"],
+    args = ["$(location //configs:baseline.yaml)"],
+    copts = SOLVER_COPTS,
+    data = ["//configs:baseline.yaml"],
+    deps = [
+        ":solver_model",
+        ":solver_settings",
+        ":solver_vote",
+        "@yaml-cpp",
+    ],
+)
+
+# What the measured solver, whole, and its roster suggestion made of the made-up games:
+# testdata/solver_vote_cases.py names the runs, which are testdata/solver_cases.py's and some that change the
+# vote's settings or leave a decoder out, and the suggestion's cases, and writes the table from that program's
+# answers.
+cc_library(
+    name = "solver_vote_cases",
+    testonly = True,
+    hdrs = ["testdata/SolverVoteCases.h"],
+    textual_hdrs = ["testdata/solver_vote_cases.inc"],
+)
+
+# The table is of the runs and the cases its script names, with the settings it gives them.
+py_test(
+    name = "solver_vote_cases_test",
+    size = "small",
+    srcs = [
+        "testdata/solver_cases.py",
+        "testdata/solver_vote_cases.py",
+    ],
+    args = [
+        "check",
+        "$(location testdata/solver_vote_cases.inc)",
+    ],
+    data = ["testdata/solver_vote_cases.inc"],
+    main = "testdata/solver_vote_cases.py",
+)
+
+# The solver whole: the measured program's table, the claims of that program's own test, the roster
+# suggestion, and the list a solve writes.
+cc_test(
+    name = "shift_solver_test",
+    size = "small",
+    srcs = ["ShiftSolverTest.cpp"],
+    args = ["$(location //configs:baseline.yaml)"],
+    copts = SOLVER_COPTS,
+    data = ["//configs:baseline.yaml"],
+    # A call GLib refuses ends the test: the list's text is written and read with JSON-GLib.
+    env = {"G_DEBUG": "fatal-criticals"},
+    deps = [
+        ":documents",
+        ":evidence",
+        ":json",
+        ":solver",
+        ":solver_cases",
+        ":solver_front",
+        ":solver_ground",
+        ":solver_model",
+        ":solver_paths",
+        ":solver_settings",
+        ":solver_suggest",
+        ":solver_vote",
+        ":solver_vote_cases",
+        "//src/libs/recording:program_view",
+        "@yaml-cpp",
+    ],
+)
+
+# The made-up games' script, for the tool's test, which writes one of the games as an evidence file.
+filegroup(
+    name = "solver_cases_script",
+    testonly = True,
+    srcs = ["testdata/solver_cases.py"],
+    visibility = ["//src/apps/hstream-shifts:__pkg__"],
+)

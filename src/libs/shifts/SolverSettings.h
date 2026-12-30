@@ -134,4 +134,58 @@ struct SolverLineupSettings {
 };
 absl::StatusOr<SolverLineupSettings> ResolveSolverLineupSettings(const YAML::Node& baseline);
 
+// `shifts.solver.vote`: how the three decoders' answers become shifts.
+struct SolverVoteSettings {
+  // The decoders that must show a skater in a second for him to be shown; with fewer decoders at work than
+  // this, all of them, and one at least.
+  int64_t votes_needed = 0;
+  // The clean-up of a skater's seconds: a hole of `merge_gap_s` seconds or less between two shown pieces is
+  // closed, then a piece shorter than `min_shift_s` seconds is dropped.
+  double merge_gap_s = 0, min_shift_s = 0;
+  // A stretch of play in which fewer skaters of a team are shown than a team has on the ice is reported
+  // from this many seconds on.
+  double unnamed_min_s = 0;
+};
+absl::StatusOr<SolverVoteSettings> ResolveSolverVoteSettings(const YAML::Node& baseline);
+
+// `shifts.solver.suggest`: a roster from the evidence alone, for a game or a side nobody typed one for.
+struct SolverSuggestSettings {
+  // The stock reader's confidence from which a look counts here, whatever the solver's floor is.
+  double confidence = 0;
+  // A sighting counts when its number is read on its tracker id at this many instants or more; a
+  // sighting's reads lie `chain_gap_s` seconds or less apart, and another number read on the id within
+  // `contest_margin_s` seconds contests it.
+  int64_t min_reads = 0;
+  double chain_gap_s = 0, contest_margin_s = 0;
+  // The two sides are told apart by the colour of the looks of the counting sightings of two-digit numbers
+  // other than 10: with fewer such looks than `min_looks` nothing is suggested, and the split into two
+  // settles in `rounds` rounds at most.
+  int64_t min_looks = 0, rounds = 0;
+  // A sighting belongs to a side when this share of its looks do.
+  double side_share = 0;
+  // A two-digit number other than 10 is suggested for a side with this many sightings there in this many
+  // different minutes; a one-digit number or 10 needs more of both.
+  int64_t min_sightings = 0, min_minutes = 0, weak_min_sightings = 0, weak_min_minutes = 0;
+  // And not where a number the side shows more often stands on the ids of this share of its sightings.
+  double max_shared = 0;
+};
+absl::StatusOr<SolverSuggestSettings> ResolveSolverSuggestSettings(const YAML::Node& baseline);
+
+// The whole of `shifts.solver`: the model's id and every block. InvalidArgument names the first key, in
+// the order of the blocks here, that is missing or is not what it has to be.
+struct SolverSettings {
+  std::string model;
+  SolverFrontSettings front;
+  SolverPathsSettings paths;
+  SolverPresenceSettings presence;
+  SolverLineupSettings lineup;
+  SolverVoteSettings vote;
+  SolverSuggestSettings suggest;
+  // Every value the section holds, a line each as `key=text`, a key in a map named with a point and a
+  // list's entry with its place in brackets, the lines in the order of their bytes: what a shift list
+  // records the hash of, so that two lists made with other settings can be told apart.
+  std::string text;
+};
+absl::StatusOr<SolverSettings> ResolveSolverSettings(const YAML::Node& baseline);
+
 } // namespace hm::shifts
