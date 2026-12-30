@@ -15,6 +15,7 @@
 #include "hstream/src/gst-plugins/gst-hminfer/PanoramaInfer.h"
 #include "hstream/src/gst-plugins/gst-hmtracker/PanoramaTracker.h"
 #include "hstream/src/libs/common/GameStorage.h"
+#include "src/apps/hstream-cli/amd_sides/CalibrationLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/Refusal.h"
 #include "src/apps/hstream-cli/amd_sides/RunRecord.h"
 
@@ -23,7 +24,6 @@ namespace {
 namespace fs = std::filesystem;
 
 constexpr char kMaskBuilder[] = "create_dsfieldmask_bin";
-constexpr char kTrackerBuilder[] = "create_tracking_bin";
 // The name a tracker's count of the objects it has passed on is kept under, on the tracker.
 constexpr char kTrackObservations[] = "hstream-amd-track-observations";
 // How a refusal of the AMD application's begins (Refusal.h).
@@ -206,12 +206,10 @@ absl::Status BuildTrackerBin(
     NvDsTrackerBin* bin) {
   if (!config || !bin)
     return NothingHanded();
-  if (config->reid_enable)
-    return Unsupported(kTrackerBuilder, "appearance reassociation (reid-enable)");
-  if (config->input_tensor_meta)
-    return Unsupported(kTrackerBuilder, "a tracker that is handed its input as a tensor (input-tensor-meta)");
-  if (config->sub_batches && *config->sub_batches)
-    return Unsupported(kTrackerBuilder, "tracking in sub-batches (sub-batches)");
+  // The tracker by the rule the start-up asks before the game is claimed (CalibrationLaunch.h): one
+  // function for both.
+  if (const absl::Status refused = TrackerRefused(*config); !refused.ok())
+    return refused;
   const auto tracker = hm::program::CreatePanoramaTracker(tuning, component);
   if (tracker.ok()) {
     // The count of what the tracker passes on, kept on the tracker and freed with it.

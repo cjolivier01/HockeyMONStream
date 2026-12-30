@@ -65,6 +65,7 @@
 #include "hstream/src/libs/program/AmdProgramSettings.h"
 #include "hstream/src/libs/program/VaStereoSourceElement.h"
 #include "hstream/src/libs/stitching/Synchronization.h"
+#include "src/apps/hstream-cli/amd_sides/CalibrationLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/CalibrationPairs.h"
 #include "src/apps/hstream-cli/amd_sides/CalibrationRecord.h"
 #include "src/apps/hstream-cli/amd_sides/ElementError.h"
@@ -387,24 +388,17 @@ absl::Status MakeSources(guint count, NvDsSourceConfig* configs, NvDsSrcParentBi
   // stitcher behind them does that work (unit 30a). What such a graph's record says is decided below.
   if (!context->config.hmsticher_config.enable)
     return Unsupported(kFunction, "sources without a stitcher behind them");
-  if (count != 2)
-    return Unsupported(kFunction, ("a launch of " + std::to_string(count) + " sources").c_str());
+  // The count and each camera's source by the rules the start-up asks before the game is claimed
+  // (CalibrationLaunch.h): one function for both. Whether a source is a playlist of recorded chapters is
+  // this builder's alone to say: the playlists are the configurator's, made once the game is claimed.
+  if (const absl::Status counted = hm::application::amd::SourceCountRefused(count); !counted.ok())
+    return counted;
   for (guint camera = 0; camera < 2; ++camera) {
     const NvDsSourceConfig& config = configs[camera];
     if (!config.enable || config.type != NV_DS_SOURCE_URI_MULTIPLE || !config.uri_list || !*config.uri_list)
       return Unsupported(kFunction, "a source that is no playlist of recorded chapters");
-    if (config.loop || config.uri_list_loop)
-      return Unsupported(kFunction, "a recording that plays in a loop");
-    if (config.live_source)
-      return Unsupported(kFunction, "a live source");
-    if (config.smart_record)
-      return Unsupported(kFunction, "smart recording");
-    if (config.dewarper_config.enable)
-      return Unsupported(kFunction, "a dewarper");
-    if (config.camera_input_flip != 0 && config.camera_input_flip != 2 && config.camera_input_flip != 4 &&
-        config.camera_input_flip != 6)
-      return Unsupported(
-          kFunction, ("the camera correction " + std::to_string(config.camera_input_flip) + " of a source").c_str());
+    if (const absl::Status refused = hm::application::amd::SourceRefused(config); !refused.ok())
+      return refused;
   }
 
   // What the reader is configured by: `runtime.amd` of the launch's resolved document.

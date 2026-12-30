@@ -133,8 +133,9 @@ absl::Status SourceCountRefused(unsigned count);
 // builder's own to say first: the playlists are the configurator's, made once the game is claimed.
 absl::Status SourceRefused(const NvDsSourceConfig& source);
 
-// The rule of the tracker's builder for the tracker as the application parsed it (create_tracking_bin):
-// appearance reassociation, an input handed over as a tensor, sub-batches.
+// The rule of the tracker's builder for the tracker as the application parsed it (create_tracking_bin),
+// which the builder asks of what it is handed: appearance reassociation, an input handed over as a tensor,
+// sub-batches.
 absl::Status TrackerRefused(const NvDsTrackerConfig& tracker);
 
 // Those rules asked of a pipeline's document: the settings they read, read as the application's parsers
