@@ -141,6 +141,7 @@ void WhichShifts() {
       {"An added one is a person's word", ShiftState::kAdded, 1, false, 60000, false},
       {"A confirmed one too, however unsure it was", ShiftState::kConfirmed, 0.2, true, 60000, false},
       {"A shift a person lengthened was looked at", ShiftState::kEdited, 0.2, true, 1000, false},
+      {"By a millisecond too", ShiftState::kEdited, 0.2, true, 1, false},
       {"A shift that was only cut is judged as it was found: unsure", ShiftState::kEdited, 0.6, false, 0, true},
       {"And sure", ShiftState::kEdited, 0.9, false, 0, false},
   };

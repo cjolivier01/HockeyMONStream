@@ -4695,6 +4695,24 @@ def list_corners(games, maker):
     result = games.run(*asked)
     assert result.returncode != DONE and result.stdout == "", result
 
+    # Twenty minutes of archive: a clip past a thousand seconds keeps its seconds, and one that ends where the
+    # archive does ends there.
+    game = games.new()
+    subprocess.run([str(maker), "h264", str(game / ARCHIVE), "36000", "index-first"], check=True, timeout=60)
+    late = games.file("late.txt", "00:17:00 00:17:10.4\n00:19:50 00:20:00\n")
+    assert games.run("import", game, "--name", "late", late, *base).returncode == DONE
+    result = games.run("list", game, "--format", "times", "--player", "home:17")
+    assert (result.returncode, result.stdout) == (DONE, "00:17:00 00:17:11\n00:19:50 00:20:00\n"), result
+
+    # `--review N` with a number of two digits: ten of twelve.
+    game = games.new()
+    twelve = "side,number,start,end,confidence\n" + "".join(f"home,{n},{10 * n},{10 * n + 5},0.4\n" for n in range(1, 13))
+    assert games.run("import", game, "--name", "twelve", games.file("twelve.csv", twelve), "--format", "table",
+                     "--clock", "game").returncode == DONE
+    lines = games.run("list", game, "--review", "10").stdout.splitlines()
+    assert lines[0] == "imported-twelve: 10 of 12 shifts for review, the least sure first" and len(lines) == 12, lines
+    assert lines[10].startswith("  home:10 ") and lines[11] == "times are game time", lines
+
     # Of the archives of the list's run the times are positions in the first kind the baseline names, as a video
     # is cut from it: this list was imported from the mobile copy, and the run's 4K archive stands beside it.
     game = games.new()
@@ -4716,10 +4734,11 @@ def list_corners(games, maker):
     sidecar["duration_ms"] = 4000000
     sidecar["ranges"] = [{"start_ms": 307000, "end_ms": 4307000, "at_ms": 0}]
     sidecar["clips"][0].update({"range": 0, "at_ms": 3000})
-    sidecar["clips"][1].update({"range": 0, "at_ms": 3725000})
-    Path(str(first) + ".hstream-shift-video.json").write_text(json.dumps(sidecar))
-    result = games.run("list", game, "--format", "chapters", "--player", "home:17")
-    assert (result.returncode, result.stdout) == (DONE, "0:00 Shift 1 of 3\n1:02:05 Shift 3 of 3\n"), result
+    for at_ms, said in ((3540000, "59:00"), (3600000, "1:00:00"), (3725000, "1:02:05")):
+        sidecar["clips"][1].update({"range": 0, "at_ms": at_ms})
+        Path(str(first) + ".hstream-shift-video.json").write_text(json.dumps(sidecar))
+        result = games.run("list", game, "--format", "chapters", "--player", "home:17")
+        assert (result.returncode, result.stdout) == (DONE, f"0:00 Shift 1 of 3\n{said} Shift 3 of 3\n"), result
 
     # What `list` says of a player's video is said of his newest video that is no review file, also where a
     # review file was cut after it: a candidate that is refused ends the review file and leaves his video.
