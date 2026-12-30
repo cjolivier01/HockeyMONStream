@@ -199,8 +199,9 @@ struct SolverPaths {
   std::vector<std::vector<SolverPathShift>> shifts;
 };
 // `evidence` has to outlive the result, whose front refers to it. InvalidArgument for a roster number that
-// is not 0 to 99; FailedPrecondition for a reader or a band in use that the evidence does not know;
-// Cancelled when `cancelled` said so.
+// is not 0 to 99, and for a colour model without a solution, which a ridge above 0 rules out;
+// FailedPrecondition for a reader or a band in use that the evidence does not know; Cancelled when
+// `cancelled` said so.
 absl::StatusOr<SolverPaths> SolvePaths(
     const SolverEvidence& evidence,
     const SolverRoster& roster,

@@ -49,6 +49,17 @@ absl::Status AddTeam(SolverTeam team, const SolverRosterTeam& listed, std::vecto
   return absl::OkStatus();
 }
 
+// Orders a look and an instant with a place among the instant's looks, as the looks are ordered.
+struct LookBefore {
+  using Place = std::pair<int64_t, int64_t>;
+  bool operator()(const EvidenceLook& look, const Place& place) const {
+    return Place(look.k, look.ordinal) < place;
+  }
+  bool operator()(const Place& place, const EvidenceLook& look) const {
+    return place < Place(look.k, look.ordinal);
+  }
+};
+
 // The names the meta rows declare under a prefix: `reader.stock` declares stock.
 void Declared(const EvidenceMeta& meta, std::string_view prefix, std::set<std::string>* names) {
   for (const auto& row : meta)
@@ -217,8 +228,6 @@ absl::StatusOr<SolverEvidence> MakeSolverEvidence(const Evidence& evidence) {
     view.instant_t.push_back(t);
   }
 
-  // Where each instant's looks begin among the looks, and one entry more for where the last one's end.
-  std::vector<size_t> first_look(instants + 1, evidence.looks.size());
   const size_t looks = evidence.looks.size();
   for (size_t i = 0; i < looks; ++i) {
     const auto& look = evidence.looks[i];
@@ -229,17 +238,12 @@ absl::StatusOr<SolverEvidence> MakeSolverEvidence(const Evidence& evidence) {
       if (look.k < before.k || (look.k == before.k && look.ordinal <= before.ordinal))
         return absl::InvalidArgumentError(absl::StrCat("Look ", i, " of the evidence is out of order"));
     }
-    const size_t k = static_cast<size_t>(look.k);
-    first_look[k] = std::min(first_look[k], i);
     view.look_instant.push_back(look.k);
-    view.look_t.push_back(view.instant_t[k]);
+    view.look_t.push_back(view.instant_t[static_cast<size_t>(look.k)]);
     view.look_track.push_back(look.track_id);
     view.look_in_source.push_back(look.in_source);
     view.look_colour.insert(view.look_colour.end(), look.colour.begin(), look.colour.end());
   }
-  // An instant without a look begins where the next one does.
-  for (size_t k = instants; k-- > 0;)
-    first_look[k] = std::min(first_look[k], first_look[k + 1]);
 
   std::set<std::string> readers, bands;
   Declared(evidence.meta, evidence_key::kReaderPrefix, &readers);
@@ -251,18 +255,12 @@ absl::StatusOr<SolverEvidence> MakeSolverEvidence(const Evidence& evidence) {
   std::map<std::pair<std::string, std::string>, Column> columns;
   for (size_t i = 0; i < evidence.reads.size(); ++i) {
     const auto& read = evidence.reads[i];
-    size_t at = looks;
-    if (read.k >= 0 && read.k < static_cast<int64_t>(instants)) {
-      const size_t k = static_cast<size_t>(read.k);
-      const auto begin = evidence.looks.begin() + static_cast<int64_t>(first_look[k]);
-      const auto end = evidence.looks.begin() + static_cast<int64_t>(first_look[k + 1]);
-      const auto found = std::lower_bound(
-          begin, end, read.ordinal, [](const EvidenceLook& look, int64_t ordinal) { return look.ordinal < ordinal; });
-      if (found != end && found->ordinal == read.ordinal)
-        at = static_cast<size_t>(found - evidence.looks.begin());
-    }
-    if (at == looks)
+    // The look of the read's instant and place: the looks stand in the order of both.
+    const auto found = std::equal_range(
+        evidence.looks.begin(), evidence.looks.end(), LookBefore::Place(read.k, read.ordinal), LookBefore());
+    if (found.first == found.second)
       return absl::InvalidArgumentError(absl::StrCat("Read ", i, " of the evidence is of no look"));
+    const size_t at = static_cast<size_t>(found.first - evidence.looks.begin());
     const auto text = SolverText::Of(read.text);
     if (!text)
       return absl::InvalidArgumentError(

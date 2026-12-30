@@ -2,7 +2,7 @@
 
 #include <json-glib/json-glib.h>
 
-#include <cmath>
+#include <algorithm>
 #include <memory>
 #include <utility>
 
@@ -147,9 +147,9 @@ absl::StatusOr<SolverModel> ParseSolverModel(std::string_view json) {
        {std::pair{"w2_pinned", &model.paths.w2_pinned}, std::pair{"w2_stock", &model.paths.w2_stock}}) {
     if (const auto status = Pair(paths, "paths.", name, weights); !status.ok())
       return status;
-    for (size_t i = 0; i < 2; ++i)
-      if ((*weights)[i] < 0)
-        return Refused(absl::StrCat("paths.", name, "[", i, "]"), "is a weight below 0");
+    const auto below = std::find_if(weights->begin(), weights->end(), [](double weight) { return weight < 0; });
+    if (below != weights->end())
+      return Refused(absl::StrCat("paths.", name, "[", below - weights->begin(), "]"), "is a weight below 0");
   }
   if (const auto status = Number(paths, "paths.", "w2_agree", &model.paths.w2_agree); !status.ok())
     return status;

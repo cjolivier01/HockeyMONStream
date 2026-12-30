@@ -15,8 +15,8 @@ constexpr double kLookSlack = 0.051;
 // A look that falls into a cut goes to the nearer of the two segments beside it, if that one is nearer
 // than this many seconds.
 constexpr double kLookReach = 0.26;
-// A window of standing still, and an id that can have one, spans at least this share of the window's
-// length; and one window is tried every so many rows of an id.
+// The rows of a window of standing still span at least this share of the window's length; and one window
+// is tried every so many rows of an id.
 constexpr double kParkSpanShare = 0.8;
 constexpr size_t kParkStride = 5;
 // The posterior from which a segment is a listed player when a discovered number's looks are explained.
@@ -160,7 +160,7 @@ void AddReads(
 
 // From the summed weights of a segment's reads to the logarithm of its evidence for each column, up to a
 // constant a segment: the reads' weights bounded, colour for the column's team, and standing still against
-// a skater.
+// a skater. Nobody of the roster has no read and no team and is no skater: his column stays 0.
 void Emissions(
     const SolverFront& front,
     const SolverPathSegments& segments,
@@ -169,18 +169,12 @@ void Emissions(
     size_t columns,
     std::vector<double>* evidence) {
   for (size_t segment = 0; segment < segments.size(); ++segment)
-    for (size_t column = 0; column < columns; ++column) {
+    for (size_t column = 1; column < columns; ++column) {
+      const SolverIdentity& identity = front.identities[column - 1];
       double& value = (*evidence)[segment * columns + column];
-      // Nobody of the roster has no team, and is no skater.
-      double side = 0.0;
-      bool skater = false;
-      if (column > 0) {
-        const SolverIdentity& identity = front.identities[column - 1];
-        side = identity.team == SolverTeam::kA ? 1.0 : -1.0;
-        skater = !identity.goalie;
-      }
-      value = std::min(value, settings.w_segment_cap) + 0.5 * colour[segment] * side;
-      if (skater)
+      value = std::min(value, settings.w_segment_cap) +
+          0.5 * colour[segment] * (identity.team == SolverTeam::kA ? 1.0 : -1.0);
+      if (!identity.goalie)
         value -= settings.park_penalty * segments.parked[segment];
     }
 }

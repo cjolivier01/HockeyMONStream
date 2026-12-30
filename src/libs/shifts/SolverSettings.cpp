@@ -76,16 +76,16 @@ class Block {
   absl::Status status() const {
     return fault_;
   }
-  // A number from `low` to `high`; with `above` the lowest itself is refused.
-  double Number(const std::string& key, int64_t low, int64_t high, bool above = false) {
+  // A number from 0 to `high`, which is as low as a number without a sign goes; with `above` 0 itself is
+  // refused.
+  double Number(const std::string& key, int64_t high, bool above = false) {
     // What is no number is in no range.
     const double value = Decimal(Scalar(key)).value_or(std::numeric_limits<double>::quiet_NaN());
-    if (!(value >= static_cast<double>(low) && value <= static_cast<double>(high)) ||
-        (above && value == static_cast<double>(low)))
+    if (!(value <= static_cast<double>(high)) || (above && value == 0))
       Fail(
           key,
-          above ? "must be a number above " + std::to_string(low) + " and at most " + std::to_string(high)
-                : "must be a number from " + std::to_string(low) + " to " + std::to_string(high));
+          above ? "must be a number above 0 and at most " + std::to_string(high)
+                : "must be a number from 0 to " + std::to_string(high));
     return value;
   }
   // A whole number from `low` to `high`.
@@ -100,10 +100,10 @@ class Block {
     return value;
   }
   // A number for each of the two readers.
-  SolverByReader ByReader(const std::string& key, int64_t low, int64_t high, bool above = false) {
+  SolverByReader ByReader(const std::string& key, int64_t high, bool above = false) {
     SolverByReader values;
-    values.pinned = Number(key + "." + kSolverPinnedReader, low, high, above);
-    values.stock = Number(key + "." + kSolverStockReader, low, high, above);
+    values.pinned = Number(key + "." + kSolverPinnedReader, high, above);
+    values.stock = Number(key + "." + kSolverStockReader, high, above);
     return values;
   }
   // A list of one or more names, each once. With `readers`, each is one of the two readers.
@@ -176,11 +176,11 @@ absl::StatusOr<SolverFrontSettings> ResolveSolverFrontSettings(const YAML::Node&
   SolverFrontSettings settings;
   settings.readers = block.Names("readers", true);
   settings.rules = block.Names("rules", false);
-  settings.min_confidence = block.ByReader("min_confidence", 0, 1);
-  settings.colour_ridge = block.Number("colour_ridge", 0, 1000, true);
+  settings.min_confidence = block.ByReader("min_confidence", 1);
+  settings.colour_ridge = block.Number("colour_ridge", 1000, true);
   settings.colour_min_labels = block.Whole("colour_min_labels", 1, 1000000);
-  settings.colour_temper = block.Number("colour_temper", 0, 1000);
-  settings.colour_look_cap = block.Number("colour_look_cap", 0, 1000);
+  settings.colour_temper = block.Number("colour_temper", 1000);
+  settings.colour_look_cap = block.Number("colour_look_cap", 1000);
   if (!block.status().ok())
     return block.status();
   return settings;
@@ -189,45 +189,45 @@ absl::StatusOr<SolverFrontSettings> ResolveSolverFrontSettings(const YAML::Node&
 absl::StatusOr<SolverPathsSettings> ResolveSolverPathsSettings(const YAML::Node& baseline) {
   Block block(baseline, "paths");
   SolverPathsSettings settings;
-  settings.iou_cut = block.Number("iou_cut", 0, 1, true);
-  settings.contact_merge_s = block.Number("contact_merge_s", 0, 3600);
-  settings.p_stay_into = block.Number("p_stay_into", 0, 1);
-  settings.p_stay_out = block.Number("p_stay_out", 0, 1);
-  settings.p_other = block.Number("p_other", 0, 1);
-  settings.park_window_s = block.Number("park_window_s", 0, 3600, true);
-  settings.park_range_bh = block.Number("park_range_bh", 0, 1000);
-  settings.park_play_share = block.Number("park_play_share", 0, 1);
-  settings.park_penalty = block.Number("park_penalty", 0, 1000);
-  settings.conf_hi = block.Number("conf_hi", 0, 1);
-  settings.w_segment_cap = block.Number("w_segment_cap", 0, 1000);
-  settings.conf_min_stock = block.Number("conf_min_stock", 0, 1);
-  settings.w2_stock_min = block.Number("w2_stock_min", 0, 1000);
-  settings.hit_rate = block.ByReader("hit_rate", 0, 1, true);
-  settings.invented_floor = block.Number("invented_floor", 0, 1, true);
-  settings.rate_prior_looks = block.Number("rate_prior_looks", 0, 1000000, true);
-  settings.w1_scale = block.Number("w1_scale", 0, 1000);
-  settings.w1_cap = block.Number("w1_cap", 0, 1000);
-  settings.w1_hi_bonus = block.Number("w1_hi_bonus", 0, 1000);
-  settings.sure_body = block.Number("sure_body", 0, 1);
-  settings.colour_segment_cap = block.Number("colour_segment_cap", 0, 1000);
-  settings.discover_confidence = block.Number("discover_confidence", 0, 1);
+  settings.iou_cut = block.Number("iou_cut", 1, true);
+  settings.contact_merge_s = block.Number("contact_merge_s", 3600);
+  settings.p_stay_into = block.Number("p_stay_into", 1);
+  settings.p_stay_out = block.Number("p_stay_out", 1);
+  settings.p_other = block.Number("p_other", 1);
+  settings.park_window_s = block.Number("park_window_s", 3600, true);
+  settings.park_range_bh = block.Number("park_range_bh", 1000);
+  settings.park_play_share = block.Number("park_play_share", 1);
+  settings.park_penalty = block.Number("park_penalty", 1000);
+  settings.conf_hi = block.Number("conf_hi", 1);
+  settings.w_segment_cap = block.Number("w_segment_cap", 1000);
+  settings.conf_min_stock = block.Number("conf_min_stock", 1);
+  settings.w2_stock_min = block.Number("w2_stock_min", 1000);
+  settings.hit_rate = block.ByReader("hit_rate", 1, true);
+  settings.invented_floor = block.Number("invented_floor", 1, true);
+  settings.rate_prior_looks = block.Number("rate_prior_looks", 1000000, true);
+  settings.w1_scale = block.Number("w1_scale", 1000);
+  settings.w1_cap = block.Number("w1_cap", 1000);
+  settings.w1_hi_bonus = block.Number("w1_hi_bonus", 1000);
+  settings.sure_body = block.Number("sure_body", 1);
+  settings.colour_segment_cap = block.Number("colour_segment_cap", 1000);
+  settings.discover_confidence = block.Number("discover_confidence", 1);
   settings.discover_min_looks = block.Whole("discover_min_looks", 0, 1000000);
   settings.discover_min_segments = block.Whole("discover_min_segments", 0, 1000000);
-  settings.discover_colour = block.Number("discover_colour", 0, 1000);
-  settings.discover_max_explained = block.Number("discover_max_explained", 0, 1);
-  settings.discover_digit_ratio = block.Number("discover_digit_ratio", 0, 1000);
-  settings.discover_other_team_share = block.Number("discover_other_team_share", 0, 1000);
+  settings.discover_colour = block.Number("discover_colour", 1000);
+  settings.discover_max_explained = block.Number("discover_max_explained", 1);
+  settings.discover_digit_ratio = block.Number("discover_digit_ratio", 1000);
+  settings.discover_other_team_share = block.Number("discover_other_team_share", 1000);
   settings.discover_rounds = block.Whole("discover_rounds", 0, 100);
-  settings.replace_max_stay_s = block.Number("replace_max_stay_s", 0, 86400);
-  settings.node_min = block.Number("node_min", 0, 1);
-  settings.same_stay_g50_s = block.Number("same_stay_g50_s", 0, 3600);
-  settings.same_stay_slope_s = block.Number("same_stay_slope_s", 0, 3600, true);
-  settings.bridge_min = block.Number("bridge_min", 0, 1);
-  settings.extend_min = block.Number("extend_min", 0, 1);
-  settings.snap_start_s = block.Number("snap_start_s", 0, 3600);
-  settings.exit_lag_s = block.Number("exit_lag_s", 0, 3600);
-  settings.exit_entry_after_s = block.Number("exit_entry_after_s", 0, 3600);
-  settings.min_shift_s = block.Number("min_shift_s", 0, 3600);
+  settings.replace_max_stay_s = block.Number("replace_max_stay_s", 86400);
+  settings.node_min = block.Number("node_min", 1);
+  settings.same_stay_g50_s = block.Number("same_stay_g50_s", 3600);
+  settings.same_stay_slope_s = block.Number("same_stay_slope_s", 3600, true);
+  settings.bridge_min = block.Number("bridge_min", 1);
+  settings.extend_min = block.Number("extend_min", 1);
+  settings.snap_start_s = block.Number("snap_start_s", 3600);
+  settings.exit_lag_s = block.Number("exit_lag_s", 3600);
+  settings.exit_entry_after_s = block.Number("exit_entry_after_s", 3600);
+  settings.min_shift_s = block.Number("min_shift_s", 3600);
   if (!block.status().ok())
     return block.status();
   return settings;
