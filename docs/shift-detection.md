@@ -4,11 +4,354 @@ Shift detection finds when each player is on the ice from a finished run's publi
 numbers out of the run's Program archive and turns them, with a roster, into shifts; `docs/shift-videos.md` is
 what is then cut from them.
 
-This page describes what exists. Today that is three parts of the detection that no command runs yet: the
-number reader, which looks at one picture of one player and says which number it sees; the evidence file, which
-is what a scan of a run will write and what the solver will read; and the play detector, which says when the
-puck was in play and where the periods are. The scan and the solver arrive after them and get their sections
-here.
+This page describes what exists. Today that is the scan, `hstream-shifts scan`, and the three parts it is made
+of: the number reader, which looks at one picture of one player and says which number it sees; the evidence
+file, which is what a scan of a run writes and what the solver will read; and the play detector, which says
+when the puck was in play and where the periods are. The solver, which makes shifts of the evidence and a
+roster, arrives after them and gets its section here.
+
+## The scan
+
+```
+hstream-shifts scan GAME [--run N | --database FILE --archive FILE [--pairing-asserted]]
+      [--allow-drawn-picture] [--restart] [--work-dir DIR] [--game-start TIME] [--game-id ID]
+```
+
+A scan is one pass over what a finished run published: its telemetry database and one Program archive of
+the same run. It looks at every key picture of the archive, reads the number on the tracked boxes that are
+worth a read, notes the colour of every sweater, finds the run's play and periods, and writes all of it into
+the run's evidence file, `GAME/_hockeymon/shifts/shifts[--label]-N.evidence`. It decides nothing about who
+was on the ice: that is the solver's, which reads the evidence and is not built yet.
+
+`src/libs/shifts/ShiftScan.*`, target `//src/libs/shifts:scan`, with a piece in a file of its own for each
+part: `ShiftRun.*` (the pass over the telemetry), `ShiftLooks.*` (where a box lies in the picture, how fast
+it moves), `ShiftColour.*` (the colour of a sweater), `ShiftGate.*` (which looks are read), `ShiftOverlays.*`
+and `ShiftLaunch.*` (what the run drew into its own picture), `ShiftScanSettings.*` (the baseline's values
+and the threads) and `ShiftWorkDirectory.*` (where the work is written). The command is
+`src/apps/hstream-shifts/Scan.cpp`. None of it uses Qt or a GPU.
+
+A scan needs a software decoder for the archive's codec, and the Jetson's libavcodec has hardware decoders
+alone. There `scan` ends with status 69 before its pass over the telemetry, and says that a scan reads
+published files and runs on a desktop that holds the game. `import`, `list` and `cut` work there.
+
+### Which files
+
+`GAME` is a game directory. The game's id is the directory's name, or what `--game-id` says.
+
+- Without an option the scan takes the game's only telemetry database of a completed run. A game with more
+  than one is refused with their numbers.
+- `--run N` takes the database of that number.
+- The archive is the run's by its name: the database's label and number and one of the kinds
+  `shifts.scan.routes` names (the 4K copy, then the master), the first of them that a scan takes. An archive
+  that is still being published is not looked at.
+- `--database FILE --archive FILE` names both. Where the two do not carry the same label and number, a
+  completed receipt of a managed run that names both shows that they are of one run, or `--pairing-asserted`
+  takes the person's word. The evidence states which it was (`archive.pairing`: `name`, `receipt`,
+  `asserted`). The archive has to be a Program archive: the stitched archive shows the whole canvas, which a
+  scan does not map.
+
+Whatever the name says, the pair is then held to its content, which can refute it and cannot prove it:
+another run of the same recording passes. The archive lacks at most the run's last eight pictures, and each
+picture that is looked at lies as long after the archive's first as its sample lies after the run's first, to
+a millisecond and a half. Picture `n` of the archive shows sample `n + 1` of the run.
+
+The run's **origin**, the game time of its first sample, comes from the first source that states it, as for
+`import`: the launch configuration the run archived, a receipt, an archive's sidecar. Where none does,
+`--game-start TIME` says it; no start is assumed.
+
+### What it takes of a run
+
+- **Instants.** Every key picture of the archive that lies at least `minimum_look_interval_ms` after the
+  last one taken. An NVIDIA run's archive has a key picture every half second and, every 256 frames, one
+  that comes 267 ms after the last, which gives 2.1 instants a second; an AMD run's has one a second.
+- **Looks.** A look is one tracked box at one instant: every box the telemetry has for the instant's sample,
+  in its order. The box stays in canvas pixels, as telemetry has it. The scan adds where it lies in the
+  picture: the box moved and scaled by the sample's Program camera, and where the Program picture is turned
+  (`edge_rotation_left` and `_right` of the sample), its centre turned as the picture is
+  (`recording/ProgramView.h`) with the box upright. From that come the box's height in picture pixels, the
+  share of it inside the picture, and whether the look lies in the picture, which it does where at least
+  half of its torso (15 to 85 % of the width, 15 to 50 % of the height) is inside.
+- **Velocity.** From the boxes the same tracker id has up to a quarter of a second before and after the
+  instant (15 samples at 59.94 frames a second), the earliest and the latest that are there: the centre's x
+  and the feet's y in canvas pixels a second, the time between the two boxes, and the speed in body heights
+  a second. An id with one box in that window has none.
+- **Colour.** 69 numbers of each look whose box has a part in the picture, from two regions of the box, the
+  chest (32 to 68 % of the width, 20 to 45 % of the height) and the upper body (10 to 90 %, 10 to 55 %): for
+  each the mean and the median of CIELAB L, the means of a, b, red, green and blue, the shares of black, grey
+  and white pixels and of coloured pixels in twelve bins of hue, dark and bright; and the share of the chest
+  inside the picture. A region with less than two columns or rows in the picture has no numbers.
+  `colour.columns` in the evidence names them.
+- **Reads.** For each look the gate keeps, the reader's answer in each band of `shifts.scan.bands`, the torso
+  and the narrower band: the number, its confidence and the two raw values. A read is stored whatever its
+  confidence; the solver has the floor.
+- **The ten-a-second tracks, the play and the periods.** The tracked boxes of the samples on the play
+  detector's grid, and what `PlayStretches` makes of them with the model `shifts.play.model` names.
+
+A sample without a Program camera or without a rotation row has no place in the picture: its instant is
+stored with its looks, no picture is decoded for it and nothing is read. The run's first samples are such;
+the evidence counts them (`instants.before_camera`) and those after the first camera row
+(`instants.skipped`), which a warning names.
+
+The looks, the velocities and the colours are computed as the scanner was that the detection was measured
+with, operation for operation: the same sums in the same order, single precision where it had single
+precision. The colour needs OpenCV's eight-bit conversions to CIELAB and to HSV, which are integer tables;
+`ShiftColour.cpp` has them, equal to OpenCV 4.14 on every one of the 16,777,216 colours, so the library
+links no OpenCV. The three libraries are compiled with `-ffp-contract=off`.
+
+### Which looks are read
+
+Reading is most of a scan's time, and most looks cannot be read: the player is far away, turned, covered or
+fast. The **gate** scores every look from ten numbers that the telemetry alone gives, before a picture is
+decoded: the logarithm of the box's height in the picture and its square, the speed and its square, the
+vertical speed and its part towards the camera, the speed across, how much of the box another box of the
+instant covers, the detection's score, and the share of the torso inside the picture. The score is a
+logistic model on those ten, standardised. The model is one file, `src/libs/shifts/models/gate-v1.json`,
+built into the library with a note of how it was fitted; `shifts.scan.gate.model` names it, and an id the
+build does not hold is refused.
+
+`shifts.scan.gate.share`, 0.5, is the share of a run's looks that is read: the best half by that score. A
+scan reads the telemetry before it reads a picture, so it has every look's score before the first read. The
+threshold is the score at that quantile of all the run's looks, taken as numpy's `quantile` takes it, between
+the two scores nearest the place; a look is read where its score is not below the threshold. Looks whose
+scores are equal at the threshold are all read, so a little more than the share can be. The evidence states
+the threshold and how many looks were read (`gate.threshold`, `looks.read`).
+
+A look the gate does not keep has no row in `reads`. That is how a look that was not read differs from one
+that was read and showed no number, which has its rows with an empty text.
+
+### Digits the run drew
+
+A Program picture holds things that are not players. The scan reads the launch configuration the run
+archived in its database for them (`ShiftLaunch.*`).
+
+- **Refused**: a launch that drew boxes on its players (`plot-player-tracking`), the play tracker's marks
+  (`plot-play-tracking`), an analytics layer whose feature ran (`player-analytics.draw-pose`, `draw-jerseys`,
+  `draw-actions`, `draw-teams`), or burnt a rink map in (`output.rink-map.enable`). Digits drawn there would
+  be read as sweater numbers. `--allow-drawn-picture` scans such a run on a person's word, and the evidence
+  says so (`allowed.drawn_picture`).
+- **Refused**: a run launched without the Program crop (`no-crop`). Its picture is the whole canvas.
+- **Marked**: a read whose band meets the brand mark's rectangle or the scoreboard's is stored with
+  `overlay = 1`. Each rectangle is an upper bound made from the launch: the brand mark at the lower right,
+  always; a real board at its projected size and scale; a generated scoreboard at the largest its zoom
+  rule allows for the team names; both side by side where the launch shows both. The evidence states each
+  rectangle as shares of the picture with the launch keys it was made from (`overlay.<name>`). A marked
+  read does not count in the summary a scan prints, and a solver is to leave it out.
+- A run that archived no launch says nothing of all this: the brand mark's place is marked and no other, and
+  a warning says that a scoreboard's digits would be read.
+
+### What it refuses, and what it warns of
+
+Refused by name, with status 65, before a picture is read:
+
+- a game without a telemetry database of a completed run, or with several and no `--run`;
+- a database that does not hold exactly one completed run, a run whose samples are not numbered from 1 or
+  whose times do not rise, a run that was sought or reset or changed its source or its canvas;
+- no archive of the run among the kinds of `shifts.scan.routes`; files named by hand that nothing shows to be
+  of one run;
+- an archive that cannot be the run's: too few or too many pictures, a picture whose time is not its
+  sample's;
+- an archive whose stream may show its pictures in another order than it stores them;
+- an archive that gives fewer looks a second than `refuse_below_looks_per_second`, 0.75;
+- a run with no origin and no `--game-start`;
+- a launch that drew into its picture, a launch without the Program crop, a launch configuration that
+  cannot be read;
+- a run none of whose instants has a Program camera and a rotation;
+- a run whose play cannot be estimated: no tracked box keeps its id for half a second, or nobody moves;
+- work of the same run that was begun under other conditions (below).
+
+With status 69: a build without a software decoder, a reader's model that cannot be had, a gate or play
+model the build does not hold, a named file that is not there. With status 78: a value of `shifts.scan` or
+`shifts.play` that is missing from the baseline or is none; the tool has no fallback for any of them.
+
+Warned of, on standard error, and scanned:
+
+- fewer looks a second than `warn_below_looks_per_second`, 1.9. An AMD run's archive, with a key picture a
+  second, is such;
+- a Program picture that is turned at instants of the run: the boxes are mapped for it, and no reader was
+  measured on a turned picture;
+- a detector that was a BF16 engine, whose boxes lie on a coarse lattice;
+- a frame rate the play model was not fitted on;
+- instants without a place in the picture after the run's first camera row;
+- a picture the run drew into, scanned on a person's word; a run that archived no launch.
+
+### Where the work is written
+
+A scan writes nothing into the game until it is through. Its work is one file on a local disk that stays:
+
+- `--work-dir DIR` is taken as given, with a warning where it lies on a network file system or in memory;
+- else the first that qualifies of `$HOME/.hstream` and `/var/tmp`: a directory that is there, on a local
+  disk (not NFS, SMB, FUSE, tmpfs or ramfs), with room for twice the evidence;
+- in it the per-user directory `hstream-shifts-<uid>-<host key>`, which has to be this user's alone;
+- where none qualifies the scan stops and asks for `--work-dir`.
+
+The work file is named for the run and for a hash of everything the scan is bound to: the run, the database
+and the archive by name and size, the reader's file by its SHA-256, the bands, the gate, the play model, the
+look interval, the scanner's version, what the launch drew. Work is committed every 512 instants.
+
+- **A stop** (Ctrl-C, SIGTERM, `q` under `--follow-stdin`) is asked for between two groups of bands, which
+  is within a second or two. The scan commits what it has and ends with status 130 and the work file's
+  place. Stopped during the pass over the telemetry it has written nothing.
+- **`scan` again**, with the same `--work-dir` where one was given, goes on after the last instant that was
+  kept, under the same binding. It reads the telemetry again and decodes no picture twice. Work is kept on
+  the host that made it: a scan begun on one host is not gone on with on another.
+- **Other conditions.** Work of the same run under another binding (another archive, other settings, another
+  reader) is not continued and not removed: the scan says where it is and which key differs. `--restart`
+  drops the run's work and scans anew.
+- **One scan of a run at a time** works in a work directory. A second ends with status 75; so does one with
+  `--restart`, which would take the first one's work away.
+- **A game that holds the scan's evidence already** is not scanned again: `scan` says so and ends with
+  status 0, before its pass over the telemetry. `--restart` scans anew; the evidence in the game stays as it
+  is until the new one is published.
+
+When the last instant is in, the scan publishes: it looks whether an operation owns the game, takes the
+shift lock, copies the work file into `_hockeymon/shifts/work/`, syncs it, renames it to its name and
+refreshes the game's inventory, where the evidence stands as saved state of the producer `shifts`. Then it
+removes the work. Where an operation owns the game, or another shift command holds the lock under
+`--no-wait`, the scan ends with status 75 and keeps its finished work; the next `scan` publishes it without
+reading a picture.
+
+### What a scan says
+
+On standard output, a line of progress at most once a second, for the pass over the telemetry and for the
+scan, each with a last line when it is through:
+
+```
+HSTREAM_SHIFTS stage=telemetry done=139023 total=219532
+HSTREAM_SHIFTS stage=scan done=3859 total=7718
+```
+
+and, when it has published, how many instants and looks it stored and how many the gate kept, the evidence
+file and its size, what this run of the command added and how long each stage took, the peak memory, and
+the numbers that were read most with the looks that read each: a look counts for the number its surer band
+read, where that read's confidence is at least `summary_confidence`, 0.65, and it is not marked. That list
+is what a roster is typed from. Warnings and refusals go to standard error.
+
+| Exit status | Meaning |
+| --- | --- |
+| 0 | the evidence is published; or the game holds this scan's evidence already |
+| 1 | it failed: a picture that does not decode, a file that cannot be read or written |
+| 64 | the command line is not one the tool takes |
+| 65 | refused by name (the list above) |
+| 69 | something is missing: a software decoder, the reader's model, a model the baseline names, a named file |
+| 75 | try again later: an operation owns the game, another shift command holds its lock under `--no-wait`, another scan of the run is at work |
+| 78 | a value of the baseline is missing or is none |
+| 130 | it was stopped |
+
+### Threads and memory
+
+A scan computes on `cpu_fraction`, half, of the CPUs the process may use, with at most `maximum_threads`,
+eight. Under a managed runtime (`HSTREAM_JOB_MANAGED_RUNTIME=1`) the CPUs it may use are its to use in full.
+Of that budget the reader gets all but one thread, and one or two threads decode ahead of it: two from a
+budget of three on. No thread is kept to particular CPUs.
+
+Measured on the game below, with the budget of eight on a desktop of 16 cores and 32 logical CPUs on
+which other work kept six to eleven CPUs busy: the reading thread, with its six helpers, was busy for 995 of
+the scan's 997 seconds, and the two decoding threads for 384 seconds together, a fifth of the time each. A
+scan waits for the reader. One decoding thread would have kept up at that rate; the second is there for a
+reader that is faster, on an idle host or on more threads, and costs nothing while it waits. The reader's own
+measurements, under "The number reader" below, say what more threads buy: little past eight.
+
+What a scan holds does not depend on how many pictures a game has: one picture a decoding thread, the bands
+of at most 40 instants, the recogniser, and the plan, which is every look and every ten-a-second track row
+of the run. The process that scanned that game held 859 MB at its peak, with 98,602 looks and 467,536 track
+rows in its plan; a game of an hour and a half has about 160,000 and 750,000.
+
+### What it costs
+
+One recorded game of an hour, scanned by the tool as it is built, on the desktop above, from a local disk,
+with the shipped settings. The run has 219,532 samples at 59.94 a second; its telemetry database is 1.8 GB
+and its 4K Program copy, HEVC, 13.5 GB with 7,718 key pictures.
+
+| | |
+| --- | --- |
+| instants, looks | 7,718 and 98,602 |
+| looks the gate kept, bands read | 49,301 and 98,602 |
+| the pass over the telemetry | 13 s, with the database in the host's memory |
+| the scan | 997 s: 99 bands a second; 7,717 pictures decoded in 384 s of the two decoding threads |
+| publishing | 0.1 s |
+| in all | 17 minutes of wall time, 7,321 s of CPU |
+| peak memory | 859 MB |
+| the evidence | 83 MB |
+
+Reading is the cost: ten milliseconds a band on those seven threads beside other work, where the reader
+alone on eight threads kept to one cache's cores reads a band in seven. Without the gate the same game has
+155,198 bands with a picture to read, so the gate saves a little more than a third of the reading. An
+archive with a key picture once a second, an AMD run's, has half the instants to read.
+
+A read that can be stopped half way costs more than it looks: the session's watcher sleeps in slices of ten
+milliseconds, and every run of the recogniser then waits for the slice to end. On the graph that stands in
+for the model in the tool's test, where the recogniser costs nothing, 5,812 bands took 6.0 to 7.3 s with the
+watcher and 0.5 s without; an earlier scan of the game above, with it, read its bands in 1,107 s instead of
+995, under a somewhat higher load. So the bands are read without it, and a stop is asked for between two
+groups of bands.
+
+### How it was held to the measurements
+
+The detection was measured with a scanner written in Python. The scan is a port of it, and a port can
+differ in a way no test of made-up data shows, so one recorded game of an hour was scanned by both and the
+two results compared table by table.
+
+- **Instants**: 7,718 in both, the same pictures and samples, the same times to the nanosecond, the same
+  camera for each, one of them without a camera in both.
+- **Looks**: 98,602 in both. Every box, score, height, share and velocity is the same number, 52 velocities
+  that have none included. Of the 6,803,538 colour numbers none differs.
+- **The gate**: the same 49,301 looks are read. The two thresholds differ in their seventeenth digit.
+- **Reads**: in each band the 49,301 strings are the same. The confidences differ by at most 0.000024 and
+  the raw values by at most 0.00015: the Python scanner ran the recogniser on a GPU, the scan runs it on the
+  CPU. At a confidence of 0.65 the torso band has 3,695 reads in both and the narrower band 4,863; at 0.8,
+  2,458 and 3,415.
+- **The ten-a-second tracks**: 467,536 rows, the same.
+- **Play and periods**: 50 stretches and three periods, the same as the Python detector's with the model
+  that is built in.
+
+Both evidences were then given to the solver the detection was measured with, unchanged, and scored by its
+harness against the game's hand-made shifts. With the same play stretches the two predictions are the same
+file, byte for byte: 0.809 for all skaters, 0.881 for those with two digits other than 10. With its own play
+stretches, those of the built-in model, the scan's evidence scores 0.807 and 0.879, and so does the Python
+scanner's evidence with those stretches. The first pair is what the detection's measurements state for this
+game: they took its stretches from a model fitted on two other games.
+
+**Reads the run drew over.** 27 of the 98,602 reads carry the overlay mark, on 15 looks: 23 under the
+scoreboard's rectangle and 4 under the brand mark's. Seven of them show a number, two at a confidence of
+0.65 or more, and none is a two-digit number other than 10 at 0.8. The solver's prediction is the same file
+with them and without them.
+
+**A scan that is stopped, and a scan made again.** A scan of that game begun anew with `--restart` was
+stopped by a signal when half of its instants were done, and kept 3,881 of the 7,718 in its work file. The
+next `scan` went on after instant 3,881, added the other 3,837 and published. Its evidence is the unbroken
+scan's in every row of every table; the two files are not the same bytes, because their instants were
+committed at other places. Two whole scans of the game gave the same file, byte for byte: they were made by
+two builds of the tool, hours apart, with work directories on two paths.
+
+### Tests
+
+Made-up data alone: no recording, no model's file.
+
+- `shift_looks_test`, `shift_colour_test`, `shift_gate_test`: the arithmetic, held to a table the measured
+  scanner's own functions made (`testdata/shift_scan_cases.inc`): boxes mapped, shares, velocities, numpy's
+  sums and quantiles, the gate's ten numbers and its score, the colour of pictures a formula makes, and a
+  hash of both colour conversions over every colour. `testdata/shift_scan_cases.py` writes the table; it
+  needs numpy 2 and OpenCV and is run by hand, as the play detector's tables are.
+- `shift_overlays_test`: the brand mark's rectangle holds everything the product's own drawing code emits
+  for it, and the scoreboard's bound everything the generated scoreboard emits, over sizes, scales, names
+  and positions; and what a launch configuration is read as.
+- `shift_scan_settings_test`, `shift_work_directory_test`: each key of the baseline, missing and wrong; the
+  thread budget; which directory qualifies, with made-up answers for what file system a directory is on.
+- `shift_run_test`: the pass over a telemetry database written from the recording library's own schema, and
+  each run it refuses.
+- `shift_scan_test`: the plan and the scan on a made-up run, with pictures drawn by formula and a reader of
+  the pattern: which picture shows which sample, where each box lies, also in a turned picture, which looks
+  the gate keeps by scores the test computes itself, what is bound and what is warned of; an unbroken scan
+  against one that was stopped and gone on with, and against one with another number of decoding threads; a
+  picture that fails; a look outside its picture and a band above its edge; a reader's answer that is no
+  number; the commit every 512 instants, seen by a second reader of the work file; the game's layout and the
+  publishing.
+- `shifts_tool_test`: the built tool on a made-up game. A telemetry database written from the schema, an
+  archive that the host's ffmpeg encodes from pictures the test draws, and a graph of three nodes that
+  stands in for the reader's model: one standing player's sweater shows three stripes that the graph reads
+  as 17. Each exit status, the evidence table by table, a scan stopped in its middle and gone on with, an
+  owner, another scan at work, a reader's model that cannot be had. On a host whose ffmpeg encodes no H.264
+  and on a build without a software decoder the scans that read pictures say SKIPPED.
 
 ## The number reader
 
@@ -229,9 +572,9 @@ The file is an SQLite database of a kind of its own:
 
 - its application id is 1213416790 (the letters `HSEV`) where a telemetry database has 1213027156, and its
   `user_version` is 1;
-- its name will end in `.evidence`, which is none of the suffixes a recording is found by (`.db`, `.sqlite`,
+- its name ends in `.evidence`, which is none of the suffixes a recording is found by (`.db`, `.sqlite`,
   `.sqlite3`);
-- a scan will put it at `<game>/_hockeymon/shifts/shifts[--label]-N.evidence`, named for the run's database,
+- a scan puts it at `<game>/_hockeymon/shifts/shifts[--label]-N.evidence`, named for the run's database,
   and not in the game's root, where recordings are looked for;
 - nothing publishes it as a run's output, and `recording::Database::Validate` refuses it.
 
@@ -275,14 +618,19 @@ file whose scan finished).
 
 The rest are named in `ShiftEvidence.h` (`evidence_key`), in two groups. **What a scan is bound to**: the
 run (`run.id`, `game.id`, `database.name`, `database.size`, `run.samples`, `run.frame_period_ns`), the canvas,
-the class names (`class.<id>`), the archive (`archive.name`, `.size`, `.frames`, `.route`, `.width`, `.height`,
+the detector's label file and its count of classes as the run's launch states them (`detector.labels`,
+`detector.classes`), the archive (`archive.name`, `.size`, `.frames`, `.route`, `.width`, `.height`,
 `.pairing`), the run's origin and its source, the stitcher's two offsets, the cameras' starts and first
-chapters, each reader's file by its SHA-256 (`reader.<id>`), the bands (`band.<name>`), the settings' hash,
-the scanner's version, the rectangles the run drew into (`overlay.<name>`) and the play model's id. **What a
-scan found and what a person allowed**: instants before the first camera row and instants skipped after it,
-the largest rotation, the looks a second the archive gave, a BF16 detector, a frame rate the play model was
-not fitted on, a picture scanned on a person's word. The keys exist so that the scan and the solver name the
-same rows; the scan, when it arrives, fixes each value's text.
+chapters, each reader's file by its SHA-256 (`reader.<id>`), the bands (`band.<name>`), the gate's model and
+share (`gate.model`, `gate.share`), the settings' hash, the scanner's version, the rectangles the run drew
+into (`overlay.<name>`), the play model's id and the names of a look's colour numbers (`colour.columns`).
+**What a scan found and what a person allowed**: instants before the first camera row and instants skipped
+after it, the largest rotation, the looks a second the archive gave, the gate's threshold and how many looks
+it kept (`gate.threshold`, `looks.read`), a BF16 detector, a frame rate the play model was not fitted on, a
+picture scanned on a person's word. The keys exist so that the scan and the solver name the same rows. A
+launch archives the label file's path and not its lines, so no row names a class; `class.<id>` stays
+declared for a scan that can. An evidence file holds no time of day, no host and no path: the same run,
+archive, reader and settings give the same rows.
 
 ### How it is written
 
@@ -366,8 +714,9 @@ every 512 instants and read back whole, on a local disk with the files in memory
 | read | 0.4 s | 0.7 s |
 
 With one reader, and a row only where a band had an input, the first game's file is 86 MB: the looks, with
-276 bytes of colour each, and the track rows are most of it. The file is one entry under `_hockeymon`,
-whatever its size.
+276 bytes of colour each, and the track rows are most of it. What a scan writes for that game, one reader's
+rows for the half of the looks the gate keeps, is 83 MB. The file is one entry under `_hockeymon`, whatever
+its size.
 
 ### Tests
 
@@ -464,8 +813,8 @@ Every number above except the inputs' own windows is the model's: `src/libs/shif
 holds the grid's period, the 48 input names, the fit (48 means, 48 scales, 48 coefficients, an intercept),
 the decoding numbers, the set-up's three thresholds, the period picker's numbers, and a note of how it was
 fitted. The file is embedded when the library is built; nothing is read from disk when it runs.
-`LoadPlayModel("play-v1")` answers it, and an id the build does not hold is refused by name. No setting names
-the model yet: `shifts.play.model` arrives in the baseline with the scan, which is its reader.
+`LoadPlayModel("play-v1")` answers it, and an id the build does not hold is refused by name.
+`shifts.play.model` of the baseline names the model, and the scan is its reader.
 
 The inputs are code, not model: a model whose 48 names are not the library's, in the library's order, is
 refused when it is read.

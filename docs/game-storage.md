@@ -386,6 +386,7 @@ _hockeymon/shifts/
   shifts-3.json             the list detected in the run of <game-id>_telemetry-3.db
   shifts--<label>-3.json    the same for a run with a label
   imported-<name>.json      a list somebody imported under that name
+  shifts-3.evidence         what a scan of that run read (`docs/shift-detection.md`)
   .lock                     the one lock of the directory
   work/                     where a document is written before it gets its name
 ```

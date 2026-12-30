@@ -1555,7 +1555,8 @@ shifts:
     routes: [program_4k, program]
     # A key picture is looked at where it lies at least this long after the
     # last one that was. An NVIDIA run's archive has a key picture every half
-    # second and one more 267 ms after every eighth: all of them are taken.
+    # second and, every 256 frames, one that comes 267 ms after the last: all
+    # of them are taken.
     minimum_look_interval_ms: 250
     # An archive that gives fewer looks a second than this is scanned with a
     # warning. With every second key picture of an NVIDIA run's archive, 1.05

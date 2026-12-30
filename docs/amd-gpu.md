@@ -4203,8 +4203,15 @@ an AMD run's archive counts from the run's first pair and not from the start
 that was asked for. An NVIDIA run records the start that was asked for alone.
 See `docs/shift-videos.md`.
 
-The number reader of shift detection (`shifts/NumberReader.*`), which no
-command runs yet, has no GPU in it either. A ROCm build compiles the same
+The scan of shift detection (`hstream-shifts scan`, `docs/shift-detection.md`)
+reads published files on the CPU and is the same program in a ROCm build. An
+AMD run's archive has a key picture once a second, where an NVIDIA run's has
+2.1: a scan of it has half the instants and says so in a warning, and what
+that costs a solver was measured on NVIDIA archives taken at every second key
+picture, not on an AMD run's.
+
+Its number reader (`shifts/NumberReader.*`) has no GPU in it either. A ROCm
+build compiles the same
 sources and runs the recogniser on ONNX Runtime's CPU provider, as an NVIDIA
 build does. On the Radeon 780M host its tests pass with the released model,
 and the first 4,096 stored bands of the reader's comparison came out as on

@@ -1,16 +1,20 @@
 # Shift videos
 
 A shift video shows one player's shifts of a game, one after the other. This
-document describes what exists of that so far, as three commands of one tool:
+document describes what exists of that so far, as four commands of one tool:
 
 - `hstream-shifts cut` copies time ranges out of a published archive into one
   new MP4.
 - `hstream-shifts import` makes a game's shift list from a table of shifts,
   from one player's list of times or from the document a detector writes.
 - `hstream-shifts list` prints what one of a game's lists holds.
+- `hstream-shifts scan` reads the sweater numbers of a finished run into the
+  run's evidence file, which is what shifts will be found from.
+  `docs/shift-detection.md` describes it.
 
-Finding the shifts in a run, correcting them and cutting a video for each
-player from a list are later commands of the same tool and are not built yet.
+Making shifts of a run's evidence, correcting them and cutting a video for
+each player from a list are later commands of the same tool and are not built
+yet.
 
 ## Cut ranges out of a video
 
@@ -294,10 +298,12 @@ GAME/_hockeymon/shifts/
   imported-scoresheet.json     a list somebody imported under the name "scoresheet"
   shifts-3.json                the list detected in the run of GAME_telemetry-3.db
   shifts--frame135-8.json      the same for a run with a label, GAME_telemetry--frame135-8.db
+  shifts-3.evidence            what a scan of that run read: no list, and no JSON
   .lock, work/                 the commands' own
 ```
 
-Detection is not built yet, so the lists a game has today are imports. `list`
+A scan writes a run's evidence; the command that makes a list of it is not
+built yet, so the lists a game has today are imports. `list`
 already reads a detected list, and the names are fixed: a detection's list is
 `shifts` and then what its run's database has between `_telemetry` and its
 extension, which is also what an older `hstream_telemetry-3.db` gives. An
@@ -568,6 +574,12 @@ root gains no file. A game that had no private state gets its `_hockeymon`
 with the first list, and the desktop shows such a game as it shows a game
 without settings.
 
+`scan` leaves the same and one file more, the run's evidence, published the
+same way and under the same look and lock. While it scans it writes nothing
+into the game: its work is a file on a local disk of the host, which it
+removes when the evidence is published (`docs/shift-detection.md`, "Where the
+work is written").
+
 Before it writes, `import` looks whether an operation owns the game: a Play, a
 calibration, an export. If one does, nothing is written and the import ends
 with status 75 and the owner's record. An owner's record outlives a run that
@@ -613,7 +625,8 @@ A stopped import has written no list.
 | 78 | the baseline's `workflow.poll_interval_ms` is missing or is not a whole number of milliseconds from 1 to 60000 |
 | 130 | it was stopped |
 
-`cut` returns neither 75 nor 78: it writes into no game.
+`cut` returns neither 75 nor 78: it writes into no game. `scan` returns each
+of the eight; `docs/shift-detection.md` says what each means for a scan.
 
 ### What was measured
 
@@ -633,8 +646,9 @@ launch's arguments.
 
 ### What they cannot do
 
-- Find shifts. A list comes from a table, from a player's times or from a
-  detector's document that something else made.
+- Find shifts. `scan` reads the numbers and stops there; a list comes from a
+  table, from a player's times or from a detector's document that something
+  else made.
 - Change a list. A correction is a later command; until then a list is
   changed by importing it again.
 - Make a video. `cut` takes a list of ranges as positions in a video, and a
@@ -646,7 +660,8 @@ launch's arguments.
 ## Building it
 
 The tool needs neither a GPU nor Qt. It builds for both GPU backends and on
-the Jetson:
+the Jetson, where `scan` alone does not run: it needs a software decoder,
+which the Jetson's libavcodec lacks, and says so.
 
 ```
 make hstream-shifts
@@ -654,8 +669,11 @@ bazel-bin/src/apps/hstream-shifts/hstream-shifts cut SOURCE.mp4 OUT.mp4 RANGES.t
 ```
 
 It is not in the packages yet. On an AMD host, for which no package is made,
-`make perf-rocm` builds it with the rest. `import` reads the bundled
-`configs/baseline.yaml`, which a build in a checkout finds by itself.
+`make perf-rocm` builds it with the rest. `import` and `scan` read the bundled
+`configs/baseline.yaml`, which a build in a checkout finds by itself. `scan`
+also needs the number reader's model, a file of 96 MB that the first scan
+fetches into `~/.hstream/models` (`docs/shift-detection.md`, "How the model
+arrives").
 
 ## For developers
 
