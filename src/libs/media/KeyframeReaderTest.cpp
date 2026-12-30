@@ -731,8 +731,8 @@ void Refusals(const fs::path& directory, const fs::path& source, const std::stri
 
 // Samples that bring parameter sets of their own. A decoder keeps the sets a sample brought, under their
 // ids, past a flush, and the next sample that relies on its track's configuration record is decoded with
-// them. A file joined of two encodes is such a file: the first's sets are in the record, the second's in
-// the second's key samples, under the ids the first's have. The source here is one made by hand, because
+// them. A file joined of two encodes can be such a file: the first's sets are in the record, the second's
+// in the second's key samples, under the ids the first's have. The source here is one made by hand, because
 // what a muxer leaves in a sample differs between versions of ffmpeg: the first file whole, and after it
 // each key sample of the second file behind the second file's parameter sets as units of that sample; its
 // index is the first file's with those samples added. One reader reads samples of both kinds back and

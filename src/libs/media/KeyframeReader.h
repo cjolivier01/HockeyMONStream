@@ -35,7 +35,7 @@ class KeyframeReader {
   // and the reader takes none of those. A configuration record the decoder refuses, and pictures
   // larger than the largest that a level of either codec states (35,651,584 pixels), are
   // FailedPrecondition. A source that is not there is NotFound, and one whose size is not the size
-  // its index recorded is Aborted; nothing else of a change to the source is looked for.
+  // its index recorded is Aborted; nothing else of a change to the source is looked for here.
   static absl::StatusOr<std::unique_ptr<KeyframeReader>> Open(
       const std::filesystem::path& source,
       const Mp4Index& index);
@@ -49,7 +49,7 @@ class KeyframeReader {
   // Before every sample the decoder is flushed, which drops its pictures, and with the sample it is
   // given the track's configuration record again, which puts the record's parameter sets back under
   // their ids. A flush alone keeps the sets an earlier sample brought of its own, as the key samples
-  // of the second half of a file joined of two encodes do. Two things of an earlier call are known
+  // of the second half of a file joined of two encodes can. Two things of an earlier call are known
   // to show all the same, each only in a file that is at fault. A parameter set that an earlier
   // sample brought under an id the record does not name stays: a later sample that names that id
   // and does not bring the set is decoded with it, where a reader that has not read the earlier
