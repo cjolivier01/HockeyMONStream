@@ -341,6 +341,137 @@ void Json(const fs::path& root) {
     absl::Status whole;
     Fields top(numbers->Member("five"), "", &whole);
     expect(whole.message() == "the document must be an object", "A number is no document: " + Said(whole));
+    // The read that finds a fault answers as every read after it: a zero, no text, a false, a list and an
+    // object that hold nothing.
+    const auto failing = [&](const std::function<bool(Fields&)>& answers_nothing, const char* what) {
+      absl::Status status;
+      Fields wrong(*numbers, "", &status);
+      expect(answers_nothing(wrong) && !status.ok(), std::string("A read that fails answers nothing: ") + what);
+    };
+    failing([](Fields& f) { return f.Whole("half", 0, 9) == 0; }, "a whole number");
+    failing([](Fields& f) { return f.Whole("absent", 0, 9) == 0; }, "a whole number that is missing");
+    failing([](Fields& f) { return f.WholeIf("half", 0, 9) == 0; }, "a whole number that may be left out");
+    failing([](Fields& f) { return f.Real("text", 0, 1) == 0.0; }, "a real");
+    failing([](Fields& f) { return f.RealIf("half", 0, 5) == 0.0; }, "a real out of its range");
+    failing([](Fields& f) { return f.Text("five", 8).empty(); }, "a text");
+    failing([](Fields& f) { return f.TextIf("text", 0) == std::string(); }, "a text that is too long");
+    failing([](Fields& f) { return !f.Truth("five"); }, "a truth");
+    failing([](Fields& f) { return f.TruthIf("text") == false; }, "a truth that may be left out");
+    failing(
+        [](Fields& f) {
+          const Node list = f.Array("object", 8);
+          return list.IsArray() && list.Size() == 0;
+        },
+        "a list");
+    failing(
+        [](Fields& f) {
+          const Node list = f.ArrayIf("list", 1);
+          return list.IsArray() && list.Size() == 0;
+        },
+        "a list that is too long");
+    failing(
+        [](Fields& f) {
+          const Node object = f.Object("list");
+          return object.IsObject() && object.Names().empty();
+        },
+        "an object");
+    failing(
+        [](Fields& f) {
+          const Node object = f.ObjectIf("five");
+          return object.IsObject() && object.Names().empty();
+        },
+        "an object that may be left out");
+    failing([](Fields& f) { return f.Real("absent", 0, 1) == 0.0; }, "a real that is missing");
+    failing([](Fields& f) { return f.Text("absent", 8).empty(); }, "a text that is missing");
+    failing([](Fields& f) { return !f.Truth("absent"); }, "a truth that is missing");
+    failing(
+        [](Fields& f) {
+          const Node list = f.Array("absent", 1);
+          return list.IsArray() && list.Size() == 0;
+        },
+        "a list that is missing");
+    failing(
+        [](Fields& f) {
+          const Node object = f.Object("absent");
+          return object.IsObject() && object.Names().empty();
+        },
+        "an object that is missing");
+    // After a fault no member is read, whatever it is and however it is asked for.
+    const auto full = json::Parse(
+        "{\"count\": 5, \"ratio\": 0.5, \"word\": \"x\", \"flag\": true, \"list\": [1], \"inner\": {\"a\": 1}}");
+    expect(full.ok(), "A document of every kind of member must be read");
+    if (full.ok()) {
+      absl::Status broken;
+      Fields rest(*full, "", &broken);
+      rest.Whole("word", 0, 9);
+      expect(
+          rest.Whole("count", 0, 9) == 0 && rest.Real("ratio", 0, 1) == 0 && rest.Text("word", 8).empty() &&
+              !rest.Truth("flag") && rest.Array("list", 9).Size() == 0 && rest.Object("inner").Names().empty() &&
+              !rest.WholeIf("count", 0, 9) && !rest.RealIf("ratio", 0, 1) && !rest.TextIf("word", 8) &&
+              !rest.TruthIf("flag") && !rest.ArrayIf("list", 9) && !rest.ObjectIf("inner") && rest.Has("count") &&
+              !rest.ok() && broken.message() == "word must be a whole number from 0 to 9",
+          "After a fault no member is read, and the fault stands: " + Said(broken));
+      // Before one, each is read as what it is.
+      absl::Status sound;
+      Fields every(*full, "", &sound);
+      expect(
+          every.Whole("count", 0, 9) == 5 && every.Real("ratio", 0, 1) == 0.5 && every.Text("word", 8) == "x" &&
+              every.Truth("flag") && every.Array("list", 9).Size() == 1 &&
+              every.Object("inner").Names() == std::vector<std::string>{"a"} && every.RealIf("count", 0, 9) == 5.0 &&
+              every.TruthIf("flag") == true && every.ObjectIf("inner").Member("a").whole() == 1 && sound.ok(),
+          "Every kind of member is read: " + Said(sound));
+    }
+    const auto mixed = json::Parse("[\"x\", 5]");
+    absl::Status fine, after;
+    expect(
+        mixed.ok() && json::TextElement(*mixed, 0, "mixed[0]", 1, &fine) == "x" &&
+            json::WholeElement(*mixed, 1, "mixed[1]", 5, 5, &fine) == 5 && fine.ok(),
+        "The elements of a list are read at the edges of what they may be: " + Said(fine));
+    if (mixed.ok()) {
+      json::WholeElement(*mixed, 9, "mixed[9]", 0, 9, &after);
+      expect(
+          json::WholeElement(*mixed, 1, "mixed[1]", 0, 9, &after) == 0 &&
+              json::TextElement(*mixed, 0, "mixed[0]", 8, &after).empty() &&
+              after.message() == "mixed[9] must be a whole number from 0 to 9",
+          "After a fault no element is read either: " + Said(after));
+    }
+    // The edges of a range are in it, and a text of the largest size is taken.
+    absl::Status edges;
+    Fields edge(*numbers, "", &edges);
+    expect(
+        edge.Whole("five", 5, 9) == 5 && edge.Whole("five", 0, 5) == 5 && edge.Real("half", 5.5, 6) == 5.5 &&
+            edge.Real("half", 5, 5.5) == 5.5 && edge.Real("one", 1, 1) == 1.0 && edge.Text("text", 1) == "5" &&
+            edge.Array("list", 2).Size() == 2 && edges.ok(),
+        "The edges of a range are in it: " + Said(edges));
+  }
+
+  // A whole number written as one is read as it stands, also where no double holds it. One written as a real
+  // is read up to the largest whole number a double holds without a gap, below zero as above it.
+  const auto wide = json::Parse(
+      "{\"above\": 9007199254740993, \"most\": 9223372036854775807, \"least\": -9223372036854775808, "
+      "\"real_edge\": -9007199254740992.0, \"real_above\": -9007199254740994.0, \"small\": -3}");
+  expect(wide.ok(), "A document of wide numbers must be read");
+  if (wide.ok()) {
+    absl::Status status;
+    Fields fields(*wide, "", &status);
+    expect(
+        fields.Whole("above", INT64_MIN, INT64_MAX) == 9007199254740993 &&
+            fields.Whole("most", 0, INT64_MAX) == INT64_MAX && fields.Whole("least", INT64_MIN, 0) == INT64_MIN &&
+            fields.Whole("real_edge", INT64_MIN, 0) == -9007199254740992 && fields.Whole("small", -3, -3) == -3 &&
+            wide->Member("most").whole() == INT64_MAX && wide->Member("least").real() == -9223372036854775808.0 &&
+            status.ok(),
+        "A whole number is read as it stands: " + Said(status));
+    // A range with one end left open is said with both of its ends.
+    fields.Whole("real_above", INT64_MIN, 0);
+    expect(
+        status.message() == "real_above must be a whole number from -9223372036854775808 to 0",
+        "A real past the largest whole double is no whole number: " + Said(status));
+    absl::Status open;
+    Fields other(*wide, "", &open);
+    other.Whole("small", 0, INT64_MAX);
+    expect(
+        open.message() == "small must be a whole number from 0 to 9223372036854775807",
+        "A range that is open above is said with both ends: " + Said(open));
   }
 
   // The tree of a document that is edited keeps what the edit does not touch, where it stood: members a
@@ -382,6 +513,32 @@ void Json(const fs::path& root) {
   Node object = Node::Object();
   object.Set("a", Node());
   expect(object.Names().empty(), "No node is put nowhere");
+  // A handle without a node answers for nothing, is copied as one, and is put into no list; a node is null
+  // only where the document says null.
+  const Node none;
+  const Node copied = none;
+  Node holder = Node::Array();
+  holder.Add(none);
+  holder.Add(Node::Whole(1));
+  Node other = Node::Object();
+  other.Set("a", Node::Whole(1));
+  other.Set("b", Node::Truth(false));
+  other.Remove("absent");
+  expect(
+      !copied && !copied.IsText() && !copied.IsNumber() && !copied.IsWhole() && !copied.IsTruth() &&
+          !copied.IsArray() && copied.Names().empty() && copied.Size() == 0 && !copied.Member("a") &&
+          !copied.Element(0) && copied.text().empty() && copied.whole() == 0 && copied.real() == 0 && !copied.truth() &&
+          holder.Size() == 1 && holder.Element(0).whole() == 1 && !holder.Element(1) && !Node::Whole(7).IsNull() &&
+          !Node::Object().IsNull() && !Node::Array().IsNull() && !Node::Text("null").IsNull() &&
+          !Node::Truth(false).IsNull() && !holder.Member("a") && holder.Names().empty() && other.Size() == 0 &&
+          !other.Element(0) && !other.IsArray() && !holder.IsObject() && !other.Member("b").truth() &&
+          other.Member("b").IsTruth() && !other.Member("a").IsTruth() && other.Member("a").real() == 1.0 &&
+          Node::Real(2.5).real() == 2.5 && !Node::Real(2.5).IsWhole() && Node::Real(2.5).IsNumber() &&
+          !Node::Truth(true).IsNumber() && Node::Truth(true).text().empty() && Node::Text("x").whole() == 0 &&
+          Node::Truth(true).real() == 0 && Node::Truth(true).whole() == 0 && !Node::Whole(7).truth() &&
+          !Node::Real(0.5).truth() && !Node::Text("true").truth() && Node::Text("7").real() == 0 &&
+          other.Names() == std::vector<std::string>{"a", "b"},
+      "A handle without a node answers for nothing");
 
   // What is not JSON is refused with the byte it stops at, and nothing of the text.
   for (const auto& [bad, said] : std::vector<std::pair<std::string, std::string>>{
@@ -420,6 +577,30 @@ void Json(const fs::path& root) {
   std::ofstream(root / "empty.json");
   const auto empty = json::ReadFile(root / "empty.json", 8, "a made-up file");
   expect(empty.ok() && empty->empty(), "An empty file is read as nothing");
+  // A file that may not be opened, and one whose bytes cannot be read, are said with the system's word. A
+  // process's own memory file is a regular file that cannot be read from its beginning.
+  if (::geteuid() != 0) {
+    std::ofstream(root / "closed.json") << "{}";
+    fs::permissions(root / "closed.json", fs::perms::none);
+    expect(
+        Said(json::ReadFile(root / "closed.json", 8, "a made-up file").status()) ==
+            "UNKNOWN: cannot open " + (root / "closed.json").string() + ": Permission denied",
+        "A file that may not be opened: " + Said(json::ReadFile(root / "closed.json", 8, "a made-up file").status()));
+  }
+  expect(
+      Said(json::ReadFile("/proc/self/mem", 8, "a made-up file").status()) ==
+          "UNKNOWN: cannot read /proc/self/mem: Input/output error",
+      "A file that cannot be read: " + Said(json::ReadFile("/proc/self/mem", 8, "a made-up file").status()));
+  // A file of more than one read's bytes is read whole, and one byte more than the largest size is too many.
+  const std::string long_text(200000, 'x');
+  std::ofstream(root / "long.json") << long_text;
+  const auto long_file = json::ReadFile(root / "long.json", long_text.size(), "a made-up file");
+  expect(long_file.ok() && *long_file == long_text, "A file of several reads is read whole");
+  expect(
+      Said(json::ReadFile(root / "long.json", long_text.size() - 1, "a made-up file").status()) ==
+          "INVALID_ARGUMENT: " + (root / "long.json").string() +
+              " is larger than a made-up file (199999 bytes at most)",
+      "A file one byte above the largest size is refused");
 
   expect(
       json::Sha256Hex("abc") == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" &&
