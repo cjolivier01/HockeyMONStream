@@ -2228,6 +2228,11 @@ def videos(games, maker):
     assert result.stdout.count(": current: ") == 2 and " with nothing to cut\n" not in result.stdout, result.stdout
     assert result.stdout.endswith("home:22 has no shift to cut: of 1 shift, 1 left out as uncertain, which "
                                   "--include-uncertain takes\n"), result.stdout
+    # Two players who both have their video: the line that sums up counts what it has none of in the plural.
+    result = games.run("video", game, "--player", "home:4", "--player", "home:17")
+    assert result.returncode == DONE and result.stderr == "", result
+    assert result.stdout.endswith(f"home:17: current: {first}\n"
+                                  "0 videos written, 2 current, 0 players with nothing to cut\n"), result.stdout
     # The other side is another team.
     nine = shifts / "game-a-shifts-away-9-program_4k-3-v1.mp4"
     result = games.run("video", game, "--team", "away")

@@ -3,11 +3,13 @@
 // (SyntheticMp4.h), so nothing here needs an encoder. Every game, player and number is made up.
 #include <fcntl.h>
 #include <sys/file.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
 #include <atomic>
 #include <chrono>
+#include <csignal>
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
@@ -82,6 +84,16 @@ std::string Tree(const fs::path& directory) {
   for (const std::string& path : paths)
     text += path + "\n";
   return text;
+}
+
+// How many descriptors this process has open, the one that counts them included.
+size_t OpenDescriptors() {
+  size_t count = 0;
+  for (const auto& entry : fs::directory_iterator("/proc/self/fd")) {
+    static_cast<void>(entry);
+    ++count;
+  }
+  return count;
 }
 
 constexpr char kArchive[] = "game-a-program_4k_output-with-audio-3.mp4";
@@ -1287,6 +1299,19 @@ void Fitted() {
     plan = PlanOf(game, bare);
     expect(plan.ok() && Ranges(plan->sidecar) == "12000-20000@0", "Off-time before the IDR picture a range begins on");
   }
+  // A range that is moved past the off-time begins after the range before it, though the picture its cut
+  // would have begun on lies in that range: the two stay two, with the off-time between them.
+  {
+    const fs::path game = NewGame(Sparse());
+    SaveList(game, Imported({{4000, 7000}, {8000, 20000}}));
+    WriteCorrections(game, {{"span", 7000, 8000}});
+    const auto plan = PlanOf(game, bare);
+    expect(plan.ok(), "Off-time between two ranges that share an IDR picture: " + Said(plan.status()));
+    if (plan.ok()) {
+      same(Ranges(plan->sidecar), "3000-7000@0 9000-20000@4000", "the second range is its own, moved");
+      same(Clips(plan->sidecar), "1@1000/0 2@4001/1", "its clip begins with it");
+    }
+  }
   // A range that holds no IDR picture after the off-time cannot be cut, and is left out.
   {
     const fs::path game = NewGame(Sparse());
@@ -1538,10 +1563,12 @@ void Exports() {
     if (staged.empty())
       staged = Tree(game / "_hockeymon" / "shifts" / "work") + "|" + Tree(videos);
   };
+  const size_t open_before = OpenDescriptors();
   auto exported = ExportPlayerVideo(*source, *plan, how);
   expect(exported.ok(), "A video is exported: " + Said(exported.status()));
   if (!exported.ok())
     return;
+  expect(OpenDescriptors() == open_before, "An export leaves no descriptor of its own open");
   expect(
       staged.size() == 39 && staged.substr(0, 7) == "export-" && staged.substr(13, 8) == "\nexport-" &&
           staged.substr(27) == "/video.mp4\n|" && staged.substr(7, 6) == staged.substr(21, 6),
@@ -1697,6 +1724,59 @@ void Exports() {
   expect(absl::IsUnknown(ExportPlayerVideo(*source, *last, how).status()), "A filesystem that does not say");
   expect(FreeBytes(game).ok() && *FreeBytes(game) > 0, "The game's filesystem says how much is free");
   expect(!FreeBytes(game / "no-such-directory").ok(), "A directory that is not there has no free space to say");
+
+  // A sidecar whose video is gone names no current video, in a directory that holds no video at all too: the
+  // plan is cut again, under the version after the one the sidecar's name takes.
+  {
+    const fs::path lone = NewGame();
+    SaveList(lone, Imported({{10000, 25000}}));
+    const auto from = OpenVideoSource(Request(lone));
+    auto only = PlanPlayerVideo(*from, kPlayer, Video(), Inclusion::kCertain);
+    const auto written = ExportPlayerVideo(*from, *only, How());
+    expect(written.ok() && written->file == lone / "shifts" / (name + "-v1.mp4"), "A first video of a new game");
+    fs::remove(lone / "shifts" / (name + "-v1.mp4"));
+    only = PlanPlayerVideo(*from, kPlayer, Video(), Inclusion::kCertain);
+    expect(
+        only->current.empty() && only->next_name == name + "-v2.mp4",
+        "A sidecar alone in the directory: " + only->current + ", " + only->next_name);
+  }
+
+  // The sidecar cannot be written once the video is published (here the process may write no file any more
+  // from that moment): the video stays and is said to be there without its sidecar, and the staging is gone.
+  {
+    const fs::path full = NewGame();
+    SaveList(full, Imported({{10000, 25000}}));
+    const auto from = OpenVideoSource(Request(full));
+    const auto only = PlanPlayerVideo(*from, kPlayer, Video(), Inclusion::kCertain);
+    struct rlimit limit {};
+    ::getrlimit(RLIMIT_FSIZE, &limit);
+    const rlim_t allowed = limit.rlim_cur;
+    ::signal(SIGXFSZ, SIG_IGN);
+    how = How();
+    how.before_publish = [&](const std::string&) {
+      limit.rlim_cur = 0;
+      ::setrlimit(RLIMIT_FSIZE, &limit);
+    };
+    const size_t open = OpenDescriptors();
+    const auto half = ExportPlayerVideo(*from, *only, how);
+    limit.rlim_cur = allowed;
+    ::setrlimit(RLIMIT_FSIZE, &limit);
+    ::signal(SIGXFSZ, SIG_DFL);
+    const fs::path published = full / "shifts" / (name + "-v1.mp4");
+    expect(
+        Holds(
+            half.status(),
+            absl::StatusCode::kUnknown,
+            "the video is published as " + published.string() +
+                ", but its sidecar is not: cannot write the staged sidecar: File too large"),
+        "A sidecar that cannot be written: " + Said(half.status()));
+    same(Tree(full / "shifts"), name + "-v1.mp4\n", "what the game's videos hold then");
+    expect(fs::is_empty(full / "_hockeymon" / "shifts" / "work"), "The staging is gone");
+    expect(OpenDescriptors() == open, "And no descriptor stays open");
+    // Such a video is nobody's plan: the next export cuts it again as the next version.
+    const auto again = PlanPlayerVideo(*from, kPlayer, Video(), Inclusion::kCertain);
+    expect(again->current.empty() && again->next_name == name + "-v2.mp4", "A video without a sidecar is not current");
+  }
 }
 
 // What stops an export, and what it leaves.
