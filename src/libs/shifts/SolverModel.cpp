@@ -143,12 +143,18 @@ absl::StatusOr<SolverModel> ParseSolverModel(std::string_view json) {
   JsonObject* paths = nullptr;
   if (const auto status = Object(top, "", "paths", &paths); !status.ok())
     return status;
-  if (const auto status = Pair(paths, "paths.", "w2_pinned", &model.paths.w2_pinned); !status.ok())
-    return status;
-  if (const auto status = Pair(paths, "paths.", "w2_stock", &model.paths.w2_stock); !status.ok())
-    return status;
+  for (const auto& [name, weights] :
+       {std::pair{"w2_pinned", &model.paths.w2_pinned}, std::pair{"w2_stock", &model.paths.w2_stock}}) {
+    if (const auto status = Pair(paths, "paths.", name, weights); !status.ok())
+      return status;
+    for (size_t i = 0; i < 2; ++i)
+      if ((*weights)[i] < 0)
+        return Refused(absl::StrCat("paths.", name, "[", i, "]"), "is a weight below 0");
+  }
   if (const auto status = Number(paths, "paths.", "w2_agree", &model.paths.w2_agree); !status.ok())
     return status;
+  if (model.paths.w2_agree < 0)
+    return Refused("paths.w2_agree", "is a weight below 0");
 
   JsonObject* presence = nullptr;
   if (const auto status = Object(top, "", "presence", &presence); !status.ok())

@@ -1,11 +1,13 @@
 #include "hstream/src/libs/shifts/SolverSettings.h"
 
 #include <algorithm>
-#include <charconv>
 #include <initializer_list>
+#include <limits>
 #include <optional>
 
 #include "absl/status/status.h"
+#include "absl/strings/numbers.h"
+#include "absl/strings/str_split.h"
 
 namespace hm::shifts {
 namespace {
@@ -28,10 +30,11 @@ YAML::Node At(const YAML::Node& node, std::initializer_list<const char*> path) {
 // How many digits a number may have before its point and after it.
 constexpr size_t kMostDigits = 9;
 
-// The digits a text has from `at` on, as many as there are; `at` moves past them.
+// The digits a text has from `at` on, as many as there are; `at` moves past them. A text's element at its
+// size is a zero character, which is no digit and so ends them.
 size_t Digits(const std::string& text, size_t* at) {
   const size_t first = *at;
-  while (*at < text.size() && text[*at] >= '0' && text[*at] <= '9')
+  while (text[*at] >= '0' && text[*at] <= '9')
     ++*at;
   return *at - first;
 }
@@ -60,7 +63,7 @@ std::optional<double> Decimal(const std::string& text) {
       return std::nullopt;
   }
   double value = 0;
-  std::from_chars(text.data(), text.data() + text.size(), value);
+  absl::SimpleAtod(text, &value);
   return value;
 }
 
@@ -75,9 +78,9 @@ class Block {
   }
   // A number from `low` to `high`; with `above` the lowest itself is refused.
   double Number(const std::string& key, int64_t low, int64_t high, bool above = false) {
-    // What is no number is below every range.
-    const double value = Decimal(Scalar(key)).value_or(-1.0);
-    if (value < static_cast<double>(low) || value > static_cast<double>(high) ||
+    // What is no number is in no range.
+    const double value = Decimal(Scalar(key)).value_or(std::numeric_limits<double>::quiet_NaN());
+    if (!(value >= static_cast<double>(low) && value <= static_cast<double>(high)) ||
         (above && value == static_cast<double>(low)))
       Fail(
           key,
@@ -132,12 +135,8 @@ class Block {
   // A key of the block, or of a map in it where the key holds a point.
   YAML::Node Member(const std::string& key) {
     YAML::Node member = node_;
-    size_t from = 0;
-    while (member.IsDefined() && from <= key.size()) {
-      const size_t point = std::min(key.find('.', from), key.size());
-      member.reset(At(member, {key.substr(from, point - from).c_str()}));
-      from = point + 1;
-    }
+    for (const absl::string_view name : absl::StrSplit(key, '.'))
+      member.reset(At(member, {std::string(name).c_str()}));
     if (!member.IsDefined())
       Fail(key, "is missing");
     return member;

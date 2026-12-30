@@ -68,13 +68,6 @@ class SolverText {
   constexpr int value() const {
     return code_ % 100;
   }
-  // Two characters other than 10. 07 is two characters.
-  constexpr bool two_digit() const {
-    return length() == 2 && code_ != 210;
-  }
-  constexpr bool leading_zero() const {
-    return length() == 2 && value() < 10;
-  }
   std::string str() const;
 
   friend constexpr bool operator==(SolverText a, SolverText b) {

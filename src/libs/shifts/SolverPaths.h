@@ -60,8 +60,8 @@ absl::StatusOr<SolverPathSegments> CutPathSegments(
 // The exact posteriors of a chain model. A node without a parent draws its identity from `prior`; a node
 // with one copies its parent's identity with probability `stay[node]` and draws from `prior` otherwise.
 // `evidence` holds, row by row, the logarithm of each node's evidence for each of `columns` identities, up
-// to a constant a row; it becomes the posteriors, each row summing to 1. `order` lists the nodes, parents
-// before children.
+// to a constant a row; it becomes the posteriors, each row summing to 1. There is a row for each entry of
+// `parent`, and at least one column. `order` lists the nodes, parents before children.
 void ChainPosteriors(
     std::vector<double>* evidence,
     size_t columns,
@@ -161,7 +161,7 @@ std::vector<SolverPathShift> PathShifts(
     const SolverClock& clock,
     const SolverPathsSettings& settings);
 
-// ---- The front end and decoder T together.
+// ---- Listed numbers that make room for the discovered ones.
 
 struct SolverSkater {
   SolverTeam team = SolverTeam::kA;
@@ -170,6 +170,20 @@ struct SolverSkater {
     return a.team == b.team && a.number == b.number;
   }
 };
+// For each number discovered on a team, the team's listed two-digit skater whom decoder T sees least, among
+// those its shifts show for `replace_max_stay_s` or less in all: the fewest seconds first, then the fewest
+// instants at which a look of the team's colour reads him, then the smaller number. A team each, in the
+// order they are taken off; a discovered number is not taken off. `skaters` and `shifts` go together, entry
+// for entry, and `front` is the one the shifts were made with.
+std::array<std::vector<int>, 2> ReplacedNumbers(
+    const SolverFront& front,
+    const std::vector<SolverSkater>& skaters,
+    const std::vector<std::vector<SolverPathShift>>& shifts,
+    const std::vector<SolverDiscovery>& discovered,
+    const SolverPathsSettings& settings);
+
+// ---- The front end and decoder T together.
+
 struct SolverPaths {
   // The front end for the final list of identities: the roster's, with the numbers discovered added at
   // its end and the listed numbers they replace taken out. Decoders P and L start from this.

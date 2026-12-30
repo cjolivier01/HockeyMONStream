@@ -235,6 +235,33 @@ void TheReader(const std::string& text) {
   const SolverModel whole =
       Take(ParseSolverModel(With(text, "\"w2_stock\": [3.0, 4.0]", "\"w2_stock\": [3, 5]")), "whole numbers");
   Expect(whole.paths.w2_stock == (std::array<double, 2>{3.0, 5.0}), "A whole number is read as a number");
+  // No weight of a read is below 0, and each may be 0.
+  refused(
+      With(text, "\"w2_pinned\": [1.4, 2.8]", "\"w2_pinned\": [-0.001, 2.8]"),
+      "solver model: paths.w2_pinned[0] is a weight below 0");
+  refused(
+      With(text, "\"w2_pinned\": [1.4, 2.8]", "\"w2_pinned\": [1.4, -2.8]"),
+      "solver model: paths.w2_pinned[1] is a weight below 0");
+  refused(
+      With(text, "\"w2_stock\": [3.0, 4.0]", "\"w2_stock\": [-3.0, 4.0]"),
+      "solver model: paths.w2_stock[0] is a weight below 0");
+  refused(
+      With(text, "\"w2_stock\": [3.0, 4.0]", "\"w2_stock\": [3.0, -1e-9]"),
+      "solver model: paths.w2_stock[1] is a weight below 0");
+  refused(With(text, "\"w2_agree\": 0.5", "\"w2_agree\": -0.5"), "solver model: paths.w2_agree is a weight below 0");
+  const SolverModel weightless = Take(
+      ParseSolverModel(With(
+          With(
+              With(text, "\"w2_pinned\": [1.4, 2.8]", "\"w2_pinned\": [0, 0.0]"),
+              "\"w2_stock\": [3.0, 4.0]",
+              "\"w2_stock\": [0.0, 0]"),
+          "\"w2_agree\": 0.5",
+          "\"w2_agree\": 0")),
+      "weights of 0");
+  Expect(
+      weightless.paths.w2_pinned == (std::array<double, 2>{0.0, 0.0}) &&
+          weightless.paths.w2_stock == (std::array<double, 2>{0.0, 0.0}) && weightless.paths.w2_agree == 0.0,
+      "A weight may be 0");
 
   // Decoder P.
   refused(With(text, "\"presence\": {", "\"presenc\": {"), "solver model: presence is missing");

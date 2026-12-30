@@ -95,6 +95,8 @@ void TheRounding() {
       RoundDecimals(-std::numeric_limits<double>::infinity(), 2) == -std::numeric_limits<double>::infinity(),
       "And so does the other one");
   Expect(RoundDecimals(1e300, 2) == 1e300, "A huge number is itself to any decimals");
+  Expect(RoundDecimals(1.5, 600) == 1.5, "More decimals than a number can be written with: the number itself");
+  Expect(RoundDecimals(0.1, 17) == 0.1 && RoundDecimals(0.1, 30) == 0.1, "Every decimal a double has");
 
   // The first of equals.
   const double values[] = {1.0, 5.0, 3.0, 5.0, 5.0};
@@ -124,29 +126,28 @@ void TheNumbers() {
   Expect(*oh_seven != SolverText::OfNumber(7), "07 is not");
   Expect(seven->value() == 7 && oh_seven->value() == 7, "Both are worth seven");
   Expect(seven->length() == 1 && oh_seven->length() == 2, "One character, two characters");
-  Expect(!seven->two_digit() && oh_seven->two_digit(), "07 is two characters other than 10");
-  Expect(!seven->leading_zero() && oh_seven->leading_zero(), "07 begins with a zero");
   Expect(seven->str() == "7" && oh_seven->str() == "07", "Each is written as it was read");
   Expect(!seven->empty() && !oh_seven->empty(), "Neither is nothing");
   const auto ten = SolverText::Of("10"), seventeen = SolverText::Of("17"), zero = SolverText::Of("0"),
              zeros = SolverText::Of("00"), ninety_nine = SolverText::Of("99"), eleven = SolverText::Of("11");
-  Expect(ten && !ten->two_digit() && ten->length() == 2 && ten->value() == 10, "10 is no two-digit number");
-  Expect(!ten->leading_zero() && ten->str() == "10", "10 begins with no zero");
+  Expect(ten && ten->length() == 2 && ten->value() == 10 && ten->str() == "10", "10 is two characters");
   Expect(*ten == SolverText::OfNumber(10), "10 as a roster spells it");
-  Expect(seventeen && seventeen->two_digit() && *seventeen == SolverText::OfNumber(17), "17");
-  Expect(seventeen->str() == "17" && seventeen->value() == 17 && !seventeen->leading_zero(), "17 as written");
-  Expect(eleven && eleven->two_digit() && eleven->str() == "11", "11 is the first two-digit number");
-  Expect(ninety_nine && ninety_nine->two_digit() && *ninety_nine == SolverText::OfNumber(99), "99");
+  Expect(seventeen && *seventeen == SolverText::OfNumber(17), "17");
+  Expect(seventeen->str() == "17" && seventeen->value() == 17 && seventeen->length() == 2, "17 as written");
+  Expect(eleven && eleven->str() == "11" && eleven->value() == 11, "11");
+  Expect(ninety_nine && *ninety_nine == SolverText::OfNumber(99) && ninety_nine->value() == 99, "99");
   Expect(ninety_nine->str() == "99", "99 as written");
   Expect(zero && *zero == SolverText::OfNumber(0) && zero->str() == "0" && zero->length() == 1, "0 is a number");
-  Expect(!zero->leading_zero() && !zero->empty(), "0 is one character and not nothing");
-  Expect(zeros && *zeros != *zero && zeros->leading_zero() && zeros->str() == "00", "00 is another text");
+  Expect(zero->value() == 0 && !zero->empty(), "0 is one character and not nothing");
+  Expect(
+      zeros && *zeros != *zero && zeros->length() == 2 && zeros->value() == 0 && zeros->str() == "00",
+      "00 is another text");
   Expect(SolverText::OfNumber(9).str() == "9" && SolverText::OfNumber(9).length() == 1, "9 is one character");
   Expect(SolverText::OfNumber(10).length() == 2, "10 is two");
   // Nothing, and what is no text.
   const auto nothing = SolverText::Of("");
   Expect(nothing && nothing->empty() && *nothing == SolverText() && nothing->str().empty(), "Nothing is a text");
-  Expect(nothing->length() == 0 && !nothing->two_digit() && !nothing->leading_zero(), "Nothing has no character");
+  Expect(nothing->length() == 0 && nothing->value() == 0, "Nothing has no character, and the value 0");
   Expect(SolverText().empty(), "A text made of nothing is nothing");
   for (const char* text : {"123", "1a", "a", "a1", " 7", "7 ", "-1", "1.", "/", ":", "0x"})
     Expect(!SolverText::Of(text), std::string("No text of one or two digits: ") + text);
@@ -185,10 +186,17 @@ void TheClock() {
   Expect(clock.Played(175) == 100, "Two stretches");
   Expect(clock.Played(215) == 115, "15 s into the third");
   Expect(clock.Played(1000) == 130, "All of it");
-  // Two stretches that begin together: the one that ends first stands first.
+  // Two stretches that begin together: the one that ends first stands first, whichever was given first.
   const SolverClock twins({{10, 30}, {10, 20}});
   Expect(twins.stretches()[0].end == 20 && twins.stretches()[1].end == 30, "Equal starts: by the end");
   Expect(twins.Where(10) == Place{1, true}, "The later of two that have begun");
+  const SolverClock in_order({{10, 20}, {10, 30}});
+  Expect(in_order.stretches()[0].end == 20 && in_order.stretches()[1].end == 30, "Equal starts, given in order");
+  // The start goes before the end: a stretch that begins later stands later, though it ends earlier.
+  const SolverClock nested({{20, 30}, {10, 60}, {15, 40}});
+  Expect(
+      nested.stretches()[0].start == 10 && nested.stretches()[1].start == 15 && nested.stretches()[2].start == 20,
+      "By the start first, whatever the ends");
   // No play at all.
   const SolverClock none;
   Expect(
@@ -464,11 +472,17 @@ void TheEvidence() {
   wrong.instants[2].pts_ns = 700000000;
   refused(wrong, "Instant 2 of the evidence lies before instant 1");
   wrong = Small();
+  wrong.instants[1].pts_ns = 249999999;
+  refused(wrong, "Instant 1 of the evidence lies before instant 0");
+  wrong = Small();
   wrong.looks[3].k = 3;
   refused(wrong, "Look 3 of the evidence is of no instant");
   wrong = Small();
   wrong.looks[0].k = -1;
   refused(wrong, "Look 0 of the evidence is of no instant");
+  wrong = Small();
+  wrong.looks[1].ordinal = 0;
+  refused(wrong, "Look 1 of the evidence is out of order");
   wrong = Small();
   wrong.looks[2].k = 0;
   wrong.looks[2].ordinal = 3;
@@ -491,6 +505,16 @@ void TheEvidence() {
   wrong = Small();
   wrong.reads[0].k = 3;
   refused(wrong, "Read 0 of the evidence is of no look");
+  wrong = Small();
+  wrong.reads[0].k = 1000000000;
+  refused(wrong, "Read 0 of the evidence is of no look");
+  // The first instant without a look: a read of it is of no look, and the looks of the next are found.
+  Evidence late = Small();
+  late.looks.erase(late.looks.begin(), late.looks.begin() + 2);
+  late.reads.erase(late.reads.begin(), late.reads.begin() + 3);
+  Expect(MakeSolverEvidence(late).ok(), "An evidence whose first instant has no look");
+  late.reads[0].k = 0;
+  refused(late, "Read 0 of the evidence is of no look");
   wrong = Small();
   wrong.reads[0].k = -1;
   refused(wrong, "Read 0 of the evidence is of no look");

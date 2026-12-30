@@ -25,7 +25,8 @@ bool Knows(const std::vector<std::string>& known, const std::string& name) {
 }
 
 // Solves a x = b for a symmetric matrix that is positive definite, by its Cholesky factor. `a` holds the
-// matrix row by row and is overwritten; `b` becomes x. False for a matrix that is not positive definite.
+// matrix row by row, of which the part at and below the diagonal is read, and is overwritten; `b` becomes x.
+// False for a matrix that is not positive definite.
 bool SolveSymmetric(std::vector<double>* a, std::vector<double>* b) {
   const size_t n = b->size();
   std::vector<double>& m = *a;
@@ -69,6 +70,7 @@ absl::StatusOr<std::vector<SolverReads>> SolverReadsOf(
   for (const auto& rule : settings.rules)
     if (!Knows(evidence.bands, rule))
       return Unknown("band", rule, evidence.bands);
+  // F2. Per reader and look, the text of the band the reader is surest of.
   const size_t looks = evidence.looks();
   std::vector<SolverReads> all;
   for (const auto& reader : settings.readers) {
@@ -105,13 +107,18 @@ absl::StatusOr<SolverColour> SolverColourOf(
   SolverColour colour;
   colour.z.assign(looks, 0.0);
 
-  // The two-digit numbers one team lists, as skater or goalie, and the other does not.
+  // F3. The two-digit numbers one team lists, as skater or goalie, and the other does not.
   std::array<std::array<bool, 100>, 2> worn{};
-  for (const auto& identity : identities)
+  for (const auto& identity : identities) {
+    if (identity.number < 0 || identity.number > 99)
+      return absl::InvalidArgumentError(
+          absl::StrCat("The list of players holds the number ", identity.number, ": a number worn is 0 to 99"));
     worn[static_cast<size_t>(identity.team)][static_cast<size_t>(identity.number)] = true;
+  }
   const auto only = [&worn](size_t team, SolverText text) {
-    // A number is spelled without a leading zero, and 10 is not a number the readers are trusted on.
-    return text.length() == 2 && text.value() >= 11 && worn[team][static_cast<size_t>(text.value())] &&
+    // A text worth 11 or more has two characters and no zero in front; 10 is not a number the readers are
+    // trusted on.
+    return text.value() >= 11 && worn[team][static_cast<size_t>(text.value())] &&
         !worn[1 - team][static_cast<size_t>(text.value())];
   };
   // 1 for team A, -1 for team B, 2 for a look read both ways.
@@ -192,11 +199,8 @@ absl::StatusOr<SolverColour> SolverColourOf(
   add(rows_a, mean_a);
   add(rows_b, mean_b);
   for (size_t j = 0; j < kColours; ++j)
-    for (size_t k = 0; k <= j; ++k) {
-      const double value = scatter[j * kColours + k] / count + (j == k ? settings.colour_ridge : 0.0);
-      scatter[j * kColours + k] = value;
-      scatter[k * kColours + j] = value;
-    }
+    for (size_t k = 0; k <= j; ++k)
+      scatter[j * kColours + k] = scatter[j * kColours + k] / count + (j == k ? settings.colour_ridge : 0.0);
   std::vector<double> direction(kColours);
   for (size_t j = 0; j < kColours; ++j)
     direction[j] = mean_a[j] - mean_b[j];

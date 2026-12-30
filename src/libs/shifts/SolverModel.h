@@ -29,6 +29,7 @@ struct SolverModel {
 
   // Decoder T. The weight of a look that reads a player's two-digit number (not 10): at the reader's floor
   // and at the confidence from which a read is a sure one; and what is added where both readers give it.
+  // None is below 0: a read counts for its number, and is counted where it weighs more than nothing.
   struct Paths {
     std::array<double, 2> w2_pinned{}, w2_stock{};
     double w2_agree = 0;

@@ -156,8 +156,31 @@ void TheBlock(const YAML::Node& baseline, const char* block, const std::vector<K
     };
     // What is no number, or is one that two versions of YAML read apart.
     for (const char* text :
-         {"x",   "-1", "+1",   "1e3",   "2e-4", ".5", "5.",   "1,5",        "0x10",         "1 ",  " 1", "1.5.2",
-          "007", "01", "00.5", "1_000", "~",    "",   "true", "1234567890", "0.1234567890", "inf", "nan"})
+         {"x",
+          "-1",
+          "+1",
+          "1e3",
+          "2e-4",
+          ".5",
+          "5.",
+          "1,5",
+          "0x10",
+          "1 ",
+          " 1",
+          "1.5.2",
+          "007",
+          "01",
+          "00.5",
+          "1_000",
+          "~",
+          "",
+          "true",
+          "1234567890",
+          "0.1234567890",
+          "inf",
+          "nan",
+          "123456789012345678901234567890",
+          "0.123456789012345678901234567890"})
       Expect(Refuses(resolve(with(text)), Must(name, key)), name + " as '" + text + "' is refused");
     // A list and a map are no number.
     {

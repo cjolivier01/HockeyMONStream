@@ -177,6 +177,13 @@ void TheReads() {
       reads[0].text[0] == SolverText::OfNumber(17) && reads[0].text[1] == SolverText::OfNumber(18), "The surer still");
   Expect(reads[0].text[8] == SolverText::OfNumber(18) && reads[0].confidence[8] == 0.0, "The first band's text stands");
   Expect(reads[0].text[9].empty() && reads[0].confidence[9] == 0.0, "And the second's does not take its place");
+  // No band in use: nothing is read, at no confidence.
+  settings.rules = {};
+  reads = Take(SolverReadsOf(hand.evidence, settings), "no band");
+  bool nothing = reads.size() == 1 && reads[0].text.size() == 12 && reads[0].confidence.size() == 12;
+  for (size_t i = 0; nothing && i < 12; ++i)
+    nothing = reads[0].text[i].empty() && reads[0].confidence[i] == 0.0 && !reads[0].Counts(i);
+  Expect(nothing, "Without a band in use no look is read");
   // One band alone.
   settings.rules = {"band"};
   reads = Take(SolverReadsOf(hand.evidence, settings), "the band alone");
@@ -343,6 +350,20 @@ void TheLabels() {
       other.report.labelled_a == 2 && other.report.labelled_b == 2 && other.report.chest_lab_a[0] == 26.5,
       "The readers' order changes no label");
 
+  // A look that two readers read both ways stays unlabelled, whatever a third read of it says.
+  {
+    settings = Settings();
+    settings.colour_min_labels = 2;
+    std::vector<SolverReads> three = Take(SolverReadsOf(hand.evidence, settings), "reads");
+    three.push_back(three[0]);
+    three.push_back(three[0]);
+    three[1].text[0] = SolverText::OfNumber(44); // the look at 1: team A's 17, then team B's 44, then team A's 17
+    const auto marked = Take(SolverColourOf(hand.evidence, three, identities, settings), "three reads of one look");
+    Expect(
+        marked.report.labelled_a == 1 && marked.report.labelled_b == 2 && !marked.report.fitted,
+        "A look read both ways is not labelled again by a third read");
+  }
+
   settings = Settings();
   settings.colour_min_labels = 2;
   std::vector<std::pair<const char*, float>> holes = looks;
@@ -370,6 +391,14 @@ void TheLabels() {
   // Team A's labels now lie at 1 and at 50, team B's at -1 and -3: the two sides part half way between
   // the teams' means, at 11.75.
   Expect(colour.z[4] > 0 && colour.z[2] < 0 && colour.z[0] < 0 && colour.z[11] > 0, "The others have");
+  // The first look and the first colour number count as the others do.
+  holed.evidence.look_colour[0] = kNoColour;
+  colour = Take(
+      SolverColourOf(holed.evidence, Take(SolverReadsOf(holed.evidence, settings), "reads"), identities, settings),
+      "the first look without its first colour number");
+  Expect(
+      colour.report.labelled_a == 1 && !colour.report.fitted && colour.z[0] == 0.0,
+      "The first look, with its first colour number missing, labels nobody");
 
   // How many labels a team needs: exactly as many is enough.
   settings = Settings();
@@ -449,6 +478,58 @@ void TheLabels() {
           absl::StatusCode::kInvalidArgument,
           "The colour model has no solution: the ridge of its discriminant, colour_ridge, has to be above 0"),
       "And the front end says the same");
+  // Wherever the number that never varies stands: here it is the last of the 69, and the 68 before it
+  // vary every which way over 40 looks a team. With all 69 varying there is a solution without a ridge.
+  {
+    Hand wide;
+    wide.Know("stock", "band");
+    wide.Know("", "torso");
+    for (size_t look = 0; look < 80; ++look) {
+      wide.Look(look);
+      wide.Read(look, "stock", "band", look < 40 ? "17" : "44", 0.9);
+      for (size_t j = 0; j < kEvidenceColourValues; ++j) {
+        uint64_t x = look * 1000003 + j * 7919 + 12345;
+        x ^= x >> 13;
+        x *= 0x9E3779B97F4A7C15ull;
+        x ^= x >> 29;
+        wide.evidence.look_colour[look * kEvidenceColourValues + j] = static_cast<float>(x % 201) - 100.0f;
+      }
+    }
+    SolverFrontSettings ridgeless = Settings();
+    ridgeless.colour_ridge = 0.0;
+    const auto reads = Take(SolverReadsOf(wide.evidence, ridgeless), "reads");
+    const auto varying = SolverColourOf(wide.evidence, reads, identities, ridgeless);
+    Expect(varying.ok() && varying->report.fitted, "69 colour numbers that all vary have a solution without a ridge");
+    for (size_t look = 0; look < 80; ++look)
+      wide.evidence.look_colour[look * kEvidenceColourValues + kEvidenceColourValues - 1] = 7.0f;
+    Expect(
+        Refuses(
+            SolverColourOf(wide.evidence, reads, identities, ridgeless).status(),
+            absl::StatusCode::kInvalidArgument,
+            "The colour model has no solution: the ridge of its discriminant, colour_ridge, has to be above 0"),
+        "The last colour number never varies: no solution without a ridge");
+    const auto ridged = SolverColourOf(wide.evidence, reads, identities, Settings());
+    Expect(ridged.ok() && ridged->report.fitted, "And one with it");
+  }
+  // At a scale of 0 every look's value is 0, which is on neither side: of the labelled looks, team B's
+  // count as told apart and team A's do not.
+  {
+    SolverFrontSettings flat = Settings();
+    flat.colour_min_labels = 2;
+    flat.colour_temper = 0.0;
+    const std::vector<std::pair<const char*, float>> three = {
+        {"17", 1.0f}, {"17", 3.0f}, {"44", -1.0f}, {"44", -3.0f}, {"44", -2.0f}};
+    Hand level = Coloured(three);
+    const auto none = Take(
+        SolverColourOf(level.evidence, Take(SolverReadsOf(level.evidence, flat), "reads"), identities, flat), "flat");
+    bool zero = none.report.fitted;
+    for (const double z : none.z)
+      zero = zero && z == 0.0;
+    Expect(zero, "At a scale of 0 a model is fitted and every value is 0");
+    Expect(
+        none.report.agreement_with_labels == 0.6,
+        "Three of five labelled looks are team B's: " + std::to_string(none.report.agreement_with_labels));
+  }
   // Nobody listed: no label, no model.
   settings = Settings();
   settings.colour_min_labels = 1;
@@ -497,6 +578,18 @@ void TheFront() {
   Expect(front.z[4] > 0 && front.z[6] < 0 && front.z[7] == 0.0, "A look's side");
 
   using Instants = std::vector<int64_t>;
+  {
+    // The first look counts as the others do.
+    Hand single;
+    single.Know("stock", "torso");
+    single.Read(single.Look(0, 1.0f), "stock", "band", "17", 0.9);
+    single.Read(single.Look(3, 1.0f), "stock", "band", "44", 0.9);
+    const SolverFront first = Take(MakeSolverFront(single.evidence, identities, settings), "a front end of two looks");
+    Expect(
+        OwnReadInstants(first, SolverTeam::kA, 17) == Instants({0}) &&
+            OwnReadInstants(first, SolverTeam::kA, 44) == Instants({3}),
+        "A number read at the first look alone, and one read at the last");
+  }
   Expect(OwnReadInstants(front, SolverTeam::kA, 17) == Instants({0}), "Two looks at one instant are one instant");
   Expect(OwnReadInstants(front, SolverTeam::kB, 44) == Instants({1}), "Team B's 44");
   Expect(OwnReadInstants(front, SolverTeam::kB, 17).empty(), "No 17 in team B's colour");
@@ -525,6 +618,27 @@ void TheFront() {
           OwnReadInstants(front, SolverTeam::kB, 7) == Instants({2, 3, 4}),
       "Every read of 7 counts for both teams' 7");
   Expect(OwnReadInstants(front, SolverTeam::kB, 17) == Instants({0}), "And team B's 17 has team A's reads");
+
+  // A list of players made by hand may hold what no roster gives.
+  std::vector<SolverIdentity> wrong = identities;
+  wrong.push_back({SolverTeam::kB, 100, false});
+  Expect(
+      Refuses(
+          MakeSolverFront(hand.evidence, wrong, settings).status(),
+          absl::StatusCode::kInvalidArgument,
+          "The list of players holds the number 100: a number worn is 0 to 99"),
+      "A listed number above 99 is refused");
+  wrong.back().number = -1;
+  Expect(
+      Refuses(
+          MakeSolverFront(hand.evidence, wrong, settings).status(),
+          absl::StatusCode::kInvalidArgument,
+          "The list of players holds the number -1: a number worn is 0 to 99"),
+      "And one below 0");
+  wrong.back().number = 99;
+  Expect(MakeSolverFront(hand.evidence, wrong, settings).ok(), "99 is a number");
+  wrong.back().number = 0;
+  Expect(MakeSolverFront(hand.evidence, wrong, settings).ok(), "And so is 0");
 
   // What the reads refuse, the front end refuses.
   settings.readers = {"third"};

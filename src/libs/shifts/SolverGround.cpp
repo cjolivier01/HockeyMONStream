@@ -73,9 +73,8 @@ double RoundHalfEven(double value) {
 }
 
 double RoundDecimals(double value, int digits) {
-  if (!std::isfinite(value))
-    return value;
-  // A double in fixed notation has at most 309 digits before its point.
+  // A double in fixed notation has at most 309 digits before its point. What is no number is written and
+  // read back as what it is.
   char text[512];
   const auto written = std::to_chars(text, text + sizeof text, value, std::chars_format::fixed, digits);
   if (written.ec != std::errc())
@@ -188,6 +187,7 @@ char SolverTeamName(SolverTeam team) {
 }
 
 absl::StatusOr<std::vector<SolverIdentity>> SolverIdentities(const SolverRoster& roster) {
+  // F1.
   std::vector<SolverIdentity> identities;
   if (const auto status = AddTeam(SolverTeam::kA, roster.a, &identities); !status.ok())
     return status;

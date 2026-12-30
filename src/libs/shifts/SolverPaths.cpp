@@ -32,11 +32,10 @@ bool Stopped(const SolverCancelled& cancelled) {
   return cancelled && cancelled();
 }
 
-// The number a text spells the way a roster spells it, or -1: 07 spells none.
+// The number a text spells the way a roster spells it, or -1: one digit, or two of which the first is no 0.
+// 07 spells none, and neither does nothing, whose value is 0.
 int NumberOf(SolverText text) {
-  if (text.length() == 1 || (text.length() == 2 && text.value() >= 10))
-    return text.value();
-  return -1;
+  return text.length() == 1 || text.value() >= 10 ? text.value() : -1;
 }
 
 // Whether a weak number shares a digit with a two-digit number: a one-digit number is one of its digits;
@@ -47,26 +46,23 @@ bool SharesDigit(int weak, int number) {
   return number / 10 == 1 || number % 10 == 0;
 }
 
-// Python's sum of floats: Neumaier's compensated sum.
-double CompensatedSum(const std::vector<double>& values) {
-  if (values.empty())
-    return 0.0;
-  double sum = values[0], lost = 0.0;
-  for (size_t i = 1; i < values.size(); ++i) {
-    const double x = values[i], next = sum + x;
-    lost += std::fabs(sum) >= std::fabs(x) ? (sum - next) + x : (x - next) + sum;
-    sum = next;
-  }
-  return lost != 0.0 && std::isfinite(lost) ? sum + lost : sum;
+// One past the run of equal values that begins at `first`.
+template <class T>
+size_t RunEnd(const std::vector<T>& values, size_t first) {
+  return static_cast<size_t>(
+      std::find_if(
+          values.begin() + static_cast<int64_t>(first),
+          values.end(),
+          [&](const T& value) { return value != values[first]; }) -
+      values.begin());
 }
 
 // A look's tier with a reader: 2 from the sure confidence, 1 from the reader's floor, else 0. And for the
-// stock reader's two-character texts other than 10, whether the confidence lies below the floor and at or
-// above the least one that counts.
+// stock reader, whether the confidence lies below the floor and at or above the least one that counts.
 struct Tiers {
   const SolverReads* reader[2] = {nullptr, nullptr};
   std::vector<uint8_t> tier[2];
-  std::vector<bool> stock_low; // empty where such texts do not count
+  std::vector<bool> stock_low; // a look each where the stock reader is in use
 };
 Tiers TiersOf(const SolverFront& front, const SolverPathsSettings& settings) {
   Tiers tiers;
@@ -82,20 +78,20 @@ Tiers TiersOf(const SolverFront& front, const SolverPathsSettings& settings) {
       tiers.tier[r][look] = static_cast<uint8_t>(
           (reads.confidence[look] >= reads.floor ? 1 : 0) + (reads.confidence[look] >= settings.conf_hi ? 1 : 0));
   }
-  if (tiers.reader[kStock] && settings.w2_stock_min > 0) {
+  if (tiers.reader[kStock]) {
     const SolverReads& stock = *tiers.reader[kStock];
     tiers.stock_low.resize(looks);
     for (size_t look = 0; look < looks; ++look)
-      tiers.stock_low[look] = stock.text[look].two_digit() && stock.confidence[look] >= settings.conf_min_stock &&
-          stock.confidence[look] < stock.floor;
+      tiers.stock_low[look] = stock.confidence[look] >= settings.conf_min_stock && stock.confidence[look] < stock.floor;
   }
   return tiers;
 }
 
 using Weights = std::array<std::array<SolverReadWeight, 100>, 2>;
 
+// A number without a weight has the weights 0.
 double WeightAt(const SolverReadWeight& weight, uint8_t tier) {
-  if (!weight.has || tier == 0)
+  if (tier == 0)
     return 0.0;
   return tier == 2 ? weight.sure : weight.floor;
 }
@@ -126,6 +122,8 @@ void AddReads(
     const int64_t segment = segments.look_segment[look];
     if (segment < 0)
       continue;
+    // What each reader gives: a number and its weight. A reader that is not in use, or that gives no
+    // number, weighs 0.
     int number[2] = {-1, -1};
     double weight[2] = {0.0, 0.0};
     for (const size_t r : {kPinned, kStock}) {
@@ -135,10 +133,11 @@ void AddReads(
       if (number[r] >= 0)
         weight[r] = WeightAt(weights[r][static_cast<size_t>(number[r])], tiers.tier[r][look]);
     }
-    // The stock reader's two-digit numbers count from below its floor, at a weight of their own.
-    if (number[kStock] >= 0 && !tiers.stock_low.empty() && tiers.stock_low[look] &&
-        weights[kStock][static_cast<size_t>(number[kStock])].has && IsTwoDigitNumber(number[kStock]))
+    // The stock reader's two-digit numbers count from below its floor, at a weight of their own. (One that
+    // nobody wears has no column to count in.)
+    if (IsTwoDigitNumber(number[kStock]) && tiers.stock_low[look])
       weight[kStock] = std::max(weight[kStock], settings.w2_stock_min);
+    // Without a weight there is no read, and so for a number nobody gave.
     const auto add = [&](int of, double w) {
       if (!(w > 0))
         return;
@@ -149,14 +148,12 @@ void AddReads(
           ++(*reads)[at];
       }
     };
-    if (number[kPinned] >= 0 && number[kPinned] == number[kStock]) {
+    if (number[kPinned] == number[kStock]) {
       const bool both = weight[kPinned] > 0 && weight[kStock] > 0;
       add(number[kPinned], std::max(weight[kPinned], weight[kStock]) + (both ? model.w2_agree : 0.0));
     } else {
-      if (number[kPinned] >= 0)
-        add(number[kPinned], weight[kPinned]);
-      if (number[kStock] >= 0)
-        add(number[kStock], weight[kStock]);
+      add(number[kPinned], weight[kPinned]);
+      add(number[kStock], weight[kStock]);
     }
   }
 }
@@ -265,9 +262,7 @@ absl::StatusOr<SolverPathSegments> CutPathSegments(
   std::vector<bool> touching(rows, false);
   size_t asked = 0;
   for (size_t first = 0; first < rows;) {
-    size_t past = first + 1;
-    while (past < rows && evidence.track_sample[past] == evidence.track_sample[first])
-      ++past;
+    const size_t past = RunEnd(evidence.track_sample, first);
     for (size_t i = first; i < past; ++i)
       for (size_t k = i + 1; k < past; ++k) {
         const double across =
@@ -309,53 +304,54 @@ absl::StatusOr<SolverPathSegments> CutPathSegments(
   std::vector<double> heights;
   asked = 0;
   for (size_t first = 0; first < rows;) {
-    size_t past = first + 1;
-    while (past < rows && id[past] == id[first])
-      ++past;
-    if (!(t[past - 1] - t[first] < kParkSpanShare * settings.park_window_s))
-      for (size_t i = first; i < past; i += kParkStride) {
-        // One past the id's last row inside the window that begins at row i.
-        const size_t end = static_cast<size_t>(
-            std::upper_bound(
-                t.begin() + static_cast<int64_t>(first),
-                t.begin() + static_cast<int64_t>(past),
-                t[i] + settings.park_window_s) -
-            t.begin());
-        const double span = t[end - 1] - t[i];
-        if (span < kParkSpanShare * settings.park_window_s ||
-            played[end - 1] - played[i] < settings.park_play_share * span)
-          continue;
-        const auto centre = [&](size_t row) { return box[order[row]].left + box[order[row]].width / 2; };
-        const auto feet = [&](size_t row) { return box[order[row]].top + box[order[row]].height; };
-        double left = centre(i), right = centre(i), top = feet(i), bottom = feet(i);
-        heights.clear();
-        for (size_t row = i; row < end; ++row) {
-          left = std::min(left, centre(row));
-          right = std::max(right, centre(row));
-          top = std::min(top, feet(row));
-          bottom = std::max(bottom, feet(row));
-          heights.push_back(box[order[row]].height);
-        }
-        std::sort(heights.begin(), heights.end());
-        const size_t count = heights.size();
-        const double median = count % 2 ? heights[count / 2] : (heights[count / 2 - 1] + heights[count / 2]) / 2.0;
-        if (std::max(right - left, bottom - top) < settings.park_range_bh * median)
-          std::fill(parked.begin() + static_cast<int64_t>(i), parked.begin() + static_cast<int64_t>(end), true);
+    const size_t past = RunEnd(id, first);
+    for (size_t i = first; i < past; i += kParkStride) {
+      // One past the id's last row inside the window that begins at row i.
+      const size_t end = static_cast<size_t>(
+          std::upper_bound(
+              t.begin() + static_cast<int64_t>(first),
+              t.begin() + static_cast<int64_t>(past),
+              t[i] + settings.park_window_s) -
+          t.begin());
+      const double span = t[end - 1] - t[i];
+      if (span < kParkSpanShare * settings.park_window_s ||
+          played[end - 1] - played[i] < settings.park_play_share * span)
+        continue;
+      const auto centre = [&](size_t row) { return box[order[row]].left + box[order[row]].width / 2; };
+      const auto feet = [&](size_t row) { return box[order[row]].top + box[order[row]].height; };
+      double left = centre(i), right = centre(i), top = feet(i), bottom = feet(i);
+      heights.clear();
+      for (size_t row = i; row < end; ++row) {
+        left = std::min(left, centre(row));
+        right = std::max(right, centre(row));
+        top = std::min(top, feet(row));
+        bottom = std::max(bottom, feet(row));
+        heights.push_back(box[order[row]].height);
       }
+      std::sort(heights.begin(), heights.end());
+      const size_t count = heights.size();
+      const double median = count % 2 ? heights[count / 2] : (heights[count / 2 - 1] + heights[count / 2]) / 2.0;
+      if (std::max(right - left, bottom - top) < settings.park_range_bh * median)
+        std::fill(parked.begin() + static_cast<int64_t>(i), parked.begin() + static_cast<int64_t>(end), true);
+    }
     first = past;
     if (++asked % kAskEvery == 0 && Stopped(cancelled))
       return SolverStopped();
   }
 
   // T2. Runs: the contact rows, and the rows between two contact rows of one id that lie close together.
-  std::vector<bool> run(rows);
+  std::vector<bool> in_contact(rows);
   for (size_t i = 0; i < rows; ++i)
-    run[i] = touching[order[i]];
+    in_contact[i] = touching[order[i]];
+  std::vector<bool> run = in_contact;
   const int64_t merge = static_cast<int64_t>(RoundHalfEven(settings.contact_merge_s / kSolverTrackStep));
-  for (size_t i = 0, before = rows; i < rows; ++i) {
-    if (!touching[order[i]])
+  // From the first contact row on, each contact row with the contact row before it; the first with itself,
+  // between which nothing lies.
+  size_t before = static_cast<size_t>(std::find(in_contact.begin(), in_contact.end(), true) - in_contact.begin());
+  for (size_t i = before; i < rows; ++i) {
+    if (!in_contact[i])
       continue;
-    if (before != rows && id[i] == id[before] && step[order[i]] - step[order[before]] <= merge && i - before > 1)
+    if (id[i] == id[before] && step[order[i]] - step[order[before]] <= merge)
       std::fill(run.begin() + static_cast<int64_t>(before), run.begin() + static_cast<int64_t>(i), true);
     before = i;
   }
@@ -412,17 +408,17 @@ absl::StatusOr<SolverPathSegments> CutPathSegments(
     const size_t at = after == index.begin() ? 0 : static_cast<size_t>(after - index.begin()) - 1;
     if (segments.id[at] == track && time <= segments.t1[at] + kLookSlack) {
       segments.look_segment[look] = static_cast<int64_t>(at);
-      continue;
-    }
-    // The look falls into a cut: the nearer of that segment and the next, if it is the id's and near.
-    double nearest = kLookReach;
-    for (const size_t v : {at, std::min(at + 1, count - 1)}) {
-      if (segments.id[v] != track)
-        continue;
-      const double away = std::min(std::fabs(time - segments.t0[v]), std::fabs(time - segments.t1[v]));
-      if (away < nearest) {
-        nearest = away;
-        segments.look_segment[look] = static_cast<int64_t>(v);
+    } else {
+      // The look falls into a cut: the nearer of that segment and the next, if it is the id's and near.
+      double nearest = kLookReach;
+      for (const size_t v : {at, std::min(at + 1, count - 1)}) {
+        if (segments.id[v] != track)
+          continue;
+        const double away = std::min(std::fabs(time - segments.t0[v]), std::fabs(time - segments.t1[v]));
+        if (away < nearest) {
+          nearest = away;
+          segments.look_segment[look] = static_cast<int64_t>(v);
+        }
       }
     }
   }
@@ -437,7 +433,7 @@ void ChainPosteriors(
     const std::vector<double>& prior,
     const std::vector<size_t>& order) {
   std::vector<double>& rows = *evidence;
-  const size_t nodes = columns == 0 ? 0 : rows.size() / columns;
+  const size_t nodes = parent.size();
   // What a node says of each identity, at and below it: first its own evidence, the largest as 1.
   for (size_t v = 0; v < nodes; ++v) {
     double* row = rows.data() + v * columns;
@@ -513,8 +509,9 @@ absl::StatusOr<SolverPathBeliefs> InferPathIdentities(
   const size_t columns = beliefs.columns;
 
   // T9. The prior: nobody of the roster, and the identities alike.
-  std::vector<double> prior(columns, (1.0 - settings.p_other) / static_cast<double>(std::max<size_t>(1, columns - 1)));
-  prior[0] = settings.p_other;
+  std::vector<double> prior(columns, settings.p_other);
+  for (size_t x = 1; x < columns; ++x)
+    prior[x] = (1.0 - settings.p_other) / static_cast<double>(columns - 1);
   // A segment's colour: the log-odds of its looks inside the picture, summed and bounded.
   beliefs.colour.assign(count, 0.0);
   for (size_t look = 0; look < looks; ++look)
@@ -527,15 +524,16 @@ absl::StatusOr<SolverPathBeliefs> InferPathIdentities(
   // T7, T8. The first table: the two-digit numbers of the identities, each reader in use.
   const Tiers tiers = TiersOf(front, settings);
   std::array<bool, 100> listed{};
-  for (const auto& identity : front.identities)
-    listed[static_cast<size_t>(identity.number)] = true;
-  for (size_t number = 0; number < 100; ++number)
-    if (listed[number] && IsTwoDigitNumber(static_cast<int>(number))) {
-      if (tiers.reader[kPinned])
-        beliefs.weights[kPinned][number] = {true, model.w2_pinned[0], model.w2_pinned[1]};
-      if (tiers.reader[kStock])
-        beliefs.weights[kStock][number] = {true, model.w2_stock[0], model.w2_stock[1]};
-    }
+  for (const auto& identity : front.identities) {
+    const size_t number = static_cast<size_t>(identity.number);
+    listed[number] = true;
+    if (!IsTwoDigitNumber(identity.number))
+      continue;
+    if (tiers.reader[kPinned])
+      beliefs.weights[kPinned][number] = {true, model.w2_pinned[0], model.w2_pinned[1]};
+    if (tiers.reader[kStock])
+      beliefs.weights[kStock][number] = {true, model.w2_stock[0], model.w2_stock[1]};
+  }
 
   // T11, the first pass: which bodies are surely somebody of a two-digit number.
   std::vector<int> sure(looks, 0);
@@ -602,23 +600,20 @@ std::vector<SolverDiscovery> DiscoverNumbers(
     return found;
   const size_t looks = front.evidence->looks(), count = segments.size();
   // For each number: the segments of the looks at which the stock reader gives it at the confidence that
-  // counts here, in the looks' order.
+  // counts here, a segment as often as it has such looks, in ascending order.
   std::array<std::vector<size_t>, 100> seen;
   for (size_t look = 0; look < looks; ++look) {
     const int number = NumberOf(stock->text[look]);
     if (number >= 0 && stock->confidence[look] >= settings.discover_confidence && segments.look_segment[look] >= 0)
       seen[static_cast<size_t>(number)].push_back(static_cast<size_t>(segments.look_segment[look]));
   }
-  // Per segment, the looks at which the stock reader gives a number; made when first asked for.
-  std::array<std::vector<int32_t>, 100> made;
-  const auto on = [&](int number) -> const std::vector<int32_t>& {
-    auto& per = made[static_cast<size_t>(number)];
-    if (per.empty()) {
-      per.assign(count, 0);
-      for (const size_t v : seen[static_cast<size_t>(number)])
-        ++per[v];
-    }
-    return per;
+  for (auto& of : seen)
+    std::sort(of.begin(), of.end());
+  // How many such looks of a number a segment has.
+  const auto on = [&](int number, size_t v) {
+    const auto& all = seen[static_cast<size_t>(number)];
+    const auto range = std::equal_range(all.begin(), all.end(), v);
+    return range.second - range.first;
   };
   std::array<std::array<bool, 100>, 2> listed{};
   for (const auto& identity : front.identities)
@@ -633,14 +628,11 @@ std::vector<SolverDiscovery> DiscoverNumbers(
 
   for (int number = 11; number <= 99; ++number) {
     const auto& all = seen[static_cast<size_t>(number)];
-    if (static_cast<int64_t>(all.size()) < settings.discover_min_looks)
-      continue;
-    const auto& own = on(number);
     for (const size_t team : {size_t{0}, size_t{1}}) {
       if (listed[team][static_cast<size_t>(number)])
         continue;
       const double sign = team == 0 ? 1.0 : -1.0;
-      // 1. Its looks on bodies of the team's colour.
+      // 1. Its looks on bodies of the team's colour: their segments, ascending.
       std::vector<size_t> ours;
       int64_t theirs = 0;
       for (const size_t v : all) {
@@ -657,13 +649,9 @@ std::vector<SolverDiscovery> DiscoverNumbers(
           total < settings.discover_other_team_share * static_cast<double>(theirs))
         continue;
       // 3. Segments that hold two or more of them.
-      std::vector<size_t> bodies = ours;
-      std::sort(bodies.begin(), bodies.end());
       int64_t repeated = 0;
-      for (size_t i = 0; i < bodies.size();) {
-        size_t past = i + 1;
-        while (past < bodies.size() && bodies[past] == bodies[i])
-          ++past;
+      for (size_t i = 0; i < ours.size();) {
+        const size_t past = RunEnd(ours, i);
         if (past - i >= 2)
           ++repeated;
         i = past;
@@ -676,22 +664,20 @@ std::vector<SolverDiscovery> DiscoverNumbers(
       for (const size_t v : ours) {
         if (named[v] < 0 || named[v] == number)
           continue;
-        if (IsTwoDigitNumber(named[v]) || on(named[v])[v] >= own[v])
+        if (IsTwoDigitNumber(named[v]) || on(named[v], v) >= on(number, v))
           explained += 1.0;
       }
       const double share = explained / total;
       if (share > settings.discover_max_explained)
         continue;
       // 5. A listed one-digit team-mate whose digit it holds, read on those bodies too often.
-      bodies.erase(std::unique(bodies.begin(), bodies.end()), bodies.end());
       bool digit_read = false;
       for (const int digit : {number / 10, number % 10}) {
         if (!listed[team][static_cast<size_t>(digit)])
           continue;
-        const auto& per = on(digit);
         double reads = 0.0;
-        for (const size_t v : bodies)
-          reads += static_cast<double>(per[v]);
+        for (size_t i = 0; i < ours.size(); i = RunEnd(ours, i))
+          reads += static_cast<double>(on(digit, ours[i]));
         if (reads >= settings.discover_digit_ratio * total)
           digit_read = true;
       }
@@ -774,9 +760,9 @@ std::vector<SolverPathShift> PathShifts(
       if (stay.start <= last.end) {
         join = true;
       } else {
-        // Only a stoppage separates them.
+        // Only a stoppage separates them: the one ends and the other begins in the same stoppage.
         const auto before = clock.Where(last.end), now = clock.Where(stay.start);
-        join = !before.inside && !now.inside && before.stretch == now.stretch;
+        join = !before.inside && before == now;
       }
     }
     if (join) {
@@ -789,6 +775,41 @@ std::vector<SolverPathShift> PathShifts(
     }
   }
   return shifts;
+}
+
+std::array<std::vector<int>, 2> ReplacedNumbers(
+    const SolverFront& front,
+    const std::vector<SolverSkater>& skaters,
+    const std::vector<std::vector<SolverPathShift>>& shifts,
+    const std::vector<SolverDiscovery>& discovered,
+    const SolverPathsSettings& settings) {
+  // T13.
+  std::array<std::vector<int>, 2> replaced;
+  for (const size_t team : {size_t{0}, size_t{1}}) {
+    const SolverTeam side = team == 0 ? SolverTeam::kA : SolverTeam::kB;
+    // The numbers discovered on this team: as many make room, and none of them does.
+    std::vector<int> found;
+    for (const auto& discovery : discovered)
+      if (discovery.team == side)
+        found.push_back(discovery.number);
+    // How long his shifts last in all, the instants that read him, his number.
+    std::vector<std::tuple<double, size_t, int>> unseen;
+    for (size_t s = 0; s < skaters.size(); ++s) {
+      const int number = skaters[s].number;
+      if (skaters[s].team != side || !IsTwoDigitNumber(number) ||
+          std::find(found.begin(), found.end(), number) != found.end())
+        continue;
+      double seconds = 0.0;
+      for (const auto& shift : shifts[s])
+        seconds += shift.end - shift.start;
+      if (seconds <= settings.replace_max_stay_s)
+        unseen.emplace_back(seconds, OwnReadInstants(front, side, number).size(), number);
+    }
+    std::sort(unseen.begin(), unseen.end());
+    for (size_t i = 0; i < std::min(found.size(), unseen.size()); ++i)
+      replaced[team].push_back(std::get<2>(unseen[i]));
+  }
+  return replaced;
 }
 
 absl::StatusOr<SolverPaths> SolvePaths(
@@ -809,28 +830,6 @@ absl::StatusOr<SolverPaths> SolvePaths(
   paths.front = std::move(*front);
   paths.ran = evidence.tracks() > 0 && !evidence.play.empty() && !identities.empty() && evidence.looks() > 0;
 
-  SolverPathSegments segments;
-  SolverPathBeliefs beliefs;
-  // The front end and decoder T's identities again, for a changed list of identities.
-  const auto again = [&]() -> absl::Status {
-    auto made = MakeSolverFront(evidence, identities, front_settings);
-    if (!made.ok())
-      return made.status();
-    paths.front = std::move(*made);
-    auto inferred = InferPathIdentities(paths.front, segments, paths_settings, model.paths, cancelled);
-    if (!inferred.ok())
-      return inferred.status();
-    beliefs = std::move(*inferred);
-    return absl::OkStatus();
-  };
-  const auto shifts = [&]() {
-    const auto stays = PathStays(paths.front, segments, beliefs, paths_settings);
-    std::vector<std::vector<SolverPathShift>> of;
-    for (size_t x = 0; x < identities.size(); ++x)
-      if (!identities[x].goalie)
-        of.push_back(PathShifts(stays[x], evidence.clock, paths_settings));
-    return of;
-  };
   const auto skaters = [&]() {
     std::vector<SolverSkater> of;
     for (const auto& identity : identities)
@@ -838,80 +837,77 @@ absl::StatusOr<SolverPaths> SolvePaths(
         of.push_back({identity.team, identity.number});
     return of;
   };
+  if (!paths.ran) {
+    paths.skaters = skaters();
+    paths.shifts.assign(paths.skaters.size(), {});
+    return paths;
+  }
 
-  if (paths.ran) {
-    auto cut = CutPathSegments(evidence, paths_settings, cancelled);
-    if (!cut.ok())
-      return cut.status();
-    segments = std::move(*cut);
+  auto cut = CutPathSegments(evidence, paths_settings, cancelled);
+  if (!cut.ok())
+    return cut.status();
+  const SolverPathSegments segments = std::move(*cut);
+  SolverPathBeliefs beliefs;
+  // Decoder T's identities for the front end as it is; and the front end again, for a changed list.
+  const auto infer = [&]() -> absl::Status {
     auto inferred = InferPathIdentities(paths.front, segments, paths_settings, model.paths, cancelled);
     if (!inferred.ok())
       return inferred.status();
     beliefs = std::move(*inferred);
+    return absl::OkStatus();
+  };
+  const auto again = [&]() -> absl::Status {
+    auto made = MakeSolverFront(evidence, identities, front_settings);
+    if (!made.ok())
+      return made.status();
+    paths.front = std::move(*made);
+    return infer();
+  };
+  // Decoder T's answer for the list as it is.
+  const auto answer = [&]() {
+    paths.skaters = skaters();
+    const auto stays = PathStays(paths.front, segments, beliefs, paths_settings);
+    paths.shifts.clear();
+    for (size_t x = 0; x < identities.size(); ++x)
+      if (!identities[x].goalie)
+        paths.shifts.push_back(PathShifts(stays[x], evidence.clock, paths_settings));
+  };
+  if (const auto status = infer(); !status.ok())
+    return status;
 
-    // T12. Numbers the roster lacks, one at a time: the next may be this one misread.
-    for (int64_t round = 0; round < paths_settings.discover_rounds; ++round) {
-      const auto found = DiscoverNumbers(paths.front, segments, beliefs, paths_settings);
-      if (found.empty())
-        break;
-      // The most looks; of equals the later team, then the larger number.
-      const auto best = std::max_element(found.begin(), found.end(), [](const auto& a, const auto& b) {
-        return std::make_tuple(a.looks, a.team, a.number) < std::make_tuple(b.looks, b.team, b.number);
-      });
-      paths.discovered.push_back(*best);
-      identities.push_back({best->team, best->number, false});
-      if (const auto status = again(); !status.ok())
-        return status;
-    }
-
-    // T13. A discovered number takes the place of a listed two-digit number that decoder T hardly names.
-    if (!paths.discovered.empty()) {
-      const auto seen = shifts();
-      const auto who = skaters();
-      for (const size_t team : {size_t{0}, size_t{1}}) {
-        const SolverTeam side = team == 0 ? SolverTeam::kA : SolverTeam::kB;
-        size_t wanted = 0;
-        for (const auto& discovery : paths.discovered)
-          wanted += discovery.team == side ? 1 : 0;
-        // How long his shifts last in all, the instants that read him, his number.
-        std::vector<std::tuple<double, size_t, int>> unseen;
-        for (size_t s = 0; s < who.size(); ++s) {
-          const bool found_now =
-              std::any_of(paths.discovered.begin(), paths.discovered.end(), [&](const SolverDiscovery& discovery) {
-                return discovery.team == side && discovery.number == who[s].number;
-              });
-          if (who[s].team != side || !IsTwoDigitNumber(who[s].number) || found_now)
-            continue;
-          std::vector<double> lengths;
-          for (const auto& shift : seen[s])
-            lengths.push_back(shift.end - shift.start);
-          const double seconds = CompensatedSum(lengths);
-          if (seconds <= paths_settings.replace_max_stay_s)
-            unseen.emplace_back(seconds, OwnReadInstants(paths.front, side, who[s].number).size(), who[s].number);
-        }
-        std::sort(unseen.begin(), unseen.end());
-        for (size_t i = 0; i < std::min(wanted, unseen.size()); ++i)
-          paths.replaced[team].push_back(std::get<2>(unseen[i]));
-      }
-      if (!paths.replaced[0].empty() || !paths.replaced[1].empty()) {
-        std::vector<SolverIdentity> kept;
-        for (const auto& identity : identities) {
-          const auto& off = paths.replaced[static_cast<size_t>(identity.team)];
-          if (identity.goalie || std::find(off.begin(), off.end(), identity.number) == off.end())
-            kept.push_back(identity);
-        }
-        identities = std::move(kept);
-        if (const auto status = again(); !status.ok())
-          return status;
-      }
-    }
+  // T12. Numbers the roster lacks, one at a time: the next may be this one misread.
+  for (int64_t round = 0; round < paths_settings.discover_rounds; ++round) {
+    const auto found = DiscoverNumbers(paths.front, segments, beliefs, paths_settings);
+    if (found.empty())
+      break;
+    // The most looks; of equals the later team, then the larger number.
+    const auto best = std::max_element(found.begin(), found.end(), [](const auto& a, const auto& b) {
+      return std::make_tuple(a.looks, a.team, a.number) < std::make_tuple(b.looks, b.team, b.number);
+    });
+    paths.discovered.push_back(*best);
+    identities.push_back({best->team, best->number, false});
+    if (const auto status = again(); !status.ok())
+      return status;
   }
 
-  paths.skaters = skaters();
-  if (paths.ran)
-    paths.shifts = shifts();
-  else
-    paths.shifts.assign(paths.skaters.size(), {});
+  // T13. A discovered number takes the place of a listed number that decoder T hardly names.
+  answer();
+  paths.replaced = ReplacedNumbers(paths.front, paths.skaters, paths.shifts, paths.discovered, paths_settings);
+  if (!paths.replaced[0].empty() || !paths.replaced[1].empty()) {
+    // A goalie's number is no skater's of his team, so no goalie goes with a replaced skater.
+    identities.erase(
+        std::remove_if(
+            identities.begin(),
+            identities.end(),
+            [&](const SolverIdentity& identity) {
+              const auto& off = paths.replaced[static_cast<size_t>(identity.team)];
+              return std::find(off.begin(), off.end(), identity.number) != off.end();
+            }),
+        identities.end());
+    if (const auto status = again(); !status.ok())
+      return status;
+    answer();
+  }
   return paths;
 }
 

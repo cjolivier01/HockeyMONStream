@@ -58,7 +58,8 @@ struct SolverColour {
 // A look is labelled A where a read of it, by a reader in use, is a two-digit number that team A lists as
 // skater or goalie and team B does not; B likewise; a look labelled both ways has no label. The model is a
 // linear discriminant on the 69 colour numbers, each standardised over the labelled looks.
-// InvalidArgument where the discriminant has no solution, which a ridge above 0 rules out.
+// InvalidArgument for a listed number that is not 0 to 99, and where the discriminant has no solution, which
+// a ridge above 0 rules out.
 absl::StatusOr<SolverColour> SolverColourOf(
     const SolverEvidence& evidence,
     const std::vector<SolverReads>& reads,

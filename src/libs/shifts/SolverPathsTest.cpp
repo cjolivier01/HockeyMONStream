@@ -287,6 +287,31 @@ void TheRuns() {
   Expect(
       segments.size() == 0 && segments.look_segment == std::vector<int64_t>({-1}) && segments.order.empty(),
       "No tracks: no segment");
+  // The very first row can be a contact row: contacts at steps 0 and 3 take the rows between them.
+  Ice first;
+  first.Boxes(0, 6, 1, 0, 0).Box(0, 2, 0, 0).Box(3, 2, 0, 0);
+  segments = Take(CutPathSegments(first.Done(), settings), "a contact at the first row");
+  Expect(
+      segments.id == std::vector<uint64_t>({1, 1, 2}) && segments.rows == std::vector<int64_t>({4, 3, 2}) &&
+          segments.contact == std::vector<bool>({true, false, true}),
+      "A contact at the first row of all is joined to the next like any other");
+  // Steps are counted from the times and not from the first row: the same five steps later.
+  Ice later;
+  later.Boxes(5, 11, 1, 0, 0).Box(5, 2, 0, 0).Box(8, 2, 0, 0);
+  segments = Take(CutPathSegments(later.Done(), settings), "tracks that begin later");
+  Expect(
+      segments.rows == std::vector<int64_t>({4, 3, 2}) && segments.contact == std::vector<bool>({true, false, true}) &&
+          segments.t0 == std::vector<double>({At(5), At(9), At(5)}),
+      "Tracks that begin at their sixth step are cut as tracks that begin at their first");
+  // An id's rows are taken in the order of their times, whatever order the evidence has them in.
+  Ice three;
+  three.Boxes(0, 2, 1, 0, 0);
+  SolverEvidence turned = three.Done();
+  std::swap(turned.track_t[0], turned.track_t[2]);
+  segments = Take(CutPathSegments(turned, settings), "rows out of the order of their times");
+  Expect(
+      segments.size() == 1 && segments.t0[0] == At(0) && segments.t1[0] == At(2),
+      "An id's rows are walked by their times");
 }
 
 void TheStandingStill() {
@@ -332,6 +357,18 @@ void TheStandingStill() {
     sink.Box(step, 1, 100, static_cast<double>(step));
   segments = Take(CutPathSegments(sink.Done(), settings), "a body that sinks");
   Expect(segments.parked[0] == 86.0 / 91.0, "The feet's range counts as the centre's does");
+  // And the other way: the range is from the least to the largest, wherever in the window they are.
+  Ice rise, back;
+  rise.Play(0, 100);
+  back.Play(0, 100);
+  for (int64_t step = 0; step <= 90; ++step) {
+    rise.Box(step, 1, 100, 190.0 - static_cast<double>(step));
+    back.Box(step, 1, 190.0 - static_cast<double>(step), 100);
+  }
+  segments = Take(CutPathSegments(rise.Done(), settings), "a body that rises");
+  Expect(segments.parked[0] == 86.0 / 91.0, "A body that rises is no more still than one that sinks");
+  segments = Take(CutPathSegments(back.Done(), settings), "a body that drifts back");
+  Expect(segments.parked[0] == 86.0 / 91.0, "Nor one that drifts the other way");
   // The centre is the left edge and half the width; the feet are the top and the height. A box that grows
   // to the right and downward moves both.
   Ice grow;
@@ -353,6 +390,24 @@ void TheStandingStill() {
         step, 1, 100 + (step % 3 == 0 ? 85.0 : 0.0), step % 3 == 1 ? 220.0 : 100.0, 60, step % 3 == 1 ? 30.0 : 150.0);
   segments = Take(CutPathSegments(mixed.Done(), settings), "a body of two heights");
   Expect(segments.parked[0] == 1.0, "The median height of 150 allows a range of 85 where the mean of 110 would not");
+  // The median exactly. An id of 81 rows, and of 82, has one window, which holds all its rows. Their heights
+  // are all different, ten apart from 100 on, and stand in no order; the feet stay, and one row stands
+  // sideways by the range to try.
+  const auto window = [&](int64_t rows, double range) {
+    Ice ice;
+    ice.Play(0, 100);
+    for (int64_t step = 0; step < rows; ++step) {
+      const double height = 100.0 + 10.0 * static_cast<double>((step * 7) % rows);
+      ice.Box(step, 1, step == 3 ? 100.0 + range : 100.0, 1000.0 - height, 60, height);
+    }
+    return Take(CutPathSegments(ice.Done(), settings), "one window").parked[0];
+  };
+  Expect(window(81, 299) == 1.0, "Of 81 heights from 100 to 900 the median is 500: a range of 299 is under 0.6 of it");
+  Expect(window(81, 301) == 0.0, "And a range of 301 is not");
+  Expect(
+      window(82, 302) == 1.0,
+      "Of 82 heights from 100 to 910 the median is 505, half way between the two in the middle");
+  Expect(window(82, 304) == 0.0, "And a range of 304 is not under 0.6 of that");
   // Play: the window needs 0.8 of its length in play. Play up to 7.92 s is under 0.8 of the 9.9099 s the
   // first window spans, play up to 7.93 s is over; later windows hold less play.
   for (const double whistle : {7.92, 7.93}) {
@@ -369,7 +424,27 @@ void TheStandingStill() {
   less.Play(0, 7.5).Boxes(0, 100, 1, 100, 100);
   segments = Take(CutPathSegments(less.Done(), settings), "less play");
   Expect(segments.parked[0] == 100.0 / 75.0, "With a share of 0.75, play up to 7.5 s is enough");
+  // A share of 1 is a window that lies in play from its first row to its last.
+  settings.park_play_share = 1.0;
+  segments = Take(CutPathSegments(still.Done(), settings), "a stand all in play");
+  Expect(segments.parked[0] == 1.0, "A window wholly in play has a share of 1");
   settings = paths_baseline;
+  // A window whose rows span exactly 0.8 of its length is long enough: 81 rows span 8.008 s.
+  settings.park_window_s = (At(80) - At(0)) / 0.8;
+  Ice exact;
+  exact.Play(0, 100).Boxes(0, 80, 1, 100, 100);
+  segments = Take(CutPathSegments(exact.Done(), settings), "a window of exactly the span");
+  Expect(
+      0.8 * settings.park_window_s == At(80) - At(0) && segments.parked[0] == 1.0,
+      "Rows that span exactly 0.8 of the window are enough");
+  settings = paths_baseline;
+  // The centre is the middle of the box: one that widens to both sides stays where it is.
+  Ice wider;
+  wider.Play(0, 100);
+  for (int64_t step = 0; step <= 90; ++step)
+    wider.Box(step, 1, 100.0 - static_cast<double>(step), 100, 60 + 2.0 * static_cast<double>(step), 150);
+  segments = Take(CutPathSegments(wider.Done(), settings), "a box that widens to both sides");
+  Expect(segments.parked[0] == 1.0, "A box that widens by a pixel to either side a step keeps its centre");
   // A stand outside play is no stand, and its rows count over 1.
   Ice outside;
   outside.Play(50, 60).Boxes(0, 100, 1, 100, 100);
@@ -435,6 +510,27 @@ void TheLooks() {
         segments.look_segment[i] == ordered[i].segment,
         "A look of id " + std::to_string(ordered[i].track) + " at " + Show(ordered[i].t) + " s: " + ordered[i].why +
             " (segment " + std::to_string(segments.look_segment[i]) + ")");
+  // Two segments next to each other, a step apart: the free rows of id 7 end at step 14 and its contact
+  // begins at step 15. A look belongs to the later one from 0.051 s before its first row on.
+  Ice next;
+  next.Boxes(10, 14, 7, 0, 0).Boxes(15, 20, 7, 500, 500).Boxes(15, 20, 8, 500, 500);
+  const double on_the_slack = At(15) - 0.051;
+  next.Look(At(14) + 0.049, 7);
+  next.Look(on_the_slack, 7);
+  next.Look(At(14) + 0.0505, 7);
+  const auto beside = Take(CutPathSegments(next.Done(), settings), "two segments a step apart");
+  Expect(on_the_slack + 0.051 == At(15), "The second look lies 0.051 s before the contact's first row, to the bit");
+  Expect(
+      beside.look_segment == std::vector<int64_t>({0, 1, 1}),
+      "0.049 s after the free rows: theirs; 0.051 s before the contact's first row, and nearer: the contact's");
+  // A look exactly between two segments, 0.2002 s from each, goes to the earlier.
+  Ice between;
+  between.Boxes(10, 15, 7, 0, 0).Boxes(19, 25, 7, 500, 500).Boxes(19, 25, 8, 500, 500);
+  const double middle = (At(15) + At(19)) / 2;
+  between.Look(middle, 7);
+  const auto halfway = Take(CutPathSegments(between.Done(), settings), "a look between two segments");
+  Expect(middle - At(15) == At(19) - middle, "The look is as far from the one as from the other, to the bit");
+  Expect(halfway.look_segment == std::vector<int64_t>({0}), "Of two segments equally near, the earlier");
   // A cut too wide to be near on both sides: 0.52 s between two rows leaves a look in the middle alone.
   Ice wide;
   wide.Boxes(10, 20, 7, 0, 0).Boxes(27, 30, 7, 500, 500).Boxes(27, 30, 8, 500, 500);
@@ -481,6 +577,55 @@ std::vector<double> ByCounting(
   for (double& value : marginal)
     value /= total;
   return marginal;
+}
+
+// The posteriors of a chain in which each node's parent is the node before it, by the forward and the
+// backward sums of a hidden Markov chain, each scaled to a sum of 1 at every node.
+std::vector<double> AlongAPath(
+    const std::vector<double>& log_evidence,
+    size_t columns,
+    const std::vector<double>& stay,
+    const std::vector<double>& prior) {
+  const size_t nodes = stay.size();
+  std::vector<double> seen(nodes * columns), forward(nodes * columns), backward(nodes * columns, 1.0);
+  for (size_t i = 0; i < seen.size(); ++i)
+    seen[i] = std::exp(log_evidence[i]);
+  const auto scale = [&](double* row) {
+    double sum = 0.0;
+    for (size_t x = 0; x < columns; ++x)
+      sum += row[x];
+    for (size_t x = 0; x < columns; ++x)
+      row[x] /= sum;
+  };
+  for (size_t v = 0; v < nodes; ++v) {
+    double* row = forward.data() + v * columns;
+    for (size_t x = 0; x < columns; ++x) {
+      // Before node v is seen: drawn, or kept from the node before it, whose row sums to 1.
+      double before = prior[x];
+      if (v > 0)
+        before = stay[v] * forward[(v - 1) * columns + x] + (1.0 - stay[v]) * prior[x];
+      row[x] = before * seen[v * columns + x];
+    }
+    scale(row);
+  }
+  for (size_t v = nodes - 1; v-- > 0;) {
+    const double* next = backward.data() + (v + 1) * columns;
+    const double* next_seen = seen.data() + (v + 1) * columns;
+    double drawn = 0.0;
+    for (size_t x = 0; x < columns; ++x)
+      drawn += prior[x] * next_seen[x] * next[x];
+    double* row = backward.data() + v * columns;
+    for (size_t x = 0; x < columns; ++x)
+      row[x] = stay[v + 1] * next_seen[x] * next[x] + (1.0 - stay[v + 1]) * drawn;
+    scale(row);
+  }
+  std::vector<double> posterior(nodes * columns);
+  for (size_t v = 0; v < nodes; ++v) {
+    for (size_t x = 0; x < columns; ++x)
+      posterior[v * columns + x] = forward[v * columns + x] * backward[v * columns + x];
+    scale(posterior.data() + v * columns);
+  }
+  return posterior;
 }
 
 void TheChain() {
@@ -550,12 +695,79 @@ void TheChain() {
   Expect(
       rows[0] == 1.0 && rows[1] == 0.0 && rows[2] == 1.0 && rows[3] == 0.0,
       "A child that rules an identity out rules it out for its parent, and nothing is divided by nothing");
-  // No node, no column.
+  // What a child told is divided out of its parent's belief down to 1e-300, and by 1e-300 below that. A
+  // child that surely copies and is the second identity at 1.5e-300 is that; at 0.5e-300 it is half of it.
+  rows = {0.0, 0.0, 0.0, std::log(1.5e-300)};
+  ChainPosteriors(&rows, 2, {-1, 0}, {0.0, 1.0}, {0.5, 0.5}, {0, 1});
+  Expect(Near(rows[3] / 1.5e-300, 1.0, 1e-9), "A message of 1.5e-300 is divided out whole");
+  rows = {0.0, 0.0, 0.0, std::log(0.5e-300)};
+  ChainPosteriors(&rows, 2, {-1, 0}, {0.0, 1.0}, {0.5, 0.5}, {0, 1});
+  Expect(Near(rows[3] / 0.25e-300, 1.0, 1e-9), "A message of 0.5e-300 is divided out as 1e-300");
+  // No node.
   rows.clear();
   ChainPosteriors(&rows, 3, {}, {}, prior, {});
   Expect(rows.empty(), "No node: nothing");
-  ChainPosteriors(&rows, 0, {}, {}, {}, {});
-  Expect(rows.empty(), "No column: nothing");
+
+  // Long chains. What a node says is brought to a sum of 1 before it is told to its parent, or the numbers
+  // of a long chain run out. First the other way of reckoning a chain against counting, on six nodes.
+  {
+    const std::vector<int64_t> path = {-1, 0, 1, 2, 3, 4};
+    const std::vector<double> stays = {0.0, 0.95, 0.9, 0.5, 0.99, 0.2};
+    const std::vector<double> seen = {
+        0.3, -1.2, 2.0, 0.0, 0.7, -0.4, -2.0, 1.1, 0.2, 3.0, 0.0, -1.0, 0.5, 0.5, 4.0, 0.1, -0.3, 0.6};
+    const auto along = AlongAPath(seen, 3, stays, prior), counted = ByCounting(seen, 3, path, stays, prior);
+    rows = seen;
+    ChainPosteriors(&rows, 3, path, stays, prior, {0, 1, 2, 3, 4, 5});
+    for (size_t i = 0; i < seen.size(); ++i)
+      Expect(
+          Near(along[i], counted[i], 1e-12) && Near(rows[i], counted[i], 1e-12),
+          "A path of six nodes, three ways: posterior " + std::to_string(i));
+  }
+  // 400 nodes that take turns in being surely the one and surely the other identity: what each tells its
+  // parent is a two-hundredth of what it was told.
+  {
+    const size_t nodes = 400;
+    std::vector<int64_t> path(nodes);
+    std::vector<size_t> order(nodes);
+    std::vector<double> stays(nodes, 0.99), seen(nodes * 2);
+    for (size_t v = 0; v < nodes; ++v) {
+      path[v] = static_cast<int64_t>(v) - 1;
+      order[v] = v;
+      seen[v * 2 + v % 2] = 0.0;
+      seen[v * 2 + 1 - v % 2] = -50.0;
+    }
+    stays[0] = 0.0;
+    rows = seen;
+    ChainPosteriors(&rows, 2, path, stays, {0.5, 0.5}, order);
+    const auto along = AlongAPath(seen, 2, stays, {0.5, 0.5});
+    bool same = true, sure = true;
+    for (size_t i = 0; i < rows.size(); ++i)
+      same = same && Near(rows[i], along[i], 1e-9);
+    for (size_t v = 0; v < nodes; ++v)
+      sure = sure && rows[v * 2 + v % 2] > 0.999999;
+    Expect(same, "A chain of 400 nodes that disagree is the forward and backward sums' answer");
+    Expect(sure, "And each node is what it was seen as");
+  }
+  // 1,200 nodes that are all surely the first identity, each copying its parent at even odds: what each
+  // tells is about half of what it was told, and nothing of it is another identity's.
+  {
+    const size_t nodes = 1200;
+    std::vector<int64_t> path(nodes);
+    std::vector<size_t> order(nodes);
+    std::vector<double> stays(nodes, 0.5), seen(nodes * 3, -std::numeric_limits<double>::infinity());
+    for (size_t v = 0; v < nodes; ++v) {
+      path[v] = static_cast<int64_t>(v) - 1;
+      order[v] = v;
+      seen[v * 3] = 0.0;
+    }
+    stays[0] = 0.0;
+    rows = seen;
+    ChainPosteriors(&rows, 3, path, stays, {0.01, 0.495, 0.495}, order);
+    bool first = true;
+    for (size_t v = 0; v < nodes; ++v)
+      first = first && rows[v * 3] == 1.0 && rows[v * 3 + 1] == 0.0 && rows[v * 3 + 2] == 0.0;
+    Expect(first, "A chain of 1,200 nodes that are all the first identity: every one of them is");
+  }
 }
 
 // ---- T7 to T9, T11: what a segment's looks say.
@@ -667,17 +879,24 @@ void TheReadWeights() {
   // What does not weigh: a number nobody lists, a text with a zero before its digit, nothing; and a look
   // without a segment.
   {
-    Alone alone(4);
+    Alone alone(5);
     const size_t far = alone.ice.Look(30.0, 5);
-    Reads reads(alone.ice.evidence, Listed({17, 7}));
-    reads.Stock(0, "99", 0.99).Stock(1, "07", 0.99).Stock(2, "", 0.99).Stock(3, "71", 0.99).Stock(far, "17", 0.99);
+    Reads reads(alone.ice.evidence, Listed({17, 7, 0}));
+    reads.Stock(0, "98", 0.99).Stock(1, "07", 0.99).Stock(2, "", 0.99).Stock(3, "71", 0.99).Stock(4, "00", 0.99);
+    reads.Stock(far, "17", 0.99);
     const auto segments = Take(CutPathSegments(alone.ice.evidence, settings), "one segment");
     const auto beliefs = Take(InferPathIdentities(reads.front, segments, settings, model.paths), "beliefs");
     Expect(segments.look_segment[far] == -1, "A look 29 s after the id's last row has no segment");
     Expect(
-        Same(beliefs, Posterior({0.0, 0.0, 0.0}), "reads of nobody"),
-        "A number nobody lists, 07, nothing and a read without a segment weigh nothing");
-    Expect(beliefs.Reads(0, 1) == 0 && beliefs.Reads(0, 2) == 0, "And no read is counted");
+        Same(beliefs, Posterior({0.0, 0.0, 0.0, 0.0}), "reads of nobody"),
+        "A number nobody lists, 07 and 00 beside a listed 7 and a listed 0, nothing, and a read without a "
+        "segment weigh nothing");
+    Expect(beliefs.Reads(0, 1) == 0 && beliefs.Reads(0, 2) == 0 && beliefs.Reads(0, 3) == 0, "And no read is counted");
+    // The same with both readers in use and 99 listed: a text that spells no number is nobody's.
+    Reads both(alone.ice.evidence, Listed({17, 7, 0, 99}), true);
+    both.Stock(1, "07", 0.99).Stock(2, "", 0.99).Stock(4, "00", 0.99).Pinned(1, "00", 0.99).Pinned(3, "07", 0.99);
+    const auto two = Take(InferPathIdentities(both.front, segments, settings, model.paths), "beliefs");
+    Expect(Same(two, Posterior({0.0, 0.0, 0.0, 0.0, 0.0}), "texts that spell no number"), "With two readers too");
   }
   // The stock reader's texts under its floor: two-digit numbers only, from 0.5 on, and not at all where
   // their weight is 0.
@@ -709,6 +928,30 @@ void TheReadWeights() {
     beliefs = Take(InferPathIdentities(reads.front, segments, more, model.paths), "beliefs");
     Expect(
         Same(beliefs, Posterior({0.0, 0.0, 0.0, 0.0}), "under the least confidence"), "Under that confidence: nothing");
+    // Under the floor is under it: where the weight there is larger than the floor's own, a read at the
+    // floor still weighs its own.
+    more = settings;
+    more.w2_stock_min = 5.0;
+    reads.Stock(0, "17", 0.65);
+    beliefs = Take(InferPathIdentities(reads.front, segments, more, model.paths), "beliefs");
+    Expect(Same(beliefs, Posterior({0.0, 3.0, 0.0, 0.0}), "at the floor"), "A read at the floor weighs 3");
+    reads.Stock(0, "17", 0.6499);
+    beliefs = Take(InferPathIdentities(reads.front, segments, more, model.paths), "beliefs");
+    Expect(Same(beliefs, Posterior({0.0, 5.0, 0.0, 0.0}), "under the floor"), "And one just under it the 5 set there");
+    reads.Stock(0, "17", 0.6);
+    more = settings;
+    more.w2_stock_min = 0.5;
+    beliefs = Take(InferPathIdentities(reads.front, segments, more, model.paths), "beliefs");
+    Expect(
+        Same(beliefs, Posterior({0.0, 0.5, 0.0, 0.0}), "a small weight under the floor") && beliefs.Reads(0, 1) == 1,
+        "A weight of 0.5 under the floor is a weight, and its read is counted");
+    // A two-digit number nobody lists has no column to count in, under the floor either.
+    reads.Stock(0, "55", 0.6);
+    beliefs = Take(InferPathIdentities(reads.front, segments, settings, model.paths), "beliefs");
+    Expect(
+        Same(beliefs, Posterior({0.0, 0.0, 0.0, 0.0}), "an unlisted number under the floor"),
+        "A number nobody lists, read under the floor, weighs nothing");
+    reads.Stock(0, "17", 0.6);
     // The sure confidence is a setting too: a tier is one for the floor and one for the sure confidence.
     reads.Stock(0, "17", 0.7).Stock(1, "", 0.0);
     more = settings;
@@ -731,8 +974,20 @@ void TheReadWeights() {
     const auto segments = Take(CutPathSegments(alone.ice.evidence, settings), "one segment");
     SolverModel::Paths other = model.paths;
     other.w2_stock = {1.25, 2.5};
-    const auto beliefs = Take(InferPathIdentities(reads.front, segments, settings, other), "beliefs");
+    auto beliefs = Take(InferPathIdentities(reads.front, segments, settings, other), "beliefs");
     Expect(Same(beliefs, Posterior({0.0, 1.25, 2.5}), "another model"), "The weights are the model's");
+    other.w2_stock = {0.25, 0.5};
+    beliefs = Take(InferPathIdentities(reads.front, segments, settings, other), "beliefs");
+    Expect(
+        Same(beliefs, Posterior({0.0, 0.25, 0.5}), "small weights") && beliefs.Reads(0, 1) == 1 &&
+            beliefs.Reads(0, 2) == 1,
+        "A weight under 1 is a weight, and its read is counted");
+    other.w2_stock = {0.0, 0.5};
+    beliefs = Take(InferPathIdentities(reads.front, segments, settings, other), "beliefs");
+    Expect(
+        Same(beliefs, Posterior({0.0, 0.0, 0.5}), "no weight at the floor") && beliefs.Reads(0, 1) == 0 &&
+            beliefs.Reads(0, 2) == 1,
+        "A read whose weight is 0 is not counted");
   }
   // The prior is the setting's.
   {
@@ -806,6 +1061,30 @@ void TheTwoReaders() {
   Expect(
       Same(beliefs, Posterior({0.0, 4.75, 0.0}), "another model"),
       "The second reader's larger weight, and 1.25 for agreeing");
+  // Two readers agree wherever each weighs anything at all.
+  other = model.paths;
+  other.w2_pinned = {0.5, 0.75};
+  Expect(
+      Same(
+          Take(InferPathIdentities(reads.front, segments, settings, other), "beliefs"),
+          Posterior({0.0, 3.5, 0.0}),
+          "a small weight of the second reader"),
+      "The stock reader's 3 and half a point for agreeing with a read that weighs 0.5");
+  other = model.paths;
+  other.w2_stock = {0.25, 0.5};
+  Expect(
+      Same(
+          Take(InferPathIdentities(reads.front, segments, settings, other), "beliefs"),
+          Posterior({0.0, 1.9, 0.0}),
+          "a small weight of the stock reader"),
+      "The second reader's 1.4 and half a point for agreeing with a read that weighs 0.25");
+  other.w2_stock = {0.0, 0.5};
+  Expect(
+      Same(
+          Take(InferPathIdentities(reads.front, segments, settings, other), "beliefs"),
+          Posterior({0.0, 1.4, 0.0}),
+          "no weight of the stock reader"),
+      "A read that weighs nothing agrees with nobody");
   // The second reader alone: no stock reader, no text under a floor.
   Reads only(alone.ice.evidence, listed);
   only.front.reads[0].reader = "pinned";
@@ -1014,13 +1293,20 @@ void TheWeakNumbers() {
   }
   {
     // 10 shares a digit in its place: a 1 first or a 0 second. Bodies that are surely 18 and 30 do not
-    // count for it, a body that is surely 27 does.
+    // count for it; bodies that are surely 27, 41 and 21 do.
     Ice ice;
     ice.Boxes(0, 9, 1, 100, 100).Boxes(0, 9, 2, 600, 600).Boxes(0, 9, 3, 1100, 1100).Boxes(0, 9, 4, 1600, 1600);
+    ice.Boxes(0, 9, 5, 2100, 2100);
     std::vector<std::pair<size_t, const char*>> texts;
-    for (const uint64_t id : {1, 2, 3, 4})
+    for (const uint64_t id : {1, 2, 3, 4, 5})
       for (int i = 0; i < 3; ++i)
-        texts.emplace_back(ice.Look(0.25, id), id == 1 ? "18" : id == 2 ? "30" : id == 3 ? "27" : "41");
+        texts.emplace_back(
+            ice.Look(0.25, id),
+            id == 1       ? "18"
+                : id == 2 ? "30"
+                : id == 3 ? "27"
+                : id == 4 ? "41"
+                          : "21");
     for (int i = 0; i < 6; ++i) {
       texts.emplace_back(ice.Look(0.25, 1), "10");
       texts.emplace_back(ice.Look(0.25, 2), "10");
@@ -1029,19 +1315,97 @@ void TheWeakNumbers() {
       texts.emplace_back(ice.Look(0.25, 3), "10");
     texts.emplace_back(ice.Look(0.25, 4), "");
     ice.Done();
-    Reads reads(ice.evidence, Listed({10, 18, 27, 30, 41, 1, 0, 4}));
+    Reads reads(ice.evidence, Listed({10, 18, 27, 30, 41, 21, 1, 0, 4}));
     for (const auto& [look, text] : texts)
       reads.Stock(look, text, 0.99);
-    const auto segments = Take(CutPathSegments(ice.evidence, settings), "four segments");
+    const auto segments = Take(CutPathSegments(ice.evidence, settings), "five segments");
     const auto beliefs = Take(InferPathIdentities(reads.front, segments, settings, model.paths), "beliefs");
-    // Other bodies for 10: those of 27 (5 looks, 2 reads of 10) and 41 (4 looks, none).
+    // Other bodies for 10: those of 27 (5 looks, 2 reads of 10), 41 (4 looks, none) and 21 (3 looks, none).
     Expect(
-        beliefs.weights[1][10].floor == weight(2, 9, settings, 0.03),
+        beliefs.weights[1][10].floor == weight(2, 12, settings, 0.03),
         "10 is measured on bodies without a 1 first or a 0 second");
-    // For 1: the bodies of 30 and 27 (9 and 5 looks); for 0: 18, 27 and 41; for 4: 18, 30 and 27.
+    // For 1: the bodies of 30 and 27 (9 and 5 looks); for 0: 18, 27, 41 and 21; for 4: 18, 30, 27 and 21.
     Expect(beliefs.weights[1][1].floor == weight(0, 14, settings, 0.03), "1 on bodies whose number holds no 1");
-    Expect(beliefs.weights[1][0].floor == weight(0, 18, settings, 0.03), "0 on bodies whose number holds no 0");
-    Expect(beliefs.weights[1][4].floor == weight(0, 23, settings, 0.03), "4 on bodies whose number holds no 4");
+    Expect(beliefs.weights[1][0].floor == weight(0, 21, settings, 0.03), "0 on bodies whose number holds no 0");
+    Expect(beliefs.weights[1][4].floor == weight(0, 26, settings, 0.03), "4 on bodies whose number holds no 4");
+  }
+  {
+    // 0 is a number like any other one-digit number: read alone, and by both readers.
+    Alone alone(1);
+    Reads reads(alone.ice.evidence, Listed({17, 0}));
+    reads.Stock(0, "0", 0.7);
+    const auto segments = Take(CutPathSegments(alone.ice.evidence, settings), "one segment");
+    auto beliefs = Take(InferPathIdentities(reads.front, segments, settings, model.paths), "beliefs");
+    const double w = weight(0, 0, settings, 0.03);
+    Expect(
+        Same(beliefs, Posterior({0.0, 0.0, w}), "a read of 0") && beliefs.Reads(0, 2) == 1,
+        "A read of 0 weighs for the player who wears 0");
+    reads.Stock(0, "0", 0.99);
+    beliefs = Take(InferPathIdentities(reads.front, segments, settings, model.paths), "beliefs");
+    Expect(Same(beliefs, Posterior({0.0, 0.0, w + 0.5}), "a sure read of 0"), "And half a point more where it is sure");
+    Reads both(alone.ice.evidence, Listed({17, 0}), true);
+    both.Stock(0, "0", 0.7).Pinned(0, "0", 0.9);
+    beliefs = Take(InferPathIdentities(both.front, segments, settings, model.paths), "beliefs");
+    const double second = weight(0, 0, settings, settings.hit_rate.pinned);
+    Expect(
+        Same(beliefs, Posterior({0.0, 0.0, std::max(w, second) + 0.5}), "two reads of 0") && beliefs.Reads(0, 2) == 1,
+        "Both readers give a 0: the larger weight, what agreeing adds, and one read");
+    both.Stock(0, "", 0.0);
+    beliefs = Take(InferPathIdentities(both.front, segments, settings, model.paths), "beliefs");
+    Expect(
+        Same(beliefs, Posterior({0.0, 0.0, second}), "the second reader's 0") && beliefs.Reads(0, 2) == 1,
+        "The second reader alone gives a 0");
+  }
+  {
+    // The body that is surely somebody can be the first player listed.
+    Ice ice;
+    ice.Boxes(0, 9, 1, 100, 100);
+    std::vector<size_t> looks;
+    for (int i = 0; i < 10; ++i)
+      looks.push_back(ice.Look(0.25, 1));
+    ice.Done();
+    Reads reads(ice.evidence, Listed({18, 7}));
+    for (int i = 0; i < 3; ++i)
+      reads.Stock(looks[static_cast<size_t>(i)], "18", 0.99);
+    const auto segments = Take(CutPathSegments(ice.evidence, settings), "one segment");
+    const auto beliefs = Take(InferPathIdentities(reads.front, segments, settings, model.paths), "beliefs");
+    Expect(
+        beliefs.weights[1][7].floor == weight(0, 10, settings, 0.03),
+        "Ten looks on a body that is surely the first player listed");
+  }
+  {
+    // A body is sure from exactly the posterior the setting says. Where a body is nobody at 0.25, two
+    // players are listed and nothing is read, a body is the first of them at exactly 0.375.
+    Alone alone(4);
+    Reads reads(alone.ice.evidence, Listed({18, 7}));
+    const auto segments = Take(CutPathSegments(alone.ice.evidence, settings), "one segment");
+    SolverPathsSettings exact = settings;
+    exact.p_other = 0.25;
+    exact.sure_body = 0.375;
+    auto beliefs = Take(InferPathIdentities(reads.front, segments, exact, model.paths), "beliefs");
+    Expect(
+        beliefs.posterior == std::vector<double>({0.25, 0.375, 0.375}),
+        "Two listed players and nothing read: each at 0.375, to the bit");
+    Expect(
+        beliefs.weights[1][7].floor == weight(0, 4, exact, 0.03),
+        "At a posterior of exactly what is asked for a body is sure, and its four looks count");
+    exact.sure_body = std::nextafter(0.375, 1.0);
+    beliefs = Take(InferPathIdentities(reads.front, segments, exact, model.paths), "beliefs");
+    Expect(beliefs.weights[1][7].floor == weight(0, 0, exact, 0.03), "A little under it, it is not");
+  }
+  {
+    // A body that is surely a player of one digit is no body to measure on: team A lists a 7 alone, team B
+    // a 3, and three looks of team A's colour make a body surely the 7.
+    Alone alone(3);
+    Reads reads(alone.ice.evidence, Listed({7}, {3}));
+    reads.front.z = {3.0, 3.0, 3.0};
+    const auto segments = Take(CutPathSegments(alone.ice.evidence, settings), "one segment");
+    SolverPathsSettings lower = settings;
+    lower.sure_body = 0.9;
+    const auto beliefs = Take(InferPathIdentities(reads.front, segments, lower, model.paths), "beliefs");
+    Expect(beliefs.Best(0) == 1 && beliefs.Posterior(0, 1) > 0.9, "The body is surely team A's 7, by its colour");
+    Expect(
+        beliefs.weights[1][3].floor == weight(0, 0, lower, 0.03), "And its looks do not count for the weight of a 3");
   }
 }
 
@@ -1137,6 +1501,23 @@ void TheDiscovery() {
     Expect(bodies.Discover(fewer).empty(), "Where thirteen are needed, twelve are too few");
     fewer.discover_min_looks = 0;
     Expect(bodies.Discover(fewer).empty(), "And where none is needed, nothing is discovered");
+    fewer.discover_min_looks = 1;
+    Expect(bodies.Discover(fewer) == Found({{SolverTeam::kA, 21, 12, 4, 0.0}}), "Where one is needed, discovery is on");
+    // One look on one body is a discovery where one look and no body with two are asked for.
+    Bodies single(Listed({17}, {44}));
+    single.Looks(static_cast<int64_t>(single.Body(3.0)), "21", 1);
+    fewer.discover_min_segments = 0;
+    Expect(single.Discover(fewer) == Found({{SolverTeam::kA, 21, 1, 0, 0.0}}), "One look, where one is enough");
+    // The looks come in any order of their bodies.
+    Bodies mixed(Listed({17}, {44}));
+    for (int i = 0; i < 4; ++i)
+      mixed.Body(3.0);
+    for (int round = 0; round < 3; ++round)
+      for (const int64_t body : {2, 0, 3, 1})
+        mixed.Looks(body, "21", 1);
+    Expect(
+        mixed.Discover(settings) == Found({{SolverTeam::kA, 21, 12, 4, 0.0}}),
+        "Twelve looks that go round four bodies three times");
     fewer = settings;
     fewer.discover_confidence = 0.7999;
     Expect(bodies.Discover(fewer) == Found({{SolverTeam::kA, 21, 13, 4, 0.0}}), "The confidence is the setting's");
@@ -1155,6 +1536,16 @@ void TheDiscovery() {
     Expect(
         bodies.Discover(lower) == Found({{SolverTeam::kA, 21, 12, 4, 0.0}}),
         "The colour a body needs is the setting's");
+    // Four bodies of the team's colour with two looks each, and four looks more on a body of too little
+    // colour: bodies enough, looks too few.
+    Bodies eight(Listed({17}, {44}));
+    for (int i = 0; i < 4; ++i)
+      eight.Looks(static_cast<int64_t>(eight.Body(3.0)), "21", 2);
+    eight.Looks(static_cast<int64_t>(eight.Body(2.5)), "21", 4);
+    Expect(eight.Discover(settings).empty(), "Eight looks on four bodies of the team's colour are too few");
+    Expect(
+        eight.Discover(lower) == Found({{SolverTeam::kA, 21, 12, 5, 0.0}}),
+        "And twelve on five where the fifth body's colour is enough");
   }
   // The bodies with two looks: four.
   {
@@ -1169,6 +1560,12 @@ void TheDiscovery() {
     SolverPathsSettings more = settings;
     more.discover_min_segments = 5;
     Expect(bodies.Discover(more).empty(), "Where five bodies are needed, four are too few");
+    // The first body counts like the others: two looks on it, four on each of three more.
+    Bodies first(Listed({17}, {44}));
+    first.Looks(static_cast<int64_t>(first.Body(3.0)), "21", 2);
+    for (int i = 0; i < 3; ++i)
+      first.Looks(static_cast<int64_t>(first.Body(3.0)), "21", 4);
+    Expect(first.Discover(settings) == Found({{SolverTeam::kA, 21, 14, 4, 0.0}}), "The first body has two looks");
   }
   // A number the other team lists: enough looks beside those on the other team's colour.
   {
@@ -1183,12 +1580,25 @@ void TheDiscovery() {
     SolverPathsSettings less = settings;
     less.discover_other_team_share = 0.2;
     Expect(bodies.Discover(less) == Found({{SolverTeam::kA, 21, 12, 4, 0.0}}), "The share is the setting's");
+    // The same for team B, of a number team A lists.
+    {
+      Bodies mirrored(Listed({17, 21}, {44}));
+      for (int i = 0; i < 4; ++i)
+        mirrored.Looks(static_cast<int64_t>(mirrored.Body(-3.0)), "21", 3);
+      const auto ours = static_cast<int64_t>(mirrored.Body(3.0));
+      mirrored.Looks(ours, "21", 48);
+      Expect(
+          mirrored.Discover(settings) == Found({{SolverTeam::kB, 21, 12, 4, 0.0}}),
+          "Twelve looks on team B's colour beside 48 on team A's, which lists the number");
+      mirrored.Looks(ours, "21", 1);
+      Expect(mirrored.Discover(settings).empty(), "Beside 49: too few");
+    }
     // A number the other team does not list needs no share.
     Bodies free = four(Listed({17}, {44}));
-    free.Looks(static_cast<int64_t>(free.Body(-2.0)), "21", 500);
+    free.Looks(static_cast<int64_t>(free.Body(-3.0)), "21", 500);
     Expect(
         free.Discover(settings) == Found({{SolverTeam::kA, 21, 12, 4, 0.0}}),
-        "Unlisted by both: no share is asked for");
+        "Unlisted by both: no share is asked for, though 500 looks lie on one body of the other colour");
   }
   // Looks a listed number explains.
   {
@@ -1237,6 +1647,44 @@ void TheDiscovery() {
       else
         Expect(found.empty(), "A 7 read six times explains them: half of twelve");
     }
+    // A body that is nobody of the roster explains nothing, whatever else is read on it.
+    Bodies nobody(Listed({17, 0}, {44}));
+    for (int i = 0; i < 4; ++i) {
+      const auto body = static_cast<int64_t>(nobody.Body(3.0));
+      nobody.Looks(body, "21", 3).Looks(body, "0", 9);
+    }
+    Expect(
+        nobody.Discover(settings) == Found({{SolverTeam::kA, 21, 12, 4, 0.0}}),
+        "Bodies that are nobody, on which a listed 0 is read three times as often");
+    // 0 is a weak number like 7: a body that is the listed 0 explains the looks where 0 is read as often.
+    for (const int zeros : {5, 6}) {
+      Bodies weak(Listed({17, 0}, {44}));
+      const auto body = static_cast<int64_t>(weak.Body(3.0, 2));
+      weak.Looks(body, "21", 6).Looks(body, "0", zeros).Looks(body, "00", 9).Looks(body, "07", 9).Looks(body, "", 9);
+      for (int i = 0; i < 3; ++i)
+        weak.Looks(static_cast<int64_t>(weak.Body(3.0)), "21", 2);
+      const auto found = weak.Discover(settings);
+      if (zeros == 5)
+        Expect(
+            found == Found({{SolverTeam::kA, 21, 12, 4, 0.0}}),
+            "A 0 read five times beside six looks of 21 explains nothing, and 00 and 07 are no 0");
+      else
+        Expect(found.empty(), "A 0 read six times explains them");
+    }
+    // Exactly the share that is allowed is allowed: a quarter, where a quarter is.
+    {
+      Bodies quarter(Listed({17, 7}, {44}));
+      quarter.Looks(static_cast<int64_t>(quarter.Body(3.0, 1)), "21", 3);
+      for (int i = 0; i < 3; ++i)
+        quarter.Looks(static_cast<int64_t>(quarter.Body(3.0)), "21", 3);
+      SolverPathsSettings allowed = settings;
+      allowed.discover_max_explained = 0.25;
+      Expect(
+          quarter.Discover(allowed) == Found({{SolverTeam::kA, 21, 12, 4, 0.25}}),
+          "A quarter explained where a quarter is allowed");
+      allowed.discover_max_explained = std::nextafter(0.25, 0.0);
+      Expect(quarter.Discover(allowed).empty(), "And not where a little less is");
+    }
     // The share that is allowed is the setting's; the share found is told to two decimals.
     Bodies third(Listed({17, 7}, {44}));
     third.Looks(static_cast<int64_t>(third.Body(3.0, 1)), "21", 4);
@@ -1275,6 +1723,30 @@ void TheDiscovery() {
     Bodies bodies = four(Listed({17, 2}, {44}));
     bodies.Looks(0, "2", 5);
     Expect(bodies.Discover(ratio).empty(), "The ratio is the setting's: five of twelve reach 0.4");
+    // The first body counts for the digit like the others: one look of 21 on it, and the digit's reads.
+    for (const int reads : {5, 6}) {
+      Bodies first(Listed({17, 2}, {44}));
+      first.Looks(static_cast<int64_t>(first.Body(3.0)), "21", 1).Looks(0, "2", reads);
+      for (int i = 0; i < 4; ++i)
+        first.Looks(static_cast<int64_t>(first.Body(3.0)), "21", i == 3 ? 2 : 3);
+      const auto found = first.Discover(settings);
+      if (reads == 5)
+        Expect(found == Found({{SolverTeam::kA, 21, 12, 4, 0.0}}), "Five reads of the digit on the first body");
+      else
+        Expect(found.empty(), "Six reads of the digit on the first body, which has one look of the number");
+    }
+    // The digit can be 0: 30 beside a listed 0.
+    for (const int reads : {5, 6}) {
+      Bodies zero(Listed({17, 0}, {44}));
+      for (int i = 0; i < 4; ++i)
+        zero.Looks(static_cast<int64_t>(zero.Body(3.0)), "30", 3);
+      zero.Looks(2, "0", reads);
+      const auto found = zero.Discover(settings);
+      if (reads == 5)
+        Expect(found == Found({{SolverTeam::kA, 30, 12, 4, 0.0}}), "30 beside five reads of a listed 0");
+      else
+        Expect(found.empty(), "30 beside six reads of a listed 0");
+    }
     // A number of one digit twice: 22 with a listed 2.
     Bodies twice(Listed({17, 2}, {44}));
     for (int i = 0; i < 4; ++i)
@@ -1422,6 +1894,20 @@ void TheStays() {
       stretch.Seen(0, 101, 105 - kStep, 0.9).Seen(0, 105 + gap, 149, 0.9);
       const auto stays = stretch.Stays(settings);
       Expect(stays[0].size() == (gap == 33.0 ? 1u : 2u), "Two sightings at 0.9 " + Show(gap) + " s apart");
+    }
+    // Exactly at what joining needs: two sure sightings as far apart as the curve's half, where it is 0.5.
+    {
+      SolverPathsSettings half = settings;
+      half.same_stay_g50_s = 20;
+      half.bridge_min = 0.5;
+      Sightings stretch(listed, play);
+      stretch.Seen(0, 101, 105 - kStep).Seen(0, 125, 149);
+      auto stays = stretch.Stays(half);
+      Expect(
+          (105 - kStep) + kStep == 105 && stays[0].size() == 1,
+          "Two sure sightings 20 s apart where the curve is half at 20 s and half is enough");
+      half.bridge_min = std::nextafter(0.5, 1.0);
+      Expect(stretch.Stays(half)[0].size() == 2, "And two stays where a little more than half is needed");
     }
     // The stay's own posterior is its largest so far: a third sighting joins on that.
     Sightings three(listed, play);
@@ -1626,6 +2112,121 @@ void TheShifts() {
         mask[s] == (s == 10 || s == 11 || s == 20 || s == 21 || s == 22),
         "Second " + std::to_string(s) + " of two shifts");
   Expect(PathMask({}, 5) == std::vector<bool>(5, false), "No shift, no second");
+}
+
+// ---- T13: listed numbers that make room.
+
+void TheReplacements() {
+  const SolverPathsSettings settings = paths_baseline;
+  const SolverTeam a = SolverTeam::kA, b = SolverTeam::kB;
+  using Shifts = std::vector<std::vector<SolverPathShift>>;
+  using Off = std::array<std::vector<int>, 2>;
+  // Ten looks, an instant each. 31 is read at three instants, 32 and 33 at two, 34 at one, nobody else.
+  Ice ice;
+  for (int i = 0; i < 10; ++i)
+    ice.Look(1.0 + static_cast<double>(i), 5);
+  ice.Done();
+  Reads reads(ice.evidence, {});
+  const char* texts[] = {"31", "31", "31", "32", "32", "33", "33", "34", "", ""};
+  for (size_t look = 0; look < 10; ++look)
+    reads.Stock(look, texts[look], 0.7);
+  const SolverFront& front = reads.front;
+  const std::vector<SolverPathShift> none, short_one = {{10.0, 40.0, 1.0, 1}}, long_one = {{10.0, 110.0, 1.0, 1}};
+
+  // One number discovered on team A: of its listed skaters the one whose shifts are shortest in all goes.
+  {
+    const std::vector<SolverSkater> skaters = {{a, 31}, {a, 32}, {b, 33}, {a, 21}};
+    const std::vector<SolverDiscovery> found = {{a, 21, 12, 4, 0.0}};
+    Expect(
+        ReplacedNumbers(front, skaters, {short_one, none, none, none}, found, settings) == Off({{{32}, {}}}),
+        "The skater without a shift makes room, not the one seen for 30 s, the other team's or the discovered one");
+    Expect(
+        ReplacedNumbers(front, skaters, {none, short_one, none, none}, found, settings) == Off({{{31}, {}}}),
+        "The first skater listed can be the one");
+    Expect(
+        ReplacedNumbers(front, skaters, {long_one, long_one, none, none}, found, settings) == Off(),
+        "Nobody makes room whose shifts last longer than a minute in all");
+    Expect(
+        ReplacedNumbers(front, skaters, {none, none, none, none}, {}, settings) == Off(),
+        "And nobody where nothing was discovered");
+    Expect(
+        ReplacedNumbers(front, skaters, {none, none, none, none}, {{b, 21, 12, 4, 0.0}}, settings) == Off({{{}, {33}}}),
+        "A number discovered on team B makes room on team B");
+  }
+  // A minute exactly is short enough; shifts are added up.
+  {
+    const std::vector<SolverSkater> skaters = {{a, 31}, {a, 21}};
+    const std::vector<SolverDiscovery> found = {{a, 21, 12, 4, 0.0}};
+    const Shifts minute = {{{10.0, 40.0, 1.0, 1}, {100.0, 130.0, 1.0, 1}}, none};
+    const Shifts more = {{{10.0, 40.0, 1.0, 1}, {100.0, 130.5, 1.0, 1}}, none};
+    Expect(
+        ReplacedNumbers(front, skaters, minute, found, settings) == Off({{{31}, {}}}), "Two shifts of 30 s: a minute");
+    Expect(ReplacedNumbers(front, skaters, more, found, settings) == Off(), "Half a second more is too long");
+    SolverPathsSettings longer = settings;
+    longer.replace_max_stay_s = 60.5;
+    Expect(ReplacedNumbers(front, skaters, more, found, longer) == Off({{{31}, {}}}), "The time is the setting's");
+  }
+  // Of equally short ones the one read at fewer instants, and of those the smaller number.
+  {
+    const std::vector<SolverSkater> skaters = {{a, 31}, {a, 33}, {a, 32}, {a, 34}, {a, 21}};
+    const std::vector<SolverDiscovery> found = {{a, 21, 12, 4, 0.0}};
+    Expect(
+        ReplacedNumbers(front, skaters, {none, none, none, short_one, none}, found, settings) == Off({{{32}, {}}}),
+        "32 and 33 are read at two instants each, 31 at three: the smaller number of the two");
+    Expect(
+        ReplacedNumbers(front, skaters, {none, none, short_one, short_one, none}, found, settings) == Off({{{33}, {}}}),
+        "Seconds come before reads: 34, read once, is seen for 30 s");
+    Expect(
+        ReplacedNumbers(front, skaters, {short_one, short_one, short_one, short_one, none}, found, settings) ==
+            Off({{{34}, {}}}),
+        "All seen alike: the one read at the fewest instants");
+    // Two discovered, and three: as many make room, in that order, and no more than there are.
+    const std::vector<SolverDiscovery> two = {{a, 21, 12, 4, 0.0}, {b, 44, 12, 4, 0.0}, {a, 22, 12, 4, 0.0}};
+    Expect(
+        ReplacedNumbers(front, skaters, {none, none, none, short_one, none}, two, settings) == Off({{{32, 33}, {}}}),
+        "Two discovered on team A, one on team B that has nobody to make room");
+    const std::vector<SolverSkater> few = {{a, 31}, {a, 21}, {a, 22}, {a, 23}};
+    const std::vector<SolverDiscovery> three = {{a, 21, 12, 4, 0.0}, {a, 22, 12, 4, 0.0}, {a, 23, 12, 4, 0.0}};
+    Expect(
+        ReplacedNumbers(front, few, {none, none, none, none}, three, settings) == Off({{{31}, {}}}),
+        "Three discovered and one listed: one makes room");
+  }
+  // Who never makes room: a one-digit number, a 10, a number discovered on this team; a number discovered
+  // on the other team does.
+  {
+    const std::vector<SolverSkater> skaters = {{a, 7}, {a, 10}, {a, 21}, {a, 44}, {b, 21}, {b, 44}};
+    const std::vector<SolverDiscovery> found = {{a, 21, 12, 4, 0.0}, {b, 44, 12, 4, 0.0}};
+    Expect(
+        ReplacedNumbers(front, skaters, {none, none, none, short_one, short_one, none}, found, settings) ==
+            Off({{{44}, {21}}}),
+        "Team A's listed 44 and team B's listed 21 make room for team A's 21 and team B's 44");
+    const std::vector<SolverSkater> weak = {{a, 7}, {a, 10}, {a, 21}};
+    Expect(
+        ReplacedNumbers(front, weak, {none, none, none}, {{a, 21, 12, 4, 0.0}}, settings) == Off(),
+        "A 7 and a 10 are never taken off");
+    const std::vector<SolverSkater> eleven = {{a, 11}, {a, 99}, {a, 21}};
+    Expect(
+        ReplacedNumbers(front, eleven, {none, none, none}, {{a, 21, 12, 4, 0.0}, {a, 22, 12, 4, 0.0}}, settings) ==
+            Off({{{11, 99}, {}}}),
+        "11 and 99 are");
+  }
+  // The instants that read a number are those of the team's colour, where the teams are told apart.
+  {
+    Reads coloured(ice.evidence, {});
+    for (size_t look = 0; look < 10; ++look)
+      coloured.Stock(look, texts[look], 0.7);
+    coloured.front.colour.fitted = true;
+    // 31's three looks are team B's by colour; one of 32's is team A's.
+    coloured.front.z = {-1.0, -1.0, -1.0, 1.0, -1.0, 0.0, 0.0, 0.0, 0.0, 0.0};
+    const std::vector<SolverSkater> skaters = {{a, 31}, {a, 32}, {a, 21}};
+    Expect(
+        ReplacedNumbers(coloured.front, skaters, {none, none, none}, {{a, 21, 12, 4, 0.0}}, settings) ==
+            Off({{{31}, {}}}),
+        "31 is read three times, never on team A's colour: it is the one read least");
+    Expect(
+        ReplacedNumbers(front, skaters, {none, none, none}, {{a, 21, 12, 4, 0.0}}, settings) == Off({{{32}, {}}}),
+        "Without a colour model every read counts, and 32 is");
+  }
 }
 
 // ---- The measured solver: the table.
@@ -2049,6 +2650,21 @@ void TheCases() {
 
 // ---- The driver: stopping, refusals, and what it does without tracks.
 
+// What the driver takes of an evidence beside what Ice makes: the stock reader's torso band, in which
+// nothing is read until a test says so, and looks that are all of one colour.
+SolverBandReads* Readable(SolverEvidence* evidence) {
+  evidence->readers = {"stock"};
+  evidence->bands = {"band", "torso"};
+  evidence->look_colour.assign(evidence->looks() * kEvidenceColourValues, 0.0f);
+  SolverBandReads reads;
+  reads.reader = "stock";
+  reads.band = "torso";
+  reads.text.assign(evidence->looks(), SolverText());
+  reads.confidence.assign(evidence->looks(), 0.0);
+  evidence->reads = {reads};
+  return &evidence->reads[0];
+}
+
 void TheDriver() {
   const SolverCaseRun run = RunOf("number_the_roster_lacks");
   const Solved& made = GameOf(run.game);
@@ -2067,9 +2683,67 @@ void TheDriver() {
             return false;
           }),
       "a solve that is asked and not stopped");
+  int cutting = 0;
+  Take(
+      CutPathSegments(
+          made.view,
+          paths_baseline,
+          [&] {
+            ++cutting;
+            return false;
+          }),
+      "segments, counted");
   Expect(
-      asked >= 6 && whole.discovered.size() == 1,
-      "The solve asks whether it is stopped: " + std::to_string(asked) + " times");
+      asked == cutting + 6 && whole.discovered.size() == 1 && whole.replaced[0].size() == 1,
+      "One number discovered and one replaced: three passes over the players of two questions each, beside " +
+          std::to_string(cutting) + " while cutting: " + std::to_string(asked));
+  {
+    // Where nobody can make room the list is not made again; and a roster that is right has one pass.
+    SolverPathsSettings never = paths_baseline;
+    never.replace_max_stay_s = -1;
+    int count = 0;
+    const auto kept = Take(
+        SolvePaths(
+            made.view,
+            roster,
+            FrontOf(run),
+            never,
+            model,
+            [&] {
+              ++count;
+              return false;
+            }),
+        "a solve in which nobody makes room");
+    Expect(
+        kept.discovered.size() == 1 && kept.replaced[0].empty() && kept.replaced[1].empty() &&
+            kept.skaters.size() == 21 && count == cutting + 4,
+        "A number discovered and none replaced: two passes, " + std::to_string(count) + " questions");
+    const SolverCaseRun right = RunOf("two_lines");
+    const Solved& game = GameOf(right.game);
+    int cut = 0, all = 0;
+    Take(
+        CutPathSegments(
+            game.view,
+            paths_baseline,
+            [&] {
+              ++cut;
+              return false;
+            }),
+        "segments of a game whose roster is right");
+    Take(
+        SolvePaths(
+            game.view,
+            SolverCaseRoster(right, game.game),
+            FrontOf(right),
+            paths_baseline,
+            model,
+            [&] {
+              ++all;
+              return false;
+            }),
+        "a game whose roster is right");
+    Expect(all == cut + 2, "A roster that is right: one pass, " + std::to_string(all) + " questions");
+  }
   for (int stop_at = 1; stop_at <= asked; ++stop_at) {
     int count = 0;
     const auto stopped =
@@ -2130,6 +2804,31 @@ void TheDriver() {
         "And stopped there");
   }
 
+  // It asks after every 1,024 samples, and again after every 1,024 ids: not one earlier or later.
+  {
+    const auto asks = [&](int64_t samples, bool an_id_each) {
+      Ice ice;
+      for (int64_t step = 0; step < samples; ++step)
+        ice.Box(step, an_id_each ? static_cast<uint64_t>(step) + 1 : 1, 0, 0);
+      int count = 0;
+      Take(
+          CutPathSegments(
+              ice.Done(),
+              paths_baseline,
+              [&] {
+                ++count;
+                return false;
+              }),
+          "a long track");
+      return count;
+    };
+    Expect(asks(1023, false) == 0 && asks(1024, false) == 1, "One id of 1,023 samples: never; of 1,024: once");
+    Expect(
+        asks(1023, true) == 0 && asks(1024, true) == 2,
+        "1,024 ids of a sample each: once for the samples and once for the ids");
+    Expect(asks(2047, true) == 2 && asks(2048, true) == 4, "And again at 2,048");
+  }
+
   // What the roster and the front end refuse, the driver refuses.
   SolverRoster wrong = roster;
   wrong.b.skaters.push_back(100);
@@ -2174,6 +2873,99 @@ void TheDriver() {
   settings.replace_max_stay_s = 500;
   paths = Take(SolvePaths(made.view, roster, FrontOf(run), settings, model), "a wide replacement");
   Expect(paths.replaced[0] == std::vector<int>({75}), "Of the numbers that could make room, the one seen least does");
+  // A and B are names only: with the roster's teams exchanged, the same happens to the other team.
+  {
+    SolverRoster exchanged;
+    exchanged.a = roster.b;
+    exchanged.b = roster.a;
+    paths = Take(SolvePaths(made.view, exchanged, FrontOf(run), paths_baseline, model), "the teams exchanged");
+    Expect(
+        paths.discovered.size() == 1 && paths.discovered[0].team == SolverTeam::kB &&
+            paths.discovered[0].number == 21 && paths.discovered[0].looks == whole.discovered[0].looks,
+        "With the teams exchanged 21 is discovered for team B");
+    Expect(paths.replaced[0].empty() && paths.replaced[1] == std::vector<int>({75}), "And team B's 75 makes room");
+    Expect(
+        paths.skaters.size() == 20 && paths.skaters.back() == SolverSkater{SolverTeam::kB, 21} &&
+            std::find(paths.skaters.begin(), paths.skaters.end(), SolverSkater{SolverTeam::kB, 75}) ==
+                paths.skaters.end() &&
+            paths.front.identities.size() == 20,
+        "The final list is without the number that made room");
+  }
+  // Decoder T runs from one row of tracks, one look, one stretch of play and one listed player on.
+  {
+    Ice ice;
+    ice.Play(0, 10).Box(0, 5, 100, 100);
+    ice.Look(0.0, 5);
+    ice.Done();
+    Readable(&ice.evidence);
+    SolverRoster one;
+    one.a.skaters = {17};
+    const auto least = Take(SolvePaths(ice.evidence, one, front_baseline, paths_baseline, model), "the least");
+    Expect(least.ran && least.skaters.size() == 1 && least.shifts.size() == 1, "One row, one look: decoder T runs");
+    // With one player listed, a body nothing is read on is him at 0.7, which is a sighting, and a stay
+    // that is moved to the play.
+    Expect(
+        least.shifts[0] == std::vector<SolverPathShift>({{-0.5, 10.5, 0.7, 0}}),
+        "One row, one look, one stretch and one player: he is on for the stretch");
+    SolverPathsSettings unsure = paths_baseline;
+    unsure.p_other = 0.5001;
+    const auto nobody = Take(SolvePaths(ice.evidence, one, front_baseline, unsure, model), "the least, unsure");
+    Expect(
+        nobody.ran && nobody.shifts.size() == 1 && nobody.shifts[0].empty(), "And off where a body is rather nobody");
+    one.a.skaters.clear();
+    one.b.goalies = {30};
+    const auto goalie = Take(SolvePaths(ice.evidence, one, front_baseline, paths_baseline, model), "a goalie alone");
+    Expect(goalie.ran && goalie.skaters.empty() && goalie.shifts.empty(), "A goalie alone is somebody listed");
+  }
+  // A front end that cannot be made for the changed list stops the solve with its reason. Team A's 11 is
+  // read on 20 looks and team B's 12 on 5, too few for a colour model. 21 is read on four bodies, five
+  // times each; where a body of no colour counts for either team it is discovered for the later one, B,
+  // which then has 25 labelled looks. All looks are of one colour, and without a ridge no model fits that.
+  {
+    Ice ice;
+    ice.Play(0, 100);
+    std::vector<const char*> texts;
+    for (uint64_t id = 1; id <= 4; ++id) {
+      ice.Boxes(0, 20, id, 300.0 * static_cast<double>(id), 100);
+      for (int i = 0; i < 5; ++i) {
+        ice.Look(1.0, id);
+        texts.push_back("21");
+      }
+    }
+    for (int i = 0; i < 25; ++i) {
+      ice.Look(1.0, 50);
+      texts.push_back(i < 20 ? "11" : "12");
+    }
+    ice.Done();
+    SolverBandReads* torso = Readable(&ice.evidence);
+    for (size_t look = 0; look < texts.size(); ++look) {
+      torso->text[look] = *SolverText::Of(texts[look]);
+      torso->confidence[look] = 0.9;
+    }
+    SolverRoster teams;
+    teams.a.skaters = {11};
+    teams.b.skaters = {12};
+    SolverPathsSettings open = paths_baseline;
+    open.discover_colour = 0;
+    open.discover_rounds = 1;
+    SolverFrontSettings ridgeless = front_baseline;
+    ridgeless.colour_ridge = 0;
+    Expect(
+        Refuses(
+            SolvePaths(ice.evidence, teams, ridgeless, open, model).status(),
+            absl::StatusCode::kInvalidArgument,
+            "The colour model has no solution: the ridge of its discriminant, colour_ridge, has to be above 0"),
+        "A colour model that cannot be fitted once a number is discovered stops the solve");
+    const auto solved = Take(SolvePaths(ice.evidence, teams, front_baseline, open, model), "the same with a ridge");
+    Expect(
+        solved.discovered == std::vector<SolverDiscovery>({{SolverTeam::kB, 21, 20, 4, 0.0}}) &&
+            solved.replaced[0].empty() && solved.replaced[1] == std::vector<int>({12}),
+        "With the ridge 21 is discovered for team B, whose 12 makes room");
+    Expect(
+        solved.skaters == std::vector<SolverSkater>({{SolverTeam::kA, 11}, {SolverTeam::kB, 21}}) &&
+            solved.shifts[0].empty() && solved.shifts[1].size() == 1 && solved.front.fitted(),
+        "And team B's 21 has the shift");
+  }
   // Without tracks decoder T does not run, and the front end still does.
   Evidence bare = SolverCaseEvidence(made.game);
   bare.tracks10.clear();
@@ -2214,6 +3006,7 @@ int main(int argc, char** argv) {
   TheDiscovery();
   TheStays();
   TheShifts();
+  TheReplacements();
   TheMeasuredSolver();
   TheCases();
   TheDriver();
