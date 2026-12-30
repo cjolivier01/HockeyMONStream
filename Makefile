@@ -123,6 +123,7 @@ test-amd-driver-interop:
 
 .PHONY: all print_targets perf perf-rocm debug test clean distclean expunge x86_64 arm64 jetson jetson-qt gstdebug private-amd-gstreamer private-amd-migraphx \
 	hstream-job hstream-process-guard hstream-runtime-worker hstream-finalize hstream-calibration-export hstream-model-prepare hstream-prepared-model-validate hstream-model-infer hstream-cli run-hstream-cli hstream-ui hstream-web-job hstream-experiment-task hstream-workflow run-hstream-ui \
+	hstream-shifts \
 	hstream-assets video-player run-video-player yolo-custom-lib hstream-gst-plugins qualify-native-onnx \
 	deb deb-ubuntu24 deb-ubuntu26 deb-jetson deploy deploy-light undeploy wsl-deb windows-installer publish publish-dry-run delete-release \
 	deepstream-deb deepstream-deb-ubuntu24 deepstream-deb-ubuntu26
@@ -134,7 +135,8 @@ perf-rocm: private-amd-gstreamer private-amd-migraphx
 	$(BAZEL) build --config=opt --config=rocm $(ROCM_REPO_ENV) $(HOST_PLATFORM_FLAGS) $(BAZEL_JOBS_FLAG) \
 		//src/apps/hstream-cli:hstream-cli \
 		//src/apps/hstream-ui:hstream-ui \
-		//src/apps/hstream-ui:hstream-experiment-task
+		//src/apps/hstream-ui:hstream-experiment-task \
+		//src/apps/hstream-shifts:hstream-shifts
 
 debug:
 	$(BAZEL) build --config=debug $(HOST_PLATFORM_FLAGS) $(HOST_CUDA_FLAGS) $(BAZEL_JOBS_FLAG) //...
@@ -235,6 +237,10 @@ hstream-workflow: hstream-experiment-task
 
 hstream-web-job:
 	$(BAZEL) build --config=$(BUILD_CONFIG) $(HOST_PLATFORM_FLAGS) $(HOST_CUDA_FLAGS) $(BAZEL_JOBS_FLAG) //src/apps/hstream-ui:hstream-web-job
+
+# The shift-video tool needs no GPU. An AMD host, which has no package, gets it from perf-rocm.
+hstream-shifts:
+	$(BAZEL) build --config=$(BUILD_CONFIG) $(HOST_PLATFORM_FLAGS) $(HOST_CUDA_FLAGS) $(BAZEL_JOBS_FLAG) //src/apps/hstream-shifts:hstream-shifts
 
 yolo-custom-lib:
 	$(BAZEL) build --config=opt $(HOST_PLATFORM_FLAGS) $(HOST_CUDA_FLAGS) $(BAZEL_JOBS_FLAG) //src/libs/nvdsinfer_custom_impl_Yolo:nvdsinfer_custom_impl_Yolo
@@ -359,7 +365,7 @@ print_targets:
 		'Build Outputs' \
 		'-------------' \
 		'perf           Build everything with --config=opt (auto-adds arm64/Blackwell host flags when needed).' \
-		'perf-rocm      Build the optimized AMD CLI, desktop UI, and experiment task.' \
+		'perf-rocm      Build the optimized AMD CLI, desktop UI, experiment task, and shift-video tool.' \
 		'private-amd-gstreamer Build or reuse the private patched AMD VA runtime.' \
 		'private-amd-migraphx Build or reuse the private MIGraphX core where the SDK needs one.' \
 		'debug          Build everything with --config=debug (auto-adds Blackwell host flags when needed).' \
@@ -385,6 +391,7 @@ print_targets:
 		'hstream-cli   Build //src/apps/hstream-cli:hstream-cli.' \
 		'hstream-ui    Build //src/apps/hstream-ui:hstream-ui.' \
 		'hstream-web-job Build the headless native web workflow adapter.' \
+		'hstream-shifts Build the shift-video tool (cuts ranges out of an MP4 without decoding).' \
 		'hstream-experiment-task Build the standalone native workflow task adapter.' \
 		'video-player   Build //src/apps/video-player:video-player.' \
 		'' \
