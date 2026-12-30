@@ -742,6 +742,9 @@ void TheDetectorAndProgramsSize(
   Expect(
       status.ok() && cropper["output-width"].Scalar() == "3840" && cropper["output-height"].Scalar() == "2160",
       "a second preparation leaves the box as it is");
+  Expect(
+      !cropper["runtime-output-max-width"].IsDefined() && !cropper["runtime-output-max-height"].IsDefined(),
+      "and neither makes a ceiling where the configurator wrote none");
   // A canvas the configurator did not know: a ceiling and no size. The box is written as the size, so that
   // the cropper never sizes itself, and the ceiling is the box too.
   pipeline["hmplaycropper"] =

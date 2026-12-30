@@ -29,14 +29,16 @@ YAML::Node Document(
   return YAML::Load("runtime: {amd: {gpu_id: 0, output: " + output + "}}\nvideo_out: " + video + "\n");
 }
 
-// A pipeline whose cropper's section holds `sizes` beside what a launch's has.
-YAML::Node Pipeline(const std::string& sizes) {
+// A pipeline whose cropper's section holds `sizes` beside what a launch's has, its `no-crop` switch on or off.
+YAML::Node Pipeline(const std::string& sizes, bool no_crop = false) {
   return YAML::Load(
       "hmstitcher: {enable: 1, output-width: \"12348\", output-height: \"3258\"}\n"
       "hmplaycropper:\n"
       "  enable: 1\n"
       "  gpu-id: 0\n"
-      "  no-crop: 0\n"
+      "  no-crop: " +
+      std::string(no_crop ? "1" : "0") +
+      "\n"
       "  num-output-buffers: 3\n" +
       sizes);
 }
@@ -56,11 +58,19 @@ std::string Sizes(
   return (w.IsDefined() ? w.Scalar() : std::string("-")) + "x" + (h.IsDefined() ? h.Scalar() : std::string("-"));
 }
 
-// The cropper's size after the step, for a document and the size the configurator wrote; or the error.
-std::string Sized(const YAML::Node& document, const std::string& width, const std::string& height) {
-  YAML::Node pipeline = Pipeline("  output-width: \"" + width + "\"\n  output-height: \"" + height + "\"\n");
+// The cropper's size after the step, for a document and the size the configurator wrote, in a section whose
+// `no-crop` switch is on or off; or the error. A switch that the step changed is said beside the size.
+std::string Sized(
+    const YAML::Node& document,
+    const std::string& width,
+    const std::string& height,
+    bool no_crop = false) {
+  YAML::Node pipeline = Pipeline("  output-width: \"" + width + "\"\n  output-height: \"" + height + "\"\n", no_crop);
   const absl::Status status = FitProgramSize(document, pipeline);
-  return status.ok() ? Sizes(pipeline) : std::string(status.message());
+  if (!status.ok())
+    return std::string(status.message());
+  const std::string kept = pipeline["hmplaycropper"]["no-crop"].Scalar();
+  return kept == (no_crop ? "1" : "0") ? Sizes(pipeline) : Sizes(pipeline) + " with no-crop " + kept;
 }
 
 // The cropper's two pairs after the step, as `size | ceiling`, for a document and what the configurator
@@ -80,6 +90,9 @@ void TestTheBox() {
   Expect(larger.ok() && larger->width == 7680 && larger->height == 4320, "whatever runtime.amd.output names");
   const auto text = LauncherProgramBox(Document("{width: \"1920\", height: \"1080\"}"));
   Expect(text.ok() && text->width == 1920 && text->height == 1080, "written as numbers or as their text");
+  // Nine digits are the most a number is read from, and they are read.
+  const auto nine = LauncherProgramBox(Document("{width: 100000000, height: 999999998}"));
+  Expect(nine.ok() && nine->width == 100000000 && nine->height == 999999998, "a box of nine digits is read");
 
   const auto both =
       LauncherProgramBox(Document("{width: 3840, height: 2160}", "{output_width: 1920, output_height: 1080}"));
@@ -224,6 +237,7 @@ void TestTheSize() {
     const char* width;
     const char* height;
     const char* of;
+    bool no_crop = false;
   };
   for (const Written& written :
        {Written{"5792", "3258", "the reference canvas, 12348 by 3258: 3258 is 18 times 181"},
@@ -234,14 +248,15 @@ void TestTheSize() {
         Written{"3554", "2000", "a canvas 2000 high, under the box: enlarged, as the launcher enlarges it"},
         Written{"1920", "1080", "a canvas 1080 high, half the box"},
         Written{"3840", "2160", "a Program that is the box"},
-        Written{"7680", "2026", "no-crop on the reference canvas: the whole panorama, mapped onto the box"},
-        Written{"7678", "2586", "no-crop on a canvas 15256 by 5139"},
+        Written{"7680", "2026", "the reference canvas with no-crop on: the whole panorama, mapped onto the box", true},
+        Written{"7678", "2586", "a canvas 15256 by 5139 with no-crop on", true},
         Written{"12348", "3258", "a Program of the canvas's own size"},
         Written{"2000", "3000", "a tall Program"},
         Written{"5", "3", "a small odd size"},
         Written{"1", "3258", "a size one wide"},
-        Written{"99999", "2", "a size two high"}}) {
-    const std::string sized = Sized(Document(), written.width, written.height);
+        Written{"99999", "2", "a size two high"},
+        Written{"999999998", "123456788", "a size of nine digits, the most a number is read from"}}) {
+    const std::string sized = Sized(Document(), written.width, written.height, written.no_crop);
     Expect(
         sized == "3840x2160",
         std::string("the configurator's ") + written.width + " by " + written.height + " (" + written.of +
@@ -256,6 +271,7 @@ void TestTheSize() {
     const char* height;
     const char* size;
     const char* of;
+    bool no_crop = false;
   };
   const char* automatic = "{output_width: auto, output_height: null}";
   const char* shipped = "{width: 3840, height: 2160}";
@@ -265,12 +281,12 @@ void TestTheSize() {
         Boxed{"{width: 1920, height: 1080}", automatic, "5792", "3258", "1920x1080", "a smaller box"},
         Boxed{"{width: 3840, height: 1000}", automatic, "5792", "3258", "3840x1000", "a box that is not 16 by 9"},
         Boxed{"{width: 1000, height: 3000}", automatic, "5792", "3258", "1000x3000", "a tall box"},
-        Boxed{"{width: 3840, height: 1000}", automatic, "7680", "2026", "3840x1000", "such a box under no-crop"},
+        Boxed{"{width: 3840, height: 1000}", automatic, "7680", "2026", "3840x1000", "such a box, no-crop on", true},
         Boxed{shipped, "{output_width: 1920, output_height: 1080}", "5792", "3258", "1920x1080", "video_out's two"},
         Boxed{shipped, "{output_width: 1280, output_height: 1024}", "5792", "3258", "1280x1024", "of another shape"},
         Boxed{shipped, "{output_width: 1000, output_height: auto}", "7466", "4200", "1000x562", "its width alone"},
         Boxed{shipped, "{output_width: null, output_height: 1440}", "7466", "4200", "2560x1440", "its height alone"}}) {
-    const std::string sized = Sized(Document(boxed.output, boxed.video), boxed.width, boxed.height);
+    const std::string sized = Sized(Document(boxed.output, boxed.video), boxed.width, boxed.height, boxed.no_crop);
     Expect(
         sized == boxed.size,
         std::string(boxed.of) + ", runtime.amd.output " + boxed.output + " under video_out " + boxed.video +
@@ -398,7 +414,7 @@ void TestTheSize() {
             "pipeline.hmplaycropper.output-width is not a positive number"},
         Bad{"  output-width: [5792]\n  output-height: 3258\n",
             "pipeline.hmplaycropper.output-width is not a positive number"},
-        // Ten digits are no size: nine are the most a number is read from.
+        // Ten digits are no size: nine are the most a number is read from (the rows of nine are above).
         Bad{"  output-width: \"1000000000\"\n  output-height: \"3258\"\n",
             "pipeline.hmplaycropper.output-width is not a positive number"},
         Bad{"  output-width: \"5792\"\n  output-height: 1000000000\n",
