@@ -30,7 +30,10 @@ unpaced fakesink. `benchmark-detection` adds the MIGraphX detector to the paired
 readers and the saved stitcher and discards its detections, for each selected
 model at FP32 and FP16; BF16 and INT8 are TensorRT engines and are listed as
 not run. The three targets prefer NVIDIA on mixed hosts and detect AMD-only
-machines. See [stitching benchmark](stitching-benchmark.md),
+machines. With `BENCHMARK_ARGS=--shared-graph` each runs the shared
+application, `hstream-cli-one`, in the launcher's place
+([the one application's benchmarks](#the-one-applications-benchmarks)). See
+[stitching benchmark](stitching-benchmark.md),
 [decode benchmark](decode-benchmark.md) and
 [detection benchmark](detection-benchmark.md).
 
@@ -1489,7 +1492,10 @@ discards](#the-one-applications-stitched-playback), and from [unit
 25](gpu-backend-one-application-plan.md#unit-25-detector-mask-tracker)
 [Program into that sink](#the-one-applications-program). From [unit
 28](gpu-backend-one-application-plan.md#unit-28-preview) it shows [Program
-in a preview](#the-one-applications-preview).
+in a preview](#the-one-applications-preview). From [unit
+31c](gpu-backend-one-application-plan.md#unit-31c-the-benchmarks) it runs
+[the decode benchmark and the application's detection
+benchmark](#the-one-applications-benchmarks).
 
 ```sh
 bazelisk build --config=opt --config=rocm //src/apps/hstream-cli:hstream-cli-one
@@ -1506,9 +1512,10 @@ with the launcher's parser, runs a valid `--clean` or
 `--clean-from-control-points` with the launcher's cleaner, the text of
 `AmdCleanStitching.inc` that both programs include, without selecting a
 runtime, and selects the private runtimes for every other launch. A launch
-that is neither a question nor a cleanup, and neither of the two playbacks
-below, still ends there, before diagnostics, before GStreamer and before a game
-is claimed, with status 78 and one line:
+that is neither a question nor a cleanup, neither of the two playbacks below
+nor one of [the two benchmarks](#the-one-applications-benchmarks), still ends
+there, before diagnostics, before GStreamer and before a game is claimed, with
+status 78 and one line:
 `The AMD application does not yet support starting a launch: ARGUMENTS
 (hm::application::StartUp)`. Three one-question forms that `main` answers
 through a seam's function pass the start-up and are refused by that function.
@@ -2237,6 +2244,81 @@ recording, and the two lines beside the sink that discards.
 `hstream-cli-one` with the launcher beside it and
 `amd_rest_preview_settings_lifecycle_test` against the launcher (both manual);
 `amd_rest_preview_settings_case_test` holds them to a stand-in.
+
+#### The one application's benchmarks
+
+`hstream-cli-one` runs two benchmarks, and the benchmark drivers can measure
+it in the launcher's place.
+
+```sh
+hstream-cli-one --benchmark-decode GAME --seconds=20
+hstream-cli-one --benchmark-detection -g GAME --enable-sources=URI-MULTIPLE \
+  --enable-sinks=FAKE --time-limit=86400 \
+  --options=pipeline.primary-gie.config-file=CONFIGS/config_infer_yolov8m_hockey_roles_fp16.yaml
+make benchmark-detection GAME_ID=GAME GPU_TYPE=amd BENCHMARK_ARGS=--shared-graph
+```
+
+The decode benchmark is the one the launcher runs: the start-up selects the
+runtime, starts diagnostics, GStreamer and the selected runtime's VA plugin,
+and hands the command line to the shared benchmark
+([decode benchmark](decode-benchmark.md)). It claims no game and writes
+nothing into one.
+
+The detection benchmark is the application's, as on NVIDIA: the stitched
+playback with the MIGraphX detector on every stitched frame, into the sink
+that discards, and no stage that consumes a detection. The launch says what
+it measures in the launcher's record, the card it runs on, and at its end the
+frames that reached the sink and the objects the detector's component put on
+the frames that left the detector, a seek's runs together:
+
+```text
+HSTREAM_PIPELINE_MODE mode=detection-benchmark downstream-video-stages=disabled
+HSTREAM_DETECTION_BENCHMARK backend=amd source=va-stereo config=FILE precision=fp16 tiled=0 sink=discard model=ONNX
+HSTREAM_BENCHMARK_DEVICE name=NAME node=NODE
+HSTREAM_AMD_COMPLETE frames=N track-observations=0
+HSTREAM_DETECTION_BENCHMARK_COMPLETE frames=N detections=M
+```
+
+It is another graph than the launcher's `--benchmark-detection`, which is a
+loop of the launcher's own over raw pairs: the two programs' numbers are not
+comparable.
+
+Where the two programs differ:
+
+- The line. The application's is a stitched playback's line with the
+  benchmark's flag in the stage's place: the cameras named
+  (`--enable-sources=URI-MULTIPLE`), the sink that discards alone, and a time
+  limit. The launcher's names no sources and takes a clip's end for a limit.
+- What is refused, and when. Before the game is claimed the application
+  refuses what the launcher's benchmark ends a launch for, in the launcher's
+  words (a rotated stitched output, stitching that is off, a replay of a
+  recording), and everything a stitched playback's line is refused for. A
+  detector AMD does not prepare ends the launch at model preparation, with
+  status 3 where the launcher's is 1, behind the claim: the game is left as
+  a playback leaves it, six paths of its state changed, with no claim.
+- The record's inference file. Named through a link of another name, it is
+  said by the name the launch's settings give it in the application's record
+  and by the link's target in the launcher's. For a file named by its own
+  name the two records are the same line.
+- The progress screen's option. The launcher's parser takes `--progress-ui`
+  on a benchmark's line and its benchmark draws no screen; the application's
+  line admits the option, and the application is handed it.
+- `--benchmark-stitching` is the launcher's. The application's stitching
+  benchmarks are its stitched playback, which the stitching driver's
+  streaming suite measures with `--shared-graph`, and the repeated pair
+  (`--benchmark-stitching-only`).
+- A plain stitched playback says no device record, and a benchmark's launch
+  does. The drivers read a run without the record by the host's one AMD
+  display device.
+
+`amd_detection_benchmark_test` holds the functions behind the two answers
+and the count without a device, `amd_sides_test` asks the two answers
+themselves of a file named from a directory, `amd_benchmark_text_test` holds
+the statements the start-up finishes the decode benchmark with, its handler
+of GLib's log, the VA plugin's file it hands that benchmark and the three
+refusals to the launcher's text, and the manual
+`decode_benchmark_one_test` runs the decode benchmark's hardware test against
+`hstream-cli-one` on a Radeon.
 
 ## Hardware evidence
 

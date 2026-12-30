@@ -409,7 +409,9 @@ absl::Status MakeSources(guint count, NvDsSourceConfig* configs, NvDsSrcParentBi
   if (!ten_bit.ok())
     return ten_bit.status();
   settings.gpu_id = static_cast<unsigned>(amd->gpu_id);
-  if (context->config.hmsticher_config.repeat_fps_n) {
+  // A detection benchmark's launch says the device too (unit 31c): its record was said before the sources
+  // are made (DetectionBenchmark.h). No other launch says it.
+  if (context->config.hmsticher_config.repeat_fps_n || hm::application::amd::run::DetectionsReported()) {
     char pci[32]{};
     hipDeviceProp_t properties{};
     if (hipDeviceGetPCIBusId(pci, sizeof(pci), settings.gpu_id) != hipSuccess ||

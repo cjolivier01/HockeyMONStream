@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import argparse
 import json
 import io
 import itertools
@@ -1790,6 +1791,1021 @@ Missing plugins
                     if parent.poll() is None:
                         parent.kill()
                         parent.wait()
+
+
+# Stands in for the shared application on AMD (hstream-cli-one) in a whole streaming suite: it plays the
+# application's stitched playback as the application says it, and prints the native decode benchmark's lines
+# for the source baseline. With FIXTURE_DEVICE_RECORD it says a benchmark's device record first.
+SHARED_RUNTIME = """#!/usr/bin/env python3
+import os, sys, time
+args = sys.argv[1:]
+with open(os.environ["FIXTURE_LOG"], "a") as log:
+    log.write(" ".join(args) + "\\n")
+if args == ["--benchmark-backend"]:
+    print("amd"); sys.exit(0)
+assert sys.argv[0].endswith("/hstream-cli-one"), sys.argv[0]
+assert os.environ["HM_GAME_DIR"] == os.environ["FIXTURE_GAMES"], os.environ["HM_GAME_DIR"]
+assert os.environ["HSTREAM_JOB_MANAGED_RUNTIME"] == "1"
+assert os.path.samefile("/proc/self/fd/0", os.devnull)
+if args[0] == "--benchmark-decode":
+    assert args[1] == "game" and args[2].startswith("--seconds=") and len(args) == 3, args
+    fixture = os.environ.get("FIXTURE_DECODE")
+    # The benchmark is launched as every run is: with GStreamer's debug lines uncoloured.
+    assert os.environ.get("GST_DEBUG_NO_COLOR") == "1", os.environ.get("GST_DEBUG_NO_COLOR")
+    print("Camera left: 1 chapter(s), starting at left.mp4")
+    print("Camera right: 1 chapter(s), starting at right.mp4", flush=True)
+    if fixture == "late timing":
+        time.sleep(0.3)
+    if fixture != "no timing":
+        print("Timing: 2 s per camera, the first 0.5 s not counted (warmup)", flush=True)
+    if fixture == "timing twice":
+        time.sleep(0.3)
+        print("Timing: 2 s per camera, the first 0.5 s not counted (warmup)", flush=True)
+    for name, frames, rate in (("left", 50, "100.00"), ("right", 51, "102.00")):
+        print("Camera %s: decoded %d frames, %s FPS (warmup)" % (name, frames, rate), flush=True)
+    if fixture == "bad byte":
+        sys.stdout.buffer.write(b"a line with a byte that is no UTF-8: \\xff\\n")
+        sys.stdout.buffer.flush()
+    if fixture == "reads events":
+        # What the suite keeps of the benchmark's lines is in its file while the benchmark still runs.
+        deadline, kept = time.monotonic() + 5, 0
+        while kept < 2 and time.monotonic() < deadline:
+            time.sleep(0.05)
+            try:
+                with open(os.environ["FIXTURE_EVENTS"]) as events:
+                    kept = sum("decoded" in line for line in events)
+            except OSError:
+                kept = 0
+        print("The suite's events held %d of the two rates while the benchmark ran" % kept, flush=True)
+    if fixture == "never ends":
+        with open(os.environ["FIXTURE_PID"], "w") as pid:
+            pid.write(str(os.getpid()))
+        time.sleep(600)
+    if fixture == "ends slowly":
+        # A benchmark that takes a moment to end when it is interrupted, and leaves a mark when it has.
+        import signal
+
+        def ended(*_):
+            time.sleep(0.3)
+            with open(os.environ["FIXTURE_PID"] + ".ended", "w") as mark:
+                mark.write("ended")
+            sys.exit(0)
+
+        signal.signal(signal.SIGINT, ended)
+        with open(os.environ["FIXTURE_PID"], "w") as pid:
+            pid.write(str(os.getpid()))
+        time.sleep(600)
+    if fixture == "dies":
+        print("the decoders gave up", file=sys.stderr, flush=True)
+        sys.exit(3)
+    if fixture == "recalibrates":
+        with open(os.path.join(os.environ["FIXTURE_GAMES"], "game", "_hockeymon", "seam_file.png"), "ab") as seam:
+            seam.write(b"again")
+    time.sleep(0.8 if fixture == "late timing" else 0.05)
+    if fixture == "pieces":
+        # A line that comes in two pieces is one line.
+        print("Camera left: 150 fra", end="", flush=True)
+        time.sleep(0.4)
+        print("mes in 1.500 s, 100.00 FPS")
+    else:
+        print("Camera left: 150 frames in 1.500 s, 100.00 FPS")
+    if fixture == "one camera":
+        print("Total: 1 cameras, 150 frames in 1.500 s")
+    else:
+        print("Camera right: 153 frames in 1.500 s, 102.00 FPS")
+        print("Total: 2 cameras, 303 frames in 1.500 s")
+    # A program that ends without a line end has still said its last line.
+    print("Simultaneous decode: 100.00 FPS (slowest camera: left)", end="" if fixture == "pieces" else "\\n",
+          flush=True)
+    sys.exit(0)
+assert "--stitching-calibration-only" in args and "--time-limit=86400" in args, args
+assert "--enable-sources=URI-MULTIPLE" in args and "--enable-sinks=FAKE" in args, args
+assert "--benchmark-stitching-only" not in args and "--benchmark-stitching" not in args, args
+if os.environ.get("FIXTURE_DEVICE_RECORD"):
+    print("HSTREAM_BENCHMARK_DEVICE name=AMD Radeon Test node=/dev/dri/no-such-node")
+print("HSTREAM_PIPELINE_MODE mode=stitching-calibration-only downstream-video-stages=disabled")
+print("Enabled bins: \\n  hmstitcher\\n  sink0\\n  source0\\n  source1")
+n = "--options=stitching.use_cuda_pano_n=true" in args
+assert n or "--options=stitching.use_cuda_pano_n=false" in args, args
+print("HSTREAM_STITCHER class=%s cameras=2" % ("CudaStitchPanoN" if n else "CudaStitchPano"))
+print("**PERF:  Output FPS (Avg)\\tProgress\\tRemaining\\tETA\\tSpeed\\t")
+# FIXTURE_CUT, "INDEX RECORDS" or "INDEX RECORDS bare": the rate line of that index as a record of another
+# thread cuts it: the line's beginning, the records, each on a line of its own with an empty line between
+# two, and then the rates on a line of their own; with `bare` no rates follow.
+cut = os.environ.get("FIXTURE_CUT", "").split()
+for index, value in enumerate((60, 61, 62, 63, 1)):
+    print("HSTREAM_AMD_FRAME sequence=%d time-ns=1" % value)
+    rates = "%d.00 (60.00)\\t | Video 00:00:02/24:00:00 | Left 23:59:58 | ETA --:--:-- | warming up" % value
+    if cut and int(cut[0]) == index:
+        print("**PERF:  ")
+        print("\\n\\n".join("HSTREAM_AMD_FRAME sequence=%d time-ns=2" % (100 + n) for n in range(int(cut[1]))))
+        if cut[2:] != ["bare"]:
+            print(rates, flush=True)
+    else:
+        print("**PERF:  " + rates, flush=True)
+    time.sleep(0.03)
+print("App run successful")
+print("HSTREAM_AMD_COMPLETE frames=5 track-observations=0", flush=True)
+"""
+
+# Stands in for the AMD launcher in a whole suite of its own form.
+LAUNCHER_RUNTIME = """#!/usr/bin/env python3
+import os, sys, time
+args = sys.argv[1:]
+with open(os.environ["FIXTURE_LOG"], "a") as log:
+    log.write(" ".join(args) + "\\n")
+if args == ["--benchmark-backend"]:
+    print("amd"); sys.exit(0)
+assert sys.argv[0].endswith("/hstream-cli"), sys.argv[0]
+assert args[0] == "--benchmark-stitching", args
+mode = "decode"
+for word in args:
+    if word.startswith("--options=stitching.blend_mode="):
+        mode = word.split("=", 2)[2]
+print("HSTREAM_BENCHMARK_DEVICE name=AMD Radeon Test node=/dev/dri/no-such-node")
+print("HSTREAM_STITCH_BENCHMARK backend=amd source=va-stereo mode=%s sink=discard" % mode)
+if mode != "decode":
+    n = "--options=stitching.use_cuda_pano_n=true" in args
+    print("HSTREAM_STITCHER class=%s cameras=2" % ("CudaStitchPanoN" if n else "CudaStitchPano"))
+for value in (50, 51, 52, 53, 1):
+    # The launcher's rate is its native pairs over its interval: the first column says another number.
+    print("**PERF: %d.000 (50.000) | pairs=%d interval-ns=1000000000" % (value + 20, value), flush=True)
+    time.sleep(0.03)
+print("HSTREAM_STITCH_BENCHMARK_COMPLETE frames=207", flush=True)
+"""
+
+# A program of the build that a suite must not start.
+NOT_RUN = """#!/usr/bin/env python3
+import os, sys
+with open(os.environ["FIXTURE_LOG"], "a") as log:
+    log.write("NOT TO BE RUN: " + sys.argv[0] + " " + " ".join(sys.argv[1:]) + "\\n")
+sys.exit(97)
+"""
+
+
+class SharedGraphTest(unittest.TestCase):
+    """`--shared-graph`: the streaming suite by the shared application on AMD, beside NVIDIA's form, the AMD
+    launcher's and the repeated-pair suite's."""
+
+    @staticmethod
+    def args(**changes):
+        values = dict(gpu_type="nvidia", runner="/build/run.sh", binary="/build/hstream-cli", game_id="game",
+                      seconds=60, gpu_id=1, perf_interval=2, start_time="00:05")
+        values.update(changes)
+        return argparse.Namespace(**values)
+
+    def test_the_forms_command_lines_are_the_text_they_were(self):
+        # NVIDIA's lines, through the runner; the AMD launcher's own benchmark; the repeated-pair suite's line
+        # for each backend: word for word.
+        nvidia = self.args()
+        common = ["/build/run.sh", "--game-id=game", "--stitching-calibration-only", "--enable-sinks=FAKE",
+                  "--time-limit=86400", "--gpu-id=1", "--options=playback.realtime=false",
+                  "--options=telemetry.enabled=false", "--options=pipeline.hmaudio.enable=0,pipeline.hmaudio0.enable=0",
+                  "--options=pipeline.application.enable-perf-measurement=1,"
+                  "pipeline.application.perf-measurement-interval-sec=2", "--options=pipeline.hmstitcher.show=0",
+                  "--start-time=00:05"]
+        decode = common + ["--settings-overlay=/out/decode.yaml", "--options=stitching.enabled=false"]
+        alpha = common + ["--stitcher-blend-mode=alpha", "--options=stitching.enabled=true",
+                          "--options=stitching.use_cuda_pano_n=true"]
+        self.assertEqual(bench.command(nvidia, bench.Case("decode"), "/out/decode.yaml"), decode)
+        self.assertEqual(bench.command(nvidia, bench.Case("alpha", True), "/out/decode.yaml"), alpha)
+        self.assertEqual(bench.command(self.args(start_time=None), bench.Case("laplacian"), None),
+                         common[:-1] + ["--stitcher-blend-mode=laplacian", "--options=stitching.enabled=true",
+                                        "--options=stitching.use_cuda_pano_n=false"])
+        repeated = [word.replace("--stitching-calibration-only", "--benchmark-stitching-only") for word in alpha]
+        self.assertEqual(bench.command(self.args(stitching_only=True), bench.Case("alpha", True), None), repeated)
+        # The option changes nothing of NVIDIA's lines.
+        for stitching_only, expected in ((False, alpha), (True, repeated)):
+            self.assertEqual(bench.command(self.args(shared_graph=True, stitching_only=stitching_only),
+                                           bench.Case("alpha", True), None), expected)
+        launcher = self.args(gpu_type="amd")
+        common = ["/build/hstream-cli", "--benchmark-stitching", "--game-id=game", "--enable-sinks=FAKE",
+                  "--time-limit=86400", "--options=runtime.amd.gpu_id=1",
+                  "--options=pipeline.application.perf-measurement-interval-sec=2"]
+        self.assertEqual(bench.command(launcher, bench.Case("decode"), None),
+                         common + ["--options=stitching.enabled=false", "--start-time=00:05"])
+        self.assertEqual(bench.command(launcher, bench.Case("gpu-hard-seam", True), None),
+                         common + ["--options=stitching.enabled=true", "--options=stitching.blend_mode=gpu-hard-seam",
+                                   "--options=stitching.use_cuda_pano_n=true", "--start-time=00:05"])
+        self.assertEqual(
+            bench.command(self.args(gpu_type="amd", stitching_only=True, binary="/build/hstream-cli-one"),
+                          bench.Case("gpu-hard-seam", True), None),
+            ["/build/hstream-cli-one", "--game-id=game", "--benchmark-stitching-only", "--enable-sinks=FAKE",
+             "--time-limit=86400", "--enable-sources=URI-MULTIPLE", "--options=runtime.amd.gpu_id=1",
+             "--options=playback.realtime=false", "--options=telemetry.enabled=false",
+             "--options=pipeline.hmaudio.enable=0,pipeline.hmaudio0.enable=0",
+             "--options=pipeline.application.enable-perf-measurement=1,"
+             "pipeline.application.perf-measurement-interval-sec=2", "--start-time=00:05",
+             "--options=stitching.blend_mode=gpu-hard-seam", "--options=stitching.use_cuda_pano_n=true"])
+
+    def test_the_forms_read_their_logs_as_they_did(self):
+        # NVIDIA: FPS columns alone, one for each camera of the baseline; a rate is the mean of the samples.
+        self.assertEqual(bench.perf_sample("**PERF:  17.50 (16.00) 17.25 (15.00) | Video 00:01", 3.0, "nvidia"),
+                         {"elapsed": 3.0, "fps": [17.5, 17.25]})
+        self.assertIsNone(bench.perf_sample("**PERF:  Output FPS (Avg)\tProgress", 3.0, "nvidia"))
+        steady = [{"elapsed": 1.0 + index, "fps": [60.0 + index]} for index in range(3)]
+        self.assertEqual(bench.measured_rates(steady, 1, 1, "nvidia"), [61.0])
+        # The launcher: its record says the pairs and the nanoseconds of the interval, and the rate is theirs.
+        self.assertEqual(bench.perf_sample("**PERF: 50.000 (49.000) | pairs=100 interval-ns=2000000000", 3.0, "amd"),
+                         {"elapsed": 3.0, "fps": [50.0], "pairs": 100, "interval_ns": 2000000000})
+        with self.assertRaisesRegex(ValueError, "missing native pair count"):
+            bench.perf_sample("**PERF:  53.07 (52.88)\t | Video 00:00:02/00:00:20", 3.0, "amd")
+        steady = [{"elapsed": 1.0 + index, "fps": [50.0], "pairs": 100 + index, "interval_ns": 2 * 10**9}
+                  for index in range(3)]
+        self.assertEqual(bench.measured_rates(steady, 1, 2, "amd"), [303 * 10**9 / (6 * 10**9)])
+        # Each form's own account of its graph.
+        graph = ("HSTREAM_PIPELINE_MODE mode=stitching-calibration-only\nEnabled bins: \n  hmstitcher\n  source0\n"
+                 "  source1\n  sink0\nHSTREAM_STITCHER class=CudaStitchPano cameras=2\nApp run successful\n")
+        bench.validate_log(graph, bench.Case("alpha"), "nvidia")
+        with self.assertRaisesRegex(ValueError, "AMD runtime did not complete the requested case"):
+            bench.validate_log(graph, bench.Case("alpha"), "amd")
+        launcher = ("HSTREAM_STITCH_BENCHMARK backend=amd source=va-stereo mode=alpha sink=discard\n"
+                    "HSTREAM_STITCHER class=CudaStitchPano cameras=2\nHSTREAM_STITCH_BENCHMARK_COMPLETE frames=30\n")
+        bench.validate_log(launcher, bench.Case("alpha"), "amd")
+        with self.assertRaisesRegex(ValueError, "did not confirm Stitching Calibration mode"):
+            bench.validate_log(launcher, bench.Case("alpha"), "nvidia")
+
+    def test_which_program_a_suite_runs(self):
+        # The one place the cutover changes: on AMD the shared graph is hstream-cli-one, for the repeated-pair
+        # suite always and for another suite where --shared-graph asks; NVIDIA's program is hstream-cli.
+        for gpu_type, stitching_only, shared_graph, name, streams in (
+                ("nvidia", False, False, "hstream-cli", False), ("nvidia", False, True, "hstream-cli", False),
+                ("nvidia", True, False, "hstream-cli", False), ("nvidia", True, True, "hstream-cli", False),
+                ("amd", False, False, "hstream-cli", False), ("amd", False, True, "hstream-cli-one", True),
+                ("amd", True, False, "hstream-cli-one", False), ("amd", True, True, "hstream-cli-one", False)):
+            args = argparse.Namespace(gpu_type=gpu_type, stitching_only=stitching_only, shared_graph=shared_graph)
+            self.assertEqual((bench.cli_name(args), bench.streams_shared_graph(args)), (name, streams), args)
+        # A caller that has neither option, as the other drivers' suites, runs the build's own program.
+        for gpu_type in ("nvidia", "amd"):
+            args = argparse.Namespace(gpu_type=gpu_type)
+            self.assertEqual((bench.cli_name(args), bench.streams_shared_graph(args)), ("hstream-cli", False))
+        parser = argparse.ArgumentParser()
+        bench.add_shared_graph_option(parser)
+        self.assertEqual((parser.parse_args([]).shared_graph, parser.parse_args(["--shared-graph"]).shared_graph),
+                         (False, True))
+
+    def test_the_streaming_lines_by_the_shared_application(self):
+        args = self.args(gpu_type="amd", shared_graph=True, binary="/build/hstream-cli-one")
+        common = ["/build/hstream-cli-one", "--game-id=game", "--stitching-calibration-only", "--enable-sinks=FAKE",
+                  "--time-limit=86400", "--enable-sources=URI-MULTIPLE", "--options=runtime.amd.gpu_id=1",
+                  "--options=playback.realtime=false", "--options=telemetry.enabled=false",
+                  "--options=pipeline.hmaudio.enable=0,pipeline.hmaudio0.enable=0",
+                  "--options=pipeline.application.enable-perf-measurement=1,"
+                  "pipeline.application.perf-measurement-interval-sec=2"]
+        self.assertEqual(bench.streaming_command(args, bench.Case("alpha", True), None),
+                         common + ["--start-time=00:05", "--options=stitching.blend_mode=alpha",
+                                   "--options=stitching.use_cuda_pano_n=true"])
+        args.start_time = None
+        self.assertEqual(bench.streaming_command(args, bench.Case("laplacian"), None),
+                         common + ["--options=stitching.blend_mode=laplacian",
+                                   "--options=stitching.use_cuda_pano_n=false"])
+        # The suite's own arguments are as they were: the line is written from a copy of them.
+        self.assertFalse(hasattr(args, "stitching_only"))
+        for case in bench.cases()[1:]:
+            argv = bench.streaming_command(args, case, None)
+            # It is the repeated-pair suite's line of that application with the stitched playback's stage.
+            repeated = bench.command(self.args(gpu_type="amd", stitching_only=True, binary="/build/hstream-cli-one",
+                                               start_time=None), case, None)
+            self.assertEqual([word.replace("--benchmark-stitching-only", "--stitching-calibration-only")
+                              for word in repeated], argv)
+            # The program is started itself, with AMD's keys: no option of NVIDIA's launcher or table, no
+            # benchmark of the launcher's, and no setting of the calibration's but the seam and the stitcher.
+            self.assertFalse(any(word.startswith(("--gpu-id", "--stitcher-blend-mode", "--settings-overlay",
+                                                  "--benchmark-stitching")) for word in argv), argv)
+            named = [setting.split("=")[0] for word in argv if word.startswith("--options=")
+                     for setting in word[len("--options="):].split(",")]
+            self.assertEqual([name for name in named if name.startswith(("stitching.", "pipeline.hmstitcher"))],
+                             ["stitching.blend_mode", "stitching.use_cuda_pano_n"])
+            self.assertEqual(len(named), len(set(named)))
+        # The source baseline is the native decode benchmark for the run's seconds, written in full.
+        self.assertEqual(bench.streaming_command(args, bench.Case("decode"), "/out/decode.yaml"),
+                         ["/build/hstream-cli-one", "--benchmark-decode", "game", "--seconds=60"])
+        for seconds, written in ((7.5, "7.5"), (0.25, "0.25"), (1e-06, "0.000001"), (120.0, "120")):
+            args.seconds = seconds
+            self.assertEqual(bench.streaming_command(args, bench.Case("decode"), None)[-1], "--seconds=" + written)
+
+    def test_the_card_is_the_hosts_one_amd_display_device(self):
+        with tempfile.TemporaryDirectory() as directory:
+            pci = Path(directory)
+
+            def device(address, vendor, cls, identity="0x7001"):
+                slot = pci / address
+                slot.mkdir()
+                (slot / "class").write_text(cls + "\n")
+                (slot / "vendor").write_text(vendor + "\n")
+                (slot / "device").write_text(identity + "\n")
+                return slot
+
+            # None: the name is the index alone, and there are no counters to read.
+            self.assertEqual(bench.host_amd_device(0, pci), ("AMD GPU 0", None))
+            device("0000:fc:00.0", "0x10de", "0x030000", "0x2002")
+            device("0000:fe:00.1", "0x1002", "0x040300", "0x7003")  # the card's sound function
+            self.assertEqual(bench.host_amd_device(0, pci), ("AMD GPU 0", None))
+            # One: the card, by its identity and its address, and its own directory.
+            card = device("0000:fe:00.0", "0x1002", "0x030000")
+            self.assertEqual(bench.host_amd_device(0, pci), ("AMD GPU 0 (1002:7001 at 0000:fe:00.0)", card))
+            self.assertEqual(bench.host_amd_device(2, pci), ("AMD GPU 2 (1002:7001 at 0000:fe:00.0)", card))
+            # A device whose files cannot be read is none.
+            (pci / "0000:99:00.0").mkdir()
+            self.assertEqual(bench.host_amd_device(0, pci)[1], card)
+            # Two: which of them the runtime calls 1 cannot be told from here.
+            device("0000:fd:00.0", "0x1002", "0x038000", "0x7002")
+            self.assertEqual(bench.host_amd_device(1, pci), ("AMD GPU 1", None))
+
+    def test_a_decode_benchmarks_log_gives_each_cameras_rate(self):
+        log = ("Camera left: 2 chapter(s), starting at /games/game/left.mp4\n"
+               "Camera right: 1 chapter(s), starting at /games/game/right.mp4\n"
+               "Timing: 60 s per camera, the first 15 s not counted (warmup)\n"
+               "Camera left: decoded 900 frames, 59.94 FPS (warmup)\n"
+               "Camera right: decoded 2700 frames, 60.02 FPS\n"
+               "Camera left: 2697 frames in 45.000 s, 59.93 FPS\n"
+               "Camera right: 2701 frames in 45.000 s, 60.02 FPS\n"
+               "Total: 2 cameras, 5398 frames in 45.000 s\n"
+               "Simultaneous decode: 59.93 FPS (slowest camera: left)\n")
+        self.assertEqual(bench.decode_rates(log), [59.93, 60.02])
+        with self.assertRaisesRegex(ValueError, "^Decode benchmark did not report 2 cameras: left$"):
+            bench.decode_rates(log.replace("Camera right: 2701 frames in 45.000 s, 60.02 FPS\n", ""))
+        with self.assertRaisesRegex(ValueError, "^Decode benchmark did not report 2 cameras: none$"):
+            bench.decode_rates("Camera left: decoded 900 frames, 59.94 FPS (warmup)\n")
+        with self.assertRaisesRegex(ValueError, "did not report 2 cameras: left, left$"):
+            bench.decode_rates(log.replace("Camera right: 2701", "Camera left: 2701"))
+        with self.assertRaisesRegex(ValueError, "^Decode benchmark did not report its result$"):
+            bench.decode_rates(log.replace("Simultaneous decode", "Decode"))
+        with self.assertRaisesRegex(ValueError, "^Decode benchmark did not report 2 cameras: left, right, left$"):
+            bench.decode_rates(log + "Camera left: 2697 frames in 45.000 s, 59.93 FPS\n")
+        with self.assertRaisesRegex(ValueError, "^Runtime built CudaStitchPano for 2 cameras, not no stitcher$"):
+            bench.decode_rates(log + "HSTREAM_STITCHER class=CudaStitchPano cameras=2\n")
+        with self.assertRaisesRegex(ValueError, "^Runtime built CudaStitchPano for 2 cameras, CudaStitchPanoN for 2 "
+                                                "cameras, not no stitcher$"):
+            bench.decode_rates(log + "HSTREAM_STITCHER class=CudaStitchPanoN cameras=2\n"
+                                     "HSTREAM_STITCHER class=CudaStitchPano cameras=2\n")
+        for rate in ("0.00", "nan", "inf"):
+            with self.assertRaisesRegex(ValueError, "^Decode benchmark reported a camera that decoded nothing$"):
+                bench.decode_rates(log.replace("45.000 s, 60.02 FPS", f"45.000 s, {rate} FPS"))
+        # A slow camera is a camera: any rate above nought counts.
+        self.assertEqual(bench.decode_rates(log.replace("45.000 s, 60.02 FPS", "45.000 s, 0.50 FPS")), [59.93, 0.5])
+        self.assertTrue(bench.DECODE_PLAYLIST.fullmatch("Camera left: 2 chapter(s), starting at /games/left.mp4"))
+        self.assertEqual(bench.DECODE_PROGRESS.fullmatch("Camera a b: decoded 900 frames, 59.94 FPS (warmup)")[3],
+                         "59.94")
+        self.assertTrue(bench.DECODE_TIMING.fullmatch("Timing: 60 s per camera, the first 15 s not counted (warmup)"))
+
+    @staticmethod
+    def videoprep_plugin(root):
+        """The stitcher's plugin of an AMD build, beside its programs: the shared application's suites record it."""
+        plugin = root / "build/bazel-bin/src/gst-plugins/gst-videoprep/libgsthstreamvideoprep.so"
+        plugin.parent.mkdir(parents=True, exist_ok=True)
+        plugin.write_bytes(b"the stitcher's plugin")
+        return plugin
+
+    def shared_suite(self, root, one=SHARED_RUNTIME, launcher=NOT_RUN):
+        """A fake AMD build, its two programs beside the runner, and a calibrated game, for whole-suite runs."""
+        environment, argv = BenchmarkTest.suite(self, root)
+        programs = root / "build/bazel-bin/src/apps/hstream-cli"
+        (programs / "hstream-cli-one").write_text(one)
+        (programs / "hstream-cli").write_text(launcher)
+        self.plugin = self.videoprep_plugin(root)
+        environment["GPU_TYPE"] = "amd"
+        # The host's one AMD display device, as the suite finds it: its directory holds the busy counter.
+        card = root / "card"
+        card.mkdir()
+        (card / "gpu_busy_percent").write_text("37\n")
+        self.device = ("AMD GPU 0 (1002:7001 at 0000:fe:00.0)", card)
+        return environment, argv, programs / "hstream-cli-one"
+
+    def run_shared_suite(self, environment, argv, device=None):
+        with mock.patch.object(bench, "host_amd_device", return_value=device or self.device) as asked:
+            result = BenchmarkTest.run_suite(self, environment, argv)
+        # The suite asks for the device of its own index, once.
+        index = int(next((word.split("=", 1)[1] for word in argv if word.startswith("--gpu-id=")), 0))
+        self.assertEqual(asked.call_args_list, [mock.call(index)])
+        return result
+
+    def test_whole_streaming_suite_by_the_shared_application(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            environment, argv, cli = self.shared_suite(root)
+            error, text = self.run_shared_suite(environment, argv + ["--shared-graph", "--seconds=2",
+                                                                     "--repetitions=1", "--gpu-id=0"])
+            self.assertIsNone(error, text)
+            output = root / "output"
+            summary = json.loads((output / "summary.json").read_text())
+            self.assertEqual(sorted(summary["summary"]), sorted(case.name for case in bench.cases()))
+            self.assertTrue(all(run["valid"] for run in summary["runs"]))
+            # The baseline is the decode benchmark's own result: each camera's rate, and the slower one counts.
+            baseline = summary["runs"][0]
+            self.assertEqual((baseline["case"], baseline["fps"], baseline["fps_per_source"], baseline["stitcher"]),
+                             ("decode", 100.0, [100.0, 102.0], None))
+            self.assertEqual(baseline["command"], [str(cli), "--benchmark-decode", "game", "--seconds=2"])
+            self.assertEqual([sample["fps"] for sample in baseline["samples"]], [[100.0, 0.0], [100.0, 102.0]])
+            # A baseline's result has the keys every run's has: it built no canvas and no stitcher said a line.
+            saved = json.loads((output / "decode-r1/result.json").read_text())
+            self.assertEqual((saved["canvas"], saved["compute"]), ([], []))
+            # What the benchmark printed is kept: its log, and each line with the moment it came.
+            printed = (output / "decode-r1/stdout.log").read_text().splitlines()
+            self.assertEqual((printed[0], printed[-1]), ("Camera left: 1 chapter(s), starting at left.mp4",
+                                                         "Simultaneous decode: 100.00 FPS (slowest camera: left)"))
+            events = [json.loads(line) for line in (output / "decode-r1/events.jsonl").read_text().splitlines()]
+            self.assertEqual([event["line"] for event in events], printed)
+            self.assertTrue(all(set(event) == {"elapsed", "line"} for event in events))
+            moments = [event["elapsed"] for event in events]
+            self.assertEqual(moments, sorted(moments))
+            self.assertTrue(0 <= moments[0] and moments[-1] <= baseline["wall_seconds"])
+            # A stitching case is read by the application's own FPS column.
+            self.assertEqual((summary["summary"]["alpha"]["fps"], summary["summary"]["alpha-blend-n"]["fps"]), (62, 62))
+            self.assertEqual(summary["runs"][1]["fps_per_pair"], 62.0)
+            launches = (root / "launches.log").read_text().splitlines()
+            # The backend's question, then the seven runs: hstream-cli-one itself, never the runner or the launcher.
+            self.assertEqual(launches[:2], ["--benchmark-backend", "--benchmark-decode game --seconds=2"])
+            self.assertEqual(len(launches), 8)
+            self.assertEqual(launches[2],
+                             "--game-id=game --stitching-calibration-only --enable-sinks=FAKE --time-limit=86400 "
+                             "--enable-sources=URI-MULTIPLE --options=runtime.amd.gpu_id=0 "
+                             "--options=playback.realtime=false --options=telemetry.enabled=false "
+                             "--options=pipeline.hmaudio.enable=0,pipeline.hmaudio0.enable=0 "
+                             "--options=pipeline.application.enable-perf-measurement=1,"
+                             "pipeline.application.perf-measurement-interval-sec=1 "
+                             "--options=stitching.blend_mode=laplacian --options=stitching.use_cuda_pano_n=false")
+            metadata = json.loads((output / "metadata.json").read_text())
+            self.assertEqual((metadata["status"], metadata["gpu_type"], metadata["gpu_name"]),
+                             ("complete", "amd", "AMD GPU 0 (1002:7001 at 0000:fe:00.0)"))
+            self.assertNotIn("form", metadata)
+            self.assertEqual((metadata["settings"]["shared_graph"], metadata["settings"]["stitching_only"]),
+                             (True, False))
+            self.assertEqual(metadata["binary"], str(cli))
+            # The application's program and the stitcher's plugin it loads, which the launcher's suite does not name.
+            self.assertEqual(metadata["runtime_hashes"], {str(cli): bench.digest(cli),
+                                                          str(self.plugin): bench.digest(self.plugin)})
+            self.assertEqual(metadata["plugin_sha256"], bench.digest(self.plugin))
+            self.assertFalse((output / "decode.yaml").exists())
+            report = (output / "REPORT.md").read_text()
+            self.assertIn("GPU: **AMD GPU 0 (1002:7001 at 0000:fe:00.0)**.", report)
+            self.assertIn("Source/decode baseline: **100.00 FPS per camera** (slower camera, never the sum).\n", report)
+            self.assertIn("Pipeline: `DEC ×2 (VA-API) ━▶ [STITCH (HIP)] ━▶ discard · not run: DETECT, TRACK, CROP, "
+                          "ENC`", report)
+            self.assertIn("The shared application on AMD (`hstream-cli-one`) runs its unpaced stitched playback into "
+                          "the sink that discards: both cameras through VA decoding and conversion, the shared "
+                          "stitcher and that sink, measured by the application's own FPS column. The source baseline "
+                          "is the native decode benchmark: each camera's decoder by itself, from the camera's first "
+                          "frame, with no conversion and no pairing, and the slower camera's rate. This is another "
+                          "graph than the AMD launcher's benchmark, which is a loop of its own over raw pairs: the two "
+                          "programs' numbers are not comparable. These runs say no device record. The busy counters "
+                          "are read from the directory in sysfs of the host's one AMD display device.\n", report)
+            self.assertNotIn("AMD reads synchronized camera pairs", report)
+            self.assertNotIn("NVIDIA runs unpaced Stitching Calibration", report)
+            self.assertIn("Completed 7/7 runs", text)
+            self.assertIn("GPU: AMD GPU 0 (1002:7001 at 0000:fe:00.0). ", text)
+            self.assertEqual(json.loads((output / "original-state-check.json").read_text()), {"unchanged": True})
+
+    def test_a_run_that_says_no_record_is_read_by_the_hosts_one_device(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            environment, argv, _ = self.shared_suite(root)
+            with mock.patch.object(bench, "TELEMETRY_INTERVAL_SECONDS", 0):
+                error, text = self.run_shared_suite(environment, argv + ["--shared-graph", "--seconds=2",
+                                                                         "--repetitions=1"])
+            self.assertIsNone(error, text)
+            summary = json.loads((root / "output/summary.json").read_text())
+            # No record names the device: the counters are the directory's the host gave, in the baseline too.
+            for run in summary["runs"]:
+                self.assertEqual(json.loads((root / f"output/{run['case']}-r1/hardware.json").read_text())["provider"],
+                                 "amdgpu-sysfs", run["case"])
+                self.assertNotIn("gpu_name", run)
+            self.assertEqual(summary["summary"]["alpha"]["hardware"], {"gpu_percent": 37.0})
+            report = (root / "output/REPORT.md").read_text()
+            self.assertIn("These runs say no device record. The busy counters are read from the directory in sysfs "
+                          "of the host's one AMD display device.\n", report)
+            self.assertEqual(json.loads((root / "output/metadata.json").read_text())["gpu_name"],
+                             "AMD GPU 0 (1002:7001 at 0000:fe:00.0)")
+
+    def test_a_run_that_says_no_record_on_a_host_of_two_devices_has_no_counters(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            environment, argv, _ = self.shared_suite(root)
+            with mock.patch.object(bench, "TELEMETRY_INTERVAL_SECONDS", 0):
+                error, text = self.run_shared_suite(environment, argv + ["--shared-graph", "--seconds=2",
+                                                                         "--repetitions=1", "--gpu-id=1"],
+                                                    ("AMD GPU 1", None))
+            self.assertIsNone(error, text)
+            summary = json.loads((root / "output/summary.json").read_text())
+            self.assertTrue(all(run["valid"] and not run["hardware"] for run in summary["runs"]))
+            metadata = json.loads((root / "output/metadata.json").read_text())
+            self.assertEqual((metadata["gpu_name"], metadata["settings"]["amd_device"]), ("AMD GPU 1", None))
+            report = (root / "output/REPORT.md").read_text()
+            self.assertIn("GPU: **AMD GPU 1**.", report)
+            self.assertIn("These runs say no device record. The host has no single AMD display device to take for "
+                          "the GPU that ran them, so they have no busy counters.\n", report)
+
+    def test_a_record_a_run_says_takes_the_hosts_devices_place(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            environment, argv, _ = self.shared_suite(root)
+            environment["FIXTURE_DEVICE_RECORD"] = "1"
+            error, text = self.run_shared_suite(environment, argv + ["--shared-graph", "--seconds=2",
+                                                                     "--repetitions=1"])
+            self.assertIsNone(error, text)
+            summary = json.loads((root / "output/summary.json").read_text())
+            # A stitching run that says the record is named by it; the baseline, which says none, is not.
+            self.assertNotIn("gpu_name", summary["runs"][0])
+            self.assertEqual({run["gpu_name"] for run in summary["runs"][1:]}, {"AMD Radeon Test"})
+            self.assertEqual(json.loads((root / "output/metadata.json").read_text())["gpu_name"], "AMD Radeon Test")
+            self.assertIn("GPU: **AMD Radeon Test**.", (root / "output/REPORT.md").read_text())
+
+    def test_a_baseline_that_is_no_complete_decode_benchmark_stops_the_suite(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            environment, argv, _ = self.shared_suite(root)
+            environment["FIXTURE_DECODE"] = "one camera"
+            error, text = self.run_shared_suite(environment, argv + ["--shared-graph", "--seconds=2",
+                                                                     "--repetitions=1"])
+            self.assertEqual(str(error), "Decode benchmark did not report 2 cameras: left")
+            saved = json.loads((root / "output/decode-r1/result.json").read_text())
+            self.assertEqual((saved["valid"], saved["error"]), (False, str(error)))
+            self.assertEqual(json.loads((root / "output/metadata.json").read_text())["status"], "failed")
+
+    def test_a_decode_baseline_that_ends_badly_stops_the_suite_with_its_reason(self):
+        for fixture, reason in (
+                ("dies", "Runtime exited with status 3: the decoders gave up"),
+                ("no timing", "Decode benchmark did not say when its timed run began"),
+                ("recalibrates", "Calibration changed during the run; measurements cannot be compared")):
+            with self.subTest(fixture=fixture), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                environment, argv, _ = self.shared_suite(root)
+                environment["FIXTURE_DECODE"] = fixture
+                error, text = self.run_shared_suite(environment, argv + ["--shared-graph", "--seconds=2",
+                                                                         "--repetitions=1"])
+                self.assertEqual(str(error), reason)
+                saved = json.loads((root / "output/decode-r1/result.json").read_text())
+                self.assertEqual((saved["valid"], saved["error"], saved["returncode"]),
+                                 (False, reason, 3 if fixture == "dies" else 0))
+                # The suite stops at its baseline: the backend's question and the benchmark, and no stitching case.
+                self.assertEqual(len((root / "launches.log").read_text().splitlines()), 2)
+                self.assertEqual(json.loads((root / "output/metadata.json").read_text())["status"], "failed")
+
+    def test_a_decode_baseline_that_does_not_end_is_stopped_at_the_runs_limit(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            environment, argv, _ = self.shared_suite(root)
+            environment["FIXTURE_DECODE"] = "never ends"
+            environment["FIXTURE_PID"] = str(root / "pid")
+            began = time.monotonic()
+            error, text = self.run_shared_suite(environment, argv + ["--shared-graph", "--seconds=0.5",
+                                                                     "--repetitions=1", "--timeout=1"])
+            self.assertEqual(str(error), "Run exceeded 1 seconds of wall time")
+            self.assertLess(time.monotonic() - began, 30)
+            # The benchmark is ended, its whole session, before the suite gives up.
+            with self.assertRaises(ProcessLookupError):
+                os.kill(int((root / "pid").read_text()), 0)
+            saved = json.loads((root / "output/decode-r1/result.json").read_text())
+            self.assertEqual((saved["valid"], saved["error"]), (False, str(error)))
+            self.assertGreater(saved["wall_seconds"], 1)
+            self.assertEqual(len((root / "launches.log").read_text().splitlines()), 2)
+
+    def test_the_baseline_feeds_the_panel_and_reads_lines_that_come_in_pieces(self):
+        seen, ticks = [], []
+        sample, tick = bench.Console.sample, bench.Console.tick
+
+        def sampled(console, fps, line, elapsed):
+            seen.append((list(fps), line, console.telemetry, len(ticks)))
+            return sample(console, fps, line, elapsed)
+
+        def ticked(console, force=False):
+            ticks.append(force)
+            return tick(console, force)
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            environment, argv, _ = self.shared_suite(root)
+            environment["FIXTURE_DECODE"] = "pieces"
+            with mock.patch.object(bench.Console, "sample", sampled), mock.patch.object(bench.Console, "tick", ticked):
+                error, text = self.run_shared_suite(environment, argv + ["--shared-graph", "--seconds=2",
+                                                                         "--repetitions=1"])
+            self.assertIsNone(error, text)
+            # One of the benchmark's lines came in two pieces and its last one had no line end: each is read as
+            # the line it is, and the baseline counts.
+            baseline = json.loads((root / "output/decode-r1/result.json").read_text())
+            self.assertEqual((baseline["valid"], baseline["fps"]), (True, 100.0))
+            printed = (root / "output/decode-r1/stdout.log").read_text().splitlines()
+            self.assertEqual(printed[-4:], ["Camera left: 150 frames in 1.500 s, 100.00 FPS",
+                                            "Camera right: 153 frames in 1.500 s, 102.00 FPS",
+                                            "Total: 2 cameras, 303 frames in 1.500 s",
+                                            "Simultaneous decode: 100.00 FPS (slowest camera: left)"])
+            # The live panel is fed during the baseline as during any run: each camera's rate as its line comes,
+            # the run's own counters, and a look at the panel before the first line is read.
+            self.assertEqual([entry[:2] for entry in seen[:2]],
+                             [([100.0, 0.0], "Camera left: decoded 50 frames, 100.00 FPS (warmup)"),
+                              ([100.0, 102.0], "Camera right: decoded 51 frames, 102.00 FPS (warmup)")])
+            counters = seen[0][2]
+            self.assertIsInstance(counters, bench.Telemetry)
+            self.assertEqual(counters.amd_device, self.device[1])
+            self.assertIs(seen[1][2], counters)
+            self.assertGreater(seen[0][3], 1)
+
+    def test_the_baselines_lines_are_kept_as_they_come_whatever_their_bytes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            environment, argv, _ = self.shared_suite(root)
+            # A line with a byte that is no UTF-8 is a line: it is kept with the byte replaced, and the run counts.
+            environment["FIXTURE_DECODE"] = "bad byte"
+            error, text = self.run_shared_suite(environment, argv + ["--shared-graph", "--seconds=2",
+                                                                     "--repetitions=1"])
+            self.assertIsNone(error, text)
+            self.assertIn("a line with a byte that is no UTF-8: \ufffd",
+                          (root / "output/decode-r1/stdout.log").read_text().splitlines())
+            self.assertTrue(json.loads((root / "output/decode-r1/result.json").read_text())["valid"])
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            environment, argv, _ = self.shared_suite(root)
+            # Each line is in the suite's file of events when it has been read, not only when the run has ended:
+            # the benchmark itself finds both of its rates there while it still runs.
+            environment["FIXTURE_DECODE"] = "reads events"
+            environment["FIXTURE_EVENTS"] = str(root / "output/decode-r1/events.jsonl")
+            error, text = self.run_shared_suite(environment, argv + ["--shared-graph", "--seconds=2",
+                                                                     "--repetitions=1"])
+            self.assertIsNone(error, text)
+            self.assertIn("The suite's events held 2 of the two rates while the benchmark ran",
+                          (root / "output/decode-r1/stdout.log").read_text().splitlines())
+
+    def test_the_baselines_timed_run_begins_where_the_benchmark_first_says_so(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            environment, argv, _ = self.shared_suite(root)
+            environment["FIXTURE_DECODE"] = "timing twice"
+            error, text = self.run_shared_suite(environment, argv + ["--shared-graph", "--seconds=2",
+                                                                     "--repetitions=1"])
+            self.assertIsNone(error, text)
+            events = [json.loads(line) for line in (root / "output/decode-r1/events.jsonl").read_text().splitlines()]
+            said = [event["elapsed"] for event in events if event["line"].startswith("Timing: ")]
+            self.assertEqual(len(said), 2)
+            self.assertLess(said[0], said[1])
+            # The line said again moves nothing: the run's first frame is the moment it was first said.
+            self.assertEqual(json.loads((root / "output/decode-r1/result.json").read_text())["first_frame"], said[0])
+
+    def test_a_decode_baseline_that_cannot_be_launched_says_the_launchs_own_error(self):
+        launch = subprocess.Popen
+
+        def refused(argv, *arguments, **options):
+            if "--benchmark-decode" in argv:
+                raise OSError("the benchmark cannot be launched")
+            return launch(argv, *arguments, **options)
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            environment, argv, _ = self.shared_suite(root)
+            with mock.patch.object(bench.subprocess, "Popen", refused), self.assertRaises(OSError) as raised:
+                self.run_shared_suite(environment, argv + ["--shared-graph", "--seconds=2", "--repetitions=1"])
+            # No process was started: the error is the launch's own, and the run's result is written with it.
+            self.assertEqual(str(raised.exception), "the benchmark cannot be launched")
+            saved = json.loads((root / "output/decode-r1/result.json").read_text())
+            self.assertEqual((saved["valid"], saved["error"]), (False, "the benchmark cannot be launched"))
+            self.assertEqual((root / "launches.log").read_text().splitlines(), ["--benchmark-backend"])
+
+    def test_an_error_without_words_is_said_by_its_name(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            environment, argv, _ = self.shared_suite(root)
+            environment["FIXTURE_DECODE"] = "never ends"
+            environment["FIXTURE_PID"] = str(root / "pid")
+            asked = bench.check_cancelled
+
+            def interrupted_once_it_runs():
+                if (root / "pid").exists():
+                    raise KeyboardInterrupt()
+                asked()
+
+            with mock.patch.object(bench, "check_cancelled", interrupted_once_it_runs), \
+                 self.assertRaises(KeyboardInterrupt):
+                self.run_shared_suite(environment, argv + ["--shared-graph", "--seconds=2", "--repetitions=1",
+                                                           "--timeout=5"])
+            with self.assertRaises(ProcessLookupError):
+                os.kill(int((root / "pid").read_text()), 0)
+            saved = json.loads((root / "output/decode-r1/result.json").read_text())
+            self.assertEqual((saved["valid"], saved["error"]), (False, "KeyboardInterrupt"))
+
+    def test_an_interrupted_decode_baseline_is_given_its_time_to_end(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            environment, argv, _ = self.shared_suite(root)
+            # The benchmark takes a moment to end on the interrupt: the suite waits for it and kills nothing.
+            environment["FIXTURE_DECODE"] = "ends slowly"
+            environment["FIXTURE_PID"] = str(root / "pid")
+            asked = bench.check_cancelled
+
+            def cancelled_once_it_runs():
+                if (root / "pid").exists():
+                    raise bench.Cancelled(signal.SIGTERM)
+                asked()
+
+            with mock.patch.object(bench, "check_cancelled", cancelled_once_it_runs), \
+                 self.assertRaises(bench.Cancelled):
+                self.run_shared_suite(environment, argv + ["--shared-graph", "--seconds=2", "--repetitions=1",
+                                                           "--timeout=5"])
+            self.assertEqual((root / "pid.ended").read_text(), "ended")
+            with self.assertRaises(ProcessLookupError):
+                os.kill(int((root / "pid").read_text()), 0)
+            self.cancelled_at_the_baseline(root)
+
+    def test_a_cancelled_decode_baseline_ends_the_benchmark(self):
+        # A cancellation that comes while the benchmark decodes ends its whole session and the suite.
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            environment, argv, _ = self.shared_suite(root)
+            environment["FIXTURE_DECODE"] = "never ends"
+            environment["FIXTURE_PID"] = str(root / "pid")
+            asked = bench.check_cancelled
+
+            def cancelled_once_it_runs():
+                if (root / "pid").exists():
+                    raise bench.Cancelled(signal.SIGTERM)
+                asked()
+
+            with mock.patch.object(bench, "check_cancelled", cancelled_once_it_runs), \
+                 self.assertRaises(bench.Cancelled):
+                self.run_shared_suite(environment, argv + ["--shared-graph", "--seconds=2", "--repetitions=1",
+                                                           "--timeout=5"])
+            with self.assertRaises(ProcessLookupError):
+                os.kill(int((root / "pid").read_text()), 0)
+            self.cancelled_at_the_baseline(root)
+
+    def test_a_cancellation_as_the_decode_baseline_ends_is_not_lost(self):
+        # The signal comes when the benchmark has printed its last line: its run is not counted as a good one.
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            environment, argv, _ = self.shared_suite(root)
+            log = root / "output/decode-r1/stdout.log"
+
+            class Late(bench.Telemetry):
+                """The card's counters, with the signal arriving at the look that follows the last line."""
+
+                def amd_sample(self, now):
+                    if log.exists() and "Simultaneous decode" in log.read_text():
+                        bench.CANCEL_SIGNAL = signal.SIGTERM
+                    super().amd_sample(now)
+
+            with mock.patch.object(bench, "CANCEL_SIGNAL", None), mock.patch.object(bench, "Telemetry", Late), \
+                 self.assertRaises(bench.Cancelled):
+                self.run_shared_suite(environment, argv + ["--shared-graph", "--seconds=2", "--repetitions=1",
+                                                           "--timeout=5"])
+            self.assertIn("Simultaneous decode: 100.00 FPS", log.read_text())
+            self.cancelled_at_the_baseline(root)
+
+    def cancelled_at_the_baseline(self, root):
+        saved = json.loads((root / "output/decode-r1/result.json").read_text())
+        self.assertEqual((saved["valid"], saved["error"]), (False, "Benchmark cancelled by SIGTERM"))
+        self.assertLess(saved["wall_seconds"], 4)
+        # The suite stops there: the backend's question and the benchmark, and no stitching case.
+        self.assertEqual(len((root / "launches.log").read_text().splitlines()), 2)
+        self.assertEqual(json.loads((root / "output/metadata.json").read_text())["status"], "failed")
+
+    def test_the_baselines_counters_are_those_of_the_span_the_benchmark_counted(self):
+        made = []
+
+        class Counters(bench.Telemetry):
+            """Stands in for the card's counters: a reading every few milliseconds, each under a name of its own."""
+
+            def __init__(self, *arguments):
+                super().__init__(*arguments)
+                self.done = threading.Event()
+                made.append(self)
+                self.created = time.monotonic()  # The launch's clock starts right after this.
+
+            def start(self):
+                self.kind = "test"
+                self.thread = threading.Thread(target=self.read, daemon=True)
+                self.thread.start()
+
+            def read(self):
+                while not self.done.wait(0.01):
+                    with self.lock:
+                        self.samples.append({"timestamp": time.monotonic(), f"reading{len(self.samples)}": 1.0})
+
+            def close(self):
+                self.done.set()
+                self.thread.join()
+                super().close()
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            environment, argv, _ = self.shared_suite(root)
+            # A benchmark that says its timed run begins 0.3 s after its start and goes on for 0.8 s more; the
+            # suite asks for half a second, of which the first 0.2 s are warmup.
+            environment["FIXTURE_DECODE"] = "late timing"
+            with mock.patch.object(bench, "Telemetry", Counters), \
+                 mock.patch.object(bench, "host_amd_device", return_value=("AMD GPU 0", None)):
+                BenchmarkTest.run_suite(self, environment, argv + ["--shared-graph", "--seconds=0.5",
+                                                                  "--repetitions=1", "--timeout=30"], warmup=0.4)
+            result = json.loads((root / "output/decode-r1/result.json").read_text())
+            self.assertTrue(result["valid"], result)
+            # The run's first frame is the moment the benchmark said its decoders start, ahead of its first rate.
+            self.assertGreater(result["first_frame"], 0.25)
+            self.assertLessEqual(result["first_frame"], result["samples"][0]["elapsed"])
+            taken = {name: reading["timestamp"] - made[0].created
+                     for reading in made[0].samples for name in reading if name != "timestamp"}
+            self.assertEqual(set(result["hardware"].values()), {1.0})
+            averaged = sorted(taken[name] for name in result["hardware"])
+            low, high = result["first_frame"] + 0.2, result["first_frame"] + 0.5
+            # Readings from before the warmup's end and from after the timed run are left out ...
+            self.assertLess(min(taken.values()), low - 0.1)
+            self.assertGreater(max(taken.values()), high + 0.1)
+            self.assertGreaterEqual(averaged[0], low - 0.005)
+            self.assertLessEqual(averaged[-1], high + 0.005)
+            # ... and the ones in between are all there.
+            self.assertLess(averaged[0], low + 0.1)
+            self.assertGreater(averaged[-1], high - 0.1)
+            self.assertEqual(averaged, sorted(moment for moment in taken.values() if averaged[0] <= moment <= averaged[-1]))
+
+    def test_the_program_has_to_be_built(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            environment, argv, cli = self.shared_suite(root)
+            cli.unlink()
+            stderr = io.StringIO()
+            with mock.patch.dict(os.environ, environment, clear=True), mock.patch("sys.stderr", stderr):
+                with self.assertRaises(SystemExit):
+                    bench.main(argv + ["--shared-graph"])
+            self.assertIn(f"Build hstream-cli-one first: missing {cli}", stderr.getvalue())
+            self.assertFalse((root / "output").exists())
+            self.assertFalse((root / "launches.log").exists())
+
+    def test_the_launchers_suite_runs_as_it_did(self):
+        # Without the option an AMD suite is the launcher's: its own benchmark's lines and records, read as
+        # they were, its card from its own record, and the other program of the build never started.
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            environment, argv, _ = self.shared_suite(root, one=NOT_RUN, launcher=LAUNCHER_RUNTIME)
+            with mock.patch.object(bench, "host_amd_device", side_effect=AssertionError("the launcher names its card")):
+                error, text = BenchmarkTest.run_suite(self, environment, argv + ["--seconds=2", "--repetitions=1"])
+            self.assertIsNone(error, text)
+            launches = (root / "launches.log").read_text().splitlines()
+            self.assertEqual(launches[:2], ["--benchmark-backend",
+                                            "--benchmark-stitching --game-id=game --enable-sinks=FAKE "
+                                            "--time-limit=86400 --options=runtime.amd.gpu_id=0 "
+                                            "--options=pipeline.application.perf-measurement-interval-sec=1 "
+                                            "--options=stitching.enabled=false"])
+            self.assertEqual(len(launches), 8)
+            metadata = json.loads((root / "output/metadata.json").read_text())
+            self.assertEqual((metadata["gpu_name"], metadata["gpu_type"], metadata["settings"]["shared_graph"]),
+                             ("AMD Radeon Test", "amd", False))
+            self.assertNotIn("amd_device", metadata["settings"])
+            launcher = root / "build/bazel-bin/src/apps/hstream-cli/hstream-cli"
+            self.assertEqual((metadata["runtime_hashes"], metadata["plugin_sha256"]),
+                             ({str(launcher): bench.digest(launcher)}, None))
+            summary = json.loads((root / "output/summary.json").read_text())
+            # The launcher's rate is its native pairs over its interval, not its first column.
+            self.assertEqual(summary["runs"][0]["fps_per_pair"], 52.0)
+            report = (root / "output/REPORT.md").read_text()
+            self.assertIn("**52.00 FPS per camera** (synchronized VA pairs).", report)
+            self.assertIn("AMD reads synchronized camera pairs through the Program VA readers.", report)
+            self.assertNotIn("The shared application on AMD", report)
+
+    def test_the_option_changes_nothing_on_nvidia(self):
+        launches = []
+        for option in ([], ["--shared-graph"]):
+            with tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                environment, argv = BenchmarkTest.suite(self, root)
+                (root / "build/bazel-bin/src/apps/hstream-cli/hstream-cli-one").write_text(NOT_RUN)
+                with mock.patch.object(bench, "host_amd_device", side_effect=AssertionError("NVIDIA's card")):
+                    error, text = BenchmarkTest.run_suite(self, environment,
+                                                          argv + option + ["--seconds=2", "--repetitions=1"])
+                self.assertIsNone(error, text)
+                launches.append([line.replace(str(root), "ROOT")
+                                 for line in (root / "launches.log").read_text().splitlines()])
+                metadata = json.loads((root / "output/metadata.json").read_text())
+                self.assertEqual(metadata["binary"], str(root / "build/bazel-bin/src/apps/hstream-cli/hstream-cli"))
+                self.assertIn("NVIDIA runs unpaced Stitching Calibration", (root / "output/REPORT.md").read_text())
+        self.assertEqual(launches[0], launches[1])
+        self.assertEqual(len(launches[0]), 7)
+
+    def test_a_rate_line_that_a_record_cut_is_the_one_line_it_is(self):
+        # The shared application writes its rate line in pieces, and a record starts on a new line: a record
+        # that another thread says between the line's beginning and its rates leaves `**PERF:` on a line by
+        # itself, then the record, then the rates. The rates are read as the rate line they are.
+        rates = "59.71 (59.61)\t | Video 00:00:23/01:22:57 | Left 01:22:33"
+        record = "HSTREAM_AMD_FRAME sequence=1431 time-ns=293875870838"
+
+        def read(lines):
+            reader = bench.RateLines()
+            return [reader.whole(line) for line in lines]
+
+        # A line that came whole is read as it came: NVIDIA's, the launcher's, a record, any other.
+        whole = ["**PERF:  " + rates, "**PERF:  17.50 (16.00) 17.25 (15.00) | Video 00:01", record, "",
+                 "**PERF: 50.000 (49.000) | pairs=100 interval-ns=2000000000", "App run successful",
+                 "**PERF:  Output FPS (Avg)\tProgress\tRemaining\tETA\tSpeed\t", rates]
+        self.assertEqual(read(whole), whole)
+        # One record between the two halves, of whatever name, and two with the empty line a record leaves.
+        self.assertEqual(read(["**PERF:  ", record, rates]), ["**PERF:  ", record, "**PERF:  " + rates])
+        self.assertEqual(read(["**PERF:  ", "HSTREAM_AMD_COMPLETE frames=5 track-observations=0", rates])[2],
+                         "**PERF:  " + rates)
+        self.assertEqual(read(["**PERF:  ", record, "", record, rates]),
+                         ["**PERF:  ", record, "", record, "**PERF:  " + rates])
+        self.assertEqual(bench.perf_sample(read(["**PERF:  ", record, rates])[2], 3.0, "shared"),
+                         {"elapsed": 3.0, "fps": [59.71]})
+        # A beginning that no rates follow is no rate line: what follows is read as it came, a whole rate line
+        # too, and rates that come after it stand by themselves, which is no sample.
+        for behind in ("App run successful", "**PERF:  " + rates, "Output FPS (Avg)\tProgress\t"):
+            self.assertEqual(read(["**PERF:  ", record, behind, rates]), ["**PERF:  ", record, behind, rates])
+        self.assertIsNone(bench.perf_sample(read(["**PERF:  ", record, "App run successful", rates])[3], 3.0,
+                                            "shared"))
+        self.assertIsNone(bench.perf_sample(read(["**PERF:  ", record])[0], 3.0, "shared"))
+        # A second beginning behind a first is the one the rates belong to.
+        self.assertEqual(read(["**PERF:  ", "**PERF:  ", record, rates])[3], "**PERF:  " + rates)
+
+        # A run of 24 s that says a rate a second, a little over a second apart as the application's timer
+        # says them, from its first frame at 10 s, the first 6 s its warm-up: the same samples count whether a
+        # line came whole or cut, in the warm-up, at the first counted second or inside the counted span.
+        def stamp(second):
+            return 10 + (second - 10) * 1.0002
+
+        def samples(cut, reader):
+            taken = []
+            for second in range(10, 35):
+                for line in ["**PERF:  ", record, rates] if second == cut else ["**PERF:  " + rates]:
+                    sample = bench.perf_sample(reader(line), stamp(second), "shared")
+                    if sample:
+                        taken.append(sample)
+            return taken
+
+        counted = bench.steady_samples(samples(None, bench.RateLines().whole), 6, 34.1)
+        self.assertEqual([sample["elapsed"] for sample in counted], [stamp(second) for second in range(17, 35)])
+        for cut in (12, 17, 28):
+            with self.subTest(cut=cut):
+                self.assertEqual(bench.steady_samples(samples(cut, bench.RateLines().whole), 6, 34.1), counted)
+                self.assertEqual(bench.measured_rates(counted, 1, 1, "shared"), [59.71])
+        # Read line by line, the cut line is no sample: one counted sample fewer, or a gap of two seconds.
+        self.assertEqual(len(bench.steady_samples(samples(17, str), 6, 34.1)), 17)
+        with self.assertRaisesRegex(ValueError, "Sampling gap in FPS window"):
+            bench.measured_rates(bench.steady_samples(samples(28, str), 6, 34.1), 1, 1, "shared")
+
+    def test_a_suite_reads_a_rate_line_that_a_record_cut(self):
+        # A whole suite by the shared application whose every run says one rate line cut by a record: each run
+        # has the samples, the counted ones and the rate of a run whose lines came whole, and its log keeps
+        # the lines as they came.
+        def suite(cut):
+            with tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                environment, argv, _ = self.shared_suite(root)
+                if cut:
+                    environment["FIXTURE_CUT"] = cut
+                error, _ = self.run_shared_suite(environment, argv + ["--shared-graph", "--seconds=2",
+                                                                      "--repetitions=1"])
+                runs = []
+                for case in bench.cases()[1:]:
+                    saved = root / "output" / (case.name + "-r1") / "result.json"
+                    if saved.exists():
+                        run = json.loads(saved.read_text())
+                        runs.append((run["valid"], [sample["fps"] for sample in run["samples"]],
+                                     [sample["fps"] for sample in run.get("steady_samples", [])], run.get("fps")))
+                log = (root / "output" / (bench.cases()[1].name + "-r1") / "stdout.log").read_text()
+                return error, runs, log
+
+        error, whole, log = suite(None)
+        self.assertIsNone(error)
+        self.assertEqual(whole, 6 * [(True, [[60.0], [61.0], [62.0], [63.0], [1.0]], [[61.0], [62.0], [63.0]], 62.0)])
+        self.assertNotIn("**PERF:  \n", log)
+        # Inside the counted samples; the run's first sample, where its clock starts; two records between.
+        for cut, records in (("2 1", 1), ("0 1", 1), ("2 2", 2)):
+            with self.subTest(cut=cut):
+                error, runs, log = suite(cut)
+                self.assertIsNone(error)
+                self.assertEqual(runs, whole)
+                self.assertEqual(log.count("**PERF:  \nHSTREAM_AMD_FRAME sequence=100 time-ns=2\n"), 1)
+                self.assertEqual(log.count("time-ns=2\n"), records)
+        # A beginning that no rates follow is no sample: the run has the four that were said, two of them
+        # counted, and the suite ends at it.
+        error, runs, log = suite("2 1 bare")
+        self.assertEqual(str(error), "Fewer than three steady FPS samples; use more --seconds, a smaller "
+                                     "--perf-interval or a longer recording")
+        self.assertEqual(runs, [(False, [[60.0], [61.0], [63.0], [1.0]], [[61.0], [63.0]], None)])
+
+    def test_the_repeated_pair_suite_names_the_program_itself(self):
+        # Master's own suite runs the shared application on AMD with the option or without, by its own lines,
+        # and takes its card from the record its runs say.
+        # The suite's stand-in says its five samples 0.03 s apart, and a run of 0.3 s counts the ones it has
+        # read by its end: on a busy host that can be fewer than the three a run needs. This row's stand-in
+        # says them in one write, so the run counts them by their number and not by the clock.
+        pause = ', flush=True)\n    time.sleep(0.03)\n'
+        self.assertEqual(SUITE_RUNTIME.count(pause), 1)
+        at_once = SUITE_RUNTIME.replace(pause, ')\nsys.stdout.flush()\n')
+        launches = []
+        for option in ([], ["--shared-graph"]):
+            with tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                environment, argv = BenchmarkTest.suite(self, root)
+                environment["GPU_TYPE"] = "amd"
+                (root / "build/bazel-bin/src/apps/hstream-cli/hstream-cli").write_text(NOT_RUN)
+                for tool in ("run.sh", "bazel-bin/src/apps/hstream-cli/hstream-cli-one"):
+                    (root / "build" / tool).write_text(at_once)
+                plugin = self.videoprep_plugin(root)
+                with mock.patch.object(bench, "host_amd_device", side_effect=AssertionError("the record names it")):
+                    error, text = BenchmarkTest.run_suite(self, environment, argv + option + [
+                        "--stitching-only", "--seconds=0.3", "--repetitions=1"])
+                self.assertIsNone(error, text)
+                metadata = json.loads((root / "output/metadata.json").read_text())
+                self.assertEqual(metadata["plugin_sha256"], bench.digest(plugin))
+                launches.append((root / "launches.log").read_text().splitlines())
+                self.assertEqual(len(launches[-1]), 6)
+                self.assertTrue(all("--benchmark-stitching-only" in line for line in launches[-1]))
+        self.assertEqual(launches[0], launches[1])
 
 
 if __name__ == '__main__':

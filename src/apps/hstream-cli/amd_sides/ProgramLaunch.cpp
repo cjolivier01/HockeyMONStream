@@ -262,8 +262,8 @@ std::optional<std::string> ProgramLaunchNotPlayed(const ProgramLaunch& launch, b
           "video_out.output_height and runtime.amd.output, and the one application's settings give " +
           (box.ok() ? std::to_string(box->width) + " by " + std::to_string(box->height)
                     : "none (" + std::string(box.status().message()) + ")");
-    // The rink map's settings (`output.rink-map`): the launcher resolves them for every launch, whatever its
-    // sinks and with the map off too, and ends the launch for what the resolver refuses.
+    // The rink map's settings (`output.rink-map`): the launcher resolves them for every Program launch, whatever
+    // its sinks and with the map off too, and ends the launch for what the resolver refuses.
     if (const auto rink_map = hm::rink_map::ResolveSettings(launch.configuration.values); !rink_map.ok())
       return refused(rink_map.status());
   } catch (const std::exception& error) {
