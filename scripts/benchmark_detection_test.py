@@ -1347,10 +1347,11 @@ class SharedGraphTest(unittest.TestCase):
                 (shared_log().replace("HSTREAM_DETECTION_BENCHMARK backend", "HSTREAM_OTHER backend"), "found 0"),
                 (shared_log() + shared_log(precision="fp32"), "found 2"),
                 # The application's own account of its graph, as NVIDIA's says it.
-                (shared_log().replace("mode=detection-benchmark", "mode=stitching-calibration-only"), "graph"),
+                (shared_log().replace("mode=detection-benchmark", "mode=stitching-calibration-only"),
+                 "^Runtime did not confirm the detection benchmark graph$"),
                 (shared_log().replace("  sink0", "  tracker\n  sink0"), "Unexpected stages"),
                 (shared_log().replace("  primary-gie\n", ""), "Unexpected stages"),
-                (shared_log().replace("Enabled bins", "Bins"), "did not report its enabled stages"),
+                (shared_log().replace("Enabled bins", "Bins"), "^Runtime did not report its enabled stages$"),
                 (shared_log().replace("App run successful", "Failed"), "successful completion")):
             with self.assertRaisesRegex(ValueError, message):
                 detection.one_validate_log(text, case, config)
@@ -1524,7 +1525,13 @@ class SharedGraphTest(unittest.TestCase):
                 metadata = json.loads((root / "output/metadata.json").read_text())
                 self.assertEqual(metadata["binary"], str(root / "build/bazel-bin/src/apps/hstream-cli/hstream-cli"))
                 self.assertNotIn("amd_device", metadata["settings"])
-                self.assertNotIn("The shared application on AMD", (root / "output/REPORT.md").read_text())
+                # Each build's report says its own graph.
+                report = (root / "output/REPORT.md").read_text()
+                own = {"amd": "AMD reads synchronized camera pairs through the Program VA readers",
+                       "nvidia": "NVIDIA runs the unpaced stitching-only graph with primary inference"}
+                self.assertNotIn("The shared application on AMD", report)
+                self.assertIn(own[backend], report)
+                self.assertNotIn(own["nvidia" if backend == "amd" else "amd"], report)
 
 
 if __name__ == "__main__":

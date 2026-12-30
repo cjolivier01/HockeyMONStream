@@ -1877,7 +1877,8 @@ if mode != "decode":
     n = "--options=stitching.use_cuda_pano_n=true" in args
     print("HSTREAM_STITCHER class=%s cameras=2" % ("CudaStitchPanoN" if n else "CudaStitchPano"))
 for value in (50, 51, 52, 53, 1):
-    print("**PERF: %d.000 (50.000) | pairs=%d interval-ns=1000000000" % (value, value), flush=True)
+    # The launcher's rate is its native pairs over its interval: the first column says another number.
+    print("**PERF: %d.000 (50.000) | pairs=%d interval-ns=1000000000" % (value + 20, value), flush=True)
     time.sleep(0.03)
 print("HSTREAM_STITCH_BENCHMARK_COMPLETE frames=207", flush=True)
 """
@@ -2079,14 +2080,31 @@ class SharedGraphTest(unittest.TestCase):
             bench.decode_rates(log.replace("Camera right: 2701", "Camera left: 2701"))
         with self.assertRaisesRegex(ValueError, "^Decode benchmark did not report its result$"):
             bench.decode_rates(log.replace("Simultaneous decode", "Decode"))
+        with self.assertRaisesRegex(ValueError, "^Decode benchmark did not report 2 cameras: left, right, left$"):
+            bench.decode_rates(log + "Camera left: 2697 frames in 45.000 s, 59.93 FPS\n")
         with self.assertRaisesRegex(ValueError, "^Runtime built CudaStitchPano for 2 cameras, not no stitcher$"):
             bench.decode_rates(log + "HSTREAM_STITCHER class=CudaStitchPano cameras=2\n")
-        with self.assertRaisesRegex(ValueError, "a camera that decoded nothing"):
-            bench.decode_rates(log.replace("45.000 s, 60.02 FPS", "45.000 s, 0.00 FPS"))
+        with self.assertRaisesRegex(ValueError, "^Runtime built CudaStitchPano for 2 cameras, CudaStitchPanoN for 2 "
+                                                "cameras, not no stitcher$"):
+            bench.decode_rates(log + "HSTREAM_STITCHER class=CudaStitchPanoN cameras=2\n"
+                                     "HSTREAM_STITCHER class=CudaStitchPano cameras=2\n")
+        for rate in ("0.00", "nan", "inf"):
+            with self.assertRaisesRegex(ValueError, "^Decode benchmark reported a camera that decoded nothing$"):
+                bench.decode_rates(log.replace("45.000 s, 60.02 FPS", f"45.000 s, {rate} FPS"))
+        # A slow camera is a camera: any rate above nought counts.
+        self.assertEqual(bench.decode_rates(log.replace("45.000 s, 60.02 FPS", "45.000 s, 0.50 FPS")), [59.93, 0.5])
         self.assertTrue(bench.DECODE_PLAYLIST.fullmatch("Camera left: 2 chapter(s), starting at /games/left.mp4"))
         self.assertEqual(bench.DECODE_PROGRESS.fullmatch("Camera a b: decoded 900 frames, 59.94 FPS (warmup)")[3],
                          "59.94")
         self.assertTrue(bench.DECODE_TIMING.fullmatch("Timing: 60 s per camera, the first 15 s not counted (warmup)"))
+
+    @staticmethod
+    def videoprep_plugin(root):
+        """The stitcher's plugin of an AMD build, beside its programs: the shared application's suites record it."""
+        plugin = root / "build/bazel-bin/src/gst-plugins/gst-videoprep/libgsthstreamvideoprep.so"
+        plugin.parent.mkdir(parents=True, exist_ok=True)
+        plugin.write_bytes(b"the stitcher's plugin")
+        return plugin
 
     def shared_suite(self, root, one=SHARED_RUNTIME, launcher=NOT_RUN):
         """A fake AMD build, its two programs beside the runner, and a calibrated game, for whole-suite runs."""
@@ -2094,6 +2112,7 @@ class SharedGraphTest(unittest.TestCase):
         programs = root / "build/bazel-bin/src/apps/hstream-cli"
         (programs / "hstream-cli-one").write_text(one)
         (programs / "hstream-cli").write_text(launcher)
+        self.plugin = self.videoprep_plugin(root)
         environment["GPU_TYPE"] = "amd"
         # The host's one AMD display device, as the suite finds it: its directory holds the busy counter.
         card = root / "card"
@@ -2145,7 +2164,10 @@ class SharedGraphTest(unittest.TestCase):
             self.assertEqual((metadata["settings"]["shared_graph"], metadata["settings"]["stitching_only"]),
                              (True, False))
             self.assertEqual(metadata["binary"], str(cli))
-            self.assertEqual(metadata["runtime_hashes"], {str(cli): bench.digest(cli)})
+            # The application's program and the stitcher's plugin it loads, which the launcher's suite does not name.
+            self.assertEqual(metadata["runtime_hashes"], {str(cli): bench.digest(cli),
+                                                          str(self.plugin): bench.digest(self.plugin)})
+            self.assertEqual(metadata["plugin_sha256"], bench.digest(self.plugin))
             self.assertFalse((output / "decode.yaml").exists())
             report = (output / "REPORT.md").read_text()
             self.assertIn("GPU: **AMD GPU 0 (1002:7001 at 0000:fe:00.0)**.", report)
@@ -2360,7 +2382,11 @@ class SharedGraphTest(unittest.TestCase):
             self.assertEqual((metadata["gpu_name"], metadata["gpu_type"], metadata["settings"]["shared_graph"]),
                              ("AMD Radeon Test", "amd", False))
             self.assertNotIn("amd_device", metadata["settings"])
+            launcher = root / "build/bazel-bin/src/apps/hstream-cli/hstream-cli"
+            self.assertEqual((metadata["runtime_hashes"], metadata["plugin_sha256"]),
+                             ({str(launcher): bench.digest(launcher)}, None))
             summary = json.loads((root / "output/summary.json").read_text())
+            # The launcher's rate is its native pairs over its interval, not its first column.
             self.assertEqual(summary["runs"][0]["fps_per_pair"], 52.0)
             report = (root / "output/REPORT.md").read_text()
             self.assertIn("**52.00 FPS per camera** (synchronized VA pairs).", report)
@@ -2396,10 +2422,13 @@ class SharedGraphTest(unittest.TestCase):
                 environment, argv = BenchmarkTest.suite(self, root)
                 environment["GPU_TYPE"] = "amd"
                 (root / "build/bazel-bin/src/apps/hstream-cli/hstream-cli").write_text(NOT_RUN)
+                plugin = self.videoprep_plugin(root)
                 with mock.patch.object(bench, "host_amd_device", side_effect=AssertionError("the record names it")):
                     error, text = BenchmarkTest.run_suite(self, environment, argv + option + [
                         "--stitching-only", "--seconds=0.3", "--repetitions=1"])
                 self.assertIsNone(error, text)
+                metadata = json.loads((root / "output/metadata.json").read_text())
+                self.assertEqual(metadata["plugin_sha256"], bench.digest(plugin))
                 launches.append((root / "launches.log").read_text().splitlines())
                 self.assertEqual(len(launches[-1]), 6)
                 self.assertTrue(all("--benchmark-stitching-only" in line for line in launches[-1]))
