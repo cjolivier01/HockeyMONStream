@@ -7,6 +7,7 @@ APT_PACKAGES=(
   curl
   patchelf
   fonts-dejavu-core
+  libcurl4-openssl-dev
   libva-dev
   libsoup-3.0-dev
   libjson-glib-dev
