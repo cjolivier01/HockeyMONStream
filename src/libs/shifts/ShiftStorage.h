@@ -39,6 +39,17 @@ std::optional<ListName> ParseListName(std::string_view name);
 // nullopt for a file name that is no telemetry database's.
 std::optional<ListName> ListNameForDatabase(const std::string& database_file_name);
 bool IsImportName(std::string_view name);
+// Where the game's inventory would not take an import's document for what it takes the shift directory and
+// its other documents for. The inventory tells a path's role by parts of the names along it, so a document
+// named for a word it knows would be listed as that word's kind: `imported-journal.json` as recovery state.
+// `role` is what it would be listed as, and `word` the part of the name that does it: the shortest part for
+// which an import named for it alone is listed so, the first of them where several are as short. nullopt for
+// a name whose document is listed as the directory is. The inventory's own rules are asked
+// (game_storage::InventoryRole), for the name and for its parts: there is no list of words here.
+struct ImportNameConflict {
+  std::string word, role;
+};
+std::optional<ImportNameConflict> FindImportNameConflict(std::string_view name);
 std::string ImportedListName(const std::string& import_name);
 std::filesystem::path ListPath(const std::filesystem::path& game, const std::string& list_name);
 

@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "absl/status/statusor.h"
+#include "hstream/src/libs/common/CompressedQueues.h"
 #include "src/apps/hstream-cli/amd_sides/ArchiveSettings.h"
 #include "src/apps/hstream-cli/amd_sides/ArchiveSinks.h"
 #include "src/apps/hstream-cli/amd_sides/AudioRoute.h"
@@ -70,6 +71,9 @@ class ArchiveFile {
   bool created_ = false;
 };
 
+// The game's rink map as the launch's archives draw it (ArchiveRinkMap.h, unit 31b).
+struct ArchiveRinkMap;
+
 // What an output takes of the launch's device and of runtime.amd.
 struct ArchiveDevice {
   // The HIP device, which is the encoders' too.
@@ -78,6 +82,9 @@ struct ArchiveDevice {
   unsigned pool_frames = 0;
   GstClockTime operation_timeout = 0, cancellation_poll = 0;
   size_t maximum_encoded_packet_bytes = 0;
+  gst::ArchiveQueue archive_queue{};
+  // The rink map every output of the launch draws on its picture, where the launch has one (unit 31b).
+  std::shared_ptr<const ArchiveRinkMap> rink_map;
 };
 
 // What the run's first pair tells every output.

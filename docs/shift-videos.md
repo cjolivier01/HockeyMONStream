@@ -68,12 +68,18 @@ encoded:
 | Source | An IDR picture every | A range begins at most |
 | --- | --- | --- |
 | HEVC archive of an NVIDIA run (the master, the 4K copy, the stitched archive) | 256 frames | 4.3 s early at 59.94 frames a second |
-| HEVC archive of an AMD run | 60 frames (`runtime.amd.output.keyframe_interval`) | 1 s early |
+| HEVC archive of an AMD run | 60 frames (`runtime.amd.output.keyframe_interval`) | 1 s early at 59.94 frames a second |
 | The mobile copy (H.264) | `video_out.program_mobile.keyframe_interval_seconds`, 2 s | 2 s early |
-| Another H.264 archive | 256 frames | 4.3 s early |
+| Another H.264 archive | 256 frames | 4.3 s early at 59.94 frames a second |
 
-In the twenty ranges above the lead-in was 2.44 s on average and 4.25 s at
-most. A range ends where you asked: its last picture is the last one that
+Where the table counts frames, the seconds follow the frame rate: at 29.97
+frames a second 256 frames are 8.5 s and 60 frames 2 s. Twelve ranges of one
+second out of an HEVC archive at 29.97 frames a second, with an IDR picture
+every 256 frames, began 0.2 to 8.1 s early, 4.1 s on average. In the twenty
+ranges above, of an archive at 59.94 frames a second, the lead-in was 2.44 s
+on average and 4.25 s at most.
+
+A range ends where you asked: its last picture is the last one that
 begins before the end. (Not so in a master of the older pipeline, which has
 its own section below.) The AMD row is the encoder's, not an archive's: no
 archive of an AMD run was at hand, and the encoder of such a run, set as the
@@ -87,7 +93,8 @@ archives one every 30 frames, and by the codec's rules a range could begin on
 any of them. FFmpeg 8 does not decode that at every join. Where the first
 picture of such a range has the picture order count of one of the last
 pictures of the range before, its decoder drops the range's first four
-pictures and shows the 26 after them wrong: half a second. In a file of one
+pictures and shows the 26 after them wrong: 30 pictures, half a second at
+59.94 frames a second. In a file of one
 player's 16 shifts that was one join of the 15; by that rule it is 2 of the
 166 joins in the 13 videos of one team's skaters. FFmpeg 6.1, NVIDIA's
 decoders and GStreamer's decoded the same file right. The same shifts cut
@@ -98,10 +105,11 @@ pictures without a message. On shorter cuts from IDR pictures FFmpeg 8, the
 Jetson's decoder and VA-API on an AMD GPU gave the source's pictures too.
 
 `--any-key-picture` begins HEVC ranges on the key picture at or before the
-start, whatever its kind: at most 0.5 s early in an NVIDIA run's archive,
+start, whatever its kind: at most 30 frames early in an NVIDIA run's archive,
+which is 0.5 s at 59.94 frames a second, and
 0.28 s on average over that team's 179 ranges, where IDR pictures gave 2.07 s
 on average. It is for a source whose IDR pictures are too far apart, and for
-a player that is known to take such joins; what it risks is the half second
+a player that is known to take such joins; what it risks is the 30 pictures
 above in a player built on FFmpeg 8. A stream whose only IDR picture is its
 first is such a source: without the switch every range of it begins at the
 start of the file, and the tool's lines say so.
@@ -145,7 +153,12 @@ range whose start lies in the lead-in of one before it.
 ### The list of ranges
 
 One range a line: a start and an end, with blanks or tabs between them. This
-is the format of the `…_video_times.txt` lists.
+is the format of the players' lists, `PLAYER_video_times.txt`, and of the
+highlight lists, `events_Highlights_PLAYER_video_times.txt`. The other event
+lists of that suffix (`events_TYPE_PLAYER_video_times.txt`,
+`events_TYPE_TEAM_video_times.txt`) are not in it: after the start and the end
+a line of theirs carries the time of each event, and `cut` refuses a line with
+a third field.
 
 - A time is `[[H:]MM:]SS[.mmm]`: seconds alone (`75`, `75.5`), minutes and
   seconds (`1:15`), or hours, minutes and seconds (`0:01:15`, `00:01:15.250`).
@@ -167,25 +180,32 @@ says `begins 0.500 s late`.
 
 ### What it takes and what it refuses
 
-The source is one MP4 with one video track, HEVC or H.264, and at most one
-sound track, AAC. The published archives are that. These are refused, each by
+The tool is made for the published archives: one MP4 with one video track,
+HEVC or H.264, and at most one sound track, AAC. These are refused, each by
 what it is:
 
 - a fragmented MP4;
 - a file with no video track, with two, or with video of another codec;
-- a second sound track, or sound that is not AAC;
+- a second sound track, or sound in another sample entry than `mp4a`, the one
+  AAC has. What else an `mp4a` entry can hold is not told from AAC: MP3 in
+  one is cut as AAC is, frame by frame;
 - video whose index presents its pictures in another order than it stores
   them, which is what B frames do where the index says so. The archives have
   none. A master whose index hides such an order is another matter: see
   "Masters of the older pipeline";
 - two pictures presented at one time;
-- a track with more than one sample description, with more than one edit, or
-  with an edit that changes the speed;
+- a track with more than one sample description, with an edit after the one
+  that plays its media, or with an edit that changes the speed. Empty edits
+  before the one that plays the media are taken: they say that the track
+  begins late;
 - video whose parameter sets travel in the stream and not in its sample
   description, since a range from the middle of such a stream would not
   decode;
-- a file whose index is larger than 1 GiB, whose first box is larger than
-  4 KiB, or that has more than 16,777,216 samples in a track.
+- a file whose index is larger than 1 GiB, whose file type box is larger than
+  4 KiB, or that has more than 16,777,216 samples in a track;
+- an HEVC range whose last picture is stated as so close to 4 GiB that, with
+  the unit that closes the range, its size would not fit the 32 bits a size
+  is stated in. No picture is that large; a file can say that one is.
 
 Three more are about composition offsets, the differences between the order
 of decoding and the times of presentation, which the archives do not have:
@@ -201,9 +221,27 @@ shorter than it claims, an HEVC parameter set ends before what the tool reads
 of it) is not refused but failed: see the exit statuses.
 
 `OUT.mp4` must not exist. The tool writes through a temporary file in the
-same directory and gives it its name only when the cut is complete, so a cut
-that is stopped or fails leaves no `OUT.mp4`. The source can be on a share or
-read-only; it is opened for reading and nothing else.
+same directory and gives it its name only when the cut is complete, every byte
+written and synchronized. So a cut that is stopped leaves no `OUT.mp4`, and
+neither does one that fails before that moment. The source can be on a share
+or read-only; it is opened for reading and nothing else.
+
+One kind of failure comes after that moment. The file gets its name by one
+call, and the commit then still flushes the directory, which is what makes the
+name itself last through a power cut. On a file system without unnamed
+temporary files, which a network share is, it first opens the file again
+under its name. Where the flush or the reopening fails, the cut is whole and
+under its name, and the tool does not take it back. It says so, with what
+failed, and ends with status 1:
+
+```
+hstream-shifts cut: OUT.mp4 holds the whole cut and has its name, but the commit failed after that: Program output is published but directory flush failed: Input/output error. The file is left as it is
+```
+
+The file is then yours to keep or to remove. The same command again is
+refused while it is there, as for any `OUT.mp4` that exists. Should the name
+lead to another file by then, because something replaced the cut in that
+moment, the tool says what the commit found and removes nothing.
 
 ### Progress lines, and a cut onto a network share
 
@@ -212,7 +250,10 @@ whatever it is waiting for. A program that reads them can take a few seconds
 without a line for a tool that hangs.
 
 - `HSTREAM_SHIFTS stage=cut done=N total=M`: N of the cut's M bytes are
-  written. The last byte is said at once.
+  written. The last byte is said when it is written and, where that write
+  completes a piece that is handed to the file system (below), when the
+  hand-over is through; while that waits, the count before the last write is
+  said after each second.
 - `HSTREAM_SHIFTS stage=publish done=M total=M seconds=S`: the file is being
   synchronized and given its name, for S seconds so far. It is said when that
   begins, with `seconds=0`, and after each second of it.
@@ -270,7 +311,8 @@ range 1: 00:05:00.000 to 00:05:14.000 begins 0.200 s early and ends 0.315 s late
 range 2: 00:20:00.000 to 00:20:14.000 begins 0.301 s early and ends 0.214 s late, at 00:00:14.515 of the cut
 ```
 
-With a key picture every 15 frames a range ends up to half a second late.
+With a key picture every 15 frames a range ends up to 15 frames late, half a
+second at 29.97 frames a second.
 Five ranges of 14 seconds out of such a master, 2,160 pictures of 7694 by
 4328: every picture a decoder showed of the cut was the picture it showed of
 the source at that place. Cut after any picture, the same five ranges had two
@@ -302,6 +344,13 @@ the tool stops it and how the tool notices that the program is gone. Without
 the flag the standard input is not read, so `nohup`, `ssh -n` or a closed
 input do not stop a cut.
 
+The tool can be started with its standard input, output or error closed.
+Before a command opens a file, the tool opens `/dev/null` in the place of each
+of the three that is closed: what it says there is dropped, and no file of the
+cut gets such a descriptor's number, so no line of the tool is written into a
+file. Where `/dev/null` cannot be opened, the tool ends with status 1 before
+the command begins.
+
 A stop is taken between two pieces of the copy, 4 MiB each, and after the
 commit's synchronization where it arrives during that. The tool then closes
 and removes its temporary file, says `stopped; no file was written` and ends.
@@ -324,10 +373,11 @@ cut into that directory is running: `rm` the file, `rmdir` the directory.
 | Exit status | Meaning |
 | --- | --- |
 | 0 | the cut is in `OUT.mp4` |
-| 1 | it failed: a file could not be read or written, or the source is damaged |
+| 1 | it failed: a file could not be read or written, or the source is damaged. The tool leaves no `OUT.mp4`, unless its line says that the file holds the cut: a commit that failed after the file had its name ("What it takes and what it refuses") |
 | 64 | the command line is not one the tool takes |
 | 65 | an input was refused by name: a source of the list above, a line of the list of ranges, a range without a picture, an `OUT.mp4` that exists |
 | 69 | `SOURCE.mp4` or `RANGES.txt` is not there |
+| 75 | try again: `SOURCE.mp4` changed its size after the cut had read its index; no file was written |
 | 130 | it was stopped; no file was written |
 
 ### What it cannot do
@@ -373,7 +423,12 @@ extension, which is also what an older `hstream_telemetry-3.db` gives. An
 import's is `imported-NAME`, where NAME is typed by the person who imports: a
 small letter or a digit, then up to 31 small letters, digits, underscores and
 hyphens. The name is never taken from the imported file's name, since such
-files are often named for a player.
+files are often named for a player. One more thing is refused: a name by
+which the game's inventory would take the list for another kind of file. The
+inventory tells what a file is by parts of its name, and today a file whose
+name holds `journal`, `recovery` or `hstream-finalize-` is listed as recovery
+state. `import` asks the inventory about the name before it reads anything,
+says which part of the name it was, and ends with status 64.
 
 Three things hold for every list:
 
@@ -646,7 +701,9 @@ no claim of its own.
 
 Two commands that change one game's shift documents take turns through
 `_hockeymon/shifts/.lock`. The second waits and says once a second that it
-does; with `--no-wait` it ends with status 75 instead.
+does; with `--no-wait` it ends with status 75 instead. Every command takes
+`--no-wait`; `cut` and `list` change no game and never wait, so for them it
+changes nothing.
 
 `import` reads one setting, `workflow.poll_interval_ms` of the baseline: for
 that long it asks again while the game's admission is busy, which a save of
@@ -668,9 +725,11 @@ the inventory, a file named `.lock` and the game's admission lock already.
 
 ### Stopping them and what they return
 
-`import` and `list` stop as `cut` does: on Ctrl-C and SIGTERM, and under
+`import` stops as `cut` does: on Ctrl-C and SIGTERM, and under
 `--follow-stdin` on a line `q` or `quit` and at the end of the standard input.
-A stopped import has written no list.
+A stopped import has written no list. `list` does not look for a stop: it
+reads one document and prints it, takes `--follow-stdin` without reading its
+input, and ends with the status of what it did.
 
 | Exit status | Meaning |
 | --- | --- |
@@ -683,8 +742,9 @@ A stopped import has written no list.
 | 78 | the baseline's `workflow.poll_interval_ms` is missing or is not a whole number of milliseconds from 1 to 60000 |
 | 130 | it was stopped |
 
-`cut` returns neither 75 nor 78: it writes into no game. `video` has its own
-table below.
+`cut` writes into no game and reads no baseline: it never returns 78, and its
+one 75 is its own, a source that changed after its index was read. `video` has
+its own table below.
 
 ### What was measured
 
