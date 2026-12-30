@@ -50,6 +50,8 @@ cc_library(
 cc_test(
     name = "shift_documents_test",
     srcs = ["ShiftDocumentsTest.cpp"],
+    # A call the JSON library refuses ends the test: the layer asks a node only for what the node is.
+    env = {"G_DEBUG": "fatal-criticals"},
     deps = [
         ":documents",
         ":json",

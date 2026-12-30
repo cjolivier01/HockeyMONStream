@@ -3,7 +3,8 @@
 
 `cut` end to end, each exit status the command can give with the line it says, what stops it (a line `q` or
 `quit`, the end of its standard input under --follow-stdin, SIGINT, SIGTERM) and what it leaves behind: one
-file when it ends well, nothing otherwise. No encoder and no decoder is needed: whether a cut holds its
+file when it ends well, nothing when it is stopped or fails before that file has its name, and the file
+when its commit fails after. No encoder and no decoder is needed: whether a cut holds its
 source's pictures is //src/libs/media:mp4_splice_test's to say.
 
 What a cut does where its output is slow, as on a network share: the line it says every second while its
@@ -126,12 +127,13 @@ def slow(case, **settings):
     """The environment of a cut whose output is slow: the shim, for the files of the case's directory.
 
     fsync=N, close=N and stride=N are milliseconds each fsync, close and sync_file_range waits; log=FILE
-    records the cut's sync_file_range calls; error="E:K" fails the K-th of them with errno E.
+    records the cut's sync_file_range calls; error="E:K" fails the K-th of them with errno E;
+    directory_error=E fails the flush of the case's directory itself with errno E.
     """
     assert SHIM.is_file(), f"{SHIM} is not built: the test's data names it"
     names = {"fsync": "HSTREAM_SLOW_FSYNC_MS", "close": "HSTREAM_SLOW_CLOSE_MS",
              "stride": "HSTREAM_SLOW_SYNC_RANGE_MS", "log": "HSTREAM_SYNC_RANGE_LOG",
-             "error": "HSTREAM_SYNC_RANGE_ERROR"}
+             "error": "HSTREAM_SYNC_RANGE_ERROR", "directory_error": "HSTREAM_DIRECTORY_FSYNC_ERROR"}
     environment = {**os.environ, "LD_PRELOAD": str(SHIM),
                    "HSTREAM_SLOW_FILES_IN": os.path.realpath(case.directory)}
     environment.update({names[name]: str(value) for name, value in settings.items()})
@@ -187,11 +189,12 @@ def wait_until(holds, what):
     raise AssertionError(f"waited half a minute for {what}")
 
 
-def close_input():
-    try:
-        os.close(0)
-    except OSError:
-        pass
+def closing(numbers):
+    """What a child does just before it becomes the tool, which then starts with those descriptors closed."""
+    def close():
+        for number in numbers:
+            os.close(number)
+    return close
 
 
 def handles(pid, number):
@@ -200,6 +203,17 @@ def handles(pid, number):
         if line.startswith("SigCgt:"):
             return bool(int(line.split()[1], 16) & (1 << (number - 1)))
     return False
+
+
+def standard_descriptors(pid):
+    """What a process's standard input, output and error are open on, as the kernel tells it: None for a closed one."""
+    found = []
+    for number in range(3):
+        try:
+            found.append(os.readlink(f"/proc/{pid}/fd/{number}"))
+        except OSError:
+            found.append(None)
+    return found
 
 
 def descriptors_of(pid, path):
@@ -349,10 +363,15 @@ def cut_end_to_end(tool, root, source, ranges):
     result = deaf.run("cut", source, deaf.out, ranges, stdout=write_end)
     os.close(write_end)
     assert result.returncode == DONE and deaf.out.read_bytes() == plain, result
-    # With its standard input closed the tool's first file gets descriptor 0, and is a file like any other.
-    closed = Case(tool, root)
-    result = closed.run("cut", source, closed.out, ranges, stdin=None, preexec_fn=close_input)
-    assert result.returncode == DONE and closed.out.read_bytes() == plain, result
+    # Started with standard descriptors closed, the tool opens /dev/null in the place of each before it
+    # opens a file, so no file of the cut gets one of their numbers and the cut is made. A file gets the
+    # lowest free number: with the input and the output closed the cut's own file would be the output,
+    # and the ranges' lines would be written into it.
+    for numbers in ((0,), (1,), (2,), (0, 1), (0, 2), (1, 2), (0, 1, 2)):
+        closed = Case(tool, root)
+        result = closed.run("cut", source, closed.out, ranges, preexec_fn=closing(numbers))
+        assert result.returncode == DONE and closed.out.read_bytes() == plain, (numbers, result)
+        assert result.stderr == "" and closed.left() == ["cut.mp4"], (numbers, result.stderr, closed.left())
 
     # More ranges than a chapter list holds are cut without one, and the tool says so.
     many = root / "many.txt"
@@ -644,6 +663,37 @@ def failures(tool, root, source, ranges):
     assert result.stderr == "hstream-shifts cut: Cannot write the cut file: File too large\n", result.stderr
     assert case.left() == [], case.left()
 
+    # A commit gives the file its name with one call and flushes the directory after it. Where that
+    # flush fails, the cut is whole and under its name, and it stays: the tool says so in its own line
+    # and fails. What stays is the file a commit that does not fail leaves, and nothing else. The same
+    # command again is refused: the file is not the tool's to replace.
+    plain = Case(tool, root)
+    whole = plain.run("cut", source, plain.out, ranges)
+    assert whole.returncode == DONE, whole
+    case = Case(tool, root)
+    result = case.run("cut", source, case.out, ranges, env=slow(case, directory_error=errno.EIO))
+    assert result.returncode == FAILED, result
+    assert result.stderr == (
+        f"hstream-shifts cut: {case.out} holds the whole cut and has its name, but the commit failed after that: "
+        "Program output is published but directory flush failed: Input/output error. "
+        "The file is left as it is\n"), result.stderr
+    # Every line of a cut that ends well but its last, which says that the cut was made.
+    assert steady(result.stdout) == "".join(steady(whole.stdout).splitlines(keepends=True)[:-1]), result.stdout
+    assert case.left() == ["cut.mp4"] and case.out.read_bytes() == plain.out.read_bytes(), case.left()
+    result = case.run("cut", source, case.out, ranges)
+    assert result.returncode == REFUSED and result.stdout == "", result
+    assert result.stderr == f"hstream-shifts cut: {case.out} exists, and cut does not replace a file\n", result.stderr
+    assert case.left() == ["cut.mp4"] and case.out.read_bytes() == plain.out.read_bytes(), case.left()
+    # The tool's line about such a file goes to its error output and into no file. Started with its error
+    # and one other standard descriptor closed, the cut's own file would get the error's number and the line
+    # would be written into the cut: the tool opens /dev/null in their place before it opens a file.
+    for numbers in ((1, 2), (0, 2)):
+        case = Case(tool, root)
+        result = case.run("cut", source, case.out, ranges, env=slow(case, directory_error=errno.EIO),
+                          preexec_fn=closing(numbers))
+        assert result.returncode == FAILED and result.stderr == "", (numbers, result)
+        assert case.left() == ["cut.mp4"] and case.out.read_bytes() == plain.out.read_bytes(), (numbers, case.left())
+
 
 def stops(tool, root, source, ranges):
     def stopped(result, case):
@@ -741,6 +791,19 @@ def stops(tool, root, source, ranges):
     process = case.start("cut", source, case.out, listing, stdout=subprocess.PIPE)
     wait_until(lambda: handles(process.pid, signal.SIGTERM), "the tool to set its handlers")
     assert signalled(process) == (STOPPED, STOPPED_LINE) and case.left() == [], case.left()
+    # Started with its three standard descriptors closed, the tool waits for such a list with /dev/null in
+    # the place of each: the list is the first file a cut opens, so no file of it can get one of their
+    # numbers. A stop ends the wait as before, and is said to nobody.
+    case = Case(tool, root)
+    listing = root / "ranges-closed.fifo"
+    os.mkfifo(listing)
+    process = case.start("cut", source, case.out, listing, stdout=subprocess.PIPE, preexec_fn=closing((0, 1, 2)))
+
+    def reopened():
+        return handles(process.pid, signal.SIGTERM) and standard_descriptors(process.pid) == ["/dev/null"] * 3
+
+    wait_until(reopened, "the tool to open /dev/null in the place of its standard descriptors")
+    assert signalled(process) == (STOPPED, "") and case.left() == [], case.left()
 
 
 def together(*cases):
@@ -931,10 +994,15 @@ def waits(tool, root, source, ranges, long):
         assert process.wait(timeout=60) == DONE and process.stderr.read() == "", process.returncode
         assert lines(case, steady(heard[room - len(first):].decode())) == said, (heard, said)
 
+    def copied_of(text):
+        """The counts of a cut's copy lines, in the order they were said."""
+        return [int(line.split()[2].split("=")[1]) for line in text.splitlines() if "stage=cut " in line]
+
     def slow_copy(case):
         # While the copy waits for the file system the cut says how far it is, after each second: here
-        # each of the five calls that hand a stride over waits 700 ms. What is said is a count the copy
-        # had reached, a stride at least, and never the last byte, which the working thread says.
+        # each of the five calls that hand a stride over waits 700 ms. What is said is the count the
+        # copy had reached before the write that waits, less than one piece short of a stride at least,
+        # and never the last byte, which the working thread says.
         listing = root / "slow-copy.txt"
         listing.write_text("0 200\n" * 21)
         began = time.monotonic()
@@ -942,16 +1010,37 @@ def waits(tool, root, source, ranges, long):
         took = time.monotonic() - began
         assert result.returncode == DONE and result.stderr == "" and took >= 5, (took, result)
         whole = case.out.stat().st_size
-        copied = [int(line.split()[2].split("=")[1]) for line in result.stdout.splitlines() if "stage=cut " in line]
+        copied = copied_of(result.stdout)
         assert copied[-1] == whole and copied == sorted(copied), copied
-        assert 2 <= len(copied) - 1 <= int(took) and all(STRIDE <= done < whole for done in copied[:-1]), (took, copied)
+        assert 2 <= len(copied) - 1 <= int(took), (took, copied)
+        assert all(STRIDE - PIECE < done < whole for done in copied[:-1]), copied
         # The commit that follows is said once when it begins, and then after each second of its own:
         # the time of the copy's next line, half a second into the commit, is the copy's and is given up.
         waited = seconds_said(result.stdout.splitlines(), "publish")
         assert waited[:1] == [0] and waited == list(range(len(waited))), (waited, result.stdout)
 
-    cases = [Case(tool, root) for _ in range(10)]
+    def slow_last_stride(case):
+        # The copy's last write can be the one that completes a stride, and its hand-over waits as any
+        # other does: here two and a half seconds. The cut says how far the copy is after each second of
+        # that wait too, and the last byte when the wait is over. Six ranges of everything and one of
+        # 46.333 s are a stride and 112 bytes, and the last write brings more than those: the one call
+        # the shim records hands over the whole file.
+        listing = root / "last-stride.txt"
+        listing.write_text("0 200\n" * 6 + "0 46.333\n")
+        record = root / "last-stride-calls.txt"
+        began = time.monotonic()
+        result = case.run("cut", long, case.out, listing, env=slow(case, stride=2500, log=record))
+        took = time.monotonic() - began
+        assert result.returncode == DONE and result.stderr == "" and took >= 2.5, (took, result)
+        whole = case.out.stat().st_size
+        assert whole - STRIDE < PIECE and record.read_text() == f"0 {whole} {START}\n", (whole, record.read_text())
+        copied = copied_of(result.stdout)
+        assert copied[-1] == whole and 1 <= len(copied) - 1 <= int(took), (took, copied)
+        assert all(STRIDE - PIECE < done < STRIDE for done in copied[:-1]), copied
+
+    cases = [Case(tool, root) for _ in range(11)]
     together(lambda: slow_copy(cases[9]),
+             lambda: slow_last_stride(cases[10]),
              lambda: slow_commit(cases[0]),
              lambda: stopped_in_commit(cases[1], signal.SIGINT),
              lambda: stopped_in_commit(cases[2], signal.SIGTERM),
@@ -1686,6 +1775,11 @@ def import_usage(games):
     name = ("--name names the import: a small letter or a digit, then up to 31 small letters, digits, underscores and "
             "hyphens")
     clock = "--clock says what the file's times are: game, or archive with --archive FILE"
+
+    def listed(word):
+        return (f"--name holds `{word}`: the game's inventory lists a file with that in its name as recovery state, "
+                "not as a shift document. Give the import another name")
+
     for arguments, said in (
             ((), "import takes a game directory and the file to import"),
             ((game,), "import takes a game directory and the file to import"),
@@ -1697,6 +1791,12 @@ def import_usage(games):
             ((game, games.table, "--name", "a/b"), name),
             ((game, games.table, "--name", "a" * 33), name),
             ((game, games.table, "--name="), name),
+            # A name the game's inventory would list as something else than a shift document, with the word.
+            ((game, games.table, "--name", "journal"), listed("journal")),
+            ((game, games.table, "--name", "2026-journal-b", "--format", "table"), listed("journal")),
+            ((game, games.table, "--name", "recovery"), listed("recovery")),
+            ((game, games.table, "--name", "a_recovery_journal"), listed("journal")),
+            ((game, games.table, "--name", "hstream-finalize-1"), listed("hstream-finalize-")),
             (base, "--format is table, times or list"),
             (base + ("--format", "sheet"), "--format is table, times or list"),
             (table, clock),
@@ -1743,8 +1843,17 @@ def import_usage(games):
         result = games.run("import", *arguments)
         assert result.returncode == USAGE and result.stdout == "", (arguments, result)
         assert result.stderr == f"hstream-shifts import: {said}\n" + usage, (arguments, result.stderr)
-    # Nothing of the game was touched, and what is said repeats no name a person typed for a list.
+    # Nothing of the game was touched, and what is said repeats nothing a person typed for a list's name but
+    # the word the inventory knows.
     assert sorted(os.listdir(game)) == ["notes.txt"], os.listdir(game)
+    # A name that only comes near such a word is a list's, and the inventory lists it as one.
+    near = games.new()
+    for word in ("journa", "recover", "hstream-finalize", "lock"):
+        result = games.run("import", near, games.table, "--name", word, "--format", "table", "--clock", "game")
+        assert result.returncode == DONE and result.stderr == "", (word, result)
+    assert [row for row in inventory(near) if "imported-" in row[0]] == [
+        (f"_hockeymon/shifts/imported-{word}.json", "file", "saved-state", "shifts")
+        for word in ("hstream-finalize", "journa", "lock", "recover")], inventory(near)
     result = games.run("import", "--help")
     assert result.returncode == DONE and result.stdout == usage + IMPORT_SUMMARY and result.stderr == "", result
     result = games.run("import", game, "-h", "--name")

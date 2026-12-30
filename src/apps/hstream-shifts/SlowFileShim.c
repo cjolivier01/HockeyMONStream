@@ -1,7 +1,8 @@
-// LD_PRELOAD shim for ShiftsToolTest.py: makes the calls a command makes on its output wait or fail
-// the way they do on a network share, and records how the output is handed to the file system. A
-// local file system answers each of them in microseconds, so a test would otherwise never see a
-// command wait in its commit, close a temporary slowly or lose a write.
+// LD_PRELOAD shim for ShiftsToolTest.py: makes the calls a command makes on its output, and one on
+// the output's directory, wait or fail the way they do on a network share, and records how the
+// output is handed to the file system. A local file system answers each of them in microseconds and
+// without an error, so a test would otherwise never see a command wait in its commit, close a
+// temporary slowly, lose a write or fail after its output has its name.
 //
 //   HSTREAM_SLOW_FILES_IN=DIRECTORY   the directory the settings below are for. A descriptor counts
 //                                     when it is of a regular file directly in DIRECTORY, named or
@@ -13,6 +14,9 @@
 //                                     length and its flags to FILE, a line a call
 //   HSTREAM_SYNC_RANGE_ERROR=E:K      the K-th sync_file_range on such a file, counted from 1, fails
 //                                     with errno E and does nothing else
+//   HSTREAM_DIRECTORY_FSYNC_ERROR=E   fsync of DIRECTORY itself fails with errno E and does nothing
+//                                     else: the step of a commit that comes after the output has
+//                                     its name
 //
 // No signal ends a wait: a share's client waits like that inside these calls.
 #define _GNU_SOURCE
@@ -64,10 +68,36 @@ static void wait_for(const char* variable) {
   errno = saved;
 }
 
+// Whether the descriptor is of the directory the settings are for, itself. The caller's errno is left
+// as it was.
+static int is_the_directory(int fd) {
+  const int saved = errno;
+  const char* directory = getenv("HSTREAM_SLOW_FILES_IN");
+  struct stat entry;
+  char link[64];
+  char path[4096];
+  int found = 0;
+  if (fd >= 0 && directory != NULL && *directory && fstat(fd, &entry) == 0 && S_ISDIR(entry.st_mode)) {
+    snprintf(link, sizeof(link), "/proc/self/fd/%d", fd);
+    const ssize_t length = readlink(link, path, sizeof(path) - 1);
+    if (length > 0) {
+      path[length] = '\0';
+      found = strcmp(path, directory) == 0;
+    }
+  }
+  errno = saved;
+  return found;
+}
+
 int fsync(int fd) {
   static int (*real)(int);
   if (!real)
     real = (int (*)(int))dlsym(RTLD_NEXT, "fsync");
+  const char* error = getenv("HSTREAM_DIRECTORY_FSYNC_ERROR");
+  if (error && *error && is_the_directory(fd)) {
+    errno = atoi(error);
+    return -1;
+  }
   if (counts(fd))
     wait_for("HSTREAM_SLOW_FSYNC_MS");
   return real(fd);

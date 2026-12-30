@@ -386,6 +386,8 @@ int Cut(const std::vector<std::string>& arguments) {
   std::cout << lines << std::flush;
 
   absl::Status written;
+  // Whether a commit that failed had given the cut's file its name by then.
+  bool named = false;
   {
     Progress progress(plan->bytes);
     Writeback writeback((*output)->fd());
@@ -397,21 +399,46 @@ int Cut(const std::vector<std::string>& arguments) {
         // A write the file system did not take ends the copy as a stop does; what it was is said below.
         [&] { return writeback.failure() != 0 || StopRequested(); },
         [&](uint64_t done) {
-          progress.Copied(done);
+          // The hand-over first: it can wait, and until it is through the line of the moment is the
+          // count before this write, which the second thread repeats. So where the last write
+          // completes a stride, the copy's last byte is said when that stride's hand-over is through,
+          // and not before a wait that says nothing.
           writeback.Written(done);
+          progress.Copied(done);
         });
     if (writeback.failure() != 0)
       written = absl::UnavailableError("cannot write " + destination + ": " + std::strerror(writeback.failure()));
     if (written.ok()) {
       progress.Publish();
+      // Which file the cut is. A commit gives the file its name with one call and has steps after
+      // it that can fail: the flush of the directory and, where the temporary had a name, its removal
+      // and the reopening of the file. Whatever a commit that failed answers, the name tells whether
+      // it got that far: the output's name is then a name of this file.
+      struct stat file {};
+      const bool known = ::fstat((*output)->fd(), &file) == 0;
       written = (*output)->Commit(StopRequested);
+      struct stat entry {};
+      named = !written.ok() && known && ::lstat(destination.c_str(), &entry) == 0 && S_ISREG(entry.st_mode) &&
+          entry.st_dev == file.st_dev && entry.st_ino == file.st_ino;
     }
-    if (!written.ok()) {
+    if (!written.ok() && !named) {
       // The temporary is closed and removed here, where a line still comes every second, and not when
       // the command returns.
       progress.Discard();
       output->reset();
     }
+  }
+  if (named) {
+    // Every byte was written and synchronized before the file got its name, so the cut is whole, and
+    // a file that has its name is not this command's to take back. The command failed all the same:
+    // a step after the name did not succeed, and the flush of the directory is what makes the name
+    // itself last through a power cut.
+    Say(destination + " holds the whole cut and has its name, but the commit failed after that: " +
+        std::string(written.message()) + ". The file is left as it is");
+    // A hidden temporary the commit could not remove is said as after a commit that ends well.
+    if (!(*output)->uncleaned_temporary().empty())
+      Say((*output)->uncleaned_temporary());
+    return kFailed;
   }
   if (!written.ok())
     return Fail(absl::IsAlreadyExists(written) ? exists() : written);
