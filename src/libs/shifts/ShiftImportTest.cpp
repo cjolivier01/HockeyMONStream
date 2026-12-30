@@ -504,6 +504,24 @@ std::string Changed(const std::string& from, const std::string& to) {
   return Refused(Detected(text));
 }
 
+// A detector's document whose candidates stand at other places than a list has them. Its players are away 5,
+// home 30 and home 7, and a list's are home 7, home 30 and away 5; home 7's candidates begin at 50 and then at
+// 41, and a list has them by their starts. `first` and `last` are the JSON of two decoders: of away 5's
+// candidate, which is players[0].candidates[0] here and players[2].candidates[0] in a list, and of home 7's
+// second, which is players[2].candidates[1] here and players[0].candidates[0] in a list.
+std::string Unordered(const std::string& first, const std::string& last) {
+  return "{\"clock\": \"archive_seconds\", \"players\": ["
+         "{\"team\": \"B\", \"number\": \"5\", \"shifts\": [{\"start\": 10, \"end\": 20}], "
+         "\"candidates\": [{\"start\": 50, \"end\": 60, \"decoder\": " +
+      first +
+      ", \"confidence\": 0.5}]}, "
+      "{\"team\": \"A\", \"number\": \"30\", \"shifts\": [{\"start\": 10, \"end\": 20}]}, "
+      "{\"team\": \"A\", \"number\": \"7\", \"shifts\": [{\"start\": 30, \"end\": 40}], "
+      "\"candidates\": [{\"start\": 50, \"end\": 60, \"decoder\": \"lineup\", \"confidence\": 0.5}, "
+      "{\"start\": 41, \"end\": 45, \"decoder\": " +
+      last + ", \"confidence\": 0.5}]}]}";
+}
+
 void Documents() {
   const auto imported = ImportShifts(Detected());
   expect(imported.ok(), "A detector's document must be imported: " + Said(imported.status()));
@@ -698,11 +716,12 @@ void Documents() {
       {"\"decoder\": \"paths\", \"confidence\": 0.339",
        "\"decoder\": \"paths\", \"confidence\": 2",
        "players[1].candidates[1].confidence must be a number from 0 to 1"},
+      // A fault of a row is said of the document's member, at the document's place: the list puts its players in
+      // another order than the document has them, and a player's candidates in the order of their starts, in
+      // which `paths` comes before `presence`.
       {"\"decoder\": \"paths\"",
        "\"decoder\": \"The Paths Decoder\"",
-       "players[1].candidates[0].decoder must name the decoder that showed it"},
-      // A reader's own bound is said of the document's member, at the document's place: the list puts its
-      // players in another order than the document has them.
+       "players[1].candidates[1].decoder must name the decoder that showed it"},
       {"\"decoder\": \"presence\"",
        "\"decoder\": \"" + std::string(33, 'd') + "\"",
        "players[1].candidates[0].decoder must be text of at most 32 bytes"},
@@ -802,6 +821,57 @@ void Documents() {
     expect(
         Changed(row[0], row[1]).find("SOMEBODY") == std::string::npos,
         "A refusal must not repeat the document: " + row[2]);
+  // A candidate's decoder is named by a word, and the reader asks that of the row where the document has it.
+  // In a document whose candidates stand at other places than a list has them, the fault is said at the
+  // document's place.
+  const auto unordered = ImportShifts(Detected(Unordered("\"paths\"", "\"presence\"")));
+  expect(
+      unordered.ok() && Shifts(*unordered) == "home:7 330000-340000 | home:30 310000-320000 | away:5 310000-320000" &&
+          unordered->players[0].candidates.size() == 2 && unordered->players[0].candidates[0].decoder == "presence" &&
+          unordered->players[0].candidates[1].decoder == "lineup" && unordered->players[2].candidates.size() == 1 &&
+          unordered->players[2].candidates[0].decoder == "paths",
+      "A document's rows stand in a list in the list's order: " +
+          (unordered.ok() ? Shifts(*unordered) : Said(unordered.status())));
+  const std::string no_word = "INVALID_ARGUMENT: players[2].candidates[1].decoder must name the decoder that showed it";
+  expect(
+      Refused(Detected(Unordered("\"paths\"", "\"Not A Word\""))) == no_word,
+      "A decoder that is no word is refused where the document has it: " +
+          Refused(Detected(Unordered("\"paths\"", "\"Not A Word\""))));
+  expect(
+      Refused(Detected(Unordered("\"\"", "\"presence\""))) ==
+          "INVALID_ARGUMENT: players[0].candidates[0].decoder must name the decoder that showed it",
+      "A decoder without a name is refused where the document has it: " +
+          Refused(Detected(Unordered("\"\"", "\"presence\""))));
+  // The reader has the list's rule for a decoder's name: it takes a name where a list takes it and refuses
+  // every other name at the document's place. The names are every text of one printable ASCII character, each
+  // of those characters behind `a`, and three names of 32 bytes, the most a name has.
+  std::vector<std::string> names = {std::string(32, 'd'), "d" + std::string(31, '-'), std::string(31, 'd') + "D"};
+  for (char character = 0x20; character < 0x7f; ++character) {
+    names.push_back(std::string(1, character));
+    names.push_back(std::string("a") + character);
+  }
+  size_t words = 0;
+  if (unordered.ok()) {
+    for (const std::string& name : names) {
+      // The list with this name where the document's last decoder stands in it.
+      ShiftList list = *unordered;
+      list.players[0].candidates[0].decoder = name;
+      const bool word = ValidateShiftList(list).ok();
+      words += word;
+      std::string quoted = "\"";
+      for (const char character : name)
+        quoted += std::string(character == '"' || character == '\\' ? "\\" : "") + character;
+      const std::string said = Refused(Detected(Unordered("\"paths\"", quoted + "\"")));
+      expect(
+          said == (word ? "imported" : no_word),
+          "The reader takes a decoder's name exactly where a list does: " + quoted + "\" is " + said);
+    }
+  }
+  // The words among the 193 names: the 26 small letters; the 39 names that have a small letter, a digit, a
+  // point, an underscore or a hyphen behind `a`; and two of the three of 32 bytes.
+  expect(
+      names.size() == 193 && words == 67,
+      "The names that are words: " + std::to_string(words) + " of " + std::to_string(names.size()));
   // A text that is not JSON, and JSON that is no document.
   expect(
       Refused(Detected("{\"clock\": \"archive_seconds\", \"players\": [}")) ==
