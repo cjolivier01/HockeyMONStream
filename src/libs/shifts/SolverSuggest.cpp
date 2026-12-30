@@ -176,7 +176,6 @@ absl::StatusOr<SolverSuggestion> SuggestRoster(
   SolverFrontSettings reading = front_settings;
   reading.readers = {kSolverStockReader};
   reading.min_confidence.stock = settings.confidence;
-  reading.min_confidence.pinned = settings.confidence;
   auto reads = SolverReadsOf(evidence, reading);
   if (!reads.ok())
     return reads.status();

@@ -147,10 +147,10 @@ SolverVote TakeVote(const SolverBallots& ballots, const SolverVoteSettings& sett
         vote.candidates[i].push_back(candidate);
       }
     }
-    // By start, and of two that start together the decoder whose name comes first.
+    // By start. No two begin together: in a second at most one decoder is the only one that shows him.
     std::stable_sort(
         vote.candidates[i].begin(), vote.candidates[i].end(), [](const SolverCandidate& a, const SolverCandidate& b) {
-          return a.start != b.start ? a.start < b.start : a.decoder < b.decoder;
+          return a.start < b.start;
         });
   }
 

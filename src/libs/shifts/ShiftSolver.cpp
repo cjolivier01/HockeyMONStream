@@ -17,6 +17,7 @@
 
 #include "absl/strings/str_cat.h"
 #include "hstream/src/libs/shifts/ShiftJson.h"
+#include "hstream/src/libs/shifts/ShiftTime.h"
 #include "hstream/src/libs/shifts/SolverFront.h"
 #include "hstream/src/libs/shifts/SolverGround.h"
 #include "hstream/src/libs/shifts/SolverPaths.h"
@@ -249,7 +250,8 @@ std::optional<Look> BestLook(
 }
 
 // The mean chest colour of the looks the colour model puts on a team's side, as red, green and blue from
-// 0 to 255; nothing without such a look.
+// 0 to 255; nothing without such a look. A look whose colour lacks a number is on neither side: the front
+// end gives it no log-odds.
 std::optional<std::array<int64_t, 3>> SweaterRgb(const SolverFront& front, SolverTeam team) {
   const SolverEvidence& evidence = *front.evidence;
   std::array<double, 3> sum{};
@@ -258,9 +260,6 @@ std::optional<std::array<int64_t, 3>> SweaterRgb(const SolverFront& front, Solve
     if (!(team == SolverTeam::kA ? front.z[look] > 0 : front.z[look] < 0))
       continue;
     const float* colour = evidence.look_colour.data() + look * kColours;
-    if (!(std::isfinite(colour[kChestRgb[0]]) && std::isfinite(colour[kChestRgb[1]]) &&
-          std::isfinite(colour[kChestRgb[2]])))
-      continue;
     for (size_t c = 0; c < 3; ++c)
       sum[c] += static_cast<double>(colour[kChestRgb[c]]);
     ++count;
@@ -292,17 +291,18 @@ absl::StatusOr<SolverSides> SolverSidesOf(const Roster& roster) {
     for (const RosterPlayer& player : *players) {
       if (!player.dressed)
         continue;
-      if (!player.number.empty() && player.number[0] == 'u') {
+      if (player.number.compare(0, 1, "u") == 0) {
         side->unreadable.push_back(player.number);
         continue;
       }
       // One or two digits: the document's rule.
+      if (player.number.empty() || player.number.size() > 2 ||
+          !std::all_of(player.number.begin(), player.number.end(), [](char c) { return c >= '0' && c <= '9'; }))
+        return absl::InvalidArgumentError(
+            absl::StrCat("The roster's ", name, " side lists a number that is none: one or two digits"));
       int value = 0;
       for (const char digit : player.number)
         value = value * 10 + (digit - '0');
-      if (player.number.empty() || value < 0 || value > 99)
-        return absl::InvalidArgumentError(
-            absl::StrCat("The roster's ", name, " side lists a number that is none: one or two digits"));
       std::string& spelled = side->spelled[static_cast<size_t>(value)];
       if (!spelled.empty())
         return absl::InvalidArgumentError(absl::StrCat(
@@ -441,6 +441,13 @@ absl::StatusOr<SolveResult> SolveToList(
         whole_evidence,
         request.from_ms ? run_ns(*request.from_ms) : std::numeric_limits<int64_t>::min(),
         request.to_ms ? run_ns(*request.to_ms) : std::numeric_limits<int64_t>::max());
+    if (cut.instants.empty() && !whole_evidence.instants.empty())
+      return absl::InvalidArgumentError(absl::StrCat(
+          "The evidence holds nothing between the two game times: its run lies from ",
+          FormatTime(clock->Ms(whole_evidence.instants.front().pts_ns)),
+          " to ",
+          FormatTime(clock->Ms(whole_evidence.instants.back().pts_ns)),
+          " of the game"));
     evidence = &cut;
   }
   const auto view = MakeSolverEvidence(*evidence);

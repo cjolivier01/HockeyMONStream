@@ -1164,6 +1164,7 @@ cc_library(
         ":solver_settings",
         ":solver_suggest",
         ":solver_vote",
+        ":time",
         "@com_google_absl//absl/status",
         "@com_google_absl//absl/status:statusor",
         "@com_google_absl//absl/strings",
