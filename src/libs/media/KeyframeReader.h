@@ -18,24 +18,26 @@ struct RgbPicture {
   std::vector<uint8_t> pixels;
 };
 
-// One software decoder for the video track of one MP4. There is no demuxer: Read takes the sample's
-// bytes at the place the index names and hands that one sample to libavcodec, with the track's
-// configuration record (avcC or hvcC). So the bytes that are decoded are those of the sample asked
-// for, and which samples are key pictures is the index's answer.
+// Decodes the video track of one MP4 in software, a sample at a time. There is no demuxer: Read
+// takes the sample's bytes at the place the index names and hands that one sample to a libavcodec
+// decoder it opens for it, with the track's configuration record (avcC or hvcC). So the bytes that
+// are decoded are those of the sample asked for, and which samples are key pictures is the index's
+// answer.
 //
 // A reader is for one thread at a time, and decodes on that thread. Readers side by side, each on
 // its own thread, share nothing.
 class KeyframeReader {
  public:
-  // Opens the source and a decoder for its codec. What it needs of the index it keeps: the index may
-  // go. An index with no sample, with offsets and sizes of different counts, with a sync sample past
-  // its last sample, without a configuration record, or without a width or a height is
-  // InvalidArgument. A build whose libavcodec has no software decoder for the codec is
-  // Unimplemented, with the decoders it does have by name: the Jetson's has hardware decoders alone,
-  // and the reader takes none of those. A configuration record the decoder refuses, and pictures
-  // larger than the largest that a level of either codec states (35,651,584 pixels), are
-  // FailedPrecondition. A source that is not there is NotFound, and one whose size is not the size
-  // its index recorded is Aborted; nothing else of a change to the source is looked for here.
+  // Opens the source, and tries the track's configuration record on a decoder for its codec, which
+  // it closes again. What it needs of the index it keeps: the index may go. An index with no sample,
+  // with offsets and sizes of different counts, with a sync sample past its last sample, without a
+  // configuration record, or without a width or a height is InvalidArgument. A build whose
+  // libavcodec has no software decoder for the codec is Unimplemented, with the decoders it does
+  // have by name: the Jetson's has hardware decoders alone, and the reader takes none of those. A
+  // configuration record the decoder refuses, and pictures larger than the largest that a level of
+  // either codec states (35,651,584 pixels), are FailedPrecondition. A source that is not there is
+  // NotFound, and one whose size is not the size its index recorded is Aborted; nothing else of a
+  // change to the source is looked for here.
   static absl::StatusOr<std::unique_ptr<KeyframeReader>> Open(
       const std::filesystem::path& source,
       const Mp4Index& index);
@@ -46,16 +48,31 @@ class KeyframeReader {
   // Decodes video sample `sample` (from 0) alone and returns its picture, of the size the index
   // states, rows packed (a stride of three times the width).
   //
-  // Before every sample the decoder is flushed, which drops its pictures, and with the sample it is
-  // given the track's configuration record again, which puts the record's parameter sets back under
-  // their ids. A flush alone keeps the sets an earlier sample brought of its own, as the key samples
-  // of the second half of a file joined of two encodes can. Two things of an earlier call are known
-  // to show all the same, each only in a file that is at fault. A parameter set that an earlier
-  // sample brought under an id the record does not name stays: a later sample that names that id
-  // and does not bring the set is decoded with it, where a reader that has not read the earlier
-  // sample refuses the later one; such a sample cannot be decoded alone, whatever the index lists it
-  // as. And the decoder's picture memory shows where libavcodec leaves a part of a picture undecoded
-  // and does not say so (below).
+  // Every call opens a decoder of its own with the track's configuration record, gives it the one
+  // sample, and closes it before it returns. So the picture is what a decoder that has seen the
+  // record and this sample gives, whatever the reader read before, and between two calls a reader
+  // holds no decoder and no picture of one. A decoder kept from one sample to the next carries over
+  // what libavcodec keeps across a flush, and that is libavcodec's to decide, by codec and by
+  // version: the parameter sets an earlier sample brought of its own, as the key samples of the
+  // second half of a file joined of two encodes can; in its H.264 decoder the colours an earlier
+  // sequence parameter set named, for a later set that names none; in FFmpeg 6.1's HEVC decoder the
+  // film grain an earlier sample's message described.
+  //
+  // That is the picture a decode of the whole file shows at the sample wherever nothing of the file
+  // before the sample bears on it. Where something does, the two differ, and Read gives the
+  // sample's own:
+  //  - A sample that needs a parameter set which neither the record nor the sample brings, because
+  //    an earlier sample brought it, cannot be decoded alone, whatever the index lists it as. Read
+  //    refuses it where the record has no set under that id, and decodes it with the record's set
+  //    where it has one, which is not the set the whole decode has there.
+  //  - libavcodec's H.264 decoder goes on with the colours a sequence parameter set named when a
+  //    later set names none: a whole decode of an encode that names its colours followed by one that
+  //    names none converts the second with the first's matrix and range. Read converts a sample by
+  //    what the sets it is decoded with name, a sample of the second as one that names no colours.
+  //  - libavcodec's HEVC decoder goes on adding the film grain that a message described with its
+  //    persistence flag set to pictures after that message's (FFmpeg 6.1: to each of them with one
+  //    decoder thread, to every n-th with n). Read adds the film grain the sample's own messages
+  //    describe.
   //
   // Refused by name: a sample the track does not have (InvalidArgument); one the index does not
   // list as a sync sample; one that gives no picture when it is decoded alone, which is what a
@@ -74,23 +91,24 @@ class KeyframeReader {
   // size.
   //
   // The decoder is told to stop at an error (AV_EF_EXPLODE). That does not stop every picture it
-  // paints over: libavcodec's H.264 decoder paints the parts of a frame that no slice decoded, where
-  // a slice is missing or changed bytes end one early, from what it has, returns no error and sets
-  // the frame's error flags, which Read looks at. What libavcodec neither returns an error for nor
-  // marks comes back as a picture: bytes changed in a slice that still read as valid syntax, in
-  // H.264 as in HEVC; and in HEVC a slice that is missing, whose part of the picture is then what
-  // the decoder's memory held, an earlier call's picture among it.
+  // paints over: libavcodec's H.264 decoder paints the parts of a picture coded as a frame that no
+  // slice decoded, where a slice is missing or changed bytes end one early, from what it has,
+  // returns no error and sets the frame's error flags, which Read looks at. What libavcodec neither
+  // returns an error for nor marks comes back as a picture: bytes changed in a slice that still
+  // read as valid syntax, in H.264 as in HEVC; and a slice that is missing, in HEVC and in an H.264
+  // picture coded as two fields, whose part of the picture is then what the decoder that was opened
+  // for the sample had in that picture's memory.
   //
-  // The picture is the one `ffmpeg -pix_fmt rgb24` gives of that frame (FFmpeg 6.1; on x86-64 byte
-  // for byte). That is libswscale with its default flags (bicubic, without accurate rounding and
-  // without full chroma interpolation), the stream's own matrix (BT.709 in the archives; BT.601
-  // where a stream names none, or names RGB's) and range (limited where it names none), onto
-  // full-range RGB. An eight-bit picture goes through libswscale's converter without a scaler:
-  // each chroma sample colours its block of two by two pixels, and the stream's chroma siting plays
-  // no part. That converter is assembly on x86-64 and C elsewhere, and the two differ by up to
-  // three in a channel. A ten-bit picture goes through the scaler: chroma is repeated across two
-  // pixels and interpolated down the picture by the bicubic filter, taken to lie midway between two
-  // rows of luma.
+  // Where the sample's own picture is the whole decode's (above), it is the one `ffmpeg -pix_fmt
+  // rgb24` gives of that frame (FFmpeg 6.1; on x86-64 byte for byte). That is libswscale with its
+  // default flags (bicubic, without accurate rounding and without full chroma interpolation), the
+  // stream's own matrix (BT.709 in the archives; BT.601 where a stream names none, or names RGB's)
+  // and range (limited where it names none), onto full-range RGB. An eight-bit picture goes through
+  // libswscale's converter without a scaler: each chroma sample colours its block of two by two
+  // pixels, and the stream's chroma siting plays no part. That converter is assembly on x86-64 and
+  // C elsewhere, and the two differ by up to three in a channel. A ten-bit picture goes through the
+  // scaler: chroma is repeated across two pixels and interpolated down the picture by the bicubic
+  // filter, taken to lie midway between two rows of luma.
   absl::StatusOr<RgbPicture> Read(int64_t sample);
 
  private:

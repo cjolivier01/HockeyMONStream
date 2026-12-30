@@ -13,6 +13,7 @@ extern "C" {
 #include <algorithm>
 #include <cerrno>
 #include <cstring>
+#include <memory>
 #include <new>
 #include <string>
 #include <utility>
@@ -52,6 +53,24 @@ const AVCodec* SoftwareDecoder(AVCodecID id, std::string* others) {
   return nullptr;
 }
 
+// What a read takes of libavcodec is its own, and goes back when the read returns.
+struct FreeDecoder {
+  void operator()(AVCodecContext* decoder) const {
+    avcodec_free_context(&decoder);
+  }
+};
+struct FreePacket {
+  void operator()(AVPacket* packet) const {
+    av_packet_free(&packet);
+  }
+};
+struct FreeFrame {
+  void operator()(AVFrame* frame) const {
+    av_frame_free(&frame);
+  }
+};
+using Decoder = std::unique_ptr<AVCodecContext, FreeDecoder>;
+
 } // namespace
 
 struct KeyframeReader::State {
@@ -61,10 +80,12 @@ struct KeyframeReader::State {
   Mp4SampleTable table;
   uint64_t file_size = 0;
   int width = 0, height = 0;
-  AVCodecContext* decoder = nullptr;
-  AVPacket* packet = nullptr;
-  AVFrame* frame = nullptr;
-  // The picture the converter writes, and the converter for the format the decoder's pictures have.
+  // What a decoder is opened with: libavcodec's software decoder for the track's codec, the track's
+  // configuration record, and the most pixels one of its pictures may have.
+  const AVCodec* codec = nullptr;
+  std::string record;
+  int64_t most_pixels = 0;
+  // The picture the converter writes, and the converter for the format the decoders' pictures have.
   AVFrame* rgb = nullptr;
   SwsContext* scaler = nullptr;
   int scaler_format = AV_PIX_FMT_NONE;
@@ -72,11 +93,34 @@ struct KeyframeReader::State {
   ~State() {
     sws_freeContext(scaler);
     av_frame_free(&rgb);
-    av_frame_free(&frame);
-    av_packet_free(&packet);
-    avcodec_free_context(&decoder);
     if (fd >= 0)
       ::close(fd);
+  }
+
+  // Opens a decoder that has seen the track's configuration record and nothing else. The answer is
+  // libavcodec's, below zero for a record its decoder does not take; `decoder` gets the decoder otherwise.
+  int OpenDecoder(Decoder* decoder) const {
+    Decoder opening(avcodec_alloc_context3(codec));
+    if (!opening)
+      throw std::bad_alloc();
+    opening->extradata = static_cast<uint8_t*>(av_mallocz(record.size() + AV_INPUT_BUFFER_PADDING_SIZE));
+    if (!opening->extradata)
+      throw std::bad_alloc();
+    std::memcpy(opening->extradata, record.data(), record.size());
+    opening->extradata_size = static_cast<int>(record.size());
+    // One sample at a time on the caller's thread: who wants more pictures a second runs more readers.
+    opening->thread_count = 1;
+    // A picture that is no key picture is not decoded at all, and the decoder stops at an error it
+    // detects in a sample and returns it. That alone does not keep a painted-over picture out: Read
+    // also looks at what the decoder says of the picture it gives.
+    opening->skip_frame = AVDISCARD_NONKEY;
+    opening->err_recognition |= AV_EF_EXPLODE;
+    // What the decoder may allocate for a picture: the size the index states, padded.
+    opening->max_pixels = most_pixels;
+    const int opened = avcodec_open2(opening.get(), codec, nullptr);
+    if (opened >= 0)
+      *decoder = std::move(opening);
+    return opened;
   }
 };
 
@@ -127,12 +171,12 @@ absl::StatusOr<std::unique_ptr<KeyframeReader>> KeyframeReader::Open(
   state->table.size = video.size;
   state->table.sync = video.sync;
   state->table.every_sample_syncs = video.every_sample_syncs;
+  state->codec = codec;
+  state->record = index.codec_configuration;
+  state->most_pixels = (int64_t{index.width} + kLargestCodingBlock) * (int64_t{index.height} + kLargestCodingBlock);
 
-  state->decoder = avcodec_alloc_context3(codec);
-  state->packet = av_packet_alloc();
-  state->frame = av_frame_alloc();
   state->rgb = av_frame_alloc();
-  if (!state->decoder || !state->packet || !state->frame || !state->rgb)
+  if (!state->rgb)
     throw std::bad_alloc();
   // The picture the converter writes is laid out by libavutil, with room after each row: the
   // converter in assembly writes whole blocks of eight pixels, past a row's end where the row
@@ -140,23 +184,11 @@ absl::StatusOr<std::unique_ptr<KeyframeReader>> KeyframeReader::Open(
   state->rgb->format = AV_PIX_FMT_RGB24;
   state->rgb->width = index.width;
   state->rgb->height = index.height;
-  const size_t record = index.codec_configuration.size();
-  state->decoder->extradata = static_cast<uint8_t*>(av_mallocz(record + AV_INPUT_BUFFER_PADDING_SIZE));
-  if (!state->decoder->extradata || av_frame_get_buffer(state->rgb, 0) < 0)
+  if (av_frame_get_buffer(state->rgb, 0) < 0)
     throw std::bad_alloc();
-  std::memcpy(state->decoder->extradata, index.codec_configuration.data(), record);
-  state->decoder->extradata_size = static_cast<int>(record);
-  // One sample at a time on the caller's thread: who wants more pictures a second runs more readers.
-  state->decoder->thread_count = 1;
-  // A picture that is no key picture is not decoded at all, and the decoder stops at an error it
-  // detects in a sample and returns it. That alone does not keep a painted-over picture out: Read
-  // also looks at what the decoder says of the picture it gives.
-  state->decoder->skip_frame = AVDISCARD_NONKEY;
-  state->decoder->err_recognition |= AV_EF_EXPLODE;
-  // What the decoder may allocate for a picture: the size the index states, padded.
-  state->decoder->max_pixels =
-      (int64_t{index.width} + kLargestCodingBlock) * (int64_t{index.height} + kLargestCodingBlock);
-  const int opened = avcodec_open2(state->decoder, codec, nullptr);
+  // The record is tried here, on a decoder that is closed again: every read opens its own.
+  Decoder tried;
+  const int opened = state->OpenDecoder(&tried);
   if (opened < 0)
     return absl::FailedPreconditionError(
         name + " has a codec configuration its decoder does not take (" + LibavError(opened) + ")");
@@ -190,11 +222,16 @@ absl::StatusOr<RgbPicture> KeyframeReader::Read(int64_t sample) try {
   if (size > state.file_size || offset > state.file_size - size)
     return absl::DataLossError(name + " ends before the bytes its index names");
 
-  av_packet_unref(state.packet);
-  if (av_new_packet(state.packet, static_cast<int>(size)) < 0)
+  // What this call takes of libavcodec is its own and goes back before the call returns: the decoder's
+  // picture first, then the sample's bytes, then the decoder. At a refusal that is as the call returns; where
+  // the sample gives a picture, as soon as that picture is converted (below).
+  Decoder decoder;
+  std::unique_ptr<AVPacket, FreePacket> packet(av_packet_alloc());
+  std::unique_ptr<AVFrame, FreeFrame> decoded(av_frame_alloc());
+  if (!packet || !decoded || av_new_packet(packet.get(), static_cast<int>(size)) < 0)
     throw std::bad_alloc();
   for (size_t done = 0; done < size;) {
-    const auto got = ::pread(state.fd, state.packet->data + done, size - done, static_cast<off_t>(offset + done));
+    const auto got = ::pread(state.fd, packet->data + done, size - done, static_cast<off_t>(offset + done));
     if (got < 0 && errno == EINTR)
       continue;
     if (got < 0)
@@ -204,34 +241,34 @@ absl::StatusOr<RgbPicture> KeyframeReader::Read(int64_t sample) try {
     done += static_cast<size_t>(got);
   }
 
-  // A flush drops the decoder's pictures and keeps its parameter sets, the ones an earlier sample brought
-  // among them, under their ids. So the sample goes to the decoder with the track's configuration record
-  // as new extradata: the decoder reads that before the sample's own units, and the record's sets stand
-  // again under their ids.
-  const auto record_size = static_cast<size_t>(state.decoder->extradata_size);
-  uint8_t* record = av_packet_new_side_data(state.packet, AV_PKT_DATA_NEW_EXTRADATA, record_size);
-  if (!record)
+  // The sample gets a decoder of its own, which has seen the track's configuration record and nothing
+  // else. A decoder kept from one sample to the next carries over what libavcodec keeps across a flush,
+  // and that is libavcodec's to decide, by codec and by version: the parameter sets an earlier sample
+  // brought, under their ids; in its H.264 decoder the colours an earlier sequence parameter set named,
+  // for a later set that names none; in FFmpeg 6.1's HEVC decoder the film grain an earlier sample's
+  // message described. Open saw the record open a decoder, so one that does not open now found no room.
+  if (state.OpenDecoder(&decoder) < 0)
     throw std::bad_alloc();
-  std::memcpy(record, state.decoder->extradata, record_size);
 
   // The decoder takes the one sample and is told that nothing follows: its picture then comes out whatever
   // delay the stream states.
-  avcodec_flush_buffers(state.decoder);
-  int result = avcodec_send_packet(state.decoder, state.packet);
+  int result = avcodec_send_packet(decoder.get(), packet.get());
   if (result >= 0)
-    result = avcodec_send_packet(state.decoder, nullptr);
+    result = avcodec_send_packet(decoder.get(), nullptr);
   if (result >= 0)
-    result = avcodec_receive_frame(state.decoder, state.frame);
+    result = avcodec_receive_frame(decoder.get(), decoded.get());
   if (result == AVERROR_EOF)
     return absl::FailedPreconditionError(which + " gives no picture when it is decoded alone");
   if (result < 0)
     return absl::DataLossError(which + " does not decode (" + LibavError(result) + ")");
 
-  const AVFrame& frame = *state.frame;
+  const AVFrame& frame = *decoded;
   // What the decoder says of the picture it gives. An error stops it (AV_EF_EXPLODE), but libavcodec's
-  // H.264 decoder returns none for the parts of a frame that no slice decoded, a slice that is missing or
-  // one that ends early: it paints them from what it has and sets the frame's error flags. The corrupt
-  // mark is asked for with them; neither decoder sets it on a picture this reader gets (FFmpeg 6.1 and 8.0).
+  // H.264 decoder returns none for the parts of a picture coded as a frame that no slice decoded, a slice
+  // that is missing or one that ends early: it paints them from what it has and sets the frame's error
+  // flags. A picture coded as two fields gets neither the paint nor a flag for a slice that is missing. The
+  // corrupt mark is asked for with the flags; neither decoder sets it on a picture this reader gets (FFmpeg
+  // 6.1 and 8.0).
   if (frame.decode_error_flags != 0 || (frame.flags & AV_FRAME_FLAG_CORRUPT) != 0)
     return absl::DataLossError(
         which + " decodes to a picture its decoder reports a fault in (decode_error_flags " +
@@ -282,20 +319,24 @@ absl::StatusOr<RgbPicture> KeyframeReader::Read(int64_t sample) try {
       frame.height)
     return absl::DataLossError(which + " does not convert to RGB");
 
+  // The decoder has done its part and goes now, with its picture and the sample's bytes, before the picture
+  // that is returned is laid out: a read then holds the two one after the other and not side by side. Kept
+  // until the call returns, the decoder's memory lay below the returned picture's, and with it there glibc's
+  // allocator gave memory back to the system and took it anew at every read: some 5,000 page faults a read
+  // of a 3840x2160 HEVC picture.
+  decoded.reset();
+  packet.reset();
+  decoder.reset();
   RgbPicture picture;
-  picture.width = frame.width;
-  picture.height = frame.height;
-  picture.stride = frame.width * 3;
+  picture.width = state.width;
+  picture.height = state.height;
+  picture.stride = state.width * 3;
   const auto row_bytes = static_cast<size_t>(picture.stride);
-  picture.pixels.reserve(row_bytes * static_cast<size_t>(frame.height));
-  for (int row = 0; row < frame.height; ++row) {
+  picture.pixels.reserve(row_bytes * static_cast<size_t>(state.height));
+  for (int row = 0; row < state.height; ++row) {
     const uint8_t* from = state.rgb->data[0] + static_cast<ptrdiff_t>(row) * state.rgb->linesize[0];
     picture.pixels.insert(picture.pixels.end(), from, from + row_bytes);
   }
-  // The decoder's picture goes back now and not at the next read. Kept until then, it makes the decoder
-  // take one more picture from its pool for the next sample, and the pool stays that much deeper: a
-  // decoded picture a reader, 12.5 MB at 3840x2160 and eight bits.
-  av_frame_unref(state.frame);
   return picture;
 } catch (const std::bad_alloc&) {
   return absl::ResourceExhaustedError("A picture of the key-frame reader does not fit in memory");
