@@ -10,7 +10,8 @@ source's pictures is //src/libs/media:mp4_splice_test's to say.
 What a cut does where its output is slow, as on a network share: the line it says every second while its
 commit or the removal of its temporary waits, how it hands its output to the file system as it writes, and
 what it makes of a write the file system did not take. slow_file_shim.so, preloaded, makes those calls wait
-or fail and records them; a local file system answers them at once.
+or fail and records them; a local file system answers them at once. `video` stages its file the same way and
+is held to the same, and to what it says where a step fails after a video has its name.
 
 `import` and `list` on games made here: a table, one player's times and a detector's document become lists
 under `_hockeymon/shifts/`, the game's inventory names them with the producer `shifts`, the game's root gains
@@ -59,6 +60,7 @@ import termios
 import threading
 import time
 import traceback
+import types
 
 DONE, FAILED, USAGE, REFUSED, MISSING, TRY_LATER, CONFIGURATION, STOPPED = 0, 1, 64, 65, 69, 75, 78, 130
 
@@ -374,6 +376,8 @@ def main(tool, maker, baseline, schema, table, part):
         video_usage(games, maker)
         video_refusals(games, maker)
         video_stops(games, maker)
+        video_waits(games, maker)
+        video_after_the_name(games, maker)
         video_configuration(games, maker)
 
         scans(games, maker, table)
@@ -2318,19 +2322,37 @@ def video_game(games, maker, table=VIDEO_TABLE):
 
 
 PROGRESS = re.compile(r"HSTREAM_SHIFTS stage=video player=(\S+) done=(\d+) total=(\d+)\n")
+# What `video` says once a video's last byte is written, while the video is synchronized and given its name; and
+# while a staged video that is given up is removed.
+AFTER_COPY = re.compile(r"HSTREAM_SHIFTS stage=(publish|discard) player=(\S+) done=(\d+) total=(\d+) "
+                        r"seconds=(\d+)\n")
+# A line `video` repeats while it waits, as REPEATED has them for `cut`: how far the copy is, before its last
+# byte; that the publication, or the removal of what was staged, has taken another second.
+VIDEO_REPEATED = re.compile(r"HSTREAM_SHIFTS stage=(video player=\S+ done=(\d+) total=(?!\2\n)\d+"
+                            r"|(publish|discard) player=\S+ done=\d+ total=\d+ seconds=[1-9]\d*)\n")
 
 
 def said_and_progress(stdout):
-    """What `video` printed without its progress lines, and the progress lines as (player, done, total)."""
+    """What `video` printed without its progress lines, and the copy's lines as (player, done, total).
+
+    The lines of the publication and of a removal are held to their form and passed over: `video_waits` holds
+    them.
+    """
     said, progress = "", []
     for line in stdout.splitlines(keepends=True):
         if line.startswith("HSTREAM_SHIFTS "):
             read = PROGRESS.fullmatch(line)
-            assert read, line
-            progress.append((read.group(1), int(read.group(2)), int(read.group(3))))
+            assert read or AFTER_COPY.fullmatch(line), line
+            if read:
+                progress.append((read.group(1), int(read.group(2)), int(read.group(3))))
         else:
             said += line
     return said, progress
+
+
+def steady_video(text):
+    """What `video` says without the lines it repeats while it waits: `steady`, for the lines of a video."""
+    return "".join(line for line in text.splitlines(keepends=True) if not VIDEO_REPEATED.fullmatch(line))
 
 
 # How a line that names a video ends where every range begins on the very picture that was asked for: the
@@ -2385,6 +2407,11 @@ def videos(games, maker):
     assert all(player == "home:17" and done <= total == planned_bytes for player, done, total in progress), progress
     # The copy is said once a second and at its last byte, not at every write, of which there are several.
     assert len(progress) <= 1 + int(took), (took, progress)
+    # Then, once, that the video is being synchronized and given its name; then the file.
+    assert steady_video(result.stdout).splitlines(keepends=True)[-3:] == [
+        f"HSTREAM_SHIFTS stage=video player=home:17 done={planned_bytes} total={planned_bytes}\n",
+        f"HSTREAM_SHIFTS stage=publish player=home:17 done={planned_bytes} total={planned_bytes} seconds=0\n",
+        f"home:17: wrote {first}: 00:00:30.000 of video in 2 ranges, {planned_bytes} bytes{EARLY}\n"], result.stdout
     assert first.stat().st_size == planned_bytes, "the video is as large as the plan said"
     assert boxes(first) == ["ftyp", "moov", "mdat"], boxes(first)
     assert first_chapter(first) == (0, "Shift 1 of 3"), first_chapter(first)
@@ -3226,6 +3253,397 @@ def video_stops(games, maker):
     assert result.stderr.startswith(
         "hstream-shifts video: the list imported-first holds no player home:99\n"
         "hstream-shifts video: the videos are written, but the game's inventory could not be refreshed: "), result.stderr
+
+
+def slow_video(games, game, fsync_error=None, **settings):
+    """The environment of a `video` whose staged file is slow, as on a network share: `slow`, for what is staged
+    below the game's work/, in a directory of a random name.
+
+    directory_error=E fails the flush of the game's `shifts` directory itself with errno E: the step that comes
+    after a video and its sidecar have their names. fsync_error="E:K" fails the K-th synchronization of a staged
+    file with errno E: the video's is the first, its sidecar's the second.
+    """
+    environment = slow(types.SimpleNamespace(directory=game / "shifts"), **settings)
+    environment["HM_CONFIG_ROOT"] = games.environment(None)["HM_CONFIG_ROOT"]
+    environment["HSTREAM_SLOW_FILES_BELOW"] = os.path.realpath(game / "_hockeymon" / "shifts" / "work")
+    if fsync_error:
+        environment["HSTREAM_FSYNC_ERROR"] = fsync_error
+    return environment
+
+
+def video_left(game):
+    """What a game's `shifts` directory holds, None where it is not there, and what stands under its work/."""
+    videos = game / "shifts"
+    return (sorted(os.listdir(videos)) if videos.is_dir() else None), tree(game / "_hockeymon" / "shifts" / "work")
+
+
+def video_waits(games, maker):
+    """What `video` says while a call on its staged file waits, as on a network share, how it is stopped then,
+    how it hands that file to the file system while it writes, and what it makes of a write the file system did
+    not take: what `waits` and `writeback` hold for `cut`, for a player's video.
+    """
+    stopped_line = "hstream-shifts video: stopped; the video in work was not written\n"
+    held = INTRODUCED + "home:17: 2 of 3 shifts: 1 left out as uncertain\n"
+    name = video_name(17)
+    published = [name, name + ".hstream-shift-video.json"]
+
+    def run(game, *arguments, **options):
+        options.setdefault("stdin", subprocess.DEVNULL)
+        return subprocess.run([str(games.tool), "video", str(game), "--player", "home:17", *arguments], text=True,
+                              capture_output=True, timeout=120, **options)
+
+    def start(game, *arguments, **options):
+        options.setdefault("stdin", subprocess.DEVNULL)
+        return subprocess.Popen([str(games.tool), "video", str(game), "--player", "home:17", *arguments], text=True,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, **options)
+
+    plain = video_game(games, maker)
+    result = run(plain, env=games.environment(None))
+    assert result.returncode == DONE and result.stderr == "", result
+    whole = (plain / "shifts" / name).read_bytes()
+    size = len(whole)
+    copied = f"HSTREAM_SHIFTS stage=video player=home:17 done={size} total={size}\n"
+
+    def publishing(seconds=0):
+        return f"HSTREAM_SHIFTS stage=publish player=home:17 done={size} total={size} seconds={seconds}\n"
+
+    said = steady_video(result.stdout)
+    assert said.startswith(held + copied + publishing() + f"home:17: wrote {plain / 'shifts' / name}: "), said
+
+    def steady_of(game, text):
+        return steady_video(text).replace(str(game), str(plain))
+
+    def counted(text, stage, most):
+        """The seconds a stage's lines count, held to a count from one upward: `repeated` of `waits`."""
+        seconds = [second for second in seconds_said(text.splitlines(), stage) if second > 0]
+        assert seconds == list(range(1, len(seconds) + 1)) and len(seconds) >= most - 1, (stage, seconds, text)
+
+    def slow_publish(game):
+        # The synchronization of the video and of its sidecar wait 1.2 s each: the command says at once that
+        # the publication has begun, and again after each second of it. The video is the one a publication
+        # that does not wait leaves.
+        began = time.monotonic()
+        result = run(game, env=slow_video(games, game, fsync=1200))
+        assert result.returncode == DONE and result.stderr == "", result
+        assert time.monotonic() - began >= 2.4, "the video and its sidecar did not both wait: is the shim loaded?"
+        counted(result.stdout, "publish", 2)
+        assert steady_of(game, result.stdout) == said, (result.stdout, said)
+        assert (game / "shifts" / name).read_bytes() == whole and video_left(game) == (published, []), video_left(game)
+
+    def stopped_in_publish(game, number):
+        # A stop that arrives while the synchronization waits is taken when the wait ends: no video, and
+        # nothing left under work/. The lines go on meanwhile. The stop is sent a second into the wait.
+        process = start(game, env=slow_video(games, game, fsync=2500))
+        heard = []
+        for line in process.stdout:
+            heard.append(line)
+            if line == publishing():
+                # While it waits the whole video is staged, in a directory of the export's own, and has no name.
+                staged = tree(game / "_hockeymon" / "shifts" / "work")
+                assert len(staged) == 2 and staged[1] == staged[0] + "/video.mp4", staged
+                assert (game / "_hockeymon" / "shifts" / "work" / staged[1]).stat().st_size == size, staged
+                assert os.listdir(game / "shifts") == [], os.listdir(game / "shifts")
+            if line == publishing(1):
+                process.send_signal(number)
+        errors = process.stderr.read()
+        assert process.wait(timeout=60) == STOPPED and errors == stopped_line, (number, process.returncode, errors)
+        counted("".join(heard), "publish", 2)
+        assert steady_video("".join(heard)) == held + copied + publishing(), heard
+        assert video_left(game) == ([], []), video_left(game)
+
+    def stopped_then_slow_to_discard(game):
+        # What was staged is then closed and removed, and closing waits where the file system has not yet
+        # been sent what was written: said after each second, counted from that step's own beginning.
+        process = start(game, env=slow_video(games, game, fsync=2100, close=1500))
+        heard = []
+        for line in process.stdout:
+            heard.append(line)
+            if line == publishing(1):
+                process.send_signal(signal.SIGTERM)
+        errors = process.stderr.read()
+        assert process.wait(timeout=60) == STOPPED and errors == stopped_line, (process.returncode, errors)
+        text = "".join(heard)
+        counted(text, "publish", 2)
+        counted(text, "discard", 2)
+        assert f"HSTREAM_SHIFTS stage=discard player=home:17 done={size} total={size} seconds=1\n" in text, text
+        assert steady_video(text) == held + copied + publishing(), text
+        assert video_left(game) == ([], []), video_left(game)
+
+    def quit_in_publish(game):
+        # So is a line `q`: the export asks once more when its synchronization is done.
+        process = start(game, "--follow-stdin", stdin=subprocess.PIPE, env=slow_video(games, game, fsync=1500))
+        heard = []
+        for line in process.stdout:
+            heard.append(line)
+            if line == publishing(1):
+                process.stdin.write("q\n")
+                process.stdin.flush()
+        errors = process.stderr.read()
+        assert process.wait(timeout=60) == STOPPED and errors == stopped_line, (process.returncode, errors)
+        process.stdin.close()
+        assert steady_video("".join(heard)) == held + copied + publishing(), heard
+        assert video_left(game) == ([], []), video_left(game)
+
+    small = [video_game(games, maker) for _ in range(5)]
+    together(lambda: slow_publish(small[0]),
+             lambda: stopped_in_publish(small[1], signal.SIGINT),
+             lambda: stopped_in_publish(small[2], signal.SIGTERM),
+             lambda: stopped_then_slow_to_discard(small[3]),
+             lambda: quit_in_publish(small[4]))
+
+    # A team: between the line that says how many of a player's shifts his video holds and the line that names
+    # the file stand that video's lines and no other's, each with his name: the copy's, then the publication's.
+    game = video_game(games, maker)
+    result = subprocess.run([str(games.tool), "video", str(game), "--team", "home"], text=True, capture_output=True,
+                            timeout=120, stdin=subprocess.DEVNULL, env=slow_video(games, game, fsync=600))
+    assert result.returncode == DONE and result.stderr == "", result
+    lines = result.stdout.splitlines(keepends=True)
+    for player, holds in (("home:4", "home:4: 1 of 1 shift\n"), ("home:17", held.splitlines(keepends=True)[1])):
+        first = lines.index(holds)
+        last = next(index for index, line in enumerate(lines) if line.startswith(f"{player}: wrote "))
+        between = lines[first + 1:last]
+        stages = [line.split()[1] for line in between]
+        assert all(AFTER_COPY.fullmatch(line) or PROGRESS.fullmatch(line) for line in between), between
+        assert all(f" player={player} " in line for line in between), between
+        assert stages[:1] == ["stage=video"] and stages[-1:] == ["stage=publish"], stages
+        assert stages == sorted(stages, reverse=True), stages
+        assert seconds_said(between, "publish") == list(range(stages.count("stage=publish"))), between
+
+    # A video of three strides and a rest: an archive of 125,000 pictures is 56 MB, and one shift holds nearly
+    # all of it. The archive is one file in every game here.
+    archive = games.root / "long-archive.mp4"
+    subprocess.run([str(maker), "h264", str(archive), "125000", "index-first"], check=True, timeout=120)
+
+    def long_game(shift="10,4150"):
+        game = games.new()
+        os.link(archive, game / ARCHIVE)
+        (game / (ARCHIVE + ".hstream-archive.json")).write_text('{"schema": 1, "start_time_ms": 300000}\n')
+        table = games.file("shifts.csv", f"side,number,start,end\nhome,17,{shift}\n")
+        result = games.run("import", game, "--name", "first", table, "--format", "table", "--clock", "archive",
+                           "--archive", ARCHIVE)
+        assert result.returncode == DONE, result
+        return game
+
+    def cut_with(game, **settings):
+        record = games.file("calls.txt", "")
+        record.unlink()
+        began = time.monotonic()
+        result = run(game, env=slow_video(games, game, log=record, **settings))
+        calls = [tuple(map(int, line.split())) for line in record.read_text().splitlines()] if record.exists() else []
+        return result, calls, time.monotonic() - began
+
+    def copied_of(text):
+        """The counts of a video's copy lines, in the order they were said."""
+        return [done for _, done, _ in said_and_progress(text)[1]]
+
+    # The stretch just written is started on its way, then the one before it is waited for, as `cut` hands
+    # its output over: `writeback` has the pattern. The rest, less than a stride, is the synchronization's.
+    game = long_game()
+    result, calls, _ = cut_with(game)
+    assert result.returncode == DONE and result.stderr == "", result
+    long_whole = (game / "shifts" / name).read_bytes()
+    long_size = len(long_whole)
+    assert long_size > 3 * STRIDE and video_left(game) == (published, []), (long_size, video_left(game))
+    starts = [call for call in calls if call[2] == START]
+    assert len(starts) == 3 and all(STRIDE <= count < STRIDE + PIECE for _, count, _ in starts), calls
+    at, expected = 0, []
+    for number, (offset, count, _) in enumerate(starts):
+        assert offset == at, calls
+        expected.append((offset, count, START))
+        if number > 0:
+            expected.append(starts[number - 1][:2] + (START_AND_WAIT,))
+        at += count
+    assert calls == expected and long_size - at < STRIDE, (calls, long_size)
+    # Where each stride ends: the count the copy has when its hand-over begins.
+    strides = [offset + count for offset, count, _ in starts]
+
+    def slow_copy(game):
+        # While the copy waits for the file system the command says how far it is, after each second: here
+        # each of the five calls that hand a stride over waits 700 ms, the second and the third stride's two
+        # for 1.4 s together. The hand-over comes before the count is told, so what is said while one waits
+        # is the count before the write that completed the stride, less than one piece short of where the
+        # stride ends: each of those two waits is heard with such a count. Never the last byte, which the
+        # working thread says. (A line that falls between two hand-overs, on a host whose disk makes a write
+        # wait, says whatever count the copy has then, the count a stride ended at among them.) The video
+        # is the one a copy that does not wait leaves.
+        result, calls, took = cut_with(game, stride=700, fsync=800)
+        assert result.returncode == DONE and result.stderr == "" and took >= 3.5, (took, result)
+        assert calls == expected and (game / "shifts" / name).read_bytes() == long_whole, calls
+        done = copied_of(result.stdout)
+        assert done[-1] == long_size and done == sorted(done) and 2 <= len(done) - 1 <= int(took), (took, done)
+        waiting = [count for count in done[:-1] if any(end - PIECE < count < end for end in strides)]
+        assert len(waiting) >= 2, (done, strides)
+        # The publication that follows is said once when it begins, and then after each second of its own.
+        waited = seconds_said(result.stdout.splitlines(), "publish")
+        assert waited[:1] == [0] and waited == list(range(len(waited))), (waited, result.stdout)
+
+    def slow_last_stride(game):
+        # The copy's last write can be the one that completes a stride, and its hand-over waits as any other
+        # does: here two and a half seconds. The command says how far the copy is after each second of that
+        # wait too, and the last byte when the wait is over. The shift is cut to a video of one stride and
+        # 575 bytes, and the last write brings more than those: the one call hands over the whole file.
+        result, calls, took = cut_with(game, stride=2500)
+        assert result.returncode == DONE and result.stderr == "" and took >= 2.5, (took, result)
+        whole = (game / "shifts" / name).stat().st_size
+        assert 0 <= whole - STRIDE < PIECE and calls == [(0, whole, START)], (whole, calls)
+        done = copied_of(result.stdout)
+        assert done[-1] == whole and 1 <= len(done) - 1 <= int(took), (took, done)
+        assert all(count < STRIDE for count in done[:-1]) and STRIDE - PIECE < done[-2], done
+
+    def failed_stride(game, number, which, text):
+        # Any answer but "not here" is a write that failed: the video fails with it, and nothing is left.
+        # The copy ends there: it is not written to its last byte first, and nothing is published.
+        result, calls, _ = cut_with(game, error=f"{number}:{which}")
+        assert result.returncode == FAILED, (number, which, result)
+        assert result.stderr == f"hstream-shifts video: cannot write the staged video: {text}\n", result.stderr
+        assert calls == expected[:which] and video_left(game) == ([], []), (calls, video_left(game))
+        assert f"done={long_size} " not in result.stdout and "stage=publish" not in result.stdout, result.stdout
+
+    def unpaced(game):
+        # A file system without the call is written as before the call was there: the same video, and the
+        # call is not tried again.
+        result, calls, _ = cut_with(game, error=f"{errno.ENOSYS}:1")
+        assert result.returncode == DONE and result.stderr == "", result
+        assert calls == expected[:1] and (game / "shifts" / name).read_bytes() == long_whole, calls
+
+    def stopped_in_copy(game):
+        # A stop that arrives while a hand-over waits is taken when the wait ends, between two pieces of the
+        # copy: the copy is not written to its end, nothing is published, and what was staged is closed and
+        # removed, which is said where it takes a second.
+        process = start(game, env=slow_video(games, game, stride=1500, close=1500))
+        heard, sent = [], False
+        for line in process.stdout:
+            heard.append(line)
+            if not sent and PROGRESS.fullmatch(line):
+                process.send_signal(signal.SIGTERM)
+                sent = True
+        errors = process.stderr.read()
+        assert process.wait(timeout=60) == STOPPED and errors == stopped_line, (process.returncode, errors)
+        text = "".join(heard)
+        assert sent and f"done={long_size} " not in text and "stage=publish" not in text, text
+        counted(text, "discard", 2)
+        assert video_left(game) == ([], []), video_left(game)
+
+    long = [long_game() for _ in range(6)] + [long_game("10,1248.25")]
+    together(lambda: slow_copy(long[0]),
+             lambda: failed_stride(long[1], errno.EIO, 1, "Input/output error"),
+             lambda: failed_stride(long[2], errno.ENOSPC, 2, "No space left on device"),
+             lambda: failed_stride(long[3], errno.EIO, 3, "Input/output error"),
+             lambda: unpaced(long[4]),
+             lambda: stopped_in_copy(long[5]),
+             lambda: slow_last_stride(long[6]))
+
+
+def video_after_the_name(games, maker):
+    """What `video` does where a step fails after a video and its sidecar have their names, and that it writes
+    what it says into no file of the game, whichever of its standard descriptors it is started without.
+    """
+    name = video_name(17)
+    published = [name, name + ".hstream-shift-video.json"]
+    held = INTRODUCED + "home:17: 2 of 3 shifts: 1 left out as uncertain\n"
+
+    def run(game, **options):
+        return subprocess.run([str(games.tool), "video", str(game), "--player", "home:17"], text=True,
+                              capture_output=True, timeout=120, stdin=subprocess.DEVNULL, **options)
+
+    def spoken(game):
+        """The files of a game that hold a line the tool says."""
+        lines = (b"HSTREAM_SHIFTS", b"hstream-shifts video", b"home:17: ", b"list imported-first, archive")
+        return [str(path.relative_to(game)) for path in sorted(game.rglob("*"))
+                if path.is_file() and any(line in path.read_bytes() for line in lines)]
+
+    plain = video_game(games, maker)
+    whole_run = run(plain, env=games.environment(None))
+    assert whole_run.returncode == DONE and whole_run.stderr == "" and spoken(plain) == [], (whole_run, spoken(plain))
+    whole = (plain / "shifts" / name).read_bytes()
+    said = steady_video(whole_run.stdout)
+
+    # The video and its sidecar get their names by one call each, and the flush of their directory comes after.
+    # Where that flush fails both are there, whole, and they stay: the command says so and fails. What stays is
+    # what a publication that does not fail leaves, and nothing under work/.
+    game = video_game(games, maker)
+    video = game / "shifts" / name
+    result = run(game, env=slow_video(games, game, directory_error=errno.EIO))
+    assert result.returncode == FAILED, result
+    assert result.stderr == (
+        f"hstream-shifts video: the video is published as {video}, and its sidecar beside it, but a step after "
+        f"that failed: cannot synchronize {game / 'shifts'}: Input/output error. The two files are left as they "
+        "are\n"), result.stderr
+    # Every line of a video that is written but its last, which says that it was.
+    assert steady_video(result.stdout).replace(str(game), str(plain)) == "".join(said.splitlines(True)[:-1]), result
+    assert video_left(game) == (published, []) and video.read_bytes() == whole, video_left(game)
+    sidecar = json.loads((game / "shifts" / published[1]).read_text())
+    assert sidecar["side"] == "home" and sidecar["number"] == "17" and len(sidecar["clips"]) == 2, sidecar
+    # The same command again finds the video there with its sidecar: it is current, and nothing is cut.
+    result = run(game, env=games.environment(None))
+    assert result.returncode == DONE and result.stderr == "", result
+    assert result.stdout == held + f"home:17: current: {video}\n" and video_left(game) == (published, []), result
+
+    # A synchronization that fails. The staged video's, before the video has its name: the command says what
+    # failed and leaves nothing, in the game's videos or under its work/. The publication had begun, and what
+    # was staged is given up. The staged sidecar's, after the video has its name: the video stays without a
+    # sidecar, and the command says that it is published and its sidecar is not. Such a video is no plan's:
+    # the same command again cuts the next version, with its sidecar.
+    size = len(whole)
+    lines = (held + f"HSTREAM_SHIFTS stage=video player=home:17 done={size} total={size}\n"
+             f"HSTREAM_SHIFTS stage=publish player=home:17 done={size} total={size} seconds=0\n")
+    game = video_game(games, maker)
+    result = run(game, env=slow_video(games, game, fsync_error=f"{errno.EIO}:1"))
+    assert result.returncode == FAILED and steady_video(result.stdout) == lines, result
+    assert result.stderr == "hstream-shifts video: cannot synchronize the staged video: Input/output error\n", result
+    assert video_left(game) == ([], []), video_left(game)
+    game = video_game(games, maker)
+    video = game / "shifts" / name
+    result = run(game, env=slow_video(games, game, fsync_error=f"{errno.EIO}:2"))
+    assert result.returncode == FAILED and steady_video(result.stdout) == lines, result
+    assert result.stderr == (f"hstream-shifts video: the video is published as {video}, but its sidecar is not: cannot "
+                             "synchronize the staged sidecar: Input/output error\n"), result.stderr
+    assert video_left(game) == ([name], []) and video.read_bytes() == whole, video_left(game)
+    second = video_name(17, version=2)
+    result = run(game, env=games.environment(None))
+    assert result.returncode == DONE and result.stderr == "", result
+    assert f"home:17: wrote {game / 'shifts' / second}: " in result.stdout, result.stdout
+    assert video_left(game) == ([name, second, second + ".hstream-shift-video.json"], []), video_left(game)
+    assert (game / "shifts" / second).read_bytes() == whole, "the next version is the same cut"
+
+    # Started without some of its standard descriptors, the command writes the same video and no line of its
+    # own into a file of the game: the tool opens /dev/null in the place of each before a command opens a file.
+    # What it says on a descriptor it has is what it says otherwise.
+    for numbers in ((0,), (1,), (2,), (0, 1), (0, 2), (1, 2), (0, 1, 2)):
+        game = video_game(games, maker)
+        result = run(game, env=games.environment(None), preexec_fn=closing(numbers))
+        assert result.returncode == DONE and result.stderr == "", (numbers, result)
+        assert steady_video(result.stdout).replace(str(game), str(plain)) == ("" if 1 in numbers else said), result
+        assert video_left(game) == (published, []) and (game / "shifts" / name).read_bytes() == whole, numbers
+        assert spoken(game) == [] and tree(game) == tree(plain), (numbers, spoken(game), tree(game))
+    # Which file a line would be written into depends on what a command opens in which order. Here it is the
+    # game's shift lock: started with all three closed, the lock file would be the third file the command
+    # opens and get the error output's number, and a command that waits for the lock says so there, once a
+    # second. With /dev/null in the descriptor's place the lock file stays empty.
+    game = video_game(games, maker)
+    lock_file = game / "_hockeymon" / "shifts" / ".lock"
+    lock = os.open(lock_file, os.O_RDWR)
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    waiting = subprocess.Popen([str(games.tool), "video", str(game), "--player", "home:17"],
+                               env=games.environment(None), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL, preexec_fn=closing((0, 1, 2)))
+    time.sleep(2.5)
+    assert waiting.poll() is None, "a video waits for the shift lock"
+    opened = standard_descriptors(waiting.pid)
+    fcntl.flock(lock, fcntl.LOCK_UN)
+    os.close(lock)
+    assert waiting.wait(timeout=60) == DONE, waiting.returncode
+    assert lock_file.read_bytes() == b"" and spoken(game) == [], (lock_file.read_bytes(), spoken(game))
+    assert opened == ["/dev/null"] * 3, opened
+    assert video_left(game) == (published, []) and (game / "shifts" / name).read_bytes() == whole, video_left(game)
+    # So with the line about a flush that failed: with the error output and one other closed it is said to
+    # nobody, and the video and its sidecar are the ones a run that says it leaves.
+    for numbers in ((1, 2), (0, 2)):
+        game = video_game(games, maker)
+        result = run(game, env=slow_video(games, game, directory_error=errno.EIO), preexec_fn=closing(numbers))
+        assert result.returncode == FAILED and result.stderr == "", (numbers, result)
+        assert video_left(game) == (published, []) and (game / "shifts" / name).read_bytes() == whole, numbers
+        assert spoken(game) == [], (numbers, spoken(game))
 
 
 def video_configuration(games, maker):
