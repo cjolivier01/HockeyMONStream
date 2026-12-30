@@ -18,6 +18,30 @@ cc_library(
     visibility = ["//visibility:public"],
 )
 
+# What a run published into its game directory, read without Qt: the grammar of an archive's name, the
+# sidecar that states an archive's start, and the names the telemetry database of an archive's run can have.
+# The desktop's archive catalog and its Highlights pairing answer from it.
+cc_library(
+    name = "published_archives",
+    srcs = ["PublishedArchives.cpp"],
+    hdrs = ["PublishedArchives.h"],
+    include_prefix = "hstream/src/libs/recording",
+    visibility = ["//visibility:public"],
+    deps = [
+        ":recording",
+        "//src/libs/common:json_syntax",
+        "@com_google_absl//absl/status:statusor",
+        "@glib",
+        "@json_glib",
+    ],
+)
+
+cc_test(
+    name = "published_archives_test",
+    srcs = ["PublishedArchivesTest.cpp"],
+    deps = [":published_archives"],
+)
+
 cc_library(
     name = "telemetry_replay",
     srcs = ["TelemetryReplay.cpp"],

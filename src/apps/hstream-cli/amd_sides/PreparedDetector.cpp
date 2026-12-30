@@ -6,19 +6,33 @@
 #include <utility>
 
 #include "hstream/src/gst-plugins/gst-hminfer/PanoramaInfer.h"
+#include "hstream/src/libs/gpu/AmdRuntime.h"
+#include "src/apps/hstream-cli/amd_sides/StartUpRecord.h"
 
 namespace hm::application::amd {
 namespace {
-// The one kept detector and what it was made from.
+// The one kept detector and what it was made from. The slot lives as long as the process; what it holds
+// when the process ends is left: no destructor here lets go of an element.
 struct Slot {
   std::mutex mutex;
   DetectorRequest request;
   GstElement* detector = nullptr;
+  // A builder was handed the detector and has not said that it housed it.
+  bool housing = false;
 };
 
 Slot& Kept() {
   static Slot slot;
   return slot;
+}
+
+// Whether no bin has `detector`: it has no parent, is in NULL and is on its way to no other state.
+bool Free(GstElement* detector) {
+  GST_OBJECT_LOCK(detector);
+  const bool free = GST_OBJECT_PARENT(detector) == nullptr && GST_STATE(detector) == GST_STATE_NULL &&
+      GST_STATE_PENDING(detector) == GST_STATE_VOID_PENDING;
+  GST_OBJECT_UNLOCK(detector);
+  return free;
 }
 } // namespace
 
@@ -29,6 +43,7 @@ void KeepDetector(const DetectorRequest& request, GstElement* detector) {
     const std::lock_guard<std::mutex> lock(slot.mutex);
     before = std::exchange(slot.detector, GST_ELEMENT(gst_object_ref_sink(detector)));
     slot.request = request;
+    slot.housing = false;
   }
   // Outside the lock: the last reference frees a model.
   if (before)
@@ -44,19 +59,38 @@ GstElement* TakeDetector(const DetectorRequest& request) {
   return std::exchange(slot.detector, nullptr);
 }
 
+GstElement* ShareDetector(const DetectorRequest& request) {
+  Slot& slot = Kept();
+  const std::lock_guard<std::mutex> lock(slot.mutex);
+  if (!slot.detector || slot.request != request || slot.housing || !Free(slot.detector))
+    return nullptr;
+  slot.housing = true;
+  return GST_ELEMENT(gst_object_ref(slot.detector));
+}
+
+void DetectorHoused(GstElement* detector) {
+  Slot& slot = Kept();
+  const std::lock_guard<std::mutex> lock(slot.mutex);
+  // The pointer is compared and not looked through: a builder that gave up may have let its element go.
+  if (slot.detector == detector)
+    slot.housing = false;
+}
+
 void ReleaseDetector() {
   Slot& slot = Kept();
   GstElement* kept = nullptr;
   {
     const std::lock_guard<std::mutex> lock(slot.mutex);
-    kept = std::exchange(slot.detector, nullptr);
+    if (slot.detector && !slot.housing && Free(slot.detector))
+      kept = std::exchange(slot.detector, nullptr);
   }
+  // Outside the lock: the last reference frees a model.
   if (kept)
     gst_object_unref(kept);
 }
 
 absl::StatusOr<GstElement*> DetectorFor(const DetectorRequest& request, const DetectorMaker& make) {
-  if (GstElement* kept = TakeDetector(request))
+  if (GstElement* kept = ShareDetector(request))
     return kept;
   const std::string line = "The AMD application prepares the detector of " + request.inference_file.string() +
       " as its bin is built: none was kept for it\n";
@@ -69,6 +103,10 @@ absl::StatusOr<GstElement*> DetectorFor(const DetectorRequest& request, const De
   return GST_ELEMENT(gst_object_ref_sink(*made));
 }
 
+absl::Status RequireVaPlugin() {
+  return hm::gpu::RequireAmdGstPlugin("va", StartUpKept().va_plugin);
+}
+
 DetectorMaker PanoramaDetectorMaker(
     size_t maximum_io_bytes,
     std::optional<hm::gpu::MigraphxCacheConfig> cache,
@@ -78,6 +116,11 @@ DetectorMaker PanoramaDetectorMaker(
     const auto inference = ReadDetectorInference(request);
     if (!inference.ok())
       return inference.status();
+    // The cache is asked with what the AMD launcher has loaded when it asks: the launch's VA plugin.
+    if (cache) {
+      if (const absl::Status va = RequireVaPlugin(); !va.ok())
+        return va;
+    }
     return hm::program::CreatePanoramaInfer(
         request.inference_file, *inference, request.device, maximum_io_bytes, cache, request.tiling, cancelled);
   };

@@ -53,6 +53,7 @@ struct _GstDsxVideoConvert {
 };
 
 #ifdef HSTREAM_USE_HIP
+#include "hip/PassThroughCaps.h"
 #include "hstream/src/libs/common/PackedFrameColor.h"
 #define DSX_COLOR_META(meta) hm::is_packed_frame_color_meta(meta)
 #define DSX_SINK_CAPS DSX_CAPS ";" DSX_BLUE_FIRST_CAPS ";" DSX_DECODE_CAPS

@@ -1,20 +1,29 @@
 // hstream-shifts cut: copies time ranges of one MP4 into a new MP4 without decoding.
 #include <fcntl.h>
+#include <poll.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cerrno>
 #include <chrono>
+#include <condition_variable>
+#include <csignal>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <iostream>
+#include <mutex>
 #include <string>
+#include <system_error>
+#include <thread>
 #include <vector>
 
 #include "absl/status/statusor.h"
 #include "hstream/src/libs/media/Mp4Splice.h"
 #include "hstream/src/libs/program/ProgramFileOutput.h"
+#include "hstream/src/libs/shifts/ShiftTime.h"
 #include "src/apps/hstream-shifts/Commands.h"
 
 namespace hm::shifts_tool {
@@ -23,41 +32,11 @@ namespace {
 constexpr size_t kMaximumRangeFileBytes = size_t{1} << 20;
 // One progress line a second, the tool's rule for every long command.
 constexpr auto kProgressInterval = std::chrono::seconds(1);
-
-// A time as `[[H:]MM:]SS[.mmm]`: seconds alone, minutes and seconds, or hours, minutes and seconds,
-// with up to three digits of a second's fraction. The first field has six digits at most; after a
-// colon a field has two digits and is under 60. -1 for anything else.
-int64_t ParseTime(const std::string& text) {
-  // Past its last character a string reads as a zero: no digit, no colon and no point.
-  const auto is_digit = [&](size_t at) { return text[at] >= '0' && text[at] <= '9'; };
-  int64_t seconds = 0;
-  int fields = 0;
-  size_t at = 0;
-  while (true) {
-    const size_t begin = at;
-    int64_t value = 0;
-    while (is_digit(at) && at - begin < 6)
-      value = value * 10 + (text[at++] - '0');
-    const size_t digits = at - begin;
-    if (digits == 0 || fields == 3 || (fields > 0 && (digits != 2 || value > 59)))
-      return -1;
-    seconds = seconds * 60 + value;
-    ++fields;
-    if (text[at] != ':')
-      break;
-    ++at;
-  }
-  int64_t ns = seconds * 1000000000;
-  if (text[at] == '.') {
-    int64_t scale = 100000000;
-    const size_t begin = ++at;
-    for (; is_digit(at) && at - begin < 3; ++at, scale /= 10)
-      ns += (text[at] - '0') * scale;
-    if (at == begin)
-      return -1;
-  }
-  return at == text.size() ? ns : -1;
-}
+// How much of a cut is handed to the file system at a time while it is written (`Writeback`). Onto a
+// network share, 2 GiB in strides of 16, 32 and 64 MiB took 14.3, 13.9 and 13.6 s and left a stopped
+// cut 0.10, 0.24 and 0.43 s of sending; in strides of 4 MiB, the splice's own buffer, 15.6 s.
+constexpr uint64_t kWritebackStride = uint64_t{16} << 20;
+constexpr int64_t kMillisecond = 1000000;
 
 // A length in seconds and milliseconds, cut off after them: 0.370.
 std::string Seconds(int64_t ns) {
@@ -81,6 +60,185 @@ struct Closing {
   ~Closing() {
     ::close(fd);
   }
+};
+
+// What is wrong with an output's name before anything is made: it names no file, or its directory
+// cannot be opened. The output class finds both as well, and says them in words of its own.
+absl::Status CheckOutputName(const std::string& destination) {
+  if (destination.empty())
+    return absl::UnavailableError("cannot create the output: its name is empty");
+  const std::filesystem::path named(destination);
+  if (named.filename().empty() || named.filename() == "." || named.filename() == "..")
+    return absl::UnavailableError("cannot create " + destination + ": it names a directory, not a file");
+  const std::filesystem::path directory = named.has_parent_path() ? named.parent_path() : ".";
+  const int fd = ::open(directory.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+  if (fd < 0)
+    return absl::UnavailableError(
+        "cannot create " + destination + ": cannot open its directory " + directory.string() + ": " +
+        std::strerror(errno));
+  ::close(fd);
+  return absl::OkStatus();
+}
+
+// Hands a cut to the file system as it is written, a stride at a time: the stretch just written is
+// started on its way and the one before it is waited for. Without this the whole cut stays in memory
+// until its commit synchronizes it, or until a stopped cut's temporary is closed, and on a network
+// share either is one call that lasts as long as sending everything: 39 to 94 s for 4.9 GB, with
+// nothing to report meanwhile and no way to stop. (Cutting the temporary to nothing first does not
+// spare a stopped cut that: the share's client sends what is unwritten before it truncates.) So the
+// progress a cut reports is of bytes the file system has, to within two strides and the splice's
+// largest write, under 40 MiB, and a stop gives up that much at most. Only the pace is another: the
+// bytes written are the same, and the commit still synchronizes the file.
+class Writeback {
+ public:
+  explicit Writeback(int fd) : fd_(fd) {}
+
+  // The bytes written so far, after every write.
+  void Written(uint64_t done) {
+    if (!paced_ || done - started_ < kWritebackStride)
+      return;
+    bool taken = ::sync_file_range(fd_, Offset(started_), Offset(done - started_), SYNC_FILE_RANGE_WRITE) == 0;
+    // A length of nothing would mean all of the file: the first stride has no stretch before it.
+    if (taken && started_ > waited_)
+      taken = ::sync_file_range(
+                  fd_,
+                  Offset(waited_),
+                  Offset(started_ - waited_),
+                  SYNC_FILE_RANGE_WAIT_BEFORE | SYNC_FILE_RANGE_WRITE | SYNC_FILE_RANGE_WAIT_AFTER) == 0;
+    if (taken) {
+      waited_ = started_;
+      started_ = done;
+      return;
+    }
+    // An output that is no file, or a system without the call, is written as it was before: all of it
+    // at the commit. Any other answer is a write that failed, and the kernel says it once: the
+    // commit's own synchronization would not hear of it again.
+    paced_ = false;
+    if (errno != ESPIPE && errno != EINVAL && errno != ENOSYS)
+      failure_ = errno;
+  }
+  // The error of a write the file system did not take, or 0.
+  int failure() const {
+    return failure_;
+  }
+
+ private:
+  static off64_t Offset(uint64_t bytes) {
+    return static_cast<off64_t>(bytes);
+  }
+  const int fd_;
+  // Everything before `started_` is on its way to the file system; everything before `waited_` has arrived.
+  uint64_t started_ = 0, waited_ = 0;
+  bool paced_ = true;
+  int failure_ = 0;
+};
+
+// The progress lines of a cut, one a second whatever the cut is waiting for. The thread that works
+// says the copy's last byte and that the commit has begun; a second thread says the line of the
+// moment after every second of a step, because the longest waits are single calls: a write the file
+// system makes wait, the synchronization inside a commit, the close of a temporary that is given up.
+// That thread takes no signal, so a stop still interrupts the thread that works. And it writes a
+// line only where the output takes it at once: a reader that has stopped reading is not waited for
+// by a thread no signal reaches, so the command can still be stopped.
+class Progress {
+ public:
+  enum class Stage { kCut, kPublish, kDiscard };
+
+  explicit Progress(uint64_t total) : total_(total), began_(Clock::now()), next_(began_ + kProgressInterval) {
+    sigset_t all, before;
+    sigfillset(&all);
+    pthread_sigmask(SIG_BLOCK, &all, &before);
+    try {
+      thread_ = std::thread([this] { Repeat(); });
+    } catch (const std::system_error&) {
+      // A process that may start no thread still cuts, with the lines the working thread says itself.
+    }
+    pthread_sigmask(SIG_SETMASK, &before, nullptr);
+  }
+  ~Progress() {
+    {
+      const std::lock_guard<std::mutex> lock(mutex_);
+      finished_ = true;
+    }
+    wake_.notify_one();
+    if (thread_.joinable())
+      thread_.join();
+  }
+  Progress(const Progress&) = delete;
+  Progress& operator=(const Progress&) = delete;
+
+  // The bytes written so far. The last one is said at once: the copy is complete.
+  void Copied(uint64_t done) {
+    done_.store(done, std::memory_order_relaxed);
+    if (done >= total_)
+      Tell();
+  }
+  // The copy is complete and the file is being synchronized and given its name: said at once, since
+  // that step can be the longest and has nothing to count.
+  void Publish() {
+    Begin(Stage::kPublish);
+    Tell();
+  }
+  // What was written is being given up. Nothing is said unless that takes a second.
+  void Discard() {
+    Begin(Stage::kDiscard);
+  }
+
+ private:
+  using Clock = std::chrono::steady_clock;
+
+  // The second thread is not woken: it wakes when the line before was due, and finds a later time.
+  void Begin(Stage stage) {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    stage_ = stage;
+    began_ = Clock::now();
+    next_ = began_ + kProgressInterval;
+  }
+  // The line of the moment. Under the lock.
+  std::string Line() const {
+    const std::string done = std::to_string(done_.load(std::memory_order_relaxed)), total = std::to_string(total_);
+    if (stage_ == Stage::kCut)
+      return "HSTREAM_SHIFTS stage=cut done=" + done + " total=" + total + "\n";
+    const auto seconds = std::chrono::duration_cast<std::chrono::seconds>(Clock::now() - began_).count();
+    return std::string("HSTREAM_SHIFTS stage=") + (stage_ == Stage::kPublish ? "publish" : "discard") +
+        " done=" + done + " total=" + total + " seconds=" + std::to_string(seconds) + "\n";
+  }
+  // A line from the thread that works, which waits for its reader as every line of the tool does.
+  void Tell() {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    std::cout << Line() << std::flush;
+  }
+  // The second thread: the line of the moment after every second of a step.
+  void Repeat() {
+    std::unique_lock<std::mutex> lock(mutex_);
+    while (!finished_) {
+      const auto due = next_;
+      if (wake_.wait_until(lock, due, [&] { return finished_ || next_ != due; }))
+        continue;
+      next_ = Clock::now() + kProgressInterval;
+      // The copy's last byte has been said by the thread that works, or is being said: not twice.
+      if (stage_ == Stage::kCut && done_.load(std::memory_order_relaxed) >= total_)
+        continue;
+      const std::string line = Line();
+      // The output answers when it has room for a line, and when it is gone: a write to an output
+      // that is gone fails at once, and the cut goes on.
+      struct pollfd out {};
+      out.fd = STDOUT_FILENO;
+      out.events = POLLOUT;
+      if (::poll(&out, 1, 0) == 1 && ::write(STDOUT_FILENO, line.data(), line.size()) < 0) {
+      }
+    }
+  }
+
+  const uint64_t total_;
+  std::atomic<uint64_t> done_{0};
+  std::mutex mutex_;
+  std::condition_variable wake_;
+  Stage stage_ = Stage::kCut;
+  // When the step of the moment began, and when its next line is due.
+  Clock::time_point began_, next_;
+  bool finished_ = false;
+  std::thread thread_;
 };
 
 // The ranges of a file: one `START END` a line. A line of blanks is passed over, and so is a line
@@ -135,13 +293,14 @@ absl::StatusOr<std::vector<media::SpliceRange>> ReadRanges(const std::string& pa
     if (fields.empty() || fields[0][0] == '#')
       continue;
     const std::string where = path + " line " + std::to_string(line);
-    const int64_t start = ParseTime(fields[0]), stop = ParseTime(fields.back());
-    if (fields.size() != 2 || start < 0 || stop < 0)
+    // The tool's one reader of a time, which answers in whole milliseconds.
+    const auto start = shifts::ParseTime(fields[0]), stop = shifts::ParseTime(fields.back());
+    if (fields.size() != 2 || !start || !stop)
       return absl::InvalidArgumentError(
           where + " is not `START END`: two times written as [[H:]MM:]SS[.mmm], such as 00:12:10 00:12:55");
-    if (stop <= start)
+    if (*stop <= *start)
       return absl::InvalidArgumentError(where + " ends at or before its start");
-    ranges.push_back({start, stop});
+    ranges.push_back({*start * 1000000, *stop * 1000000});
   }
   if (ranges.empty())
     return absl::InvalidArgumentError(path + " holds no range");
@@ -156,10 +315,8 @@ int Cut(const std::vector<std::string>& arguments) {
   for (const std::string& argument : arguments) {
     if (flags && argument == "--")
       flags = false;
-    else if (flags && argument == "--idr-only")
-      options.idr_only = true;
-    else if (flags && argument == "--no-end-of-sequence")
-      options.end_of_sequence = false;
+    else if (flags && argument == "--any-key-picture")
+      options.idr_only = false;
     else if (flags && argument.size() > 1 && argument[0] == '-')
       throw UsageError{"unknown option " + argument};
     else
@@ -182,7 +339,10 @@ int Cut(const std::vector<std::string>& arguments) {
     options.chapters.push_back(
         {std::max((*ranges)[i].start_ns, index->video.presentation_ns(0)),
          "Range " + std::to_string(i + 1) + " of " + std::to_string(ranges->size()) + ", from " +
-             media::SpliceClock((*ranges)[i].start_ns)});
+             media::SpliceClock((*ranges)[i].start_ns),
+         // In its own range: where ranges overlap or repeat, or a lead-in reaches back over an earlier
+         // range's time, the start lands in the cut more than once.
+         i});
   const auto plan = media::PlanMp4Splice(source, *index, *ranges, options);
   if (!plan.ok())
     return Fail(plan.status());
@@ -190,6 +350,8 @@ int Cut(const std::vector<std::string>& arguments) {
   const auto exists = [&] {
     return absl::AlreadyExistsError(destination + " exists, and cut does not replace a file");
   };
+  if (const absl::Status name = CheckOutputName(destination); !name.ok())
+    return Fail(name);
   auto output = program::ProgramFileOutput::Create(destination);
   if (!output.ok())
     return Fail(
@@ -207,29 +369,50 @@ int Cut(const std::vector<std::string>& arguments) {
         std::to_string(index->other_tracks) + ")");
   if (!chapters)
     Say("more than " + std::to_string(media::kMaximumSpliceChapters) + " ranges, so the cut has no chapter list");
+  if (plan->whole_groups)
+    Say("the source may show its pictures in another order than it stores them, so each range ends with a whole "
+        "group of pictures");
   std::string lines;
   for (size_t i = 0; i < ranges->size(); ++i) {
     // A range begins early by its lead-in. It begins late where the source's pictures begin after it.
     const int64_t early = (*ranges)[i].start_ns - plan->ranges[i].start_ns;
+    // A range cut in whole groups also ends late: with its group's last picture, not where it was asked to.
+    const int64_t late = plan->whole_groups ? plan->ranges[i].end_ns - (*ranges)[i].end_ns : 0;
     lines += "range " + std::to_string(i + 1) + ": " + media::SpliceClock((*ranges)[i].start_ns) + " to " +
         media::SpliceClock((*ranges)[i].end_ns) + " begins " + Seconds(std::llabs(early)) +
-        (early < 0 ? " s late" : " s early") + ", at " + media::SpliceClock(plan->range_at_ns[i]) + " of the cut\n";
+        (early < 0 ? " s late" : " s early") + (late >= kMillisecond ? " and ends " + Seconds(late) + " s late" : "") +
+        ", at " + media::SpliceClock(plan->range_at_ns[i]) + " of the cut\n";
   }
   std::cout << lines << std::flush;
 
-  auto reported = std::chrono::steady_clock::now();
-  const auto progress = [&](uint64_t done) {
-    const auto now = std::chrono::steady_clock::now();
-    if (done < plan->bytes && now - reported < kProgressInterval)
-      return;
-    reported = now;
-    std::cout << "HSTREAM_SHIFTS stage=cut done=" + std::to_string(done) + " total=" + std::to_string(plan->bytes) +
-            "\n"
-              << std::flush;
-  };
-  absl::Status written = media::SpliceMp4(source, *index, *plan, (*output)->fd(), StopRequested, progress);
-  if (written.ok())
-    written = (*output)->Commit(StopRequested);
+  absl::Status written;
+  {
+    Progress progress(plan->bytes);
+    Writeback writeback((*output)->fd());
+    written = media::SpliceMp4(
+        source,
+        *index,
+        *plan,
+        (*output)->fd(),
+        // A write the file system did not take ends the copy as a stop does; what it was is said below.
+        [&] { return writeback.failure() != 0 || StopRequested(); },
+        [&](uint64_t done) {
+          progress.Copied(done);
+          writeback.Written(done);
+        });
+    if (writeback.failure() != 0)
+      written = absl::UnavailableError("cannot write " + destination + ": " + std::strerror(writeback.failure()));
+    if (written.ok()) {
+      progress.Publish();
+      written = (*output)->Commit(StopRequested);
+    }
+    if (!written.ok()) {
+      // The temporary is closed and removed here, where a line still comes every second, and not when
+      // the command returns.
+      progress.Discard();
+      output->reset();
+    }
+  }
   if (!written.ok())
     return Fail(absl::IsAlreadyExists(written) ? exists() : written);
   if (!(*output)->uncleaned_temporary().empty())

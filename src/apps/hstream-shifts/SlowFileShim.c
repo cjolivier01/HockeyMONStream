@@ -1,0 +1,113 @@
+// LD_PRELOAD shim for ShiftsToolTest.py: makes the calls a command makes on its output wait or fail
+// the way they do on a network share, and records how the output is handed to the file system. A
+// local file system answers each of them in microseconds, so a test would otherwise never see a
+// command wait in its commit, close a temporary slowly or lose a write.
+//
+//   HSTREAM_SLOW_FILES_IN=DIRECTORY   the directory the settings below are for. A descriptor counts
+//                                     when it is of a regular file directly in DIRECTORY, named or
+//                                     not: a temporary without a name counts too
+//   HSTREAM_SLOW_FSYNC_MS=N           fsync of such a file waits N milliseconds first
+//   HSTREAM_SLOW_CLOSE_MS=N           close of such a file waits N milliseconds first
+//   HSTREAM_SLOW_SYNC_RANGE_MS=N      sync_file_range on such a file waits N milliseconds first
+//   HSTREAM_SYNC_RANGE_LOG=FILE       every sync_file_range on such a file appends its offset, its
+//                                     length and its flags to FILE, a line a call
+//   HSTREAM_SYNC_RANGE_ERROR=E:K      the K-th sync_file_range on such a file, counted from 1, fails
+//                                     with errno E and does nothing else
+//
+// No signal ends a wait: a share's client waits like that inside these calls.
+#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <time.h>
+#include <unistd.h>
+
+static int (*real_close)(int);
+
+// Whether the descriptor is of a regular file directly in the directory the settings are for. The
+// caller's errno is left as it was.
+static int counts(int fd) {
+  const int saved = errno;
+  const char* directory = getenv("HSTREAM_SLOW_FILES_IN");
+  struct stat entry;
+  char link[64];
+  char path[4096];
+  int found = 0;
+  if (fd >= 0 && directory != NULL && *directory && fstat(fd, &entry) == 0 && S_ISREG(entry.st_mode)) {
+    snprintf(link, sizeof(link), "/proc/self/fd/%d", fd);
+    const ssize_t length = readlink(link, path, sizeof(path) - 1);
+    const size_t prefix = strlen(directory);
+    if (length > 0) {
+      path[length] = '\0';
+      found = strncmp(path, directory, prefix) == 0 && path[prefix] == '/' && strchr(path + prefix + 1, '/') == NULL;
+    }
+  }
+  errno = saved;
+  return found;
+}
+
+// Waits as long as the variable says, whatever signals arrive, and leaves errno as it was.
+static void wait_for(const char* variable) {
+  const int saved = errno;
+  const char* value = getenv(variable);
+  const long milliseconds = value ? strtol(value, NULL, 10) : 0;
+  if (milliseconds > 0) {
+    struct timespec wait = {milliseconds / 1000, (milliseconds % 1000) * 1000000L};
+    while (nanosleep(&wait, &wait) != 0 && errno == EINTR) {
+    }
+  }
+  errno = saved;
+}
+
+int fsync(int fd) {
+  static int (*real)(int);
+  if (!real)
+    real = (int (*)(int))dlsym(RTLD_NEXT, "fsync");
+  if (counts(fd))
+    wait_for("HSTREAM_SLOW_FSYNC_MS");
+  return real(fd);
+}
+
+int close(int fd) {
+  if (!real_close)
+    real_close = (int (*)(int))dlsym(RTLD_NEXT, "close");
+  if (counts(fd))
+    wait_for("HSTREAM_SLOW_CLOSE_MS");
+  return real_close(fd);
+}
+
+int sync_file_range(int fd, off64_t offset, off64_t count, unsigned int flags) {
+  static int (*real)(int, off64_t, off64_t, unsigned int);
+  static int calls;
+  if (!real)
+    real = (int (*)(int, off64_t, off64_t, unsigned int))dlsym(RTLD_NEXT, "sync_file_range");
+  if (!counts(fd))
+    return real(fd, offset, count, flags);
+  wait_for("HSTREAM_SLOW_SYNC_RANGE_MS");
+  const char* log = getenv("HSTREAM_SYNC_RANGE_LOG");
+  if (log && *log) {
+    if (!real_close)
+      real_close = (int (*)(int))dlsym(RTLD_NEXT, "close");
+    const int out = open(log, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0600);
+    if (out >= 0) {
+      char line[96];
+      const int length = snprintf(line, sizeof(line), "%lld %lld %u\n", (long long)offset, (long long)count, flags);
+      if (length > 0 && write(out, line, (size_t)length) < 0) {
+      }
+      real_close(out);
+    }
+  }
+  ++calls;
+  const char* error = getenv("HSTREAM_SYNC_RANGE_ERROR");
+  const char* which = error ? strchr(error, ':') : NULL;
+  if (which && atoi(which + 1) == calls) {
+    errno = atoi(error);
+    return -1;
+  }
+  return real(fd, offset, count, flags);
+}

@@ -10,14 +10,23 @@
 // the converter has nothing to do to the picture. The play tracker's caps name no colorimetry and the
 // builder sets no pool bound, which a HIP converter that converts needs both of.
 //
+// That holds for the play tracker's first caps, which it fixes with the converter's answer in hand. Once
+// its size is known it fixes its caps by itself: when the stage before it says its caps again, as the
+// stitcher does once it has sized its canvas, the play tracker hands the converter caps that name
+// neither `interlace-mode` nor `block-linear`, which the converter's own output caps always name. They
+// say the same picture, and the converter has as little to do to it.
+//
 // What it holds:
 // - the bins link and play, the converter takes the play tracker's caps and passes through, and no
 //   element logs an error;
 // - the buffer that leaves the converter is the buffer it was handed, for every frame, and no allocation
 //   query leaves it;
+// - when the stage before says its caps again, the play tracker hands the converter caps without the two
+//   fields, the converter takes them and goes on passing every buffer through, and no element logs an
+//   error;
 // - every frame comes out of the cropper's bin as a Program picture of the size the section names, with
 //   its frame's number and time.
-// docs/gpu-backend-one-application-plan.md, unit 25.
+// docs/gpu-backend-one-application-plan.md, units 25 and 25c.
 #include <gst/base/gstbasetransform.h>
 #include <gst/gst.h>
 #include <gstnvdsmeta.h>
@@ -447,9 +456,12 @@ void Play(const bins_test::Game& game, const fs::path& camera, const Panorama& p
       "the buffer that leaves the converter is the buffer it was handed, for every frame");
   Expect(asked.allocations == 0, "and it asks the cropper for no allocation: it makes no pool");
   Expect(receiver.Count() == kFrames, "every frame comes out of the cropper's bin");
-  {
+  // Each picture is looked at and let go: the cropper makes its pictures from a bounded pool, and one the
+  // test kept would be one it could not make again. `first` is the number of the first frame looked at.
+  const auto look = [&](size_t first) {
     std::lock_guard lock(receiver.mutex);
     for (size_t index = 0; index < receiver.pictures.size(); ++index) {
+      const size_t number = first + index;
       GstBuffer* picture = receiver.pictures[index];
       NvDsFrameMeta* frame = bins_test::FrameOf(picture);
       GstMapInfo map = GST_MAP_INFO_INIT;
@@ -459,15 +471,71 @@ void Play(const bins_test::Game& game, const fs::path& camera, const Panorama& p
       Expect(
           surface && surface->numFilled == 1 && surface->surfaceList[0].width == guint(kProgramWidth) &&
               surface->surfaceList[0].height == guint(kProgramHeight),
-          "picture " + std::to_string(index) + " is a Program picture of the section's size");
+          "picture " + std::to_string(number) + " is a Program picture of the section's size");
       Expect(
-          frame && frame->frame_num == gint(index) &&
-              GST_BUFFER_PTS(picture) == gst_util_uint64_scale(index, GST_SECOND, 30),
-          "picture " + std::to_string(index) + " carries its frame's number and time");
+          frame && frame->frame_num == gint(number) &&
+              GST_BUFFER_PTS(picture) == gst_util_uint64_scale(number, GST_SECOND, 30),
+          "picture " + std::to_string(number) + " carries its frame's number and time");
       if (mapped)
         gst_buffer_unmap(picture, &map);
+      gst_buffer_unref(picture);
     }
+    receiver.pictures.clear();
+  };
+  look(0);
+
+  // The stage before says its caps again, as the stitcher does once it has sized its canvas: the same
+  // picture's, with one field more than before, so that they are other caps. The play tracker knows its
+  // size by now and fixes its own caps by itself, without the converter's answer in hand.
+  GstCaps* again = PanoramaCaps();
+  gst_caps_set_simple(again, "interlace-mode", G_TYPE_STRING, "progressive", nullptr);
+  Expect(gst_pad_push_event(feeder, gst_event_new_caps(again)), "the stage before says its caps again");
+  gst_caps_unref(again);
+  for (unsigned number = kFrames; number < 2 * kFrames && flow == GST_FLOW_OK; ++number)
+    flow = gst_pad_push(feeder, panorama.Frame(game, number));
+  {
+    std::unique_lock lock(receiver.mutex);
+    receiver.arrived.wait_for(lock, 30s, [&] { return receiver.pictures.size() >= kFrames; });
   }
+  const std::string error_again = bins_test::BusError(pipeline);
+  const std::string handed_again = offered.Caps();
+  const std::string taken_again = Text(gst_pad_get_current_caps(converter_in));
+  const std::string given_again = Text(gst_pad_get_current_caps(converter_out));
+  std::cout << "the caps the converter is offered then: " << handed_again << std::endl;
+  std::cout << "the converter's sink caps then:         " << taken_again << std::endl;
+  std::cout << "the converter's src caps then:          " << given_again << std::endl;
+  std::cout << "pictures out then: " << receiver.Count() << " of " << kFrames
+            << "; the last push: " << gst_flow_get_name(flow)
+            << "; the bus: " << (error_again.empty() ? "no error" : error_again)
+            << "; logged as errors:" << (Logged().empty() ? " nothing" : Logged()) << std::endl;
+  std::cout << "the converter: passthrough " << gst_base_transform_is_passthrough(GST_BASE_TRANSFORM(cropper.nvvidconv))
+            << ", buffers in " << handed.All().size() << ", out " << given.All().size() << ", allocation queries "
+            << asked.allocations << std::endl;
+  Expect(
+      handed_again != taken && handed_again.find("interlace-mode") == std::string::npos &&
+          handed_again.find("block-linear") == std::string::npos &&
+          handed_again.find("nvbuf-memory-type") != std::string::npos &&
+          handed_again.find("gpu-id") != std::string::npos,
+      "the play tracker then hands the converter caps that name the memory type and the device and neither "
+      "interlace-mode nor block-linear: " +
+          handed_again);
+  Expect(
+      error_again.empty() && Logged().empty(),
+      "no element refuses those caps or posts an error: " + error_again + Logged());
+  Expect(taken_again == handed_again, "the converter takes them");
+  Expect(
+      given_again == given_caps && given_again.find("interlace-mode") != std::string::npos &&
+          given_again.find("block-linear") != std::string::npos,
+      "and its output caps stay as they were, with both fields named");
+  Expect(
+      gst_base_transform_is_passthrough(GST_BASE_TRANSFORM(cropper.nvvidconv)),
+      "the converter goes on passing the picture on as it is");
+  Expect(
+      handed.All().size() == 2 * kFrames && handed.All() == given.All(),
+      "the buffer that leaves the converter is the buffer it was handed, for every frame after them too");
+  Expect(asked.allocations == 0, "and it still asks the cropper for no allocation");
+  Expect(receiver.Count() == kFrames, "every frame after them comes out of the cropper's bin");
+  look(kFrames);
 
   gst_object_unref(converter_in);
   gst_object_unref(converter_out);

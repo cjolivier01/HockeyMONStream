@@ -208,6 +208,7 @@ struct Seen {
   std::vector<int64_t> audio_dts;
   std::vector<std::pair<int64_t, std::string>> chapters; // where each begins in ns, and its title
   unsigned streams = 0;
+  int held_back = 0; // how many pictures libavcodec says the stream may hold back to reorder them
 };
 uint64_t HashOf(const AVFrame* frame) {
   const auto format = static_cast<AVPixelFormat>(frame->format);
@@ -238,6 +239,7 @@ Seen See(const fs::path& path) {
       audio = static_cast<int>(i);
   }
   Check(video >= 0, path.string() + " shows no video to libavformat");
+  seen.held_back = format->streams[video]->codecpar->video_delay;
   const AVCodec* codec = avcodec_find_decoder(format->streams[video]->codecpar->codec_id);
   Check(codec != nullptr, "libavcodec has no decoder for " + path.string());
   AVCodecContext* decoder = avcodec_alloc_context3(codec);
@@ -970,6 +972,82 @@ void Arguments(const fs::path& directory, const fs::path& published) {
   options.chapters = {{1500 * kMillisecond, "twice"}};
   const auto doubled = plan_of({{kSecond, 2 * kSecond}, {kSecond, 2 * kSecond}}, options);
   Check(doubled.ok() && doubled->chapters[0].at_ns == 500 * kMillisecond, "A chapter in two ranges");
+  // Unless it names its range. Then it stands in that one, whichever range before it holds its time
+  // too: ranges that overlap, a range asked for twice, ranges that touch inside a picture, and a range
+  // whose lead-in reaches back over the start of the range asked for after it.
+  using Placed = std::vector<std::pair<int64_t, std::string>>;
+  const auto placed = [&](const std::vector<SpliceRange>& ranges, const std::vector<SpliceChapter>& chapters) {
+    SpliceOptions with;
+    with.chapters = chapters;
+    const auto plan = plan_of(ranges, with);
+    Check(plan.ok(), "A plan whose chapters name their ranges: " + plan.status().ToString());
+    Placed where;
+    for (const auto& chapter : plan->chapters)
+      where.emplace_back(chapter.at_ns, chapter.title);
+    return where;
+  };
+  const std::vector<SpliceRange> overlapping = {{kSecond, 3 * kSecond}, {2 * kSecond, 4 * kSecond}};
+  Check(
+      placed(overlapping, {{kSecond, "one", 0}, {2 * kSecond, "two", 1}}) == Placed{{0, "one"}, {2 * kSecond, "two"}},
+      "The chapters of ranges that overlap");
+  Check(
+      placed({{kSecond, 2 * kSecond}, {kSecond, 2 * kSecond}}, {{kSecond, "one", 0}, {kSecond, "two", 1}}) ==
+          Placed{{0, "one"}, {kSecond, "two"}},
+      "The chapters of a range asked for twice");
+  // The first range ends with picture 60, which begins at two seconds and is on the screen at 2.010 s;
+  // the second begins on that picture, a key picture, 10 ms before its start.
+  Check(
+      placed(
+          {{kSecond, 2010 * kMillisecond}, {2010 * kMillisecond, 3 * kSecond}},
+          {{kSecond, "one", 0}, {2010 * kMillisecond, "two", 1}}) == Placed{{0, "one"}, {1043333333, "two"}},
+      "The chapters of ranges that touch inside a picture");
+  // Both ranges begin on the key picture at two seconds: the first holds the second's start in its lead-in.
+  const std::vector<SpliceRange> backwards = {{2300 * kMillisecond, 3 * kSecond},
+                                              {2100 * kMillisecond, 2200 * kMillisecond}};
+  Check(
+      placed(backwards, {{2300 * kMillisecond, "first", 0}, {2100 * kMillisecond, "second", 1}}) ==
+          Placed{{300 * kMillisecond, "first"}, {1100 * kMillisecond, "second"}},
+      "The chapters of ranges asked for against the source's order");
+  Check(
+      placed(backwards, {{2100 * kMillisecond, "second", 1}, {2300 * kMillisecond, "first", 0}}) ==
+          Placed{{300 * kMillisecond, "first"}, {1100 * kMillisecond, "second"}},
+      "Chapters that name their ranges, in the cut's order");
+  Check(
+      placed(backwards, {{2100 * kMillisecond, "anywhere"}}) == Placed{{100 * kMillisecond, "anywhere"}},
+      "A chapter that names no range, in the first that holds it");
+  // In its range a chapter may stand from the range's first picture to its last, the lead-in included.
+  Check(
+      placed(overlapping, {{2 * kSecond, "at the start", 1}, {4 * kSecond - 1, "in the last picture", 1}}) ==
+          Placed{{2 * kSecond, "at the start"}, {4 * kSecond - 1, "in the last picture"}},
+      "Chapters at the two ends of the range they name");
+  Check(
+      placed(backwards, {{2 * kSecond, "in the lead-in", 1}}) == Placed{{kSecond, "in the lead-in"}},
+      "A chapter in the lead-in of the range it names");
+  options.chapters = {{2 * kSecond, "fine", 1}, {2 * kSecond, "of a range that is not there", 2}};
+  Refused(
+      plan_of(overlapping, options).status(),
+      invalid,
+      "Chapter 2 names range 3, and the cut has 2",
+      "A chapter of a range the cut does not have");
+  options.chapters = {{1500 * kMillisecond, "in the range before"}, {1500 * kMillisecond, "in the range before", 1}};
+  Refused(
+      plan_of(overlapping, options).status(),
+      invalid,
+      "Chapter 2 (00:00:01.500) lies outside range 2, which it names",
+      "A chapter before the range it names");
+  options.chapters = {{3 * kSecond, "past the end", 0}};
+  Refused(
+      plan_of(overlapping, options).status(),
+      invalid,
+      "Chapter 1 (00:00:03.000) lies outside range 1, which it names",
+      "A chapter at the end of the range it names");
+  // As written: the chapter list of a cut whose ranges overlap.
+  SpliceOptions titled;
+  titled.chapters = {{kSecond, "one", 0}, {2 * kSecond, "two", 1}};
+  const Cut twice = CutTo(published, index, overlapping, titled, directory / "overlapping.mp4");
+  Check(
+      ChaptersOf(twice.path) == Placed{{0, "one"}, {2 * kSecond, "two"}},
+      "The chapters of ranges that overlap, as the cut states them");
   options.chapters.assign(kMaximumSpliceChapters, {kSecond, "one"});
   Check(plan_of({{kSecond, 2 * kSecond}}, options).ok(), "As many chapters as a list holds");
   options.chapters.push_back({kSecond, "one too many"});
@@ -1233,8 +1311,9 @@ void Arguments(const fs::path& directory, const fs::path& published) {
       "A plan of a file that went away");
 }
 
-// Composition offsets that keep presentation order, as the older masters have them: each picture's
-// offset is its own duration, of two values, and the edit begins at the first picture's.
+// Composition offsets that keep presentation order, as the indexes of some older masters state them:
+// each picture's offset is its own duration, of two values, and the edit begins at the first
+// picture's. (What such a master's stream does behind that index is WholeGroups' and HiddenOrder's.)
 void PresentationOffsets(const fs::path& directory, const fs::path& working) {
   std::vector<uint32_t> durations;
   for (int i = 0; i < 360; ++i)
@@ -1390,7 +1469,7 @@ void Refusals(const fs::path& directory, const fs::path& working, const fs::path
     RefusedRead(
         reordered,
         refused,
-        "presents its pictures in another order than it decodes them (B frames): a splice takes a stream it can cut after any picture",
+        "presents its pictures in another order than it decodes them (B frames), which the splice does not take",
         "B frames");
     RefusedRead(
         made("encoded-fragmented", {"-c", "copy", "-movflags", "+frag_keyframe+empty_moov"}),
@@ -1436,7 +1515,26 @@ void Refusals(const fs::path& directory, const fs::path& working, const fs::path
   RefusedRead(
       file("cut-in-index", index_first.substr(0, 200)), damaged, "ends inside its moov box", "A file cut in its index");
   RefusedRead(file("no-index", whole.before), damaged, "holds no movie box", "A file without an index");
-  RefusedRead(file("empty", ""), damaged, "holds no movie box", "An empty file");
+  // A file whose boxes end before it has shown a file type box or a movie box is said to be no MP4, in
+  // the same words wherever they end, and no bytes of it are repeated as the name of a box: an empty
+  // file, a list of ranges, three bytes, half a wide header, a box smaller than its header, a file of
+  // empty boxes, and one of more boxes than are passed over.
+  std::string empty_boxes;
+  for (int i = 0; i < 1025; ++i)
+    empty_boxes += Boxed("free", "");
+  for (const auto& [name, content] : std::vector<std::pair<std::string, std::string>>{
+           {"empty", ""},
+           {"a-list-of-ranges", "00:00:01 00:00:02\n00:00:03 00:00:04\n"},
+           {"three-bytes", "abc"},
+           {"half-a-wide-header", Big(1, 4) + "mdat" + "\0\0\0\0"s},
+           {"a-small-box", Big(4, 4) + "junk"},
+           {"one-empty-box", Boxed("free", "")},
+           {"many-empty-boxes", empty_boxes}})
+    RefusedRead(
+        file("no-mp4-" + name, content),
+        damaged,
+        "is not an MP4: it holds neither a file type box nor a movie box",
+        "A file that is no MP4: " + name);
   RefusedRead(
       file("half-header", whole.before + "\0\0\0"s), damaged, "ends inside a box header", "A file cut in a box header");
   RefusedRead(
@@ -1556,7 +1654,7 @@ void Refusals(const fs::path& directory, const fs::path& working, const fs::path
        [](Fixture& f) { f.movie.inside.push_back({"mvex", "", {}}); }},
       {"reordered",
        refused,
-       "presents its pictures in another order than it decodes them (B frames): a splice takes a stream it can cut after any picture",
+       "presents its pictures in another order than it decodes them (B frames), which the splice does not take",
        [&](Fixture& f) {
          std::vector<uint32_t> offsets;
          for (int i = 0; i < 360; ++i)
@@ -2483,15 +2581,29 @@ void Hevc(const fs::path& directory, const fs::path& working, const fs::path& so
     std::cout << "NOTE: this host's libx265 codes every key picture as an IDR picture; starting on IDR pictures "
                  "alone could not be told from starting on any key picture\n";
 
+  Check(index.reorder_depth == 0, "The HEVC fixture's parameter set does not hold pictures back");
+  if (encoded)
+    Check(SeenOf(source).held_back == 0, "libavcodec reads the parameter set otherwise");
+
   const std::vector<SpliceRange> ranges = {
       {4 * kSecond + 100 * kMillisecond, 5 * kSecond},
       {700 * kMillisecond, kSecond},
       {9 * kSecond, 9500 * kMillisecond}};
+  // A range begins on an IDR picture: every decoder takes one after a join. Here that is the stream's
+  // first picture for every range, where the later key pictures are CRA pictures.
   const Cut closed = CutTo(source, index, ranges, {}, directory / "hevc-closed.mp4");
   Same(closed, source, index, "HEVC");
-  Check(
-      closed.plan.pieces[0].video_first == 120 && closed.plan.pieces[1].video_first == 20,
-      "HEVC starts on any key picture");
+  Check(!closed.plan.whole_groups, "a stream that holds no picture back is cut after any picture");
+  for (const auto& piece : closed.plan.pieces) {
+    const int type = slice(source, index, static_cast<size_t>(piece.video_first));
+    Check(type == 19 || type == 20, "an HEVC range starts on an IDR picture");
+  }
+  if (has_cra)
+    Check(
+        closed.plan.pieces[0].video_first == 0 && closed.plan.pieces[0].video_count == 150 &&
+            closed.plan.pieces[1].video_first == 0 && closed.plan.pieces[1].video_count == 30 &&
+            closed.plan.pieces[2].video_first == 0 && closed.plan.pieces[2].video_count == 285,
+        "back to the one IDR picture");
   const Mp4Index closed_index = IndexOf(closed.path);
   size_t at = 0;
   for (const auto& piece : closed.plan.pieces) {
@@ -2502,24 +2614,40 @@ void Hevc(const fs::path& directory, const fs::path& working, const fs::path& so
           "an end of sequence after a range's last picture and nowhere else");
   }
 
-  SpliceOptions open;
-  open.end_of_sequence = false;
-  const Cut unclosed = CutTo(source, index, ranges, open, directory / "hevc-open.mp4");
-  Same(unclosed, source, index, "HEVC without an end of sequence");
-  Check(unclosed.plan.bytes + 18 == closed.plan.bytes && !unclosed.plan.pieces[0].end_of_sequence, "nothing is added");
+  // Asked to, a range begins on the key picture before it, whatever kind that is. It is closed all the same.
+  SpliceOptions any;
+  any.idr_only = false;
+  const Cut on_keys = CutTo(source, index, ranges, any, directory / "hevc-keys.mp4");
+  Same(on_keys, source, index, "HEVC from any key picture");
+  Check(
+      on_keys.plan.pieces[0].video_first == 120 && on_keys.plan.pieces[0].video_count == 30 &&
+          on_keys.plan.pieces[1].video_first == 20 && on_keys.plan.pieces[2].video_first == 270,
+      "HEVC starts on any key picture where it is asked to");
+  for (const auto& piece : on_keys.plan.pieces)
+    Check(piece.end_of_sequence, "each HEVC range from a key picture is closed");
 
-  SpliceOptions idr;
-  idr.idr_only = true;
-  const Cut on_idr = CutTo(source, index, ranges, idr, directory / "hevc-idr.mp4");
-  Same(on_idr, source, index, "HEVC from IDR pictures");
-  for (const auto& piece : on_idr.plan.pieces) {
-    const int type = slice(source, index, static_cast<size_t>(piece.video_first));
-    Check(type == 19 || type == 20, "with idr_only a range starts on an IDR picture");
+  // A range that ends a picture or two after a key picture, and then a range that begins at that key
+  // picture again: when the second begins, a decoder still holds the first one's last pictures, and
+  // they have the picture order counts of the second one's first pictures. FFmpeg 8's decoder then
+  // drops a first picture that is no IDR picture, end of sequence or not; an IDR picture clears what
+  // it holds. So these ranges go back to an IDR picture, and their cut decodes picture for picture:
+  // at the stream's first picture, which is one, and at a later key picture, which here is none.
+  const int64_t key = index.video.presentation_ns(120);
+  const Cut again = CutTo(
+      source,
+      index,
+      {{0, 50 * kMillisecond}, {0, kSecond / 2}, {key, key + 50 * kMillisecond}, {key, key + kSecond / 2}},
+      {},
+      directory / "hevc-again.mp4");
+  Same(again, source, index, "A range that begins where the one before it began");
+  Check(
+      again.plan.pieces[0].video_first == 0 && again.plan.pieces[0].video_count == 2 &&
+          again.plan.pieces[1].video_first == 0 && again.plan.pieces[1].video_count == 15,
+      "a range repeated at the stream's first picture");
+  for (const size_t piece : {size_t{2}, size_t{3}}) {
+    const int type = slice(source, index, static_cast<size_t>(again.plan.pieces[piece].video_first));
+    Check(type == 19 || type == 20, "a range repeated at a later key picture starts on an IDR picture");
   }
-  if (has_cra)
-    Check(
-        on_idr.plan.pieces[0].video_first == 0 && on_idr.plan.pieces[0].video_count == 150,
-        "back to the one IDR picture");
 
   // A cut of a cut: a range that ends where an earlier cut closed a range is not closed twice.
   const size_t end = static_cast<size_t>(closed.plan.pieces[0].video_count) - 1;
@@ -2659,14 +2787,19 @@ void Hevc(const fs::path& directory, const fs::path& working, const fs::path& so
   const Mp4Index headless_index = IndexOf(headless);
   Check(headless_index.video.sync.front() == 10, "The headless HEVC fixture");
   Refused(
-      PlanMp4Splice(headless, headless_index, {{0, kSecond / 4}}, {}).status(),
+      PlanMp4Splice(headless, headless_index, {{0, kSecond / 4}}, any).status(),
       precondition,
       "Range 1 (00:00:00.000 to 00:00:00.250) has no key frame at or before its start",
       "No key picture before a range");
-  Check(PlanMp4Splice(headless, headless_index, {{kSecond / 2, kSecond}}, {}).ok(), "A later range of the same file");
+  Refused(
+      PlanMp4Splice(headless, headless_index, {{0, kSecond / 4}}, {}).status(),
+      precondition,
+      "Range 1 (00:00:00.000 to 00:00:00.250) has no IDR picture at or before its start",
+      "No IDR picture before a range at the start");
+  Check(PlanMp4Splice(headless, headless_index, {{kSecond / 2, kSecond}}, any).ok(), "A later range of the same file");
   if (has_cra)
     Refused(
-        PlanMp4Splice(headless, headless_index, {{kSecond / 2, kSecond}}, idr).status(),
+        PlanMp4Splice(headless, headless_index, {{kSecond / 2, kSecond}}, {}).status(),
         precondition,
         "Range 1 (00:00:00.500 to 00:00:01.000) has no IDR picture at or before its start",
         "No IDR picture before a range");
@@ -2677,8 +2810,8 @@ void Hevc(const fs::path& directory, const fs::path& working, const fs::path& so
 void Units(const fs::path& directory) {
   const auto precondition = absl::StatusCode::kFailedPrecondition;
   using Before = std::vector<std::pair<int, size_t>>;
-  SpliceOptions idr;
-  idr.idr_only = true;
+  SpliceOptions any;
+  any.idr_only = false;
   const auto made = [&](const std::string& name, const test::SyntheticMp4& shape) {
     const fs::path path = directory / (name + ".mp4");
     WriteFile(path, test::MakeSyntheticMp4(shape));
@@ -2745,9 +2878,13 @@ void Units(const fs::path& directory) {
           UnitTypes(sets, sets_index, 200) == std::vector<int>({41, 19}),
       "The units of the HEVC stream written by hand");
   Check(
-      first_of(sets, 55, idr) == 0 && first_of(sets, 155, idr) == 100 && first_of(sets, 255, idr) == 200,
+      first_of(sets, 55, {}) == 0 && first_of(sets, 155, {}) == 100 && first_of(sets, 255, {}) == 200,
       "HEVC IDR pictures of both kinds, behind other units");
-  Check(first_of(sets, 55, {}) == 50 && first_of(sets, 155, {}) == 150, "HEVC's other key pictures");
+  // A range that is wanted from an IDR picture stays on it, and one from the picture before it goes back.
+  Check(first_of(sets, 100, {}) == 100 && first_of(sets, 99, {}) == 0, "An HEVC range at an IDR picture");
+  Check(
+      first_of(sets, 55, any) == 50 && first_of(sets, 155, any) == 150 && first_of(sets, 105, any) == 100,
+      "HEVC's other key pictures, where a range may start on any");
   // A unit of one byte is no HEVC unit: here the delimiter of picture 100 cut down to its first byte,
   // with the parameter set after it made as much longer, so that the units still fill the sample.
   std::string bytes = ReadFile(sets);
@@ -2758,24 +2895,28 @@ void Units(const fs::path& directory) {
   WriteFile(stub, bytes);
   const int64_t later = sets_index.video.presentation_ns(155);
   Refused(
-      PlanMp4Splice(stub, IndexOf(stub), {{later, later + kSecond / 10}}, idr).status(),
+      PlanMp4Splice(stub, IndexOf(stub), {{later, later + kSecond / 10}}, {}).status(),
       absl::StatusCode::kDataLoss,
       stub.string() + " has a video sample that is not a sequence of NAL units",
       "An HEVC unit of one byte");
+  // Where a range may start on any key picture, none is read: the same range is planned.
+  Check(
+      PlanMp4Splice(stub, IndexOf(stub), {{later, later + kSecond / 10}}, any).ok(),
+      "A key picture's units are not read where any starts a range");
 
-  // HEVC without an IDR picture: its key pictures start ranges, and with idr_only nothing does.
+  // HEVC without an IDR picture: nothing starts a range, unless any key picture may.
   test::SyntheticMp4 open;
   open.hevc = true;
   open.pictures = 90;
   open.sound = false;
   open.slice = [](uint32_t picture) { return picture % 10 == 0 ? 21 : 1; };
   const fs::path cra = made("units-hevc-open", open);
-  Check(first_of(cra, 35, {}) == 30, "HEVC without an IDR picture starts on its key pictures");
+  Check(first_of(cra, 35, any) == 30, "HEVC without an IDR picture starts on its key pictures, where it may");
   Refused(
-      PlanMp4Splice(cra, IndexOf(cra), {{kSecond, 2 * kSecond}}, idr).status(),
+      PlanMp4Splice(cra, IndexOf(cra), {{kSecond, 2 * kSecond}}, {}).status(),
       precondition,
       "Range 1 (00:00:01.000 to 00:00:02.000) has no IDR picture at or before its start",
-      "HEVC without an IDR picture, from IDR pictures alone");
+      "HEVC without an IDR picture");
   // The same stream without its sync table, and with pictures that begin half a second into the movie:
   // a range from the movie's start begins on the first picture, and one from inside a picture on that
   // picture.
@@ -2785,18 +2926,326 @@ void Units(const fs::path& directory) {
     In(In(video, "edts"), "elst").payload = Words({0, 2, 500, 0xffffffff, 0x10000, 3000, 0, 0x10000});
   });
   const Mp4Index every_index = IndexOf(every);
-  const auto early = PlanMp4Splice(every, every_index, {{0, kSecond}, {kSecond + kMillisecond, 2 * kSecond}}, {});
+  const auto early = PlanMp4Splice(every, every_index, {{0, kSecond}, {kSecond + kMillisecond, 2 * kSecond}}, any);
   Check(early.ok(), early.status().ToString());
   Check(early->pieces[0].video_first == 0 && early->pieces[0].video_count == 15, "From before the first picture");
   Check(early->pieces[1].video_first == 15 && early->pieces[1].video_count == 30, "From inside a picture");
+}
+
+// B pictures behind an index that hides them, as the masters of an older pipeline have them: x265
+// codes I P B P B with an IDR picture every 15 pictures, each B picture decoded after the P picture
+// it is shown before, and the index is rewritten by hand to say what those masters' indexes say:
+// times in the samples' order, with no offsets at all, or with each picture's offset its own
+// duration. A decoder shows the pictures in the stream's order whatever the index says, so a range
+// that ended with a P picture would lack the B picture shown before it. Cut in whole groups, every
+// picture a decoder shows of the cut is the picture it shows of the source at that place.
+void HiddenOrder(const fs::path& directory) {
+  const fs::path honest = directory / "b-pictures.mp4";
+  Encode(
+      honest,
+      {"-c:v",
+       "libx265",
+       "-preset",
+       "ultrafast",
+       "-tag:v",
+       "hvc1",
+       "-x265-params",
+       "bframes=1:b-adapt=0:b-pyramid=0:keyint=15:min-keyint=15:scenecut=0:open-gop=0:log-level=error"});
+  // As ffmpeg writes it, the index says in which order the pictures are shown, and the file is refused.
+  RefusedRead(
+      honest,
+      absl::StatusCode::kFailedPrecondition,
+      "presents its pictures in another order than it decodes them (B frames), which the splice does not take",
+      "B pictures with an index that shows them");
+  for (const bool with_offsets : {false, true}) {
+    const std::string name = with_offsets ? "hidden-by-offsets" : "hidden-without-offsets";
+    const fs::path source = Variant(directory, honest, name, [&](Fixture& fixture) {
+      Node& video = TrackOf(fixture.movie, "vide");
+      auto& tables = Tables(video).inside;
+      const auto offsets = std::find_if(tables.begin(), tables.end(), [](const Node& t) { return t.type == "ctts"; });
+      Check(offsets != tables.end(), "The B picture fixture states no composition offsets");
+      // Every picture lasts 512 ticks: an offset of that for each, or no offsets; and an edit that
+      // begins where the first picture is then presented.
+      if (with_offsets)
+        offsets->payload = Words({0, 1, 360, 512});
+      else
+        tables.erase(offsets);
+      std::string& edit = In(In(video, "edts"), "elst").payload;
+      Check(Number(edit, 0, 4) == 0 && Number(edit, 4, 4) == 1, "The B picture fixture's edit is not one narrow edit");
+      Put(&edit, 12, with_offsets ? 512 : 0, 4);
+    });
+    const Mp4Index index = IndexOf(source);
+    Check(index.video.samples() == 360 && index.video.sync.size() == 24, "The hidden fixture's samples");
+    Check(index.video.composition_offset.empty() == !with_offsets, "The hidden fixture's offsets");
+    Check(index.video.presentation_ns(0) == 0, "The hidden fixture's first picture");
+    Check(index.reorder_depth == 1, "The parameter set of a stream with B pictures");
+    const Seen& seen = SeenOf(source);
+    Check(seen.held_back == 1, "libavcodec reads the parameter set of a stream with B pictures otherwise");
+    Check(seen.pictures.size() == 360, "The hidden fixture is not 360 pictures to a decoder");
+    // In each group of 15 the samples are I, then seven times P and the B shown before it: the odd
+    // ones P, the even ones B. These ranges end, by their times, on the P pictures 5 and 11 of a
+    // group, on a B picture, and at a group's end.
+    const auto at = [&](size_t picture) { return index.video.presentation_ns(picture); };
+    const std::vector<SpliceRange> ranges = {
+        {at(120) + kMillisecond, at(126)}, {at(30), at(42)}, {at(200), at(204)}, {at(300), at(315)}};
+    const Cut cut = CutTo(source, index, ranges, {}, directory / (name + "-cut.mp4"));
+    Check(cut.plan.whole_groups, "A stream with hidden B pictures is cut in whole groups");
+    const std::vector<std::pair<int64_t, int64_t>> whole = {{120, 15}, {30, 15}, {195, 15}, {300, 15}};
+    for (size_t i = 0; i < whole.size(); ++i)
+      Check(
+          cut.plan.pieces[i].video_first == whole[i].first && cut.plan.pieces[i].video_count == whole[i].second,
+          "Range " + std::to_string(i + 1) + " of a stream with hidden B pictures is not its whole groups");
+    Same(cut, source, index, "A stream whose index hides its B pictures");
+  }
+}
+
+// What an HEVC stream's sequence parameter sets say of the pictures a decoder may hold back to show
+// them later. Sets written by hand, field by field: no encoder here writes most of these shapes.
+void ParameterSets(const fs::path& directory) {
+  int number = 0;
+  const auto read = [&](const std::vector<test::SyntheticSps>& sets) {
+    test::SyntheticMp4 shape;
+    shape.hevc = true;
+    shape.pictures = 30;
+    shape.sound = false;
+    shape.sequence_sets = sets;
+    const fs::path path = directory / ("sets-" + std::to_string(++number) + ".mp4");
+    WriteFile(path, test::MakeSyntheticMp4(shape));
+    return path;
+  };
+  const auto depth = [&](const test::SyntheticSps& set) { return IndexOf(read({set})).reorder_depth; };
+  test::SyntheticSps set;
+  Check(depth(set) == 0, "A set that lets no picture be held back");
+  for (const uint32_t held : {1u, 2u, 5u, 15u}) {
+    set.reorder = {held};
+    Check(depth(set) == held, "A set whose reorder depth is " + std::to_string(held));
+  }
+  // With sub-layers, the most any of them states; where the set states the highest alone, that one's.
+  set.reorder = {0, 5};
+  Check(depth(set) == 5, "The second of two sub-layers");
+  set.reorder = {0, 2, 1};
+  Check(depth(set) == 2, "The most of three sub-layers");
+  set.reorder = {3, 0, 0};
+  Check(depth(set) == 3, "The first of three sub-layers");
+  set.each_sub_layer = false;
+  set.reorder = {7, 7, 1};
+  Check(depth(set) == 1, "The highest sub-layer alone");
+  set.each_sub_layer = true;
+  // Sub-layers that state a profile or a level of their own: what follows them is still found.
+  for (const uint32_t profiles : {0u, 1u, 2u, 3u})
+    for (const uint32_t levels : {0u, 1u, 2u, 3u}) {
+      set.reorder = {0, 0, 4};
+      set.sub_layer_profiles = profiles;
+      set.sub_layer_levels = levels;
+      Check(depth(set) == 4, "Sub-layers with profiles and levels of their own");
+    }
+  // A cropping window, and each chroma format: the format with planes of their own has a flag more.
+  set = {};
+  set.reorder = {1};
+  set.conformance_window = true;
+  Check(depth(set) == 1, "A set with a cropping window");
+  for (const uint32_t chroma : {0u, 1u, 2u, 3u}) {
+    set = {};
+    set.reorder = {2};
+    set.chroma_format = chroma;
+    Check(depth(set) == 2, "A set of chroma format " + std::to_string(chroma));
+  }
+  // Between the sub-layers' flags and their profiles stand as many bits as fill the flags up to eight
+  // pairs. The numbers after them are in a code that falls back into step, so most sets read the same
+  // with a few bits more or fewer passed over; with the chroma format that has a flag of its own
+  // these do not.
+  for (const std::vector<uint32_t>& sub_layers : {std::vector<uint32_t>{0, 5}, std::vector<uint32_t>{0, 0, 4}}) {
+    set = {};
+    set.reorder = sub_layers;
+    set.chroma_format = 3;
+    Check(depth(set) == sub_layers.back(), "Sub-layers and planes of their own");
+  }
+  // A unit holds a 3 after two zero bytes that is no payload. A 3 elsewhere is payload: one that the
+  // payload has after two zero bytes, behind the 3 that guards them; after three zero bytes, of which
+  // the second is guarded; after one zero byte, at the set's start and later; and after none.
+  const auto with_bytes = [&](uint32_t held, const std::string& bytes, const std::string& what) {
+    set.reorder = {held};
+    Check(test::MakeSyntheticSps(set).find(bytes) != std::string::npos, "The fixture of " + what);
+    Check(depth(set) == held, what);
+  };
+  set = {};
+  set.compatibility = 0x60000003;
+  with_bytes(6, "\x60\0\0\x03\x03\x90"s, "A set whose payload holds two zero bytes and a 3");
+  set.compatibility = 0x00000003;
+  with_bytes(5, "\x01\0\0\x03\0\x03\x90"s, "A set whose payload holds three zero bytes and a 3");
+  set.compatibility = 0x60ff0003;
+  with_bytes(4, "\x60\xff\0\x03\x90"s, "A set whose payload holds one zero byte and a 3");
+  set.compatibility = 0x60ff0300;
+  with_bytes(3, "\x60\xff\x03\0\x90"s, "A set whose payload holds a 3 after no zero byte");
+  set = {};
+  set.nesting = false;
+  set.profile = 3;
+  with_bytes(2, "\x42\x01\0\x03\x60"s, "A set that begins with a zero byte and a 3");
+
+  // A set of another layer is not the stream a player decodes. Of several sets, the most counts.
+  test::SyntheticSps one, three, other;
+  one.reorder = {1};
+  three.reorder = {3};
+  for (const uint32_t layer : {1u, 32u, 63u}) {
+    other.reorder = {4};
+    other.layer = layer;
+    Check(depth(other) == 0, "A set of layer " + std::to_string(layer));
+    Check(IndexOf(read({one, other})).reorder_depth == 1, "A set of another layer beside the stream's own");
+  }
+  Check(IndexOf(read({one, three})).reorder_depth == 3, "Two sets, the second the larger");
+  Check(IndexOf(read({three, one})).reorder_depth == 3, "Two sets, the first the larger");
+
+  // A set that ends before what is read of it is a damaged file. What is read ends in the set's last
+  // byte but one: every shorter set is refused, and the set without its last byte is read.
+  const auto damaged = absl::StatusCode::kDataLoss;
+  const std::string whole = test::MakeSyntheticSps(one);
+  test::SyntheticSps cut_short;
+  for (size_t length = 2; length + 1 < whole.size(); ++length) {
+    cut_short.raw = whole.substr(0, length);
+    RefusedRead(
+        read({cut_short}),
+        damaged,
+        "has an index that holds a sequence parameter set that ends early",
+        "A set of " + std::to_string(length) + " bytes");
+  }
+  cut_short.raw = whole.substr(0, whole.size() - 1);
+  Check(depth(cut_short) == 1, "A set without its last byte");
+  cut_short.raw = whole.substr(0, 1);
+  RefusedRead(read({cut_short}), damaged, "has an index that ends inside one of its boxes", "A set of one byte");
+  // A number may have 31 zero bits before its one. The set's first numbers follow its profile and
+  // level, which end with the eighteenth byte of this one: 31 zero bits, a one and 31 bits are a
+  // number, after which the set ends early; 32 zero bits are none.
+  Check(whole.size() > 18 && whole[17] == 93, "The set's level is not where the test expects it");
+  cut_short.raw = whole.substr(0, 18) + "\0\0\0\x01\xff\xff\xff\xfe"s;
+  RefusedRead(
+      read({cut_short}),
+      damaged,
+      "has an index that holds a sequence parameter set that ends early",
+      "A set with a number of 32 bits");
+  cut_short.raw = whole.substr(0, 18) + "\0\0\0\0\x80\xff\xff\xff\xff"s;
+  RefusedRead(
+      read({cut_short}),
+      damaged,
+      "has an index that holds a sequence parameter set with a number the splice does not read",
+      "A set with a number of more than 32 bits");
+}
+
+// A stream whose parameter set lets a decoder hold a picture back, as the masters of an older pipeline
+// are: the track's times are in the samples' order, with no offsets at all, and only the parameter set
+// says that a decoder shows the pictures in another order. Such a stream is cut in whole groups of
+// pictures, from an IDR picture to the picture before a key picture: after any other picture, the one
+// that is decoded after it and shown before it would be missing.
+void WholeGroups(const fs::path& directory) {
+  const auto made = [&](const std::string& name, const test::SyntheticMp4& shape) {
+    const fs::path path = directory / (name + ".mp4");
+    WriteFile(path, test::MakeSyntheticMp4(shape));
+    return path;
+  };
+  using Pieces = std::vector<std::pair<int64_t, int64_t>>;
+  const auto pieces_of = [](const SplicePlan& plan) {
+    Pieces pieces;
+    for (const auto& piece : plan.pieces)
+      pieces.emplace_back(piece.video_first, piece.video_count);
+    return pieces;
+  };
+  SpliceOptions any;
+  any.idr_only = false;
+
+  // An IDR picture every 15 pictures, 90 in all, with sound.
+  test::SyntheticMp4 master;
+  master.hevc = true;
+  master.pictures = 90;
+  master.slice = [](uint32_t picture) { return picture % 15 == 0 ? 19 : 1; };
+  master.sequence_sets[0].reorder = {1};
+  const fs::path source = made("groups", master);
+  const Mp4Index index = IndexOf(source);
+  Check(index.reorder_depth == 1 && index.video.composition_offset.empty(), "The index of a stream that reorders");
+  const auto at = [&](size_t picture) { return index.video.presentation_ns(picture); };
+  const std::vector<SpliceRange> ranges = {
+      {at(20) + kMillisecond, at(22)}, // inside the second group: all of it
+      {at(30), at(45)}, // the third group to its end: nothing more
+      {at(50), at(61)}, // from the fourth group into the fifth: both
+      {at(44), at(46)}, // the last picture of a group and the first of the next: both groups
+      {at(80), at(85)}}; // in the last group: to the stream's end
+  const Pieces whole = {{15, 15}, {30, 15}, {45, 30}, {30, 30}, {75, 15}};
+  const Cut cut = CutTo(source, index, ranges, {}, directory / "groups-cut.mp4");
+  Check(cut.plan.whole_groups, "The plan of a stream that reorders says how it is cut");
+  Check(pieces_of(cut.plan) == whole, "Ranges of a stream that reorders are whole groups of pictures");
+  // Each planned range runs from its first picture to the end of its last group: to where the next
+  // group begins, and for the last range to the stream's end, three seconds in.
+  const std::vector<int64_t> ends = {at(30), at(45), at(75), at(60), 3 * kSecond};
+  for (size_t i = 0; i < whole.size(); ++i) {
+    Check(
+        cut.plan.ranges[i].start_ns == at(static_cast<size_t>(whole[i].first)) && cut.plan.ranges[i].end_ns == ends[i],
+        "A planned range runs to the end of its last group");
+    Check(cut.plan.pieces[i].end_of_sequence, "A range of whole groups is closed");
+  }
+  Same(cut, source, index, "Whole groups");
+  // The sound follows the longer ranges: after the last one it is within half a frame of the video.
+  Check(
+      std::llabs(cut.plan.audio_duration_ns - cut.plan.duration_ns) <= kSecond * 512 / 48000,
+      "The sound of a cut in whole groups");
+  // A chapter in the part a range gained lies in that range.
+  SpliceOptions titled;
+  titled.chapters = {{at(28), "in the group's rest"}};
+  const auto with_chapter = PlanMp4Splice(source, index, {ranges[0]}, titled);
+  Check(
+      with_chapter.ok() && with_chapter->chapters.size() == 1 && with_chapter->chapters[0].at_ns == at(28) - at(15),
+      "A chapter after a range's wanted end, in its group");
+  // Whatever is asked about key pictures: it is the stream that decides.
+  const auto asked = PlanMp4Splice(source, index, ranges, any);
+  Check(asked.ok() && asked->whole_groups && pieces_of(*asked) == whole, "Whole groups, from any key picture");
+
+  // The same stream with a parameter set that holds no picture back is cut after any picture.
+  test::SyntheticMp4 plain = master;
+  plain.sequence_sets[0].reorder = {0};
+  const fs::path in_order = made("groups-in-order", plain);
+  const auto after_any = PlanMp4Splice(in_order, IndexOf(in_order), ranges, {});
+  Check(
+      after_any.ok() && !after_any->whole_groups &&
+          pieces_of(*after_any) == Pieces({{15, 7}, {30, 15}, {45, 16}, {30, 16}, {75, 10}}),
+      "A stream that holds no picture back is not cut in groups");
+
+  // Key pictures of two kinds: an IDR picture every 45 pictures and a CRA picture at the other
+  // fifteens. A stream that reorders begins on an IDR picture even where any key picture is asked for:
+  // pictures decoded after another kind may be shown before it. It ends before a key picture of
+  // either kind.
+  test::SyntheticMp4 mixed = master;
+  mixed.slice = [](uint32_t picture) { return picture % 45 == 0 ? 19 : picture % 15 == 0 ? 21 : 1; };
+  const fs::path two_kinds = made("groups-two-kinds", mixed);
+  const Mp4Index two_kinds_index = IndexOf(two_kinds);
+  for (const SpliceOptions& options : {SpliceOptions{}, any}) {
+    const auto plan =
+        PlanMp4Splice(two_kinds, two_kinds_index, {{at(20) + kMillisecond, at(22)}, {at(50), at(61)}}, options);
+    Check(
+        plan.ok() && plan->whole_groups && pieces_of(*plan) == Pieces({{0, 30}, {45, 30}}),
+        "A stream that reorders begins on IDR pictures alone");
+  }
+  // Without the reordering, that stream begins where it is asked to.
+  mixed.sequence_sets[0].reorder = {0};
+  const fs::path two_kinds_in_order = made("groups-two-kinds-in-order", mixed);
+  const auto nearer =
+      PlanMp4Splice(two_kinds_in_order, IndexOf(two_kinds_in_order), {{at(20) + kMillisecond, at(22)}}, any);
+  Check(nearer.ok() && pieces_of(*nearer) == Pieces({{15, 7}}), "The same stream in order, from any key picture");
+
+  // A track without a list of its key pictures says that every picture is one: there a range ends
+  // where it is asked to, and begins on the IDR picture before it, which the samples are read for.
+  const fs::path unlisted = Variant(directory, source, "groups-unlisted", [](Fixture& fixture) {
+    Table(TrackOf(fixture.movie, "vide"), "stss").type = "free";
+  });
+  const Mp4Index unlisted_index = IndexOf(unlisted);
+  Check(unlisted_index.video.every_sample_syncs && unlisted_index.reorder_depth == 1, "The unlisted fixture");
+  const auto every = PlanMp4Splice(unlisted, unlisted_index, {{at(20) + kMillisecond, at(22)}}, {});
+  Check(every.ok() && every->whole_groups && pieces_of(*every) == Pieces({{15, 7}}), "Groups of one picture each");
 }
 
 // Lengths of one and two bytes before the NAL units, which no encoder here writes: what a range starts
 // on is still read, and the unit that closes an HEVC range is as much shorter.
 void ShortLengths(const fs::path& directory) {
   const std::vector<SpliceRange> ranges = {{1500 * kMillisecond, 2 * kSecond}, {kSecond / 2, kSecond}};
-  SpliceOptions open;
-  open.end_of_sequence = false;
+  // The HEVC stream's one IDR picture is its first: from any key picture, two ranges begin on two.
+  SpliceOptions any;
+  any.idr_only = false;
   for (const int size : {1, 2}) {
     for (const bool hevc : {false, true}) {
       test::SyntheticMp4 shape;
@@ -2813,18 +3262,30 @@ void ShortLengths(const fs::path& directory) {
       WriteFile(source, test::MakeSyntheticMp4(shape));
       const Mp4Index index = IndexOf(source);
       Check(index.nal_length_size == size && index.video.sync.size() == 36, "the index of a stream with short lengths");
-      const Cut cut = CutTo(source, index, ranges, {}, directory / (name + "-cut.mp4"));
+      const Cut cut = CutTo(source, index, ranges, any, directory / (name + "-cut.mp4"));
       Check(cut.plan.pieces[0].video_first == (hevc ? 40 : 30), "where a range starts with short lengths");
       Check(cut.plan.pieces[1].video_first == (hevc ? 10 : 0), "where another starts with short lengths");
       Check(cut.plan.pieces[0].end_of_sequence == hevc, "which range is closed with short lengths");
       Same(cut, source, index, "Short lengths");
-      const auto unclosed = PlanMp4Splice(source, index, ranges, open);
+      // The unit that closes an HEVC range is its length and two bytes: the cut's pictures are that
+      // much larger than the pictures it copied, a range.
+      const Mp4Index cut_index = IndexOf(cut.path);
+      uint64_t copied = 0, held = 0;
+      for (const size_t sample : Copied(cut.plan))
+        copied += index.video.size[sample];
+      for (const uint32_t bytes : cut_index.video.size)
+        held += bytes;
       Check(
-          unclosed.ok() && cut.plan.bytes == unclosed->bytes + (hevc ? 2 * (static_cast<uint64_t>(size) + 2) : 0),
+          held == copied + (hevc ? 2 * (static_cast<uint64_t>(size) + 2) : 0),
           "what closing a range adds with short lengths");
       if (hevc) {
+        // An IDR picture is told from another key picture with short lengths too.
+        const auto on_idr = PlanMp4Splice(source, index, ranges, {});
+        Check(
+            on_idr.ok() && on_idr->pieces[0].video_first == 0 && on_idr->pieces[1].video_first == 0,
+            "where a range starts on an IDR picture with short lengths");
         // The cut's ranges are closed; cut again, the first is found closed.
-        const auto twice = PlanMp4Splice(cut.path, IndexOf(cut.path), {{0, cut.plan.range_at_ns[1]}}, {});
+        const auto twice = PlanMp4Splice(cut.path, cut_index, {{0, cut.plan.range_at_ns[1]}}, any);
         Check(twice.ok() && !twice->pieces[0].end_of_sequence, "a closed range is found closed with short lengths");
       }
     }
@@ -2875,6 +3336,8 @@ int main() {
     }
     ShortLengths(root.path);
     Units(root.path);
+    ParameterSets(root.path);
+    WholeGroups(root.path);
     // Streams an encoder made, where this host's ffmpeg has one: these a decoder takes.
     encoded = true;
     if (CanEncode("libx264")) {
@@ -2912,6 +3375,7 @@ int main() {
            published.string()});
       Check(SeenOf(published).pictures.size() == 360, "The HEVC fixture is not 360 pictures");
       Hevc(directory, working, published);
+      HiddenOrder(directory);
     } else {
       std::cout << "SKIPPED: this host's ffmpeg cannot encode HEVC (libx265); the HEVC cases that decode a cut did "
                    "not run\n";

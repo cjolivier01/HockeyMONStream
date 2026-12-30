@@ -61,6 +61,12 @@ struct Mp4Index {
   std::string codec_configuration;
   // The bytes of the length that stands before each NAL unit of a video sample.
   int nal_length_size = 4;
+  // How many pictures an HEVC stream may hold back and show after pictures it decodes later: the most
+  // its sequence parameter sets state (sps_max_num_reorder_pics). Where it is not 0 a decoder may show
+  // the pictures in another order than the samples have, whatever the track's times say, and a cut is
+  // made of whole groups of pictures. 0 for H.264, whose parameter sets are not read: there the
+  // track's times are all the splice has.
+  uint32_t reorder_depth = 0;
   Mp4SampleTable video;
   std::optional<Mp4SampleTable> audio;
   // Tracks that are neither the video nor the sound. A cut file does not hold them.
@@ -74,7 +80,14 @@ struct Mp4Index {
 // file with no video track or with two, video that is neither HEVC nor H.264, a second sound track,
 // sound that is not AAC, pictures presented in another order than they are decoded, a track with
 // more than one sample description or more than one edit, and a video description without its
-// parameter sets. A file that is not there is NotFound; one that is not what its boxes say is DataLoss.
+// parameter sets. A file that is not there is NotFound; one that is not what its boxes say is DataLoss,
+// and so is one that is no MP4 at all, which is said without repeating bytes of it as a box's name.
+//
+// The order of the pictures is taken from two places. The track's times: a file whose times present
+// its pictures in another order than its samples is refused. And, for HEVC, the stream: an index can
+// keep its times in the samples' order while the stream reorders (masters of an older pipeline do,
+// with composition offsets that hide it or with none at all), so the sequence parameter set is read
+// for `reorder_depth`. For H.264 no parameter set is read, and such a file would go unnoticed.
 absl::StatusOr<Mp4Index> ReadMp4Index(const std::filesystem::path& source);
 
 // A position as the splice's refusals print it, cut off after its milliseconds: HH:MM:SS.mmm, with as
@@ -91,20 +104,28 @@ inline constexpr size_t kMaximumSpliceChapters = 255, kMaximumSpliceChapterTitle
 struct SpliceChapter {
   int64_t source_ns = 0;
   std::string title;
+  // The range the chapter stands in, counted from 0 in the order the ranges are asked for. A time of
+  // the source can land in a cut more than once: ranges may overlap or repeat, and a range's lead-in
+  // reaches back over what stands before its wanted start. Without a range the chapter stands in the
+  // first range that holds its time.
+  std::optional<size_t> range;
 };
 struct SpliceOptions {
-  // Close each HEVC range with an end-of-sequence NAL unit, which is what the codec asks for before
-  // a picture that follows a cut. H.264 ranges take none.
-  bool end_of_sequence = true;
-  // Start HEVC ranges on IDR pictures alone. H.264 ranges always start on one.
-  bool idr_only = false;
+  // Start HEVC ranges on IDR pictures alone: an IDR picture is the one start every decoder tried
+  // took after a join. False starts them on any sync sample, which lies nearer the wanted start
+  // where IDR pictures are far apart, and which FFmpeg 8 does not decode at every join: its decoder
+  // drops a first picture whose picture order count is that of a picture it still holds from the
+  // range before, end of sequence or not, and the pictures up to the next sync sample come out wrong.
+  // H.264 ranges start on an IDR picture whatever this says, and so do the ranges of a stream that
+  // may reorder its pictures.
+  bool idr_only = true;
   std::vector<SpliceChapter> chapters;
 };
 // What a splice will write. It exists before a byte is written.
 struct SplicePlan {
   // What is copied of the source for each wanted range, in the order asked: from the picture a decoder
   // can start on, at or before the wanted start, to the end of the last picture that begins before
-  // the wanted end.
+  // the wanted end, and with `whole_groups` on to the end of that picture's group.
   std::vector<SpliceRange> ranges;
   // Where each range begins in the cut file.
   std::vector<int64_t> range_at_ns;
@@ -112,13 +133,20 @@ struct SplicePlan {
   uint64_t bytes = 0;
   // Its length: the sum of its pictures' durations. And its sound's, 0 without sound.
   int64_t duration_ns = 0, audio_duration_ns = 0;
+  // The source may reorder its pictures (`Mp4Index::reorder_depth`), so a range is not cut after any
+  // picture: one shown before it and decoded after it would be left out. Each range ends with the
+  // picture before a sync sample, or with the source's last, and begins on an IDR picture: whole
+  // groups of pictures, which a decoder shows in the order the source shows them.
+  bool whole_groups = false;
   // The samples of each range. The sound's are whole frames chosen so that the sound's running length
   // stays within half a frame of the video's after every range, where the source has sound for it: a
   // cut's sound has no gap, so sound the source lacks under a range is made up from what follows.
   struct Piece {
     int64_t video_first = 0, video_count = 0;
     int64_t audio_first = 0, audio_count = 0;
-    // An end-of-sequence NAL unit follows the range's last picture.
+    // An end-of-sequence NAL unit follows the range's last picture: every HEVC range gets one, but a
+    // range that ends with one already. FFmpeg 6.1 needs it before a range that begins on a sync
+    // sample that is no IDR picture, and no decoder tried is troubled by it. H.264 ranges take none.
     bool end_of_sequence = false;
   };
   std::vector<Piece> pieces;
@@ -130,13 +158,14 @@ struct SplicePlan {
   std::vector<Chapter> chapters;
 };
 
-// Plans a splice. It reads the first bytes of the samples a range could start on, where the codec
-// makes that a question (H.264, and HEVC with `idr_only`), and the last bytes of each HEVC range, so
-// it takes the source beside its index. InvalidArgument names a range that holds no picture, is
-// empty or reversed or begins before zero, a chapter that lies in no range, and a cut of more samples
-// than a file may hold; FailedPrecondition a range with no picture to start on, a cut that would
-// begin on a picture with a negative composition offset, and a join that would present a picture
-// before the one before it. A source that changed since its index was read is Aborted.
+// Plans a splice. It reads the first bytes of the samples a range could start on, where a range has
+// to start on an IDR picture (H.264, HEVC with `idr_only`, a stream that may reorder its pictures),
+// and the last bytes of each HEVC range, so it takes the source beside its index. InvalidArgument
+// names a range that holds no picture, is empty or reversed or begins before zero, a chapter that
+// lies in no range or outside the range it names, and a cut of more samples than a file may hold;
+// FailedPrecondition a range with no picture to start on, a cut that would begin on a picture with a
+// negative composition offset, and a join that would present a picture before the one before it. A
+// source that changed since its index was read is Aborted.
 absl::StatusOr<SplicePlan> PlanMp4Splice(
     const std::filesystem::path& source,
     const Mp4Index& index,
