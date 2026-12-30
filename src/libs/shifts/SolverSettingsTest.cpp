@@ -632,7 +632,7 @@ void ThePresenceBlock(const YAML::Node& baseline) {
   }
 }
 
-// ---- Decoder L's block: its plain numbers as the blocks above, and what only it has: a number with a
+// ---- Decoder L's block: its plain numbers as the blocks above, and what is read apart: a number with a
 // sign and two lists of two numbers.
 
 struct LineupKey {

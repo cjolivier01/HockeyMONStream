@@ -327,7 +327,7 @@ absl::StatusOr<SolverPresenceSettings> ResolveSolverPresenceSettings(const YAML:
 
 namespace {
 
-// Decoder L's block holds two things the blocks above have no like of: a number that lies below 0, and
+// Decoder L's block holds two things `Block` does not read: a number that lies below 0, and
 // lists of two numbers. They are read here, beside the block's reader. A fault found here is kept only
 // where `fault` holds none yet.
 void LineupFault(const char* key, const std::string& what, absl::Status* fault) {

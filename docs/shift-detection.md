@@ -779,7 +779,7 @@ skater and second, its answer among them: about 6 MB for thirty skaters and an h
 
 **Its settings** are `shifts.solver.presence` of the baseline, named as the measured program named them,
 read by `ResolveSolverPresenceSettings` with the rules of the other blocks. Two keys hold a pair of bounds,
-written as a list of two numbers, the lower first; `price_bounds` is the one key of `shifts.solver` whose
+written as a list of two numbers, the lower first; `price_bounds` is the one key of the block whose
 numbers may carry a minus sign. One parameter of the measured program is no key: its `support_min_lr` fed a
 list that nothing read. **Its fitted numbers** are the model's `presence.rate_init`: the table of sighting
 rates, 48 numbers.
