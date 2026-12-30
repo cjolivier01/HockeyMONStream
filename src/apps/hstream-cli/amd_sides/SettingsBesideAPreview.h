@@ -15,7 +15,8 @@
 // bitrate the AMD launcher's own key decides (ArchiveBitrate.h). A preview that stands alone or beside
 // archives plays each as a line without it does: launches of the one application have played them there
 // (unit 31e), and nothing is refused of such a line here. What the launcher's resolvers refuse of the four is
-// said before this is asked, for every line (ProgramLaunchNotPlayed, ProgramArchivesNotWritten).
+// said before this is asked: of a framed camera, of an interval and of the rink map's settings for every line
+// (ProgramLaunchNotPlayed), and of the key for a line with archives (ProgramArchivesNotWritten).
 //
 // By the start-up's rule a line is opened only for what a launch for real has shown, and no launch of the
 // one application has played a framed camera or a detector's interval beside a preview and the sink that

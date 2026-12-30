@@ -1,9 +1,10 @@
 // What a line with the render sink and the sink that discards is refused of unit 31b's settings
 // (SettingsBesideAPreview.h): a framed camera and a detector's interval, each by its own words; that a preview
-// alone or beside archives is refused none of the four; what is passed over beside the sink that discards
-// (a setting that is off, the rink map and the launcher's bitrate key, which need an archive); which of two
-// is said; what the launcher's resolver refuses in its words; a setting that does not convert; and that the
-// reading makes nothing.
+// alone or beside archives is refused none of the four; that the sink that discards alone, and a line with a
+// third sink, are no line of this reading; what is passed over beside the sink that discards (a setting that
+// is off, the rink map and the launcher's bitrate key, which need an archive); which of two is said; what the
+// launcher's resolver refuses in its words; a setting that does not convert; an interval and a framed camera
+// that the game's own settings or the account's name; and that the reading makes nothing.
 //
 // The game is this test's own, of files that hold nothing: no media is read and no GPU is asked.
 //
@@ -11,6 +12,7 @@
 // docs/gpu-backend-one-application-plan.md, units 31b and 31e.
 #include <set>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include "src/apps/hstream-cli/amd_sides/LaunchTestGame.h"
@@ -114,6 +116,18 @@ void TestTheInterval() {
   Played({"pipeline.primary-gie.interval=often"}, kAlone, "which a preview alone is not asked here");
 }
 
+void TestTheLine() {
+  // The reading is of one line, the render sink and the sink that discards and no third. The sink that
+  // discards alone has no preview, and a line with a third sink is none the start-up opens: of either the
+  // reading says nothing.
+  const Sinks discards_alone{"FAKE"}, with_an_archive{"FAKE", "RENDER", "ENCODE_FILE"};
+  for (const Sinks* sinks : {&discards_alone, &with_an_archive}) {
+    Played({kFramed}, *sinks, "a framed camera on a line that is not a preview and the sink that discards alone");
+    Played({kInterval}, *sinks, "an interval on such a line");
+    Played({kFramed, kInterval, kMap, kKey}, *sinks, "the four together on such a line");
+  }
+}
+
 void TestTheMapAndTheKey() {
   // The rink map on an archive and the launcher's bitrate key are played beside a preview and archives, and
   // beside a preview alone and beside the sink that discards they have no archive: nothing is refused of
@@ -142,6 +156,32 @@ void TestWhichIsSaid() {
         "the words begin and end as the refusals beside the sink that discards do: " + *words);
   }
 }
+
+void TestALowerLayer(const Tree& tree) {
+  // An interval, and a framed camera, that a layer below the launch's own names: the game's own settings, and
+  // the account's. The launch's line names neither and the launch has it all the same: refused beside the sink
+  // that discards, played beside a preview alone and beside an archive, and nothing written by the readings.
+  const fs::path account = tree.home / ".hstream" / "hstream.yaml";
+  for (const fs::path& layer : {tree.settings, account}) {
+    const std::string of = layer == tree.settings ? "the game's own settings name" : "the account's settings name";
+    const YAML::Node kept = YAML::LoadFile(layer.string());
+    YAML::Node passes = YAML::Clone(kept);
+    passes["pipeline"]["primary-gie"]["interval"] = 1;
+    YAML::Node frames = YAML::Clone(kept);
+    frames["pipeline"]["ds-playtracker"]["private-properties"]["rink-camera-enable"] = 1;
+    for (const auto& [holds, words, what] :
+         {std::tuple<YAML::Node, std::string, std::string>{passes, kBesideAnInterval, "an interval "},
+          std::tuple<YAML::Node, std::string, std::string>{frames, kBesideFraming, "a framed camera "}}) {
+      Write(layer, holds);
+      const std::string written = Listing(tree.root);
+      Refused({}, kDiscards, words, (what + of + ", beside a preview and the sink that discards").c_str());
+      Played({}, kAlone, (what + of + ", beside a preview alone").c_str());
+      Played({}, kProgram, (what + of + ", beside a preview and the Program archive").c_str());
+      Expect(Listing(tree.root) == written, "the readings wrote nothing, with " + what + of);
+    }
+    Write(layer, kept);
+  }
+}
 } // namespace
 
 int main(int argc, char** argv) {
@@ -158,9 +198,11 @@ int main(int argc, char** argv) {
 
   TestFraming();
   TestTheInterval();
+  TestTheLine();
   TestTheMapAndTheKey();
   TestWhichIsSaid();
   Expect(Listing(tree.root) == before, "the readings left the test's tree as it was");
+  TestALowerLayer(tree);
   std::error_code ignored;
   fs::remove_all(tree.root, ignored);
   std::cout << checked << " checks, " << failures << " failed" << std::endl;

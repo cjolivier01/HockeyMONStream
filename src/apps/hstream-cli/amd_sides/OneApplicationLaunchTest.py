@@ -1073,6 +1073,19 @@ def main():
                     "(pipeline.primary-gie.interval with RENDER and FAKE)",
                     "a preview and the sink that discards beside a detector that passes frames by", mapped,
                     line=discarded)
+    # What the launcher's resolver refuses of the rink map's settings is refused of every Program line, in the
+    # launcher's words and before the game is claimed (ProgramLaunchNotPlayed): the launcher ends such a launch
+    # whatever its sinks, with the map on and with it off. Into the sink that discards, and under a preview
+    # alone and beside that sink; a line into archives is among the archives' rows.
+    unmapped = ("a Program launch the AMD launcher refuses: "
+                "Invalid output.rink-map size, position or pool-frames (2..32)")
+    for line, where in ((PROGRAM, "Program into the sink that discards"), (preview, "a preview alone"),
+                        (discarded, "a preview and the sink that discards")):
+        program_refused(["--options=output.rink-map.enable=true", "--options=output.rink-map.size=huge"], unmapped,
+                        f"{where} with a rink map's size that its resolver does not take", mapped, line=line)
+        program_refused(["--options=output.rink-map.pool-frames=1"], unmapped,
+                        f"{where} with a count of the map's pool frames that its resolver does not take, the map "
+                        "off", mapped, line=line)
     refused_at_the_start(PROGRAM, game=switched_off, HSTREAM_CALIBRATION_PENDING="1")
 
     # A rotation of the stitched output that is not the one the game's saved output is of, for both lines.

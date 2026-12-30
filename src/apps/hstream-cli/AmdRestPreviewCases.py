@@ -300,6 +300,8 @@ def stop_held(case, run, recordings, what, source=None, source_run=None, mode=No
         if mode:
             assert len(replayed) == 1 and replayed[0] and replayed[0].groups() == (mode, source_run), (
                 name, "the replay's record", replayed)
+            # A replay runs no detector: it asks the model cache for nothing.
+            assert "MIGraphX cache" not in text_of(run), (name, "a replay asked the model cache")
         else:
             assert not replayed, (name, "a run that replays nothing said a replay")
         database = case.announced(run, what)
@@ -307,6 +309,7 @@ def stop_held(case, run, recordings, what, source=None, source_run=None, mode=No
         held = recording(database)
         assert (held.completed, held.outcome) == (1, "end-of-stream"), (
             name, "the recording is not closed complete", held.told())
+        assert not mode or held.run != source_run, (name, "the replay's run is its recording's", held.told())
         # A sample for each pair the run reported: the stream's end came through behind the last of them.
         assert len(held.frames()) == len(times) >= STOPPED_AFTER, (
             name, "the samples are not the pairs reported", held.told(), len(times))
@@ -784,10 +787,11 @@ def recording_off_preview_case(context, name):
 
     The desktop's Play with the recording's box unchecked sends its own choice
     (`hstream_ui.job.capture_telemetry=false`) with a line that still names a telemetry directory, or over a
-    game whose settings hold one. Played twice, once with the directory in a layer of settings the line
-    names and once with it on the line: the run plays its pairs and shows Program in the desktop's window,
-    says no recording, and makes neither a database nor the directory. The one application says in one line
-    that the launch records nothing, with the key and the directory; the launcher says nothing of it.
+    game whose settings hold one. Played twice, once with the directory in an overlay the line names and once
+    with it on the line (no launch here has it in the game's own settings: amd_recording_launch_test holds
+    that layer by a row): the run plays its pairs and shows Program in the desktop's window, says no
+    recording, and makes neither a database nor the directory. The one application says in one line that the
+    launch records nothing, with the key and the directory; the launcher says nothing of it.
     """
     case, role = Case(context, name), context.role
     private = "--options=pipeline.ds-playtracker.private-properties."
@@ -795,11 +799,11 @@ def recording_off_preview_case(context, name):
     # The desktop's kind of launch: its number is this process's, which is the launch's parent, and it sends
     # its selection of layers.
     env = beside_a_preview(case, {"HSTREAM_UI_PARENT_PID": str(os.getpid()), "HSTREAM_UI_PREVIEW_OVERLAYS": ""})
-    for kind in ("saved", "named"):
+    for kind in ("overlay", "line"):
         directory = context.directory / ("%s-%s-%s-recordings" % (name, role, kind))
         words = ["--options=hstream_ui.job.capture_telemetry=false", private + "telemetry-game-id=" + context.game]
-        if kind == "saved":
-            overlay = context.directory / ("%s-%s-saved.yaml" % (name, role))
+        if kind == "overlay":
+            overlay = context.directory / ("%s-%s-overlay.yaml" % (name, role))
             overlay.write_text(json.dumps({
                 "hstream_ui": {"job": {"capture_telemetry": True}},
                 "pipeline": {"ds-playtracker": {"private-properties": {"telemetry-db-dir": str(directory)}}}}) + "\n")
@@ -808,7 +812,7 @@ def recording_off_preview_case(context, name):
             words.append(private + "telemetry-db-dir=" + str(directory))
         run = case.launch(case.line(context.cli, "RENDER", "-t=%s" % REPLAYED, *PREVIEW, previews().SOUND, *words),
                           env=env)
-        what = " (a directory %s)" % kind
+        what = " (a directory %s)" % ("in an overlay the line names" if kind == "overlay" else "on the line")
         try:
             times, _ = case.held(run, REPLAYED, what)
             draws = shown(name + what, [line for _, line in run.log], role)
@@ -843,6 +847,13 @@ def telemetry_only_preview_managed_case(context, name):
     try:
         configuration = stored_configuration(case, artifacts["telemetry"])
         assert configuration["resolved"]["hstream_ui"]["job"]["capture_telemetry"] is True, name
+        # What the stored configuration says of the launch, by the program that wrote it. The times of a managed
+        # run's pairs are in its own log, which goes with its working directory: the launcher's first sample is
+        # held to the start alone here, as in the run without a preview.
+        requested = int(Fraction(context.start) * 10**9)
+        first = configuration["launch"].get("first-sample-time-ns", requested)
+        envelope_held(case, configuration, context.role, [first])
+        assert 0 <= first - requested < context.period, (name, "the first sample", first, requested)
         told = dict(case=name, role=context.role, exit=managed.run.code, number=number, frames=managed.frames,
                     published=sorted(artifacts), **managed_told(managed))
         artifacts["telemetry"].unlink()

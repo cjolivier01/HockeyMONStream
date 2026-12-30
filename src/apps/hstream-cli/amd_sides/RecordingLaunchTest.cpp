@@ -785,6 +785,39 @@ void TestBesideAPreview(const fs::path& root) {
   unsetenv("HSTREAM_JOB_MANIFEST");
   Expect(Listing(root) == with_manifest, "none of those readings wrote anything");
   fs::remove_all(manifest.parent_path());
+
+  // A directory that a layer below the launch's own holds: the game's own settings, and the account's. The
+  // launch's line and its overlay name none, and the launch names a telemetry directory all the same: refused
+  // beside the sink that discards, with the desktop's switch off too, and played beside a preview alone.
+  const fs::path settings = root / "games" / "game" / "_hockeymon" / "config.yaml";
+  const fs::path account = root / "home" / ".hstream" / "hstream.yaml";
+  for (const fs::path& layer : {settings, account}) {
+    const std::string of = layer == settings ? "the game's own settings hold" : "the account's settings hold";
+    const YAML::Node kept = YAML::LoadFile(layer.string());
+    YAML::Node holds = YAML::Clone(kept);
+    holds["pipeline"]["ds-playtracker"]["private-properties"]["telemetry-db-dir"] = directory;
+    Write(layer, holds);
+    const std::string written = Listing(root);
+    {
+      const auto launchers = amd::LaunchersRecording(Resolved(), "game");
+      Expect(
+          launchers.ok() && launchers->directory == directory,
+          "the launcher records into a directory " + of + ": " +
+              (launchers.ok() ? launchers->directory.string() : launchers.status().ToString()));
+    }
+    Expect(say({}, true) == recorded, "a directory " + of + ", beside the sink that discards: " + Text(say({}, true)));
+    Expect(!say({}, false), "a directory " + of + ", beside a preview alone: " + Text(say({}, false)));
+    setenv("HSTREAM_UI_PARENT_PID", "1", 1);
+    setenv("HSTREAM_UI_PREVIEW_OVERLAYS", "", 1);
+    Expect(
+        say({off}, true) == recorded,
+        "a directory " + of + ", in a desktop's launch that switches its recording off: " + Text(say({off}, true)));
+    Expect(!say({off}, false), "which a preview alone plays, with a directory " + of);
+    unsetenv("HSTREAM_UI_PARENT_PID");
+    unsetenv("HSTREAM_UI_PREVIEW_OVERLAYS");
+    Expect(Listing(root) == written, "the readings wrote nothing, with a directory " + of);
+    Write(layer, kept);
+  }
 }
 
 void TestTheStep() {

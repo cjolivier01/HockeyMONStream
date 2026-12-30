@@ -67,7 +67,9 @@ absl::StatusOr<ProgramLaunch> ResolveProgramLaunch(const hm::program::AmdPipelin
 // layout's file, and hm::program::ResolveProgramScoreboardConfig; four corners at nought with no layout
 // are no scoreboard); and "sizing Program as the AMD launcher does: ..." where the launcher's size of
 // Program, by its own resolver and the launch's layers, is not the one the application's step gives from
-// the resolved document (ProgramSize.h).
+// the resolved document (ProgramSize.h). Last, what the launcher's resolver refuses of the rink map's settings
+// (`output.rink-map`), in the launcher's words: the launcher resolves them for every launch, whatever its
+// sinks and with the map off too, so every line is asked here, and no reading behind this one asks again.
 //
 // `into_archives` says that the line writes archives (unit 26). Two forms of a scoreboard in use are played
 // there, each and both: a reading layout in use, and saved corners at which the board is drawn. A run that
@@ -233,7 +235,8 @@ bool PlaybackMayName(const std::string& path);
 // of a refusal; nothing where it writes them (unit 26). `sinks` are the line's, by the names its option takes.
 //
 // The rink map on an archive is drawn (unit 31b, ArchiveRinkMap.h): each archive's output is given the map,
-// as the launcher's is. Settings of it that do not resolve are refused in the resolver's words.
+// as the launcher's is. Settings of it that the launcher's resolver refuses are refused before this is asked,
+// for every line (ProgramLaunchNotPlayed).
 //
 // A container or a profile that a layer above the baseline names for the sink of one of the line's
 // archives and that the AMD outputs do not write: a container other than MP4, and a profile other than

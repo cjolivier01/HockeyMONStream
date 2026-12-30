@@ -2049,9 +2049,11 @@ void ThePreviewsChannelsAcrossASeek(const fs::path& games, const Chapters& chapt
 }
 
 // The desktop's preview map in a launch whose instance keeps the game's map for its archives (Preview.cpp,
-// unit 31e): the builder takes the map the sinks' element keeps and loads none of its own, as the AMD
-// launcher hands its archives' map to its preview. Where the element keeps none the builder loads its own:
-// of this test's game, which has no map, it says that there is none.
+// unit 31e): the builder takes the map the sinks' element keeps, as the AMD launcher hands its archives' map
+// to its preview, and the preview's map is ready though this test's game has none to load. Where the element
+// keeps none the builder loads its own: of this game it says that there is none. That a launch with both
+// maps loads the game's map once is not held here, where a second load would say nothing: the count of the
+// tool's runs holds it on a Radeon (`rink_maps_preview` of AmdRestPreviewCases.py).
 void ThePreviewTakesTheArchivesMap(const fs::path& games, const Chapters& chapters) {
   using namespace hm::application::amd;
   setenv("HSTREAM_UI_PREVIEW_RINK_MAP", "1", 1);
@@ -2100,7 +2102,8 @@ void ThePreviewTakesTheArchivesMap(const fs::path& games, const Chapters& chapte
     if (kept)
       Expect(
           ready && !unavailable && application.rink_active,
-          "the preview takes the map its instance's sinks keep and loads none: " + said + complained);
+          "the preview's map is the one its instance's sinks keep, of a game that has none to load: " + said +
+              complained);
     else
       Expect(
           !ready && unavailable && !application.rink_active,
@@ -3484,6 +3487,16 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
             discarded(
                 "a camera framed by the rink map", "pipeline.ds-playtracker.private-properties.rink-camera-enable"),
             "the four together beside a preview and the sink that discards: framing is said");
+        // A line that also names a recording is refused for the recording, which the start-up asks first.
+        refused_for(
+            preview(
+                "RENDER,FAKE",
+                {interval,
+                 "--options=pipeline.ds-playtracker.private-properties.telemetry-db-dir=" +
+                     (game / "preview-recordings").string()}),
+            "a preview and the sink that discards beside a recording the launch names (a telemetry directory with "
+            "RENDER and FAKE)",
+            "a recording and an interval beside a preview and the sink that discards: the recording is said");
         // What the launcher refuses of such a launch is said in its words, behind the preview as without one.
         for (const char* sinks : {"RENDER", "RENDER,FAKE", "RENDER,ENCODE_FILE"})
           refused_for(
@@ -3491,6 +3504,21 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
               "a Program launch the AMD launcher refuses: "
               "pipeline.ds-playtracker.private-properties.rink-camera-zoom is not a rink-framing setting",
               std::string("a name that is no rink-framing setting, on a preview's line: ") + sinks);
+        // What the launcher's resolver refuses of the rink map's settings is said in its words on a preview's
+        // line as on every other, with the map on and with it off.
+        for (const char* sinks : {"RENDER", "RENDER,FAKE", "FAKE,RENDER", "RENDER,ENCODE_FILE"}) {
+          const std::string refuses =
+              "a Program launch the AMD launcher refuses: "
+              "Invalid output.rink-map size, position or pool-frames (2..32)";
+          refused_for(
+              preview(sinks, {mapped, "--options=output.rink-map.size=huge"}),
+              refuses,
+              std::string("a rink map's size that its resolver does not take, on a preview's line: ") + sinks);
+          refused_for(
+              preview(sinks, {"--options=output.rink-map.pool-frames=1"}),
+              refuses,
+              std::string("a count of the map's pool frames that it does not take, with the map off: ") + sinks);
+        }
         Expect(
             !before.empty() && listing() == before,
             "the refusals beside a preview left the game as it was, by every file's size, time and bytes");
@@ -3763,6 +3791,20 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
     std::vector<std::string> mapped_archives = archived;
     mapped_archives.push_back("--options=output.rink-map.enable=true");
     opened(mapped_archives, "Program into two archives with the rink map on them");
+    // What the launcher's resolver refuses of the map's settings is refused of every Program line, in the
+    // launcher's words: the launcher ends such a launch whatever its sinks, with the map on and with it off.
+    const std::string unmapped =
+        "a Program launch the AMD launcher refuses: Invalid output.rink-map size, position or pool-frames (2..32)";
+    for (const std::vector<std::string>* line : {&program, &archived}) {
+      std::vector<std::string> huge = *line;
+      huge.push_back("--options=output.rink-map.enable=true");
+      huge.push_back("--options=output.rink-map.size=huge");
+      refused_for(huge, unmapped, "a rink map's size that its resolver does not take: " + line->at(4));
+      std::vector<std::string> pooled = *line;
+      pooled.push_back("--options=output.rink-map.pool-frames=1");
+      refused_for(
+          pooled, unmapped, "a count of the map's pool frames that it does not take, the map off: " + line->at(4));
+    }
     // The launcher's own bitrate named by the line (unit 31b): the launcher writes its Program archive and its
     // 4K copy at it, and so does the one application, by the number the launcher's own resolver gives; what
     // that resolver refuses of the line is refused in its words. The sink that discards has no bitrate, and

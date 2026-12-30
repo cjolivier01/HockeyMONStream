@@ -85,6 +85,8 @@ def rows(module, accepted, refused, expect):
             ("stop_loses_pairs", "replay_preview_stop", both, ("the samples are not the pairs reported",)),
             ("stop_open", "replay_preview_stop", both, ("the recording is not closed complete",)),
             ("replay_other_track", "replay_preview_stop", both, (replayed,)),
+            ("replay_asks_cache", "replay_preview_stop", both, ("a replay asked the model cache",)),
+            ("same_run", "replay_preview_stop", both, ("the replay's run is its recording's",)),
             ("no_complete", "replay_preview_stop", both, (last,)),
             ("claim_left", "replay_preview_stop", both, ("claimed",)),
             # A replay that is paused: the application's key, which the launcher refuses.
@@ -122,6 +124,8 @@ def rows(module, accepted, refused, expect):
                 "the published recording is not closed complete",)),
             ("claim_left", "telemetry_only_preview_managed", both, ("claimed",)),
             ("preview_never_ready", "telemetry_only_preview_managed", both, (ready,)),
+            ("envelope_of_the_other", "telemetry_only_preview_managed", (False,), ("the first sample",)),
+            ("envelope_of_the_other", "telemetry_only_preview_managed", (True,), ("a first sample's time",)),
             ("registers_no_archive", "archives_preview_managed", both, ("what was published",)),
             ("archive_short", "archives_preview_managed", both, ("the archive's pictures",)),
             ("preview_other_request", "archives_preview_managed", both, (ready,)),
@@ -162,6 +166,19 @@ def rows(module, accepted, refused, expect):
             ("archive_short", "paced_stop", both, ("the archive's pictures",))):
         for application in roles:
             refused(fault, case, application, *named)
+    # The two programs' recordings, which have to be the same to the bit. A launcher whose run that detects has
+    # one detection that is not the application's is refused by the comparison of the published recordings.
+    refused(None, "archives_preview_managed", True, "the two programs' published recordings are not the same",
+            "detections", launcher=True, launcher_fault="other_detection")
+    # Of the two programs' replays of one recording no difference in one program's recording reaches the
+    # comparison: each replay is held to its recording's first samples, as many as it has, and the schema binds
+    # every row of a recording to a sample, so what differs is refused there first (`replay_other_track`,
+    # `replay_other_detection`). What the comparison holds besides is that the two are two runs: two programs
+    # that name a replay's run after the recording it replays are refused by it.
+    for case in ("replay_preview_tracks", "replay_preview_detections", "replay_preview_paced"):
+        refused("replay_run_of_its_recording", case, True,
+                "the two programs' replays of one recording are not the same", "hold one run",
+                launcher=True, launcher_fault="replay_run_of_its_recording")
     # A launcher whose archive is not the application's, and one that does not take the bitrate it is given.
     refused(None, "archives_preview_managed", True, "the two programs' published archives are not the same",
             launcher=True, launcher_fault="other_picture")

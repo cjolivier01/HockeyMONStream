@@ -662,6 +662,9 @@ def program(words):
     database, run = None, "run-of-the-source" if fault == "same_run" and mode != "off" else str(uuid.uuid4())
     if fault == "same_run" and mode != "off":
         run = options["telemetry.reuse.run_id"]
+    if fault == "replay_run_of_its_recording" and mode != "off":
+        # A replay whose run is named after the recording it replays: two replays of one recording are one run.
+        run = str(uuid.uuid5(uuid.NAMESPACE_OID, options["telemetry.reuse.run_id"]))
     if place and fault != "no_recording" and not (fault == "early_no_recording" and mode != "off" and ends_early):
         directory = Path(place)
         directory.mkdir(parents=True, exist_ok=True)
@@ -868,6 +871,10 @@ def program(words):
                 track = track_of(detections) if sample > 1 else None
             carried = track if track is not None else (track_of(detections) if detections else carried)
             if fault == "replay_other_detection" and source is not None and sample == 3:
+                detections = [(detections[0][0] + 1e-6, *detections[0][1:]), *detections[1:]]
+            if fault == "other_detection" and source is None and sample == 3 and detections:
+                # A run that detects, with one detection that is not the other program's; its track, its
+                # camera and its picture are as they were.
                 detections = [(detections[0][0] + 1e-6, *detections[0][1:]), *detections[1:]]
             if fault == "replay_other_track" and source is not None and sample == 4:
                 track = (track[0], track[1] + 1e-6, *track[2:])

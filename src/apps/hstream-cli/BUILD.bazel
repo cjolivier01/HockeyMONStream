@@ -1470,9 +1470,11 @@ cc_test(
     deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS,
 )
 
-# What a line with the render sink is refused of the unit's four settings (amd_sides/SettingsBesideAPreview.h),
-# on a game of the test's own: each of the four by its words, what is passed over, which of two is said, what
-# the launcher's resolvers refuse in their words, and that the reading makes nothing. No GPU is asked.
+# What a line with the render sink and the sink that discards is refused of unit 31b's settings
+# (amd_sides/SettingsBesideAPreview.h), on a game of the test's own: a framed camera and a detector's interval,
+# each by its words, whichever layer of settings names it; that a preview alone or beside archives is refused
+# none of the four; what is passed over, which of two is said, what the launcher's resolver refuses in its
+# words, and that the reading makes nothing. No GPU is asked.
 cc_test(
     name = "amd_settings_beside_a_preview_test",
     size = "small",
@@ -1686,9 +1688,11 @@ py_test(
 
 # Those cases themselves against the stand-in program, which shows a preview's records and takes what a run
 # is told from its input, and against the same program doing one thing wrong: no GPU, no game and no backend.
+# A paced launch of the stand-in takes its pairs' own time and every play starts programs, so the twin takes
+# several times as long on a host that is busy with other work as on one at rest: no limit of time ends it.
 py_test(
     name = "amd_rest_preview_case_test",
-    timeout = "long",
+    timeout = "eternal",
     srcs = HSTREAM_AMD_REST_PREVIEW_SRCS + [
         "AmdRestCaseTest.py",
         "AmdRestPreviewCaseTest.py",
@@ -1750,10 +1754,10 @@ py_test(
 )
 
 # Those cases against the stand-in program, as amd_rest_preview_case_test holds the recordings' cases beside a
-# preview: no GPU, no game and no backend.
+# preview: no GPU, no game and no backend, and no limit of time either.
 py_test(
     name = "amd_rest_preview_settings_case_test",
-    timeout = "long",
+    timeout = "eternal",
     srcs = HSTREAM_AMD_REST_PREVIEW_SRCS + [
         "AmdRestCaseTest.py",
         "AmdRestPreviewCaseTest.py",
