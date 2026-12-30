@@ -13,20 +13,31 @@
 //   to: the section's component where it names one, the inference file's own where it names none;
 // - frames pass the three bins the seams made, the tracker's count is the run's record's
 //   `track-observations`, and nothing is checked of the detector's device;
-// - a pipeline that is built again with nothing kept makes its detector in the builder, which says so;
-// - ReleasePreparedModels lets a detector go that no builder took;
+// - a pipeline that is built again is given the kept detector, the same element, and nothing is made or
+//   said for it (unit 25b); one that is built with nothing kept makes its detector in the builder, which
+//   says so;
+// - ReleasePreparedModels lets a detector go that no builder took, keeps one that stands in a bin, and
+//   lets that go once its pipeline is gone;
+// - the kept detector's lives: frames through its bin; the pipeline told to stop while frames are under
+//   way, and destroyed; a second pipeline around the same element; the same frames again, with what a
+//   fresh element detects on them to the bit, round after round; the model cache asked once in all of it;
+//   and the card's memory read before, between and after;
 // - a launch whose MIOpen cannot keep its kernels is refused before anything is compiled, and one that is
 //   told to stop while its detector is compiled keeps nothing;
 // - the tracker's builder refuses a launch without the detector. Under a replay of detections it reads the
 //   recording, so it is asked with one where no device is needed: create_tracking_bin through the application's
 //   contexts in PlayingSidesTest.cpp, BuildReplayTrackerBin itself in ReplayTrackerTest.cpp.
-// docs/gpu-backend-one-application-plan.md, unit 25.
+// docs/gpu-backend-one-application-plan.md, units 25 and 25b.
 #include <gst/gst.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <csignal>
+#include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -36,6 +47,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "hstream/src/apps/apps-common/deepstream_dsfieldmask.h"
@@ -208,15 +220,20 @@ struct Stage {
 
 // The three builders asked as the application asks them, from downstream to upstream, with the bins of
 // the stage's context; then `frames` frames through the three bins. `component` is the one the detector's
-// objects are expected under and `said` what the detector's builder is expected to say.
-void BuildAndPlay(
+// objects are expected under and `said` what the detector's builder is expected to say. `kept` says that
+// the detector is the kept one, which outlives its pipeline: the mask and the tracker end with it, and
+// the detector does not. `once_built` is called when the bins stand and before a frame flows, where the
+// application releases what was prepared. Returns the detector's element, for its address alone.
+GstElement* BuildAndPlay(
     const char* told,
     Stage& stage,
     const bins_test::Game& game,
     const bins_test::Panorama& panorama,
     unsigned frames,
     int component,
-    const std::string& said) {
+    const std::string& said,
+    bool kept = false,
+    const std::function<void()>& once_built = {}) {
   const std::string say = std::string(told) + ": ";
   NvDsPipeline& pipeline = stage.context->pipeline;
   NvDsConfig& config = stage.context->config;
@@ -241,8 +258,10 @@ void BuildAndPlay(
                    more.find_first_not_of("0123456789abcdef", hit.size()) == more.size() - 1),
       say + "the detector's builder says: " + spoken);
   if (!tracker || !mask || !detector)
-    return;
+    return nullptr;
   GstElement* infer = pipeline.common_elements.primary_gie_bin.primary_gie;
+  if (once_built)
+    once_built();
   const auto model = hm::program::DescribePanoramaInfer(infer);
   Expect(
       model.ok() && model->component_id == component,
@@ -253,7 +272,9 @@ void BuildAndPlay(
       hm::application::CheckDetectorDevice(*stage.context, seen).ok() && seen.empty(),
       say + "nothing is checked of the detector's device");
   ended = 0;
-  Watch(infer);
+  // The kept detector is watched by the caller: it does not end here.
+  if (!kept)
+    Watch(infer);
   Watch(pipeline.dsfieldmask_bin.elem_dsfieldmask);
   Watch(pipeline.common_elements.tracker_bin.tracker);
   amd::run::Begin({});
@@ -284,7 +305,12 @@ void BuildAndPlay(
         say + "the bin has counted what its tracker passed on");
     Expect(bins_test::BusError(graph.pipeline).empty(), say + "no element posted an error");
   }
-  Expect(ended == 3, say + "the three elements end with their pipeline: " + std::to_string(ended));
+  Expect(
+      ended == (kept ? 2 : 3),
+      say +
+          (kept ? "the mask and the tracker end with their pipeline, and the kept detector does not: "
+                : "the three elements end with their pipeline: ") +
+          std::to_string(ended));
   // The run's last record: the pictures the sinks counted (none here) and the tracker's observations.
   amd::run::EndOut();
   const std::string record = Printed([] { amd::run::SayComplete(true); });
@@ -294,6 +320,325 @@ void BuildAndPlay(
   pipeline.common_elements.primary_gie_bin = NvDsPrimaryGieBin{};
   pipeline.common_elements.tracker_bin = NvDsTrackerBin{};
   pipeline.dsfieldmask_bin = NvDsDsFieldMaskBin{};
+  return infer;
+}
+
+// The memory in use on the AMD card, both of its counters together (dedicated memory and what it has of
+// the system's), in MiB; -1 where the counters cannot be read. It is the card's, not this process's:
+// whatever else uses the card is in it.
+long CardMemory() {
+  std::error_code ignored;
+  for (const auto& entry : fs::directory_iterator("/sys/class/drm", ignored)) {
+    const fs::path device = entry.path() / "device";
+    std::string vendor;
+    std::ifstream(device / "vendor") >> vendor;
+    if (vendor != "0x1002")
+      continue;
+    long long vram = -1, gtt = -1;
+    std::ifstream(device / "mem_info_vram_used") >> vram;
+    std::ifstream(device / "mem_info_gtt_used") >> gtt;
+    if (vram >= 0 && gtt >= 0)
+      return static_cast<long>((vram + gtt) >> 20);
+  }
+  return -1;
+}
+
+// What the detector left on a frame, to the bit: each object's component and class, and its confidence
+// and its box as the bytes they are. Empty for a frame without an object.
+std::string Detections(GstBuffer* buffer) {
+  NvDsFrameMeta* frame = bins_test::FrameOf(buffer);
+  if (!frame)
+    return "no frame";
+  std::string text;
+  for (GList* node = frame->obj_meta_list; node; node = node->next) {
+    const auto* object = static_cast<const NvDsObjectMeta*>(node->data);
+    const float values[] = {
+        object->confidence,
+        object->rect_params.left,
+        object->rect_params.top,
+        object->rect_params.width,
+        object->rect_params.height,
+        object->detector_bbox_info.org_bbox_coords.left,
+        object->detector_bbox_info.org_bbox_coords.top,
+        object->detector_bbox_info.org_bbox_coords.width,
+        object->detector_bbox_info.org_bbox_coords.height,
+    };
+    char words[64];
+    std::snprintf(words, sizeof words, "%d/%d", object->unique_component_id, object->class_id);
+    text += words;
+    for (const float value : values) {
+      guint32 bits = 0;
+      std::memcpy(&bits, &value, sizeof bits);
+      std::snprintf(words, sizeof words, " %08x", bits);
+      text += words;
+    }
+    text += ";";
+  }
+  return text;
+}
+
+GstPadProbeReturn CountBuffer(GstPad*, GstPadProbeInfo*, gpointer count) {
+  ++*static_cast<std::atomic<long>*>(count);
+  return GST_PAD_PROBE_OK;
+}
+
+// One life of the stage's detector, in a pipeline of the detector's bin alone.
+struct Life {
+  bool built = false;
+  // The detector's element, for its address alone: the life is over when this is read.
+  GstElement* element = nullptr;
+  // What the detector's builder said on stderr.
+  std::string said;
+  // What the detector left on each of the life's first frames.
+  std::vector<std::string> detected;
+  // The first error of the life: a frame that did not pass, or what an element posted.
+  std::string error;
+  // Whether a frame was inside the detector's bin when the pipeline was told to stop.
+  bool under_way = false;
+  // How many frames had entered the bin by then.
+  long entered = 0;
+  // How long the detector's builder took, in milliseconds.
+  double built_ms = 0;
+};
+
+// The detector's builder asked as the application asks it; `frames` frames through the detector's bin,
+// with what each carries kept; and the life's end. With `mid_stream` frames then go on from another
+// thread, and the pipeline is told to stop and is destroyed while they are under way, as a calibration's
+// graph goes down where its calibration completes. `once_built` is called when the bin stands and before
+// a frame flows.
+Life LiveOnce(
+    Stage& stage,
+    const bins_test::Game& game,
+    const bins_test::Panorama& panorama,
+    unsigned frames,
+    bool mid_stream,
+    const std::function<void()>& once_built = {}) {
+  Life life;
+  NvDsPrimaryGieBin& bin = stage.context->pipeline.common_elements.primary_gie_bin;
+  gboolean made = FALSE;
+  const auto began = std::chrono::steady_clock::now();
+  life.said = Said([&] { made = create_primary_gie_bin(&stage.context->config.primary_gie_config, &bin); });
+  life.built_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count();
+  if (!made || !bin.bin) {
+    life.error = "the detector's bin was not built";
+    return life;
+  }
+  life.built = true;
+  life.element = bin.primary_gie;
+  if (once_built)
+    once_built();
+  // The frames that enter the detector's bin, and the ones that leave it.
+  std::atomic<long> in{0}, out{0};
+  const auto count = [&bin](const char* name, std::atomic<long>* counter) {
+    GstPad* pad = gst_element_get_static_pad(bin.bin, name);
+    gst_pad_add_probe(pad, GST_PAD_PROBE_TYPE_BUFFER, CountBuffer, counter, nullptr);
+    gst_object_unref(pad);
+  };
+  count("sink", &in);
+  count("src", &out);
+  {
+    bins_test::Graph graph({bin.bin});
+    if (!graph.open)
+      life.error = "the detector's bin does not play: " + bins_test::BusError(graph.pipeline);
+    for (unsigned number = 0; life.error.empty() && number < frames; ++number) {
+      graph.ends.Forget();
+      const GstFlowReturn flow = graph.ends.Push(panorama.Frame(game, number));
+      if (flow != GST_FLOW_OK || graph.ends.received.size() != 1) {
+        life.error = "frame " + std::to_string(number) + " did not pass (" + gst_flow_get_name(flow) +
+            "): " + bins_test::BusError(graph.pipeline);
+        break;
+      }
+      life.detected.push_back(Detections(graph.ends.received.front()));
+    }
+    if (mid_stream && life.error.empty()) {
+      const long before = in;
+      std::atomic<bool> stop{false};
+      std::thread pusher([&] {
+        for (unsigned number = frames; !stop; ++number) {
+          graph.ends.Forget();
+          if (graph.ends.Push(panorama.Frame(game, number)) != GST_FLOW_OK)
+            break;
+        }
+      });
+      // Until frames are under way again, and then until one is inside the detector's bin: the pipeline
+      // is told to stop there.
+      const auto limit = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+      while (in < before + 3 && std::chrono::steady_clock::now() < limit)
+        std::this_thread::yield();
+      while (in <= out && std::chrono::steady_clock::now() < limit)
+        std::this_thread::yield();
+      life.under_way = in > out;
+      gst_element_set_state(graph.pipeline, GST_STATE_NULL);
+      stop = true;
+      pusher.join();
+      life.entered = in;
+    }
+    if (life.error.empty())
+      life.error = bins_test::BusError(graph.pipeline);
+  }
+  bin = NvDsPrimaryGieBin{};
+  return life;
+}
+
+// The kept detector's lives (unit 25b). A fresh element's word on `frames` frames first, from a stage of
+// its own. Then a stage whose detector is prepared once and lives `rounds` lives and one more: each is a
+// pipeline of the detector's bin alone, built by the application's builder; its frames carry what the
+// fresh element's did, to the bit; and it ends in mid-stream, told to stop while frames are under way
+// and destroyed. The builder is given the same element every time and says nothing; the application's two
+// releases stand where the application has them; the model cache is asked once, at the preparation; and
+// the card's memory is read before, after the preparation, in every life and after the release.
+void TheKeptDetectorsLives(
+    const char* told,
+    const fs::path& directory,
+    const std::string& detector,
+    const bins_test::Game& game,
+    const bins_test::Panorama& panorama,
+    unsigned frames,
+    int rounds) {
+  const std::string say = std::string(told) + ": ";
+  std::vector<std::string> fresh;
+  {
+    Stage stage("seams", detector);
+    const absl::Status prepared = stage.Prepare(directory);
+    Expect(
+        prepared.ok(), say + "a detector of its own is prepared for the fresh element's word: " + prepared.ToString());
+    if (!prepared.ok())
+      return;
+    stage.Parse(game);
+    const Life life = LiveOnce(stage, game, panorama, frames, false);
+    Expect(life.built && life.error.empty() && life.said.empty(), say + "the fresh element lives: " + life.error);
+    fresh = life.detected;
+    hm::application::ReleasePreparedModels();
+  }
+  size_t objects = 0;
+  for (const std::string& frame : fresh)
+    for (const char mark : frame)
+      objects += mark == ';';
+  Expect(fresh.size() == frames, say + "the fresh element said its word on every frame");
+  // Without an object on the frames, the lives' frames would be held to nothing.
+  Expect(objects > 0, say + "the fresh element finds objects on the frames: " + std::to_string(objects));
+  std::cout << "LIVES " << told << ": a fresh element finds " << objects << " objects on " << fresh.size() << " frames"
+            << std::endl;
+
+  const long before = CardMemory();
+  Stage stage("seams", detector);
+  absl::Status prepared;
+  std::string lines = Said([&] { prepared = stage.Prepare(directory); });
+  Expect(prepared.ok(), say + "the detector is prepared: " + prepared.ToString());
+  if (!prepared.ok())
+    return;
+  stage.Parse(game);
+  GstElement* kept = amd::TakeDetector(stage.request());
+  Expect(kept != nullptr, say + "and kept");
+  if (!kept)
+    return;
+  ended = 0;
+  Watch(kept);
+  amd::KeepDetector(stage.request(), kept);
+  gst_object_unref(kept);
+  const long with_model = CardMemory();
+  long least = -1, most = -1;
+  int lives = 0, same_element = 0, silent = 0, to_the_bit = 0, clean = 0, under_way = 0;
+  // The rounds: lives that followed one told to stop with a frame inside the detector, and whose frames
+  // carry the fresh element's word.
+  int followed = 0;
+  bool stopped_inside = false;
+  std::string first_error, first_difference;
+  std::vector<double> makings;
+  // The first life and `rounds` more; more again, to three times as many, until `rounds` rounds are in.
+  for (int round = 0; round <= rounds || (followed < rounds && round <= 3 * rounds); ++round) {
+    // The application releases what was prepared once its first pipeline has its models, before it plays.
+    const std::function<void()> release = [] { hm::application::ReleasePreparedModels(); };
+    const Life life = LiveOnce(stage, game, panorama, frames, true, round == 0 ? release : std::function<void()>());
+    ++lives;
+    lines += life.said;
+    makings.push_back(life.built_ms);
+    same_element += life.built && life.element == kept;
+    silent += life.said.empty();
+    clean += life.error.empty();
+    under_way += life.under_way;
+    if (!life.error.empty() && first_error.empty())
+      first_error = "life " + std::to_string(round) + ": " + life.error;
+    followed += stopped_inside && life.built && life.error.empty() && life.detected == fresh;
+    stopped_inside = life.under_way;
+    if (life.detected == fresh)
+      ++to_the_bit;
+    else if (first_difference.empty())
+      first_difference = "life " + std::to_string(round) + ": " + std::to_string(life.detected.size()) + " frames" +
+          (life.detected.empty() ? std::string()
+                                 : ", the first: " + life.detected.front() + " against " + fresh.front());
+    const long now = CardMemory();
+    least = least < 0 || now < least ? now : least;
+    most = now > most ? now : most;
+    if (ended != 0 || !life.built)
+      break;
+  }
+  Expect(lives > rounds, say + "the detector lived " + std::to_string(lives) + " lives");
+  Expect(
+      same_element == lives,
+      say + "every pipeline's builder was given the same element: " + std::to_string(same_element));
+  Expect(silent == lives, say + "and said nothing, of a detector or of the model cache: " + std::to_string(silent));
+  Expect(clean == lives, say + "no frame was refused and no element posted an error: " + first_error);
+  Expect(
+      to_the_bit == lives,
+      say + "every life's frames carry what a fresh element detects, to the bit: " + std::to_string(to_the_bit) +
+          " of " + std::to_string(lives) + " " + first_difference);
+  Expect(
+      followed >= rounds,
+      say + "at least " + std::to_string(rounds) +
+          " lives followed one that was told to stop with a frame inside the detector, and detect the same: " +
+          std::to_string(followed));
+  Expect(ended == 0, say + "the kept detector outlived every pipeline");
+  // The model cache's lines of the preparation and of every life: one question.
+  size_t questions = 0;
+  for (size_t at = lines.find("MIGraphX cache "); at != std::string::npos; at = lines.find("MIGraphX cache ", at + 1))
+    ++questions;
+  Expect(questions == 1, say + "the model cache was asked once in all of it: " + std::to_string(questions));
+  // The pass ends: the release finds the detector free and lets it go, and the model with it.
+  hm::application::ReleasePreparedModels();
+  Expect(ended == 1, say + "the release at the pass's end lets the detector go: " + std::to_string(ended));
+  const long released = CardMemory();
+  std::cout << "LIVES " << told << ": " << lives << " lives, " << under_way
+            << " told to stop with a frame inside the detector, " << followed
+            << " of them followed by a life that detects the same; the card's memory in MiB: before " << before
+            << ", with the model " << with_model << ", in the lives " << least << " to " << most << ", released "
+            << released << std::endl;
+  // Where the model is large enough for the card's counters to show it: no life stands higher than
+  // another by half the model, so no second model stands in any and no life leaves its memory behind; and
+  // the release gives the model's memory back. What a detector takes at its first frame beside its model
+  // is in every life's reading alike.
+  const long model = with_model - before;
+  if (before >= 0 && model >= 64) {
+    Expect(
+        most - least < model / 2,
+        say + "no life stands above another by a model: " + std::to_string(least) + " to " + std::to_string(most) +
+            " MiB with a model of " + std::to_string(model));
+    Expect(
+        released - before < model / 2,
+        say + "the release gives the model's memory back: " + std::to_string(released) + " MiB after " +
+            std::to_string(before) + " before");
+  }
+  // A reading, not a check: the builder's time with the kept element, and with nothing kept, where it
+  // loads the detector from the model cache.
+  {
+    const Life loaded = LiveOnce(stage, game, panorama, frames, false);
+    Expect(
+        loaded.built && loaded.error.empty() && loaded.detected == fresh &&
+            loaded.said.find("none was kept for it") != std::string::npos,
+        say + "a pipeline built with nothing kept makes its detector, says so, and detects the same: " + loaded.error);
+    std::sort(makings.begin(), makings.end());
+    char words[160];
+    std::snprintf(
+        words,
+        sizeof words,
+        "the builder's time with the kept element %.2f ms (median of %zu, %.2f to %.2f), with a load from the cache %.1f ms",
+        makings[makings.size() / 2],
+        makings.size(),
+        makings.front(),
+        makings.back(),
+        loaded.built_ms);
+    std::cout << "LIVES " << told << ": " << words << std::endl;
+  }
 }
 } // namespace
 
@@ -326,6 +671,8 @@ int main(int argc, char** argv) {
        {"GST_PLUGIN_SYSTEM_PATH_1_0", "GST_PLUGIN_SYSTEM_PATH", "GST_PLUGIN_PATH_1_0", "GST_PLUGIN_PATH"})
     g_setenv(name, "", TRUE);
   gst_init(&argc, &argv);
+  // The launch's maker requires the VA plugin where it has a model cache: a stand-in, in this empty registry.
+  Expect(bins_test::RegisterVaPluginStandIn(), "a stand-in for the VA plugin is registered");
   if (argc != 2) {
     std::cout << "usage: " << argv[0] << " config_infer_yolov8_hockey_fp16.yaml" << std::endl;
     return 2;
@@ -388,17 +735,29 @@ int main(int argc, char** argv) {
         cropper["output-width"].Scalar() == "3840" && cropper["output-height"].Scalar() == "2160",
         "Program's size is fitted inside the launcher's");
     stage.Parse(*game);
-    // The kept detector is the one the builder takes: taken and kept again here to be watched.
+    // The kept detector is the one the builder is given: taken and kept again here to be told from another.
     GstElement* kept = amd::TakeDetector(stage.request());
     Expect(kept != nullptr, "the detector is kept for the request the application's parse gives");
     if (kept) {
       amd::KeepDetector(stage.request(), kept);
       gst_object_unref(kept);
-      BuildAndPlay("prepared", stage, *game, panorama, 6, 7, "");
-      Expect(amd::TakeDetector(stage.request()) == nullptr, "the slot is empty once the builder took the detector");
+      // The application's order: the pipeline is built, what was prepared is released, and it plays.
+      GstElement* first = BuildAndPlay(
+          "prepared", stage, *game, panorama, 6, 7, "", true, [] { hm::application::ReleasePreparedModels(); });
+      Expect(first == kept, "the first pipeline's detector is the kept one");
+      // The application builds the pipeline again without preparing again: the builder is given the same
+      // element, makes nothing and says nothing.
+      GstElement* again = BuildAndPlay("built again", stage, *game, panorama, 4, 7, "", true);
+      Expect(again == kept, "the pipeline built again has the same detector");
+      // The pass ends: the release behind the pipelines' destruction lets it go.
+      ended = 0;
+      Watch(kept);
+      hm::application::ReleasePreparedModels();
+      Expect(ended == 1, "the release at the pass's end lets the kept detector go");
+      Expect(amd::TakeDetector(stage.request()) == nullptr, "and the slot is empty");
     }
-    // The application builds the pipeline again without preparing again: the builder makes the detector.
-    BuildAndPlay("built again", stage, *game, panorama, 4, 7, builds);
+    // A pipeline that is built with nothing kept: the builder makes the detector, and says so.
+    BuildAndPlay("built with nothing kept", stage, *game, panorama, 4, 7, builds);
   }
   // A section that names no component: the detector's is its inference file's own, and the tracker's
   // builder finds the same.
@@ -407,7 +766,10 @@ int main(int argc, char** argv) {
     const absl::Status prepared = stage.Prepare(directory);
     Expect(prepared.ok(), "a section without a component is prepared: " + prepared.ToString());
     stage.Parse(*game);
-    BuildAndPlay("the file's component", stage, *game, panorama, 4, 1, "");
+    BuildAndPlay("the file's component", stage, *game, panorama, 4, 1, "", true);
+    // The kept detector outlived its pipeline; the release behind it lets it go.
+    hm::application::ReleasePreparedModels();
+    Expect(amd::TakeDetector(stage.request()) == nullptr, "the release behind the pipeline empties the slot");
   }
   // A detector no builder took is let go when the application releases what was prepared.
   {
@@ -427,6 +789,23 @@ int main(int argc, char** argv) {
       hm::application::ReleasePreparedModels();
       Expect(amd::TakeDetector(stage.request()) == nullptr, "and a second release finds nothing");
     }
+  }
+  // The kept detector's lives, ended in mid-stream, with the test's model; and with a detector of the
+  // account's own where the run names its model (HSTREAM_AMD_TEST_ONNX: the shipped FP16 file's settings
+  // over that model, in a configuration directory of its own), whose size the card's counters show.
+  TheKeptDetectorsLives("the test's model", directory, "gie-unique-id: 5, ", *game, panorama, 4, 20);
+  if (const char* onnx = g_getenv("HSTREAM_AMD_TEST_ONNX"); onnx && *onnx) {
+    const fs::path real = root / "configuration-of-a-model";
+    fs::create_directories(real);
+    YAML::Node settings = YAML::LoadFile(argv[1]);
+    settings.remove("pretrained-assets");
+    settings["property"].remove("labelfile-path");
+    settings["property"]["onnx-file"] = std::string(onnx);
+    // Every proposal counts as a detection here: the test's frames show no player, and a life's frames
+    // are held to a fresh element's by what the detector leaves on them.
+    settings["class-attrs-all"]["pre-cluster-threshold"] = 0;
+    std::ofstream(real / "detector.yaml") << settings << "\n";
+    TheKeptDetectorsLives("the run's model", real, "", *game, panorama, 3, 20);
   }
   // MIOpen's cache: looked at before anything is compiled.
   {
