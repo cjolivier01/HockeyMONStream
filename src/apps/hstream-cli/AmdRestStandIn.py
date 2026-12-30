@@ -39,7 +39,8 @@ local to where the run replays or writes an archive, and with its reason for a r
 The run plays on. A replay that records nothing counts the recording's tracks in its last record all the same.
 
 A replay with no limit ends where the game does, and a recording that does not reach that far is refused once
-the game is claimed: the reader's words, status 1, no pair, no recording, and the claim released.
+the graph stands: the preview armed, the program's own recording begun and then marked failed, the reader's
+words in the program's own line, the program's own status, no pair, and the claim released.
 
 A desktop's launch (its parent's number and its selection of layers in the environment, and no manifest) whose
 own settings switch its recording off records nothing, whatever directory its line or a layer of settings it
@@ -375,14 +376,8 @@ def program(words):
         if count > len(source) and fault == "early_plays":
             count = len(source)
         # A recording that ends before the launch's part does is refused by the reader both programs share,
-        # each where it comes to it: the application as it opens the recording, behind its claim; the
-        # launcher once its graph stands (below).
+        # once the graph stands (below).
         ends_early = count > len(source)
-        if ends_early and application:
-            print(ENDS_EARLY, file=sys.stderr)
-            if fault != "early_claim_left":
-                claim.unlink()
-            return 0 if fault == "early_status" else 1
         if fault != "replay_no_record":
             say("HSTREAM_TELEMETRY_REPLAY mode=%s run=%s" % (
                 "detections" if fault == "replay_other_mode" else mode,
@@ -441,7 +436,7 @@ def program(words):
     database, run = None, "run-of-the-source" if fault == "same_run" and mode != "off" else str(uuid.uuid4())
     if fault == "same_run" and mode != "off":
         run = options["telemetry.reuse.run_id"]
-    if place and fault != "no_recording":
+    if place and fault != "no_recording" and not (fault == "early_no_recording" and mode != "off" and ends_early):
         directory = Path(place)
         directory.mkdir(parents=True, exist_ok=True)
         number = 1
@@ -541,17 +536,24 @@ def program(words):
                     say("HSTREAM_SEEK_TRACKER source=last-position")
 
     if mode != "off" and ends_early:
-        # The launcher's: its graph stands, its preview is armed and its own recording is begun when the
-        # replay's reader refuses the recording. It plays no pair, marks the recording it began as failed,
-        # and leaves in the game what a playback writes there.
+        # The graph stands, the preview is armed and the program's own recording is begun when the replay's
+        # element takes its first format and the reader refuses the recording. The program plays no pair,
+        # marks the recording it began as failed, and leaves in the game what a playback writes there; each
+        # says the reader's words in its own line and ends with its own status.
         written_by_a_playback()
         if database is not None and fault != "early_recording_open":
             connection.execute("UPDATE runs SET outcome='failed' WHERE run_id=?", (run,))
             connection.commit()
-        print("hstream-cli: INTERNAL: historical-detections: FAILED_PRECONDITION: " + ENDS_EARLY, file=sys.stderr)
+        if renders and application and fault != "early_draws":
+            say("HSTREAM_AMD_PREVIEW_DRAWN channel=program pictures=0 cleared=0")
+        if renders and fault == "early_draws":
+            say("HSTREAM_AMD_PREVIEW_DRAWN channel=program pictures=3 cleared=0")
+        launchers = (not application) != (fault == "early_other_words")
+        print(("hstream-cli: INTERNAL: " if launchers else "ERROR from ") +
+              "historical-detections: FAILED_PRECONDITION: " + ENDS_EARLY, file=sys.stderr)
         if fault != "early_claim_left":
             claim.unlink()
-        return 0 if fault == "early_status" else 1
+        return 0 if fault == "early_status" else (13 if application else 1)
 
     threading.Thread(target=told_by_its_input, daemon=True).start()
 

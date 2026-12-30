@@ -1372,7 +1372,6 @@ cc_test(
 HSTREAM_AMD_REST_SRCS = [
     "AmdRestCases.py",
     "AmdPauseCommandCases.py",
-    "AmdPreviewCases.py",
     "AmdProgramLifecycleTest.py",
     "amd_sides/ArchivePairs.py",
     "amd_sides/CameraRectangles.py",
@@ -1450,28 +1449,33 @@ py_test(
     main = "AmdRestCaseTest.py",
 )
 
-# The recording cases beside a preview (AmdRestCases.py, `--preview`): the same launches with the render sink
-# on their line, as the desktop's Play makes them: a recording the launch makes, a replay in either mode and
-# at the source's pace, a replay that is stopped and one that is paused, a planned camera, a replay of a
+# The recording cases beside a preview (AmdRestPreviewCases.py): the same launches with the render sink on
+# their line, as the desktop's Play makes them: a recording the launch makes, a replay in either mode and at
+# the source's pace, a replay that is stopped and one that is paused, a planned camera, a replay of a
 # recording that ends before the cameras do, a desktop's launch whose recording is switched off, the managed
 # runs (for the telemetry alone, into the 4K copy, a recorded game played again), runs that are stopped at the
 # source's pace, a seek sent into a replay and into a run that records, and a recording beside a preview and
-# the sink that discards. By the AMD launcher asked for the shared graph. Every preview draws into no window
-# and plays to a device that plays nothing; a case can be named as an argument of the test's own.
+# the sink that discards. They are built from the recording cases' helpers and the preview cases' words. By
+# the AMD launcher asked for the shared graph. Every preview draws into no window and plays to a device that
+# plays nothing; a case can be named as an argument of the test's own.
+HSTREAM_AMD_REST_PREVIEW_SRCS = HSTREAM_AMD_REST_SRCS + [
+    "AmdPreviewCases.py",
+    "AmdRestPreviewCases.py",
+]
+
 py_test(
     name = "amd_rest_preview_lifecycle_test",
     timeout = "eternal",
-    srcs = HSTREAM_AMD_REST_SRCS,
+    srcs = HSTREAM_AMD_REST_PREVIEW_SRCS,
     args = [
         "$(location :hstream-cli)",
         "--finalizer=$(location //src/apps/hstream-finalize:hstream-finalize)",
         "--plan=$(location //src/libs/recording:look_ahead_camera_plan)",
         "--probe=$(location //src/libs/media:clip_probe)",
-        "--preview",
     ],
     data = [":hstream-cli"] + HSTREAM_AMD_REST_TOOLS,
     env_inherit = HSTREAM_AMD_REST_ENV,
-    main = "AmdRestCases.py",
+    main = "AmdRestPreviewCases.py",
     tags = ["manual", "local", "gpu", "amd-only"],
     target_compatible_with = AMD_ONLY,
 )
@@ -1483,7 +1487,7 @@ py_test(
 py_test(
     name = "amd_rest_preview_one_test",
     timeout = "eternal",
-    srcs = HSTREAM_AMD_REST_SRCS,
+    srcs = HSTREAM_AMD_REST_PREVIEW_SRCS,
     args = [
         "$(location :hstream-cli-one)",
         "--one",
@@ -1491,11 +1495,10 @@ py_test(
         "--finalizer=$(location //src/apps/hstream-finalize:hstream-finalize)",
         "--plan=$(location //src/libs/recording:look_ahead_camera_plan)",
         "--probe=$(location //src/libs/media:clip_probe)",
-        "--preview",
     ],
     data = [":hstream-cli", ":hstream-cli-one"] + HSTREAM_AMD_REST_TOOLS,
     env_inherit = HSTREAM_AMD_REST_ENV,
-    main = "AmdRestCases.py",
+    main = "AmdRestPreviewCases.py",
     tags = ["manual", "local", "gpu", "amd-only"],
     target_compatible_with = AMD_ONLY,
 )
@@ -1505,13 +1508,13 @@ py_test(
 py_test(
     name = "amd_rest_preview_case_test",
     timeout = "long",
-    srcs = HSTREAM_AMD_REST_SRCS + [
+    srcs = HSTREAM_AMD_REST_PREVIEW_SRCS + [
         "AmdRestCaseTest.py",
+        "AmdRestPreviewCaseTest.py",
         "AmdRestStandIn.py",
     ],
-    args = ["preview"],
     data = ["//src/libs/recording:schema.sql"],
-    main = "AmdRestCaseTest.py",
+    main = "AmdRestPreviewCaseTest.py",
 )
 
 cc_test(
