@@ -607,13 +607,14 @@ A player's line says, each part only where it has something to say:
   `GAME/shifts`: whether a cut made now would write the newest one that is no
   review file again as it is. That is `video`'s own test, the hash of the
   cut's plan against the one the video's sidecar records, so `list` plans the
-  cut: it reads the index of the archive the video was cut from, which took
-  20 ms for a game of 13.5 GB on a local disk. A video is held to each way it
-  can have been cut: with `--include-uncertain` or without, with `--no-trim`
-  or without. So a correction that changes no picture of a video leaves it
-  current: a stay that grows where no play is, or past the archive's end.
-  Where that archive cannot be opened the line says `video not checked`, and
-  the reason is said once on the standard error.
+  cut: it reads the index of the archive the video was cut from. For a game
+  with an archive of 13.5 GB on a local disk and videos of three players,
+  `list` took 0.05 s, against 0.01 s without a video. A video is held to each
+  way it can have been cut: with `--include-uncertain` or without, with
+  `--no-trim` or without. So a correction that changes no picture of a video
+  leaves it current: a stay that grows where no play is, or past the
+  archive's end. Where that archive cannot be opened the line says `video not
+  checked`, and the reason is said once on the standard error.
 
 The line `corrections:` says how many statements of the game's corrections
 apply to this list, and how many of them say what the list says already, as a
