@@ -202,11 +202,12 @@ struct Evidence {
 // What SQLite refuses comes back in SQLite's words after the file's name: InvalidArgument for a row a table
 // rules out, Unavailable for a file another writer has locked, ResourceExhausted where SQLite calls the disk
 // full, DataLoss where it calls the file damaged, Unknown for anything else, such as a directory in which no
-// journal can be made. An addition SQLite refuses is undone alone and the writer stands where it stood.
-// Where SQLite gives up the whole transaction with a statement (a write that fails), whichever call the
-// statement was of, or cannot finish a commit, the writer no longer knows what is in the file: every later
-// call that adds, sets, commits or completes answers a status that ends in "open the work file again", and
-// the next Open answers what SQLite kept.
+// journal can be made. One exception: whatever SQLite refuses while Open reads the meta rows of a file that
+// is there is DataLoss, whichever code SQLite gives it, as it is to a reader. An addition SQLite refuses is
+// undone alone and the writer stands where it stood. Where SQLite gives up the whole transaction with a
+// statement (a write that fails), whichever call the statement was of, or cannot finish a commit, the writer
+// no longer knows what is in the file: every later call that adds, sets, commits or completes answers a
+// status that ends in "open the work file again", and the next Open answers what SQLite kept.
 //
 // One writer a file, used from one thread.
 class EvidenceWriter {

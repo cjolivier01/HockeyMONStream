@@ -53,8 +53,10 @@ T Take(absl::StatusOr<T> value, const std::string& what) {
   Fine(value.status(), what);
   return std::move(*value);
 }
-// Every sentence a case here makes the library say, with * where a file's name, a number, a key or the words
-// of SQLite or of the system stand. A refusal is held to one of them from its first letter to its last.
+// The sentences a refusal has to be one of, from its first letter to its last, where a case holds it by its
+// words (Refuses, below), with * where a file's name, a number, a key or the words of SQLite or of the system
+// stand. The library says more than these, and a case that holds a refusal by its code alone, or by its
+// failing, does not ask the list.
 const char* const kSentences[] = {
     "An evidence key is 1 to * bytes on one line",
     "The evidence key * is the file's own",
