@@ -26,6 +26,7 @@ from, what a person's statements take out of it, and each exit status the comman
 correction of each verb through the list and through a video's sidecar, what `list` then shows, and every word
 undone until `list` prints its first bytes again; the shifts and candidates to review, a review file with its
 candidates, and the videos of the roster's own side; each exit status the commands can give.
+
 `scan` on a made-up run: a telemetry database written from the shipped schema, an archive that this host's
 ffmpeg encodes from pictures drawn here, in which one standing player's sweater shows three stripes, and a
 graph of three nodes that stands in for the reader's model and reads those stripes as a number
@@ -5106,6 +5107,8 @@ def list_checks(games):
     assert result.stderr.startswith("hstream-shifts list: the list is on another clock than the game's corrections "
                                     "were made on: right_offset_ns is 50000000 in the list and 16683333 in the "
                                     "corrections"), result.stderr
+
+
 # ---- scan: a made-up run, an archive whose pictures are drawn here, and a stand-in for the number reader.
 
 PICTURE_WIDTH, PICTURE_HEIGHT = 640, 360
