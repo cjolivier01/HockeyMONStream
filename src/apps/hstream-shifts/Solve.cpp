@@ -396,9 +396,9 @@ int Solve(const std::vector<std::string>& words) {
       return Fail("solve", written);
   }
 
-  std::string said = "solved " + request.evidence_name + " with the roster" +
-      (roster->roster.revision > 0 ? " of revision " + std::to_string(roster->roster.revision) : std::string()) + ": " +
-      Plural(solved->skaters, "skater", "skaters") + ", " + Plural(solved->shifts, "shift", "shifts") + " of which " +
+  std::string said = "solved " + request.evidence_name + " with the roster of revision " +
+      std::to_string(roster->roster.revision) + ": " + Plural(solved->skaters, "skater", "skaters") + ", " +
+      Plural(solved->shifts, "shift", "shifts") + " of which " +
       std::to_string(solved->inferred) + " without a read, " + Plural(solved->candidates, "candidate", "candidates") +
       ": " + list_file.string() + "\n";
   said += SideLine(list, "home", *solved) + SideLine(list, "away", *solved);

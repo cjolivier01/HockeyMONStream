@@ -876,6 +876,22 @@ void TheTwoGroups() {
         "The first side is the one low in the direction's largest part: " + SuggestedSideText(sides.sides[0]) + " | " +
             SuggestedSideText(sides.sides[1]));
   }
+  // The first colour number is the same for everybody: the direction is found all the same, from the
+  // numbers that vary.
+  {
+    const std::vector<Body> level = {
+        {11, 0.5F, 0.50F, 0.0F, 0.2F},
+        {12, 0.5F, 0.50F, 0.0F, 0.2F},
+        {21, 0.5F, 0.52F, 0.0F, 0.9F},
+        {22, 0.5F, 0.52F, 0.0F, 0.9F},
+        {23, 0.5F, 0.52F, 0.0F, 0.9F}};
+    const SolverEvidence flat = Take(MakeSolverEvidence(BodiesEvidence(level)), "a first number that never varies");
+    const SolverSuggestion sides = Take(SuggestRoster(flat, baseline.front, baseline.suggest), "a level first number");
+    Expect(
+        sides.found && SuggestedSideText(sides.sides[0]) == "11,12" && SuggestedSideText(sides.sides[1]) == "21,22,23",
+        "Two sides where the first colour number says nothing: " + SuggestedSideText(sides.sides[0]) + " | " +
+            SuggestedSideText(sides.sides[1]));
+  }
   // A look whose colour lacks a number has no part in the two groups and belongs to no side: a body all of
   // whose looks lack one is suggested for neither, however often its number is read.
   {

@@ -210,13 +210,14 @@ def solved_lines(result, evidence, where, skaters=20, shifts=30, inferred=0, can
     # A line before each of the solver's four steps, and one when the last is through.
     assert steps == [(0, 4), (1, 4), (2, 4), (3, 4), (4, 4)], steps
 
-    def count(value):
-        return r"\d+" if value is None else str(value)
+    def counted(value, one):
+        # One of a thing is said as one; a count that is None is whatever the solve counted.
+        return rf"(?:1 {one}|\d+ {one}s)" if value is None else f"{value} {one}" + ("" if value == 1 else "s")
 
     assert re.fullmatch(
-        re.escape(f"solved {evidence} with the roster of revision {revision}: {skaters} skaters, ") +
-        count(shifts) + " shifts of which " + count(inferred) + " without a read, " + count(candidates) +
-        " candidates: " + re.escape(str(where)), lines[0]), lines[0]
+        re.escape(f"solved {evidence} with the roster of revision {revision}: ") + counted(skaters, "skater") + ", " +
+        counted(shifts, "shift") + " of which " + (r"\d+" if inferred is None else str(inferred)) +
+        " without a read, " + counted(candidates, "candidate") + ": " + re.escape(str(where)), lines[0]), lines[0]
     took = re.fullmatch(r"reading the evidence took \d+\.\d s, the solve \d+\.\d s; peak memory (\d+\.\d) MB",
                         lines[-1])
     # The process holds megabytes: a peak of nothing is a count nobody took.
@@ -783,6 +784,11 @@ def what_a_side_line_says(made):
     shares = [re.fullmatch(r"(home|away): \d+ skaters, \d+ shifts; fewer than five named in (\d+\.\d)% of the play",
                            line) for line in lines[:2]]
     assert all(shares) and float(shares[0].group(2)) < 20 and float(shares[1].group(2)) == 100.0, lines
+    # One of each: a solve of three skaters that counts one candidate says it as one.
+    few = write_evidence(made.root / "few.evidence", cases.make_game(**cases.GAMES["few_reads"]))
+    result = made.games.run("solve", "--evidence", few, "--roster", made.roster(home="13,18", away="33"), "--out", out)
+    solved_lines(result, "few.evidence", out, skaters=3, shifts=3, inferred=0, candidates=1)
+    assert f"3 skaters, 3 shifts of which 0 without a read, 1 candidate: {out}\n" in result.stdout, result.stdout
     # A run without play has no share of the play to say.
     still = write_evidence(made.root / "still.evidence", cases.make_game(**cases.GAMES["no_play"]))
     result = made.games.run("solve", "--evidence", still, "--roster", made.roster(), "--out", out)
