@@ -486,6 +486,14 @@ void Run(const char* application, bool automatic_mask, unsigned frames) {
   game.cameras.decoded_format = GST_VIDEO_FORMAT_P010_10LE;
   game.cameras.queued_pairs = launch.amd.reader_queue_frames;
   game.cameras.reader_pool_frames = launch.amd.graph_reader_pool_frames;
+  // The cameras' compressed packets are read ahead as the sources' side has the element read them: the
+  // launch's own settings (`playback.read_ahead`). A launch whose settings switch it off plays these passes
+  // behind the reader without it, which is another test than the application's passes are.
+  game.cameras.read_ahead = launch.amd.compressed_queues.input;
+  Expect(
+      game.cameras.read_ahead.time > 0,
+      "the passes' source reads its compressed packets ahead, as the launch's settings say: " +
+          std::to_string(game.cameras.read_ahead.time / GST_MSECOND) + " ms");
   game.cameras.operation_timeout = launch.amd.operation_timeout_ns;
   game.cameras.cancellation_poll = launch.amd.cancellation_poll_ns;
 
