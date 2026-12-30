@@ -282,6 +282,8 @@ void Names() {
   same(VideoPrefix(name), "game-a-shifts-home-17-program_4k-3", "a player's video");
   name.form = "review";
   same(VideoPrefix(name), "game-a-shifts-home-17-program_4k-3-review", "a review file");
+  name.generation = 1;
+  same(VideoPrefix(name), "game-a-shifts-home-17-program_4k-1-review", "a game's first run");
   name.generation = 0;
   same(VideoPrefix(name), "game-a-shifts-home-17-program_4k-review", "an archive without a number");
   name = VideoName{"g", "away", "u1", "tracking", 44288, ""};
