@@ -324,7 +324,8 @@ absl::StatusOr<ArchiveLaunch> ReadArchiveLaunch(const YAML::Node& document) {
       amd->output_pool_frames,
       amd->operation_timeout_ns,
       amd->cancellation_poll_ns,
-      amd->maximum_encoded_packet_bytes};
+      amd->maximum_encoded_packet_bytes,
+      amd->compressed_queues.output};
   // The AMD launcher's count for a Program output's element: the events of a stream's start, and one for
   // each pair the reader may hold.
   launch.pending_events = 8 + amd->reader_queue_frames;

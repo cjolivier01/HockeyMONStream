@@ -30,11 +30,13 @@
 // the one application for AMD does not calibrate yet, and the application's configurator would drop a
 // saved mask before an AMD side could refuse. So is a launch that replays a recording, one the launcher's
 // admission refuses, one that asks for what the launcher's shared graph plays and the one application has
-// not been shown to play yet (a camera framed by the rink map, a detector that passes frames by, a rotated
-// stitched output), one that needs the scoreboard's selector, and one whose scoreboard is in use at all:
-// no launch of the one application has played a scoreboard. A launch's diagnostic drawings are played
-// (unit 28): the players' boxes, the play tracker's drawing and the cropper's play tracking.
-// docs/gpu-backend-one-application-plan.md, units 25 and 28.
+// not been shown to play yet (a rotated stitched output), one that needs the scoreboard's selector, and one
+// whose scoreboard is in use at all: no launch of the one application has played a scoreboard. A launch's
+// diagnostic drawings are played (unit 28): the players' boxes, the play tracker's drawing and the
+// cropper's play tracking. A camera framed by the rink map and a detector that passes frames by are played
+// (unit 31b): the launcher's admission bounds the detector's interval, and what the launcher refuses of a
+// framed launch is refused in its words (RinkFramingLaunch.h).
+// docs/gpu-backend-one-application-plan.md, units 25, 28 and 31b.
 namespace hm::application::amd {
 
 // A Program launch as the start-up resolved it.
@@ -230,16 +232,8 @@ bool PlaybackMayName(const std::string& path);
 // Why the one application does not write the archives of a resolved Program launch it plays, as the words
 // of a refusal; nothing where it writes them (unit 26). `sinks` are the line's, by the names its option takes.
 //
-// The rink map on an archive: the launcher draws it in each archive's output, and no output of the one
-// application has been given the map; settings of it that do not resolve are refused in the resolver's
-// words.
-//
-// The launcher's own bitrate, `runtime.amd.output.bitrate_kbps`, where the launcher would write an archive
-// of the line at it: a layer above the baseline names the key, the line has the Program archive or the 4K
-// copy, and no bitrate of that archive's sink outranks the key (for the Program archive the canonical
-// `video_out.bit_rate` stands in the sink's place where it outranks both). The one application's archives
-// take their sink's bitrate, as NVIDIA's do, and read that key nowhere, so the line would be written at
-// another bitrate without a word. A line on which the launcher would not use the key is not refused for it.
+// The rink map on an archive is drawn (unit 31b, ArchiveRinkMap.h): each archive's output is given the map,
+// as the launcher's is. Settings of it that do not resolve are refused in the resolver's words.
 //
 // A container or a profile that a layer above the baseline names for the sink of one of the line's
 // archives and that the AMD outputs do not write: a container other than MP4, and a profile other than
@@ -248,6 +242,12 @@ bool PlaybackMayName(const std::string& path);
 // and the 4K copy are H.264 where their sink names it, HEVC otherwise, and either where the launch prefers
 // H.264 (`video_out.prefer_h264`), which the configurator settles on the device. The structural file's own
 // values of the two fields are no layer's: the outputs write MP4, Main 10 and High whatever they are.
+//
+// The launcher's own bitrate, `runtime.amd.output.bitrate_kbps` (unit 31b, ArchiveBitrate.h): where a layer
+// above the baseline names the key and the line has the Program archive or the 4K copy, the launcher's own
+// resolver of its archives is asked what it writes that archive at. What it refuses of the line is refused
+// in its words; where the key decides the bitrate, the number is kept for the sinks' side, which writes the
+// archive at it. A line on which no layer names the key is not asked about.
 std::optional<std::string> ProgramArchivesNotWritten(const ProgramLaunch& launch, const std::set<std::string>& sinks);
 
 // Why the one application does not show the preview of a resolved Program launch whose line has the render

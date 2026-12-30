@@ -158,4 +158,4 @@ def rows(module, accepted, refused, expect):
 
 
 if __name__ == "__main__":
-    sys.exit(twin.main(sys.modules[__name__]))
+    sys.exit(twin.main([], sys.modules[__name__]))

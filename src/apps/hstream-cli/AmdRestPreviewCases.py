@@ -840,31 +840,23 @@ def archives_preview_managed_case(context, name):
     archive. The finalizer publishes the archive, its sidecar and the run's recording under the game's next
     number and leaves no claim and no working directory; the archive holds a picture for each sample, with
     the camera's sound, and the preview shows Program in the desktop's window. With the launcher beside the
-    one application both play the same run under one compiled detector, the launcher's archive at the
-    bitrate the application says it writes at: the two published archives are the same by the archive
-    comparer, and the two published recordings the same to the bit.
+    one application both play the same run under one compiled detector (a launch of the launcher's comes
+    first, and the application's run finds its entry: one line of its model cache, a hit by the launcher's
+    key), the launcher's archive at the bitrate the application says it writes at: the two published archives
+    are the same by the archive comparer, and the two published recordings the same to the bit.
     """
     case, harness = Case(context, name), lifecycle()
     words = [*PREVIEW, previews().SOUND]
     held_to_launcher = context.application and context.launcher
     told = dict(case=name, role=context.role)
+    keys = []
     if held_to_launcher and context.compiles:
-        # The launcher's compiled detector is the one both play with: a launch of the launcher's that says
-        # its entry, then that entry under the application's own key (the lifecycle harness's account of why).
-        private = "--options=pipeline.ds-playtracker.private-properties."
+        # The launcher's compiled detector is the one both play with (the lifecycle harness's account of why):
+        # a launch of the launcher's makes or finds its entry and says its key, before the application asks.
         probe = case.launch(case.line(context.launcher, "FAKE", "-t=0.02"), application=False)
-        keys = [match.group(2) for match in (harness.MODEL_CACHE_LINE.match(line.strip()) for _, line in probe.log)
-                if match]
+        keys = rest.model_keys(probe)
         assert probe.code == 0 and len(keys) == 1, (name, "the launcher's model cache key", probe.code, keys,
                                                     text_of(probe)[-2000:])
-        # The launch that says the application's key has the preview and no archive: outside a managed run an
-        # archive would be written under the account's own output root.
-        harness.one_compiled_detector(
-            context.cache, keys[0],
-            case.line(context.cli, "RENDER", "-t=%s" % REPLAYED, *words,
-                      private + "telemetry-db-dir=" + str(context.directory / (name + "-key-telemetry")),
-                      private + "telemetry-game-id=" + context.game),
-            case.environment(True, beside_a_preview(case)), context.game, context.directory / (name + "-key"))
     own = ManagedReplay(case, context.cli, context.application, None, None, *words, beside=BESIDE)
     print(json.dumps(dict(left=name, **managed_left(own))), file=sys.stderr, flush=True)
     artifacts, number = own.published(None, None, " (by the %s)" % context.role)
@@ -872,11 +864,8 @@ def archives_preview_managed_case(context, name):
                 published=sorted(path.name for path in artifacts.values()), **managed_told(own))
     leaves = own.leaves()
     if held_to_launcher:
-        if context.compiles:
-            # The application loaded what the launcher compiled: it found its entry, and compiled nothing.
-            found = [match.group(1) for match in (harness.MODEL_CACHE_LINE.match(line) for line in own.printed.lines())
-                     if match]
-            assert found == ["hit"], (name, "the application's detector was not the cache's", found)
+        # The application asked its cache for the launcher's key, found the entry and compiled nothing.
+        rest.one_detector(case, keys, own.printed.lines(), " (by the one application)")
         bitrate = own.bitrate()
         theirs = ManagedReplay(case, context.launcher, False, None, None, LAUNCHERS_BITRATE + str(bitrate), *words,
                                beside=BESIDE)

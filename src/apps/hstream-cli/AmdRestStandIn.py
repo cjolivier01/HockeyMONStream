@@ -2,7 +2,7 @@
 """A program that records and replays as Program does, without a device, a finalizer and a plan's tool beside it.
 
     AmdRestStandIn.py -g GAME --enable-sources=URI-MULTIPLE
-        --enable-sinks=FAKE|ENCODE_FILE|ENCODE_PROGRAM_4K_FILE|RENDER|RENDER,FAKE|RENDER,ENCODE_PROGRAM_4K_FILE
+        --enable-sinks=FAKE|ARCHIVE[,ARCHIVE...]|RENDER|RENDER,FAKE|RENDER,ARCHIVE[,ARCHIVE...]
         --start-time=S [-t=L] [-c FILE] [--require-telemetry-replay] [--options=KEY=VALUE]...
         [--settings-overlay FILE] [--ui-preview-windows=CHANNEL:NUMBER,... --ui-preview-active=CHANNEL]
         [--render-realtime]
@@ -51,10 +51,26 @@ A termination. The launcher cancels: status 143, nothing under an archive's name
 database marked failed. The application dies by the signal: its claim, what it wrote of its archive and its
 database are left as they were.
 
-An archive under a manifest is the 4K copy: the program says the bitrate it opens it at (the application
-its sink's, the launcher its own or the one its own key names, which the application refuses), writes it into
-the run's working directory and registers it; what it holds is a text that says how many pictures and what was
-in them, the camera's frames. A run that plans its camera marks its manifest.
+An archive under a manifest is the 4K copy: the program says the bitrate it opens it at (each program its
+own, or the one the launcher's own key names), writes it into the run's working directory and registers it;
+what it holds is a text that says how many pictures and what was in them, the camera's frames. A run that
+plans its camera marks its manifest.
+
+Unit 31b's launches. A line may name several archives (the Program archive, the 4K copy, the mobile copy, the
+stitched archive), each by its file. The Program archive and the 4K copy are opened at the launcher's own key's
+number where the line names the key and no bitrate of the archive's own sink; an archive's text says what it was
+encoded at and what bit rate its header states. With the rink map on, each archive's text says that the map is
+drawn, with its lines, and on which frames it has players: from the second on for a Program archive, never for the
+stitched one; a game whose map's file is gone gets no map and one line that says so. A camera framed by the rink map
+says that the map is prepared and then ready, and records the framed camera as `program` beside the native one, its
+settings and the game's directory; with every adjustment off, and for a game without its map's file, the launch is
+refused, and for a map of another calibration it is refused once the game is claimed, when the map's load has bound
+the generation's identity to the copy of the game it read, as a playback's first launch on a copy does. A detector
+with an interval of one detects on every other sample, and the track is carried over the rest; an interval below
+nought or of the tracker's budget is refused. A container that is not MP4, a profile the outputs do not write and
+the launcher's key beside an H.264 archive are refused. Each refusal is each program's own: the launcher's once it
+has started, with status 1 and its words; the application's at its start-up, one line around the same words and
+status 78, with the game untouched.
 
 A render sink is Program's preview, which draws into no window (HSTREAM_AMD_PREVIEW_OFFSCREEN=1). With the
 desktop's windows the program says which channel the launch selects and that it is armed, under the request
@@ -107,9 +123,29 @@ DISCARDED = dict(
 REFUSED_COMMAND = "runtime command failed: unsupported or malformed AMD Program command"
 # The request each program answers its launch's own selection of a channel by, and its words for that answer.
 FIRST_REQUEST = {True: (2, "GPU preview branch re-armed"), False: (1, "GPU preview branch activated")}
-# The bitrate each program opens the 4K copy at where nothing names one, in kbit/s, and the launcher's own key.
-BITRATES = {True: 29506, False: 29372}
+# The launcher's own key for an archive's bitrate.
 LAUNCHERS_BITRATE = "runtime.amd.output.bitrate_kbps"
+# Unit 31b. The archives a line may name: the sink, the option that names its file, its section, and what
+# each program opens it at where nothing names a bitrate, in kbit/s.
+ARCHIVES = {
+    "program": ("ENCODE_FILE", "video_out.output_video_path", "sink2", {True: 29506, False: 29372}),
+    "program-4k": ("ENCODE_PROGRAM_4K_FILE", "pipeline.sink6.output-file", "sink6", {True: 29506, False: 29372}),
+    "program-mobile": ("ENCODE_PROGRAM_MOBILE_FILE", "pipeline.sink7.output-file", "sink7",
+                       {True: 24000, False: 24000}),
+    "stitched": ("ENCODE_STITCHED_FILE", "pipeline.sink5.output-file", "sink5", {True: 67142, False: 61000}),
+}
+RINK_CAMERA = "pipeline.ds-playtracker.private-properties.rink-camera-"
+NO_ADJUSTMENT = "Select a rink-framing adjustment or turn off rink-aware framing"
+CANNOT_START = ("Rink-aware framing cannot start: %s. Open Rink map and goals to review and save the map, or turn off "
+                "rink-aware framing.")
+NO_MAP = "Save a reviewed rink map before using rink-aware framing or the mini-map"
+OLDER_MAP = "The rink map belongs to an older calibration; review and save it again"
+LAUNCHER_REFUSES = "a Program launch the AMD launcher refuses: "
+ADMISSION_REFUSES = "what the AMD launcher's admission refuses: "
+# The highest bitrate an encoder takes, in kbit/s.
+ENCODERS_HIGHEST = 2048000
+# The tracker's lost-frame budget, which bounds a detector's interval.
+LOST_FRAMES = 30
 # A published output's name, by its kind in a manifest.
 PUBLISHED = {"telemetry": ("_telemetry", ".db"), "program-4k": ("-program_4k_output-with-audio", ".mp4")}
 
@@ -258,7 +294,12 @@ def program(words):
         elif word.startswith("--start-time="):
             start = Decimal(word.split("=", 1)[1])
         elif word.startswith("-t="):
-            limit = Fraction(word.split("=", 1)[1])
+            # A length of time is a decimal number of seconds, as the programs read one: a ratio is none.
+            text = word.split("=", 1)[1]
+            if not re.fullmatch(r"\d+(\.\d+)?", text):
+                print("hstream-cli: INVALID_ARGUMENT: Invalid seconds in time string: " + text, flush=True)
+                return 1
+            limit = Fraction(text)
         elif word.startswith("--enable-sinks="):
             sinks = word.split("=", 1)[1]
         elif word == "--require-telemetry-replay":
@@ -277,17 +318,21 @@ def program(words):
         elif word != "--enable-sources=URI-MULTIPLE":
             print("no Program the stand-in plays: " + word, file=sys.stderr)
             return 78
-    if game is None or start is None or sinks not in ("FAKE", "ENCODE_FILE", "ENCODE_PROGRAM_4K_FILE", "RENDER",
-                                                      "RENDER,FAKE", "RENDER,ENCODE_PROGRAM_4K_FILE"):
+    # The render sink is Program's preview; beside it stand the sink that discards, archives, or nothing.
+    parts = (sinks or "").split(",")
+    renders = "RENDER" in parts
+    beside = [part for part in parts if part != "RENDER"]
+    discards = renders and beside == ["FAKE"]
+    by_sink = {sink: kind for kind, (sink, _, _, _) in ARCHIVES.items()}
+    kinds = [] if beside in ([], ["FAKE"]) else [by_sink.get(sink) for sink in beside]
+    if game is None or start is None or sinks is None or None in kinds or parts.count("RENDER") > 1 or (
+            not renders and not beside):
         print("no Program the stand-in plays", file=sys.stderr)
         return 78
     # A layer of settings the line names lies under the line's own options.
     options = {**overlay, **options}
     # A preview is the render sink's, with the desktop's window for Program and a channel that is shown, into
     # no window; the words of one are no other line's.
-    renders = sinks.startswith("RENDER")
-    discards = sinks == "RENDER,FAKE"
-    sinks = sinks[len("RENDER,"):] if sinks.startswith("RENDER,") else ("" if renders else sinks)
     if renders != bool(windows) or renders != (active is not None) or (paced and not renders) or (
             renders and ("program" not in windows or active not in windows)):
         print("no Program the stand-in plays: a preview's words", file=sys.stderr)
@@ -296,14 +341,11 @@ def program(words):
         print("no Program the stand-in plays: a preview into a window", file=sys.stderr)
         return 78
     manifest = os.environ.get("HSTREAM_JOB_MANIFEST")
-    # The 4K copy is a managed run's here, and the launcher's own bitrate key is the launcher's alone.
-    if sinks == "ENCODE_PROGRAM_4K_FILE" and not manifest:
-        print("no Program the stand-in plays: the 4K copy without a manifest", file=sys.stderr)
-        return 78
-    if application and LAUNCHERS_BITRATE in options:
-        print("The AMD application does not yet support an archive's bitrate by the AMD launcher's own key",
-              file=sys.stderr)
-        return 78
+    # An archive's file is the one the line names; the 4K copy of a managed run that names none is the run's.
+    for kind in kinds:
+        if ARCHIVES[kind][1] not in options and not (kind == "program-4k" and manifest):
+            print("no Program the stand-in plays: an archive without its file: " + kind, file=sys.stderr)
+            return 78
     # The application refuses a line under a runner's name and a structural file that is not the one.
     if application and os.environ.get("HSTREAM_AMD_PROGRAM_RUNNER"):
         print("The AMD application does not yet support starting a launch", file=sys.stderr)
@@ -337,6 +379,104 @@ def program(words):
             (Path(os.environ["HM_GAME_DIR"]) / game / "_hockeymon" / "game-operation.yaml").write_text("owner: x\n")
         return 0 if fault == "refusal_status" else 1
 
+    root = Path(os.environ["HM_GAME_DIR"]) / game
+    state = root / "_hockeymon"
+    claim = state / "game-operation.yaml"
+
+    def bound_to_this_copy():
+        """The generation's identity says where the calibration's artifacts are. The first launch on a copy of
+        a game that loads them writes it again for that copy, whichever program makes it; a later launch finds
+        it bound and leaves it as it is."""
+        identity = state / "stitching_generation_id"
+        bound = "bound to %s\n" % state
+        text = identity.read_text()
+        if not text.endswith(bound):
+            identity.write_text(text.splitlines(keepends=True)[0] + bound)
+
+    def written_by_a_playback():
+        bound_to_this_copy()
+        for journal in (".hstream-rink-journal-v1", ".hstream-stitch-journal-v1"):
+            (state / journal).write_bytes(b"")
+        for written in ["manifest.json"] + (["config.yaml"] if application else []):
+            (state / written).write_bytes((state / written).read_bytes())
+        if application:
+            (state / "hstream-runtime").mkdir(exist_ok=True)
+            (state / "hstream-runtime" / "play_tracker_config-e32c484523e4ee9.yaml").write_text("camera: {}\n")
+
+    place = options.get("pipeline.ds-playtracker.private-properties.telemetry-db-dir")
+
+    def refuse(words, lead=LAUNCHER_REFUSES, claimed=False, status=9):
+        """A launch that is refused for what it asks, by each program in its own way. `claimed`: both refuse it
+        once the game is claimed, the application with `status`."""
+        if fault == "refusal_makes" and place:
+            Path(place).mkdir(parents=True, exist_ok=True)
+        if application and not claimed:
+            if fault == "refusal_says_more":
+                print("AMD runtime: a note of the selection", file=sys.stderr)
+            print("The AMD application does not yet support %s%s (hm::application::StartUp)" % (lead, words),
+                  file=sys.stderr)
+            if fault == "refusal_touches":
+                (state / "manifest.json").write_bytes((state / "manifest.json").read_bytes())
+            return 0 if fault == "refusal_status" else 78
+        # The launcher has claimed the game by then, and both have where the game's map is asked for: the
+        # map's load reads the calibration's artifacts, and binds their identity to a copy it finds unbound.
+        claim.write_text("owner: stand-in\n")
+        print("hstream-cli: FAILED_PRECONDITION: " + words, file=sys.stderr)
+        if claimed and not (application and fault == "stale_leaves_less"):
+            bound_to_this_copy()
+        for journal in (".hstream-rink-journal-v1", ".hstream-stitch-journal-v1"):
+            (state / journal).write_bytes(b"")
+        (state / "manifest.json").write_bytes((state / "manifest.json").read_bytes())
+        if application and fault == "stale_leaves_more":
+            (state / "config.yaml").write_bytes((state / "config.yaml").read_bytes())
+        if fault != "refusal_claims":
+            claim.unlink()
+        if fault == "refusal_status":
+            return 0
+        return status if application else 1
+
+    # A container that is not MP4 and a profile the outputs do not write, named for the sink of one of the
+    # line's archives; and the launcher's own bitrate key beside an archive the launcher does not write.
+    for kind in kinds:
+        section = ARCHIVES[kind][2]
+        outputs = "AMD archives currently require Main10 HEVC in MP4"
+        if options.get("pipeline.%s.container" % section, "1") != "1" and fault != "container_written":
+            if application:
+                return refuse("an archive in a container other than MP4 (pipeline.%s.container)" % section, "")
+            return refuse(outputs)
+        if kind != "program-mobile" and options.get("pipeline.%s.profile" % section, "1") != "1":
+            if application:
+                return refuse("an archive's profile that the AMD outputs do not write (pipeline.%s.profile)" % section,
+                              "")
+            return refuse(outputs)
+        if (kind in ("program", "program-4k") and options.get("pipeline.%s.codec" % section) == "1" and
+                (LAUNCHERS_BITRATE in options or not application)):
+            return refuse("AMD archives require a nonnegative sink ID and hardware HEVC")
+    # A detector's interval: the launcher's admission's bound.
+    interval = int(options.get("pipeline.primary-gie.interval", "0"))
+    if fault != "interval_unbounded":
+        if interval < 0:
+            return refuse("pipeline.primary-gie.interval must not be negative", ADMISSION_REFUSES)
+        if interval >= LOST_FRAMES:
+            return refuse("pipeline.primary-gie.interval=%d waits %d frames for the next detection, which "
+                          "runtime.amd.tracker.keep_lost_frames=%d does not let a track that missed one live" % (
+                              interval, interval + 1, LOST_FRAMES), ADMISSION_REFUSES)
+    # A program without the bound plays the launch: one below nought as with no interval.
+    interval = max(interval, 0)
+    # A camera framed by the rink map: with no adjustment, without the map's file, and, once the game is
+    # claimed, with a map of another calibration.
+    framed = options.get(RINK_CAMERA + "enable", "0") in ("1", "true")
+    adjustments = [setting for setting in ("anticipate", "frame-goals", "adaptive-zoom")
+                   if options.get(RINK_CAMERA + setting, "1" if setting == "anticipate" else "0") in ("1", "true")]
+    saved_map = state / "rink-map.yaml"
+    if framed and fault != "framing_unchecked":
+        if not adjustments:
+            return refuse(NO_ADJUSTMENT)
+        if not saved_map.exists():
+            return refuse(CANNOT_START % NO_MAP)
+        if re.search(r"^calibration_revision: 0+$", saved_map.read_text(), re.M):
+            return refuse(CANNOT_START % OLDER_MAP, claimed=True)
+
     rate = Fraction(*told["rate"])
     period = Fraction(10**9) / rate
     phase = Fraction(told["phase_ns"])
@@ -347,19 +487,7 @@ def program(words):
     if fault == "one_more" and limit is not None:
         count += 1
 
-    root = Path(os.environ["HM_GAME_DIR"]) / game
-    state = root / "_hockeymon"
-    claim = state / "game-operation.yaml"
     claim.write_text("owner: stand-in\n")
-
-    def written_by_a_playback():
-        for journal in (".hstream-rink-journal-v1", ".hstream-stitch-journal-v1"):
-            (state / journal).write_bytes(b"")
-        for written in ["manifest.json"] + (["config.yaml"] if application else []):
-            (state / written).write_bytes((state / written).read_bytes())
-        if application:
-            (state / "hstream-runtime").mkdir(exist_ok=True)
-            (state / "hstream-runtime" / "play_tracker_config-e32c484523e4ee9.yaml").write_text("camera: {}\n")
 
     saying = threading.Lock()
 
@@ -398,28 +526,78 @@ def program(words):
         marked["planned_camera"] = True
         Path(manifest).write_text(json.dumps(marked) + "\n")
 
-    # The archive, as the stand-in writes one: a text that says how many pictures it holds. It is written whole
-    # at each picture, so that a run that dies leaves what was written of it.
-    archive = Path(options["video_out.output_video_path"]) if sinks == "ENCODE_FILE" else None
-    bitrate = None
-    if sinks == "ENCODE_PROGRAM_4K_FILE":
-        archive = Path(manifest).parent / (game + "-program_4k_output.mp4")
-        bitrate = BITRATES[application]
-        if LAUNCHERS_BITRATE in options and fault != "ignores_bitrate":
+    # The archives, as the stand-in writes one: a text that says how many pictures it holds. Each is written
+    # whole at each picture, so that a run that dies leaves what was written of it. `archive` is the first: the
+    # one a line with one archive writes.
+    archives, bitrates = {}, {}
+    for kind in kinds:
+        _, names, section, opened_at = ARCHIVES[kind]
+        archives[kind] = (Path(options[names]) if names in options
+                          else Path(manifest).parent / (game + "-program_4k_output.mp4"))
+        bitrate = opened_at[application]
+        own = options.get("pipeline.%s.bitrate" % section)
+        if own and not (kind == "program-4k" and fault == "copys_own_ignored"):
+            bitrate = (int(own) + 999) // 1000
+        elif kind in ("program", "program-4k") and LAUNCHERS_BITRATE in options and fault not in (
+                "ignores_bitrate", "key_ignored"):
             bitrate = int(options[LAUNCHERS_BITRATE])
-        say("HSTREAM_AMD_ARCHIVE sink=3 width=3840 height=2160 bitrate-kbps=%d" % bitrate)
+        bitrates[kind] = bitrate
+        # The stitched archive is opened, and said, at the first panorama.
+        if kind != "stitched" and (kind != "program" or len(kinds) > 1 or LAUNCHERS_BITRATE in options):
+            say("HSTREAM_AMD_ARCHIVE sink=%s width=3840 height=2160 bitrate-kbps=%d" % (
+                "3" if kinds == ["program-4k"] else section[4:], bitrate))
+    archive = archives[kinds[0]] if kinds else None
+    bitrate = bitrates["program-4k"] if kinds == ["program-4k"] else None
+    # A key's number that no encoder takes ends the launch, each program its own way: the launcher where it
+    # opens the archive, with status 1; the application where its sinks are made, with status 13. Neither
+    # plays a pair or leaves a file under the archive's name.
+    past = [kind for kind in kinds if kind in ("program", "program-4k") and LAUNCHERS_BITRATE in options and
+            not options.get("pipeline.%s.bitrate" % ARCHIVES[kind][2]) and bitrates[kind] > ENCODERS_HIGHEST]
+    if past and fault != "encoder_holds":
+        words = "Archive bitrate or key interval exceeds the selected encoder's limits"
+        if fault == "encoder_other_words":
+            words = "The encoder takes no such bitrate"
+        if application:
+            print("The sinks' bin could not be made: %s (create_sink_bin)" % words, file=sys.stderr, flush=True)
+        else:
+            print("hstream-cli: INVALID_ARGUMENT: " + words, file=sys.stderr, flush=True)
+        if fault == "encoder_leaves_archive":
+            archives[past[0]].write_text(json.dumps(dict(frames=0, partial=True)) + "\n")
+        written_by_a_playback()
+        if fault != "encoder_claims":
+            claim.unlink()
+        if fault == "encoder_status":
+            return 0
+        return 13 if application else 1
 
-    def write_archive(told):
-        beside = archive.with_name(archive.name + ".next")
+    def write_archive(told, path=None):
+        path = path or archive
+        beside = path.with_name(path.name + ".next")
         beside.write_text(json.dumps(told) + "\n")
-        os.replace(beside, archive)
+        os.replace(beside, path)
 
-    if archive is not None:
-        write_archive(dict(frames=0, partial=True))
+    for path in archives.values():
+        write_archive(dict(frames=0, partial=True), path)
+
+    # The rink map on the archives: drawn where the launch asks for it and the game has its map's file; a game
+    # without one gets one line and no map.
+    mapped = options.get("output.rink-map.enable") == "true" and bool(kinds)
+    if mapped and not saved_map.exists():
+        if fault != "unavailable_silent":
+            words = "another reason" if fault == "unavailable_other_words" else "FAILED_PRECONDITION: " + NO_MAP
+            for _ in range(2 if fault == "unavailable_twice" else 1):
+                print("HSTREAM_OUTPUT_RINK_MAP status=unavailable message=" + words, file=sys.stderr, flush=True)
+        mapped = fault == "unavailable_draws"
+    elif mapped and fault == "says_unavailable":
+        print("HSTREAM_OUTPUT_RINK_MAP status=unavailable message=FAILED_PRECONDITION: " + NO_MAP, file=sys.stderr,
+              flush=True)
+    if fault == "map_not_drawn":
+        mapped = False
+    if framed and fault != "framing_no_prepared":
+        say("HSTREAM_RINK_CAMERA status=prepared")
 
     # The recording, where the launch names a place for it: announced when it is begun. A desktop's launch
     # whose own settings switch its recording off has none, whatever place is named.
-    place = options.get("pipeline.ds-playtracker.private-properties.telemetry-db-dir")
     desktops = os.environ.get("HSTREAM_UI_PARENT_PID")
     if desktops and "HSTREAM_UI_PREVIEW_OVERLAYS" in os.environ and not manifest:
         if int(desktops) != os.getppid():
@@ -528,7 +706,7 @@ def program(words):
                 elif launchers:
                     say("HSTREAM_SEEK status=failed generation=%s reason=%s" % (
                         generation, "recording-telemetry" if place else "historical-telemetry"))
-                elif mode != "off" or sinks not in ("", "FAKE"):
+                elif mode != "off" or kinds:
                     say("HSTREAM_SEEK status=rejected generation=%s reason=nonlocal-output-active" % generation)
                 else:
                     say("HSTREAM_SEEK status=rejected generation=%s reason=telemetry-capture-active" % generation)
@@ -577,8 +755,13 @@ def program(words):
         sequence = len(times) + (1 if fault == "gap" and len(times) >= 3 else 0)
         say("HSTREAM_AMD_FRAME sequence=%d time-ns=%d" % (sequence, moment))
         times.append(moment)
-        if archive is not None:
-            write_archive(dict(frames=len(times), partial=True))
+        for path in archives.values():
+            write_archive(dict(frames=len(times), partial=True), path)
+        if len(times) == 1:
+            if framed and fault != "framing_no_ready":
+                say("HSTREAM_RINK_CAMERA status=ready")
+            if "stitched" in kinds:
+                say("HSTREAM_AMD_ARCHIVE sink=5 width=7680 height=2000 bitrate-kbps=%d" % bitrates["stitched"])
         if renders:
             # Program's picture is drawn where its channel is shown, and cleared where it is not; a channel
             # says once that its window drew, at the first pair after it was selected.
@@ -601,8 +784,9 @@ def program(words):
         if database is not None and fault != "abort_outcome":
             connection.execute("UPDATE runs SET outcome='failed' WHERE run_id=?", (run,))
             connection.commit()
-        if archive is not None and fault != "abort_leaves_archive":
-            archive.unlink()
+        if fault != "abort_leaves_archive":
+            for path in archives.values():
+                path.unlink()
         written_by_a_playback()
         if fault != "abort_claim":
             claim.unlink()
@@ -617,15 +801,21 @@ def program(words):
     samples = len(times) - (1 if fault == "fewer_samples" else 0)
     tracks = 0
     pictures = []
+    carried = None
     if database is not None:
         for sample in range(1, samples + 1):
             if source is not None:
                 kept = source[sample - 1]
                 detections = kept["detections"]
                 track = kept["track"] if mode == "tracks" else (track_of(detections) if sample > 1 else None)
+            elif interval and (sample - 1) % (interval + 1) and fault != "interval_ignored":
+                # A pair the detector passes by: no detection, and the track the tracker carries over it.
+                detections = []
+                track = None if fault == "interval_loses_tracks" else carried
             else:
                 detections = [(10.5 * ordinal + first + sample, 20.0, 30.0, 60.0, 0.9, 0) for ordinal in range(2)]
                 track = track_of(detections) if sample > 1 else None
+            carried = track if track is not None else (track_of(detections) if detections else carried)
             if fault == "replay_other_detection" and source is not None and sample == 3:
                 detections = [(detections[0][0] + 1e-6, *detections[0][1:]), *detections[1:]]
             if fault == "replay_other_track" and source is not None and sample == 4:
@@ -652,6 +842,13 @@ def program(words):
                 if fault != "plan_no_native":
                     rectangles["program-native"] = native
                 rectangles["program"] = native if fault == "plan_is_follower" else frame
+            if framed:
+                # The camera the run framed with is recorded as `program`, the native policy's beside it.
+                native = rectangles["program"]
+                if fault != "framing_no_native":
+                    rectangles["program-native"] = native
+                rectangles["program"] = (native[0] + 11.0 + (1e-6 if fault == "framed_differs" else 0), native[1] + 2.0,
+                                         native[2] * 0.95, native[3] * 0.95)
             if fault == "no_program":
                 del rectangles["program"]
             # A picture is what the camera's frame shows of the pair.
@@ -667,6 +864,13 @@ def program(words):
                                       "pipeline": {"ds-playtracker": {"private-properties": {
                                           "telemetry-db-dir": "/elsewhere" if fault == "settings_directory" else place,
                                           "telemetry-game-id": label}}}}}
+        if framed:
+            # The settings the play tracker framed with, once, and the directory it read the map from.
+            chosen = "anticipate=1;frame-goals=1;adaptive-zoom=%d" % (0 if fault == "framing_settings" else 1)
+            connection.execute(
+                "INSERT INTO config_events VALUES(?,2,0,'rink-camera','settings',?,'','')", (run, chosen))
+            configuration["resolved"]["pipeline"]["ds-playtracker"]["private-properties"][
+                "rink-camera-game-directory"] = "/elsewhere" if fault == "framing_directory" else str(root)
         launchers = (not application) != (fault == "envelope_of_the_other")
         if launchers:
             launch["first-sample-time-ns"] = times[0] if times else 0
@@ -698,17 +902,30 @@ def program(words):
                      if (kept["track"] is not None if mode == "tracks" else index > 0))
         tracks += 1 if fault == "seek_other_counts" else 0
 
-    if archive is not None:
+    if fault == "other_picture" and pictures:
+        pictures[-1] = pictures[-1] + [1]
+    for kind, path in archives.items():
         whole = dict(frames=reported - (1 if fault == "archive_short" else 0))
-        if bitrate is not None:
-            if fault == "other_picture" and pictures:
-                pictures[-1] = pictures[-1] + [1]
+        if kinds == ["program-4k"]:
             whole.update(bitrate=bitrate, pictures=pictures)
-        write_archive(whole)
-        if bitrate is not None and fault != "registers_no_archive":
-            held = json.loads(Path(manifest).read_text())
-            held["outputs"].append(dict(path=str(archive), kind="program-4k"))
-            Path(manifest).write_text(json.dumps(held) + "\n")
+        if kinds != ["program"] or mapped or LAUNCHERS_BITRATE in options or framed or interval:
+            # What unit 31b's cases read of an archive: its kind, the bitrate its header states, what its
+            # pictures showed, and its rink map: whether it is drawn, with its lines, on which frames it has
+            # players, and whether the picture changed outside it.
+            players = [mapped and index >= 1 and kind != "stitched" and fault != "no_players"
+                       for index in range(len(times))]
+            if fault == "stitched_players" and kind == "stitched":
+                players = [mapped and index >= 1 for index in range(len(times))]
+            whole.update(kind=kind, bitrate=20000 if fault == "header_flat" else bitrates[kind],
+                         encoded_at=20000 if fault == "encoded_flat" else bitrates[kind],
+                         pictures=pictures + ([[0]] if fault == "other_picture" and not pictures else []),
+                         map=dict(drawn=mapped, lines=mapped and fault != "no_map_lines", players=players,
+                                  spills=mapped and fault == "map_everywhere"))
+        write_archive(whole, path)
+    if kinds == ["program-4k"] and manifest and fault != "registers_no_archive":
+        held = json.loads(Path(manifest).read_text())
+        held["outputs"].append(dict(path=str(archive), kind="program-4k"))
+        Path(manifest).write_text(json.dumps(held) + "\n")
     if fault == "leaves_a_process":
         subprocess.Popen(["sleep", "4"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                          stderr=subprocess.DEVNULL)

@@ -26,8 +26,11 @@
 #include "hstream/src/libs/scoreboard/Reading.h"
 #include "hstream/src/libs/stitching/GameConfig.h"
 #include "hstream/src/libs/stitching/TransactionState.h"
+#include "src/apps/hstream-cli/amd_sides/ArchiveBitrate.h"
+#include "src/apps/hstream-cli/amd_sides/LauncherStitcher.h"
 #include "src/apps/hstream-cli/amd_sides/ProgramSize.h"
 #include "src/apps/hstream-cli/amd_sides/RecordingLaunch.h"
+#include "src/apps/hstream-cli/amd_sides/RinkFramingLaunch.h"
 
 namespace hm::application::amd {
 namespace {
@@ -131,6 +134,9 @@ absl::StatusOr<ProgramLaunch> ResolveProgramLaunch(const hm::program::AmdPipelin
     if (!configuration.ok())
       return configuration.status();
     launch.configuration = std::move(*configuration);
+    // What the AMD launcher gives its stitcher by these layers is kept for model preparation, whose
+    // document has no layers (LauncherStitcher.h, unit 25b): a launch that goes on is the last one resolved.
+    KeepLauncherStitcher(ReadLauncherStitcher(launch.configuration));
     return launch;
   } catch (const std::exception& error) {
     return absl::InvalidArgumentError(std::string("Program startup configuration: ") + error.what());
@@ -201,15 +207,19 @@ std::optional<std::string> ProgramLaunchNotPlayed(const ProgramLaunch& launch, b
         !admitted.ok())
       return "what the AMD launcher's admission refuses: " + std::string(admitted.message());
     // What the launcher's shared graph plays and the one application has not been shown to play yet: a
-    // camera framed by the rink map, a detector that passes frames by, a stitched output that is rotated.
-    // The admission of a runner that has none of them names each. Two things of the shared graph are asked
-    // for: a play tracker that records into the directory the launch names, and the diagnostic drawings of
-    // a launch (unit 28), whose switches reach the cropper and the play tracker through the application's
-    // own settings.
+    // stitched output that is rotated. The admission of a runner that does not turn it names it. Four things
+    // of the shared graph are asked for: a play tracker that records into the directory the launch names;
+    // the diagnostic drawings of a launch (unit 28), whose switches reach the cropper and the play tracker
+    // through the application's own settings; a play tracker that frames by the rink map, and a detector
+    // that passes frames by (unit 31b).
     if (const absl::Status played =
-            hm::program::ValidateAmdProgramAdmission(recorded.admitted, true, false, true, false, false);
+            hm::program::ValidateAmdProgramAdmission(recorded.admitted, true, true, true, true, false);
         !played.ok())
       return "what the one application does not play yet: " + std::string(played.message());
+    // A camera framed by the rink map: what the launcher's resolver refuses of its settings, and a game
+    // that has no saved map (RinkFramingLaunch.h, unit 31b).
+    if (const auto framed = RinkFramingNotPlayed(launch))
+      return *framed;
     const auto unselected = hm::program::ProgramScoreboardUnselected(launch.configuration);
     if (!unselected.ok())
       return refused(unselected.status());
@@ -349,44 +359,10 @@ std::optional<std::string> ProgramArchivesNotWritten(const ProgramLaunch& launch
     const auto rink_map = hm::rink_map::ResolveSettings(launch.configuration.values);
     if (!rink_map.ok())
       return "a Program launch the AMD launcher refuses: " + std::string(rink_map.status().message());
-    if (rink_map->enabled)
-      return std::string("the rink map on an archive (output.rink-map)");
-    // The launcher's own bitrate. Where a layer names `runtime.amd.output.bitrate_kbps` and no bitrate of the
-    // archive's sink outranks it, the launcher writes its Program archive and its 4K copy at that number
-    // (program/ProgramArchiveConfig.cpp, the last branch of an archive's bitrate; it reads the key for no
-    // other archive). An archive here has its sink's bitrate, as NVIDIA's has, and would be written at
-    // another one without a word. The condition is the launcher's own, and so is how a sink is found.
     const auto rank = [&](const std::string& path) {
       const auto found = launch.configuration.ranks.find(path);
       return found == launch.configuration.ranks.end() ? 0 : found->second;
     };
-    const auto none = [](const YAML::Node& node) {
-      return !node.IsDefined() || node.IsNull() ||
-          (node.IsScalar() && (node.Scalar() == "null" || node.Scalar() == "~"));
-    };
-    const char* const launchers = "runtime.amd.output.bitrate_kbps";
-    const char* const canonical = "video_out.bit_rate";
-    const int key = rank(launchers);
-    for (const bool copy : {false, true}) {
-      if (key <= 0 || !sinks.count(copy ? "ENCODE_PROGRAM_4K_FILE" : "ENCODE_FILE"))
-        continue;
-      const int type = copy ? hm::sink_schema::kEncodeProgram4KFile : hm::sink_schema::kEncodeFile;
-      for (const auto& entry : launch.configuration.values["pipeline"]) {
-        const auto section = entry.first.as<std::string>();
-        const YAML::Node sink = entry.second;
-        if (section.rfind("sink", 0) != 0 || !sink.IsMap() || !sink["type"] || sink["type"].as<int>() != type)
-          continue;
-        int sinks_own = rank("pipeline." + section + ".bitrate");
-        // The canonical bitrate is the Program archive's, where it outranks both. A sink need not have a
-        // bitrate of its own: the node is chosen, never written.
-        const bool canonicals = !copy && rank(canonical) > sinks_own && rank(canonical) > key;
-        const YAML::Node bitrate = canonicals ? launch.configuration.values["video_out"]["bit_rate"] : sink["bitrate"];
-        if (canonicals)
-          sinks_own = rank(canonical);
-        if (none(bitrate) || sinks_own <= 0 || sinks_own < key)
-          return std::string("an archive's bitrate by the AMD launcher's own key (") + launchers + ")";
-      }
-    }
     // A container or a profile that a layer names for the sink of one of the line's archives, and that the
     // AMD outputs do not write: every archive is MP4, an HEVC archive is Main 10 and an H.264 one High. The
     // launcher refuses both by the key's rank and asks no profile of its mobile copy
@@ -423,6 +399,10 @@ std::optional<std::string> ProgramArchivesNotWritten(const ProgramLaunch& launch
           return "an archive's profile that the AMD outputs do not write (" + prefix + "profile)";
       }
     }
+    // The launcher's own bitrate key, where a layer names it: what the launcher's resolver refuses of the
+    // line, and the number it writes an archive at kept for the sinks' side (ArchiveBitrate.h, unit 31b).
+    if (const auto keyed = LaunchersBitrateNotWritten(launch, sinks))
+      return *keyed;
   } catch (const std::exception& error) {
     return std::string("a Program launch whose settings do not read: ") + error.what();
   }
