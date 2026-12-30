@@ -139,6 +139,12 @@ def main():
         accepted("seek_recording", True, "an application that reads its input from the start", plays_first=0)
         accepted("seek_at_launch", True, "an application that reads its input before its first pair", plays_first=0)
         accepted("seek_at_launch", True, "an application that reads its input behind its fifth pair", plays_first=5)
+        # The application stops its sources some time behind the stop it reads: the pairs that come out
+        # until then are played, however many there are.
+        accepted("seek_then_quit", True, "an application that shows five pairs of the new place behind a stop",
+                 stop_pairs=5)
+        accepted("quit_at_launch", True, "an application that plays four pairs before its sources are stopped",
+                 first_pairs=4)
 
         stopped = "the run stopped answering at step"
         for fault, case, application, named in (
@@ -253,14 +259,34 @@ def main():
                 # A stop behind a seek.
                 ("stopped_seek_answered", "seek_then_quit", True, ("the answer of a seek that a stop came behind",)),
                 ("stopped_seek_no_pair", "seek_then_quit", True, ("the runs of pairs",)),
-                ("stopped_seek_two_pairs", "seek_then_quit", False, ("one pair of the new place",)),
+                ("stopped_seek_reads_on", "seek_then_quit", False, ("the runs of pairs",)),
+                ("stopped_seek_two_pairs", "seek_then_quit", False, ("the pairs of the new place",)),
+                ("stopped_seek_waits", "seek_then_quit", True, ("the stream's end did not come",)),
+                ("old_frame_after_seek", "seek_then_quit", True, ("a pair off its place",)),
+                ("old_frame_after_seek", "seek_then_quit", False, ("a pair off its place",)),
                 ("no_answer", "seek_then_quit", False, ("the answers",)),
                 ("lands_early", "seek_then_quit", False, ("the pair after the seek",)),
                 ("lands_early", "seek_then_quit", True, ("the pair after the seek",)),
                 ("wrong_last_record", "seek_then_quit", True, ("the last record",)),
-                ("phases_missing", "seek_then_quit", True, (stopped,)),
+                ("phases_missing", "seek_then_quit", True, ("the seeks' own records",)),
                 ("claim_left", "seek_then_quit", True, ("claimed",))):
             refused(fault, case, application, *named)
+        # The application's pairs behind a stop are open in their number and in nothing else: among several
+        # the count leaves none out, each lies one period behind the one before it, the last record counts
+        # them all, and a seek that a stop came with is not answered as carried out. The pairs of a stopped
+        # start are one run of pairs, whose count does not start again, from the launch's start.
+        for fault, case, named, more in (
+                ("stopped_seek_gap", "seek_then_quit", ("the pairs do not count from nought",), dict(stop_pairs=4)),
+                ("stopped_seek_skips", "seek_then_quit", ("a pair off its place",), dict(stop_pairs=4)),
+                ("stopped_seek_disorder", "seek_then_quit", ("a pair off its place",), dict(stop_pairs=4)),
+                ("wrong_last_record", "seek_then_quit", ("the last record",), dict(stop_pairs=4)),
+                ("stopped_seek_answered", "seek_then_quit", ("the answer of a seek that a stop came behind",),
+                 dict(stop_pairs=4)),
+                ("gap", "quit_at_launch", ("the pairs do not count from nought",), dict(first_pairs=6)),
+                ("wrong_last_record", "quit_at_launch", ("the last record",), dict(first_pairs=4)),
+                ("quit_counts_again", "quit_at_launch", ("the runs of pairs",), dict(first_pairs=4)),
+                ("first_late", "quit_at_launch", ("the first pair",), dict(first_pairs=4))):
+            refused(fault, case, True, *named, **more)
         # A jump that is read before the first pair and carried out all the same.
         refused("jump_at_launch_taken", "seek_at_launch", True, "a jump before the first pair", plays_first=0)
         # A start with no pair that neither plays nor ends, as a source did that queued an end which never

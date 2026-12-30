@@ -27,6 +27,9 @@ constexpr char kMaskBuilder[] = "create_dsfieldmask_bin";
 constexpr char kTrackerBuilder[] = "create_tracking_bin";
 // The name a tracker's count of the objects it has passed on is kept under, on the tracker.
 constexpr char kTrackObservations[] = "hstream-amd-track-observations";
+// The name a detector carries once its `src` pad has the probe that gives its objects their border: a
+// kept detector is housed in a bin again with its pads, and with them the probe (PreparedDetector.h).
+constexpr char kBordersGiven[] = "hstream-amd-detector-borders";
 // How a refusal of the AMD application's begins (Refusal.h).
 constexpr char kRefusal[] = "The AMD application does not yet support ";
 
@@ -151,20 +154,29 @@ absl::Status BuildDetectorBin(const NvDsGieConfig* config, const DetectorMaker& 
   if (detector.ok()) {
     // The component the detector's objects carry: the detector's own word, and for an element that is no
     // panorama detector the section's, where it names one. What leaves the detector is given its border
-    // there, before the bin's pad: the mask and the tracker see it.
+    // there, before the bin's pad: the mask and the tracker see it. The probe is the element's, once: a
+    // kept detector that is housed again comes with it.
     std::optional<int> component = request->component;
     if (const auto model = hm::program::DescribePanoramaInfer(*detector); model.ok())
       component = model->component_id;
-    GstPad* out = component ? gst_element_get_static_pad(*detector, "src") : nullptr;
+    GstPad* out = component && !g_object_get_data(G_OBJECT(*detector), kBordersGiven)
+        ? gst_element_get_static_pad(*detector, "src")
+        : nullptr;
     if (out) {
       gst_pad_add_probe(out, GST_PAD_PROBE_TYPE_BUFFER, GiveBorders, GINT_TO_POINTER(*component), nullptr);
+      g_object_set_data(G_OBJECT(*detector), kBordersGiven, GINT_TO_POINTER(1));
       gst_object_unref(out);
     }
     // A detection benchmark's launch counts what leaves its detector, once an element (DetectionBenchmark.h).
     if (component)
       benchmark::CountDetections(*detector, *component);
   }
-  return House(detector, "primary_gie_bin", "primary_gie", bin, &NvDsPrimaryGieBin::primary_gie);
+  const absl::Status housed = House(detector, "primary_gie_bin", "primary_gie", bin, &NvDsPrimaryGieBin::primary_gie);
+  // The kept detector stands in its bin, or the bin could not be made and the reference was let go: either
+  // way it is no builder's any more (PreparedDetector.h). The pointer is only compared there.
+  if (detector.ok())
+    DetectorHoused(*detector);
+  return housed;
 }
 
 absl::Status BuildFieldMaskBin(const NvDsDsFieldMaskConfig* config, NvDsDsFieldMaskBin* bin) {

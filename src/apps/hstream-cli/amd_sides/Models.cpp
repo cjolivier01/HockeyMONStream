@@ -1,14 +1,16 @@
 // Model preparation and the frame sampler for AMD, in the one application (ModelPreparation.h). A launch
 // is prepared in steps (ModelSteps.h has them and their order): its sections are held to one device; a
 // section that runs a model AMD prepares none for is refused by its name; Program's size as AMD renders
-// it is written into the document; the detector is compiled, kept for the builder of its bin and written
-// into the document (unit 25); and the graph's plugins are loaded. The compile is the launch's `models`
-// stage: a stop interrupts it, and a detector the AMD build cannot run ends the launch before a graph
-// exists. What was kept and not taken is let go when the application releases what was prepared. The
-// low-memory profile keeps the detector in force: on AMD a detector's precision is its inference file's
-// own. The detection benchmark's two questions are answered (unit 31c, DetectionBenchmark.h of this
-// directory). No frame is sampled yet.
-// docs/gpu-backend-one-application-plan.md, units 22 to 25 and 31c.
+// it is written into the document, and the stitcher's output buffers as the AMD launcher has them, with
+// the workspace a layer chooses (unit 25b); the detector is compiled, kept for the builder of its bin and
+// written into the document (unit 25); and the graph's plugins are loaded. The compile is the launch's
+// `models` stage: a stop interrupts it, and a detector the AMD build cannot run ends the launch before a
+// graph exists. The kept detector is let go when the application releases what was prepared and no bin
+// has it: a pipeline that is built again is given the same element (PreparedDetector.h).
+// The low-memory profile keeps the detector in force: on AMD a detector's precision is its inference
+// file's own. The detection benchmark's two questions are answered (unit 31c, DetectionBenchmark.h of
+// this directory). No frame is sampled yet.
+// docs/gpu-backend-one-application-plan.md, units 22 to 25, 25b and 31c.
 #include "src/apps/hstream-cli/ModelPreparation.h"
 
 #include <utility>
@@ -167,31 +169,6 @@ absl::StatusOr<std::optional<hm::application::amd::DetectorRequest>> hm::applica
   return std::optional<DetectorRequest>(std::move(*request));
 }
 
-absl::Status hm::application::amd::models::ReadsEveryFrame(const DetectorRequest& request) {
-  constexpr char kPreparation[] = "hm::application::PrepareModels";
-  // The inference file with the request's interval in the file's own place: what the detector is made from.
-  const auto inference = ReadDetectorInference(request);
-  if (!inference.ok())
-    return inference.status();
-  const YAML::Node property = (*inference)["property"];
-  const YAML::Node interval = property["interval"];
-  int passed_by = 0;
-  if (interval.IsDefined() && !interval.IsNull()) {
-    try {
-      passed_by = interval.as<int>();
-    } catch (const YAML::Exception&) {
-      return absl::InvalidArgumentError(
-          "The detector's inference file " + request.inference_file.string() + ": interval is not a whole number");
-    }
-  }
-  if (passed_by == 0)
-    return absl::OkStatus();
-  const std::string where = request.interval ? std::string("pipeline.primary-gie.interval")
-                                             : "interval of " + request.inference_file.string();
-  return Unsupported(
-      kPreparation, ("a detector that passes frames by (" + where + " is " + std::to_string(passed_by) + ")").c_str());
-}
-
 absl::Status hm::application::amd::models::CompileDetector(const DetectorRequest& request, const DetectorMaker& make) {
   auto made = make(request);
   if (!made.ok())
@@ -247,13 +224,20 @@ absl::Status PrepareModels(
       if (const absl::Status size = amd::FitProgramSize(resolved, pipeline); !size.ok())
         return size;
     }
+    // The stitcher's output buffers are the AMD launcher's, and its workspace a layer's choice by the
+    // launcher's key, where the stitcher is on and the launch's layers were read (LauncherStitcher.h):
+    // written, like the size, before the parse.
+    if (const YAML::Node stitcher = sections["hmstitcher"];
+        stitcher.IsDefined() && stitcher.IsMap() && On(stitcher["enable"]))
+      amd::GiveStitcherTheLaunchers(resolved, pipeline, amd::KeptLauncherStitcher());
   }
   const auto detector = amd::models::DetectorOf(pipeline, config_directory);
   if (!detector.ok())
     return detector.status();
   if (*detector) {
-    if (const absl::Status every = amd::models::ReadsEveryFrame(**detector); !every.ok())
-      return every;
+    // The detector's interval is its section's (DetectorInterval.h, unit 31b).
+    if (const absl::Status sections = amd::models::IntervalIsTheSections(**detector); !sections.ok())
+      return sections;
     if (const absl::Status cache = amd::RequireMiopenKernelCache(); !cache.ok())
       return cache;
     // The launch's maker: the compile, through the launch's model cache and under the launch's stop.
@@ -267,7 +251,9 @@ absl::Status PrepareModels(
 }
 
 void ReleasePreparedModels() {
-  // A detector no builder took: its last reference frees the model.
+  // The kept detector, where it is free: one no builder took, at the application's first call, and at
+  // the pass's end the one whose pipeline is gone. Its last reference frees the model. One that stands in
+  // a bin stays kept for a pipeline that is made again (PreparedDetector.h).
   amd::ReleaseDetector();
 }
 

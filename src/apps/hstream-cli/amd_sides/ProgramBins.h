@@ -29,8 +29,9 @@
 namespace hm::application::amd {
 
 // The detector's bin, `primary_gie_bin`, around the detector of the configuration's request, which is
-// named `primary_gie`: the detector model preparation kept for that request, or one `make` makes now
-// (PreparedDetector.h). What the request's reading refuses is refused here.
+// named `primary_gie`: the detector model preparation kept for that request, where no other bin has it,
+// or one `make` makes now (PreparedDetector.h). The kept detector stays kept: the bin of a pipeline that
+// is built again gets the same element. What the request's reading refuses is refused here.
 absl::Status BuildDetectorBin(const NvDsGieConfig* config, const DetectorMaker& make, NvDsPrimaryGieBin* bin);
 
 // The border a detected object has when it leaves the SDK's detector element: width 3, red and opaque,

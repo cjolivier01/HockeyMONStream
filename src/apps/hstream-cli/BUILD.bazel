@@ -126,6 +126,7 @@ HSTREAM_CLI_DEPS = [
     "//src/apps/apps-common:preview_capture_receipt",
     "//src/libs/tracking:camera_seek_state",
     "//src/libs/common:paced_playback",
+    "//src/libs/common:compressed_queues",
     "//src/libs/common:paced_playback_config",
     "//src/libs/stitching:rink_mask_input_store",
     "//src/apps/apps-common:pipeline_startup_error",
@@ -604,6 +605,7 @@ HSTREAM_AMD_SIDES_SRCS = glob(
     "amd_sides/ProgramBins.h",
     "amd_sides/ProgramLaunch.h",
     "amd_sides/ProgramSize.h",
+    "amd_sides/LauncherStitcher.h",
     "amd_sides/ArchiveSettings.h",
     "amd_sides/AudioRoute.h",
     "amd_sides/EncoderLimits.h",
@@ -624,6 +626,11 @@ HSTREAM_AMD_SIDES_SRCS = glob(
     "amd_sides/ElementError.h",
     "amd_sides/ReplayTracker.h",
     "amd_sides/RecordingLaunch.h",
+    "amd_sides/ArchiveRinkMap.h",
+    "amd_sides/RinkFramingLaunch.h",
+    "amd_sides/DetectorInterval.h",
+    "amd_sides/ArchiveBitrate.h",
+    "amd_sides/SettingsBesideAPreview.h",
     "amd_sides/DetectionBenchmark.h",
     "amd_sides/BenchmarkLaunch.h",
 ]
@@ -666,7 +673,7 @@ HSTREAM_AMD_SIDES_DEPS = [
     # What the sinks' side makes an instance's archives with (unit 26): the VA encoders of a device by
     # their render node, the element an output reads and the AMD launcher's output behind it, the
     # launcher's branch for the stitched archive, the device's render node, and the rink map's settings,
-    # which an archive refuses.
+    # by which an archive's output draws the map (unit 31b).
     "//src/libs/gpu/vaapi:va_element",
     "//src/libs/program:program_handoff_sink",
     "//src/libs/program:va_program_bridge",
@@ -680,6 +687,12 @@ HSTREAM_AMD_SIDES_DEPS = [
     # What the start-up reads a launch's recording with (unit 31a): the AMD launcher's own answer to
     # whether and where a launch records.
     "//src/libs/program:telemetry_config",
+] + [
+    # What the start-up reads a framed launch with (unit 31b): the AMD launcher's resolver of the play
+    # tracker's rink-framing settings; and what it asks an archive's bitrate by the launcher's own key of:
+    # the launcher's resolver of its archives.
+    "//src/libs/program:rink_framing",
+    "//src/libs/program:archive_config",
 ]
 
 # What the sides are linked with beyond their dependencies: the start-up tells Xlib of its threads for a
@@ -736,6 +749,8 @@ cc_binary(
 HSTREAM_AMD_SIDES_TEST_SRCS = [source for source in HSTREAM_AMD_SIDES_SRCS if source.endswith(".h")] + [
     "PipelineRuntimeEnvironment.cpp",
     "PipelineRuntimePaths.cpp",
+    # And the application's source whose install the archives' rink map asks for (unit 31b).
+    "OutputRinkMap.cpp",
 ] + HSTREAM_CLI_ONE_HDRS
 
 # Every function of AMD's sides, asked once: what it answers, or the words it refuses with, where
@@ -754,6 +769,8 @@ cc_test(
 cc_test(
     name = "amd_sides_capture_test",
     srcs = ["amd_sides/AmdSidesTest.cpp", "PipelineRuntimeEnvironment.cpp", "PipelineRuntimePaths.cpp"] +
+           # The application's source whose install the archives' rink map asks for (unit 31b).
+           ["OutputRinkMap.cpp"] +
            HSTREAM_AMD_SIDES_SRCS + HSTREAM_CLI_ONE_HDRS,
     copts = HSTREAM_CLI_COPTS + ["-DHSTREAM_CONFIGURATOR_GUARD"],
     linkopts = HSTREAM_AMD_SIDES_LINKOPTS,
@@ -989,6 +1006,27 @@ cc_test(
     size = "small",
     srcs = ["amd_sides/ProgramSizeTest.cpp"] + HSTREAM_AMD_SIDES_TEST_SRCS,
     copts = HSTREAM_CLI_COPTS,
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS,
+)
+
+# The stitcher's output buffers and workspace as the AMD launcher has them: the launcher's answer read
+# from a launch's layers over the shipped baseline and structural file, the answer kept, and what model
+# preparation's step writes into the stitcher's section and says. No GPU.
+cc_test(
+    name = "amd_launcher_stitcher_test",
+    size = "small",
+    srcs = ["amd_sides/LauncherStitcherTest.cpp"] + HSTREAM_AMD_SIDES_TEST_SRCS,
+    args = [
+        "$(location //configs:baseline.yaml)",
+        "$(location //configs:ds_hockey_app_config.yaml)",
+    ],
+    copts = HSTREAM_CLI_COPTS,
+    data = [
+        "//configs:baseline.yaml",
+        "//configs:ds_hockey_app_config.yaml",
+    ],
     tags = ["amd-only"],
     target_compatible_with = AMD_ONLY,
     deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS,
@@ -1451,6 +1489,89 @@ cc_test(
     deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS,
 )
 
+# The rink map on an archive, rink framing and the launcher's bitrate key in the one application for AMD
+# (docs/gpu-backend-one-application-plan.md, unit 31b). Their sources are sides like the others, taken by the
+# glob of HSTREAM_AMD_SIDES_SRCS; each has a test of its own here. The unit's fourth, the detector's interval
+# (amd_sides/DetectorInterval.h), is held by amd_resolved_document_test.
+#
+# The game's rink map on an archive (amd_sides/ArchiveRinkMap.h), on stand-ins: the settings, the load's two
+# outcomes and the record of a map that cannot be loaded, in the words the two sources that say it have,
+# what an output is given, and the players' half through the application's own install on a stand-in
+# pipeline: asked by the sinks' bin as it goes up, once a bin, with no element put into a branch. No GPU.
+cc_test(
+    name = "amd_archive_rink_map_test",
+    size = "small",
+    srcs = ["amd_sides/ArchiveRinkMapTest.cpp"] + HSTREAM_AMD_SIDES_TEST_SRCS,
+    args = ["$(location OutputRinkMap.cpp)", "$(location AmdPipelineApp.cpp)"],
+    copts = HSTREAM_CLI_COPTS,
+    data = ["AmdPipelineApp.cpp", "OutputRinkMap.cpp"],
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS,
+)
+
+# What the files a launch reads are, for the three tests below, which read launches of a game of their own.
+HSTREAM_AMD_LAUNCH_TEST_FILES = [
+    "//configs:baseline.yaml",
+    "//configs:ds_hockey_app_config.yaml",
+    "//configs:play_tracker_config.yaml",
+    "//configs:config_infer_yolov8m_hockey_roles.yaml",
+]
+
+# What the start-up reads of a launch that frames by the rink map (amd_sides/RinkFramingLaunch.h), on a game
+# of the test's own: each refusal of the launcher's resolver by its words, a game without a map's file, where
+# the reading stands among Program's others, and the words against the launcher's source, the configurator's
+# and the map's own load. No GPU is asked.
+cc_test(
+    name = "amd_rink_framing_launch_test",
+    size = "small",
+    srcs = ["amd_sides/RinkFramingLaunchTest.cpp", "amd_sides/LaunchTestGame.h"] + HSTREAM_AMD_SIDES_TEST_SRCS,
+    args = ["$(location %s)" % file for file in HSTREAM_AMD_LAUNCH_TEST_FILES] + [
+        "$(location AmdPipelineApp.cpp)",
+        "$(location configurator.cpp)",
+    ],
+    copts = HSTREAM_CLI_COPTS,
+    data = HSTREAM_AMD_LAUNCH_TEST_FILES + [
+        "AmdPipelineApp.cpp",
+        "configurator.cpp",
+        "//configs:scoreboard_layouts",
+    ],
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS,
+)
+
+# The AMD launcher's own key for an archive's bitrate (amd_sides/ArchiveBitrate.h), on a game of the test's
+# own: what the key decides in each layer and beside each bitrate that can outrank it, held line by line to
+# the launcher's resolver, what that resolver refuses of a line that names the key, that the asking makes
+# nothing, and the sinks' side. No GPU is asked.
+cc_test(
+    name = "amd_archive_bitrate_test",
+    size = "small",
+    srcs = ["amd_sides/ArchiveBitrateTest.cpp", "amd_sides/LaunchTestGame.h"] + HSTREAM_AMD_SIDES_TEST_SRCS,
+    args = ["$(location %s)" % file for file in HSTREAM_AMD_LAUNCH_TEST_FILES],
+    copts = HSTREAM_CLI_COPTS,
+    data = HSTREAM_AMD_LAUNCH_TEST_FILES + ["//configs:scoreboard_layouts"],
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS,
+)
+
+# What a line with the render sink is refused of the unit's four settings (amd_sides/SettingsBesideAPreview.h),
+# on a game of the test's own: each of the four by its words, what is passed over, which of two is said, what
+# the launcher's resolvers refuse in their words, and that the reading makes nothing. No GPU is asked.
+cc_test(
+    name = "amd_settings_beside_a_preview_test",
+    size = "small",
+    srcs = ["amd_sides/SettingsBesideAPreviewTest.cpp", "amd_sides/LaunchTestGame.h"] + HSTREAM_AMD_SIDES_TEST_SRCS,
+    args = ["$(location %s)" % file for file in HSTREAM_AMD_LAUNCH_TEST_FILES],
+    copts = HSTREAM_CLI_COPTS,
+    data = HSTREAM_AMD_LAUNCH_TEST_FILES + ["//configs:scoreboard_layouts"],
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS,
+)
+
 # The recording cases (AmdRestCases.py): a run that records the play tracker's database, one that is
 # terminated while it records, a managed run for the telemetry alone, a replay of a recording's tracks and of
 # its detections, a camera planned over a recording, and a managed run that replays a recording's tracks
@@ -1532,6 +1653,66 @@ py_test(
         "AmdRestCaseTest.py",
         "AmdRestStandIn.py",
     ],
+    data = ["//src/libs/recording:schema.sql"],
+    main = "AmdRestCaseTest.py",
+)
+
+# Unit 31b's cases of the same script, which it plays with `--settings`: the rink map on the archives of a
+# launch and of a managed run, a game whose map is gone, a camera framed by the rink map, a detector that
+# passes frames by and an archive at the launcher's own bitrate key. They have rules of their own, by role as
+# the recording cases have, so that each set stands inside its own rule's time. Every case plays a private
+# copy of the game, which has to have a reviewed rink map. First by the AMD launcher asked for the shared
+# graph.
+py_test(
+    name = "amd_rest_settings_lifecycle_test",
+    timeout = "long",
+    srcs = HSTREAM_AMD_REST_SRCS,
+    args = [
+        "$(location :hstream-cli)",
+        "--settings",
+        "--finalizer=$(location //src/apps/hstream-finalize:hstream-finalize)",
+        "--plan=$(location //src/libs/recording:look_ahead_camera_plan)",
+        "--probe=$(location //src/libs/media:clip_probe)",
+    ],
+    data = [":hstream-cli"] + HSTREAM_AMD_REST_TOOLS,
+    env_inherit = HSTREAM_AMD_REST_ENV,
+    main = "AmdRestCases.py",
+    tags = ["manual", "local", "gpu", "amd-only"],
+    target_compatible_with = AMD_ONLY,
+)
+
+# The same seven by the one application (`hstream-cli-one`) with the launcher beside it: each launch is made
+# by both programs under one compiled detector and at the same bitrates, and the application's archives are
+# held to the launcher's by the archive comparer and its recordings to the launcher's to the bit.
+py_test(
+    name = "amd_rest_settings_one_test",
+    timeout = "long",
+    srcs = HSTREAM_AMD_REST_SRCS,
+    args = [
+        "$(location :hstream-cli-one)",
+        "--one",
+        "--settings",
+        "--launcher=$(location :hstream-cli)",
+        "--finalizer=$(location //src/apps/hstream-finalize:hstream-finalize)",
+        "--plan=$(location //src/libs/recording:look_ahead_camera_plan)",
+        "--probe=$(location //src/libs/media:clip_probe)",
+    ],
+    data = [":hstream-cli", ":hstream-cli-one"] + HSTREAM_AMD_REST_TOOLS,
+    env_inherit = HSTREAM_AMD_REST_ENV,
+    main = "AmdRestCases.py",
+    tags = ["manual", "local", "gpu", "amd-only"],
+    target_compatible_with = AMD_ONLY,
+)
+
+# Those seven against the stand-in program, as amd_rest_case_test holds the recording cases: no GPU, no game
+# and no backend.
+py_test(
+    name = "amd_rest_settings_case_test",
+    srcs = HSTREAM_AMD_REST_SRCS + [
+        "AmdRestCaseTest.py",
+        "AmdRestStandIn.py",
+    ],
+    args = ["--settings"],
     data = ["//src/libs/recording:schema.sql"],
     main = "AmdRestCaseTest.py",
 )

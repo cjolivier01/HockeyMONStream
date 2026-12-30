@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
-"""The recording cases of the AMD lifecycle list, for the AMD launcher and for the one application.
+"""The recording cases of the AMD lifecycle list, and the cases of the rink map, of rink framing, of a
+detector's interval and of the launcher's bitrate key, for the AMD launcher and for the one application.
 
-    AmdRestCases.py CLI [--one] [--launcher=PATH] [--finalizer=PATH] [--plan=PATH] [--probe=PATH] [CASE...]
+    AmdRestCases.py CLI [--one] [--settings] [--launcher=PATH] [--finalizer=PATH] [--plan=PATH] [--probe=PATH]
+                    [CASE...]
 
 CLI is the program under test: the AMD launcher (`hstream-cli` of a ROCm build), asked for the shared graph by
 HSTREAM_AMD_PROGRAM_RUNNER as the desktop's case asks it, or, with `--one`, the one application
@@ -12,6 +14,19 @@ a replay of its detections, a camera planned over the recording, and the two a r
 by: a managed run that replays a recording's tracks into an archive, and the same run with the planned camera,
 each as a function of a program and its role. The replay of a recording's tracks is also sent a seek, in a
 launch of its own that records nothing: neither program carries it out, and each says so in its own words.
+
+A start that names no case plays those eight. With `--settings` it plays seven others, which have rules of their
+own in the build file so that each set stands inside its rule's time: the harness's `rink_map`, `rink_framing`
+and `detector_interval` by role, with what the harness has not. They are
+`rink_map` and `rink_map_unavailable` (the game's rink map on the archives of a launch, and the same
+launch of a game whose map's file is gone), `rink_map_managed` (the map on a managed run's published
+archive), `rink_framing` and `rink_framing_unmapped` (a camera framed by the rink map, and the framed launch
+of a game without a usable map), `detector_interval` (a detector that passes frames by) and `bitrate_key`
+(an archive at the launcher's own bitrate key, `runtime.amd.output.bitrate_kbps`). With `--one
+--launcher=PATH` each makes its launch by both programs under one compiled detector and the same bitrates,
+and holds the one application's archives to the launcher's by the archive comparer and its recordings to the
+launcher's to the bit. They need a game with a reviewed rink map (`_hockeymon/rink-map.yaml`) and Hugin's
+`pano_trafo`, with which a program prepares the map.
 
 What both programs are held to alike is written once. Where the answer is the launcher's own, the case names
 what each program says (ANSWERS): those are the differences between the two, and nothing else is.
@@ -30,11 +45,14 @@ under HM_GAME_DIR, ffprobe and ffmpeg, and PyYAML. Every case plays a private co
 is HSTREAM_AMD_TEST_MODEL_CACHE where that is set, so that a second run compiles nothing. With
 HSTREAM_AMD_TEST_LOGS, a directory, what each launch printed is kept there, a file a launch.
 
-amd_rest_case_test plays every case against a stand-in program (AmdRestStandIn.py): no GPU.
+amd_rest_case_test plays every one of the eight against a stand-in program (AmdRestStandIn.py), and
+amd_rest_settings_case_test every one of the seven: no GPU.
 """
 
+import contextlib
 from fractions import Fraction
 import importlib.util
+import io
 import json
 import math
 import os
@@ -75,6 +93,12 @@ def launches():
 CASES = ["telemetry", "telemetry_abort", "telemetry_only_managed", "replay_tracks", "replay_detections",
          "look_ahead", "replay_managed", "look_ahead_managed"]
 
+# Unit 31b's cases, which a start plays with `--settings` where it names none: the rink map on an archive, a
+# camera framed by the rink map, a detector that passes frames by, an archive at the launcher's own bitrate
+# key. Four settings of a launch; the build file gives their cases rules of their own.
+SETTINGS_CASES = ["rink_map", "rink_map_unavailable", "rink_map_managed", "rink_framing", "rink_framing_unmapped",
+                  "detector_interval", "bitrate_key"]
+
 # How long a recording is that a case makes to replay, and how much of it the replay plays, in seconds: the
 # replay ends inside the recording, which has to cover the replay's end.
 RECORDED = Fraction(2)
@@ -91,31 +115,60 @@ REPLAYED = Fraction(1)
 #                 is as its writer left it, not marked complete
 #   planned       a camera planned over a recording: the launcher's admission refuses the key, in these words,
 #                 with status 1 and nothing played; the application plans it (None)
+#   refused       a launch a program refuses for what it asks (unit 31b's cases): the launcher once it has
+#                 started, with status 1 and its words; the application at its start-up, before the game is
+#                 claimed, with status 78 and one line, its sentence around the same words, and nothing else
+#   stale_map     a framed launch of a game whose rink map is of another calibration, which both refuse once
+#                 the game is claimed: the status each ends with
+#   container, profile
+#                 the words an archive in a container that is not MP4 is refused with, and one of a profile
+#                 the outputs do not write: the launcher has one sentence for both, the application names
+#                 the sink's key ({} is the sink's section)
+#   encoder       a key's number that no encoder takes: the launcher ends the launch where it opens the archive,
+#                 the application where its sinks are made, each with its own status and its own line around
+#                 the launcher's sentence
 #   replay_seek   a seek sent into a replay that records nothing, which neither program carries out: the
 #                 launcher refuses it with its own reason for a run that replays; the application's admission
 #                 of a seek, the one NVIDIA has, takes none in a run that replays and answers as it does for
 #                 every run a seek is not local to
 LOOK_AHEAD_REFUSED = "AMD Program does not yet support the look-ahead camera; disable rink.camera.look_ahead.enabled"
+ENCODER_REFUSES = "Archive bitrate or key interval exceeds the selected encoder's limits"
+START_UP_REFUSES = "The AMD application does not yet support %s (hm::application::StartUp)\n"
 ANSWERS = {
     "launcher": dict(
         envelope=dict(first_sample=True, files=True, defaults=True, documents=False),
         terminated=dict(code=143, archive=False, claimed=False, complete=0, outcome="failed"),
         planned=LOOK_AHEAD_REFUSED,
+        refused=dict(code=1, before_the_claim=False),
+        stale_map=dict(code=1),
+        container="AMD archives currently require Main10 HEVC in MP4",
+        profile="AMD archives currently require Main10 HEVC in MP4",
+        encoder=dict(code=1, words="hstream-cli: INVALID_ARGUMENT: " + ENCODER_REFUSES),
         replay_seek="HSTREAM_SEEK status=failed generation=%d reason=historical-telemetry"),
     "one": dict(
         envelope=dict(first_sample=False, files=False, defaults=False, documents=True),
         terminated=dict(code=-signal.SIGTERM, archive=True, claimed=True, complete=0, outcome="incomplete"),
         planned=None,
+        refused=dict(code=78, before_the_claim=True),
+        stale_map=dict(code=9),
+        container="an archive in a container other than MP4 (pipeline.{}.container)",
+        profile="an archive's profile that the AMD outputs do not write (pipeline.{}.profile)",
+        encoder=dict(code=13, words="The sinks' bin could not be made: " + ENCODER_REFUSES + " (create_sink_bin)"),
         replay_seek="HSTREAM_SEEK status=rejected generation=%d reason=nonlocal-output-active"),
 }
+# What the application's start-up says before the words of a refusal that is the launcher's resolver's, and
+# before one that is the launcher's admission's.
+LAUNCHER_REFUSES = "a Program launch the AMD launcher refuses: "
+ADMISSION_REFUSES = "what the AMD launcher's admission refuses: "
 
 # What a publication leaves in a game's state beside its receipt: its lock's file, of no bytes.
 PUBLICATION_LOCK = ".hm-output-publication.lock"
 # The archive a managed replay writes: the 4K copy, by its sink, its kind in a receipt and in the archive
 # comparison, and its name in a published file's.
 MANAGED_SINK, MANAGED_KIND, MANAGED_NAME = "ENCODE_PROGRAM_4K_FILE", "program-4k", "program_4k_output"
-# What a program says of an archive it opens, and the launcher's own key for an archive's bitrate, which the
-# one application has not: its archives take their sink's.
+# What a program says of an archive it opens, and the launcher's own key for an archive's bitrate, which both
+# programs write the Program archive and the 4K copy at where it decides (the one application from unit 31b
+# on: where no layer names the key its archives take their sink's).
 ARCHIVE_RECORD = re.compile(r"^HSTREAM_AMD_ARCHIVE sink=\d+ width=\d+ height=\d+ bitrate-kbps=(\d+)$")
 LAUNCHERS_BITRATE = "--options=runtime.amd.output.bitrate_kbps="
 # The word a run that planned its camera is published under (docs/output-labels.md).
@@ -153,6 +206,14 @@ def structural_file(cli):
 
 def text_of(run):
     return "".join(line for _, line in run.log)
+
+
+def spelled(limit):
+    """A length of time as a launch's option takes it: a decimal number of seconds, which a ratio is not."""
+    thousandths, rest = divmod(limit * 1000, 1)
+    assert not rest, ("a length of time finer than a thousandth of a second", limit)
+    text = "%d.%03d" % divmod(int(thousandths), 1000)
+    return text.rstrip("0").rstrip(".")
 
 
 def bits(value):
@@ -197,7 +258,8 @@ class Context:
     test gives its own reader, rate and patience."""
 
     def __init__(self, cli, application, game, start, directory, launcher=None, finalizer=None, plan=None,
-                 probe=None, rate=None, patience=600, archive=None, structural=None, compare=None):
+                 probe=None, rate=None, patience=600, archive=None, structural=None, compare=None,
+                 map_measures=None, header_bitrate=None, encoded_apart=None, compiles=True, lost_frames=30):
         harness = lifecycle()
         self.cli, self.application = cli, application
         self.role = "one" if application else "launcher"
@@ -215,6 +277,17 @@ class Context:
         self.compare = compare or (lambda one, other, kind: archives_differ(self, one, other, kind))
         self.structural = Path(structural) if structural else structural_file(cli)
         self.cache = harness.program_fake_cache(self.directory)
+        # Unit 31b's cases. What an archive with the rink map shows against the same launch's without it, the
+        # bit rate an archive's own header states, and whether two directories' archives are encoded
+        # differently, kind by kind; whether the programs compile a detector, which two
+        # programs that are compared are given one of (a stand-in compiles none); and the tracker's lost-frame
+        # budget, the baseline's `runtime.amd.tracker.keep_lost_frames`, which bounds a detector's interval.
+        self.map_measures = map_measures or globals()["map_measures"]
+        self.header_bitrate = header_bitrate or globals()["header_bitrate"]
+        self.encoded_apart = encoded_apart or (lambda one, other, kinds: globals()["encoded_apart"](
+            self, one, other, kinds))
+        self.compiles = compiles
+        self.lost_frames = lost_frames
 
 
 class Case:
@@ -336,6 +409,23 @@ def archives_differ(context, one, other, kind):
     if done.returncode == 0:
         return None
     return "ArchivePairs exits %d: %s%s" % (done.returncode, done.stdout[-1500:], done.stderr[-500:])
+
+
+def encoded_apart(context, one, other, kinds):
+    """For each kind, whether the archives two directories hold are a comparison and their encoded pictures
+    are not the same bytes: the archive comparer's own answer (amd_sides/ArchivePairs.py --json). A pair that
+    could not be compared is no answer."""
+    assert context.probe, ("the archives' comparison needs the clip probe: --probe=PATH")
+    comparer = Path(__file__).with_name("amd_sides") / "ArchivePairs.py"
+    with tempfile.TemporaryDirectory(prefix="archive-pairs-") as scratch:
+        told = Path(scratch) / "pairs.json"
+        done = subprocess.run([sys.executable, "-B", str(comparer), "--probe", context.probe, "--kinds", kinds,
+                               "--json", str(told), str(one), str(other)], capture_output=True, text=True, timeout=1800)
+        assert done.returncode in (0, 1) and told.exists(), (
+            "the archives could not be compared", done.returncode, done.stdout[-1500:], done.stderr[-500:])
+        compared = json.loads(told.read_text())["kinds"]
+    assert sorted(compared) == sorted(kinds.split(",")), ("the kinds compared", sorted(compared), kinds)
+    return {kind: not compared[kind]["encoded_pictures_the_same"] for kind in compared}
 
 
 class Followed:
@@ -931,7 +1021,7 @@ def replay_managed_case(context, name):
                 published=sorted(path.name for path in artifacts.values()))
     leaves = own.leaves()
     if held_to_launcher:
-        # The launcher's archive at the application's bitrate: its own key, which the application has not.
+        # The launcher's archive at the application's bitrate, by the launcher's own key.
         bitrate = own.bitrate()
         theirs = ManagedReplay(case, context.launcher, False, source, source_run, LAUNCHERS_BITRATE + str(bitrate))
         their_artifacts, their_number = theirs.published(source, source_run, " (by the launcher)")
@@ -1048,6 +1138,758 @@ def look_ahead_managed_case(context, name):
     print(json.dumps(told), flush=True)
 
 
+# ---------------------------------------------------------------------------------------------------------
+# Unit 31b: the rink map on an archive, a camera framed by the rink map, a detector that passes frames by,
+# and an archive at the AMD launcher's own bitrate key.
+
+# The archives the comparer knows, by kind: the sink a line names for each and the file's name in a directory
+# the comparer reads (amd_sides/ArchivePairs.py).
+ARCHIVE_SINKS = {"program": "ENCODE_FILE", "program-4k": "ENCODE_PROGRAM_4K_FILE",
+                 "program-mobile": "ENCODE_PROGRAM_MOBILE_FILE", "stitched": "ENCODE_STITCHED_FILE"}
+ARCHIVE_FILES = {"program": "program_8k_output.mp4", "program-4k": "program_4k_output.mp4",
+                 "program-mobile": "program_mobile_output.mp4", "stitched": "stitched_output.mp4"}
+# The structural file's sinks, by the archive each writes.
+ARCHIVE_SECTIONS = {"program": "sink2", "program-4k": "sink6", "program-mobile": "sink7", "stitched": "sink5"}
+# A key's number that no encoder takes: the VA encoders' own bound is 2,048,000 kbit/s.
+PAST_EVERY_ENCODER = 4000000
+# The bitrates both programs are given where their archives are compared: each program reads the cameras' bits
+# a pixel its own way, so the Program archive and the 4K copy are written at the launcher's own key, which both
+# honour, and the stitched archive at its sink's own, in kbit/s and in bit/s.
+PROGRAM_KBPS, STITCHED_BPS = 30000, 60000000
+RINK_CAMERA = "pipeline.ds-playtracker.private-properties.rink-camera-"
+NO_ADJUSTMENT = "Select a rink-framing adjustment or turn off rink-aware framing"
+NO_MAP = ("Rink-aware framing cannot start: Save a reviewed rink map before using rink-aware framing or the "
+          "mini-map. Open Rink map and goals to review and save the map, or turn off rink-aware framing.")
+MAP_RECORD = "HSTREAM_OUTPUT_RINK_MAP "
+MAP_UNAVAILABLE = ("HSTREAM_OUTPUT_RINK_MAP status=unavailable message=FAILED_PRECONDITION: Save a reviewed rink map "
+                   "before using rink-aware framing or the mini-map")
+
+
+def archive_words(directory, kinds, bitrates=True):
+    """The options that name each archive's file in `directory` by the comparer's names, the stitched
+    archive's filter, which the launcher's standard program has to be given, and the bitrates made one."""
+    words = []
+    for kind in kinds:
+        path = Path(directory) / ARCHIVE_FILES[kind]
+        if kind == "program":
+            words.append("--options=video_out.output_video_path=" + str(path))
+        else:
+            words.append("--options=pipeline.%s.output-file=%s" % (ARCHIVE_SECTIONS[kind], path))
+    if "stitched" in kinds:
+        words.append("--options=pipeline.sink5.interpolation-method=default")
+        if bitrates:
+            words.append("--options=pipeline.sink5.bitrate=%d" % STITCHED_BPS)
+    if bitrates and ("program" in kinds or "program-4k" in kinds):
+        words.append(LAUNCHERS_BITRATE + str(PROGRAM_KBPS))
+    return words
+
+
+def sinks_of(kinds):
+    return ",".join(ARCHIVE_SINKS[kind] for kind in kinds)
+
+
+def map_words(enabled):
+    """The options of a launch with the rink map on its archives, or off, at the size and the place the map's
+    measures are taken for."""
+    return ["--options=output.rink-map.enable=" + ("true" if enabled else "false"),
+            "--options=output.rink-map.size=compact", "--options=output.rink-map.position=upper-right"]
+
+
+def model_keys(run):
+    """The keys a launch asked its model cache for, in its order."""
+    found = [lifecycle().MODEL_CACHE_LINE.match(line.strip()) for _, line in run.log]
+    return [match.group(2) for match in found if match]
+
+
+def one_detector(case, launchers_keys, said, what=""):
+    """Holds a launch of the one application to the compiled detector the launcher's launch made or found, in
+    the cache both are launched with (the harness's one_compiled_detector says why): `launchers_keys` are the
+    keys the launcher's launch asked its cache for, and `said` the lines the application's launch printed,
+    which have the cache's line once, a hit by the launcher's key. A stand-in compiles nothing."""
+    if not case.context.compiles:
+        return
+    assert launchers_keys, (case.name + what, "the launcher said no key of its compiled detector")
+    lifecycle().one_compiled_detector(
+        case.name + what, launchers_keys, {"log": [(None, line) for line in said], "text": "\n".join(said)})
+
+
+def said_by(run):
+    """The lines a launch printed."""
+    return [line for _, line in run.log]
+
+
+def refused_launch(case, args, words, what, application=None, made=(), env=None, lead=LAUNCHER_REFUSES):
+    """A launch each program refuses for what it asks: the launcher once it has started, with status 1 and
+    its words; the one application at its start-up, with status 78 and one line and no other, its sentence
+    around `lead` and the same words, and the game's saved state as it was to the byte: it is refused before
+    the game is claimed. Neither plays a pair, opens an archive, makes one of `made`, or leaves a claim or a
+    process; what the launcher changed in the game is no more than a playback writes. Returns the launch."""
+    harness, context, name = lifecycle(), case.context, case.name + what
+    application = context.application if application is None else application
+    answers = ANSWERS["one" if application else "launcher"]["refused"]
+    before = harness.saved_state(case.root, context.game)
+    run = case.launch(args, application=application, env=env)
+    text = text_of(run)
+    try:
+        assert run.code == answers["code"], (name, "the status of a refused launch", run.code, text[-2000:])
+        assert words in text, (name, "the words of the refusal", words, text[-2000:])
+        assert not case.pairs(run), (name, "a refused launch played", len(case.pairs(run)))
+        assert not any(line.startswith(("HSTREAM_OUTPUT type=archive", "HSTREAM_AMD_ARCHIVE "))
+                       for _, line in run.log), (name, "a refused launch opened an archive")
+        assert not case.claimed() and not run.left, (name, "what a refused launch left", run.left)
+        for path in made:
+            assert not Path(path).exists(), (name, "a refused launch made", str(path))
+        after = harness.saved_state(case.root, context.game)
+        changed = sorted(path for path in set(before) | set(after) if before.get(path) != after.get(path))
+        if answers["before_the_claim"]:
+            assert not changed, (name, "a launch refused before the claim changed the game", changed)
+            assert text == START_UP_REFUSES % (lead + words), (name, "the start-up's one line", text[-1500:])
+        else:
+            strangers = harness.program_fake_strangers(changed, application)
+            assert not strangers, (name, "a refused launch changed in the game", strangers)
+    except BaseException:
+        print(text, file=sys.stderr)
+        raise
+    return run
+
+
+@contextlib.contextmanager
+def without_the_map(case):
+    """The case's game without its rink map's file, for as long as the block lasts. The file is put beside the
+    game, not in it, and put back as the file it was: the game's saved state is read by size, time and bytes.
+    Gives the place the file is kept at."""
+    saved = case.game / "_hockeymon" / "rink-map.yaml"
+    aside = case.root / (case.name + "-rink-map.aside")
+    saved.rename(aside)
+    try:
+        yield aside
+    finally:
+        if saved.exists():
+            saved.unlink()
+        aside.rename(saved)
+
+
+def rink_dimensions(case):
+    """The rink's length and width and the blue line's distance, as the game's saved map states them."""
+    import yaml
+    saved = case.game / "_hockeymon" / "rink-map.yaml"
+    assert saved.exists(), (case.name, "the case needs a game with a reviewed rink map", str(saved))
+    return tuple(yaml.safe_load(saved.read_text())["dimensions_m"][:3])
+
+
+def map_measures(mapped, plain, dimensions):
+    """What an archive with the rink map shows against the same launch's without it, as the lifecycle
+    harness's rink_map case measures it: the greatest difference of a square that lies outside the map's
+    panel; the share of the panel's ground that is nearly white with the map and without; the red of the
+    centre line and the blue of a blue line against the ground between them; and, inside the rink's rectangle,
+    the least and the greatest share of pixels in which a later frame differs from the first: the players,
+    which come with the second frame."""
+    harness = lifecycle()
+    length, across, blue = dimensions
+    tile = 48
+    video = harness.video_stream(mapped)
+    width, height = int(video["width"]), int(video["height"])
+    panel, rink, scale = harness.rink_map_panel(width, height, length, across)
+    columns, rows, least, greatest = harness.tile_differences(mapped, plain, tile)
+    outside = max(greatest[row * columns + column] for row in range(rows) for column in range(columns)
+                  if (column + 1) * tile <= panel[0] or column * tile >= panel[2] or row * tile >= panel[3])
+
+    def even(value):
+        return int(value) // 2 * 2
+    middle, line = (rink[0] + rink[2]) / 2, (rink[2] - rink[0]) * blue / length
+    low, rows_high = even(rink[1] + 0.72 * (rink[3] - rink[1])), even(0.2 * (rink[3] - rink[1]))
+    clear = (even(line - 8 * scale), rows_high, even(middle + 4 * scale), low)
+    ground = (245, 250, 255)
+    white = harness.colour_share(mapped, clear, ground, 40)[0]
+    before = harness.colour_share(plain, clear, ground, 40)[1]
+    thick = max(2, even(1.5 * scale + 1))
+
+    def tint(x):
+        red, green, bluish = harness.region_colour(mapped, (thick, rows_high, even(x - thick / 2 + 1), low))
+        return red - green, bluish - red
+    centre, right, beside = tint(middle), tint(middle + line), tint(middle + line / 2)
+    within = (even(rink[2] - rink[0] - 8 * scale), even(rink[3] - rink[1] - 8 * scale),
+              even(rink[0] + 4 * scale), even(rink[1] + 4 * scale))
+    pictures = harness.region_pixels(mapped, within)
+    first = pictures[0]
+    shares = [sum(1 for pixel in range(0, len(first), 3)
+                  if max(abs(first[pixel + channel] - later[pixel + channel]) for channel in range(3)) > 60
+                  ) / (len(first) // 3) for later in pictures[1:]]
+    return dict(size=[width, height], frames=len(pictures), outside=outside, white=round(white, 3),
+                before=round(before, 3), centre=[round(value) for value in centre],
+                blue=[round(value) for value in right], beside=[round(value) for value in beside],
+                players=[round(min(shares), 4), round(max(shares), 4)] if shares else [])
+
+
+def map_held(name, kind, measured, drawn=True):
+    """What an archive's measures are held to: with the map, its panel, its lines and, on a Program archive,
+    players on every frame after the first; on the stitched archive, which is taken before the players are
+    tracked, none. Without the map (`drawn` false), nothing of it: the picture is the plain launch's."""
+    assert measured["outside"] < 16, (name, kind, "the picture changed outside the map", measured)
+    if not drawn:
+        assert measured["white"] <= 0.25, (name, kind, "a map's ground where no map is drawn", measured)
+        return
+    assert measured["white"] >= 0.75 and measured["before"] <= 0.25, (name, kind, "the map's ground", measured)
+    assert measured["centre"][0] - measured["beside"][0] > 20 and measured["blue"][1] - measured["beside"][1] > 20, (
+        name, kind, "the map's lines", measured)
+    assert measured["players"], (name, kind, "an archive of one frame", measured)
+    if kind == "stitched":
+        assert measured["players"][1] < 0.002, (name, kind, "players on the panorama's map", measured)
+    else:
+        assert measured["players"][0] > 0.01, (name, kind, "no players on a later frame's map", measured)
+
+
+def header_bitrate(path):
+    """The bit rate an archive's own header states for its video, in kbit/s."""
+    return int(lifecycle().video_stream(path)["bit_rate"]) / 1000
+
+
+def rink_map_case(context, name):
+    """The game's reviewed rink map on the archives of a launch (`output.rink-map`).
+
+    The same launch runs without the map and with it, into the Program archive, the mobile copy and the
+    stitched archive. With the map, neither says that it is unavailable; each archive has the map's panel in
+    its corner and nothing else changed; the Program archives' maps have the tracked players from the second
+    frame on, and the stitched archive's has none. With the launcher beside the one application, both make
+    the launch with the map under one compiled detector and the same bitrates, and the three archives of the
+    two are the same by the archive comparer.
+
+    `rink_map_unavailable` is the launch with the map on of a game whose map's file is gone: each program
+    says once that the map is unavailable, in the same words, and writes its archives without it.
+    """
+    case = Case(context, name)
+    unavailable = name == "rink_map_unavailable"
+    dimensions = rink_dimensions(case)
+    kinds = ["program", "program-mobile", "stitched"]
+    held_to_launcher = context.application and context.launcher
+    limit = Fraction("0.1")
+
+    def run(cli, application, tag, enabled):
+        directory = context.directory / ("%s-%s-%s" % (name, context.role, tag))
+        directory.mkdir()
+        line = case.line(cli, sinks_of(kinds), "-t=" + spelled(limit), *archive_words(directory, kinds),
+                         *map_words(enabled))
+        launched = case.launch(line, application=application)
+        try:
+            case.held(launched, limit, " (%s)" % tag)
+            for kind in kinds:
+                assert (directory / ARCHIVE_FILES[kind]).exists(), (name, tag, "no archive", kind)
+            said = [line.strip() for _, line in launched.log if line.startswith(MAP_RECORD)]
+            if enabled and unavailable:
+                assert said == [MAP_UNAVAILABLE], (name, tag, "what is said of a map that cannot be loaded", said)
+            else:
+                assert not said, (name, tag, "a map that could be drawn was said unavailable", said)
+            context.archive(directory / ARCHIVE_FILES["program"], len(case.pairs(launched)))
+        except BaseException:
+            print(text_of(launched), file=sys.stderr)
+            raise
+        return directory, launched, line
+
+    def mapped_run(cli, application, tag):
+        # The launch with the map on: of the game as it is, or of the game without its map's file.
+        if not unavailable:
+            return run(cli, application, tag, True)
+        with without_the_map(case):
+            return run(cli, application, tag, True)
+
+    told = dict(case=name, role=context.role)
+    their_mapped = None
+    if held_to_launcher:
+        # The launcher first: its compiled detector is the one both are compared under.
+        their_mapped, theirs, _ = mapped_run(context.launcher, False, "launcher-on")
+    plain, off, _ = run(context.cli, context.application, "off", False)
+    mapped, on, _ = mapped_run(context.cli, context.application, "on")
+    if held_to_launcher:
+        for ours, tag in ((off, " (off)"), (on, " (on)")):
+            one_detector(case, model_keys(theirs), said_by(ours), tag)
+    for kind in kinds:
+        measured = context.map_measures(mapped / ARCHIVE_FILES[kind], plain / ARCHIVE_FILES[kind], dimensions)
+        map_held(name, kind, measured, drawn=not unavailable)
+        told[kind] = measured
+    if held_to_launcher:
+        differ = context.compare(mapped, their_mapped, ",".join(kinds))
+        assert differ is None, (name, "the two programs' archives are not the same", differ)
+        told["equal_to_the_launchers"] = True
+    told.update(exit=on.code, frames=len(case.pairs(on)), changed=case.close())
+    print(json.dumps(told), flush=True)
+
+
+def rink_map_managed_case(context, name):
+    """A managed run with the rink map on its archive: Program into the 4K copy under the finalizer, with
+    `output.rink-map` on.
+
+    The finalizer publishes the archive, its sidecar and the run's recording under the game's next number
+    and leaves no claim and no working directory; the published archive has the map's panel in its corner,
+    with players from the second frame on. With the launcher beside the one application both make the run
+    under one compiled detector and one bitrate, and the two published archives are the same by the archive
+    comparer.
+    """
+    import yaml
+    assert context.finalizer, (name, "the case needs the finalizer: --finalizer=PATH")
+    case = Case(context, name)
+    dimensions = rink_dimensions(case)
+    held_to_launcher = context.application and context.launcher
+    limit = Fraction("0.251")
+    private = "--options=pipeline.ds-playtracker.private-properties."
+
+    def managed(cli, application, enabled):
+        role = "one" if application else "launcher"
+        run_id = "mapped-" + uuid.uuid4().hex
+        work_root = context.directory / ("%s-%s-work-%s-%s" % (name, context.role, role, "on" if enabled else "off"))
+        work = work_root / context.game / "runs" / run_id
+        line = case.line(cli, MANAGED_SINK, "-t=" + spelled(limit), "--options=hstream_ui.job.capture_telemetry=true",
+                         "--options=pipeline.hmaudio.enable=1", LAUNCHERS_BITRATE + str(PROGRAM_KBPS),
+                         *map_words(enabled),
+                         private + "telemetry-db-dir=" + str(work_root / context.game),
+                         private + "telemetry-game-id=" + context.game)
+        args = [context.finalizer, "--game-dir", str(case.game), "--work-root", str(work_root), "--run-id", run_id,
+                "--", *line]
+        before = set(case.game.iterdir())
+        with Followed(work / "pipeline.log") as followed:
+            run = case.launch(args, application=application)
+        case.keep(followed.text, role + "-program")
+        text = text_of(run) + followed.text
+        try:
+            assert run.code == 0, (name, "the finalizer's status", run.code, text[-3000:])
+            assert "MIOpen Error" not in text, (name, "MIOpen could not keep its kernels")
+            assert not case.claimed() and not run.left, (name, "what the run left", run.left)
+            assert not any(line.startswith(MAP_RECORD) for line in followed.lines()), (name, "the map was unavailable")
+            receipt_name = "hstream-job-" + run_id + ".yaml"
+            receipt = yaml.safe_load((case.game / "_hockeymon" / receipt_name).read_text())
+            assert receipt["state"] == "complete" and not work.exists(), (name, receipt["state"], str(work))
+            artifacts = {item["kind"]: Path(item["destination"]) for item in receipt["artifacts"]}
+            assert set(artifacts) == {MANAGED_KIND, "sidecar", "telemetry"}, (
+                name, "what was published", sorted(artifacts))
+            assert set(artifacts.values()) == set(case.game.iterdir()) - before, (name, "what the game gained")
+            context.archive(artifacts[MANAGED_KIND], math.ceil(limit * context.rate), True)
+        except BaseException:
+            print(text, file=sys.stderr)
+            raise
+        return artifacts, run, [receipt_name, PUBLICATION_LOCK], line, followed
+
+    leaves, kept = [], []
+    their_artifacts = None
+    if held_to_launcher:
+        their_artifacts, _, left, _, printed = managed(context.launcher, False, True)
+        leaves += left
+        kept += list(their_artifacts.values())
+        keys = [match.group(2)
+                for match in (lifecycle().MODEL_CACHE_LINE.match(line) for line in printed.lines()) if match]
+    plain, _, left, _, printed_off = managed(context.cli, context.application, False)
+    leaves += left
+    kept += list(plain.values())
+    artifacts, run, left, _, printed_on = managed(context.cli, context.application, True)
+    leaves += left
+    kept += list(artifacts.values())
+    if held_to_launcher:
+        for ours, tag in ((printed_off, " (off)"), (printed_on, " (on)")):
+            one_detector(case, keys, ours.lines(), tag)
+    measured = context.map_measures(artifacts[MANAGED_KIND], plain[MANAGED_KIND], dimensions)
+    map_held(name, MANAGED_KIND, measured)
+    told = dict(case=name, role=context.role, exit=run.code, map=measured,
+                published=sorted(path.name for path in artifacts.values()))
+    if held_to_launcher:
+        differ = context.compare(kept_apart(context, case, "one", artifacts),
+                                 kept_apart(context, case, "launcher", their_artifacts), MANAGED_KIND)
+        assert differ is None, (name, "the two programs' published archives are not the same", differ)
+        told["equal_to_the_launchers"] = True
+    for path in kept:
+        path.unlink()
+    changed = case.close(also=leaves)
+    told["changed"] = [path for path in changed if not path.startswith("hstream-job-")]
+    print(json.dumps(told), flush=True)
+
+
+def framed_recordings_differ(one, other):
+    """Why two recordings of a framed run are not the same to the bit, or nothing: the comparer's own account
+    (amd_sides/CameraRectangles.py), as the harness's `recordings_differ` reads it for a run that does not
+    frame, with the one thing a framed run's recording has more: the native policy's rectangles
+    (`program-native`), which have to be in both and equal too."""
+    told = io.StringIO()
+    with contextlib.redirect_stderr(told):
+        status = lifecycle().camera_rectangles().main(["--show", "3", str(one), str(other)], out=told)
+    text = told.getvalue()
+    equal = sorted(line.split(":")[0] for line in text.splitlines() if line.endswith(", equal to the bit"))
+    if status == 0 and equal == ["detections", "fast", "frames", "program", "program-native", "tracks"]:
+        return None
+    return text or "the comparison ended with status %d and said nothing" % status
+
+
+def framed_recording(case, database, frames, name):
+    """What the recording of a framed run holds: the camera the run framed with as `program` and the native
+    policy's beside it as `program-native`, for the same samples; the settings the play tracker framed with,
+    once; and the directory it read the map from, the game's own. Returns the samples that have both and how
+    far apart the two cameras are at most."""
+    held = recording(database)
+    assert (held.completed, held.outcome) == (1, "end-of-stream") and len(held.frames()) == frames, (
+        name, held.told(), frames)
+    program, native = held.rectangles("program"), held.rectangles("program-native")
+    assert program and set(program) == set(native), (name, "the framed and the native cameras", len(program),
+                                                     len(native))
+    chosen = [row[0] for row in held.query(
+        "SELECT value FROM config_events WHERE run_id = ? AND kind = 'rink-camera' AND key = 'settings'", held.run)]
+    assert chosen == ["anticipate=1;frame-goals=1;adaptive-zoom=1"], (name, "the settings framed with", chosen)
+    configuration = stored_configuration(case, database)
+    private = configuration["resolved"]["pipeline"]["ds-playtracker"]["private-properties"]
+    assert Path(private["rink-camera-game-directory"]).resolve() == case.game.resolve(), (
+        name, "the directory the map was read from", private.get("rink-camera-game-directory"), str(case.game))
+    apart = max(sum(abs(one - other) for one, other in zip(program[place], native[place])) for place in program)
+    return len(program), apart
+
+
+def rink_framing_case(context, name):
+    """A camera framed by the game's reviewed rink map (the play tracker's `rink-camera-enable`).
+
+    Framing with every adjustment off is refused by each program in its own way, in the same words, and makes
+    neither its archive nor its recording. With all three adjustments the run says that the map is prepared
+    and then that its frames are of the map's calibration, writes its archive and records, for every sample
+    with a camera, the frame it framed with as `program` and the native policy's as `program-native`. With the
+    launcher beside the one application both make that launch under one compiled detector and one bitrate:
+    the two recordings are the same to the bit, the native cameras with them, and the two archives are the
+    same by the archive comparer.
+
+    `rink_framing_unmapped` is the framed launch of a game without a usable map. Without the map's file each
+    program refuses it in the launcher's sentence: the launcher once it has claimed the game, the one
+    application before. With a map that is there and is of another calibration, both refuse it once the game
+    is claimed, and what each leaves in the game is listed: no more than a playback writes, and for the one
+    application the paths the launcher's refusal leaves, each on a copy of the game of its own.
+    """
+    case = Case(context, name)
+    held_to_launcher = context.application and context.launcher
+    limit = Fraction("0.251")
+    label = "lifecycle-framing"
+    private = "--options=pipeline.ds-playtracker.private-properties."
+    adjusted = lambda value: ["--options=" + RINK_CAMERA + setting + "=" + value
+                              for setting in ("anticipate", "frame-goals", "adaptive-zoom")]
+    framed = ["--options=" + RINK_CAMERA + "enable=1"]
+
+    def line(cli, tag, *more):
+        directory = context.directory / ("%s-%s-%s" % (name, context.role, tag))
+        directory.mkdir(exist_ok=True)
+        recordings = directory / "recordings"
+        words = case.line(cli, "ENCODE_FILE", "-t=" + spelled(limit), *archive_words(directory, ["program"]),
+                          private + "telemetry-db-dir=" + str(recordings),
+                          private + "telemetry-game-id=" + label, *more)
+        return directory, recordings, words
+
+    told = dict(case=name, role=context.role)
+    if name == "rink_framing_unmapped":
+        harness = lifecycle()
+        # Without the map's file.
+        with without_the_map(case):
+            directory, recordings, words = line(context.cli, "no-map", *framed, *adjusted("1"))
+            refused_launch(case, words, NO_MAP, " (no map's file)",
+                           made=[directory / ARCHIVE_FILES["program"], recordings])
+            if held_to_launcher:
+                directory, recordings, words = line(context.launcher, "no-map-launcher", *framed, *adjusted("1"))
+                refused_launch(case, words, NO_MAP, " (no map's file, by the launcher)", application=False,
+                               made=[directory / ARCHIVE_FILES["program"], recordings])
+        # A map that is there and is of another calibration: both programs ask the map's load once the game is
+        # claimed, and each ends in the launcher's sentence around the load's reason. The game's own map is
+        # put aside meanwhile, and the map in its place is the same text with another revision.
+        stale = ("Rink-aware framing cannot start: The rink map belongs to an older calibration; review and save "
+                 "it again. Open Rink map and goals to review and save the map, or turn off rink-aware framing.")
+
+        def refused_after_the_claim(on, cli, application, tag):
+            # The launch on the copy of the game `on` has, whose own map is put aside meanwhile.
+            role = "one" if application else "launcher"
+            answers = ANSWERS[role]["stale_map"]
+            directory, recordings, words = line(cli, tag, *framed, *adjusted("1"))
+            with without_the_map(on) as aside:
+                whole = aside.read_text()
+                revision = re.search(r"^calibration_revision: (\S+)$", whole, re.M)
+                assert revision, (name, "the saved map names no calibration's revision", whole[:200])
+                (on.game / "_hockeymon" / "rink-map.yaml").write_text(
+                    whole.replace(revision.group(0), "calibration_revision: " + "0" * len(revision.group(1))))
+                before = harness.saved_state(on.root, context.game)
+                run = on.launch(words, application=application)
+                text = text_of(run)
+                try:
+                    assert run.code == answers["code"] and stale in text, (
+                        name, tag, "the refusal of a map of another calibration", run.code, text[-2000:])
+                    assert not on.pairs(run) and not on.claimed() and not run.left, (
+                        name, tag, "what it left", run.left)
+                    assert not (directory / ARCHIVE_FILES["program"]).exists() and not recordings.exists(), (
+                        name, tag, "a refused launch made its archive or its recordings")
+                    after = harness.saved_state(on.root, context.game)
+                    changed = sorted(
+                        path for path in set(before) | set(after) if before.get(path) != after.get(path))
+                    strangers = harness.program_fake_strangers(changed, application)
+                    assert not strangers, (name, tag, "a refused launch changed in the game", strangers)
+                except BaseException:
+                    print(text, file=sys.stderr)
+                    raise
+            return changed
+
+        changed = refused_after_the_claim(case, context.cli, context.application, "stale")
+        told["stale_map_left"] = changed
+        if held_to_launcher:
+            # The launcher's refusal, on a copy of the game of its own: the first launch on a copy binds the
+            # generation's identity to that copy, whichever program makes it, and a second launch leaves the
+            # identity as it finds it. What the application's refusal leaves in the game is what the
+            # launcher's leaves: the same paths, and so neither the settings nor a generated play tracker
+            # configuration, which the application's configurator writes behind that refusal.
+            theirs_on = Case(context, name + "-launchers")
+            theirs = refused_after_the_claim(theirs_on, context.launcher, False, "stale-launcher")
+            theirs_on.close()
+            assert changed == theirs, (
+                name, "the application's refusal left in the game other paths than the launcher's", changed, theirs)
+            told["launchers_stale_map_left"] = theirs
+        told["changed"] = case.close()
+        print(json.dumps(told), flush=True)
+        return
+
+    # Framing with every adjustment off: both launches name all three, so neither depends on what the game
+    # saved for them.
+    directory, recordings, words = line(context.cli, "unadjusted", *framed, *adjusted("0"))
+    refused_launch(case, words, NO_ADJUSTMENT, " (no adjustment)",
+                   made=[directory / ARCHIVE_FILES["program"], recordings])
+
+    def play(cli, application, tag):
+        directory, recordings, words = line(cli, tag, *framed, *adjusted("1"))
+        run = case.launch(words, application=application)
+        try:
+            times, _ = case.held(run, limit, " (%s)" % tag)
+            said = [line.split()[1] for _, line in run.log if line.startswith("HSTREAM_RINK_CAMERA ")]
+            assert said == ["status=prepared", "status=ready"], (
+                name, tag, "what the play tracker said of the map", said)
+            database = recordings / (label + "_telemetry-1.db")
+            assert case.announced(run) == database, (name, tag, "the database", database)
+            paired, apart = framed_recording(case, database, len(times), name + " (%s)" % tag)
+            context.archive(directory / ARCHIVE_FILES["program"], len(times))
+        except BaseException:
+            print(text_of(run), file=sys.stderr)
+            raise
+        return directory, database, run, words, len(times), paired, apart
+
+    their = None
+    if held_to_launcher:
+        their = play(context.launcher, False, "launcher")
+    directory, database, run, _, frames, paired, apart = play(context.cli, context.application, "framed")
+    if held_to_launcher:
+        one_detector(case, model_keys(their[2]), said_by(run))
+    told.update(exit=run.code, frames=frames, framed=paired, apart=apart)
+    if held_to_launcher:
+        differ = framed_recordings_differ(database, their[1])
+        assert differ is None, (name, "the two programs' recordings of a framed run are not the same", differ)
+        differ = context.compare(directory, their[0], "program")
+        assert differ is None, (name, "the two programs' archives of a framed run are not the same", differ)
+        told["equal_to_the_launchers"] = True
+    told["changed"] = case.close()
+    print(json.dumps(told), flush=True)
+
+
+def detector_interval_case(context, name):
+    """A detector that passes frames by (`pipeline.primary-gie.interval`).
+
+    With an interval of one the detector reads every other pair and the tracker carries its tracks over the
+    rest: the run's recording has detections on every other sample and none between, and tracks on every
+    sample from the fourth on. An interval below nought, and one of the tracker's lost-frame budget, are
+    refused by each program in its own way, in the launcher's admission's words. With the launcher beside the
+    one application both make the launch with the interval under one compiled detector and one bitrate: the
+    two recordings are the same to the bit and the two archives the same by the archive comparer.
+    """
+    case = Case(context, name)
+    held_to_launcher = context.application and context.launcher
+    limit = Fraction("0.251")
+    label = "lifecycle-interval"
+    private = "--options=pipeline.ds-playtracker.private-properties."
+
+    def line(cli, tag, *more):
+        directory = context.directory / ("%s-%s-%s" % (name, context.role, tag))
+        directory.mkdir(exist_ok=True)
+        recordings = directory / "recordings"
+        words = case.line(cli, "ENCODE_FILE", "-t=" + spelled(limit), *archive_words(directory, ["program"]),
+                          private + "telemetry-db-dir=" + str(recordings),
+                          private + "telemetry-game-id=" + label, *more)
+        return directory, recordings, words
+
+    for interval, words, what in (
+            ("-1", "pipeline.primary-gie.interval must not be negative", " (an interval below nought)"),
+            (str(context.lost_frames), "pipeline.primary-gie.interval=%d waits %d frames for the next detection, which "
+             "runtime.amd.tracker.keep_lost_frames=%d does not let a track that missed one live" % (
+                 context.lost_frames, context.lost_frames + 1, context.lost_frames),
+             " (an interval of the tracker's budget)")):
+        directory, recordings, launch = line(context.cli, "refused" + interval,
+                                             "--options=pipeline.primary-gie.interval=" + interval)
+        refused_launch(case, launch, words, what, made=[directory / ARCHIVE_FILES["program"], recordings],
+                       lead=ADMISSION_REFUSES)
+
+    def play(cli, application, tag):
+        directory, recordings, words = line(cli, tag, "--options=pipeline.primary-gie.interval=1")
+        run = case.launch(words, application=application)
+        try:
+            times, _ = case.held(run, limit, " (%s)" % tag)
+            frames = len(times)
+            database = recordings / (label + "_telemetry-1.db")
+            assert case.announced(run) == database, (name, tag, "the database", database)
+            held = recording(database)
+            assert (held.completed, held.outcome) == (1, "end-of-stream") and frames >= 8, (name, tag, held.told())
+            counted = held.query(
+                "SELECT sample_id, detection_count, track_count FROM frames WHERE run_id = ? ORDER BY sample_id",
+                held.run)
+            assert [sample for sample, _, _ in counted] == list(range(1, frames + 1)), (name, tag, counted)
+            # Every other pair is passed by. Which of the two the first sample is comes from the graph, so the
+            # phase is read from the first sample that carries detections: a pair the detector read may find
+            # nobody, a pair it passed by has no detection at all, and the two kinds alternate.
+            phase = next((sample % 2 for sample, detections, _ in counted if detections), None)
+            assert phase is not None, (name, tag, "no sample carries a detection", counted)
+            read = [detections for sample, detections, _ in counted if sample % 2 == phase]
+            passed_by = [detections for sample, detections, _ in counted if sample % 2 != phase]
+            assert max(passed_by) == 0 and max(read) > 0, (name, tag, "the pairs passed by", counted)
+            # The tracker has its tracks from the second pair it was given detections for, and keeps them over
+            # each pair after that, read or passed by.
+            kept = [tracks for sample, _, tracks in counted if sample >= 4]
+            assert kept and min(kept) > 0, (name, tag, "the tracks over the pairs passed by", counted)
+            context.archive(directory / ARCHIVE_FILES["program"], frames)
+        except BaseException:
+            print(text_of(run), file=sys.stderr)
+            raise
+        return directory, database, run, frames, len(read), len(passed_by), [min(kept), max(kept)]
+
+    their = None
+    if held_to_launcher:
+        their = play(context.launcher, False, "launcher")
+    directory, database, run, frames, read, passed_by, tracks = play(context.cli, context.application, "interval")
+    if held_to_launcher:
+        one_detector(case, model_keys(their[2]), said_by(run))
+    told = dict(case=name, role=context.role, exit=run.code, frames=frames, read=read, passed=passed_by, tracks=tracks)
+    if held_to_launcher:
+        differ = lifecycle().recordings_differ(database, their[1])
+        assert differ is None, (name, "the two programs' recordings with an interval are not the same", differ)
+        differ = context.compare(directory, their[0], "program")
+        assert differ is None, (name, "the two programs' archives with an interval are not the same", differ)
+        told["equal_to_the_launchers"] = True
+    told["changed"] = case.close()
+    print(json.dumps(told), flush=True)
+
+
+def bitrate_key_case(context, name):
+    """An archive at the AMD launcher's own bitrate key (`runtime.amd.output.bitrate_kbps`).
+
+    A launch into the Program archive and the 4K copy that names the key says, for each, that it opens the
+    archive at the key's number: the outputs' own record of what an archive is opened with
+    (`HSTREAM_AMD_ARCHIVE ... bitrate-kbps=K`). A second launch at four times the number says that number,
+    and its archives are not the first's: their encoded pictures differ, by the archive comparer, and their
+    own headers state a higher bit rate. A bitrate of the copy's own sink beside the key is the copy's: the
+    copy is opened at it and the Program archive at the key. A container that is not MP4, and a profile the
+    outputs do not write, named for an archive's sink, are refused by each program in its own words; the key
+    beside an H.264 archive is refused by both in the launcher's. With the launcher beside the one
+    application both make the two launches under one compiled detector, and at each key the two programs'
+    archives are the same by the archive comparer, which has no tolerance: the key reached the encoder in the
+    one as in the other.
+    """
+    case = Case(context, name)
+    held_to_launcher = context.application and context.launcher
+    limit = Fraction(1)
+    kinds = ["program", "program-4k"]
+    low, high, copys = 6000, 24000, 12000
+
+    def play(cli, application, tag, key, *more):
+        directory = context.directory / ("%s-%s-%s" % (name, context.role, tag))
+        directory.mkdir()
+        line = case.line(cli, sinks_of(kinds), "-t=" + spelled(limit), *archive_words(directory, kinds, bitrates=False),
+                         LAUNCHERS_BITRATE + str(key), *more)
+        run = case.launch(line, application=application)
+        try:
+            times, _ = case.held(run, limit, " (%s)" % tag)
+            said = {}
+            for _, text in run.log:
+                match = re.match(
+                    r"^HSTREAM_AMD_ARCHIVE sink=(\d+) width=\d+ height=\d+ bitrate-kbps=(\d+)$", text.strip())
+                if match:
+                    said[int(match.group(1))] = int(match.group(2))
+            assert len(said) == 2, (name, tag, "what the program said of its two archives", said)
+            for kind in kinds:
+                context.archive(directory / ARCHIVE_FILES[kind], len(times))
+            rates = {kind: context.header_bitrate(directory / ARCHIVE_FILES[kind]) for kind in kinds}
+        except BaseException:
+            print(text_of(run), file=sys.stderr)
+            raise
+        return directory, run, line, sorted(said.values()), rates
+
+    def at_two_keys(first, second, whose):
+        # The archives at the two keys are not the same archives, and the higher key's state the higher rate.
+        apart = context.encoded_apart(first[0], second[0], ",".join(kinds))
+        assert apart == {kind: True for kind in kinds}, (
+            name, whose, "the archives at two keys are encoded the same", apart)
+        for kind in kinds:
+            assert second[4][kind] > first[4][kind], (
+                name, whose, kind, "the archive's own header states no higher bit rate at four times the key",
+                first[4], second[4])
+
+    their = their_high = None
+    if held_to_launcher:
+        their = play(context.launcher, False, "launcher-low", low)
+        assert their[3] == [low, low], (name, "the launcher's archives at the key", their[3])
+        their_high = play(context.launcher, False, "launcher-high", high)
+        assert their_high[3] == [high, high], (name, "the launcher's archives at four times the key", their_high[3])
+        at_two_keys(their, their_high, "the launcher")
+    first = play(context.cli, context.application, "low", low)
+    assert first[3] == [low, low], (name, "both archives are opened at the key's number", first[3], low)
+    second = play(context.cli, context.application, "high", high)
+    assert second[3] == [high, high], (name, "and at four times the number", second[3], high)
+    at_two_keys(first, second, context.role)
+    # The copy's own bitrate beside the key outranks it for the copy alone.
+    third = play(context.cli, context.application, "copys-own", low,
+                 "--options=pipeline.%s.bitrate=%d" % (ARCHIVE_SECTIONS["program-4k"], copys * 1000))
+    assert third[3] == sorted([low, copys]), (name, "the copy at its own bitrate and the Program archive at the key",
+                                              third[3])
+    if held_to_launcher:
+        for ours, tag in ((first, " (low)"), (second, " (high)"), (third, " (the copy's own)")):
+            one_detector(case, model_keys(their[1]), said_by(ours[1]), tag)
+    told = dict(case=name, role=context.role, exit=first[1].code, low=first[4], high=second[4], said=[low, high])
+    if held_to_launcher:
+        for mine, theirs, key in ((first, their, low), (second, their_high, high)):
+            differ = context.compare(mine[0], theirs[0], ",".join(kinds))
+            assert differ is None, (name, "the two programs' archives at the key are not the same", key, differ)
+        told.update(equal_to_the_launchers=True, launchers_low=their[4], launchers_high=their_high[4])
+    # The two refusals of what the outputs do not write, each program's own words, and the launcher's
+    # resolver's refusal of an archive it does not write beside the key.
+    section = ARCHIVE_SECTIONS["program"]
+    for setting, value, words, lead, what in (
+            ("container", "2", context.answers["container"].format(section), "", " (a container that is not MP4)"),
+            ("profile", "0", context.answers["profile"].format(section), "", " (a profile the outputs do not write)"),
+            ("codec", "1", "AMD archives require a nonnegative sink ID and hardware HEVC", LAUNCHER_REFUSES,
+             " (the key beside an H.264 archive)")):
+        directory = context.directory / ("%s-%s-refused-%s" % (name, context.role, setting))
+        directory.mkdir()
+        line = case.line(context.cli, sinks_of(["program"]), "-t=" + spelled(limit),
+                         *archive_words(directory, ["program"], bitrates=False), LAUNCHERS_BITRATE + str(low),
+                         "--options=pipeline.%s.%s=%s" % (section, setting, value))
+        refused_launch(case, line, words, what, made=[directory / ARCHIVE_FILES["program"]], lead=lead)
+    # A number no encoder takes. The launcher hands the key's number to its encoder when it opens the
+    # archive, and ends the launch there; the application's sinks refuse the number in the same sentence
+    # when they are made. Neither plays a pair, leaves a file under the archive's name or a claim, or changes
+    # in the game more than a playback does.
+    harness = lifecycle()
+    directory = context.directory / ("%s-%s-refused-encoder" % (name, context.role))
+    directory.mkdir()
+    line = case.line(context.cli, sinks_of(["program"]), "-t=" + spelled(limit),
+                     *archive_words(directory, ["program"], bitrates=False),
+                     LAUNCHERS_BITRATE + str(PAST_EVERY_ENCODER))
+    before = harness.saved_state(case.root, context.game)
+    run = case.launch(line)
+    text = text_of(run)
+    try:
+        answer = context.answers["encoder"]
+        assert run.code == answer["code"], (name, "the status of a launch whose key no encoder takes", run.code,
+                                            text[-2000:])
+        assert answer["words"] in text, (name, "the words for a key no encoder takes", answer["words"], text[-2000:])
+        assert not case.pairs(run), (name, "a launch whose key no encoder takes played", len(case.pairs(run)))
+        assert not (directory / ARCHIVE_FILES["program"]).exists(), (name, "an archive at a key no encoder takes")
+        assert not case.claimed() and not run.left, (name, "what a launch whose key no encoder takes left", run.left)
+        after = harness.saved_state(case.root, context.game)
+        changed = sorted(path for path in set(before) | set(after) if before.get(path) != after.get(path))
+        strangers = harness.program_fake_strangers(changed, context.application)
+        assert not strangers, (name, "a launch whose key no encoder takes changed in the game", strangers)
+    except BaseException:
+        print(text, file=sys.stderr)
+        raise
+    told["changed"] = case.close()
+    print(json.dumps(told), flush=True)
+
+
 def play_case(context, name):
     if name in ("telemetry", "telemetry_abort"):
         telemetry_case(context, name)
@@ -1061,6 +1903,16 @@ def play_case(context, name):
         replay_managed_case(context, name)
     elif name == "look_ahead_managed":
         look_ahead_managed_case(context, name)
+    elif name in ("rink_map", "rink_map_unavailable"):
+        rink_map_case(context, name)
+    elif name == "rink_map_managed":
+        rink_map_managed_case(context, name)
+    elif name in ("rink_framing", "rink_framing_unmapped"):
+        rink_framing_case(context, name)
+    elif name == "detector_interval":
+        detector_interval_case(context, name)
+    elif name == "bitrate_key":
+        bitrate_key_case(context, name)
     else:
         raise AssertionError(("recordings", "no such case", name))
 
@@ -1077,7 +1929,9 @@ def main(arguments):
         for option in ("--launcher=", "--finalizer=", "--plan=", "--probe="):
             if word.startswith(option):
                 named[option[2:-1]] = os.path.abspath(word[len(option):])
-    cases = [word for word in rest if word != "--one" and not word.startswith("--")] or CASES
+    cases = [word for word in rest if word != "--one" and not word.startswith("--")]
+    # A start that names no case plays the recording cases, or with `--settings` unit 31b's seven.
+    cases = cases or (SETTINGS_CASES if "--settings" in rest else CASES)
     game = os.environ["HSTREAM_AMD_TEST_GAME_ID"]
     start = os.environ["HSTREAM_AMD_TEST_START_SECONDS"]
     with tempfile.TemporaryDirectory(prefix="amd-rest-") as directory:

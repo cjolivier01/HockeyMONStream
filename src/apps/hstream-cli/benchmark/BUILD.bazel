@@ -11,6 +11,7 @@ cc_library(
     include_prefix = "hstream/src/apps/hstream-cli/benchmark",
     visibility = ["//src/apps/hstream-cli:__pkg__"],
     deps = [
+        "//src/libs/common:compressed_queues",
         "//src/libs/common:baseline_config",
         "//src/libs/common:config_layers",
         "//src/libs/common:game_storage",
