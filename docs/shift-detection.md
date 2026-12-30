@@ -574,7 +574,9 @@ tables by age, and the weights of a shift's and a candidate's confidence. Each b
 come from, and the file says which games by their role: three development games and three validation games,
 with two more kept apart and scored once after every number was fixed. The file is embedded when the
 library is built. `LoadSolverModel("solver-v1")` answers it, an id the build does not hold is refused by
-name, and a member that is missing or is not what it has to be is refused by its name. The rate table and
+name, and a member that is missing or is not what it has to be is refused by its name: a table by age that
+does not ascend or holds no probability, a rate that is not above 0, a weight of a read that is below 0
+(a read counts for its number, and is counted where it weighs more than nothing). The rate table and
 the confidence weights are for about two looks a second of the stock reader: another look rate or another
 reader needs them fitted again.
 
@@ -611,8 +613,7 @@ program, not to a description of it.
 - Every rule that orders or rounds is the program's: halves go to the even number, a tie goes to the first
   of equals, every sort keeps the order of equals, an interval `[start, end)` covers second `s` when
   `start <= s + 0.5 < end`, a stretch of play is play from its rounded start up to its rounded end, a time
-  in a stoppage belongs to the stretch before it, Python's compensated `sum` adds the lengths of a player's
-  shifts. `SolverGround.h` holds them, each with its test.
+  in a stoppage belongs to the stretch before it. `SolverGround.h` holds them, each with its test.
 - The targets are compiled with `-ffp-contract=off`, as the play detector is.
 - So the segments, each look's segment, the count of reads on each segment and the bounds of every shift
   are the program's **bit for bit**. The colour values and the probabilities are not: the program solves
@@ -620,10 +621,14 @@ program, not to a description of it.
   and logarithms of its own; here the equations are solved by a Cholesky factor and every sum is taken in
   order. A look's colour value differed by at most 0.0000000001 and a probability by at most
   0.000000000003 on three recorded games, and no decision differed.
-- Two things are done otherwise than the program does them, on purpose. Tracker ids are ordered as the
-  unsigned numbers they are, which is the program's order for every id below 2^63. And a look is matched to
-  a segment by comparing its id and its time, where the program compares one number made of both, which
-  loses the time's last microsecond.
+- Three things are done otherwise than the program does them, on purpose. Tracker ids are ordered as the
+  unsigned numbers they are, which is the program's order for every id below 2^63. A look is matched to a
+  segment by comparing its id and its time, where the program compares one number made of both, which loses
+  the time's last microsecond. And the seconds a listed skater's shifts last in all, which say who makes
+  room for a discovered number, are added in the shifts' order. The program's own sum corrects the rounding
+  of some of its additions and not of others, by a rule that is an accident of how it holds its numbers. The
+  two totals differ in their last place at most, which decides something only where a total equals the
+  limit, or another total, to that place.
 
 Held against the program outside the repository, on three recorded games, with the roster of numbers worn
 and with a scoresheet's roster, with one reader and with two: decoder T's seconds for every skater were the
@@ -642,20 +647,25 @@ All on made-up numbers.
   covers, the play clock at a faceoff's and a whistle's own time, the roster's order, what is taken of an
   evidence and each thing it refuses.
 - `//src/libs/shifts:solver_model_test`: each number of solver-v1 by its value, an id the build lacks, and
-  each member a model's text can lack or hold wrongly, by its name.
+  each member a model's text can lack or hold wrongly, by its name; a weight of a read below 0, and at 0.
 - `//src/libs/shifts:solver_settings_test`: the baseline resolves to the numbers the measured program ran
   with; each key missing, written as a list, a map, a signed number, an exponent, with a zero in front, and
   at and beyond both ends of what it may be, by its whole message.
 - `//src/libs/shifts:solver_front_test`: which band's text is a read, a tie included; which looks label a
   team; a colour model of one colour number against its arithmetic done by hand; how many labels are
-  enough; whose reads are a player's with and without a colour model.
+  enough; a colour number that never varies, the last of the 69 too, with a ridge and without; whose reads
+  are a player's with and without a colour model.
 - `//src/libs/shifts:solver_paths_test`: each rule of decoder T at the number where it turns, on tracks,
   looks and beliefs made by hand: a contact at exactly the cut and a little under it, contacts five and six
   steps apart, a body that drifts by exactly 0.6 of its height, a look 0.248 s and 0.258 s into a cut, a
   read at each confidence where its weight changes, the chain's probabilities against counting every
-  assignment, a weak number's weight against its formula, each test of a discovery at its number and one
-  short of it, sightings 36 and 37 s apart, a stay first seen 22.0 and 22.1 s after a faceoff, an entry a
-  second and just over a second after a stay was last seen, a stay of 3 s and of 2.999 s.
+  assignment, chains of 400 and of 1,200 segments whose numbers would run out if what a segment says were
+  not brought to a sum of 1, a weak number's weight against its formula, each test of a discovery at its
+  number and one short of it, who makes room for a discovered number and who never does, sightings 36 and
+  37 s apart, a stay first seen 22.0 and 22.1 s after a faceoff, an entry a second and just over a second
+  after a stay was last seen, a stay of 3 s and of 2.999 s. Where a rule turns on two numbers being equal
+  (a window's rows spanning exactly 0.8 of it, a look exactly between two segments, a posterior exactly at
+  what is asked for) the case says so and checks that they are equal to the bit.
 
 `solver_front_test` and `solver_paths_test` also hold the port to the program on made-up games.
 `src/libs/shifts/testdata/solver_cases.py` makes 20 games by formula: two teams of ten skaters in two lines
