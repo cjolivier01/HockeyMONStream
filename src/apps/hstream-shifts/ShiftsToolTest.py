@@ -10,6 +10,15 @@ source's pictures is //src/libs/media:mp4_splice_test's to say.
 under `_hockeymon/shifts/`, the game's inventory names them with the producer `shifts`, the game's root gains
 no file, and each exit status the two commands can give is given. Every game, player and number is made up;
 SOMEBODY stands where a sheet holds a person's name.
+
+`scan` on a made-up run: a telemetry database written from the shipped schema, an archive that this host's
+ffmpeg encodes from pictures drawn here, in which one standing player's sweater shows three stripes, and a
+graph of three nodes that stands in for the reader's model and reads those stripes as a number
+(//src/libs/shifts:number_reader_stand_ins). What `scan` takes and refuses, its evidence file table by table,
+a scan stopped in its middle and gone on with, and what keeps a finished scan out of the game. The scans that
+read pictures say SKIPPED on a host whose ffmpeg encodes no H.264, and on a build that decodes none in
+software, where `scan` refuses every archive by name; what a scan refuses before it reads a picture is held
+on every host.
 """
 
 import fcntl
@@ -17,7 +26,9 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import resource
+import shutil
 import signal
 import sqlite3
 import stat
@@ -41,11 +52,16 @@ IMPORT_SUMMARY = ("Makes the game's list imported-NAME from a table of shifts, a
 LIST = "list GAME [--shifts NAME | --run N] [--json]"
 LIST_SUMMARY = ("Prints who has how many shifts in a list of the game, on the ice and in play, and what was left "
                 "unnamed.\n")
+SCAN = ("scan GAME [--run N | --database FILE --archive FILE [--pairing-asserted]] [--allow-drawn-picture]\n"
+        "      [--restart] [--work-dir DIR] [--game-start TIME] [--game-id ID]")
+SCAN_SUMMARY = ("Reads the sweater numbers of a finished run from its Program archive and its telemetry into the "
+                "game's evidence file.\n")
 ALL = ("Usage: hstream-shifts COMMAND ... [--no-wait] [--follow-stdin]\n"
        "  hstream-shifts cut SOURCE.mp4 OUT.mp4 RANGES.txt [--any-key-picture]\n"
        "      " + SUMMARY +
        "  hstream-shifts " + IMPORT + "\n      " + IMPORT_SUMMARY +
        "  hstream-shifts " + LIST + "\n      " + LIST_SUMMARY +
+       "  hstream-shifts " + SCAN + "\n      " + SCAN_SUMMARY +
        "A command stops on SIGINT and SIGTERM. With --follow-stdin it also stops on a line `q` or `quit`\n"
        "and at the end of its standard input. A command that changes a game waits while another shift\n"
        "command changes the same game; with --no-wait it ends with status 75 instead.\n"
@@ -174,7 +190,7 @@ class Case:
         return sorted(os.listdir(self.directory))
 
 
-def main(tool, maker, baseline, schema):
+def main(tool, maker, baseline, schema, table):
     # A tool that went wrong could write without end: no file here is larger than a few megabytes.
     resource.setrlimit(resource.RLIMIT_FSIZE, (1 << 26, 1 << 26))
     # Under Bazel the scratch is the test's own directory.
@@ -205,6 +221,7 @@ def main(tool, maker, baseline, schema):
         import_edges(games)
         waits_and_owners(games)
         configuration(games)
+        scans(games, maker, table)
 
 
 def cut_end_to_end(tool, root, source, ranges):
@@ -1586,10 +1603,973 @@ def configuration(games):
     assert games.run("import", game, config=empty).returncode == USAGE
 
 
+# ---- scan: a made-up run, an archive whose pictures are drawn here, and a stand-in for the number reader.
+
+PICTURE_WIDTH, PICTURE_HEIGHT = 640, 360
+SCAN_RUN = "0f000000-0000-4000-8000-00000000000a"
+# 59.94 pictures a second, the rate the play model was fitted on: 900 pictures are a quarter of a minute.
+RATE = (60000, 1001)
+PICTURES = 900
+SCAN_ARCHIVE = "game-a-program_4k_output-with-audio-3.mp4"
+SCAN_DATABASE = "game-a_telemetry-3.db"
+# The launch a run archives: no scoreboard, nothing drawn, the Program picture cropped.
+LAUNCH = ("schema: hstream-run-configuration-v1\n"
+          "launch:\n"
+          "  start-time-ns: 171000000000\n"
+          "resolved:\n"
+          "  pipeline:\n"
+          "    hmplaycropper:\n"
+          "      show-scoreboard: 0\n"
+          "      no-crop: 0\n"
+          "      plot-play-tracking: 0\n"
+          "      plot-player-tracking: 0\n"
+          "      output-width: 1280\n"
+          "      output-height: 720\n"
+          "    hmstitcher:\n"
+          "      left-frame-offset-ns: 18227309\n"
+          "      right-frame-offset-ns: 0\n")
+# The Program camera of every sample, on a canvas of 2560 by 720: the picture shows it at half its size.
+CAMERA = (0.0, 0.0, 1280.0, 720.0)
+# The player whose number the pictures show, 17: he stands still. His box is placed so that the torso band,
+# from 0.15 to 0.85 of its width, is the picture's columns 60 to 316, two columns for each of the 128 the
+# reader resizes a band to. In the canvas the box is twice as large.
+SWEATER = ((60.5 - 0.15 * 256 / 0.7) * 2, 60.0, 2 * 256 / 0.7, 600.0)
+MOVERS = 5
+
+
+def stand_in(table, name="reader"):
+    """One of the graphs that stand in for the number reader's model, out of the reader's own test table.
+
+    The graph answers, for each of a band's three colour planes, the first 95 values of its top row times 16:
+    the brightest column of the red plane is the first token, of the green plane the second, of the blue
+    plane the third. Token 0 ends a number and tokens 1 to 10 are the digits 0 to 9.
+    """
+    found = re.search(r'SHIFT_READER_STAND_IN\("%s", "([0-9a-f]{64})", (\d+),((?:\s*"[^"]*")+)\)' % name, table)
+    data = bytes(int(code, 8) for code in re.findall(r"\\([0-7]{3})", found.group(3)))
+    assert len(data) == int(found.group(2)) and hashlib.sha256(data).hexdigest() == found.group(1), name
+    return data
+
+
+def sweater_picture():
+    """One picture: ice, and the standing player's box in black with three stripes over its whole height.
+
+    The stripes are the number 17 as the stand-in reads it in the torso band: blue in the band's column 0
+    (the third token ends the number), red in column 2 (the first token is the digit 1) and green in column
+    8 (the second is the digit 7). Each is two pixels wide and begins at an even pixel, where the colour
+    of a 4:2:0 picture has its samples.
+    """
+    row = bytearray(bytes((231, 235, 239)) * PICTURE_WIDTH)
+    ice = bytes(row)
+    row[6 * 3:372 * 3] = bytes(3) * (372 - 6)
+    for column, colour in ((0, (0, 0, 255)), (2, (255, 0, 0)), (8, (0, 255, 0))):
+        at = (60 + 2 * column) * 3
+        row[at:at + 6] = bytes(colour) * 2
+    return ice * 30 + bytes(row) * 300 + ice * (PICTURE_HEIGHT - 330)
+
+
+def encoded(path, pictures):
+    """An archive of that many pictures, every one a key picture, where this host's ffmpeg makes one."""
+    encoder = shutil.which("ffmpeg")
+    if encoder is None:
+        return None
+    command = [encoder, "-hide_banner", "-loglevel", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24",
+               "-s", f"{PICTURE_WIDTH}x{PICTURE_HEIGHT}", "-r", f"{RATE[0]}/{RATE[1]}", "-i", "-", "-an",
+               "-c:v", "libx264", "-preset", "ultrafast", "-crf", "10", "-bf", "0", "-g", "1", "-keyint_min", "1",
+               "-sc_threshold", "0", "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(path)]
+    picture = sweater_picture()
+    with subprocess.Popen(command, stdin=subprocess.PIPE, stderr=subprocess.DEVNULL) as encoder:
+        try:
+            for _ in range(pictures):
+                encoder.stdin.write(picture)
+            encoder.stdin.close()
+        except OSError:
+            pass
+        if encoder.wait(timeout=120) != 0:
+            return None
+    return path
+
+
+def sample_ns(sample, rate):
+    """The time of a run's sample on the run's clock: sample 1 lies at 0."""
+    return (sample - 1) * rate[1] * 1000000000 // rate[0]
+
+
+def mover(place, sample):
+    """A skater who is in the telemetry and in no picture: to and fro over the right half, in 4 seconds."""
+    phase = (sample + 37 * place) % 240
+    return (800.0 + 3.0 * (phase if phase < 120 else 240 - phase), 40.0 + 100.0 * place, 60.0, 150.0)
+
+
+def write_run(path, schema, samples, rate=RATE, launch=LAUNCH, run=SCAN_RUN, game_id="game-a", first_camera=1,
+              completed=1):
+    """A telemetry database as a run publishes one: the shipped schema, one run, its tracks and its launch."""
+    database = sqlite3.connect(path)
+    if not database.execute("SELECT count(*) FROM sqlite_master").fetchone()[0]:
+        database.executescript(schema)
+    database.execute("INSERT INTO runs VALUES (?, ?, '2026-12-01T01:25:00Z', 'made-up', '{}', '{}', ?, "
+                     "'end-of-stream', ?)", (run, game_id, completed, samples))
+    database.execute("INSERT INTO geometries VALUES (?, 1, 2560, 720, 'stitched', 'made-up', NULL, NULL, NULL, "
+                     "'identity')", (run,))
+    for sample in range(1, samples + 1):
+        database.execute("INSERT INTO frames VALUES (?, ?, 0, ?, NULL, NULL, ?, NULL, 0, 1, 1, 0, ?)",
+                         (run, sample, sample - 1, sample_ns(sample, rate), MOVERS + 1))
+        boxes = [("17", SWEATER, 0.9)] + [(str(31 + place), mover(place, sample), 0.8 - 0.02 * place)
+                                         for place in range(MOVERS)]
+        database.executemany("INSERT INTO tracks VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, '{}')",
+                             [(run, sample, ordinal, track, *box, score)
+                              for ordinal, (track, box, score) in enumerate(boxes)])
+        if sample >= first_camera:
+            database.execute("INSERT INTO cameras VALUES (?, ?, 'program', ?, ?, ?, ?)", (run, sample, *CAMERA))
+        database.execute("INSERT INTO replay_frames VALUES (?, ?, 0, 0, 2560, 720, 1, 1, 0, 0)", (run, sample))
+    if launch is not None:
+        database.execute("INSERT INTO config_events VALUES (?, 1, 1, 'run-configuration', 'startup', "
+                         "'hstream-run-configuration-v1', 'run-config.yaml', ?)", (run, launch))
+    database.commit()
+    database.close()
+    return path
+
+
+def changed(text, path, value):
+    """A baseline's text with the key at `path` given another value, or taken out with all below it."""
+    lines = text.split("\n")
+    at, end = -1, len(lines)
+    for depth, key in enumerate(path):
+        indent = "  " * depth
+        found = [index for index in range(at + 1, end) if lines[index].startswith(indent + key + ":")]
+        assert found, (path, key)
+        at = last = found[0]
+        # The key's block ends before the next line that is no deeper and is neither blank nor a comment.
+        while last + 1 < end and (not lines[last + 1].strip() or lines[last + 1].lstrip().startswith("#")
+                                  or lines[last + 1].startswith(indent + " ")):
+            last += 1
+        end = last + 1
+    lines[at:end] = [] if value is None else ["  " * (len(path) - 1) + path[-1] + ": " + value]
+    return "\n".join(lines)
+
+
+def said(text):
+    """What the tool said itself, a line each: without the lines of the libraries it calls, which are ONNX
+    Runtime's count of threads and libavcodec's complaints about bytes that are no picture."""
+    return [line for line in text.splitlines() if not line.startswith(("ONNX ", "["))]
+
+
+def progress(text):
+    """The progress lines of a scan's output as (stage, done, total), and its other lines."""
+    steps, others = [], []
+    for line in text.splitlines():
+        step = re.fullmatch(r"HSTREAM_SHIFTS stage=(telemetry|scan) done=(\d+) total=(\d+)", line)
+        if step:
+            steps.append((step.group(1), int(step.group(2)), int(step.group(3))))
+        else:
+            assert not line.startswith("HSTREAM_SHIFTS"), line
+            others.append(line)
+    return steps, others
+
+
+def tables(evidence):
+    """Every row of every table of an evidence file, in the order of its keys."""
+    database = sqlite3.connect(f"file:{evidence}?mode=ro", uri=True)
+    names = [name for (name,) in database.execute("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")]
+    rows = {name: database.execute(f"SELECT * FROM {name} ORDER BY 1, 2").fetchall() for name in names}
+    rows["application_id"] = database.execute("PRAGMA application_id").fetchone()[0]
+    database.close()
+    return rows
+
+
+class Scans:
+    """What the scan cases share: the stand-in reader's file, the made-up run's database, an archive of the
+    drawn pictures where this host's ffmpeg encodes one, a directory for the scans' work and a home of the
+    test's own, so that no scan looks into the home of whoever runs the test."""
+
+    def __init__(self, games, maker, table):
+        self.games = games
+        self.maker = maker
+        self.root = games.root / "scans"
+        self.root.mkdir()
+        self.home = self.root / "home"
+        self.home.mkdir()
+        self.work = self.root / "work"
+        self.work.mkdir()
+        self.table = table.read_text()
+        self.model = self.root / "stand-in.onnx"
+        self.model.write_bytes(stand_in(self.table))
+        self.database = write_run(self.root / "run.db", games.schema, PICTURES)
+        self.archive = encoded(self.root / "archive.mp4", PICTURES)
+        self.shipped = (games.shipped / "baseline.yaml").read_text()
+
+    def game(self, name="game-a", number=3, database=None, archive=None):
+        """A game that holds the run's database and its 4K Program archive under a run's names."""
+        game = self.games.new(name)
+        shutil.copyfile(database or self.database, game / f"{name}_telemetry-{number}.db")
+        os.link(archive or self.archive, game / f"{name}-program_4k_output-with-audio-{number}.mp4")
+        return game
+
+    def baseline(self, *changes):
+        """A configuration root whose baseline is the shipped one with keys changed or taken out."""
+        text = self.shipped
+        for path, value in changes:
+            text = changed(text, path, value)
+        return self.games.config(text)
+
+    def environment(self, config, model):
+        environment = {**os.environ, "HM_CONFIG_ROOT": str(config or self.games.shipped), "HOME": str(self.home),
+                       "HSTREAM_SHIFT_READER_ONNX": str(self.model if model is None else model)}
+        environment.pop("HSTREAM_JOB_MANAGED_RUNTIME", None)
+        return environment
+
+    def run(self, *arguments, config=None, model=None, **options):
+        options.setdefault("stdin", subprocess.DEVNULL)
+        return subprocess.run([str(self.games.tool), *map(str, arguments)], env=self.environment(config, model),
+                              text=True, capture_output=True, timeout=120, **options)
+
+    def start(self, *arguments, config=None, model=None, **options):
+        options.setdefault("stdin", subprocess.DEVNULL)
+        options.setdefault("stdout", subprocess.PIPE)
+        return subprocess.Popen([str(self.games.tool), *map(str, arguments)], env=self.environment(config, model),
+                                text=True, stderr=subprocess.PIPE, **options)
+
+    def work_of(self, game):
+        """The work directory of a game's scans: each game has its own, as each run has on a host."""
+        directory = self.work / game.parent.name
+        directory.mkdir(exist_ok=True)
+        return directory
+
+    def kept(self, game):
+        """The files that scans of a game left in its work directory, without the per-user directory's name."""
+        return sorted(path.name for path in self.work_of(game).rglob("*") if path.is_file())
+
+    def per_user(self, game):
+        """The per-user directory a scan made in a game's work directory."""
+        (directory,) = self.work_of(game).iterdir()
+        assert re.fullmatch(r"hstream-shifts-%d-[0-9a-f]{16}" % os.geteuid(), directory.name), directory
+        assert stat.S_IMODE(directory.stat().st_mode) == 0o700, oct(directory.stat().st_mode)
+        return directory
+
+    def scan(self, game, *more, config=None, model=None, **options):
+        """`scan GAME` with the game's own work directory."""
+        return self.run("scan", game, *more, "--work-dir", self.work_of(game), config=config, model=model, **options)
+
+
+SCANNED = ("_hockeymon/shifts", "directory", "saved-state", "shifts"), \
+    ("_hockeymon/shifts/.lock", "file", "recovery", "shifts"), \
+    ("_hockeymon/shifts/shifts-3.evidence", "file", "saved-state", "shifts"), \
+    ("_hockeymon/shifts/work", "directory", "temporary", "shifts")
+OWNER = ("schema: 2\ngame_admission: exclusive\nkind: pipeline\nid: made-up-run\ntoken: a-token-nobody-reads\n"
+         "host: host-a\nboot_id: 00000000-0000-4000-8000-000000000000\nworkflow_directory: \"\"\nprocess_id: 4242\n"
+         "revision: 1\ncancel_requested: false\nstarted_unix_ms: 1798502400000\nprocess_start_ticks: 0\n")
+OWNED = ("an operation owns this game: pipeline made-up-run on host-a, process 4242, since 2026-12-29T00:00:00Z. Try "
+         "again when it has ended; if it has died, the desktop's Review ownership releases the game")
+
+
+def single(value):
+    """A number as an evidence file holds what the scan computes in single precision."""
+    return struct.unpack("f", struct.pack("f", value))[0]
+
+
+def scanning(pictures=60, pairing="name", database=SCAN_DATABASE, archive=SCAN_ARCHIVE):
+    """The line a scan says before its long work; how many threads it takes depends on the host."""
+    return (r"hstream-shifts scan: scanning %s \(program_4k, paired by %s\) with %s: %d key pictures, "
+            r"\d+ threads? reading and [12] decoding" % (re.escape(archive), pairing, re.escape(database), pictures))
+
+
+def said_only(result, *patterns):
+    """Holds what a scan said on its standard error to these lines, each a pattern."""
+    lines = said(result.stderr)
+    assert len(lines) == len(patterns), (lines, patterns)
+    for line, pattern in zip(lines, patterns):
+        assert re.fullmatch(pattern, line), (line, pattern)
+
+
+def refused(result, *lines, status=REFUSED):
+    """A scan that did not start: its status, the lines it said, and nothing on its standard output."""
+    assert result.returncode == status and result.stdout == "", result
+    assert said(result.stderr) == ["hstream-shifts scan: " + line for line in lines], result.stderr
+
+
+def finished(result, evidence, instants, looks, added, decoded=None, numbers="17:60", first=0, flagged=0):
+    """Holds what a scan that ended well said on its standard output, and gives the looks the gate kept.
+
+    `added` is how many instants this run of the command scanned, from instant `first` on, and `decoded` how
+    many pictures it decoded for them: every one, unless said otherwise. A scan that only published scanned
+    none.
+    """
+    assert result.returncode == DONE, result
+    steps, lines = progress(result.stdout)
+    telemetry = [step for step in steps if step[0] == "telemetry"]
+    scan = [step for step in steps if step[0] == "scan"]
+    assert steps == telemetry + scan, steps
+    # The pass over the telemetry says how far it is from the run's first sample to its last.
+    assert telemetry[0][1] == 1 and telemetry[-1][1] == telemetry[-1][2], telemetry
+    assert all(step[2] == telemetry[0][2] for step in telemetry), telemetry
+    assert sorted(set(step[1] for step in telemetry)) == [step[1] for step in telemetry], telemetry
+    if added:
+        assert scan[0] == ("scan", first, instants) and scan[-1] == ("scan", instants, instants), scan
+        assert sorted(set(step[1] for step in scan)) == [step[1] for step in scan], scan
+    else:
+        assert scan == [], scan
+    head = re.fullmatch(r"scanned (\d+) instants and (\d+) looks, of which the gate kept (\d+): (.+) \((\d+) (kB|MB)\)",
+                        lines[0])
+    assert head and (int(head.group(1)), int(head.group(2)), head.group(4)) == (instants, looks, str(evidence)), lines
+    size = evidence.stat().st_size
+    assert head.group(5, 6) == ((str((size + 999) // 1000), "kB") if size < 1000000
+                                else (str((size + 500000) // 1000000), "MB")), (lines[0], size)
+    kept = int(head.group(3))
+    rest = lines[1:]
+    if added:
+        this = re.fullmatch(r"this run of the command added (\d+) instants in \d+\.\d s: (\d+) pictures decoded "
+                            r"\(\d+\.\d s of the decoding threads\), (\d+) bands read \(\d+\.\d s\), (\d+) reads "
+                            r"marked as lying where the run drew, 0 answers that were no numbers", rest[0])
+        assert this and (int(this.group(1)), int(this.group(2)), int(this.group(4))) == (
+            added, added if decoded is None else decoded, flagged), rest
+        rest = rest[1:]
+    assert re.fullmatch(r"the telemetry took \d+\.\d s, the scan \d+\.\d s, publishing \d+\.\d s; peak memory "
+                        r"\d+\.\d MB", rest[0]), rest
+    assert rest[1:] == [f"numbers read, with the looks that read each (1 number): {numbers}"], rest
+    return kept
+
+
+def scans(games, maker, table):
+    """`scan` on a made-up run: what it takes and refuses, an evidence file end to end, a scan that is
+    stopped and gone on with, and what keeps it from publishing."""
+    made = Scans(games, maker, table)
+    scan_usage(made)
+    scan_configuration(made)
+    scan_sources(made)
+    if not scan_no_pictures(made):
+        print("SKIPPED: this build decodes no picture in software, so `scan` refuses every archive by name: the "
+              "scans that read pictures did not run")
+        return
+    if made.archive is None:
+        print("SKIPPED: this host's ffmpeg encodes no H.264 from the pictures the test draws: the scans that read "
+              "pictures did not run")
+        return
+    game, whole = scan_end_to_end(made)
+    scan_again(made, game, whole)
+    scan_launches(made)
+    scan_stopped(made)
+    scan_publishing(made, whole)
+    scan_readers(made)
+    scan_default_work(made, whole)
+
+
+def scan_usage(made):
+    game = made.games.new()
+    usage = f"Usage: hstream-shifts {SCAN} [--no-wait] [--follow-stdin]\n"
+    takes = "scan takes a game directory"
+    number = "--run is the run's number, as its database and its archives carry it"
+    pair = "--database FILE and --archive FILE name a pair: give both or neither"
+    asserted = "--pairing-asserted goes with --database and --archive: it says the two are of one run"
+    start = "--game-start is the game time at which the run begins: [[H:]MM:]SS[.mmm]"
+    # The usage is said before the baseline is read: there is none here.
+    empty = made.games.root / "no-baseline"
+    for arguments, text in (
+            ((), takes),
+            ((game, game), takes),
+            ((game, "--run", "three"), number),
+            ((game, "--run", "3.0"), number),
+            ((game, "--run="), number),
+            ((game, "--run", "1" * 19), number),
+            ((game, "--database", "a.db"), pair),
+            ((game, "--archive", "a.mp4"), pair),
+            ((game, "--run", "3", "--database", "a.db", "--archive", "a.mp4"),
+             "--run names the game's run by its number; --database and --archive name its files"),
+            ((game, "--pairing-asserted"), asserted),
+            ((game, "--run", "3", "--pairing-asserted"), asserted),
+            ((game, "--game-start", "soon"), start),
+            ((game, "--game-start", "24:00:00.001"), start),
+            ((game, "--work-dir"), "--work-dir needs a value"),
+            ((game, "--run", "3", "--run=4"), "--run is given twice"),
+            ((game, "--fast"), "unknown option --fast"),
+            (("/",), "the game's id cannot be read from its directory: give --game-id")):
+        result = made.run("scan", *arguments, config=empty)
+        assert result.returncode == USAGE and result.stdout == "", (arguments, result)
+        assert result.stderr == f"hstream-shifts scan: {text}\n" + usage, (arguments, result.stderr)
+    for arguments in (("scan", "--help"), ("scan", game, "-h", "--run")):
+        result = made.run(*arguments, config=empty)
+        assert result.returncode == DONE and result.stdout == usage + SCAN_SUMMARY and result.stderr == "", result
+    assert sorted(os.listdir(game)) == ["notes.txt"], os.listdir(game)
+
+
+def scan_configuration(made):
+    """Every value a scan reads comes from the baseline, and none has a fallback in the tool."""
+    game = made.games.new()
+    for path, key in ((("shifts",), "shifts.scan.routes"),
+                      (("shifts", "scan"), "shifts.scan.routes"),
+                      (("shifts", "scan", "routes"), "shifts.scan.routes"),
+                      (("shifts", "scan", "minimum_look_interval_ms"), "shifts.scan.minimum_look_interval_ms"),
+                      (("shifts", "scan", "warn_below_looks_per_second"), "shifts.scan.warn_below_looks_per_second"),
+                      (("shifts", "scan", "refuse_below_looks_per_second"),
+                       "shifts.scan.refuse_below_looks_per_second"),
+                      (("shifts", "scan", "bands"), "shifts.scan.bands"),
+                      (("shifts", "scan", "gate"), "shifts.scan.gate.model"),
+                      (("shifts", "scan", "gate", "model"), "shifts.scan.gate.model"),
+                      (("shifts", "scan", "gate", "share"), "shifts.scan.gate.share"),
+                      (("shifts", "scan", "batch"), "shifts.scan.batch"),
+                      (("shifts", "scan", "cpu_fraction"), "shifts.scan.cpu_fraction"),
+                      (("shifts", "scan", "maximum_threads"), "shifts.scan.maximum_threads"),
+                      (("shifts", "scan", "summary_confidence"), "shifts.scan.summary_confidence"),
+                      (("shifts", "play"), "shifts.play.model"),
+                      (("shifts", "play", "model"), "shifts.play.model")):
+        config = made.baseline((path, None))
+        refused(made.scan(game, config=config), f"{key} is missing (the baseline is {config}/baseline.yaml)",
+                status=CONFIGURATION)
+    # A value that is none, and the poll interval a command that changes a game reads.
+    for path, value, fault in (
+            (("shifts", "scan", "gate", "share"), "0", "shifts.scan.gate.share must be a number above 0 and at most 1"),
+            (("shifts", "scan", "batch"), "65", "shifts.scan.batch must be a whole number from 1 to 64"),
+            (("shifts", "scan", "minimum_look_interval_ms"), "0.5",
+             "shifts.scan.minimum_look_interval_ms must be a whole number of milliseconds from 0 to 60000"),
+            (("shifts", "scan", "refuse_below_looks_per_second"), "2",
+             "shifts.scan.refuse_below_looks_per_second must not be above shifts.scan.warn_below_looks_per_second"),
+            (("shifts", "play", "model"), "[play-v1]", "shifts.play.model must be the name of a play model"),
+            (("workflow", "poll_interval_ms"), "soon",
+             "workflow.poll_interval_ms must be a whole number of milliseconds from 1 to 60000")):
+        config = made.baseline((path, value))
+        refused(made.scan(game, config=config), f"{fault} (the baseline is {config}/baseline.yaml)",
+                status=CONFIGURATION)
+    empty = made.games.root / "no-baseline"
+    result = made.scan(game, config=empty)
+    assert result.returncode == CONFIGURATION and result.stdout == "" and result.stderr.startswith(
+        "hstream-shifts scan: HM_CONFIG_ROOT does not contain a readable baseline.yaml: "), result
+    assert sorted(os.listdir(game)) == ["notes.txt"] and made.kept(game) == [], (os.listdir(game), made.kept(game))
+
+
+def scan_sources(made):
+    """Which files a scan of a game reads, and what it refuses before it reads a picture."""
+    games = made.games
+    game = games.new()
+    refused(made.scan(game), f"{game} has no telemetry database of a completed run of the game game-a (--game-id "
+            "names the game where the directory's name is not its id)")
+    # A hand-written archive, 120 pictures at 30 a second with a key picture every ten, and its run.
+    written(made.maker, "h264", game / SCAN_ARCHIVE)
+    run = write_run(games.root / "run-120.db", games.schema, 120, rate=(30, 1))
+    shutil.copyfile(run, game / SCAN_DATABASE)
+    shutil.copyfile(run, game / "game-a_telemetry-4.db")
+    refused(made.scan(game), f"{game} has 2 telemetry databases (runs 3, 4): name the run with --run N, or its "
+            "files with --database and --archive")
+    refused(made.scan(game, "--run", "9"), f"{game} has no telemetry database of run 9")
+    refused(made.scan(game, "--run", "4"), f"{game} holds no archive of run 4 that a scan reads (program_4k, "
+            "program): --database FILE --archive FILE names a pair that is not named alike")
+    files = ("--database", game / "game-a_telemetry-4.db", "--archive", game / SCAN_ARCHIVE)
+    refused(made.scan(game, *files), f"{SCAN_ARCHIVE} carries another label or number than game-a_telemetry-4.db, "
+            "and no completed receipt of a managed run names both: nothing shows that it is that run's archive. "
+            "Another run of the same recording has the same length and another camera. --pairing-asserted takes "
+            "your word for it")
+    result = made.scan(game, "--database", game / "game-a_telemetry-5.db", "--archive", game / SCAN_ARCHIVE)
+    assert result.returncode == MISSING and result.stdout == "", result
+    # The game is known by its directory's name, or by the name the command gives.
+    other = games.new("a-directory")
+    shutil.copyfile(run, other / SCAN_DATABASE)
+    refused(made.scan(other), f"{other} has no telemetry database of a completed run of the game a-directory "
+            "(--game-id names the game where the directory's name is not its id)")
+    refused(made.scan(other, "--game-id", "game-a"), f"{other} holds no archive of run 3 that a scan reads "
+            "(program_4k, program): --database FILE --archive FILE names a pair that is not named alike")
+
+    # An archive that cannot be the run's: the run has more than eight pictures the archive lacks.
+    game = games.new()
+    written(made.maker, "h264", game / SCAN_ARCHIVE)
+    write_run(game / SCAN_DATABASE, games.schema, 129, rate=(30, 1))
+    result = made.scan(game)
+    assert result.returncode == REFUSED and result.stdout == "", result
+    (line,) = said(result.stderr)
+    assert line.startswith(f"hstream-shifts scan: {SCAN_ARCHIVE} is not scanned: ") and "129" in line, line
+    # An archive of another frame rate than the run.
+    game = games.new()
+    written(made.maker, "h264", game / SCAN_ARCHIVE)
+    write_run(game / SCAN_DATABASE, games.schema, 120, rate=(25, 1))
+    result = made.scan(game)
+    assert result.returncode == REFUSED and result.stdout == "", result
+    (line,) = said(result.stderr)
+    assert line.startswith(f"hstream-shifts scan: {SCAN_ARCHIVE} is not scanned: "), line
+    # An archive whose pictures may be shown in another order than they are stored.
+    game = games.new()
+    written(made.maker, "reordered", game / SCAN_ARCHIVE)
+    shutil.copyfile(run, game / SCAN_DATABASE)
+    result = made.scan(game)
+    assert result.returncode == REFUSED and result.stdout == "", result
+    (line,) = said(result.stderr)
+    assert line.startswith(f"hstream-shifts scan: {SCAN_ARCHIVE} is not scanned: "), line
+    # An archive that gives too few looks: three a second, where four are asked for.
+    game = games.new()
+    written(made.maker, "h264", game / SCAN_ARCHIVE)
+    shutil.copyfile(run, game / SCAN_DATABASE)
+    config = made.baseline((("shifts", "scan", "refuse_below_looks_per_second"), "4"),
+                           (("shifts", "scan", "warn_below_looks_per_second"), "5"))
+    result = made.scan(game, config=config)
+    assert result.returncode == REFUSED and result.stdout == "", result
+    (line,) = said(result.stderr)
+    assert line.startswith(f"hstream-shifts scan: {SCAN_ARCHIVE} is not scanned: ") and (
+        "shifts.scan.refuse_below_looks_per_second" in line), line
+    # A run whose launch names no start of its own, and no other record that says when in the game it began.
+    game = games.new()
+    written(made.maker, "h264", game / SCAN_ARCHIVE)
+    write_run(game / SCAN_DATABASE, games.schema, 120, rate=(30, 1), launch=LAUNCH.replace(
+        "launch:\n  start-time-ns: 171000000000\n", ""))
+    result = made.scan(game)
+    assert result.returncode == REFUSED and result.stdout == "" and "--game-start" in result.stderr, result
+    assert not (game / "_hockeymon").exists() and made.kept(game) == [], made.kept(game)
+
+
+def scan_no_pictures(made):
+    """A scan of an archive whose bytes are no pictures. Says whether this build decodes pictures at all."""
+    games = made.games
+    game = games.new()
+    written(made.maker, "h264", game / SCAN_ARCHIVE)
+    write_run(game / SCAN_DATABASE, games.schema, 120, rate=(30, 1))
+    result = made.scan(game)
+    if result.returncode == MISSING:
+        # A build whose libavcodec has no software decoder, the Jetson's, refuses by name before the long pass.
+        assert result.stdout == "", result
+        (line,) = said(result.stderr)
+        assert line.startswith("hstream-shifts scan: this build cannot decode the archive's pictures: ") and (
+            line.endswith(". A scan reads published files: run it on a desktop that holds the game. import, list "
+                          "and cut work here")), line
+        assert sorted(os.listdir(game)) == [SCAN_ARCHIVE, SCAN_DATABASE, "notes.txt"] and made.kept(game) == []
+        return False
+    # Where it decodes, the first picture fails: the scan ends with a failure that names the picture, the game
+    # is left alone and the work is kept. The run is at 30 pictures a second, which the play model was not
+    # fitted on, and that is said.
+    work = re.escape(str(made.per_user(game))) + rf"/{SCAN_RUN}-[0-9a-f]{{16}}\.evidence-work"
+    for _ in range(2):
+        assert result.returncode == FAILED, result
+        assert progress(result.stdout) == ([("telemetry", 1, 120), ("telemetry", 120, 120), ("scan", 0, 12)], [])
+        said_only(result, scanning(12),
+                  "hstream-shifts scan: warning: the run's frame rate is not the one the play model was fitted on: "
+                  "its ten-a-second grid falls between samples, the nearest are taken, and the play is an estimate "
+                  "of unknown quality",
+                  rf"hstream-shifts scan: picture 0 of the archive: {re.escape(str(game / SCAN_ARCHIVE))}: video "
+                  rf"sample 0 does not decode \(.+\) \(the work is kept in {work}: scan again to go on\)")
+        assert sorted(os.listdir(game)) == [SCAN_ARCHIVE, SCAN_DATABASE, "notes.txt"], os.listdir(game)
+        (kept, lock) = made.kept(game)
+        assert re.fullmatch(rf"{SCAN_RUN}-[0-9a-f]{{16}}\.evidence-work", kept) and lock == f"{SCAN_RUN}.scanning"
+        result = made.scan(game)
+    return True
+
+
+def scan_end_to_end(made):
+    """One scan with the shipped baseline, and everything it leaves."""
+    game = made.game()
+    evidence = game / "_hockeymon" / "shifts" / "shifts-3.evidence"
+    result = made.scan(game)
+    kept = finished(result, evidence, 60, 360, 60)
+    said_only(result, scanning())
+    # The game gained its evidence and nothing else, the inventory names it, and no work is left.
+    assert sorted(os.listdir(game)) == ["_hockeymon", SCAN_ARCHIVE, SCAN_DATABASE, "notes.txt"], os.listdir(game)
+    assert tree(game / "_hockeymon" / "shifts") == [".lock", "shifts-3.evidence", "work"], tree(game / "_hockeymon")
+    assert inventory(game) == list(SCANNED), inventory(game)
+    assert made.kept(game) == [] and tree(made.per_user(game)) == [], made.kept(game)
+
+    rows = tables(evidence)
+    assert rows["application_id"] == 0x48534556 and sorted(rows) == [
+        "application_id", "instants", "looks", "meta", "periods", "play", "reads", "tracks10"], sorted(rows)
+    meta = dict(rows["meta"])
+    stated = {
+        "complete": "1", "tracks": "1", "scanner.version": "scan-1",
+        "run.id": SCAN_RUN, "game.id": "game-a", "run.samples": "900", "run.frame_period_ns": "16683333",
+        "canvas.width": "2560", "canvas.height": "720",
+        "database.name": SCAN_DATABASE, "database.size": str((game / SCAN_DATABASE).stat().st_size),
+        "archive.name": SCAN_ARCHIVE, "archive.size": str((game / SCAN_ARCHIVE).stat().st_size),
+        "archive.frames": "900", "archive.route": "program_4k", "archive.pairing": "name",
+        "archive.width": "640", "archive.height": "360",
+        "origin.ns": "171000000000", "origin.source": "launch.start-time-ns",
+        "offset.left_ns": "18227309", "offset.right_ns": "0",
+        "reader.stock": hashlib.sha256(made.model.read_bytes()).hexdigest(),
+        "band.torso": "0.15 0.85 0.15 0.5", "band.band": "0.2 0.8 0.17 0.42",
+        "gate.model": "gate-v1", "gate.share": "0.5", "play.model": "play-v1",
+        "instants.before_camera": "0", "instants.skipped": "0", "rotation.largest_deg": "0",
+        "looks.read": str(kept)}
+    assert {key: meta.get(key) for key in stated} == stated, meta
+    assert sorted(set(meta) - set(stated)) == ["binding", "colour.columns", "gate.threshold", "looks_per_second",
+                                               "overlay.brand", "settings.sha256"], sorted(meta)
+    assert abs(float(meta["looks_per_second"]) - 59 / (885 * 1001 / 60000)) < 1e-9, meta["looks_per_second"]
+    assert len(meta["colour.columns"].split()) == 69 and re.fullmatch("[0-9a-f]{64}", meta["settings.sha256"])
+    # An evidence file goes with its game: it names no directory of the host it was made on.
+    assert not any(str(made.games.root) in value or str(made.home) in value for value in meta.values()), meta
+
+    # An instant every fifteenth picture, which is the first key picture a quarter of a second after the last;
+    # picture n is the run's sample n + 1, and the Program camera is the one the telemetry states.
+    assert rows["instants"] == [(k, 15 * k, 15 * k + 1, sample_ns(15 * k + 1, RATE), sample_ns(15 * k + 1, RATE),
+                                 *CAMERA, 0.0, 6) for k in range(60)], rows["instants"][:3]
+    # Six looks an instant: the boxes as the telemetry has them, what the scan computes in single precision.
+    assert len(rows["looks"]) == 360, len(rows["looks"])
+    for index, look in enumerate(rows["looks"]):
+        k, place = divmod(index, 6)
+        box, score = (SWEATER, 0.9) if place == 0 else (mover(place - 1, 15 * k + 1), 0.8 - 0.02 * (place - 1))
+        assert look[:9] == (k, place, 17 if place == 0 else 30 + place, 0, *box, single(score)), (index, look)
+        assert look[9:12] == (single(box[3] / 2), 1, 1.0), (index, look)
+        assert len(look[16]) == 69 * 4, (index, len(look[16]))
+        if place == 0:
+            # He stands still: no velocity, over the time between his boxes a quarter of a second, 15 samples,
+            # before the instant and after it, as far as the run has them.
+            earlier, later = max(15 * k + 1 - 15, 1), min(15 * k + 1 + 15, PICTURES)
+            assert look[12:16] == (0.0, 0.0, single(sample_ns(later, RATE) / 1e9 - sample_ns(earlier, RATE) / 1e9),
+                                   0.0), look[:16]
+    # The gate kept the better half or a little more, the standing player's looks among them. A look it kept
+    # has a read of each band; one it did not keep has none.
+    read = sorted(set(row[:2] for row in rows["reads"]))
+    assert len(read) == kept and 180 <= kept < 360, (len(read), kept)
+    assert [row[:4] for row in rows["reads"]] == [(k, place, "stock", band) for k, place in read
+                                                  for band in ("band", "torso")], rows["reads"][:4]
+    assert all((k, 0) in read for k in range(60)), read[:8]
+    for k, place, _, band, inside, overlay, text, confidence, _, _ in rows["reads"]:
+        assert (inside, overlay) == (1.0, 0), (k, place, band, inside, overlay)
+        if (place, band) == (0, "torso"):
+            # The stripes: 17, and the stand-in is sure of it.
+            assert text == "17" and confidence > 0.99, (k, text, confidence)
+        else:
+            # Black below the stripes' band, and ice: no number.
+            assert (text, confidence) == ("", 0.0), (k, place, band, text, confidence)
+    # The tracked boxes ten times a second, which is every sixth sample here, and the play found in them.
+    assert [row[:4] for row in rows["tracks10"]] == [(6 * step + 1, place, sample_ns(6 * step + 1, RATE),
+                                                     17 if place == 0 else 30 + place)
+                                                    for step in range(150) for place in range(6)]
+    assert rows["play"] == [(0, 15010000000)] and rows["periods"] == [(1, 0, 15010000000)], (rows["play"],
+                                                                                           rows["periods"])
+    return game, rows
+
+
+def scan_again(made, game, whole):
+    """A game that holds the scan's evidence is not scanned again unless it is asked for."""
+    evidence = game / "_hockeymon" / "shifts" / "shifts-3.evidence"
+    before = evidence.stat()
+    result = made.scan(game)
+    assert result.returncode == DONE and result.stdout == (
+        f"{evidence} is the evidence of this run, archive, reader and settings already: nothing was scanned. "
+        "--restart scans the run anew\n"), result
+    said_only(result, scanning())
+    after = evidence.stat()
+    assert (before.st_ino, before.st_mtime_ns, before.st_size) == (after.st_ino, after.st_mtime_ns, after.st_size)
+    assert made.kept(game) == [], made.kept(game)
+    # Asked for, the scan is made anew and gives the same evidence.
+    result = made.scan(game, "--restart")
+    finished(result, evidence, 60, 360, 60)
+    assert evidence.stat().st_ino != before.st_ino and tables(evidence) == whole
+    assert inventory(game) == list(SCANNED) and made.kept(game) == [], (inventory(game), made.kept(game))
+    # Other settings are another scan: fewer of the looks are read, an archive with fewer looks a second
+    # than the baseline wishes is scanned with a warning, and the new evidence takes the old one's place.
+    config = made.baseline((("shifts", "scan", "gate", "share"), "0.25"),
+                           (("shifts", "scan", "warn_below_looks_per_second"), "4.5"))
+    result = made.scan(game, config=config)
+    fewer = finished(result, evidence, 60, 360, 60)
+    said_only(result, scanning(), re.escape(
+        "hstream-shifts scan: warning: the archive gives 4.00 looks a second, fewer than 4.50 "
+        "(shifts.scan.warn_below_looks_per_second): with half the looks of an archive that has a key picture twice "
+        "a second, a solver's score was 3 to 4 points lower"))
+    rows = tables(evidence)
+    meta = dict(rows["meta"])
+    assert 90 <= fewer < int(dict(whole["meta"])["looks.read"]) and meta["looks.read"] == str(fewer), fewer
+    assert meta["gate.share"] == "0.25" and meta["settings.sha256"] != dict(whole["meta"])["settings.sha256"]
+    assert rows["looks"] == whole["looks"] and rows["instants"] == whole["instants"]
+
+
+def scan_launches(made):
+    """What the run's launch says it drew into its picture, and a run that archived none."""
+    games = made.games
+    # A launch that drew its players' boxes: digits drawn there would be read. A person may say otherwise.
+    drawn = write_run(games.root / "run-drawn.db", games.schema, PICTURES, first_camera=20,
+                      launch=LAUNCH.replace("plot-player-tracking: 0", "plot-player-tracking: 1"))
+    game = made.game(database=drawn)
+    evidence = game / "_hockeymon" / "shifts" / "shifts-3.evidence"
+    result = made.scan(game)
+    assert result.returncode == REFUSED and result.stdout == "", result
+    (line,) = said(result.stderr)[1:]
+    assert line.startswith("hstream-shifts scan: the run drew into its own picture: ") and line.endswith(
+        ". Digits drawn there would be read as sweater numbers; --allow-drawn-picture scans the run all the same"), line
+    assert not (game / "_hockeymon").exists() and made.kept(game) == [], made.kept(game)
+    # The run's first 19 samples have no Program camera: the two instants before it have no place in the
+    # picture, no picture is decoded for them, and their looks are stored unread.
+    result = made.scan(game, "--allow-drawn-picture")
+    kept = finished(result, evidence, 60, 360, 60, decoded=58, numbers="17:58")
+    said_only(result, scanning(),
+              r"hstream-shifts scan: warning: the run drew into its own picture \(.+\) and is scanned on a person's "
+              r"word")
+    rows = tables(evidence)
+    meta = dict(rows["meta"])
+    assert (meta["allowed.drawn_picture"], meta["instants.before_camera"], meta["looks.read"]) == ("1", "2", str(kept))
+    assert [instant[5:9] for instant in rows["instants"][:3]] == [(None,) * 4, (None,) * 4, CAMERA], (
+        rows["instants"][:3])
+    assert min(row[0] for row in rows["reads"]) == 2 and all(look[10] == 0 for look in rows["looks"][:12])
+    # A run launched without the Program crop shows the whole canvas, which a scan does not map.
+    game = made.game(database=write_run(games.root / "run-whole.db", games.schema, PICTURES,
+                                        launch=LAUNCH.replace("no-crop: 0", "no-crop: 1")))
+    result = made.scan(game, "--allow-drawn-picture")
+    assert result.returncode == REFUSED and result.stdout == "", result
+    assert said(result.stderr)[-1].startswith("hstream-shifts scan: the run was launched without the Program crop "
+                                              "(no-crop): "), result.stderr
+    # A run that archived no launch says neither when in the game it began nor what it drew: a person gives
+    # the first, and the second is read as absent, with a warning.
+    game = made.game(database=write_run(games.root / "run-bare.db", games.schema, PICTURES, launch=None))
+    evidence = game / "_hockeymon" / "shifts" / "shifts-3.evidence"
+    result = made.scan(game)
+    assert result.returncode == REFUSED and result.stdout == "" and "--game-start" in result.stderr, result
+    result = made.scan(game, "--game-start", "2:51")
+    finished(result, evidence, 60, 360, 60, flagged=106)
+    assert said(result.stderr)[-2:] == [
+        "hstream-shifts scan: warning: the run archived no launch configuration",
+        "hstream-shifts scan: warning: nothing says what the run drew into its picture: the brand mark's place is "
+        "marked and no other, so the digits of a scoreboard or of a drawing would be read as sweater numbers"], (
+            result.stderr)
+    rows = tables(evidence)
+    meta = dict(rows["meta"])
+    assert meta["origin.ns"] == "171000000000" and meta["origin.source"] != "launch.start-time-ns", meta
+    # The brand mark is as large as it is in a picture of this size, where no launch states the output's:
+    # the reads of a skater who crosses it are marked, 53 looks of two bands each, and nobody else's.
+    assert [key for key in meta if key.startswith("overlay.")] == ["overlay.brand"], sorted(meta)
+    marked = [row[:2] for row in rows["reads"] if row[5]]
+    assert len(marked) == 106 and {rows["looks"][6 * k + place][2] for k, place in marked} == {35}, marked[:4]
+
+
+def stop_half_way(made, game, config, *more):
+    """Starts a scan and stops it with SIGINT in its middle. Gives the command's status, output and errors.
+
+    The middle is known by whichever comes first: the scan's process has read two fifths of the archive's
+    bytes since it said that it scans; its work file has grown since then, which it does when the first 512
+    instants are committed; or the scan says that it is past its first instant, which it does after a second.
+    """
+    size = (game / SCAN_ARCHIVE).stat().st_size
+
+    def read_bytes():
+        try:
+            return int(re.search(r"rchar: (\d+)", Path(f"/proc/{process.pid}/io").read_text()).group(1))
+        except (OSError, AttributeError):
+            return None
+
+    def work_bytes():
+        try:
+            return sum(path.stat().st_size for path in made.work_of(game).rglob("*.evidence-work"))
+        except OSError:
+            return 0
+
+    process = made.start("scan", game, *more, "--work-dir", made.work_of(game), config=config)
+    descriptor = process.stdout.fileno()
+    os.set_blocking(descriptor, False)
+    output, began = b"", None
+    while process.poll() is None:
+        try:
+            output += os.read(descriptor, 1 << 16)
+        except BlockingIOError:
+            pass
+        if began is None and b"stage=scan" in output:
+            began = (read_bytes(), work_bytes())
+        if began is not None:
+            read, steps = read_bytes(), [int(done) for done in re.findall(rb"stage=scan done=(\d+) ", output)]
+            if ((read is not None and began[0] is not None and read - began[0] >= 0.4 * size)
+                    or work_bytes() > began[1] or steps[-1] > 0):
+                process.send_signal(signal.SIGINT)
+                break
+        time.sleep(0.0005)
+    os.set_blocking(descriptor, True)
+    rest, errors = process.communicate(timeout=120)
+    return process.returncode, output.decode() + rest, errors
+
+
+def scan_stopped(made):
+    """A scan that is stopped keeps its work, and the next scan goes on to the evidence an unbroken one gives."""
+    # Every key picture is an instant here, 900 of them, so that a scan has a middle to be stopped in.
+    config = made.baseline((("shifts", "scan", "minimum_look_interval_ms"), "0"))
+    unbroken = made.game()
+    finished(made.scan(unbroken, config=config), unbroken / "_hockeymon" / "shifts" / "shifts-3.evidence", 900, 5400,
+             900, numbers="17:900")
+    whole = tables(unbroken / "_hockeymon" / "shifts" / "shifts-3.evidence")
+    assert len(whole["instants"]) == 900 and len(whole["looks"]) == 5400, len(whole["instants"])
+
+    # A signal before the scan has anything to keep. The scan's output goes into a pipe that takes no more,
+    # so the scan waits at its first line of progress, in the pass over the telemetry, until the signal is
+    # sent: nothing is written, in the game or beside it.
+    game = made.game()
+    evidence = game / "_hockeymon" / "shifts" / "shifts-3.evidence"
+    for number in (signal.SIGINT, signal.SIGTERM):
+        read_end, write_end = full_pipe()
+        process = made.start("scan", game, "--work-dir", made.work_of(game), config=config, stdout=write_end)
+        os.close(write_end)
+        wait_until(lambda: any(line.startswith("hstream-shifts scan: scanning ") for line in peek(process)),
+                   "the scan to reach its long work")
+        process.send_signal(number)
+        drain(read_end)
+        errors = process.said.decode() + process.stderr.read()
+        assert process.wait(timeout=60) == STOPPED, (number, process.returncode, errors)
+        assert said(errors)[1:] == ["hstream-shifts scan: stopped; nothing was written"], errors
+        assert not (game / "_hockeymon").exists() and made.kept(game) == [], made.kept(game)
+
+    # A signal half way. Where a scan is at a given moment depends on the host, so the stop is tried again
+    # if a scan was through before the signal reached it.
+    restart = ()
+    for _ in range(5):
+        status, output, errors = stop_half_way(made, game, config, *restart)
+        if status == STOPPED:
+            break
+        assert status == DONE, (status, errors)
+        restart = ("--restart",)
+    else:
+        raise AssertionError("five scans were through before they could be stopped")
+    steps, lines = progress(output)
+    assert lines == [] and steps[-1][0] == "scan" and steps[-1][1] < 900, (steps, lines)
+    work = re.fullmatch(r"hstream-shifts scan: stopped; the work is kept in (%s/%s-[0-9a-f]{16}\.evidence-work): scan "
+                        r"again to go on" % (re.escape(str(made.per_user(game))), SCAN_RUN), said(errors)[-1])
+    assert work and len(said(errors)) == 2 and re.fullmatch(scanning(900), said(errors)[0]), errors
+    work = Path(work.group(1))
+    assert made.kept(game) == [work.name, f"{SCAN_RUN}.scanning"], made.kept(game)
+    assert restart or not (game / "_hockeymon").exists()
+    # A scan under other settings is another scan: it says where the work of the first is and leaves it.
+    other = made.baseline((("shifts", "scan", "minimum_look_interval_ms"), "0"),
+                          (("shifts", "scan", "gate", "share"), "0.25"))
+    result = made.scan(game, config=other)
+    assert result.returncode == REFUSED and progress(result.stdout)[1] == [], result
+    last = said(result.stderr)[-1]
+    assert last.startswith("hstream-shifts scan: a scan of this run was begun under other conditions and its work "
+                           f"is kept in {work}: ") and last.endswith(
+                               ". --restart drops that work and scans the run anew"), last
+    assert "gate.share" in last, last
+    assert made.kept(game) == [work.name, f"{SCAN_RUN}.scanning"], made.kept(game)
+    # Under the same settings the scan goes on after the last instant that was kept.
+    result = made.scan(game, config=config)
+    going = re.fullmatch(r"hstream-shifts scan: going on after instant (\d+) of 900", said(result.stderr)[-1])
+    assert going and len(said(result.stderr)) == 2, result.stderr
+    at = int(going.group(1))
+    assert 0 < at < 900, at
+    finished(result, evidence, 900, 5400, 900 - at, numbers="17:900", first=at)
+    assert tables(evidence) == whole and made.kept(game) == [], made.kept(game)
+
+    # A scan begun anew and stopped is gone on with as well, although the game holds evidence of the same
+    # scan already; until the new evidence is published the old one stays as it is.
+    for _ in range(5):
+        before = evidence.stat().st_ino
+        status, output, errors = stop_half_way(made, game, config, "--restart")
+        if status == STOPPED:
+            break
+        assert status == DONE, (status, errors)
+    else:
+        raise AssertionError("five scans were through before they could be stopped")
+    assert evidence.stat().st_ino == before and len(made.kept(game)) == 2, made.kept(game)
+    result = made.scan(game, config=config)
+    going = re.fullmatch(r"hstream-shifts scan: going on after instant (\d+) of 900", said(result.stderr)[-1])
+    assert going and 0 < int(going.group(1)) < 900, result.stderr
+    finished(result, evidence, 900, 5400, 900 - int(going.group(1)), numbers="17:900", first=int(going.group(1)))
+    assert tables(evidence) == whole and made.kept(game) == [], made.kept(game)
+    assert evidence.stat().st_ino != before
+
+
+def peek(process):
+    """The lines a running tool has written to its standard error so far, without waiting for more."""
+    descriptor = process.stderr.fileno()
+    process.said = getattr(process, "said", b"")
+    os.set_blocking(descriptor, False)
+    try:
+        process.said += os.read(descriptor, 1 << 16)
+    except BlockingIOError:
+        pass
+    finally:
+        os.set_blocking(descriptor, True)
+    return process.said.decode().splitlines()
+
+
+def scan_publishing(made, whole):
+    """What keeps a finished scan out of the game: an owner, another scan of the run, another shift command."""
+    game = made.game()
+    shifts = game / "_hockeymon" / "shifts"
+    evidence = shifts / "shifts-3.evidence"
+    owner = game / "_hockeymon" / "game-operation.yaml"
+    owner.parent.mkdir()
+    owner.write_text(OWNER)
+
+    def kept(result, why):
+        """A scan that is complete and was not published: what it says, and its work file."""
+        assert result.returncode == TRY_LATER and progress(result.stdout)[1] == [], result
+        last = re.fullmatch(r"hstream-shifts scan: %s \(the scan is complete and its work is kept in "
+                            r"(%s/%s-[0-9a-f]{16}\.evidence-work): scan again to publish it\)" % (
+                                re.escape(why), re.escape(str(made.per_user(game))), SCAN_RUN), said(result.stderr)[-1])
+        assert last, result.stderr
+        assert made.kept(game) == [Path(last.group(1)).name, f"{SCAN_RUN}.scanning"], made.kept(game)
+        return Path(last.group(1))
+
+    # An operation owns the game: the scan is made, since it reads published files alone, and is not
+    # published. Its work is kept, and the game's shift directory is not even made.
+    result = made.scan(game)
+    work = kept(result, OWNED)
+    assert progress(result.stdout)[0][-1] == ("scan", 60, 60) and not shifts.exists(), result.stdout
+    # Another scan of the same run is at work in the same place: this one stands back, whatever it is asked.
+    lock = os.open(made.per_user(game) / f"{SCAN_RUN}.scanning", os.O_RDWR)
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    for more in ((), ("--restart",)):
+        result = made.scan(game, *more)
+        assert result.returncode == TRY_LATER and progress(result.stdout)[1] == [], result
+        assert said(result.stderr)[-1] == (
+            f"hstream-shifts scan: another scan of this run is at work in {made.per_user(game)}: wait until it has "
+            "ended, or stop it and scan again"), result.stderr
+        assert work.exists()
+    os.close(lock)
+    # The owner is gone, and another shift command holds the game's shift lock.
+    owner.unlink()
+    shifts.mkdir()
+    held = os.open(shifts / ".lock", os.O_RDWR | os.O_CREAT, 0o600)
+    fcntl.flock(held, fcntl.LOCK_EX)
+    result = made.scan(game, "--no-wait")
+    assert kept(result, f"another shift command holds this game's shift lock, {shifts}/.lock") == work
+    assert [step[0] for step in progress(result.stdout)[0]] == ["telemetry"] * len(progress(result.stdout)[0])
+    os.close(held)
+    # Nothing holds the game: the scan that was complete is published without a picture being read again.
+    result = made.scan(game)
+    finished(result, evidence, 60, 360, 0)
+    assert tables(evidence) == whole and made.kept(game) == [] and inventory(game) == list(SCANNED), made.kept(game)
+
+    # Work that a scan of the run under other settings left is dropped only where the command says so.
+    owner.write_text(OWNER)
+    left = kept(made.scan(game, config=made.baseline((("shifts", "scan", "gate", "share"), "0.25"))), OWNED)
+    result = made.scan(game, config=made.baseline((("shifts", "scan", "gate", "share"), "0.75")))
+    assert result.returncode == REFUSED and left.exists(), result
+    assert said(result.stderr)[-1].startswith(
+        f"hstream-shifts scan: a scan of this run was begun under other conditions and its work is kept in {left}: ")
+    again = kept(made.scan(game, "--restart"), OWNED)
+    assert again != left and not left.exists() and again.exists(), (again, left)
+    owner.unlink()
+    finished(made.scan(game), evidence, 60, 360, 0)
+    assert tables(evidence) == whole and made.kept(game) == [], made.kept(game)
+
+
+def scan_readers(made):
+    """A reader's model that cannot be had is something missing, and nothing is scanned without it."""
+    game = made.game()
+    garbage = made.root / "garbage.onnx"
+    garbage.write_bytes(b"no model at all")
+    renamed = made.root / "renamed.onnx"
+    renamed.write_bytes(stand_in(made.table, "other_output_name"))
+    for model in (made.root / "no-such.onnx", garbage, renamed):
+        result = made.scan(game, model=model)
+        assert result.returncode == MISSING and result.stdout == "", (model, result)
+        (line,) = said(result.stderr)
+        assert line.startswith("hstream-shifts scan: the number reader's model could not be had: "), line
+    assert not (game / "_hockeymon").exists() and made.kept(game) == [], made.kept(game)
+
+
+def scan_default_work(made, whole):
+    """Without --work-dir a scan's work goes under the product's home, where that lies on a local disk."""
+    kind = subprocess.run(["stat", "-f", "-c", "%t", str(made.home)], capture_output=True, text=True, check=False)
+    if kind.returncode != 0 or kind.stdout.strip() in ("6969", "517b", "ff534d42", "fe534d42", "65735546", "1021994",
+                                                         "858458f6"):
+        print("SKIPPED: the test's directory is not on a local disk, where a scan keeps no work: a scan without "
+              "--work-dir did not run")
+        return
+    (made.home / ".hstream").mkdir()
+    game = made.game()
+    owner = game / "_hockeymon" / "game-operation.yaml"
+    owner.parent.mkdir()
+    owner.write_text(OWNER)
+    result = made.run("scan", game)
+    assert result.returncode == TRY_LATER, result
+    work = re.search(r" its work is kept in (\S+): scan again to publish it\)$", said(result.stderr)[-1])
+    assert work, result.stderr
+    work = Path(work.group(1))
+    assert work.parent.parent == made.home / ".hstream" and re.fullmatch(
+        r"hstream-shifts-%d-[0-9a-f]{16}" % os.geteuid(), work.parent.name), work
+    owner.unlink()
+    finished(made.run("scan", game), game / "_hockeymon" / "shifts" / "shifts-3.evidence", 60, 360, 0)
+    assert tables(game / "_hockeymon" / "shifts" / "shifts-3.evidence") == whole and os.listdir(work.parent) == []
+
+
 if __name__ == "__main__":
     # A failed expectation ends the test with a status, not the interpreter with an exception.
     try:
-        main(*(Path(argument).resolve() for argument in sys.argv[1:5]))
+        main(*(Path(argument).resolve() for argument in sys.argv[1:6]))
     except Exception:  # pylint: disable=broad-except
         traceback.print_exc()
         sys.exit(1)

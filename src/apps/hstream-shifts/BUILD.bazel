@@ -38,22 +38,27 @@ cc_binary(
 )
 
 # The built tool on MP4s written by hand and on made-up games, so on every host: a cut end to end, a list
-# imported and printed, each exit status the commands can give, what stops them and what they leave.
+# imported and printed, a made-up run scanned with a graph that stands in for the reader's model, each exit
+# status the commands can give, what stops them and what they leave. The scans that read pictures need this
+# host's ffmpeg to encode the pictures the test draws and this build to decode them; where either cannot,
+# the test says SKIPPED and holds what `scan` refuses.
 py_test(
     name = "shifts_tool_test",
-    size = "small",
+    size = "medium",
     srcs = ["ShiftsToolTest.py"],
     args = [
         "$(location :hstream-shifts)",
         "$(location //src/libs/media:synthetic_mp4_file)",
         "$(location //configs:baseline.yaml)",
         "$(location //src/libs/recording:schema.sql)",
+        "$(location //src/libs/shifts:number_reader_stand_ins)",
     ],
     data = [
         ":hstream-shifts",
         "//configs:baseline.yaml",
         "//src/libs/media:synthetic_mp4_file",
         "//src/libs/recording:schema.sql",
+        "//src/libs/shifts:number_reader_stand_ins",
     ],
     main = "ShiftsToolTest.py",
 )

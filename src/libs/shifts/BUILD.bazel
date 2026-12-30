@@ -158,6 +158,13 @@ filegroup(
     visibility = ["//scripts:__pkg__"],
 )
 
+# The graphs that stand in for the reader's model, for the tool's test, which scans a made-up game with one.
+filegroup(
+    name = "number_reader_stand_ins",
+    srcs = ["testdata/shift_reader_stand_in.inc"],
+    visibility = ["//src/apps/hstream-shifts:__pkg__"],
+)
+
 cc_library(
     name = "number_reader_fixtures",
     testonly = True,
@@ -571,5 +578,19 @@ cc_test(
     deps = [
         ":run",
         ":scan_game",
+    ],
+)
+
+cc_test(
+    name = "shift_scan_test",
+    size = "small",
+    srcs = ["ShiftScanTest.cpp"],
+    deps = [
+        ":colour",
+        ":scan",
+        ":scan_game",
+        "//src/libs/common:game_storage",
+        "//src/libs/media:synthetic_mp4",
+        "@yaml-cpp",
     ],
 )

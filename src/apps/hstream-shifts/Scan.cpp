@@ -1,15 +1,20 @@
 // hstream-shifts scan: reads the sweater numbers of a finished run from one of its Program archives and its
 // telemetry database into the game's evidence file.
 #include <dirent.h>
+#include <fcntl.h>
+#include <sys/file.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <cerrno>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <iostream>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -94,6 +99,52 @@ std::vector<fs::path> WorkFilesOf(const fs::path& directory, const std::string& 
   return files;
 }
 
+// One scan of a run at a time works in a work directory: a second would write the same work file, and one
+// started with --restart would take the first one's work away under it. The lock is a file beside the work,
+// held for the command's life.
+class RunLock {
+ public:
+  // Aborted where another scan of the run holds it.
+  static absl::StatusOr<std::unique_ptr<RunLock>> Take(const fs::path& directory, const std::string& run_id) {
+    const fs::path file = directory / (run_id + ".scanning");
+    for (int attempt = 0; attempt < 16; ++attempt) {
+      const int fd = ::open(file.c_str(), O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
+      if (fd < 0)
+        return absl::InternalError("the scan's lock " + file.string() + " cannot be made: " + std::strerror(errno));
+      if (::flock(fd, LOCK_EX | LOCK_NB) != 0) {
+        const int error = errno;
+        ::close(fd);
+        if (error == EWOULDBLOCK)
+          return absl::AbortedError(
+              "another scan of this run is at work in " + directory.string() +
+              ": wait until it has ended, or stop it and scan again");
+        return absl::InternalError("the scan's lock " + file.string() + " cannot be taken: " + std::strerror(error));
+      }
+      // A scan that ended between the open and the lock took its file away: the lock has to be on the file
+      // of this name.
+      struct stat held {
+      }, named{};
+      if (::fstat(fd, &held) == 0 && ::stat(file.c_str(), &named) == 0 && held.st_ino == named.st_ino &&
+          held.st_dev == named.st_dev)
+        return std::unique_ptr<RunLock>(new RunLock(fd, file));
+      ::close(fd);
+    }
+    return absl::AbortedError("the scan's lock " + file.string() + " keeps changing hands: scan again");
+  }
+  ~RunLock() {
+    ::close(fd_);
+  }
+  // Takes the file away, with the lock still held: a scan that left no work leaves no lock either.
+  void Remove() {
+    ::unlink(file_.c_str());
+  }
+
+ private:
+  RunLock(int fd, fs::path file) : fd_(fd), file_(std::move(file)) {}
+  int fd_;
+  fs::path file_;
+};
+
 // Removes a work file and the journal SQLite may have left beside it.
 void RemoveWork(const fs::path& file) {
   std::error_code ignored;
@@ -101,8 +152,39 @@ void RemoveWork(const fs::path& file) {
   fs::remove(fs::path(file.string() + "-journal"), ignored);
 }
 
-std::string Megabytes(uint64_t bytes) {
+// A file's size as a person reads it: megabytes, or kilobytes below one.
+std::string Size(uint64_t bytes) {
+  if (bytes < 1000000)
+    return std::to_string((bytes + 999) / 1000) + " kB";
   return std::to_string((bytes + 500000) / 1000000) + " MB";
+}
+
+// A count with what is counted: "1 thread", "7 threads".
+std::string Counted(int64_t count, const std::string& one) {
+  return std::to_string(count) + " " + one + (count == 1 ? "" : "s");
+}
+
+// The work file of a scan: named for the run and for everything the scan is bound to, so that a scan under
+// other conditions has another.
+std::string WorkFileName(const shifts::EvidenceMeta& binding) {
+  std::string bound;
+  for (const auto& [key, value] : binding)
+    bound += key + "=" + value + "\n";
+  return binding.at(shifts::evidence_key::kRunId) + "-" + shifts::json::Sha256Hex(bound).substr(0, 16) + kWorkSuffix;
+}
+
+// Whether a scan under this binding was begun and its work is kept, in the directory a person names or in
+// one of the places a scan looks at.
+bool WorkWasBegun(const std::optional<std::string>& named, const std::string& work_file) {
+  std::vector<fs::path> places = shifts::DefaultWorkCandidates();
+  if (named)
+    places = {fs::path(*named)};
+  for (const fs::path& place : places) {
+    struct stat status {};
+    if (::stat((place / shifts::WorkDirectoryName() / work_file).c_str(), &status) == 0)
+      return true;
+  }
+  return false;
 }
 
 double PeakResidentMegabytes() {
@@ -204,7 +286,8 @@ int Scan(const std::vector<std::string>& words) {
     if (!status.ok()) {
       // The first refusal is the command's answer where no archive is taken.
       if (refused.ok())
-        refused = absl::Status(status.code(), candidate.path.filename().string() + ": " + std::string(status.message()));
+        refused =
+            absl::Status(status.code(), candidate.path.filename().string() + ": " + std::string(status.message()));
       Say(candidate.path.filename().string() + " is not scanned: " + std::string(status.message()));
       continue;
     }
@@ -243,12 +326,37 @@ int Scan(const std::vector<std::string>& words) {
   }
   Say("scanning " + scanned.archive.filename().string() + " (" + scanned.archive_route + ", paired by " +
       scanned.pairing + ") with " + scanned.database.filename().string() + ": " +
-      std::to_string(archive->frames.size()) + " key pictures, " + std::to_string(threads.reader) +
-      " threads reading and " + std::to_string(threads.decoders) + " decoding");
+      Counted(static_cast<int64_t>(archive->frames.size()), "key picture") + ", " + Counted(threads.reader, "thread") +
+      " reading and " + std::to_string(threads.decoders) + " decoding");
+
+  // A game that holds this scan's evidence already has nothing to scan: the same run, archive, reader and
+  // settings give the same file. A scan of the same that was begun since, with --restart, goes on all the
+  // same: its work is kept to be gone on with.
+  const fs::path evidence_file = shifts::ShiftDirectory(request.game) / sources->evidence_name;
+  if (!arguments.Flag("--restart")) {
+    const auto bound = shifts::ScanBinding(scanned, (*run)->header(), *archive, *settings, *play, opened->model.sha256);
+    if (!bound.ok())
+      return Fail(bound.status());
+    const auto held = shifts::ReadEvidenceMeta(evidence_file);
+    bool current = held.ok();
+    if (held.ok()) {
+      for (const auto& [key, value] : *bound) {
+        const auto found = held->find(key);
+        current = current && found != held->end() && found->second == value;
+      }
+    }
+    if (current && !WorkWasBegun(work_named, WorkFileName(*bound))) {
+      std::cout << evidence_file.string() +
+              " is the evidence of this run, archive, reader and settings already: nothing was scanned. --restart "
+              "scans the run anew\n"
+                << std::flush;
+      return kDone;
+    }
+  }
 
   const auto planning = std::chrono::steady_clock::now();
-  const auto plan = shifts::PlanScan(
-      scanned, **run, *archive, *settings, *play, opened->model.sha256, Progress, StopRequested);
+  const auto plan =
+      shifts::PlanScan(scanned, **run, *archive, *settings, *play, opened->model.sha256, Progress, StopRequested);
   if (!plan.ok())
     return Fail(plan.status());
   const double planned_seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - planning).count();
@@ -267,12 +375,17 @@ int Scan(const std::vector<std::string>& words) {
     return Fail(work_directory.status());
   for (const std::string& warning : work_directory->warnings)
     Say("warning: " + warning);
-  std::string bound;
-  for (const auto& [key, value] : plan->binding)
-    bound += key + "=" + value + "\n";
   const std::string run_id = plan->binding.at(shifts::evidence_key::kRunId);
-  const fs::path work_file =
-      work_directory->directory / (run_id + "-" + shifts::json::Sha256Hex(bound).substr(0, 16) + kWorkSuffix);
+  const fs::path work_file = work_directory->directory / WorkFileName(plan->binding);
+  const auto lock = RunLock::Take(work_directory->directory, run_id);
+  if (!lock.ok())
+    return Fail(lock.status());
+  // A command that ends with no work of the run kept leaves no lock file either.
+  const auto ended = [&](int status) {
+    if (WorkFilesOf(work_directory->directory, run_id).empty())
+      (*lock)->Remove();
+    return status;
+  };
   for (const fs::path& other : WorkFilesOf(work_directory->directory, run_id)) {
     if (arguments.Flag("--restart")) {
       RemoveWork(other);
@@ -289,7 +402,7 @@ int Scan(const std::vector<std::string>& words) {
   }
   auto writer = shifts::EvidenceWriter::Open(work_file, plan->binding);
   if (!writer.ok())
-    return Fail(writer.status());
+    return ended(Fail(writer.status()));
   const std::string kept = "the work is kept in " + work_file.string() + ": scan again to go on";
   if ((*writer)->instants() > 0 && !(*writer)->complete())
     Say("going on after instant " + std::to_string((*writer)->instants()) + " of " +
@@ -298,8 +411,8 @@ int Scan(const std::vector<std::string>& words) {
   const auto began = std::chrono::steady_clock::now();
   shifts::ScanCounts counts;
   if (!(*writer)->complete()) {
-    const absl::Status scan = shifts::RunScan(
-        *plan, threads, *opened->reader, pictures, **writer, Progress, StopRequested, &counts);
+    const absl::Status scan =
+        shifts::RunScan(*plan, threads, *opened->reader, pictures, **writer, Progress, StopRequested, &counts);
     if (!scan.ok())
       return Fail(scan, kept);
     if (const absl::Status complete = (*writer)->Complete(); !complete.ok())
@@ -317,16 +430,17 @@ int Scan(const std::vector<std::string>& words) {
   const absl::Status published =
       shifts::PublishGameEvidence(request.game, work_file, sources->evidence_name, *patience, waiting);
   if (!published.ok())
-    return Fail(published, "the scan is complete and its work is kept in " + work_file.string() + ": scan again to publish it");
+    return Fail(
+        published, "the scan is complete and its work is kept in " + work_file.string() + ": scan again to publish it");
   RemoveWork(work_file);
+  (*lock)->Remove();
   const double published_seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - scanned_at).count();
 
-  const fs::path evidence_file = shifts::ShiftDirectory(request.game) / sources->evidence_name;
   struct stat status {};
   const uint64_t bytes = ::stat(evidence_file.c_str(), &status) == 0 ? static_cast<uint64_t>(status.st_size) : 0;
   std::string said = "scanned " + std::to_string(plan->instants.size()) + " instants and " +
-      std::to_string(plan->looks.size()) + " looks, of which the gate kept " + std::to_string(plan->looks_read) +
-      ": " + evidence_file.string() + " (" + Megabytes(bytes) + ")\n";
+      std::to_string(plan->looks.size()) + " looks, of which the gate kept " + std::to_string(plan->looks_read) + ": " +
+      evidence_file.string() + " (" + Size(bytes) + ")\n";
   if (counts.instants > 0)
     said += "this run of the command added " + std::to_string(counts.instants) + " instants in " + OneDecimal(seconds) +
         " s: " + std::to_string(counts.pictures) + " pictures decoded (" + OneDecimal(counts.decode_seconds) +
@@ -341,13 +455,18 @@ int Scan(const std::vector<std::string>& words) {
   const auto evidence = shifts::ReadEvidence(evidence_file);
   if (evidence.ok()) {
     const auto numbers = shifts::NumbersRead(*evidence, settings->summary_confidence);
-    said += "numbers read, with the looks that read each (" + std::to_string(numbers.size()) + " numbers";
-    if (numbers.size() > kSummaryNumbers)
-      said += ", the " + std::to_string(kSummaryNumbers) + " read most";
-    said += "):";
-    for (size_t i = 0; i < numbers.size() && i < kSummaryNumbers; ++i)
-      said += " " + numbers[i].text + ":" + std::to_string(numbers[i].looks);
-    said += "\n";
+    if (numbers.empty()) {
+      said +=
+          "no number was read with a confidence of " + shifts::NumberText(settings->summary_confidence) + " or more\n";
+    } else {
+      said += "numbers read, with the looks that read each (" + Counted(static_cast<int64_t>(numbers.size()), "number");
+      if (numbers.size() > kSummaryNumbers)
+        said += ", the " + std::to_string(kSummaryNumbers) + " read most";
+      said += "):";
+      for (size_t i = 0; i < numbers.size() && i < kSummaryNumbers; ++i)
+        said += " " + numbers[i].text + ":" + std::to_string(numbers[i].looks);
+      said += "\n";
+    }
   } else {
     Say("the evidence is published, but could not be read back for the summary: " +
         std::string(evidence.status().message()));

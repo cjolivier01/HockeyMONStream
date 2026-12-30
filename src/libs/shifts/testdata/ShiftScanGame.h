@@ -136,14 +136,14 @@ inline void WriteRunDatabase(const std::filesystem::path& file, const MadeUpRun&
               std::to_string(run.skaters + 1) + ")");
       int ordinal = 0;
       const auto box = [&](uint64_t track, const CanvasBox& at, double score) {
-        const std::string name =
-            sample == run.bad_track_id_sample && ordinal == 0 ? std::string("'seven'") : "'" + std::to_string(track) + "'";
+        const std::string name = sample == run.bad_track_id_sample && ordinal == 0 ? std::string("'seven'")
+                                                                                   : "'" + std::to_string(track) + "'";
         char numbers[200];
         std::snprintf(
             numbers, sizeof numbers, "%.17g,%.17g,%.17g,%.17g,%.17g", at.left, at.top, at.width, at.height, score);
         Sql(db,
-            "INSERT INTO tracks VALUES (" + id + "," + std::to_string(sample) + "," + std::to_string(ordinal) + "," + name +
-                "," + numbers + ",0,'{}')");
+            "INSERT INTO tracks VALUES (" + id + "," + std::to_string(sample) + "," + std::to_string(ordinal) + "," +
+                name + "," + numbers + ",0,'{}')");
         ++ordinal;
       };
       for (int place = 0; place < run.skaters; ++place)
@@ -161,14 +161,17 @@ inline void WriteRunDatabase(const std::filesystem::path& file, const MadeUpRun&
         char numbers[100];
         std::snprintf(numbers, sizeof numbers, "%.17g,%.17g", run.edge_left, run.edge_right);
         Sql(db,
-            "INSERT INTO replay_frames VALUES (" + id + "," + std::to_string(sample) + ",0,0,4000,1200,1,1," + numbers + ")");
+            "INSERT INTO replay_frames VALUES (" + id + "," + std::to_string(sample) + ",0,0,4000,1200,1,1," + numbers +
+                ")");
       }
     }
     Sql(db, "INSERT INTO config_events VALUES (" + id + ",1,1,'property','some-property','1','','')");
     if (!run.launch.empty())
       Sql(db,
-          "INSERT INTO config_events VALUES (" + id + ",2,1,'run-configuration','startup','hstream-run-configuration-v1',"
-              "'run-config.yaml'," + Quoted(run.launch) + ")");
+          "INSERT INTO config_events VALUES (" + id +
+              ",2,1,'run-configuration','startup','hstream-run-configuration-v1',"
+              "'run-config.yaml'," +
+              Quoted(run.launch) + ")");
     Sql(db, "COMMIT");
   } catch (...) {
     sqlite3_close(db);
@@ -177,8 +180,17 @@ inline void WriteRunDatabase(const std::filesystem::path& file, const MadeUpRun&
   sqlite3_close(db);
 }
 
-// A launch configuration a run archives: a real scoreboard at the upper left, nothing drawn.
-inline std::string MadeUpLaunch(const std::string& cropper_lines = "", const std::string& more = "") {
+// A text with one piece replaced; the text as it is where it has no such piece.
+inline std::string Replaced(std::string text, const std::string& from, const std::string& to) {
+  const size_t at = text.find(from);
+  if (at == std::string::npos)
+    throw std::runtime_error("the text has no `" + from + "`");
+  return text.replace(at, from.size(), to);
+}
+
+// A launch configuration a run archives: a real scoreboard at the upper left, nothing drawn. `more` is what
+// follows under `resolved`.
+inline std::string MadeUpLaunch(const std::string& more = "") {
   return "schema: hstream-run-configuration-v1\n"
          "launch:\n"
          "  start-time-ns: 171000000000\n"
@@ -193,11 +205,10 @@ inline std::string MadeUpLaunch(const std::string& cropper_lines = "", const std
          "      scoreboard-projected-height: \"%20\"\n"
          "      scoreboard-scale: 1.0\n"
          "      output-width: 1280\n"
-         "      output-height: 720\n" +
-      cropper_lines +
-      "    hmstitcher:\n"
-      "      left-frame-offset-ns: 18227309\n"
-      "      right-frame-offset-ns: 0\n" +
+         "      output-height: 720\n"
+         "    hmstitcher:\n"
+         "      left-frame-offset-ns: 18227309\n"
+         "      right-frame-offset-ns: 0\n" +
       more;
 }
 
@@ -279,8 +290,12 @@ class MadeUpPictures : public PictureSource {
       const double x1 = x0 + box.width * width_ / view.width, y1 = y0 + box.height * height_ / view.height;
       uint8_t rgb[3];
       BoxColour(track, rgb);
-      for (int y = std::max(0, static_cast<int>(std::ceil(y0))); y < std::min(height_, static_cast<int>(std::floor(y1))); ++y)
-        for (int x = std::max(0, static_cast<int>(std::ceil(x0))); x < std::min(width_, static_cast<int>(std::floor(x1))); ++x)
+      for (int y = std::max(0, static_cast<int>(std::ceil(y0)));
+           y < std::min(height_, static_cast<int>(std::floor(y1)));
+           ++y)
+        for (int x = std::max(0, static_cast<int>(std::ceil(x0)));
+             x < std::min(width_, static_cast<int>(std::floor(x1)));
+             ++x)
           std::copy(rgb, rgb + 3, picture.pixels.data() + (static_cast<size_t>(y) * width_ + x) * 3);
     };
     paint(run_.marker_id(sample), run_.marker(sample));
@@ -304,6 +319,7 @@ class PatternReader : public NumberReader {
   absl::StatusOr<std::vector<NumberRead>> Read(
       const std::vector<RgbCrop>& crops,
       const std::function<bool()>& cancelled = {}) override {
+    handed_a_stop = handed_a_stop || static_cast<bool>(cancelled);
     if (cancelled && cancelled())
       return absl::CancelledError("the reader was stopped");
     ++calls;
@@ -311,7 +327,8 @@ class PatternReader : public NumberReader {
     std::vector<NumberRead> reads;
     for (const RgbCrop& crop : crops) {
       NumberRead read;
-      const uint8_t* middle = crop.rgb.data() + (static_cast<size_t>(crop.height / 2) * crop.width + crop.width / 2) * 3;
+      const uint8_t* middle =
+          crop.rgb.data() + (static_cast<size_t>(crop.height / 2) * crop.width + crop.width / 2) * 3;
       const uint64_t track = middle[0] / 2;
       uint8_t rgb[3];
       BoxColour(track, rgb);
@@ -334,6 +351,8 @@ class PatternReader : public NumberReader {
     return reads;
   }
   size_t calls = 0, bands = 0, bands_answered = 0;
+  // Whether a call came with something to ask for a stop.
+  bool handed_a_stop = false;
   // Every so many answers is no number; 0: none.
   size_t not_finite_every = 0;
 };

@@ -36,10 +36,11 @@ namespace fs = std::filesystem;
 constexpr int64_t kMostMissingPictures = 8;
 // A picture's time and its sample's lie this close: an archive's times are whole milliseconds.
 constexpr int64_t kClockToleranceNs = 1'500'000;
-// Work is committed every so many instants: what a stopped scan loses at most.
+// Work is committed every so many instants: what a scan that is killed loses at most. A scan that is stopped
+// commits what it has.
 constexpr int64_t kCommitEvery = 512;
 // How far the decoders run ahead of the reader, and how many instants' bands go to the recogniser at once:
-// enough bands to fill its batches, few enough that a stop is answered within a second.
+// enough bands to fill its batches, few enough that a stop is answered within a second or two.
 constexpr int64_t kDecodeAhead = 24;
 constexpr size_t kGroupInstants = 16, kGroupBands = 64;
 constexpr auto kToldEvery = std::chrono::seconds(1);
@@ -47,6 +48,30 @@ constexpr auto kWaitForPicture = std::chrono::milliseconds(100);
 constexpr float kNoColour = std::numeric_limits<float>::quiet_NaN();
 // A receipt is a few kilobytes.
 constexpr size_t kMaximumReceiptBytes = size_t{4} << 20;
+
+// Says how far a stage is: at its first step, then at most once a second, and once when it is through.
+class Teller {
+ public:
+  Teller(const ScanTold& told, const char* stage, int64_t total) : told_(told), stage_(stage), total_(total) {}
+  void operator()(int64_t done) {
+    if (!told_ || through_)
+      return;
+    const auto now = std::chrono::steady_clock::now();
+    if (said_ && done != total_ && now - last_ < kToldEvery)
+      return;
+    said_ = true;
+    through_ = done == total_;
+    last_ = now;
+    told_({stage_, done, total_});
+  }
+
+ private:
+  const ScanTold& told_;
+  const char* stage_;
+  int64_t total_;
+  bool said_ = false, through_ = false;
+  std::chrono::steady_clock::time_point last_;
+};
 
 std::string Join(const std::vector<std::string>& parts, const char* between) {
   std::string joined;
@@ -160,7 +185,10 @@ Decoded Decode(const ScanPlan& plan, int64_t k, PictureSource& source) {
 class Decoders {
  public:
   Decoders(const ScanPlan& plan, int64_t first, std::vector<std::unique_ptr<PictureSource>> sources)
-      : plan_(plan), next_(first), taken_(first), total_(static_cast<int64_t>(plan.instants.size())),
+      : plan_(plan),
+        next_(first),
+        taken_(first),
+        total_(static_cast<int64_t>(plan.instants.size())),
         sources_(std::move(sources)) {
     for (auto& source : sources_)
       threads_.emplace_back([this, &source] { Work(*source); });
@@ -331,7 +359,8 @@ std::vector<std::set<std::string>> CompletedReceipts(const fs::path& game) {
       continue;
     try {
       const YAML::Node run = YAML::Load(*text);
-      if (!run.IsMap() || !run["state"].IsScalar() || run["state"].Scalar() != "complete" || !run["artifacts"].IsSequence())
+      if (!run.IsMap() || !run["state"].IsScalar() || run["state"].Scalar() != "complete" ||
+          !run["artifacts"].IsSequence())
         continue;
       std::set<std::string> published;
       for (const YAML::Node& artifact : run["artifacts"])
@@ -375,7 +404,8 @@ absl::StatusOr<ArchiveLooks> LookAtArchive(const fs::path& archive, const ScanSe
   const std::string name = archive.filename().string();
   if (index->reorder_depth != 0)
     return absl::FailedPreconditionError(
-        name + " may show its pictures in another order than its samples have: picture n is then not sample n + 1, and "
+        name +
+        " may show its pictures in another order than its samples have: picture n is then not sample n + 1, and "
         "a scan does not take it");
   ArchiveLooks looks;
   const media::Mp4SampleTable& video = index->video;
@@ -401,9 +431,9 @@ absl::StatusOr<ArchiveLooks> LookAtArchive(const fs::path& archive, const ScanSe
   }
   if (looks.looks_per_second < settings.refuse_below_looks_per_second)
     return absl::FailedPreconditionError(
-        name + " gives " + Rate(looks.looks_per_second) + " looks a second, from " + std::to_string(looks.frames.size()) +
-        " key pictures: fewer than the " + Rate(settings.refuse_below_looks_per_second) +
-        " a scan takes (shifts.scan.refuse_below_looks_per_second)");
+        name + " gives " + Rate(looks.looks_per_second) + " looks a second, from " +
+        std::to_string(looks.frames.size()) + " key pictures: fewer than the " +
+        Rate(settings.refuse_below_looks_per_second) + " a scan takes (shifts.scan.refuse_below_looks_per_second)");
   looks.index = std::move(*index);
   return looks;
 }
@@ -424,10 +454,124 @@ absl::Status CheckPair(const RunHeader& run, const ArchiveLooks& archive) {
     if (std::llabs(picture - sample) > kClockToleranceNs)
       return absl::FailedPreconditionError(
           "picture " + std::to_string(frame) + " of the archive lies " + Rate(Seconds(picture) * 1000) +
-          " ms after its first and sample " + std::to_string(frame + 1) + " of the run " + Rate(Seconds(sample) * 1000) +
+          " ms after its first and sample " + std::to_string(frame + 1) + " of the run " +
+          Rate(Seconds(sample) * 1000) +
           " ms after the run's first: the archive is another run's, or of another frame rate");
   }
   return absl::OkStatus();
+}
+
+namespace {
+// What a scan checks of a run and its archive before it reads the run's tracks.
+struct Checked {
+  RunLaunch launch;
+  PlayModel play;
+  GateModel gate;
+};
+absl::StatusOr<Checked> CheckSources(
+    const ScanSources& sources,
+    const RunHeader& header,
+    const ArchiveLooks& archive,
+    const ScanSettings& settings,
+    const PlaySettings& play) {
+  if (const absl::Status pair = CheckPair(header, archive); !pair.ok())
+    return pair;
+  auto launch = ReadRunLaunch(header.launch);
+  if (!launch.ok())
+    return launch.status();
+  if (launch->no_crop)
+    return absl::FailedPreconditionError(
+        "the run was launched without the Program crop (no-crop): its Program picture is the whole canvas, turned, "
+        "and no picture has been read through that mapping yet");
+  if (!launch->drew.empty() && !sources.allow_drawn_picture)
+    return absl::FailedPreconditionError(
+        "the run drew into its own picture: " + Join(launch->drew, "; ") +
+        ". Digits drawn there would be read as sweater numbers; --allow-drawn-picture scans the run all the same");
+  auto play_model = LoadPlayModel(play.model);
+  if (!play_model.ok())
+    return play_model.status();
+  auto gate = LoadGateModel(settings.gate_model);
+  if (!gate.ok())
+    return gate.status();
+  return Checked{std::move(*launch), std::move(*play_model), std::move(*gate)};
+}
+
+EvidenceMeta BindingOf(
+    const ScanSources& sources,
+    const RunHeader& header,
+    const ArchiveLooks& archive,
+    const ScanSettings& settings,
+    const PlaySettings& play,
+    const std::string& reader_sha256,
+    const Checked& checked) {
+  const RunLaunch& launch = checked.launch;
+  uint64_t database_bytes = 0, archive_bytes = 0;
+  IsFile(sources.database, &database_bytes);
+  IsFile(sources.archive, &archive_bytes);
+  EvidenceMeta binding;
+  binding[evidence_key::kRunId] = header.run_id;
+  binding[evidence_key::kGameId] = header.game_id;
+  binding[evidence_key::kDatabaseName] = sources.database.filename().string();
+  binding[evidence_key::kDatabaseSize] = std::to_string(database_bytes);
+  binding[evidence_key::kRunSamples] = std::to_string(header.samples());
+  binding[evidence_key::kRunFramePeriodNs] = std::to_string(header.frame_period_ns);
+  binding[evidence_key::kCanvasWidth] = std::to_string(header.canvas_width);
+  binding[evidence_key::kCanvasHeight] = std::to_string(header.canvas_height);
+  binding[evidence_key::kArchiveName] = sources.archive.filename().string();
+  binding[evidence_key::kArchiveSize] = std::to_string(archive_bytes);
+  binding[evidence_key::kArchiveFrames] = std::to_string(archive.index.video.samples());
+  binding[evidence_key::kArchiveRoute] = sources.archive_route;
+  binding[evidence_key::kArchiveWidth] = std::to_string(archive.index.width);
+  binding[evidence_key::kArchiveHeight] = std::to_string(archive.index.height);
+  binding[evidence_key::kArchivePairing] = sources.pairing;
+  binding[evidence_key::kOriginNs] = std::to_string(sources.origin.ns);
+  binding[evidence_key::kOriginSource] = sources.origin.source;
+  if (launch.offset_left_ns)
+    binding[evidence_key::kOffsetLeftNs] = std::to_string(*launch.offset_left_ns);
+  if (launch.offset_right_ns)
+    binding[evidence_key::kOffsetRightNs] = std::to_string(*launch.offset_right_ns);
+  const EvidenceLimits limits;
+  for (const auto& [chapter, start] : launch.source_starts) {
+    const std::string key = evidence_key::kSourceStartPrefix + chapter;
+    if (key.size() <= limits.meta_key_bytes && start.size() <= limits.meta_value_bytes)
+      binding[key] = start;
+  }
+  if (!launch.first_chapter_left.empty())
+    binding[evidence_key::kFirstChapterLeft] = launch.first_chapter_left;
+  if (!launch.first_chapter_right.empty())
+    binding[evidence_key::kFirstChapterRight] = launch.first_chapter_right;
+  binding[std::string(evidence_key::kReaderPrefix) + kScanReader] = reader_sha256;
+  for (const ScanBand& band : settings.bands)
+    binding[evidence_key::kBandPrefix + band.name] = BandText(band.fractions);
+  binding[evidence_key::kSettingsSha256] = ScanSettingsHash(settings, play);
+  binding[evidence_key::kScannerVersion] = kScannerVersion;
+  for (const OverlayRectangle& overlay : LaunchRectangles(launch, archive.index.width, archive.index.height))
+    binding[evidence_key::kOverlayPrefix + overlay.name] = NumberText(overlay.left) + " " + NumberText(overlay.top) +
+        " " + NumberText(overlay.right) + " " + NumberText(overlay.bottom) + "; " + launch.overlay_keys;
+  binding[evidence_key::kPlayModel] = checked.play.id;
+  binding[evidence_key::kGateModel] = checked.gate.id;
+  binding[evidence_key::kGateShare] = NumberText(settings.gate_share);
+  binding[evidence_key::kColourColumns] =
+      Join(std::vector<std::string>(ColourNames().begin(), ColourNames().end()), " ");
+  if (!launch.detector_labels.empty())
+    binding[evidence_key::kDetectorLabels] = launch.detector_labels;
+  if (launch.detector_classes > 0)
+    binding[evidence_key::kDetectorClasses] = std::to_string(launch.detector_classes);
+  return binding;
+}
+} // namespace
+
+absl::StatusOr<EvidenceMeta> ScanBinding(
+    const ScanSources& sources,
+    const RunHeader& run,
+    const ArchiveLooks& archive,
+    const ScanSettings& settings,
+    const PlaySettings& play,
+    const std::string& reader_sha256) {
+  const auto checked = CheckSources(sources, run, archive, settings, play);
+  if (!checked.ok())
+    return checked.status();
+  return BindingOf(sources, run, archive, settings, play, reader_sha256, *checked);
 }
 
 absl::StatusOr<ScanPlan> PlanScan(
@@ -440,25 +584,12 @@ absl::StatusOr<ScanPlan> PlanScan(
     const ScanTold& told,
     const std::function<bool()>& cancelled) {
   const RunHeader& header = run.header();
-  if (const absl::Status pair = CheckPair(header, archive); !pair.ok())
-    return pair;
-  const auto launch = ReadRunLaunch(header.launch);
-  if (!launch.ok())
-    return launch.status();
-  if (launch->no_crop)
-    return absl::FailedPreconditionError(
-        "the run was launched without the Program crop (no-crop): its Program picture is the whole canvas, turned, "
-        "and no picture has been read through that mapping yet");
-  if (!launch->drew.empty() && !sources.allow_drawn_picture)
-    return absl::FailedPreconditionError(
-        "the run drew into its own picture: " + Join(launch->drew, "; ") +
-        ". Digits drawn there would be read as sweater numbers; --allow-drawn-picture scans the run all the same");
-  const auto play_model = LoadPlayModel(play.model);
-  if (!play_model.ok())
-    return play_model.status();
-  const auto gate = LoadGateModel(settings.gate_model);
-  if (!gate.ok())
-    return gate.status();
+  const auto checked = CheckSources(sources, header, archive, settings, play);
+  if (!checked.ok())
+    return checked.status();
+  const RunLaunch* launch = &checked->launch;
+  const PlayModel* play_model = &checked->play;
+  const GateModel* gate = &checked->gate;
   const auto grid = SelectPlayGrid(*play_model, header.pts_ns);
   if (!grid.ok())
     return grid.status();
@@ -474,16 +605,11 @@ absl::StatusOr<ScanPlan> PlanScan(
     instant_samples.push_back(frame + 1);
   for (const size_t sample : grid->samples)
     grid_samples.push_back(static_cast<int64_t>(sample) + 1);
-  auto tracks = run.ReadTracks(
-      instant_samples,
-      grid_samples,
-      [&](int64_t sample) {
-        if (told)
-          told({"telemetry", sample, header.samples()});
-      },
-      cancelled);
+  Teller tell(told, "telemetry", header.samples());
+  auto tracks = run.ReadTracks(instant_samples, grid_samples, [&](int64_t sample) { tell(sample); }, cancelled);
   if (!tracks.ok())
     return tracks.status();
+  tell(header.samples());
 
   // Each look's place in the picture, and its score at the gate.
   const media::Mp4SampleTable& video = archive.index.video;
@@ -581,59 +707,7 @@ absl::StatusOr<ScanPlan> PlanScan(
     plan.periods.push_back({period.number, period.start_ns, period.end_ns});
   plan.tracks = std::move(tracks->grid);
 
-  // What the evidence is bound to.
-  uint64_t database_bytes = 0, archive_bytes = 0;
-  IsFile(sources.database, &database_bytes);
-  IsFile(sources.archive, &archive_bytes);
-  EvidenceMeta& binding = plan.binding;
-  binding[evidence_key::kRunId] = header.run_id;
-  binding[evidence_key::kGameId] = header.game_id;
-  binding[evidence_key::kDatabaseName] = sources.database.filename().string();
-  binding[evidence_key::kDatabaseSize] = std::to_string(database_bytes);
-  binding[evidence_key::kRunSamples] = std::to_string(header.samples());
-  binding[evidence_key::kRunFramePeriodNs] = std::to_string(header.frame_period_ns);
-  binding[evidence_key::kCanvasWidth] = std::to_string(header.canvas_width);
-  binding[evidence_key::kCanvasHeight] = std::to_string(header.canvas_height);
-  binding[evidence_key::kArchiveName] = sources.archive.filename().string();
-  binding[evidence_key::kArchiveSize] = std::to_string(archive_bytes);
-  binding[evidence_key::kArchiveFrames] = std::to_string(video.samples());
-  binding[evidence_key::kArchiveRoute] = sources.archive_route;
-  binding[evidence_key::kArchiveWidth] = std::to_string(plan.picture_width);
-  binding[evidence_key::kArchiveHeight] = std::to_string(plan.picture_height);
-  binding[evidence_key::kArchivePairing] = sources.pairing;
-  binding[evidence_key::kOriginNs] = std::to_string(sources.origin.ns);
-  binding[evidence_key::kOriginSource] = sources.origin.source;
-  if (launch->offset_left_ns)
-    binding[evidence_key::kOffsetLeftNs] = std::to_string(*launch->offset_left_ns);
-  if (launch->offset_right_ns)
-    binding[evidence_key::kOffsetRightNs] = std::to_string(*launch->offset_right_ns);
-  const EvidenceLimits limits;
-  for (const auto& [chapter, start] : launch->source_starts) {
-    const std::string key = evidence_key::kSourceStartPrefix + chapter;
-    if (key.size() <= limits.meta_key_bytes && start.size() <= limits.meta_value_bytes)
-      binding[key] = start;
-  }
-  if (!launch->first_chapter_left.empty())
-    binding[evidence_key::kFirstChapterLeft] = launch->first_chapter_left;
-  if (!launch->first_chapter_right.empty())
-    binding[evidence_key::kFirstChapterRight] = launch->first_chapter_right;
-  binding[std::string(evidence_key::kReaderPrefix) + kScanReader] = reader_sha256;
-  for (const ScanBand& band : settings.bands)
-    binding[evidence_key::kBandPrefix + band.name] = BandText(band.fractions);
-  binding[evidence_key::kSettingsSha256] = ScanSettingsHash(settings, play);
-  binding[evidence_key::kScannerVersion] = kScannerVersion;
-  for (const OverlayRectangle& overlay : plan.overlays)
-    binding[evidence_key::kOverlayPrefix + overlay.name] = NumberText(overlay.left) + " " + NumberText(overlay.top) +
-        " " + NumberText(overlay.right) + " " + NumberText(overlay.bottom) + "; " + launch->overlay_keys;
-  binding[evidence_key::kPlayModel] = play_model->id;
-  binding[evidence_key::kGateModel] = gate->id;
-  binding[evidence_key::kGateShare] = NumberText(settings.gate_share);
-  binding[evidence_key::kColourColumns] =
-      Join(std::vector<std::string>(ColourNames().begin(), ColourNames().end()), " ");
-  if (!launch->detector_labels.empty())
-    binding[evidence_key::kDetectorLabels] = launch->detector_labels;
-  if (launch->detector_classes > 0)
-    binding[evidence_key::kDetectorClasses] = std::to_string(launch->detector_classes);
+  plan.binding = BindingOf(sources, header, archive, settings, play, reader_sha256, *checked);
 
   // What the scan found, and what a person should read.
   EvidenceMeta& notes = plan.notes;
@@ -645,12 +719,14 @@ absl::StatusOr<ScanPlan> PlanScan(
   notes[evidence_key::kLooksRead] = std::to_string(plan.looks_read);
   if (skipped > 0)
     plan.warnings.push_back(
-        std::to_string(skipped) + " instants after the run's first camera row have no Program camera or no rotation: "
+        std::to_string(skipped) +
+        " instants after the run's first camera row have no Program camera or no rotation: "
         "their tracked boxes have no place in the picture and are not read");
   if (largest_rotation != 0)
     plan.warnings.push_back(
         "the Program picture is turned by up to " + Rate(largest_rotation) +
-        " degrees at instants of this run: the boxes are mapped for it, and no reader was measured on a turned picture");
+        " degrees at instants of this run: the boxes are mapped for it, and no reader was measured on a turned "
+        "picture");
   if (launch->bf16_detector) {
     notes[evidence_key::kDetectorBf16] = "1";
     plan.warnings.push_back(
@@ -680,8 +756,8 @@ absl::StatusOr<ScanPlan> PlanScan(
     plan.warnings.push_back(note);
   if (!launch->archived)
     plan.warnings.push_back(
-        "nothing says what the run drew into its picture: every launch key is read as absent, which is a scoreboard "
-        "at the upper left and no drawing");
+        "nothing says what the run drew into its picture: the brand mark's place is marked and no other, so the "
+        "digits of a scoreboard or of a drawing would be read as sweater numbers");
 
   plan.estimated_bytes = (uint64_t{1} << 20) + plan.instants.size() * 100 + plan.looks.size() * 400 +
       static_cast<uint64_t>(plan.looks_read) * plan.bands.size() * 60 + plan.tracks.size() * 80;
@@ -744,20 +820,15 @@ absl::Status RunScan(
   };
   std::vector<Waiting> group;
   std::vector<RgbCrop> crops;
-  auto last_told = std::chrono::steady_clock::now() - kToldEvery;
-  const auto tell = [&](int64_t done) {
-    const auto now = std::chrono::steady_clock::now();
-    if (told && (now - last_told >= kToldEvery || done == total)) {
-      last_told = now;
-      told({"scan", done, total});
-    }
-  };
+  Teller tell(told, "scan", total);
   // Reads the group's bands and adds its instants.
   const auto flush = [&]() -> absl::Status {
     std::vector<NumberRead> reads;
     if (!crops.empty()) {
       const Stopwatch watch;
-      auto read = reader.Read(crops, cancelled);
+      // Without `cancelled`: a stop is asked for between two groups, which is within a second or two, and a
+      // read that can be stopped half way costs up to ten milliseconds of waiting a batch.
+      auto read = reader.Read(crops);
       counts->read_seconds += watch.seconds();
       if (!read.ok())
         return read.status();
@@ -842,9 +913,8 @@ std::vector<ReadNumber> NumbersRead(const Evidence& evidence, double minimum_con
   std::vector<ReadNumber> numbers;
   for (const auto& [text, looks] : counted)
     numbers.push_back({text, looks});
-  std::stable_sort(numbers.begin(), numbers.end(), [](const ReadNumber& a, const ReadNumber& b) {
-    return a.looks > b.looks;
-  });
+  std::stable_sort(
+      numbers.begin(), numbers.end(), [](const ReadNumber& a, const ReadNumber& b) { return a.looks > b.looks; });
   return numbers;
 }
 
@@ -857,7 +927,8 @@ absl::StatusOr<GameScanSources> FindGameScanSources(const GameScanRequest& reque
   if (request.database.has_value() != request.archive.has_value())
     return absl::InvalidArgumentError("--database and --archive name a pair: give both or neither");
   if (request.database && request.run)
-    return absl::InvalidArgumentError("--run names the game's run by its number; --database and --archive name its files");
+    return absl::InvalidArgumentError(
+        "--run names the game's run by its number; --database and --archive name its files");
 
   if (request.database) {
     found.database = Named(game, *request.database);
@@ -877,7 +948,8 @@ absl::StatusOr<GameScanSources> FindGameScanSources(const GameScanRequest& reque
           archive_name + " is the run's " + parsed->kind + " archive: a scan reads Program pictures, and the " +
           parsed->kind + " picture is mapped another way");
     if (IsFile(game_storage::StateDirectory(game) / (archive_name + ".hstream-pin")))
-      return absl::FailedPreconditionError(archive_name + " is still being published: scan it when its run has finished");
+      return absl::FailedPreconditionError(
+          archive_name + " is still being published: scan it when its run has finished");
     // By name the archive is the run's where the database's name can be the name of its run's database.
     const std::vector<std::string> names = recording::TelemetryDatabaseNamesFor(request.game_id, archive_name);
     std::string pairing;
@@ -893,8 +965,10 @@ absl::StatusOr<GameScanSources> FindGameScanSources(const GameScanRequest& reque
     if (pairing.empty())
       return absl::FailedPreconditionError(
           archive_name + " carries another label or number than " + database_name +
-          ", and no completed receipt of a managed run names both: nothing shows that it is that run's archive. Another "
-          "run of the same recording has the same length and another camera. --pairing-asserted takes your word for it");
+          ", and no completed receipt of a managed run names both: nothing shows that it is that run's archive. "
+          "Another "
+          "run of the same recording has the same length and another camera. --pairing-asserted takes your word for "
+          "it");
     found.archives.push_back({archive, parsed->kind, pairing});
   } else {
     const auto recordings = recording::DiscoverPublishedRecordings(game, request.game_id, request.run);
@@ -905,7 +979,7 @@ absl::StatusOr<GameScanSources> FindGameScanSources(const GameScanRequest& reque
       return absl::FailedPreconditionError(
           request.run ? game.string() + " has no telemetry database of run " + std::to_string(*request.run)
                       : game.string() + " has no telemetry database of a completed run of the game " + request.game_id +
-                            " (--game-id names the game where the directory's name is not its id)");
+                  " (--game-id names the game where the directory's name is not its id)");
     if (databases.size() > 1) {
       std::vector<std::string> numbers;
       for (const auto& recording : recordings)
@@ -980,8 +1054,8 @@ absl::Status PublishGameEvidence(
   // Once, when the command has written, and outside the lock: a refresh rescans all of the game's state.
   if (const absl::Status refreshed = game_storage::RefreshManifest(game, "shifts"); !refreshed.ok())
     return absl::UnknownError(
-        evidence_name + " is published, but the game's inventory could not be refreshed: " +
-        std::string(refreshed.message()));
+        evidence_name +
+        " is published, but the game's inventory could not be refreshed: " + std::string(refreshed.message()));
   return absl::OkStatus();
 }
 

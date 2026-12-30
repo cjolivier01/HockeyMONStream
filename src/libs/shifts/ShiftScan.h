@@ -119,6 +119,18 @@ struct ScanPlan {
   uint64_t estimated_bytes = 0;
 };
 
+// What a scan of `run` from `archive` is bound to: the run, the archive, the reader, the settings, what the
+// launch drew. It needs no pass over the run's tracks, so a caller can tell, before the long pass, that the
+// evidence a game holds is this scan's already. The same refusals as PlanScan's, as far as they need no
+// tracks: the pair, the launch, the model ids.
+absl::StatusOr<EvidenceMeta> ScanBinding(
+    const ScanSources& sources,
+    const RunHeader& run,
+    const ArchiveLooks& archive,
+    const ScanSettings& settings,
+    const PlaySettings& play,
+    const std::string& reader_sha256);
+
 // Plans the scan of `run` from `archive`. `reader_sha256` is the hash of the recogniser's file, which the
 // evidence is bound to. Refused by name, with FailedPrecondition, before a picture is read: a pair CheckPair
 // refuses; a launch that drew on its players or burnt a rink map in, unless the sources allow it; a run
@@ -165,9 +177,10 @@ struct ScanCounts {
 // thread that calls, which reads the bands and adds the instants in their order. The ten-a-second tracks,
 // the play and the periods go in first where the file lacks them. Work is committed every 512 instants and
 // when the scan ends, however it ends: Cancelled where `cancelled` said so, with every instant that was
-// added kept; any other failure likewise. When the last instant is in, the plan's notes are set; the caller
-// completes the writer. At most `threads.decoders` pictures and the bands of 40 instants are held, whatever
-// the game's length.
+// added kept; any other failure likewise. `cancelled` is asked between two groups of bands, so a stop is
+// answered when the group that is being read is through. When the last instant is in, the plan's notes are
+// set; the caller completes the writer. At most `threads.decoders` pictures and the bands of 40 instants are
+// held, whatever the game's length.
 absl::Status RunScan(
     const ScanPlan& plan,
     const ScanThreads& threads,
