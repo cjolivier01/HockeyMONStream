@@ -843,10 +843,21 @@ cc_library(
     visibility = ["//visibility:public"],
 )
 
+# Linked statically with the five calls a record goes out through wrapped:
+# the test pins them, and asks at each write and flush whether a stream's
+# lock can be taken.
 cc_test(
     name = "runtime_console_test",
     srcs = ["RuntimeConsoleTest.cpp"],
-    linkopts = ["-pthread"],
+    linkopts = [
+        "-pthread",
+        "-Wl,--wrap=flockfile",
+        "-Wl,--wrap=funlockfile",
+        "-Wl,--wrap=fputs",
+        "-Wl,--wrap=fputc",
+        "-Wl,--wrap=fflush",
+    ],
+    linkstatic = True,
     deps = [":runtime_console"],
 )
 

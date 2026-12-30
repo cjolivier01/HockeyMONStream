@@ -113,11 +113,17 @@ absl::Status Play(Source& source) {
   for (;;) {
     {
       std::unique_lock lock(source.mutex);
-      if (source.finish)
+      // A finish is taken behind the first pair. A stream has a pair before its end: the chain's mux
+      // sends the stream's end from a task that an input's first pair starts, and a graph's stages start
+      // their own work with a first picture; an end with nothing before it reaches no sink in order. So
+      // a source that is finished before it has handed a pair on hands its first on, held or not.
+      if (source.finish && source.pairs)
         break;
       // Held by its owner, or every pair of a bounded source taken: no pair is read. The owner lets the
       // hold go or finishes the stream; no end is queued before.
-      const auto stands = [&] { return source.held || (source.limit && source.pairs >= source.limit); };
+      const auto stands = [&] {
+        return (source.held && !source.finish) || (source.limit && source.pairs >= source.limit);
+      };
       if (stands()) {
         source.standing = true;
         source.changed.notify_all();
@@ -142,8 +148,16 @@ absl::Status Play(Source& source) {
     const auto following = (*reader)->Peek();
     if (!following.ok())
       return following.status();
-    if (!*following)
+    if (!*following) {
+      // No pair at the first look: the source was put at the recording's end, or behind its last pair,
+      // and has nothing to play. An end queued here would never leave the chain: its mux sends the
+      // stream's end from a task that an input's first pair starts. Such a start is a failure, in the
+      // words the AMD launcher refuses it with.
+      std::lock_guard lock(source.mutex);
+      if (!source.pairs)
+        return absl::FailedPreconditionError("The requested start has no complete stereo frame");
       break;
+    }
     {
       // The first pair is known before it is handed on.
       std::lock_guard lock(source.mutex);
@@ -431,6 +445,14 @@ bool VaStereoSourceElement::Hold(GstElement* element, bool held, GstClockTime wa
   return !held || source->changed.wait_for(lock, std::chrono::nanoseconds(wait), [&] {
     return !source->at_work || source->standing;
   });
+}
+
+bool VaStereoSourceElement::Held(GstElement* element) {
+  auto* source = element ? Of(element) : nullptr;
+  if (!source)
+    return false;
+  std::lock_guard lock(source->mutex);
+  return source->held;
 }
 
 std::optional<VaStereoFirstPair> VaStereoSourceElement::FirstPair(GstElement* element) {

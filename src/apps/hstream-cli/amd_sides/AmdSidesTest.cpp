@@ -37,6 +37,7 @@
 #include "hstream/src/apps/apps-common/deepstream_sinks.h"
 #include "hstream/src/apps/apps-common/deepstream_sources.h"
 #include "hstream/src/libs/gpu/Runtime.h"
+#include "hstream/src/libs/program/SinkSchema.h"
 #include "hstream/src/libs/program/VideoConverter.h"
 #include "src/apps/apps-common/ApplicationSources.h"
 #include "src/apps/apps-common/FactoryTable.h"
@@ -48,6 +49,8 @@
 #include "src/apps/hstream-cli/ModelPreparation.h"
 #include "src/apps/hstream-cli/amd_sides/Refusal.h"
 #include "src/apps/hstream-cli/amd_sides/ResolvedDocument.h"
+#include "src/apps/hstream-cli/amd_sides/RunPause.h"
+#include "src/apps/hstream-cli/amd_sides/RunSeek.h"
 #include "src/apps/hstream-cli/amd_sides/StartUpRecord.h"
 #include "src/apps/hstream-cli/deepstream_app.h"
 
@@ -127,6 +130,18 @@ void Stops(const char* function, const char* what, const char* status, const std
   Expect(
       said == std::string("The AMD application could not make ") + what + " (" + function + "): " + status + "\n" &&
           printed.empty(),
+      std::string(function) + " says: " + said + " and prints: " + printed);
+  Expect(failed, std::string(function) + " hands back its failure value");
+}
+
+// A step that stops with a line of its own: that line on stderr and nothing else, nothing on stdout, and
+// its failure value, which `call` says it handed back.
+void Fails(const char* function, const char* line, const std::function<bool()>& call) {
+  bool failed = false;
+  std::string printed;
+  const std::string said = Said([&] { failed = call(); }, &printed);
+  Expect(
+      said == std::string(line) + "\n" && printed.empty(),
       std::string(function) + " says: " + said + " and prints: " + printed);
   Expect(failed, std::string(function) + " hands back its failure value");
 }
@@ -490,7 +505,8 @@ void ModelsPreviewAndGraph() {
   std::free(app);
 
   // The preview: an object in every launch. A launch that named no window and has no sink that takes one
-  // gets nothing of it and hears nothing (unit 24); whatever else is asked of it is refused.
+  // gets nothing of it and hears nothing (unit 24). What its builder does not build it refuses by name;
+  // every other question is answered, and thin where no preview stands (unit 28).
   std::map<std::string, guint64> windows;
   std::vector<guint64> source_windows;
   gint64 render_window = 0;
@@ -532,26 +548,40 @@ void ModelsPreviewAndGraph() {
   const std::vector<std::shared_ptr<HmApp>> contexts;
   Silent("hm::application::Preview::Build", [&] {
     Expect(preview->Build(contexts, false, false).ok(), "a launch that named no window gets no preview");
+    Expect(preview->Build(contexts, true, true).ok(), "nor after a seek, nor on a graph that is retired");
     Expect(channels.empty(), "and no channel");
   });
-  // A window for a channel, or for a camera's older renderer, asks for a preview.
+  // The desktop's channels are built on the one pipeline of a stage: a stage without one, which is what
+  // this application has, is refused by name. A window a camera for the older renderer is refused before
+  // anything else is looked at, with the desktop's channels beside it or without. What a stage's pipeline
+  // is refused for is amd_playing_sides_test's, which has contexts.
   windows["program"] = 7;
-  Returns(
-      "hm::application::Preview::Build", "the preview's sinks", [&] { return preview->Build(contexts, false, false); });
-  windows.clear();
+  Returns("hm::application::Preview::Build", "the desktop's preview on a stage that is not one pipeline", [&] {
+    return preview->Build(contexts, false, false);
+  });
   source_windows.push_back(9);
   Returns(
-      "hm::application::Preview::Build", "the preview's sinks", [&] { return preview->Build(contexts, true, false); });
+      "hm::application::Preview::Build", "a window a camera for the older renderer (--source-render-window-ids)", [&] {
+        return preview->Build(contexts, false, false);
+      });
+  windows.clear();
+  Returns(
+      "hm::application::Preview::Build", "a window a camera for the older renderer (--source-render-window-ids)", [&] {
+        return preview->Build(contexts, true, false);
+      });
   source_windows.clear();
-  Says("hm::application::Preview::CaptureProgramSink", "capturing the Program preview", [&] {
-    bool release = false;
-    return preview->CaptureProgramSink(contexts, release) == nullptr && !release;
+  Expect(channels.empty(), "a builder that refuses leaves no channel");
+  // No preview of Program stands: there is no sink to capture and none to release, no camera has one, and
+  // no sink takes a window. Nothing is said of any.
+  Silent("hm::application::Preview::CaptureProgramSink", [&] {
+    bool release = true;
+    Expect(preview->CaptureProgramSink(contexts, release) == nullptr && !release, "no sink of Program's to capture");
   });
-  Says("hm::application::Preview::CaptureSourceSink", "capturing a camera's preview", [&] {
-    return preview->CaptureSourceSink(contexts, 0) == nullptr;
+  Silent("hm::application::Preview::CaptureSourceSink", [&] {
+    Expect(preview->CaptureSourceSink(contexts, 0) == nullptr, "no sink of a camera's to capture");
   });
-  Says("hm::application::Preview::GiveRenderSinksWindow", "giving the render sinks a window", [&] {
-    return preview->GiveRenderSinksWindow(contexts, 1) == 0;
+  Silent("hm::application::Preview::GiveRenderSinksWindow", [&] {
+    Expect(preview->GiveRenderSinksWindow(contexts, 1) == 0, "no sink took the window");
   });
   // The windows of contexts that have no render sink: nothing to open, to make or to end. What a context
   // with a render sink gets is amd_playing_sides_test's, which has contexts.
@@ -562,34 +592,49 @@ void ModelsPreviewAndGraph() {
     preview->MakeWindows(contexts, 0, made, nullptr);
     Expect(made.empty(), "no window is made");
   });
+  // A stage that ends has its windows forgotten, whoever made them: the application gives a sink that is
+  // made again the window it finds there. Another stage's stay. A launch that drew into a window says
+  // nothing of its draws.
+  stage_windows[0] = {{0, 11}, {1, 12}};
+  stage_windows[1] = {{0, 13}};
   Silent("hm::application::Preview::EndWindows", [&] {
     preview->EndWindows(0, nullptr);
-    preview->EndWindows(0, std::make_shared<std::set<guintptr>>());
-  });
-  Says("hm::application::Preview::EndWindows", "ending its windows", [&] {
-    preview->EndWindows(0, std::make_shared<std::set<guintptr>>(std::set<guintptr>{11}));
-    return true;
+    Expect(
+        stage_windows[0] == (std::map<int, guintptr>{{0, 0}, {1, 0}}) &&
+            stage_windows[1] == (std::map<int, guintptr>{{0, 13}}),
+        "the ended stage's windows are forgotten, and no other's");
+    preview->EndWindows(1, std::make_shared<std::set<guintptr>>(std::set<guintptr>{13}));
+    Expect(stage_windows[1] == (std::map<int, guintptr>{{0, 0}}), "with the windows the stage owned or without");
+    preview->EndWindows(7, std::make_shared<std::set<guintptr>>());
+    Expect(stage_windows.size() == 2, "a stage that had no window gets no entry");
   });
 
-  Says("hm::gpu_preview::register_elements", "the desktop's preview elements", [] {
-    return !hm::gpu_preview::register_elements();
+  // The renderer is what the start-up selects for a launch it opens with a render sink: no start-up of
+  // this process opened one. The elements a preview is made of are GStreamer's, asked of its registry:
+  // amd_playing_sides_test asks, where GStreamer has started.
+  Silent("hm::gpu_preview::renderer_available", [] {
+    Expect(!hm::gpu_preview::renderer_available(), "no renderer where the start-up selected none");
   });
-  Says("hm::gpu_preview::renderer_available", "the desktop's preview renderer", [] {
-    return !hm::gpu_preview::renderer_available();
-  });
-  std::string error;
+  // An element that is no channel of the preview's has no picture to capture and none to hold.
+  std::string error = "kept";
+  std::optional<hm::gpu_preview::CapturedFrameIdentity> identity = hm::gpu_preview::CapturedFrameIdentity{};
   Silent("hm::gpu_preview::capture_presented_frame", [&] {
+    std::vector<std::uint8_t> rgba{1};
+    unsigned width = 3, height = 4;
     Expect(
-        !hm::gpu_preview::capture_presented_frame(nullptr, nullptr, nullptr, nullptr, &error), "no frame is captured");
+        !hm::gpu_preview::capture_presented_frame(nullptr, &rgba, &width, &height, &error, &identity),
+        "no frame is captured");
+    Expect(rgba == std::vector<std::uint8_t>{1} && width == 3 && height == 4, "and nothing is written for one");
+    Expect(
+        !hm::gpu_preview::capture_presented_frame(nullptr, nullptr, nullptr, nullptr, nullptr), "nor without places");
   });
   Expect(
-      error == Words("hm::gpu_preview::capture_presented_frame", "capturing a presented frame"),
-      "the capture's words are its error: " + error);
-  Says("hm::gpu_preview::capture_presented_frame", "capturing a presented frame", [] {
-    return !hm::gpu_preview::capture_presented_frame(nullptr, nullptr, nullptr, nullptr, nullptr);
-  });
-  Says("hm::gpu_preview::hold_presented_frame", "holding a presented frame", [] {
-    return hm::gpu_preview::hold_presented_frame(nullptr, {}) == GST_CLOCK_TIME_NONE;
+      error == "A presented picture was asked of an element that is no preview channel",
+      "the capture's error says why: " + error);
+  Expect(!identity, "a capture that fails names no picture");
+  Silent("hm::gpu_preview::hold_presented_frame", [] {
+    Expect(hm::gpu_preview::hold_presented_frame(nullptr, {}) == GST_CLOCK_TIME_NONE, "no picture is held");
+    Expect(hm::gpu_preview::hold_presented_frame(nullptr, 3) == GST_CLOCK_TIME_NONE, "under a request or without");
   });
   Says("create_hmstitcher_preview_sink", "the stitcher's preview sink", [] {
     return !create_hmstitcher_preview_sink(nullptr, nullptr);
@@ -658,26 +703,58 @@ void ModelsPreviewAndGraph() {
 
 void Sources() {
   using namespace hm::sources;
-  SeekRecord record;
-  Says("hm::sources::SeekBegin", "beginning a seek of the sources", [&] {
-    return !SeekBegin(nullptr, nullptr, nullptr, &record) && record.links.empty();
-  });
-  Says("hm::sources::SeekConfigure", "configuring the sources of a seek", [] {
-    return !SeekConfigure(nullptr, nullptr);
-  });
-  Says("hm::sources::SeekCreate", "creating the sources of a seek", [] {
-    return !SeekCreate(nullptr, nullptr, 2, nullptr);
-  });
-  Says("hm::sources::SeekFlush", "flushing behind the sources of a seek", [&] {
-    return SeekFlush(nullptr, record), true;
-  });
-  Says("hm::sources::SeekLink", "linking the sources of a seek", [&] { return !SeekLink(nullptr, record); });
-  Says("hm::sources::SeekRemove", "removing the sources a seek replaces", [] { return !SeekRemove(nullptr, nullptr); });
-  Says("hm::sources::SeekStart", "starting the sources of a seek", [] { return !SeekStart(nullptr); });
-  Says("hm::sources::SeekStop", "stopping the sources for a seek", [] { return !SeekStop(nullptr); });
-  Says("hm::sources::SeekUnlink", "unlinking the sources a seek replaces", [&] {
-    return SeekUnlink(nullptr, record), true;
-  });
+  // The nine steps of a seek (unit 29), in the application's order, each asked once of a bin that holds no
+  // source. A step that cannot do its work says one line of its own and hands back its failure value; a
+  // step with nothing to do says nothing. What the steps do over a source is amd_seek_steps_test's, and
+  // amd_seek_steps_graph_test's on the device.
+  {
+    using hm::application::amd::RunSeek;
+    NvDsSrcParentBin bin{};
+    NvDsStreammuxConfig mux{};
+    SeekRecord record;
+    Fails("hm::sources::SeekBegin", "Source seek found no cameras' source to replace", [&] {
+      return !SeekBegin(&bin, nullptr, nullptr, &record) && record.links.empty();
+    });
+    Expect(!RunSeek::OfTheRun().UnderWay(), "a seek that could not begin is not under way for the run's outputs");
+    // The flush cannot fail: it begins the seek for the run's outputs, which are none here.
+    Silent("hm::sources::SeekFlush", [&] { SeekFlush(&bin, record); });
+    Expect(RunSeek::OfTheRun().UnderWay(), "the flush begins the seek for the run's outputs");
+    Fails("hm::sources::SeekStop", "Source seek could not stop the cameras' source", [&] { return !SeekStop(&bin); });
+    Silent("hm::sources::SeekUnlink", [&] { SeekUnlink(&bin, record); });
+    Fails("hm::sources::SeekRemove", "Source seek could not take the cameras' source out of its pipeline", [&] {
+      return !SeekRemove(&bin, nullptr);
+    });
+    // What cannot be made is said by its maker, in the words of a start.
+    Fails(
+        "hm::sources::SeekCreate",
+        "The cameras' source could not be made: The sources were asked for without their configuration or their bin "
+        "(create_multi_source_bin)",
+        [&] { return !SeekCreate(&bin, nullptr, 2, nullptr) && !bin.bin; });
+    Silent("hm::sources::SeekConfigure", [&] {
+      Expect(SeekConfigure(&bin, &mux), "a mux's settings that were not parsed are not given, and that is no failure");
+    });
+    Silent("hm::sources::SeekLink", [&] { Expect(SeekLink(&bin, record), "no link to restore is no failure"); });
+    Fails("hm::sources::SeekStart", "Source seek could not start the new cameras' source", [&] {
+      return !SeekStart(&bin);
+    });
+    // A seek's new source is held for the application's publication, and is pending until the application
+    // asks for the start positions: of a bin that holds no source nothing is held and nothing is pending.
+    // That question also ends the seek for the run's outputs.
+    Silent("arm_uri_playlist_initial_seeks", [&] {
+      Expect(arm_uri_playlist_initial_seeks(&bin, TRUE), "no source to hold is no failure");
+      Expect(!InitialSeekPending(&bin), "no source: nothing is pending");
+    });
+    Expect(RunSeek::OfTheRun().UnderWay(), "the seek is under way until the start positions are asked for");
+    Silent("seek_uri_playlist_initial_positions", [&] {
+      Expect(seek_uri_playlist_initial_positions(&bin), "the start positions");
+    });
+    Expect(!RunSeek::OfTheRun().UnderWay(), "the seek is over for the run's outputs");
+    // A seek that fails ends where the sources' state is released: over there as well.
+    Silent("hm::sources::SeekFlush", [&] { SeekFlush(&bin, record); });
+    Expect(RunSeek::OfTheRun().UnderWay(), "a second seek is under way");
+    Silent("release_uri_playlist_generation_state", [&] { release_uri_playlist_generation_state(&bin); });
+    Expect(!RunSeek::OfTheRun().UnderWay(), "the sources' release ends a seek that was under way");
+  }
   Says("configure_uri_playlist_initial_position", "the playlists' first position", [] {
     return !configure_uri_playlist_initial_position(nullptr, 1);
   });
@@ -721,9 +798,81 @@ void SinksAndAudio() {
   Says("create_demux_sink_bin", "a sink bin behind a demux", [] {
     return !create_demux_sink_bin(1, nullptr, nullptr, 0);
   });
-  Says("sink_type_admits_seek", "asking which sinks a seek may run under", [] {
-    return !sink_type_admits_seek(NV_DS_SINK_FAKE, FALSE);
+  // Which sinks a seek may run under (unit 29): the sink that discards and the render sink, in a run that
+  // writes nothing; no other, the four archives' and a sink that draws without a window system among them,
+  // and nothing of a browser's session. Each answer without a word.
+  Silent("sink_type_admits_seek", [&] {
+    Expect(sink_type_admits_seek(NV_DS_SINK_FAKE, FALSE), "a seek runs under the sink that discards");
+    Expect(sink_type_admits_seek(NV_DS_SINK_RENDER_EGL, FALSE), "and under a render sink");
+    // Every other type a sink can be given, and a type that is none.
+    for (int type = 0; type <= hm::sink_schema::kEncodeProgramMobileFile + 1; ++type) {
+      if (type != hm::sink_schema::kFake && type != hm::sink_schema::kRender)
+        Expect(
+            !sink_type_admits_seek(static_cast<NvDsSinkType>(type), FALSE),
+            "no seek under sink type " + std::to_string(type));
+    }
+    Expect(
+        !sink_type_admits_seek(NV_DS_SINK_FAKE, TRUE) && !sink_type_admits_seek(NV_DS_SINK_RENDER_EGL, TRUE),
+        "no seek in a browser's session");
   });
+  // While the process's pause stands no seek is taken: the cameras are held, and a seek's new source with
+  // them. The question has one answer for every reason, so this one is said on its own line.
+  {
+    using hm::application::amd::RunPause;
+    Expect(RunPause::OfTheRun().Process(true).ok() && RunPause::OfTheRun().Paused(), "the process is paused");
+    Fails(
+        "sink_type_admits_seek",
+        "A seek is not taken while the process is paused: the cameras are held until it goes on",
+        [] { return !sink_type_admits_seek(NV_DS_SINK_FAKE, FALSE); });
+    Fails(
+        "sink_type_admits_seek",
+        "A seek is not taken while the process is paused: the cameras are held until it goes on",
+        [] { return !sink_type_admits_seek(NV_DS_SINK_RENDER_EGL, FALSE); });
+    // A sink no seek runs under answers for itself, and says nothing of the pause.
+    Silent("sink_type_admits_seek", [] {
+      Expect(!sink_type_admits_seek(NV_DS_SINK_ENCODE_FILE, FALSE), "an archive's answer while the process is paused");
+    });
+    Expect(RunPause::OfTheRun().Process(false).ok() && !RunPause::OfTheRun().Paused(), "the process goes on");
+    Silent("sink_type_admits_seek", [] {
+      Expect(
+          sink_type_admits_seek(NV_DS_SINK_FAKE, FALSE) && sink_type_admits_seek(NV_DS_SINK_RENDER_EGL, FALSE),
+          "a seek is taken once the process goes on");
+    });
+  }
+  // Nor once the stream's end has reached an output of the run, which shows its run once: the application
+  // takes a seek for as long as its pipeline plays, and the source ends its stream by itself. The run's seek
+  // knows it by its parties (RunSeek.h), and this reason has a line of its own too.
+  {
+    using hm::application::amd::RunSeek;
+    bool reached = true;
+    RunSeek::Party output;
+    output.ended = [&reached] { return reached; };
+    const uint64_t joined = RunSeek::OfTheRun().Join(std::move(output));
+    Fails(
+        "sink_type_admits_seek",
+        "A seek is not taken once the stream's end has reached an output: the run is ending",
+        [] { return !sink_type_admits_seek(NV_DS_SINK_RENDER_EGL, FALSE); });
+    Fails(
+        "sink_type_admits_seek",
+        "A seek is not taken once the stream's end has reached an output: the run is ending",
+        [] { return !sink_type_admits_seek(NV_DS_SINK_FAKE, FALSE); });
+    Silent("sink_type_admits_seek", [] {
+      Expect(!sink_type_admits_seek(NV_DS_SINK_ENCODE_FILE, FALSE), "an archive's answer behind the stream's end");
+    });
+    reached = false;
+    Silent("sink_type_admits_seek", [] {
+      Expect(
+          sink_type_admits_seek(NV_DS_SINK_FAKE, FALSE) && sink_type_admits_seek(NV_DS_SINK_RENDER_EGL, FALSE),
+          "a seek is taken while the end has reached no output");
+    });
+    reached = true;
+    RunSeek::OfTheRun().Leave(joined);
+    Silent("sink_type_admits_seek", [] {
+      Expect(
+          sink_type_admits_seek(NV_DS_SINK_FAKE, FALSE) && sink_type_admits_seek(NV_DS_SINK_RENDER_EGL, FALSE),
+          "and once the output that had it has left the run's seek");
+    });
+  }
   Says("start_webrtc_signaling_for_sink", "signaling for a browser's sink", [] {
     return !start_webrtc_signaling_for_sink(nullptr, nullptr);
   });

@@ -9,18 +9,30 @@
 #include "absl/status/statusor.h"
 #include "hstream/src/apps/apps-common/deepstream_sinks.h"
 
-// The sinks of one instance of the one application on AMD where the configuration enables archives. The
-// application adds the element, links Program's pictures to its pad `sink` and, where a stitched archive is
-// enabled, the stitched panorama to its pad `stitched_sink`, and from then on knows it by the pipeline's
-// messages alone: it reads no member but through the seam's questions (deepstream_sinks.h).
+// The sinks of one instance of the one application on AMD where the configuration enables archives or a
+// render sink. The application adds the element, links Program's pictures to its pad `sink` and, where a
+// stitched archive is enabled, the stitched panorama to its pad `stitched_sink`, and from then on knows it
+// by the pipeline's messages alone: it reads no member but through the seam's questions
+// (deepstream_sinks.h).
 //
 // The bin is laid out as NVIDIA's is: `sink_bin` with its queue `sink_bin_queue` behind the pad `sink` and
 // its tee `sink_bin_tee`, and for each Program archive (the Program archive, the 4K copy, the mobile copy)
 // a branch `sink_sub_bin<N>` of a queue of one picture, `sink_sub_bin_queue<N>`, and the element its output
 // reads, `sink_sub_bin_sink<N>` (program/ProgramHandoffSink.h); N is the sink's place in the configuration.
-// An instance whose one archive is the stitched one still takes Program's pictures and drops them, at a
-// sink that discards in the first free place. The encoders are not in the graph: each branch ends where an
-// output of the AMD launcher's takes its pictures on a thread of its own.
+// The render sink's branch is laid out the same and is Program's preview (PreviewBranch.h, unit 28): its
+// output is one more of the bin's, and its bin is the element the application knows the preview's
+// `program` channel by, which whoever makes the sinks hands over. A sink that discards, enabled beside a
+// render sink, is a branch whose sink drops Program's pictures and counts them. An instance whose one
+// archive is the stitched one still takes Program's pictures and drops them, at a sink that discards in the
+// first free place. The encoders and the window are not in the graph: each branch ends where an output of the AMD
+// launcher's takes its pictures on a thread of its own.
+//
+// In a bin with a render sink no branch's sink waits for a picture when the pipeline changes its state
+// (`async` off). Program's preview keeps the source's pace where the launch asks for normal speed, and so
+// holds the whole graph to that pace: every other branch has then taken all that reached it. A pipeline that
+// is asked for PAUSED, as the application's pause key asks, has arrived when every sink that waits for a
+// picture has one, and at those branches the next picture stands behind the preview's: the pipeline would
+// never arrive. A bin without a render sink keeps its sinks as GStreamer makes them.
 //
 // What is the bin's own, and why it is a class of its own:
 //
@@ -56,7 +68,20 @@
 // is opened: the first Program picture, or the first panorama, waits at the bin until the resume, with no
 // clock, or until the bin goes down. The pictures behind a paused output wait in its branch, and so does
 // its stream's end: nothing there waits against a clock.
-// docs/gpu-backend-one-application-plan.md, units 26 and 27.
+//
+// A seek (RunSeek.h, unit 29) reaches a bin with a render sink: the application seeks in a run that writes
+// nothing, so in no bin with an archive. Before the graph is flushed Program's preview begins the seek,
+// which retires its work on the old place. Once the flush is over every branch counts its pictures from
+// nought again: the preview's output does, a branch that discards is counted by the bin, and the pairs
+// that are out are then the new run of pairs'. The first picture of the new place is said to the preview's
+// output before it goes on, which starts its sound from that place's first pair.
+//
+// A seek and the stream's end can meet: the application takes a seek for as long as its pipeline plays,
+// and the source ends its stream by itself. An end a branch says between a seek's beginning and the end
+// of its flush is the old place's: it finishes nothing and ends no branch, and goes no further. A seek
+// that comes once a branch's end has been seen does not begin, and the bin answers so: an output shows
+// its run once.
+// docs/gpu-backend-one-application-plan.md, units 26 to 29.
 namespace hm::application::amd {
 
 // One output once it is open: what takes one branch's pictures and makes its file of them.
@@ -88,6 +113,19 @@ class ArchiveOutput {
   virtual GstElement* Element() {
     return nullptr;
   }
+  // A seek begins (RunSeek.h), under the number the two events of its flush carry: the output retires its
+  // work on the old place and takes pictures again behind the end of the flush with that number, counted
+  // from 0 again. Program's preview meets a seek; an archive's output never does, because the application
+  // seeks in no run that writes, and has nothing to do.
+  virtual absl::Status BeginSeek(uint32_t sequence) {
+    (void)sequence;
+    return absl::OkStatus();
+  }
+  // The first picture of the place a seek came to is at the bin, about to go on to the branches: what the
+  // output needs before it takes that picture. On the thread that brings the picture.
+  virtual absl::Status AtFirstPicture() {
+    return absl::OkStatus();
+  }
 };
 
 // Said by an output for each picture it has taken, counted from 0, with the picture's timestamp; on the
@@ -96,9 +134,10 @@ using ArchivePictureTaken = std::function<void(uint64_t sequence, GstClockTime t
 
 // What a bin asks of whoever made it.
 struct ArchiveSinksOutputs {
-  // Opens the output of the Program archive whose sink is at `place` in the configuration. `handoff` is
-  // the element its branch ends in. Asked once, at the first Program picture, on the thread that brings
-  // it; the archives are asked in the order of their places, and the first that cannot be opened ends all.
+  // Opens the output of the Program archive, or of Program's preview, whose sink is at `place` in the
+  // configuration. `handoff` is the element its branch ends in. Asked once, at the first Program picture,
+  // on the thread that brings it; the outputs are asked in the order of their places, and the first that
+  // cannot be opened ends all.
   std::function<
       absl::StatusOr<std::unique_ptr<ArchiveOutput>>(guint place, GstElement* handoff, ArchivePictureTaken taken)>
       open_program;
@@ -116,15 +155,27 @@ struct ArchiveSinksOutputs {
   // How many serialized events a branch's element keeps for its output before it fails the branch. The
   // events of a stream's start wait there until the first picture opens the output.
   guint pending_events = 0;
+  // The bin of the render sink's branch, by the name it has: the element the application knows the
+  // preview's `program` channel by (PreviewChannel.h), a floating reference which the sinks' bin fills as
+  // it fills any branch. Asked once, while the sinks are made, for a configuration that enables a render
+  // sink; such a configuration is refused where this is not given or hands over nothing.
+  std::function<GstElement*(guint place, const char* name)> preview_branch;
+  // Whether the Program picture that is at the bin is the first of the place a seek came to: yes once a
+  // seek (RunSeek::TakeFirst for the bin's party). Asked for every Program picture, on the thread that
+  // brings it, before anything else; a bin that is given none meets no seek.
+  std::function<bool()> first_of_a_place;
 };
 
-// Fills `bin` for the archives the configuration enables for source `index`, as create_sink_bin is asked
-// to, and writes each sink's `sync` into its encoder's settings as NVIDIA's builder does. A sink behind
-// the demux (`link-to-demux`) is not this bin's.
+// Fills `bin` for the archives, the render sink and the sinks that discard which the configuration enables
+// for source `index`, as create_sink_bin is asked to, and writes each archive's `sync` into its encoder's
+// settings as NVIDIA's builder does. A sink behind the demux (`link-to-demux`) is not this bin's. The render
+// sink's `sync` is not read: its branch never keeps the pipeline's clock, because Program's preview keeps
+// the run's pace itself where the launch asks for normal speed (PreviewBranch.h).
 //
-// Refused by name, with nothing made and `bin` as it was: a source with no enabled sink, a sink of a type
-// that is no archive, and a second stitched archive. Missing arguments, and outputs that cannot open what
-// the configuration enables, are invalid arguments.
+// Refused by name, with nothing made and `bin` as it was: a source with no archive and no render sink, a
+// sink of any other type than these, a sink that discards where no render sink is enabled, a second
+// stitched archive, and a second render sink. Missing arguments, and outputs that cannot open what the
+// configuration enables, are invalid arguments.
 absl::Status MakeArchiveSinks(
     guint count,
     NvDsSinkSubBinConfig* configs,
@@ -143,5 +194,22 @@ bool ArchiveSinksTakeStitchedCanvas(const NvDsSinkBin* bin);
 // failed the run: the status is its, an error of the bin says it once, and a pause is undone for the
 // other outputs.
 absl::StatusOr<bool> PauseArchiveSinks(GstElement* sinks, bool paused);
+
+// A seek across the element MakeArchiveSinks made (RunSeek.h; the bin's maker joins the run's seek with
+// these two). A seek begins, under the number of its flush: every open output begins it, once an opening
+// that is under way is over, and until the flush is over no output opens: a picture that comes meanwhile is
+// the old place's, which the flush takes back. The first output's failure, in the name of whose output it
+// is; a failure that says so where a branch's end has been seen, with no output asked; OK for an element
+// that is none of these sinks, has gone down or has failed.
+absl::Status BeginArchiveSinksSeek(GstElement* sinks, uint32_t sequence);
+// The seek's flush is over: nothing of the old place comes any more, and nothing of the new one has come.
+// Every branch counts its pictures from nought again, so the next pair that is out is the first of the
+// new run of pairs, and outputs open again.
+void ArchiveSinksSeekFlushed(GstElement* sinks);
+// Whether the stream's end has reached a branch of the element: an output is being finished by it or has
+// been, or a branch without an output has ended. A seek that began now would be refused
+// (BeginArchiveSinksSeek); whoever takes a seek asks first. False for an element that is none of these
+// sinks.
+bool ArchiveSinksEndSeen(GstElement* sinks);
 
 } // namespace hm::application::amd

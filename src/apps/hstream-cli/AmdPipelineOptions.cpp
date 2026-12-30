@@ -82,7 +82,10 @@ uint64_t NearestTime(const char* text) {
   return hhmmss_to_nearest_nanoseconds(text);
 }
 } // namespace
-absl::StatusOr<AmdPipelineOptions> ParseAmdPipelineOptions(std::vector<std::string> arguments, bool help) {
+absl::StatusOr<AmdPipelineOptions> ParseAmdPipelineOptions(
+    std::vector<std::string> arguments,
+    bool help,
+    bool shared_application) {
   try {
     Require(!arguments.empty(), "Missing executable name");
     std::vector<char*> pointers;
@@ -285,6 +288,14 @@ absl::StatusOr<AmdPipelineOptions> ParseAmdPipelineOptions(std::vector<std::stri
         {nullptr}};
     auto* context = g_option_context_new("— native AMD Program playback");
     g_option_context_add_main_entries(context, entries, nullptr);
+    // Only the shared graph has the batch repeater. Classify its benchmark as
+    // stitched playback for AMD admission, before the application parses it.
+    gboolean repeat_batch = FALSE;
+    GOptionEntry shared[] = {
+        {"benchmark-stitching-only", 0, 0, G_OPTION_ARG_NONE, &repeat_batch, "Repeat a camera pair", nullptr},
+        {nullptr}};
+    if (shared_application)
+      g_option_context_add_main_entries(context, shared, nullptr);
     g_option_context_set_help_enabled(context, help);
     GError* error{};
     const bool parsed = g_option_context_parse(context, &argc, &argv, &error);
@@ -292,8 +303,12 @@ absl::StatusOr<AmdPipelineOptions> ParseAmdPipelineOptions(std::vector<std::stri
     g_clear_error(&error);
     g_option_context_free(context);
     Require(parsed && argc == 1, detail.empty() ? "Unexpected positional argument" : detail);
-    // Materialization is a stitching-only launch, as in the NVIDIA application.
-    if (raw.materialize)
+    if (repeat_batch)
+      Require(
+          !raw.calibration_only && !raw.calibration_with_mask && !raw.materialize && !raw.force_reconfigure,
+          "The stitching benchmark requires ordinary playback of a saved calibration");
+    // Both modes use the stitched playback graph.
+    if (raw.materialize || repeat_batch)
       raw.calibration_only = TRUE;
     const bool clean_only = raw.clean || raw.clean_from_points;
     if (clean_only)
@@ -310,7 +325,9 @@ absl::StatusOr<AmdPipelineOptions> ParseAmdPipelineOptions(std::vector<std::stri
     result.game = raw.game;
     if (clean_only) {
       result.clean = raw.clean ? AmdCleanMode::kAll : AmdCleanMode::kControlPoints;
-      Require(!raw.benchmark_stitching && !raw.benchmark_detection, "Benchmarks cannot clean stitching artifacts");
+      Require(
+          !repeat_batch && !raw.benchmark_stitching && !raw.benchmark_detection,
+          "Benchmarks cannot clean stitching artifacts");
     }
     Require(!raw.benchmark_stitching || !raw.benchmark_detection, "Select one benchmark");
     result.calibration_only = raw.calibration_only;

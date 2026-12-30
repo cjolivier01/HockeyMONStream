@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <iostream>
+#include <string_view>
 
 #include "absl/strings/str_split.h"
 #include "hstream/src/libs/common/ConfigPath.h"
@@ -86,6 +87,17 @@ void RecordLeafRanks(const YAML::Node& input, const std::string& prefix, int ran
     const std::string path = prefix.empty() ? key : prefix + "." + key;
     RecordLeafRanks(entry.second, path, rank, ranks);
   }
+}
+
+bool NamesCalibrationSetting(const std::string& path) {
+  const auto within = [](std::string_view key, std::string_view root) {
+    return key == root || (key.size() > root.size() && key[root.size()] == '.' && key.substr(0, root.size()) == root);
+  };
+  for (const char* setting : kCalibrationSettings) {
+    if (within(path, setting) || within(setting, path))
+      return true;
+  }
+  return false;
 }
 
 bool IsStitchingCleanupOption(const std::string& path) {

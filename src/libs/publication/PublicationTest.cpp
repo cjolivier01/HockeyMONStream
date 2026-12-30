@@ -11,11 +11,15 @@
 #include <sys/wait.h>
 #include <unistd.h>
 #include <yaml-cpp/yaml.h>
+#include <algorithm>
+#include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
+#include <utility>
+#include <vector>
 
 namespace fs = std::filesystem;
 namespace pub = hm::publication;
@@ -47,11 +51,50 @@ extern "C" int fdatasync(int descriptor) {
   }
   return result;
 }
+// What SQLite does to its files in this process while `file_calls` points somewhere, in order: the file, and 'L'
+// for a file lock taken on it, 'w' for a page written and 'r' for a page read (the 100 bytes of a file's header,
+// which SQLite reads without a lock whenever it opens a database, are not noted). SQLite calls the system through
+// a table that a program may change (sqlite3_vfs::xSetSystemCall), and these are put in front of its fcntl, pread
+// and pwrite.
+std::vector<std::pair<std::string, char>>* file_calls = nullptr;
+void note_file_call(int descriptor, char kind) {
+  char link[64];
+  char path[4096];
+  std::snprintf(link, sizeof(link), "/proc/self/fd/%d", descriptor);
+  const ssize_t length = ::readlink(link, path, sizeof(path) - 1);
+  if (length > 0)
+    file_calls->emplace_back(std::string(path, static_cast<size_t>(length)), kind);
+}
+int noting_fcntl(int descriptor, int command, ...) {
+  va_list arguments;
+  va_start(arguments, command);
+  void* argument = va_arg(arguments, void*);
+  va_end(arguments);
+  if (file_calls && (command == F_SETLK || command == F_SETLKW) &&
+      static_cast<const flock*>(argument)->l_type != F_UNLCK)
+    note_file_call(descriptor, 'L');
+  return ::fcntl(descriptor, command, argument);
+}
+ssize_t noting_pread(int descriptor, void* buffer, size_t count, off_t offset) {
+  if (file_calls && count >= 512)
+    note_file_call(descriptor, 'r');
+  return ::pread(descriptor, buffer, count, offset);
+}
+ssize_t noting_pwrite(int descriptor, const void* buffer, size_t count, off_t offset) {
+  if (file_calls && count >= 512)
+    note_file_call(descriptor, 'w');
+  return ::pwrite(descriptor, buffer, count, offset);
+}
 void require(bool value, const std::string& message) {
   if (!value)
     throw std::runtime_error(message);
 }
-void produce(const fs::path& fixture, bool broken_database, bool calibration = false, bool telemetry_only = false) {
+void produce(
+    const fs::path& fixture,
+    bool broken_database,
+    bool calibration = false,
+    bool telemetry_only = false,
+    bool damaged_table = false) {
   const fs::path work = pub::EnvironmentWorkingDirectory();
   pub::RequireTelemetry(true);
   if (calibration) {
@@ -69,6 +112,8 @@ void produce(const fs::path& fixture, bool broken_database, bool calibration = f
     pub::RegisterOutput(path, kind);
   }
   const auto path = work / "game_telemetry-1.db";
+  off_t damaged_at = 0;
+  size_t damaged_size = 0;
   {
     std::ofstream create(path);
     create.close();
@@ -77,6 +122,24 @@ void produce(const fs::path& fixture, bool broken_database, bool calibration = f
     db.Exec("INSERT INTO runs VALUES('test-run','game','today','test','{}','{}',1,'end-of-stream',1)");
     if (broken_database)
       db.Exec("UPDATE runs SET completed=0");
+    if (damaged_table) {
+      // The root page of a table the finalizer's own queries never read, overwritten: the database opens, its
+      // runs are read and its pages are copied, and only a check of its tables finds it.
+      hm::recording::Statement root(db.get(), "SELECT rootpage FROM sqlite_master WHERE name='frames'");
+      hm::recording::Statement size(db.get(), "PRAGMA page_size");
+      require(root.Next() && root.Int(0) > 1 && size.Next() && size.Int(0) >= 512, "the schema has a frames table");
+      damaged_at = (root.Int(0) - 1) * size.Int(0);
+      damaged_size = static_cast<size_t>(size.Int(0));
+    }
+  }
+  if (damaged_table) {
+    const std::string garbage(damaged_size, '\xff');
+    const int descriptor = ::open(path.c_str(), O_WRONLY | O_CLOEXEC);
+    require(
+        descriptor >= 0 &&
+            ::pwrite(descriptor, garbage.data(), garbage.size(), damaged_at) == static_cast<ssize_t>(garbage.size()),
+        "overwrite a table's root page");
+    ::close(descriptor);
   }
   pub::RegisterOutput(path, "telemetry");
   std::ofstream(work / "auxiliary.log") << "Owned scratch log\n";
@@ -178,7 +241,8 @@ int main(int argc, char** argv) {
           argc > 3 && std::string(argv[3]) == "--broken-db",
           argc > 3 && std::string(argv[3]) == "--calibration",
           (argc > 3 && std::string(argv[3]) == "--telemetry-only") ||
-              (argc > 4 && std::string(argv[4]) == "--telemetry-only"));
+              (argc > 4 && std::string(argv[4]) == "--telemetry-only"),
+          argc > 3 && std::string(argv[3]) == "--damaged-table");
       if (mode == "--planned-late") {
         bool refused = false;
         try {
@@ -386,6 +450,63 @@ int main(int argc, char** argv) {
           fs::exists(game / "game_scoreboard-6.jsonl") && fs::exists(game / "game_telemetry-6.db") &&
               !fs::exists(game / "game-program_8k_output-with-audio-6.mp4"),
           "the timeline is no video of a telemetry-only run");
+    }
+    {
+      // A run's telemetry is published as a snapshot that the finalizer writes and then checks. A lock taken on a
+      // file makes an NFS client drop the pages of that file it holds in its file cache, and the check then has the
+      // file server send the snapshot again, page by page: 177 s for a 488 MB snapshot where SQLite's locks had
+      // been taken to write it, and 0.7 s where none had. So the snapshot is written, and its pages are read back,
+      // before this process takes any lock on it.
+      const auto game = base / "snapshot-locks/game";
+      const auto root = base / "snapshot-locks/work";
+      fs::create_directories(game);
+      sqlite3_vfs* unix_vfs = sqlite3_vfs_find("unix");
+      require(unix_vfs != nullptr, "SQLite has its unix VFS");
+      const auto put = [&](const char* name, sqlite3_syscall_ptr call) {
+        require(unix_vfs->xSetSystemCall(unix_vfs, name, call) == SQLITE_OK, std::string("SQLite takes ") + name);
+      };
+      put("fcntl", reinterpret_cast<sqlite3_syscall_ptr>(noting_fcntl));
+      for (const char* name : {"pread", "pread64"})
+        put(name, reinterpret_cast<sqlite3_syscall_ptr>(noting_pread));
+      for (const char* name : {"pwrite", "pwrite64"})
+        put(name, reinterpret_cast<sqlite3_syscall_ptr>(noting_pwrite));
+      std::vector<std::pair<std::string, char>> calls;
+      file_calls = &calls;
+      auto telemetry = command;
+      telemetry.push_back("--telemetry-only");
+      const int published = pub::RunJob(game, root, "snapshot-locks", telemetry, {}, true);
+      file_calls = nullptr;
+      for (const char* name : {"fcntl", "pread", "pread64", "pwrite", "pwrite64"})
+        put(name, nullptr);
+      require(published == 0 && fs::exists(game / "game_telemetry-1.db"), "publish a run's telemetry");
+      // The snapshot is the one database this process writes: the file its pages go to, not that file's journal.
+      const auto journal = [](const std::string& name) {
+        return name.size() >= 8 && name.compare(name.size() - 8, 8, "-journal") == 0;
+      };
+      std::string snapshot;
+      for (const auto& call : calls)
+        if (call.second == 'w' && !journal(call.first))
+          snapshot = call.first;
+      require(!snapshot.empty(), "the finalizer writes a snapshot of the telemetry");
+      // What is done to the snapshot up to the first lock taken on it: its pages written, then pages read back.
+      std::string before_a_lock;
+      for (const auto& call : calls) {
+        if (call.first != snapshot)
+          continue;
+        if (call.second == 'L')
+          break;
+        before_a_lock += call.second;
+      }
+      const auto last_write = before_a_lock.rfind('w');
+      require(last_write != std::string::npos, "the snapshot is written without SQLite's file locks");
+      // The check walks every page, so as many pages are read back as the snapshot has.
+      hm::recording::Database published_database((game / "game_telemetry-1.db").string());
+      hm::recording::Statement pages(published_database.get(), "PRAGMA page_count");
+      require(pages.Next() && pages.Int(0) > 1, "the published telemetry has pages");
+      require(
+          std::count(before_a_lock.begin() + static_cast<std::ptrdiff_t>(last_write), before_a_lock.end(), 'r') >=
+              pages.Int(0),
+          "the snapshot's tables are checked before a lock is taken on it");
     }
     {
       const auto game = base / "contained-work";
@@ -1150,6 +1271,26 @@ int main(int argc, char** argv) {
     require(
         refused && fs::exists(base / "bad-work/game/runs/run-bad-database/program.mkv"),
         "telemetry failure must preserve every working video");
+
+    // The snapshot is published only if its tables check out: a database that opens and copies, with one table's
+    // root page overwritten, is refused by that check and by nothing before it.
+    const auto damaged_game = base / "damaged-table/game";
+    fs::create_directories(damaged_game);
+    auto damaged_command = command;
+    damaged_command.push_back("--damaged-table");
+    std::string refusal;
+    try {
+      pub::RunJob(damaged_game, base / "damaged-work", "run-damaged-table", damaged_command);
+    } catch (const std::exception& error) {
+      refusal = error.what();
+    }
+    require(
+        refusal.find("Database snapshot failed integrity check") != std::string::npos,
+        "a snapshot whose tables do not check out is refused: " + refusal);
+    require(
+        !fs::exists(damaged_game / "game_telemetry-1.db") &&
+            fs::exists(base / "damaged-work/game/runs/run-damaged-table/program.mkv"),
+        "and nothing of its run is removed or published as telemetry");
     fs::remove_all(base);
     std::cout << "Publication tests passed\n";
     return 0;

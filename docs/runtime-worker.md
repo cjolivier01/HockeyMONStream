@@ -151,38 +151,98 @@ A session over its bound is ended by the first pass that reaches the file, the
 one under way or the next, so within one second and two passes; and a pass is
 as long as its slices and the loop's iterations between them.
 
-The pass asks for everything a stat holds about an entry (`fstatat`), not for
-its type and size alone. On NFS the client first writes out what a task has
-written to a file before it answers for the file's times, so that one answer
-is as late as that takes: a median 136 ms and up to 322 ms for a file a task
-wrote at 10 MB a second, once a pass, with no command looked for meanwhile.
-The same wait is what puts on the file server, once a pass, what a task has
-appended to a file without synchronizing it, and a reader on another computer
-that follows such a file sees it only then. With one appended to every quarter
+The pass asks for an entry's type and size and nothing else (`statx` with
+`STATX_TYPE | STATX_SIZE`): they are all it uses. Asked for a file's times as
+well, as `fstatat` asks, an NFS client first writes out what a task has written
+to the file and waits for all of it, to the end of the file. Where the file
+server takes the bytes as fast as the task writes them the wait is short: a
+median 136 ms and up to 322 ms for a file a task wrote at 10 MB a second, and
+a median 0.6 s for one written at 68 MB a second (236 answers in the 245 s of
+the write and its close, the longest 10.1 s). Where the task wrote faster than
+the server took them, the answer came when the task had stopped. These were
+measured on one compute host (kernel 7.0, the workspace on NFS 4.2), with no
+GPU and no pipeline:
+
+- A job that copied 10.2 GiB from its file cache into its workspace had
+  written them in a second, and the one `stat` of that file begun in that
+  second returned 193.6 s later, when the file was on the server.
+- With that host's unwritten data held to 512 MB (`vm.dirty_bytes`, 128 MB
+  for the background) the same copy ran at 59 MB a second, and the one `stat`
+  returned after 190.0 s, at the end of the copy: with those values the wait
+  was as long as the write.
+- A session of the worker itself, with HockeyMONWeb's own client on another
+  computer, a run directory shaped like a kept Program run and the
+  finalizer's remux of an 11 GB recording as its task (`ffmpeg -c copy
+  -movflags +faststart`; that host had read the recording minutes before):
+  the worker gave no reply to a `poll` begun 2.1 s into the remux, and the
+  client gave up after its 30 seconds ("Native command response timed out").
+
+The worker looks for no command during such a call, and the web's supervisor
+gives a command 30 seconds. A Program run of a full game ended with that
+error after its pipeline had succeeded: 82.8 minutes of game encoded in about
+72, then the finalizer's remux of an archive of about 15 GB, which had run
+five minutes at about 48 MB a second where the run's record ends, then the
+supervisor's report of a command without a reply, sent three minutes or more
+into that remux, and nothing published. Its files were removed with it and
+its worker was not traced, so what that worker waited on is not known. The
+pass's question is the call that the measurements above show waiting that
+long, and the session above ends with the same error.
+
+Asked for the type and the size alone, about a file of that size during such
+a copy (closed in 77 s that time), an answer took a median 49 ms and 69 ms at
+the longest, and the calls of one iteration of a loop made as the worker's
+(that question, the folder's opening and reading, the lease, a published
+document) took a median 0.5 s together and 0.9 s at the longest. The session
+above, with the worker that asks for the type and the size: all 108 calls
+answered, a median 1.3 s and 1.8 s at the longest, and the remux ended after
+150 s. A call's time there is the client's whole call, with its own
+publication of the command and the probe's look at the archive's size, and it
+is as long as the file server makes those: in a second such session, in which
+the remux took 373 s, 116 calls took a median 3.2 s and 9.3 s at the longest.
+
+What is counted does not change. For a file written on the worker's computer
+the size is what its tasks have written, synchronized or not: every answer of
+a traced session lay between what the task had written just before and just
+after the question, and the last equalled a full `stat` taken after the file
+was synchronized. For a file another NFS client writes it is what the file
+server has, as a full `stat` gives it: in the runs that measured it, 2.0 s
+behind the other computer's synchronized appends at most, 6.0 s where the
+file had been quiet for two and a half minutes first, and for appends that
+computer had not synchronized as late as it sent them (up to 42 s), with
+either question.
+
+A pass therefore writes nothing out, and nothing may rely on one to put a file
+on the file server. While it asked for everything a pass did, once for every
+file, and a reader on another computer that follows a file its writer never
+synchronizes saw the file sooner for it. With one appended to every quarter
 second, what the other computer read was a median 0.4 s old and 1.2 s at the
 longest in one run, and 0.6 s and 4.9 s in another beside other work on the
 writer's computer; with a pass that asked for the size alone, a median 15 s
-and 32 to 33 s at the longest in both.
+and 32 to 33 s at the longest in both. What was found of such files, by
+reading both repositories: only a session with a storage bound takes passes,
+and the sessions of `scripts/hstream_workflow` ask for none; in HockeyMONWeb's
+sessions, which do, the files it follows while their writer still has them
+open are a run's logs, and whoever opens one synchronizes it. The worker opens
+a task's log with `O_DSYNC`. A rotating log the worker writes itself, and it
+synchronizes one at each heartbeat when it reports a cursor
+(`report_log_cursor`), which is how another computer follows such a log;
+HockeyMONWeb asks for none. The finalizer synchronizes the job log it opens
+while its job runs, at a look every twentieth of a second when the log has
+grown (`docs/web-workflows.md`): the web's supervisor reads a managed run's
+session record and every acknowledgment from it against deadlines of 3 and 8
+seconds. The one log nobody synchronizes is the Slurm job's own output, which
+the web reads for a status text and against no deadline. Nothing else was
+found that the web reads from a run before its writer has closed the file,
+and a file that was closed without a write delegation is on the file server:
+the close waits for it. A file that another computer is to read while its
+writer still has it open needs its own synchronization where it is opened. Asking the file system to start the
+write-out without waiting for it (`sync_file_range`) is no way to keep a pass
+writing files out: it needs the file opened, the close of that descriptor
+waits for the write-out as the stat does, and a file that is open cannot be
+removed cleanly on NFS, which a task's cleanup would then meet.
 
-A managed run's pipeline log was such a file: nothing synchronized it, and the
-web's supervisor reads the session record and every acknowledgment from it
-against deadlines of 3 and 8 seconds, so that a pass of seconds could cost a
-run a command its pipeline had acknowledged. The finalizer now synchronizes
-the job log it opens while its job runs, at a look every twentieth of a second
-when the log has grown (`docs/web-workflows.md`), and its reader no longer
-waits for a pass. The pass asks for everything a stat holds all the same. It
-is the one thing that writes out any other file a task appends to without
-synchronizing it. The narrower question could at most make passes shorter, and
-the sessions do not show that it would: the longest pass of a session was 3.7
-and 4.0 s in the two sessions whose pass asked for the size alone, and 3.3 to
-17.3 s in thirteen with the full question. Asking the file system to start the
-write-out without waiting for it (`sync_file_range`) is no way round either:
-it needs the file opened, the close of that descriptor waits for the write-out
-as the stat does, and a file that is open cannot be removed cleanly on NFS,
-which a task's cleanup would then meet.
-
-Until this change a pass ran to its end in one call and made the deadline
-check, with its read of the lease, at every directory entry. A local disk
+Until it was taken in slices a pass ran to its end in one call and made the
+deadline check, with its read of the lease, at every directory entry. A local disk
 answers those in microseconds. On NFS each read of the lease is an open and a
 close that ask the server. A pass over the 170 entries of a Program run made
 310 of them: it took 1.1 s on a compute host with no pipeline, a median 2.4 to
@@ -201,10 +261,12 @@ prepared and its pipeline started, with the worker waiting on a file call in
 most of its samples. A pass in slices lasts as long as its own calls and the
 commands answered between them: the controller made 25 calls during the pass
 of 15.1 s, and at most one during each of the long passes without the change.
-So a pass that no longer keeps a command waiting is not thereby short, and
-what depends on its question, the write-out of a file a task appends to
-without synchronizing it, comes no sooner in such seconds. A managed run's log
-no longer depends on it.
+So a pass that no longer keeps a command waiting is not thereby short. Those
+sessions' passes asked for everything a stat holds. The narrower question is
+not there to make such passes shorter, and the sessions do not show that it
+does: the longest pass of a session was 3.7 and 4.0 s in the two sessions
+whose pass asked for the size alone, and 3.3 to 17.3 s in thirteen with the
+full question.
 `WorkerStorageTest.py` runs sessions over a directory that a preloaded shim
 makes slow to read: commands go on being answered while one pass reads it, a
 lease that runs out during a pass ends the session, and the storage bound
@@ -213,7 +275,7 @@ name and the last that the pass reads, and none is timed: on a busy computer a
 single answer is a second late now and then. The shim notes every name read
 beneath the workspace, which is how one pass is told from the next; it notes
 no other, since every process that inherits the preload reads directories and
-the process guard reads `/proc`. The test also checks that each pass asks for
+the process guard reads `/proc`. The test also checks that no pass asks for
 a file's times, that a file a task is writing counts for what was written,
 and what the check of a stale directory above does: a name that is gone lets
 the walk go on, and a stale name that is still there, a stale workspace or

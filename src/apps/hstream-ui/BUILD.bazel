@@ -1910,7 +1910,7 @@ cc_library(
     hdrs = ["WebJobSpec.h"],
     copts = COMMON_COPTS,
     target_compatible_with = QT_UI_COMPATIBILITY,
-    deps = ["@qt//:qt_core"],
+    deps = ["//src/libs/common:runtime_console", "@qt//:qt_core"],
 )
 
 cc_test(
@@ -2041,6 +2041,28 @@ cc_test(
     srcs = ["WebJobSpecTest.cpp"],
     copts = COMMON_COPTS,
     linkopts = ["-Wl,--wrap=fsync", "-Wl,--wrap=read"],
+    linkstatic = True,
+    target_compatible_with = QT_UI_COMPATIBILITY,
+    deps = [":web_job_spec", "@qt//:qt_core"],
+)
+
+# A live session's record beside the other writers of the run's log. Linked
+# statically with the five calls a record goes out through wrapped, to pin
+# them; the sessions' source is read as text, for where it names a record.
+cc_test(
+    name = "web_job_record_test",
+    srcs = ["WebJobRecordTest.cpp"],
+    args = ["$(location WebJobMain.cpp)"],
+    copts = COMMON_COPTS,
+    data = ["WebJobMain.cpp"],
+    linkopts = [
+        "-pthread",
+        "-Wl,--wrap=flockfile",
+        "-Wl,--wrap=funlockfile",
+        "-Wl,--wrap=fputs",
+        "-Wl,--wrap=fputc",
+        "-Wl,--wrap=fflush",
+    ],
     linkstatic = True,
     target_compatible_with = QT_UI_COMPATIBILITY,
     deps = [":web_job_spec", "@qt//:qt_core"],
