@@ -3380,18 +3380,18 @@ def video_waits(games, maker):
 
     def slow_copy(game):
         # While the copy waits for the file system the command says how far it is, after each second: here
-        # each of the five calls that hand a stride over waits 700 ms. The hand-over comes before the count
-        # is told, so what is said while one waits is the count before the write that completed the stride,
-        # less than one piece short of where the stride ends: never the count the stride ends at, and never
-        # the last byte, which the working thread says. (A line that falls between two hand-overs, on a host
-        # whose disk is slow, says a count between two strides.) The video is the one a copy that does not
-        # wait leaves.
+        # each of the five calls that hand a stride over waits 700 ms, the second and the third stride's two
+        # for 1.4 s together. The hand-over comes before the count is told, so what is said while one waits
+        # is the count before the write that completed the stride, less than one piece short of where the
+        # stride ends: each of those two waits is heard with such a count. Never the last byte, which the
+        # working thread says. (A line that falls between two hand-overs, on a host whose disk makes a write
+        # wait, says whatever count the copy has then, the count a stride ended at among them.) The video
+        # is the one a copy that does not wait leaves.
         result, calls, took = cut_with(game, stride=700, fsync=800)
         assert result.returncode == DONE and result.stderr == "" and took >= 3.5, (took, result)
         assert calls == expected and (game / "shifts" / name).read_bytes() == long_whole, calls
         done = copied_of(result.stdout)
         assert done[-1] == long_size and done == sorted(done) and 2 <= len(done) - 1 <= int(took), (took, done)
-        assert not set(done[:-1]) & set(strides), (done, strides)
         waiting = [count for count in done[:-1] if any(end - PIECE < count < end for end in strides)]
         assert len(waiting) >= 2, (done, strides)
         # The publication that follows is said once when it begins, and then after each second of its own.
@@ -3501,9 +3501,8 @@ def video_after_the_name(games, maker):
     assert result.stdout == held + f"home:17: current: {video}\n" and video_left(game) == (published, []), result
 
     # Started without some of its standard descriptors, the command writes the same video and no line of its
-    # own into a file of the game: the tool opens /dev/null in the place of each before a command opens a file,
-    # or the game's lock, its work and the staged video would get their numbers. What it says on a descriptor
-    # it has is what it says otherwise.
+    # own into a file of the game: the tool opens /dev/null in the place of each before a command opens a file.
+    # What it says on a descriptor it has is what it says otherwise.
     for numbers in ((0,), (1,), (2,), (0, 1), (0, 2), (1, 2), (0, 1, 2)):
         game = video_game(games, maker)
         result = run(game, env=games.environment(None), preexec_fn=closing(numbers))
@@ -3511,6 +3510,26 @@ def video_after_the_name(games, maker):
         assert steady_video(result.stdout).replace(str(game), str(plain)) == ("" if 1 in numbers else said), result
         assert video_left(game) == (published, []) and (game / "shifts" / name).read_bytes() == whole, numbers
         assert spoken(game) == [] and tree(game) == tree(plain), (numbers, spoken(game), tree(game))
+    # Which file a line would be written into depends on what a command opens in which order. Here it is the
+    # game's shift lock: started with all three closed, the lock file would be the third file the command
+    # opens and get the error output's number, and a command that waits for the lock says so there, once a
+    # second. With /dev/null in the descriptor's place the lock file stays empty.
+    game = video_game(games, maker)
+    lock_file = game / "_hockeymon" / "shifts" / ".lock"
+    lock = os.open(lock_file, os.O_RDWR)
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    waiting = subprocess.Popen([str(games.tool), "video", str(game), "--player", "home:17"],
+                               env=games.environment(None), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL, preexec_fn=closing((0, 1, 2)))
+    time.sleep(2.5)
+    assert waiting.poll() is None, "a video waits for the shift lock"
+    opened = standard_descriptors(waiting.pid)
+    fcntl.flock(lock, fcntl.LOCK_UN)
+    os.close(lock)
+    assert waiting.wait(timeout=60) == DONE, waiting.returncode
+    assert lock_file.read_bytes() == b"" and spoken(game) == [], (lock_file.read_bytes(), spoken(game))
+    assert opened == ["/dev/null"] * 3, opened
+    assert video_left(game) == (published, []) and (game / "shifts" / name).read_bytes() == whole, video_left(game)
     # So with the line about a flush that failed: with the error output and one other closed it is said to
     # nobody, and the video and its sidecar are the ones a run that says it leaves.
     for numbers in ((1, 2), (0, 2)):
