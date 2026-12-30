@@ -18,8 +18,8 @@ hstream-shifts scan GAME [--run N | --database FILE --archive FILE [--pairing-as
 ```
 
 A scan is one pass over what a finished run published: its telemetry database and one Program archive of
-the same run. It looks at every key picture of the archive, reads the number on the tracked boxes that are
-worth a read, notes the colour of every sweater, finds the run's play and periods, and writes all of it into
+the same run. It looks at the archive's key pictures, reads the number on the tracked boxes that are worth a
+read, notes the colour of the sweaters it sees, finds the run's play and periods, and writes all of it into
 the run's evidence file, `GAME/_hockeymon/shifts/shifts[--label]-N.evidence`. It decides nothing about who
 was on the ice: that is the solver's, which reads the evidence and is not built yet.
 
@@ -161,7 +161,9 @@ Refused by name, with status 65, before a picture is read:
 
 With status 69: a build without a software decoder, a reader's model that cannot be had, a gate or play
 model the build does not hold, a named file that is not there. With status 78: a value of `shifts.scan` or
-`shifts.play` that is missing from the baseline or is none; the tool has no fallback for any of them.
+`shifts.play` that is missing from the baseline or is none, or `workflow.poll_interval_ms`, the time the
+owner check before publishing gives a game whose admission is busy; the tool has no fallback for any of
+them. With status 1, as a failure: an archive that is no MP4 or cannot be opened.
 
 Warned of, on standard error, and scanned:
 
@@ -199,6 +201,9 @@ look interval, the scanner's version, what the launch drew. Work is committed ev
   drops the run's work and scans anew.
 - **One scan of a run at a time** works in a work directory. A second ends with status 75; so does one with
   `--restart`, which would take the first one's work away.
+- **A work directory that takes no lock file, or that cannot be listed,** fails the scan with status 1 and the
+  file's or the directory's name. One that cannot be listed may hold work of the run, so it is not taken for
+  an empty one.
 - **A game that holds the scan's evidence already** is not scanned again: `scan` says so and ends with
   status 0, before its pass over the telemetry. `--restart` scans anew; the evidence in the game stays as it
   is until the new one is published.
@@ -338,8 +343,9 @@ Made-up data alone: no recording, no model's file.
   and positions; and what a launch configuration is read as.
 - `shift_scan_settings_test`, `shift_work_directory_test`: each key of the baseline, missing and wrong; the
   thread budget; which directory qualifies, with made-up answers for what file system a directory is on.
-- `shift_run_test`: the pass over a telemetry database written from the recording library's own schema, and
-  each run it refuses.
+- `shift_run_test`: the pass over a telemetry database written from the recording library's own schema, each
+  run it refuses, and how many boxes the pass holds at one time for the velocities: no more than the samples
+  within reach of the instants that wait have, which are 32 of the test run's 301.
 - `shift_scan_test`: the plan and the scan on a made-up run, with pictures drawn by formula and a reader of
   the pattern: which picture shows which sample, where each box lies, also in a turned picture, which looks
   the gate keeps by scores the test computes itself, what is bound and what is warned of; an unbroken scan
@@ -352,7 +358,8 @@ Made-up data alone: no recording, no model's file.
   stands in for the reader's model: one standing player's sweater shows three stripes that the graph reads
   as 17. Each exit status, the evidence table by table, a scan stopped in its middle and gone on with, an
   owner, another scan at work, a reader's model that cannot be had. On a host whose ffmpeg encodes no H.264
-  and on a build without a software decoder the scans that read pictures say SKIPPED.
+  and on a build without a software decoder the scans that read pictures say SKIPPED, and so does the scan
+  without `--work-dir` where the test's own directory is on no local disk.
 
 ## The number reader
 

@@ -158,6 +158,8 @@ void Scan() {
   Refused("torso: [0.15, 0.85, 0.15, 0.50]", "torso: [0.15, 1.5, 0.15, 0.50]", bands);
   Refused("torso: [0.15, 0.85, 0.15, 0.50]", "torso: [0.15, 0.85, 0.15, 1.5]", bands);
   Refused("torso: [0.15, 0.85, 0.15, 0.50]", "torso: [0.15, wide, 0.15, 0.50]", bands);
+  Refused("torso: [0.15, 0.85, 0.15, 0.50]", "torso: [wide, 0.85, 0.15, 0.50]", bands);
+  Refused("torso: [0.15, 0.85, 0.15, 0.50]", "torso: [0.15, 0.85, high, 0.50]", bands);
   Refused("torso: [0.15, 0.85, 0.15, 0.50]", "\"upper body\": [0.15, 0.85, 0.15, 0.50]", bands);
   Refused("torso: [0.15, 0.85, 0.15, 0.50]", "torso: 0.5", bands);
   Refused("bands:\n      torso: [0.15, 0.85, 0.15, 0.50]\n      band: [0.20, 0.80, 0.17, 0.42]", "bands: {}", bands);

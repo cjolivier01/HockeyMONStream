@@ -199,6 +199,9 @@ struct ReadNumber {
   int64_t looks = 0;
 };
 std::vector<ReadNumber> NumbersRead(const Evidence& evidence, double minimum_confidence);
+// The line a scan ends with: how many numbers were read and, of the `most` read most, each with its looks:
+// "numbers read, with the looks that read each (3 numbers): 17:40 4:12 88:1".
+std::string NumbersSummary(const std::vector<ReadNumber>& numbers, size_t most);
 
 // ---- A game's layout: which files a scan of a game reads, and where its evidence goes.
 

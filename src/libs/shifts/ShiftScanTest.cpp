@@ -1615,6 +1615,25 @@ void Numbers() {
   Check(listed(0) == "9:3 17:2 22:1 4:1 8:1 ", "with a floor of nothing: " + listed(0));
   Check(NumbersRead(Evidence(), 0.65).empty(), "no reads, no numbers");
   Check(NumbersRead(evidence, 0.96).empty(), "a floor above every read");
+  // The line a scan ends with: every number where the list takes them all, and else the ones read most.
+  const std::string line = NumbersSummary(NumbersRead(evidence, 0.65), 40);
+  Check(
+      line == "numbers read, with the looks that read each (4 numbers): 9:3 17:2 22:1 4:1",
+      "a scan's last line: " + line);
+  const std::string one = NumbersSummary({{"17", 2}}, 40);
+  Check(one == "numbers read, with the looks that read each (1 number): 17:2", "one number: " + one);
+  std::vector<ReadNumber> many;
+  for (int i = 0; i < 41; ++i)
+    many.push_back({std::to_string(i), 100 - i});
+  const std::string most = NumbersSummary(many, 40), all = NumbersSummary(many, 41);
+  const std::string head = "numbers read, with the looks that read each (41 numbers, the 40 read most): 0:100 1:99 ";
+  Check(
+      most.rfind(head, 0) == 0 && most.size() > 6 && most.substr(most.size() - 6) == " 39:61",
+      "one number more than the line takes: " + most);
+  Check(
+      all.rfind("numbers read, with the looks that read each (41 numbers): 0:100 ", 0) == 0 &&
+          all.substr(all.size() - 6) == " 40:60",
+      "as many as the line takes: " + all);
 }
 
 void Games(const fs::path& root) {

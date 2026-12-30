@@ -2034,6 +2034,14 @@ def scan_configuration(made):
             (("workflow", "poll_interval_ms"), "1a",
              "workflow.poll_interval_ms must be a whole number of milliseconds from 1 to 60000"),
             (("workflow", "poll_interval_ms"), "60001",
+             "workflow.poll_interval_ms must be a whole number of milliseconds from 1 to 60000"),
+            (("workflow", "poll_interval_ms"), "[1000]",
+             "workflow.poll_interval_ms must be a whole number of milliseconds from 1 to 60000"),
+            (("workflow", "poll_interval_ms"), None,
+             "workflow.poll_interval_ms must be a whole number of milliseconds from 1 to 60000"),
+            (("workflow",), None, "workflow.poll_interval_ms must be a whole number of milliseconds from 1 to 60000"),
+            (("workflow",), "1000", "workflow.poll_interval_ms must be a whole number of milliseconds from 1 to 60000"),
+            (("workflow",), "[poll_interval_ms, 1000]",
              "workflow.poll_interval_ms must be a whole number of milliseconds from 1 to 60000")):
         config = made.baseline((path, value))
         refused(made.scan(game, config=config), f"{fault} (the baseline is {config}/baseline.yaml)",
@@ -2105,9 +2113,20 @@ def scan_sources(made):
     (game / SCAN_ARCHIVE).write_text("no movie\n" * 100)
     shutil.copyfile(run, game / SCAN_DATABASE)
     result = made.scan(game)
-    assert result.returncode in (REFUSED, FAILED) and result.stdout == "", result
+    assert result.returncode == FAILED and result.stdout == "", result
     (line,) = said(result.stderr)
-    assert line.startswith(f"hstream-shifts scan: {SCAN_ARCHIVE} is not scanned: "), line
+    assert line.startswith(f"hstream-shifts scan: {SCAN_ARCHIVE} is not scanned: {game / SCAN_ARCHIVE} "), line
+    # An archive that cannot be opened: the command's status is the one of what kept its only archive out.
+    if os.geteuid() != 0:
+        game = games.new()
+        written(made.maker, "h264", game / SCAN_ARCHIVE)
+        shutil.copyfile(run, game / SCAN_DATABASE)
+        (game / SCAN_ARCHIVE).chmod(0)
+        result = made.scan(game)
+        (game / SCAN_ARCHIVE).chmod(0o644)
+        assert result.returncode == FAILED and result.stdout == "", result
+        assert said(result.stderr) == [f"hstream-shifts scan: {SCAN_ARCHIVE} is not scanned: Cannot open "
+                                       f"{game / SCAN_ARCHIVE}: Permission denied"], result.stderr
     # An archive that gives too few looks: three a second, where four are asked for.
     game = games.new()
     written(made.maker, "h264", game / SCAN_ARCHIVE)
@@ -2284,6 +2303,17 @@ def scan_again(made, game, whole):
         assert said(result.stderr)[-1] == (f"hstream-shifts scan: the scan's lock {directory}/{SCAN_RUN}.scanning "
                                            "cannot be made: Permission denied"), result.stderr
         assert evidence.stat().st_ino == before.st_ino and made.kept(game) == [], made.kept(game)
+        # And one that takes a file and cannot be listed may hold work of the run that the scan would neither
+        # go on with nor name: it is not taken for an empty one.
+        directory.chmod(0o300)
+        result = made.scan(game, "--restart")
+        directory.chmod(0o700)
+        assert result.returncode == FAILED and progress(result.stdout)[1] == [], result
+        assert said(result.stderr)[-1] == (f"hstream-shifts scan: the scan's work directory {directory} cannot be "
+                                           "read: Permission denied"), result.stderr
+        assert evidence.stat().st_ino == before.st_ino, evidence
+        assert sorted(os.listdir(directory)) == [f"{SCAN_RUN}.scanning"], os.listdir(directory)
+        (directory / f"{SCAN_RUN}.scanning").unlink()
     # A work directory that is not there is refused when the scan comes to its work.
     result = made.run("scan", game, "--restart", "--work-dir", made.work / "no-such-directory")
     assert result.returncode == REFUSED and progress(result.stdout)[1] == [], result

@@ -40,11 +40,14 @@ bool On(const YAML::Node& node) {
   return !(text.empty() || text == "0" || text == "false" || text == "no" || text == "off");
 }
 
+// A key's text. What is not there is no scalar, and what is no scalar has no text.
+std::string Text(const YAML::Node& node) {
+  return node.IsScalar() ? node.Scalar() : std::string();
+}
+
 // A whole number of 64 bits, written in decimal digits with or without a sign.
 std::optional<int64_t> Whole(const YAML::Node& node) {
-  if (!node.IsDefined() || !node.IsScalar())
-    return std::nullopt;
-  const std::string& text = node.Scalar();
+  const std::string text = Text(node);
   size_t at = 0;
   const bool negative = !text.empty() && text[0] == '-';
   at += negative;
@@ -64,11 +67,6 @@ std::optional<int64_t> Whole(const YAML::Node& node) {
 std::string FileName(const std::string& path) {
   const size_t slash = path.find_last_of('/');
   return slash == std::string::npos ? path : path.substr(slash + 1);
-}
-
-// A key's text. What is not there is no scalar.
-std::string Text(const YAML::Node& node) {
-  return node.IsScalar() ? node.Scalar() : std::string();
 }
 
 // A number as a launch writes a scale: digits with a point. 0 for anything else.

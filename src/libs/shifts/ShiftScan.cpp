@@ -911,6 +911,17 @@ std::vector<ReadNumber> NumbersRead(const Evidence& evidence, double minimum_con
   return numbers;
 }
 
+std::string NumbersSummary(const std::vector<ReadNumber>& numbers, size_t most) {
+  std::string said = "numbers read, with the looks that read each (" + std::to_string(numbers.size()) +
+      (numbers.size() == 1 ? " number" : " numbers");
+  if (numbers.size() > most)
+    said += ", the " + std::to_string(most) + " read most";
+  said += "):";
+  for (size_t i = 0; i < numbers.size() && i < most; ++i)
+    said += " " + numbers[i].text + ":" + std::to_string(numbers[i].looks);
+  return said;
+}
+
 absl::StatusOr<GameScanSources> FindGameScanSources(const GameScanRequest& request, const ScanSettings& settings) {
   GameScanSources found;
   const fs::path& game = request.game;

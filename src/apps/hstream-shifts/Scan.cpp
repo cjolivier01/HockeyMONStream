@@ -62,15 +62,16 @@ int Fail(const absl::Status& status, const std::string& kept = "") {
 std::optional<std::chrono::milliseconds> AdmissionPatience(const YAML::Node& baseline) {
   int64_t interval = 0;
   bool usable = false;
-  const YAML::Node workflow = baseline["workflow"];
-  const YAML::Node node = workflow.IsMap() ? workflow["poll_interval_ms"] : YAML::Node(YAML::NodeType::Undefined);
-  if (node.IsDefined() && node.IsScalar()) {
-    const std::string& text = node.Scalar();
+  // A key that is not there is a node that throws when it is asked what it is.
+  try {
+    const std::string text = baseline["workflow"]["poll_interval_ms"].Scalar();
     usable = !text.empty() && text.size() <= 5;
     for (const char digit : text) {
       usable = usable && digit >= '0' && digit <= '9';
       interval = interval * 10 + (digit - '0');
     }
+  } catch (const YAML::Exception&) {
+    usable = false;
   }
   if (!usable || interval < 1 || interval > 60000)
     return std::nullopt;
@@ -83,19 +84,22 @@ void Progress(const shifts::ScanProgress& progress) {
             << std::flush;
 }
 
-// The work files of a run in the work directory, by their names.
-std::vector<fs::path> WorkFilesOf(const fs::path& directory, const std::string& run_id) {
+// The work files of a run in the work directory, by their names. A directory that cannot be listed may hold
+// work this scan would neither go on with nor name: it is no empty directory.
+absl::StatusOr<std::vector<fs::path>> WorkFilesOf(const fs::path& directory, const std::string& run_id) {
+  DIR* listing = ::opendir(directory.c_str());
+  if (listing == nullptr)
+    return absl::InternalError(
+        "the scan's work directory " + directory.string() + " cannot be read: " + std::strerror(errno));
   std::vector<fs::path> files;
-  if (DIR* listing = ::opendir(directory.c_str())) {
-    const std::string start = run_id + "-", end = kWorkSuffix;
-    while (const dirent* entry = ::readdir(listing)) {
-      const std::string name = entry->d_name;
-      if (name.size() > start.size() + end.size() && name.rfind(start, 0) == 0 &&
-          name.compare(name.size() - end.size(), end.size(), end) == 0)
-        files.push_back(directory / name);
-    }
-    ::closedir(listing);
+  const std::string start = run_id + "-", end = kWorkSuffix;
+  while (const dirent* entry = ::readdir(listing)) {
+    const std::string name = entry->d_name;
+    if (name.size() > start.size() + end.size() && name.rfind(start, 0) == 0 &&
+        name.compare(name.size() - end.size(), end.size(), end) == 0)
+      files.push_back(directory / name);
   }
+  ::closedir(listing);
   return files;
 }
 
@@ -384,11 +388,14 @@ int Scan(const std::vector<std::string>& words) {
     return Fail(lock.status());
   // A command that ends with no work of the run kept leaves no lock file either.
   const auto ended = [&](int status) {
-    if (WorkFilesOf(work_directory->directory, run_id).empty())
+    if (const auto left = WorkFilesOf(work_directory->directory, run_id); left.ok() && left->empty())
       (*lock)->Remove();
     return status;
   };
-  for (const fs::path& other : WorkFilesOf(work_directory->directory, run_id)) {
+  const auto begun_before = WorkFilesOf(work_directory->directory, run_id);
+  if (!begun_before.ok())
+    return Fail(begun_before.status());
+  for (const fs::path& other : *begun_before) {
     if (arguments.Flag("--restart")) {
       RemoveWork(other);
       continue;
@@ -461,13 +468,7 @@ int Scan(const std::vector<std::string>& words) {
       said +=
           "no number was read with a confidence of " + shifts::NumberText(settings->summary_confidence) + " or more\n";
     } else {
-      said += "numbers read, with the looks that read each (" + Counted(static_cast<int64_t>(numbers.size()), "number");
-      if (numbers.size() > kSummaryNumbers)
-        said += ", the " + std::to_string(kSummaryNumbers) + " read most";
-      said += "):";
-      for (size_t i = 0; i < numbers.size() && i < kSummaryNumbers; ++i)
-        said += " " + numbers[i].text + ":" + std::to_string(numbers[i].looks);
-      said += "\n";
+      said += shifts::NumbersSummary(numbers, kSummaryNumbers) + "\n";
     }
   } else {
     Say("the evidence is published, but could not be read back for the summary: " +
