@@ -1381,7 +1381,8 @@ schema and archives written by hand. It needs no ffmpeg. A local disk answers
 at once where a share makes a cut wait, so the test preloads
 `slow_file_shim.so` (`SlowFileShim.c`) into the tool for those cases: it makes
 `fsync`, `close` and `sync_file_range` wait on a cut's output and on a video's
-staged file, which it finds below the game's `work/`; records the
+staged file, which it finds below the game's `work/`; fails a synchronization
+of such a file where a case asks for one that fails; records the
 `sync_file_range` calls such a file is handed over with; and fails one of
 them where a case asks for a write the file system did not take. The libraries
 have `shift_documents_test`, `shift_storage_test`, `shift_import_test`,

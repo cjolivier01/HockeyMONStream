@@ -3179,16 +3179,19 @@ def video_stops(games, maker):
         "hstream-shifts video: the videos are written, but the game's inventory could not be refreshed: "), result.stderr
 
 
-def slow_video(games, game, **settings):
+def slow_video(games, game, fsync_error=None, **settings):
     """The environment of a `video` whose staged file is slow, as on a network share: `slow`, for what is staged
     below the game's work/, in a directory of a random name.
 
     directory_error=E fails the flush of the game's `shifts` directory itself with errno E: the step that comes
-    after a video and its sidecar have their names.
+    after a video and its sidecar have their names. fsync_error="E:K" fails the K-th synchronization of a staged
+    file with errno E: the video's is the first, its sidecar's the second.
     """
     environment = slow(types.SimpleNamespace(directory=game / "shifts"), **settings)
     environment["HM_CONFIG_ROOT"] = games.environment(None)["HM_CONFIG_ROOT"]
     environment["HSTREAM_SLOW_FILES_BELOW"] = os.path.realpath(game / "_hockeymon" / "shifts" / "work")
+    if fsync_error:
+        environment["HSTREAM_FSYNC_ERROR"] = fsync_error
     return environment
 
 
@@ -3499,6 +3502,33 @@ def video_after_the_name(games, maker):
     result = run(game, env=games.environment(None))
     assert result.returncode == DONE and result.stderr == "", result
     assert result.stdout == held + f"home:17: current: {video}\n" and video_left(game) == (published, []), result
+
+    # A synchronization that fails. The staged video's, before the video has its name: the command says what
+    # failed and leaves nothing, in the game's videos or under its work/. The publication had begun, and what
+    # was staged is given up. The staged sidecar's, after the video has its name: the video stays without a
+    # sidecar, and the command says that it is published and its sidecar is not. Such a video is no plan's:
+    # the same command again cuts the next version, with its sidecar.
+    size = len(whole)
+    lines = (held + f"HSTREAM_SHIFTS stage=video player=home:17 done={size} total={size}\n"
+             f"HSTREAM_SHIFTS stage=publish player=home:17 done={size} total={size} seconds=0\n")
+    game = video_game(games, maker)
+    result = run(game, env=slow_video(games, game, fsync_error=f"{errno.EIO}:1"))
+    assert result.returncode == FAILED and steady_video(result.stdout) == lines, result
+    assert result.stderr == "hstream-shifts video: cannot synchronize the staged video: Input/output error\n", result
+    assert video_left(game) == ([], []), video_left(game)
+    game = video_game(games, maker)
+    video = game / "shifts" / name
+    result = run(game, env=slow_video(games, game, fsync_error=f"{errno.EIO}:2"))
+    assert result.returncode == FAILED and steady_video(result.stdout) == lines, result
+    assert result.stderr == (f"hstream-shifts video: the video is published as {video}, but its sidecar is not: cannot "
+                             "synchronize the staged sidecar: Input/output error\n"), result.stderr
+    assert video_left(game) == ([name], []) and video.read_bytes() == whole, video_left(game)
+    second = video_name(17, version=2)
+    result = run(game, env=games.environment(None))
+    assert result.returncode == DONE and result.stderr == "", result
+    assert f"home:17: wrote {game / 'shifts' / second}: " in result.stdout, result.stdout
+    assert video_left(game) == ([name, second, second + ".hstream-shift-video.json"], []), video_left(game)
+    assert (game / "shifts" / second).read_bytes() == whole, "the next version is the same cut"
 
     # Started without some of its standard descriptors, the command writes the same video and no line of its
     # own into a file of the game: the tool opens /dev/null in the place of each before a command opens a file.

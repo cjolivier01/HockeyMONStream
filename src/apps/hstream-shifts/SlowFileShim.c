@@ -11,6 +11,8 @@
 //                                     below TREE, however many directories down: a player's video
 //                                     is staged in a directory whose name is drawn at random
 //   HSTREAM_SLOW_FSYNC_MS=N           fsync of such a file waits N milliseconds first
+//   HSTREAM_FSYNC_ERROR=E:K           the K-th fsync of such a file, counted from 1, fails with errno E
+//                                     and synchronizes nothing
 //   HSTREAM_SLOW_CLOSE_MS=N           close of such a file waits N milliseconds first
 //   HSTREAM_SLOW_SYNC_RANGE_MS=N      sync_file_range on such a file waits N milliseconds first
 //   HSTREAM_SYNC_RANGE_LOG=FILE       every sync_file_range on such a file appends its offset, its
@@ -104,6 +106,7 @@ static int is_the_directory(int fd) {
 
 int fsync(int fd) {
   static int (*real)(int);
+  static int calls;
   if (!real)
     real = (int (*)(int))dlsym(RTLD_NEXT, "fsync");
   const char* error = getenv("HSTREAM_DIRECTORY_FSYNC_ERROR");
@@ -111,8 +114,16 @@ int fsync(int fd) {
     errno = atoi(error);
     return -1;
   }
-  if (counts(fd))
+  if (counts(fd)) {
     wait_for("HSTREAM_SLOW_FSYNC_MS");
+    ++calls;
+    const char* failing = getenv("HSTREAM_FSYNC_ERROR");
+    const char* which = failing ? strchr(failing, ':') : NULL;
+    if (which && atoi(which + 1) == calls) {
+      errno = atoi(failing);
+      return -1;
+    }
+  }
   return real(fd);
 }
 
