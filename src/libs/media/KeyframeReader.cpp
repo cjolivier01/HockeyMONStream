@@ -24,9 +24,12 @@ namespace {
 constexpr int64_t kMaximumPicturePixels = 35651584;
 // A coded picture is its shown picture padded to whole coding blocks, of 64 samples at most a side.
 constexpr int kLargestCodingBlock = 64;
-// No encoder writes a picture in more bytes than the picture has uncompressed, and 4:2:0 at ten bits
-// is 1.875 bytes a pixel. Two bytes a pixel bound what a sample may ask the reader and its decoder
-// to hold, whatever an index says.
+// The most bytes of a sample the reader takes, for each pixel of the picture size the index states. It
+// is the reader's own bound on what an index may make it and its decoder hold, and no bound of the
+// formats: an encoder asked for next to no loss writes more for noise (libx264 at QP 0: 2.4 bytes a
+// pixel at eight bits and 3.6 at ten, where the pictures have 1.5 and 1.875 uncompressed), and the
+// reader refuses such a sample though it decodes. The archives are far below it: the largest key
+// sample of 72 published ones is 0.21 bytes a pixel.
 constexpr int64_t kMostBytesAPixel = 2;
 
 std::string LibavError(int code) {
@@ -145,8 +148,9 @@ absl::StatusOr<std::unique_ptr<KeyframeReader>> KeyframeReader::Open(
   state->decoder->extradata_size = static_cast<int>(record);
   // One sample at a time on the caller's thread: who wants more pictures a second runs more readers.
   state->decoder->thread_count = 1;
-  // A picture that is no key picture is not decoded at all, and a fault the decoder finds in a
-  // sample ends its decoding: no picture is painted over where its bytes are missing or damaged.
+  // A picture that is no key picture is not decoded at all, and the decoder stops at an error it
+  // detects in a sample and returns it. That alone does not keep a painted-over picture out: Read
+  // also looks at what the decoder says of the picture it gives.
   state->decoder->skip_frame = AVDISCARD_NONKEY;
   state->decoder->err_recognition |= AV_EF_EXPLODE;
   // What the decoder may allocate for a picture: the size the index states, padded.
@@ -180,8 +184,9 @@ absl::StatusOr<RgbPicture> KeyframeReader::Read(int64_t sample) try {
   const int64_t most = kMostBytesAPixel * state.width * state.height;
   if (size > most)
     return absl::DataLossError(
-        which + " is " + std::to_string(size) + " bytes, more than its picture uncompressed (" + std::to_string(most) +
-        ")");
+        which + " is " + std::to_string(size) + " bytes: the key-frame reader takes " + std::to_string(most) +
+        " at most for a picture of " + std::to_string(state.width) + "x" + std::to_string(state.height) + ", " +
+        std::to_string(kMostBytesAPixel) + " bytes a pixel");
   if (size > state.file_size || offset > state.file_size - size)
     return absl::DataLossError(name + " ends before the bytes its index names");
 
@@ -199,8 +204,18 @@ absl::StatusOr<RgbPicture> KeyframeReader::Read(int64_t sample) try {
     done += static_cast<size_t>(got);
   }
 
-  // The decoder starts anew, takes the one sample and is told that nothing follows: its picture then
-  // comes out whatever delay the stream states, and nothing of an earlier sample is in it.
+  // A flush drops the decoder's pictures and keeps its parameter sets, the ones an earlier sample brought
+  // among them, under their ids. So the sample goes to the decoder with the track's configuration record
+  // as new extradata: the decoder reads that before the sample's own units, and the record's sets stand
+  // again under their ids.
+  const auto record_size = static_cast<size_t>(state.decoder->extradata_size);
+  uint8_t* record = av_packet_new_side_data(state.packet, AV_PKT_DATA_NEW_EXTRADATA, record_size);
+  if (!record)
+    throw std::bad_alloc();
+  std::memcpy(record, state.decoder->extradata, record_size);
+
+  // The decoder takes the one sample and is told that nothing follows: its picture then comes out whatever
+  // delay the stream states.
   avcodec_flush_buffers(state.decoder);
   int result = avcodec_send_packet(state.decoder, state.packet);
   if (result >= 0)
@@ -213,6 +228,14 @@ absl::StatusOr<RgbPicture> KeyframeReader::Read(int64_t sample) try {
     return absl::DataLossError(which + " does not decode (" + LibavError(result) + ")");
 
   const AVFrame& frame = *state.frame;
+  // What the decoder says of the picture it gives. An error stops it (AV_EF_EXPLODE), but libavcodec's
+  // H.264 decoder returns none for the parts of a frame that no slice decoded, a slice that is missing or
+  // one that ends early: it paints them from what it has and sets the frame's error flags. The corrupt
+  // mark is asked for with them; neither decoder sets it on a picture this reader gets (FFmpeg 6.1 and 8.0).
+  if (frame.decode_error_flags != 0 || (frame.flags & AV_FRAME_FLAG_CORRUPT) != 0)
+    return absl::DataLossError(
+        which + " decodes to a picture its decoder reports a fault in (decode_error_flags " +
+        std::to_string(frame.decode_error_flags) + ")");
   if (frame.width != state.width || frame.height != state.height)
     return absl::FailedPreconditionError(
         which + " decodes to a picture of " + std::to_string(frame.width) + "x" + std::to_string(frame.height) +

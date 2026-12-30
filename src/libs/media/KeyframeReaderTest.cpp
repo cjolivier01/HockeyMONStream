@@ -1,9 +1,11 @@
 // Reads key pictures of files the test makes and holds each to the whole stream. On files ffmpeg
 // encodes, where this host's ffmpeg can: every sync sample, decoded alone, is the picture a decode of
 // the whole file gives at that index, converted as ffmpeg's scale filter converts it; the conversion
-// is held to the matrix and range each stream names; what the reader does not take is refused by
-// name; and a reader starts no thread, keeps no descriptor, keeps no picture of the decoder's between
-// two reads and leaves no memory behind. On an MP4 written by hand, on every host: no picture comes of
+// is held to the matrix and range each stream names; a sample that relies on the configuration record's
+// parameter sets is that picture also after a sample that brought sets of its own; what the reader does
+// not take is refused by name, a picture of which libavcodec's H.264 decoder painted a part among it;
+// and a reader starts no thread, keeps no descriptor, keeps no picture of the decoder's between two
+// reads and leaves no memory behind. On an MP4 written by hand, on every host: no picture comes of
 // made-up bytes, and a build without a software decoder says that it has none.
 #include "hstream/src/libs/media/KeyframeReader.h"
 #include "hstream/src/libs/media/Mp4Splice.h"
@@ -254,7 +256,8 @@ std::vector<std::string> H264(const std::vector<std::string>& more) {
   arguments.insert(arguments.end(), more.begin(), more.end());
   return arguments;
 }
-std::vector<std::string> Hevc(const std::vector<std::string>& more) {
+// `also`: more of the encoder's own parameters, each ending with a colon.
+std::vector<std::string> Hevc(const std::vector<std::string>& more, const std::string& also = "") {
   std::vector<std::string> arguments = {
       "-c:v",
       "libx265",
@@ -263,11 +266,16 @@ std::vector<std::string> Hevc(const std::vector<std::string>& more) {
       "-tag:v",
       "hvc1",
       "-x265-params",
-      "bframes=0:keyint=10:min-keyint=10:scenecut=0:log-level=error"};
+      "bframes=0:keyint=10:min-keyint=10:scenecut=0:" + also + "log-level=error"};
   arguments.insert(arguments.end(), more.begin(), more.end());
   return arguments;
 }
 const std::vector<std::string> kTagged = {"-pix_fmt", "yuv420p", "-color_range", "tv", "-colorspace", "bt709"};
+std::vector<std::string> Tagged(const std::vector<std::string>& more) {
+  std::vector<std::string> arguments = kTagged;
+  arguments.insert(arguments.end(), more.begin(), more.end());
+  return arguments;
+}
 // Whether this host's ffmpeg makes such a file at all: it needs generated inputs and the encoders.
 bool CanEncode(const std::vector<std::string>& video_codec) {
   try {
@@ -346,6 +354,66 @@ void Same(const absl::StatusOr<RgbPicture>& picture, const Whole& whole, size_t 
 }
 std::string Pixels(const RgbPicture& picture) {
   return std::string(picture.pixels.begin(), picture.pixels.end());
+}
+
+// ---- A sample taken apart, as the fixtures hold one: units, each behind its length in four bytes.
+
+struct Unit {
+  size_t begin = 0, end = 0; // where the unit lies in its sample, its length included
+  int type = 0;
+};
+std::vector<Unit> UnitsOf(const std::string& sample, bool hevc) {
+  std::vector<Unit> units;
+  size_t at = 0;
+  while (at < sample.size()) {
+    Check(sample.size() - at >= 5, "A sample's last unit has no room for its length and a byte");
+    const auto byte = [&](size_t i) { return static_cast<uint32_t>(static_cast<unsigned char>(sample[at + i])); };
+    const size_t length = byte(0) << 24 | byte(1) << 16 | byte(2) << 8 | byte(3);
+    Check(length >= 1 && length <= sample.size() - at - 4, "A sample's unit is longer than what is left of the sample");
+    units.push_back({at, at + 4 + length, static_cast<int>(hevc ? byte(4) >> 1 & 0x3f : byte(4) & 0x1f)});
+    at += 4 + length;
+  }
+  return units;
+}
+bool IsParameterSet(int type, bool hevc) {
+  return hevc ? type >= 32 && type <= 34 : type == 7 || type == 8;
+}
+// The parameter sets of a configuration record (avcC, hvcC), each as a unit of a sample.
+std::string SetsOf(const Mp4Index& index) {
+  const bool hevc = index.codec == Mp4Index::Codec::kHevc;
+  const std::string& record = index.codec_configuration;
+  std::string units;
+  size_t at = hevc ? 22 : 5;
+  const auto number = [&](size_t bytes) {
+    Check(record.size() >= bytes && at <= record.size() - bytes, "A configuration record ends early");
+    uint32_t value = 0;
+    for (size_t i = 0; i < bytes; ++i)
+      value = value << 8 | static_cast<unsigned char>(record[at++]);
+    return value;
+  };
+  const auto sets = [&](uint32_t count, bool wanted) {
+    for (uint32_t i = 0; i < count; ++i) {
+      const uint32_t length = number(2);
+      Check(length <= record.size() - at, "A configuration record ends early");
+      if (wanted) {
+        for (const int shift : {24, 16, 8, 0})
+          units.push_back(static_cast<char>(length >> shift));
+        units.append(record, at, length);
+      }
+      at += length;
+    }
+  };
+  if (hevc) {
+    // Arrays of units, each array of one type; a record can hold arrays that are no parameter sets.
+    for (uint32_t arrays = number(1); arrays > 0; --arrays) {
+      const bool wanted = IsParameterSet(static_cast<int>(number(1) & 0x3f), true);
+      sets(number(2), wanted);
+    }
+  } else {
+    sets(number(1) & 0x1f, true); // sequence parameter sets
+    sets(number(1), true); // picture parameter sets
+  }
+  return units;
 }
 
 // ---- The cases.
@@ -468,19 +536,21 @@ void Refusals(const fs::path& directory, const fs::path& source, const std::stri
       name + ": video sample 10 does not decode (Invalid data found when processing input)",
       "A sample cut short");
   Same(of_cut->Read(index.video.sync[2]), whole, index.video.sync[2], codec_name + ": after a sample cut short");
-  // A sample of no bytes, one larger than a picture can be, and one that lies past the file's end.
+  // A sample of no bytes, one larger than the reader takes, and one that lies past the file's end.
   Mp4Index empty = index;
   empty.video.size[key] = 0;
   Refused(Opened(source, empty)->Read(key).status(), lost, name + ": video sample 10 is empty", "An empty sample");
-  // A sample of more bytes than its picture has uncompressed, at two bytes a pixel; and the largest
-  // sample that is taken, here one the file does not hold.
+  // A sample of more than two bytes a pixel of the size the index states, which is the reader's own bound
+  // on a sample; and the largest sample that is taken, here one the file does not hold.
   Mp4Index huge = index;
   huge.video.size[key] = 2 * 160 * 96 + 1;
   Refused(
       Opened(source, huge)->Read(key).status(),
       lost,
-      name + ": video sample 10 is 30721 bytes, more than its picture uncompressed (30720)",
-      "A sample larger than its picture");
+      name +
+          ": video sample 10 is 30721 bytes: the key-frame reader takes 30720 at most for a picture of 160x96, "
+          "2 bytes a pixel",
+      "A sample larger than the reader takes");
   huge.video.size[key] = 2 * 160 * 96;
   huge.video.offset[key] = index.file_size - 100;
   Refused(
@@ -504,10 +574,13 @@ void Refusals(const fs::path& directory, const fs::path& source, const std::stri
         "A sample that begins past the file's end");
   }
 
-  // Bytes of the sample changed inside its slice, where its units still have their lengths. In H.264
-  // the decoder finds the fault and would paint over it; the reader has no picture then. (HEVC's
-  // slice data has no check of its own: libavcodec decodes such bytes to a picture without a word,
-  // so there the case cannot be held.)
+  // Bytes of the sample changed inside its slice, where its units still have their lengths. In this
+  // fixture, whose pictures are one slice each without arithmetic coding, libavcodec's H.264 decoder meets
+  // an error in these changed bytes, and the reader has no picture. That is this fixture's and this
+  // damage's: changed bytes that still read as valid syntax come back as a picture, in H.264 as in HEVC.
+  // The same damage to a key sample of the HEVC fixture does (with FFmpeg 6.1 each of its nine gives
+  // another picture, with no error and no mark), so there the case is not held. A picture libavcodec
+  // paints over and says so is MissingSlices' case.
   if (index.codec == Mp4Index::Codec::kH264) {
     std::string bytes = ReadFile(source);
     const size_t at = index.video.offset[key], size = index.video.size[key];
@@ -654,6 +727,106 @@ void Refusals(const fs::path& directory, const fs::path& source, const std::stri
   auto outlives = Opened(source, *short_lived);
   short_lived.reset();
   Same(outlives->Read(key), whole, key, codec_name + ": a reader whose index is gone");
+}
+
+// Samples that bring parameter sets of their own. A decoder keeps the sets a sample brought, under their
+// ids, past a flush, and the next sample that relies on its track's configuration record is decoded with
+// them. A file joined of two encodes is such a file: the first's sets are in the record, the second's in
+// the second's key samples, under the ids the first's have. The source here is one made by hand, because
+// what a muxer leaves in a sample differs between versions of ffmpeg: the first file whole, and after it
+// each key sample of the second file behind the second file's parameter sets as units of that sample; its
+// index is the first file's with those samples added. One reader reads samples of both kinds back and
+// forth, and each is the picture its own file gives there.
+void OwnParameterSets(
+    const fs::path& directory,
+    const fs::path& first,
+    const fs::path& second,
+    const std::string& codec_name,
+    const std::string& what) {
+  const Mp4Index of_first = IndexOf(first), of_second = IndexOf(second);
+  const Whole whole_first = DecodeWhole(first, kBt709), whole_second = DecodeWhole(second, kBt709);
+  const bool hevc = of_first.codec == Mp4Index::Codec::kHevc;
+  Check(
+      of_second.codec == of_first.codec && of_second.width == of_first.width && of_second.height == of_first.height &&
+          of_first.nal_length_size == 4 && of_second.nal_length_size == 4,
+      what + ": the two fixtures are not of one kind");
+  const std::vector<uint32_t>& sync = of_first.video.sync;
+  const std::vector<uint32_t>& sync_second = of_second.video.sync;
+  Check(sync.size() == 3 && sync_second.size() == 3, what + ": the fixtures' sync samples");
+  const std::string sets = SetsOf(of_second);
+  Check(!sets.empty() && sets != SetsOf(of_first), what + ": the two fixtures have the same parameter sets");
+  std::string bytes = ReadFile(first);
+  const std::string bytes_second = ReadFile(second);
+  // The first file's key samples bring no parameter sets: they are decoded with the record's.
+  for (const uint32_t sample : sync)
+    for (const Unit& unit : UnitsOf(bytes.substr(of_first.video.offset[sample], of_first.video.size[sample]), hevc))
+      Check(!IsParameterSet(unit.type, hevc), what + ": a key sample of the first fixture brings parameter sets");
+  Mp4Index joined = of_first;
+  const auto first_samples = static_cast<uint32_t>(of_first.video.samples());
+  for (const uint32_t sample : sync_second) {
+    const std::string own = sets + bytes_second.substr(of_second.video.offset[sample], of_second.video.size[sample]);
+    joined.video.sync.push_back(static_cast<uint32_t>(joined.video.samples()));
+    joined.video.offset.push_back(bytes.size());
+    joined.video.size.push_back(static_cast<uint32_t>(own.size()));
+    bytes += own;
+  }
+  joined.file_size = bytes.size();
+  const fs::path source = directory / (codec_name + "-joined.mp4");
+  WriteFile(source, bytes);
+
+  auto reader = Opened(source, joined);
+  const auto of_the_first = [&](size_t i, const std::string& when) {
+    Same(reader->Read(sync[i]), whole_first, sync[i], what + ", a sample of the first file " + when);
+  };
+  const auto of_the_second = [&](size_t i) {
+    Same(reader->Read(first_samples + i), whole_second, sync_second[i], what + ", a sample with sets of its own");
+  };
+  of_the_first(0, "before any sample with sets of its own");
+  of_the_first(1, "before any sample with sets of its own");
+  of_the_second(0);
+  of_the_first(0, "after a sample with sets of its own");
+  of_the_first(1, "after a sample with sets of its own");
+  of_the_second(1);
+  of_the_first(2, "after two samples with sets of their own");
+  of_the_second(2);
+  of_the_second(0);
+  of_the_first(0, "after every sample with sets of its own");
+  // The pictures of the two files differ: a reader that answered with one file's for the other's would not pass.
+  for (size_t i = 0; i < sync.size(); ++i)
+    Check(
+        whole_first.filtered[sync[i]] != whole_second.filtered[sync_second[i]],
+        what + ": the two fixtures' pictures do not differ");
+}
+
+// A key picture of four slices, with its size in the index cut so that slices are missing: every slice after
+// the first, and the last alone. libavcodec's H.264 decoder gives a picture all the same, with the missing
+// parts painted from what it has, returns no error, and says what it did in the frame's error flags. The
+// reader has no picture then.
+void MissingSlices(const fs::path& source, const std::string& what) {
+  const Mp4Index index = IndexOf(source);
+  const Whole whole = DecodeWhole(source, kBt709);
+  Check(index.codec == Mp4Index::Codec::kH264 && index.video.sync.size() == 3, what + ": the fixture");
+  const uint32_t key = index.video.sync[1];
+  const std::string sample = ReadFile(source).substr(index.video.offset[key], index.video.size[key]);
+  std::vector<Unit> slices;
+  for (const Unit& unit : UnitsOf(sample, false))
+    if (unit.type == 5)
+      slices.push_back(unit);
+  Check(slices.size() == 4, what + ": the fixture's key picture has " + std::to_string(slices.size()) + " slices");
+  for (const size_t kept : {slices.front().end, slices.back().begin}) {
+    Mp4Index cut = index;
+    cut.video.size[key] = static_cast<uint32_t>(kept);
+    auto reader = Opened(source, cut);
+    RefusedByDecoder(
+        reader->Read(key).status(),
+        absl::StatusCode::kDataLoss,
+        source.string() + ": video sample " + std::to_string(key) +
+            " decodes to a picture its decoder reports a fault in",
+        what + ", the sample cut after " + std::to_string(kept) + " of its " + std::to_string(sample.size()) +
+            " bytes");
+    Same(reader->Read(index.video.sync[2]), whole, index.video.sync[2], what + ": after a picture with slices missing");
+  }
+  Same(Opened(source, index)->Read(key), whole, key, what + ": the picture with its four slices");
 }
 
 // A reader decodes on its caller's thread and starts none; and its file can be any descriptor, 0 among
@@ -907,6 +1080,14 @@ int main() {
       Encode(working, H264(kTagged));
       HeldToColours(working, kBt709, {kBt601, kBt709Full}, "H.264");
       Refusals(root.path, working, "h264");
+      // Two encodes whose picture parameter sets differ under one id: the quantiser a picture starts from.
+      const fs::path sets_first = root.path / "h264-sets-first.mp4", sets_second = root.path / "h264-sets-second.mp4";
+      Encode(sets_first, H264(Tagged({"-qp", "20"})), "160x96", "1");
+      Encode(sets_second, H264(Tagged({"-qp", "35"})), "160x96", "1");
+      OwnParameterSets(root.path, sets_first, sets_second, "h264", "H.264 with samples that bring parameter sets");
+      const fs::path sliced = root.path / "h264-sliced.mp4";
+      Encode(sliced, H264(Tagged({"-slices", "4"})), "160x96", "1");
+      MissingSlices(sliced, "H.264 of four slices");
       SmallerIndex(working, "H.264 under an index of smaller pictures");
       OneThreadAnyDescriptor(working);
 #if !defined(__SANITIZE_ADDRESS__)
@@ -964,6 +1145,11 @@ int main() {
            published.string()});
       HeldToColours(published, kBt709, {kBt601, kBt709Full}, "HEVC");
       Refusals(root.path, published, "hevc");
+      // Two encodes whose sequence parameter sets differ under one id: the second has scaling lists.
+      const fs::path sets_first = root.path / "hevc-sets-first.mp4", sets_second = root.path / "hevc-sets-second.mp4";
+      Encode(sets_first, Hevc(kTagged), "160x96", "1");
+      Encode(sets_second, Hevc(kTagged, "scaling-list=default:"), "160x96", "1");
+      OwnParameterSets(root.path, sets_first, sets_second, "hevc", "HEVC with samples that bring parameter sets");
       SmallerIndex(published, "HEVC under an index of smaller pictures");
       const fs::path odd = root.path / "hevc-odd.mp4";
       Encode(odd, Hevc(kTagged), "166x90", "1");
