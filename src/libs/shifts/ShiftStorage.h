@@ -14,6 +14,7 @@
 #include "absl/status/statusor.h"
 #include "hstream/src/libs/shifts/ShiftCorrections.h"
 #include "hstream/src/libs/shifts/ShiftList.h"
+#include "hstream/src/libs/shifts/ShiftRoster.h"
 
 // Where a game keeps its shift documents and how they get there: the names under `_hockeymon/shifts/`, the
 // one lock, a save that leaves a whole document or the one before, which list a command reads, and what ties
@@ -96,6 +97,15 @@ absl::Status SaveCorrections(
     ShiftLock* lock,
     const std::filesystem::path& game,
     const LoadedCorrections& loaded,
+    const json::Node& edited);
+
+// A game's roster: GAME/_hockeymon/shifts/roster.json. `LoadRoster` reads the file.
+std::filesystem::path RosterPath(const std::filesystem::path& game);
+// Saves a game's roster under the rule of a competing save, as `SaveCorrections` saves its corrections.
+absl::Status SaveRoster(
+    ShiftLock* lock,
+    const std::filesystem::path& game,
+    const LoadedRoster& loaded,
     const json::Node& edited);
 
 // Whether a command may write into the game now. It takes no claim of its own; it looks, once, before its

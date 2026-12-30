@@ -596,6 +596,30 @@ absl::Status SaveCorrections(
   return lock->Save(kCorrectionsFileName, *text);
 }
 
+std::filesystem::path RosterPath(const std::filesystem::path& game) {
+  return ShiftDirectory(game) / kRosterFileName;
+}
+
+absl::Status SaveRoster(
+    ShiftLock* lock,
+    const std::filesystem::path& game,
+    const LoadedRoster& loaded,
+    const json::Node& edited) {
+  // What the file holds now. The lock is held, so nobody writes it between this look and the save.
+  std::optional<std::string> now;
+  auto bytes = json::ReadFile(RosterPath(game), kMaximumRosterBytes, "a game's roster");
+  if (bytes.ok())
+    now = std::move(*bytes);
+  else if (!absl::IsNotFound(bytes.status()))
+    return bytes.status();
+  if (const absl::Status unchanged = CheckNoCompetingRosterSave(loaded, now); !unchanged.ok())
+    return unchanged;
+  const auto text = PrintRosterForSave(loaded, edited);
+  if (!text.ok())
+    return text.status();
+  return lock->Save(kRosterFileName, *text);
+}
+
 absl::Status CheckGameIsFree(
     const std::filesystem::path& game,
     std::chrono::milliseconds patience,
