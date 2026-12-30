@@ -289,6 +289,7 @@ def main(tool, maker, baseline, schema):
         import_refusals(games)
         import_edges(games)
         waits_and_owners(games)
+        changed_source(tool, root, source)
         configuration(games)
 
 
@@ -2008,6 +2009,32 @@ def waits_and_owners(games):
     assert games.run("list", game, "--shifts", "imported-a").returncode == DONE
     (game / "_hockeymon" / "game-operation.yaml").unlink()
     assert games.run(*fourth).returncode == DONE
+
+
+def changed_source(tool, root, source):
+    """`cut` has one "try again later" of its own: a source that changed after the cut had read its index.
+
+    A cut reads its source's index, plans, opens its output and says where its ranges begin before it copies a
+    byte. Into a pipe that takes no more it waits there, so the test knows when the index is read and the copy
+    has not begun. The copy then finds a file of another size than its index states.
+    """
+    case = Case(tool, root)
+    changing = root / "changing.mp4"
+    changing.write_bytes(source.read_bytes())
+    ranges = root / "changing.txt"
+    ranges.write_text("1 2\n")
+    read_end, write_end = full_pipe()
+    process = case.start("cut", changing, case.out, ranges, stdout=write_end)
+    os.close(write_end)
+    wait_until(lambda: holds_file_in(process.pid, case.directory), "the cut to open its output")
+    # One empty box more: the file is an MP4 still, and it is not the file whose index was read.
+    with open(changing, "ab") as more:
+        more.write(struct.pack(">I4s", 8, b"free"))
+    drain(read_end)
+    errors = process.stderr.read()
+    assert process.wait(timeout=60) == TRY_LATER, (process.returncode, errors)
+    assert errors == f"hstream-shifts cut: {changing} changed since its index was read\n", errors
+    assert case.left() == [], case.left()
 
 
 def configuration(games):

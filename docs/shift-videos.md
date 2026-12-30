@@ -327,6 +327,7 @@ cut into that directory is running: `rm` the file, `rmdir` the directory.
 | 64 | the command line is not one the tool takes |
 | 65 | an input was refused by name: a source of the list above, a line of the list of ranges, a range without a picture, an `OUT.mp4` that exists |
 | 69 | `SOURCE.mp4` or `RANGES.txt` is not there |
+| 75 | try again: `SOURCE.mp4` changed its size after the cut had read its index; no file was written |
 | 130 | it was stopped; no file was written |
 
 ### What it cannot do
@@ -680,7 +681,8 @@ A stopped import has written no list.
 | 78 | the baseline's `workflow.poll_interval_ms` is missing or is not a whole number of milliseconds from 1 to 60000 |
 | 130 | it was stopped |
 
-`cut` returns neither 75 nor 78: it writes into no game.
+`cut` writes into no game and reads no baseline: it never returns 78, and its
+one 75 is its own, a source that changed after its index was read.
 
 ### What was measured
 
