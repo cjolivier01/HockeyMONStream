@@ -966,10 +966,9 @@ absl::StatusOr<ExportedVideo> ExportPlayerVideo(
       });
       if (status.ok() && ::fsync(video.fd) != 0)
         status = Failure("cannot synchronize the staged video");
-      // A cut that is given up is emptied before it is closed: over a network share a close writes out what
-      // was written, only for it to be removed. An emptying that fails costs that time and nothing else.
-      const bool emptied = status.ok() || ::ftruncate(video.fd, 0) == 0;
-      static_cast<void>(emptied);
+      // Over a network share this close sends what a cut that is given up had written, only for it to be
+      // removed, and emptying the file first would not spare that: the share's client writes before it
+      // truncates (measured for `cut`, docs/shift-videos.md).
       const int closed = ::close(video.fd);
       video.fd = -1;
       if (closed != 0 && status.ok())

@@ -1079,9 +1079,19 @@ The trim to play makes these videos a fifth shorter than the stays are.
 The time is the time to read the clips and write them. Two players' videos, 15
 minutes 50 seconds in 12 ranges (3.5 GB) and 24 minutes 38 seconds in 16
 ranges (5.4 GB), were cut from a 13.5 GB archive of 61 minutes in 19 seconds
-on a local disk. On a network share the time is the share's: "What a cut is"
-has figures. Planning reads the archive's index and nothing else: a dry run of
-one player took 0.04 seconds.
+on a local disk. Planning reads the archive's index and nothing else: a dry
+run of one player took 0.04 seconds.
+
+On a network share the time is the share's, and `video` does not yet write as
+`cut` does ("Progress lines, and a cut onto a network share"): a video is
+staged whole and then synchronized in one call. Its progress lines count bytes
+the system has taken, not bytes the share has, so the last one comes early and
+is followed by a silence as long as sending the video; and a `video` that is
+stopped ends when the share's client has sent what was written so far, since
+closing the staged file sends it before the file is removed. That was not
+measured for `video`. For `cut`, which wrote the same way before it handed its
+output over in pieces, 4.9 GB were 39 to 94 s of silence and a stop took 23 to
+34 s.
 
 ### What was measured
 
@@ -1112,7 +1122,8 @@ one player took 0.04 seconds.
 
 ### Stopping it and what it returns
 
-`video` stops as the other commands do. A cut that is stopped has published
+`video` stops as the other commands do, and looks for a stop before each
+player's plan as well, in a dry run too. A cut that is stopped has published
 nothing; players cut before it keep their videos.
 
 | Exit status | Meaning |
@@ -1148,6 +1159,8 @@ is read, and none has a fallback in the program.
   that write corrections are not built yet.
 - Tell whether a list's times are right. A video shows what the list says.
 - Remove an earlier version, or anything else it published.
+- Say a line every second, or stop within a second, while it writes onto a
+  network share: "Sizes and times to expect" says what happens there instead.
 
 ## Building it
 
