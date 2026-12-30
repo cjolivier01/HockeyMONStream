@@ -296,3 +296,47 @@ cc_test(
         "@yaml-cpp",
     ],
 )
+
+# ---- Decoder L of the solver: which five skaters of a team are on the ice.
+
+cc_library(
+    name = "solver_lineup",
+    srcs = ["SolverLineup.cpp"],
+    hdrs = ["SolverLineup.h"],
+    copts = SOLVER_COPTS,
+    include_prefix = "hstream/src/libs/shifts",
+    visibility = ["//visibility:public"],
+    deps = [
+        ":solver_front",
+        ":solver_ground",
+        ":solver_model",
+        ":solver_settings",
+        "@com_google_absl//absl/status",
+        "@com_google_absl//absl/status:statusor",
+        "@com_google_absl//absl/strings",
+    ],
+)
+
+# The decoder's rules on games made by hand; and what the measured program's decoder L made of the made-up
+# games of solver_cases.py, which testdata/solver_lineup_cases.inc holds: a tool beside that program wrote it.
+cc_test(
+    name = "solver_lineup_test",
+    size = "small",
+    srcs = [
+        "SolverLineupTest.cpp",
+        "testdata/solver_lineup_cases.inc",
+    ],
+    args = ["$(location //configs:baseline.yaml)"],
+    copts = SOLVER_COPTS,
+    data = ["//configs:baseline.yaml"],
+    deps = [
+        ":solver_cases",
+        ":solver_front",
+        ":solver_ground",
+        ":solver_lineup",
+        ":solver_model",
+        ":solver_paths",
+        ":solver_settings",
+        "@yaml-cpp",
+    ],
+)

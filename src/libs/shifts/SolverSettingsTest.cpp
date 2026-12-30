@@ -355,6 +355,311 @@ void TheModel(const YAML::Node& baseline) {
       "Any text is an id here; whether the build holds it is the model's to say");
 }
 
+// ---- Decoder L's block: its plain numbers as the blocks above, and what only it has: a number with a
+// sign and two lists of two numbers.
+
+struct LineupKey {
+  const char* name;
+  double value;
+  int low, high;
+  bool above; // the lowest itself is refused
+  bool whole; // a whole number
+  std::function<double(const SolverLineupSettings&)> get;
+};
+#define LINEUP(member) [](const SolverLineupSettings& s) { return static_cast<double>(s.member); }
+
+const std::vector<LineupKey> kLineup = {
+    {"step_seconds", 1.9, 0, 3600, false, false, LINEUP(step_seconds)},
+    {"pre_period_s", 20.0, 0, 3600, false, false, LINEUP(pre_period_s)},
+    {"stop_change_after_s", 1.0, 0, 3600, false, false, LINEUP(stop_change_after_s)},
+    {"fly_enter_ref", 0.0035, 0, 1, true, false, LINEUP(fly_enter_ref)},
+    {"fly_burst_bonus", 2.0, 0, 1000, false, false, LINEUP(fly_burst_bonus)},
+    {"fly_burst_window_s", 10.0, 0, 3600, false, false, LINEUP(fly_burst_window_s)},
+    {"rest_at_period_start_s", 150.0, 0, 3600, false, false, LINEUP(rest_at_period_start_s)},
+    {"line_weight", 0.05, 0, 1000, false, false, LINEUP(line_weight)},
+    {"line_smooth_s", 30.0, 0, 3600, true, false, LINEUP(line_smooth_s)},
+    {"line_clip", 2.0, 0, 1000, false, false, LINEUP(line_clip)},
+    {"line_min_evidence", 0.01, 0, 1000, false, false, LINEUP(line_min_evidence)},
+    {"confuse_sub.pinned", 0.044, 0, 1, false, false, LINEUP(confuse_sub.pinned)},
+    {"confuse_sub.stock", 0.019, 0, 1, false, false, LINEUP(confuse_sub.stock)},
+    {"confuse_trunc.pinned", 0.10, 0, 1, false, false, LINEUP(confuse_trunc.pinned)},
+    {"confuse_trunc.stock", 0.11, 0, 1, false, false, LINEUP(confuse_trunc.stock)},
+    {"bg_share_two_digit", 0.1, 0, 1, false, false, LINEUP(bg_share_two_digit)},
+    {"bg_share_weak", 0.5, 0, 1, false, false, LINEUP(bg_share_weak)},
+    {"bg_floor", 2e-4, 0, 1, true, false, LINEUP(bg_floor)},
+    {"rate_prior_instants", 100.0, 0, 1000000, true, false, LINEUP(rate_prior_instants)},
+    {"silence_weight", 0.5, 0, 1000, false, false, LINEUP(silence_weight)},
+    {"silence_shape", 4.0, 0, 1000, true, false, LINEUP(silence_shape)},
+    {"max_skaters", 20, 5, 25, false, true, LINEUP(max_skaters)},
+};
+
+void TheLineup(const YAML::Node& baseline) {
+  const char* block = "lineup";
+  const auto resolve = [](const YAML::Node& root) { return ResolveSolverLineupSettings(root).status(); };
+  const auto read = [](const YAML::Node& root) { return Take(ResolveSolverLineupSettings(root), "the lineup block"); };
+  // Each key the baseline holds under the block is read here: none is unread.
+  size_t held = 0;
+  for (const auto& entry : baseline["shifts"]["solver"][block])
+    held += entry.second.IsMap() ? entry.second.size() : 1;
+  Expect(
+      held == kLineup.size() + 3 && kLineup.size() == 22,
+      "The lineup block holds its 22 plain numbers, one number with a sign and two lists, and nothing else");
+
+  for (const LineupKey& key : kLineup) {
+    const std::string name = std::string("shifts.solver.lineup.") + key.name;
+    const Key as = {key.name, key.value, key.low, key.high, key.above, key.whole, nullptr, nullptr};
+    // The baseline's value is the measured program's.
+    Expect(key.get(read(baseline)) == key.value, name + " is what the measured program ran with");
+    {
+      YAML::Node root = Section(baseline);
+      auto place = Place(root, block, key.name);
+      place.first.remove(place.second);
+      Expect(Refuses(resolve(root), name + " is missing"), name + " is missing");
+    }
+    const auto with = [&](const std::string& text) {
+      YAML::Node root = Section(baseline);
+      auto place = Place(root, block, key.name);
+      place.first[place.second] = text;
+      return root;
+    };
+    for (const char* text : {"x",    "-1",  "+1",    "1e3",        "2e-4",         ".5",   "5.",    "1,5", "0x10",
+                             "1 ",   " 1",  "1.5.2", "007",        "01",           "00.5", "1_000", "~",   "",
+                             "true", "inf", "nan",   "1234567890", "0.1234567890", "-0",   "-2"})
+      Expect(Refuses(resolve(with(text)), Must(name, as)), name + " as '" + text + "' is refused");
+    {
+      YAML::Node root = Section(baseline);
+      auto place = Place(root, block, key.name);
+      place.first[place.second] = YAML::Load("[1, 2]");
+      Expect(Refuses(resolve(root), Must(name, as)), name + " as a list is refused");
+      place.first[place.second] = YAML::Load("{a: 1}");
+      Expect(Refuses(resolve(root), Must(name, as)), name + " as a map is refused");
+    }
+    const std::string low = std::to_string(key.low), high = std::to_string(key.high);
+    if (key.above || (key.whole && key.low > 0)) {
+      Expect(
+          Refuses(resolve(with(key.whole ? std::to_string(key.low - 1) : low)), Must(name, as)),
+          name + " at the lowest that is refused");
+    } else {
+      Expect(resolve(with(low)).ok() && key.get(read(with(low))) == key.low, name + " takes its lowest");
+    }
+    Expect(resolve(with(high)).ok() && key.get(read(with(high))) == key.high, name + " takes its highest");
+    Expect(Refuses(resolve(with(std::to_string(key.high + 1))), Must(name, as)), name + " above its highest");
+    if (key.whole) {
+      Expect(Refuses(resolve(with("7.0")), Must(name, as)), name + " takes no fraction");
+      Expect(Refuses(resolve(with("7.5")), Must(name, as)), name + " takes no half");
+      Expect(key.get(read(with(low))) == key.low, name + " takes its lowest whole number");
+      Expect(key.get(read(with("17"))) == 17, name + " reads a whole number");
+    } else {
+      Expect(Refuses(resolve(with(high + ".000000001")), Must(name, as)), name + " a little above its highest");
+      Expect(key.get(read(with("0.125"))) == 0.125, name + " reads a fraction");
+      Expect(key.get(read(with("0.000000001"))) == 1e-9, name + " reads nine decimals");
+      Expect(key.get(read(with("1"))) == 1.0 && key.get(read(with("1.0"))) == 1.0, name + " reads a whole number");
+      Expect(key.get(read(with("0.65"))) == 0.65, name + " reads 0.65 as the nearest number to it");
+    }
+  }
+
+  const auto with = [&](const char* key, const char* yaml) {
+    YAML::Node root = Section(baseline);
+    root["shifts"]["solver"][block][key] = YAML::Load(yaml);
+    return root;
+  };
+  const auto without = [&](const char* key) {
+    YAML::Node root = Section(baseline);
+    root["shifts"]["solver"][block].remove(key);
+    return root;
+  };
+
+  // The one number with a sign: what a swap on the fly costs more, which the measured program has below 0.
+  {
+    const std::string name = "shifts.solver.lineup.fly_extra_cost";
+    const std::string must = name + " must be a number from -1000 to 1000";
+    Expect(read(baseline).fly_extra_cost == -2.0, name + " is what the measured program ran with");
+    Expect(Refuses(resolve(without("fly_extra_cost")), name + " is missing"), name + " is missing");
+    for (const char* text :
+         {"x",
+          "+1",
+          "1e3",
+          "-1e3",
+          "- 2",
+          "--2",
+          "-",
+          "\"\"",
+          "-.5",
+          "-5.",
+          "5.",
+          ".5",
+          "-01",
+          "-007",
+          "~",
+          "true",
+          "-inf",
+          "nan",
+          "-x",
+          "2-",
+          "1-2",
+          "-1,5",
+          "-1001",
+          "1001",
+          "-1000.000000001",
+          "1000.000000001",
+          "-1234567890",
+          "-0.1234567890",
+          "[1, 2]",
+          "{a: 1}",
+          "[-2]"})
+      Expect(Refuses(resolve(with("fly_extra_cost", text)), must), name + " as " + text + " is refused");
+    const std::vector<std::pair<const char*, double>> taken = {
+        {"-1000", -1000.0},
+        {"1000", 1000.0},
+        {"0", 0.0},
+        {"-0", 0.0},
+        {"-2.5", -2.5},
+        {"2.5", 2.5},
+        {"-0.125", -0.125},
+        {"-0.000000001", -1e-9},
+        {"-1000.0", -1000.0},
+        {"-999.999999999", -999.999999999}};
+    for (const auto& [text, value] : taken)
+      Expect(read(with("fly_extra_cost", text)).fly_extra_cost == value, name + " reads " + text);
+  }
+
+  // The two lists of two numbers.
+  struct List {
+    const char* key;
+    int high;
+    double first, second;
+    std::function<const double*(const SolverLineupSettings&)> get;
+  };
+  const std::vector<List> lists = {
+      {"fly_exit_recent_s", 3600, 4.0, 8.0, [](const SolverLineupSettings& s) { return s.fly_exit_recent_s; }},
+      {"fly_exit_recent_cost", 1000, 2.3, 1.0, [](const SolverLineupSettings& s) { return s.fly_exit_recent_cost; }}};
+  for (const List& list : lists) {
+    const char* key = list.key;
+    const int high = list.high;
+    const double first = list.first, second = list.second;
+    const auto& get = list.get;
+    const std::string name = std::string("shifts.solver.lineup.") + key;
+    const std::string must = name + " must be a list of two numbers, each from 0 to " + std::to_string(high);
+    const SolverLineupSettings settings = read(baseline);
+    Expect(get(settings)[0] == first && get(settings)[1] == second, name + " is what the measured program ran with");
+    Expect(Refuses(resolve(without(key)), name + " is missing"), name + " is missing");
+    const std::string over = std::to_string(high + 1), top = std::to_string(high);
+    for (const std::string& yaml :
+         {std::string("4"),
+          std::string("x"),
+          std::string("[]"),
+          std::string("[4]"),
+          std::string("[4, 8, 9]"),
+          std::string("{a: 4, b: 8}"),
+          std::string("[x, 8]"),
+          std::string("[4, x]"),
+          std::string("[[4], 8]"),
+          std::string("[4, [8]]"),
+          std::string("[4, ~]"),
+          std::string("[~, 8]"),
+          std::string("[-1, 8]"),
+          std::string("[4, -1]"),
+          std::string("[4, 1e3]"),
+          std::string("[4, 08]"),
+          std::string("[4, .5]"),
+          std::string("[4, 5.]"),
+          std::string("[+4, 8]"),
+          std::string("[4, \"\"]"),
+          "[4, " + over + "]",
+          "[" + over + ", 4]",
+          "[4, " + top + ".000000001]",
+          "[" + top + ".000000001, 4]",
+          std::string("~")})
+      Expect(Refuses(resolve(with(key, yaml.c_str())), must), name + " as " + yaml + " is refused");
+    struct Taken {
+      std::string yaml;
+      double a, b;
+    };
+    const std::vector<Taken> taken = {
+        {"[0, " + top + "]", 0.0, static_cast<double>(high)},
+        {"[" + top + ", 0]", static_cast<double>(high), 0.0},
+        {"[0.5, 0.125]", 0.5, 0.125},
+        {"[7, 7]", 7.0, 7.0},
+        {"[0.000000001, 1.0]", 1e-9, 1.0}};
+    for (const Taken& one : taken) {
+      const SolverLineupSettings read_back = read(with(key, one.yaml.c_str()));
+      Expect(
+          get(read_back)[0] == one.a && get(read_back)[1] == one.b,
+          name + " reads " + one.yaml + ", the first number first");
+    }
+  }
+
+  // The first fault in the order the keys are read is the one that is told, whichever kind of key has it.
+  {
+    const auto two = [&](const char* first, const char* first_yaml, const char* second, const char* second_yaml) {
+      YAML::Node root = Section(baseline);
+      root["shifts"]["solver"][block][first] = YAML::Load(first_yaml);
+      root["shifts"]["solver"][block][second] = YAML::Load(second_yaml);
+      return resolve(root);
+    };
+    const std::string signed_must = "shifts.solver.lineup.fly_extra_cost must be a number from -1000 to 1000";
+    const std::string seconds_must =
+        "shifts.solver.lineup.fly_exit_recent_s must be a list of two numbers, each from 0 to 3600";
+    const std::string cost_must =
+        "shifts.solver.lineup.fly_exit_recent_cost must be a list of two numbers, each from 0 to 1000";
+    Expect(
+        Refuses(
+            two("fly_extra_cost", "x", "step_seconds", "x"),
+            "shifts.solver.lineup.step_seconds must be a number from 0 to 3600"),
+        "A plain number that is read before the signed one is told first");
+    Expect(
+        Refuses(
+            two("fly_extra_cost", "x", "fly_enter_ref", "x"),
+            "shifts.solver.lineup.fly_enter_ref must be a number above 0 and at most 1"),
+        "And so the plain number just before it");
+    Expect(
+        Refuses(two("fly_extra_cost", "x", "fly_burst_bonus", "x"), signed_must),
+        "The signed number before a plain one after it");
+    Expect(Refuses(two("fly_extra_cost", "x", "fly_exit_recent_s", "x"), signed_must), "And before a list");
+    Expect(
+        Refuses(
+            two("fly_exit_recent_s", "x", "fly_burst_window_s", "x"),
+            "shifts.solver.lineup.fly_burst_window_s must be a number from 0 to 3600"),
+        "A plain number before a list");
+    Expect(
+        Refuses(two("fly_exit_recent_s", "x", "rest_at_period_start_s", "x"), seconds_must),
+        "A list before a plain number after it");
+    Expect(
+        Refuses(two("fly_exit_recent_s", "x", "fly_exit_recent_cost", "x"), seconds_must),
+        "The first list before the second");
+    Expect(
+        Refuses(two("fly_exit_recent_cost", "x", "max_skaters", "x"), cost_must),
+        "The second list before the last key");
+    Expect(
+        Refuses(
+            two("max_skaters", "x", "silence_shape", "x"),
+            "shifts.solver.lineup.silence_shape must be a number above 0 and at most 1000"),
+        "And the last but one key before the last");
+  }
+
+  // A map of readers that is something else: its first reader is missing.
+  Expect(
+      Refuses(resolve(with("confuse_sub", "0.02")), "shifts.solver.lineup.confuse_sub.pinned is missing"),
+      "A number where each reader has one");
+  Expect(
+      Refuses(resolve(with("confuse_trunc", "{pinned: 0.1}")), "shifts.solver.lineup.confuse_trunc.stock is missing"),
+      "A map without the stock reader");
+
+  // Without the block, and with something else in its place: the block's first key is missing.
+  const std::string first = "shifts.solver.lineup.step_seconds is missing";
+  {
+    YAML::Node root = Section(baseline);
+    root["shifts"]["solver"].remove(block);
+    Expect(Refuses(resolve(root), first), "Without the lineup block");
+    root["shifts"]["solver"][block] = "text";
+    Expect(Refuses(resolve(root), first), "With text for the lineup block");
+    root["shifts"]["solver"][block] = YAML::Load("[1, 2]");
+    Expect(Refuses(resolve(root), first), "With a list for the lineup block");
+  }
+  Expect(Refuses(resolve(YAML::Node()), first), "Without anything, for decoder L");
+  Expect(Refuses(resolve(YAML::Load("shifts: {solver: 3}")), first), "With a number for the solver, for decoder L");
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -375,6 +680,7 @@ int main(int argc, char** argv) {
   TheBlock(baseline, "paths", kPaths);
   TheLists(baseline);
   TheModel(baseline);
+  TheLineup(baseline);
   if (failures) {
     std::cerr << failures << " expectations failed\n";
     return 1;

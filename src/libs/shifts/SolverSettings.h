@@ -72,4 +72,30 @@ struct SolverPathsSettings {
 };
 absl::StatusOr<SolverPathsSettings> ResolveSolverPathsSettings(const YAML::Node& baseline);
 
+// `shifts.solver.lineup`: decoder L, the set of five skaters of a team that is on the ice.
+struct SolverLineupSettings {
+  // Time: the length of a step, how long before its first faceoff a period begins, and how long after a
+  // whistle a stoppage's free change comes.
+  double step_seconds = 0, pre_period_s = 0, stop_change_after_s = 0;
+  // A swap on the fly: the entering rate it is priced against, what every swap costs more (below 0: less),
+  // what a swap soon after another costs less and how soon that is, and what leaving costs more the more
+  // lately the player was read: two bounds in seconds, the nearer first, and the cost under each.
+  double fly_enter_ref = 0, fly_extra_cost = 0, fly_burst_bonus = 0, fly_burst_window_s = 0;
+  double fly_exit_recent_s[2] = {0, 0}, fly_exit_recent_cost[2] = {0, 0};
+  // The rest everybody has had when a period begins.
+  double rest_at_period_start_s = 0;
+  // The line prior: its weight, the seconds that smooth an affinity, its bound, and the read evidence a
+  // stay needs to count for one.
+  double line_weight = 0, line_smooth_s = 0, line_clip = 0, line_min_evidence = 0;
+  // Reads: the share of his own rate at which a player is read as a number that differs from his in one
+  // digit, and as one digit of his; the share of a number's reads taken for background before the first
+  // decode; the least background; the instants that pull a rate to its first guess; what silence costs.
+  SolverByReader confuse_sub, confuse_trunc;
+  double bg_share_two_digit = 0, bg_share_weak = 0, bg_floor = 0, rate_prior_instants = 0;
+  double silence_weight = 0, silence_shape = 0;
+  // The most skaters of a team the decoder takes.
+  int64_t max_skaters = 0;
+};
+absl::StatusOr<SolverLineupSettings> ResolveSolverLineupSettings(const YAML::Node& baseline);
+
 } // namespace hm::shifts

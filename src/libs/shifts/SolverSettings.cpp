@@ -233,4 +233,93 @@ absl::StatusOr<SolverPathsSettings> ResolveSolverPathsSettings(const YAML::Node&
   return settings;
 }
 
+namespace {
+
+// Decoder L's block holds two things the blocks above have no like of: a number that lies below 0, and
+// lists of two numbers. They are read here, beside the block's reader. A fault found here is kept only
+// where `fault` holds none yet.
+void LineupFault(const char* key, const std::string& what, absl::Status* fault) {
+  if (fault->ok())
+    *fault = absl::InvalidArgumentError(std::string("shifts.solver.lineup.") + key + " " + what);
+}
+
+// A number from `low`, which lies below 0, to `high`: written as every number is, after a minus sign where
+// it lies below 0.
+double LineupSigned(const YAML::Node& lineup, const char* key, int64_t low, int64_t high, absl::Status* fault) {
+  const YAML::Node node = At(lineup, {key});
+  if (!node.IsDefined()) {
+    LineupFault(key, "is missing", fault);
+    return 0.0;
+  }
+  const std::string text = node.Scalar();
+  const bool below = !text.empty() && text[0] == '-';
+  // What is no number is in no range.
+  const double size = Decimal(below ? text.substr(1) : text).value_or(std::numeric_limits<double>::quiet_NaN());
+  const double value = below ? -size : size;
+  if (!(value >= static_cast<double>(low) && value <= static_cast<double>(high)))
+    LineupFault(key, "must be a number from " + std::to_string(low) + " to " + std::to_string(high), fault);
+  return value;
+}
+
+// A list of two numbers, each from 0 to `high`.
+void LineupPair(const YAML::Node& lineup, const char* key, int64_t high, double* values, absl::Status* fault) {
+  const YAML::Node node = At(lineup, {key});
+  if (!node.IsDefined()) {
+    LineupFault(key, "is missing", fault);
+    return;
+  }
+  bool usable = node.IsSequence() && node.size() == 2;
+  for (size_t i = 0; usable && i < 2; ++i) {
+    // An entry that is no scalar has no text, and no text is no number.
+    values[i] = Decimal(node[i].Scalar()).value_or(std::numeric_limits<double>::quiet_NaN());
+    usable = values[i] <= static_cast<double>(high);
+  }
+  if (!usable)
+    LineupFault(key, "must be a list of two numbers, each from 0 to " + std::to_string(high), fault);
+}
+
+} // namespace
+
+absl::StatusOr<SolverLineupSettings> ResolveSolverLineupSettings(const YAML::Node& baseline) {
+  Block block(baseline, "lineup");
+  const YAML::Node lineup = At(baseline, {"shifts", "solver", "lineup"});
+  // The first fault in the order the keys are read. The block's reader keeps its own first; before a key
+  // is read here, that one is taken over, so that a later fault of this kind does not go before it.
+  absl::Status fault;
+  const auto so_far = [&] {
+    if (fault.ok())
+      fault = block.status();
+  };
+  SolverLineupSettings settings;
+  settings.step_seconds = block.Number("step_seconds", 3600);
+  settings.pre_period_s = block.Number("pre_period_s", 3600);
+  settings.stop_change_after_s = block.Number("stop_change_after_s", 3600);
+  settings.fly_enter_ref = block.Number("fly_enter_ref", 1, true);
+  so_far();
+  settings.fly_extra_cost = LineupSigned(lineup, "fly_extra_cost", -1000, 1000, &fault);
+  settings.fly_burst_bonus = block.Number("fly_burst_bonus", 1000);
+  settings.fly_burst_window_s = block.Number("fly_burst_window_s", 3600);
+  so_far();
+  LineupPair(lineup, "fly_exit_recent_s", 3600, settings.fly_exit_recent_s, &fault);
+  LineupPair(lineup, "fly_exit_recent_cost", 1000, settings.fly_exit_recent_cost, &fault);
+  settings.rest_at_period_start_s = block.Number("rest_at_period_start_s", 3600);
+  settings.line_weight = block.Number("line_weight", 1000);
+  settings.line_smooth_s = block.Number("line_smooth_s", 3600, true);
+  settings.line_clip = block.Number("line_clip", 1000);
+  settings.line_min_evidence = block.Number("line_min_evidence", 1000);
+  settings.confuse_sub = block.ByReader("confuse_sub", 1);
+  settings.confuse_trunc = block.ByReader("confuse_trunc", 1);
+  settings.bg_share_two_digit = block.Number("bg_share_two_digit", 1);
+  settings.bg_share_weak = block.Number("bg_share_weak", 1);
+  settings.bg_floor = block.Number("bg_floor", 1, true);
+  settings.rate_prior_instants = block.Number("rate_prior_instants", 1000000, true);
+  settings.silence_weight = block.Number("silence_weight", 1000);
+  settings.silence_shape = block.Number("silence_shape", 1000, true);
+  settings.max_skaters = block.Whole("max_skaters", 5, 25);
+  so_far();
+  if (!fault.ok())
+    return fault;
+  return settings;
+}
+
 } // namespace hm::shifts

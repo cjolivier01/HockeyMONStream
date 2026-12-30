@@ -1669,3 +1669,69 @@ shifts:
       exit_entry_after_s: 1
       # A shorter stay is dropped.
       min_shift_s: 3
+    # Decoder L: which five skaters of a team are on the ice.
+    lineup:
+      # The decoder works in steps of this many seconds: a step holds as many
+      # instants as the game has in that time, at least one.
+      step_seconds: 1.9
+      # A period begins this many seconds before its first faceoff, as a
+      # stoppage: the line that starts is read there.
+      pre_period_s: 20
+      # A stoppage's one free change comes before the first step that begins
+      # this many seconds or more after the whistle.
+      stop_change_after_s: 1
+      # The rate, a second of play, at which a typical resting player comes on
+      # on the fly: the player who enters in a swap is priced against it.
+      fly_enter_ref: 0.0035
+      # Added to the cost of a swap on the fly; below 0, a swap costs less.
+      fly_extra_cost: -2
+      # A swap costs this much less ...
+      fly_burst_bonus: 2
+      # ... when it comes this many seconds or less after the last swap on
+      # the fly.
+      fly_burst_window_s: 10
+      # Leaving on the fly costs more when the player's number was read less
+      # than this many seconds ago: two bounds, the nearer first ...
+      fly_exit_recent_s: [4, 8]
+      # ... and what it costs more under each.
+      fly_exit_recent_cost: [2.3, 1]
+      # The rest, in seconds, everybody is taken to have had when a period
+      # begins.
+      rest_at_period_start_s: 150
+      # The line prior: a second of play of a set counts this much for each
+      # unit of affinity between two of its players ...
+      line_weight: 0.05
+      # ... an affinity being smoothed by this many seconds ...
+      line_smooth_s: 30
+      # ... and kept inside this, either way.
+      line_clip: 2
+      # A stay counts for the affinities when its player's reads are worth
+      # this much or more.
+      line_min_evidence: 0.01
+      # A player on the ice is read as a number that differs from his in one
+      # of two digits at this share of his own number's rate, by reader ...
+      confuse_sub:
+        pinned: 0.044
+        stock: 0.019
+      # ... and as one digit of his two-digit number at this share.
+      confuse_trunc:
+        pinned: 0.1
+        stock: 0.11
+      # Before the first decode this share of a two-digit number's reads is
+      # taken for background, not its wearer's ...
+      bg_share_two_digit: 0.1
+      # ... and this share of the reads of a one-digit number or of 10.
+      bg_share_weak: 0.5
+      # A background rate, an instant, is never taken below this.
+      bg_floor: 0.0002
+      # A player's rate is pulled to its first guess with the weight of this
+      # many instants.
+      rate_prior_instants: 100
+      # An instant without a read of a player on the ice costs this share of
+      # his rate ...
+      silence_weight: 0.5
+      # ... and less the longer he has gone unread: by this shape.
+      silence_shape: 4
+      # A team with more skaters keeps this many, the most read: the decoder
+      # walks every set of five of them, 15,504 sets for 20.
+      max_skaters: 20
