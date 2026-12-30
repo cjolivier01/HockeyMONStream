@@ -55,20 +55,29 @@ void TestConfiguration(const YAML::Node& baseline) {
     guint64 time = 0;
     guint bytes = 0, count = 0;
     g_object_get(element, "max-size-time", &time, "max-size-bytes", &bytes, "max-size-buffers", &count, nullptr);
-    Check(bytes == 12345678 && count == 42, "Wrong reader limits");
+    Check(bytes == 12345678, "Wrong reader byte limit");
     if (GST_IS_BIN(element)) {
+      Check(count == 1, "Reader filled before the frame rate was known");
       Check(time == 0, "Hard time limit can starve a sibling during A/V preroll");
       auto* caps = gst_caps_from_string("video/x-h264,framerate=30000/1001");
       gboolean proceed = FALSE;
       g_signal_emit_by_name(element, "autoplug-continue", nullptr, caps, &proceed);
       gst_caps_unref(caps);
+      g_signal_emit_by_name(element, "no-more-pads");
       g_object_get(element, "max-size-buffers", &count, nullptr);
       Check(proceed && count == 23, "Video rate did not set the packet target");
     } else {
-      Check(time == 750 * GST_MSECOND, "Wrong video-only reader duration");
+      Check(count == 42 && time == 750 * GST_MSECOND, "Wrong video-only reader duration");
     }
     gst_object_unref(element);
   }
+  auto* unknown = gst_element_factory_make("decodebin", nullptr);
+  hm::gst::ConfigureReadAhead(unknown, custom->input);
+  g_signal_emit_by_name(unknown, "no-more-pads");
+  guint fallback = 0;
+  g_object_get(unknown, "max-size-buffers", &fallback, nullptr);
+  gst_object_unref(unknown);
+  Check(fallback == 42, "Missing frame rate did not use the configured buffer limit");
 }
 
 struct Writer {

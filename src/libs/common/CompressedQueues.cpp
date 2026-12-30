@@ -13,6 +13,13 @@ namespace {
 // A packet limit can grow while a sibling stream is starved. Derive it from
 // the compressed video rate, before any frame decimation. For an unknown
 // rate the configured buffer and byte limits still apply.
+constexpr char kVideoTargetSet[] = "hstream-video-packet-target-set";
+
+void FinishPacketTarget(GstElement* bin, gpointer data) {
+  if (!g_object_get_data(G_OBJECT(bin), kVideoTargetSet))
+    g_object_set(bin, "max-size-buffers", GPOINTER_TO_UINT(data), nullptr);
+}
+
 gboolean VideoPacketTarget(GstElement* bin, GstPad*, GstCaps* caps, gpointer data) {
   const auto& limits = *static_cast<const ReadAhead*>(data);
   const auto* stream = gst_caps_get_size(caps) ? gst_caps_get_structure(caps, 0) : nullptr;
@@ -20,6 +27,7 @@ gboolean VideoPacketTarget(GstElement* bin, GstPad*, GstCaps* caps, gpointer dat
   if (stream && g_str_has_prefix(gst_structure_get_name(stream), "video/") &&
       gst_structure_get_fraction(stream, "framerate", &n, &d) && n > 0 && d > 0) {
     const auto packets = gst_util_uint64_scale_ceil(limits.time, n, GST_SECOND * d);
+    g_object_set_data(G_OBJECT(bin), kVideoTargetSet, GINT_TO_POINTER(1));
     g_object_set(bin, "max-size-buffers", guint(std::min<guint64>(packets, limits.buffers)), nullptr);
   }
   return TRUE;
@@ -91,8 +99,11 @@ absl::StatusOr<CompressedQueues> ReadCompressedQueues(const YAML::Node& config) 
 void ConfigureReadAhead(GstElement* element, ReadAhead limits) {
   if (!limits.time)
     return;
-  g_object_set(element, "max-size-bytes", limits.bytes, "max-size-buffers", limits.buffers, nullptr);
   if (GST_IS_BIN(element)) {
+    // The parser may be the first to report the rate. A multiqueue already
+    // filled to a larger count can retain that depth until the next flush.
+    g_object_set(element, "max-size-bytes", limits.bytes, "max-size-buffers", 1u, nullptr);
+    g_signal_connect(element, "no-more-pads", G_CALLBACK(FinishPacketTarget), GUINT_TO_POINTER(limits.buffers));
     g_signal_connect_data(
         element,
         "autoplug-continue",
@@ -102,7 +113,15 @@ void ConfigureReadAhead(GstElement* element, ReadAhead limits) {
         G_CONNECT_DEFAULT);
   } else {
     // The explicit VA queue has only video. Audio cannot block the demuxer.
-    g_object_set(element, "max-size-time", limits.time, nullptr);
+    g_object_set(
+        element,
+        "max-size-time",
+        limits.time,
+        "max-size-bytes",
+        limits.bytes,
+        "max-size-buffers",
+        limits.buffers,
+        nullptr);
   }
 }
 
