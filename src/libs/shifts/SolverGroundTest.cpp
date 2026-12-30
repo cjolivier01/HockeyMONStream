@@ -96,7 +96,14 @@ void TheRounding() {
       "And so does the other one");
   Expect(RoundDecimals(1e300, 2) == 1e300, "A huge number is itself to any decimals");
   Expect(RoundDecimals(1.5, 600) == 1.5, "More decimals than a number can be written with: the number itself");
-  Expect(RoundDecimals(0.1, 17) == 0.1 && RoundDecimals(0.1, 30) == 0.1, "Every decimal a double has");
+  // A double is written whole with 17 decimals: at 17 and more it is itself, at 16 it is rounded.
+  const double whole = 0.12345678901234568;
+  Expect(
+      RoundDecimals(whole, 17) == whole && RoundDecimals(whole, 30) == whole,
+      "At 17 decimals and at 30 a number of 17 is itself");
+  Expect(
+      RoundDecimals(whole, 16) == 0.1234567890123457 && RoundDecimals(whole, 16) != whole,
+      "At 16 decimals it is rounded in its last");
 
   // The first of equals.
   const double values[] = {1.0, 5.0, 3.0, 5.0, 5.0};
