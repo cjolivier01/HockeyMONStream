@@ -2032,8 +2032,9 @@ All on made-up numbers.
   what cannot be hashed, each by its words, with a file whose last piece is one byte. For the suggestion: a
   sighting with exactly the share of a side's looks that is asked for; a number all of whose sightings
   share an id, where all is the share asked for; two numbers a side shows equally often on one id, which
-  are both suggested; known numbers that neither side holds, which leave the sides in their order; and a
-  colour that lacks its first number or its last.
+  are both suggested; known numbers that neither side holds, which leave the sides in their order; a
+  colour that lacks its first number or its last; and the evidence's first look and first read, which
+  count for their sighting like every other.
 - `//src/libs/shifts:solver_settings_test` has the two blocks' keys, each missing and malformed by its whole
   message, and the text the settings hash is taken of.
 - `//src/libs/shifts:solver_vote_cases_test` holds the table to the script that names its runs.
