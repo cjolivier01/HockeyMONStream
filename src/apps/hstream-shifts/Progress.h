@@ -13,8 +13,9 @@
 #include <string>
 #include <system_error>
 #include <thread>
+#include <utility>
 
-// What a command that copies for a long time says while it does.
+// What a command that copies for a long time says while it does: `cut`, and `video` for each player.
 namespace hm::shifts_tool {
 
 // One progress line a second, the tool's rule for every long command.
@@ -31,7 +32,14 @@ class Progress {
  public:
   enum class Stage { kCut, kPublish, kDiscard };
 
-  explicit Progress(uint64_t total) : total_(total), began_(Clock::now()), next_(began_ + kProgressInterval) {
+  // `copy` is what the copy's stage is called in its lines, and `fields` what every line says after its
+  // stage: nothing for a cut, the player for a player's video.
+  explicit Progress(uint64_t total, std::string copy = "cut", std::string fields = {})
+      : total_(total),
+        copy_(std::move(copy)),
+        fields_(std::move(fields)),
+        began_(Clock::now()),
+        next_(began_ + kProgressInterval) {
     sigset_t all, before;
     sigfillset(&all);
     pthread_sigmask(SIG_BLOCK, &all, &before);
@@ -85,9 +93,9 @@ class Progress {
   std::string Line() const {
     const std::string done = std::to_string(done_.load(std::memory_order_relaxed)), total = std::to_string(total_);
     if (stage_ == Stage::kCut)
-      return "HSTREAM_SHIFTS stage=cut done=" + done + " total=" + total + "\n";
+      return "HSTREAM_SHIFTS stage=" + copy_ + fields_ + " done=" + done + " total=" + total + "\n";
     const auto seconds = std::chrono::duration_cast<std::chrono::seconds>(Clock::now() - began_).count();
-    return std::string("HSTREAM_SHIFTS stage=") + (stage_ == Stage::kPublish ? "publish" : "discard") +
+    return std::string("HSTREAM_SHIFTS stage=") + (stage_ == Stage::kPublish ? "publish" : "discard") + fields_ +
         " done=" + done + " total=" + total + " seconds=" + std::to_string(seconds) + "\n";
   }
   // A line from the thread that works, which waits for its reader as every line of the tool does.
@@ -118,6 +126,7 @@ class Progress {
   }
 
   const uint64_t total_;
+  const std::string copy_, fields_;
   std::atomic<uint64_t> done_{0};
   std::mutex mutex_;
   std::condition_variable wake_;

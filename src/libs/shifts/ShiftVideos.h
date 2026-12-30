@@ -181,12 +181,24 @@ bool KeepsOffTime(
     bool whole_groups,
     int64_t archive_start_ms);
 
+// The steps of an export that can take long, in the order they come.
+enum class VideoStage {
+  kCopy, // the staged file is made, and the cut is copied into it
+  kPublish, // every byte is written: the video is synchronized and given its name, and its sidecar after it
+  kDiscard, // the copy or the synchronization was stopped or has failed: the staged file is closed and removed
+};
+
 // How an export waits, stops and reports, and two things a test stands in for.
 struct VideoExport {
   std::chrono::milliseconds patience{0}; // how long a busy game admission is asked again
   Waiting waiting; // for the shift lock; `cancelled` also stops the cut
   std::string created_utc; // the sidecar's
-  std::function<void(uint64_t done, uint64_t total)> progress; // bytes of the video, after every write
+  // Bytes of the video, after every write. A write that completes a stride is told when the stride has been
+  // handed to the file system (`media::Writeback`), which can wait; the count before it holds until then.
+  std::function<void(uint64_t done, uint64_t total)> progress;
+  // Told when a step begins, before the call of the system that makes it long: the copy's first write, the
+  // synchronization, the close of a staged file that is given up. So a caller can say what is waited for.
+  std::function<void(VideoStage)> stage;
   // The free bytes of the filesystem an open directory is on. Empty: the filesystem is asked.
   std::function<absl::StatusOr<uint64_t>(int directory)> free_bytes;
   // Called with the name the video is about to get, before it gets it.
@@ -206,9 +218,12 @@ struct ExportedVideo {
 // Stages, cuts and publishes one player's video, under the game's shift lock: what a dead export left is
 // removed; the game is asked for an owner; GAME/shifts is made, and refused where it is a symbolic link or no
 // directory of the game's filesystem; the plan's bytes are held to the free space; the cut is written under
-// `_hockeymon/shifts/work/`, synchronized, and linked to the first unused version without replacing a file;
-// the sidecar is written beside it. Cancelled, and nothing published, where the export is stopped. The
-// caller refreshes the game's inventory once, after its last player.
+// `_hockeymon/shifts/work/`, handed to the file system a stride at a time while it is written, synchronized,
+// and linked to the first unused version without replacing a file; the sidecar is written beside it.
+// Cancelled, and nothing published, where the export is stopped. An export that fails before the video has
+// its name publishes nothing either. One that fails after it leaves what has its name by then, and its
+// answer says which: the video without its sidecar, which no later plan takes for current, or both, where
+// only the flush of GAME/shifts failed. The caller refreshes the game's inventory once, after its last player.
 absl::StatusOr<ExportedVideo> ExportPlayerVideo(
     const VideoSource& source,
     const PlayerVideoPlan& plan,
