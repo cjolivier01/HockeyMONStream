@@ -457,7 +457,9 @@ hstream-shifts import GAME --name NAME FILE --format table|times|list [--player 
 `GAME` is the game directory, `NAME` the import's name and `FILE` what is
 imported, 4 MiB at most; `/dev/stdin` reads it from a pipe. The game's id,
 which its archives and databases are named for, is the directory's name;
-`--game-id ID` states it for a directory that is named otherwise.
+`--game-id ID` states it for a directory that is named otherwise. The id is
+written into the list, and a list is JSON, whose texts are UTF-8: a directory
+whose name is in another encoding needs `--game-id` too.
 
 ```
 $ hstream-shifts import ~/Videos/game-a --name scoresheet shifts.csv --format table --clock game
@@ -592,6 +594,11 @@ lists a player twice or that names a goalie it also gives shifts; more than
 64 players a side, 256 shifts a player, 256 candidates a player, 4096 unnamed
 rows, 4096 stretches of play or 16 periods.
 
+A game's id and an archive's name are bytes of a directory and of a command
+line, and either is refused where it is not UTF-8: `game_id must be UTF-8`,
+`source.archive.name must be UTF-8`, by the names of the list's members they
+would be. No command reads a list that holds a text in another encoding.
+
 Not checked: whether a number is on a roster, since a game has no roster
 document yet; and whether two intervals of one player overlap. They are kept
 as they are, and `list` counts the time they share once.
@@ -651,8 +658,8 @@ reader finds the list from before a save or the one after it.
 ### The document
 
 A list is one JSON object, indented, of schema `hstream-shifts-v1`, 4 MiB at
-most. A reader refuses another schema by its name and passes over members it
-does not know.
+most, and every text in it is UTF-8. A reader refuses another schema by its
+name and passes over members it does not know.
 
 | Member | Holds |
 | --- | --- |
@@ -733,7 +740,7 @@ input, and ends with the status of what it did.
 | 0 | the list is written; the list is printed |
 | 1 | it failed: a file could not be read or written, or a list in the game is not JSON |
 | 64 | the command line is not one the tool takes |
-| 65 | refused by name: a line or a member of the imported file, an archive start that is neither recorded nor given, a given start that is not the recorded one, a list of another schema, more than one list to choose from |
+| 65 | refused by name: a line or a member of the imported file, a game id or an archive name that is not UTF-8, an archive start that is neither recorded nor given, a given start that is not the recorded one, a list of another schema, more than one list to choose from |
 | 69 | the game directory, the file to import or the list asked for is not there |
 | 75 | try again later: an operation owns the game, its admission stayed busy, or `--no-wait` met another shift command |
 | 78 | the baseline's `workflow.poll_interval_ms` is missing or is not a whole number of milliseconds from 1 to 60000 |

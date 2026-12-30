@@ -990,6 +990,24 @@ void Requests() {
   expect(
       Refused(request) == "INVALID_ARGUMENT: source.archive.name must be a file's name without a path",
       "An archive is named without a path");
+  // A game's id is a directory's name and an archive's name a word of a command line: either holds any bytes.
+  // What is not UTF-8 is refused by the member, since a list that held it would be a document no reader takes.
+  request = Game("table", table);
+  request.game_id = "game-\xe9";
+  expect(Refused(request) == "INVALID_ARGUMENT: game_id must be UTF-8", "A game id in another encoding");
+  request = Archive("table", table);
+  request.archive->name = "x\xff.mp4";
+  expect(
+      Refused(request) == "INVALID_ARGUMENT: source.archive.name must be UTF-8", "An archive's name that is no text");
+  // The same letter written in UTF-8 is a game's id and an archive's name like any other.
+  request = Archive("table", table);
+  request.game_id = "game-\xc3\xa9";
+  request.archive->name = "game-\xc3\xa9-program_4k_output-with-audio-3.mp4";
+  const auto accented = ImportShifts(request);
+  expect(
+      accented.ok() && accented->game_id == "game-\xc3\xa9" &&
+          accented->source.archive->name == "game-\xc3\xa9-program_4k_output-with-audio-3.mp4",
+      "A game id and an archive's name in UTF-8: " + Said(accented.status()));
 }
 } // namespace
 

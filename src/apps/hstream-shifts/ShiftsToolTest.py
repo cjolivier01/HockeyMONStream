@@ -14,8 +14,9 @@ or fail and records them; a local file system answers them at once.
 
 `import` and `list` on games made here: a table, one player's times and a detector's document become lists
 under `_hockeymon/shifts/`, the game's inventory names them with the producer `shifts`, the game's root gains
-no file, and each exit status the two commands can give is given. Every game, player and number is made up;
-SOMEBODY stands where a sheet holds a person's name.
+no file, and each exit status the two commands can give is given. A game's id and an archive's name that are
+not UTF-8 are refused before a list is written. Every game, player and number is made up; SOMEBODY stands
+where a sheet holds a person's name.
 """
 
 import errno
@@ -299,6 +300,7 @@ def main(tool, maker, baseline, schema):
         import_times(games)
         import_a_document(games)
         lists(games)
+        other_encodings(games)
         import_usage(games)
         import_refusals(games)
         import_edges(games)
@@ -1765,6 +1767,66 @@ def lists(games):
     # After `--` a word is the game, whatever it looks like.
     result = games.run("list", "--", "--json")
     assert result.returncode == MISSING and result.stderr == "hstream-shifts list: --json is not a game directory\n"
+
+
+def other_encodings(games):
+    """A game's id and an archive's name are bytes: a directory's name, a word of a command line.
+
+    A list is JSON, and a reader of JSON takes UTF-8 alone. So a list holds such a name only where it is
+    UTF-8; any other is refused by the member it would be, before anything is written, because a list that
+    held it would be a document no command reads.
+    """
+    table = os.fsencode(games.table)
+    base = (b"--name", b"a", table, b"--format", b"table", b"--clock", b"game")
+    archived = (b"--name", b"a", table, b"--format", b"table", b"--clock", b"archive", b"--archive-start", b"10",
+                b"--archive")
+
+    def run(*arguments):
+        """The tool's status, output and errors as bytes: what it says can hold a name that is no text."""
+        result = subprocess.run([os.fsencode(games.tool), *map(os.fsencode, arguments)],
+                                env=games.environment(None), stdin=subprocess.DEVNULL, capture_output=True,
+                                timeout=60)
+        return result.returncode, result.stdout, result.stderr
+
+    def not_utf8(member):
+        return REFUSED, b"", b"hstream-shifts import: " + table + b": " + member + b" must be UTF-8\n"
+
+    game = games.new()
+    # One letter in two encodings: as the one byte of Latin-1, which is no UTF-8, and as the two bytes of UTF-8.
+    latin, utf8 = (os.fsencode(game.parent) + b"/game-" + letter for letter in (b"\xe9", b"\xc3\xa9"))
+    os.mkdir(latin)
+    os.mkdir(utf8)
+    # A directory whose name is not UTF-8: the name cannot be the game's id.
+    refused = run(b"import", latin, *base)
+    assert refused == not_utf8(b"game_id"), refused
+    assert os.listdir(latin) == [], os.listdir(latin)
+    # An id given on the command line, and an archive named there, are held to the same.
+    refused = run(b"import", game, *base, b"--game-id", b"g\xc3")
+    assert refused == not_utf8(b"game_id"), refused
+    refused = run(b"import", game, *archived, b"x\xff.mp4")
+    assert refused == not_utf8(b"source.archive.name"), refused
+    assert sorted(os.listdir(game)) == ["notes.txt"], os.listdir(game)
+    # Such a directory is a game all the same: told an id that is text, the import writes its list, and
+    # `list` reads it.
+    path = latin + b"/_hockeymon/shifts/imported-a.json"
+    written = run(b"import", latin, *base, b"--game-id", b"game-e")
+    assert written == (DONE, b"imported 3 shifts of 2 players as imported-a: " + path + b"\n", b""), written
+    code, out, errors = run(b"list", latin)
+    assert (code, errors) == (DONE, b"") and out.startswith(b"imported-a: game game-e, imported from a table, "), out
+    # The letter in UTF-8 is part of a game's id and of an archive's name like any other, in the list and in
+    # what `list` says of it.
+    name = b"game-\xc3\xa9-program_4k_output-with-audio-3.mp4"
+    code, out, errors = run(b"import", utf8, *archived, name)
+    assert code == DONE and errors == (b"hstream-shifts import: " + name + b" is not in the game directory now: the "
+                                       b"list names it and its start\n"), (code, errors)
+    with open(utf8 + b"/_hockeymon/shifts/imported-a.json", "rb") as file:
+        document = json.loads(file.read())
+    assert document["game_id"] == "game-\u00e9", document["game_id"]
+    assert document["source"]["archive"]["name"] == "game-\u00e9-program_4k_output-with-audio-3.mp4", document
+    code, out, errors = run(b"list", utf8)
+    assert (code, errors) == (DONE, b""), (code, errors)
+    assert out.startswith(b"imported-a: game game-\xc3\xa9, imported from a table, "), out
+    assert b"\nthe archive " + name + b" begins at 00:00:10.000 of the game (person)\n" in out, out
 
 
 def import_usage(games):
