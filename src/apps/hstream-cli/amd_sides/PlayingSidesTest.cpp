@@ -2398,6 +2398,31 @@ void TheStitchedMonitorOfAStage(const fs::path& games, const Chapters& chapters)
       Silent("the stage's end", [&] { preview->EndWindows(0, nullptr); });
       gst_object_unref(channel);
     }
+
+    // Which channel the render sink's branch is, is read from the stage's ONE pipeline. A stage that has
+    // none, one whose pipeline is none and one with two get Program's channel, whatever the pipelines'
+    // configurations say; the stage's one pipeline, which only stitches, gets the monitor's again.
+    const auto stood = application.stage_contexts;
+    const auto made = [&](const char* why, PreviewPicture want) {
+      GstElement* channel = nullptr;
+      Silent(why, [&] { channel = ProgramPreviewChannelOfTheRun("sink_sub_bin1"); });
+      Expect(channel != nullptr, std::string(why) + ": the channel is made");
+      if (!channel)
+        return;
+      gst_object_ref_sink(channel);
+      const auto kind = ChannelOfPreviewElement(channel);
+      Expect(kind && kind->picture == want, why);
+      Silent("the stage's end", [&] { preview->EndWindows(0, nullptr); });
+      gst_object_unref(channel);
+    };
+    application.stage_contexts.clear();
+    made("a stage without a pipeline has Program's channel for its render sink", PreviewPicture::kProgram);
+    application.stage_contexts[0] = {nullptr};
+    made("a stage whose pipeline is none has Program's channel", PreviewPicture::kProgram);
+    application.stage_contexts[0] = {stood.at(0).front(), stood.at(0).front()};
+    made("a stage with two pipelines has Program's channel, though each only stitches", PreviewPicture::kProgram);
+    application.stage_contexts = stood;
+    made("the stage's one pipeline, which only stitches, has the stitched monitor's", PreviewPicture::kMonitor);
   }
   {
     // With sinks and sources that stand and nothing playing: the builder publishes the render sink's branch
@@ -2513,6 +2538,93 @@ void TheStitchedMonitorOfAStage(const fs::path& games, const Chapters& chapters)
         RunSeek::OfTheRun().Parties() == sought_before &&
             RunPause::OfTheRun().Parties(RunPause::Rank::kOutput) == paused_before,
         "and the sinks with them");
+    gst_object_unref(pipeline.pipeline);
+    pipeline.pipeline = nullptr;
+    application.stage_contexts[0].clear();
+  }
+  {
+    // The same window on Program's stage is another channel: Stitched's own, attached behind the element the
+    // tracked panorama leaves, beside Program's render sink. It is what the monitor's stage has none of.
+    Application application;
+    const auto preview = application.MakePreview();
+    const auto context = Context(games, "monitor-programs-stitched", chapters);
+    OfProgramsStage(*context);
+    application.stage_contexts[0] = {context};
+    const std::vector<std::shared_ptr<HmApp>> contexts{context};
+    NvDsConfig& config = context->config;
+    NvDsPipeline& pipeline = context->pipeline;
+    NvDsSinkBin& sinks = pipeline.instance_bins[0].sink_bin;
+    pipeline.pipeline = gst_pipeline_new("programs-stitched");
+    config.num_sink_sub_bins = 1;
+    config.sink_bin_sub_bin_config[0].enable = TRUE;
+    config.sink_bin_sub_bin_config[0].type = NV_DS_SINK_RENDER_EGL;
+    ArchiveLaunch launch;
+    launch.program = {3840, 2160, 25, 1};
+    launch.render_sinks = RenderSinksChannel(config);
+    launch.device = {0, 8, 30 * GST_SECOND, 100 * GST_MSECOND, 32u << 20};
+    launch.pending_events = 16;
+    launch.default_keyframe_interval = 60;
+    Expect(launch.render_sinks.picture == PreviewPicture::kProgram, "Program's stage has Program's render sink");
+    const size_t sought_before = RunSeek::OfTheRun().Parties();
+    const size_t paused_before = RunPause::OfTheRun().Parties(RunPause::Rank::kOutput);
+    absl::Status made;
+    Silent("the sinks of Program's instance with a render sink", [&] {
+      made = MakeLaunchArchiveSinks(1, config.sink_bin_sub_bin_config, &sinks, 0, launch, TheArchiveRun());
+    });
+    Expect(made.ok(), "the sinks with Program's render sink are made: " + made.ToString());
+    if (!made.ok())
+      return;
+    gst_bin_add(GST_BIN(pipeline.pipeline), sinks.bin);
+    GstElement* branch = LaunchPreviewChannel(&sinks);
+    // Something the tracked panorama leaves, and something that takes it: the play tracker's place.
+    GstElement* tracked = gst_element_factory_make("identity", "the_tracked_panorama");
+    GstElement* taken = gst_element_factory_make("fakesink", "behind_the_tracked_panorama");
+    if (!branch || !tracked || !taken)
+      return;
+    gst_bin_add_many(GST_BIN(pipeline.pipeline), tracked, taken, nullptr);
+    Expect(gst_element_link(tracked, taken), "something stands behind the tracked panorama");
+    pipeline.dsplaytracker_bin.bin = tracked;
+
+    application.windows["program"] = 41943047;
+    application.windows["stitched"] = 41943048;
+    absl::Status built;
+    std::string printed;
+    const std::string said = Written(STDERR_FILENO, [&] {
+      printed = Written(STDOUT_FILENO, [&] { built = preview->Build(contexts, false, false); });
+    });
+    Expect(built.ok(), "the preview of Program and Stitched is built: " + built.ToString() + said);
+    if (built.ok()) {
+      std::string names;
+      for (const auto& [name, channel] : application.channels)
+        names += (names.empty() ? "" : " ") + name;
+      Expect(names == "program stitched", "Program's channel and Stitched's are recorded: " + names);
+      Expect(
+          application.channels.count("program") && application.channels["program"].sink == branch,
+          "program is the render sink's branch");
+      GstElement* attached = gst_bin_get_by_name(GST_BIN(pipeline.pipeline), "stitched_gpu_preview_sink");
+      Expect(
+          attached != nullptr && attached != branch && application.channels.count("stitched") &&
+              application.channels["stitched"].sink == attached,
+          "stitched is a channel of its own, attached in the graph behind the tracked panorama");
+      const auto kind = attached ? ChannelOfPreviewElement(attached) : std::nullopt;
+      Expect(kind && kind->picture == PreviewPicture::kStitched, "and it is Stitched's, not the monitor's");
+      if (attached)
+        gst_object_unref(attached);
+      Expect(
+          RunPause::OfTheRun().Parties(RunPause::Rank::kOutput) == paused_before + 2 &&
+              RunSeek::OfTheRun().Parties() == sought_before + 2,
+          "Stitched's channel has a place of its own in the process's pause and in the run's seek, beside the sinks'");
+    }
+    Written(STDOUT_FILENO, [&] { preview->EndWindows(0, nullptr); });
+    gst_object_unref(branch);
+    application.routes.forget_routes();
+    application.channels.clear();
+    Silent("the launch's sinks go", [&] { ForgetLaunchArchiveSinks(); });
+    Expect(
+        RunSeek::OfTheRun().Parties() == sought_before &&
+            RunPause::OfTheRun().Parties(RunPause::Rank::kOutput) == paused_before,
+        "and the channels and the sinks have left the pause and the seek");
+    pipeline.dsplaytracker_bin.bin = nullptr;
     gst_object_unref(pipeline.pipeline);
     pipeline.pipeline = nullptr;
     application.stage_contexts[0].clear();
