@@ -433,8 +433,9 @@ int Cut(const std::vector<std::string>& arguments) {
         [&] { return writeback.failure() != 0 || StopRequested(); },
         [&](uint64_t done) {
           // The hand-over first: it can wait, and until it is through the line of the moment is the
-          // count before this write, which the second thread repeats. So the copy's last byte is said
-          // when the file system has been handed it, and not before a wait that says nothing.
+          // count before this write, which the second thread repeats. So where the last write
+          // completes a stride, the copy's last byte is said when that stride's hand-over is through,
+          // and not before a wait that says nothing.
           writeback.Written(done);
           progress.Copied(done);
         });
