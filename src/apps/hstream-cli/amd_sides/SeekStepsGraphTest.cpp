@@ -31,8 +31,9 @@
 // behind its last pair, where the new element has nothing to play and says so, and past the end, which is
 // the new element's error too; that a sought source plays on to the recording's end and ends the stream
 // there; that a new source which is held before it starts, as the sources' side holds it until the
-// application has published the replacement, stands in its hold with its reader made where the steps
-// return, hands no pair on until it is let go, and then begins with the first pair at or after the place;
+// application has published the replacement, stands in its hold with its reader at its place where the
+// steps return, hands no pair on until it is let go, and then begins with the first pair at or after the
+// place;
 // that the last step's wait fails the step at its bound, and ends at once, as no failure of the step,
 // where the reader fails, which the element says on the bus before the pipeline plays again, and where the
 // source's waits are ended; that a new source which is finished while it is held, before its first pair,
@@ -748,11 +749,14 @@ void TestToTheEnd(const Files& files) {
   }
 }
 
-// The hold for the publication: a new source that is held before it starts makes its reader and takes its
-// place, and hands the graph no pair, for as long as it is held; the flush is over for what the sources
-// feed, and the bus is told that the start can be asked for. Let go, its first pair is the first pair at or
-// after the place asked for, from time, sequence and count zero: the pair the application answers a seek
-// with, whenever it lets the source go. A graph that goes down with its source still held goes down.
+// The hold for the publication: a new source that is held before it starts has its reader at its place,
+// here the reader the old source left, and hands the graph no pair, for as long as it is held; the flush is
+// over for what the sources feed, and the bus is told that the start can be asked for. Let go, its first
+// pair is the first pair at or after the place asked for, from time, sequence and count zero: the pair the
+// application answers a seek with, whenever it lets the source go. A graph that goes down with its source
+// still held goes down. The cameras' chapters are open from the old source's stop on, whatever the new
+// source has done, so what tells that the new source's thread has its reader at its place is the
+// element's own word that it used the reader it was given, which it says once it has placed it.
 void TestHeldForThePublication(const Files& files) {
   {
     Graph graph(files);
@@ -761,11 +765,13 @@ void TestHeldForThePublication(const Files& files) {
     const Sought sought = graph.Seek(9 * kFrame, /*held=*/true, /*publish=*/false);
     Expect(sought.failed.empty(), "the seek with its new source held failed at " + sought.failed);
     // The worker's last step waited for the source: where the steps return it stands in its hold, its
-    // reader made, and the bus has been told. Nothing here waits for it.
+    // reader at its place, and the bus has been told. Nothing here waits for it.
     Expect(
         VaStereoSourceElement::Hold(graph.sources->bin, true, 0),
         "where the steps return, a held source stands in its hold");
-    Expect(OpenChapters(files) > 0, "and has made its reader: its chapters are open");
+    Expect(
+        VaStereoSourceElement::UsedGivenReader(graph.sources->bin),
+        "and has its reader at its place: the reader it was given");
     Expect(graph.StartCanBeAskedFor(), "and the bus is told that its start can be asked for");
     Expect(graph.Publish(), "the pipeline plays again");
     std::this_thread::sleep_for(400ms);
@@ -795,7 +801,8 @@ void TestHeldForThePublication(const Files& files) {
     const Sought sought = graph.Seek(4 * kFrame, /*held=*/true);
     Expect(sought.failed.empty(), "the second seek with its new source held failed at " + sought.failed);
     Expect(
-        graph.Until([&] { return OpenChapters(files) > 0; }, 5s), "the held source has made its reader before it goes");
+        graph.Until([&] { return VaStereoSourceElement::UsedGivenReader(graph.sources->bin); }, 5s),
+        "the held source has its reader at its place before it goes");
     Expect(graph.Count(Arrival::kPair) == 0, "and has handed no pair on");
   }
   const auto took =
