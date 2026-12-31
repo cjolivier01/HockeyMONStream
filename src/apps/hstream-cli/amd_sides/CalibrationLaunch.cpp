@@ -1246,6 +1246,22 @@ std::optional<std::string> CalibrationOfALaterPart(
         return std::string("a launch the application's configurator refuses: ") + kPlanFixesTheReference;
       }
     }
+    // Manual control points on a line whose reference is another time than the game's. An edited match set
+    // belongs to the reference it was made at, which its source context holds. For such a line the
+    // configurator publishes the game as pending from the input stage at the line's reference and keeps the
+    // matches (Configurator::reconcile_stitch_frame_time_override: only a frame plan stops it), cleans that
+    // pending generation, and the stitcher then refuses the set of the game's file as it stands by then. The
+    // launch would leave the game pending under a new owner, with no maps. The preconditions below are asked
+    // of the saved file, whose reference is the set's own, and do not see it.
+    if (seen.another_reference) {
+      const auto manual = hm::stitching::manual_control_point_fingerprint(launch.saved);
+      if (manual.ok() && !manual->empty())
+        return "calibrating a game that saves manual control points at another reference: " + name +
+            " saves the matches its calibration is solved from (stitching.manual_control_points), and the line's "
+            "reference is another time than the game's (--stitch-frame-time): the application's configurator "
+            "keeps the matches for the calibration it publishes at the line's reference, and the stitcher "
+            "refuses matches that were edited at another";
+    }
     // What the game saves for a solve: manual control points, a frame plan with its retained frames, the
     // fingerprint of retained frame inputs. The stitcher reads them from the game's own file where it
     // starts, once the game is written, and its preconditions are asked here first (SavedSolveInputsRefused).

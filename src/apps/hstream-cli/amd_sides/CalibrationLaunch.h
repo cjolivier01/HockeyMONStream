@@ -696,6 +696,13 @@ std::optional<std::string> PanoramaLineReadsNoRecording(const ProgramLaunch& lau
 //     Asked of every line the start-up opens, a playing one included: neither is a solve the start-up
 //     sees. Of the count's four spellings the last one in the configurator's order that the line names
 //     counts, as there.
+//   - MANUAL CONTROL POINTS (`stitching.manual_control_points`) on a line whose reference is another time
+//     than the game's. An edited match set belongs to the reference it was made at. For such a line the
+//     configurator publishes the game as pending from the input stage at the line's reference and keeps
+//     the matches (Configurator::reconcile_stitch_frame_time_override: only a frame plan stops it), cleans
+//     that pending generation, and the stitcher then refuses the set of the game's file as it stands by
+//     then: the game would be left pending under a new owner, with no maps. Refused by name. With a plan
+//     beside the set the plan's refusal above is said first.
 //   - What a game saves for a solve, on a launch that solves: SavedSolveInputsRefused, below.
 //   - the prompts of a calibration (30b): a launch that calibrates with HSTREAM_RINK_LEVELING_FLOW,
 //     HSTREAM_PROJECTION_CROP_FLOW or HSTREAM_RINK_MASK_PAINT_FLOW asking for one, which the stitching
@@ -753,7 +760,11 @@ inline constexpr char kPlanFixesTheReference[] =
 // are given the saved file with the calibration's choices as the library's preparation leaves them
 // (hm::stitching::PrepareCalibrationBackendChoices, on copies), and the count is the one the configurator
 // writes into the stitcher's own key (hm::stitching::saved_or_environment_stitching_calibration_frame_count
-// of the document it resolves), not the line's.
+// of the document it resolves), not the line's. The saved file holds the game's own reference: what the
+// configurator makes of the file for a line whose reference is another time is not asked here, and a
+// manual set on such a line is CalibrationOfALaterPart's to refuse before this is asked. A fingerprint of
+// retained inputs without a plan is refused here on every line that solves, such a line among them: the
+// configurator keeps it there too, and the stitcher refuses it whatever the reference.
 //
 // WHAT IS NOT ASKED. The stitcher loads a manual set and a plan's retained frames with every still's bytes
 // verified (the matches' images, and the store's full validation, which hashes every PNG: seconds for a few

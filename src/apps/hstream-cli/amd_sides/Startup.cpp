@@ -225,7 +225,9 @@
 //    from: manual control points, a frame plan with its retained frames. The stitcher reads them from the
 //    game's own file where it starts, once the game is written, so its preconditions are asked here first,
 //    with the stitching library's readers and in the stitcher's words (SavedSolveInputsRefused); a plan
-//    without its retained frames stays refused by name. The dialog's two lines are a candidate's solve and
+//    without its retained frames stays refused by name, and so do manual control points on a line whose
+//    reference is another time than the game's, for which the configurator keeps matches that belong to the
+//    reference they were edited at. The dialog's two lines are a candidate's solve and
 //    its preview. Both name the desktop's six constants, which are open at the one value the desktop's
 //    source writes (kDesktopConstants; on a line that plays the mux's five are settings like any other
 //    outside the calibration's), the selection's method and the blend. The preview's line also says `--show`,

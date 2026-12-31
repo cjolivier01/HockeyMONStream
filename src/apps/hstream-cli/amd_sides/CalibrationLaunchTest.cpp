@@ -4930,6 +4930,60 @@ void TheSavedSolveInputs(const fs::path& settings, const fs::path& game, const Y
           "and one that plays is not");
     }
   }
+  // A LINE WHOSE REFERENCE IS ANOTHER TIME THAN THE GAME'S, on a game that saves an edited set: the
+  // configurator would publish the game as pending at the line's reference and keep the matches, which the
+  // stitcher then refuses for that reference. Refused by name through the later part's question, on Program's
+  // line and on the panorama's, as the start-up itself sees each; the stitcher's preconditions, asked of the
+  // saved file, say nothing of it. The same lines at the game's own reference solve.
+  {
+    write(with_matches(*manual));
+    const auto launch = amd::ResolveProgramLaunch(Launch("game", {no_board}));
+    Expect(launch.ok(), "the game with its edited set resolves");
+    if (launch.ok()) {
+      const std::string words =
+          "calibrating a game that saves manual control points at another reference: game saves the matches its "
+          "calibration is solved from (stitching.manual_control_points), and the line's reference is another time "
+          "than the game's (--stitch-frame-time): the application's configurator keeps the matches for the "
+          "calibration it publishes at the line's reference, and the stitcher refuses matches that were edited at "
+          "another";
+      for (amd::CalibratingLine line : {Program(), Panorama()}) {
+        const std::string which = line.calibration_only ? "the panorama's line" : "Program's line";
+        row(Said(amd::CalibrationOfALaterPart(*launch, line, solves, false, false)),
+            "nothing",
+            which + " that solves from the edited set at the game's own reference");
+        line.reference = "00:00:30";
+        const auto seen = amd::SeeCalibration(*launch, line, false);
+        Expect(seen.ok(), which + " of another reference is seen: " + Said(seen.status()));
+        if (!seen.ok())
+          continue;
+        Expect(
+            seen->solves && seen->another_reference, which + " of another reference solves, by the start-up's sight");
+        row(Said(amd::CalibrationOfALaterPart(*launch, line, *seen, false, false)),
+            words,
+            which + " of another reference, on a game that saves an edited set");
+        row(Said(amd::SavedSolveInputsRefused(*launch, *seen)),
+            "nothing",
+            which + ": the stitcher's preconditions are asked of the saved file, whose reference is the set's");
+      }
+    }
+    // The fingerprint of retained inputs alone, with no plan and no set: the configurator keeps it on such a
+    // line too, and the stitcher refuses it whatever the reference. Refused on every line that solves.
+    YAML::Node marked = YAML::Clone(counted);
+    marked["stitching"]["calibration_frame_inputs_fingerprint"] = plan.fingerprint;
+    write(marked);
+    const auto alone = amd::ResolveProgramLaunch(Launch("game", {no_board}));
+    Expect(alone.ok(), "the game with a fingerprint alone resolves");
+    if (alone.ok()) {
+      amd::CalibratingLine line = Panorama();
+      line.reference = "00:00:30";
+      const auto seen = amd::SeeCalibration(*alone, line, false);
+      Expect(seen.ok() && seen->another_reference, "a line of another reference is seen on it");
+      if (seen.ok())
+        row(Said(amd::CalibrationOfALaterPart(*alone, line, *seen, false, false)),
+            refused(kRetained, "Selected-frame input cache reference has no matching frame plan"),
+            "a fingerprint and no plan, on a line of another reference");
+    }
+  }
   write(saved);
   std::error_code ignored;
   for (const char* name : {"left.mp4", "right.mp4"})
