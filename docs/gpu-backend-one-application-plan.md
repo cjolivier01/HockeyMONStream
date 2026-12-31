@@ -116,6 +116,7 @@ one for unit 25c, which was added after unit 25 on
 December 29, 2026, one for unit 26c, which was added after unit 26 on
 December 30, 2026, one for unit 28b, which was added after unit 28 on the
 same day, one for unit 29b, a unit that was added after unit 29,
+one for unit 29d, which was added after unit 29c on December 30, 2026,
 and one each for units 25b and 29c, which were planned beside units 25 and
 29 on December 28, 2026, each under its number in
 [the order](#the-order). Unit 30 is four units since December 28, 2026,
@@ -526,6 +527,21 @@ hand.
   `src/apps/hstream-cli`). No answer changes; on the reference recording a
   seek is answered about a fifth of a second sooner. It is no cut and has no
   seam.
+
+- **Unit 29d** ([the reader lent across a seek and a
+  restart](#unit-29d-the-reader-lent-across-a-seek-and-a-restart)) is
+  built. On AMD the cameras a stereo source opened go to the source that
+  follows it: at a seek, and where `hstream-cli-one` makes its pipeline
+  again inside one preparation pass, as at a calibration's restart. The
+  element's thread leaves its reader with the element
+  (`program/VaStereoSourceElement.*`), the sources' side carries it through
+  one slot of the process (`amd_sides/LentReader.*`), and the next element's
+  thread seeks it to its start, where every such source read each chapter's
+  header and made two decoders again. No answer changes; on the reference
+  recording a seek's first pair comes 0.18 to 0.21 s sooner on the Radeon RX
+  9060 XT and about 0.3 to 0.4 s sooner on the Radeon 780M, and the first
+  pair behind a calibration's restart 0.15 to 0.17 s sooner. It is no cut
+  and has no seam.
 
 - **Unit 30a** ([calibration: the stages](#unit-30a-calibration-the-stages))
   is built. On AMD `hstream-cli-one` calibrates a game before it plays it:
@@ -1797,6 +1813,9 @@ Row 24d is of December 31, 2026, the day its unit was added: a review of
 the merged sources' side found a kept graph's count played with one
 calibration pair alone, and a stop behind the pause key that left the
 pipeline's reason standing.
+Row 29d is of December 30, 2026, the day its unit was added:
+[unit 29](#unit-29-seek)'s seek opens the cameras again for every source it
+makes, where the launcher keeps its reader across a seek.
 
 Rows 30a to 30d are of December 28, 2026: unit 30 became four units that
 day, each a pull request of its own, and its row of December 25 ("30.
@@ -1910,6 +1929,7 @@ behind a play by both roles.
 | 29. Seek | The six steps of the replacement over `VaStereoGraphSource::Seek`, handed to the reader's thread; answers to the fences, the arming and the positioning the shared seek calls; outputs that follow the pipeline to PAUSED and back; the first pair and its PTS. The AMD side admits a seek in any run that writes nothing, as the launcher does. Every other answer of the seek is the application's from here on: five that `seek_case` holds change, and the description lists each as a change of AMD behaviour | The same | The seek cases into `FAKE`, changed where they hold the launcher's own answers; the contracts' seek sequence; the desktop's seek check on both Radeons | 29b, 30 |
 | 29b. Stitched playback under a window | `--stitching-calibration-only` with `RENDER`: the panorama as the instance's own stream, the stitched monitor as its output, the desktop's channels over it | The same | The stitched cases by role on both Radeons; the capture's `calibration` case; the desktop's command sequence on the stitched line | 30 |
 | 29c. The seek's horizon | The lengths of a recording's chapters are remembered for the process, by the file's identity: a seek asked for the playback horizon twice and opened every chapter each time | The application gate, with every session equal and a seek's time on the reference recording before and after, on the RTX 4090 | The ROCm build by hash, the AMD launcher's bytes the same; the kinds; the ROCm set | 32 |
+| 29d. The reader lent across a seek and a restart | The opened cameras of the stereo source are handed from the element that ends to the one that follows, across a seek and across a calibration's restart inside one pass | The same | A seek's time and a completion's timeline against the launcher's, read once before and once after; the seek's and the calibration's cases by role | 32 |
 | 30a. Calibration: the stages | The application's passes and its restart on AMD: a game that is new, pending or stale is calibrated, into the sink that discards, and into archives or a preview where the mask is of a selected time; a stop in a calibration | The same | The calibration lifecycle by role on both Radeons; the launcher's timelines kept as the floor | 30b |
 | 30b. Outputs on a graph a calibration retires | A preview, archives and the stitched monitor on a graph that calibrates and is made again, every output closed in the graph that is retired; a managed run of Program's line that calibrates; an output on a graph the application keeps and a recording's replay over a game that is still to be calibrated refused by name | The same | The calibration's cases under outputs by role; the clip test's managed runs of a game that is calibrated first | 30c |
 | 30c. A turned output | The rotation at the launch and by settings, a rotation left authorized, the epoch during Play | The same | The saved rotation's test and the rotation cases, by role | 30d |
@@ -20340,7 +20360,9 @@ the tests' commit.
   or fails, and one thread does both. The branch is a named failure (`The
   cameras gave no pair after the look that found one`) and no end. No case
   can be made for it, because the element makes its own reader, the
-  launcher's, over real decoders, and takes none from its caller.
+  launcher's, over real decoders, and takes none from its caller ([unit
+  29d](#unit-29d-the-reader-lent-across-a-seek-and-a-restart) gives it the
+  reader of the element before it, which is one of the same kind).
 - The deadline of the source's wait for its last pictures while the graph is
   paused or held. The wait is bounded by `runtime.amd.operation_timeout_ms`
   from the moment the end is asked for, and a graph that is paused then does
@@ -28510,7 +28532,7 @@ application's order):
 | --- | --- | --- |
 | `SeekBegin` | Records the pad the element feeds and its peer: the stitcher's bin, or the cameras' tee where a camera has a window | Fails where the element feeds nothing, or through a pad that carries no pictures |
 | `SeekFlush` | Makes one number for the seek; the run's outputs begin the seek under it (`amd_sides/RunSeek.*`); the start of a flush under that number goes to the peer; the element's waits are ended | The number, and the outputs, which on AMD play behind the graph in pipelines of their own |
-| `SeekStop` | Once the application has paused its pipeline: the element goes to NULL, which joins its thread and ends its reader | Fails where an output could not begin the seek |
+| `SeekStop` | Once the application has paused its pipeline: the element goes to NULL, which joins its thread and ended its reader; from [unit 29d](#unit-29d-the-reader-lent-across-a-seek-and-a-restart) the thread leaves the reader for the element that follows | Fails where an output could not begin the seek |
 | `SeekUnlink` | The element no longer feeds the peer | |
 | `SeekRemove` | The pipeline gives the element up; the run's record lets go of the function that names it; the side lets go of what it keeps, but for what the application said of the bin's waits; the bin is zeros | The record's function goes before the element does |
 | `SeekCreate` | A new element is made as a start makes one, for a run that goes on, and the pipeline takes it | |
@@ -28522,7 +28544,10 @@ Between the steps the application positions the new source
 (`configure_uri_playlist_initial_offsets`, which takes a place because the
 element has not started), arms it (`arm_uri_playlist_initial_seeks`), resets
 the detector and the tracker and seeds the camera. No step touches a reader:
-the reader's whole life is on its element's own thread, a new reader a seek.
+a reader is worked with on its element's own thread alone. That was its
+whole life, a new reader a seek, until
+[unit 29d](#unit-29d-the-reader-lent-across-a-seek-and-a-restart),
+which hands the old element's reader to the new one.
 The row of [the order](#the-order) had six steps over
 `VaStereoGraphSource::Seek`, handed to the reader's thread; the seam [unit
 19](#unit-19-the-seek-the-replacement-of-the-sources-and-admission) cut has
@@ -28533,7 +28558,9 @@ have had to answer for a bin that is gone.
 **The hold for the publication, and the wait before it.** The application
 completes a seek on the first picture it sees once it has published the
 replacement, on its main context. So the arming holds the new source before
-it starts (`VaStereoSourceElement::Hold`): it makes its reader, takes its
+it starts (`VaStereoSourceElement::Hold`): it makes its reader, or from
+[unit 29d](#unit-29d-the-reader-lent-across-a-seek-and-a-restart)
+takes the one the source before it left, takes its
 place and hands the graph no pair. `InitialSeekPending` answers yes while it
 is held, and the application's question for the start positions lets it go,
 without waiting for anything. The element has one hold and two askers, the
@@ -28554,7 +28581,11 @@ may take (`runtime.amd.operation_timeout_ms`, 30 s in the baseline), and the
 message `hstream-uri-playlist-initial-seek-ready` is said behind it.
 `HSTREAM_SEEK_PHASE phase=sources-ready elapsed_ms=` holds the reader's
 making: 1,194 to 1,292 ms at the median of each kind of launch on the Radeon
-RX 9060 XT, and 1,582 to 1,610 ms on the Radeon 780M.
+RX 9060 XT, and 1,582 to 1,610 ms on the Radeon 780M. From
+[unit 29d](#unit-29d-the-reader-lent-across-a-seek-and-a-restart)
+the new source is given the reader of the one before it, and the record
+holds that reader's seek alone: 974 and 975 ms in Program and 1,016 ms in a
+stitched playback on the Radeon RX 9060 XT.
 
 - A source that does not stand within the bound fails the step, which says
   what did not stand. With the baseline's values the application answers
@@ -29026,7 +29057,9 @@ and from the first pair to the answer. At the median:
 | The publication to the first pair | 48 | 30 | 68 | 384 | 261 | 386 |
 | The first pair to the answer | 78 | 80 | 52 | 4 | 4 | -3 |
 
-The second part is the new reader's making, which the last step waits for,
+The second part is the new reader's making, which the last step waits for
+(the reader's seek alone from
+[unit 29d](#unit-29d-the-reader-lent-across-a-seek-and-a-restart) on),
 and the third is the first pair's way through the graph. The reader's making
 is the launcher's whole seek too, where the readers seek in place. The
 application's long seeks on the Radeon RX 9060 XT are long in the first
@@ -29119,7 +29152,9 @@ launches. A seek's time on each is the paragraph above.
 
 - "The six steps of the replacement over `VaStereoGraphSource::Seek`, handed
   to the reader's thread": the seam has nine, and they replace the stereo
-  source element, with a new reader on the new element's own thread.
+  source element, with a new reader on the new element's own thread (the
+  old element's reader from
+  [unit 29d](#unit-29d-the-reader-lent-across-a-seek-and-a-restart) on).
 - "outputs that follow the pipeline to PAUSED and back": no output is paused
   for a seek; an output begins it at the flush.
 - "five that `seek_case` holds change": twenty-four answers differ, the rows
@@ -31211,6 +31246,441 @@ bitrate references and the source frame rate, `configurator.cpp`), and a
 fourth reads the stitched file. They take other numbers of the header than a
 length and run at a launch's start, not in a seek: they are not changed
 here.
+
+### Unit 29d: the reader lent across a seek and a restart
+
+Built. It is not one of the plan's 34 units: it was added on December 30,
+2026, under a number that lets 30 to 34 keep theirs, and its row in
+[the order](#the-order) is of that day. It mends what
+[unit 29](#unit-29-seek)'s seek and [unit
+30a](#unit-30a-calibration-the-stages)'s restart left: every stereo source
+the application makes opened the two cameras anew, where the AMD launcher
+keeps its reader across a seek. It is no cut and has no seam. Files: of
+`src/libs/program`, `VaStereoSourceElement.h` and `VaStereoSourceElement.cpp`
+with rows of the element's two tests; of `src/apps/hstream-cli`,
+`amd_sides/LentReader.h` and `LentReader.cpp`, both new,
+`amd_sides/LentReaderTest.cpp`, new, with its rule in `BUILD.bazel` and the
+header's line in the list of the sides' headers there, `amd_sides/Sources.cpp`,
+one call in `amd_sides/Models.cpp`, comments of `amd_sides/SeekSteps.h` and
+`SeekSteps.cpp`, and rows of `amd_sides/SeekStepsGraphTest.cpp`,
+`PlayingSidesTest.cpp` and `AmdSidesTest.cpp`.
+
+**For NVIDIA nothing changes, and nothing was built for it.** The unit
+changes no line of the application's four shared files, of a seam's header
+or of a source only NVIDIA's build compiles. Each of the fourteen C++ files
+it adds or changes is named by AMD-only rules alone, asked of the build tool
+for every file (`rdeps(//src/..., FILE, 1)`, which reads every branch of
+every `select`): `amd_sides/LentReader.cpp`, `Sources.cpp`, `Models.cpp` and
+`SeekSteps.cpp` by three (the sides' library `amd_sides`, the capture
+program `configurator_guard_one` and `amd_sides_capture_test`);
+`amd_sides/LentReader.h` and `SeekSteps.h` by those three and by every test
+that takes the sides' headers, 65 rules in all; each of the five tests'
+sources by its own test (`AmdSidesTest.cpp` by `amd_sides_test` and
+`amd_sides_capture_test`); and the element's two sources by its library,
+`//src/libs/program:va_stereo_source_element`, whose kind is `amd-only`.
+The package's build file changes in three places:
+one line more in the list of the sides' headers, which those rules alone
+read, a comment over the rule of `amd_seek_steps_graph_test`, and one rule
+more, the unit's test, of the kind `amd-only`. A build file is a file a CUDA
+build loads, so the kinds of the CUDA configuration were checked once, on
+the x86-64 host, at the commit of the sides, behind which the branch has
+documents alone: of 1,602 rules a CUDA build has 1,316 and leaves out 285 as
+AMD-only and one by a constraint of its own, no problem. The unit adds no
+portable test and changes none. So a CUDA build of `//...` compiles and
+links what it did, on x86-64 and on the Jetson, and no pair by hash was made
+for either.
+
+**For AMD the launcher keeps its bytes.** The launcher links none of the
+unit's sources: asked of the build tool, the package's programs that depend
+on the element's library (`//src/libs/program:va_stereo_source_element`) at
+any depth are `hstream-cli-one` and the capture program
+`configurator_guard_one`, and neither of the launcher's two; the launcher's
+own source, `VaStereoGraphSource`, is as it was.
+Under ROCm, master and then the unit's change on it in one clone and one
+output root, at master `a08db6071` and again at `1ec18294e`, whose sources
+the branch's base has: the launcher's two programs, the eight objects of
+their own sources and the three shared objects built beside them are the
+same bytes, thirteen files of thirteen, both times. What changes is the one
+application, `hstream-cli-one`, which no package ships.
+
+**What was so.** The stereo source element
+(`program/VaStereoSourceElement.h`) plays once, and a thread of its own had
+the reader for the reader's whole life: it made the reader
+(`gpu::VaStereoVideo::Create`: the header of every chapter of both cameras
+read, fourteen on the reference recording, and two decoders made), placed
+it, read it, and destroyed it before the thread ended. The application
+replaces the element wherever it replaces its sources: at every seek
+([unit 29](#unit-29-seek)'s nine steps), and where it makes its pipeline
+again inside one preparation pass, as at a calibration's restart
+([unit 30a](#unit-30a-calibration-the-stages)). Each new element opened the
+same cameras again. Where the sources' side made a seek's source it also
+read again what the source before it was made from: `runtime.amd` of the
+launch's resolved document, the plugins the cameras need, each camera's
+first chapter's header for its rate and once more for its codec and size,
+and the stitcher's depth. The AMD launcher does neither: its reader stays
+across a seek, where it is placed anew, and the chain behind it alone is
+replaced (`VaStereoGraphSource::Seek`). [Unit 29](#unit-29-seek)'s section
+has what it cost: of the four parts of a seek's time the replacement, to
+its publication, was 1,205 to 1,322 ms at the median on the Radeon RX
+9060 XT, and held the new reader's making.
+
+**What is built.**
+
+- *A thread leaves its reader with its element.* `VaStereoLentReader` is a
+  reader with the configuration it was made from. A thread that ends in
+  order (the recording's end, a finish) or by its element's own stop of a
+  source that plays leaves its reader with the element: the reader is whole
+  then, at worst unplaced by a read that was interrupted. A thread that
+  failed, with its reader or with its chain, and one that could not place
+  its reader, ends the reader on its own thread before it is seen to have
+  ended, as every thread did: such a reader is retired or stands nowhere,
+  and is never used again. `VaStereoSourceElement::TakeReader` gives what
+  was left, once, and nothing while the thread is at work. A reader that
+  nobody takes ends with its element.
+- *The element that follows is given it.* `GiveReader` gives an element a
+  reader before it starts. Its thread decides where it has its own
+  configuration whole. It uses the given reader where the reader's chapters
+  and frame offsets are its own (`VaStereoVideo::uses_sources`), every
+  setting of the two decoders is its own (the codec, the decoded format,
+  the device's node, the queue, the two waits, the pool, the read-ahead),
+  and the reader takes its place: each camera plays at the rate the source
+  was made for, and the reader seeks to the source's start. Then the thread
+  makes no reader. In every other case the given reader ends first and the
+  thread makes its own, so the device never holds two readers' decoders, and
+  the element says and does what it would with none given. A chapter that
+  changed since the reader opened it is such a case: placing retires that
+  reader, and the seek goes on as it did before the unit, with a reader
+  that reads the chapter as it is now.
+- *A lent reader holds nothing of the element that made it.* The predicate
+  a reader is made with is asked while the chapters' headers are read and is
+  not kept (`VaVideoPlaylist::Create`); an interruption reaches a read
+  through the pump's own predicate, at each read. A reader is still worked
+  with on one thread at a time: the thread that left it has ended, and the
+  thread that is given it has not started.
+- *What a lent reader keeps.* What a reader holds stays across the seek or
+  the restart, where it was let go and made again: the two decoders, the
+  pictures they have decoded ahead, and the reader's descriptors, about
+  thirty. No more is held than a playing source holds: the old element's
+  chain is gone before the new one is made, and the card's memory at its
+  most is the same by both applications (the measure).
+- *One slot of the process carries it* (`amd_sides/LentReader.h`). The
+  sources' side puts the reader in where it releases sources whose element
+  left one: a seek's fourth step, and a pipeline's release. It takes the
+  reader out where it makes the next sources, a seek's fifth step or the
+  next pipeline's making, and gives it to the new element. And the release
+  of what model preparation kept (`ReleasePreparedModels`) ends a reader
+  that stands there: the application asks for that release once a pipeline
+  has its models, where nothing stands lent, and when a preparation pass
+  ends, however it ends. So the lend crosses a seek and the restart inside
+  one pass, no reader is held past a launch's end, and none crosses from
+  one pass to the next. The slot's lock is its own and is held for the
+  exchange alone: whatever leaves the slot without being handed on ends on
+  the caller's thread with no lock of the slot held.
+- *The end at a pass's end is bounded as it was.* Two decoders go down with
+  a reader. Before, they went down inside the stop of their pipeline, which
+  the application bounds with its teardown's watchdog
+  (`common/ShutdownWatchdog.h`). `EndLentReader` ends a lent reader under
+  the same watchdog, for one operation's time of the reader's own
+  (`runtime.amd.operation_timeout_ms`) unless `HM_SHUTDOWN_WATCHDOG_SECONDS`
+  names another time or, with zero, none.
+- *A seek's source is made from what the source it replaces was made from*
+  (`MadeFrom` in `amd_sides/Sources.cpp`): the reader's and the chain's
+  settings with each camera's rate and the rate of the pairs, kept across a
+  seek with what else the side keeps there. A pipeline's first source reads
+  them (`ReadSource`), and so does a seek's where its configurations name
+  other chapters, another correction or another rate of the pairs than the
+  source before it (`StillFrom`).
+- *A stop during the lend.* The pipeline's reason of the sources' wait
+  ([unit 24d](#unit-24d-a-kept-graphs-count-a-stop-behind-the-pause-key)'s
+  stop behind the pause key) is the bin's and no reader's: a seek keeps it
+  while the bin has no source, the new source is given it, and the side's
+  graceful stop ends it whether the bin's source is the old element, none or
+  the new one. A lent reader carries no reason and no clock and waits for
+  nothing. A stop that finds the reader in the slot takes nothing out of
+  it: the pass's end ends the reader. One that finds it with a new element
+  that never starts leaves it to that element's end, and one that finds the
+  new element started finishes its thread, which leaves the reader for the
+  pass's end.
+
+**What does not change.** The nine steps of a seek, their order, and what
+each fails for and says; the hold of the new source until the application
+has published the replacement, and the wait of the last step until the
+source stands in that hold, its reader at its place; what the application
+said of a bin's waits; every record and its order; an element plays once.
+A launch prints the same kinds of lines: with every number taken out, the
+lines of a Program launch that is given ten seeks are one set for master's
+program and for the unit's. No case's answer changes: no file of cases and
+no twin is changed.
+
+**The rows.**
+
+| What | What it holds | Its test |
+| --- | --- | --- |
+| The slot | An empty slot holds nothing, gives nothing and lets nothing go; what is put stays until it is taken, and what is taken has not ended and ends with whoever took it; a thing put on another ends the one that stood there, on the thread that put it, with the slot's lock free and the new thing in the slot already; a thing let go ends on the caller's thread with the lock free and the slot empty; a slot that goes ends what it holds. Two threads put, one takes and one lets go, a thousand times each: every thing ends once | `amd_lent_reader_test` |
+| The process's slot | One, empty before any source has run; nothing is lent of no element and an empty slot gives nothing; a reader that stands there and that nothing takes ends, and the slot is empty; the end at a pass's end has nothing to end in an empty slot, and ends what stands there under the reader's own time and under none | `amd_lent_reader_test` |
+| The release of the prepared models | A reader that stood lent is ended | `amd_sides_test` |
+| The sources' side at a seek | No source of the test is started, so a removal lends none; a reader that stands lent is taken by the next making, for its element; with a chapter's file away, whose header a pipeline's first source reads, a seek's source is made all the same; a seek whose configurations name other chapters is made from them, read anew, and the seek behind it from the list its camera has | `amd_playing_sides_test` |
+| A stop during the lend | The pipeline's pause said before the source goes; while the bin has no source and a reader stands lent, the side's graceful stop: the reader still stands lent, the next making takes it, and the new source's clock runs | `amd_playing_sides_test` |
+| The element without a device | Nothing is taken from an element that never ran, from another bin or from no element, and none has used a reader; what is given to another bin or to no element comes back; an element that has not started takes what it is given, which is not what a thread left; a second reader takes the first one's place; dropped before it starts, the element lets go of what it was given at once | `va_stereo_source_element_test` |
+| The element's reader on a Radeon, in the three import modes | A source stopped while it plays, the graph full behind a held sink, keeps its cameras open and leaves its reader, taken once, with what it was opened from; the reader outlives its element and holds none of its surfaces; the next source, given it, plays from its own start to the recording's end, every pair from time and sequence nought, and its first pair's time is its start; ended there it leaves the reader again, and a third source plays every pair of the recording from it; a source that was finished behind a bound leaves its reader, and the next plays from it backward across the chapters' boundary; a thread whose reader could not be made, one placed past the recording, one placed where no pair is and one whose last pairs never left the graph leave no reader and no chapter open; a reader of other frame offsets, of another queue and of other chapters is not used, and the source plays its own recording; a reader whose chapter changed is not used, and the source plays every pair from its start with no warning; a reader given behind the start comes back, as from another element and from none; a reader given to a source that never starts, and one given in the place of another, end with it; and no surface and no chapter is left when the graphs are gone | `va_stereo_source_element_graph_test` |
+| The nine steps on a Radeon, in the three import modes | The test's side lends as the real one does. Behind a source that played, every seek finds the old source's reader lent and its cameras open, gives it to the new element, and the new source plays from it: forward, backward into the first chapter and across its end, with pairs under way, one after another, to the last pair, held for the publication; a source stopped before it had a reader lends none, and the new one makes its own; a source made from other settings ends the reader it is given and plays from one of its own; a seek to the recording's end gives the new source the reader, and the source that fails at its place ends it: no chapter is open; and no reader is left lent when the graphs are gone | `amd_seek_steps_graph_test` |
+
+**The measure.** On the Radeon RX 9060 XT, once before and once after.
+Master's application (`a08db6071`) and the unit's, which is the unit's
+change on that master, were built on the card's host and played in turn on
+private copies of the reference game, the AMD launcher beside them. A seek
+reading is one launch from second 60 that is given ten seeks, to places 10,
+2, 20, 4, 30, 6, 40, 8, 50 and 1 seconds from its start, each sent twelve
+pairs behind the answer of the one before; the launch's output is read line
+by line, each line with the time it was read at. Whether a launch is counted
+is decided by a rule that was written before the readings, from what the
+host's processors and the card's programs did beside the launch, read every
+second. A launch the rule sets aside is not counted, and its values are not
+given as readings.
+
+| The kind of launch | Master's application: the sources ready; the first pair; the answer | The unit's | The launcher: the first pair; the answer |
+| --- | --- | --- | --- |
+| Program into the sink that discards | 1,170 (1,127 to 1,262); 1,306 (1,241 to 1,395); 1,339 | 974 (935 to 998); 1,126 (1,074 to 1,171); 1,164 | 1,204 (1,163 to 1,229); 1,121 |
+| Program under a window | 1,170 (1,125 to 1,388); 1,328 (1,265 to 1,535); 1,370 | 975 (933 to 1,004); 1,122 (1,072 to 1,213); 1,148 | 1,210 (1,171 to 1,239); 1,120 |
+| A stitched playback | 1,226 (1,175 to 1,404); 1,352 (1,285 to 1,500); 1,394 | 1,016 (972 to 1,060); 1,140 (1,074 to 1,343); 1,194 | 1,086 (1,053 to 1,114); 1,039 |
+
+Milliseconds from the command's writing, the median with the least and the
+most. In Program every launch is counted: twenty seeks of two launches for
+each application, ten of one launch for the launcher. The stitched playback
+was read twice. The first reading counts one launch of master's application
+(its first pair after 1,358 ms) and the launcher's one (1,084 ms) and sets
+both launches of the unit's application aside, so it has no reading of the
+unit's. The row is the second reading: thirty seeks of the unit's three
+launches, twenty of two of master's three, whose third is set aside, and
+twenty of the launcher's two. The sources' readiness is the application's
+own record, `HSTREAM_SEEK_PHASE phase=sources-ready elapsed_ms`.
+
+A seek's sources are ready 196, 194 and 210 ms sooner, and its first pair
+comes 181, 207 and 212 ms sooner. In Program that is 78 and 89 ms ahead of
+the launcher's, where master's came 102 and 118 ms behind it; in a stitched
+playback it is 54 ms behind the launcher's, where master's came 266 ms
+behind. The answer comes 175, 222 and 200 ms sooner and stays 43, 29 and
+155 ms behind the launcher's. The two applications' ranges of the sources'
+readiness do not meet in any of the three kinds, and a launch's first seek
+is like its others in both.
+
+*The completion.* A game is calibrated and played once, by the unit's
+application, which is no reading; then a completion of it is asked again
+and again, each on a copy of that game: the launch's line under
+`HSTREAM_CALIBRATION_PENDING=1`, where nothing is made, the graph that would
+calibrate reports the calibration complete and the application makes its
+pipeline again and plays. It was read twice, each time four completions of
+each application in turn, behind one of each that is not counted, and two
+of the launcher's. The rule counts two of each application's four in each
+reading. It sets every completion of the launcher's aside, so the launcher
+has no counted completion, and none of its values is given.
+
+From the restart's last record (`HSTREAM_CALIBRATION stage=playback-restart
+status=complete`) to the first pair of the graph that plays, which is where
+that graph's source has its cameras: master's application 1,396.5 and
+1,411.1 ms in the first reading and 1,419.0 and 1,431.6 ms in the second;
+the unit's 1,256.3 and 1,249.1 ms, and 1,254.3 and 1,259.9 ms. By each
+reading's medians the unit's first pair comes 151 and 168 ms sooner.
+
+The restart's own record (`HSTREAM_TIMING scope=calibration step=restart`:
+the pause, the old pipeline's end and the new one's making), every counted
+value:
+master's application 301.1, 295.0, 322.8 and 428.7 ms; the unit's 310.3,
+4,002.1, 336.9 and 3,609.5 ms. Two of the unit's four took 3.6 and 4.0 s.
+The record of every completion of the two readings, counted or not, twenty
+launches, was split by the stitcher's own records and its two canvas lines.
+The application's own parts of the making are the same in both programs:
+39 to 54 ms before the stitcher's load and 6 to 9 ms behind it. All of the
+long time is inside the stitcher's load of the saved maps, which the new
+pipeline's stitcher makes as it becomes ready, before any source of that
+pipeline has started: its records `load-source-check` and `load-snapshot`,
+and the load's end, where its snapshot in the game is removed and the
+game's inventory is written, with five syncs. The unit's two long restarts
+have 1,089, 2,280 and 182 ms in those three, and 514, 1,659 and 1,262 ms.
+Master's application has the same: 1,477 and 1,741 ms in a restart whose
+record is 3,506.7 ms, in a launch the rule sets aside. The load takes as
+long where no reader is lent, in a launch's first pipeline, by both
+programs (965 and 1,008 ms, and 893 and 2,804 ms, in two launches of
+master's; 1,043 and 1,333 ms in one of the unit's), and so does the
+configurator's check of the saved calibration's files before any pipeline
+(`startup/artifacts`: 6.75 s in one launch of the unit's and 0.91 s in one
+of master's, 0.13 to 0.56 s in the other eighteen). A restart whose load
+has 300 ms or more in those three: three of the unit's ten, two of
+master's ten. In the launches without one the record's medians are
+315.8 ms (the unit's seven) and 316.0 ms (master's eight). So the record is
+equal where the stitcher's load does not stall, and the stalls are of that
+load, which this unit does not change and in which no reader takes part,
+in both programs. No value is moved and none is left out.
+
+Inside the record one difference is the unit's. The old pipeline's end is
+shorter, where no reader ends: 173 ms against 182 ms at the median of the
+launches without a stall, and 237 ms against 250 ms on the Radeon 780M. The
+end of the stitcher's load in the new pipeline, from its record `load-gpu`
+to its second canvas line, is longer: 32 ms against 26 ms, and on the
+Radeon 780M 11, 14 and 18 ms against 5, 4 and 5 ms, where a launch's first
+pipeline has 4 to 5 ms in both programs. The two meet in the record's sum.
+A trace of both applications' calls in a completion, on the Radeon 780M,
+has the call that waits: while a reader stands lent the process holds about
+thirty descriptors more, so the stitcher's load, which opens the saved maps
+beside them, is the first to be given descriptor 64, at the open of the
+game's inventory, and that one open takes 5.8 and 6.7 ms in the two traced
+launches of the unit's application, where every other open of the load
+takes about a hundredth of a millisecond. A process's table of descriptors
+has 64 places at first, and the kernel's growth of it waits in a process
+with threads; that is taken for the cause, and the kernel was not traced.
+No open of master's launch is given a descriptor of 60 or more. It is one
+wait in a process's life, and the load does nothing twice.
+
+*The card's memory* in use at its most, read every second beside each
+launch, is the same by both applications: 5,884 MiB in every Program launch
+into the sink that discards, 5,950 to 5,962 MiB under a window, 5,613 MiB
+and 5,648 to 5,652 MiB in the stitched playback's two readings, and
+4,846 MiB and 4,886 MiB in every completion of the two readings.
+
+*A launch's start* is as it was. By the application's own record of its
+first batch (`HSTREAM_TIMING scope=startup step=first-batch`), in the
+eleven counted launches of each application: 1,178 to 1,310 ms (median
+1,202) by master's and 1,167 to 1,267 ms (median 1,208) by the unit's, one
+range. A launch's first source is made as before: no reader stands lent,
+the same files are read, one reader is made and placed.
+
+*On the Radeon 780M*, the same launches read once, a launch a kind and
+program, and not as a timed reading: a seek's sources are ready after
+1,367, 1,364 and 1,344 ms by the unit's application where master's has
+1,628, 1,592 and 1,592 (Program into the sink that discards, under a window,
+a stitched playback), and its first pair comes after 1,762, 1,760 and
+1,596 ms where master's comes after 2,152, 2,050 and 1,887 and the
+launcher's after 2,254, 2,222 and 1,814. A completion's first pair comes
+1,700 ms behind the restart's last record where master's comes 1,961 ms
+behind it, two launches each; the restart's own record is 325 to 351 ms by
+the unit's application and 338 to 353 ms by master's, three launches each.
+
+*The opens of the recording's files, counted.* Each program in a stitched
+playback that is given the ten seeks, on the Radeon 780M, with its file
+opens traced (`strace`), which is no timed reading. Between a seek's command
+and its answer master's application opens a chapter's file 48 times: 28
+looks, which are the playback horizon's two asks there, fourteen where the
+seek is admitted and fourteen where it completes ([unit
+29c](#unit-29c-the-seeks-horizon): an open and a close of each of the
+fourteen chapters, to tell that it is the file that was read), and between
+them 20 opens, the new reader's fourteen headers and its two chapters and
+the sources' side's four reads of the cameras' first chapters. The unit's
+application opens one 28 times: the 28 looks, and nothing between them. The
+launcher opens none. Ten seeks of ten are alike in each program; no
+progress record, whose first behind a seek asks for the horizon once more,
+fell between two seeks of this reading. Up to the first seek's answer the
+two applications open the same files but for that seek's twenty. This is
+the reading that says the sources' side lends: no test starts its sources
+on a device.
+
+**The masters.** The measure, the device tests, the cases by role and the
+single edits are of the unit's change on master `a08db6071`. The branch is
+made on master `7e48ddfb3`, five merges further: a mend of the prompts'
+twin (https://github.com/cjolivier01/HockeyMONStream/pull/842), [unit
+31g](#unit-31g-the-exported-job), eight comments of the AMD sides
+(https://github.com/cjolivier01/HockeyMONStream/pull/846), and two merges of
+documents (https://github.com/cjolivier01/HockeyMONStream/pull/847,
+https://github.com/cjolivier01/HockeyMONStream/pull/845). In the files this
+unit changes they add other units' rows to `PlayingSidesTest.cpp` and
+`AmdSidesTest.cpp` and their rules to the build file's end, and reword
+comments of `Sources.cpp`, `SeekSteps.h` and `Models.cpp`; no line of the
+element or of the sources' side's code. The unit's change is the same lines
+on both masters. On the branch's base the device-free tests were run
+again, the launcher's bytes compared again and the kinds read again;
+nothing was played on a device again.
+
+**The check, once.**
+
+- *Without a device*, under ROCm, the unit's change on master `1ec18294e`,
+  whose sources the branch's base has: the package's device-free tests that
+  are built from the sides, 54 (the 53 that link the sides' library and the
+  one that compiles them to capture), with twelve more (four of the
+  launcher's own, the two that launch the built programs, two that read
+  their text, and four cases' twins), 66 in all, and the element's
+  `va_stereo_source_element_test`: every one passes, on the Radeon 780M's
+  host, each inside a container that reaches no GPU.
+  `amd_playing_sides_test` has 6,296 checks, `amd_sides_test` 384,
+  `amd_lent_reader_test` 29, `va_stereo_source_element_test` 75, and
+  `one_application_launch_test` 915 launches. On master `a08db6071` the set
+  had 65 tests, and every one passed there too, forty of them on the Radeon
+  RX 9060 XT's host.
+- *On the Radeon 780M, without the application*: the element's graph test
+  and the steps', each in the three import modes: 1,398 and 921 checks, none
+  failed.
+- *On the Radeon 780M, by the application*, each rule's own program with
+  the rule's arguments, the launcher beside it where a case compares the
+  two: `amd_seek_one_test`, the application's thirteen cases in 22
+  launches, and `amd_calibration_cases_one_test`, the application's 34
+  cases. No `MIOpen Error` line was printed, no claim was left, and the
+  account's model stores were the same before and after.
+- *The kinds*, with the branch's build files: `scripts/check_target_kinds.py`
+  finds no problem under either configuration: of 1,602 rules a ROCm build
+  has 1,241 and leaves out 361 as NVIDIA's, and a CUDA build has 1,316 and
+  leaves out 285 as AMD's and one by a constraint of its own.
+- *The launcher's bytes*: above.
+
+**Single edits.** Nineteen, by hand, each one change of one place, against
+the device-free test that is to fail for it, built in a clone of their own
+and run where no GPU can be reached: five of the slot, five of the process's
+slot and what the sides ask of it, the end at a pass's end, five of the
+sources' side, and three of the element's functions as an element that
+never ran answers them. Sixteen fail their test. Three pass, the three that
+were named before any ran:
+
+- the lend takes a reader only where the element left one that is a reader
+  (`!left->reader`): no thread leaves a reader that is none;
+- the reader's end inside the watchdog's reach (`last.reset()`): without it
+  the reader ends when the function returns, behind the watchdog, and no
+  test sees how far a bound reaches;
+- the lend itself where sources are released (`LendReaderOf(stopped)`): no
+  source of a device-free test is started, so none leaves a reader to lend.
+  That the side lends is held on a device, by the count of opens and by the
+  measure (above).
+
+No edit of the element's thread was made: what the thread does with a
+reader is held on a device alone, and no edited program runs where a GPU
+can be reached.
+
+**What no check holds.**
+
+- *That the sources' side lends.* The making's take is held without a
+  device, and the element's thread and a side written like the real one on a
+  Radeon. That `ReleaseSources` asks the stopped element for its reader is
+  held by two readings and by no test: the count of opens and the measure.
+  A change that lost that call would cost a seek what the unit gains and
+  change no answer.
+- *A seek's time.* No check holds it, as before.
+- *The one wait at the first descriptor past the table's 64.* It was read
+  once, by a trace; no check holds where it falls or that it falls once.
+- *The watchdog's reach.* The end of a lent reader at a pass's end is
+  inside the teardown's watchdog by the code; no test stalls a reader's end
+  to see the watchdog end the process.
+- *A reader's end on another thread than it was made on.* A reader is made
+  on one element's thread, placed and read on the next element's, and ended
+  on the thread that lets it go: the main thread at a pass's end, or the
+  thread that drops an element's last reference. `VaStereoVideo` asks for
+  one user at a time and for no one thread; the graph tests end readers on
+  the test's main thread in each import mode, and the cases by role on the
+  application's.
+
+**Left as it is.** The lend does not cross two passes of a preparation (the
+alignment's pass, the mask's, the graph that plays): the release of the
+prepared models cannot tell a pass's end from a launch's, and a reader left
+in the slot at a launch's end would hold two decoders, their pictures and
+their descriptors until the process ends. So a calibration's passes each
+open the cameras once, as before; the restart inside the last pass is the
+one this unit serves. What stays of a seek's time is the reader's seek,
+which is the launcher's whole seek too, and what the shared lines add
+around it: the unit's seek on the Radeon RX 9060 XT is, at the medians of
+the counted seeks, 60, 60 and 72 ms from the command to the stop of the
+sources, 1,002, 1,004 and 1,042 ms for the replacement to its publication,
+which holds the reader's seek, 63, 66 and 36 ms from there to the first
+pair and 36, 29 and 47 ms from the first pair to the answer (Program into
+the sink that discards, under a window, a stitched playback), where the
+launcher answers after 1,121, 1,120 and 1,039 ms.
+
+**The logs.** Each count above is a line of a log of the unit's evidence,
+which is not in the repository.
 
 ### Unit 30: calibration
 

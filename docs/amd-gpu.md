@@ -2084,8 +2084,13 @@ refuses a seek, as the launcher's does, in the application's words.
 
 The application's seek replaces its sources. The stereo source element that
 stands is flushed behind, stopped and removed, and a new one is made at the
-place asked, with a reader of its own (`amd_sides/SeekSteps.h`); the
-launcher seeks its readers in place. The new source is held until the
+place asked (`amd_sides/SeekSteps.h`); the launcher seeks its readers in
+place. From
+[unit 29d](gpu-backend-one-application-plan.md#unit-29d-the-reader-lent-across-a-seek-and-a-restart)
+the new element is given the cameras the old one had open and seeks them to
+the place, as the launcher does, where it made a reader of its own before
+(`amd_sides/LentReader.h`); a calibration's restart, which makes the
+pipeline again, hands them on the same way. The new source is held until the
 application has published the replacement, so that its first pair is the
 picture the seek completes on. The run's outputs retire their work on the
 old place when the flush begins (`amd_sides/RunSeek.h`), and none is paused
@@ -2110,15 +2115,21 @@ A seek that is asked once the stream's end has reached an output is
 `rejected ... nonlocal-output-active`, with a line that says why: an AMD
 output shows its run once, and the run ends as it was ending.
 
-On the Radeon RX 9060 XT the one application's seek takes longer than the
-launcher's in every kind of launch. At the median its first pair comes
-after 1.4 to 1.5 s and its answer after 1.4 to 1.6 s, where the launcher's
-first pair comes after 1.1 to 1.2 s and its answer after 1.0 to 1.1 s, and
-single seeks of the application took up to 4.6 s to the answer, the
-launcher's longest 1.4 s. On the Radeon 780M the two programs' ranges
-overlap: 1.9 to 2.0 s to the first pair against the launcher's 1.8 to
-2.3 s. The plan's section has the readings and their parts. No check holds
-a seek's time.
+On the Radeon RX 9060 XT a seek's first pair comes, at the median, after
+1,126 ms by the one application in Program into the sink that discards,
+after 1,122 ms under a window and after 1,140 ms in a stitched playback,
+where the launcher's comes after 1,204, 1,210 and 1,086 ms. Its answer comes
+after 1,164, 1,148 and 1,194 ms, the launcher's after 1,121, 1,120 and
+1,039 ms, and no single seek of the application took more than 1.4 s to its
+answer. That is the reading of
+[unit 29d](gpu-backend-one-application-plan.md#unit-29d-the-reader-lent-across-a-seek-and-a-restart),
+which hands the cameras on to a seek's new source: before it the
+application's first pair came about 0.2 s later in each kind. On the Radeon
+780M, read once and not as a timed reading, the application's first pair
+comes after 1.6 to 1.8 s and the launcher's after 1.8 to 2.3 s. The plan's
+sections of [unit 29](gpu-backend-one-application-plan.md#unit-29-seek) and
+of unit 29d have the readings and their parts. No check holds a seek's
+time.
 
 Two answers that are no seek's are the stereo source element's from this
 unit on. A launch started where the recording has no pair, at its length or
