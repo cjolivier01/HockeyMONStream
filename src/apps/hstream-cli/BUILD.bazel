@@ -4384,6 +4384,113 @@ cc_test(
     ],
 )
 
+# The lifecycle lists' cases that no other file plays by a program's role
+# (docs/gpu-backend-one-application-plan.md, unit 31d). AmdListCases.py plays them: an archive of one pair; an
+# archive's run stopped by `q` and by an interrupt; a paused run whose input ends; a run that is terminated,
+# with the next launch of its game, and one that is stopped, terminated, interrupted and continued; and the
+# six clips. With `--outputs`, which has rules of its own so that each set stands inside its rule's time:
+# three archives of named sizes and codecs, the same terminated, an archive's run under the desktop's
+# commands, a run to the recording's end, an archive without sound, the stitched archive beside Program's,
+# alone and terminated, and a managed run that an interrupt stops. Every case plays a private copy of the
+# game, writes into a directory of its own and says what its launches left there.
+HSTREAM_AMD_LIST_SRCS = [
+    "AmdListCases.py",
+    "AmdPauseCommandCases.py",
+    "AmdProgramLifecycleTest.py",
+]
+
+HSTREAM_AMD_LIST_ENV = [
+    "HOME",
+    "HM_CONFIG_ROOT",
+    "HM_GAME_DIR",
+    "LD_LIBRARY_PATH",
+    "GST_PLUGIN_PATH_1_0",
+    "HSTREAM_AMD_TEST_GAME_ID",
+    "HSTREAM_AMD_TEST_START_SECONDS",
+    "HSTREAM_AMD_TEST_MODEL_CACHE",
+    "HSTREAM_AMD_TEST_LOGS",
+    "MIOPEN_CUSTOM_CACHE_DIR",
+]
+
+# The stops and the clips by the AMD launcher asked for the shared graph: what both programs are held to, and
+# the launcher's own answers.
+py_test(
+    name = "amd_list_lifecycle_test",
+    timeout = "long",
+    srcs = HSTREAM_AMD_LIST_SRCS,
+    args = ["$(location :hstream-cli)"],
+    data = [":hstream-cli"],
+    env_inherit = HSTREAM_AMD_LIST_ENV,
+    main = "AmdListCases.py",
+    tags = ["manual", "local", "gpu", "amd-only"],
+    target_compatible_with = AMD_ONLY,
+)
+
+# The same cases by the one application (`hstream-cli-one`), in its own role: what both programs are held to
+# alike, and for each answer that is the launcher's own, what the application says in its place (the cases'
+# table). The launcher's rule brings the configuration's files a launch under a test reads.
+py_test(
+    name = "amd_list_one_test",
+    timeout = "long",
+    srcs = HSTREAM_AMD_LIST_SRCS,
+    args = ["$(location :hstream-cli-one)", "--one"],
+    data = [":hstream-cli", ":hstream-cli-one"],
+    env_inherit = HSTREAM_AMD_LIST_ENV,
+    main = "AmdListCases.py",
+    tags = ["manual", "local", "gpu", "amd-only"],
+    target_compatible_with = AMD_ONLY,
+)
+
+# What a run writes (`--outputs`), by the AMD launcher asked for the shared graph, with the finalizer for the
+# managed run.
+py_test(
+    name = "amd_list_outputs_lifecycle_test",
+    timeout = "long",
+    srcs = HSTREAM_AMD_LIST_SRCS,
+    args = [
+        "$(location :hstream-cli)",
+        "--outputs",
+        "--finalizer=$(location //src/apps/hstream-finalize:hstream-finalize)",
+    ],
+    data = [":hstream-cli", "//src/apps/hstream-finalize:hstream-finalize"],
+    env_inherit = HSTREAM_AMD_LIST_ENV,
+    main = "AmdListCases.py",
+    tags = ["manual", "local", "gpu", "amd-only"],
+    target_compatible_with = AMD_ONLY,
+)
+
+# The same by the one application, in its own role.
+py_test(
+    name = "amd_list_outputs_one_test",
+    timeout = "long",
+    srcs = HSTREAM_AMD_LIST_SRCS,
+    args = [
+        "$(location :hstream-cli-one)",
+        "--one",
+        "--outputs",
+        "--finalizer=$(location //src/apps/hstream-finalize:hstream-finalize)",
+    ],
+    data = [":hstream-cli", ":hstream-cli-one", "//src/apps/hstream-finalize:hstream-finalize"],
+    env_inherit = HSTREAM_AMD_LIST_ENV,
+    main = "AmdListCases.py",
+    tags = ["manual", "local", "gpu", "amd-only"],
+    target_compatible_with = AMD_ONLY,
+)
+
+# Those cases themselves, both sets, played against a stand-in program that plays, stops, is terminated and
+# writes as each of the two programs does, with a finalizer beside it, and against the same program doing one
+# thing wrong: no GPU, no game and no backend. Every play starts programs and waits for them: a hundred
+# seconds on a host that runs nothing else, and more beside a test set.
+py_test(
+    name = "amd_list_case_test",
+    timeout = "long",
+    srcs = HSTREAM_AMD_LIST_SRCS + [
+        "AmdListCaseTest.py",
+        "AmdListStandIn.py",
+    ],
+    main = "AmdListCaseTest.py",
+)
+
 # The scoreboard of the one application for AMD (docs/gpu-backend-one-application-plan.md, unit 30d).
 
 # What the start-up reads of a launch's scoreboard before the game is claimed (amd_sides/ScoreboardLaunch.h),
