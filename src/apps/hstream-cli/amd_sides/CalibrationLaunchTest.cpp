@@ -39,6 +39,7 @@
 #include "hstream/src/libs/common/ConfigPath.h"
 #include "hstream/src/libs/media/TestMp4.h"
 #include "hstream/src/libs/program/CalibrationGraphSettings.h"
+#include "hstream/src/libs/program/ProgramBlendSettings.h"
 #include "hstream/src/libs/program/ProgramOutputRotation.h"
 #include "hstream/src/libs/program/ProgramScoreboardConfig.h"
 #include "hstream/src/libs/program/SinkSchema.h"
@@ -1480,6 +1481,28 @@ void TheSides(const fs::path& configs, const fs::path& root) {
       Expect(
           !calibrating(whole, Program()), "every key of the table on one line: " + Said(calibrating(whole, Program())));
     }
+    {
+      // The Stitching Experiments dialog's nine keys together on one line, as its line of a candidate's solve
+      // names them beside the count: the six constants at their one value in one option, the selection's
+      // method, and the blend with the alpha blend's width in one option. The whole question is asked.
+      const std::vector<std::string> dialogs{
+          "pipeline.streammux.batch-size=2,pipeline.streammux.sync-inputs=0,"
+          "pipeline.streammux.batched-push-timeout=2147483647,pipeline.streammux.frame-num-reset-on-stream-reset=0,"
+          "pipeline.streammux.frame-num-reset-on-eos=0,pipeline.hmstitcher.show=0",
+          "stitching.control_point_selection=legacy",
+          "stitching.blend_mode=alpha,stitching.blend_feather_fraction=0.05",
+          "pipeline.hmstitcher.calibration-frame-count=1",
+          "pipeline.hmplaycropper.show-scoreboard=0"};
+      for (const auto& line : {Panorama(), Program()})
+        Expect(
+            !calibrating(dialogs, line),
+            "the dialog's nine keys together on one line: " + Said(calibrating(dialogs, line)));
+      auto laplacian = dialogs;
+      laplacian[2] = "stitching.blend_mode=laplacian";
+      Expect(
+          !calibrating(laplacian, Panorama()),
+          "and with the mode the dialog's selector starts at: " + Said(calibrating(laplacian, Panorama())));
+    }
     // What a line that plays may name, and a launch that calibrates may not: said by the key, and before
     // any side is asked about what the key does.
     for (const auto& [option, key] :
@@ -1633,6 +1656,38 @@ void TheSides(const fs::path& configs, const fs::path& root) {
       }
       for (const char* key : {"telemetry.enabled", "pipeline.hmplaycropper.show-scoreboard"})
         value_row(std::string(key) + "=maybe", unread + key + " is no switch: it reads as 0, 1 or a boolean");
+      // The blend, which the Stitching Experiments dialog names on every line it makes: a mode the live
+      // stitcher does not run and an alpha blend's width outside its bounds, each in the words of the reader
+      // that refuses it, which are the configurator's.
+      const auto blend = [&](const amd::ProgramLaunch& launch) {
+        const auto& layers = launch.configuration.layers;
+        const auto resolved = hm::program::ResolveProgramBlendSettings(
+            {layers[0], layers[1], layers[2]}, launch.configuration.values, launch.configuration.ranks);
+        return resolved.ok() ? hm::stitching::ParseBlendMode(resolved->settings.mode).status() : resolved.status();
+      };
+      for (const char* option :
+           {"stitching.blend_mode=multiblend", "stitching.blend_mode=alpha,stitching.blend_feather_fraction=2"})
+        if (const auto launch = with(option)) {
+          Expect(!blend(*launch).ok(), std::string("the blend's reader refuses ") + option);
+          value_row(option, worded(blend(*launch)));
+        }
+      Expect(
+          Said(calibrating({"stitching.blend_mode=multiblend"}, Program()))
+                  .find("blend mode must be laplacian, alpha or gpu-hard-seam") != std::string::npos,
+          "a mode the live stitcher does not run: " +
+              Said(calibrating({"stitching.blend_mode=multiblend"}, Program())));
+      Expect(
+          Said(calibrating({"stitching.blend_mode=alpha,stitching.blend_feather_fraction=2"}, Program())) ==
+              unread + "Seam feather fraction must be a number in [0, 1]",
+          "an alpha blend's width outside its bounds: " +
+              Said(calibrating({"stitching.blend_mode=alpha,stitching.blend_feather_fraction=2"}, Program())));
+      for (const char* option :
+           {"stitching.blend_mode=laplacian",
+            "stitching.blend_mode=gpu-hard-seam",
+            "stitching.blend_mode=alpha,stitching.blend_feather_fraction=0.05"})
+        Expect(
+            !calibrating({option}, Program()),
+            std::string("a blend that reads: ") + option + ": " + Said(calibrating({option}, Program())));
       // What reads: the switches by each spelling, and the three texts by any one value.
       for (const char* option :
            {"telemetry.enabled=0",

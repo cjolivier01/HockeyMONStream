@@ -34,8 +34,9 @@ width that is not the saved maps' is each program's own: the launcher takes the 
 the canvas and solves at the line's reference; the application refuses the line before it takes the game. A solve that starts from the control points, as the Stitching Experiments dialog asks for a
 candidate's, says neither of a solve's first two stages, and keeps the owner the candidate is pending under.
 A solve that is asked for its inspection keeps the snapshot of its matches, a set of the game's own; a game
-whose settings name an edited set as its manual control points is solved from that set, which its maps'
-record then names, and is refused where the game does not hold the set.
+whose settings name an edited set as its manual control points is solved from that set, which the stitcher
+says and its maps' record then names, and is refused where the game does not hold the set. The dialog names
+its seam blend on every line of a candidate, the alpha blend with its width: both programs take it.
 
 CALIBRATION_STAND_IN is JSON: `application` (true: the one application's role), `fault` (a name or null),
 `pace` (seconds between two records), `answers` (the role's row of the cases' table).
@@ -274,6 +275,11 @@ class Launch:
         manual = (saved.get("stitching") or {}).get("manual_control_points")
         if self.fault == "manual_ignored":
             manual = None
+        # The stitcher says that it solves from the set. A faulty program does not say it, or says it of a
+        # solve that has no set.
+        if (manual and self.fault != "manual_unsaid") or (not manual and self.fault == "set_said_unasked"):
+            say("hmstitcher: reusing %d retained frame pairs with manual matches; automatic matching is bypassed"
+                % self.count())
         kept = self.fault == "maps_kept" and self.had_maps
         for name in ALIGNMENT:
             if self.fault == "seam_missing" and name == "seam_file.png" and self.had_maps:
@@ -598,6 +604,13 @@ class Launch:
         if shows and self.application and self.fault == "show_refused" and what != "refuse":
             what, owner = "refuse", (78, "The AMD application does not yet support a launch whose line says "
                                          "--show (hm::application::StartUp)")
+        # The dialog names its blend on every line it makes: a faulty application refuses the mode, or the
+        # alpha blend's width, on a line that calibrates.
+        for fault, key in (("blend_refused", "stitching.blend_mode"),
+                           ("feather_refused", "stitching.blend_feather_fraction")):
+            if self.application and self.fault == fault and key in self.options and what == "solve":
+                what, owner = "refuse", (78, "The AMD application does not yet support calibrating: the launch's "
+                                             "options or overlay name %s (hm::application::StartUp)" % key)
         if shows and self.fault == "preview_solves" and what == "play":
             what = "solve"
         # The stitched stage on a game whose calibration is complete and whose mask was left out: the

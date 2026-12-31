@@ -516,11 +516,19 @@ class Candidate(Case):
     the control points' stage, with nothing removed and no claim; the count of frame pairs, the reference, the
     limit of control points and the selection's method are in the candidate's own settings; and the settings
     name nothing of a stitched output. It has none of the source game's files: the solve makes them. The
-    canvas width is in its settings as well, as in a game the desktop saved with one."""
+    canvas width is in its settings as well, as in a game the desktop saved with one.
 
-    def __init__(self, source, count, reference, method, points=400, width=2048):
+    `blend` is the mode of the dialog's seam blend selector, which starts at the game's own, and `feather` the
+    alpha blend's width: the dialog names the mode on every line it makes, and the width beside it in one
+    option where the mode is alpha (blend_options)."""
+
+    def __init__(self, source, count, reference, method, points=400, width=2048, blend="laplacian", feather=None):
         super().__init__(source.context, source.name + "_candidate")
         self.count, self.reference, self.method, self.points = count, reference, method, points
+        assert (blend == "alpha") == (feather is not None), ("the alpha blend alone has a width", blend, feather)
+        self.blend = "stitching.blend_mode=" + blend
+        if feather is not None:
+            self.blend += ",stitching.blend_feather_fraction=%s" % feather
         self.owned_by = "stitch-experiment-%d-%d-1" % (os.getpid(), time.monotonic_ns())
         saved = yaml.safe_load(source.config.read_text())
         stitching = saved.setdefault("stitching", {})
@@ -570,7 +578,7 @@ class Candidate(Case):
         """What every line the dialog makes of a candidate begins with."""
         return [self.context.cli, "-g", self.game.name, "--enable-sources=URI-MULTIPLE", "--stitching-calibration-only",
                 "-c", self.context.structural(), "--options=" + DESKTOP_OPTIONS,
-                "--options=stitching.control_point_selection=" + self.method]
+                "--options=stitching.control_point_selection=" + self.method, "--options=" + self.blend]
 
     def solve(self):
         """The dialog's line of a candidate's solve, and the variables it sets for it."""
@@ -1322,22 +1330,23 @@ def edited(case):
     dialog's line, which keeps the snapshot of its automatic matches. That set is made into an edited one
     without the desktop, as the match editor's Save makes one (one match of each frame pair taken out, by the
     stitching library's own writer), for a second candidate whose settings name it. The dialog's line of that
-    candidate's solve calibrates it from the edited set: under its owner, with no control point looked for,
-    and the maps' record names the set."""
+    candidate's solve calibrates it from the edited set: under its owner, with the stitcher saying that it
+    takes the retained pairs with their manual matches and looks for none itself, and the maps' record names
+    the set. Both lines name the alpha blend with its width, as the dialog does while its selector is there."""
     editor = case.context.editor
     assert editor, (case.name, "this case makes an edited match set without the desktop: name the program that "
                                "makes one with --editor=PATH")
     case.calibrated()
-    first = Candidate(case, count=2, reference="00:00:05", method="legacy")
+    first = Candidate(case, count=2, reference="00:00:05", method="legacy", blend="alpha", feather="0.05")
     line, variables = first.solve()
-    run = first.launch(line, env=variables)
+    run = first_run = first.launch(line, env=variables)
     what = "the solve whose matches are edited"
     first.ended_well(run, what)
     first.played(run, what, tracks=False, answers=dict(case.context.answers, state="always"))
     first.solved(run, what, mask=False, stages=FROM_FEATURES)
     snapshot = first.state_saved().get("match_snapshot")
     assert snapshot, (case.name, what, "no snapshot of the matches", first.state_saved())
-    second = Candidate(first, count=2, reference="00:00:05", method="legacy")
+    second = Candidate(first, count=2, reference="00:00:05", method="legacy", blend="alpha", feather="0.05")
     made = subprocess.run([editor, str(first.game), str(second.game)], stdin=subprocess.DEVNULL, capture_output=True,
                           text=True, timeout=300)
     fingerprint = made.stdout.strip()
@@ -1356,6 +1365,14 @@ def edited(case):
         case.name, what, "the settings' manual control points", second.saved()["stitching"])
     made = second.record()
     assert made.get("manual-control-points") == fingerprint, (case.name, what, "the manual set", made)
+    # The stitcher's own word that the solve was from the set: it takes the pairs the set retained, with their
+    # manual matches, and matches nothing itself.
+    reused = re.search(r"reusing (\d+) retained frame pairs with manual matches; automatic matching is bypassed",
+                       text_of(run))
+    assert reused and int(reused[1]) == 2, (case.name, what, "the stitcher does not say that it solves from the set",
+                                            text_of(run)[-3000:])
+    assert not re.search(r"reusing \d+ retained frame pairs with manual matches", text_of(first_run)), (
+        case.name, "the first solve says that it solves from a set")
     assert not (second.state / "rink_mask_0.png").exists(), (case.name, what, "a rink mask was made")
     keep_game(first)
     keep_game(second)

@@ -338,6 +338,17 @@ def main():
                 ("no_snapshot", "edited", False, ("no snapshot of the matches",)),
                 ("no_snapshot", "edited", True, ("no snapshot of the matches",)),
                 ("candidate_from_input", "edited", True, ("the stages",)),
+                # The stitcher's own word for a solve from the set: a program that does not say it, and one
+                # that says it of the solve that had no set.
+                ("manual_unsaid", "edited", False, ("the stitcher does not say that it solves from the set",)),
+                ("manual_unsaid", "edited", True, ("the stitcher does not say that it solves from the set",)),
+                ("set_said_unasked", "edited", False, ("the first solve says that it solves from a set",)),
+                ("set_said_unasked", "edited", True, ("the first solve says that it solves from a set",)),
+                # The dialog's blend on a candidate's lines: an application that refuses the mode, and one
+                # that refuses the alpha blend's width.
+                ("blend_refused", "candidate", True, ("the status", "78")),
+                ("blend_refused", "edited", True, ("the status", "78")),
+                ("feather_refused", "edited", True, ("the status", "78")),
                 # The playback's restart reads the game again.
                 ("edit_unseen", "restart_edit", False, ())):
             refused(fault, case, application, *named)
