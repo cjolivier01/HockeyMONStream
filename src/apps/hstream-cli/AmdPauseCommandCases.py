@@ -60,7 +60,8 @@ def lifecycle():
 
 CASES = ["pause_quit", "pause_desktop_quit", "pause_sigint", "pause_long", "pause_four", "pause_twice",
          "pause_before_first",
-         "pause_at_end", "key_pause", "key_pause_at_end", "controls", "tone_typed", "tone_command",
+         "pause_at_end", "key_pause", "key_pause_quit", "key_pause_at_end", "controls", "tone_typed",
+         "tone_command",
          "drawing_command", "progress_records", "progress_screen"]
 
 # How long a case waits where it waits: `quiet` is how long a paused run is watched for a pair it must not
@@ -552,6 +553,31 @@ def key_pause_case(context, name):
             case.quiet(run, 1, 2)
             assert REFUSED_COMMAND not in text_of(run), (name, "the key was refused")
         assert len(frames) >= run.taken[-1][2], (name, len(frames))
+        changed = case.close()
+        print(json.dumps(dict(case=name, role=context.role, exit=run.code, frames=len(frames), changed=changed)),
+              flush=True)
+    except BaseException:
+        print(text_of(run), file=sys.stderr)
+        raise
+
+
+def key_pause_quit_case(context, name):
+    """The key `p` and then `q`, with no `r` between: a stop behind a pause of the application's pipeline. The
+    application plays a paused pipeline again where it stops it, and the run ends as any stopped run does:
+    by 0, with no error and with its one last record, whose number is the pairs it said; no pair is reported
+    while it is paused. The launcher has no such key, says so, plays on, and ends at its `q`."""
+    case, pace = Case(context, name), context.pace
+    if context.answers["key"] is None:
+        steps = [(20, "p"), (After(pace.settle), None), (After(pace.key_quiet), "q")]
+    else:
+        steps = [(20, "p"), (context.answers["key"], None), (More(10), "q")]
+    run = case.launch(case.line("FAKE"), steps)
+    try:
+        frames = case.held(run, None, len(steps))
+        if context.answers["key"] is None:
+            case.quiet(run, 1, 2)
+            assert REFUSED_COMMAND not in text_of(run), (name, "the key was refused")
+        assert len(frames) >= run.taken[0][2], (name, len(frames))
         changed = case.close()
         print(json.dumps(dict(case=name, role=context.role, exit=run.code, frames=len(frames), changed=changed)),
               flush=True)
@@ -1099,6 +1125,8 @@ def play_case(context, name):
         pause_case(context, name)
     elif name == "key_pause":
         key_pause_case(context, name)
+    elif name == "key_pause_quit":
+        key_pause_quit_case(context, name)
     elif name == "key_pause_at_end":
         key_pause_at_end_case(context, name)
     elif name == "controls":
