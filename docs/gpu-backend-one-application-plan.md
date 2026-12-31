@@ -27521,7 +27521,7 @@ backend; the two case rules and the capture's are manual, on a Radeon.
 
 | What | What it does or refuses | Its test |
 | --- | --- | --- |
-| `InstanceStreamIsThePanorama`, `RenderSinksChannel` | Yes and the monitor's channel for a launch that only stitches and for the benchmark's stage, no and Program's for Program's graph, the player scan and a configuration with some of the five stages off; the configurations that leave no render sink | `amd_stitched_monitor_test`, on the shipped structural file's sections through the application's own function for each kind of stage |
+| `InstanceStreamIsThePanorama`, `RenderSinksChannel` | Yes and the monitor's channel for a launch that only stitches and for the stitching benchmark's stage, no and Program's for Program's graph, the player scan and a configuration with some of the five stages off; the configurations that leave no render sink | `amd_stitched_monitor_test`, on the shipped structural file's sections through the application's own function for each kind of stage |
 | `IsRenderSinksChannel`, `RenderSinksChannelText`, `RenderSinksOutputWords` | Which element is a render sink's channel, its name, its words | `amd_stitched_monitor_test` |
 | `RenderSinksPictureOf` | Program's size as named; the panorama's size from the sinks' pad; a monitor's launch without its element, an element in no sinks, a pad without caps, caps that are no picture's | `amd_stitched_monitor_test`, on a stand-in for the instance's sinks; `amd_archive_launch_test`, in the real bin |
 | `OpenStitchedMonitor` | Refuses a rink map before it makes anything | `amd_stitched_monitor_test`; `amd_preview_outputs_test` through `OpenPreviewOutput` |
@@ -27574,9 +27574,8 @@ rules), so no target of a CUDA configuration names them, and
 sources of the cases' twin alone; a Python test's source is in no output a
 build hashes (the twin's ten outputs are its launcher, its environment and
 its runfiles' lists), and the build file changes in comment lines alone
-(`logs/kfiles-rocky-k.txt`). The cases by role, the capture's rule and the
-hardware tests are played at `786987b1b` with the units' case sets, at the
-merge the last paragraph of this measure names.
+(`logs/kfiles-rocky-k.txt`). The cases by role and the capture's rule are
+played again at the merge, below.
 
 *At `66ee54b27`, without a device.* x86-64, CUDA, `//...` with the manual
 rules of the two packages that are not AMD-only, master and `66ee54b27` on
@@ -27672,18 +27671,96 @@ the 780M as well, 477 checks, none failed
 on its game, each rule's log says its root's test processes were gone when
 the build tool returned, and no log has a `MIOpen Error` line.
 
-*What waits for the merge of the master that holds [unit
-31e](#unit-31e-managed-runs-and-recordings-under-a-preview).* The case sets
-of the units under this one by the one application
-(`amd_program_fake_one_test`, `amd_stitched_playback_one_test`,
-`amd_pause_commands_one_test`, `amd_rest_one_test`,
-`amd_rest_settings_one_test`, `clip_length_one_test`,
-`amd_managed_telemetry_one_test`, `amd_preview_one_test`,
-`amd_seek_one_test`) were not played at this code, and the rates of this
-section are no counted reading: both are made once, at that merge, before
-it. The unit's own cases by role, its capture's rule and the hardware tests,
-played at `66ee54b27`, are played there at the unit's code too: `786987b1b`
-changes the sides' library.
+*At the merge of the master that holds [unit
+31e](#unit-31e-managed-runs-and-recordings-under-a-preview).* The branch
+holds that master, `7d0d5fa1b`, by one merge, `27e58314e`. Five files met,
+and one test met without a mark:
+
+- `amd_sides/Preview.cpp`. Unit 31e has Program's stage take the map its
+  instance's sinks keep for their archives before it loads one, and this
+  unit has a stage that only stitches read nothing of the desktop's rink
+  map. This unit's test stands around unit 31e's lines: a stitching stage
+  asks its sinks for no map either.
+- `amd_sides/Startup.cpp`, the head comment alone: the stitched playback
+  under a window is its item 10 and the benchmarks its item 11. The code
+  merged as the two units wrote it. A detection benchmark's line is read as
+  a stitched playback's only into the sink that discards alone
+  (`ReadAsItsPlayback`, [unit 31c](#unit-31c-the-benchmarks)), so with the
+  render sink it stays no line now that a stitched playback's line with one
+  is opened: units 31c's and 31e's rows for a benchmark into `RENDER`,
+  `RENDER,FAKE` and `FAKE,RENDER` hold that at the merge. That benchmark's
+  stage has the detector on and is no stitching stage by this unit's
+  question, whose answer names a render sink's channel: its line has no
+  render sink and names no window.
+- `amd_sides/PlayingSidesTest.cpp`: the includes. Without a mark: unit 31e's
+  `ThePreviewTakesTheArchivesMap` makes its context as the file makes one,
+  which since this unit is a launch's that only stitches, and asks Program's
+  preview of it; the merge makes that context Program's stage. The row for
+  what the merge decides is a third pass of that test: a stage that only
+  stitches whose sinks' element keeps a map, with the desktop's checkbox on
+  and a window for Stitched: the monitor is built, and the builder says
+  nothing of a rink map and has none.
+- `AGENTS.md` and `docs/amd-gpu.md`: both units' sentences, without the
+  clause that a stitched playback with the render sink is refused until
+  this unit.
+
+The merge was checked once, at tree `1ff226359742`, from which the merge's
+tree differs in documents alone (`docs/amd-gpu.md` and this plan). ROCm
+builds the two programs, the finalizer and the package
+(`logs/build-ripper-r3.txt`, `logs/build-ripper-r3-all.txt`). The package's
+device-free set, every test rule of `//src/apps/hstream-cli` that is not
+manual and not NVIDIA's, each by hand in a container that reaches no GPU: 86
+rules, every one passes (`logs/tests-ripper-r3-own.log`,
+`logs/tests-ripper-r3-p1.log` to `-p10.log`); among them, by their checks,
+`amd_playing_sides_test` 4,050, `amd_stitched_launch_test` 71,
+`amd_stitched_monitor_test` 105, `amd_archive_launch_test` 506,
+`amd_archive_sinks_test` 1,240, `amd_preview_settings_test` 398,
+`amd_preview_channel_test` 831, `amd_preview_outputs_test` 142,
+`amd_preview_attach_test` 87, `amd_program_launch_test` 932, with
+`one_application_launch_test`'s 792 launches and the cases' twin's 113 cases
+played, none failed. On the Radeon RX 9060 XT, each rule by the build tool
+as it is written, the launcher first: the eight stitched cases under a
+window by the launcher (76.6, 48.2 and 26.5 s for four, three and one of
+them) and by the one application (77.1, 61.9 and 28.9 s); the capture's
+rule, its three cases with the monitor's `calibration`, in 184.5 s; and
+`rink_maps_preview` of unit 31e's settings beside a preview
+(`amd_rest_preview_settings_one_test`) by the one application, in 249.0 s,
+for Program's side of what met in the preview's builder: the application
+runs the map's tool as often as the launcher beside it, and the stitching
+stage's side is this unit's `stitched_rink_map`. The Radeon was at rest
+before each run, no run left a claim on its game, each rule's log says its
+root's test processes were gone when the build tool returned, and no log has
+a `MIOpen Error` line (`logs/check-card-ripper-r3.txt`,
+`logs/rule-ripper-r3-*.log`). ROCm by hash, `//...` and the launcher's
+streaming program, at the tree the merge took in (`a32078c0c83a`) and at the
+merge, in one root with no cache: of the merge's 10,067 outputs 9,867 are
+the same bytes, 147 differ and 53 are the merge's alone, none is gone: the
+147 are the sides' library, the sides' objects in their three builds with
+the own objects of ten tests, the one application's two programs and the 36
+tests that link the sides; the 53 are the unit's three tests and the objects
+of its two new sources. The launcher's two programs and the eight objects of
+its own sources are the same bytes, and the 2,336 compile command lines both
+trees have are identical (`logs/shacmp-ripper-rocm-u31e-r3.txt`,
+`logs/launcher-ripper-u31e-r3.txt`, `logs/cmdcmp-ripper-rocm-u31e-r3.txt`).
+x86-64 and the Jetson count by a sentence: against the master it holds the
+unit changes 39 files, of which a CUDA rule names four, the three sources of
+the cases' twin (`AmdStitchedPreviewCases.py`,
+`AmdStitchedPreviewStandIn.py`, `AmdStitchedPreviewCaseTest.py`), a rule
+that is new with the unit, and the package's build file, for that rule; the
+pairs by hash above were made with that difference, and nothing since
+changes what a CUDA rule is given but the twin's Python sources, which are
+in no output a build hashes (`logs/kfiles-ripper-r3-a.txt`,
+`logs/kfiles-ripper-r3-b.txt`).
+
+Not run at the merge:
+
+- the one application's case sets of the units under this one;
+- the package's hardware tests, which were played at `66ee54b27`;
+- the Radeon 780M, where the cases by role and the capture's rule were
+  played at `66ee54b27`;
+- a counted reading of this section's rates.
+
+They belong to the cutover's gate ([unit 32](#unit-32-cutover)).
 
 **Single edits.** Each line the unit changed in the sides was edited once in
 each way the shared script knows (a condition made true or false, an operand
