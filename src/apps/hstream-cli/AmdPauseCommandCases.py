@@ -564,7 +564,8 @@ def key_pause_case(context, name):
 
 def key_pause_quit_case(context, name):
     """The key `p` and then `q`, with no `r` between: a stop behind a pause of the application's pipeline. The
-    application plays a paused pipeline again where it stops it, and the run ends as any stopped run does:
+    application plays a paused pipeline again where it stops a graph that has neither ended nor failed, and
+    the run ends as any stopped run does:
     by 0, with no error and with its one last record, whose number is the pairs it said; no pair is reported
     while it is paused. The launcher has no such key, says so, plays on, and ends at its `q`."""
     case, pace = Case(context, name), context.pace

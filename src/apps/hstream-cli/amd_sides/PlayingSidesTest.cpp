@@ -1443,10 +1443,14 @@ void TheSourcesMade(const fs::path& games, const Chapters& chapters) {
       {{{"high-bit-depth", "TRUE"}}, GST_VIDEO_FORMAT_P010_10LE},
       {{{"high-bit-depth", "1"}}, GST_VIDEO_FORMAT_P010_10LE},
       {{{"high_bit_depth", "true"}}, GST_VIDEO_FORMAT_P010_10LE},
-      // A value is read without the blanks at its two ends, as the application's parser reads a switch.
+      // A value is read without the blanks at its two ends, as the plugin properties' parser reads a switch
+      // for the stitcher's bin. A launch hands the side a blank under the spelling with underscores alone:
+      // the configurator reads the other itself, refuses a blank there and writes 1 or 0 over it.
       {{{"high-bit-depth", " true"}}, GST_VIDEO_FORMAT_P010_10LE},
       {{{"high-bit-depth", "1\n"}}, GST_VIDEO_FORMAT_P010_10LE},
       {{{"high-bit-depth", "\t FALSE "}}, GST_VIDEO_FORMAT_NV12},
+      {{{"high_bit_depth", " true"}}, GST_VIDEO_FORMAT_P010_10LE},
+      {{{"high_bit_depth", "0 "}}, GST_VIDEO_FORMAT_NV12},
       {{}, GST_VIDEO_FORMAT_NV12},
       {{{"high-bit-depth", "1"}, {"high-bit-depth", "0"}}, GST_VIDEO_FORMAT_NV12},
       {{{"high-bit-depth", "0"}, {"high-bit-depth", "1"}}, GST_VIDEO_FORMAT_P010_10LE},
@@ -1475,9 +1479,10 @@ void TheSourcesMade(const fs::path& games, const Chapters& chapters) {
 }
 
 // A stop behind a pause of the pipeline (unit 24d). The application plays a paused pipeline again where it
-// stops it and says nothing of that at the seam, so the side's stop ends the pipeline's reason itself: the
-// source's wait for its last pairs is measured on a clock that runs. A stage's phase is not the stop's to
-// end: the bin's clock stands in one, stopped or not.
+// stops a graph that has neither ended nor failed, and says nothing of that at the seam, so the side's stop
+// ends the pipeline's reason itself: the source's wait for its last pairs is measured on a clock that runs.
+// A stage's phase and an operator's selection are not the stop's to end: the bin's clock stands in each,
+// stopped or not.
 void AStopBehindAPausedPipeline(const fs::path& games, const Chapters& chapters) {
   using namespace hm::sources;
   Application application;
@@ -1525,6 +1530,14 @@ void AStopBehindAPausedPipeline(const fs::path& games, const Chapters& chapters)
   stands("in a calibration phase, stopped or not");
   Silent("the phase ends", [&] { update_uri_playlist_calibration_phase(&bin, FALSE); });
   runs("once the phase has ended");
+  // Nor is an operator's selection.
+  Silent("a selection and a stop in it", [&] {
+    update_uri_playlist_operator_selection_phase(&bin, TRUE);
+    stop_uri_playlist_sources_gracefully(&bin);
+  });
+  stands("in an operator's selection, stopped or not");
+  Silent("the selection ends", [&] { update_uri_playlist_operator_selection_phase(&bin, FALSE); });
+  runs("once the selection has ended");
   Silent("the stopped sources go", [&] { release_uri_playlist_generation_state(&bin); });
   application.stage_contexts[0].clear();
 }

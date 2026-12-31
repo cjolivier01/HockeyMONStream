@@ -401,9 +401,9 @@ std::vector<std::filesystem::path> Chapters(const NvDsSourceConfig& config) {
 }
 
 // Whether the stitcher of this configuration stitches at ten bits: its typed property, which is what the
-// stitcher's bin reads to say which packed format the stitcher takes. The value is read as the
-// application's parser reads a switch (gst_plugin_properties.cpp, parse_strict_bool): without the blanks at
-// its two ends, in any case. A value that is no switch is an error.
+// stitcher's bin reads to say which packed format the stitcher takes. The value is read as the plugin
+// properties' parser reads a switch for that bin (gst_plugin_properties.cpp, parse_strict_bool): without
+// the blanks at its two ends, in any case. A value that is no switch is an error.
 absl::StatusOr<bool> TenBitStitch(const HmStitcherConfig& stitcher) {
   bool ten_bit = false;
   for (const auto& property : stitcher.plugin_properties) {
@@ -990,10 +990,10 @@ void cancel_uri_playlist_frame_barrier(NvDsSrcParentBin* bin) {
 void stop_uri_playlist_sources_gracefully(NvDsSrcParentBin* bin) {
   // A stop ends a pause of the process first: the application does not say that the pause is over, and a
   // run whose sources are held and whose outputs are paused cannot end. Nor does it say that its pipeline
-  // plays again, which a stop makes a paused one do (stop_pipeline_gracefully): the pipeline's reason ends
-  // here, or the source's wait for its last pairs would be measured on a clock that stands. Then the source
-  // takes no further pair and ends its stream once the pairs it took have come out. The application sends
-  // its own end next and waits for the stream's: nothing is waited for here.
+  // plays again, which a stop makes a paused one do where its graph has neither ended nor failed
+  // (stop_pipeline_gracefully): the pipeline's reason ends here, or the source's wait for its last pairs
+  // would be measured on a clock that stands. Then the source takes no further pair and ends its stream once
+  // the pairs it took are out. The application sends its own end next and waits for the stream's, not this.
   (void)RunPause::OfTheRun().EndForStop();
   set_uri_playlist_waits_paused(bin, FALSE);
   if (GstElement* element = ElementOf(bin)) {
