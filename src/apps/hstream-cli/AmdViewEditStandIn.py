@@ -9,14 +9,19 @@ saved review, the leveling's and the crop's prompts; then every map, the seam, t
 project, the provenance and the identity written anew, with the input project, both stills and the control
 points as they were; the calibration saved as complete under the request's owner, the request gone; the mask
 made where the line makes one; and the playback. A stop or a failing tool leaves everything as it was.
+The application plays a saved request as it was saved: a line that names a canvas width names the width the
+request asks for, or the launch is refused by name before the game is claimed.
 
 The canvas width by the line, on a game whose calibration is saved complete with no request. The launcher
 goes by the maps: where they are of another width it calibrates again under a new owner, and else it plays.
 The application's configurator goes by the layers below the line: where the line's two filters are the
 game's own (the settings' where they name them, else both off, as the baseline has them) and its width is
 not the game's own settings' (none: 0) or not the maps', it stages a request itself, under a new owner or the
-line's, frames the saved alignment again and writes the width into the game's settings, so that the same
-line then plays; where the filters are not the game's own and the maps do not fit the launch, the
+line's, with the width written into the game's settings, and frames the saved alignment again, so that the
+same line then plays; a launch that is stopped inside that leaves the request, and the same line is then the
+request's own. A solve whose canvas a width limit narrows runs `pano_modify` too, where its variable names a
+program: a stop there ends the solve with nothing made. Where the filters are not the game's own and the maps
+do not fit the launch, the
 application's start-up refuses the launch by name. The two programs ask two questions of the saved maps: the
 launcher whether they fit the launch's limit (`fits`), the configurator whether their record names the
 launch's number. A line that names no width over maps a limit narrowed does not fit: the launcher makes
@@ -108,6 +113,18 @@ class Launch(prompted.Launch):
                     return "refuse", (78, "The AMD application does not yet support calibrating a game whose view "
                                           "edit is pending: %s (hm::application::StartUp)" % words)
                 return "refuse", (1, "hstream-cli: ABORTED: " + words)
+            # The application plays a saved request as it was saved: a width the line names is the request's
+            # own, and another is refused by name. A faulty one refuses the request's own width too.
+            named = self.options.get("stitching.max_output_width")
+            asked = str((request.get("desired_view") or {}).get("max_output_width") or 0)
+            if self.application and named is not None and (named != asked or self.fault == "own_width_refused"):
+                return "refuse", (78, "The AMD application does not yet support calibrating a game whose view edit "
+                                      "is pending: %s saves a request to frame its alignment again "
+                                      "(hstream_ui.stitching_calibration.reframe), and the launch's options or "
+                                      "overlay name another canvas width than the request's "
+                                      "(stitching.max_output_width: %s, the request's %s), for which the "
+                                      "configurator would stage the request again: a saved request is played as "
+                                      "it was saved (hm::application::StartUp)" % (self.game.name, named, asked))
             return "reframe", request["desired_owner"]
         width, made = self.options.get("stitching.max_output_width", "0"), self.made_width()
         present = all((self.state / name).exists() for name in ALIGNMENT)
@@ -140,6 +157,10 @@ class Launch(prompted.Launch):
                 if frames:
                     if self.fault == "width_other":
                         return "solve", str(uuid.uuid4())
+                    # Under a new owner, or the line's. A faulty one stages the view under the owner the game
+                    # had.
+                    if self.fault == "staged_owner_kept":
+                        return "restage", calibration.get("invalidation_id")
                     return "restage", self.expected_owner() or str(uuid.uuid4())
                 if other:
                     if self.fault == "choice_solves":
@@ -166,6 +187,28 @@ class Launch(prompted.Launch):
                 process.wait()
         return process.returncode
 
+    def solve(self, saved, owner):
+        """A solve sizes its canvas with `pano_modify` as a reframe does, behind its optimizer: the tool is
+        run there where its variable names a program, so that a case's wrapper holds it; a stop there ends
+        the solve with nothing made."""
+        self.solving = True
+        try:
+            return super().solve(saved, owner)
+        finally:
+            self.solving = False
+
+    def record(self, stage, status, message):
+        super().record(stage, status, message)
+        if getattr(self, "solving", False) and (stage, status) == ("optimizer", "complete"):
+            failed = self.tool()
+            if failed != 0:
+                code, said = self.views["tool_fails"]
+                if said:
+                    say("HSTREAM_CALIBRATION stage=canvas status=failed message=INTERNAL: Command failed with exit "
+                        "code %d" % failed)
+                say("hstream-cli: INTERNAL: Command failed with exit code %d" % failed)
+                raise SystemExit(code)
+
     def reframe(self, saved, owner):
         """Frames the saved alignment again and saves the calibration as complete under `owner`."""
         calibration = saved["hstream_ui"]["stitching_calibration"]
@@ -183,6 +226,13 @@ class Launch(prompted.Launch):
             calibration.pop("reframe")
             self.write(saved)
             calibration["reframe"] = request
+        if self.fault == "stop_completes":
+            # A faulty program says the calibration complete before its view is made.
+            pending = {key: calibration.get(key) for key in ("status", "stale_from")}
+            calibration["status"] = "complete"
+            calibration.pop("stale_from", None)
+            self.write(saved)
+            calibration.update(pending)
         status = self.tool()
         if status != 0 and self.fault != "tool_ignored":
             code, said = self.views["tool_fails"]
@@ -200,18 +250,30 @@ class Launch(prompted.Launch):
         view = request.get("desired_view") or {}
         width = str(view.get("max_output_width") or 0)
         stamp = uuid.uuid4().hex
+        # A reframe of the view the game had writes every file again all the same. A faulty program leaves the
+        # two maps of such a view as they were.
+        same_view = width == (self.made_width() or "0") and not view.get("projection")
+        # The record names the width the view was framed at. A faulty program's names another.
+        recorded = str(int(width) + 1) if self.fault == "recorded_width_other" else width
         for name in REMADE:
             if self.fault == "view_keeps_maps" and name.startswith("mapping_0000"):
+                continue
+            if self.fault == "same_view_untouched" and same_view and name in base.MAPS:
                 continue
             # Two programs frame one request alike: what each writes of a view is the view's alone.
             text = "%s of the view %s\n" % (name, json.dumps(view, sort_keys=True))
             if name == "stitching_canvas_provenance":
                 text = "version=2\nmax-output-width=%s\ncanvas-width=%s\ncanvas-height=1000\nprojection=%s\n" % (
-                    width, width, view.get("projection", ""))
+                    recorded, width, view.get("projection", ""))
             elif self.fault == "programs_differ" and self.application and name == "seam_file.png":
                 text = "%s as the application alone writes it\n" % name
             (self.state / name).write_text(text)
         (self.state / IDENTITY).write_text(stamp)
+        # The input project and both stills are the alignment's and stay as they were. A faulty program writes
+        # one of them again.
+        for fault, name in (("reframe_changes_project", "hm_project.pto"), ("reframe_changes_still", "left.png")):
+            if self.fault == fault:
+                (self.state / name).write_text("%s of the view %s\n" % (name, stamp))
         points = (self.state / OPTIMIZED).read_text() if (self.state / OPTIMIZED).exists() else "c n0 N1 x1 y1 X2 Y2\n"
         kept = [line for line in points.splitlines() if line.startswith(("c ", "i "))]
         if self.fault == "points_change":
@@ -248,11 +310,14 @@ class Launch(prompted.Launch):
                 calibration = saved["hstream_ui"]["stitching_calibration"]
                 calibration.update(status="pending", stale_from="canvas", artifacts_invalidated=True,
                                    rink_mask_status="pending", invalidation_id=owner)
+                width = int(self.options.get("stitching.max_output_width", 0))
                 calibration["reframe"] = dict(
                     version=1, source_generation=(self.state / IDENTITY).read_text(),
                     source_owner=(calibration.get("backend_generation") or {}).get("invalidation_id", "solve"),
-                    desired_owner=owner, source_diagnostics="",
-                    desired_view=dict(max_output_width=int(self.options.get("stitching.max_output_width", 0))))
+                    desired_owner=owner, source_diagnostics="", desired_view=dict(max_output_width=width))
+                # The width the launch asks for is written into the game's own settings with the request.
+                if self.fault != "width_unsaved":
+                    saved.setdefault("stitching", {})["max_output_width"] = width
                 self.write(saved)
             failed = self.reframe(saved, owner)
             if failed is not None:
@@ -271,6 +336,14 @@ class Launch(prompted.Launch):
         # Under the owner the reframe saved the calibration with, which a faulty one made another's.
         saved_under = self.calibration(self.saved()).get("invalidation_id")
         self.plan = lambda _: ("solve", saved_under)
+        # The application says in its restart's own record what became of a graph it calibrated in: `kept`
+        # where it goes on playing in it, `rebuild` where it made the graph again. Of passes of their own it
+        # says no such record, and the launcher, which calibrates in passes, says none. A faulty application
+        # says that it made again a graph it keeps.
+        own, stays = self.own_graph("solve")
+        if self.application and own:
+            say("HSTREAM_TIMING scope=calibration step=restart ms=0.0 detail=%s" % (
+                "kept" if stays and self.fault != "graph_rebuilt" else "rebuild"))
         status = super().run()
         if status == 0 and not self.makes_mask():
             # What the saved state says of a mask the line did not make: each program's own word.

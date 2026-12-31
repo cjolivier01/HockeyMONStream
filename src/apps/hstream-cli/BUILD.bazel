@@ -5105,10 +5105,12 @@ cc_test(
 # by the desktop's line, in each class of the saved-view edits (the width; a projection rendered in process;
 # one rendered by nona and enblend; the crop; the leveling, on the panorama's line); an interrupt while
 # `pano_modify` is held, and a `pano_modify` that fails, each with the Play that then completes the view;
-# a view under its review; and another canvas width by the line on a game calibrated in the case, in passes
-# and in the graph that goes on playing. The staged requests are made beforehand by the desktop's own opt-in
-# case, offscreen and with no play (SavedViewEditE2E.h), and named in HSTREAM_AMD_TEST_STAGED. A case can be
-# named alone.
+# a view under its review; and another canvas width by the line on a game calibrated in the case, in passes,
+# in the graph that goes on playing, and stopped inside it and played by the same line again. The staged
+# requests are made beforehand by the desktop's own opt-in case, offscreen and with no play
+# (SavedViewEditE2E.h), each by one plan whose keys the cases' head lists, and named in
+# HSTREAM_AMD_TEST_STAGED; HSTREAM_AMD_TEST_CONTROL names the lines the launcher's run of the cases printed,
+# which the application's run compares what it published with. A case can be named alone.
 HSTREAM_AMD_VIEW_EDIT_SRCS = [
     "AmdViewEditCases.py",
     "AmdPromptCases.py",
@@ -5117,6 +5119,8 @@ HSTREAM_AMD_VIEW_EDIT_SRCS = [
     "AmdProgramLifecycleTest.py",
 ]
 
+HSTREAM_AMD_VIEW_EDIT_ENV = HSTREAM_AMD_PROMPT_ENV + ["HSTREAM_AMD_TEST_STAGED", "HSTREAM_AMD_TEST_CONTROL"]
+
 py_test(
     name = "amd_view_edit_cases_test",
     srcs = HSTREAM_AMD_VIEW_EDIT_SRCS,
@@ -5124,7 +5128,7 @@ py_test(
     imports = ["."],
     args = ["$(location :hstream-cli)", "$(location //scripts:reference_run_user_config.yaml)"],
     data = [":hstream-cli", "//scripts:reference_run_user_config.yaml"],
-    env_inherit = HSTREAM_AMD_PROMPT_ENV + ["HSTREAM_AMD_TEST_STAGED"],
+    env_inherit = HSTREAM_AMD_VIEW_EDIT_ENV,
     tags = ["manual", "local", "gpu", "amd-only"],
     timeout = "eternal",
     target_compatible_with = AMD_ONLY,
@@ -5145,7 +5149,7 @@ py_test(
         "--launcher=$(location :hstream-cli)",
     ],
     data = [":hstream-cli", ":hstream-cli-one", "//scripts:reference_run_user_config.yaml"],
-    env_inherit = HSTREAM_AMD_PROMPT_ENV + ["HSTREAM_AMD_TEST_STAGED"],
+    env_inherit = HSTREAM_AMD_VIEW_EDIT_ENV,
     tags = ["manual", "local", "gpu", "amd-only"],
     timeout = "eternal",
     target_compatible_with = AMD_ONLY,

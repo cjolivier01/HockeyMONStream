@@ -21,7 +21,9 @@ import tempfile
 import yaml
 
 START = "60"
-PLANS = dict(width=dict(max_output_width=2048),
+# The staged plans, as the cases' head lists them: each on maps made under a width limit of 2048, but `whole`,
+# whose maps are of the whole canvas.
+PLANS = dict(width=dict(max_output_width=1536),
              in_process=dict(projection="cylindrical", max_output_width=2048),
              tools=dict(projection="orthographic", max_output_width=2048),
              crop=dict(max_output_width=2048, crop=[0.1, 0.88, 0.2, 0.75]),
@@ -57,17 +59,21 @@ def staged_state(directory, plan, view):
     state = directory / plan / "_hockeymon"
     state.mkdir(parents=True)
     owner, solve, generation = "view-" + plan, "solve-" + plan, "generation-" + plan
+    # The limit the staged maps were made under, and their canvas: the base's 2048, or none and the whole canvas.
+    made, canvas = (0, 11932) if plan == "whole" else (2048, 2048)
     claim = dict(invalidation_id=solve, stitch_frame_time="00:04:30", control_point_filtering=[False, False])
     request = dict(version=1, source_generation=generation, source_owner=solve, desired_owner=owner,
                    source_diagnostics="", source_solver=dict(control_points=500, frame_count=4),
-                   source_view=dict(projection="general-panini", max_output_width=0),
+                   source_view=dict(projection="general-panini", max_output_width=made),
                    source_backend_generation=dict(claim), desired_view=dict(view),
                    source_image_sha256=["0" * 64, "1" * 64])
+    # The desktop's Save writes the edited view into the game's own settings: the width where the plan names one.
+    named = {key: view[key] for key in ("max_output_width",) if key in view}
     saved = dict(
         game=dict(videos=dict(left=["a.mp4"], right=["b.mp4"]), stitching=dict(frame_offsets=dict(left=1.25, right=0))),
         stitching=dict(stitch_frame_time="00:04:30", mapping_backend="nona",
                        projection_framing=dict(auto_canvas=True, auto_crop=False, rotation_degrees=[0, -33.968, 4.298],
-                                               crop=[0.24, 0.79, 0.48, 0.7])),
+                                               crop=[0.24, 0.79, 0.48, 0.7]), **named),
         hstream_ui=dict(stitching_calibration=dict(
             status="pending", stale_from="canvas", artifacts_invalidated=True, rink_mask_status="pending",
             invalidation_id=owner, control_points=500, frame_count=4, backend_generation=claim, reframe=request)),
@@ -82,7 +88,8 @@ def staged_state(directory, plan, view):
         "p f0 w11932\ni w7680 h4320 f3 v121 a0 b-0.01 c0 d0 e0 g0 t0 r0 p0 y-30\n"
         "i w7680 h4320 f3 v121 a0 b-0.01 c0 d0 e0 g0 t0 r0 p0 y30\nc n0 N1 x1 y1 X2 Y2\nc n0 N1 x3 y3 X4 Y4\n")
     (state / "stitching_canvas_provenance").write_text(
-        "version=2\nmax-output-width=0\ncanvas-width=11932\ncanvas-height=3186\ncontrol-point-filtering=0,0\n")
+        "version=2\nmax-output-width=%d\ncanvas-width=%d\ncanvas-height=3186\ncontrol-point-filtering=0,0\n" % (
+            made, canvas))
     (state / "stitching_generation_id").write_text(generation)
 
 
@@ -166,7 +173,7 @@ def main():
                 if case in module.NOT_PLAYED.get(role, {}):
                     continue
                 found[case, role] = accepted(case, application, "the %s's role" % role)
-        expect(len(module.CASES) == 16, "sixteen cases")
+        expect(len(module.CASES) == 17, "seventeen cases")
         expect(module.NOT_PLAYED == {"launcher": {"view_width_own": module.NOT_PLAYED["launcher"]["view_width_own"]}},
                "one case is the application's alone")
         try:
@@ -192,6 +199,16 @@ def main():
                   ("view_width_choice", "one", "choice", "refuses"))
         held((("class_leveling", "launcher", "mask", "omitted"), ("class_leveling", "one", "mask", "pending"),
               ("view_width_kept", "launcher", "width", "solves"), ("view_width_kept", "one", "width", "reframes"),
+              # The pairs against the line's limit and the graph they were said in, each program's own: the
+              # launcher's passes say the limit's, the graph the application keeps says more.
+              ("view_width_kept", "launcher", "limit", 15), ("view_width_kept", "one", "limit", 15),
+              ("view_width_kept", "launcher", "frames", 15), ("view_width_kept", "one", "frames", 22),
+              ("view_width_kept", "launcher", "graph", "passes"), ("view_width_kept", "one", "graph", "kept"),
+              # The width's line stopped inside what it makes, then the same line: the launcher calibrates
+              # again, the application plays the request its configurator staged.
+              ("view_width_stop", "launcher", "stopped", 130), ("view_width_stop", "one", "stopped", 1),
+              ("view_width_stop", "launcher", "again", "solves"), ("view_width_stop", "one", "again", "reframes"),
+              ("view_width_stop", "launcher", "frames", 15), ("view_width_stop", "one", "frames", 15),
               ("view_width_own", "one", "own", "solves"),
               ("view_stop", "launcher", "stopped", 130), ("view_stop", "one", "stopped", 1),
               ("view_tool_fails", "launcher", "failed", 1), ("view_tool_fails", "one", "failed", 13),
@@ -281,6 +298,35 @@ def main():
                 ("mask_after_other", "class_leveling", both, ("the mask's state after a reframe",)),
                 ("programs_differ", "view_saved", (True,), ("the two programs published other bytes",)),
                 ("fewer_pairs", "class_leveling", both, ("the pairs",)),
+                # The alignment's own files are not a view's: the input project and both stills.
+                ("reframe_changes_still", "view_saved", both, ("the reframe changed", "left.png")),
+                ("reframe_changes_project", "class_in_process", both, ("the reframe changed", "hm_project.pto")),
+                # A reframe that did not finish leaves the calibration pending from the stage that frames.
+                ("stop_completes", "view_stop", both, ("the saved state",)),
+                ("stop_completes", "view_tool_fails", both, ("the saved state",)),
+                # A view the configurator stages: every map written again, the view the game had included; under
+                # a new owner; and the record names the width the launch asked for.
+                ("same_view_untouched", "view_width_same", (True,), ("the maps were not written again",)),
+                ("view_keeps_maps", "view_width_same", (True,), ("the maps were not written again",
+                                                                 "mapping_0000.tif")),
+                ("staged_owner_kept", "view_width", (True,), ("the owner of a view the configurator staged",)),
+                ("recorded_width_other", "view_width", (True,), ("the width the maps are of",)),
+                # The graph that goes on playing: the pairs against the line's limit by role, and the
+                # application's own record that it kept the graph.
+                ("kept_at_limit", "view_width_kept", (True,), ("the pairs against the line's limit",)),
+                ("kept_past_limit", "view_width_kept", (False,), ("the pairs against the line's limit",)),
+                ("graph_rebuilt", "view_width_kept", (True,), ("the restart's own record of its graph",)),
+                # The width's line stopped inside what it makes, and the same line again.
+                ("stop_status", "view_width_stop", both, ("stopped inside it", "the status")),
+                ("failed_on_stop", "view_width_stop", both, ("stopped inside it", "a failed record")),
+                ("stop_changes", "view_width_stop", (True,), ("the launch changed what the game publishes",)),
+                ("stop_completes", "view_width_stop", (True,), ("stopped inside it", "the saved state")),
+                ("staged_owner_kept", "view_width_stop", (True,),
+                 ("the owner of the request the configurator staged",)),
+                ("width_unsaved", "view_width_stop", (True,), ("the width the request asks for and the game's own",)),
+                ("own_width_refused", "view_width_stop", (True,), ("the same line after the stop", "the status")),
+                ("recorded_width_other", "view_width_stop", (True,), ("the same line after the stop",
+                                                                     "the width the maps are of")),
         ):
             for application in roles:
                 refused(fault, case, application, *named)
