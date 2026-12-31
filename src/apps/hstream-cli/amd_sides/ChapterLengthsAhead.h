@@ -17,7 +17,7 @@
 // The application's playback horizon adds up every chapter of both cameras (PipelineApp.cpp:
 // playback_horizon_ns over duration_for_source_ns), and a chapter's length is read from its file once a
 // process and remembered (ChapterLengths.h). The first ask is the application's own, on its main loop: the
-// progress callback's first call, which holds the two locks the streaming thread's callbacks wait for, or
+// progress callback's first call, which holds the lock the streaming thread's callbacks wait for, or
 // a launch's first seek where that comes first. Every chapter is opened there, one after the other, and
 // the stream waits meanwhile.
 //

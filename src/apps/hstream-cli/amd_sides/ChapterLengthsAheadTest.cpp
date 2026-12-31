@@ -5,7 +5,8 @@
 // reading ended between two chapters, by its owner alone, and waited for; an object that goes while its
 // thread reads; the thread and another asker at once, in two chapters and in one; the process's own; and
 // a process that ends with its thread in a read, which waits for that read.
-// The asks are the test's but for the last, whose chapter is a pipe: no recording is opened, and no device.
+// The asks are the test's but for the last, whose chapter is a pipe. The test needs no recording and no
+// device; the reader the pipe turns away tries its other backends there, and those start GStreamer.
 // docs/gpu-backend-one-application-plan.md, unit 24b.
 #include <fcntl.h>
 #include <poll.h>

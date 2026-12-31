@@ -362,7 +362,7 @@ void TheSourcesOfABinNeverMade() {
 // made, asks as the application's playback horizon does, ends with the bin's sources, and is begun by no
 // source once it has run to its end. The right camera's entry is written as a URI whose literal name is a
 // file too. The sources' side takes that file for its reader; the application asks the file the URI
-// decodes to, which is here the left camera's first chapter, and so does the reading.
+// decodes to, a third file that no other entry names, and so does the reading: of both cameras.
 void TheLengthsAskedAhead(const fs::path& games, const fs::path& root, const Chapters& chapters) {
   using hm::application::RecordedChapterLength;
   using hm::application::RecordedChapterReads;
@@ -385,14 +385,17 @@ void TheLengthsAskedAhead(const fs::path& games, const fs::path& root, const Cha
         !ahead.Reading() && !ahead.Done() && RecordedChapterReads() == 0, "a making that is refused begins no reading");
     application.stage_contexts[0].clear();
   }
-  const fs::path literal = root / "left%201.mp4";
+  const fs::path literal = root / "right%20camera.mp4";
+  const fs::path decoded = root / "right camera.mp4";
   fs::copy_file(chapters.right, literal);
+  fs::copy_file(chapters.right, decoded);
   {
     const std::string what = "the first sources of the process";
     const auto context = Context(games, "ahead", chapters);
     application.stage_contexts[0] = {context};
     g_free(context->config.multi_source_config[1].uri_list);
-    context->config.multi_source_config[1].uri_list = g_strdup(("file://" + root.string() + "/left%201.mp4").c_str());
+    context->config.multi_source_config[1].uri_list =
+        g_strdup(("file://" + root.string() + "/right%20camera.mp4").c_str());
     NvDsSrcParentBin& bin = context->pipeline.multi_src_bin;
     SilentButForTheMux(what, [&] {
       Expect(create_multi_source_bin(2, context->config.multi_source_config, &bin), what + ": the sources are made");
@@ -405,24 +408,26 @@ void TheLengthsAskedAhead(const fs::path& games, const fs::path& root, const Cha
     for (int waited = 0; !ahead.Done() && waited < 60000; ++waited)
       g_usleep(1000);
     Expect(ahead.Done(), what + ": the reading runs to its end");
-    // For the right camera's entry the left camera's first chapter, then the left camera's second, then
-    // its first again, which is remembered by then: two reads.
+    // The file the right camera's entry decodes to, then the left camera's second chapter and its first:
+    // three reads, one of them the second camera's.
     Expect(
-        RecordedChapterReads() == 2,
-        what + ": the left camera's two chapters are read, each once: " + std::to_string(RecordedChapterReads()));
+        RecordedChapterReads() == 3,
+        what + ": the chapters of both cameras are read, each once: " + std::to_string(RecordedChapterReads()));
     // The application's own asks, by the paths it forms, find each remembered.
     RecordedChapterLength(chapters.left_first.string());
     RecordedChapterLength(chapters.left_second.string());
-    Expect(RecordedChapterReads() == 2, what + ": the application's asks find both remembered");
+    RecordedChapterLength(decoded.string());
+    Expect(RecordedChapterReads() == 3, what + ": the application's asks find the three remembered");
     // The file of the literal name was not asked: an ask of it is a read.
     RecordedChapterLength(literal.string());
-    Expect(RecordedChapterReads() == 3, what + ": the file the side's reader names was not asked");
+    Expect(RecordedChapterReads() == 4, what + ": the file the side's reader names was not asked");
     Expect(ahead.Reading(), what + ": the reading stands until the sources are released");
     Silent(what + ": the sources go", [&] { release_uri_playlist_generation_state(&bin); });
     Expect(!ahead.Reading() && ahead.Done(), what + ": the reading ends with the bin's sources, and is done");
     application.stage_contexts[0].clear();
   }
   fs::remove(literal);
+  fs::remove(decoded);
   // Sources that are made once a reading has run to its end begin none: the right camera's own chapter,
   // which nothing has asked, stays unread.
   {
@@ -435,7 +440,7 @@ void TheLengthsAskedAhead(const fs::path& games, const fs::path& root, const Cha
     });
     Expect(!ahead.Reading(), what + ": no reading is begun");
     Silent(what + ": the sources go", [&] { release_uri_playlist_generation_state(&bin); });
-    Expect(RecordedChapterReads() == 3, what + ": no chapter is read");
+    Expect(RecordedChapterReads() == 4, what + ": no chapter is read");
     application.stage_contexts[0].clear();
   }
 }
