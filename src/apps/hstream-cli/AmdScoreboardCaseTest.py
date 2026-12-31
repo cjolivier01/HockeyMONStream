@@ -272,7 +272,9 @@ def main():
                 ("gap", "second_request", False, ("the pairs do not count from nought",)),
                 ("gap", "forms_preview", True, ("the pairs do not count from nought",)),
                 ("wrong_last_record", "reselect_setting", False, ("the last record",)),
-                ("wrong_last_record", "layout_discard", True, ("the last record",))):
+                ("wrong_last_record", "layout_discard", True, ("the last record",)),
+                # The application's run plays on behind a pause that failed with its page open: it stands.
+                ("pause_page_plays_on", "layout_pause_page", True, ("the run stopped answering at step",))):
             refused(fault, case, application, *named)
         # A program that has stopped answering, or that asks an operator nobody stands in for, does not end:
         # the case gives it its patience, here two seconds, and refuses it.

@@ -49,6 +49,7 @@ amd_scoreboard_case_test plays every case but the camera's against a stand-in pr
 from collections import namedtuple
 from fractions import Fraction
 import json
+import math
 import os
 from pathlib import Path
 import queue
@@ -104,6 +105,8 @@ UNSELECTED = ("Scoreboard readings require saved scoreboard corners. Select the 
               "disabled.")
 BIND_HOST = "HM_SCOREBOARD_BIND_HOST must be 127.0.0.1 or 0.0.0.0"
 SNAPSHOT_CHANGED = "Stitched snapshot changed while the scoreboard selector was open"
+# What a timed run says when its position has stood for a minute and it ends itself.
+STOOD = "Timed run saw no video-time progress for"
 PNG = b"\x89PNG\r\n\x1a\n"
 
 # Where the cases' game has a scoreboard of its own, dark on a white wall, and a piece of its ice, twice as
@@ -151,10 +154,16 @@ LAYOUT = {"schema": "hstream-scoreboard-layout-v1", "name": "fixture", "size": [
 #                  time behind the Stop it reads
 #   timeline       whether a run that reads a board keeps its readings' timeline: the launcher keeps none
 #   restart        the records of a calibration's end and of the playback that follows, in their order
-#   pause_page     a pause of the process with the layout's variable, into an archive alone, while the page
-#                  is open. The variable makes a pause first pause the pipeline, and an archive's sink waits
-#                  for a picture the cropper holds: the launcher pauses no pipeline and says `prepared`; the
-#                  application's pause does not arrive, and it says so
+#   pause_page     a pause of the process with the layout's variable, into an archive alone, while a page on
+#                  request is open: what the program says of the pause, and what the run does once the page
+#                  is answered. The variable makes a pause first pause the pipeline, and an archive's sink
+#                  waits for a picture the cropper holds. The launcher pauses no pipeline: it says
+#                  `prepared`, is resumed, and plays its limit's pairs (`plays`). The application's pause
+#                  does not arrive in its five seconds, and it says that the pause failed; the change of
+#                  state stays pending, completes when the page is answered, and nothing plays the pipeline
+#                  again: the run stands paused until its limit's watch of the position ends it a minute
+#                  later, short of its pairs, with status 0 (`stands`). A run without a limit would stand
+#                  until a Stop
 ANSWERS = {
     "launcher": dict(
         first=1, seek="HSTREAM_SEEK status=failed generation=%d reason=scoreboard-selection\n", setting="refused",
@@ -162,13 +171,13 @@ ANSWERS = {
         save_refused=(1, "hstream-cli:"), unattended=("first-picture", 1), at_launch=True, stop_counted=True,
         timeline=False,
         restart=[("calibration", "complete"), ("playback-restart", "started"), ("playback-restart", "complete")],
-        pause_page="HSTREAM_PROCESS_PAUSE status=prepared generation=%d\n"),
+        pause_page=("HSTREAM_PROCESS_PAUSE status=prepared generation=%d\n", "plays")),
     "one": dict(
         first=2, seek="HSTREAM_SEEK status=rejected generation=%d reason=nonlocal-output-active\n",
         setting="waits", stale_overlay=("plays",), save_refused=(13, "ERROR from playcropper0:"),
         unattended=("claim", 78), at_launch=False, stop_counted=False, timeline=True,
         restart=[("calibration", "complete"), ("playback-restart", "complete")],
-        pause_page="runtime process pause failed"),
+        pause_page=("runtime process pause failed: paced pipeline did not quiesce", "stands")),
 }
 
 # How long the operator takes, in seconds: a long look, which is longer than the 30 s a run gives each wait
@@ -1507,11 +1516,16 @@ def layout_case(context, name):
 
 
 def layout_pause_page_case(context, name):
-    """A pause of the process with the layout's variable, into an archive alone, while the page is open.
+    """A pause of the process with the layout's variable, into an archive alone, while a page on request is
+    open, in a run of one second.
 
     The variable makes a pause first pause the pipeline. An archive's sink waits for a picture, which the
-    cropper holds while its page stands: each program's own answer. The page is then declined and the run
-    plays to its end with its archive whole.
+    cropper holds while its page stands. The launcher pauses no pipeline: it says the pause prepared, is
+    resumed, and behind the declined page it plays the second's pairs into an archive that holds them all.
+    The application's pause does not arrive in its time, and it says that the pause failed; the change of
+    state stays pending. When the page is declined that pause completes, and nothing plays the pipeline
+    again: no pair follows, and after a minute the timed run's watch of its position ends the run. It ends
+    with status 0, short of the second, and its archive holds the pairs it had handed on, whole.
     """
     case, reads = Case(context, name), context.reads
     wall = case.wall()
@@ -1519,7 +1533,7 @@ def layout_pause_page_case(context, name):
     kept = case.directory / "frame"
     kept.mkdir(mode=0o700)
     operator = Operator(case, cancel=True, starts_from=wall, then="@process-pause 7", leave_open=True)
-    answer = context.answers["pause_page"]
+    answer, behind = context.answers["pause_page"]
     paused = answer.startswith("HSTREAM_PROCESS_PAUSE")
     steps = [(5, ASKED), (TAKEN, None), (PAGE, operator)]
     if paused:
@@ -1527,12 +1541,25 @@ def layout_pause_page_case(context, name):
     else:
         steps += [(lambda line: answer in line, operator.answer)]
     steps += [(cancelled, None)]
-    path, run = case.archive("paused", "1", steps=steps, env={"HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR": str(kept)})
+    if behind == "stands":
+        steps += [(lambda line: STOOD in line, None)]
+    limit = "1"
+    path, run = case.archive("paused", limit, steps=steps, env={"HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR": str(kept)})
+    played = len(pairs_of(run.log))
+    whole = math.ceil(Fraction(limit) * context.rate)
+    said = [line.strip() for _, line in run.log if STOOD in line]
+    if behind == "stands":
+        # The pairs before the page and the ones that were under way when the run ended itself.
+        assert 0 < played < whole and len(said) == 1, (
+            name, "a run that stands behind a failed pause", played, whole, said)
+    else:
+        assert played == whole and not said, (name, "a run that plays on behind its pause", played, whole, said)
     frames = reads.frames(path)
+    assert frames == played, (name, "the archive's pictures and the run's pairs", frames, played)
     reads.whole(path, frames)
     assert case.corners() == wall, (name, case.corners())
     case.close()
-    return dict(frames=frames, paused=paused)
+    return dict(frames=frames, of=whole, paused=paused, behind=behind)
 
 
 def camera_drawn_case(context, name):

@@ -186,6 +186,8 @@ class Run:
         threading.Thread(target=self.read, daemon=True).start()
         # What the run is in the middle of.
         self.stopped = self.paused = self.attempted = self.playing = False
+        # A pause of the pipeline that did not arrive in its time, and a run that stands paused behind it.
+        self.pause_pending = self.stands = False
         self.requested = 0
         self.page = self.blocked = self.late_capture = None
         self.restart_owed = self.ready_said = self.layout_said = self.editor = False
@@ -363,6 +365,10 @@ class Run:
             self.capture(late)
         if self.fault == "end_runs_out" and time.monotonic() - opened > 0.2:
             self.fail("The source waited too long for its last pairs")
+        if self.pause_pending and self.fault != "pause_page_plays_on":
+            # The pause that failed completes now that the cropper hands its picture on, and nothing plays
+            # the pipeline again.
+            self.stands = True
 
     def cropper(self):
         """What the cropper does with a picture before it draws: a selection that was asked for, and the
@@ -464,8 +470,11 @@ class Run:
         fails = self.application != (self.fault == "pause_page_wrong")
         if open_page and self.frames is not None and self.sinks == {"ENCODE_FILE"} and fails:
             # The variable makes a pause first pause the pipeline, and an archive's sink waits for a picture
-            # the cropper holds.
-            sys.stderr.write("runtime process pause failed: the pipeline did not reach PAUSED\n")
+            # the cropper holds: the pause does not arrive in its time, and the change of state stays
+            # pending.
+            sys.stderr.write("runtime process pause failed: paced pipeline did not quiesce\n")
+            sys.stderr.flush()
+            self.pause_pending = True
             return
         self.paused = True
         if self.keeps_frame() and self.corners() not in (None, ZEROS) and self.fault != "no_frame":
@@ -597,6 +606,13 @@ class Run:
             if self.stopped:
                 break
             self.cropper()
+            if self.stands and not self.stopped:
+                # A run that stands paused: its position does not move, and a timed run's watch ends it,
+                # here at once and in a program after a minute. The pair that waited comes out as it ends.
+                sys.stderr.write("Timed run saw no video-time progress for 60 wall-clock seconds; stopping\n")
+                sys.stderr.flush()
+                self.emit()
+                break
             if self.stopped:
                 # The pair that waited behind the page is finished.
                 if self.fault != "stop_drops_pair":
