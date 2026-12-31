@@ -25,7 +25,9 @@
 //   `show` of the stitcher, the play tracker and the cropper is set to nought: that only takes away what a
 //   layer switched on;
 //
-//   the launch never takes the paced default of `playback.realtime`, which on AMD a preview alone reads;
+//   the launch never takes the paced default of `playback.realtime`. On AMD the pace is read by a preview
+//   and by the sides' record of a graph that calibrates, which is kept or made again by it
+//   (CalibrationRecord.h): a job has no preview, and no job that calibrates is opened;
 //
 //   the job's telemetry is resolved as a managed run's is (Configurator::configure_job_telemetry), which a
 //   managed run without the flag asks too.
@@ -62,8 +64,11 @@
 // is made of the line without the flag and without the stage's word, Program's line into the stitched
 // archive alone, and the start-up puts the stage back on what the parser read (IsTheStitchedOnlyJob,
 // WithoutTheJobsFlagAndTheStage). What the start-up asks of a stitched playback it asks of that reading, and
-// of Program's line's questions the two that an archive in a managed run owes: what the outputs do not write
-// of the archive's sink (a container, a profile), and the manifest's kind.
+// of Program's line's questions the four that an archive in a managed run owes: the launcher's outputs'
+// settings (`runtime.amd.output`) and the rink map's (`output.rink-map`), both of which the sinks' side
+// resolves when it makes the archive's sink, behind the claim, the second to draw the game's map by
+// (ArchiveRinkMap.h); what the outputs do not write of the archive's sink (a container, a profile); and the
+// manifest's kind.
 //
 // What is not seen here stays behind the claim, where the application ends the launch in its own sentence
 // before it writes anything of the game: settings that switch `pipeline.application.complete-configuration`
@@ -174,5 +179,26 @@ std::optional<std::string> JobLineRefused(
     int argc,
     char* argv[],
     const std::function<const char*(const char*)>& variable = {});
+
+struct ProgramLaunch;
+
+// A job's scoreboard, on Program's line; the panorama's draws and reads none. A board that is drawn at saved
+// corners and a board that is read with a layout are played by a job as by every line into archives (unit
+// 26): the job's archives are its managed run's, and a job that reads a board keeps the readings' timeline,
+// which its run publishes as one file more. Two uses are not played, and each is refused by the job's name
+// for a resolved launch, by the AMD launcher's own resolver and the launch's settings; nothing for any other
+// launch:
+//
+//   "an encode job with a scoreboard from its own camera (--encode-job with rink.scoreboard.camera.enabled):
+//   the one application plays no scoreboard's camera yet";
+//
+//   "an encode job that would ask for its scoreboard's corners (--encode-job; the launch draws or reads a
+//   scoreboard and GAME has no saved corners): a job runs with nobody to choose them". The shared cropper
+//   opens the selector's page at the first picture of such a launch and waits for its operator, with no
+//   deadline, and a job runs under a finalizer.
+//
+// Nothing where the resolver refuses the launch's settings or the camera's switch does not read: that is the
+// line's own question's to say, in the launcher's words.
+std::optional<std::string> JobsScoreboardNotPlayed(const ProgramLaunch& launch);
 
 } // namespace hm::application::amd

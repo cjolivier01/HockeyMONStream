@@ -272,13 +272,18 @@
 //    environment, each refused by its name before the launcher's reading is looked at (JobLineRefused): a
 //    benchmark's flag, the frames' materialization and a player scan's words beside the job's; a sink that
 //    is no file encoder, or none; a Program archive on the panorama's line; no manifest; a browser's watch.
+//    A job's scoreboard is its line's: a board drawn at saved corners and a board read with a layout are
+//    played as on every line into archives (item 8), and a job that reads a board keeps the readings'
+//    timeline, which its run publishes. A job has nobody to choose a board's corners, and plays no
+//    scoreboard's camera: each is refused by the job's name (JobsScoreboardNotPlayed).
 //    Every other refusal of a job is its line's own without the flag: a job of a game the start-up sees
 //    calibrate is a managed run that calibrates (item 12), a later part's.
 //    The stitched-only job goes on too: the panorama's line into the stitched archive alone, in a managed
 //    run. The launcher's parser takes no archive on that line, so its reading is made of the line without
 //    the flag and without the stage's word, and the stage is put back on what it read; the questions of a
-//    stitched playback are asked of that reading, and of Program's line's the two that an archive in a
-//    managed run owes: what the outputs do not write of the archive's sink, and the manifest's kind.
+//    stitched playback are asked of that reading, and of Program's line's the four that an archive in a
+//    managed run owes: the outputs' settings and the rink map's, which the sinks' side resolves behind the
+//    claim, what the outputs do not write of the archive's sink, and the manifest's kind.
 // 15. Every other launch is refused by name, before diagnostics, before GStreamer and before a game is
 //    claimed: a launch that wrote a game's configuration and then ended at a refusal would leave the game
 //    changed for nothing. A refused launch writes nothing of a game. It is not that it writes nothing at
@@ -309,6 +314,7 @@
 
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
+#include "hstream/src/gst-plugins/gst-rink-map/RinkMapOverlay.h"
 #include "hstream/src/libs/common/BaselineConfig.h"
 #include "hstream/src/libs/common/ConfigLayers.h"
 #include "hstream/src/libs/common/ConfigPath.h"
@@ -1039,6 +1045,12 @@ std::optional<std::string> Playback(
     if (const auto refused = hm::application::amd::scan::ScanNotRun(*resolved))
       return *refused;
   } else if (!launch.calibration_only) {
+    // A job's scoreboard (unit 31g, JobLaunch.h): a job has nobody to choose a board's corners and plays no
+    // scoreboard's camera, each refused by the job's name; a board drawn at saved corners and one read with
+    // a layout are played by a job as by every line into archives.
+    if (hm::application::amd::LineHoldsTheJobsFlag(argc, argv))
+      if (const auto board = hm::application::amd::JobsScoreboardNotPlayed(*resolved))
+        return *board;
     // What is refused of a Program launch whatever the state of its calibration. The two forms of a
     // scoreboard that a line into archives plays are played into archives alone: with a preview beside
     // them no launch has.
@@ -1072,10 +1084,20 @@ std::optional<std::string> Playback(
     // every line once the game is claimed, and ends the launch where one does not read.
     if (const auto unread = hm::application::amd::PanoramaLineReadsNoRecording(*resolved))
       return *unread;
-    // The stitched-only job writes an archive and its run publishes it. What the outputs do not write of
-    // the archive's sink is refused as of a Program line's archives: the sinks' side reads neither a
-    // container nor a profile and relies on this question. Then the manifest's kind, as of Program's line.
+    // The stitched-only job writes an archive and its run publishes it. The sinks' side resolves two things
+    // when it makes the archive's sink, behind the claim: the launcher's outputs' settings
+    // (`runtime.amd.output`), which the archive's keyframe interval and bounds are read from, and the rink
+    // map's (`output.rink-map`), by which the archive's output draws the game's map where they turn it on
+    // (ArchiveRinkMap.h). Settings either resolver refuses are refused here first, in its words, as Program's
+    // line's are (ProgramLaunch.h). What the outputs do not write of the archive's sink is refused as of a
+    // Program line's archives: the sinks' side reads neither a container nor a profile and relies on this
+    // question. Then the manifest's kind, as of Program's line.
     if (stitched_job) {
+      if (const auto outputs = hm::program::ResolveProgramOutputConfig(resolved->configuration); !outputs.ok())
+        return "a stitched-only job whose outputs' settings do not resolve: " +
+            std::string(outputs.status().message());
+      if (const auto map = hm::rink_map::ResolveSettings(resolved->configuration.values); !map.ok())
+        return "a stitched-only job whose rink map's settings do not resolve: " + std::string(map.status().message());
       if (const auto refused = hm::application::amd::ProgramArchivesNotWritten(*resolved, launch.sinks))
         return *refused;
       if (const auto refused = hm::application::amd::RecordingLaunchNotPlayed(*resolved, launch, true))

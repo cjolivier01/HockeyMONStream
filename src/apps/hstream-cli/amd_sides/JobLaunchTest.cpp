@@ -13,6 +13,7 @@
 #include <string>
 #include <vector>
 
+#include "absl/status/status.h"
 #include "src/apps/hstream-cli/AmdPipelineOptions.h"
 #include "src/apps/hstream-cli/amd_sides/JobLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/ScanLaunch.h"
@@ -179,7 +180,10 @@ void TestTheLaunchersReading() {
   };
   std::vector<std::string> line = Job("ENCODE_PROGRAM_4K_FILE", {"--options=pipeline.hmaudio.enable=1"});
   line.insert(line.begin(), "hstream-cli-one");
-  Expect(!launchers(line).ok(), "the launcher's parser has no word for the job's flag");
+  const auto flagged = launchers(line);
+  Expect(
+      absl::IsInvalidArgument(flagged.status()) && flagged.status().message() == "Unknown option --encode-job",
+      "the launcher's parser has no word for the job's flag, in the launcher's words: " + flagged.status().ToString());
   const auto read = launchers(Without(line));
   Expect(read.ok(), "the launcher's parser reads the line without the flag: " + std::string(read.status().message()));
   if (read.ok()) {

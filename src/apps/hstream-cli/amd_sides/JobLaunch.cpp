@@ -5,7 +5,12 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <exception>
 #include <string_view>
+
+#include "hstream/src/libs/common/ConfigPath.h"
+#include "hstream/src/libs/program/ProgramScoreboardConfig.h"
+#include "src/apps/hstream-cli/amd_sides/ProgramLaunch.h"
 
 namespace hm::application::amd {
 namespace {
@@ -162,6 +167,31 @@ std::optional<std::string> JobLineRefused(
   if (read("HSTREAM_BATCH_PREVIEW_DIR"))
     return "watching a batch run in a browser (" + flag +
         " under HSTREAM_BATCH_PREVIEW_DIR): export the job without --watch-program";
+  return std::nullopt;
+}
+
+std::optional<std::string> JobsScoreboardNotPlayed(const ProgramLaunch& launch) {
+  const std::string flag = std::string("--") + kJobFlag;
+  // The board's own camera first, as the line's own question has it: it supplies the picture and needs no
+  // corners. A switch that does not read is that question's to refuse.
+  try {
+    if (const auto camera = get_node(launch.configuration.values, "rink.scoreboard.camera");
+        camera && (*camera)["enabled"].as<bool>())
+      return "an encode job with a scoreboard from its own camera (" + flag +
+          " with rink.scoreboard.camera.enabled): the one application plays no scoreboard's camera yet";
+  } catch (const std::exception&) {
+    return std::nullopt;
+  }
+  // Corners nobody has chosen, by the launcher's resolver: the launch draws or reads a board, and its
+  // settings resolve to no corners.
+  try {
+    const auto unselected = hm::program::ProgramScoreboardUnselected(launch.configuration);
+    if (unselected.ok() && *unselected)
+      return "an encode job that would ask for its scoreboard's corners (" + flag +
+          "; the launch draws or reads a scoreboard and " + launch.game.filename().string() +
+          " has no saved corners): a job runs with nobody to choose them";
+  } catch (const std::exception&) {
+  }
   return std::nullopt;
 }
 

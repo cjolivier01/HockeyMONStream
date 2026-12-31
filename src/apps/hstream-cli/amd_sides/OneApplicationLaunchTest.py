@@ -204,6 +204,15 @@ JOB_SCANS = ("an encode job that scans for players (--encode-job with %s): a pla
 JOB_MATERIALIZES = ("an encode job that materializes selected frames (--encode-job with "
                     "--stitching-materialize-selected-frames): Frame materialization cannot run previews, "
                     "publication, scans, masks or cleanup")
+JOB_MAP_UNRESOLVED = ("a stitched-only job whose rink map's settings do not resolve: Invalid output.rink-map size, "
+                      "position or pool-frames (2..32)")
+JOB_FILMED = ("an encode job with a scoreboard from its own camera (--encode-job with rink.scoreboard.camera.enabled): "
+              "the one application plays no scoreboard's camera yet")
+JOB_UNSELECTED = ("an encode job that would ask for its scoreboard's corners (--encode-job; the launch draws or reads "
+                  "a scoreboard and game has no saved corners): a job runs with nobody to choose them")
+JOB_OUTPUTS_UNRESOLVED = ("a stitched-only job whose outputs' settings do not resolve: Invalid Program output "
+                          "configuration: Output setting must fit a positive integer: "
+                          "runtime.amd.output.keyframe_interval")
 JOB_UNDER_A_PROMPT = ("calibrating with a prompt: HSTREAM_RINK_MASK_PAINT_FLOW asks for it, and game would be "
                       "calibrated (the saved rink mask is not marked reviewed and HSTREAM_RINK_MASK_PAINT_FLOW asks "
                       "for its review (rink.mask_frame.manually_reviewed)) with its operator's leveling, crop or "
@@ -2044,6 +2053,16 @@ def main():
     job_refused(job_of(STITCHED + ",ENCODE_FILE", "--stitching-calibration-only"),
                 JOB_ON_THE_PANORAMAS_LINE % "ENCODE_FILE", "a Program archive on the panorama's line of a job",
                 running, **under)
+    # The rink map on the stitched-only job's archive: settings of the map that its resolver refuses are refused
+    # by name before the game is claimed, with the map on and with it off; the sinks' side would say them behind
+    # the claim.
+    job_refused(job_of(STITCHED, "--stitching-calibration-only", "--options=output.rink-map.enable=true",
+                       "--options=output.rink-map.size=huge"),
+                JOB_MAP_UNRESOLVED, "the stitched-only job with a rink map's size its resolver does not take",
+                running, **under)
+    job_refused(job_of(STITCHED, "--stitching-calibration-only", "--options=output.rink-map.pool-frames=1"),
+                JOB_MAP_UNRESOLVED, "the stitched-only job with the map's pool frames its resolver does not take",
+                running, **under)
     for flag in ("--benchmark-detection", "--benchmark-stitching-only"):
         job_refused(job_of("FAKE", flag, "-t=5"), JOB_BENCHMARK % (flag, NEEDS_MORE[flag]),
                     f"{flag} with the job's flag", complete)
@@ -2086,6 +2105,28 @@ def main():
                        "--clean-expected-invalidation-id=another-calibration-run", "-t=1"),
                 JOB_MATERIALIZES, "a materialization's line with the job's flag", running, **under)
     expect(not os.path.exists(os.path.join(root, "job-scan.yaml")), "no refused job left a scan's report")
+    # The stitched-only job's archive: the launcher's outputs' settings, which the sinks' side resolves behind
+    # the claim, are asked before it.
+    job_refused([*stitched_only, "--options=runtime.amd.output.keyframe_interval=0"], JOB_OUTPUTS_UNRESOLVED,
+                "the stitched-only job with a keyframe interval the outputs' resolver does not take", running,
+                **under)
+    # A cleanup's word beside the job's flag is no playback's line: the launcher's reading stays the one of
+    # the line as it is, and the launch ends in the parser's words for the flag, as a cleanup that is none.
+    turned_down(["-g", "game", "--clean", "--encode-job"], "INVALID_ARGUMENT: Unknown option --encode-job")
+    # A job's scoreboard (JobsScoreboardNotPlayed): a job plays no scoreboard's camera and has nobody to choose
+    # a board's corners, each by the job's name. A board that is drawn at saved corners is played by a job as
+    # by every line into archives: such a line goes on and needs a device, so here it also names a closed key,
+    # and the refusal names that key: the board is not what refuses the job.
+    job_refused([*job, "--options=rink.scoreboard.camera.enabled=true"], JOB_FILMED,
+                "a job with the scoreboard's own camera", running, **under)
+    unselected = dict(program)
+    unselected["~/run.yaml"] = running["~/run.yaml"]
+    job_refused(job, JOB_UNSELECTED, "a job of a game whose scoreboard's corners nobody has chosen", unselected,
+                **under)
+    drawn_under = dict(drawn)
+    drawn_under["~/run.yaml"] = running["~/run.yaml"]
+    job_refused([*job, counted], naming("stitching.control_point_selection"),
+                "a job of a game whose scoreboard is drawn at saved corners, with a closed key", drawn_under, **under)
 
     # The reading of a log. One the writer finished is held to its records; one that says it dropped records
     # and one that was cut at the exit are not; and the launches above left logs the writer finished, so the

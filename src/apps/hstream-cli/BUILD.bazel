@@ -840,14 +840,18 @@ cc_test(
         "amd_sides/ScanTestDetector.h",
         "configurator.cpp",
     ] + HSTREAM_AMD_SIDES_TEST_SRCS,
-    args = ["$(location configurator.cpp)"],
+    # The sinks' side's source too: the two statements that load and keep an instance's rink map (unit 31g).
+    args = ["$(location configurator.cpp)", "$(location amd_sides/Sinks.cpp)"],
     copts = HSTREAM_CLI_COPTS,
     # The baseline's detector's file: the start-up reads it for every Program line it opens (unit 30a).
     data = [
+        "amd_sides/Sinks.cpp",
         "configurator.cpp",
         "//configs:baseline.yaml",
         "//configs:config_infer_yolov8m_hockey_roles.yaml",
         "//configs:ds_hockey_app_config.yaml",
+        # A bundled scoreboard layout, read from beside the baseline for a job that reads its board (unit 31g).
+        "//configs:scoreboard_layouts",
     ],
     tags = ["amd-only"],
     target_compatible_with = AMD_ONLY,
@@ -4539,10 +4543,14 @@ cc_test(
 # The exported job's cases (AmdJobCases.py): the script `hstream-job` writes for a game, run under
 # `hstream-finalize`. A game that saves no job, the four archives, a job that does not record, a label, a
 # second run, a game that was moved, an interrupt and a termination sent to the finalizer, the stitched-only
-# job, and the jobs that are refused: a job with no manifest, a browser's watch, and a calibration's prompt.
+# job without the game's rink map and with it, a game whose scoreboard is drawn and one whose scoreboard is
+# read as well, and the jobs that are refused: a job with no manifest, a browser's watch, and a
+# calibration's prompt.
 # Each case exports with the real exporter and plays a private copy of the game. By the AMD launcher asked
 # for the shared graph: its refusal of the job's flag, and the control, the same script without the flag,
 # which is what a job's publication is held to.
+# A rule that is named no case plays every case, each a launch or several under the finalizer on the
+# device: the whole set takes longer than any limit of time a rule can name, so no limit ends either rule.
 HSTREAM_AMD_JOB_SRCS = [
     "AmdJobCases.py",
     "AmdProgramLifecycleTest.py",
@@ -4563,7 +4571,7 @@ HSTREAM_AMD_JOB_ARGS = [
 
 py_test(
     name = "amd_job_lifecycle_test",
-    timeout = "long",
+    timeout = "eternal",
     srcs = HSTREAM_AMD_JOB_SRCS,
     args = ["$(location :hstream-cli)"] + HSTREAM_AMD_JOB_ARGS,
     data = [":hstream-cli"] + HSTREAM_AMD_JOB_TOOLS,
@@ -4578,7 +4586,7 @@ py_test(
 # launcher's control's by the archive comparer, under the compiled detector the launcher's run left.
 py_test(
     name = "amd_job_one_test",
-    timeout = "long",
+    timeout = "eternal",
     srcs = HSTREAM_AMD_JOB_SRCS,
     args = [
         "$(location :hstream-cli-one)",

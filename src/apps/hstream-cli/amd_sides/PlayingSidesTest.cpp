@@ -7,7 +7,9 @@
 // docs/gpu-backend-one-application-plan.md, unit 24.
 #include <unistd.h>
 
+#include <algorithm>
 #include <atomic>
+#include <cctype>
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
@@ -2628,6 +2630,127 @@ void ThePreviewTakesTheArchivesMap(const fs::path& games, const Chapters& chapte
   }
   unsetenv("HSTREAM_UI_PREVIEW_RINK_MAP");
   unsetenv("HSTREAM_UI_PREVIEW_RINK_MAP_RUN");
+}
+
+// The game's rink map on the archive of a stage whose stream is the panorama: the stitched-only job's (unit
+// 31g). The sinks' side keeps the launch's map with the instance's element, together with the application's
+// own install for the context that holds the sinks (Sinks.cpp), and the element asks for that install as it
+// goes up, once a bin. On such a stage the application's install (OutputRinkMap.cpp) finds neither a play
+// tracker nor a tracker: it marks the pipeline and puts its one probe behind the stitcher, where every
+// panorama is given a snapshot of no player. So the panel on the job's archive is the shared application's:
+// it ends in the words of a frame that has no track, where the stitched archive of Program's line, whose
+// frames carry no snapshot, ends in the words of one that waits for tracks. The AMD side leaves nothing of
+// the install out on this stage. Held here: that the side's own functions ask for the application's install
+// on a stage that only stitches, once a bin; and, by the two statements of its source, that the sinks' side
+// loads the map for every instance that writes an archive and keeps it with that install for every instance
+// whose sinks it made, whatever the stage's stream is.
+void TheMapOfAStageThatOnlyStitches(const fs::path& games, const Chapters& chapters, const char* sinks_source) {
+  using namespace hm::application::amd;
+  Application application;
+  const auto preview = application.MakePreview();
+  const auto context = Context(games, "job-map", chapters);
+  application.stage_contexts[0] = {context};
+  Expect(InstanceStreamIsThePanorama(context->config), "the map's stage only stitches: its stream is the panorama");
+  // The section the configurator writes the game's directory into, for the stitcher on or off
+  // (TheConfiguratorsGameDirectory): the structural file's own.
+  Expect(
+      context->configurator().config()["pipeline"]["hmstitcher"].IsMap(),
+      "the structural file gives a launch's pipeline the stitcher's section");
+  NvDsPipeline& pipeline = context->pipeline;
+  NvDsSinkBin& sinks = pipeline.instance_bins[0].sink_bin;
+  pipeline.pipeline = gst_pipeline_new("job-map");
+  // The stitcher as far as the application's install reads it: an element with a pad `src`.
+  GstElement* const stitcher = gst_element_factory_make("identity", "hmstitcher0");
+  gst_bin_add(GST_BIN(pipeline.pipeline), stitcher);
+  pipeline.hmstitcher_bin.elem_hmstitcher = stitcher;
+  GstPad* const behind = gst_element_get_static_pad(stitcher, "src");
+  // The sinks of the stitched-only job: the stitched archive alone, in the side's own bin.
+  NvDsSinkSubBinConfig configs[MAX_SINK_BINS] = {};
+  configs[5].enable = TRUE;
+  configs[5].type = NV_DS_SINK_ENCODE_STITCHED_FILE;
+  ArchiveSinksOutputs outputs;
+  outputs.pending_events = 16;
+  outputs.open_program =
+      [](guint, GstElement*, ArchivePictureTaken) -> absl::StatusOr<std::unique_ptr<ArchiveOutput>> {
+    return absl::InternalError("no picture comes in this test");
+  };
+  outputs.open_stitched =
+      [](guint, const GstCaps*, ArchivePictureTaken) -> absl::StatusOr<std::unique_ptr<ArchiveOutput>> {
+    return absl::InternalError("no panorama comes in this test");
+  };
+  const absl::Status made = MakeArchiveSinks(MAX_SINK_BINS, configs, &sinks, 0, std::move(outputs));
+  Expect(made.ok() && sinks.bin, "the sinks of a stitched archive alone are made: " + made.ToString());
+  if (made.ok() && sinks.bin) {
+    gst_bin_add(GST_BIN(pipeline.pipeline), sinks.bin);
+    auto archives = std::make_shared<ArchiveRinkMap>();
+    archives->settings.enabled = true;
+    archives->map = std::make_shared<hm::stitching::PlaybackRinkMap>();
+    const auto marked = [&] {
+      return g_object_get_data(G_OBJECT(pipeline.pipeline), "hstream-output-rink-map") != nullptr;
+    };
+    const auto probes = [&] { return GST_PAD_CAST(behind)->num_probes; };
+    Expect(
+        KeepArchiveRinkMap(sinks.bin, archives, 0, TheRinkMapInstall(&sinks)),
+        "the sinks of a stage that only stitches keep the launch's map, with the application's install");
+    Expect(!marked() && probes() == 0, "nothing is installed before the sinks go up");
+    std::string complained;
+    bool up = false;
+    complained = Written(STDERR_FILENO, [&] {
+      up = gst_element_set_state(pipeline.pipeline, GST_STATE_READY) != GST_STATE_CHANGE_FAILURE;
+    });
+    Expect(up, "the sinks of a stage that only stitches go up with their map");
+    Expect(
+        marked() && probes() == 1,
+        "the application's install is asked for on a stage that only stitches: the pipeline has its mark, and "
+        "one probe stands behind the stitcher (" +
+            std::to_string(probes()) + ")");
+    Expect(
+        complained.find("HSTREAM_OUTPUT_RINK_MAP") == std::string::npos,
+        "and the install says of no map that it is unavailable: " + complained);
+    // Once a bin: down and up again, nothing more is asked for.
+    bool again = false;
+    Silent("the sinks of a stage that only stitches go down and up", [&] {
+      again = gst_element_set_state(pipeline.pipeline, GST_STATE_NULL) != GST_STATE_CHANGE_FAILURE &&
+          gst_element_set_state(pipeline.pipeline, GST_STATE_READY) != GST_STATE_CHANGE_FAILURE;
+    });
+    Expect(again && probes() == 1, "sinks that go up again ask for nothing more: " + std::to_string(probes()));
+    // Such a stage has neither of the two bins the install's probe stands behind on Program's stage, the play
+    // tracker's and the tracker's: the stitcher's pad is the one place the install finds.
+    Expect(
+        !pipeline.dsplaytracker_bin.bin && !pipeline.common_elements.tracker_bin.bin,
+        "a stage that only stitches has no play tracker's bin and no tracker's");
+  }
+  gst_element_set_state(pipeline.pipeline, GST_STATE_NULL);
+  gst_object_unref(behind);
+  pipeline.hmstitcher_bin.elem_hmstitcher = nullptr;
+  gst_object_unref(pipeline.pipeline);
+  pipeline.pipeline = nullptr;
+  application.stage_contexts[0].clear();
+  // The side's two statements (Sinks.cpp), each once and under no test of the stage: the map is loaded for an
+  // instance that writes an archive, and kept with the application's install where the sinks were made.
+  std::ifstream file(sinks_source);
+  std::stringstream read;
+  read << file.rdbuf();
+  std::string code;
+  for (const char letter : read.str())
+    if (!std::isspace(static_cast<unsigned char>(letter)))
+      code.push_back(letter);
+  Expect(!code.empty(), std::string("the sinks' source is read: ") + sinks_source);
+  const auto once = [&](const std::string& words) {
+    const size_t first = code.find(words);
+    return first != std::string::npos && code.find(words, first + 1) == std::string::npos;
+  };
+  Expect(
+      once("if(archives){constautoloaded=LoadArchiveRinkMap(document);if(!loaded.ok())returnloaded.status();"
+           "rink_map=*loaded;}") &&
+          once("LoadArchiveRinkMap("),
+      "the sinks' side loads the map for every instance that writes an archive, under no other test");
+  Expect(
+      once("if(made.ok())KeepArchiveRinkMap(bin->bin,rink_map,launch->device.device,TheRinkMapInstall(bin));"
+           "returnmade;") &&
+          once("KeepArchiveRinkMap(") && once("TheRinkMapInstall("),
+      "the sinks' side keeps the map with the application's install wherever the sinks were made, under no "
+      "other test");
 }
 
 // The preview's builder on a stage's pipeline, as far as nothing stands in the graph: what it refuses by
@@ -7383,6 +7506,45 @@ void TheExportedJob(const fs::path& games) {
   opened(
       job("ENCODE_STITCHED_FILE", {"--stitching-calibration-only", "--options=runtime.amd.output.bitrate_kbps=30000"}),
       "the stitched-only job with the launcher's bitrate key named");
+  // The rink map on the stitched-only job's archive (ArchiveRinkMap.h): the job goes on with the map on. The
+  // sinks' side resolves the map's settings when it makes the archive's sink, behind the claim, so settings
+  // the resolver refuses are refused here by name, with the map on and with it off, as Program's line's are.
+  opened(
+      job("ENCODE_STITCHED_FILE",
+          {"--stitching-calibration-only",
+           "--options=output.rink-map.enable=true",
+           "--options=output.rink-map.size=compact",
+           "--options=output.rink-map.position=upper-right"}),
+      "the stitched-only job with the rink map on its archive");
+  const std::string unmapped =
+      "a stitched-only job whose rink map's settings do not resolve: Invalid output.rink-map size, position or "
+      "pool-frames (2..32)";
+  refused_for(
+      job("ENCODE_STITCHED_FILE",
+          {"--stitching-calibration-only",
+           "--options=output.rink-map.enable=true",
+           "--options=output.rink-map.size=huge"}),
+      unmapped,
+      "the stitched-only job with a rink map's size that its resolver does not take");
+  refused_for(
+      job("ENCODE_STITCHED_FILE", {"--stitching-calibration-only", "--options=output.rink-map.pool-frames=1"}),
+      unmapped,
+      "the stitched-only job with a count of the map's pool frames that it does not take, the map off");
+  // The launcher's outputs' settings (`runtime.amd.output`): the sinks' side reads the archive's keyframe
+  // interval from them when it makes the archive's sink, behind the claim, so what their resolver refuses is
+  // refused here first, by name, where Program's job is refused in the launcher's words.
+  const std::string interval = "--options=runtime.amd.output.keyframe_interval=0";
+  const std::string unread =
+      "Invalid Program output configuration: Output setting must fit a positive integer: "
+      "runtime.amd.output.keyframe_interval";
+  refused_for(
+      job("ENCODE_STITCHED_FILE", {"--stitching-calibration-only", interval}),
+      "a stitched-only job whose outputs' settings do not resolve: " + unread,
+      "the stitched-only job with a keyframe interval the outputs' resolver does not take");
+  refused_for(
+      job("ENCODE_PROGRAM_4K_FILE", {interval}),
+      "a Program launch the AMD launcher refuses: " + unread,
+      "Program's job with the same interval, in the launcher's words");
 
   // What a job's line may not hold, each by its name, before the launcher's reading is looked at.
   refused_for(job("FAKE"), no_encoder("FAKE"), "a job into the sink that discards");
@@ -7519,8 +7681,84 @@ void TheExportedJob(const fs::path& games) {
       bare,
       "calibrating in a managed run: saved would be calibrated before the run that is published (no saved rink mask)",
       "a job of a game the start-up sees calibrate");
+  // The stage is put back on the launcher's reading of the stitched-only job, which was made of Program's
+  // line into the stitched archive alone: the panorama's line needs no rink mask, so the stitched-only job of
+  // the game without its mask goes on, where Program's line into the same archive, as a job, is a managed
+  // run that calibrates.
+  opened(stitched_only, "the stitched-only job of the game without its rink mask goes on");
+  refused_for(
+      job("ENCODE_STITCHED_FILE"),
+      "calibrating in a managed run: saved would be calibrated before the run that is published (no saved rink mask)",
+      "Program's line into the stitched archive alone, as a job, of the game without its rink mask");
   plays(true);
+  // A stitched-only job that calibrates writes an archive on the graph that calibrates: it is refused for
+  // that, as a launch with an output on such a graph, and not as a managed run of a line that writes none.
+  {
+    std::vector<std::string> forced = stitched_only;
+    forced.push_back("--force-reconfigure");
+    refused_for(
+        forced,
+        "calibrating in the graph that plays, with an archive or a preview on it: saved would be calibrated in the "
+        "launch's own graph (--force-reconfigure)",
+        "the stitched-only job with a forced calibration");
+  }
   opened(bare, "the job of the game that plays, once more");
+  // A job's scoreboard (JobsScoreboardNotPlayed). A board that is drawn at saved corners is played by a job
+  // as by every line into archives (unit 26), and so is one that is read with a layout, whose run keeps the
+  // readings' timeline. A job has nobody to choose a board's corners and plays no scoreboard's camera: each
+  // is refused by the job's name, ahead of the sentence the same line without the flag is refused with. The
+  // panorama's line draws and reads no board, and the stitched-only job is asked for none.
+  {
+    const auto with_board = [&](const std::string& scoreboard) {
+      WriteGame(
+          game, std::string(kCompleteSettings) + "    rink_mask_status: complete\nrink:\n" + kMaskFrame + scoreboard);
+      std::ofstream(game / "_hockeymon" / "rink_mask_0.png") << "a mask\n";
+      std::ofstream(game / "_hockeymon" / "stitching_canvas_provenance")
+          << "version=2\nmax-output-width=0\nmax-canvas-dimension=0\nsource-canvas-width=2048\n"
+             "source-canvas-height=1024\ncanvas-width=2048\ncanvas-height=1024\nmax-output-width-applied=0\n"
+             "max-canvas-dimension-applied=0\n";
+    };
+    const auto without_the_flag = [](std::vector<std::string> line) {
+      line.erase(std::remove(line.begin(), line.end(), std::string("--encode-job")), line.end());
+      return line;
+    };
+    with_board("  scoreboard: {perspective_polygon: [[100, 50], [400, 50], [400, 150], [100, 150]]}\n");
+    opened(bare, "a job of a game whose scoreboard is drawn at saved corners");
+    opened(job(four), "a job into the four archives, of a game whose scoreboard is drawn");
+    std::vector<std::string> read = bare;
+    read.push_back("--options=rink.scoreboard.readings.layout=vallco");
+    opened(read, "a job of a game whose scoreboard is read with a layout");
+    opened(without_the_flag(read), "and the same line without the flag, the managed run it is read as");
+    opened(stitched_only, "the stitched-only job of a game whose scoreboard is drawn: the panorama draws none");
+    std::vector<std::string> filmed = bare;
+    filmed.push_back("--options=rink.scoreboard.camera.enabled=true");
+    refused_for(
+        filmed,
+        "an encode job with a scoreboard from its own camera (--encode-job with rink.scoreboard.camera.enabled): the "
+        "one application plays no scoreboard's camera yet",
+        "a job with the scoreboard's own camera");
+    refused_for(
+        without_the_flag(filmed),
+        "what the one application does not play yet: a scoreboard from its own camera "
+        "(rink.scoreboard.camera.enabled)",
+        "and the same line without the flag, in its line's own words");
+    // No corners saved: the baseline draws the board, and the cropper would ask for them at its first picture.
+    with_board("");
+    refused_for(
+        bare,
+        "an encode job that would ask for its scoreboard's corners (--encode-job; the launch draws or reads a "
+        "scoreboard and saved has no saved corners): a job runs with nobody to choose them",
+        "a job of a game whose scoreboard's corners nobody has chosen");
+    refused_for(
+        without_the_flag(bare),
+        "selecting the scoreboard's corners: the launch draws or reads a scoreboard and saved has no saved corners",
+        "and the same line without the flag, in its line's own words");
+    opened(stitched_only, "the stitched-only job of a game without corners: the panorama's line asks for none");
+    std::vector<std::string> hidden = bare;
+    hidden.push_back("--options=pipeline.hmplaycropper.show-scoreboard=0");
+    opened(hidden, "a job of the same game with the board switched off by the launch");
+    plays(true);
+  }
   fs::remove(manifest);
   unsetenv("HSTREAM_JOB_MANIFEST");
 }
@@ -7545,6 +7783,62 @@ void TheConfiguratorsCut(const char* source) {
         first != std::string::npos && code.find(statement, first + 1) == std::string::npos,
         std::string("the configurator's statement stands once: ") + statement);
   }
+}
+
+// The game's directory in a launch's resolved document (ArchiveRinkMap.h): the configurator writes it for
+// the stitcher of every stage and for a play tracker that is on, in one function and from one directory, so
+// that the two keys are one directory where both stand. The two assignments and the two calls stand once
+// each in its source, the calls in one function with no other directory named between them.
+void TheConfiguratorsGameDirectory(const char* source) {
+  std::ifstream file(source);
+  std::stringstream text;
+  text << file.rdbuf();
+  const std::string code = text.str();
+  Expect(!code.empty(), std::string("the configurator's source is read for the game's directory: ") + source);
+  const std::string tracker =
+      "HM_RETURN_IF_ERROR(materialize_playtracker_config(pipeline, game_dir, pipeline_config_dir));";
+  const std::string stitcher =
+      "HM_RETURN_IF_ERROR(setup_stitcher_and_masks(pipeline, game_dir, force, pipeline_has_hmstitcher));";
+  for (const std::string& statement :
+       {std::string("section[\"private-properties\"][\"rink-camera-game-directory\"] = game_dir.string();"),
+        std::string("pipeline[\"hmstitcher\"][\"config-file\"] = std::string(game_dir);"),
+        tracker,
+        stitcher}) {
+    const size_t first = code.find(statement);
+    Expect(
+        first != std::string::npos && code.find(statement, first + 1) == std::string::npos,
+        "the configurator's statement of the game's directory stands once: " + statement);
+  }
+  const size_t first = code.find(tracker), second = code.find(stitcher);
+  const bool ordered = first != std::string::npos && second != std::string::npos && first < second;
+  const std::string between = ordered ? code.substr(first, second - first) : std::string();
+  Expect(
+      ordered && between.find("\n}\n") == std::string::npos && between.find("game_dir =") == std::string::npos,
+      "the play tracker's key and the stitcher's are given one directory, in one function");
+  // The stitcher's key is written for a stitcher that is on and for one that is off: its assignment is a
+  // statement of the block of a pipeline that has the stitcher's section, under no other test. Between that
+  // block's first line and the assignment every brace that opens closes, and none closes the block. So no
+  // stage is left with what a layer wrote into the key: the structural file has the section.
+  const std::string definition = "absl::Status Configurator::setup_stitcher_and_masks(";
+  const std::string defined = "const bool has_hmstitcher_section = get_node(pipeline, \"hmstitcher\")->IsDefined();";
+  const std::string section = "if (has_hmstitcher_section) {";
+  const std::string assignment = "pipeline[\"hmstitcher\"][\"config-file\"] = std::string(game_dir);";
+  const size_t function = code.find(definition);
+  const size_t test = function == std::string::npos ? function : code.find(defined, function);
+  const size_t block = test == std::string::npos ? test : code.find(section, test);
+  const size_t end = function == std::string::npos ? function : code.find("\n}\n", function);
+  const size_t written = code.find(assignment);
+  const bool placed = block != std::string::npos && written != std::string::npos && end != std::string::npos &&
+      block < written && written < end;
+  int depth = 0, least = 0;
+  if (placed)
+    for (size_t at = block + section.size(); at < written; ++at) {
+      depth += code[at] == '{' ? 1 : code[at] == '}' ? -1 : 0;
+      least = std::min(least, depth);
+    }
+  Expect(
+      placed && depth == 0 && least == 0,
+      "the stitcher's key is written wherever the pipeline has the stitcher's section, the stitcher on or off");
 }
 } // namespace
 
@@ -7670,8 +7964,8 @@ void TheDeviceRecordOfABenchmark(const fs::path& games, const Chapters& chapters
 
 int main(int argc, char** argv) {
   gst_init(&argc, &argv);
-  if (argc != 2) {
-    std::cerr << "usage: " << argv[0] << " <configurator.cpp>" << std::endl;
+  if (argc != 3) {
+    std::cerr << "usage: " << argv[0] << " <configurator.cpp> <amd_sides/Sinks.cpp>" << std::endl;
     return 2;
   }
   const char* const scratch = std::getenv("TEST_TMPDIR");
@@ -7694,6 +7988,7 @@ int main(int argc, char** argv) {
   hm::gpu::test::WriteMain10Camera(chapters.left_second, 384, 192, 25, 5, 80);
   hm::gpu::test::WriteMain10Camera(chapters.right, 256, 128, 50, 16, 120);
   TheConfiguratorsCut(argv[1]);
+  TheConfiguratorsGameDirectory(argv[1]);
   TheSourcesOfABinNeverMade();
   // Before any other source is made: the process's first sources begin its one reading of the chapters'
   // lengths (unit 24b).
@@ -7707,6 +8002,7 @@ int main(int argc, char** argv) {
   TheWindowsOfARenderSink(games, chapters);
   ThePreviewsChannelsAcrossASeek(games, chapters);
   ThePreviewTakesTheArchivesMap(games, chapters);
+  TheMapOfAStageThatOnlyStitches(games, chapters, argv[2]);
   ThePreviewOfAStage(games, chapters);
   TheStitchedMonitorOfAStage(games, chapters);
   TheLastRecordOfAStage(games, chapters);
