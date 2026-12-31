@@ -11,9 +11,10 @@
 // A stereo source's element plays once (program/VaStereoSourceElement.h), and the application replaces it
 // where it replaces its sources: at a seek (SeekSteps.h), and where it makes a pipeline again inside one
 // preparation pass (a calibration's restart, the seek that rebuilds the whole graph). The element that
-// follows opens the same cameras. Opening them is most of what a new source costs, so the thread that ends
-// leaves its reader with its element, and the sources' side carries it to the next element it makes:
-// through here.
+// follows opens the same cameras. Opening them (every chapter's header, two decoders) was about a sixth of
+// the time a seek's source took to stand at its place on the reference recording, the reader's seek being
+// the rest. So the thread that ends leaves its reader with its element, and the sources' side carries it
+// to the next element it makes: through here.
 //
 // One slot, the process's: an AMD stage has one pipeline and one pair of cameras, and the reader has to
 // outlive the record the sources' side keeps of a bin, which a pipeline's release erases. What is put in
@@ -21,7 +22,8 @@
 //   - put where sources are released whose element's thread left a reader: a seek's step 4, and a
 //     pipeline's release;
 //   - taken where the next sources are made, a seek's step 5 or the next pipeline's making, and given to
-//     the new element, whose thread uses it or destroys it (VaStereoSourceElement::GiveReader);
+//     the new element, whose thread uses it or destroys it (VaStereoSourceElement::GiveReader): it uses it
+//     where the cameras, the settings and every chapter's file are what the reader was made from;
 //   - ended where the application releases what model preparation kept (ReleasePreparedModels), which it
 //     does once a pipeline has its models and when a preparation pass ends, however it ends: so no reader
 //     is held past a launch's end, and none crosses from one pass to the next (EndLentReader).

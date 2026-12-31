@@ -121,9 +121,10 @@ struct VaStereoLentReader {
 // interrupted and joined when the element goes back to READY. An element plays once: the chain's inputs
 // are fresh only once.
 //
-// The reader outlives the element where it can. Opening the cameras is most of what a new source costs
-// (every chapter's header, two decoders), and a pipeline that replaces its source, at a seek or when it is
-// made again, opens the same cameras. So a thread that ends in order, or by its owner's interruption,
+// The reader outlives the element where it can. Opening the cameras (every chapter's header, two decoders)
+// was about a sixth of the time a new source took to stand at its place on the reference recording, the
+// reader's seek being the rest, and a pipeline that replaces its source, at a seek or when it is made
+// again, opens the same cameras. So a thread that ends in order, or by its owner's interruption,
 // leaves its reader with the element, whole and at worst unplaced, for the owner to take (TakeReader) and
 // to give to the source that follows (GiveReader). A thread that failed, with its reader or with its
 // chain, destroys the reader before it ends: such a reader is retired or was never placed. A reader that

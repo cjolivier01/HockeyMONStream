@@ -727,8 +727,9 @@ absl::Status MakeSources(guint count, NvDsSourceConfig* configs, NvDsSrcParentBi
   GstElement* made = GST_ELEMENT(gst_object_ref_sink(*element));
   // The reader the source before this one left, where one is lent (LentReader.h, unit 29d): the cameras
   // it opened are this source's, at a seek and where the application makes a pipeline again inside one
-  // pass, and the new element's thread then only places it. A reader of other cameras or other settings is
-  // destroyed by that thread before it makes its own.
+  // pass, and the new element's thread then only places it. A reader of other cameras or other settings,
+  // and one of whose chapters is no longer the file it was, is destroyed by that thread before it makes its
+  // own.
   hm::application::amd::GiveLentReaderTo(made);
   auto first_pair = [made]() -> std::optional<hm::application::amd::run::FirstPair> {
     const auto first = VaStereoSourceElement::FirstPair(made);
