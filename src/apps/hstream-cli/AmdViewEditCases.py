@@ -135,9 +135,9 @@ TOOL_FAILED = "Command failed with exit code 1"
 #                alignment again at that width (`solves`)
 ANSWERS = {
     "launcher": dict(tool_fails=(1, True), mask_after="omitted", width=("solves",), width_same=("plays",),
-                     width_unnamed=("plays",), width_again=("plays",), width_choice=("solves",), width_own=None),
+                     width_unnamed=("solves",), width_again=("plays",), width_choice=("solves",), width_own=None),
     "one": dict(tool_fails=(13, True), mask_after="pending", width=("reframes",), width_same=("reframes",),
-                width_unnamed=("reframes",), width_again=("plays",),
+                width_unnamed=("refuses", 78, "the whole canvas"), width_again=("plays",),
                 width_choice=("refuses", 78, "the saved maps are of another canvas width"),
                 width_own=("solves",)),
 }
@@ -699,16 +699,15 @@ def view_width_same(case):
 
 def view_width_unnamed(case):
     """The base's line without its width, on the base: no layer names a width and neither does the line, so the
-    view is the layers' own; the saved maps' record names the limit they were made under, which did not narrow
-    them. The application's configurator compares that number with the launch's and frames again once, to the
-    canvas the game had; the launcher asks whether the maps fit the launch, and plays. And that line once
-    more."""
+    view is the layers' own; the saved maps' record names the limit they were made under, which narrowed them
+    (the whole canvas is several times as wide). The launcher finds that the maps do not fit a launch without a
+    limit and makes the alignment again from its input, at the whole canvas. The application's configurator
+    would frame the saved alignment again to the whole canvas for the record's number alone, which no launch
+    of the one application has done: its start-up refuses the launch by name."""
     case.based()
-    first = launch_at(case, "the base's line without its width, over maps made under a limit",
-                      case.base_line(width=None), "width_unnamed", 0, same_view=True)
-    again = launch_at(case, "that line once more", case.base_line(width=None), "width_again", 0)
-    return dict(frames=first["frames"] + again["frames"], unnamed=first["did"], again=again["did"],
-                canvas=first["canvas"], seconds=first["seconds"], seconds_again=again["seconds"])
+    found = launch_at(case, "the base's line without its width, over maps a limit narrowed",
+                      case.base_line(width=None), "width_unnamed", 0)
+    return dict(frames=found["frames"], unnamed=found["did"], canvas=found["canvas"], seconds=found["seconds"])
 
 
 def view_width_kept(case):
