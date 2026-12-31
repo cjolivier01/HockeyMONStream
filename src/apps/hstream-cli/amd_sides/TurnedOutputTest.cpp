@@ -16,6 +16,7 @@
 #include <thread>
 #include <vector>
 
+#include "src/apps/hstream-cli/amd_sides/PreviewRinkMasks.h"
 #include "src/apps/hstream-cli/amd_sides/TurnedOutput.h"
 #include "src/apps/hstream-cli/amd_sides/TurnedTestStitcher.h"
 
@@ -481,6 +482,9 @@ void TestAReplay() {
     Graph graph;
     auto watch = replaying(graph, 2);
     const std::string had = Epoch(2, "k1", "1,2,3,4,5,6,7,8");
+    // Given first without corners and then again with them: the epoch as it was written last is the one
+    // it had.
+    graph.Give(Epoch(2, "k1"));
     graph.Give(had);
     Expect(graph.Errors(200 * GST_MSECOND).empty(), "corners chosen on the recording's output end nothing");
     graph.Give(Epoch(5, "a1", "0,0,0,0,0,0,0,0"));
@@ -581,14 +585,37 @@ void TestTheWatchsLife() {
 
 // The run's watch: kept by the side that makes it, for the sides that are handed no bin.
 void TestTheRunsWatch() {
+  using hm::application::amd::PlayedOutput;
+  using hm::application::amd::PlayedOutputOfTheRun;
   using hm::application::amd::turned::EndForTheRun;
   using hm::application::amd::turned::KeepForTheRun;
   using hm::application::amd::turned::OfTheRun;
   Expect(!OfTheRun(), "a run has no watch before it is given one");
+  // The output the run is on, as the preview's Rink layer asks for it: the launch's, said by nothing, in a
+  // run without a watch.
+  PlayedOutput played = PlayedOutputOfTheRun();
+  Expect(
+      played.generation.empty() && played.authorization.empty() && !played.pending,
+      "a run without a watch names no output of its own");
   Graph first, second;
   const std::shared_ptr<TurnedOutput> one = first.Watch(), other = second.Watch();
   KeepForTheRun(one);
   Expect(OfTheRun() == one, "the watch a run is given is the run's");
+  // What the run's watch says of the frames that left its stitcher, and of a turn that is pending.
+  played = PlayedOutputOfTheRun();
+  Expect(played.generation.empty() && !played.pending, "before a frame has left the run's output is the launch's");
+  const Output turned{OutputOf(5), "a1"};
+  first.Push(kLaunch);
+  first.Give(Epoch(5, "a1"));
+  played = PlayedOutputOfTheRun();
+  Expect(
+      played.generation == kLaunch.generation && played.authorization.empty() && played.pending,
+      "a turn that is pending leaves the run on the output of its last frame");
+  first.Push(turned);
+  played = PlayedOutputOfTheRun();
+  Expect(
+      played.generation == turned.generation && played.authorization == "a1" && !played.pending,
+      "the turned output's first frame is the output the run is on");
   // A watch that is not the run's ends nothing.
   EndForTheRun(other);
   EndForTheRun(nullptr);
@@ -601,8 +628,10 @@ void TestTheRunsWatch() {
   EndForTheRun(other);
   Expect(!OfTheRun(), "the run's watch is forgotten when its graph goes");
   // Forgotten is not ended: whoever holds the watch still asks it.
-  first.Give(Epoch(5, "a1"));
+  first.Give(Epoch(6, "a2"));
   Expect(one->Pending(), "a watch the run has forgotten still answers whoever holds it");
+  played = PlayedOutputOfTheRun();
+  Expect(played.generation.empty() && !played.pending, "and the run names no output of its own again");
 }
 
 // An epoch is given on one thread while frames leave on another.
