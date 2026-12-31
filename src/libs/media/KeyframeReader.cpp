@@ -196,9 +196,10 @@ struct KeyframeReader::State {
     opening->extradata_size = static_cast<int>(record.size());
     // One sample at a time on the caller's thread: who wants more pictures a second runs more readers.
     opening->thread_count = 1;
-    // A picture that is no key picture is not decoded at all, and the decoder stops at an error it
-    // detects in a sample and returns it. That alone does not keep a painted-over picture out: Read
-    // also looks at what the decoder says of the picture it gives.
+    // A picture that is no key picture is not decoded at all, and the decoder is asked to stop at an
+    // error it detects in a sample and to return it. libavcodec does not do that for every error (the
+    // header has what was seen), and it does not keep a painted-over picture out: Read also looks at
+    // what the decoder says of the picture it gives.
     opening->skip_frame = AVDISCARD_NONKEY;
     opening->err_recognition |= AV_EF_EXPLODE;
     // What the decoder may allocate for a picture: the size the index states, padded.
@@ -357,12 +358,16 @@ absl::StatusOr<RgbPicture> KeyframeReader::Read(int64_t sample) try {
     return absl::DataLossError(which + " does not decode (" + LibavError(result) + ")");
 
   const AVFrame& frame = *decoded;
-  // What the decoder says of the picture it gives. An error stops it (AV_EF_EXPLODE), but libavcodec's
-  // H.264 decoder returns none for the parts of a picture coded as a frame that no slice decoded, a slice
-  // that is missing or one that ends early: it paints them from what it has and sets the frame's error
-  // flags. A picture coded as two fields gets neither the paint nor a flag for a slice that is missing. The
-  // corrupt mark is asked for with the flags; neither decoder sets it on a picture this reader gets (FFmpeg
-  // 6.1 and 8.0).
+  // What the decoder says of the picture it gives. It was asked to stop at an error (AV_EF_EXPLODE), and
+  // libavcodec's H.264 decoder still gives pictures of samples it found a fault in. Where a part of a
+  // picture coded as a frame is left that no slice decoded, for a slice that is missing or one that ends
+  // early, beside a slice that decoded, it can give the frame without an error, that part painted from
+  // what it has, and it sets the frame's error flags: that is the picture this look refuses. The look does
+  // not find every picture of a sample at fault (the header has what was seen). With FFmpeg 6.1 a frame of
+  // which the decoder refuses every slice once it has begun the picture comes with no slice decoded and
+  // without a flag. A picture coded as two fields gets neither the paint nor a flag for a slice that is
+  // missing, where the pair gives a picture at all. The corrupt mark is asked for with the flags; neither
+  // decoder sets it on a picture this reader gets (FFmpeg 6.1 and 8.0).
   if (frame.decode_error_flags != 0 || (frame.flags & AV_FRAME_FLAG_CORRUPT) != 0)
     return absl::DataLossError(
         which + " decodes to a picture its decoder reports a fault in (decode_error_flags " +

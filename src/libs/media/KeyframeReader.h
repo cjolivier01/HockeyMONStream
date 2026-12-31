@@ -49,9 +49,9 @@ class KeyframeReader {
   // states, rows packed (a stride of three times the width).
   //
   // The sample gets a decoder of its own, opened with the track's configuration record and closed
-  // before the call returns, and the decoder's picture gets a converter of its own. So nothing that
-  // a decoder or a converter took from an earlier sample reaches this one, and between two calls a
-  // reader holds neither. A decoder kept from one sample to the next carries over what libavcodec
+  // before the call returns, and the decoder's picture gets a converter of its own. So no decoder
+  // and no converter carries what it took from an earlier sample to this one, and between two calls
+  // a reader holds neither. A decoder kept from one sample to the next carries over what libavcodec
   // keeps across a flush, and that is libavcodec's to decide, by codec and by version: the
   // parameter sets an earlier sample brought of its own, as the key samples of the second half of a
   // file joined of two encodes can; in its H.264 decoder the colours an earlier sequence parameter
@@ -68,7 +68,7 @@ class KeyframeReader {
   // So a sample whose picture libavcodec decodes whole comes back as the same picture whatever the
   // reader read before, where there is memory for it. Not every sample at fault does: where
   // libavcodec leaves a part of a picture undecoded and reports nothing, it can read memory of its
-  // own that nothing has written (below, at what it neither returns an error for nor marks).
+  // own that nothing has written (below, where a slice is missing above one that is there).
   //
   // A sample decoded alone gives the picture a decode of the whole file shows at the sample wherever
   // nothing of the file before the sample bears on it. Where something does, the two differ, and
@@ -108,24 +108,44 @@ class KeyframeReader {
   // as one that does not decode, whichever libavcodec makes of it, and not as a picture of another
   // size.
   //
-  // The decoder is told to stop at an error (AV_EF_EXPLODE). That does not stop every picture it
-  // paints over: libavcodec's H.264 decoder paints the parts of a picture coded as a frame that no
-  // slice decoded, where a slice is missing or changed bytes end one early, from what it has,
-  // returns no error and sets the frame's error flags, which Read looks at. What libavcodec neither
-  // returns an error for nor marks comes back as a picture: bytes changed in a slice that still
-  // read as valid syntax, in H.264 as in HEVC; and a slice that is missing, in an H.264 picture
-  // coded as two fields and in HEVC, but for an HEVC picture's first slice, without which the
-  // sample does not decode.
+  // Read does not look into a sample's bytes for damage. Of the decode it refuses what libavcodec
+  // reports, which is an error that a call returns, no picture, or a picture given with error
+  // flags set or marked corrupt, and a picture of another size or pixel format (above). Any other
+  // picture is converted and returned like the picture of a sample without a fault, whatever the
+  // damage made of it. The decoder is told to stop at an error (AV_EF_EXPLODE); which faults it
+  // then returns, which it marks in the frame and which it does neither for is libavcodec's, by
+  // codec and by version. What was seen of that follows, with FFmpeg 6.1 where no version is
+  // named. It is what was tried, and not all there is:
+  //  - Bytes changed in a slice can still read as valid syntax. Where libavcodec then marks
+  //    nothing, the picture they make comes back, in H.264 as in HEVC.
+  //  - H.264, a picture coded as a frame, of which a slice decoded and a part is left that none
+  //    did, where libavcodec returns no error: a slice is missing, or changed bytes end one early
+  //    and read as valid syntax until there. libavcodec paints that part from what it has and sets
+  //    the frame's error flags, and Read refuses the frame.
+  //  - H.264, a picture coded as a frame, of which libavcodec refuses every slice with what it
+  //    calls a slice header's error: the decoder prints the errors and returns none. A sample in
+  //    one slice that it refuses before it has begun the picture gives no picture. It has begun
+  //    the picture when it finds that a slice's first macroblock is at or past the picture's end:
+  //    where every slice states such a one, in a sample of one slice and in one of four, the
+  //    picture comes out as the decoder was given its memory, cleared, one colour, with no error
+  //    and no flag, and Read returns it with status OK. FFmpeg 8.0's decoder returns a slice
+  //    header's error.
+  //  - H.264, a picture coded as two fields, both in the sample, with a slice missing: the picture
+  //    gets neither the paint nor a flag and comes back. Not so without the first slice of the
+  //    second field: the sample gives no picture, and FFmpeg 8.0's decoder returns an error.
+  //  - HEVC, a picture with a slice missing: libavcodec sets no flag, and the picture comes back.
+  //    Not so without the picture's first slice: the sample does not decode.
   //
-  // The part of such a picture that no slice decoded lies in the cleared memory the decoder was
-  // given for the picture, so no pixel of an earlier read's picture is in it. Where the slices that
-  // are missing are the picture's last, the picture is the same whatever the reader read before.
-  // Where a slice is missing above one that is there, in an HEVC stream that filters across the
-  // edges of its slices, it is not, with FFmpeg 6.1: its HEVC decoder filters such an edge by the
-  // quantisers of both sides, reads those of the undecoded side from a table of its own that it
-  // never cleared, and gets the table from the allocator with whatever the process freed before.
-  // The rows at the edge then differ from read to read, and between two readers that read nothing
-  // before by what else their processes did. FFmpeg 8.0's decoder allocates that table cleared.
+  // Where a picture comes back with a part that no slice decoded, that part lies in the cleared
+  // memory the decoder was given for the picture, so no pixel of an earlier read's picture is in
+  // it. Where the slices that are missing are the picture's last, the picture is the same whatever
+  // the reader read before. Where a slice is missing above one that is there, in an HEVC stream
+  // that filters across the edges of its slices, it is not, with FFmpeg 6.1: its HEVC decoder
+  // filters such an edge by the quantisers of both sides, reads those of the undecoded side from a
+  // table of its own that it never cleared, and gets the table from the allocator with whatever
+  // the process freed before. The rows at the edge then differ from read to read, and between two
+  // readers that read nothing before by what else their processes did. FFmpeg 8.0's decoder
+  // allocates that table cleared.
   //
   // Where the sample's own picture is the whole decode's (above), it is the one `ffmpeg -pix_fmt
   // rgb24` gives of that frame (FFmpeg 6.1; on x86-64 byte for byte). That is libswscale with its
