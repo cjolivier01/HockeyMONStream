@@ -31,7 +31,11 @@ std::function<PreviewRinkMask()> ReadsPreviewRinkMasks(PreviewRinkMasksSource so
     PlayedOutput now;
     if (followed->source.played)
       now = followed->source.played();
-    if (now.generation.empty()) {
+    // Whether a frame has named the output the run is on. Before one has, the output is the launch's, as the
+    // launch's own source names it: where the build could not know it, by the game's saved settings
+    // (unit 30b, PreviewRinkMaskSource::generation_as_saved).
+    const bool named = !now.generation.empty();
+    if (!named) {
       now.generation = followed->source.launch.generation;
       now.authorization = followed->source.launch.authorization;
     }
@@ -52,6 +56,10 @@ std::function<PreviewRinkMask()> ReadsPreviewRinkMasks(PreviewRinkMasksSource so
         }
         of.generation = now.generation;
         of.authorization = now.authorization;
+        // An output a frame names is that frame's own: the game's saved settings are not asked which output
+        // the launch plays, as they are where the build could not know it.
+        if (named)
+          of.generation_as_saved = nullptr;
         of.visit = nullptr;
         if (followed->source.visit)
           of.visit = [visit = followed->source.visit,

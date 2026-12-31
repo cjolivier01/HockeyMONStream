@@ -54,6 +54,13 @@
 // let go when the application asks for the sources' start positions, which it does on its main context
 // after the publication. The run's outputs meet the seek in RunSeek.h.
 //
+// The chapters' lengths are asked ahead of the application (ChapterLengthsAhead.h): where sources are made,
+// a thread of the process's own asks every chapter's length by the path the application's playback horizon
+// asks it by, so that the progress's first ask, or a first seek's, finds each remembered. One reading
+// stands at a time, and none is begun once one has run to its end: a launch's first sources begin it, and
+// sources that are made later only where the reading before them was ended early. It ends where the bin's
+// sources are released.
+//
 // A single playlist's start, sources that are added while the graph runs and the two test hooks are refused
 // by name where they are asked for.
 // docs/gpu-backend-one-application-plan.md, units 22 to 24, 27, 29, 30a, 30c and 31f.
@@ -86,6 +93,7 @@
 #include "src/apps/hstream-cli/amd_sides/CalibrationLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/CalibrationPairs.h"
 #include "src/apps/hstream-cli/amd_sides/CalibrationRecord.h"
+#include "src/apps/hstream-cli/amd_sides/ChapterLengthsAhead.h"
 #include "src/apps/hstream-cli/amd_sides/ElementError.h"
 #include "src/apps/hstream-cli/amd_sides/GatedPairs.h"
 #include "src/apps/hstream-cli/amd_sides/PreviewRinkMasks.h"
@@ -724,6 +732,11 @@ absl::Status MakeSources(guint count, NvDsSourceConfig* configs, NvDsSrcParentBi
       configs[camera].stitch_input_height = settings.cameras[camera].display_height;
     }
   }
+  // The chapters' lengths are asked ahead of the application's own first ask of them, by the paths that ask
+  // forms (ChapterLengthsAhead.h). A seek's sources ask for the reading too and begin none: the one their
+  // pipeline's first sources began stands, or one has run to its end.
+  hm::application::amd::ChapterLengthsAhead::OfTheProcess().Begin(
+      bin, hm::application::amd::ChapterPathsAsAsked(count, configs));
   return absl::OkStatus();
 }
 
@@ -929,6 +942,9 @@ void release_uri_playlist_generation_state(NvDsSrcParentBin* bin) {
   // The pipeline these sources were in goes down: a seek that was under way is over with it.
   RunSeek::OfTheRun().End();
   ReleaseSources(bin, /*replaced=*/false);
+  // A reading of the chapters' lengths that this bin's sources began ends with them: its thread asks no
+  // further chapter and is waited for, here, where no lock of the side is held (ChapterLengthsAhead.h).
+  hm::application::amd::ChapterLengthsAhead::OfTheProcess().End(bin);
 }
 
 gboolean configure_uri_playlist_initial_offsets(

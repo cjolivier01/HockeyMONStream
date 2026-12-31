@@ -425,10 +425,13 @@ void TestWhatAScansLineMayName() {
           amd::CalibratingLineMayName(row.path) == row.open,
           std::string("as a line that plays ") + (row.open ? "may: " : "may not: ") + row.path);
   }
+  // The two keys are of the table a line that plays names (unit 30e), which takes a key below a key of its
+  // table too: a scan's line does not take one below the selection.
   Expect(
-      !amd::CalibratingLineMayName("pipeline.hmstitcher.show") &&
-          !amd::CalibratingLineMayName("stitching.control_point_selection"),
-      "the two keys are a scan's line's alone");
+      amd::CalibratingLineMayName("pipeline.hmstitcher.show") &&
+          amd::CalibratingLineMayName("stitching.control_point_selection") &&
+          amd::CalibratingLineMayName("stitching.control_point_selection.mode"),
+      "the two keys are a line that plays' too, and so is a key below the selection");
 }
 
 // The test's tree, for the readings below.

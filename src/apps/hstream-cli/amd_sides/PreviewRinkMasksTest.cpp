@@ -239,6 +239,50 @@ void TestTheTurnedOutputsSize(const std::filesystem::path& directory) {
       "an output whose name does not read is checked against the launch's size");
 }
 
+void TestAnOutputTheBuildCouldNotKnow(const std::filesystem::path& directory) {
+  // A launch whose build could not know its stitched output names it by the game's saved settings where the
+  // layer is asked (unit 30b). That stands until a frame names the output the run is on; from then on the
+  // frame's name stands, and the saved settings are not asked.
+  const auto saved = hm::stitching::stitched_output_generation_id("the test's alignment\n", 0., 128, 64);
+  const auto turned = hm::stitching::stitched_output_generation_id("the test's alignment\n", 9., 64, 64);
+  Expect(saved.ok() && turned.ok(), "two outputs' names");
+  if (!saved.ok() || !turned.ok())
+    return;
+  Run run;
+  run.directory = directory;
+  // The test's visit is told the output this file's reader was made for: none, while the launch's own
+  // source names its output by the game's settings.
+  run.masks = {{"", "launch.png"}, {*turned, "small.png"}};
+  PreviewRinkMasksSource source = run.Source();
+  source.launch.generation.clear();
+  source.launch.canvas_width = source.launch.canvas_height = 0;
+  int asked = 0;
+  std::string names;
+  source.launch.generation_as_saved = [&] {
+    ++asked;
+    return names;
+  };
+  auto reads = ReadsPreviewRinkMasks(std::move(source));
+  // No frame yet, and the game names no output: no mask, nothing said.
+  PreviewRinkMask mask = reads();
+  Expect(mask.image == nullptr && asked == 1 && run.said.empty(), "no output is named yet: no mask and no word");
+  // The game names one: its mask, by that name's size.
+  names = *saved;
+  mask = reads();
+  Expect(
+      mask.image != nullptr && mask.generation == *saved && asked == 2,
+      "before a frame names an output the game's saved name stands");
+  // A frame names another output: the frame's name stands, and the game's settings are not asked again.
+  run.played = {*turned, "a1", false};
+  mask = reads();
+  Expect(
+      mask.image != nullptr && mask.generation == *turned && mask.authorization == "a1" && asked == 2 &&
+          run.visited.back() == *turned,
+      "an output a frame names is read by that name, and the saved settings are not asked");
+  mask = reads();
+  Expect(mask.generation == *turned && asked == 2, "nor at a later call");
+}
+
 void TestAPendingStart(const std::filesystem::path& directory) {
   Run run;
   run.directory = directory;
@@ -315,6 +359,7 @@ int main() {
   }
   TestTheOutputs(scratch);
   TestTheTurnedOutputsSize(scratch);
+  TestAnOutputTheBuildCouldNotKnow(scratch);
   TestAPendingStart(scratch);
   TestTheLocks(scratch);
   TestTheLibrarysVisit(scratch);

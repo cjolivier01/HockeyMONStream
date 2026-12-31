@@ -201,7 +201,8 @@ bool IsAScansLine(int argc, char* argv[], const hm::program::AmdPipelineOptions&
 bool IsAMaterializationsLine(int argc, char* argv[], const hm::program::AmdPipelineOptions& launch);
 
 // Whether a scan's line's options and overlay may name the setting at `path`, a dotted path as the ranks
-// hold it: what a line that plays may, and the stitcher's `show` and the control points' selection.
+// hold it: what a line that plays may (CalibratingLineMayName), the stitcher's `show` and the control
+// points' selection among it since unit 30e, but for a key below the selection, which is one value.
 bool ScanLineMayName(const std::string& path);
 
 // Why the one application does not scan a game it would have to calibrate first, as the words of a refusal
