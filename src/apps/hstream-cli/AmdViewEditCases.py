@@ -83,9 +83,9 @@ import AmdPromptCases as prompts
 from AmdCalibrationCases import MASK, SOLVE, text_of
 from AmdPromptCases import CROP, CROPPED, KEEP, LEVEL, LEVELED, Operator
 
-CASES = ["view_saved", "class_in_process", "class_tools", "class_crop", "class_leveling", "view_stop",
-         "view_tool_fails", "view_review", "view_forced", "view_width", "view_width_same", "view_width_unnamed", "view_width_kept",
-         "view_width_choice", "view_width_own"]
+CASES = ["view_saved", "class_in_process", "class_tools", "class_crop", "class_leveling", "class_whole", "view_stop",
+         "view_tool_fails", "view_review", "view_forced", "view_width", "view_width_same", "view_width_unnamed",
+         "view_width_kept", "view_width_choice", "view_width_own"]
 
 # The cases a role does not play, each with why. Named by hand such a case fails with that sentence.
 NOT_PLAYED = {
@@ -419,6 +419,13 @@ def class_in_process(case):
     return compared(case, "in_process", "a projection rendered in process", PUBLISHED)
 
 
+def class_whole(case):
+    """A projection the in-process renderer takes (Cylindrical) framed again AT THE WHOLE CANVAS: the request is
+    staged on a game whose maps were made under no width limit, as a desktop's game is by the baseline's
+    settings, and names none. Every published file is the launcher's byte for byte."""
+    return compared(case, "whole", "a projection framed again at the whole canvas", PUBLISHED)
+
+
 def class_tools(case):
     """A projection the in-process renderer declines (Orthographic), which `nona` and `enblend` render: the
     two projects, the four coordinate maps, the stills and the provenance are the launcher's byte for byte;
@@ -747,10 +754,10 @@ def view_width_own(case):
     return dict(frames=found["frames"], own=found["did"], canvas=found["canvas"], seconds=found["seconds"])
 
 
-def make_base(context, directory):
+def make_base(context, directory, whole=False):
     """The game every staged request begins from: the calibration cases' game, calibrated by the AMD launcher
     under an owner by the base's line, its saved state copied to `directory`/_hockeymon with its files' times.
-    Returns what was made."""
+    With `whole` the line names no width limit: the maps are of the whole canvas. Returns what was made."""
     case = Case(context, "base")
     # The base's line is the launcher's test line without its two filters of the control points: the launcher
     # saves the calibration's claim with the filters its line named and does not write them into the game's
@@ -760,7 +767,7 @@ def make_base(context, directory):
     # of that line is the baseline's or is saved with the game.
     program = context.cli if context.answers["state"] == "always" else context.launcher
     assert program, ("the base is calibrated by the AMD launcher: name it with --launcher=PATH",)
-    run = case.launch([program] + case.base_line()[1:])
+    run = case.launch([program] + case.base_line(width=None if whole else 2048)[1:])
     case.ended_well(run, "the base's calibration")
     case.played(run, "the base's calibration", answers=calibration.ANSWERS["launcher"])
     state = case.state_saved() or {}
@@ -793,7 +800,8 @@ def main():
     application = "--one" in arguments
     launcher = next((a.split("=", 1)[1] for a in arguments if a.startswith("--launcher=")), None)
     base = next((a.split("=", 1)[1] for a in arguments if a.startswith("--base=")), None)
-    arguments = [a for a in arguments if a != "--one" and not a.startswith(("--launcher=", "--base="))]
+    whole = next((a.split("=", 1)[1] for a in arguments if a.startswith("--base-whole=")), None)
+    arguments = [a for a in arguments if a != "--one" and not a.startswith(("--launcher=", "--base=", "--base-whole="))]
     cli, snapshot = (str(Path(argument).resolve()) for argument in arguments[:2])
     role = "one" if application else "launcher"
     names = arguments[2:] or [name for name in CASES if name not in NOT_PLAYED.get(role, {})]
@@ -805,8 +813,8 @@ def main():
                           launcher=str(Path(launcher).resolve()) if launcher else None,
                           staged=os.environ.get("HSTREAM_AMD_TEST_STAGED"),
                           control=control_of(control) if control else None)
-        if base:
-            print(json.dumps(make_base(context, base)), flush=True)
+        if base or whole:
+            print(json.dumps(make_base(context, base or whole, whole=bool(whole))), flush=True)
             return 0
         for name in names:
             try:

@@ -25,7 +25,8 @@ PLANS = dict(width=dict(max_output_width=2048),
              in_process=dict(projection="cylindrical", max_output_width=2048),
              tools=dict(projection="orthographic", max_output_width=2048),
              crop=dict(max_output_width=2048, crop=[0.1, 0.88, 0.2, 0.75]),
-             leveling=dict(max_output_width=2048, rotation_degrees=[0, -30, 4.298]))
+             leveling=dict(max_output_width=2048, rotation_degrees=[0, -30, 4.298]),
+             whole=dict(projection="cylindrical"))
 
 
 def cases():
@@ -165,7 +166,7 @@ def main():
                 if case in module.NOT_PLAYED.get(role, {}):
                     continue
                 found[case, role] = accepted(case, application, "the %s's role" % role)
-        expect(len(module.CASES) == 15, "fifteen cases")
+        expect(len(module.CASES) == 16, "sixteen cases")
         expect(module.NOT_PLAYED == {"launcher": {"view_width_own": module.NOT_PLAYED["launcher"]["view_width_own"]}},
                "one case is the application's alone")
         try:
