@@ -201,9 +201,11 @@ def calibrating_cases(cli, finalizer, tool, game_directory, start, rate, backend
     The shared application, which is NVIDIA's runner and on AMD the one application, calibrates in the graph the
     line asks for where the mask is of the first frame: it replaces that graph where the launch begins after the
     recording's start, and keeps it where the launch begins there. On AMD the one application refuses an archive
-    on a graph it would keep, before it takes the game. The AMD launcher's runners calibrate in passes of their
-    own."""
+    on a graph it would keep, before it takes the game. The AMD launcher calibrates in passes of its own. Of the
+    AMD programs the launcher's own (hstream-cli) and the one application play these runs; the launcher's
+    streaming program plays none of them."""
     replaces = backend == "nvidia" or Path(cli).name == "hstream-cli-one"
+    passes = backend == "amd" and Path(cli).name in ("hstream-cli", "hstream-cli-one")
     board = "--options=pipeline.hmplaycropper.show-scoreboard=0"
     first_frame = "--options=stitching.rink_mask_frame_time=auto"
     played = 0
@@ -216,7 +218,7 @@ def calibrating_cases(cli, finalizer, tool, game_directory, start, rate, backend
             cli, finalizer, tool, new_game(game_directory, work, "fresh"), start, rate, "owed_mask",
             "ENCODE_PROGRAM_4K_FILE", ["--time-limit=1", first_frame, board], "1", 0, work)
         played += 1
-    if backend == "amd":
+    if passes:
         # A new game whose mask is of the shipped time, with the telemetry: the calibration is made in passes of
         # their own, which discard, and the launch's own graph then plays the bounded run: one sample for each
         # frame of the archive.
