@@ -2623,28 +2623,11 @@ void TheSourcesASeekReplaces(const fs::path& games, const Chapters& chapters) {
   Silent("the removal before a creation that fails", [&] {
     Expect(SeekRemove(&bin, pipeline), "the source is taken out");
   });
-  // A camera's first chapter that is gone: the seek's source is read anew, and the reading says what it says
-  // of a pipeline's first source there. (A source made from what was kept would have been made, and its
-  // reader would have said otherwise, later.)
-  {
-    const fs::path gone = chapters.left_first.string() + ".gone";
-    fs::rename(chapters.left_first, gone);
-    const std::string sought = Says("a seek's source whose camera's first chapter is gone", [&] {
-      Expect(!SeekCreate(&bin, pipeline, 2, configs), "no source is made of a first chapter that is gone");
-    });
-    const std::string first = Says("a pipeline's first source whose camera's first chapter is gone", [&] {
-      Expect(!create_multi_source_bin(2, configs, &bin), "nor a pipeline's first source");
-    });
-    fs::rename(gone, chapters.left_first);
-    Expect(
-        !sought.empty() && sought == first && sought.find("The cameras' source could not be made: ") == 0 &&
-            sought.find("(create_multi_source_bin)") != std::string::npos,
-        "a seek's source says of the chapter what a pipeline's first source says: " + sought + " | " + first);
-    Expect(zeros(), "and the bin is still zeros");
-  }
   // The rate of the pairs by each of its two numbers alone, which is another rate than the cameras': the
-  // seek's source is read anew, and the reading refuses it as it refuses a pipeline's first source. (A
-  // source made from what was kept would have been made.)
+  // seek's source is read anew, and the reading refuses it as it refuses a pipeline's first source. Each comes
+  // while the source the seek replaces is still what a source would be made from, but for that number: the
+  // cameras' files are untouched since that source read them, and a refused making leaves what was kept. So
+  // a source made from what was kept would have been made, at either number.
   {
     const std::string could_not = "The cameras' source could not be made: ";
     configs[0].camera_fps_n = 50;
@@ -2669,6 +2652,25 @@ void TheSourcesASeekReplaces(const fs::path& games, const Chapters& chapters) {
                 "The sources are configured for 25/2 pairs a second, and the cameras deliver 25/1 "
                 "(create_multi_source_bin)\n",
         "a seek at another denominator of the pairs' rate is read anew and refused: " + denominator);
+    Expect(zeros(), "and the bin is still zeros");
+  }
+  // A camera's first chapter that is gone: the seek's source is read anew, and the reading says what it says
+  // of a pipeline's first source there. (A source made from what was kept would have been made, and its
+  // reader would have said otherwise, later.)
+  {
+    const fs::path gone = chapters.left_first.string() + ".gone";
+    fs::rename(chapters.left_first, gone);
+    const std::string sought = Says("a seek's source whose camera's first chapter is gone", [&] {
+      Expect(!SeekCreate(&bin, pipeline, 2, configs), "no source is made of a first chapter that is gone");
+    });
+    const std::string first = Says("a pipeline's first source whose camera's first chapter is gone", [&] {
+      Expect(!create_multi_source_bin(2, configs, &bin), "nor a pipeline's first source");
+    });
+    fs::rename(gone, chapters.left_first);
+    Expect(
+        !sought.empty() && sought == first && sought.find("The cameras' source could not be made: ") == 0 &&
+            sought.find("(create_multi_source_bin)") != std::string::npos,
+        "a seek's source says of the chapter what a pipeline's first source says: " + sought + " | " + first);
     Expect(zeros(), "and the bin is still zeros");
   }
   configs[1].live_source = TRUE;
