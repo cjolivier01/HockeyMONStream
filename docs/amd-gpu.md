@@ -2168,10 +2168,10 @@ launcher refuses once its finalizer has made the manifest (`Archive
 publication requires a video sink`, or `Publication requires telemetry
 capture` for the telemetry alone); and the stitching benchmark with the
 render sink, which plays into the sink that discards alone. Refused as a
-launch: `--show` and `--show-scaled`, which the launcher plays. The options
-of a calibration that the desktop's own line names are refused by the
-option's name
-([unit 30](gpu-backend-one-application-plan.md#unit-30-calibration)).
+launch: `--show` and `--show-scaled`, which the launcher plays. A
+calibration's four options may stand on the line: what the application then
+opens, and what it refuses, is under
+[Outputs on a graph that calibrates](#outputs-on-a-graph-that-calibrates).
 
 `AmdStitchedPreviewCases.py` holds the cases as functions of a program and
 its role: `amd_stitched_preview_lifecycle_test` plays them with the launcher
@@ -2681,7 +2681,7 @@ its caps twice, with the cameras' size and then with the canvas's, and the
 batch demux hands on the first alone (`gstnvstreamdemux.cpp`: a caps event
 at the sink pad replaces the caps it keeps, and `set_src_pad_caps` returns
 at once for video; a source pad's caps are made at the mux's `update-caps`
-event, once a stream). NVIDIA's sinks read a surface's own size. The
+event, once a stream). On NVIDIA the same graph plays into its outputs. The
 launcher's output holds a surface to its caps (`program/VaProgramBridge`:
 `Program surface disagrees with its negotiated caps`), so the stitched
 monitor and the stitched archive end such a launch at their first picture,

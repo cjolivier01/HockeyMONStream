@@ -117,6 +117,8 @@ and one each for units 25b and 29c, which were planned beside units 25 and
 29 on December 28, 2026, each under its number in
 [the order](#the-order). Unit 30 is four units since December 28, 2026,
 30a to 30d, each with a row there, and has an entry for each of the four.
+Units 30e to 30i were cut from unit 30b's row on December 30, 2026: each has
+a row there and an entry here.
 Unit 31 is four units since December 28, 2026,
 31a to 31d, each with a row there, and has an entry for each of the four;
 unit 31e, whose row was added on December 29, 2026, has one too, and so has
@@ -1654,6 +1656,16 @@ day, each a pull request of its own, and its row of December 25 ("30.
 Calibration | The application's stages on AMD; rotation during Play; the
 scoreboard's selection | The same | The calibration lifecycle; the
 saved-view edits; the rotation and selection cases | 31") is those four.
+Rows 30e to 30i were added on December 30, 2026, and row 30b rewritten: the
+row of December 28 ("30b. Calibration under the desktop | A preview and
+archives on a graph a calibration retires; the prompts, the review of a saved
+ice mask among them; a pending view edit, and a view's choice that a layer
+changed; a calibration made again for another choice, from a saved frame plan,
+from manual matches or from retained frames; the desktop's own line: a
+calibration under a manifest, which is the desktop's own Play of a game it has
+still to calibrate, and under a recording's replay; a game edited while its
+playback restarts, with the prompt's variable | The same | The saved-view
+edits; the desktop's calibration commands as a case | 30c") is those six.
 
 Rows 31a to 31d are of December 28, 2026: unit 31 became four units that
 day, each a pull request of its own, and its row of December 25 ("31. The
@@ -30944,12 +30956,16 @@ none. Two things of the second graph are not what a first graph's are:
   it names from then on (`amd_sides/PreviewOutputs.*`,
   `generation_as_saved`).
 
-On the RX 9060 XT the retired graph of each such launch reached PAUSED in 10
-to 11 ms (`HSTREAM_TIMING scope=calibration step=restart-pause`). The graph
-that replaced it wrote Program's archive and the stitched archive, the
-second from the ten-bit stitch at 1906x612, each with a picture for every
-one of the run's 15 pairs; its channel said its first picture once, and its
-Rink layer said once that it loaded the mask the launch had made.
+On the RX 9060 XT three such launches were played (`restart_outputs`,
+`completed_outputs`, `monitor`). The retired graph of each reached PAUSED in
+10 to 11 ms (`HSTREAM_TIMING scope=calibration step=restart-pause`), and the
+channel of the graph that replaced it said its first picture once. In the
+two Program launches that graph wrote Program's archive and the stitched
+archive, the second from the ten-bit stitch at 1906x612, each with a picture
+for every one of the run's 15 pairs, and its Rink layer said once that it
+loaded the game's mask: the one the launch had made in `restart_outputs`,
+and in `completed_outputs` the one an earlier launch had made, which is not
+made again. `monitor` writes no archive and has no Rink layer.
 
 **An output on a graph the application keeps is refused.** A kept graph is
 made before its stitcher has its canvas. The stitcher says its caps twice:
@@ -30961,8 +30977,8 @@ keeps (line 755) and asks `set_src_pad_caps` for every pad (764), which
 returns at once for video (584 to 585); a source pad's caps event is made
 where the mux's `update-caps` event comes (771 to 800), once a stream. That
 is so for the application's own demux before an instance's sinks and for
-the one in the branch of the panorama's copy. NVIDIA's sinks read a
-surface's own size. The launcher's output holds a surface to its caps
+the one in the branch of the panorama's copy. On NVIDIA the same graph
+plays into its outputs. The launcher's output holds a surface to its caps
 (`program/VaProgramBridge.cpp`, 198 to 204: `Program surface disagrees with
 its negotiated caps`), so the stitched monitor and the stitched archive end
 such a launch at their first picture, with status 13, behind the
@@ -31007,9 +31023,9 @@ the panorama's with the outputs named; "30a" says what stood before.
 | --- | --- | --- | --- |
 | Program into archives and a preview, a mask of the first frame, from after the recording's beginning | calibrates in passes and plays | calibrates in the line's graph with every output closed, makes it again, writes and shows (30a: refused by name) | `restart_outputs`, both roles |
 | The same outputs under a completion asked of a calibration that is complete | makes nothing and plays | completes in the line's graph, makes it again, writes and shows; the maps, the mask and the owner as they were (30a: refused) | `completed_outputs`, both roles |
-| The panorama under its monitor at the source's pace, a new game | calibrates in passes and shows | makes the alignment in the line's graph, makes it again, shows (30a: refused by the option's name) | `monitor`, both roles |
+| The panorama under its monitor at the source's pace, a new game | calibrates in passes and shows | makes the alignment in the line's graph, makes it again, shows (30a: refused by name) | `monitor`, both roles |
 | A managed run of Program's line, a mask of a selected time | calibrates in passes and publishes | the same, by the application's passes (30a: refused) | the clip test's `owed_passes`, both programs |
-| A managed run of Program's line, a mask of the first frame, from after the beginning | calibrates in passes and publishes | calibrates in the line's graph, makes it again and publishes the bounded run | the clip test's `owed_mask`, the one application |
+| A managed run of Program's line, a mask of the first frame, from after the beginning | calibrates in passes and publishes. Read from the code; no launch | calibrates in the line's graph, makes it again and publishes the bounded run | the clip test's `owed_mask`, the one application |
 | Any of those outputs on a graph the application would keep (not paced, from the beginning, the reference there), a managed run among them | calibrates in passes and plays | refuses before the claim, status 78, the game as it was | `kept_outputs`, `monitor_kept`, both roles; the clip test's `kept_mask`, both programs |
 | A recording's replay on Program's line of a game that is still to be calibrated | refuses once it holds the game and before it reserves a calibration, status 1: `Historical telemetry requires its original completed calibration` (`AmdPipelineApp.cpp`, `RequireOriginalCalibrationUnused`); in a new game its claim's three lock files and the rink journal stay | refuses before the claim, status 78, in the application's own sentence: `Historical telemetry requires completed, unchanged stitching calibration`; nothing of the game changes | `replay_refused`, both roles |
 | A camera framed by the rink map on a launch that makes the alignment | its own runner takes no framed camera (`AmdProgramAdmission.cpp`); on its shared graph it calibrates and then ends at the map's load (`AmdPipelineApp.cpp`: `Rink-aware framing cannot start: ...`), the game calibrated anew. Read from the code; no launch | refuses before the claim, status 78, the game as it was | `framed_refused`, the one application |
@@ -31037,6 +31053,20 @@ application reads beside `telemetry.enabled`. It is a key of
 `kOpenCalibrationSettings` now, read as the two other switches are, with its
 row; the clip test's managed runs are its launches for real.
 
+**A managed run that records retires its first graph's telemetry.** The play
+tracker of a graph that calibrates opens its database as any does, and
+replaces it once where the stitcher says its caps a second time, which the
+publication admits for a database with no sample
+(`playtracker/playtracker.cpp`). At the restart the application keeps the
+retired play tracker until its graph has stopped and retires the database
+that tracker names in the run's manifest (`PipelineApp.cpp`,
+`publication::RetireOutput`), which holds it. The graph that replaces it
+opens the database the run publishes. The clip test plays `owed_mask` with
+the recording off; played once with it on, on the RX 9060 XT, the run wrote
+one archive of 60 frames and one database whose one run is completed with 60
+samples, its manifest held two more telemetry outputs, both retired, and the
+restart was complete.
+
 **What NVIDIA shows that AMD does not.** On NVIDIA Program's and a camera's
 channel can show pictures of the graph that is retired. On AMD every channel
 of that graph is published and shows nothing; the first picture a channel
@@ -31063,13 +31093,14 @@ says is the second graph's.
   missing or short, a channel that never draws, a Rink layer that loads no
   mask, a replay or a framed camera that is opened, a kept graph that the
   application plays or the launcher refuses.
-- *On the RX 9060 XT.* The seven new cases of `AmdCalibrationCases.py` by
-  the one application, each once, and by the launcher as the control, each
-  once but `framed_refused`, which is the application's alone. The clip
-  test's three managed runs of a game that is calibrated first, by the one
-  application and by the launcher. `amd_archive_sinks_graph_test`: a closed
-  bin goes to PAUSED with no picture, drops what it is given and leaves the
-  reserved file empty, and the open bin at the same paths then writes its
+- *On the RX 9060 XT.* The seven new cases of `AmdCalibrationCases.py` by the
+  one application, each once, and by the launcher as the control, each once
+  but `framed_refused`, which is the application's alone. The clip test's
+  three managed runs of a game that is calibrated first by the one
+  application, two of them by the launcher, and `owed_mask` once more by the
+  one application with the recording on. `amd_archive_sinks_graph_test`: a
+  closed bin goes to PAUSED with no picture, drops what it is given and leaves
+  the reserved file empty, and the open bin at the same paths then writes its
   archives whole.
 - *Single edits by hand.* Twenty-four, each one statement of one file, built
   alone and run against the tests named to refuse it. Thirteen on the

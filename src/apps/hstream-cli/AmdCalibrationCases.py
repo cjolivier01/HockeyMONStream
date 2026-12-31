@@ -123,9 +123,11 @@ CLAIM_LEAVES = (".game-operation.lock", ".hstream-config.lock", ".hstream-rink-j
 #   layers         the layers a preview is launched with (HSTREAM_UI_PREVIEW_OVERLAYS), or nothing: the
 #                  launcher's own runner draws no Rink layer; the application's preview is launched with the
 #                  three, and says the rink mask its Rink layer loaded
-#   drawn          whether a preview that draws into no window says at the run's end how many pictures each
-#                  channel drew (HSTREAM_AMD_PREVIEW_DRAWN): the application's preview does; the launcher says
-#                  no such count, and its preview is held by the channel's first picture alone
+#   drawn          whether the case reads, of a preview that draws into no window, how many pictures each
+#                  channel drew (HSTREAM_AMD_PREVIEW_DRAWN, said at the run's end). The application's preview
+#                  says the count on every such line. The launcher's own Program runner says none; its shared
+#                  graph, which plays the panorama's line under a window, says one, and these cases do not
+#                  read it there: the launcher's preview is held by the channel's first picture alone
 #   replay         the status and the words of Program's launch that replays a recording on a game that is
 #                  still to be calibrated, and what the refusal may leave in the game's state that was not
 #                  there: the launcher's own sentence, said once it holds the game, whose claim leaves its

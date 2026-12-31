@@ -643,7 +643,8 @@ class Launch:
                     say("HSTREAM_PREVIEW_OVERLAY channel=program rink-mask=%s status=loaded" % (self.state / MASK))
             for pair in range(PAIRS):
                 say("HSTREAM_AMD_FRAME sequence=%d time-ns=%d" % (pair, pair * 16683333))
-            # The application's preview says what each channel drew into no window; the launcher says no count.
+            # The application's preview says what each channel drew into no window. The launcher's own Program
+            # runner says no count and its shared graph says one, which the cases do not read: none is said here.
             if channel and self.application and os.environ.get("HSTREAM_AMD_PREVIEW_OFFSCREEN") == "1":
                 say("HSTREAM_AMD_PREVIEW_DRAWN channel=%s pictures=%d cleared=0" % (
                     channel, 0 if self.fault == "no_draw" else PAIRS))
