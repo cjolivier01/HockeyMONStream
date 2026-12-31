@@ -17,12 +17,13 @@ written beside whatever the stitcher is doing.
 
 The two programs differ as the cases' table says (AmdRotationCases.ANSWERS). The launcher checks an epoch
 against the game before its stitcher is given it, refuses one during a pause, one that is not the last of
-its command and one a newer authorization superseded, holds one back until the run's first frame has its
-mask, refuses a seek while a turn is pending in its own words, lets a mask finish behind a Stop, and makes
-the mask of a launch at another rotation under a calibration it reserves. The application sets the epoch
-its command names, refuses a seek while a turn is pending in the application's words, ends a run that is
-stopped in a mask, and has its configurator drop a saved output of another rotation, on the panorama's line
-too.
+its command, one a newer authorization superseded and one of another angle in a run that replays a
+recording, holds one back until the run's first frame has its mask, refuses a seek while a turn is pending
+in its own words, lets a mask finish behind a Stop, and makes the mask of a launch at another rotation under
+a calibration it reserves. The application sets the epoch its command names, gives its stitcher back the
+epoch it had and ends the run by name where the run replays a recording, refuses a seek while a turn is
+pending in the application's words, ends a run that is stopped in a mask, and has its configurator drop a
+saved output of another rotation, on the panorama's line too.
 
 ROTATION_STAND_IN is JSON: `role` (`launcher`, `one` or `desk`), `fault` (a name or null), `pace` (seconds
 between two pairs), `mask` (seconds a rotation's mask takes).
@@ -49,6 +50,8 @@ NO_CORNERS = "0,0,0,0,0,0,0,0"
 RETIRED = "stitched_output_pending_scoreboard_polygon_invalidated"
 KEPT_CORNERS = "stitched_output_pending_completed_scoreboard_polygon"
 FRAME_NS = 16683333
+TURNED_UNDER_A_REPLAY = ("The stitched output is not turned while a recording is replayed: its detections are of "
+                         "the output it was recorded from")
 ALIGNMENT = "the stand-in's alignment\n"
 SHARED_GRAPH = "HSTREAM_HIGH_BIT_DEPTH mode=forced-on"
 
@@ -247,7 +250,10 @@ class Launch:
         self.saved = Saved(Path(os.environ["HM_GAME_DIR"]) / self.values["game"])
         self.sinks = self.values.get("enable-sinks", "FAKE").split(",")
         self.panorama = "stitching-calibration-only" in self.flags
+        # The launch replays a recording, whose frames are of the output the launch plays.
+        self.replays = "require-telemetry-replay" in self.flags
         self.stop = None
+        self.restarted = False
         signal.signal(signal.SIGTERM, self.terminated)
         signal.signal(signal.SIGINT, self.terminated)
 
@@ -267,12 +273,12 @@ class Launch:
     def mask_time(self):
         return self.options.get("stitching.rink_mask_frame_time", "-00:00:01")
 
-    def refuse(self, launcher_words, application_words=None, launcher_status=1):
+    def refuse(self, launcher_words, application_words=None, launcher_status=1, code="FAILED_PRECONDITION"):
         """A refusal of the launch: the launcher's own words and status, or the application's start-up's."""
         if self.application:
             raise Refused(78, "The AMD application does not yet support %s (hm::application::StartUp)" % (
                 application_words or "a launch the AMD launcher refuses: " + launcher_words))
-        raise Refused(launcher_status, "hstream-cli: FAILED_PRECONDITION: " + launcher_words)
+        raise Refused(launcher_status, "hstream-cli: %s: %s" % (code, launcher_words))
 
     # What the game holds.
     def new_mask(self, angle):
@@ -325,6 +331,7 @@ class Launch:
         self.wait(0.005)
 
     def restart(self):
+        self.restarted = True
         self.record("calibration", "complete", "Stitching calibration complete")
         # The launcher says that its playback starts; the application does not.
         if self.application == (self.fault == "others_restart"):
@@ -342,6 +349,15 @@ class Launch:
         self.saved.write(game)
 
     def prepare(self):
+        """What the launch makes before it plays, and what it says of that."""
+        angle = self.prepare_game()
+        # The launcher says the records of a calibration's end and of its playback for every stitched
+        # playback, one that calibrated nothing included; the application says none for such a one.
+        if self.panorama and not self.restarted and self.application == (self.fault == "stitched_restart_other"):
+            self.restart()
+        return angle
+
+    def prepare_game(self):
         """What the launch makes before it plays: nothing, a calibration, or a mask alone; or a refusal."""
         game = self.saved.read()
         angle = self.angle(game)
@@ -354,7 +370,7 @@ class Launch:
                             r"degrees", key) and float(value) != angle:
                 self.refuse("Set the stitched output's rotation with stitching.post_stitch_rotate_degrees or "
                             "pipeline.hmstitcher.post-stitch-rotate-degrees: %s asks for another rotation, where "
-                            "the AMD runners do not read it" % key)
+                            "the AMD runners do not read it" % key, code="INVALID_ARGUMENT")
         # A desktop that ended in the middle of a rotation: the launch puts the corners back.
         if "stitched_output_pending_generation" in rink and self.fault != "abandoned_kept" and not process_runs(
                 rink.get("stitched_output_pending_owner_process", "0")):
@@ -395,15 +411,20 @@ class Launch:
                     self.drop(game, angle)
                     self.saved.write(game)
                 self.refuse("Historical telemetry requires its original completed calibration",
-                            "a replay the line requires of a launch that turns the stitched output")
+                            "a replay the line requires of a launch that turns the stitched output",
+                            code="INVALID_ARGUMENT")
             if self.options.get("stitching.rink_mask_input.max_raw_bytes") == "0":
+                limits = "stitching.rink_mask_input requires positive byte limits"
                 if not self.application:
-                    # The launcher's reservation has written the one setting it binds.
+                    # The launcher's reservation has written the one setting it binds, and its refusal behind
+                    # the reservation says the calibration's failure record.
                     stitching["auto_input_lens_frozen"] = True
                     self.saved.write(game)
-                self.refuse("stitching.rink_mask_input requires positive byte limits",
+                if self.application == (self.fault == "reserved_other"):
+                    say("HSTREAM_CALIBRATION stage=calibration status=failed message=INVALID_ARGUMENT: " + limits)
+                self.refuse(limits,
                             "calibrating: the launch's options or overlay name stitching.rink_mask_input."
-                            "max_raw_bytes")
+                            "max_raw_bytes", code="INVALID_ARGUMENT")
             owned = bool(state.get("invalidation_id"))
             unowned_refuses = not self.application
             if self.fault == "unowned_other":
@@ -412,7 +433,13 @@ class Launch:
                 self.refuse(
                     "This launch's stitched output is rotated by %s degrees, and the game's rink mask was saved for "
                     "one rotated by %s. The mask is made again only for a game that records its completed "
-                    "calibration" % (shortest(angle), shortest(saved_angle or 0)))
+                    "calibration: play this one at %s degrees, or calibrate it again with --force-reconfigure "
+                    "(Clean Stitching in the desktop)" % (
+                        shortest(angle), shortest(saved_angle or 0), shortest(saved_angle or 0)))
+        # A replay that plays names its recording, which lies in the game.
+        if self.replays and not (self.saved.game / self.options.get("telemetry.reuse.database", "none")).is_file():
+            self.refuse("Historical telemetry database %s is not in the game" % self.options.get(
+                "telemetry.reuse.database"), code="NOT_FOUND")
         if new or forced:
             for stage in SOLVE:
                 self.record(stage, "started")
@@ -493,6 +520,8 @@ class Playback:
         # Whether the stitcher drops the pairs it is given, and the epoch whose publication was refused: it
         # drops until another epoch than that one reaches it.
         self.dropping, self.refused = False, None
+        # The words the run ends with by name, where it does.
+        self.failed = None
         self.paused = False
         self.frames, self.pair, self.dropped = 0, 0, 0
         self.times, self.geometries, self.order = [], [], []
@@ -612,6 +641,12 @@ class Playback:
         if self.paused:
             self.refuse_epoch("the stitched output is not turned while the run is paused")
             return False
+        if self.launch.replays and angle != self.launch_angle and self.fault != "replay_turned":
+            # A run that replays a recording produces the recording's output and no other.
+            self.refuse_epoch("FAILED_PRECONDITION: " + TURNED_UNDER_A_REPLAY)
+            if self.fault == "replay_ends":
+                self.failed = TURNED_UNDER_A_REPLAY
+            return False
         game = self.saved.read()
         pending = game.get("rink", {}).get("stitched_output_pending_authorization_id")
         if authorization and pending != authorization and self.fault != "stale_taken":
@@ -666,6 +701,19 @@ class Playback:
                     while time.monotonic() < self.finishes:
                         time.sleep(0.01)
                     self.finish_job_and_say(part)
+                    continue
+                if (self.application and self.launch.replays and read_epoch(text)[0] != self.launch_angle
+                        and self.fault != "replay_turned"):
+                    # The application's run replays a recording: its stitcher is given the epoch and, before
+                    # that set returns, the epoch it had. The command is answered, no mask is begun, and the
+                    # run ends by name.
+                    if self.fault == "replay_publishes":
+                        game = self.saved.read()
+                        self.launch.publish(game, read_epoch(text)[0])
+                        self.saved.write(game)
+                    say("runtime property " + part)
+                    if self.fault != "replay_plays_on":
+                        self.failed = TURNED_UNDER_A_REPLAY
                     continue
                 self.give(text)
                 if self.application and self.fault == "admitted_said":
@@ -803,6 +851,10 @@ class Playback:
                 pass
             if stopping:
                 break
+            if self.failed:
+                # An error of the stitcher's ends the run: no last record.
+                say("ERROR from hmstitcher0: " + self.failed)
+                return 1
             if self.job is not None:
                 self.begin_job()
                 if time.monotonic() >= self.finishes:
@@ -862,7 +914,8 @@ class Playback:
             order = [min(entry, len(geometries)) for entry in self.order]
             Path(directory).mkdir(parents=True, exist_ok=True)
             Path(directory, name + "_telemetry-1.db").write_text(json.dumps(dict(
-                runs=[[1, "ok", len(order)]], geometries=geometries, order=order, launch_angle=self.launch_angle)))
+                runs=[[1, "ok", len(order)]], ids=[uuid.uuid4().hex], geometries=geometries, order=order,
+                launch_angle=self.launch_angle)))
 
 
 def main():

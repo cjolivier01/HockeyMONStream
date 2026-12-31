@@ -59,6 +59,13 @@ FAULTS = (
     # The recorded camera of a seek behind a turn is each program's own.
     ("recording_other", "seek_camera", "launcher", ("stopped at step",), 3),
     ("recording_other", "seek_camera", "one", ("stopped at step",), 3),
+    # A rotation in a run that replays: the launcher refuses the epoch and plays on, the application's run
+    # ends by name with no mask begun and the game as it was.
+    ("replay_turned", "replayed", "launcher", ("stopped at step",), 3),
+    ("replay_ends", "replayed", "launcher", ("stopped at step",), None),
+    ("replay_turned", "replayed", "one", ("a mask was begun under a replay",), None),
+    ("replay_plays_on", "replayed", "one", ("the run did not end by name",), None),
+    ("replay_publishes", "replayed", "one", ("rollback r1",), None),
     # Pairs dropped under a superseded publication.
     ("drop_uncounted", "dropped", "launcher", ("No pair was dropped under the superseded publication",), None),
     ("drop_uncounted", "dropped", "one", ("No pair was dropped under the superseded publication",), None),
@@ -82,11 +89,18 @@ FAULTS = (
     ("corners_stay", "saved_another", "launcher", ("the corners stayed",), None),
     ("refusal_writes", "saved_refused", "launcher", ("a refused launch changed",), None),
     ("refusal_writes", "saved_refused", "one", ("a refused launch changed",), None),
+    # The launcher's refusal behind its reservation says the calibration's failure record, and the
+    # application's none.
+    ("reserved_other", "saved_refused", "launcher", ("a refused launch's records of a calibration",), None),
+    ("reserved_other", "saved_refused", "one", ("a refused launch's records of a calibration",), None),
     ("stopped_keeps_mask", "saved_stopped", "one", ("a stopped launch left the old output",), None),
     # The panorama at another rotation, and a game without an owner, are each program's own.
     ("panorama_other", "saved_panorama", "launcher",
      ("The panorama at another rotation changed the saved game",), None),
     ("panorama_other", "saved_panorama", "one", ("the panorama at another rotation left the saved output",), None),
+    # The launcher's stitched playback says the restart's records, and the application's none.
+    ("stitched_restart_other", "saved_panorama", "launcher", ("the stitched playback's records",), None),
+    ("stitched_restart_other", "saved_panorama", "one", ("the stitched playback's records",), None),
     ("forced_keeps_maps", "saved_forced", "launcher", ("The maps were not made again",), None),
     ("digits_plays", "saved_digits", "launcher", ("the status",), None),
     ("digits_plays", "saved_digits", "one", ("the status",), None),
@@ -170,7 +184,8 @@ def main():
             for name, why in (failed or {}).items():
                 expect(False, "the %s's role: %s is accepted: %s" % (role, name, why[:900]))
             expect(not run.game.claimed(), "the %s's role: the desk's claim is given back" % role)
-        expect(len(module.CASES) == 30 and len(module.LIVE) == 20, "thirty cases, twenty of them during Play")
+        expect(len(module.CASES) == 31 and len(module.LIVE) == 21,
+               "thirty-one cases, twenty-one of them during Play")
         expect(list(module.NOT_PLAYED) == ["one"] and list(module.NOT_PLAYED["one"]) == ["end_deadline"],
                "one case is not played by one role")
         # A case that is not a role's, named by hand, says why.

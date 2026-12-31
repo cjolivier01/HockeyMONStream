@@ -35,6 +35,7 @@ amd_rotation_case_test plays every case against a stand-in program and a stand-i
 """
 
 from collections import namedtuple
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -62,14 +63,19 @@ ROTATION = 2
 
 # The rotation during Play, in the order the launcher's test plays it, and then the saved rotation's.
 LIVE = ["turned", "refused", "superseded", "stopped", "stitched", "unchanged", "abandoned", "rink_layer",
-        "recorded", "seek_camera", "dropped", "dropped_then_sought", "same_again", "same_again_later", "at_start",
-        "end_deadline", "archive_turned_twice", "captured_in_mask", "captured_when_paused", "automatic_mask"]
+        "recorded", "seek_camera", "replayed", "dropped", "dropped_then_sought", "same_again", "same_again_later",
+        "at_start", "end_deadline", "archive_turned_twice", "captured_in_mask", "captured_when_paused",
+        "automatic_mask"]
 SAVED = ["saved_again", "saved_another", "saved_refused", "saved_stopped", "saved_preset", "saved_panorama",
          "saved_forced", "saved_digits", "saved_keys", "saved_unowned"]
 CASES = LIVE + SAVED
 
 # The launcher's words for an epoch it refuses, and the line every run says for an epoch it took.
 EPOCH_REFUSED = "runtime command failed: hmstitcher0 stitched-output-epoch: "
+# What both programs say of a rotation in a run that replays a recording: the launcher with its refusal of the
+# epoch, the application as the error its run ends with.
+TURNED_UNDER_A_REPLAY = ("The stitched output is not turned while a recording is replayed: its detections are of "
+                         "the output it was recorded from")
 SEEK = "HSTREAM_SEEK status=%s generation=%%d reason=%s"
 # The run's record of the pairs its stitcher dropped under a superseded publication, said with its last one.
 DROPPED = re.compile(r"^HSTREAM_AMD_ROTATION status=dropped pairs=(\d+)$", re.M)
@@ -115,6 +121,11 @@ NOT_YET = "The AMD application does not yet support "
 #   seek_after     the recorded camera of a seek once the output is turned, where a recording of the launch's
 #                  output is published: the launcher passes the recording over, for the output the run is on
 #                  then; the application holds a recording to the launch's own output and takes it
+#   replay_turn    a rotation in a run that replays a recording, whose detections and tracks are of the output
+#                  it was recorded from: the launcher refuses the epoch by name and plays on (`refuses`); the
+#                  application sets the epoch its command names, the watch at its stitcher gives the stitcher
+#                  back the epoch it had before that set returns, and the run ends by name (`ends`). Neither
+#                  begins a mask, and the game is as it was once the desk has taken its authorization back
 #   stale_record   a launch at the rotation the saved mask is of, where a rotation during Play made that mask
 #                  and the record of the rotation the last launch's mask was made for is still the old one:
 #                  the launcher goes by the saved output's name and plays (`plays`); the application's
@@ -131,11 +142,16 @@ NOT_YET = "The AMD application does not yet support "
 #   panorama       the stitched panorama alone at another rotation: the launcher plays it and leaves the game
 #                  as it was (`leaves`); the application's configurator drops the saved mask, the still and
 #                  the corners for it, as on NVIDIA (`drops`)
+#   stitched_restart  whether the stitched panorama of a saved game says the records of a calibration's end
+#                  and of the playback that follows before it plays: the launcher says them for every
+#                  stitched playback; the application says none for a game it has nothing to calibrate of
 #   refused_first  how a launch at another rotation is refused where it would replay a recording, where its
 #                  mask's frame would be kept under a limit of nought, where its angle is of more than six
 #                  digits, and where a key of the stitcher's own names another angle: the status, and for
 #                  each the words, or none where only the status and the game are held. The launcher's own
-#                  words; the application's start-up's, before the game is claimed
+#                  words; the application's start-up's, before the game is claimed. `reserved`: the
+#                  launcher refuses the limit behind its reservation, and says the calibration's failure
+#                  record with it; the application says no record of a calibration for any of them
 #   unowned        a game whose saved calibration names no owner, at another rotation: the launcher refuses
 #                  it with both angles; the application's configurator asks for no owner and turns it
 #   stopped_pass   what a launch at another rotation that is stopped in its mask's pass leaves of the saved
@@ -150,10 +166,11 @@ ANSWERS = {
         paused_epoch=("refused", "the stitched output is not turned while the run is paused"),
         stale_epoch="superseded", epoch_in_batch=("refused", "the last of its command"),
         failed_batch="runtime command failed: hmstitcher0 exposure",
-        stop_in_mask="finishes", seek_after="passed", stale_record="plays", another="sentence", state_kept=True,
-        panorama="leaves",
+        stop_in_mask="finishes", seek_after="passed", replay_turn="refuses", stale_record="plays",
+        another="sentence", state_kept=True,
+        panorama="leaves", stitched_restart=True,
         refused_first=dict(
-            status=1,
+            status=1, reserved=True,
             replay="Historical telemetry requires its original completed calibration",
             limit="stitching.rink_mask_input requires positive byte limits",
             digits=("A rink mask is not made for a stitched output rotated by 12.345678 degrees",
@@ -167,10 +184,11 @@ ANSWERS = {
                       "A seek is not taken while the stitched output is being turned"),
         paused_epoch=("taken", None), stale_epoch=None, epoch_in_batch=("taken", None),
         failed_batch="runtime command failed: ",
-        stop_in_mask="ends", seek_after="taken", stale_record="masks", another="configurator", state_kept=False,
-        panorama="drops",
+        stop_in_mask="ends", seek_after="taken", replay_turn="ends", stale_record="masks", another="configurator",
+        state_kept=False,
+        panorama="drops", stitched_restart=False,
         refused_first=dict(
-            status=REFUSED_AT_START, replay=None, limit=None,
+            status=REFUSED_AT_START, reserved=False, replay=None, limit=None,
             digits=("turning the stitched output by an angle of more than six digits",
                     "12.3457 for this one"),
             keys="asks for another rotation, where the AMD runners do not read it"),
@@ -186,8 +204,8 @@ NOT_PLAYED = {
 
 # How a run's files are read, where a stand-in's test gives readers of its own: an archive, as how many
 # pictures it holds, whether it has sound, each stream's length, one picture's length and each picture's
-# times, decoded whole; and a play tracker's database, as its runs, its geometries and the geometry of each
-# frame in the frames' order.
+# times, decoded whole; and a play tracker's database, as its runs, each run's name, its geometries and the
+# geometry of each frame in the frames' order.
 Reads = namedtuple("Reads", "archive recording")
 
 
@@ -214,6 +232,7 @@ def read_recording(database):
     try:
         return dict(
             runs=connection.execute("SELECT completed, outcome, sample_count FROM runs").fetchall(),
+            ids=[row[0] for row in connection.execute("SELECT run_id FROM runs")],
             geometries=connection.execute(
                 "SELECT geometry_id, revision, mask_sha256 FROM geometries ORDER BY geometry_id").fetchall(),
             order=[row[0] for row in connection.execute("SELECT geometry_id FROM frames ORDER BY sample_id")])
@@ -922,6 +941,113 @@ def seek_camera(run):
     return dict(frames=frames(log), after=answers["seek_after"])
 
 
+def listed(game):
+    """Every file of a game's saved state: its size, its time and, for all but the largest, its bytes."""
+    found = {}
+    for path in sorted(game.state.rglob("*")):
+        if path.is_file() and not path.is_symlink():
+            status = path.stat()
+            found[str(path.relative_to(game.state))] = (
+                status.st_size, status.st_mtime_ns,
+                hashlib.sha256(path.read_bytes()).hexdigest() if status.st_size <= 32 << 20 else None)
+    return found
+
+
+def changed(before, after):
+    """The files of two listings that were made, removed or written between them."""
+    return {name for name in set(before) | set(after) if before.get(name) != after.get(name)}
+
+
+def replayed(run):
+    """A rotation in a run that replays a recording. The recording's detections and tracks are of the output it
+    was recorded from, so neither program plays another output over them. The launcher refuses the epoch by
+    name and plays on. The application sets the epoch its command names; the watch at its stitcher gives the
+    stitcher back the epoch it had before that set returns, so that no mask is begun, and ends the run by
+    name. The desk takes its authorization back as the desktop does, at the refusal or when its run has ended,
+    and the game is then as it was: its settings, its mask, and every file of its saved state but those a
+    run that only plays writes. One key of the settings is the desk's own to take out with an authorization:
+    the mark of corners an earlier rotation retired, where the game still has it."""
+    game, answers = run.game, run.answers
+    name, what = game.directory.name, "a rotation under a replay"
+    recordings = run.root / "replayed-recordings"
+    settings = "--options=pipeline.ds-playtracker.private-properties."
+    # One detector's file for the recording and for its replay, named as `seek_camera` names it.
+    detector = "--options=pipeline.primary-gie.config-file=config_infer_yolov8_hockey_fp16.yaml"
+    before = listed(game)
+    run.launch(run.live(detector, settings + "telemetry-db-dir=" + str(recordings),
+                        settings + "telemetry-game-id=" + name, seconds=4))
+    recorded_run = recordings / (name + "_telemetry-1.db")
+    assert recorded_run.is_file(), "the launch recorded nothing"
+    ids = run.reads.recording(recorded_run)["ids"]
+    assert len(ids) == 1, ("the recording's runs", ids)
+    # What a run that only plays writes in the game's saved state, and the game as the replay finds it.
+    played = listed(game)
+    plays = changed(before, played)
+
+    def settings():
+        document = game.saved()
+        document["rink"].pop(RETIRED, None)
+        return document
+
+    saved, picture, angle = settings(), game.picture(), 23
+    assert game.rotation() != angle and not game.pending(), saved["rink"]
+    published = game.directory / (name + "_telemetry-1.db")
+    desk, state = run.desk(), {}
+
+    def turn(_):
+        state["epoch"], authorized = desk.authorize(angle, "r1")
+        assert authorized, state
+        return "@set-properties " + EPOCH + state["epoch"]
+
+    def refused_by_name(line):
+        assert TURNED_UNDER_A_REPLAY in line, line
+        assert desk.ask("rollback r1") == "rolled-back r1 restored=none"
+        return None
+
+    def committed(_):
+        desk.ask("commit r1")
+        return None
+
+    steps = [("HSTREAM_AMD_FRAME sequence=10 ", turn)]
+    if answers["replay_turn"] == "refuses":
+        steps += [(line_starting(EPOCH_REFUSED), refused_by_name), (after_frames(10), "q")]
+    else:
+        steps.append((run.acknowledged(state, "epoch"), committed))
+    try:
+        published.write_bytes(recorded_run.read_bytes())
+        result = run.talk(
+            run.live(detector, "--require-telemetry-replay", "--options=telemetry.reuse.mode=tracks",
+                     "--options=telemetry.reuse.database=" + published.name,
+                     "--options=telemetry.reuse.run_id=" + ids[0], seconds=3), steps)
+        if answers["replay_turn"] == "refuses":
+            log = run.played(result, steps, what)
+        else:
+            code, log, taken = result
+            assert taken == len(steps), (what, "stopped at step", taken, "".join(log)[-5000:])
+        text = "".join(log)
+        # No mask is begun for an output the run does not play, and none is published.
+        begun = [line.rstrip("\n") for line in log
+                 if "step=mask-readback" in line or line.startswith((MASK_MADE, "Field-mask publication"))]
+        assert not begun, (what, "a mask was begun under a replay", begun)
+        if answers["replay_turn"] == "ends":
+            # The run ends by name, with no last record; the desktop then takes back the authorization it
+            # still holds.
+            assert code != 0 and TURNED_UNDER_A_REPLAY in text, (
+                what, "the run did not end by name", code, text[-3000:])
+            assert not COMPLETE.search(text), (what, "a run that ended by name said its last record")
+            assert desk.ask("rollback r1") == "rolled-back r1 restored=none"
+    finally:
+        for left in game.directory.glob(published.name + "*"):
+            left.unlink()
+        desk.close()
+    assert not said(log, "HSTREAM_AMD_ROTATION "), (what, said(log, "HSTREAM_AMD_ROTATION "))
+    assert settings() == saved and game.picture() == picture and not game.pending(), (
+        what, "the saved game is not as it was", game.saved()["rink"])
+    written = changed(played, listed(game)) - {"config.yaml"}
+    assert written <= plays, (what, "the game's saved state is not as it was", sorted(written - plays))
+    return dict(frames=frames(log), turn=answers["replay_turn"], plays=sorted(plays), written=sorted(written))
+
+
 def dropped(run):
     """Pairs the stitcher drops under a superseded publication are counted, and the archive holds the rest."""
     game = run.game
@@ -1563,6 +1689,15 @@ def turned_to(run, log, angle, what, alignment, was):
         assert kept["status"] == kept["rink_mask_status"] == "complete", (what, kept)
 
 
+def stitched_says(run, log, what):
+    """What a stitched playback that calibrates nothing says of a calibration: the launcher the records of a
+    calibration's end and of the playback that follows, in their order and each once, as it says them for
+    every stitched playback; the application nothing. Neither says a stage of a calibration."""
+    said = re.findall(r"^HSTREAM_CALIBRATION stage=(\S+) status=(\S+)", log, re.M)
+    assert said == (run.answers["restart"] if run.answers["stitched_restart"] else []), (
+        what, "the stitched playback's records", said)
+
+
 def saved_again(run):
     """Played again at the rotation its mask is of, the saved game calibrates nothing: by the option, and by
     its own settings where they are of that rotation."""
@@ -1597,10 +1732,11 @@ def saved_another(run):
     return dict(angle=angle)
 
 
-def refused_before_the_drop(run, extra, what, words, changed=()):
-    """A launch at another rotation that is refused: its status and its words, no record of a calibration and
-    no pair, and the saved output as it was: every byte of the settings, or every key but `changed`, and the
-    mask."""
+def refused_before_the_drop(run, extra, what, words, changed=(), reserved=False):
+    """A launch at another rotation that is refused: its status and its words, no stage of a calibration begun
+    or completed and no pair, and the saved output as it was: every byte of the settings, or every key but
+    `changed`, and the mask. `reserved` says that the launcher refuses it behind its reservation, where it
+    says the calibration's failure record with its refusal; no other refusal says a record."""
     game, first = run.game, run.answers["refused_first"]
     config, mask = settled(game)
     log = run.launch(run.line(*extra), succeeds=False)
@@ -1610,7 +1746,9 @@ def refused_before_the_drop(run, extra, what, words, changed=()):
     if first["status"] == REFUSED_AT_START:
         assert NOT_YET in log, (what, "the start-up's refusal", log[-3000:])
     no_frames(log, what)
-    assert "HSTREAM_CALIBRATION " not in log, (what, "a refused launch calibrated", log[-3000:])
+    said = re.findall(r"^HSTREAM_CALIBRATION stage=(\S+) status=(\S+)", log, re.M)
+    failed = [("calibration", "failed")] if reserved and first["reserved"] else []
+    assert said == failed, (what, "a refused launch's records of a calibration", said, log[-3000:])
     assert game.mask.is_file() and game.mask.read_bytes() == mask, (what, "a refused launch changed the mask")
     if game.config.read_bytes() != config:
         from AmdSavedRotationTest import leaves
@@ -1634,7 +1772,7 @@ def saved_refused(run):
     refused_before_the_drop(run, (turn, "--require-telemetry-replay"), "a replay at another rotation", first["replay"])
     refused_before_the_drop(run, (turn, "--options=stitching.rink_mask_input.max_raw_bytes=0"),
                             "byte limits of nought at another rotation", first["limit"],
-                            changed=("stitching.auto_input_lens_frozen",))
+                            changed=("stitching.auto_input_lens_frozen",), reserved=True)
     assert game.corners() == yaml.safe_load(CORNERS), "A refused launch did not leave the corners"
     return dict(angle=angle, status=first["status"])
 
@@ -1734,7 +1872,7 @@ def saved_panorama(run):
     summary = re.search(r"^HSTREAM_AMD_COMPLETE frames=(\d+) track-observations=(\d+)$", same, re.M)
     assert summary and int(summary[1]) > 0 and int(summary[2]) == 0, (
         "the panorama at the saved rotation", same[-3000:])
-    assert "HSTREAM_CALIBRATION " not in same, same[-3000:]
+    stitched_says(run, same, "the panorama at the saved rotation")
     assert settled(game) == before, "The panorama at the saved rotation changed the saved game"
     run.write_corners()
     before = settled(game)
@@ -1744,7 +1882,8 @@ def saved_panorama(run):
     other = run.launch(run.line(turn, "--stitching-calibration-only"))
     summary = re.search(r"^HSTREAM_AMD_COMPLETE frames=(\d+) track-observations=(\d+)$", other, re.M)
     assert summary and int(summary[1]) > 0 and int(summary[2]) == 0, ("the panorama at another rotation", other[-3000:])
-    assert MASK_MADE not in other and "HSTREAM_CALIBRATION stage=rink-mask" not in other, "The panorama made a mask"
+    assert MASK_MADE not in other, "The panorama made a mask"
+    stitched_says(run, other, "the panorama at another rotation")
     if answers["panorama"] == "leaves":
         assert settled(game) == before, "The panorama at another rotation changed the saved game"
         return dict(angle=angle, answer="leaves")
