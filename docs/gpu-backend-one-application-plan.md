@@ -30883,13 +30883,19 @@ AMD side knew of the second.
 
 **What the start-up reads of a launch's rotation**
 (`amd_sides/TurnedLaunch.*`, `amd_turned_launch_test`). Everything is read
-and nothing written.
+and nothing written. Program of a game whose saved output is rotated, played
+at that rotation, is opened with this unit: the start-up asked the
+launcher's admission a second time, as of a runner that does not turn its
+output, and so refused every rotated Program launch
+(`amd_sides/ProgramLaunch.cpp`, where the admission is now asked once, as of
+a runner that turns it). Every case during Play rests on that.
 
 - *The option.* `--stitch-rotate-degrees` may stand on a playback's line,
   once. Both option tables read its number with the C library and write it
   into two settings with six decimals; a line is held to a plain decimal (a
-  sign, digits, a point and digits, 32 characters at most), and what the two
-  tables make of any other spelling is not asked (`ReadRotationOption`).
+  minus or none, digits, and a point with digits or none, 32 characters at
+  most), and what the two tables make of any other spelling is not asked
+  (`ReadRotationOption`).
 - *The angle.* As the AMD launcher's resolver resolves it
   (`hm::program::ResolveCalibrationRotation`), and the angle the
   application's stitcher is given for it, the float at six significant
@@ -30918,7 +30924,7 @@ the start-up sees of the calibration (`SeenCalibration::turns`), and a launch
 that turns makes the mask in the passes of a mask alone where it makes one.
 The closed table has the option's two settings among its keys
 (`stitching.post_stitch_rotate_degrees`,
-`pipeline.hmstitcher.post-stitch-rotate-degrees`: fifteen keys), each value
+`pipeline.hmstitcher.post-stitch-rotate-degrees`), each value
 read as the launcher's resolver reads it, and a launch that only turns is
 refused a setting outside the table in the turn's own name ("turning the
 stitched output: the launch's options or overlay name KEY, ..."). And by the
@@ -31057,19 +31063,19 @@ own (`FollowPreviewChannelOutput`).
 
 **What each program answers.** Each row is a change of AMD behaviour at the
 cutover, each side from a launch's own log but where the row says it is read
-from the code.
+from the code, or held by a test with no launch.
 
 | What | The AMD launcher | The one application |
 | --- | --- | --- |
-| A launch at another rotation than the saved mask's, Program's line | says its own sentence with both angles, reserves the calibration, drops the mask and makes it again; the saved state stays complete under its owner | the configurator drops the mask, the still and the corners (`Dropping the saved rink mask: ...` where it goes by the output's name, nothing where it goes by its record), the mask's pass makes it again; the saved state is left as it was |
-| The stitched panorama alone at another rotation | plays it and leaves the game as it was | the configurator drops the mask, the still and the corners for it, as on NVIDIA, and the panorama plays turned; the next Program launch makes the mask |
-| An angle that six digits do not hold | refuses it where a mask would be made (`A rink mask is not made for a stitched output rotated by 12.345678 degrees: ...`, status 1), and plays the panorama at it | refuses it on every line before the claim, status 78, with the angle the stitcher would be given |
+| A launch at another rotation than the saved mask's, Program's line | says its own sentence with both angles, reserves the calibration, drops the mask and makes it again; the saved state stays complete under its owner | the configurator drops the mask, the still and the corners and says nothing where it goes by its record, as in every launch of the cases (`Dropping the saved rink mask: ...`, where it goes by the output's name, is held by `amd_turned_launch_test`; no launch), and the mask's pass makes it again. A state saved under an owner stays complete under that owner, as the launcher's does (a game the launcher calibrated); a game the application calibrated itself has no saved state and gets none, which is [unit 30a](#unit-30a-calibration-the-stages)'s difference |
+| The stitched panorama alone at another rotation | plays it and leaves the game its mask, its still and its corners | the configurator drops the mask, the still and the corners for it, as on NVIDIA, and the panorama plays turned; the next Program launch makes the mask |
+| An angle that six digits do not hold | refuses it where a mask would be made (`A rink mask is not made for a stitched output rotated by 12.345678 degrees: ...`, status 1); it plays the panorama at it (read from the code; no launch) | refuses it on every line before the claim, status 78, with the angle the stitcher would be given (Program's line by a launch; the panorama's line held by `amd_playing_sides_test`, no launch) |
 | A game whose saved calibration names no owner, at another rotation | refuses the launch with both angles, status 1 | the configurator asks for no owner and turns it |
-| A launch at another rotation that is stopped in its mask's pass | the mask is marked pending | the saved state says complete, beside the record of the launch's rotation and no mask; the next launch makes the mask |
-| A launch at the rotation a rotation during Play left the mask at | goes by the saved output's name and plays | the configurator goes by its record first, as on NVIDIA: it drops the mask and the launch makes it again in a pass of its own before it plays. On the Radeon 780M that pass took 6.9 to 9.1 s by the sum of its own records in twenty-three launches of the cases (median 7.2 s), the stitcher's time of the mask among them; no run was made for the time, and none on the Radeon RX 9060 XT |
+| A launch at another rotation that is stopped in its mask's pass | the game is left with the record of the launch's rotation and no mask, its saved state with the mask marked pending; the next launch makes the mask | the same on a game whose state is saved under an owner (a game the launcher calibrated: `rink_mask_status: pending` and `artifacts_invalidated: true` beside `status: complete`, and complete again behind the next launch). A game the application calibrated itself has no saved state before the stop and none behind it or behind the next launch: [unit 30a](#unit-30a-calibration-the-stages)'s difference, and no other |
+| A launch at the rotation a rotation during Play left the mask at | goes by the saved output's name and plays | the configurator goes by its record first, as on NVIDIA: it drops the mask and the launch makes it again in a pass of its own before it plays. On the Radeon 780M that pass took 7.0 to 9.1 s by the sum of its own records in the eighteen launches of the cases that are this row's (median 7.2 s), and from 6.9 s in five other launches of the cases that make the same pass, the stitcher's time of the mask among them; no run was made for the time, and none on the Radeon RX 9060 XT |
 | What a launch at another rotation is refused for first: a replay it requires, a byte limit of nought for the mask's kept frame | in its own words, status 1; the byte limit behind its reservation, with the calibration's failure record and one setting written | before the claim, status 78, nothing written |
 | The records of a stitched playback that calibrates nothing | `calibration complete`, `playback-restart started`, `playback-restart complete`, for every stitched playback | none |
-| The settings of a saved game behind a stitched playback that calibrates nothing | written again by the launcher's reservation of the completed calibration, with `stitching.auto_input_lens_frozen` bound where the game did not hold it; no other setting differs | not written |
+| The settings of a saved game behind a stitched playback that calibrates nothing | written again by the launcher's reservation of the completed calibration, with `stitching.auto_input_lens_frozen` bound where the game did not hold it; no other setting differs | its bytes as they were (written again with the same document, as at every playback) |
 | An epoch during Play | checks it against the game before its stitcher is given it and says `HSTREAM_AMD_ROTATION status=admitted ...` | sets the property its command names, as on NVIDIA, and says no such record |
 | An epoch of an authorization a newer one superseded | refuses it by name | would set it, and the stitcher would drop every pair until a newer epoch reached it (read from the code; no launch: the desktop sends none) |
 | An epoch that is not the last assignment of its command | refuses the command by name | applies the command, and the output is turned |
@@ -31080,7 +31086,7 @@ from the code.
 | A Stop while a rotation's mask is made | lets the mask finish, publishes it, counts the pairs behind it as dropped, says `HSTREAM_AMD_ROTATION status=ending` and ends in order | gives the stream's end five seconds, as on NVIDIA, and ends the run with an error where the mask outlasts them (`Pipeline EOS finalization timed out; encoded output may be incomplete`, then `DEADLINE_EXCEEDED: Pipeline did not finalize EOS before stopping; ...`, status 13); the stitcher's worker can still publish the mask before the process ends, as it did on the Radeon 780M, 5.9 s after it began, and the game is then left on the turned output |
 | The recorded camera of a seek once the output is turned | passes a recording of the launch's output over | holds a recording to the launch's own output and takes it |
 | A rotation in a run that replays a recording | refuses the epoch by name; the run plays on | the stitcher is given back the epoch it had and the run ends by name; NVIDIA's application applies the turn and its run ends with the game turned (read from the code) |
-| A launch that would write a game whose rotation is authorized by a process that runs | ends behind its claim, in the stitching library's words (read from the code; no launch) | refused before the claim, status 78 |
+| A launch that would write a game whose rotation is authorized by a process that runs | ends behind its claim, in the stitching library's words (read from the code; no launch) | refused before the claim, status 78 (held by `amd_playing_sides_test` and `amd_turned_launch_test` on an authorization that names the test's own process; no launch) |
 
 **What a turn can leave of a game.** Each is from a case's own game but
 where it says read. No kept launch of either program left a claim on its
@@ -31091,6 +31097,8 @@ game or a process.
   the corners and written its record of the launch's rotation. The game is
   left without a mask, never with a mask its record does not describe, and
   the next launch makes the mask with the alignment kept (`saved_stopped`).
+  Where the game's calibration is saved under an owner, the saved state has
+  the mask marked pending until that launch.
 - *The panorama's line at another rotation* leaves the game without its
   mask, its still and its corners (`saved_panorama`). The next Program launch
   makes the mask. The corners are the operator's to choose again, which the
@@ -31105,8 +31113,9 @@ game or a process.
   `HStreamWindow.cpp`); where the desktop is gone too, the next launch's
   configurator settles it (`abandoned`).
 - *A run stopped in a mask that the stitcher still publishes* leaves the game
-  on the turned output, as a turn that was played does, and the run's archive
-  incomplete (`stopped`).
+  on the turned output, as a turn that was played does (`stopped`). The
+  application says that its encoded output may be incomplete; no case reads
+  that archive in its role.
 - *A pair read between the two sets of a turn under a replay* leaves the game
   turned: "What no check holds" has it.
 
@@ -31118,21 +31127,30 @@ launcher's two tests of a turned output, the rotation during Play
 case more, a rotation in a run that replays. One game is made for an
 invocation, calibrated by the program under test at a rotation its own
 settings ask for, and the cases play it in their order, each on the game the
-one before it left. The desktop's side is the launcher's own stand-in for it
+one before it left. The application saves no state for a solve of its own
+([unit 30a](#unit-30a-calibration-the-stages)), so the game of its
+invocation has none, where every game the launcher or a desktop calibrated
+has one, saved under an owner. With `--launcher=LAUNCHER` the application's
+invocation plays a game the launcher calibrated
+(`amd_rotation_cases_saved_one_test`: `turned`, `saved_another` and
+`saved_stopped`, the cases that hold what a launch leaves of that state, and
+say it in what they return). The desktop's side is the launcher's own stand-in for it
 (`//src/libs/program:live_rotation_desk`), which authorizes, commits and
 rolls back as the desktop does and claims the game. One case is not the
 application's (`end_deadline`, the launcher's wait behind a Stop). The seven
 cases that open or answer the scoreboard's selector, the three launches with
 the overlay on and the case of the launcher's default runner stay the
 launcher's own tests' until 30d. On the Radeon 780M the launcher's
-thirty-one cases pass and the application's thirty; the measure below says
-from which commit each was played.
+thirty-one cases pass and the application's thirty, and the three by the
+application on a game the launcher calibrated; the measure below says from
+which commit each was played.
 
 `amd_rotation_case_test` holds the cases to a stand-in program and a stand-in
-desk, which both roles' cases accept, and to the same stand-in doing one
-thing wrong, sixty-eight faults by role, each refused by the case named
-beside it for the words named: it needs no device and runs on either
-backend.
+desk, which both roles' cases accept, and the three cases of a saved state
+in a third role, the application's on a game the stand-in's launcher
+calibrated; and to the same stand-in doing one thing wrong, seventy-four
+faults by role, each refused by the case named beside it for the words
+named: it needs no device and runs on either backend.
 
 **The tests.** Each is AMD-only but the cases' twin, which runs on either
 backend; none needs a device but the two rules of the cases.
@@ -31152,7 +31170,7 @@ backend; none needs a device but the two rules of the cases.
 | `sink_type_admits_seek`'s fifth reason; the dropped pairs before the last record | | `amd_playing_sides_test`; `amd_fake_sinks_test` (`run::SayComplete`) |
 | `ReadsPreviewRinkMasks` | the Rink layer's mask by the output the run is on | `amd_preview_rink_masks_test` |
 | `FollowPreviewChannelOutput` | a channel gives its output its layers again | `amd_preview_channel_test` |
-| the cases by role | | `amd_rotation_case_test`: a stand-in for each program, and sixty-eight faults by role |
+| the cases by role | | `amd_rotation_case_test`: a stand-in for each program, and seventy-four faults by role |
 
 **Measure.** The branch holds master `576b9d4c3` (unit 26c) by its second
 merge, `9a5338dd7`. Two trees were built and run, and each line below says
@@ -31260,6 +31278,16 @@ NVIDIA-only and none by a constraint of its own; no problem.
   is not asked. The game is then left turned, as NVIDIA's application leaves
   it at every such click. The case shows the ordinary path; no test has a
   worker to put between the two sets.
+- *The application's cases on a game with a saved state.* The application's
+  thirty cases were played on the game their invocation calibrated, which
+  the application calibrated itself and which so has no saved state of its
+  calibration. On a game the launcher calibrated, whose state is saved under
+  an owner as every game the launcher or a desktop calibrated has it, three
+  were played, once each: `turned`, `saved_another` and `saved_stopped`. The
+  other twenty-seven were not. In the application's role `saved_unowned`
+  takes no owner's line out, because its game has none: what it shows is
+  what `saved_another` shows there, and "asks for no owner" is shown of a
+  game without a saved state.
 - *The desktop.* No desktop was run. What it does with the acknowledgment and
   the run's end is read from `HStreamWindow.cpp`, and the cases play its
   calls through the launcher's stand-in for it.
@@ -31294,7 +31322,8 @@ the calibration (`scan::ScanOfATurnedOutput`), so that a scan at a rotation
 is told of the rotation and not of the mask a turn would make; a scan at
 nought of a game whose saved output is turned is refused as a scan of a game
 that would be calibrated first. The two programs' reports of such a scan
-would not say one angle (unit 31f's section has the two numbers).
+would not say one angle (unit 31f's section has the two numbers), and the
+scan stays refused until a later unit opens it.
 
 ### Unit 30d: the scoreboard's selection
 
@@ -35627,8 +35656,9 @@ playback, under a window or without one, an archive and a preview by the
 one application were not played at the unit's code.
 
 **Not done here.** A scan of a turned output: the start-up refuses it by
-name, and [unit 30c](#unit-30c-a-turned-output), which plays a turned output
-on Program's line and on the panorama's, leaves that refusal as it is. The
+name until a later unit opens it; [unit 30c](#unit-30c-a-turned-output),
+which plays a turned output on Program's line and on the panorama's, leaves
+that refusal as it is. The
 materialization of a frame plan that names no scan clock, whose pairs the
 stitcher takes from the stream: refused by name, until a unit plays one. The
 solve from a saved frame plan, from retained frames and from manual control

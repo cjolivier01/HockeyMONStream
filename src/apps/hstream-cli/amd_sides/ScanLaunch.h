@@ -51,13 +51,14 @@
 //   the angle as its stitcher is given it, a float, where the launcher's scan says the number its resolver
 //   read: two reports for an angle a float does not hold. So a launch whose settings resolve a rotation
 //   that is not nought, whichever layer names it, is refused before the claim in the admission's own
-//   sentence (kProgramNeedsAnUnturnedOutput). The part that plays a turned output (unit 30c) plays it on
-//   Program's line and on the panorama's, and scans none. With that part a launch of another rotation than
-//   the saved output's is one the start-up sees calibrate, because the mask is made again for the turned
-//   output; a scan's line is asked for its rotation ahead of that (ScanOfATurnedOutput), so a scan at a
-//   rotation is told of the rotation, which no calibration would mend, and only a scan at nought of a game
-//   whose saved output is turned is told that the game would be calibrated first. The resolver reads a
-//   nought written `-0.0` as nought, and the scan's graph says a nought as the resolver does (ScanGraph.h).
+//   sentence (kProgramNeedsAnUnturnedOutput), until a later unit opens that scan. The part that plays a
+//   turned output (unit 30c) plays it on Program's line and on the panorama's, and scans none. With that
+//   part a launch of another rotation than the saved output's is one the start-up sees calibrate, because
+//   the mask is made again for the turned output; a scan's line is asked for its rotation ahead of that
+//   (ScanOfATurnedOutput), so a scan at a rotation is told of the rotation, which no calibration would
+//   mend, and only a scan at nought of a game whose saved output is turned is told that the game would be
+//   calibrated first. The resolver reads a nought written `-0.0` as nought, and the scan's graph says a
+//   nought as the resolver does (ScanGraph.h).
 // - WHAT THE TWO PROGRAMS READ IN TWO PLACES IS NOT NAMED. The application's rink filter takes the field
 //   mask's two ratios from the mask's own section, where the configurator puts `ice_boundaries` unless a
 //   layer names the section's property, and the launcher's scan takes `ice_boundaries` alone. The
