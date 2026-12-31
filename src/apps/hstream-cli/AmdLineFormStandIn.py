@@ -359,9 +359,28 @@ def main():
             FAULT != "benchmarks_without_a_duration"):
         say("hstream-cli: INVALID_ARGUMENT: A benchmark requires FAKE output and a finite video duration")
         return 1
+    # What the launcher's main ends a launch for once it has read the game's settings, under the game's locks:
+    # a clip that does not fit, a memory profile it does not know, and on its default runner a detector that
+    # passes frames by. A journal's time changes, and nothing else of the game.
+    ended = None
     clip = clip_refused(held)
     if clip and FAULT != "takes_any_clip":
-        say("hstream-cli: INVALID_ARGUMENT: " + clip)
+        ended = ("INVALID_ARGUMENT", clip)
+    named = dict(option.split("=", 1) for group in held.get("options", []) for option in group.split(",")
+                 if "=" in option)
+    profile = named.get("runtime.gpu_memory_profile")
+    if ended is None and profile is not None and profile not in ("auto", "low", "standard"):
+        ended = ("INVALID_ARGUMENT", "runtime.gpu_memory_profile must be auto, low, or standard (got '%s')" % profile)
+    if ended is None and runner != "streaming" and named.get("pipeline.primary-gie.interval", "0") != "0" and (
+            FAULT != "plays_any_interval"):
+        ended = ("UNIMPLEMENTED", "AMD Program currently requires pipeline.primary-gie.interval=0")
+    if ended is not None:
+        state = Path(os.environ["HM_GAME_DIR"]) / held["game-id"] / "_hockeymon"
+        if state.is_dir():
+            (state / ".hstream-rink-journal-v1").touch()
+            if FAULT == "main_writes_the_settings" and (state / "config.yaml").exists():
+                (state / "config.yaml").write_text((state / "config.yaml").read_text() + "# written\n")
+        say("hstream-cli: %s: %s" % ended)
         return 1
     if runner not in ("", "default", "streaming") and FAULT != "takes_any_runner":
         say("hstream-cli: INVALID_ARGUMENT: %s is default or streaming" % RUNNER)

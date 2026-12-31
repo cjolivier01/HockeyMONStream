@@ -162,6 +162,16 @@ def structural_file(cli):
     raise AssertionError(("no configuration directory", [str(place) for place in places[:6]]))
 
 
+# The two journals of a game's state, which a read of the game's settings under their locks can touch.
+JOURNALS = ("_hockeymon/.hstream-rink-journal-v1", "_hockeymon/.hstream-stitch-journal-v1")
+
+
+def but_for_journals(told):
+    """A listing without the time of the game's two journals."""
+    return {name: (entry[:2] + entry[3:] if name in JOURNALS and entry[0] == "file" else entry)
+            for name, entry in told.items()}
+
+
 def listing(game):
     """Every path of a game: its kind, its size and its time, and for what a launch writes, its bytes."""
     told = {}
@@ -262,6 +272,10 @@ class Case:
 #   ("plays",)               it plays to its end
 #   ("ends",)                it ends with status 0: a benchmark of the launcher's own, which says no last record
 #   ("parser", WORDS)        the launcher's option parser turns the line down, status 1, with WORDS
+#   ("main", WORDS)          the launcher's main ends the launch, status 1, with WORDS, once it has read the
+#                            game's settings: nothing of the game changes but a journal's time. Its main ends so
+#                            a clip that does not fit, a memory profile it does not know and, on the runner a
+#                            line without the runner's variable gets, a detector that passes frames by
 #   ("either",)              the launcher's parser reads the form in its own way: it plays or turns it down
 #   ("answers",)             the launcher's parser answers the word itself: its option table with status 0,
 #                            or that it knows no such option with status 1; it plays nothing
@@ -393,7 +407,7 @@ def forms():
              ("plays",), ("stands", "a structural file of the launch's own (--cfg-file ")),
         Form("interval_beside_a_preview",
              lambda case: made(case.line("RENDER,FAKE", "--options=pipeline.primary-gie.interval=2"), env=OFFSCREEN),
-             ("plays",), ("stands", INTERVAL)),
+             ("main", "AMD Program currently requires pipeline.primary-gie.interval=0"), ("stands", INTERVAL)),
         Form("croppers_map_for_its_crop",
              lambda case: made(case.line(), settings={"pipeline": {"hmplaycropper": {"properties": {"no-crop": 1}}}}),
              ("plays",),
@@ -428,12 +442,12 @@ def forms():
              ("parser", "A benchmark requires FAKE output and a finite video duration"),
              ("named", "the detection benchmark without a time limit (--benchmark-detection)", TIME_LIMIT)),
         Form("clip_before_its_start", lambda case: made(case.line("FAKE", clip_end(case.context.start, -1))),
-             ("parser", "--clip-end-time must be later than --start-time"),
+             ("main", "--clip-end-time must be later than --start-time"),
              ("named", "a clip both programs end a launch for (--clip-end-time must be later than --start-time)",
               CLIP)),
         Form("limit_shorter_than_the_clip",
              lambda case: made(case.line("FAKE", clip_end(case.context.start, 2), limit="-t=1")),
-             ("parser", "--time-limit ends before --clip-end-time"),
+             ("main", "--time-limit ends before --clip-end-time"),
              ("named", "a clip both programs end a launch for (--time-limit ends before --clip-end-time)", CLIP)),
         Form("pace_as_a_number", lambda case: made(case.line("FAKE", "--options=playback.realtime=0")), ("plays",),
              ("like", "a pace the application does not read (playback.realtime: Invalid playback settings: ",
@@ -451,7 +465,8 @@ def forms():
               "leave the key as the bundled structural file has it, 1: without it the application reads no game, "
               "neither its cameras nor its calibration")),
         Form("memory_profile_that_is_none",
-             lambda case: made(case.line("FAKE", "--options=runtime.gpu_memory_profile=tiny")), ("plays",),
+             lambda case: made(case.line("FAKE", "--options=runtime.gpu_memory_profile=tiny")),
+             ("main", "runtime.gpu_memory_profile must be auto, low, or standard (got 'tiny')"),
              ("named", "a memory profile that is none (runtime.gpu_memory_profile must be auto, low, or standard "
                        "(got 'tiny'))", "write auto, low or standard")),
         Form("two_tiles_with_another_batch",
@@ -532,6 +547,12 @@ def form_case(context, form):
         assert answer[1] in run.text, (form.name, "the parser's words", answer[1], tail)
         assert not played, (form.name, "a line the parser turned down played")
         assert listing(case.game) == before, (form.name, "a line the parser turned down changed the game")
+    elif kind == "main":
+        assert run.code == 1, (form.name, "the status of a launch the launcher's main ends", run.code, tail)
+        assert answer[1] in run.text, (form.name, "the main's words", answer[1], tail)
+        assert not played, (form.name, "a launch the launcher's main ended played")
+        assert but_for_journals(listing(case.game)) == but_for_journals(before), (
+            form.name, "a launch the launcher's main ended changed the game")
     elif kind == "answers":
         assert run.code in (0, 1) and not played, (form.name, "the parser's own answer", run.code, tail)
         assert ("Usage:" in run.text) if run.code == 0 else ("Unknown option" in run.text), (

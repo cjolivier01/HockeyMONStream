@@ -40,10 +40,12 @@ def program(directory, name, application, structural, fault=None):
 
 
 def game(directory):
-    """A saved game as far as the cases and the stand-in read one: its settings, its alignment's project and
-    one recording a camera."""
+    """A saved game as far as the cases and the stand-in read one: its settings, its alignment's project, its
+    two journals and one recording a camera."""
     source = directory / "games" / "game"
     (source / "_hockeymon").mkdir(parents=True)
+    for journal in (".hstream-rink-journal-v1", ".hstream-stitch-journal-v1"):
+        (source / "_hockeymon" / journal).write_text("")
     (source / "_hockeymon" / "config.yaml").write_text(
         "game:\n  videos:\n    left: [left.mp4]\n    right: [right.mp4]\n")
     (source / "_hockeymon" / "hm_project.pto").write_text("# a calibration\n")
@@ -91,8 +93,12 @@ FAULTS = [
     ("other_words", True, "pace_as_a_number", "the one line of a form not taken, around another library's words"),
     ("other_words", True, "stitching_benchmark_without_a_limit", "the one line of a form not taken"),
     ("touches_the_game", True, "tiled_display_switched_on", "a refused launch changed the game"),
-    ("takes_any_clip", False, "clip_before_its_start", "the status of a line the parser turns down"),
-    ("takes_any_clip", False, "limit_shorter_than_the_clip", "the status of a line the parser turns down"),
+    ("takes_any_clip", False, "clip_before_its_start", "the status of a launch the launcher's main ends"),
+    ("takes_any_clip", False, "limit_shorter_than_the_clip", "the status of a launch the launcher's main ends"),
+    ("main_writes_the_settings", False, "clip_before_its_start", "a launch the launcher's main ended changed the game"),
+    ("main_writes_the_settings", False, "memory_profile_that_is_none",
+     "a launch the launcher's main ended changed the game"),
+    ("plays_any_interval", False, "interval_beside_a_preview", "the status of a launch the launcher's main ends"),
     ("benchmarks_without_a_duration", False, "detection_benchmark_without_a_limit",
      "the status of a line the parser turns down"),
 ]
@@ -178,8 +184,8 @@ def main():
             names = module.CASES
             if len(set(names)) != len(names) or not {"runner_variable", "forced_letter", "show_scaled"} <= set(names):
                 failures.append("the cases' names: %s" % names)
-            if len(FAULTS) != 31:
-                failures.append("thirty-one faults: %d" % len(FAULTS))
+            if len(FAULTS) != 34:
+                failures.append("thirty-four faults: %d" % len(FAULTS))
     finally:
         os.environ.clear()
         os.environ.update(saved)
