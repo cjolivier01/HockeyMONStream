@@ -20,9 +20,9 @@
 //   cropper's worker), and the side hands each on (Phase). And the cropper says so itself, by its readable
 //   `waiting-for-user-input`, which it sets before it posts the phase's message.
 // - The first picture is still owed, in a launch the start-up saw ask for corners at its first picture
-//   (ScoreboardLaunch.h): from the pipeline's making until a picture has come out. Before its page is said,
-//   the cropper holds its lock over that picture already: it reads the game and, where the game has no
-//   stitched snapshot, saves one.
+//   (ScoreboardLaunch.h): from the making of a pipeline's sources until a picture has come out. Before its
+//   page is said, the cropper holds its lock over that picture already: it reads the game and, where the
+//   game has no stitched snapshot, saves one.
 //
 // What it cannot see is a request. The cropper's `scoreboard-reselect` is a write-only property, for which
 // no notification is raised, and the cropper keeps a request to itself until the next picture reaches it.
@@ -39,13 +39,17 @@ class SelectionWatch {
  public:
   static SelectionWatch& OfTheRun();
 
-  // A pipeline was made: from here on the watch is of its cropper, or of none where the pipeline has none (a
-  // stitched playback, a pass of a calibration). `asks_at_first_picture`: the start-up saw the launch ask
-  // for corners at its first picture. The cropper is not kept alive: once it is gone the watch reads
-  // nothing of it. Whatever was told of the pipeline before is forgotten. Said by the sources' side where it
-  // makes a pipeline's source; not at a seek, which keeps the pipeline and its cropper.
-  void Watch(GstElement* cropper, bool asks_at_first_picture);
-  // The pipeline goes: nothing is watched.
+  // A pipeline's sources are made, which the application makes before the rest of its pipeline: whatever
+  // was told of the pipeline before is forgotten, its cropper with it. `asks_at_first_picture`: the
+  // pipeline will have a cropper, and the start-up saw the launch ask for corners at its first picture.
+  // Said by the sources' side where it makes a pipeline's source; not at a seek, which keeps the pipeline
+  // and its cropper.
+  void Begin(bool asks_at_first_picture);
+  // The pipeline is built: its cropper, or nothing where it has none (a stitched playback, a pass of a
+  // calibration). The cropper is not kept alive: once it is gone the watch reads nothing of it. Said by the
+  // sources' side at its source's first event, before a picture reaches the cropper.
+  void Cropper(GstElement* cropper);
+  // The pipeline goes: nothing is watched and nothing is owed.
   void Forget();
 
   // The operator's selection phase began (`active`) or ended. Phases nest: a selection is open until the
@@ -61,7 +65,8 @@ class SelectionWatch {
   };
   // What is pending now. `pictures_out`: how many pictures of the run have come out (run::PicturesOut). The
   // first picture is owed until this is asked once with a picture out, and never again for this pipeline:
-  // a seek's new run of pairs counts its pictures from nought.
+  // a seek's new run of pairs counts its pictures from nought, and a seek is taken only once this has
+  // answered that nothing is pending.
   Pending Now(uint64_t pictures_out);
 
   // Why a seek is not taken, as a line for the launch's log; nothing for kNone.

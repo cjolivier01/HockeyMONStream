@@ -1,9 +1,10 @@
 // Whether the scoreboard's selection is pending in the run's pipeline (SelectionWatch.h), against a stand-in
 // cropper: an element with the cropper's readable `waiting-for-user-input` and its write-only
 // `scoreboard-reselect`. The page as the phase's two edges say it, nested and out of order; the cropper's own
-// word before its phase is said; the first picture owed and owed no more; a pipeline without a cropper; a
-// cropper that is gone; an element without the property; a pipeline made again; that a request is not seen;
-// the lines for the log; and edges and questions from two threads at once.
+// word before its phase is said; the first picture owed from the making of the sources, before the pipeline
+// has its cropper, and owed no more; a pipeline without a cropper; a cropper that is gone; an element
+// without the property; a pipeline made again; that a request is not seen; the lines for the log; and edges
+// and questions from several threads at once.
 //
 // No plugin is loaded, no pipeline is made and no GPU is asked.
 // docs/gpu-backend-one-application-plan.md, unit 30d.
@@ -86,6 +87,12 @@ void Waits(StandInCropper* cropper, bool waiting) {
   g_atomic_int_set(&cropper->waiting, waiting);
 }
 
+// A pipeline made whole: its sources, then the rest with its cropper.
+void Make(SelectionWatch& watch, GstElement* cropper, bool asks_at_first_picture) {
+  watch.Begin(asks_at_first_picture);
+  watch.Cropper(cropper);
+}
+
 std::atomic<int> notified{0};
 void Notified(GObject*, GParamSpec*, gpointer) {
   ++notified;
@@ -94,7 +101,7 @@ void Notified(GObject*, GParamSpec*, gpointer) {
 void ThePage() {
   SelectionWatch& watch = SelectionWatch::OfTheRun();
   StandInCropper* const cropper = MakeCropper();
-  watch.Watch(GST_ELEMENT(cropper), false);
+  Make(watch, GST_ELEMENT(cropper), false);
   Expect(watch.Now(0) == Pending::kNone && watch.Now(7) == Pending::kNone, "nothing is pending in a run that plays");
   watch.Phase(true);
   Expect(watch.Now(0) == Pending::kOpen && watch.Now(7) == Pending::kOpen, "the phase began: the page is open");
@@ -130,8 +137,11 @@ void ThePage() {
 void TheFirstPicture() {
   SelectionWatch& watch = SelectionWatch::OfTheRun();
   StandInCropper* const cropper = MakeCropper();
-  watch.Watch(GST_ELEMENT(cropper), true);
-  Expect(watch.Now(0) == Pending::kFirstPicture, "a launch that asks at its first picture, before one is out");
+  // Owed from the making of the sources: the application makes them before the cropper.
+  watch.Begin(true);
+  Expect(watch.Now(0) == Pending::kFirstPicture, "the sources are made: the first picture is owed");
+  watch.Cropper(GST_ELEMENT(cropper));
+  Expect(watch.Now(0) == Pending::kFirstPicture, "the pipeline is built, and no picture is out");
   Expect(watch.Now(0) == Pending::kFirstPicture, "asked again");
   // The page of that picture: open comes first.
   watch.Phase(true);
@@ -142,42 +152,48 @@ void TheFirstPicture() {
   // A seek's new run of pairs counts from nought again: the first picture is not owed a second time.
   Expect(watch.Now(0) == Pending::kNone, "a count of nought behind a picture that came out");
   // A launch that does not ask owes nothing.
-  watch.Watch(GST_ELEMENT(cropper), false);
+  Make(watch, GST_ELEMENT(cropper), false);
   Expect(watch.Now(0) == Pending::kNone, "a launch whose board has its corners");
-  // A pipeline made again owes its first picture again, and what was told of the one before is forgotten.
-  watch.Watch(GST_ELEMENT(cropper), true);
+  // A pipeline made again owes its first picture again, and what was told of the one before is forgotten:
+  // its phase, and its cropper until the new pipeline is built.
+  Make(watch, GST_ELEMENT(cropper), true);
   watch.Phase(true);
-  watch.Watch(GST_ELEMENT(cropper), true);
-  Expect(watch.Now(0) == Pending::kFirstPicture, "a pipeline made again: its first picture, and no phase of the old");
+  Waits(cropper, true);
+  watch.Begin(true);
+  Expect(watch.Now(0) == Pending::kFirstPicture, "sources made again: the first picture, and nothing of the old");
+  Waits(cropper, false);
+  watch.Cropper(GST_ELEMENT(cropper));
   Expect(watch.Now(3) == Pending::kNone, "and out");
+  // The pipeline goes with its first picture still owed.
+  Make(watch, GST_ELEMENT(cropper), true);
   watch.Forget();
-  Expect(watch.Now(0) == Pending::kNone, "nothing is watched");
+  Expect(watch.Now(0) == Pending::kNone, "nothing is watched and nothing is owed");
   gst_object_unref(cropper);
 }
 
 void WithoutACropper() {
   SelectionWatch& watch = SelectionWatch::OfTheRun();
-  // A stitched playback and a pass of a calibration have no cropper: no first picture is owed, whatever the
-  // start-up saw of the launch.
-  watch.Watch(nullptr, true);
+  // A stitched playback and a pass of a calibration have no cropper, and the sources' side says so where it
+  // makes their sources: no first picture is owed.
+  Make(watch, nullptr, false);
   Expect(watch.Now(0) == Pending::kNone, "a pipeline without a cropper owes no first picture");
   watch.Phase(true);
   Expect(watch.Now(0) == Pending::kOpen, "a phase the application says is a page all the same");
   watch.Phase(false);
   // A cropper that is gone: the watch kept it alive for nothing, and reads nothing of it.
   StandInCropper* cropper = MakeCropper();
-  watch.Watch(GST_ELEMENT(cropper), true);
+  Make(watch, GST_ELEMENT(cropper), false);
   Waits(cropper, true);
-  Expect(watch.Now(0) == Pending::kOpen, "the cropper waits");
+  Expect(watch.Now(4) == Pending::kOpen, "the cropper waits");
   Expect(GST_OBJECT_REFCOUNT_VALUE(cropper) == 1, "the watch holds no reference of the cropper");
   gst_object_unref(cropper);
-  Expect(watch.Now(0) == Pending::kNone, "a cropper that is gone waits for nobody and owes nothing");
-  Expect(watch.Now(0) == Pending::kNone, "asked again");
+  Expect(watch.Now(4) == Pending::kNone, "a cropper that is gone waits for nobody");
+  Expect(watch.Now(4) == Pending::kNone, "asked again");
   // An element that has no such property says nothing.
   GstElement* const plain = GST_ELEMENT(gst_object_ref_sink(g_object_new(GST_TYPE_BIN, nullptr)));
-  watch.Watch(plain, false);
+  Make(watch, plain, false);
   Expect(watch.Now(4) == Pending::kNone, "an element without the cropper's property");
-  watch.Watch(plain, true);
+  Make(watch, plain, true);
   Expect(watch.Now(0) == Pending::kFirstPicture && watch.Now(1) == Pending::kNone, "and its first picture");
   watch.Forget();
   gst_object_unref(plain);
@@ -189,7 +205,7 @@ void ARequestIsNotSeen() {
   SelectionWatch& watch = SelectionWatch::OfTheRun();
   StandInCropper* const cropper = MakeCropper();
   g_signal_connect(cropper, "notify", G_CALLBACK(Notified), nullptr);
-  watch.Watch(GST_ELEMENT(cropper), false);
+  Make(watch, GST_ELEMENT(cropper), false);
   g_object_set(cropper, "scoreboard-reselect", TRUE, nullptr);
   Expect(g_atomic_int_get(&cropper->requested) == 1, "the stand-in took the request");
   Expect(notified == 0, "a write-only property raises no notification");
@@ -215,7 +231,7 @@ void TheLines() {
 void TwoThreads() {
   SelectionWatch& watch = SelectionWatch::OfTheRun();
   StandInCropper* const cropper = MakeCropper();
-  watch.Watch(GST_ELEMENT(cropper), true);
+  Make(watch, GST_ELEMENT(cropper), true);
   std::atomic<bool> stop{false};
   std::atomic<int> wrong{0};
   std::thread edges([&] {

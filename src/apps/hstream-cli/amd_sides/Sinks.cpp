@@ -61,6 +61,7 @@
 #include "src/apps/hstream-cli/amd_sides/RunPause.h"
 #include "src/apps/hstream-cli/amd_sides/RunRecord.h"
 #include "src/apps/hstream-cli/amd_sides/RunSeek.h"
+#include "src/apps/hstream-cli/amd_sides/SelectionWatch.h"
 #include "src/apps/hstream-cli/amd_sides/StitchedMonitor.h"
 #include "src/apps/hstream-cli/deepstream_app.h"
 
@@ -243,6 +244,17 @@ gboolean sink_type_admits_seek(NvDsSinkType type, gboolean private_browser) {
   const Record record = hm::application::amd::calibration::RecordOfTheGraph();
   if (record == Record::kPrepares || (record == Record::kKept && hm::application::amd::run::PicturesOut() == 0)) {
     std::fputs("A seek is not taken in a graph that calibrates its stitching\n", stderr);
+    return FALSE;
+  }
+  // Nor while the scoreboard's selection is pending (SelectionWatch.h, unit 30d): the selector's page is
+  // open, or the first picture of a launch that asks for the corners there is still owed. The shared cropper
+  // holds its process lock for as long as its operator takes, a seek's flush would wait for that lock, and
+  // the application would say the seek failed when its own time ran out and end the run once the operator
+  // had answered. The AMD launcher refuses such a seek too, in a word of its own.
+  using hm::application::amd::SelectionWatch;
+  if (const char* why =
+          SelectionWatch::WhyNoSeek(SelectionWatch::OfTheRun().Now(hm::application::amd::run::PicturesOut()))) {
+    std::fputs(why, stderr);
     return FALSE;
   }
   // While the process's pause stands the cameras are held, and a seek's new source would be held with

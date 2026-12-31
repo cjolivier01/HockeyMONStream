@@ -28,17 +28,21 @@ SelectionWatch& SelectionWatch::OfTheRun() {
   return *watch;
 }
 
-void SelectionWatch::Watch(GstElement* cropper, bool asks_at_first_picture) {
+void SelectionWatch::Begin(bool asks_at_first_picture) {
   std::lock_guard lock(mutex_);
-  g_weak_ref_set(&cropper_, cropper);
+  g_weak_ref_set(&cropper_, nullptr);
   ++pipeline_;
-  // Only a cropper asks, and only where the launch has one does a first picture's page come.
-  first_owed_ = cropper != nullptr && asks_at_first_picture;
+  first_owed_ = asks_at_first_picture;
   depth_ = 0;
 }
 
+void SelectionWatch::Cropper(GstElement* cropper) {
+  std::lock_guard lock(mutex_);
+  g_weak_ref_set(&cropper_, cropper);
+}
+
 void SelectionWatch::Forget() {
-  Watch(nullptr, false);
+  Begin(false);
 }
 
 void SelectionWatch::Phase(bool active) {
@@ -70,8 +74,8 @@ SelectionWatch::Pending SelectionWatch::Now(uint64_t pictures_out) {
     if (depth_ > 0 || (same && waits)) {
       pending = Pending::kOpen;
     } else if (first_owed_) {
-      // A picture has come out, or the cropper is gone with its pipeline: the first picture is owed no more.
-      if (same && (pictures_out != 0 || !cropper))
+      // A picture has come out: the first picture is owed no more.
+      if (same && pictures_out != 0)
         first_owed_ = false;
       else
         pending = Pending::kFirstPicture;
