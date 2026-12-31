@@ -65,6 +65,7 @@
 #include "src/apps/hstream-cli/amd_sides/RunPause.h"
 #include "src/apps/hstream-cli/amd_sides/RunRecord.h"
 #include "src/apps/hstream-cli/amd_sides/RunSeek.h"
+#include "src/apps/hstream-cli/amd_sides/ScanLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/ScanTestDetector.h"
 #include "src/apps/hstream-cli/amd_sides/StitchedMonitor.h"
 #include "src/apps/hstream-cli/deepstream_app.h"
@@ -6740,6 +6741,29 @@ void ThePlayerScansLines(const fs::path& games) {
     archived.push_back("--enable-sinks=ENCODE_FILE");
     no_line(archived, "a scan into an archive");
   }
+  // A scan's two numbers are plain decimal digits: the launcher's table reads `0500` as 500 and the
+  // application's, which reads a number in the base it is spelled in, as 320, so such a line would be two
+  // scans. The same number in plain digits, as a word of its own, is the line.
+  no_line(
+      with(
+          with(without(scan, "--stitching-player-scan-interval-ms"), starts),
+          {"--stitching-player-scan-interval-ms=0500"}),
+      "a scan whose interval is written 0500");
+  no_line(
+      with(
+          with(without(scan, "--stitching-player-scan-frame-count"), starts),
+          {"--stitching-player-scan-frame-count=02"}),
+      "a scan whose count is written 02");
+  no_line(
+      with(
+          with(without(scan, "--stitching-player-scan-interval-ms"), starts),
+          {"--stitching-player-scan-interval-ms=0x1f4"}),
+      "a scan whose interval is written in hexadecimal");
+  opened(
+      with(
+          with(without(scan, "--stitching-player-scan-interval-ms"), starts),
+          {"--stitching-player-scan-interval-ms", "500"}),
+      "a scan whose interval is the next word, in plain digits");
   // A scan is no managed run, and leaves no picture for the scoreboard's layout.
   for (const char* variable : {"HSTREAM_JOB_MANIFEST", "HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR"}) {
     setenv(variable, "/somewhere", 1);
@@ -6824,6 +6848,74 @@ void ThePlayerScansLines(const fs::path& games) {
       "cache key: enable runtime.amd.model_cache",
       "a scan whose settings turn the model cache off");
 
+  // THE STITCHED OUTPUT IS NOT TURNED. The launcher's admission refuses a turned output on Program's line; a
+  // scan's line is asked none of Program's questions, and is refused for it in the admission's own sentence,
+  // whichever layer names the rotation: the game's own settings, as a game whose saved output is turned has
+  // them, or an option. The panorama's line of such a game, at the game's own rotation, goes on as it did.
+  {
+    const std::string unturned = "AMD Program currently requires unrotated saved output geometry";
+    const std::string turned_scan =
+        "a player scan of a turned stitched output, which the one application does not scan yet: " + unturned;
+    WriteMaskedGame(
+        game, "stitching: {post_stitch_rotate_degrees: 17.3, generated_field_mask_post_stitch_rotate_degrees: 17.3}\n");
+    refused_for(with(scan, starts), turned_scan, "a scan of a game whose saved output is turned");
+    refused_for(with(with(scan, wraps), desktops), turned_scan, "the desktop's scan of that game");
+    refused_for(
+        program,
+        "what the one application does not play yet: " + unturned,
+        "Program of that game, which the launcher's admission refuses in the same sentence");
+    opened(
+        {"p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=FAKE", "--stitching-calibration-only"},
+        "the panorama's line of that game, at the game's own rotation");
+    WriteMaskedGame(game);
+    refused_for(
+        with(with(scan, starts), {"--options=stitching.post_stitch_rotate_degrees=1.5"}),
+        turned_scan,
+        "a scan whose option turns the stitched output");
+    // A nought is no rotation, however it is written.
+    for (const char* nought : {"0", "-0.0"})
+      opened(
+          with(with(scan, starts), {std::string("--options=stitching.post_stitch_rotate_degrees=") + nought}),
+          std::string("a scan whose option names the rotation ") + nought);
+  }
+
+  // WHAT THE TWO PROGRAMS READ IN TWO PLACES is refused by the key's name: the field mask's ratios by the
+  // mask's own section, where the launcher's scan reads `ice_boundaries` alone, and the detector's component
+  // by its section, where the launcher's reads the inference file's. Named by the canonical key a ratio is
+  // one place to both, and the line goes on.
+  for (const hm::application::amd::scan::ReadInTwoPlaces& setting : hm::application::amd::scan::kReadInTwoPlaces) {
+    const std::string key = setting.key;
+    const std::string value = key.find("gie-unique-id") != key.npos ? "7" : "-0.2";
+    refused_for(
+        with(with(scan, starts), {"--options=" + key + "=" + value}),
+        "a player scan whose settings name " + key + ", which the two AMD programs read in two places: " + setting.why,
+        "a scan whose option names " + key);
+  }
+  WriteMaskedGame(game, "pipeline:\n  primary-gie: {gie-unique-id: 7}\n");
+  refused_for(
+      with(scan, wraps),
+      "a player scan whose settings name pipeline.primary-gie.gie-unique-id, which the two AMD programs read in two "
+      "places: the application's detector takes the component its section names and the AMD launcher's scan the "
+      "inference file's",
+      "a scan of a game whose own settings name the detector's component");
+  WriteMaskedGame(game);
+  opened(
+      with(with(scan, starts), {"--options=ice_boundaries.raise_bbox_center_by_height_ratio=-0.2"}),
+      "a scan that names the mask's ratio by the canonical key");
+
+  // NONE OF PROGRAM'S QUESTIONS IS ASKED OF A SCAN'S LINE. A game whose own settings plan a camera over a
+  // recording is one Program's line is refused for without the replay of tracks; a scan runs the detector
+  // itself and has no play tracker, and its line goes on.
+  WriteMaskedGame(game, "  camera: {look_ahead: {enabled: true}}\n");
+  refused_for(
+      program,
+      "a camera planned over a recording: rink.camera.look_ahead.enabled plans the camera over a recorded run: record "
+      "the game's telemetry, then set telemetry.reuse.mode to tracks and select that recording",
+      "Program of a game whose settings plan a camera, without a replay of tracks");
+  opened(with(scan, starts), "a scan of that game, which is asked none of Program's questions");
+  opened(with(with(scan, wraps), desktops), "and the desktop's scan of it");
+  WriteMaskedGame(game);
+
   // THE SHAPING IS THE APPLICATION'S: a sink's switch and the timed remake are written by its function for a
   // scan after everything of the launch, so a scan's line that names one goes on; a source's switch is no
   // shaping's and is refused as on any line.
@@ -6849,7 +6941,10 @@ void ThePlayerScansLines(const fs::path& games) {
   // stages one: pending under its owner, with the frame plan a scan selected and no frames retained yet.
   // The line retains them and solves nothing, and for it alone a game that saves such a plan is opened.
   const std::string owner = "8829c680-ca2d-4a48-90ac-4c39669a597e";
-  const auto candidate = [&](const std::function<void(YAML::Node)>& change = {}) {
+  // `clock` is the scan clock the candidate's plan names: the wrapped scan's, as every scan of the present
+  // desktop leaves, or with null none, as a scan from a start time leaves.
+  const auto candidate = [&](const std::function<void(YAML::Node)>& change = {},
+                             const char* clock = hm::application::amd::scan::kWrappedScanClock) {
     WriteGame(game, "");
     // The two files the plan binds its pairs to: files that hold a word, outside the game, whose own
     // chapters are not there, as in every game of these rows (a chapter that is not there says nothing
@@ -6876,6 +6971,12 @@ void ThePlayerScansLines(const fs::path& games) {
           "output_rotation_degrees"})
       plan.context[key] = "fixture";
     plan.context["decode_anchor_ns"] = "5000000000";
+    if (clock) {
+      plan.context["scan_clock"] = clock;
+      plan.context["scan_reference_ns"] = "5000000000";
+      plan.context["scan_recording_duration_ns"] = "600000000000";
+      plan.context["scan_playback_start_ns"] = "0";
+    }
     hm::stitching::PlayerFrameObservation pair;
     for (size_t camera = 0; camera < 2; ++camera) {
       const fs::path chapter = bound / (camera ? "right.mp4" : "left.mp4");
@@ -6885,7 +6986,7 @@ void ThePlayerScansLines(const fs::path& games) {
     plan.selected.push_back(pair);
     plan.fingerprint = hm::stitching::PlayerFrameSelectionFingerprint(plan).value();
     saved["stitching"]["calibration_frame_selection"] = hm::stitching::PlayerFrameSelectionPlanYaml(plan);
-    // The candidate's own reference, which is the plan's anchor and the one its line names.
+    // The candidate's own reference, which is the plan's and the one its line names.
     saved["stitching"]["stitch_frame_time"] = "00:00:05";
     if (change)
       change(saved);
@@ -6914,7 +7015,29 @@ void ThePlayerScansLines(const fs::path& games) {
   };
   candidate();
   under(owner.c_str());
-  opened(materializes, "the materialization of a candidate that is pending under the line's owner");
+  opened(
+      materializes,
+      "the materialization of a candidate that is pending under the line's owner, with the plan of a wrapped scan");
+  // THE PLAN'S CLOCK. The plan of a wrapped scan is what a launch has retained: the stitcher captures one
+  // pair and reads the plan's stills from the recordings. A plan that names no clock, of a scan from a start
+  // time, has its pairs taken from the stream by the stitcher's selector, which no launch of the one
+  // application has run: refused by name, before the game is claimed. A clock the stitcher does not know is
+  // refused in the stitcher's sentence.
+  candidate({}, nullptr);
+  refused_for(
+      materializes,
+      "a materialization the one application does not run yet: the frame plan saved saves names no scan clock "
+      "(stitching.calibration_frame_selection.context.scan_clock), so the stitcher would take its pairs from the "
+      "stream as they pass; the one application retains the plan of a wrapped scan alone, whose stills the stitcher "
+      "reads from the recordings",
+      "a materialization of the plan of a scan from a start time");
+  candidate({}, "another-clock");
+  refused_for(
+      materializes,
+      "a materialization the stitcher refuses: Unsupported selected-frame scan clock",
+      "a materialization of a plan whose clock the stitcher does not know");
+  candidate();
+  opened(materializes, "and of the wrapped scan's plan again");
   // The same game on the panorama's line, which would solve from the plan: no launch of the one
   // application has, and the line stays refused by name.
   {

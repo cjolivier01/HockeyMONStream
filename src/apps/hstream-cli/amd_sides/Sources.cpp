@@ -44,7 +44,7 @@
 //
 // A single playlist's start, sources that are added while the graph runs and the two test hooks are refused
 // by name where they are asked for.
-// docs/gpu-backend-one-application-plan.md, units 22 to 24, 27, 29 and 30a.
+// docs/gpu-backend-one-application-plan.md, units 22 to 24, 27, 29, 30a and 31f.
 #include "src/apps/apps-common/ApplicationSources.h"
 
 #include <algorithm>

@@ -9,6 +9,7 @@
 
 #include "hstream/src/libs/common/ConfigPath.h"
 #include "hstream/src/libs/program/AmdProgramSettings.h"
+#include "hstream/src/libs/program/CalibrationGraphSettings.h"
 #include "hstream/src/libs/program/SinkSchema.h"
 #include "hstream/src/libs/recording/TelemetryReplay.h"
 #include "hstream/src/libs/stitching/ControlPointMatcher.h"
@@ -194,6 +195,24 @@ std::optional<std::string> ScanNotRun(const ProgramLaunch& launch) {
             hm::stitching::ControlPointSelectionName(*launchs) + ", and the saved calibration of " + game +
             " was made with " + hm::stitching::ControlPointSelectionName(*saved);
     }
+    // What the two programs read in two places (kReadInTwoPlaces): named by any layer of the launch, the
+    // account's, the game's or the line's, it would make two reports of one scan.
+    for (const ReadInTwoPlaces& setting : kReadInTwoPlaces)
+      for (const auto& named : launch.configuration.ranks)
+        if (IsOrBelow(named.first, setting.key))
+          return std::string("a player scan whose settings name ") + setting.key +
+              ", which the two AMD programs read in two places: " + setting.why;
+    // The stitched output: a scan of a turned one is a later part's (unit 30c), refused in the sentence the
+    // launcher's admission has for it on Program's line, whichever layer names the rotation. The angle is the
+    // one every AMD graph gives its stitcher, by the launcher's resolver, which reads a nought written -0.0
+    // as nought.
+    const std::string refuses = "a player scan the AMD launcher refuses: ";
+    const auto rotation = hm::program::ResolveCalibrationRotation(launch.configuration);
+    if (!rotation.ok())
+      return refuses + std::string(rotation.status().message());
+    if (*rotation != 0)
+      return std::string("a player scan of a turned stitched output, which the one application does not scan yet: ") +
+          kProgramNeedsAnUnturnedOutput;
     // A recording: read as the application reads it on every line, and not replayed by a scan, which is
     // no graph of Program's and replays no tracks.
     const std::string claimed = "a player scan the application refuses once the game is claimed: ";
@@ -205,7 +224,6 @@ std::optional<std::string> ScanNotRun(const ProgramLaunch& launch) {
     if (!plans.ok())
       return claimed + std::string(plans.status().message());
     // The model cache names what a scan's report says was compiled.
-    const std::string refuses = "a player scan the AMD launcher refuses: ";
     const auto amd = hm::program::ResolveAmdProgramSettings(launch.configuration.values);
     if (!amd.ok())
       return refuses + std::string(amd.status().message());
@@ -242,6 +260,18 @@ std::optional<std::string> MaterializationNotRun(
       return stitcher + std::string(plan.status().message());
     if (plan->empty())
       return stitcher + kMaterializationNeedsAPlan;
+    // The plan's clock decides how the stitcher comes to the plan's frames. The plan of a wrapped scan is
+    // the one a launch of the one application has retained: one pair captured, the plan's stills read from
+    // the recordings. A plan that names no clock has its pairs taken from the stream as they pass, which no
+    // launch of the one application has run: refused by name. A clock the stitcher does not know it refuses.
+    const auto clock = hm::get_node(launch.saved, "stitching.calibration_frame_selection.context.scan_clock");
+    if (!clock || clock->IsNull())
+      return "a materialization the one application does not run yet: the frame plan " + game +
+          " saves names no scan clock (stitching.calibration_frame_selection.context.scan_clock), so the "
+          "stitcher would take its pairs from the stream as they pass; the one application retains the plan of "
+          "a wrapped scan alone, whose stills the stitcher reads from the recordings";
+    if (!clock->IsScalar() || clock->Scalar() != kWrappedScanClock)
+      return stitcher + kMaterializationNeedsAKnownClock;
     // The frame count, as the configurator compares one of the line's own rank with the plan's number of
     // pairs. The line names it by one key: of two the configurator takes the last in its order and the
     // launcher's resolver the first in another.

@@ -45,27 +45,52 @@
 // - THE MODEL CACHE IS ON. A scan's report names what was compiled by the program's key in the model cache: a
 //   launch whose settings turn the cache off is refused in the launcher's sentence, before the claim, and the
 //   scan's graph refuses a detector without a key again (ScanGraph.h).
+// - THE STITCHED OUTPUT IS NOT TURNED. A scan's line is asked none of Program's questions, so the launcher's
+//   admission, which refuses a turned output on Program's line, is not asked of it; nor does the launcher's
+//   own scan ask it. No launch of the one application has scanned a turned output, and its scan would say
+//   the angle as its stitcher is given it, a float, where the launcher's scan says the number its resolver
+//   read: two reports for an angle a float does not hold. So a launch whose settings resolve a rotation
+//   that is not nought, whichever layer names it, is refused before the claim in the admission's own
+//   sentence (kProgramNeedsAnUnturnedOutput), until the part that plays a turned output (unit 30c). The
+//   resolver reads a nought written `-0.0` as nought, and the scan's graph says a nought as the resolver
+//   does (ScanGraph.h).
+// - WHAT THE TWO PROGRAMS READ IN TWO PLACES IS NOT NAMED. The application's rink filter takes the field
+//   mask's two ratios from the mask's own section, where the configurator puts `ice_boundaries` unless a
+//   layer names the section's property, and the launcher's scan takes `ice_boundaries` alone. The
+//   application's detector takes the component its section names, and the launcher's the inference file's.
+//   A launch in which any layer names one of the three (kReadInTwoPlaces) would be two reports: it is
+//   refused by the key's name. The bundled structural file names the component the bundled inference files
+//   name, and neither ratio.
 //
 // HOW A SIDE KNOWS THAT A GRAPH IS A SCAN'S: by the pipeline's document as the application's own shaping
 // leaves it (IsAScansPipeline). No side is told the launch's options.
 //
 // THE MATERIALIZATION: `--stitching-materialize-selected-frames` with the calibration's owner on the line
 // (`--clean-expected-invalidation-id`), which the application runs as the panorama's stage with a stitcher
-// that captures the pairs of the game's saved frame plan as they pass, retains them, hands nothing on and
-// ends. The stitcher's own preconditions (gst-videoprep/stitcher/stitcher.cpp, where a stitcher is prepared
+// that retains the frames of the game's saved frame plan, hands nothing on and ends. A stitcher has two ways
+// to those frames, by the plan's clock (stitcher.cpp, where it loads a plan). For the plan of a scan that
+// wrapped from a reference to Playback start, which names its clock (kWrappedScanClock) and is what every
+// scan of the present desktop leaves, it captures one pair as it passes and reads the plan's stills from the
+// recordings, each by a seek to its keyframe: that is the materialization a launch of the one application
+// has run, and the one this line is opened for. For a plan that names no clock, of a scan from a start time,
+// it takes the plan's pairs from the stream as they pass, through a source that is fed until its selector
+// is complete; no launch of the one application has run that, and such a plan is refused by name before the
+// claim. The stitcher's own preconditions (gst-videoprep/stitcher/stitcher.cpp, where a stitcher is prepared
 // for its caps) are asked here first, of the game's saved settings as they were read: the owner the stitcher
 // reads from the environment is the line's, no view edit is pending, the calibration is pending under that
-// owner, and the game saves a frame plan. And what the application's configurator would do to that plan
-// behind the claim: a frame count of the line's own rank that is not the plan's number of pairs replaces
-// the plan and deletes the calibration's files, and another reference than the plan's fails once the game
-// is written. So the line names the plan's count, by one key, and where it names a reference, the plan's.
+// owner, the game saves a frame plan, and the plan's clock is one the stitcher knows. And what the
+// application's configurator would do to that plan behind the claim: a frame count of the line's own rank
+// that is not the plan's number of pairs replaces the plan and deletes the calibration's files, and another
+// reference than the plan's fails once the game is written. So the line names the plan's count, by one key,
+// and where it names a reference, the plan's.
 // The line is read from there on as the panorama's line of a calibration under its owner is, with every
 // question such a line is asked (CalibrationLaunch.h), and with one opening: a game that saves a frame plan
 // without its retained frames, which no other launch that solves is opened for, is what this line is for
 // (CalibratingLine::materializes). It solves nothing; the solve from the frames it retained is another
-// launch's. The stitcher's two sentences (kMaterializationNeedsASelection, kMaterializationNeedsAPlan) are
-// held to the stitcher's source by no test of this package: the stitcher's package gives its source to no
-// other; the materialization's launch on a Radeon holds what the stitcher says of a game it takes.
+// launch's. The stitcher's three sentences (kMaterializationNeedsASelection, kMaterializationNeedsAPlan,
+// kMaterializationNeedsAKnownClock) are held to the stitcher's source by no test of this package: the
+// stitcher's package gives its source to no other; the materialization's launch on a Radeon holds what the
+// stitcher says of a game it takes.
 // docs/gpu-backend-one-application-plan.md, unit 31f.
 namespace hm::application::amd::scan {
 
@@ -103,10 +128,39 @@ inline constexpr const char* kCalibrationVariables[] = {
 inline constexpr char kScanNeedsACalibration[] = "Player frame scanning requires a completed baseline calibration";
 
 // The two sentences the stitcher ends a materialization with that it is not prepared for (stitcher.cpp),
-// written here a second time.
+// and the one it ends a frame plan with whose clock it does not know, written here a second time.
 inline constexpr char kMaterializationNeedsASelection[] =
     "Selected-frame materialization requires a pending one-pass selection";
 inline constexpr char kMaterializationNeedsAPlan[] = "Selected-frame materialization requires a frozen frame plan";
+inline constexpr char kMaterializationNeedsAKnownClock[] = "Unsupported selected-frame scan clock";
+
+// The clock a frame plan names where its scan wrapped from a reference to Playback start (PlayerFrameScan.cpp,
+// `context.scan_clock`): the one plan a materialization is opened for. A plan of a scan from a start time
+// names none.
+inline constexpr char kWrappedScanClock[] = "wrapped-elapsed-v1";
+
+// The sentence the AMD launcher's admission refuses a turned stitched output with on Program's line
+// (program/AmdProgramAdmission.cpp), in which a scan of a turned output is refused. amd_scan_launch_test
+// holds it to what the admission says.
+inline constexpr char kProgramNeedsAnUnturnedOutput[] =
+    "AMD Program currently requires unrotated saved output geometry";
+
+// The settings the two AMD programs read in two places for a scan, each with what the two read: a launch in
+// which a layer names one is refused by the key's name.
+struct ReadInTwoPlaces {
+  const char* key;
+  const char* why;
+};
+inline constexpr ReadInTwoPlaces kReadInTwoPlaces[] = {
+    {"pipeline.ds-fieldmask.properties.raise-bbox-center-by-height-ratio",
+     "the application's rink filter takes the field mask's own property and the AMD launcher's scan "
+     "ice_boundaries.raise_bbox_center_by_height_ratio alone"},
+    {"pipeline.ds-fieldmask.properties.lower-bbox-bottom-by-height-ratio",
+     "the application's rink filter takes the field mask's own property and the AMD launcher's scan "
+     "ice_boundaries.lower_bbox_bottom_by_height_ratio alone"},
+    {"pipeline.primary-gie.gie-unique-id",
+     "the application's detector takes the component its section names and the AMD launcher's scan the "
+     "inference file's"}};
 
 // Whether the launcher's reading of a command line is a scan's line that both programs read as one scan:
 // the report is named, both numbers are named, and the line's one sink discards. The launcher's parser has
@@ -157,11 +211,15 @@ std::optional<std::string> ScanNeedsACalibration(const ProgramLaunch& launch, bo
 // Why the one application does not run the scan of a resolved launch, as the words of a refusal; nothing
 // where it runs it. "calibrating: ..." for a setting of the calibration's that the line's options or overlay
 // name and a scan's line may not, and for a control points' selection that is not the saved calibration's;
-// "a player scan the application refuses once the game is claimed: ..." with the reader's words for a
-// replay's selection or a planned camera's switch that does not read; "a player scan the AMD launcher
-// refuses: ..." with the launcher's sentence where the launch's settings turn the model cache off, and with
-// the resolver's words where `runtime.amd` does not resolve. Whether the game is one the scan can read at
-// all (a completed calibration with its mask, of the launch's canvas and rotation) is asked beside this.
+// "a player scan whose settings name KEY, which the two AMD programs read in two places: ..." for a key of
+// kReadInTwoPlaces that any layer names; "a player scan of a turned stitched output, which the one
+// application does not scan yet: ..." with the admission's sentence where the launch's rotation resolves to
+// anything but nought; "a player scan the application refuses once the game is claimed: ..." with the
+// reader's words for a replay's selection or a planned camera's switch that does not read; "a player scan
+// the AMD launcher refuses: ..." with the launcher's sentence where the launch's settings turn the model
+// cache off, and with the resolver's words where the rotation or `runtime.amd` does not resolve. Whether the
+// game is one the scan can read at all (a completed calibration with its mask, of the launch's canvas and
+// of its saved output's rotation) is asked beside this.
 std::optional<std::string> ScanNotRun(const ProgramLaunch& launch);
 
 // Why the one application does not run the materialization of a resolved launch, as the words of a refusal;
@@ -169,7 +227,9 @@ std::optional<std::string> ScanNotRun(const ProgramLaunch& launch);
 // HSTREAM_CALIBRATION_INVALIDATION_ID in the launch's environment, null where it is not set.
 // "a materialization whose owner ..." where the stitcher's owner is not the line's; "a materialization the
 // stitcher refuses: ..." with the stitcher's sentence or the library's words for a view edit that is
-// pending, a calibration that is not pending under the owner, and a game without a frozen frame plan;
+// pending, a calibration that is not pending under the owner, a game without a frozen frame plan, and a
+// plan whose clock the stitcher does not know; "a materialization the one application does not run yet:
+// ..." for a plan that names no clock, whose pairs the stitcher would take from the stream;
 // "a materialization whose frame count ..." where the line names no count of its own rank, names it by two
 // keys, or names one that does not read; "calibrating: ..." where the count is not the plan's number of
 // pairs; and "a materialization whose reference ..." with the library's words where the line's reference is

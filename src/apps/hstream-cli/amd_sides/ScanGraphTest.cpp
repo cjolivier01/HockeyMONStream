@@ -11,6 +11,7 @@
 #include <unistd.h>
 
 #include <atomic>
+#include <cmath>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -532,6 +533,19 @@ void TestTheAnswers(const Game& game, const fs::path& root) {
         "the model identity with two-tile inference and no labels: " + model.status().ToString());
     Expect(graph->RotationDegrees() == 1.5, "a rotation the stitcher's section names");
     files.WriteInference("property:\n  onnx-file: model.onnx\n  labelfile-path: labels.txt\n  gie-unique-id: 1\n");
+  }
+  {
+    // A nought written -0.0: the stitcher's section keeps the sign its parser read, the launcher's resolver
+    // reads the number 0.0 (program/CalibrationGraphSettings.cpp), and the scan's report prints what it is
+    // told. The adapter says a nought as the launcher's scan says it.
+    Stage stage(game, files);
+    stage.app->config.hmsticher_config.post_stitch_rotate_degrees = -0.0f;
+    Expect(std::signbit(stage.app->config.hmsticher_config.post_stitch_rotate_degrees), "the section keeps the sign");
+    const auto graph = stage.Graph();
+    Expect(
+        graph && graph->RotationDegrees() == 0 && !std::signbit(graph->RotationDegrees()) &&
+            std::to_string(graph->RotationDegrees()) == "0.000000",
+        "a nought written -0.0 is said as 0.0, the text the launcher's scan reports");
   }
 
   // What cannot be read of the detector is answered where the scan asks for its identity.

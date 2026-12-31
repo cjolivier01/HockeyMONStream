@@ -35,7 +35,7 @@
 //
 // Every other sink, a sink bin behind a demux and a browser's transports are refused by name. The mask's
 // bin is made (unit 25).
-// docs/gpu-backend-one-application-plan.md, units 22, 24, 25, 26, 28, 29, 29b and 31b.
+// docs/gpu-backend-one-application-plan.md, units 22, 24, 25, 26, 28, 29, 29b, 31b and 31f.
 #include "hstream/src/apps/apps-common/deepstream_sinks.h"
 
 #include <atomic>

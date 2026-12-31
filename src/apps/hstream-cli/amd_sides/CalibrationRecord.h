@@ -11,10 +11,12 @@
 //
 // The application calibrates in graphs of its own making, and the run's record is the AMD launcher's two
 // records, which the launcher says of the Program or the stitched playback that follows a calibration and
-// never of the calibration: its passes say no picture and no end. The application makes three kinds of
-// graph, and the record is one of three for them:
+// never of the calibration: its passes say no picture and no end. Around a calibration the application
+// makes three kinds of graph, and the record is one of three for them (a fourth kind, a player scan's, is
+// below):
 //
-//   - a graph that calibrates nothing plays: every picture at its sinks is said and counted, and its end;
+//   - a graph that calibrates nothing, and is no scan's, plays: every picture at its sinks is said and
+//     counted, and its end;
 //   - a graph that prepares a calibration and is retired for it says nothing: a pass of a mask of a
 //     selected time (the alignment's, then the mask's, each into a sink that discards), and one pass in a
 //     graph that the application makes again once the calibration is complete. Its pictures are counted,
@@ -37,8 +39,8 @@
 //
 // For a graph that prepares a calibration the source's count of the pairs that have come out is the
 // pictures at the sinks and the batches the stitcher took and does not hand on (CalibrationPairs.h). For
-// a graph that calibrates nothing it is the pictures alone, as it was: a stitcher that loses a batch there
-// still ends the run by the source's name.
+// a graph that plays it is the pictures alone, as it was: a stitcher that loses a batch there still ends
+// the run by the source's name.
 // docs/gpu-backend-one-application-plan.md, unit 30a.
 //
 // A FOURTH KIND calibrates nothing and is no playback either: the graph of Stitching Experiments' player
@@ -55,8 +57,10 @@
 //
 // And one more graph is retired for its calibration, whatever its times: the graph of a launch that only
 // retains the frames of a saved frame plan (`--stitching-materialize-selected-frames`, RetainsFrames). Its
-// stitcher captures the plan's pairs, hands no picture on and ends the pipeline, and the launch ends with
-// it: nothing of it is said, as the AMD launcher's materialization says neither record.
+// stitcher retains the plan's frames, hands no picture on and ends the pipeline, and the launch ends with
+// it: nothing of it is said, as the AMD launcher's materialization says neither record. For the plan of a
+// wrapped scan, the one plan the start-up opens such a launch for (ScanLaunch.h), the stitcher captures one
+// pair as it passes and reads the plan's stills from the recordings.
 // docs/gpu-backend-one-application-plan.md, unit 31f.
 namespace hm::application::amd::calibration {
 

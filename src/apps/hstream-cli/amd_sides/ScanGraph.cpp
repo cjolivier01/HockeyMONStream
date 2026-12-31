@@ -71,11 +71,18 @@ absl::StatusOr<Detector> DetectorOf(const NvDsGieConfig& config, GstElement* ele
   return detector;
 }
 
+// The stitcher's rotation as the scan says it: the section's own number, and a nought as the launcher's
+// resolver reads one (program/CalibrationGraphSettings.cpp), which makes a nought written -0.0 the number
+// 0.0. The section keeps the sign its parser read, and the scan's report prints it.
+double RotationOf(float degrees) {
+  return degrees == 0 ? 0.0 : static_cast<double>(degrees);
+}
+
 class Graph final : public hm::pipeline::PlayerFrameScanGraph {
  public:
   Graph(AppCtx* app, const ModelOf& model)
       : app_(app),
-        rotation_(app->config.hmsticher_config.post_stitch_rotate_degrees),
+        rotation_(RotationOf(app->config.hmsticher_config.post_stitch_rotate_degrees)),
         detector_(DetectorOf(
             app->config.primary_gie_config,
             app->pipeline.common_elements.primary_gie_bin.primary_gie,

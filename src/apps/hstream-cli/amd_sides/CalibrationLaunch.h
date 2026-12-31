@@ -158,11 +158,11 @@ struct CalibratingLine {
   bool scan = false;
   // The line is a materialization's (unit 31f, ScanLaunch.h): the panorama's line with
   // `--stitching-materialize-selected-frames` under a calibration's owner, which the application plays as a
-  // stitcher that captures the pairs of the game's saved frame plan, retains them, hands nothing on and
-  // ends, shaped by a function of its own (configure_selected_frame_materialization_pipeline). It solves
-  // nothing. For this line alone a game that saves a frame plan without its retained frames is opened where
-  // the start-up sees the launch solve: retaining them is what the line is for, and the stitcher's own
-  // preconditions are asked before (scan::MaterializationNotRun).
+  // stitcher that retains the frames of the game's saved frame plan, hands nothing on and ends, shaped by a
+  // function of its own (configure_selected_frame_materialization_pipeline). It solves nothing. For this
+  // line alone a game that saves a frame plan without its retained frames is opened where the start-up sees
+  // the launch solve: retaining them is what the line is for, and the stitcher's own preconditions are asked
+  // before, with the plan's clock: the plan is a wrapped scan's (scan::MaterializationNotRun).
   bool materializes = false;
 
   // A launch of Program makes the rink mask; one of the panorama alone where it is asked for it.

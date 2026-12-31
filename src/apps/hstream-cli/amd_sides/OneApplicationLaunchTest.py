@@ -1960,6 +1960,17 @@ def main():
                         "a player scan the AMD launcher refuses: A player scan identifies its detector by the "
                         "compiled model's cache key: enable runtime.amd.model_cache",
                         "a scan whose settings turn the model cache off", program, line=scan, **environment)
+    # A stitched output that is turned is not scanned, in the sentence the launcher's admission has for it on
+    # Program's line; nor is a launch that names a setting the two programs read in two places.
+    program_refused([*starts, "--options=stitching.post_stitch_rotate_degrees=1.5"],
+                    "a player scan of a turned stitched output, which the one application does not scan yet: AMD "
+                    "Program currently requires unrotated saved output geometry",
+                    "a scan whose option turns the stitched output", program, line=scan)
+    program_refused([*wraps, "--options=pipeline.primary-gie.gie-unique-id=7"],
+                    "a player scan whose settings name pipeline.primary-gie.gie-unique-id, which the two AMD "
+                    "programs read in two places: the application's detector takes the component its section names "
+                    "and the AMD launcher's scan the inference file's",
+                    "a scan whose option names the detector's component by its section", program, line=scan)
     expect(not os.path.exists(os.path.join(root, "scan.yaml")), "no refused scan left a report")
 
     # The reading of a log. One the writer finished is held to its records; one that says it dropped records

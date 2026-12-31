@@ -19,9 +19,14 @@ typedef struct _AppCtx AppCtx;
 // The player scan's graph for AMD, in the one application: what the scan both applications share asks of
 // the graph that runs it (PlayerFrameScan.h, PlayerFrameScanGraph), answered from the application's context
 // as the AMD launcher's scan answers it from its own graph (AmdPlayerFrameScan.cpp), so that the two programs
-// say one report of one game under one compiled detector.
+// say one report of one game under one compiled detector, for every launch the start-up opens as a scan
+// (ScanLaunch.h): one whose stitched output is not turned, and in which no layer names a setting the two
+// programs read in two places.
 //
-//   the rotation             the stitcher's section's, as NVIDIA's side reads it
+//   the rotation             the stitcher's section's, as NVIDIA's side reads it, a float as its parser
+//                            left it; a nought as the launcher's resolver reads one, 0.0 also where it
+//                            was written -0.0. The launcher's scan says the number its resolver read: for
+//                            a turned output the two can print two texts, which the start-up refuses
 //   the detector's inputs    the MIGraphX model identity (PlayerFrameDetectorIdentity.h) of the inference file
 //                            with its text, the component the detector's objects carry, the ONNX model the
 //                            detector says it runs, the label file the inference file names, and what the
