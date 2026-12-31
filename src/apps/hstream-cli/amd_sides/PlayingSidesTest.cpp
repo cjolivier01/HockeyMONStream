@@ -5531,7 +5531,6 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
            {"--gpu-id", "0"},
            {"-p", "a=b"},
            {"-o", "a=b"},
-           {"--encode-job"},
            {"--tiledtext"},
            {"--show"},
            {"--benchmark-stitching"},
@@ -6409,6 +6408,213 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
   opened(playback, "the complete game once more");
 }
 
+// An exported job (unit 31g, JobLaunch.h): the line `hstream-job` writes, which is Program's line into
+// archives in a managed run with the job's flag. The start-up opens it as it opens that line without the
+// flag, with the launcher's reading made of the line without it; what a job's line may not hold is refused
+// by its name before that reading is looked at; and every other refusal of a job is its line's own.
+void TheExportedJob(const fs::path& games) {
+  for (const char* name :
+       {"HSTREAM_JOB_MANIFEST",
+        "HSTREAM_BATCH_PREVIEW_DIR",
+        "HSTREAM_RINK_MASK_PAINT_FLOW",
+        "HSTREAM_RINK_LEVELING_FLOW",
+        "HSTREAM_PROJECTION_CROP_FLOW",
+        "HSTREAM_CALIBRATION_PENDING",
+        "HSTREAM_CALIBRATION_INVALIDATION_ID",
+        "HSTREAM_AMD_PROGRAM_RUNNER",
+        "HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR",
+        "HSTREAM_UI_PARENT_PID",
+        "HSTREAM_UI_PREVIEW_OVERLAYS"})
+    unsetenv(name);
+  const fs::path game = games / "saved";
+  // A game that plays Program: its calibration complete, its rink mask with the frame it was made from, a
+  // record of its maps that reads, and its scoreboard switched off.
+  const auto plays = [&](bool with_its_mask) {
+    WriteGame(
+        game,
+        std::string(kCompleteSettings) +
+            (with_its_mask ? "    rink_mask_status: complete\nrink:\n" + kMaskFrame : std::string("rink:\n")) +
+            "  scoreboard: {perspective_polygon: [[0, 0], [0, 0], [0, 0], [0, 0]]}\n");
+    if (with_its_mask)
+      std::ofstream(game / "_hockeymon" / "rink_mask_0.png") << "a mask\n";
+    std::ofstream(game / "_hockeymon" / "stitching_canvas_provenance")
+        << "version=2\nmax-output-width=0\nmax-canvas-dimension=0\nsource-canvas-width=2048\n"
+           "source-canvas-height=1024\ncanvas-width=2048\ncanvas-height=1024\nmax-output-width-applied=0\n"
+           "max-canvas-dimension-applied=0\n";
+  };
+  plays(true);
+  const auto job = [](const std::string& sinks, std::vector<std::string> more = {}) {
+    std::vector<std::string> line{
+        "p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=" + sinks, "--encode-job"};
+    line.insert(line.end(), more.begin(), more.end());
+    return line;
+  };
+  const auto asked = [](const std::vector<std::string>& line) {
+    std::string words;
+    for (size_t word = 1; word < line.size(); ++word)
+      words += (word > 1 ? " " : "") + line[word];
+    return words;
+  };
+  const auto opened = [&](const std::vector<std::string>& line, const std::string& why) {
+    std::optional<int> finished = 1;
+    Silent(why, [&] { finished = Start(line); });
+    Expect(!finished, why + ": the launch goes on");
+  };
+  const auto refused_for = [&](const std::vector<std::string>& line, const std::string& words, const std::string& why) {
+    std::optional<int> finished;
+    const std::string said = Says(why, [&] { finished = Start(line); });
+    Expect(finished && *finished == 78, why + ": refused with 78");
+    Expect(said == Refusal("hm::application::StartUp", words.c_str()), why + ": " + said);
+  };
+  // Refused as a launch: the words name the whole line.
+  const auto refused = [&](const std::vector<std::string>& line, const std::string& why) {
+    refused_for(line, "starting a launch: " + asked(line), why + ": refused as a launch");
+  };
+  const std::vector<std::string> bare = job("ENCODE_PROGRAM_4K_FILE", {"--options=pipeline.hmaudio.enable=1"});
+  const std::string four = "ENCODE_FILE,ENCODE_PROGRAM_4K_FILE,ENCODE_PROGRAM_MOBILE_FILE,ENCODE_STITCHED_FILE";
+  const std::string direct =
+      "an encode job outside a managed run (--encode-job without HSTREAM_JOB_MANIFEST): run the script hstream-job "
+      "exports";
+  const std::string watched =
+      "watching a batch run in a browser (--encode-job under HSTREAM_BATCH_PREVIEW_DIR): export the job without "
+      "--watch-program";
+  const auto no_encoder = [](const std::string& sink) {
+    return "an encode job's line that names a sink that is no file encoder (" + sink +
+        "): a job writes archives alone (ENCODE_FILE, ENCODE_PROGRAM_4K_FILE, ENCODE_PROGRAM_MOBILE_FILE, "
+        "ENCODE_STITCHED_FILE)";
+  };
+  const std::string publishes_nothing =
+      " needs a time limit and cannot run calibration, cleanup, scans, previews, pacing or publication";
+
+  // No manifest: a job started without the finalizer, by name, whatever its sinks.
+  refused_for(bare, direct, "the exporter's own line with no manifest");
+  refused_for(job(four), direct, "a job into the four archives with no manifest");
+  setenv("HSTREAM_JOB_MANIFEST", "", 1);
+  refused_for(bare, direct, "a job under a manifest's name that is empty");
+
+  // Under a manifest of a run into archives the job goes on, in each form of its line.
+  const fs::path manifest = games.parent_path() / "job-run.yaml";
+  setenv("HSTREAM_JOB_MANIFEST", manifest.c_str(), 1);
+  std::ofstream(manifest) << "state: running\ntelemetry_only: false\n";
+  opened(bare, "the exporter's own line: the 4K copy with the recorded sound");
+  Expect(!hm::gpu_preview::renderer_available(), "a job has no renderer");
+  opened(job(four), "a job into the four archives");
+  opened(job("ENCODE_STITCHED_FILE,ENCODE_FILE"), "a job into the Program archive and the stitched one");
+  opened(
+      job("ENCODE_PROGRAM_4K_FILE", {"--options=hstream_ui.job.capture_telemetry=false"}),
+      "a job whose game chose not to record");
+  opened(
+      job("ENCODE_PROGRAM_4K_FILE", {"--options=hstream_ui.job.capture_telemetry=true"}),
+      "a job whose game chose to record");
+  opened(
+      job("ENCODE_PROGRAM_4K_FILE", {"--start-time=1", "-t=0.251", "--output-label=evening"}),
+      "a job with a recipe's start, limit and label");
+  opened(
+      {"p", "--encode-job", "-g", "saved", "--enable-sources", "URI-MULTIPLE", "--enable-sinks", "ENCODE_FILE"},
+      "the flag as the line's first word, the other words apart from their values");
+  opened(job("ENCODE_FILE", {"--encode-job"}), "the flag twice");
+  // The same line without the flag is the managed run the job's line is read as.
+  opened(
+      {"p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=ENCODE_PROGRAM_4K_FILE"},
+      "the job's line without its flag: a managed run into the 4K copy");
+
+  // What a job's line may not hold, each by its name, before the launcher's reading is looked at.
+  refused_for(job("FAKE"), no_encoder("FAKE"), "a job into the sink that discards");
+  refused_for(job("RENDER,ENCODE_FILE"), no_encoder("RENDER"), "a job with the render sink beside its archive");
+  refused_for(
+      job("FAKE", {"--stitching-calibration-only"}),
+      no_encoder("FAKE"),
+      "the stitched playback's line with the job's flag");
+  refused_for(
+      job("ENCODE_STITCHED_FILE", {"--stitching-calibration-only", "--options=hstream_ui.job.capture_telemetry=false"}),
+      "a stitched-only job (--encode-job with --stitching-calibration-only): the one application for AMD writes the "
+      "stitched archive beside a Program archive: select a Program archive beside the stitched one",
+      "the stitched-only job, as the exporter writes it");
+  refused_for(
+      job("ENCODE_STITCHED_FILE,ENCODE_FILE", {"--stitching-calibration-only"}),
+      "a Stitching Calibration encode job with a Program archive (--encode-job with --stitching-calibration-only and "
+      "ENCODE_FILE): Stitching Calibration encoding jobs can only save Archive Stitched",
+      "a Program archive on the panorama's line of a job");
+  refused_for(
+      job("FAKE", {"--benchmark-detection", "-t=5"}),
+      "an encode job that is a benchmark (--encode-job with --benchmark-detection): The detection benchmark" +
+          publishes_nothing,
+      "the detection benchmark's line with the job's flag");
+  refused_for(
+      job("FAKE", {"--benchmark-stitching-only", "-t=5"}),
+      "an encode job that is a benchmark (--encode-job with --benchmark-stitching-only): The stitching benchmark" +
+          publishes_nothing,
+      "the stitching benchmark's line with the job's flag");
+  // A browser's watch: the variable set, whatever it holds.
+  for (const char* directory : {"", "/games/saved"}) {
+    setenv("HSTREAM_BATCH_PREVIEW_DIR", directory, 1);
+    refused_for(bare, watched, std::string("a job under a browser's watch [") + directory + "]");
+  }
+  unsetenv("HSTREAM_BATCH_PREVIEW_DIR");
+  // A structural file of the line's own is asked first, as of every line.
+  refused_for(
+      job("FAKE", {"-c", "x.yaml"}),
+      "a structural file of the launch's own (--cfg-file x.yaml): the one application for AMD reads the bundled "
+      "ds_hockey_app_config.yaml alone",
+      "a job that names a structural file of its own");
+
+  // A line that is no playback's line is none with the flag either: a flag that is given a value, the
+  // flag's word in a value's place, and a line the launcher's parser turns down without the flag.
+  refused(
+      {"p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=ENCODE_FILE", "--encode-job=1"},
+      "the job's flag with a value");
+  refused(
+      {"p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=ENCODE_FILE", "--label", "--encode-job"},
+      "the job's flag in a label's place");
+  refused(job("ENCODE_FILE,ENCODE_FILE"), "a job that names an archive twice, which the launcher's parser turns down");
+  refused(job("ENCODE_FILE", {"--gpu-id", "0"}), "a job with an option no line holds");
+  refused({"p", "-g", "saved", "--enable-sinks=ENCODE_FILE", "--encode-job"}, "a job that names no sources");
+
+  // Every other refusal of a job is its line's own: the manifest's kind, a runner of the launcher's by
+  // name, a game the start-up sees calibrate, and a calibration under a prompt's variable.
+  const std::string managed = "a managed run the AMD launcher refuses: ";
+  std::ofstream(manifest) << "state: running\ntelemetry_only: true\n";
+  refused_for(
+      bare,
+      managed + "Telemetry-only publication cannot start a video archive",
+      "a job under a manifest for the telemetry alone");
+  std::ofstream(manifest) << "state: created\n";
+  refused_for(bare, managed + "Managed pipeline requires a running manifest", "a job whose run is not under way");
+  fs::remove(manifest);
+  {
+    std::optional<int> finished;
+    const std::string said = Says("a job whose manifest is not there", [&] { finished = Start(bare); });
+    Expect(
+        finished && *finished == 78 &&
+            said.rfind(
+                "The AMD application does not yet support a managed run whose manifest does not read "
+                "(HSTREAM_JOB_MANIFEST): ",
+                0) == 0,
+        "a job whose manifest is not there: " + said);
+  }
+  std::ofstream(manifest) << "state: running\ntelemetry_only: false\n";
+  setenv("HSTREAM_AMD_PROGRAM_RUNNER", "streaming", 1);
+  refused(bare, "a job under a runner's name");
+  unsetenv("HSTREAM_AMD_PROGRAM_RUNNER");
+  setenv("HSTREAM_RINK_MASK_PAINT_FLOW", "1", 1);
+  refused_for(
+      bare,
+      "calibrating with a prompt: HSTREAM_RINK_MASK_PAINT_FLOW asks for it, and saved would be calibrated (the saved "
+      "rink mask is not marked reviewed and HSTREAM_RINK_MASK_PAINT_FLOW asks for its review "
+      "(rink.mask_frame.manually_reviewed)) with its operator's leveling, crop or ice-mask review",
+      "a job under the variable of the mask's review, of a game whose mask is not marked reviewed");
+  unsetenv("HSTREAM_RINK_MASK_PAINT_FLOW");
+  plays(false);
+  refused_for(
+      bare,
+      "calibrating in a managed run: saved would be calibrated before the run that is published (no saved rink mask)",
+      "a job of a game the start-up sees calibrate");
+  plays(true);
+  opened(bare, "the job of the game that plays, once more");
+  fs::remove(manifest);
+  unsetenv("HSTREAM_JOB_MANIFEST");
+}
+
 // The arithmetic the offsets are read back by is the configurator's own: the statement stands in its
 // source as media/CutFrameOffset.h writes it. A change of the one is then a change of the other.
 void TheConfiguratorsCut(const char* source) {
@@ -6595,6 +6801,8 @@ int main(int argc, char** argv) {
   TheCommandBytes();
   // Last: a launch that goes on changes what a converter's name answers for the rest of the process.
   TheLaunchTheStartUpOpens(games);
+  // The exported job's line (unit 31g), behind the lines it is read as.
+  TheExportedJob(games);
   // And after it: from here on the process is a detection benchmark's launch.
   TheDeviceRecordOfABenchmark(games, chapters);
   std::error_code ignored;

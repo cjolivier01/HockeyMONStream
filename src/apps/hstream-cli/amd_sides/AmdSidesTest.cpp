@@ -319,6 +319,8 @@ void StartupAndIdentity() {
   // configured anew, by the option's name or by its letter: the application would clean the game first.
   // (The decode benchmark's line is finished by the start-up, in either program: unit 31c. It starts
   // GStreamer, so the built program is asked: one_application_launch_test.)
+  // Nor does the job's flag (unit 31g) make a line of words that are none: without its sources, or with the
+  // flag's word in a value's place, the line is a launch like any other.
   for (const std::vector<std::string>& launch : std::vector<std::vector<std::string>>{
            {"p", "--game-id", "g", "--version"},
            {"p", "-g", "game", "--enable-sinks=FAKE", "--label", "-v"},
@@ -341,7 +343,15 @@ void StartupAndIdentity() {
            {"p", "-g", "game", "--enable-sinks=FAKE", "-f"},
            {"p", "-fg", "game", "--enable-sinks=FAKE"},
            {"p", "-g", "game", "--enable-sinks=FAKE", "--force-reconfigured"},
-           {"p", "-g", "game", "--enable-sinks=FAKE", "-c=configs/of.yaml"}}) {
+           {"p", "-g", "game", "--enable-sinks=FAKE", "-c=configs/of.yaml"},
+           {"p", "-g", "game", "--enable-sinks=ENCODE_FILE", "--encode-job"},
+           {"p",
+            "-g",
+            "game",
+            "--enable-sources=URI-MULTIPLE",
+            "--enable-sinks=ENCODE_FILE",
+            "--label",
+            "--encode-job"}}) {
     std::string asked;
     bool cleanup_word = false, anew = false;
     for (size_t index = 1; index < launch.size(); ++index) {

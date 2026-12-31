@@ -232,7 +232,21 @@
 //    GStreamer's registry under the account's cache where it is not there yet.
 //    Nothing thrown leaves the start-up's reading of a playback: whatever a reader throws before the game
 //    is claimed is a refusal by name with the refusal's status (PlaybackRead).
-// docs/gpu-backend-one-application-plan.md, units 22 to 26, 28, 29b, 30a, 31b, 31c and 31e.
+// 14. An exported job goes on (unit 31g, JobLaunch.h): Program's line into archives in a managed run (item
+//    8), with the job's flag, `--encode-job`, bare, wherever it stands: the line `hstream-job` writes into
+//    a script that `hstream-finalize` runs. The AMD launcher's parser has no word for the flag, so the
+//    reading of the line that every question above asks is made of the line without it, once every word of
+//    the line is known for a playback's option or its value; the line itself is asked as main received it.
+//    Under a manifest, on a line whose sinks are file encoders alone, the flag makes the application's
+//    launch the managed run this call read, or narrower: it switches off sinks the line has none of, and
+//    what a layer switched on of three elements' `show`, and keeps the pace's default from a launch that has
+//    no preview. What would make the job another launch is held by the line's own words and the
+//    environment, each refused by its name before the launcher's reading is looked at (JobLineRefused): a
+//    benchmark's flag, the frames' materialization and a player scan's words beside the job's; a sink that
+//    is no file encoder, or none; the panorama's line, the stitched-only job among it; no manifest; a
+//    browser's watch. Every other refusal of a job is its line's own without the flag: a job of a game the
+//    start-up sees calibrate is a managed run that calibrates (item 12), a later part's.
+// docs/gpu-backend-one-application-plan.md, units 22 to 26, 28, 29b, 30a, 31b, 31c, 31e and 31g.
 #include "src/apps/hstream-cli/ApplicationStartup.h"
 
 #include <glib.h>
@@ -285,6 +299,7 @@
 #include "src/apps/hstream-cli/StitcherOnePassConfig.h"
 #include "src/apps/hstream-cli/amd_sides/BenchmarkLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/CalibrationLaunch.h"
+#include "src/apps/hstream-cli/amd_sides/JobLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/PreviewSettings.h"
 #include "src/apps/hstream-cli/amd_sides/ProgramLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/RecordingLaunch.h"
@@ -563,6 +578,9 @@ bool IsAPlaybackLine(int argc, char* argv[]) {
         flag = flag || name == recording;
       // The detection benchmark's flag, which both tables take bare (BenchmarkLaunch.h, unit 31c).
       flag = flag || name == hm::application::amd::kDetectionBenchmarkFlag;
+      // The job's flag, which the application's table takes bare (JobLaunch.h, unit 31g). The launcher's
+      // table has no such word: its reading is made of the line without the flag.
+      flag = flag || name == hm::application::amd::kJobFlag;
       if (flag) {
         if (has_value)
           return false;
@@ -739,6 +757,11 @@ std::optional<std::string> Playback(
   // A stitched playback under a window (unit 29b): what such a line may not hold is refused by its name,
   // from the line's own words, before the launcher's reading, which turns some of these lines down.
   if (const auto refused = hm::application::amd::StitchedPreviewLineRefused(argc, argv))
+    return *refused;
+  // An exported job (unit 31g): what a line with the job's flag may not hold is refused by its name, from
+  // the line's own words and the environment, before the launcher's reading, which is of the line without
+  // the flag.
+  if (const auto refused = hm::application::amd::JobLineRefused(argc, argv))
     return *refused;
   if (!read.ok())
     return std::nullopt;
@@ -1115,6 +1138,13 @@ std::optional<int> hm::application::StartUp(int argc, char* argv[]) {
     return CleanUp(argv, std::move(options));
   if (AsksAQuestion(argc, argv))
     return std::nullopt;
+  // A job's line (unit 31g, JobLaunch.h). The launcher's parser has no word for the job's flag, so its
+  // reading above has turned the line down. Where every word of the line is a playback's option or its
+  // value, the flag is the bare word wherever it stands, and the launcher's reading, which every question
+  // of a playback asks and a launch that goes on is prepared from, is made of the line without it.
+  if (!decode_benchmark && amd::LineHoldsTheJobsFlag(argc, argv) && IsAPlaybackLine(argc, argv))
+    options = hm::program::ParseAmdPipelineOptions(
+        amd::WithoutTheJobsFlag(argc, argv), /*help=*/false, /*shared_application=*/true);
   if (!decode_benchmark) {
     if (NamesACleanup(argc, argv)) {
       // A cleanup's word in a line that is no valid cleanup: the parser's error where it has one. Where the
