@@ -567,7 +567,15 @@ hand.
   what the launcher's resolver refuses of the rink map's settings. A launch
   with the map on its archives and on its preview loads it once.
 
-- **Unit 31f** ([the player scan](#unit-31f-the-player-scan)) is not built.
+- **Unit 31f** ([the player scan](#unit-31f-the-player-scan)) is built. On
+  AMD `hstream-cli-one` runs the player frame scan of Stitching Experiments,
+  in one pass or in the two of a scan that wraps, and the launch that only
+  retains the frames a scan selected. The scan's graph
+  (`DeepStreamPlayerFrameScan.h`; `amd_sides/Graph.cpp` over `ScanGraph.*`)
+  answers the shared scan; the sources' side (`ApplicationSources.h`; over
+  `GatedPairs.*`) counts the pairs the scan's gate drops; the sinks' side
+  (`deepstream_sinks.h`) refuses a seek in a scan; the start-up
+  (`ApplicationStartup.h`) reads the two lines with `amd_sides/ScanLaunch.*`.
 
 - **Unit 32** ([cutover](#unit-32-cutover)) is not built.
 
@@ -1658,7 +1666,12 @@ December 28 ("31c. The player scan and the benchmarks | The scan's graph; the
 detection and decode benchmarks; the stitching driver's form for the one
 application; then the wrapped scan and the frames' materialization | The same
 | The scan's report equal to the launcher's under one compiled detector; the
-drivers' tables | 31d") is those two.
+drivers' tables | 31d") is those two. Row 31f got two more things with its
+unit, the same day: the count of the pairs a scan drops, without which the
+AMD source of a scan's graph does not end, and the scan's own test by role.
+As it was added it read "31f. The player scan | The scan's graph; then the
+wrapped scan and the frames' materialization | The same | The scan's report
+equal to the launcher's under one compiled detector | 31d".
 
 | Unit | What it changes | Measure that NVIDIA is unchanged | AMD gate | Unblocks |
 | --- | --- | --- | --- | --- |
@@ -1706,7 +1719,7 @@ drivers' tables | 31d") is those two.
 | 31e. Managed runs and recordings under a preview | Under a preview: a managed run into archives; a managed run for the telemetry alone; a recording the launch makes; a recording's replay, and a camera planned over it; a camera framed by the rink map, a detector that passes frames by, the rink map on an archive, and an archive at the launcher's bitrate key | The same | Their cases by role on both Radeons, the four settings' among them; the managed telemetry test's run under a window's sink by the one application | 31d |
 | 31b. The rink map, rink framing, the detector's interval | The rink map on an archive; a camera framed by the rink map; a detector that passes frames by; the launcher's bitrate key | The same | Their cases by role; the archives against the launcher's | 31d |
 | 31c. The benchmarks | The detection benchmark's detector, record and count; the decode benchmark; the three benchmark drivers' option for the one application | The same | Each driver's suite by the launcher and by the one application on both Radeons, every case by the driver's own checks; the drivers' tables | 31d |
-| 31f. The player scan | The scan's graph; then the wrapped scan and the frames' materialization | The same | The scan's report equal to the launcher's under one compiled detector | 31d |
+| 31f. The player scan | The scan's graph and its count of dropped pairs; the wrapped scan; the frames' materialization | The same | The scan's report equal to the launcher's under one compiled detector; the scan's own test by role | 31d |
 | 31d. Both lifecycle lists | Every case of the launcher's two lists by its role; the scoreboard's own camera; a termination and the record a pair as listed answers | The same | Both lifecycle lists whole against the one application, on both Radeons | 32 |
 | 32. Cutover | In a ROCm build `hstream-cli` is the one application | The same | Every row the launcher has. The desktop's cases. No slower than 5.284 fps on the reference run, within the card's memory | 33, 34 |
 | 33. The AMD package | The package, its layout, `run.sh` | The NVIDIA package's tree equal | Installed: `--version`, a short run, a managed run that publishes; the scan for tagged files | |
@@ -34856,7 +34869,626 @@ left them.
 
 ### Unit 31f: the player scan
 
-Not built. Its row is in [the order](#the-order).
+Built. On AMD the one application runs the player frame scan of Stitching
+Experiments, in one pass or in the two of a scan that wraps from a
+calibration reference to Playback start, and the launch that only retains
+the frames a scan selected.
+
+```text
+hstream-cli-one -g GAME --enable-sources=URI-MULTIPLE --enable-sinks=FAKE
+    --stitching-player-scan-output=REPORT --stitching-player-scan-interval-ms=MS
+    --stitching-player-scan-frame-count=N -t=SECONDS --start-time=T
+        HSTREAM_PLAYER_FRAME_SCAN observations=K selected=N report=REPORT
+    with --stitching-player-scan-reference=T --stitching-player-scan-playback-start=T
+    in the place of --start-time, where the search passes the recording's end:
+    two graphs in one process
+        HSTREAM_PLAYER_SCAN status=wrapping playback_start_ns=NS
+hstream-cli-one -g GAME --enable-sources=URI-MULTIPLE --enable-sinks=FAKE
+    --stitching-materialize-selected-frames --clean-expected-invalidation-id=OWNER
+    --options=pipeline.hmstitcher.calibration-frame-count=N --stitch-frame-time=T -t=1 [--start-time=T]
+        HSTREAM_MATERIALIZATION status=complete selection=FINGERPRINT
+```
+
+**What was so.** The scan is the application's own, as on NVIDIA. The
+application shapes the panorama's stage for it
+(`configure_stitching_player_scan_pipeline` of `StitchingCalibrationMode.h`:
+the detector on every picture, the saved rink mask required, no tracker, no
+play tracker, no cropper, one sink that discards), builds that graph and
+attaches the scan both applications share (`PlayerFrameScan.*`). The scan
+asks the graph that runs it through `PlayerFrameScanGraph`, which is [seam
+11](#the-seams) and was a seam already. A scan that wraps is two passes of
+the application's stage loop, each a graph of its own, and the
+materialization is the panorama's stage with a stitcher that retains the
+frames of the game's saved frame plan and hands nothing on: for the plan of
+a scan that wrapped it captures one pair as it passes and reads the plan's
+stills from the recordings, and for a plan that names no scan clock it takes
+the plan's pairs from the stream. On AMD the application's question for the
+graph (`hm::pipeline::DeepStreamPlayerFrameScanGraph`) was refused by name
+since [unit 22](#unit-22-the-application-links-for-amd), and the start-up
+refused both lines as lines with another option. The AMD launcher has a
+staging of its own for both (`AmdPlayerFrameScan.*` over
+`program/AmdPlayerScanGraph`), which this unit leaves as it is.
+
+What the AMD sides add is three new sources, each with a test of its own,
+and the smallest hunks that call them in the files of the units before.
+
+- `amd_sides/ScanGraph.*`: the answer to the seam's question.
+  `scan::GraphOf` answers the shared scan from the application's context as
+  the launcher's scan answers it from its own graph, for every launch the
+  start-up opens as a scan: the stitcher's rotation, which is the section's
+  own number, a float, with a nought said as the launcher's resolver says
+  one (for a turned output the two programs could print two texts of one
+  angle, and the start-up refuses a scan of one); the detector's two
+  identities, the MIGraphX model identity of the inference file with its
+  text, the ONNX model the kept detector says it runs, the label file and
+  what the launch adds to the detector's own configuration in the launcher's
+  words, and the compiled program's key in the model cache; the component;
+  and the elements, where the detector is named by its element and not by
+  its bin, because the scan puts its gate at that element's pad. Everything
+  the scan asks for after the graph has stopped is copied when the adapter
+  is made, the inference file's text among it, and the identity is refused
+  for a file that no longer holds that text. A detector that was compiled
+  without the model cache has no key and is refused in the launcher's
+  sentence where the scan first asks for the detector's identity.
+  `amd_sides/Graph.cpp` hands the adapter back where it refused.
+- `amd_sides/GatedPairs.*`: [the count](#unit-31f-the-count) of the pictures
+  a bin took and does not hand on.
+- `amd_sides/ScanLaunch.*`: what the start-up reads of the two lines.
+  [What the start-up opens](#unit-31f-what-the-start-up-opens) has it.
+
+In [unit 30a](#unit-30a-calibration-the-stages)'s
+`amd_sides/CalibrationRecord.*` a graph has a fourth kind, a scan's: its
+pictures are counted and not said (no `HSTREAM_AMD_FRAME`, no
+`HSTREAM_AMD_COMPLETE`, as in the launcher's scan and in a pass of a
+calibration), and the pairs that have left it are the pictures at the sink
+and the pictures the gate took out. `amd_sides/Sources.cpp` asks which kind
+the graph being made has and, for a scan's, finds the count at the source's
+first event; `amd_sides/Sinks.cpp` refuses a seek in a scan's graph by name
+(`A seek is not taken in a player scan's graph`), and an archive or a render
+sink on one, which no line the start-up opens can ask for. The rink mask's
+two ratios are read by one function now, `MaskRatiosOf` of
+`amd_sides/ProgramBins.*`, which the mask's bin's builder and the adapter
+both call.
+
+The ROCm build's `hstream-cli` is still the AMD launcher, the same bytes as
+before the unit, and no package ships `hstream-cli-one`.
+
+**For NVIDIA nothing changes.** The unit changes no line of a shared file,
+of a seam's header or of an NVIDIA-only source, no line of the shared scan
+(`PlayerFrameScan*`, `PlayerFrameDetectorIdentity*`,
+`StitchingCalibrationMode.h`) and none of the stitcher. Of what a CUDA build
+reads it changes the package's build file, by rules that are AMD-only but
+for one: `amd_player_scan_case_test`, the cases against a stand-in, is
+Python that needs no backend and is one more test of a CUDA build.
+"Measure" below has the counts.
+
+**The launcher keeps its bytes.** The unit changes no source the launcher
+compiles (`AmdPlayerFrameScan.*`, `AmdPipelineOptions.*`,
+`program/AmdPlayerScanGraph.*` among them) and no rule that builds it.
+
+<a id="unit-31f-the-count"></a>
+**The count.** The AMD source of the one application keeps its cameras open
+until every pair it took has left the graph where its owner counts
+pictures, and ends by name where that count does not close within the
+operation's time ([unit 24](#unit-24-sources)). The scan's gate stands at
+the detector and drops every stitched picture that is no sample. Most of a
+scan's pairs therefore never reach a sink, the pairs behind its last sample
+among them, and nothing comes behind those that could say so. Counted by
+the sink's pictures alone, a timed scan's stream does not end (the control
+of `amd_scan_graph_graph_test`: 5 of 126 pairs out, and no end), and the
+first pass of a scan that wraps, which ends only with the recording, would
+end in the source's failure.
+
+So a dropped pair is known when it is dropped. The detector's bin's ghost
+pad `sink` gets a chain function that calls GStreamer's default for such a
+pad and then looks whether a picture left the bin's pad `src` meanwhile, and
+the inner half of the ghost pad `src` gets one that notes a picture that
+left and was taken. The panorama's detector hands a picture on, or lets it
+go, inside the call that gave it the picture, so a picture is settled when
+its push returns, on the pushing thread: handed on where a picture left the
+bin inside that call and both pushes were taken, and not to come otherwise.
+Nothing waits, no probe is added, and nothing is put on the detector's own
+element, which is kept from one pipeline to the next
+([unit 25](#unit-25-detector-mask-tracker)) and housed in a new bin each
+time. Describing the scan's graph begins the count at that bin, before
+anything flows. This is not [unit 30a](#unit-30a-calibration-the-stages)'s
+watch of the stitcher, which learns what a calibrating stitcher will not
+hand on from the stitcher's next output: behind a scan's last sample there
+is no next output.
+
+**How a side knows that a graph is a scan's.** No side is told a launch's
+options. A side knows a scan's graph by the pipeline's document as the
+application's own shaping leaves it (`scan::IsAScansPipeline`): the detector
+and the mask on, the mask's section saying that it requires the saved mask,
+which only the scan's shaping writes, no tracker, no play tracker and no
+cropper, and one sink that is on, which discards. The tests hold the mark to
+the application's function, called on a copy, so a change of the shaping
+changes the answer. No other line the start-up opens comes to the mark:
+Program's line with those three stages off is refused by the launcher's
+admission, which the start-up asks; the panorama's lines and the benchmarks
+have the mask off by the application's shaping; and a pass of a calibration
+and the materialization go through the scan's shaping and switch the
+detector and the mask off again. Rows of `amd_playing_sides_test` and
+`amd_calibration_record_test` hold each. So no refusal of a key was added
+for it.
+
+<a id="unit-31f-what-the-start-up-opens"></a>
+**What the start-up opens.** The rule is the start-up's, as
+[unit 25](#unit-25-detector-mask-tracker) left it: a line is opened only for
+what a launch for real has shown, and everything else is refused by name
+before the game is claimed. A scan's line is asked none of Program's own
+questions (the launcher's admission, what a launch asks of a recording, the
+scoreboard, Program's size): what is asked in their place is the table's.
+
+| A line may now | The start-up | Refused, in these words | The launch for real |
+| --- | --- | --- | --- |
+| be a scan's: Program's line into the sink that discards alone, with the report, the interval, the count, the search's seconds, and where the scan starts, said once: by `--start-time`, or by the pair of a reference and Playback start | reads its words and its game as that line's are read and asks it what every opened line is asked, with the pipeline every side's question is asked of shaped as the application shapes a scan's. It asks nothing of the calibration's three variables, which the application takes out of its environment before anything reads them. Its options may name what a line that plays may and two keys the desktop puts there: the stitcher's `show`, and the control points' selection where it is the saved calibration's | before the claim: `a player scan of a game that would be calibrated first: GAME (WHY): Player frame scanning requires a completed baseline calibration` for what the start-up sees of Program's line of the same game and for saved maps of another canvas width; `a player scan the AMD launcher refuses: ` and the launcher's sentence where the settings turn the model cache off, or the resolver's words where the rotation or `runtime.amd` does not resolve; `calibrating: ...` for a setting of the calibration's the line may not name and for another selection than the saved one; `a player scan whose control points' selection does not read: ...`; `a player scan whose settings name KEY, which the two AMD programs read in two places: ...` where a layer names one of the field mask's two ratios by the mask's own section or the detector's component by its section; `a player scan of a turned stitched output, which the one application does not scan yet: AMD Program currently requires unrotated saved output geometry` where the launch's rotation resolves to anything but nought, whichever layer names it; `a player scan the application refuses once the game is claimed: ` and the reader's words for a replay's selection or a planned camera's switch that does not read; `a player scan whose settings do not read: ...`. A line without the interval or without the count, with a number that is not plain decimal digits, with seconds that are not whole, with a label, a clip's end, the progress screen's option or a window, or that says where it starts twice or not at all, is no line (`starting a launch: ...`) | the cases by role; a scan of a turned output and of a setting read in two places by no launch |
+| be a materialization's: the flag and the calibration's owner on a line into the sink that discards alone, which both parsers read as the panorama's stage | reads it as [unit 30a](#unit-30a-calibration-the-stages)'s line of the panorama under its owner, with the stitcher's own preconditions asked first of the saved game, and opens for it alone a game that saves a frame plan without its retained frames | before the claim: `a materialization whose owner ...` where the owner the stitcher reads from the environment is not set (with another owner there than the line's the line is no line); `a materialization the stitcher refuses: ` and the stitcher's sentence or the library's words for a view edit that is pending, a calibration that is not pending under the owner, a game without a frozen frame plan and a plan whose scan clock the stitcher does not know; `a materialization the one application does not run yet: ...` for a plan that names no scan clock; `a materialization whose frame count ...` where the line names no count, names it by two keys or names one that does not read; `calibrating: the line's frame count is N ...` where the count is not the plan's number of pairs; `a materialization whose reference ...` where it names another reference than the plan's | the desktop's dialog test with a runner by line, on the plan of a scan that wrapped |
+
+A game only the configurator finds stale is still the application's to end,
+behind its writes, as on NVIDIA: the start-up refuses first what it can see.
+A search's seconds with a fraction that the application's parser reads
+otherwise than the launcher's (`-t=4.0000000006`: the launcher's cuts it to
+four seconds, the application's reads it to the nanosecond) pass the
+start-up and end in the application's own refusal of the line's arguments,
+before any game is read.
+
+**The materialization, and what it is not.** The start-up refuses a saved
+frame plan for every launch that solves, as
+[unit 30a](#unit-30a-calibration-the-stages) left it. This unit opens it
+for the materialization's line alone, which solves nothing: it retains the
+plan's frames in the game and ends with the calibration still pending. The
+solve from those frames is another launch, and by the one application it is
+not opened here. The plan it is opened for is the plan of a scan that
+wrapped, which names its clock and is what every scan of the present desktop
+leaves: the stitcher captures one pair as it passes and reads such a plan's
+stills from the recordings, each by a seek to its keyframe, and that is the
+launch that was played. A plan that names no scan clock, of a scan from a
+start time (a candidate stored before the dialog kept a Playback start, or a
+scan by hand), has its pairs taken from the stream by the stitcher's
+selector, through a source that is fed until the selector is complete. That
+way goes through this unit's own count and watch for a graph that only
+retains, and no launch has shown it: the start-up refuses such a plan by
+name before the claim. The line this unit opens is the line the distributed
+workflow's task writes for a materialization
+(`ExperimentTaskRuntime.cpp`) without two of its words:
+`--options=stitching.control_point_selection=V`, a setting of the
+calibration's, which no line that calibrates may name until the unit that
+opens the solve opens it, and `--gpu-id`, which stays refused on every line
+the start-up opens. Nothing sends that line to an AMD program today: the
+desktop's own batch solves without it, and the workflow's task, which
+writes it, refuses every GPU stage on a ROCm profile.
+
+**What changes on AMD.** Each is the one application's, which no package
+ships. The AMD launcher's answers stay the launcher's.
+
+- A cancelled scan ends with status 1 and
+  `CANCELLED: Player frame scan cancelled before completion`, as on NVIDIA.
+  The launcher's ends with 130. The desktop's own check of a cancelled
+  scan reads its build's interrupt status and is the cutover's.
+- A scan's line names both of its numbers. The launcher takes a missing
+  one from the launch's settings: the interval, and for the count the
+  calibration's frame count, with which it scans where that is a count a
+  scan selects (2 to 16) and refuses the line's arguments where it is not,
+  as for the cases' baseline, whose count is one. The application has a
+  number of its own for each, so a line the launcher scans the two programs
+  would read as two scans. For the one application it is no line. The
+  desktop names both.
+- A game the scan cannot read, and a launch without the model cache, end
+  before the game is claimed with status 78 and the game untouched, where
+  the launcher ends behind its claim with status 1.
+- Another control points' selection than the saved calibration's on a
+  scan's line: the launcher scans and the choice does nothing (one launch,
+  below); the application refuses before the claim, because its configurator
+  would take the game for one to calibrate again.
+- A scan of a turned stitched output. The launcher's scan does not ask its
+  admission and scans at the angle its resolver reads; the application
+  refuses before the claim, in the sentence that admission has for a turned
+  output on Program's line, until [unit 30c](#unit-30c-a-turned-output). No
+  launch of the application has scanned one, and its report would say the
+  angle as its stitcher is given it, a float, where the launcher's says the
+  number its resolver read: `17.299999` against `17.300000` for an angle
+  written 17.3.
+- A launch in which a layer names one of three settings the two programs
+  read in two places: the field mask's two ratios by the mask's own section,
+  where the launcher's scan reads `ice_boundaries` alone, and the detector's
+  component by its section, where the launcher's reads the inference
+  file's. The launcher scans; the application refuses by the key's name,
+  whichever layer names it. No sender writes one.
+- A scan by the one application publishes the game's settings again, at
+  every scan and a cancelled one's too, as on NVIDIA: the document as it
+  was, and with whether the cameras' optics are frozen
+  (`stitching.auto_input_lens_frozen: false`) where the game has no such
+  key. The launcher's scan writes no setting. Both renew the game's two
+  journals' times and its inventory, and the application's scan the
+  settings' file with them.
+- A materialization by the one application prepares no model and no
+  calibration asset: the application's shaping has the detector off. The
+  launcher's prepares the calibration's assets.
+
+**The gate.** The row's gate is the scan's report equal to the launcher's
+under one compiled detector, and the scan's own test by role. Each case was
+played once, on the Radeon 780M, on a private copy of the reference game,
+with one model cache and one kernel cache of MIOpen's for both programs.
+Nothing of the unit ran on the RX 9060 XT.
+
+The cases (`AmdPlayerScanCases.py`) are the launcher's scan test's, as
+functions of a program and its role. They have one baseline, which the
+launcher calibrates once by ordinary Play and both programs scan; the
+calibration's settings are the user configuration every launch is given, so
+a scan's line is the desktop's form of it. By the one application, with the
+launcher beside it where a report can be compared, all ten pass, in twelve
+launches:
+
+- A scan of four seconds from a minute into the recording, 500 ms, two
+  pairs: 8 observations, 2 selected, and the report is the launcher's report
+  of the same line, byte for byte.
+- The same scan again, under a replay's selection
+  (`telemetry.reuse.mode=detections`) and under another calibration's three
+  variables in the environment: the first report, byte for byte, each.
+- A scan that wraps, from two seconds before the recording's end to
+  Playback start: the wrapping record once, two graphs in one process with
+  the detector released and prepared again, and the launcher's wrapped
+  report, byte for byte.
+- A line without the interval, and one without the count: no line, status
+  78, the game untouched in every path's kind, size, time and bytes.
+- A launch whose settings turn the model cache off, and one that asks for
+  another canvas width than the saved maps': refused before the claim in
+  the words of the table above, status 78, the game untouched.
+- An interrupt two seconds after the stitcher named itself: the
+  cancellation's line, no report, the game given back, status 1.
+
+Every scan of that run found the compiled detector under the launcher's
+entry of the model cache (ten hits of one key: seven in the application's
+launches and three in the launcher's beside them), none printed a MIOpen
+error line, and none left a claim or a process. None said a frame record or
+the run's last record: that is read from the launches' logs, where neither
+word stands; no case looks for them.
+
+By the launcher the same ten pass, in ten launches after the baseline's:
+the reports of the three repeated scans are the first one's bytes, a line
+without the interval scans with the settings', one without the count is
+refused for its arguments, the cache and the other canvas end behind the
+claim with status 1, and an interrupt ends with 130. That control was
+played with the cases as they were first committed, before the sides were
+connected; no source the launcher compiles has changed since, and it was
+not played again.
+
+`amd_scan_graph_graph_test` runs the scan's graph of the application's own
+bins on the card, with the source's count by the record's rule, beside the
+launcher's scan of the same seconds in the same process: 98 checks. A timed
+scan: 126 pairs taken, 5 handed on, 121 not, 5 pictures at the sink, 126
+pairs out, and the stream's end 0.07 s behind the boundary frame, with the
+five pairs the source had taken behind that frame among the dropped. The
+first pass of a scan that wraps, to the recording's own end: 119 pairs
+taken, 4 handed on, 115 not, the last 28 of them behind the last sample,
+and the source ends its stream itself. The control, the same timed pass
+with a source that counts the sink's pictures alone: 5 of 126 pairs out and
+no end. Both pairs of reports, the application's graph's and the
+launcher's, are the same bytes.
+
+The materialization was played once, by the desktop's own dialog test
+(`stitching_experiment_dialog_test --gpu-player-smoke`, headless) with a
+runner by line: every launch the dialog asks for goes to the AMD launcher,
+but a Players candidate's solve first gets the materialization's line, by
+`hstream-cli-one`. The launcher calibrated the baseline and scanned it (20
+observations, 2 selected). The one application opened the candidate's line
+as the desktop staged the candidate, with the plan of a scan that wrapped:
+its stitcher captured one pair and read the plan's four stills from the
+recordings, the plan's two times in both cameras, each by a seek to its
+keyframe. It said `HSTREAM_MATERIALIZATION status=complete` with the
+selection's fingerprint and ended with status 0, with neither of the run's
+records; the game's settings then named the retained inputs. The launcher's
+solve of that candidate said `reusing 2 retained calibration frame pairs`
+with the same fingerprint, `without recapture`, and completed, a second
+candidate reused the same pairs, and the dialog test passed to its end:
+inspection, promotion, Program on the promoted maps and the reopened dialog,
+all by the launcher. The runner and its harness are not in the repository.
+
+Four places could only be shown by a launch, and each was: the count closes
+at a timed stop and at the recording's end with a tail of dropped pairs
+(the graph test, and every scan of the cases ends by itself); a detector
+released and prepared again in one process finds one entry (the scan that
+wraps); a materialization ends by itself with the stitcher done while the
+source still delivers (the dialog test's launch); and the application's
+graph with the mask's bin and nothing behind it is built and played (the
+first scan).
+
+Three launches more were played at the head's code, each once, on the Radeon
+780M. Two are the one application's, through code of this unit that every
+graph of the application runs ("Not run, and why" names it). Program into
+the sink that discards, the lifecycle harness's case `program_fake_bounded`
+with the launcher beside it on copies of one saved game: status 0, 120 pairs
+said from nought with no gap, one last record with their number and 2504
+track observations, one model cache entry, which the launcher compiled and
+the application found, and the application's recording equal to the
+launcher's to the bit. And a line that calibrates, the calibration cases'
+`fresh`, a game that holds its two cameras and nothing else: the application
+solved, made the rink mask in a pass of its own and played 15 pairs behind
+them, status 0, with a calibration's records and the playback's two (274
+track observations in the last record). The first is a graph that plays; the
+second two graphs that prepare a calibration and the graph behind them. The
+third is the launcher's: the plain scan's line on the cases' baseline with
+another control points' selection than the one the baseline's calibration
+was saved with (`legacy` against `quality-coverage`). The launcher scanned:
+status 0, 8 observations, 2 selected, and a report that is the plain scan's
+report byte for byte, with the game's settings left as they were. So for the
+launcher the choice does nothing on a scan's line, and the application's
+refusal of it before the claim is one of the differences above.
+
+**Where the row was wrong.** As it was added, the row was "the scan's
+graph; then the wrapped scan and the frames' materialization", gated by the
+report alone. It read as if the scan's graph were the sources of
+[unit 24](#unit-24-sources) and the bins of
+[unit 25](#unit-25-detector-mask-tracker) with the seam's adapter, and
+[seam 11](#the-seams) said that nothing was missing on AMD "but the
+application's stages running". The AMD source does not end such a graph:
+the pairs a scan drops had to be counted, which is the larger part of what
+the unit builds and is in the row now. The report compares two programs,
+and the launcher's test (`amd_player_frame_scan_test`) holds one: the cases
+by role are in the row's gate now. And "the frames' materialization" is the
+launch that retains a plan's frames, which
+[unit 30a](#unit-30a-calibration-the-stages)'s start-up refused with every
+other launch of a game that saves a frame plan; the solve from those frames
+is not this row's.
+
+**The tests.** All but one are AMD-only; `amd_player_scan_case_test` is
+portable.
+
+- `amd_gated_pairs_test`: the count, around a stand-in for the detector with
+  a gate at its own pad: pictures the gate drops, the last among them, a
+  picture that is handed on, let go, failed and refused behind the bin,
+  lists, what stands in front of the count, two bins, a reader beside the
+  pushing thread, what a count is not begun at, and the detector's bin as
+  the sides' builder makes it around a kept detector that is housed twice.
+- `amd_scan_graph_test`: the adapter on a context whose pipeline is bins
+  around stand-ins: each identity against the function the launcher's scan
+  calls, with the launcher's arguments; a nought of the rotation said as
+  the launcher's resolver says one; what the adapter refuses and where; the
+  elements it names and the count it begins; and the shared scan run through
+  it.
+- `amd_scan_launch_test`: what the start-up reads of the two lines, on a
+  game of the test's own: the lines both parsers read as one scan, the mark
+  of a scan's pipeline by the application's own shaping, what a scan's line
+  may name, the selection against the saved calibration's, the three
+  settings read in two places, by each layer that can name one, a stitched
+  output that is turned, with the admission's sentence held to what the
+  admission says of the same launch, the model cache, and the stitcher's
+  preconditions for a materialization with the plan's clock, count and
+  reference.
+- `amd_scan_text_test`: the words the sides share with another source, read
+  from both: what a launch adds to the detector's configuration and the
+  sentence for a detector without a key, against the launcher's scan; the
+  scan's options as entries of both option tables; the three variables; the
+  sentence for a game that needs a calibration.
+- `amd_player_scan_case_test`: the cases against a stand-in that answers as
+  each program does, against the same stand-in doing one thing wrong (24
+  faults, each refused by the case that has to refuse it), and against one
+  that answers as the other role's does.
+- Rows in the tests of the units before: `amd_sides_test` and
+  `amd_sides_capture_test` (the seam's question from a refusal to an answer,
+  a seek in a scan), `amd_calibration_record_test` (the fourth kind, the
+  mark, the pairs out with a gate), `amd_calibration_launch_test` (the
+  pipelines of the two lines as the application shapes them, the sinks'
+  question, the frame plan for a materialization alone),
+  `amd_playing_sides_test` (a scan's graph through the sources' side with
+  the count found at the source's first event; the two lines through the
+  start-up: opened, no line, a number that is not plain decimal digits,
+  the environment, a game to calibrate, the names, the cache, a turned
+  output beside Program's refusal of the same game in the same sentence,
+  the settings read in two places, a game whose settings plan a camera,
+  which Program's line is refused for and a scan's is not asked, and a
+  candidate as the desktop stages one, with the plan of a scan that wrapped,
+  of a scan from a start time and of a clock the stitcher does not know) and
+  `one_application_launch_test` (the built program's refusals).
+- Manual, on a Radeon: `amd_player_scan_lifecycle_test` and
+  `amd_player_scan_one_test`, the cases by each role, and
+  `amd_scan_graph_graph_test`.
+
+**Measure.** The head's code is the commit before the documents'; the two
+trees differ in documents alone. The base is master with
+[unit 26c](#unit-26c-the-sinks-bins-end-after-a-pause). The unit's code
+was measured at two commits: the pairs by hash, the kinds, the ROCm test
+set by the build tool, the graph test and the single edits at the code
+before its last commit, the measured code below; the twelve tests, the
+launcher's files again, the last three launches and the portable test on
+the Jetson at the head's code. The last commit changes thirteen files, each
+a source or a header of the sides or of their tests, in AMD-only rules, and
+no build file.
+
+- NVIDIA, x86-64. A CUDA build of `//...` and of the package's 28 manual
+  rules that are not AMD-only, from nothing and with no cache at the base
+  and on top of it at the measured code, in one root on `monster`: 9938
+  outputs at the base, each the same bytes at the measured code; none only
+  at the base; ten only at the measured code, the files of the new
+  `amd_player_scan_case_test`. One rule does not link there at either
+  commit, `configurator_scoreboard_uri_test`, the same at both. 2104 compile
+  actions at each, every command line identical. The last commit changes no
+  file a CUDA rule names.
+- NVIDIA, the Jetson. For the rules, by a sentence: every C++ source the
+  unit adds or changes is a source of an AMD-only rule, which a CUDA build
+  of either platform leaves out. The package's build file gains rules and
+  list entries of AMD-only rules, and one portable `py_test`,
+  `amd_player_scan_case_test`. A Jetson build gains that test's three Python
+  files, and none of its objects changes. The x86-64 pair is the measure of
+  that shape for a CUDA build, and the kinds of the new rules are in the
+  build file's text. The portable test itself was run once on the board
+  (`stubby`), by `python3` with its rule's arguments, contained, with no
+  build and no display: 81 cases played against the stand-in, 0 failed. The
+  board's kernel has no `/proc/PID/task/TID/children`; the cases find what a
+  launch left in its session with `ps --sid`, which reads each process's
+  `stat`.
+- ROCm. `//...` and the launcher's streaming program, the same way on
+  `ripper`: 10227 outputs at the base and 10318 at the measured code; 10075
+  are the same bytes, 152 differ, 91 are only at the measured code and none
+  only at the base. Whatever differs or is new is of
+  `//src/apps/hstream-cli`: the sides' library, the objects of the two
+  capture builds and of the tests the unit gives rows, the unit's new tests,
+  and the programs and tests that link the sides. The AMD launcher's two
+  programs and the eight objects of its own sources, copied as shipped at
+  each commit, are the same bytes. At the head's code the ten were hashed
+  again, in one root built at the head's code and then at the base with
+  every output fetched: the same bytes at both, and the eight objects are
+  the bytes of the pair's lists too. The two programs are held within one
+  root, because two links of one program in two roots are not the same
+  bytes. 2492 compile actions at the base, each with the identical command
+  line at the measured code, and 48 more there: the three new tests, and the
+  three new sources in the sides and in the two capture builds.
+- The kinds at the measured code: 1569 rules. A ROCm build has 1208 of them
+  and leaves out 361 as NVIDIA-only; a CUDA build has 1309 and leaves out
+  259 as AMD-only and one by a constraint of its own; no problem in either.
+- The ROCm test set by the build tool at the measured code, on `rocky`: 469
+  tests pass and 102 are skipped, of 571; the build ends with 0.
+- The tests the unit's files are in, by hand and contained, at the head's
+  code: twelve end with 0. `amd_playing_sides_test` 4936 checks,
+  `amd_calibration_launch_test` 3439, `amd_program_bins_test` 433,
+  `amd_sides_capture_test` 360, `amd_sides_test` 359,
+  `amd_scan_launch_test` 357, `amd_calibration_record_test` 266,
+  `amd_gated_pairs_test` 123, `amd_scan_graph_test` 105,
+  `amd_player_scan_case_test` 81 cases, and `amd_scan_text_test` and
+  `one_application_launch_test`.
+- Single edits. 72 edits of the unit's own lines, chosen by hand from the
+  shared tool's list of 768: the count, the record's fourth kind, the
+  sources' and the sinks' sides, the start-up's two lines and their
+  readings. Each was built into the sides and run against the tests of its
+  file, contained, with no GPU in reach; an edit of the start-up against
+  `amd_playing_sides_test`, never against the built program. 68 failed a
+  test and one does not compile. Three passed. One changes nothing a caller
+  reads and is under "What no check holds". Two took the materialization's
+  operand out of the question of a line's sinks, in the start-up and in the
+  calibrating line's reading: rows were added, and with them both fail, and
+  so does the same edit of the timer's question.
+- The two programs on the card. The cases, the materialization and the
+  graph test ran with `hstream-cli` and `hstream-cli-one` as built on
+  `rocky` before the unit's last commit of code; the last three launches
+  with the two as built there at the head's code. The launcher is one file
+  through every build of the unit, by its SHA-256. The application's last
+  commit adds refusals before the claim, a nought of the rotation said as
+  0.0, and words; the cases and the materialization were not played again
+  with it.
+
+**The logs.** Each count above is a line of a log of the unit's evidence,
+which is not in the repository. The cases by the one application,
+`cases-rocky-o2.log` with its launches' logs, and by the launcher,
+`cases-rocky-c2.log`; the graph test, `hw-rocky-g5.log`; the dialog test,
+`dialog-rocky-d3.log` and the dialog's log of its runners,
+`dialog-rocky-d3.runner.log`; the two programs' hashes,
+`programs-rocky-h1.txt` against the heads of those logs; the ROCm test set,
+`test-rocky-h1-all.log`, which holds the twelve tests at the code before the
+last commit too; the single edits, `sweep/results.tsv` and
+`sweep/results2.tsv` with `sweep-ripper.log`; x86-64, `monster-pair.out`,
+`shacmp-monster-x86-base-h1.txt` and `cmdcmp-monster-x86-base-h1.txt`; ROCm,
+`rocm-pair.out`, `shacmp-ripper-rocm-base-h1.txt`,
+`launcher-ripper-base-h1.txt` and `cmdcmp-ripper-rocm-base-h1.txt`; the
+kinds, `kinds-ripper-h1-rocm.log` and `kinds-monster-cuda-h1.log`. At the
+head's code: the twelve tests, `bt-k2-2.out` and `tests-ripper-k2-2.log`;
+the launcher's ten files, `launcher-pair-ripper-kp1.out`; the last three
+launches, `a-rocky-k1-program.log`, `a-rocky-k1-calibration.log` and
+`a-rocky-k1-selection.log`, each with its launches' own output; the portable
+test on the Jetson, `twin-stubby-k1.log`.
+
+**What no check holds.**
+
+- The RX 9060 XT. Every launch of the unit was made on the Radeon 780M, and
+  each case once.
+- The reports' equality on another game. It rests on both programs giving
+  the detector the same pictures, and was shown on the reference game, whose
+  cameras are ten-bit; an eight-bit game was not scanned.
+- A scan under the desktop. The dialog's own runner is the launcher until
+  the cutover; a scan the desktop cancels reads the build's interrupt status
+  there.
+- A scan at its longest interval on a loaded card. The application ends a
+  timed run that has made no progress for a minute, and a scan's progress
+  is its observations; the launcher's own loop has no such bound. Ten
+  seconds between two samples are 600 pairs, and no launch scanned at that
+  interval.
+- The stitcher's three sentences for a materialization it is not prepared
+  for and for a plan whose scan clock it does not know.
+  `amd_sides/ScanLaunch.h` writes them a second time, and the stitcher's
+  package gives its source to no other, so no test reads both. Rows hold
+  the start-up's refusals; the launch on the card showed a game the
+  stitcher takes.
+- A scan of a turned output, and of a launch that names a setting the two
+  programs read in two places. Rows hold the refusals; no launch of either
+  program scanned one, so what the launcher's scan makes of each is by
+  reading.
+- A materialization of a plan that names no scan clock. Rows hold the
+  refusal; the stitcher's way to such a plan's frames, through a source that
+  is fed until its selector is complete, was played by no launch of the one
+  application.
+- A game only the configurator finds stale. The application ends its scan
+  in its own sentence once the configurator has written the game, as on
+  NVIDIA; no launch of a scan has met such a game.
+- A seek sent into a scan. The sinks' side refuses it by name (a row of
+  `amd_sides_test`); no launch sent one.
+- The materialization's line with the task's other two words. A row holds
+  that the selection's key and `--gpu-id` are refused on it; the real task
+  runs on no ROCm profile.
+- The manual rules, as rules. The cases were played on the card by their
+  script with each rule's arguments, and the graph test's program under the
+  VA runtime's launcher; the build tool ran none of
+  `amd_player_scan_lifecycle_test`, `amd_player_scan_one_test` and
+  `amd_scan_graph_graph_test`. The last three launches were played the same
+  way: Program's case by the harness's own function, the calibration's by
+  its script, the launcher's scan by the cases' own line. The dialog test's
+  runner by line is no rule at all.
+- One single edit that changes nothing a caller reads: on a scan's line the
+  start-up asks its sinks' and its timer's questions of the pipeline as the
+  scan's shaping leaves it, and the benchmark's shaping leaves the sinks
+  and the timer the same, by the one function both end with.
+
+**Not run, and why.** The cases by role and the materialization on the RX
+9060 XT: each case ran once, on the Radeon 780M. The launcher's control at
+the head: no source the launcher compiles changed after it was played, and
+its ten files are the same bytes at the base and at the head's code.
+
+The case sets and the hardware tests of the units under this one were not
+run whole. The unit changes code of those units that every graph of the
+application runs, and not only where a scan's or a materialization's line
+is read:
+
+- the mask's bin's builder reads its two ratios, and refuses any other
+  property, through `MaskRatiosOf` (`amd_sides/ProgramBins.cpp`,
+  [unit 25](#unit-25-detector-mask-tracker)'s);
+- `create_sink_bin` chooses between its refusal, the archives and the sinks
+  that discard by the record's kinds (`amd_sides/Sinks.cpp`,
+  [unit 26](#unit-26-sinks-and-audio)'s);
+- the sources' side gives the stitcher's watch to a graph that prepares a
+  calibration or is kept, where it gave it to every graph that does not
+  play, chooses a source's probe by the kind, and counts through `PairsOut`
+  (`amd_sides/Sources.cpp`, [unit 24](#unit-24-sources)'s and
+  [unit 30a](#unit-30a-calibration-the-stages)'s);
+- `calibration::PairsOut` is a switch over four kinds, and
+  `RecordOfTheGraphBeingMade` asks every graph that prepares nothing whether
+  its pipeline is a scan's and every graph that prepares whether it only
+  retains frames (`amd_sides/CalibrationRecord.cpp`, unit 30a's);
+- the start-up and the calibrating line's questions take every line through
+  new arguments (`amd_sides/Startup.cpp`, `amd_sides/CalibrationLaunch.cpp`).
+
+Without a device, a graph that plays is held through each of those places
+at the head's code: the builder by `amd_program_bins_test`; the sinks' and
+the sources' sides a playback crosses, and the start-up's reading of every
+earlier line, by `amd_sides_test` and `amd_playing_sides_test`, whose rows
+of the units before stand as they were; the kinds and the count by
+`amd_calibration_record_test`; the calibrating line's questions by
+`amd_calibration_launch_test`. On the card two launches by the one
+application at the head's code stand for the sets: Program into the sink
+that discards, and a line that calibrates ("The gate"). A stitched
+playback, under a window or without one, an archive and a preview by the
+one application were not played at the unit's code.
+
+**Not done here.** A scan of a turned output, which comes with [unit
+30c](#unit-30c-a-turned-output): the start-up refuses it by name. The
+materialization of a frame plan that names no scan clock, whose pairs the
+stitcher takes from the stream: refused by name, until a unit plays one. The
+solve from a saved frame plan, from retained frames and from manual control
+points by the one application: the start-up still refuses each, and with
+them the control points' selection on a line that calibrates. The desktop's
+Stitching Experiments with the one application as its runner, which needs
+that solve, is the cutover's, and so is the desktop's check of a cancelled
+scan. The experiment task's GPU stages on a ROCm profile stay refused by the
+task. Both lifecycle lists whole are [unit
+31d](#unit-31d-both-lifecycle-lists)'s.
 
 ### Unit 32: cutover
 
