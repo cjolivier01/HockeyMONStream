@@ -33020,7 +33020,9 @@ no line of the shared cropper or of the selector. What a CUDA build has of
 the unit is one line of `src/libs/stitching/BUILD.bazel`, which exports the
 selector's source as a file for an AMD-only test and makes no action, and
 Python: the scoreboard's cases, their stand-in and the cases' twin, one new
-portable test.
+portable test; and, where the unit met
+[unit 30h](#unit-30h-the-desktops-line-that-plays), lines of that unit's
+list, cases, stand-in and twin, which its two portable tests read.
 
 **The launcher keeps its bytes.** Under ROCm the AMD launcher's two programs
 and the eight objects of its own sources are the same bytes without the unit
@@ -33593,6 +33595,56 @@ other case the unit's own lines do not ask which card they run on. The
 application's start does for one launch, a first picture's page into archives
 alone, which the two Radeons answer differently and no case plays; it is told
 above. Not run: the case sets of the units under this one.
+
+*After the first check.* Behind `6eda6a200` the branch holds the rows and the
+cases told above and five merges of master: units 31f, 31d, 24b and 30f, each
+in a merge of its own, and units 30b, 30e, 28b, 30h and 30c in the last,
+`e0a9de41d`, which holds master `d1480ba89`. What met is under "What other
+units meet". One commit follows that merge, `5a715b339`: one row of
+`amd_playing_sides_test`, and the item of "What no check holds" that tells
+it.
+
+At that merge, on the Radeon RX 9060 XT's host, each test run as the build
+tool runs it but by hand, with no GPU's device file in reach: every test rule
+of the package that is not manual and takes the sides or the one
+application's two programs, 54 of them, with the two tests that read sources
+as text (`amd_scan_text_test`, `amd_window_line_statements_test`) and two
+portable twins (`amd_scoreboard_case_test`, `amd_rotation_case_test`). Of
+those 58, 57 pass. `amd_playing_sides_test` failed in one row, unit 30c's of
+a game whose corners an authorization has set aside, which expected the
+selector's old refusal; `5a715b339` turns the row, and the test passes there,
+5,838 checks. Among the others: `amd_scoreboard_launch_test` 258
+checks, `amd_selection_watch_test` 44, `amd_sides_test` 379,
+`amd_resolved_document_test` 319, `amd_program_launch_test` 945,
+`amd_calibration_launch_test` 4,520, `amd_turned_launch_test` 737,
+`amd_recording_launch_test` 222, `amd_archive_bitrate_test` 228,
+`amd_scan_launch_test` 362, `amd_window_line_test` 139,
+`amd_window_line_statements_test` 920, the cases' twin 199 plays, and
+`one_application_launch_test` 880 launches with no failed expectation.
+
+The launcher's two programs and the eight objects of their own sources, built
+under ROCm at master `d1480ba89` and at the merge: 10 of 10 the same bytes.
+The target kinds at the merge: of 1,597 rules a ROCm build has 1,236 and
+leaves out 361 as NVIDIA-only; a CUDA build has 1,315 and leaves out 281 as
+AMD-only and 1 by a constraint of its own; no problem under either.
+
+Where the unit met unit 30h it changes four Python files of that unit's two
+portable tests (`amd_sides/WindowLine.py`, `AmdWindowLineCases.py`,
+`AmdWindowLineStandIn.py`, `AmdWindowLineCaseTest.py`), which a CUDA build
+and a Jetson build have beside this unit's twin. The three portable tests
+those files and the twin's are in, at the merged sources: by the build tool
+under CUDA on x86-64, `amd_scoreboard_case_test` 199 plays,
+`amd_window_line_case_test` 97 cases and `amd_window_line_statements_test`,
+all three pass; on the Jetson, by `python3` from the same files with no
+build, no display and no GPU in reach, and by hand on the Radeon 780M's host:
+199 plays, 97 cases and 920 checks, none failed. No pair by hash was made
+again under CUDA: what the branch changes behind `6eda6a200` that a CUDA
+build has is the Python of those tests and documents.
+
+On the cards the cases were played at `34bbd165f`, as the control and the
+application's cases say above; the cases' three files are the same bytes at
+the merge. The merges behind `34bbd165f` bring the other units' sources into
+the program, and no case was played again behind them.
 
 **What other units meet.** `ProgramNotPlayedWhateverItsCalibration` and
 `ProgramLaunchNotPlayed` have one parameter: `into_archives` is gone, since
