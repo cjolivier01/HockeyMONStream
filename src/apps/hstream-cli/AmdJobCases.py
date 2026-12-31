@@ -414,10 +414,12 @@ def run(args, env, patience, send=None, after=None):
     """One run, read to its end, in a session of its own. With `send`, that signal is sent to the process
     that was started, once, when its program has reported `after` pairs in the log the finalizer keeps: the
     script has become the finalizer by then, which hands the signal on to its program. A run that outlives
-    `patience` seconds is told to end, and that fails."""
+    `patience` seconds is told to end, and that fails. A run ends with the test that made it
+    (AmdProgramLifecycleTest.py, launched_apart): the script's group is ended, and the program, which has a
+    group of its own, ends with its finalizer."""
     began = time.monotonic()
-    process = subprocess.Popen(args, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                               stderr=subprocess.STDOUT, text=True, bufsize=1, start_new_session=True)
+    process = lifecycle().launched_apart(args, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                         stderr=subprocess.STDOUT, text=True, bufsize=1)
     lines = queue.Queue()
 
     def read():
