@@ -34133,6 +34133,39 @@ pairs, with its last record 0.73 s behind the Stop; an overlay's zeros over
 the game's corners to no board ("Scoreboard overlay disabled by configured
 sentinel"); and the hidden board's scale to its 30 pairs.
 
+The six cases added on December 31, 2026 the launcher played on the Radeon
+780M, each once by the build tool, in two holds of that host: `own_graph`,
+`kept_graph`, `select_first_preview`, `layout_calibration` and
+`calibration_preview` at `acf634646`, and `calibration_preview_archive` at
+`a28d527be`. All pass, and after each piece no claim was left and the
+reference game's saved state was the same by every file's hash. Between the
+two commits one case changes: `a28d527be` asks the launcher for its shared
+graph by name for the two archives the completion's archive is compared
+with, and takes each launch's archive from below an output directory of its
+own. The launcher has two graphs for Program. It plays a launch whose board
+has no corners on its shared graph, whose cropper asks, and the same line
+with corners saved or with no board on its default runner. At `acf634646`,
+where the case asked nothing for those two, their last records said 282
+track observations where the launch that asked said 274, and the board they
+drew lay up to 39 levels from the shared graph's in the board's place, where
+two encodings of one picture lie within 6. At `a28d527be` all four launches
+say 274, and the completion's archive lies 0.0 levels from the archive with
+the board on each of its 15 pictures and 75.6 from the one without.
+
+In every launch of the six one page opens, behind the restart's record, and
+the launcher says no line of a graph made again: it calibrates in passes
+whatever the mask's time and the start, and then plays the quarter second's
+15 pairs. Under a preview its channel is activated ahead of the page and
+says its first picture behind the page's answer. A pause that it is sent
+while it calibrates it reads once the calibration is complete. At
+`fe9677fe4`, where the cases' launches kept each line's time, a pause sent
+12.0 s into a new game's launch, when the solve said its features, was
+prepared at 26.6 s, behind `calibration=complete` and ahead of the restart's
+record and of the first pair, and `frame.json` said "Select the scoreboard
+corners for this recording."; without the layout's variable a pause sent
+into a forced solve was prepared at 25.3 s, in the same order, and nothing
+was kept.
+
 **The application's cases.** `hstream-cli-one`, with the launcher beside it
 where a case compares the two programs' archives, played the cases on the
 same card, each once. After each piece the game's saved state was the same by
@@ -34170,6 +34203,34 @@ before its loop, the application played the Stop's case once at the same
 commit: 17 pairs, the last record 0.79 s behind the Stop. The Radeon RX 9060
 XT's plays are the card's answer.
 
+The six cases added on December 31, 2026 `hstream-cli-one` played on the
+Radeon 780M, each once by the build tool, at the commits the launcher played
+them at; all pass. Where the graph the line asks for calibrates it says
+"Destroy pipeline" and "Recreate pipeline" behind the calibration's
+completion and ahead of the restart's record, and one page opens behind that
+record, the second graph's cropper's. Under a preview the channel says its
+first picture once, behind the page's answer, and the archive holds the 15
+pictures of the second graph's pairs: the completion's lies 0.0 levels from
+the archive with the board and 75.6 from the one without, as the launcher's
+does. From the recording's beginning it says `HSTREAM_TIMING
+scope=calibration step=restart ms=0.0 detail=kept` and no line of a graph
+made again, the calibrating graph's own cropper asks once, and the run's
+last record counts 22 pairs where the launcher's counts the quarter second's
+15 ([unit 24d](#unit-24d-a-kept-graphs-count-a-stop-behind-the-pause-key)).
+At `63df6a638`, where the cases' launches kept each line's time, a pause
+sent 11.0 s into a new game's launch, when the solve said its features, was
+prepared in the same tenth of a second, ahead of the solve's end, and
+`frame.json` said "Waiting for a current scoreboard frame."; the solve went
+on at the resume, the restart's record came 24.4 s in, and 15 pairs
+followed. Without the variable a pause sent 12.0 s into a forced solve was
+prepared at once too, and nothing was kept. Behind a completion asked, a
+pause eight pairs into the playback kept the picture once, `source=stitched`
+and 92 by 58 as the launcher's, by the graph that replaced the calibrating
+one. `own_graph` was first played by both programs on the Radeon RX 9060 XT,
+at `0df369984`: there the application paused the calibrating graph about 30
+ms behind its stitcher's word of the completion, in both launches, and that
+graph's cropper began no selection.
+
 **The start-up's time.** The start-up's own record (`HSTREAM_TIMING
 scope=startup step=process`) was read from the launches of the cases, one
 each, on the Radeon RX 9060 XT's host: no launch was made to be timed, and no
@@ -34191,13 +34252,15 @@ game of files that hold nothing: the use, with its corners and without; who
 answers; the first picture's rule row by row; the statements' standing once;
 the variable value by value; the timeline's directory; the whole question of
 both lines; the corners of the game's own file under a layer's zeros and
-under a layer's null; the configurator's reads of the camera's settings; and
+under a layer's null; the corners a launch's own layer names, by the layer
+that names the key; the configurator's reads of the camera's settings; and
 that no reading makes a file. `amd_selection_watch_test` holds the watch
 against a stand-in cropper with the cropper's two properties, a request that
 is not seen among its rows, and a pipeline made while the cropper of the one
 before is asked. `amd_scoreboard_case_test` holds the cases to a stand-in
 (`AmdScoreboardStandIn.py`) that answers as each program does, and to the
-same stand-in doing one thing wrong, in 199 plays; a row that expects no end
+same stand-in doing one thing wrong, in 199 plays at the unit's merge and 255
+since December 31, 2026; a row that expects no end
 waits eight seconds for one, which no play without a fault comes near.
 `amd_playing_sides_test`, `amd_program_launch_test`,
 `amd_calibration_launch_test` and `one_application_launch_test` hold the
@@ -34331,6 +34394,55 @@ On the cards the cases were played at `34bbd165f`, as the control and the
 application's cases say above; the cases' three files are the same bytes at
 the merge. The merges behind `34bbd165f` bring the other units' sources into
 the program, and no case was played again behind them.
+
+*The page under a preview, December 31, 2026.* The second change of this
+unit's entry, behind the unit's merge: the start-up's rules of a scoreboard
+on a line that calibrates, the corners a launch's own layer names, and six
+cases with their rows of the twin. It changes no build file, no line of a
+shared file or of a seam's header, and no source NVIDIA's build compiles. Of
+what a CUDA build and a Jetson build have it changes the three Python files
+of the cases' twin. The branch holds three merges of master; the last two
+are `b30db283b`, which holds master `1ec18294e` with unit 31g, and
+`bd4bdfe1b`, which holds master `7e48ddfb3`, documents alone. What follows
+was done at `efda72b04`, the commit between those two: behind it no source
+changes.
+
+For NVIDIA, on x86-64, the three portable tests that the twin's files and
+unit 30h's are in, by the build tool under CUDA. At `a28d527be`
+`amd_scoreboard_case_test` passed, 255 plays in 332 s, with
+`amd_window_line_case_test`, 97 cases, and
+`amd_window_line_statements_test`. At `efda72b04` the three have the same
+inputs, and the build tool answers each as passed from that run. The target
+kinds under CUDA at `efda72b04`: of 1,601 rules a CUDA build has 1,316 and
+leaves out 284 as AMD-only and 1 by a constraint of its own; no problem. No
+pair by hash was made: the change has no file that a rule of a CUDA build
+compiles or runs but the twin's three. On the Jetson, by `python3` from
+`efda72b04`'s files, with no build, no display and no GPU in reach: 255
+plays, 97 cases and 920 checks, none failed.
+
+The device-free tests at `efda72b04`, on the Radeon RX 9060 XT's host, each
+run as the build tool runs it but by hand, with no GPU's device file in
+reach: every test rule of the package that is not manual and takes the
+sides or the one application's two programs, with the two tests that read
+sources as text and the cases' twin, 58 of them. All pass. Among them
+`amd_scoreboard_launch_test` 274 checks, `amd_playing_sides_test` 6,263,
+`amd_sides_test` 383, `amd_resolved_document_test` 321,
+`amd_program_launch_test` 945, `amd_calibration_launch_test` 4,520,
+`amd_turned_launch_test` 737, `amd_recording_launch_test` 222,
+`amd_window_line_test` 139, `amd_selection_watch_test` 44,
+`one_application_launch_test` 914 launches with no failed expectation, and
+the twin 255 plays.
+
+On the Radeon 780M each of the six cases was played once by each program, by
+the build tool, every launch inside a container that has the Radeon's device
+files and no display: five at `acf634646` and `calibration_preview_archive`
+at `a28d527be`, as the control and the application's cases say above; all
+pass. The cases' three files are the same bytes at `a28d527be` and at
+`efda72b04`. `own_graph` was also played on the Radeon RX 9060 XT, at
+`0df369984`. Not played again: the unit's thirty-one earlier cases, which
+the twin plays against the stand-in, and the case sets of the units under
+this one. The merge behind `a28d527be` brings unit 31g's sources into the
+program, and no case was played again behind it.
 
 **What other units meet.** `ProgramNotPlayedWhateverItsCalibration` and
 `ProgramLaunchNotPlayed` have one parameter: `into_archives` is gone, since
