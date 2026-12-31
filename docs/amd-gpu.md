@@ -1501,7 +1501,9 @@ first](#a-calibration-in-the-one-application). From [unit
 benchmark](#the-one-applications-benchmarks). From [unit
 31f](gpu-backend-one-application-plan.md#unit-31f-the-player-scan) it runs
 [the player scan of Stitching
-Experiments](#the-player-scan-in-the-one-application).
+Experiments](#the-player-scan-in-the-one-application). From [unit
+31g](gpu-backend-one-application-plan.md#unit-31g-the-exported-job) it runs
+[the job `hstream-job` exports](#an-exported-job-in-the-one-application).
 
 ```sh
 bazelisk build --config=opt --config=rocm //src/apps/hstream-cli:hstream-cli-one
@@ -1598,7 +1600,11 @@ only into `FAKE` alone or under a window
 where both programs
 would read the same structural file, which `HM_CONFIG_ROOT` naming another
 directory undoes, and only in an environment that asks for no managed run
-and names no runner of the launcher's (`HSTREAM_AMD_PROGRAM_RUNNER`). A game
+and names no runner of the launcher's (`HSTREAM_AMD_PROGRAM_RUNNER`). The
+stitched-only job ([below](#an-exported-job-in-the-one-application)) is the
+one exception to three of these: it holds the job's flag, which the
+launcher's table does not read, goes into the stitched archive alone, and
+is a managed run. A game
 the application has to calibrate first is calibrated, from [unit
 30a](gpu-backend-one-application-plan.md#unit-30a-calibration-the-stages)
 on: [a calibration in the one
@@ -3726,6 +3732,125 @@ Radeon beside the launcher's own scan of the same seconds (manual).
 `amd_gated_pairs_test`, `amd_scan_graph_test` and `amd_scan_launch_test`
 hold the three new sources without a device, and `amd_scan_text_test` the
 words they share with the launcher's and the application's sources.
+
+#### An exported job in the one application
+
+From [unit 31g](gpu-backend-one-application-plan.md#unit-31g-the-exported-job)
+`hstream-cli-one` runs the job that `hstream-job` exports for a game that
+plays: the script starts `hstream-finalize`, which admits a run and starts
+the script's line under the run's manifest.
+
+```sh
+hstream-job --game-dir GAMES/GAME --runner hstream-cli-one --finalizer hstream-finalize
+bash GAMES/GAME/hstream-job.sh < /dev/null
+```
+
+The script is given the null device as its standard input: with a terminal
+there the job's program is stopped where it sets the terminal's mode for its
+keys, in a process group that is not the terminal's foreground group, and the
+finalizer waits for it without end
+([unit 31g](gpu-backend-one-application-plan.md#unit-31g-terminal)).
+
+The line is Program's line into archives with the job's flag,
+`--encode-job`, and the game's saved recipe; a game that saves none gets the
+4K copy with the recorded sound from its saved playback start to the
+recording's end. The start-up reads the line as the managed run into
+archives it already opens. The AMD launcher's parser has no word for the
+flag, so the start-up asks it about the line without the flag, and
+`amd_sides/JobLaunch.*` refuses by name, before the game is claimed, what
+would make the job another launch than that managed run: a sink that is no
+file encoder, or none; a Program archive on the panorama's line; a
+benchmark's flag, a player scan's words or the frames' materialization
+beside the flag; no manifest (`run the script hstream-job exports`); and a
+browser's watch (`export the job without --watch-program`).
+
+What the finalizer publishes of the job is what it publishes of the
+launcher's managed run of the same line without the flag: the archives are
+the same by `amd_sides/ArchivePairs.py`, each with its sidecar, and the
+run's recording is published beside them under the game's next number; the
+game is left unclaimed and the run's working directory is removed.
+
+With the baseline's settings a game that has saved its scoreboard's corners
+draws the board (`rink.scoreboard.display: real`) and reads it where its
+rink has a layout (`rink.scoreboard.readings.layout: "@rink"`). A job plays
+both, as every line into archives does: the board is in the job's archives
+of Program's picture, and a job that reads a board publishes the readings'
+timeline with them, `GAME_scoreboard-N.jsonl`, which the launcher's managed
+run does not keep. A job has nobody to choose a board's corners: where the
+launch draws or reads a board and the game has saved none, the job is
+refused by name before the game is claimed, and so is a job whose
+scoreboard has its own camera.
+
+A job is played of a game that plays. Without the flag a managed run of
+Program's line goes on where its game is calibrated first, and where the
+launch turns the saved output. With the flag the application shapes every
+stage's sinks by it and never takes the settings' pace, and no launch has
+played a job that calibrates or turns: each is refused by name before the
+game is claimed (`an encode job of a game that would be calibrated first`,
+`an encode job that would turn the saved output`), until
+[unit 31j](gpu-backend-one-application-plan.md#unit-31j-the-jobs-that-are-not-played-yet)
+plays it. A job under `HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR` is no line. A
+job whose recipe names the two settings the desktop's main window writes on
+every line (`stitching.sync_method`,
+`pipeline.hmstitcher.properties.high-bit-depth`) is played where its line
+without the flag is.
+
+A job whose one encoder is the stitched archive is written on the panorama's
+line (`--stitching-calibration-only` `--enable-sinks=ENCODE_STITCHED_FILE`),
+and the application plays that too, as a stitched playback into the archive:
+it publishes the archive and no recording. The launcher's parser takes no
+archive on that line, so the start-up asks it about the line without the flag
+and without the stage's word and puts the stage back on what it read; the
+outputs' settings and the rink map's that do not resolve, and a container or
+a profile that a layer names for the archive's sink and the outputs do not
+write, are refused by name, as on Program's line. The published archive is the stitched archive
+of the launcher's managed run of Program's line with the same recipe.
+
+Where the recipe turns the rink map on (`output.rink-map`) the job's archive
+has the map's panel: the archives' rink map reads the game's directory from
+the stitcher's key of the resolved document
+(`pipeline.hmstitcher.config-file`), which the configurator writes for every
+stage, the panorama's too, whose play tracker is off. The panel is the
+shared application's for a stage without a tracker: its install of the map's
+players gives every panorama a snapshot of no player, so the panel's last
+line says `NO TRACKS - TEAMS UNKNOWN`. The stitched archive of Program's
+line is taken before tracking and its frames carry no snapshot: there the
+line says `WAITING FOR TRACKS`. So with the map on the two archives are not
+the same picture, and the job's is held to the other's by a floor of 35 dB
+at the worst picture, between 41.2 dB with both panels drawn and 24.2 dB
+without the job's
+([the plan](gpu-backend-one-application-plan.md#unit-31g-rink-map)).
+
+What differs from the launcher, and is kept:
+
+- The launcher has no word for `--encode-job`: an exported script that
+  names it as its runner ends with `Unknown option --encode-job` and status
+  1 before a game is opened, and the finalizer publishes nothing. Without
+  the flag the launcher takes the panorama's line into the sink that
+  discards or a window alone (`Stitched calibration playback supports the
+  RENDER and FAKE sinks`).
+- An interrupt sent to the finalizer while a job plays: both programs end
+  the run behind the pair they have, and the finalizer counts the run failed
+  whatever its program did (status 130): nothing is published, the receipt
+  stays `admitted`, and the working directory stays.
+- A termination sent to the finalizer (status 143): the launcher cancels,
+  with nothing under its archive's name and the game unclaimed. The
+  application has no handler for the signal in a playing stage, as on
+  NVIDIA: the process dies by it, the working archive stays as far as it was
+  written, and its claim stays in the game.
+- The rink map's panel on a stitched-only job's archive ends in
+  `NO TRACKS - TEAMS UNKNOWN`, the shared application's words for a stage
+  that tracks nobody. The launcher plays no such job; the panel on the
+  stitched archive of its Program line ends in `WAITING FOR TRACKS`.
+
+`amd_job_one_test` plays the cases on a Radeon against `hstream-cli-one`
+with the launcher beside it, and `amd_job_lifecycle_test` against the
+launcher on its shared graph: its refusal of the flag, and the control, the
+same script without the flag. Both are manual and need a saved game as the
+lifecycle tests do, with the exporter, the finalizer and the clip probe,
+which the rules name. `amd_job_case_test` holds the cases to a stand-in
+program and finalizer with the real exporter and needs no device, and
+`amd_job_launch_test` holds the reading of a job's line without a device.
 
 ## Hardware evidence
 
@@ -7956,7 +8081,9 @@ directory. Explicit Program paths retain their requested location. No output
 name is overwritten. Program/4K simultaneous output and the desktop Stop path
 can be qualified with `HSTREAM_UI_E2E_AMD_ARCHIVES=1` alongside the existing
 `HSTREAM_UI_E2E_AMD_PROGRAM=1` desktop test. Exported `--encode-job` launch remains
-unimplemented; the native finalizer can already supervise this CLI directly.
+unimplemented in this launcher; the native finalizer can already supervise this CLI
+directly, and [the one application runs the exported
+job](#an-exported-job-in-the-one-application).
 
 Qualification processed 120 pairs into simultaneous 4096×2304 and 3840×2160
 Main10 HEVC/AAC archives. Both fully decode, start at zero, last 2.002 seconds

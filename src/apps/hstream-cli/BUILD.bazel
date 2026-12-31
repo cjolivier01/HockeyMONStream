@@ -629,6 +629,7 @@ HSTREAM_AMD_SIDES_SRCS = glob(
     "amd_sides/RecordingLaunch.h",
     "amd_sides/StitchedMonitor.h",
     "amd_sides/StitchedLaunch.h",
+    "amd_sides/JobLaunch.h",
     "amd_sides/ArchiveRinkMap.h",
     "amd_sides/RinkFramingLaunch.h",
     "amd_sides/DetectorInterval.h",
@@ -848,14 +849,18 @@ cc_test(
         "amd_sides/ScanTestDetector.h",
         "configurator.cpp",
     ] + HSTREAM_AMD_SIDES_TEST_SRCS,
-    args = ["$(location configurator.cpp)"],
+    # The sinks' side's source too: the two statements that load and keep an instance's rink map (unit 31g).
+    args = ["$(location configurator.cpp)", "$(location amd_sides/Sinks.cpp)"],
     copts = HSTREAM_CLI_COPTS,
     # The baseline's detector's file: the start-up reads it for every Program line it opens (unit 30a).
     data = [
+        "amd_sides/Sinks.cpp",
         "configurator.cpp",
         "//configs:baseline.yaml",
         "//configs:config_infer_yolov8m_hockey_roles.yaml",
         "//configs:ds_hockey_app_config.yaml",
+        # A bundled scoreboard layout, read from beside the baseline for a job that reads its board (unit 31g).
+        "//configs:scoreboard_layouts",
     ],
     tags = ["amd-only"],
     target_compatible_with = AMD_ONLY,
@@ -5081,6 +5086,108 @@ py_test(
     main = "AmdScoreboardCaseTest.py",
     imports = ["."],
     timeout = "long",
+)
+
+# ---- The exported job by the one application on AMD (unit 31g) ----
+
+# The exported job at the start of a launch (amd_sides/JobLaunch.h): which lines hold the job's flag, the line
+# the AMD launcher's parser is handed and what that parser makes of it, each refusal of a job's line by its
+# words and in its order, and the application's statements that are said a second time, each standing once in
+# configurator.cpp or in PipelineApp.cpp. Words and an environment of the test's own: no launch, no game, no
+# GPU.
+cc_test(
+    name = "amd_job_launch_test",
+    size = "small",
+    srcs = ["amd_sides/JobLaunchTest.cpp"] + HSTREAM_AMD_SIDES_TEST_SRCS,
+    args = [
+        "$(location configurator.cpp)",
+        "$(location PipelineApp.cpp)",
+    ],
+    copts = HSTREAM_CLI_COPTS,
+    data = [
+        "PipelineApp.cpp",
+        "configurator.cpp",
+    ],
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS,
+)
+
+# The exported job's cases (AmdJobCases.py): the script `hstream-job` writes for a game, run under
+# `hstream-finalize`. A game that saves no job, the four archives, a job that does not record, a label, a
+# second run, a game that was moved, an interrupt and a termination sent to the finalizer, the stitched-only
+# job without the game's rink map and with it, a game whose scoreboard is drawn and one whose scoreboard is
+# read as well, and the jobs that are refused: a job with no manifest, a browser's watch, and a
+# calibration's prompt.
+# Each case exports with the real exporter and plays a private copy of the game. By the AMD launcher asked
+# for the shared graph: its refusal of the job's flag, and the control, the same script without the flag,
+# which is what a job's publication is held to.
+# A rule that is named no case plays every case, each a launch or several under the finalizer on the
+# device: the whole set takes longer than any limit of time a rule can name, so no limit ends either rule.
+HSTREAM_AMD_JOB_SRCS = [
+    "AmdJobCases.py",
+    "AmdProgramLifecycleTest.py",
+    "amd_sides/ArchivePairs.py",
+]
+
+HSTREAM_AMD_JOB_TOOLS = [
+    "//src/apps/hstream-finalize:hstream-finalize",
+    "//src/apps/hstream-job:hstream-job",
+    "//src/libs/media:clip_probe",
+]
+
+HSTREAM_AMD_JOB_ARGS = [
+    "--exporter=$(location //src/apps/hstream-job:hstream-job)",
+    "--finalizer=$(location //src/apps/hstream-finalize:hstream-finalize)",
+    "--probe=$(location //src/libs/media:clip_probe)",
+]
+
+py_test(
+    name = "amd_job_lifecycle_test",
+    timeout = "eternal",
+    srcs = HSTREAM_AMD_JOB_SRCS,
+    args = ["$(location :hstream-cli)"] + HSTREAM_AMD_JOB_ARGS,
+    data = [":hstream-cli"] + HSTREAM_AMD_JOB_TOOLS,
+    env_inherit = HSTREAM_AMD_REST_ENV,
+    main = "AmdJobCases.py",
+    tags = ["manual", "local", "gpu", "amd-only"],
+    target_compatible_with = AMD_ONLY,
+)
+
+# The same cases by the one application (`hstream-cli-one`), in its own role, with the launcher beside it:
+# the launcher plays each control first, and the archives the application's job publishes have to be the
+# launcher's control's by the archive comparer, under the compiled detector the launcher's run left.
+py_test(
+    name = "amd_job_one_test",
+    timeout = "eternal",
+    srcs = HSTREAM_AMD_JOB_SRCS,
+    args = [
+        "$(location :hstream-cli-one)",
+        "--one",
+        "--launcher=$(location :hstream-cli)",
+    ] + HSTREAM_AMD_JOB_ARGS,
+    data = [":hstream-cli", ":hstream-cli-one"] + HSTREAM_AMD_JOB_TOOLS,
+    env_inherit = HSTREAM_AMD_REST_ENV,
+    main = "AmdJobCases.py",
+    tags = ["manual", "local", "gpu", "amd-only"],
+    target_compatible_with = AMD_ONLY,
+)
+
+# Those cases themselves, with the real exporter, played against a stand-in program and finalizer that do
+# as each of the two programs does, and against the same stand-in doing one thing wrong: no GPU, no game
+# and no backend.
+py_test(
+    name = "amd_job_case_test",
+    srcs = HSTREAM_AMD_JOB_SRCS + [
+        "AmdJobCaseTest.py",
+        "AmdJobStandIn.py",
+    ],
+    args = ["--exporter=$(location //src/apps/hstream-job:hstream-job)"],
+    data = [
+        "//configs:baseline.yaml",
+        "//src/apps/hstream-job:hstream-job",
+    ],
+    main = "AmdJobCaseTest.py",
 )
 
 # A saved recording's length, read as far as a question needs it (amd_sides/RecordingLength.h, unit 30j): over
