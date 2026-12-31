@@ -2148,11 +2148,12 @@ def import_refusals(games):
     result = games.run("import", games.table, games.table, *base)
     assert result.returncode == MISSING and result.stderr == (
         f"hstream-shifts import: {games.table} is not a game directory\n"), result
-    # A file that cannot be read is a failure, and so is a shift directory that is not the game's own.
+    # A file that cannot be read is a failure.
     result = games.run("import", game, game, *base)
     assert result.returncode == FAILED and result.stderr == (
         f"hstream-shifts import: cannot read {game}: Is a directory\n"), result
     assert sorted(os.listdir(game)) == ["notes.txt"], os.listdir(game)
+    # A shift directory that is not the game's own is refused, and nothing is written through it.
     linked = games.new()
     (linked / "_hockeymon").mkdir()
     elsewhere = games.root / "elsewhere"
@@ -2340,7 +2341,7 @@ def waits_and_owners(games):
     out, errors = waiting.communicate(timeout=60)
     assert waiting.returncode == DONE and errors == "" and (shifts / "imported-c.json").exists(), (errors, out)
 
-    # An operation owns the game: the import stops at once with the owner's record and where it is released.
+    # An operation owns the game: the import gives up at once with the owner's record and where it is released.
     # The record outlives a run that died, so it is said how to release it. The owner's token is not said.
     (game / "_hockeymon" / "game-operation.yaml").write_text(
         "schema: 2\ngame_admission: exclusive\nkind: pipeline\nid: made-up-run\ntoken: a-token-nobody-reads\n"

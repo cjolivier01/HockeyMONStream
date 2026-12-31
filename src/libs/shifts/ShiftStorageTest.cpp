@@ -551,15 +551,33 @@ void Saves(const fs::path& root) {
   expect(
       (*lock)->Save("large.json", large).ok() && Read(shifts / "large.json") == large,
       "A large document is saved whole");
-  // What a process that died left in the work directory is removed by the next save: it was written under
-  // this lock.
+  // The files and links a process that died left in the work directory are removed by the next save: a save
+  // writes its temporary there under this lock.
   Write(shifts / "work" / "imported-a.json.tmp", "half a docu");
   Write(shifts / "work" / "something-else", "left");
   fs::create_symlink(root / "nowhere", shifts / "work" / "a-link");
   expect(
       (*lock)->Save("imported-b.json", "{}").ok() && Listed(shifts / "work").empty() &&
           Read(shifts / "imported-a.json") == "{\"second\": 2}\n",
-      "A save removes what was left in the work directory: " + Joined(Listed(shifts / "work")));
+      "A save removes the files and links that were left in the work directory: " + Joined(Listed(shifts / "work")));
+  // A directory there is nothing a save made, and a save removes none: it stays with what it holds. One that
+  // has the name of a document's temporary is in that document's way, and its save fails by the system's word.
+  Write(shifts / "work" / "a-directory" / "inside", "kept");
+  fs::create_directories(shifts / "work" / "imported-c.json.tmp");
+  expect(
+      (*lock)->Save("imported-b.json", "{\"again\": 3}\n").ok() &&
+          Read(shifts / "imported-b.json") == "{\"again\": 3}\n" &&
+          Joined(Listed(shifts / "work")) == "a-directory imported-c.json.tmp" &&
+          Read(shifts / "work" / "a-directory" / "inside") == "kept",
+      "A save leaves a directory of the work directory as it is: " + Joined(Listed(shifts / "work")));
+  const absl::Status in_the_way = (*lock)->Save("imported-c.json", "{}");
+  expect(
+      Said(in_the_way) ==
+              "UNKNOWN: cannot create " + (shifts / "work" / "imported-c.json.tmp").string() + ": File exists" &&
+          !fs::exists(shifts / "imported-c.json") && fs::is_directory(shifts / "work" / "imported-c.json.tmp"),
+      "A directory in a temporary's place fails that document's save: " + Said(in_the_way));
+  fs::remove_all(shifts / "work" / "a-directory");
+  fs::remove(shifts / "work" / "imported-c.json.tmp");
   // A document has a plain name: not the lock's, not the work directory's, no path.
   for (const std::string& name :
        std::vector<std::string>{"", ".lock", ".hidden.json", "work", "sub/list.json", "../config.yaml", "/tmp/x"})
