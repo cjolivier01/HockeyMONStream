@@ -4231,9 +4231,36 @@ void TheBindings(const fs::path& settings, const fs::path& game, const YAML::Nod
     const auto other_reference = bound(timed, minute);
     Expect(!other_reference.ok(), "the library refuses another reference than the claim's");
     write(timed);
+    // A line that names no reference resumes it at the claim's: the configurator writes the bound reference
+    // over the layers when it loads the game, so the capture's reference is the claim's own, whatever the
+    // layers say (TheClaimsReference holds that to the configurator's load). The launch's own option stands
+    // over the claim, and another time by it is the library's refusal.
     row(binds({}, started(Program(), minute), solves),
+        "nothing",
+        "a pending calibration bound to a reference no layer names: resumed at the claim's");
+    row(binds({"stitching.stitch_frame_time=00:00:20"}, started(Program(), minute), solves),
         refuses(std::string(other_reference.message())),
-        "a pending calibration bound to a reference the launch's settings do not have");
+        "another reference by the launch's own option, over the claim's");
+    row(binds({"stitching.stitch_frame_time=00:00:05"}, started(Program(), minute), solves),
+        "nothing",
+        "the claim's own reference by the launch's option");
+    // The game's own key at another time than its claim's: the library's checked reader refuses the game, the
+    // configurator ends every launch of it where it loads the game, and the reader's words are said here,
+    // of a line that plays too.
+    {
+      YAML::Node torn = YAML::Clone(timed);
+      torn["stitching"]["stitch_frame_time"] = "00:00:10";
+      const auto checked = hm::stitching::checked_stitch_frame_reference(torn);
+      Expect(!checked.ok(), "the library's checked reader refuses a game whose own reference is not its claim's");
+      write(torn);
+      row(binds({}, started(Program(), minute), solves),
+          refuses(std::string(checked.status().message())),
+          "a game whose own reference is another time than its claim's");
+      row(binds({}, Program(), plays),
+          refuses(std::string(checked.status().message())),
+          "and on a line the start-up sees play: the game's load is every launch's");
+      write(timed);
+    }
     // The bound reference restated on the line is the launch's, whatever the layers name.
     row(binds({}, started(named(Program(), "00:00:05"), minute), solves),
         "nothing",
@@ -5114,6 +5141,92 @@ void TheClaimsReference(const fs::path& settings, const fs::path& home, const YA
   Expect(
       asks({"stitching.stitch_frame_time=00:00:00"}) == kept,
       "the launch's own reference, the beginning, over a claim bound to ten minutes: the graph is kept");
+
+  // What the saved calibration binds a launch to reads the same reference (SavedCalibrationBindsAnother). A
+  // calibration that is pending under its claim is resumed at the claim's reference, whatever the layers
+  // below name: that is the reference the configurator's document holds when the library binds the capture.
+  // Each row: the start-up's answer, the reference the application's own load of the game leaves, and the
+  // library's answer to a capture at that reference.
+  {
+    amd::SeenCalibration solves;
+    solves.solves = true;
+    const auto pending = [&](const char* claimed, const char* layered, const char* own) {
+      YAML::Node game = YAML::Clone(saved);
+      YAML::Node calibration = game["hstream_ui"]["stitching_calibration"];
+      calibration["status"] = "pending";
+      calibration["stale_from"] = "input";
+      calibration["backend_generation"]["invalidation_id"] = "solve";
+      calibration["backend_generation"]["stitch_frame_time"] = claimed;
+      if (own)
+        game["stitching"]["stitch_frame_time"] = own;
+      write(game);
+      std::error_code gone;
+      fs::remove(account, gone);
+      if (layered)
+        std::ofstream(account) << "stitching: {stitch_frame_time: '" << layered << "'}\n";
+      return game;
+    };
+    const auto binds = [&]() -> std::string {
+      const auto launch = amd::ResolveProgramLaunch(Launch("game", {}));
+      return launch.ok() ? Said(amd::SavedCalibrationBindsAnother(*launch, Program(), solves))
+                         : "unresolved: " + launch.status().ToString();
+    };
+    struct Bound {
+      const char* claimed;
+      const char* layered;
+      int64_t reference_ns;
+      const char* what;
+    };
+    const int64_t ten_minutes = 600 * int64_t{1000000000};
+    for (const Bound& row :
+         {Bound{"00:00:00", "00:10:00", 0, "pending under a claim bound to the beginning, the account at ten minutes"},
+          Bound{"00:10:00", "00:00:00", ten_minutes, "pending under a claim bound to ten minutes, the account at 0"},
+          Bound{"00:10:00", nullptr, ten_minutes, "pending under a claim bound to ten minutes, no layer"}}) {
+      const YAML::Node game = pending(row.claimed, row.layered, nullptr);
+      const std::string said = binds();
+      Expect(said == "nothing", std::string(row.what) + ": resumed at the claim's reference: " + said);
+      auto context = std::make_shared<HmApp>("game", "", 0);
+      const absl::Status loaded = context->load_config();
+      Expect(loaded.ok(), std::string(row.what) + ": the application loads the game: " + loaded.ToString());
+      if (!loaded.ok())
+        continue;
+      const auto theirs = amd::calibration::ReferenceTime(context->configurator().config());
+      Expect(
+          theirs.ok() && *theirs == row.reference_ns,
+          std::string(row.what) + ": the document the configurator loads holds the claim's reference: " +
+              (theirs.ok() ? std::to_string(*theirs) + " ns" : std::string(theirs.status().message())));
+      YAML::Node copy = YAML::Clone(game);
+      const absl::Status captured =
+          hm::stitching::bind_stitching_capture_reference(copy, "solve", theirs.ok() ? *theirs : -1, 0);
+      Expect(captured.ok(), std::string(row.what) + ": and the library binds a capture at it: " + captured.ToString());
+      // At the layers' reference, which the configurator's document does not hold, the library would refuse.
+      if (row.layered) {
+        YAML::Node other = YAML::Clone(game);
+        const absl::Status layered =
+            hm::stitching::bind_stitching_capture_reference(other, "solve", row.reference_ns == 0 ? ten_minutes : 0, 0);
+        Expect(
+            layered.message() == "Stitch-frame time differs from the reserved calibration reference",
+            std::string(row.what) +
+                ": a capture at the account's reference is what the library refuses: " + layered.ToString());
+      }
+    }
+    // The game's own key at another time than its claim's: the application's load of the game ends there, in
+    // the checked reader's words, and the start-up says them first.
+    pending("00:10:00", nullptr, "00:00:05");
+    const std::string torn = binds();
+    auto context = std::make_shared<HmApp>("game", "", 0);
+    const absl::Status loaded = context->load_config();
+    Expect(
+        !loaded.ok() &&
+            std::string(loaded.message()).find("Stitch-frame time differs from the reserved calibration reference") !=
+                std::string::npos,
+        "the application does not load a game whose own reference is not its claim's: " + loaded.ToString());
+    Expect(
+        torn ==
+            "a launch the application's configurator refuses: Stitch-frame time differs from the reserved "
+            "calibration reference",
+        "and the start-up says the reader's words of it: " + torn);
+  }
   std::error_code gone;
   fs::remove(account, gone);
   write(saved);

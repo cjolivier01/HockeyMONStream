@@ -6452,6 +6452,15 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
         finished && *finished == 78 &&
             said.find("a launch the application's configurator refuses: ") != std::string::npos,
         why + ": " + said);
+    // The capture's reference is the claim's, whatever a layer below the game names: the configurator
+    // writes the bound reference over the layers when it loads the game, so under an account that names
+    // another time the same calibration is resumed, and is not refused for a reference the application's
+    // document never holds (CalibrationLaunch.cpp, ReferenceAsConfigured).
+    std::ofstream(account) << "stitching: {stitch_frame_time: '00:10:00'}\n";
+    opened(
+        with({"--start-time=1", "-t=0.251"}),
+        "the same calibration at its claim's start, under an account that names another reference");
+    fs::remove(account);
   }
   calibrated(replaced("status: complete", "status: failed"), "a calibration that failed");
   calibrated(without("    status: complete\n"), "a calibration without a status");

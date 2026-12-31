@@ -946,7 +946,16 @@ std::optional<std::string> CountIsNotTheSavedGames(
 // section has the lines); said here first, with the library's own readers:
 // The launch's reference is the line's where the line names one, as the configurator sets its document to
 // it before it reads anything (Configurator::reconcile_stitch_frame_time_override), and else the one the
-// settings resolve.
+// configurator leaves in the document it loads: what the launch's own options or overlay name; else the
+// reference the saved calibration's claim is bound to, which the configurator writes over the layers when it
+// loads the game; else what the layers say. So a calibration that is pending under its claim is resumed at
+// the claim's reference, whatever a layer below names.
+//   - THE GAME'S LOAD. The configurator asks the library's checked reader for the bound reference of every
+//     launch (Configurator::load_config, hm::stitching::checked_stitch_frame_reference) and ends the launch
+//     where the reader refuses the game: the game's own `stitching.stitch_frame_time` at another time than
+//     its claim's ("Stitch-frame time differs from the reserved calibration reference"), or a claim's
+//     reference that is no time. Said here of every line that names no reference, a line that plays too; of
+//     a line that names one the start-up's sight says it (SeeCalibration).
 //   - THE CAPTURE'S REFERENCE AND PLAYBACK START. A claim records where its capture began and at which
 //     reference (`backend_generation.playback_start_ns`, `.stitch_frame_time`), and the configurator binds
 //     a launch that captures under that claim to both (hm::stitching::bind_stitching_capture_reference:

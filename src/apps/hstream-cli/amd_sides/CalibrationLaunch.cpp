@@ -1173,21 +1173,20 @@ namespace {
 // the configurator writes that one over the layers when it loads the game, in the spelling the library's
 // checked reader gives it (Configurator::load_config, hm::stitching::checked_stitch_frame_reference); the
 // launch's own options and overlay are applied behind the game's load and still say theirs over it. So the
-// order is the launch's own leaves, then the claim, then the layers. Nothing where the checked reader refuses
-// the game, whose load the configurator then refuses: a claim's reference that does not read, or the game's
-// own key at another time than the claim's.
-std::optional<YAML::Node> ReferenceAsConfigured(const ProgramLaunch& launch) {
+// order is the launch's own leaves, then the claim, then the layers. The checked reader is asked of every
+// launch, as the load asks it, and where it refuses the game its refusal is the answer: the configurator
+// ends the launch there, for a claim's reference that does not read or the game's own key at another time
+// than the claim's.
+absl::StatusOr<YAML::Node> ReferenceAsConfigured(const ProgramLaunch& launch) {
   static constexpr char kKey[] = "stitching.stitch_frame_time";
   const hm::config::ProgramConfiguration& resolved = launch.Restored();
+  const auto bound = hm::stitching::checked_stitch_frame_reference(launch.saved);
+  if (!bound.ok())
+    return bound.status();
   YAML::Node document(YAML::NodeType::Map);
-  if (!TheLaunchNames(resolved, kKey)) {
-    const auto bound = hm::stitching::checked_stitch_frame_reference(launch.saved);
-    if (!bound.ok())
-      return std::nullopt;
-    if (*bound) {
-      document["stitching"]["stitch_frame_time"] = **bound;
-      return document;
-    }
+  if (*bound && !TheLaunchNames(resolved, kKey)) {
+    document["stitching"]["stitch_frame_time"] = **bound;
+    return document;
   }
   if (const auto layered = get_node(resolved.values, kKey))
     document["stitching"]["stitch_frame_time"] = YAML::Clone(*layered);
@@ -1226,7 +1225,7 @@ std::optional<std::string> OutputsOnAGraphTheCalibrationKeeps(
   try {
     if (line.reference) {
       reference_ns = hm::stitch_frame_time_to_nanoseconds(*line.reference);
-    } else if (const auto configured = ReferenceAsConfigured(launch)) {
+    } else if (const auto configured = ReferenceAsConfigured(launch); configured.ok()) {
       if (const auto reference = calibration::ReferenceTime(*configured); reference.ok())
         reference_ns = *reference;
     }
@@ -1274,7 +1273,7 @@ std::optional<std::string> CalibrationFrameOutsideRecording(
       reference_text = "--stitch-frame-time " + *line.reference;
     } else {
       const auto configured = ReferenceAsConfigured(launch);
-      if (!configured)
+      if (!configured.ok())
         return std::nullopt;
       const auto reference = calibration::ReferenceTime(*configured);
       if (!reference.ok())
@@ -1554,7 +1553,6 @@ std::optional<std::string> SavedCalibrationBindsAnother(
     return "a launch the application's configurator refuses: " + std::string(status.message());
   };
   try {
-    const YAML::Node& document = launch.configuration.values;
     const std::string owner =
         hm::get_node_value(launch.saved, "hstream_ui.stitching_calibration.invalidation_id", std::string());
     const std::string status =
@@ -1573,12 +1571,18 @@ std::optional<std::string> SavedCalibrationBindsAnother(
         return refused(absl::AbortedError("Stitch-frame time differs from the reserved calibration reference"));
     }
     // The launch's reference: the line's first, as the configurator sets its document to it before it reads
-    // anything, and else the one the settings resolve.
+    // anything, and else the one the configurator leaves in the document it loads, which is the saved
+    // claim's where the calibration has one and the layers' where it has none (ReferenceAsConfigured). A
+    // game the library's checked reader refuses is refused at that load, in the reader's words.
     std::optional<int64_t> reference;
     if (line.reference) {
       reference = hm::stitch_frame_time_to_nanoseconds(*line.reference);
-    } else if (const auto resolved = hm::stitching::private_stitch_frame_time(document); resolved.ok()) {
-      reference = *resolved;
+    } else {
+      const auto configured = ReferenceAsConfigured(launch);
+      if (!configured.ok())
+        return refused(configured.status());
+      if (const auto resolved = hm::stitching::private_stitch_frame_time(*configured); resolved.ok())
+        reference = *resolved;
     }
     // The game's own reference, on a launch that captures without an owner.
     if (seen.solves && !seen.another_reference && owner.empty() &&
