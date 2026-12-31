@@ -39,20 +39,22 @@ WORDS = [
     Word("-g", 1, "always", PLAYED, "unit 24"),
     Word("--enable-sources=URI-MULTIPLE", 1, "always", PLAYED, "unit 24"),
     Word("--render-realtime", 1, "Play at normal speed with Render on", PLAYED, "unit 28"),
-    Word("--force-reconfigure", 1, "Restart Stage", NEVER, "a line that calibrates: units 30b, 30i"),
+    Word("--force-reconfigure", 1, "Restart Stage", NEVER, "a line that calibrates: unit 30i"),
     Word("--clean-expected-invalidation-id=%1", 1, "the window holds a calibration's owner", NEVER,
-         "a line that calibrates: units 30b, 30i"),
+         "a line that calibrates: unit 30i"),
     Word("--stitching-calibration-only", 1, "Stitching Calibration mode", PLAYED, "units 24, 29b"),
-    Word("--stitching-calibration-with-ice-mask", 1, "that mode with the ice mask's review switched on", REFUSED,
-         "under the stitched monitor: unit 30b"),
+    Word("--stitching-calibration-with-ice-mask", 1, "that mode with the ice mask's review switched on", PLAYED,
+         "unit 30a, where the game has its mask; under the stitched monitor since unit 30b; no case sets it"),
     Word("-c", 2, "always: the structural file of the window's configuration", PLAYED,
          "unit 31a, where it is the configuration directory's own file"),
     Word("--enable-sinks=%1", 2, "always", PLAYED, "units 24, 26, 28, 29b, 31e"),
-    Word("--show", 2, "Render on, or a window the desktop embeds", REFUSED, "unit 30e"),
+    Word("--show", 2, "Render on, or a window the desktop embeds", PLAYED,
+         "unit 30e, with the render sink among the line's sinks; the cases' lines leave it out"),
     Word("--show-scaled=%1", 1, "Stitching Calibration mode with Render on and no embedded window", REFUSED,
          "unit 31h"),
     Word("--options=%1", 1, "Stitching Calibration mode or a pending calibration: the constant group", PLAYED,
-         "the mux's five: named, outside the calibration's settings; pipeline.hmstitcher.show: unit 30e"),
+         "the mux's five: named, outside the calibration's settings; pipeline.hmstitcher.show: open at the "
+         "desktop's value by kOpenCalibrationSettings (unit 30e), and left out of the cases' lines"),
     Word("--options=pipeline.hmstitcher.calibration-frame-count=%1", 1, "the same", OPEN,
          "kOpenCalibrationSettings (unit 30a)", "pipeline.hmstitcher.calibration-frame-count"),
     Word("--start-time=%1", 1, "always", PLAYED, "unit 24"),
@@ -61,7 +63,8 @@ WORDS = [
          "kOpenPlaybackSettings (unit 30h), where it is the method the launch resolves without it",
          "stitching.sync_method"),
     Word("--stitch-frame-time=%1", 1, "a reference that is not the default", PLAYED,
-         "unit 30a, where it is the saved calibration's; under the stitched monitor refused: unit 30b"),
+         "unit 30a, where it is the saved calibration's; under the stitched monitor since unit 30b, where the "
+         "cases' stitched line leaves it out"),
     Word("--ui-preview-windows=%1", 1, "a window the desktop embeds", PLAYED, "units 28, 29b"),
     Word("--ui-preview-active=%1", 1, "the same", PLAYED, "units 28, 29b"),
     Word("--options=pipeline.hmstitcher.properties.high-bit-depth=%1", 1, "always", OPEN,
@@ -468,8 +471,10 @@ RUNTIME_SETS = ['env.insert("HSTREAM_RUNTIME_CACHE_DIR", cache_root);']
 RUNTIME_PREPENDS = ["GST_PLUGIN_PATH", "LD_LIBRARY_PATH", "LD_LIBRARY_PATH"]
 RUNTIME_CACHE = "HSTREAM_RUNTIME_CACHE_DIR"
 
-# What the cases leave out of a line until its unit is on master, and whose it is: the line is then played
-# whole. Each is a word, a key of the constant group, or a variable.
+# What the cases' lines leave out of a line the window writes, and the unit each is. `--show` and the group's
+# key are open since unit 30e; the layout's variable is refused until unit 30d. The cases were played without
+# the three, and stay so until the window's whole line is played, which is a change of its own. Each is a
+# word, a key of the constant group, or a variable.
 HELD_BACK = {
     "--show": "unit 30e",
     GROUPS_CALIBRATION_KEY: "unit 30e",

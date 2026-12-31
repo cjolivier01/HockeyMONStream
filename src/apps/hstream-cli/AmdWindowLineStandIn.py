@@ -30,12 +30,12 @@ state: a Play of Program without an archive is told to keep no timeline where th
 other line is; a managed run that records names the database's directory twice, the manifest's own last; and
 a launch that is no managed run has a runtime cache.
 
-The one application's role. A line under a runner's name, with the scoreboard layout's variable or with a word
-that is not yet a word of a line is refused as a launch. A line whose synchronization method is not the one
-the game's settings give without the line, and a Program line whose precision is another mode than the game
-resolves is refused by name before anything is claimed or written, with status 78: at eight bits on every
-line, in a sentence of its own, and at ten bits over a frame the game's rink mask keeps at eight. The launcher
-reads neither key and plays such a line.
+The one application's role. A line under a runner's name or with the scoreboard layout's variable is refused
+as a launch. A line whose synchronization method is not the one the game's settings give without the line, and
+a Program line whose precision is another mode than the game resolves is refused by name before anything is
+claimed or written, with status 78: at eight bits on every line, in a sentence of its own, and at ten bits
+over a frame the game's rink mask keeps at eight. The launcher reads neither key and plays such a line.
+`--show` is a word of a line with the render sink for both programs; the cases' lines leave it out.
 
 The launcher's role. A line with the stitched archive is ended once the game is claimed, before a pair, for the
 scaling filter the window's structural file does not name; the application plays it.
@@ -160,7 +160,7 @@ def program(words):
     game, start, sinks, files, options, stitched, paced = None, None, None, [], {}, False, False
     # Every directory the line names for the database, in the line's order: the last one is the launch's.
     databases = []
-    windows, active, reference, sources = [], None, None, False
+    windows, active, reference, sources, shows = [], None, None, False, False
     stems = [word.literal.split("%1")[0] for word in window.WORDS]
 
     def no_line(why):
@@ -170,11 +170,9 @@ def program(words):
     words = list(words)
     while words:
         word = words.pop(0)
-        if word in window.HELD_BACK:
-            # A word that is not yet a word of a line: the application refuses the launch, the launcher reads it.
-            if application:
-                print(REFUSED % ("starting a launch: " + line), file=sys.stderr)
-                return 78
+        if word == "--show":
+            # A word of a line with the render sink, for both programs (unit 30e); the cases' lines leave it out.
+            shows = True
         elif word == "-g":
             game = words.pop(0)
         elif word == "-c":
@@ -217,6 +215,8 @@ def program(words):
     archives = [sink for sink in sinks if sink in VIDEOS]
     if set(sinks) - set(VIDEOS) - {"RENDER", "FAKE"} or (renders != bool(windows)) or (paced and not renders):
         return no_line("its sinks or its windows")
+    if shows and not renders:
+        return no_line("`--show` without the render sink")
     if renders and (os.environ.get("HSTREAM_AMD_PREVIEW_OFFSCREEN") != "1" or (
             "stitched" not in windows or (not stitched and "program" not in windows))):
         return no_line("a preview into a window, or without the windows the window names")

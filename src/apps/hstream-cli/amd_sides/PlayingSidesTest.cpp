@@ -7193,6 +7193,20 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
       std::vector<std::string> blending = benchmark;
       blending.push_back("--options=stitching.blend_mode=alpha");
       opened(blending, "the stitching benchmark's line that names a blend");
+      // The desktop's main window's two keys (unit 30h) are settings of the calibration that the benchmark
+      // does not vary: on its line each is refused the same way, at the value a line that plays opens it at.
+      for (const char* option : {"stitching.sync_method=audio", "pipeline.hmstitcher.properties.high-bit-depth=auto"}) {
+        const std::string key = std::string(option).substr(0, std::string(option).find('='));
+        std::vector<std::string> named = benchmark;
+        named.push_back(std::string("--options=") + option);
+        refused_for(
+            named,
+            "a launch the application's configurator refuses: The stitching benchmark cannot override a "
+            "calibration setting: " +
+                key,
+            "the stitching benchmark's line that names " + key);
+        opened(with({std::string("--options=") + option}), "which the stitched playback's line may name: " + key);
+      }
       // A game from before the selection's method was recorded: its claim names a matcher and no method. A
       // line that plays is refused for the method its layers resolve, and names the method of then to play
       // it. The stitching benchmark's line is not asked: the configurator writes and reserves nothing there.
