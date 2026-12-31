@@ -644,6 +644,7 @@ HSTREAM_AMD_SIDES_SRCS = glob(
     "amd_sides/ScanGraph.h",
     "amd_sides/ScanLaunch.h",
     "amd_sides/WindowLine.h",
+    "amd_sides/RecordingLength.h",
 ]
 
 # What the sides need of the AMD launcher's own, behind the application's dependencies: its reading of a
@@ -4796,4 +4797,18 @@ py_test(
     ],
     data = ["//configs:baseline.yaml"],
     main = "AmdWindowLineCaseTest.py",
+)
+
+# A saved recording's length, read as far as a question needs it (amd_sides/RecordingLength.h, unit 30j): over
+# a reader that counts, which chapters a need is answered from and in which order, where the bound decides
+# and where it does not, the whole length as the application's own sum gives it, and a thousand recordings
+# made from a fixed seed, each held to that sum. It needs no recording and no device.
+cc_test(
+    name = "amd_recording_length_test",
+    size = "small",
+    srcs = ["amd_sides/RecordingLengthTest.cpp"] + HSTREAM_AMD_SIDES_TEST_SRCS,
+    copts = HSTREAM_CLI_COPTS,
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS,
 )
