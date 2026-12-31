@@ -14,12 +14,15 @@ from the list of the window's words (amd_sides/WindowLine.py), which a test hold
 the places it reads, with every control at the value the game resolves. The desktop is not started. Before it
 launches, the window plans the calibration itself: it makes the calibration's owner, invalidates what the game
 holds, writes the solve's inputs and the cameras' optics as it read them into the game's settings, publishes
-the game pending under that owner from the plan's stage with the two numbers it holds the calibration to, and
-cleans for the owner in its own process. A case stages its game so (`staged`): the settings a desktop left
-for such a launch, which are a kept record's (amd_cases/window_records, written down by AmdWindowRecorder.py
-from a desktop whose operator had switched the scoreboard off; amd_window_calibration_record_test holds the
-list's builder to each record's line), with the first recording of each camera, and the calibration pending
-under an owner of the case's own. The records are of one pair of cameras: the cases' recording is that pair's.
+the game pending under that owner from the plan's stage with the two numbers it holds the calibration to,
+cleans for the owner in its own process, and marks the cleanup done. A case stages its game so (`staged`):
+the settings a desktop left for such a launch, which are a kept record's (amd_cases/window_records, written
+down by AmdWindowRecorder.py from a desktop whose operator had switched the scoreboard off;
+amd_window_calibration_record_test holds the list's builder to each record's line), with the first recording
+of each camera, and the calibration pending under an owner of the case's own. The records are of one pair of
+cameras: the cases' recording is that pair's. A new game has nothing to clean. A game that holds a
+calibration has, and a case is no desktop: it asks the program under test's own cleaner for the cleanup
+(`cleaned`), which removes what the window's cleanup removes, by the same function of the stitching library.
 
     new_discard     Play of a game the window has still to calibrate, as a desktop that embeds no window
                     writes it with Render off and nothing on: Program into the sink that discards. The
@@ -36,8 +39,10 @@ under an owner of the case's own. The records are of one pair of cameras: the ca
     restart         Restart Stage, which the window forces for a run in Stitching Calibration mode alone. A
                     game calibrated in that mode by a desktop that embeds no window, with Render off (the
                     panorama's line into the sink that discards, the leveling and the crop asked and
-                    answered), is calibrated again by the window's forced line under a new owner. The leveling
-                    is asked and answered as before, and the crop is then not asked: the game holds that
+                    answered), is published pending under a new owner as the window's plan of a Restart
+                    publishes it, cleaned for that owner, and calibrated again by the window's forced line:
+                    under the window's owner, which a forced line that names its owner keeps. The leveling is
+                    asked and answered as before, and the crop is then not asked: the game holds that
                     geometry as reviewed
     eight_bits      `new_discard` with the precision's box at eight bits: the launcher calibrates at ten bits
                     whatever the key says and plays; the application refuses the line before the game is
@@ -116,10 +121,6 @@ STOPPED_AFTER = 30
 #               the launcher calibrates at ten bits whatever the key says and plays the line (None); the
 #               application's start-up refuses it before the game is claimed, with status 78 and one line,
 #               these words in it
-#   restart_owner
-#               the owner a forced line of the window's leaves the calibration under: the window names an
-#               owner it made for the Restart, and a forced calibration is saved under an owner the program
-#               makes (`new`), as every forced line's is, or under the window's (`kept`)
 #   sensors_status, sensors_record
 #               the status a launch ends with whose cameras' sensors give no offset, the method being the
 #               sensors alone: the stitching library's refusal, as each program's own end; and whether the
@@ -131,8 +132,8 @@ EIGHT_BITS = ("calibrating at eight bits: pipeline.hmstitcher.properties.high-bi
               "bits off, and the application makes a calibration's stills and the frame its rink mask keeps at the "
               "stitch's precision; the AMD launcher calibrates at ten bits whatever the key says")
 ANSWERS = {
-    "launcher": dict(eight_bits=None, restart_owner="new", sensors_status=1, sensors_record=True),
-    "one": dict(eight_bits=EIGHT_BITS, restart_owner="new", sensors_status=9, sensors_record=False),
+    "launcher": dict(eight_bits=None, sensors_status=1, sensors_record=True),
+    "one": dict(eight_bits=EIGHT_BITS, sensors_status=9, sensors_record=False),
 }
 # The stitching library's sentence for two recordings whose sensors give no offset (ImuSynchronization.cpp).
 NO_OFFSET = "IMU correlation is weak or constant; use audio or record shared rig movement"
@@ -143,6 +144,11 @@ RECORDS = Path(__file__).parent / "amd_cases" / "window_records"
 PROGRAMS_RECORD, PANORAMAS_RECORD = "program_archive", "stitched_archive"
 # What a case's line leaves out of the window's: the variable of the scoreboard layout's frame.
 LEFT_OUT = {"HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR": "refused on a launch that calibrates first (unit 30d)"}
+
+# What a cleanup for a calibration that is made again from its input removes, as far as a case looks: the
+# project, the maps with their seam and their record, and the identity of the maps.
+CLEANED = ["hm_project.pto", "mapping_0000.tif", "mapping_0001.tif", "seam_file.png", "stitching_canvas_provenance",
+           "stitching_generation_id"]
 
 # The settings of a game whose operator switched the scoreboard off in the window: no board is drawn or read,
 # and no timeline is kept. A line of such a game names none of the scoreboard's settings, and a launch of it
@@ -192,12 +198,15 @@ class Line:
         self.points = int(self.baseline["stitching"]["control_point_limit"])
         self.count = int(self.baseline["stitching"]["calibration_frame_count"])
 
-    def staged(self, stage="input", more=None, record=PROGRAMS_RECORD):
+    def staged(self, stage="input", more=None, record=PROGRAMS_RECORD, restart=False):
         """The game as the window leaves it for the launch of a calibration it planned: the settings of the
         kept record `record` with the first recording of each camera, the playback's start, and what `more`
         adds (a switch the operator moved); the scoreboard switched off; the calibration pending from `stage`
         under a new owner, with the two numbers the window holds it to. A game that was calibrated before keeps
-        what that calibration left in its settings, and is published pending again. Returns the owner."""
+        what that calibration left in its settings, and is published pending again. With `restart` it is the
+        game as the window's plan of a Restart publishes it, before the window cleans: a forced plan lets go of
+        an edited match set and of the matches kept for inspection, and the calibration's files are still
+        there, so the cleanup is not marked done (`cleaned` is what the window does next). Returns the owner."""
         case = self.case
         owner = str(uuid.uuid4())
         saved = case.saved() if case.config.is_file() else {}
@@ -211,11 +220,41 @@ class Line:
         saved = merged(saved, more or {})
         saved.setdefault("stitching", {})["calibration_frame_count"] = self.count
         state = saved.setdefault("hstream_ui", {}).setdefault("stitching_calibration", {})
-        state.update(status="pending", rink_mask_status="pending", stale_from=stage, artifacts_invalidated=True,
-                     invalidation_id=owner, control_points=self.points, frame_count=self.count)
+        state.update(status="pending", rink_mask_status="pending", stale_from=stage,
+                     artifacts_invalidated=not restart, invalidation_id=owner, control_points=self.points,
+                     frame_count=self.count)
+        if restart:
+            saved["stitching"].pop("manual_control_points", None)
+            state.pop("match_snapshot", None)
         case.state.mkdir(parents=True, exist_ok=True)
         case.config.write_text(yaml.safe_dump(saved, sort_keys=False))
         return owner
+
+    def cleaned(self, owner, play):
+        """The cleanup the window runs, in its own process, for the owner it has just published the game
+        pending under, and the mark it sets once that cleanup is complete. A case is no desktop: the program
+        under test cleans, by its cleaner's line for an owner, under the variables the window gives the launch
+        that follows (`play`). Held: the cleaner ends well, the calibration's files are gone, and the game is
+        still pending under the owner with its cleanup not marked; the case then marks it, as the window
+        does."""
+        case, context = self.case, self.context
+        what = "the cleanup for the owner of the Restart"
+        words = [context.cli, "-g", case.game.name, "--clean", "--clean-expected-invalidation-id=" + owner,
+                 "-c", str(self.structural)]
+        began = time.time()
+        run = launches().play(words, self.environment(play), [], context.patience)
+        read = calibration.Run(run.code, [text for _, text in run.log], run.left)
+        case.times = ["%.6f %s" % (began + when, text) for when, text in run.log]
+        case.keep(read)
+        case.ended_well(read, what)
+        left = [name for name in CLEANED if (case.state / name).exists()]
+        assert not left, (self.name, what, "the cleanup left files of the calibration", left)
+        state = case.state_saved()
+        assert state and state["status"] == "pending" and state["invalidation_id"] == owner, (
+            self.name, what, "the game is no longer pending under the window's owner", state)
+        assert state.get("artifacts_invalidated") is False, (
+            self.name, what, "the cleaner marked the cleanup itself", state)
+        case.mark(artifacts_invalidated="true")
 
     def settings(self):
         """What the game resolves, by which an untouched control of the window is filled."""
@@ -350,12 +389,12 @@ def played(line, play, run, log, what):
     return len(frames)
 
 
-def calibrated_under(line, play, owner, script, what, mask=True, asked=("leveling", "crop"), kept=True):
+def calibrated_under(line, play, owner, script, what, mask=True, asked=("leveling", "crop")):
     """One launch of the window's line that makes the alignment under the window's owner, its prompts
     answered as `script` says, and plays. `asked` are the prompts the launch asks of those the script has an
-    answer for: the crop is not asked again for a geometry the game holds as reviewed. `kept` says that the
-    calibration is saved under the window's owner; a forced line's is saved under one the program makes.
-    Returns what it found."""
+    answer for: the crop is not asked again for a geometry the game holds as reviewed. The calibration is
+    saved under the window's owner, by a forced line too: the window's forced line names its owner. Returns
+    what it found."""
     case = line.case
     run, log, operator = launched(line, play, script)
     frames = played(line, play, run, log, what)
@@ -366,10 +405,7 @@ def calibrated_under(line, play, owner, script, what, mask=True, asked=("levelin
     case.nothing_left(operator, what)
     if script:
         case.leveled(what, angles=LEVELED if leveling else None, crop=CROPPED if script.get("crop") else None)
-    if kept:
-        assert case.owner() == owner, (case.name, what, "the window's owner was replaced", owner, case.owner())
-    else:
-        assert case.owner() and case.owner() != owner, (case.name, what, "the window's owner was kept", owner)
+    assert case.owner() == owner, (case.name, what, "the window's owner was replaced", owner, case.owner())
     record = case.record()
     accepted = record.get("calibration-frame-diagnostics", "").partition("accepted=")[2]
     assert len(accepted.split(",")) == line.count, (case.name, what, "the solve's pairs", record, line.count)
@@ -403,23 +439,22 @@ def new_stitched(line):
 
 
 def restart(line):
-    """Restart Stage of a run in Stitching Calibration mode: the game calibrated in that mode, and then
-    calibrated again by the window's forced line."""
+    """Restart Stage of a run in Stitching Calibration mode: the game calibrated in that mode, published
+    pending again and cleaned as the window does for a Restart, and then calibrated again by the window's
+    forced line."""
     without_a_window = dict(calibration_mode=True, embedded=False, render=False)
     owner = line.staged(record=PANORAMAS_RECORD)
     first = calibrated_under(line, line.play(owner, **without_a_window), owner, BOTH,
                              "Stitching Calibration mode of a game still to calibrate, without a window", mask=False)
-    maps = line.case.maps()
-    owner = line.staged(record=PANORAMAS_RECORD)
+    owner = line.staged(record=PANORAMAS_RECORD, restart=True)
     play = line.play(owner, forced=True, **without_a_window)
+    line.cleaned(owner, play)
     # The leveling is answered as before, and the crop is then not asked: the solve is of the frames and the
     # angles the calibration before it had, and that calibration's geometry stands in the game as reviewed.
     again = calibrated_under(line, play, owner, BOTH, "Restart Stage of the calibrated game", mask=False,
-                             asked=("leveling",), kept=line.context.windows["restart_owner"] == "kept")
-    assert line.case.owner() != first["owner"] and line.case.maps() != maps, (
-        line.name, "the maps were not made again under another owner", line.case.owner(), first["owner"])
-    return dict(first=first["frames"], frames=again["frames"], prompts=again["prompts"],
-                owner_kept=line.case.owner() == owner)
+                             asked=("leveling",))
+    assert owner != first["owner"], (line.name, "the Restart's owner is the first calibration's", owner)
+    return dict(first=first["frames"], frames=again["frames"], prompts=again["prompts"])
 
 
 def eight_bits(line):

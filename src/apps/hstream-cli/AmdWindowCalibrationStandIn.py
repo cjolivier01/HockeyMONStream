@@ -17,7 +17,14 @@ what the window's line adds to a line of those cases:
 
   - a line that calibrates a new game and names the cameras' sensors alone as the method ends in the stitching
     library's words for recordings whose sensors give no offset, which this program's recordings are, with
-    the status of its role (`windows`), before anything of a calibration is made; either program.
+    the status of its role (`windows`), before anything of a calibration is made; either program;
+  - the window's forced line names its owner, and where the game is pending under that owner from the input
+    stage, as the window's plan of a Restart leaves it, the calibration is made under that owner: by either
+    program;
+  - the cleaner's line for an owner (`--clean --clean-expected-invalidation-id=OWNER`), by which a case asks
+    for the cleanup the window runs in its own process: where the game is pending under that owner, what
+    its calibration left is removed, the settings lose what was made from it, and the state stays pending
+    with its cleanup not marked; under another owner the line is refused in the stitching library's words.
 
 Told one fault, it does that one thing wrong: the cases' own test (AmdWindowCalibrationCaseTest.py) holds
 each case to refusing the fault named beside it.
@@ -33,6 +40,7 @@ import os
 from pathlib import Path
 import select
 import sys
+import uuid
 
 import AmdCalibrationStandIn as base
 import AmdPromptStandIn as prompts
@@ -79,10 +87,45 @@ class Launch(prompts.Launch):
         self.values["start-time"] = seconds_of(self.values.get("start-time", "0"))
         self.unlimited = "time-limit" not in self.values
 
+    def clean(self):
+        """The cleaner's line for an owner. Returns the status."""
+        saved = self.saved()
+        calibration = (saved.get("hstream_ui") or {}).get("stitching_calibration") or {}
+        if calibration.get("status") != "pending" or calibration.get("invalidation_id") != self.expected_owner():
+            base.say(("" if self.application else "hstream-cli: ") + "ABORTED: Stitching invalidation was superseded")
+            return 1
+        self.take()
+        removed = 0
+        # A faulty cleaner removes nothing, marks the cleanup itself, or ends with a failed status.
+        if self.fault != "cleaner_keeps":
+            for name in base.ALIGNMENT + [base.MASK, "stitching_generation_id"]:
+                if (self.state / name).exists():
+                    (self.state / name).unlink()
+                    removed += 1
+            # What the settings hold that was made from the calibration: the cameras' offsets and the name of
+            # the stitched output.
+            (saved.get("game") or {}).get("stitching", {}).pop("frame_offsets", None)
+            (saved.get("rink") or {}).pop("stitched_output_generation", None)
+        if self.fault == "cleaner_marks":
+            calibration["artifacts_invalidated"] = True
+        self.write(saved)
+        self.give_back()
+        base.say('Removed %d stitch artifact file(s) from "%s"' % (removed, self.game))
+        return 1 if self.fault == "cleaner_fails" else 0
+
     def plan(self, saved):
         what, owner = super().plan(saved)
         if what in ("refuse", "stuck"):
             return what, owner
+        # The window's forced line names its owner. Where the game is pending under that owner from the input
+        # stage, the desktop's Restart has staged the calibration, and the launch makes it under that owner. A
+        # faulty program makes an owner of its own for it.
+        calibration = (saved.get("hstream_ui") or {}).get("stitching_calibration") or {}
+        named = self.expected_owner()
+        if (what == "solve" and "force-reconfigure" in self.flags and named
+                and calibration.get("invalidation_id") == named and calibration.get("status") == "pending"
+                and calibration.get("stale_from") == "input"):
+            owner = str(uuid.uuid4()) if self.fault == "restart_owner_replaced" else named
         # The sensors alone, where the launch synchronizes: these recordings' sensors give no offset, and
         # either program ends in the library's words. A faulty one says nothing of it, ends with another
         # status, or synchronizes by the sound and calibrates.
@@ -117,6 +160,8 @@ class Launch(prompts.Launch):
         return what, owner
 
     def run(self):
+        if "clean" in self.flags:
+            return self.clean()
         if not self.unlimited:
             return super().run()
         # A launch with no limit of time plays until it is told to stop: the pairs behind the first ones are

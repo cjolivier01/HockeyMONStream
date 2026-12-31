@@ -7,6 +7,8 @@ each of the two does (AmdWindowCalibrationStandIn.py), which every case has to a
 the same program doing one thing wrong, which the case named beside each fault has to refuse, for the reason
 named. It also holds the lines the cases launch to the window's words: every word of a case's line is a word
 of the list (amd_sides/WindowLine.py), and a line that calibrates has the calibration's words and variables.
+The one line of a case that is no line of the window's is the cleaner's, by which the Restart's case asks for
+the cleanup the window runs in its own process: it is held to its six words.
 """
 
 import contextlib
@@ -163,6 +165,22 @@ def main():
                 stems = [word.literal.split("%1")[0] for word in window.WORDS]
                 names = ({variable.name for variable in window.VARIABLES}
                          | {name for _, name, _, _, _ in window.OTHER_VARIABLES} | set(window.INHERITED))
+                # The cleanup of a Restart is asked for by the cleaner's line, between the case's two
+                # launches: the game, the word, the owner the forced line names, and the structural file.
+                cleaners = [(args[1:], env) for args, env in lines[at:] if "--clean" in args]
+                expect(["--clean" in args for args, _ in lines[at:]] == (
+                    [False, True, False] if case == "restart" else [False]),
+                       "%s: the cleaner's line stands between the two launches of a Restart alone" % case)
+                for words, env in cleaners:
+                    owner = env.get("HSTREAM_CALIBRATION_INVALIDATION_ID")
+                    forced = [args for args, _ in lines[at:] if "--force-reconfigure" in args]
+                    expect(len(words) == 6 and words[:3] == ["-g", "game", "--clean"] and owner
+                           and words[3] == "--clean-expected-invalidation-id=" + owner and words[4] == "-c"
+                           and words[5].endswith("ds_hockey_app_config.yaml")
+                           and all(words[3] in args for args in forced),
+                           "%s: the cleaner's line is the game, the word, the Restart's owner and the "
+                           "structural file: %s" % (case, words))
+                lines[at:] = [(args, env) for args, env in lines[at:] if "--clean" not in args]
                 for args, env in lines[at:]:
                     words = args[1:]
                     for word in words:
@@ -244,6 +262,17 @@ def main():
                 # The crop is not asked again for a geometry the game holds as reviewed.
                 ("crop_always", "restart", False, ("the prompts' records",)),
                 ("crop_always", "restart", True, ("the prompts' records",)),
+                # The cleanup of a Restart: the cleaner ends well, removes the calibration's files and
+                # leaves the mark to the window.
+                ("cleaner_keeps", "restart", False, ("the cleanup left files of the calibration",)),
+                ("cleaner_keeps", "restart", True, ("the cleanup left files of the calibration",)),
+                ("cleaner_fails", "restart", False, ("the cleanup for the owner of the Restart", "the status")),
+                ("cleaner_fails", "restart", True, ("the cleanup for the owner of the Restart", "the status")),
+                ("cleaner_marks", "restart", False, ("the cleaner marked the cleanup itself",)),
+                ("cleaner_marks", "restart", True, ("the cleaner marked the cleanup itself",)),
+                # The window's forced line names its owner, and the calibration is saved under it.
+                ("restart_owner_replaced", "restart", False, ("the window's owner was replaced",)),
+                ("restart_owner_replaced", "restart", True, ("the window's owner was replaced",)),
                 ("directory_left", "new_discard", False, ("a prompt's directory is left",)),
                 # A preview under the window's channels says its first picture once.
                 ("retired_shows", "new_stitched", True, ("the preview's first picture",)),
@@ -262,14 +291,6 @@ def main():
                 ("sensors_calibrates", "sensors", True, ("synchronized by another method",)),
                 ("claim_left", "sensors", True, ("claimed",))):
             refused(fault, case, application, *named)
-        # A forced line's owner is each program's own answer: a case told the other answer refuses it.
-        for role in ("launcher", "one"):
-            module.ANSWERS[role]["restart_owner"] = "kept"
-        refused(None, "restart", False, "the window's owner was replaced")
-        refused(None, "restart", True, "the window's owner was replaced")
-        for role in ("launcher", "one"):
-            module.ANSWERS[role]["restart_owner"] = "new"
-
         # The tables are the start-up's own. An application whose table lacks a key the window's line names
         # refuses the line for it before it takes the game, and every case that calibrates fails on that: the
         # label's key, which the parser makes of a word the window writes on every line; a key of both lines;
@@ -312,12 +333,17 @@ def main():
         finally:
             del os.environ["HSTREAM_AMD_TEST_LOGS"]
         names = sorted(path.name for path in kept.iterdir())
-        expect(names == ["01-restart-one.log", "01-restart-one.timed.log", "02-restart-one.log",
-                         "02-restart-one.timed.log"], "the two launches of a case are kept, each twice: %s" % names)
+        expect(names == ["%02d-restart-one.%s" % (launch, kind) for launch in (1, 2, 3)
+                         for kind in ("log", "timed.log")],
+               "the two launches of a case and the cleanup between them are kept, each twice: %s" % names)
         for name in names:
             lines = (kept / name).read_text().splitlines()
             pairs = [line for line in lines if " HSTREAM_AMD_FRAME " in " " + line]
-            expect(len(pairs) >= module.STOPPED_AFTER, "%s holds the launch's pairs: %d" % (name, len(pairs)))
+            if name.startswith("02-"):
+                expect(not pairs and any("Removed " in line for line in lines),
+                       "%s holds the cleanup, which plays nothing: %s" % (name, lines[:3]))
+            else:
+                expect(len(pairs) >= module.STOPPED_AFTER, "%s holds the launch's pairs: %d" % (name, len(pairs)))
             if name.endswith(".timed.log"):
                 times = [line.split(" ", 1)[0] for line in lines if line.strip()]
                 expect(times and all(time.replace(".", "", 1).isdigit() for time in times)
