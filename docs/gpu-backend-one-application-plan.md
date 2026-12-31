@@ -30877,7 +30877,9 @@ each a function that writes nothing of a game):
 
 | The question | What it asks | In whose words |
 | --- | --- | --- |
-| `ReadScoreboardUse` | What a launch does with a board, by the launcher's resolvers: its own camera, a reading layout in use, corners nobody has chosen. The camera is read first and nothing else of such a launch | the launcher's, where a resolver refuses the settings |
+| `CameraSettingsNotRead` | What the configurator reads of the camera's settings on every line, whatever the launch does with a board, in no handler: the camera's switch as a boolean, and the layout preview's size as a whole number where the layout's variable asks for a paused run's picture | by name, with the reader's words; the configurator's sentence for settings that are no map |
+| `ReadScoreboardUse` | What a launch does with a board, by the launcher's resolvers: its own camera, a reading layout in use, corners its cropper would have to ask for. The camera is read first and nothing else of such a launch | the launcher's, where a resolver refuses the settings |
+| `GameHoldsCorners` | Whether the game's own file holds corners as the cropper reads them there, which it does where it is handed none: a sequence of four, the four zeros among them | |
 | `ReadScoreboardUseWithoutCorners` | The same of the launch without the corners it has, as a new alignment leaves it: the configurator retires `rink.scoreboard.perspective_polygon` and the cropper's own key with the output they were chosen on | the same |
 | `AtTheFirstPicture`, `FirstPictureEndsTheLaunch` | What a run does at the first picture of a launch without corners: the page opens; the four zeros are saved (`HM_NO_SCOREBOARD=1`); nobody is asked (`HSTREAM_PROGRAM_BATCH=1`); or the run ends: a layout in use with either variable, and a bind host the selector turns down | the cropper's sentence, and the selector's three |
 | `LayoutFrameNotKept` | The layout's variable: kept where its value is an absolute path of a directory on a line the start-up sees play | the start-up's |
@@ -30899,8 +30901,24 @@ played: an attended launch opens the page; with nobody to ask and no layout
 the cropper saves the four zeros that switch the board off, which is a write
 both programs make, or, detached, asks nobody and saves nothing.
 
+A launch asks at its first picture where its cropper finds no corners, and
+that is not only where the launch resolves none. The configurator hands the
+cropper the corners a launch resolves where they are four points that are not
+all nought. For the four zeros it hands none, whichever layer they are of,
+and a cropper without corners reads the game's own file: four points there
+are drawn at, the zeros there switch the board off, and a file with neither
+is asked for. So the start-up asks the first picture's question of a launch
+that resolves no corners and of one that resolves the four zeros by an
+overlay or by the account's settings over a game whose own file holds none
+(`GameHoldsCorners`). The launcher's resolver reads a launch's zeros as the
+board switched off, whichever layer they are of: over a game without corners
+it plays such a launch without a board where the application asks, and over a
+game with corners it draws nothing where the application draws the game's
+board. Both are rows of the table below.
+
 The selector's statements are written in the start-up a second time: twenty
-of them, and three of the configurator's for the timeline's directory.
+of them, and seven of the configurator's, three for the timeline's directory
+and four for its reads of the camera's settings.
 `amd_scoreboard_launch_test` holds each to standing once in its source, so a
 change of one, here or there, is seen. The cropper's own (the two variables
 at exactly `1`; the run that a reader ends) are held by no test: the
@@ -30910,6 +30928,37 @@ the rows on the start-up's own condition, by the launch that shows the
 cropper's answer (`refused_first_picture`, by the launcher), and by one
 sentence of `AGENTS.md`: a change of those statements of the cropper is made
 in `ScoreboardLaunch` in the same change.
+
+**What the configurator reads on every line.** The application's configurator
+maps the scoreboard's settings for every pipeline that has the cropper's
+section, whatever the launch does with a board, as its first step once the
+game is claimed. Two of its reads stand in no handler: the camera's switch
+(`rink.scoreboard.camera.enabled`) as a boolean, on every line, and the
+layout preview's size (`rink.scoreboard.camera.preview_max_dimension`) as a
+whole number, where the layout's variable asks for a paused run's picture. A
+value that does not read ends the process there, with the game left claimed.
+The launcher's resolvers read the switch only where the board is drawn or
+read, and the size nowhere. So the start-up reads both as the configurator
+does, on Program's line, the panorama's and a scan's, and refuses the launch
+before the claim (`CameraSettingsNotRead`).
+
+Everything else that mapping refuses, it refuses in order, with one of nine
+sentences: "rink.scoreboard.projected_width must be a scalar" and the
+height's; "Scoreboard scale must be finite and positive"; "Scoreboard
+position must be upper-left, upper-center or upper-right";
+"rink.scoreboard.flip_horizontal requires a boolean" and the vertical's; and
+of the corners "rink.scoreboard.perspective_polygon must be null or four [x,
+y] points", "... must contain four [x, y] points" and "Invalid
+rink.scoreboard.perspective_polygon: ..." with the reader's words. Such a
+launch ends with a failing status, the claim given back and nothing of the
+game written. Where the board is drawn or read the launcher's resolvers
+refuse such a setting first, in their own words and before the claim; where
+it is neither, the launcher asks nothing of those settings and plays, and the
+application ends so. The start-up does not write the nine a second time: the
+difference is listed, and one launch of the built program holds it (a hidden,
+unread board with a scale that is not positive). One of the nine differs for
+a board in use too: the launcher's resolver takes a corner with a fraction,
+and the mapping wants whole numbers.
 
 **What a launch that opens the selector writes.** Before the page, where the
 game has no stitched snapshot: `_hockeymon/s.png` and the inventory. At Save:
@@ -30941,10 +30990,9 @@ making of the pipeline's sources until a picture has come out. The
 application makes a pipeline's sources before its cropper, so the watch is
 given the cropper at the source's first event.
 
-A third input was looked for, the cropper's `scoreboard-reselect` as a
-notification. There is none: the property is write-only, and GObject raises
-no notification for one. So the watch does not see a request, and **the
-request's window** is listed: a seek that is read between an accepted
+The cropper's `scoreboard-reselect` is no input of the watch: the property is
+write-only, and GObject raises no notification for one. So the watch does not
+see a request, and **the request's window** is listed: a seek that is read between an accepted
 `scoreboard-reselect` and the next picture's arrival at the cropper, one
 picture's time and longer where the cropper saves a snapshot first, is taken
 and meets the page, with the end told above. The launcher, which holds a
