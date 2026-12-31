@@ -15,6 +15,7 @@
 
 #include "src/apps/hstream-cli/AmdPipelineOptions.h"
 #include "src/apps/hstream-cli/amd_sides/JobLaunch.h"
+#include "src/apps/hstream-cli/amd_sides/ScanLaunch.h"
 
 namespace {
 namespace amd = hm::application::amd;
@@ -363,6 +364,20 @@ void TestTheLine() {
   Expect(
       !Refused(Job("ENCODE_FILE", {"--label=--stitching-player-scan-output", "--stitching-player-scan-outputs=1"})),
       "a scan's option as a label's value, and a word that only begins as one, are no scan");
+  // The words the start-up knows a scan's line and a materialization's by (ScanLaunch.h, unit 31f): every
+  // word of a playback's line comes to this question, so each of those is one this file refuses beside the
+  // job's flag. A word added to that unit's lists and not to this file's fails here.
+  for (const char* option : amd::scan::kScanValues)
+    Expect(
+        Refused(Job("ENCODE_FILE", {std::string("--") + option + "=7"})) == Scans(option),
+        std::string("the start-up's word of a scan's line is refused of a job: --") + option);
+  for (const char* option : amd::scan::kScanNumbers)
+    Expect(
+        Refused(Job("ENCODE_FILE", {std::string("--") + option + "=7"})) == Scans(option),
+        std::string("the start-up's number of a scan's line is refused of a job: --") + option);
+  Expect(
+      Refused(Job("ENCODE_FILE", {std::string("--") + amd::scan::kMaterializationFlag})) == kMaterializes,
+      "the start-up's flag of a materialization's line is refused of a job");
 
   // The sinks: none.
   Expect(

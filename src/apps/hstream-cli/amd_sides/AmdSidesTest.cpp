@@ -746,8 +746,32 @@ void ModelsPreviewAndGraph() {
         "INTERNAL: the tracker's bin is no part of a pipeline of the stage the application is on",
         [&] { return !create_tracking_bin(&tracker, &tracker_bin) && !tracker_bin.bin; });
   }
-  Says("hm::pipeline::DeepStreamPlayerFrameScanGraph", "the player scan's graph", [] {
-    return hm::pipeline::DeepStreamPlayerFrameScanGraph(nullptr) == nullptr;
+  // The player scan's graph (unit 31f, ScanGraph.h): what the shared scan asks of a context whose pipeline
+  // was built. No context has none, as on NVIDIA. A context with nothing built has one, which says by name
+  // what it lacks where the scan asks for it: the detector where the scan asks for the detector's identity,
+  // which is before a graph runs, and the elements where it asks for those. Nothing is printed for either:
+  // the scan says its own status. amd_scan_graph_test holds the answers of a context that has its bins.
+  Silent("hm::pipeline::DeepStreamPlayerFrameScanGraph", [] {
+    Expect(hm::pipeline::DeepStreamPlayerFrameScanGraph(nullptr) == nullptr, "no context has no scan's graph");
+    AppCtx* const unbuilt = static_cast<AppCtx*>(std::calloc(1, sizeof(AppCtx)));
+    {
+      const auto graph = hm::pipeline::DeepStreamPlayerFrameScanGraph(unbuilt);
+      Expect(graph != nullptr, "a context has a scan's graph");
+      if (graph) {
+        const auto identity = graph->DetectorModelIdentity();
+        Expect(
+            identity.status().code() == absl::StatusCode::kFailedPrecondition &&
+                identity.status().message() == "Player frame scan: requires the panorama's detector with interval zero",
+            "a context without a detector: " + identity.status().ToString());
+        const auto elements = graph->Describe();
+        Expect(
+            elements.status().code() == absl::StatusCode::kFailedPrecondition &&
+                elements.status().message() ==
+                    "Player frame scan: analysis graph is missing inference, rink mask or stitching",
+            "a context with nothing built: " + elements.status().ToString());
+      }
+    }
+    std::free(unbuilt);
   });
 }
 
@@ -921,6 +945,33 @@ void SinksAndAudio() {
       Expect(
           sink_type_admits_seek(NV_DS_SINK_FAKE, FALSE) && sink_type_admits_seek(NV_DS_SINK_RENDER_EGL, FALSE),
           "a seek is taken in a graph that plays");
+    });
+  }
+  // Nor in a player scan's graph (unit 31f), whatever has come out of it: a scan samples its recording in the
+  // order of its frames and ends itself. This reason has a line of its own too.
+  {
+    namespace calibration = hm::application::amd::calibration;
+    namespace run = hm::application::amd::run;
+    const char* const kScans = "A seek is not taken in a player scan's graph";
+    // A run whose records are not said: its pictures are counted and nothing is printed.
+    run::Begin({}, /*said=*/false);
+    calibration::GraphBegan(calibration::Record::kScans);
+    for (int pictures = 0; pictures < 2; ++pictures) {
+      Fails("sink_type_admits_seek", kScans, [] { return !sink_type_admits_seek(NV_DS_SINK_FAKE, FALSE); });
+      Fails("sink_type_admits_seek", kScans, [] { return !sink_type_admits_seek(NV_DS_SINK_RENDER_EGL, FALSE); });
+      // A sink no seek runs under answers for itself, and says nothing of the scan.
+      Silent("sink_type_admits_seek", [] {
+        Expect(!sink_type_admits_seek(NV_DS_SINK_ENCODE_FILE, FALSE), "an archive's answer in a player scan's graph");
+      });
+      // And the same once a picture has come out of it.
+      Silent("hm::application::amd::run::PictureOut", [&] { run::PictureOut(pictures); });
+    }
+    calibration::GraphBegan(calibration::Record::kPlays);
+    run::Begin({});
+    Silent("sink_type_admits_seek", [] {
+      Expect(
+          sink_type_admits_seek(NV_DS_SINK_FAKE, FALSE) && sink_type_admits_seek(NV_DS_SINK_RENDER_EGL, FALSE),
+          "a seek is taken again in a graph that plays");
     });
   }
   // Nor once the stream's end has reached an output of the run, which shows its run once: the application
