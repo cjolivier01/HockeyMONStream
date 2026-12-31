@@ -678,6 +678,17 @@ int main(int argc, char** argv) {
                 "analytics; disable pipeline.player-analytics.pose.enable"),
         "what the launcher's admission refuses is refused in its words: " + Said(said));
   }
+  // A Program launch with one of the stages that take the panorama switched off by a layer, the cropper
+  // among them, is one the launcher's admission refuses: no such launch goes on, so no stage of the one
+  // application has a part of Program's stages and not the rest. (The stage that only stitches has none of
+  // them, by its line: there the render sink is the stitched monitor, StitchedMonitor.h, unit 29b.)
+  for (const char* stage : {"hmplaycropper", "ds-playtracker", "ds-fieldmask", "tracker", "primary-gie"}) {
+    const std::string path = std::string("pipeline.") + stage + ".enable";
+    const auto said = said_of({path + "=0"});
+    Expect(
+        said == "what the AMD launcher's admission refuses: AMD Program currently requires " + path + "=1",
+        std::string("Program without ") + stage + " is refused in the admission's words: " + Said(said));
+  }
   // What the launcher's shared graph plays and the one application has not been shown to play yet: a
   // rotated stitched output, whose row is below. The diagnostic drawings are played since unit 28, a
   // detector's interval and a camera framed by the rink map since unit 31b.
@@ -774,8 +785,8 @@ int main(int argc, char** argv) {
   }
   {
     // The archives of a launch the one application plays (unit 26): written, with the rink map on them too
-    // (unit 31b), which each archive's output draws; settings of the map that do not resolve are the
-    // resolver's own refusal.
+    // (unit 31b), which each archive's output draws. Settings of the map that the launcher's resolver refuses
+    // are refused of every line by the reading before this one, and this one does not read them.
     const std::set<std::string> program{"ENCODE_FILE"}, copy{"ENCODE_PROGRAM_4K_FILE"};
     const std::set<std::string> four{
         "ENCODE_FILE", "ENCODE_PROGRAM_4K_FILE", "ENCODE_PROGRAM_MOBILE_FILE", "ENCODE_STITCHED_FILE"};
@@ -789,12 +800,38 @@ int main(int argc, char** argv) {
     const auto mapped = written_of({"output.rink-map.enable=true"}, four);
     Expect(!mapped, "the archives of a launch with the rink map on them are written: " + Said(mapped));
     const auto unsized = written_of({"output.rink-map.size=huge"}, four);
+    Expect(!unsized, "the map's settings are not read by the archives' reading: " + Said(unsized));
+    // The rink map's settings (`output.rink-map`) in the reading every Program line passes: the launcher
+    // resolves them for every launch, whatever its sinks and with the map off too, and what its resolver
+    // refuses is refused in the launcher's words.
+    const std::string refuses = "a Program launch the AMD launcher refuses: ";
+    const std::string invalid = refuses + "Invalid output.rink-map size, position or pool-frames (2..32)";
+    const std::string on = "output.rink-map.enable=true";
+    for (const auto& [option, what] : std::initializer_list<std::pair<const char*, const char*>>{
+             {"output.rink-map.size=huge", "a size"},
+             {"output.rink-map.position=centre", "a position"},
+             {"output.rink-map.pool-frames=1", "a count of pool frames below two"},
+             {"output.rink-map.pool-frames=33", "a count of pool frames above thirty-two"}}) {
+      const std::string of = std::string(what) + " the map's resolver does not take";
+      Expect(said_of({on, option}) == invalid, of + ": " + Said(said_of({on, option})));
+      const auto off = said_of({"output.rink-map.enable=false", option});
+      Expect(off == invalid, of + ", with the map off: " + Said(off));
+      Expect(said_of({option}) == invalid, of + ", with the map not named: " + Said(said_of({option})));
+    }
+    const auto unconverted = said_of({"output.rink-map.enable=perhaps"});
     Expect(
-        unsized ==
-            std::string(
-                "a Program launch the AMD launcher refuses: Invalid output.rink-map size, position or "
-                "pool-frames (2..32)"),
-        "a rink map that does not resolve is refused in the resolver's words: " + Said(unsized));
+        unconverted && unconverted->rfind(refuses + "Missing or invalid output.rink-map settings: ", 0) == 0,
+        "a switch of the map that does not convert is the resolver's refusal: " + Said(unconverted));
+    for (const char* option :
+         {"output.rink-map.size=icon",
+          "output.rink-map.size=large",
+          "output.rink-map.position=lower-left",
+          "output.rink-map.pool-frames=2",
+          "output.rink-map.pool-frames=32"})
+      Expect(
+          !said_of({on, option}),
+          std::string("settings the map's resolver takes are played: ") + option + ": " + Said(said_of({on, option})));
+    Expect(!said_of({on}), "and the map on with the settings the baseline has: " + Said(said_of({on})));
 
     // The launcher's own bitrate, `runtime.amd.output.bitrate_kbps` (unit 31b): a line that names it is
     // written, and the number the launcher writes an archive at, where the key decides it, is kept for the

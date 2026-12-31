@@ -20,6 +20,8 @@
 // (PreviewBranch.h), one more of the launcher's outputs, and a sink that discards may stand beside it. The
 // preview plays the recorded track the instance's audio names, on the device that block names
 // (MonitorSound.h), and the application's mute reaches it by the address of the instance's audio record.
+// On a stage whose stream is the panorama, as a launch that only stitches builds, the render sink's branch
+// is the stitched monitor (StitchedMonitor.h, unit 29b), with the same sound and the same mute.
 //
 // A seek runs under the sink that discards and under the render sink (unit 29), and not while the
 // process's pause stands. Nor once the stream's end has reached an output that has a place in the run's
@@ -33,7 +35,7 @@
 //
 // Every other sink, a sink bin behind a demux and a browser's transports are refused by name. The mask's
 // bin is made (unit 25).
-// docs/gpu-backend-one-application-plan.md, units 22, 24, 25, 26, 28, 29 and 31b.
+// docs/gpu-backend-one-application-plan.md, units 22, 24, 25, 26, 28, 29, 29b and 31b.
 #include "hstream/src/apps/apps-common/deepstream_sinks.h"
 
 #include <atomic>
@@ -58,6 +60,7 @@
 #include "src/apps/hstream-cli/amd_sides/RunPause.h"
 #include "src/apps/hstream-cli/amd_sides/RunRecord.h"
 #include "src/apps/hstream-cli/amd_sides/RunSeek.h"
+#include "src/apps/hstream-cli/amd_sides/StitchedMonitor.h"
 #include "src/apps/hstream-cli/deepstream_app.h"
 
 using hm::application::amd::SayUnsupported;
@@ -106,6 +109,9 @@ absl::Status MakeArchiveSinksOfTheLaunch(guint count, NvDsSinkSubBinConfig* conf
       static_cast<int>(cropper.output_height),
       camera.camera_fps_n,
       camera.camera_fps_d};
+  // Which channel a render sink of this instance is: Program's, or on a stage whose stream is the panorama
+  // the stitched monitor's (unit 29b).
+  launch->render_sinks = RenderSinksChannel(context->config);
   const auto node = hm::gpu::VaOutputPool::RenderNodeForDevice(launch->device.device);
   if (!node.ok())
     return node.status();

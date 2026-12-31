@@ -367,6 +367,7 @@ void TheInstall() {
     Stage stage;
     Expect(stage.Goes(GST_STATE_READY), "a bin without a map goes up");
     Expect(!stage.Marked() && stage.Flags() == 0 && stage.Probes() == 0, "and nothing is installed");
+    Expect(!ArchiveRinkMapOf(stage.Sinks().bin), "it keeps no map");
     Expect(InstallArchiveRinkMap(stage.Sinks().bin), "asked again by hand it has nothing to install");
   }
   // A map that could not be loaded is not kept: nothing is installed for it.
@@ -383,6 +384,7 @@ void TheInstall() {
     Expect(criticals == complaints, "and nothing is asked of no element");
     Expect(!KeepArchiveRinkMap(stage.Sinks().bin, nullptr, 0, {}), "nor is no launch's map kept");
     Expect(stage.Goes(GST_STATE_READY) && asked == 0, "a launch without a map installs nothing");
+    Expect(!ArchiveRinkMapOf(stage.Sinks().bin), "and keeps none");
   }
   // The application's own install, asked by the bin as it goes up: the pipeline's mark, the play tracker's
   // players bit, one probe behind the play tracker, and no element in any branch.
@@ -398,6 +400,7 @@ void TheInstall() {
           return hm::InstallOutputRinkMap(*app, configuration);
         });
     Expect(kept, "a launch's map is kept with its sinks' bin");
+    Expect(ArchiveRinkMapOf(stage.Sinks().bin) == map->map, "the bin keeps the launch's map for whoever draws it too");
     Expect(asked == 0 && !stage.Marked(), "nothing is installed before the bin goes up");
     const int elements = stage.Elements();
     g_object_set(stage.tracker, "preview-overlay-flags", 4u, nullptr);
@@ -456,7 +459,8 @@ void TheInstall() {
   }
   const int complaints = criticals;
   Expect(InstallArchiveRinkMap(nullptr), "no element has nothing to install");
-  Expect(criticals == complaints, "and GLib is asked nothing about no element");
+  Expect(!ArchiveRinkMapOf(nullptr), "and keeps no map");
+  Expect(criticals == complaints, "and neither asks GLib about no element");
 }
 } // namespace
 

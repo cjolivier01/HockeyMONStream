@@ -28,8 +28,11 @@
 //   told to stop while its detector is compiled keeps nothing;
 // - the tracker's builder refuses a launch without the detector. Under a replay of detections it reads the
 //   recording, so it is asked with one where no device is needed: create_tracking_bin through the application's
-//   contexts in PlayingSidesTest.cpp, BuildReplayTrackerBin itself in ReplayTrackerTest.cpp.
-// docs/gpu-backend-one-application-plan.md, units 25 and 25b.
+//   contexts in PlayingSidesTest.cpp, BuildReplayTrackerBin itself in ReplayTrackerTest.cpp;
+// - the detection benchmark's two answers (unit 31c): what a benchmark of the section measures, no record
+//   before a detector is prepared, the record with the model the kept detector says it runs, and the
+//   benchmark's last record with the count of what left the detector.
+// docs/gpu-backend-one-application-plan.md, units 25, 25b and 31c.
 #include <gst/gst.h>
 #include <unistd.h>
 
@@ -857,6 +860,75 @@ int main(int argc, char** argv) {
         !made && !bin.bin &&
             said == "The AMD application does not yet support tracking without the detector (create_tracking_bin)\n",
         "a launch without the detector has no tracker's bin: " + said);
+  }
+  // The detection benchmark's two answers on the device (unit 31c), asked around model preparation as the
+  // application asks them, and the count of what leaves the detector. Last of all: from its record on, the
+  // launch is a detection benchmark's for the rest of the process.
+  {
+    Stage stage("seams", "interval: 0, gie-unique-id: 7, ");
+    const auto selected = hm::application::SelectedBenchmarkDetector(stage.pipeline["primary-gie"], directory);
+    Expect(
+        selected.ok() && *selected == "config=detector.yaml precision=fp32 tiled=0",
+        "what a benchmark of the section measures: " + (selected.ok() ? *selected : selected.status().ToString()));
+    const std::string words = selected.ok() ? *selected : std::string();
+    // Before the detector is prepared there is none to say a record of: nothing is said.
+    absl::Status reported;
+    std::string record = Printed(
+        [&] { reported = hm::application::ReportDetectionBenchmark(stage.pipeline["primary-gie"], directory, words); });
+    Expect(
+        absl::IsFailedPrecondition(reported) && record.empty() &&
+            reported.message() == "The detection benchmark's record: no detector is kept for " + inference.string(),
+        "no record before a detector is prepared: " + reported.ToString() + " " + record);
+    Expect(stage.Prepare(directory).ok(), "the benchmark's detector is prepared");
+    // The record names the model the kept detector says it runs: the inference file's own.
+    const std::string onnx = YAML::LoadFile(inference.string())["property"]["onnx-file"].as<std::string>();
+    record = Printed(
+        [&] { reported = hm::application::ReportDetectionBenchmark(stage.pipeline["primary-gie"], directory, words); });
+    Expect(
+        reported.ok() &&
+            record ==
+                "HSTREAM_DETECTION_BENCHMARK backend=amd source=va-stereo config=detector.yaml precision=fp32 "
+                "tiled=0 sink=discard model=" +
+                    onnx + "\n",
+        "the benchmark's record on the device: " + reported.ToString() + " " + record);
+    stage.Parse(*game);
+    // The detector's bin of a benchmark's launch counts what leaves its detector: frames through the bin
+    // alone, and the benchmark's last record after the run's.
+    NvDsPipeline& pipeline = stage.context->pipeline;
+    gboolean detector = FALSE;
+    const std::string spoken = Said([&] {
+      detector =
+          create_primary_gie_bin(&stage.context->config.primary_gie_config, &pipeline.common_elements.primary_gie_bin);
+    });
+    Expect(detector && spoken.empty(), "the benchmark's detector bin takes the kept detector: " + spoken);
+    if (detector) {
+      amd::run::Begin({});
+      guint64 detected = 0;
+      {
+        bins_test::Graph graph({pipeline.common_elements.primary_gie_bin.bin});
+        Expect(graph.open, "the detector's bin plays alone: " + bins_test::BusError(graph.pipeline));
+        for (unsigned number = 0; number < 5; ++number) {
+          graph.ends.Forget();
+          const GstFlowReturn flow = graph.ends.Push(panorama.Frame(*game, number));
+          Expect(flow == GST_FLOW_OK, "a frame passes the detector: " + bins_test::BusError(graph.pipeline));
+          if (flow != GST_FLOW_OK || graph.ends.received.size() != 1)
+            break;
+          NvDsFrameMeta* frame = bins_test::FrameOf(graph.ends.received.front());
+          for (GList* node = frame->obj_meta_list; node; node = node->next)
+            detected += static_cast<NvDsObjectMeta*>(node->data)->unique_component_id == 7;
+        }
+        Expect(detected > 0, "the detector detects on the frames: " + std::to_string(detected));
+      }
+      amd::run::EndOut();
+      const std::string last = Printed([] { amd::run::SayComplete(true); });
+      Expect(
+          last ==
+              "HSTREAM_AMD_COMPLETE frames=0 track-observations=0\n"
+              "HSTREAM_DETECTION_BENCHMARK_COMPLETE frames=0 detections=" +
+                  std::to_string(detected) + "\n",
+          "the benchmark's last record says what left the detector: " + last);
+      pipeline.common_elements.primary_gie_bin = NvDsPrimaryGieBin{};
+    }
   }
   Expect(complaints == 0, "GLib and GStreamer complained of nothing: " + std::to_string(complaints));
   hm::application::ReleasePreparedModels();
