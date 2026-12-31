@@ -3386,52 +3386,115 @@ void ThePlansAndThePrompts(const fs::path& settings, const YAML::Node& saved) {
     }
   }
 
-  // The prompts: a variable the stitching library takes for the request, on a launch that calibrates.
+  // The prompts: a variable the stitching library takes for the request, on a launch that calibrates. A
+  // calibration that has an owner is opened, with the two tools an answer can call for; one that has none is
+  // refused by name, whichever variable asks (PromptLaunch.h; amd_prompt_launch_test has each question's
+  // rows). The fixture's game saves its calibration under an owner; `unowned` is that game as the application
+  // leaves one it calibrated itself, with no saved state.
   const auto prompted = [&](const amd::SeenCalibration& seen, bool shows = false) {
     const auto launch = amd::ResolveProgramLaunch(Launch("game", {no_board}));
     return launch.ok() ? Said(amd::CalibrationOfALaterPart(*launch, Program(), seen, shows, false))
                        : "unresolved: " + launch.status().ToString();
   };
-  for (const char* prompt :
-       {"HSTREAM_RINK_LEVELING_FLOW", "HSTREAM_PROJECTION_CROP_FLOW", "HSTREAM_RINK_MASK_PAINT_FLOW"}) {
-    const std::string words = std::string("calibrating with a prompt: ") + prompt +
-        " asks for it, and game would be calibrated (--force-reconfigure) with its operator's leveling, crop or "
-        "ice-mask review";
-    setenv(prompt, "1", 1);
-    row(prompted(solves), words, std::string(prompt) + " on a launch that solves");
-    row(prompted(masks),
-        std::string("calibrating with a prompt: ") + prompt +
-            " asks for it, and game would be calibrated (no saved rink mask) with its operator's leveling, crop "
-            "or ice-mask review",
-        "and on one that makes a mask");
+  YAML::Node unowned = YAML::Clone(saved);
+  unowned["hstream_ui"].remove("stitching_calibration");
+  const auto no_owner = [](const std::string& variable, const std::string& why, const std::string& ends) {
+    return "calibrating with a prompt and no owner: " + variable + " asks for it, and game would be calibrated (" +
+        why + ") under no owner: " + ends + "; the AMD launcher reserves an owner for every calibration";
+  };
+  const std::string unplayed =
+      "a prompt is answered for a calibration that has an owner, and no launch of the one application has played "
+      "one that has none";
+  const auto ends_at = [](const char* sentence) {
+    return std::string("the solve would end at its prompt with the game written (") + sentence + ")";
+  };
+  const std::string archived =
+      "calibrating in the graph that plays, with an archive or a preview on it: game would be calibrated in the "
+      "launch's own graph (--force-reconfigure)";
+  // The two tools an answer can call for, each named by its variable: a program every host has, and put back.
+  std::map<std::string, std::optional<std::string>> tools;
+  for (const char* tool : {"HM_NONA", "HM_ENBLEND"}) {
+    const char* value = std::getenv(tool);
+    tools[tool] = value ? std::optional<std::string>(value) : std::nullopt;
+    setenv(tool, "/bin/sh", 1);
+  }
+  const struct {
+    const char* variable;
+    // What a solve of a game without an owner would end with under it.
+    std::string of_a_solve;
+  } prompts[] = {
+      {"HSTREAM_RINK_LEVELING_FLOW",
+       ends_at("Interactive rink leveling requires a reserved stitching calibration generation")},
+      {"HSTREAM_PROJECTION_CROP_FLOW", ends_at("Interactive cropping requires a reserved calibration generation")},
+      {"HSTREAM_RINK_MASK_PAINT_FLOW", unplayed}};
+  for (const auto& prompt : prompts) {
+    const std::string name = prompt.variable;
+    amd::SeenCalibration own = solves;
+    own.in_its_own_graph = true;
+    setenv(prompt.variable, "1", 1);
+    row(prompted(solves), "nothing", name + " on a launch that solves, under the saved calibration's owner");
+    row(prompted(masks), "nothing", "and on one that makes a mask");
     row(prompted(plays), "nothing", "a launch that plays is asked for no prompt");
-    {
-      // Said before what an archive on the line would be refused for.
-      amd::SeenCalibration own = solves;
-      own.in_its_own_graph = true;
-      row(prompted(own, true), words, "the prompt is said before the archive");
-    }
+    // What an archive on the line is refused for is said where the prompt no longer is.
+    row(prompted(own, true), archived, "an opened prompt leaves the archive's refusal standing");
+    write(unowned);
+    row(prompted(solves),
+        no_owner(name, "--force-reconfigure", prompt.of_a_solve),
+        name + " on a solve of a game that saves no owner");
+    row(prompted(masks), no_owner(name, "no saved rink mask", unplayed), "and on a mask alone of such a game");
+    row(prompted(plays), "nothing", "a launch that plays such a game is asked for no prompt");
+    row(prompted(own, true),
+        no_owner(name, "--force-reconfigure", prompt.of_a_solve),
+        "the owner is said before the archive");
     for (const char* other : {"0", "", "true", "yes", "2"}) {
-      setenv(prompt, other, 1);
-      row(prompted(solves), "nothing", std::string(prompt) + " as `" + other + "` asks for nothing");
+      setenv(prompt.variable, other, 1);
+      row(prompted(solves), "nothing", name + " as `" + other + "` asks for nothing");
     }
-    unsetenv(prompt);
-    row(prompted(solves), "nothing", std::string(prompt) + " not set");
+    unsetenv(prompt.variable);
+    row(prompted(solves), "nothing", name + " not set");
+    write(saved);
+  }
+  {
+    // A launch that is asked its leveling or its crop is asked for the two tools; the game's own settings
+    // file is no program.
+    const std::string missing =
+        "calibrating with a prompt without Hugin's tools: HM_ENBLEND is not executable: " + settings.string() +
+        " (an operator's answer can ask for the crop by the content, or for a geometry the in-process renderer "
+        "declines, and nona and enblend render both)";
+    setenv("HM_ENBLEND", settings.c_str(), 1);
+    for (const char* variable : {"HSTREAM_RINK_LEVELING_FLOW", "HSTREAM_PROJECTION_CROP_FLOW"}) {
+      setenv(variable, "1", 1);
+      row(prompted(solves), missing, std::string(variable) + " on a solve under its owner, with a tool missing");
+      row(prompted(masks), "nothing", "a mask alone is asked no geometry, and no tool");
+      write(unowned);
+      row(prompted(solves).rfind("calibrating with a prompt and no owner: ", 0) == 0 ? "the owner" : "another",
+          "the owner",
+          "the owner is asked before the tools");
+      write(saved);
+      unsetenv(variable);
+    }
+    setenv("HSTREAM_RINK_MASK_PAINT_FLOW", "1", 1);
+    row(prompted(solves), "nothing", "the paint's variable alone on a solve asks for no tool");
+    unsetenv("HSTREAM_RINK_MASK_PAINT_FLOW");
+    row(prompted(solves), "nothing", "no variable: no tool is asked for");
+    setenv("HM_ENBLEND", "/bin/sh", 1);
   }
 
   // THE REVIEW OF A SAVED ICE MASK: with the variable of the mask's review at exactly 1, a saved mask that is
-  // not marked reviewed is one the launch makes again (SeeCalibration), and a calibration under a prompt's
-  // variable is refused: on Program's line and on the panorama's with its mask, by the one sentence. The AMD
-  // launcher opens the review of the saved mask on Program's line there.
+  // not marked reviewed is one the launch makes again (SeeCalibration), under the review's prompt: opened
+  // where the calibration has an owner, on Program's line and on the panorama's with its mask, and refused by
+  // name where it has none. The AMD launcher opens the review of the saved mask on Program's line there,
+  // with no calibration.
   {
-    const std::string unreviewed =
-        "calibrating with a prompt: HSTREAM_RINK_MASK_PAINT_FLOW asks for it, and game would be calibrated (the "
-        "saved rink mask is not marked reviewed and HSTREAM_RINK_MASK_PAINT_FLOW asks for its review "
-        "(rink.mask_frame.manually_reviewed)) with its operator's leveling, crop or ice-mask review";
+    const std::string unreviewed = no_owner(
+        "HSTREAM_RINK_MASK_PAINT_FLOW",
+        "the saved rink mask is not marked reviewed and HSTREAM_RINK_MASK_PAINT_FLOW asks for its review "
+        "(rink.mask_frame.manually_reviewed)",
+        unplayed);
     // What the start-up sees of the game with `mark` put into its mask's record as it is written (nothing
-    // where empty), and what the later part's question says of that.
-    const auto reviewed = [&](const std::string& mark, const amd::CalibratingLine& line) -> std::string {
-      YAML::Node game = YAML::Clone(saved);
+    // where empty), under an owner or with no saved state, and what the later part's question says of that.
+    const auto reviewed = [&](const std::string& mark, const amd::CalibratingLine& line, bool owned = true) {
+      YAML::Node game = YAML::Clone(owned ? saved : unowned);
       if (!mark.empty())
         game["rink"]["mask_frame"]["manually_reviewed"] = YAML::Load(mark);
       write(game);
@@ -3445,20 +3508,33 @@ void ThePlansAndThePrompts(const fs::path& settings, const YAML::Node& saved) {
         return amd::CalibrationOfALaterPart(*launch, line, *seen, false);
       }));
     };
-    // The four: the variable at 1 or not, the mask marked or not; on each line that makes a mask.
+    // The variable at 1 or not, the mask marked or not, the calibration owned or not; on each line that
+    // makes a mask.
     setenv("HSTREAM_RINK_MASK_PAINT_FLOW", "1", 1);
-    row(reviewed("", Program()), unreviewed, "the review asked, the mask not marked: Program's line");
-    row(reviewed("", Panorama(true)), unreviewed, "and the panorama's line with its mask");
+    row(reviewed("", Program()), "nothing", "the review asked, the mask not marked, under an owner: Program's line");
+    row(reviewed("", Panorama(true)), "nothing", "and the panorama's line with its mask");
+    row(reviewed("", Program(), false), unreviewed, "the same of a game that saves no owner: Program's line");
+    row(reviewed("", Panorama(true), false), unreviewed, "and the panorama's line with its mask");
     row(reviewed("", Panorama()), "nothing", "the panorama alone makes no mask and is not asked");
+    row(reviewed("", Panorama(), false), "nothing", "whoever owns its calibration");
     row(reviewed("true", Program()), "nothing", "the review asked, the mask marked reviewed");
     row(reviewed("true", Panorama(true)), "nothing", "and for the panorama's line with its mask");
+    row(reviewed("true", Program(), false), "nothing", "a marked mask of a game that saves no owner is played");
     unsetenv("HSTREAM_RINK_MASK_PAINT_FLOW");
     row(reviewed("", Program()), "nothing", "no review asked, the mask not marked");
+    row(reviewed("", Program(), false), "nothing", "and of a game that saves no owner");
     row(reviewed("true", Program()), "nothing", "no review asked, the mask marked reviewed");
     setenv("HSTREAM_RINK_MASK_PAINT_FLOW", "0", 1);
     row(reviewed("", Program()), "nothing", "the variable at another value, the mask not marked");
     row(reviewed("", Panorama(true)), "nothing", "and for the panorama's line with its mask");
+    row(reviewed("", Program(), false), "nothing", "and of a game that saves no owner");
     unsetenv("HSTREAM_RINK_MASK_PAINT_FLOW");
+  }
+  for (const auto& [tool, value] : tools) {
+    if (value)
+      setenv(tool.c_str(), value->c_str(), 1);
+    else
+      unsetenv(tool.c_str());
   }
   write(saved);
 }

@@ -53,6 +53,7 @@
 #include "src/apps/hstream-cli/StitchingCalibrationMode.h"
 #include "src/apps/hstream-cli/amd_sides/CalibrationRecord.h"
 #include "src/apps/hstream-cli/amd_sides/ModelSteps.h"
+#include "src/apps/hstream-cli/amd_sides/PromptLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/Refusal.h"
 
 namespace hm::application::amd {
@@ -1085,15 +1086,11 @@ std::optional<std::string> CalibrationOfALaterPart(
     }
     if (!seen.Calibrates())
       return std::nullopt;
-    // The prompts of a calibration: its leveling, its crop and its ice mask's review. The stitching library
-    // takes each variable for the request where its value is 1.
-    for (const char* prompt :
-         {"HSTREAM_RINK_LEVELING_FLOW", "HSTREAM_PROJECTION_CROP_FLOW", "HSTREAM_RINK_MASK_PAINT_FLOW"}) {
-      const char* asked = std::getenv(prompt);
-      if (asked && std::string_view(asked) == "1")
-        return std::string("calibrating with a prompt: ") + prompt + " asks for it, and " + name +
-            " would be calibrated (" + seen.why + ") with its operator's leveling, crop or ice-mask review";
-    }
+    // The prompts of a calibration: its leveling, its crop and its ice mask's review, each asked where its
+    // variable is 1. Played on a calibration that has an owner, with the two tools an answer can call for;
+    // refused by name where it has none (PromptLaunch.h).
+    if (auto refused = PromptedCalibrationNotOpened(launch, line, seen))
+      return refused;
     if (seen.in_its_own_graph && writes_or_shows)
       return "calibrating in the graph that plays, with an archive or a preview on it: " + name +
           " would be calibrated in the launch's own graph (" + seen.why + ")";
