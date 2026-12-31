@@ -32383,17 +32383,25 @@ an AMD-only test, is one of them. What a CUDA build has of the unit is one
 new portable test, the cases' twin `amd_rotation_case_test`, with the three
 files that are its own (`AmdRotationCases.py`, `AmdRotationStandIn.py`,
 `AmdRotationCaseTest.py`); the four scripts of the launcher's tests that it
-reads are as they were. No file that a rule of a CUDA build named before the
-unit changes, so no pair of CUDA builds was made, on x86-64 or on the
-Jetson.
+reads are as they were, and the twin is the first rule of a CUDA build to
+name two of them, `AmdLiveRotationTest.py` and `AmdSavedRotationTest.py`. No
+source that a rule of a CUDA build compiled before the unit changes, and no
+script one ran, so no pair of CUDA builds by hash was made, on x86-64 or on
+the Jetson. A CUDA build does read the build file's new rules and gains the
+twin, so both were checked once at the merged sources: on x86-64 under CUDA
+the kinds check passes (1,592 rules, 1,314 in a CUDA build, 277 left out as
+AMD-only, one by a constraint of its own, no problem) and the build tool
+runs the twin (82 invocations, none failed); on the Jetson the twin was run
+by `python3`, contained and with no display (82 invocations, none failed).
+The cases find a run's processes by the parent each process names: the
+Jetson's kernel has no file of a task's children.
 
 **The launcher keeps its bytes.** `hstream-cli`, `hstream-cli-streaming`, the
 eight objects of the launcher's own sources and the three shared objects
 their build makes (the HIP converter's plugin, the videoprep plugin and the
-batch metadata's library) are the same bytes built at master `576b9d4c3` and
-at the merge `9a5338dd7`: thirteen files by SHA-256, built in one clone on
-the host of the Radeon 780M. At the merge the build runs no action of the
-two programs again.
+batch metadata's library) are the same bytes built at master `f09f07b4f` and
+at the branch's last merge, `18b185a7f`: thirteen files by SHA-256, built in
+one clone on the host of the Radeon RX 9060 XT.
 
 **What a turn is.** A game's rink mask, its stitched still and its scoreboard
 corners are of one stitched output, and the output's rotation is part of its
@@ -32702,13 +32710,13 @@ has one, saved under an owner. With `--launcher=LAUNCHER` the application's
 invocation plays a game the launcher calibrated
 (`amd_rotation_cases_saved_one_test`: `turned`, `saved_another` and
 `saved_stopped`, the cases that hold what a launch leaves of that state, and
-say it in what they return). The desktop's side is the launcher's own stand-in for it
-(`//src/libs/program:live_rotation_desk`), which authorizes, commits and
-rolls back as the desktop does and claims the game. One case is not the
-application's (`end_deadline`, the launcher's wait behind a Stop). The seven
-cases that open or answer the scoreboard's selector, the three launches with
-the overlay on and the case of the launcher's default runner stay the
-launcher's own tests' until 30d. On the Radeon 780M the launcher's
+say it in what they return). The desktop's side is the launcher's own
+stand-in for it (`//src/libs/program:live_rotation_desk`), which authorizes,
+commits and rolls back as the desktop does and claims the game. One case is
+not the application's (`end_deadline`, the launcher's wait behind a Stop).
+The seven cases that open or answer the scoreboard's selector, the three
+launches with the overlay on and the case of the launcher's default runner
+stay the launcher's own tests' until 30d. On the Radeon 780M the launcher's
 thirty-one cases pass and the application's thirty, and the three by the
 application on a game the launcher calibrated; the measure below says from
 which commit each was played.
@@ -32721,7 +32729,7 @@ faults by role, each refused by the case named beside it for the words
 named: it needs no device and runs on either backend.
 
 **The tests.** Each is AMD-only but the cases' twin, which runs on either
-backend; none needs a device but the two rules of the cases.
+backend; none needs a device but the three rules of the cases.
 
 | What the unit adds | What it does or refuses | Its test |
 | --- | --- | --- |
@@ -32741,39 +32749,47 @@ backend; none needs a device but the two rules of the cases.
 | `FollowPreviewChannelOutput` | a channel gives its output its layers again | `amd_preview_channel_test` |
 | the cases by role | | `amd_rotation_case_test`: a stand-in for each program, and seventy-four faults by role |
 
-**Measure.** The branch holds master `576b9d4c3` (unit 26c) by its second
-merge, `9a5338dd7`. Two trees were built and run, and each line below says
-which. *Before the merge*: the programs as `bf82d2414` leaves their sources,
-the last commit before the merge that changes one, with the cases' file of
-the commit named; the commits between it and the merge change three tests'
-sources, the cases, their stand-in and their twin. *At the merge*:
-`9a5338dd7`, which brings unit 26c's change of the sinks' bin into the
-application; `4d88dd028` behind it changes the cases' three files alone.
-Every count is a line of a log.
+**Measure.** The branch holds master `f09f07b4f` (unit 30h) by its fifth
+merge, `18b185a7f`; the four before it took master `139a68653` (unit 30a,
+`1abbfe99b`), `576b9d4c3` (unit 26c, `9a5338dd7`), `56c6faf8f` (unit 31f,
+`947ecd193`) and `281517dae` (unit 31d, `e8cce87e8`). Each line below says
+which tree it was run at. *Before the merge with unit 26c*: the programs as
+`bf82d2414` leaves their sources, the last commit before that merge that
+changes one, with the cases' file of the commit named: the cases by each
+program on a game its invocation calibrated. *At `66557ed7c`*, on the merge
+with unit 31f: the three cases by the application on a game the launcher
+calibrated. *At the last merge*: the launcher's files. *At the merged
+sources*: the device-free tests, the kinds under both configurations and the
+twin under a CUDA build and on the Jetson, run on the tree `76a1caa24`,
+which differs from the last merge's tree in `AGENTS.md` and in files under
+`docs/` alone. No case was played on a card behind the last merge. Every
+count is a line of a log.
 
-*The device-free tests*, at the merge, on the host of the Radeon 780M, each
-contained with no GPU in reach and a proxy that is not there: fifty-two tests
-of `//src/apps/hstream-cli`, none failed. They are the package's AMD-only
-tests that need no device, but the two that compare what two launches wrote
-(`amd_archive_pairs_test`, `amd_camera_rectangles_test`), with the
-launcher's three tests of its options, its playback record and its progress
-screen, and the cases' twin. Forty-four say their checks, 18,447 in all:
-`amd_playing_sides_test` 4,772, `amd_calibration_launch_test` 3,473,
-`amd_program_launch_test` 942, `amd_preview_channel_test` 847,
-`amd_turned_launch_test` 661, the sides' own test 340 and, compiled to
-capture, 341, `amd_fake_sinks_test` 156, `amd_turned_output_test` 104,
-`amd_preview_rink_masks_test` 36. `one_application_launch_test` made 845
-launches of the two built programs. The twin made 74 invocations of its
-stand-ins there, and 75 at `4d88dd028`, none failed.
+*The device-free tests*, at the merged sources, on the host of the Radeon RX
+9060 XT, each contained with no GPU in reach and a proxy that is not there:
+sixty-two tests of `//src/apps/hstream-cli`, none failed. They are
+fifty-five of the package's fifty-seven AMD-only tests that are not manual,
+all but the two that compare what two launches wrote
+(`amd_archive_pairs_test`, `amd_camera_rectangles_test`); the launcher's
+three tests of its options, its playback record and its progress screen; and
+four twins of cases, this unit's among them. Fifty say their checks, 22,301
+in all: `amd_playing_sides_test` 5,607, `amd_calibration_launch_test` 4,529,
+`amd_program_launch_test` 956, `amd_preview_channel_test` 1,309,
+`amd_turned_launch_test` 774, the sides' own test 359 and, compiled to
+capture, 360, `amd_fake_sinks_test` 156, `amd_turned_output_test` 110,
+`amd_preview_rink_masks_test` 41. `one_application_launch_test` made 863
+launches of the two built programs. The twin made 82 invocations of its
+stand-ins, none failed: both roles' cases and the three of a saved state
+against the stand-ins, and seventy-four faults.
 
-*The cases*, before the merge, on the Radeon 780M, each on a game its
-invocation makes of the reference recording's two cameras and the program
-under test calibrates. By the AMD launcher, the control, thirty-one pass:
-twenty-eight of the thirty its two tests became, in the cases' own order,
-with the cases' file of `1abbfe99b`; `saved_refused` and the thirty-first,
-`replayed`, with that of `4addf1b77`; `saved_panorama` with that of
-`4d88dd028`. The three were played apart from the order, each on a game its
-invocation calibrated. By the one application its thirty pass:
+*The cases*, before the merge with unit 26c, on the Radeon 780M, each on a
+game its invocation makes of the reference recording's two cameras and the
+program under test calibrates. By the AMD launcher, the control, thirty-one
+pass: twenty-eight of the thirty its two tests became, in the cases' own
+order, with the cases' file of `1abbfe99b`; `saved_refused` and the
+thirty-first, `replayed`, with that of `4addf1b77`; `saved_panorama` with
+that of `4d88dd028`. The three were played apart from the order, each on a
+game its invocation calibrated. By the one application its thirty pass:
 `replayed` with the cases' file of `4addf1b77`; `superseded`, `stitched`,
 `unchanged`, `abandoned` and `recorded` with that of `6bd7eeb5a`; the other
 twenty-four with that of `8f2ba95ac`, nineteen in the cases' order in one
@@ -32782,6 +32798,14 @@ invocation and `turned`, `refused`, `stopped`, `rink_layer` and
 by the last file of the cases it was played with. Of the launches that are
 kept, 70 of the application and 63 of the launcher, none printed a line of
 `MIOpen Error`, left a claim on its game or left a process.
+
+By the one application on a game the launcher calibrated, at `66557ed7c`
+with the cases' file of that commit, in one invocation on the Radeon 780M:
+`turned`, `saved_another` and `saved_stopped` pass, seven launches. And
+`saved_stopped` once more there on a game the application calibrated itself,
+three launches, which found no saved state before the stop, behind it or
+behind the next launch. None of the ten launches printed a line of `MIOpen
+Error`.
 
 What the application's runs said where the watch is at work. In `dropped`
 the stitcher passed one pair over under a superseded publication; the newer
@@ -32816,21 +32840,32 @@ timed runs on the same host, and no more is claimed than the two ranges:
 | A forced line | 288 ms in one | |
 | Every other launch that reached the record: a saved game played, turned while it plays or not | 263 to 336 ms in thirty-two, median 298 | a completion of a complete calibration: 283 to 307 ms; a stitched playback behind a clean: 244 to 257 ms |
 
-*Single edits*, forty made by hand in the unit's sources at `4addf1b77`, each
-built and run against the tests of its source, contained, with no GPU in
-reach. Thirty-four fail a test. Two pass for a reason given under "What no
-check holds". Four passed because a row was missing (a second flush; a bound
-given to a seek's source; a turned output that is not square; a forced line
-that also turns); each fails against the rows `db8734f13` adds, in a second
-run at that commit. The shared script's list was not run.
+*Single edits*, forty made by hand in the unit's sources at `4addf1b77`,
+each built and run against the tests of its source, contained, with no GPU
+in reach. Thirty-four fail a test. Two pass for a reason given under "What
+no check holds". Four passed because a row was missing (a second flush; a
+bound given to a seek's source; a turned output that is not square; a forced
+line that also turns); each fails against the rows `db8734f13` adds, in a
+second run at that commit. The shared script's list was not run. Nine more
+were made by hand at `f4f1a6392`, in what `8efe4d316` changed: a watch that
+ends keeping its notification, an epoch behind a replaying run's end kept,
+the record compared without its sign, an own rotation of nought taken for a
+rotation, an authorization nobody holds keeping the output, the canonical
+key asked before the stitcher's, the benchmarks' refusal gone, a kept
+output's mask not counted, and the replaying run's angle moved. Each was
+built and run against the one test of its rows, contained, with no GPU in
+reach, and each fails that test.
 
-*The launcher's files*, built at master `576b9d4c3` and at the merge in one
-clone: thirteen files, the same bytes at both by SHA-256 (the two programs,
-the eight objects of the launcher's own sources, three shared objects).
+*The launcher's files*, built at master `f09f07b4f` and at the last merge in
+one clone on the host of the Radeon RX 9060 XT: thirteen files, the same
+bytes at both by SHA-256 (the two programs, the eight objects of the
+launcher's own sources, three shared objects).
 
-*The kinds* under ROCm at the merge (`scripts/check_target_kinds.py rocm`):
-1,567 rules, of which a ROCm build has 1,206 and leaves out 361 as
-NVIDIA-only and none by a constraint of its own; no problem.
+*The kinds* at the merged sources (`scripts/check_target_kinds.py`): under
+ROCm 1,592 rules, of which a ROCm build has 1,231 and leaves out 361 as
+NVIDIA-only and none by a constraint of its own, no problem; under CUDA
+1,592 rules, 1,314 in a CUDA build, 277 left out as AMD-only, one by a
+constraint of its own, no problem.
 
 **What no check holds.**
 
@@ -32899,17 +32934,21 @@ NVIDIA-only and none by a constraint of its own; no problem.
 
 **Not done here.** The scoreboard's selector behind a turn, the launches
 with the overlay on and the layout's frame are 30d. A turn under a window or
-into archives on a launch whose mask is of the first frame, which calibrates
-in the graph it asks for, is 30b's graph; with a mask of a selected time the
-passes play it. A player scan of a turned output: the start-up refuses it in
-[unit 31f](#unit-31f-the-player-scan)'s sentence, whichever layer names the
-rotation, and asks a scan's line for its rotation ahead of what it sees of
-the calibration (`scan::ScanOfATurnedOutput`), so that a scan at a rotation
-is told of the rotation and not of the mask a turn would make; a scan at
-nought of a game whose saved output is turned is refused as a scan of a game
-that would be calibrated first. The two programs' reports of such a scan
-would not say one angle (unit 31f's section has the two numbers), and the
-scan stays refused until a later unit opens it.
+into archives: with a mask of a selected time the passes make the mask and
+the launch's own graph then plays a calibrated game. On a launch whose mask
+is of the first frame the launch calibrates in the graph it asks for, which
+is [unit 30b](#unit-30b-outputs-on-a-graph-a-calibration-retires)'s: the
+application makes that graph again, with the first one's outputs closed, or
+keeps it, and an output on a kept graph is refused by name; no case plays a
+turn in that graph. A player scan of a turned output: the start-up refuses
+it in [unit 31f](#unit-31f-the-player-scan)'s sentence, whichever layer
+names the rotation, and asks a scan's line for its rotation ahead of what it
+sees of the calibration (`scan::ScanOfATurnedOutput`), so that a scan at a
+rotation is told of the rotation and not of the mask a turn would make; a
+scan at nought of a game whose saved output is turned is refused as a scan
+of a game that would be calibrated first. The two programs' reports of such
+a scan would not say one angle (unit 31f's section has the two numbers), and
+the scan stays refused until a later unit opens it.
 
 ### Unit 30d: the scoreboard's selection
 

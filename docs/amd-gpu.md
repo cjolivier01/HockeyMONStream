@@ -3407,16 +3407,17 @@ What differs from the launcher, and is kept:
 
 `AmdRotationCases.py` plays the rotation's cases against either program by
 its role, thirty-one of them and thirty by the application, with what each
-program answers where the two differ: `amd_rotation_cases_test` runs it against the launcher and
-`amd_rotation_cases_one_test` against `hstream-cli-one`, both manual, on a
-Radeon, with the desktop's side of a rotation played by
-`//src/libs/program:live_rotation_desk`. Each invocation's game is
-calibrated by the program under test, so the application's has no saved
-state; `amd_rotation_cases_saved_one_test` plays three of the cases by the
-application on a game the launcher calibrated, with `--launcher=LAUNCHER`. They need what the calibration's
-cases need. `amd_rotation_case_test` holds the cases to a stand-in and needs
-no device. `amd_turned_launch_test` holds the start-up's reading of a turn
-to the configurator's own function, `amd_turned_output_test` the watch to a
+program answers where the two differ: `amd_rotation_cases_test` runs it
+against the launcher and `amd_rotation_cases_one_test` against
+`hstream-cli-one`, both manual, on a Radeon, with the desktop's side of a
+rotation played by `//src/libs/program:live_rotation_desk`. Each
+invocation's game is calibrated by the program under test, so the
+application's has no saved state; `amd_rotation_cases_saved_one_test` plays
+three of the cases by the application on a game the launcher calibrated,
+with `--launcher=LAUNCHER`. They need what the calibration's cases need.
+`amd_rotation_case_test` holds the cases to a stand-in and needs no device.
+`amd_turned_launch_test` holds the start-up's reading of a turn to the
+configurator's own function, `amd_turned_output_test` the watch to a
 stand-in stitcher, and `amd_preview_rink_masks_test` the Rink layer's masks.
 The seven cases that open or answer the scoreboard's selector, and the
 launches with the overlay on, are the launcher's own tests' until unit 30d.
