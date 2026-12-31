@@ -636,6 +636,7 @@ HSTREAM_AMD_SIDES_SRCS = glob(
     "amd_sides/DetectionBenchmark.h",
     "amd_sides/BenchmarkLaunch.h",
     "amd_sides/TurnedLaunch.h",
+    "amd_sides/PreviewRinkMasks.h",
 ]
 
 # What the sides need of the AMD launcher's own, behind the application's dependencies: its reading of a
@@ -4124,6 +4125,19 @@ cc_test(
         "configurator.cpp",
         "//configs:scoreboard_layouts",
     ],
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS,
+)
+
+# The Rink layer's masks by the stitched output a run is on (amd_sides/PreviewRinkMasks.h): read once for
+# each output while that output plays, by the launch's own reader; nothing read while a turn is pending;
+# and what each channel says of a mask that cannot be read. No GPU.
+cc_test(
+    name = "amd_preview_rink_masks_test",
+    size = "small",
+    srcs = ["amd_sides/PreviewRinkMasksTest.cpp"] + HSTREAM_AMD_SIDES_TEST_SRCS,
+    copts = HSTREAM_CLI_COPTS,
     tags = ["amd-only"],
     target_compatible_with = AMD_ONLY,
     deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS,
