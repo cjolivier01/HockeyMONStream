@@ -53,6 +53,7 @@
 #include "src/apps/hstream-cli/amd_sides/ArchiveRinkMap.h"
 #include "src/apps/hstream-cli/amd_sides/BenchmarkLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/CalibrationRecord.h"
+#include "src/apps/hstream-cli/amd_sides/ChapterLengthsAhead.h"
 #include "src/apps/hstream-cli/amd_sides/LauncherStitcher.h"
 #include "src/apps/hstream-cli/amd_sides/PreviewAttach.h"
 #include "src/apps/hstream-cli/amd_sides/PreviewBranch.h"
@@ -354,6 +355,89 @@ void TheSourcesOfABinNeverMade() {
     Expect(!configure_uri_playlist_initial_offsets(&bin, 1, 2, 0, 3), "no start is taken");
   });
   Expect(said == "The cameras were given a start before they were made\n", "its words are said: " + said);
+}
+
+// The chapters' lengths asked ahead where sources are made (unit 24b, ChapterLengthsAhead.h), before any
+// other source of this process is made: the process's one reading is begun by the first sources that are
+// made, asks as the application's playback horizon does, ends with the bin's sources, and is begun by no
+// source once it has run to its end. The right camera's entry is written as a URI whose literal name is a
+// file too. The sources' side takes that file for its reader; the application asks the file the URI
+// decodes to, which is here the left camera's first chapter, and so does the reading.
+void TheLengthsAskedAhead(const fs::path& games, const fs::path& root, const Chapters& chapters) {
+  using hm::application::RecordedChapterLength;
+  using hm::application::RecordedChapterReads;
+  hm::application::amd::ChapterLengthsAhead& ahead = hm::application::amd::ChapterLengthsAhead::OfTheProcess();
+  Application application;
+  const auto preview = application.MakePreview();
+  Expect(
+      !ahead.Reading() && !ahead.Done() && RecordedChapterReads() == 0, "no chapter is asked before a source is made");
+  // A making that is refused begins no reading.
+  {
+    const auto context = Context(games, "ahead", chapters);
+    application.stage_contexts[0] = {context};
+    context->config.multi_source_config[1].live_source = TRUE;
+    NvDsSrcParentBin& bin = context->pipeline.multi_src_bin;
+    const std::string said = Says("a making that is refused", [&] {
+      Expect(!create_multi_source_bin(2, context->config.multi_source_config, &bin), "a live source is refused");
+    });
+    Expect(said == Refusal("create_multi_source_bin", "a live source"), "a refused making's words: " + said);
+    Expect(
+        !ahead.Reading() && !ahead.Done() && RecordedChapterReads() == 0, "a making that is refused begins no reading");
+    application.stage_contexts[0].clear();
+  }
+  const fs::path literal = root / "left%201.mp4";
+  fs::copy_file(chapters.right, literal);
+  {
+    const std::string what = "the first sources of the process";
+    const auto context = Context(games, "ahead", chapters);
+    application.stage_contexts[0] = {context};
+    g_free(context->config.multi_source_config[1].uri_list);
+    context->config.multi_source_config[1].uri_list = g_strdup(("file://" + root.string() + "/left%201.mp4").c_str());
+    NvDsSrcParentBin& bin = context->pipeline.multi_src_bin;
+    SilentButForTheMux(what, [&] {
+      Expect(create_multi_source_bin(2, context->config.multi_source_config, &bin), what + ": the sources are made");
+    });
+    const auto* from = VaStereoSourceElement::Settings(hm::sources::Element(&bin));
+    Expect(
+        from && from->cameras[1].chapters == std::vector<fs::path>{literal},
+        what + ": the right camera's reader has the file of the literal name");
+    Expect(ahead.Reading(), what + ": a reading stands once they are made");
+    for (int waited = 0; !ahead.Done() && waited < 60000; ++waited)
+      g_usleep(1000);
+    Expect(ahead.Done(), what + ": the reading runs to its end");
+    // For the right camera's entry the left camera's first chapter, then the left camera's second, then
+    // its first again, which is remembered by then: two reads.
+    Expect(
+        RecordedChapterReads() == 2,
+        what + ": the left camera's two chapters are read, each once: " + std::to_string(RecordedChapterReads()));
+    // The application's own asks, by the paths it forms, find each remembered.
+    RecordedChapterLength(chapters.left_first.string());
+    RecordedChapterLength(chapters.left_second.string());
+    Expect(RecordedChapterReads() == 2, what + ": the application's asks find both remembered");
+    // The file of the literal name was not asked: an ask of it is a read.
+    RecordedChapterLength(literal.string());
+    Expect(RecordedChapterReads() == 3, what + ": the file the side's reader names was not asked");
+    Expect(ahead.Reading(), what + ": the reading stands until the sources are released");
+    Silent(what + ": the sources go", [&] { release_uri_playlist_generation_state(&bin); });
+    Expect(!ahead.Reading() && ahead.Done(), what + ": the reading ends with the bin's sources, and is done");
+    application.stage_contexts[0].clear();
+  }
+  fs::remove(literal);
+  // Sources that are made once a reading has run to its end begin none: the right camera's own chapter,
+  // which nothing has asked, stays unread.
+  {
+    const std::string what = "sources made once a reading has run to its end";
+    const auto context = Context(games, "ahead", chapters);
+    application.stage_contexts[0] = {context};
+    NvDsSrcParentBin& bin = context->pipeline.multi_src_bin;
+    SilentButForTheMux(what, [&] {
+      Expect(create_multi_source_bin(2, context->config.multi_source_config, &bin), what + ": the sources are made");
+    });
+    Expect(!ahead.Reading(), what + ": no reading is begun");
+    Silent(what + ": the sources go", [&] { release_uri_playlist_generation_state(&bin); });
+    Expect(RecordedChapterReads() == 3, what + ": no chapter is read");
+    application.stage_contexts[0].clear();
+  }
 }
 
 // A chapter of H.264 in a container of the muxer's (below).
@@ -6579,6 +6663,9 @@ int main(int argc, char** argv) {
   hm::gpu::test::WriteMain10Camera(chapters.right, 256, 128, 50, 16, 120);
   TheConfiguratorsCut(argv[1]);
   TheSourcesOfABinNeverMade();
+  // Before any other source is made: the process's first sources begin its one reading of the chapters'
+  // lengths (unit 24b).
+  TheLengthsAskedAhead(games, root, chapters);
   WhatTheBuilderRefuses(games, chapters);
   TheSourcesMade(games, chapters);
   TheSourcesMadeAgain(games, chapters);
