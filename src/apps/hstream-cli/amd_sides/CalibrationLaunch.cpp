@@ -327,6 +327,13 @@ std::optional<std::string> CalibrationValueDoesNotRead(const ProgramLaunch& laun
       if (!reads)
         return unread(std::string(key) + " is no switch: it reads as 0, 1 or a boolean");
     }
+    // The switch of the recorded sound (unit 31j): the application's parser of the audio's section reads a
+    // whole number and keeps what it had for anything else, and the launcher's resolver reads 0, 1 or a
+    // boolean; 0 and 1, which the exporter and the desktop write, are what both read alike.
+    if (const auto value = get_node(document, "pipeline.hmaudio.enable");
+        value && value->IsDefined() && !value->IsNull() &&
+        !(value->IsScalar() && (value->Scalar() == "0" || value->Scalar() == "1")))
+      return unread("pipeline.hmaudio.enable is no switch of the recorded sound: it reads as 0 or 1");
     // The rotation, by the two keys its option writes: the launcher's resolver reads each value as the
     // configurator's own reader does, one finite number, but for an option's text that is one of YAML's
     // nulls, which is nothing to the resolver and a text that is no number to the configurator.
@@ -1425,7 +1432,8 @@ std::optional<std::string> CalibrationOfALaterPart(
     }
     // A managed run of the panorama's line. Without the job's flag the line writes no archive and records
     // nothing, so a run of it has nothing to publish, and the start-up takes it under a manifest for no line
-    // before it asks. With the flag it is the stitched-only job (unit 31g), and a job that calibrates is
+    // before it asks. With the flag it is the stitched-only job (unit 31g): the panorama's line makes no rink
+    // mask, so such a job that calibrates makes its alignment or calibrates in the graph it asks for, and is
     // refused by the job's name before this is asked.
     if (managed && line.calibration_only)
       return "calibrating in a managed run: " + name + " would be calibrated before the run that is published (" +
@@ -1491,7 +1499,8 @@ std::optional<std::string> OutputsOnAGraphTheCalibrationKeeps(
   // The pace: the line's own word, else the settings' as the application reads it. What does not read as a
   // YAML boolean is no pace.
   bool paced = line.paced;
-  if (!paced) {
+  // An exported job's pace is the line's own word alone: the application never takes the settings' for it.
+  if (!paced && !line.job) {
     try {
       const auto realtime = get_node(launch.configuration.values, "playback.realtime");
       paced = realtime && realtime->as<bool>();

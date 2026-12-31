@@ -400,12 +400,17 @@
 //    (JobLineRefused): a benchmark's flag, the frames' materialization and a player scan's words beside
 //    the job's; a sink that is no file encoder, or none; a Program archive on the panorama's line; no
 //    manifest; a browser's watch.
-//    A job is played of a game that plays. A managed run that calibrates (item 12) and a launch that turns
-//    the saved output (item 16) go on without the flag. With it the application shapes every stage's
-//    sinks by the flag, the passes of a calibration among them, and never takes the settings' pace, by
-//    which a graph that calibrates is kept or made again: no launch has played either, and each is refused
-//    by the job's name, behind what the start-up sees of the calibration and before every other question
-//    of it, the turn first (JobNotPlayedYet). A job under the variable of the layout's editor is no line.
+//    A job is played of a game that plays, and of a game short of its rink mask alone where the mask is of
+//    a selected time (unit 31j): the application makes that mask in passes of their own, which have the
+//    sink that discards alone and no audio branch with the flag as without it, and the graph that follows
+//    is the job's own. A managed run that calibrates (item 12) and a launch that turns the saved output
+//    (item 16) go on without the flag. With it no launch has played a job that turns, one that makes its
+//    alignment or one that calibrates in the graph it asks for, and each is refused by the job's name,
+//    behind what the start-up sees of the calibration and before every other question of it, the turn
+//    first (JobNotPlayedYet). The application never takes the settings' pace for a job, so a job whose
+//    mask is made in the graph it asks for, on a graph the application would keep, is refused first in
+//    item 12's own sentence with the pace read as the line's own word alone. A job under the variable of
+//    the layout's editor is no line.
 //    A job's scoreboard is its line's (item 7): a board drawn at saved corners and a board read with a
 //    layout are played, and a job that reads a board keeps the readings' timeline, which its run publishes.
 //    Corners nobody has chosen are answered as on the line without the flag (unit 31j): a detached run
@@ -1168,7 +1173,8 @@ std::optional<std::string> Playback(
       read->benchmark_detection,
       scans,
       materializes,
-      launch.realtime};
+      launch.realtime,
+      job};
   const auto seen = hm::application::amd::SeeCalibration(*resolved, calibrating, completion_asked);
   if (!seen.ok())
     return std::string(line_is) + " whose settings do not resolve: " + std::string(seen.status().message());
@@ -1198,16 +1204,25 @@ std::optional<std::string> Playback(
            "launch's: " +
         launch.game + " (" + seen->why + "): the one application does not measure such a game yet";
   }
-  // A job is played of a game that plays (unit 31g, JobLaunch.h). A managed run that calibrates (unit 30b)
-  // and a launch that turns the saved output (unit 30c) go on without the job's flag. With it the
-  // application's configurator shapes the sinks of every stage by the flag, the passes of a calibration
-  // among them, and the application never takes the settings' pace for a job, by which a graph that
-  // calibrates is kept or made again (OutputsOnAGraphTheCalibrationKeeps, below, reads the settings' pace
-  // for a line that is no job's). No launch has played a job that calibrates or turns: each is refused by
-  // the job's name, here, before every other question of the calibration, the turn first.
-  if (job)
-    if (const auto yet = hm::application::amd::JobNotPlayedYet(launch.game, seen->turns, seen->Calibrates(), seen->why))
+  // A job is played of a game that plays, and of a game short of its rink mask alone where the mask is of a
+  // selected time, which the application makes in passes of their own that discard, with the flag as
+  // without it (units 31g and 31j, JobLaunch.h). A managed run that calibrates (unit 30b) and a launch that
+  // turns the saved output (unit 30c) go on without the job's flag. No launch with the flag has played a job
+  // that turns, one that makes its alignment or one that calibrates in the graph it asks for: each is
+  // refused by the job's name, here, before every other question of the calibration, the turn first. One
+  // of them is asked unit 30b's own question before that: a job whose rink mask is made in the graph it
+  // asks for, under its archives, on a graph the application would keep. The application never takes the
+  // settings' pace for a job, so that question reads a job's pace as the line's own word alone
+  // (CalibratingLine::job), and such a job is refused in its sentence whatever the settings pace.
+  if (job) {
+    if (!seen->turns && !seen->solves && seen->in_its_own_graph)
+      if (const auto kept =
+              hm::application::amd::OutputsOnAGraphTheCalibrationKeeps(*resolved, calibrating, *seen, true))
+        return *kept;
+    if (const auto yet = hm::application::amd::JobNotPlayedYet(
+            launch.game, seen->turns, seen->solves, seen->in_its_own_graph, seen->why))
       return *yet;
+  }
   // A scan reads a saved calibration too, and makes none (unit 31f): where the start-up sees the launch
   // calibrate, as Program's line of the same game would, or the saved maps are of another canvas, the scan
   // is refused here by the game's name and in the application's own sentence, which the application says

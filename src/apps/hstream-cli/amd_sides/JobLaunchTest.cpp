@@ -529,27 +529,54 @@ void TestTheApplicationsStatements(const char* configurator, const char* applica
        amd::kMaterializationPublishesNothing,
        "The detection benchmark",
        "The stitching benchmark"});
+  // What a job's mask in passes stands on: each statement once, and the three in their order: the pace's
+  // test, the stage the configurator is handed, the pass's own shaping behind the configurator.
+  stand_once(application, amd::kJobPassStatements, {});
+  const std::string code = read(application);
+  size_t before = 0;
+  for (const char* statement : amd::kJobPassStatements) {
+    const size_t at = code.find(statement);
+    Expect(
+        at != std::string::npos && at >= before,
+        std::string("the application's statements of a pass stand in their order: ") + statement);
+    before = at == std::string::npos ? before : at;
+  }
 }
 } // namespace
 
-// A job that is not played yet (JobNotPlayedYet): one that turns the saved output, asked first, and one the
-// start-up sees calibrate, each with the start-up's words for what it sees; nothing for a job that plays.
+// A job that is not played yet (JobNotPlayedYet): one that turns the saved output, asked first, one that
+// makes its alignment and one that calibrates in the graph it asks for, each with the start-up's words for
+// what it sees; nothing for a job that plays, and nothing for one whose rink mask is made in passes.
 void TestAJobNotPlayedYet() {
-  Expect(!amd::JobNotPlayedYet("game", false, false, ""), "a job of a game that plays is asked nothing more");
-  Expect(!amd::JobNotPlayedYet("game", false, false, "words that say nothing"), "whatever the words");
-  const auto calibrates = amd::JobNotPlayedYet("game", false, true, "no saved rink mask");
+  Expect(!amd::JobNotPlayedYet("game", false, false, false, ""), "a job of a game that plays is asked nothing more");
+  Expect(!amd::JobNotPlayedYet("game", false, false, false, "words that say nothing"), "whatever the words");
+  // A rink mask in passes of its own: neither a turn, nor an alignment, nor the launch's own graph.
   Expect(
-      calibrates == std::optional<std::string>(
-                        "an encode job of a game that would be calibrated first: game (no saved rink mask): a job "
-                        "plays a saved calibration"),
-      "a job the start-up sees calibrate: " + calibrates.value_or("nothing"));
-  const auto turns = amd::JobNotPlayedYet("game", true, false, "the saved output is of another rotation");
+      !amd::JobNotPlayedYet("game", false, false, false, "no saved rink mask"),
+      "a job whose rink mask is made in passes of its own is asked nothing more");
+  const std::string first =
+      "an encode job of a game that would be calibrated first: game (WHY): a job plays a saved alignment, and makes "
+      "a rink mask only where it is of a selected time, in passes of its own";
+  const auto said = [&](const std::string& why) {
+    std::string words = first;
+    words.replace(words.find("WHY"), 3, why);
+    return std::optional<std::string>(words);
+  };
+  const auto solves = amd::JobNotPlayedYet("game", false, true, false, "a pending calibration");
+  Expect(solves == said("a pending calibration"), "a job that makes its alignment: " + solves.value_or("nothing"));
+  const auto own = amd::JobNotPlayedYet("game", false, false, true, "no saved rink mask");
+  Expect(
+      own == said("no saved rink mask"),
+      "a job whose rink mask is made in the graph it asks for: " + own.value_or("nothing"));
+  const auto each = amd::JobNotPlayedYet("game", false, true, true, "no saved state");
+  Expect(each == said("no saved state"), "a job that solves in the graph it asks for: " + each.value_or("nothing"));
+  const auto turns = amd::JobNotPlayedYet("game", true, false, false, "the saved output is of another rotation");
   Expect(
       turns == std::optional<std::string>(
                    "an encode job that would turn the saved output: game (the saved output is of another rotation): "
                    "a job plays the saved output at its own rotation"),
       "a job that turns the saved output: " + turns.value_or("nothing"));
-  const auto both = amd::JobNotPlayedYet("game", true, true, "a turn that makes its mask");
+  const auto both = amd::JobNotPlayedYet("game", true, true, true, "a turn that makes its mask");
   Expect(
       both && both->rfind("an encode job that would turn the saved output: game (a turn that makes its mask)", 0) == 0,
       "a job that turns and calibrates is refused for the turn: " + both.value_or("nothing"));

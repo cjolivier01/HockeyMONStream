@@ -75,6 +75,12 @@ The cases:
                 page opens at the job's first picture, and its address is a line of the run's log. The case
                 stands beside the job as its operator: it reads the address there and saves corners
                 (BOARD_CORNERS) over HTTP. The job goes on, draws the board at them and saves them
+  mask_passes   a game that is short of its rink mask alone, as a desktop that marked it leaves it: the saved
+                calibration pending from the mask's stage and the mask's file gone. The mask is of a selected
+                time, which both programs make in passes of their own before the graph the line asks for: the
+                job says the mask's stage and no other, once, the game has its mask and a complete calibration
+                under the owner it had, its maps are as they were, and the job's 4K copy is the launcher's
+                control's. Between the two runs the case takes the mask out again
   direct        the job's line started without the finalizer, which names no manifest
   watch         a job exported with a browser's watch (`--watch-program`)
   prompts       a job exported with its calibration's prompts kept (`--calibration-prompts`), under the
@@ -136,7 +142,7 @@ lifecycle.module = None
 
 CASES = ["bare", "archives", "capture_off", "label", "second_run", "moved", "interrupted", "terminated",
          "stitched_only", "stitched_map", "board_drawn", "board_read", "desktop_recipe", "corners_detached",
-         "corners_unasked", "corners_page", "direct", "watch", "prompts"]
+         "corners_unasked", "corners_page", "mask_passes", "direct", "watch", "prompts"]
 
 # The job's flag, and the one line the exporter writes it on: the control is the script without that line.
 FLAG = "--encode-job"
@@ -180,9 +186,9 @@ REFUSED = dict(
            "hstream-job exports",
     watch="watching a batch run in a browser (--encode-job under HSTREAM_BATCH_PREVIEW_DIR): export the job "
           "without --watch-program",
-    prompts="an encode job of a game that would be calibrated first: {} (the saved rink mask is not marked reviewed "
-            "and HSTREAM_RINK_MASK_PAINT_FLOW asks for its review (rink.mask_frame.manually_reviewed)): a job plays "
-            "a saved calibration")
+    prompts="calibrating with a prompt in a managed run: {} would be calibrated before the run that is published "
+            "(the saved rink mask is not marked reviewed and HSTREAM_RINK_MASK_PAINT_FLOW asks for its review "
+            "(rink.mask_frame.manually_reviewed)) and asked its operator's answer there")
 REFUSED_STATUS = 78
 
 # The archives a job writes, by the kind a receipt names each: the sink, the name its published file has and
@@ -216,6 +222,18 @@ BOARD_LAYOUT = ["--options=rink.scoreboard.readings.layout=vallco", "--options=r
 # method and the baseline's precision.
 DESKTOP_WORDS = ["--options=stitching.sync_method=audio",
                  "--options=pipeline.hmstitcher.properties.high-bit-depth=auto"]
+# A game short of its rink mask alone, as a desktop that marked it leaves it (the calibration's own case
+# `mask_only` marks a game so): what the saved calibration's state says then, and the mask's file, which is
+# gone. Both programs make the mask alone for such a game, under the calibration's own owner.
+MASK_OWED = dict(status="pending", rink_mask_status="pending", stale_from="rink-mask", artifacts_invalidated="true")
+MASK_FILE = "rink_mask_0.png"
+# The stitcher's record of a calibration's stage, and the stage of a rink mask.
+STAGE = re.compile(r"^HSTREAM_CALIBRATION stage=(\S+) status=(\S+)", re.M)
+MASK_STAGE = "rink-mask"
+# What a launch that makes a rink mask of a selected time leaves in the game beside the mask's file: the frame
+# the mask was made from, kept for the mask a rotation makes again, under this directory.
+MASK_INPUTS = "rink-mask-input/"
+
 # Corners nobody has chosen. The shared cropper answers a first picture without corners by its environment:
 # a detached run asks nobody and saves nothing; with prompts disabled the selector saves the four zeros that
 # switch the scoreboard off; with neither the selector's page opens and the run waits for its operator.
@@ -310,6 +328,22 @@ def save_job(config, arguments=None, capture=None):
             block.append("    capture_telemetry: " + ("true" if capture else "false"))
     lines[top + 1:top + 1] = block
     config.write_text("\n".join(lines) + ("\n" if ended else ""))
+
+
+def with_scalar(settings, path, value):
+    """A game's settings, as text, with one value written as text at `path`: every other byte stays, since
+    values such as a mask's signed time would not survive being read and written back as YAML. A key the map
+    at `path` has not yet is written as that map's first."""
+    import yaml
+    node = yaml.compose(settings)
+    for name in path[:-1]:
+        node = next(child for key, child in node.value if key.value == name)
+    for key, child in node.value:
+        if key.value == path[-1]:
+            return settings[:child.start_mark.index] + value + settings[child.end_mark.index:]
+    assert not node.flow_style and node.value, (path, "a map that is written in the flow style, or is empty")
+    first = node.value[0][0].start_mark
+    return settings[:first.index] + "%s: %s\n" % (path[-1], value) + " " * first.column + settings[first.index:]
 
 
 def save_start(config, seconds):
@@ -615,6 +649,33 @@ class Case:
         """The corners the copy's settings hold now, or nothing where the key is null."""
         return lifecycle().scoreboard_corners(self.config)
 
+    def calibration(self):
+        """The state the copy's settings save of its calibration (`hstream_ui.stitching_calibration`)."""
+        import yaml
+        return (yaml.safe_load(self.config.read_text()).get("hstream_ui") or {}).get("stitching_calibration") or {}
+
+    def unmasked(self, again=False):
+        """Makes the copy a game that is short of its rink mask alone, as a desktop that marked it leaves it:
+        the saved calibration pending from the mask's stage with its files marked as removed, under the owner
+        it has, and the mask's file gone. Every other byte of the settings stays. `again`: between two runs of
+        a case, where what the game was before the case's runs stays what it is held to. Returns the owner."""
+        owner = self.calibration().get("invalidation_id")
+        assert owner, (self.name, "the copy's calibration has no owner", self.calibration())
+        job, start, _ = saved_job(self.config)
+        settings = self.config.read_text()
+        for key, value in MASK_OWED.items():
+            settings = with_scalar(settings, ["hstream_ui", "stitching_calibration", key], value)
+        self.config.write_text(settings)
+        (self.state / MASK_FILE).unlink()
+        same_job, same_start, _ = saved_job(self.config)
+        marked = self.calibration()
+        assert (job, start) == (same_job, same_start) and marked.get("invalidation_id") == owner and all(
+            str(marked.get(key)).lower() == value for key, value in MASK_OWED.items()), (
+                self.name, "the copy's calibration was not marked as meant", marked)
+        if not again:
+            self.before = lifecycle().saved_state(self.root, self.context.game)
+        return owner
+
     def environment(self, application, games=None, more=None):
         """The environment a script, or a program's own line, is run in. `games` is the games' root, where the
         run is to find its game by that and not by where its script lies."""
@@ -691,16 +752,19 @@ class Case:
         self.leaves |= {new[0].name, PUBLICATION_LOCK}
         return new[0].name, yaml.safe_load(new[0].read_text())
 
-    def close(self, claimed=False):
+    def close(self, claimed=False, masked=False):
         """What the case's runs left in the game: what a playback writes, the receipts of its runs and the
-        publication's lock, and no artifact of the calibration among it. Then the copy goes."""
+        publication's lock, and no artifact of the calibration among it. With `masked` the case's runs made
+        the rink mask: the mask's file and the frames kept for it are theirs, and nothing else of the
+        calibration. Then the copy goes."""
         harness, context = lifecycle(), self.context
         after = harness.saved_state(self.root, context.game)
         changed = sorted(path for path in set(self.before) | set(after) if self.before.get(path) != after.get(path))
-        artifacts = [path for path in changed
-                     if path.endswith((".pto", ".tif", ".png")) or path == "stitching_canvas_provenance"]
+        masks = [path for path in changed if masked and (path == MASK_FILE or (path + "/").startswith(MASK_INPUTS))]
+        artifacts = [path for path in changed if path not in masks and (
+            path.endswith((".pto", ".tif", ".png")) or path == "stitching_canvas_provenance")]
         assert not artifacts, (self.name, "an artifact of the calibration changed", artifacts)
-        allowed = (["game-operation.yaml"] if claimed else []) + sorted(self.leaves)
+        allowed = (["game-operation.yaml"] if claimed else []) + sorted(self.leaves) + masks
         strangers = [path for path in harness.program_fake_strangers(changed, True) if path not in allowed]
         assert not strangers, (self.name, "changed in the game", strangers)
         shutil.rmtree(self.directory, ignore_errors=True)
@@ -1275,6 +1339,45 @@ def corners_case(context, name):
     print(json.dumps(told), flush=True)
 
 
+def mask_passes_case(context, name):
+    """A game short of its rink mask alone, whose mask is of a selected time: both programs make the mask in
+    passes of their own before the graph the line asks for, and the job is then the job of a game that plays.
+
+    Each run says the mask's stage, started and complete, once, and no stage of a solve; the game then has
+    its mask's file and a complete calibration under the owner it had, and its maps are as they were. The
+    control and the job each meet a game without its mask: between the two the case takes the mask out again
+    and marks the calibration as it was. The job's archive is the launcher's control's: a pass of a job has
+    the sink that discards alone, so nothing of a pass is in what the job publishes.
+    """
+    case = Case(context, name, recipe(context))
+    owner = case.unmasked()
+    maps = {path: told for path, told in case.before.items() if path.startswith("mapping_") or path.endswith(".pto")}
+    masks = []
+
+    def after(ran, what, operator):
+        stages = STAGE.findall(ran.printed)
+        said = [(stage, status) for stage, status in stages if stage not in ("calibration", "playback-restart")]
+        assert said and {stage for stage, _ in said} == {MASK_STAGE}, (
+            name + what, "the stages the run says of its calibration", stages)
+        assert [status for _, status in said].count("complete") == 1 and said[-1][1] == "complete", (
+            name + what, "the mask's stage is complete once, at its end", said)
+        saved = case.calibration()
+        assert (case.state / MASK_FILE).is_file() and (case.state / MASK_FILE).stat().st_size > 0, (
+            name + what, "the game has no rink mask")
+        assert saved.get("status") == "complete" and saved.get("rink_mask_status") == "complete" and saved.get(
+            "invalidation_id") == owner, (name + what, "the calibration the run left", saved, owner)
+        now = lifecycle().saved_state(case.root, context.game)
+        moved = sorted(path for path in maps if now.get(path) != maps[path])
+        assert not moved, (name + what, "the run replaced the alignment's files", moved)
+        masks.append(now[MASK_FILE][3])
+
+    told = played(case, frames=math.ceil(PLAYED * context.rate), after=after,
+                  between=lambda: case.unmasked(again=True))
+    told.update(owner=owner, masks=masks, same_mask=len(set(masks)) == 1)
+    told["changed"] = case.close(masked=True)
+    print(json.dumps(told), flush=True)
+
+
 def desktop_recipe_case(context, name):
     """A recipe with the two settings of the calibration the desktop's main window names on every line: the job
     is played as its managed run is, and its archives are the launcher's control's."""
@@ -1307,6 +1410,8 @@ def play_case(context, name):
         desktop_recipe_case(context, name)
     elif name in ("corners_detached", "corners_unasked", "corners_page"):
         corners_case(context, name)
+    elif name == "mask_passes":
+        mask_passes_case(context, name)
     elif name in ("direct", "watch", "prompts"):
         refused_case(context, name)
     else:

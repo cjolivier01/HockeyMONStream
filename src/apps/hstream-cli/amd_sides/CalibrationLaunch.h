@@ -99,6 +99,14 @@ namespace hm::application::amd {
 // the job's own switch of its recording, which the line of a managed run names beside `telemetry.enabled`
 // (ClipLengthTest.py; unit 30b).
 //
+// The last is the switch of the recorded sound, which the exported job's line names (unit 31j): the
+// exporter writes it itself for a game that saves no recipe (hstream-job/main.cpp), and a saved recipe
+// names it for the recorded sound. A calibration's pass has no audio branch whatever it says: the
+// application switches every `hmaudio*` section off in a pass's pipeline after everything of the launch
+// (configure_rink_mask_preparation_pipeline, down to use_only_fake_sink), and PipelinesOf shapes a pass
+// so. In the graph that plays it is the setting it is on a line that plays, and the sinks' side is asked
+// for the instance's audio there (ArchiveLaunch.h). The job's case `mask_passes` is its launch for real.
+//
 // The nine after it are what the Stitching Experiments dialog names on the line of a candidate's solve
 // beside its count (unit 30e; StitchingExperimentDialog.cpp, base_arguments). Six are constants of the
 // desktop's source, which are open at the one value that source writes and at no other (kDesktopConstants,
@@ -145,6 +153,9 @@ inline constexpr OpenSetting kOpenCalibrationSettings[] = {
     {"stitching.control_point_selection", "how the control points of the solve this launch makes are selected"},
     {"stitching.blend_mode", "the stitcher's blend, a choice of the launch that renders"},
     {"stitching.blend_feather_fraction", "the alpha blend's width, with the blend"},
+    {"pipeline.hmaudio.enable",
+     "the switch of the recorded sound, which the exported job's line names: a calibration's pass has no audio "
+     "branch whatever it says, and the graph that plays takes it as a line that plays does"},
 };
 
 // A setting the desktop writes at one value itself, and that value as its source has it. The six are one
@@ -267,6 +278,10 @@ struct CalibratingLine {
   bool materializes = false;
   // The line asks for the source's pace (`--render-realtime`).
   bool paced = false;
+  // The line is an exported job's (`--encode-job`; JobLaunch.h). The application never takes the settings'
+  // pace for a job (PipelineApp.cpp: the paced default of `playback.realtime` is asked with `!encode_job_`),
+  // so a job's pace is the line's own word alone.
+  bool job = false;
 
   // A launch of Program makes the rink mask; one of the panorama alone where it is asked for it.
   bool MakesMask() const {
@@ -307,6 +322,11 @@ struct CalibratingLine {
 //   - the three switches (`telemetry.enabled`, the cropper's `show-scoreboard`, the job's
 //     `capture_telemetry`): 0, 1 or a YAML boolean, as the configurator and the launcher's resolvers read
 //     a switch;
+//   - the switch of the recorded sound (`pipeline.hmaudio.enable`, unit 31j): 0 or 1, the two numbers the
+//     exporter and the desktop write. The application's parser of the audio's section reads the key as a
+//     whole number and keeps what it had for a text that is none (parse_hmaudio_yaml, set_config_from_yaml,
+//     which prints the error and goes on); the AMD launcher's resolver reads 0, 1 or a YAML boolean
+//     (hm::program::ResolveProgramAudioConfig). One of the two numbers is what both read alike;
 //   - the detector's file, the model cache's directory and the sound device are texts: any one value;
 //   - the rotation's two keys: hm::program::ResolveCalibrationRotation, which reads each value as the
 //     configurator's own reader does (Configurator's effective_stitch_output_rotation: one finite number,
@@ -892,8 +912,9 @@ std::optional<std::string> PanoramaLineReadsNoRecording(const ProgramLaunch& lau
 // asked a prompt, and of the panorama's line. Without the job's flag that line writes no archive and
 // records nothing, so that a run of it has nothing to publish, and the start-up takes it under a manifest
 // for no line before it asks this. With the flag it is the stitched-only job (JobLaunch.h, unit 31g), whose
-// run publishes its archive: a job the start-up sees calibrate is refused by the job's own name before
-// this is asked, so the sentence here is said of no line.
+// run publishes its archive. The panorama's line makes no rink mask, so a stitched-only job the start-up
+// sees calibrate makes its alignment or calibrates in the graph it asks for, and is refused by the job's
+// own name before this is asked (JobNotPlayedYet): the sentence here is said of no line.
 std::optional<std::string> CalibrationOfALaterPart(
     const ProgramLaunch& launch,
     const CalibratingLine& line,
@@ -983,9 +1004,11 @@ std::optional<std::string> SavedSolveInputsRefused(const ProgramLaunch& launch, 
 //
 // The three facts are read as the application reads them (PipelineApp.cpp):
 //   - the pace: the line's `--render-realtime`, or `playback.realtime` of the launch's settings where it
-//     reads as a YAML boolean. An opened line that calibrates is no exported job's (a job the start-up
-//     sees calibrate is refused by the job's name before this is asked: JobLaunch.h, unit 31g), has no
-//     headless render and is no benchmark's, which is what else the application asks there;
+//     reads as a YAML boolean. For an exported job the line's own word alone (CalibratingLine::job): the
+//     application asks the settings' pace only of a launch that is no job's, has no headless render and is
+//     no benchmark's, and an opened line that calibrates is neither of the last two. A job whose mask is
+//     made in the graph it asks for is asked this first, and is refused by the job's name where the graph
+//     would be made again (JobLaunch.h, JobNotPlayedYet, unit 31j);
 //   - the start: the line's `--start-time`, else `playback.start_seconds` of the launch's settings
 //     (hm::program::ResolveProgramPlaybackStart, whose arithmetic is the application's);
 //   - the reference: the line's `--stitch-frame-time`, else `stitching.stitch_frame_time` as the

@@ -213,9 +213,12 @@ JOB_FILMED = ("an encode job with a scoreboard from its own camera (--encode-job
 JOB_OUTPUTS_UNRESOLVED = ("a stitched-only job whose outputs' settings do not resolve: Invalid Program output "
                           "configuration: Output setting must fit a positive integer: "
                           "runtime.amd.output.keyframe_interval")
-JOB_CALIBRATES = "an encode job of a game that would be calibrated first: game (%s): a job plays a saved calibration"
-JOB_UNDER_A_PROMPT = JOB_CALIBRATES % ("the saved rink mask is not marked reviewed and HSTREAM_RINK_MASK_PAINT_FLOW "
-                                       "asks for its review (rink.mask_frame.manually_reviewed)")
+JOB_CALIBRATES = ("an encode job of a game that would be calibrated first: game (%s): a job plays a saved alignment, "
+                  "and makes a rink mask only where it is of a selected time, in passes of its own")
+# A job under a prompt's variable is its line's own refusal: a managed run that is asked a prompt (unit 31j).
+JOB_UNDER_A_PROMPT = ("calibrating with a prompt in a managed run: game would be calibrated before the run that is "
+                      "published (the saved rink mask is not marked reviewed and HSTREAM_RINK_MASK_PAINT_FLOW asks "
+                      "for its review (rink.mask_frame.manually_reviewed)) and asked its operator's answer there")
 JOB_TURNS = ("an encode job that would turn the saved output: game (", "): a job plays the saved output at its own "
              "rotation")
 # Hugin's tools, each named by its variable as a program every host has: a launch the start-up sees solving is
@@ -2268,9 +2271,11 @@ def main():
     job_refused(job, "a managed run whose manifest does not read (HSTREAM_JOB_MANIFEST): Unable to open run manifest: "
                 "No such file or directory", "a job whose manifest is not there", switched_off,
                 HSTREAM_JOB_MANIFEST=os.path.join(root, "no-manifest.yaml"))
-    # A job is played of a game that plays: one the start-up sees calibrate, under a prompt's variable too,
-    # and one that turns the saved output, is refused by the job's name before every other question of the
-    # calibration.
+    # A job is played of a game that plays, and of one that is short of its rink mask alone where the mask is
+    # of a selected time, which is made in passes (unit 31j). One that makes its alignment, one that calibrates
+    # in the graph it asks for and one that turns the saved output is refused by the job's name before every
+    # other question of the calibration. Under a prompt's variable the mask would be made again in passes, and
+    # the job is refused as its line without the flag is: a managed run that is asked a prompt.
     job_refused(job, JOB_UNDER_A_PROMPT,
                 "a job under the variable of the mask's review, of a mask not marked reviewed", running,
                 HSTREAM_RINK_MASK_PAINT_FLOW="1", **under)
@@ -2278,8 +2283,33 @@ def main():
         PROGRAM_SETTINGS + "  scoreboard: {perspective_polygon: [[0, 0], [0, 0], [0, 0], [0, 0]]}\n",
         without=("rink_mask_0.png",))
     unmasked["~/run.yaml"] = running["~/run.yaml"]
-    job_refused(job, JOB_CALIBRATES % "no saved rink mask", "a job of a game without its rink mask", unmasked,
+    # The job of a game without its rink mask goes on and needs a device. Here it also names a key the
+    # calibration's closed table does not open, and the refusal names that key: the job's name is not what
+    # refuses it, and the exporter's own switch of the recorded sound is a line of that table.
+    job_refused([*job, "--options=pipeline.hmaudio.source-id=1"],
+                "calibrating: the launch's options or overlay name pipeline.hmaudio.source-id, and a launch that "
+                "calibrates game names only the settings its table opens (kOpenCalibrationSettings)",
+                "a job of a game without its rink mask, with a key outside the calibration's table", unmasked,
                 **under)
+    job_refused([*job_of("ENCODE_PROGRAM_4K_FILE"), "--options=pipeline.hmaudio.enable=true"],
+                "calibrating with a setting that does not read: pipeline.hmaudio.enable is no switch of the "
+                "recorded sound: it reads as 0 or 1",
+                "a job of a game without its rink mask, with the sound's switch spelled as a boolean", unmasked,
+                **under)
+    # A mask of the first frame is made in the graph the job asks for: on a graph the application would keep,
+    # refused in that question's own sentence; from later in the recording, where the graph would be made
+    # again, by the job's name.
+    job_refused([*job, "--options=stitching.rink_mask_frame_time=auto"],
+                "an archive, a preview or the stitched monitor on a graph that calibrates and goes on playing: game "
+                "would be calibrated in the launch's own graph (no saved rink mask), which the application keeps "
+                "where the launch is not paced, plays from the recording's beginning and has its calibration's "
+                "reference there",
+                "a job whose rink mask would be made in the graph it asks for, which the application would keep",
+                unmasked, **under)
+    job_refused([*job, "--options=stitching.rink_mask_frame_time=auto", "--start-time=5"],
+                JOB_CALIBRATES % "no saved rink mask",
+                "the same job from later in the recording, whose graph the application would make again",
+                unmasked, **under)
     job_refused([*job, "--force-reconfigure"], JOB_CALIBRATES % "--force-reconfigure",
                 "a job with a forced calibration", running, **under)
     job_refused([*stitched_only, "--force-reconfigure"], JOB_CALIBRATES % "--force-reconfigure",

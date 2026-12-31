@@ -331,7 +331,9 @@ void TheTable() {
       "pipeline.primary-gie.config-file",
       "runtime.amd.model_cache.directory",
       "pipeline.hmaudio.alsa-dest-device",
-      "hstream_ui.job.capture_telemetry"};
+      "hstream_ui.job.capture_telemetry",
+      // The switch of the recorded sound, which the exported job's line names (unit 31j).
+      "pipeline.hmaudio.enable"};
   // The two settings the rotation's option writes (unit 30c): of the calibration's own settings, and open
   // on a playback's line too, which names the rotation by every spelling its table has.
   const std::set<std::string> rotations(
@@ -355,7 +357,7 @@ void TheTable() {
     Expect(std::string(open.why).size() > 10, key + " says why it is open");
     Expect(
         calibrations.count(key) + others.count(key) + rotations.count(key) + dialogs.count(key) == 1,
-        key + " is one of the twenty-five");
+        key + " is one of the twenty-six");
     // The closed table of a launch that calibrates, and the wider rule of a line that plays.
     Expect(amd::CalibrationMayName(key), "a launch that calibrates may name " + key);
     // The table names leaves: a key below one of its keys is none of it, and neither is a key that only
@@ -1914,6 +1916,12 @@ void TheSides(const fs::path& configs, const fs::path& root) {
       for (const char* key :
            {"telemetry.enabled", "pipeline.hmplaycropper.show-scoreboard", "hstream_ui.job.capture_telemetry"})
         value_row(std::string(key) + "=maybe", unread + key + " is no switch: it reads as 0, 1 or a boolean");
+      // The switch of the recorded sound (unit 31j): 0 or 1, which the application's parser of the audio's
+      // section and the launcher's resolver read alike; a boolean's spelling and any other number are not.
+      for (const char* value : {"true", "false", "2", "on", "maybe"})
+        value_row(
+            std::string("pipeline.hmaudio.enable=") + value,
+            unread + "pipeline.hmaudio.enable is no switch of the recorded sound: it reads as 0 or 1");
       // The blend, which the Stitching Experiments dialog names on every line it makes: a mode the live
       // stitcher does not run and an alpha blend's width outside its bounds, each in the words of the reader
       // that refuses it, which are the configurator's.
@@ -1958,6 +1966,8 @@ void TheSides(const fs::path& configs, const fs::path& root) {
             "hstream_ui.job.capture_telemetry=true",
             "pipeline.hmaudio.alsa-dest-device=1",
             "pipeline.hmaudio.alsa-dest-device=hstream_null",
+            "pipeline.hmaudio.enable=0",
+            "pipeline.hmaudio.enable=1",
             "stitching.control_point_filtering.epipolar_ransac=false",
             "stitching.calibration_frame_count=2",
             "stitching.max_output_width=2048",
@@ -3407,6 +3417,20 @@ void TheSight(const fs::path& settings, const fs::path& state, const fs::path& h
     row(keeps({first_frame, "playback.realtime=1"}, archive, true),
         kept(other_time),
         "a pace the application does not read as one");
+    // An exported job's pace is the line's own word alone (unit 31j): the application never takes the
+    // settings' pace for a job, so the settings' pace takes no job's graph out of the kept kind, and the
+    // line's own word does.
+    {
+      amd::CalibratingLine job = archive;
+      job.job = true;
+      row(keeps({first_frame}, job, true), kept(other_time), "a job's mask of the first frame, into an archive");
+      row(keeps({first_frame, "playback.realtime=true"}, job, true),
+          kept(other_time),
+          "a job, with a pace the settings name: the application takes none for a job");
+      row(keeps({first_frame, "playback.realtime=true"}, paced(job), true), "nothing", "a job's line that asks the pace");
+      row(keeps({first_frame}, from(job, 1), true), "nothing", "a job from a nanosecond after the beginning");
+      row(keeps({"stitching.rink_mask_frame_time=-2"}, job, true), "nothing", "a job's mask made again in passes");
+    }
     // The reference: the line's, else the settings'. A reference the line names that is another time than
     // the game's makes the alignment again, in the launch's own graph.
     row(keeps({undrawn, first_frame}, named(archive, "00:00:05"), true), "nothing", "a reference after the beginning");

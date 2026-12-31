@@ -84,9 +84,9 @@ REFUSED = dict(
            "hstream-job exports",
     watch="watching a batch run in a browser (--encode-job under HSTREAM_BATCH_PREVIEW_DIR): export the job "
           "without --watch-program",
-    prompts="an encode job of a game that would be calibrated first: {} (the saved rink mask is not marked reviewed "
-            "and HSTREAM_RINK_MASK_PAINT_FLOW asks for its review (rink.mask_frame.manually_reviewed)): a job plays "
-            "a saved calibration")
+    prompts="calibrating with a prompt in a managed run: {} would be calibrated before the run that is published "
+            "(the saved rink mask is not marked reviewed and HSTREAM_RINK_MASK_PAINT_FLOW asks for its review "
+            "(rink.mask_frame.manually_reviewed)) and asked its operator's answer there")
 # The archives a line may name: the sink, the name of its file, the kind its sidecar states, its sink's
 # number, its size, and what each program opens it at where nothing names a bitrate, in kbit/s.
 ARCHIVES = {
