@@ -209,7 +209,7 @@ struct ProgramLaunch;
 // ReadScoreboardUse: what the cropper will find decides whether it asks); nothing for any other launch:
 //
 //   "an encode job with a scoreboard from its own camera (--encode-job with rink.scoreboard.camera.enabled):
-//   the one application plays no scoreboard's camera yet";
+//   no launch has played a job with a scoreboard's camera";
 //
 //   "an encode job that would ask for its scoreboard's corners (--encode-job; the launch draws or reads a
 //   scoreboard and GAME has no saved corners): a job runs with nobody to choose them". The shared cropper

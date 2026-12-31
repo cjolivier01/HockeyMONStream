@@ -6679,13 +6679,17 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
       fs::remove(manifest);
       unsetenv("HSTREAM_JOB_MANIFEST");
     }
-    // A scoreboard in use: this game's four corners at nought are none. The board's own camera is refused
-    // on every line of Program's; saved corners at which the board is drawn are played (unit 30d).
-    const std::string not_yet = "what the one application does not play yet: ";
+    // A scoreboard in use: this game's four corners at nought are none. The camera's switch alone is no
+    // camera to the launcher's resolver, which draws from the camera's own crop: refused in the launcher's
+    // words (unit 31i; a camera with its crop and a recording is ScoreboardCameraLaunchTest's). Saved
+    // corners at which the board is drawn are played (unit 30d).
+    const std::string no_crop =
+        "a Program launch the AMD launcher refuses: AMD scoreboard requires a saved polygon; select it before "
+        "playback";
     refused_for(
         program_with("--options=rink.scoreboard.camera.enabled=true"),
-        not_yet + "a scoreboard from its own camera (rink.scoreboard.camera.enabled)",
-        "Program with the scoreboard's own camera");
+        no_crop,
+        "Program with the scoreboard camera's switch alone");
     WriteGame(
         game,
         std::string(kCompleteSettings) +
@@ -6964,10 +6968,7 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
     masked("");
     std::vector<std::string> filmed = archived;
     filmed.push_back("--options=rink.scoreboard.camera.enabled=true");
-    refused_for(
-        filmed,
-        not_yet + "a scoreboard from its own camera (rink.scoreboard.camera.enabled)",
-        "an archive's line with the scoreboard's own camera");
+    refused_for(filmed, no_crop, "an archive's line with the scoreboard camera's switch alone");
     WriteGame(game, kCompleteSettings);
   }
   // Program into its archives (unit 26): the Program archive, the 4K copy, the mobile copy and the stitched
@@ -10085,10 +10086,11 @@ void TheExportedJob(const fs::path& games) {
   opened(bare, "the job of the game that plays, once more");
   // A job's scoreboard (JobsScoreboardNotPlayed). A board that is drawn at saved corners is played by a job
   // as by every line into archives (unit 26), and so is one that is read with a layout, whose run keeps the
-  // readings' timeline. A job has nobody to choose a board's corners and plays no scoreboard's camera: each
-  // is refused by the job's name, ahead of what the same line without the flag is answered: the camera's own
-  // refusal, and for corners nobody chose the selector's page at its first picture (unit 30d). The panorama's
-  // line draws and reads no board, and the stitched-only job is asked for none.
+  // readings' timeline. A job has nobody to choose a board's corners, and no launch has played one with a
+  // scoreboard's camera: each is refused by the job's name, ahead of what the same line without the flag is
+  // answered: the camera's own question (unit 31i), and for corners nobody chose the selector's page at its
+  // first picture (unit 30d). The panorama's line draws and reads no board, and the stitched-only job is
+  // asked for none.
   {
     const auto with_board = [&](const std::string& scoreboard) {
       WriteGame(
@@ -10111,18 +10113,38 @@ void TheExportedJob(const fs::path& games) {
     opened(read, "a job of a game whose scoreboard is read with a layout");
     opened(without_the_flag(read), "and the same line without the flag, the managed run it is read as");
     opened(stitched_only, "the stitched-only job of a game whose scoreboard is drawn: the panorama draws none");
-    std::vector<std::string> filmed = bare;
-    filmed.push_back("--options=rink.scoreboard.camera.enabled=true");
+    // The camera's switch alone is no camera to the launcher's resolver, which draws from the camera's own
+    // crop: the use does not read, the job's question says nothing, and the line's own refuses it in the
+    // launcher's words, with the flag and without (unit 31i).
+    const std::string no_crop =
+        "a Program launch the AMD launcher refuses: AMD scoreboard requires a saved polygon; select it before "
+        "playback";
+    std::vector<std::string> switched = bare;
+    switched.push_back("--options=rink.scoreboard.camera.enabled=true");
+    refused_for(switched, no_crop, "a job with the scoreboard camera's switch alone");
+    refused_for(without_the_flag(switched), no_crop, "and the same line without the flag");
+    // A camera with its crop and its source's size is a camera in use. The one application plays it on
+    // Program's line (unit 31i), and no launch has played a job with one: refused by the job's name, ahead of
+    // the camera's own question, which the same line without the flag is asked: this game has no recording
+    // for the camera, and the launcher's reader of it refuses that.
+    with_board(
+        "  scoreboard: {camera: {enabled: true, polygon: [[10, 10], [200, 10], [200, 100], [10, 100]], "
+        "source_dimensions: [1920, 1080]}}\n");
     refused_for(
-        filmed,
-        "an encode job with a scoreboard from its own camera (--encode-job with rink.scoreboard.camera.enabled): the "
-        "one application plays no scoreboard's camera yet",
+        bare,
+        "an encode job with a scoreboard from its own camera (--encode-job with rink.scoreboard.camera.enabled): no "
+        "launch has played a job with a scoreboard's camera",
         "a job with the scoreboard's own camera");
-    refused_for(
-        without_the_flag(filmed),
-        "what the one application does not play yet: a scoreboard from its own camera "
-        "(rink.scoreboard.camera.enabled)",
-        "and the same line without the flag, in its line's own words");
+    {
+      std::optional<int> finished;
+      const std::string said =
+          Says("the same line without the flag", [&] { finished = Start(without_the_flag(bare)); });
+      const std::string begins =
+          "The AMD application does not yet support a Program launch the AMD launcher refuses: ";
+      Expect(
+          finished && *finished == 78 && said.rfind(begins, 0) == 0,
+          "and the same line without the flag is asked the camera's own question: " + said);
+    }
     // No corners saved: the baseline draws the board, and the cropper would ask for them at its first picture.
     with_board("");
     refused_for(

@@ -418,8 +418,9 @@
 //    of it, the turn first (JobNotPlayedYet). A job under the variable of the layout's editor is no line.
 //    A job's scoreboard is its line's (item 7): a board drawn at saved corners and a board read with a
 //    layout are played, and a job that reads a board keeps the readings' timeline, which its run publishes.
-//    A job has nobody to choose a board's corners, and plays no scoreboard's camera: each is refused by the
-//    job's name (JobsScoreboardNotPlayed). The window's two settings on a job's line are item 15's.
+//    A job has nobody to choose a board's corners, and no launch has played a job with a scoreboard's
+//    camera (unit 31i plays the camera on a line that is no job's): each is refused by the job's name
+//    (JobsScoreboardNotPlayed). The window's two settings on a job's line are item 15's.
 //    Every other refusal of a job is its line's own without the flag.
 //    The stitched-only job goes on too: the panorama's line into the stitched archive alone, in a managed
 //    run. The launcher's parser takes no archive on that line, so its reading is made of the line without

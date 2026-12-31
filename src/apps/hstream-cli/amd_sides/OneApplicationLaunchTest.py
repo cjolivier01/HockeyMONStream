@@ -208,8 +208,12 @@ JOB_MATERIALIZES = ("an encode job that materializes selected frames (--encode-j
                     "publication, scans, masks or cleanup")
 JOB_MAP_UNRESOLVED = ("a stitched-only job whose rink map's settings do not resolve: Invalid output.rink-map size, "
                       "position or pool-frames (2..32)")
+# What the launcher's resolver says of a scoreboard camera's switch with no crop of the camera's picture
+# beside it: the switch alone names no camera it can draw from.
+NO_CROP = ("a Program launch the AMD launcher refuses: AMD scoreboard requires a saved polygon; select it before "
+           "playback")
 JOB_FILMED = ("an encode job with a scoreboard from its own camera (--encode-job with rink.scoreboard.camera.enabled): "
-              "the one application plays no scoreboard's camera yet")
+              "no launch has played a job with a scoreboard's camera")
 JOB_UNSELECTED = ("an encode job that would ask for its scoreboard's corners (--encode-job; the launch draws or reads "
                   "a scoreboard and game has no saved corners): a job runs with nobody to choose them")
 JOB_OUTPUTS_UNRESOLVED = ("a stitched-only job whose outputs' settings do not resolve: Invalid Program output "
@@ -1674,14 +1678,13 @@ def main():
                                      "  scoreboard: {perspective_polygon: [[0, 0], [0, 0], [0, 0], [0, 0]]}\n" +
                                      recorded), line=PROGRAM_OF)
 
-    # A scoreboard in use on Program's line: the board's own camera is refused on every line of Program's.
-    # Saved corners at which the board is drawn are played from unit 30d on: such a launch goes on and needs
-    # a device, and its rows are below, with a closed key beside the board. Four corners at nought are no
-    # scoreboard.
-    not_yet = "what the one application does not play yet: "
-    program_refused(["--options=rink.scoreboard.camera.enabled=true"],
-                    not_yet + "a scoreboard from its own camera (rink.scoreboard.camera.enabled)",
-                    "Program with the scoreboard's own camera", switched_off)
+    # A scoreboard in use on Program's line. The camera's switch alone is no camera to the launcher's
+    # resolver, which draws from the camera's own crop: refused in the launcher's words on every line of
+    # Program's (unit 31i: a camera with its crop and a recording goes on and needs a device). Saved corners at
+    # which the board is drawn are played from unit 30d on: such a launch goes on too, and its rows are
+    # below, with a closed key beside the board. Four corners at nought are no scoreboard.
+    program_refused(["--options=rink.scoreboard.camera.enabled=true"], NO_CROP,
+                    "Program with the scoreboard camera's switch alone", switched_off)
 
     # A setting of the stitching's calibration that the options or the overlay name, for both lines. The
     # application's configurator decides what a launch does to a game's calibration by such settings, by
@@ -2036,7 +2039,7 @@ def main():
     # A scoreboard in use (units 26 and 30d): saved corners at which the board is drawn are played into
     # archives, into the sink that discards and beside a preview. A line that goes on needs a device, so here
     # it also names a closed key, and the refusal names that key: the board is not what refuses it. The
-    # board's own camera is refused into archives too.
+    # camera's switch alone is refused into archives too.
     drawn = program_game(PROGRAM_SETTINGS +
                          "  scoreboard: {perspective_polygon: [[100, 50], [400, 50], [400, 150], [100, 150]]}\n")
     for sinks in ("FAKE", "RENDER", "RENDER,FAKE", ARCHIVES + ",RENDER"):
@@ -2047,9 +2050,9 @@ def main():
         program_refused(["--enable-sinks=" + sinks, counted], naming("stitching.mapping_backend"),
                         f"Program into {sinks} of a game whose scoreboard is drawn, with a closed key", drawn,
                         line=PROGRAM_OF)
-        program_refused(["--enable-sinks=" + sinks, "--options=rink.scoreboard.camera.enabled=true"],
-                        not_yet + "a scoreboard from its own camera (rink.scoreboard.camera.enabled)",
-                        f"Program into {sinks} with the scoreboard's own camera", switched_off, line=PROGRAM_OF)
+        program_refused(["--enable-sinks=" + sinks, "--options=rink.scoreboard.camera.enabled=true"], NO_CROP,
+                        f"Program into {sinks} with the scoreboard camera's switch alone", switched_off,
+                        line=PROGRAM_OF)
 
     # ---- Unit 31c: the detection benchmark's line, and every launch next to it that the start-up refuses ----
 
@@ -2318,12 +2321,20 @@ def main():
     # A cleanup's word beside the job's flag is no playback's line: the launcher's reading stays the one of
     # the line as it is, and the launch ends in the parser's words for the flag, as a cleanup that is none.
     turned_down(["-g", "game", "--clean", "--encode-job"], "INVALID_ARGUMENT: Unknown option --encode-job")
-    # A job's scoreboard (JobsScoreboardNotPlayed): a job plays no scoreboard's camera and has nobody to choose
-    # a board's corners, each by the job's name. A board that is drawn at saved corners is played by a job as
-    # by every line into archives: such a line goes on and needs a device, so here it also names a closed key,
-    # and the refusal names that key: the board is not what refuses the job.
-    job_refused([*job, "--options=rink.scoreboard.camera.enabled=true"], JOB_FILMED,
-                "a job with the scoreboard's own camera", running, **under)
+    # A job's scoreboard (JobsScoreboardNotPlayed): no launch has played a job with a scoreboard's camera, and a
+    # job has nobody to choose a board's corners, each by the job's name. The camera's switch alone is no
+    # camera to the launcher's resolver: the job's question says nothing of it, and the line's own refuses it
+    # in the launcher's words. A camera with its crop and its source's size is one, and a job with it is
+    # refused by the job's name. A board that is drawn at saved corners is played by a job as by every line
+    # into archives: such a line goes on and needs a device, so here it also names a closed key, and the
+    # refusal names that key: the board is not what refuses the job.
+    job_refused([*job, "--options=rink.scoreboard.camera.enabled=true"], NO_CROP,
+                "a job with the scoreboard camera's switch alone", running, **under)
+    filmed = program_game(PROGRAM_SETTINGS +
+                          "  scoreboard: {camera: {enabled: true, polygon: [[10, 10], [200, 10], [200, 100], "
+                          "[10, 100]], source_dimensions: [1920, 1080]}}\n")
+    filmed["~/run.yaml"] = running["~/run.yaml"]
+    job_refused(job, JOB_FILMED, "a job with the scoreboard's own camera", filmed, **under)
     unselected = dict(program)
     unselected["~/run.yaml"] = running["~/run.yaml"]
     job_refused(job, JOB_UNSELECTED, "a job of a game whose scoreboard's corners nobody has chosen", unselected,

@@ -189,7 +189,7 @@ std::optional<std::string> JobsScoreboardNotPlayed(const ProgramLaunch& launch) 
     return std::nullopt;
   if (use->camera)
     return "an encode job with a scoreboard from its own camera (" + flag +
-        " with rink.scoreboard.camera.enabled): the one application plays no scoreboard's camera yet";
+        " with rink.scoreboard.camera.enabled): no launch has played a job with a scoreboard's camera";
   if (use->unselected)
     return "an encode job that would ask for its scoreboard's corners (" + flag +
         "; the launch draws or reads a scoreboard and " + launch.game.filename().string() +
