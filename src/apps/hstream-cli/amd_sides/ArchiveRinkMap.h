@@ -60,10 +60,18 @@ using RinkMapLoad =
     std::function<absl::StatusOr<std::shared_ptr<const hm::stitching::PlaybackRinkMap>>(const std::filesystem::path&)>;
 
 // The directory of the launch's game as its resolved document names it: the one the configurator gives the
-// play tracker for the same map (`pipeline.ds-playtracker.private-properties.rink-camera-game-directory`).
-// The configurator gives it to a play tracker that is on, and every line that writes an archive has one: the
-// launcher's admission, which the start-up asks, refuses a Program line whose play tracker is off, and the
-// stitched playback's line writes no archive. Nothing where the document names none.
+// stitcher for the game's saved calibration (`pipeline.hmstitcher.config-file`). The configurator writes
+// that key over whatever a layer left there, for every pipeline that has the stitcher's section, with the
+// stitcher on or off (Configurator::setup_stitcher_and_masks: the assignment is a statement of that
+// section's own block, under no test of the stitcher), and the structural file has the section: in no
+// stage of a launch is the key a layer's. A document without the key is asked the one the configurator
+// gives the play tracker for the same map (`pipeline.ds-playtracker.private-properties.rink-camera-game-
+// directory`, Configurator::materialize_playtracker_config), which it writes from the same directory, in
+// the same function, but only for a play tracker that is on: on Program's line the two are one directory.
+// The panorama's stage switches the play tracker off, and writes an archive in the stitched-only job
+// (JobLaunch.h, unit 31g): there the play tracker's key is whatever a layer left in it, which is why the
+// stitcher's is asked first. Nothing where the document names neither. amd_playing_sides_test holds the
+// configurator's statements, and where the stitcher's stands.
 std::optional<std::filesystem::path> RinkMapGameDirectory(const YAML::Node& document);
 
 // The map for the archives of a launch whose resolved document is `document`. Where `output.rink-map` is off
