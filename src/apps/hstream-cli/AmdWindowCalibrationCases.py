@@ -35,7 +35,11 @@ calibration has, and a case is no desktop: it asks the program under test's own 
                     preview
     new_stitched    Stitching Calibration mode of such a game under the embedded windows, with the two dialogs
                     switched off: the panorama's line with the group and the count; the alignment is made
-                    in the launch's own graph, which is made again behind it, and the stitched picture plays
+                    in the launch's own graph, which is made again behind it, and the stitched picture plays.
+                    The case is of a start behind the recording's beginning, and refuses another: from the
+                    beginning, not paced, the application keeps the graph it calibrates in and refuses the
+                    line for the monitor on it, where the launcher calibrates in passes and plays it; no
+                    case here plays that
     restart         Restart Stage, which the window forces for a run in Stitching Calibration mode alone. A
                     game calibrated in that mode by a desktop that embeds no window, with Render off (the
                     panorama's line into the sink that discards, the leveling and the crop asked and
@@ -432,6 +436,10 @@ def new_preview(line):
 
 
 def new_stitched(line):
+    # From the recording's beginning the line is another launch: the application keeps a graph that is not
+    # paced, starts there and has its reference there, and refuses the monitor on it before the game is claimed.
+    assert float(line.context.start) > 0, (
+        line.name, "this case plays from behind the recording's beginning", line.context.start)
     owner = line.staged(more=NO_DIALOGS, record=PANORAMAS_RECORD)
     play = line.play(owner, calibration_mode=True)
     return calibrated_under(line, play, owner, {}, "Stitching Calibration mode of a game still to calibrate",

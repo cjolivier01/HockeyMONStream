@@ -521,7 +521,7 @@ CALIBRATING = {
     "-c": (PLAYED, "as on a line that plays"),
     "--enable-sinks=%1": (PLAYED, "unit 30a into the sink that discards; an archive, a preview and a managed run "
                                   "where the graph is made again behind the calibration: unit 30b"),
-    "--show": (PLAYED, "unit 30e, with the render sink among the line's sinks; the cases' lines leave it out"),
+    "--show": (PLAYED, "unit 30e, with the render sink among the line's sinks"),
     "--show-scaled=%1": (REFUSED, "unit 31h"),
     "--options=%1": (OPEN, CLOSED_TABLE + ": the group's six at the desktop's values (unit 30e)"),
     "--options=pipeline.hmstitcher.calibration-frame-count=%1": (OPEN, CLOSED_TABLE),

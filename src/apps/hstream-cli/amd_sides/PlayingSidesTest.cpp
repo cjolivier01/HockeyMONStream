@@ -6976,6 +6976,33 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
           "egl - -",
           "a stitched playback under a window with a completion asked, at the source's pace");
       unprepared();
+      // The same line with the settings the main window writes on it in Stitching Calibration mode (unit 30i).
+      // The window's table opens them, and the question above answers: at the baseline's settings the window
+      // names the recording's beginning and no pace, so the application would keep the graph with the monitor
+      // on it, and the line is refused by that name, behind the tables. From a later start the line goes on.
+      {
+        const auto by_the_window = [&](const char* start) {
+          return stitched_into(
+              "RENDER",
+              {"--output-label=",
+               start,
+               "--options=playback.realtime=false",
+               "--options=stitching.sync_method=audio",
+               "--options=pipeline.hmstitcher.properties.high-bit-depth=auto",
+               "--options=stitching.canvas_renderer=native",
+               "--options=video_out.tone.exposure=0",
+               "--options=pipeline.hmaudio.enable=1"});
+        };
+        refused_for(
+            by_the_window("--start-time=00:00:00"),
+            KeptGraph("a completion the environment asks for (HSTREAM_CALIBRATION_PENDING)"),
+            "the window's stitched line under a window with a completion asked, from the beginning");
+        draws(
+            by_the_window("--start-time=00:01:00"),
+            "egl - -",
+            "the window's stitched line under a window with a completion asked, from a minute in");
+        unprepared();
+      }
       unsetenv("HSTREAM_CALIBRATION_PENDING");
       std::string pending = kCompleteSettings;
       pending.replace(pending.find("status: complete"), std::strlen("status: complete"), "status: pending");

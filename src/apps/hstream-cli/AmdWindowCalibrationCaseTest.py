@@ -350,6 +350,20 @@ def main():
                        and [float(time) for time in times] == sorted(float(time) for time in times),
                        "%s has a time before every line, in their order: %s" % (name, times[:3]))
 
+        # The stitched case is of a start behind the recording's beginning, and says so of another.
+        context = module.prompts.Context(program(programs, "one-from-the-beginning", answers_of("one"), True, tables,
+                                                 module.ANSWERS["one"]), True, source, "0", scratch / "run-beginning",
+                                         str(snapshot), patience=60)
+        context.windows = module.ANSWERS["one"]
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                module.play_case(context, "new_stitched")
+        except AssertionError as error:
+            expect("from behind the recording's beginning" in str(error),
+                   "new_stitched from the recording's beginning is no case: %s" % error)
+        else:
+            expect(False, "new_stitched from the recording's beginning is no case")
+
         # A case that is none.
         try:
             play("none", False)
