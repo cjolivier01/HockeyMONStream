@@ -97,7 +97,9 @@ from AmdPromptCases import CROP, CROPPED, KEEP, LEVEL, LEVELED, Operator
 
 CASES = ["view_saved", "class_in_process", "class_tools", "class_crop", "class_leveling", "class_whole", "view_stop",
          "view_tool_fails", "view_review", "view_forced", "view_width", "view_width_same", "view_width_unnamed",
-         "view_width_kept", "view_width_choice", "view_width_own", "view_width_stop"]
+         "view_width_kept", "view_width_choice", "view_width_own", "view_width_stop",
+         # A view edit under outputs (the unit's second part).
+         "view_saved_outputs", "view_saved_archive", "view_saved_preview", "view_monitor", "view_width_outputs"]
 
 # The cases a role does not play, each with why. Named by hand such a case fails with that sentence.
 NOT_PLAYED = {
@@ -361,17 +363,42 @@ class Case(prompts.Case):
         return super().launch(args, steps, env)
 
 
-def play_saved(case, plan, what, panorama=False, extra_env=None):
+def with_outputs(case, line, sinks, panorama=False, env=None):
+    """A view edit's line with other sinks than the one that discards: archives, and for a preview the
+    desktop's channels of the line, no window to draw into and a device that plays nothing (the calibration
+    cases' way). Returns the line and what it is launched with."""
+    if "RENDER" in sinks.split(","):
+        line = line + [calibration.SOUND] + (calibration.MONITORS if panorama else calibration.CHANNELS)
+        env = calibration.unseen(case, env)
+    return calibration.with_sinks(line, sinks), env
+
+
+def under(case, run, what, frames, sinks, panorama=False):
+    """What a launch with outputs left: one archive for each archive its line names, each with a picture for
+    each pair the run said, and none where the line names none (a graph that is retired for a view edit opens
+    none: a file too many would be its); and, under a preview, the channel shown first presented once.
+    Returns the archives' names and the pictures the preview drew."""
+    names = calibration.written(case, what, frames, sinks)
+    shows = "RENDER" in sinks.split(",")
+    return names, calibration.shown(case, run, what, "stitched" if panorama else "program") if shows else None
+
+
+def play_saved(case, plan, what, panorama=False, extra_env=None, sinks=None):
     """One staged request played by the desktop's line, by the program under test: Program's line, which makes
-    the rink mask, or the panorama's alone, which makes none. Returns what was found: the pairs, the canvas
-    made, what the saved state says of the mask, and what the launch published."""
+    the rink mask, or the panorama's alone, which makes none; into the sink that discards, or with `sinks`
+    in its place. Returns what was found: the pairs, the canvas made, what the saved state says of the mask,
+    what the launch published, and with `sinks` its archives and the pictures its preview drew."""
     request = case.stage(plan)
     owner = request["desired_owner"]
     before, kept = case.published(), alignment(case.state / OPTIMIZED)
     unsolving, called = case.unsolving()
     env = case.desk_view(owner, **unsolving, **(extra_env or {}))
-    run = case.launch(case.view_line("--clean-expected-invalidation-id=" + owner, panorama=panorama), env=env)
+    line = case.view_line("--clean-expected-invalidation-id=" + owner, panorama=panorama)
+    if sinks:
+        line, env = with_outputs(case, line, sinks, panorama, env)
+    run = case.launch(line, env=env)
     frames = case.reframed(run, what, before, kept, owner, mask=not panorama)
+    names, drew = under(case, run, what, frames, sinks, panorama) if sinks else (None, None)
     assert not called.exists(), (case.name, what, "pto_gen or autooptimiser was called")
     made = case.provenance()
     asked = request.get("desired_view") or {}
@@ -379,7 +406,8 @@ def play_saved(case, plan, what, panorama=False, extra_env=None):
         assert int(made.get("canvas-width", "0")) <= int(asked["max_output_width"]), (
             case.name, what, "the canvas is wider than the request's limit", made.get("canvas-width"), asked)
     return dict(frames=frames, canvas="%sx%s" % (made.get("canvas-width"), made.get("canvas-height")),
-                mask=(case.state_saved() or {}).get("rink_mask_status"), published=case.published())
+                mask=(case.state_saved() or {}).get("rink_mask_status"), published=case.published(),
+                archives=names, drawn=drew)
 
 
 def compared(case, plan, what, same, panorama=False):
@@ -637,7 +665,7 @@ def observed(case, run):
     return "refuses" if run.code else "nothing"
 
 
-def launch_at(case, what, line, key, width, same_view=None):
+def launch_at(case, what, line, key, width, same_view=None, env=None):
     """One launch of `line`, whose width limit is `width` (0: it names none), on this case's game, which holds a
     calibration. `same_view` says that a reframe frames the view the game had (its maps are then the same bytes,
     written again); where it is not given, that is so where the line's width is the saved record's. What the
@@ -650,7 +678,7 @@ def launch_at(case, what, line, key, width, same_view=None):
     kept = alignment(case.state / OPTIMIZED) if (case.state / OPTIMIZED).is_file() else None
     width_before = case.provenance().get("max-output-width") if (case.state / PROVENANCE).is_file() else None
     began = time.monotonic()
-    run = case.launch(line)
+    run = case.launch(line, env=env)
     case.last_run = run
     did = observed(case, run)
     state = case.state_saved() or {}
@@ -866,6 +894,59 @@ def view_width_own(case):
     found = launch_at(case, "another canvas width on a game with no saved state", case.base_line(width=1536),
                       "width_own", 1536)
     return dict(frames=found["frames"], own=found["did"], canvas=found["canvas"], seconds=found["seconds"])
+
+
+def saved_under(case, what, sinks, panorama=False):
+    """The saved request of the width played by the desktop's line with `sinks` on it."""
+    began = time.monotonic()
+    found = play_saved(case, "width", what, panorama=panorama, sinks=sinks)
+    return dict(frames=found["frames"], canvas=found["canvas"], mask=found["mask"], archives=found["archives"],
+                drawn=found["drawn"], seconds=round(time.monotonic() - began, 1))
+
+
+def view_saved_outputs(case):
+    """The desktop's Play of a saved view edit with the role's archives on its line and under the desktop's
+    preview, with a rink mask of a selected time: the view is framed again and the mask made in two passes
+    into nothing, and the launch's own graph, the third, writes and shows. One file for each archive, with a
+    picture for each pair the run said; the preview draws into no window and its sound goes to a device that
+    plays nothing."""
+    return saved_under(case, "a saved view edit played into archives and under a preview",
+                       case.context.answers["archives"] + ",RENDER")
+
+
+def view_saved_archive(case):
+    """The same into the role's archives alone."""
+    return saved_under(case, "a saved view edit played into archives", case.context.answers["archives"])
+
+
+def view_saved_preview(case):
+    """The same under the preview alone: no file is written."""
+    return saved_under(case, "a saved view edit played under a preview", "RENDER")
+
+
+def view_monitor(case):
+    """The desktop's Play of the stitched panorama of a game whose view edit is saved, under its window: the
+    panorama's line makes no mask, so the view is framed in the line's own graph, which the application makes
+    again for the playback (the launch begins after the recording's start); the stitched monitor shows the
+    playback, into no window here, and no file is written."""
+    return saved_under(case, "a saved view edit on the panorama's line under the stitched monitor", "RENDER",
+                       panorama=True)
+
+
+def view_width_outputs(case):
+    """Another canvas width by the line with a rink mask of the first frame, on a launch that begins after the
+    recording's start, with the role's archives and a preview on its line. The application frames the saved
+    alignment again in the launch's own graph, retires that graph with every output closed and makes it
+    again for the playback; the launcher solves in passes of their own. Each writes one file for each archive,
+    with the playback's pairs, and shows Program once."""
+    case.based(mask_time="auto")
+    what = "another canvas width by the line, in a graph that is made again, under outputs"
+    sinks = case.context.answers["archives"] + ",RENDER"
+    line, env = with_outputs(case, case.base_line(mask_time="auto", width=1536), sinks)
+    found = launch_at(case, what, line, "width", 1536, env=env)
+    names, drew = under(case, case.last_run, what, found["frames"], sinks)
+    return dict(frames=found["frames"], width=found["did"], canvas=found["canvas"], archives=names, drawn=drew,
+                seconds=found["seconds"])
 
 
 def make_base(context, directory, whole=False):

@@ -117,6 +117,13 @@ def main():
         staged = scratch / "staged"
         for plan, view in PLANS.items():
             staged_state(staged, plan, view)
+        # An `ffprobe` that reads how many pictures the stand-in's archive says it holds.
+        tools = scratch / "tools"
+        tools.mkdir()
+        ffprobe = tools / "ffprobe"
+        ffprobe.write_text('#!/bin/sh\nfor last; do :; done\nsed -n "s/ pictures$//p" "$last"\n')
+        ffprobe.chmod(0o755)
+        os.environ["PATH"] = str(tools) + os.pathsep + os.environ.get("PATH", "")
         for name in ("HSTREAM_AMD_TEST_MODEL_CACHE", "HSTREAM_AMD_TEST_LOGS", "HSTREAM_AMD_TEST_KEEP",
                      "HM_PANO_MODIFY", "HM_PTO_GEN", "HM_AUTOOPTIMISER"):
             os.environ.pop(name, None)
@@ -173,7 +180,7 @@ def main():
                 if case in module.NOT_PLAYED.get(role, {}):
                     continue
                 found[case, role] = accepted(case, application, "the %s's role" % role)
-        expect(len(module.CASES) == 17, "seventeen cases")
+        expect(len(module.CASES) == 22, "twenty-two cases")
         expect(module.NOT_PLAYED == {"launcher": {"view_width_own": module.NOT_PLAYED["launcher"]["view_width_own"]}},
                "one case is the application's alone")
         try:
@@ -327,6 +334,15 @@ def main():
                 ("own_width_refused", "view_width_stop", (True,), ("the same line after the stop", "the status")),
                 ("recorded_width_other", "view_width_stop", (True,), ("the same line after the stop",
                                                                      "the width the maps are of")),
+                # Under outputs (the unit's second part): the archives and the preview's channel.
+                ("archive_missing", "view_saved_outputs", both, ("the archives written",)),
+                ("archive_missing", "view_saved_archive", both, ("the archives written",)),
+                ("archive_short", "view_saved_archive", both, ("the pictures of",)),
+                ("preview_archives", "view_saved_preview", both, ("the archives written",)),
+                ("monitor_archives", "view_monitor", both, ("the archives written",)),
+                ("retired_writes", "view_width_outputs", (True,), ("the archives written",)),
+                ("retired_shows", "view_width_outputs", (True,), ("the channels that said a first picture",)),
+                ("reframe_solves", "view_saved_outputs", both, ("the stages of a reframe",)),
         ):
             for application in roles:
                 refused(fault, case, application, *named)
