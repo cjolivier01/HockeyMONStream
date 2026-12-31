@@ -43,7 +43,7 @@
 //
 // Every other sink, a sink bin behind a demux and a browser's transports are refused by name. The mask's
 // bin is made (unit 25).
-// docs/gpu-backend-one-application-plan.md, units 22, 24, 25, 26, 28, 29, 29b, 30b and 31b.
+// docs/gpu-backend-one-application-plan.md, units 22, 24, 25, 26, 28, 29, 29b, 30b, 31b and 31f.
 #include "hstream/src/apps/apps-common/deepstream_sinks.h"
 
 #include <atomic>
@@ -189,11 +189,16 @@ gboolean create_sink_bin(guint count, NvDsSinkSubBinConfig* configs, NvDsSinkBin
   // it has the archives' sinks (unit 30b): closed where the graph is retired for its calibration and made
   // again, open where the application keeps it, by the record the sources' side said when it began the
   // graph (CalibrationRecord.h, OutputsOf).
+  // A player scan's graph discards (unit 31f): a graph is a scan's only with the one sink that discards
+  // which the application's shaping of a scan's line leaves it, so this refusal has no launch to meet.
+  using hm::application::amd::calibration::Record;
   const bool writes_or_shows = bin && hm::application::amd::HasArchiveSink(count, configs, index);
-  const hm::application::amd::calibration::Outputs outputs =
-      hm::application::amd::calibration::OutputsOf(hm::application::amd::calibration::RecordOfTheGraph());
-  const absl::Status made = writes_or_shows ? MakeArchiveSinksOfTheLaunch(count, configs, bin, index, outputs.open)
-                                            : hm::application::amd::MakeFakeSinks(count, configs, bin, index);
+  const Record record = hm::application::amd::calibration::RecordOfTheGraph();
+  const hm::application::amd::calibration::Outputs outputs = hm::application::amd::calibration::OutputsOf(record);
+  const absl::Status made = writes_or_shows && record == Record::kScans
+      ? hm::application::amd::Unsupported("create_sink_bin", "an archive or a preview on a player scan's graph")
+      : writes_or_shows ? MakeArchiveSinksOfTheLaunch(count, configs, bin, index, outputs.open)
+                        : hm::application::amd::MakeFakeSinks(count, configs, bin, index);
   if (made.ok())
     return TRUE;
   // A refusal is its own sentence; anything else names the function it stopped.
@@ -263,6 +268,13 @@ gboolean sink_type_admits_seek(NvDsSinkType type, gboolean private_browser) {
   const Record record = hm::application::amd::calibration::RecordOfTheGraph();
   if (record == Record::kPrepares || (record == Record::kKept && hm::application::amd::run::PicturesOut() == 0)) {
     std::fputs("A seek is not taken in a graph that calibrates its stitching\n", stderr);
+    return FALSE;
+  }
+  // Nor does a player scan's graph (unit 31f): a scan samples its recording in the order of its frames and
+  // ends itself at its last sample, and the shared scan fails on a timeline that goes back. The AMD
+  // launcher's scan takes no command at all.
+  if (record == Record::kScans) {
+    std::fputs("A seek is not taken in a player scan's graph\n", stderr);
     return FALSE;
   }
   // While the process's pause stands the cameras are held, and a seek's new source would be held with
