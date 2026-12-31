@@ -113,7 +113,8 @@ One entry for each of the 34 units, one for unit 21b, a cut that was
 added after unit 21, one for unit 24b, which was added after unit 24 on
 December 30, 2026, one for unit 25c, which was added after unit 25 on
 December 29, 2026, one for unit 26c, which was added after unit 26 on
-December 30, 2026, one for unit 29b, a unit that was added after unit 29,
+December 30, 2026, one for unit 28b, which was added after unit 28 on the
+same day, one for unit 29b, a unit that was added after unit 29,
 and one each for units 25b and 29c, which were planned beside units 25 and
 29 on December 28, 2026, each under its number in
 [the order](#the-order). Unit 30 is four units since December 28, 2026,
@@ -473,6 +474,16 @@ hand.
   `PreviewOutputs.*`, `PreviewSettings.*`, `PreviewAttach.*`, `PreviewBranch.*`
   and `MonitorSound.*`) makes a channel an element of its own over the AMD
   launcher's outputs. Stitched playback under a window became unit 29b.
+
+- **Unit 28b** ([a channel whose output
+  fails](#unit-28b-a-channel-whose-output-fails)) is built. A channel of
+  Stitched's or of a camera's whose output fails, at its opening or later,
+  takes its stream off at its entry and answers the stream's end itself:
+  the AMD launcher's output ends the sink it reads where its thread cannot
+  go on, and [unit 28](#unit-28-preview)'s channel left that sink in the
+  stream, which then stopped, or played on with no end. The run plays on
+  and ends, and the channel says `failed`. The process's pause also waits
+  for an output behind its end. It is no cut and has no seam.
 
 - **Unit 29** ([seek](#unit-29-seek)) is built. On AMD `hstream-cli-one`
   seeks, into the sink that discards and, in Program, under a window. The
@@ -1700,6 +1711,9 @@ Row 25d is the plan of December 30, 2026, the day its unit was added.
 Row 26c is of December 30, 2026, the day its unit was added:
 [unit 26](#unit-26-sinks-and-audio)'s bin dropped an end that a branch says
 again, which GStreamer's bin needs after a pause.
+Row 28b is of the same day, the day its unit was added:
+[unit 28](#unit-28-preview)'s channel left a sink in the stream that the
+launcher's output had ended.
 Row 24b is of December 30, 2026, the day its unit was added:
 [unit 24](#unit-24-sources)'s sources left the first ask of the chapters'
 lengths to the application, which makes it on its main loop.
@@ -1793,6 +1807,7 @@ whole on both Radeons are [unit 32](#unit-32-cutover)'s gate.
 | 26c. The sinks' bin's end after a pause | The bin hands on an end that a branch says again once the branch has ended | The same | On both Radeons: Program into two archives and into a preview with the sink that discards, the key `p` then `r` between two ends: the run ends by the stream's end, every archive whole | 32 |
 | 27. Pause and commands | Pause accounting on AMD; the application's command handlers | The same | The lifecycle list's pause, property, tone and progress cases | 28 |
 | 28. Preview | `RENDER`, the desktop's channels, the layers, the capture, normal speed with sound | The same | The preview cases | 29 |
+| 28b. A channel whose output fails | A desktop channel of Stitched's or of a camera's whose output fails, at its opening or later, takes its pictures off the stream at its entry and answers its end itself; the channel's place in the process's pause held by a row | The same | The launcher's own opener failing in its worker, and an output that ends its sink after it opened, without a device: the branch beside the channel takes every picture and the pipeline's end comes | 32 |
 | 29. Seek | The six steps of the replacement over `VaStereoGraphSource::Seek`, handed to the reader's thread; answers to the fences, the arming and the positioning the shared seek calls; outputs that follow the pipeline to PAUSED and back; the first pair and its PTS. The AMD side admits a seek in any run that writes nothing, as the launcher does. Every other answer of the seek is the application's from here on: five that `seek_case` holds change, and the description lists each as a change of AMD behaviour | The same | The seek cases into `FAKE`, changed where they hold the launcher's own answers; the contracts' seek sequence; the desktop's seek check on both Radeons | 29b, 30 |
 | 29b. Stitched playback under a window | `--stitching-calibration-only` with `RENDER`: the panorama as the instance's own stream, the stitched monitor as its output, the desktop's channels over it | The same | The stitched cases by role on both Radeons; the capture's `calibration` case; the desktop's command sequence on the stitched line | 30 |
 | 29c. The seek's horizon | The lengths of a recording's chapters are remembered for the process, by the file's identity: a seek asked for the playback horizon twice and opened every chapter each time | The application gate, with every session equal and a seek's time on the reference recording before and after, on the RTX 4090 | The ROCm build by hash, the AMD launcher's bytes the same; the kinds; the ROCm set | 32 |
@@ -26286,16 +26301,22 @@ application's owner asks: `prepare` arms a request, `rearm` shows and arms,
 says the record of a channel that was switched off. A selection counts from
 the channel's own next picture. Stitched's and a camera's first picture
 opens the output on the thread that brings it; one that cannot be opened is
-an error of the element, and a stand-in then takes the branch's pictures and
-drops them, on a thread of its own, so that the branch holds nobody up.
-Where that thread cannot be started the stand-in reads nothing and the
-channel takes its pictures off the stream at its entry instead, where the
-pad answers that each was taken. What the sink hands over is not ended for
-it: an ended sink answers each picture with its end, the queue hands that
-answer up, and a tee that is answered so by one branch stops them all. The
-side's test has that channel behind a tee, with the process's limit of
-threads at none while its first picture comes: the branch beside it takes
-every picture, and the stream's end reaches the pipeline.
+an error of the element, and the channel has failed. As this unit built it,
+a stand-in then took the branch's pictures on a thread of its own, from the
+sink an output would have read, and the channel took them off the stream at
+its entry only where that thread could not be started. That held nobody up
+with an opener that touches nothing, which is all its rows had. The
+launcher's own opener ends the sink it was given wherever its output's
+thread fails, and an ended sink answers each picture with its end, the queue
+hands that answer up, and a tee that is answered so by one branch stops them
+all. [Unit 28b](#unit-28b-a-channel-whose-output-fails) took the stand-in's
+thread away: a channel whose output cannot be opened takes its pictures and
+its stream's events off the stream at its entry, where the pad answers that
+each was taken, and answers the stream's end itself; and a channel whose
+output opened does the same from the moment its branch fails. Its test has
+that channel behind a tee, with the launcher's own opener among those that
+fail and an output that ends its sink after it opened: the branch beside it
+takes every picture, and the stream's end reaches the pipeline.
 
 **The outputs.** `OpenPreviewOutput` opens the launcher's bridge for a
 channel from the run's first pair: `Create` with a preview's sink for
@@ -27256,13 +27277,14 @@ the RX `head-ripper-x3.txt` with `hw-ripper-x3-TEST.log`, and
   launch without it does, and the capture by the one application, whose
   launch names the key and whose Stitched picture is the one its two camera
   frames give.
-- *More events than a sink keeps, behind a channel nothing reads.* A channel
-  whose output could not be opened, and whose stand-in's thread could not be
-  started either, has its pictures taken off the stream at its entry; the
-  stream's events still reach its sink, which keeps them for a reader up to
-  its bound, eight and the reader's queue. Past the bound the sink fails
-  with an error of its own and refuses what follows, the stream's end among
-  it. The row's stream has four events; no row sends more than the bound.
+- *More events than a sink keeps, behind a channel nothing reads.* As this
+  unit built it, the events of a channel whose output could not be opened
+  still reached its sink, which keeps them for a reader up to its bound,
+  eight and the reader's queue, and past the bound fails with an error of
+  its own and refuses what follows, the stream's end among it. Since
+  [unit 28b](#unit-28b-a-channel-whose-output-fails) such a channel takes
+  its stream's events off the stream at its entry too, and a row sends more
+  of them than the bound.
 - *A scoreboard under a preview.* The reference game has none, and the
   start-up refuses a board in use on a line with a preview.
 - *The cases on the Radeon 780M with the converter's pass-through.* The
@@ -27291,6 +27313,558 @@ over it
 browser's session (milestone 11). The
 launcher still ships and the desktop still starts it: the cutover is
 [unit 32](#unit-32-cutover).
+
+### Unit 28b: a channel whose output fails
+
+Built. It is not one of the plan's 34 units: it was added on December 30,
+2026, under a number that lets 29 to 34 keep theirs, and its row in
+[the order](#the-order) is of that day. It mends
+[unit 28](#unit-28-preview)'s channel: a channel of Stitched's or of a
+camera's whose output fails, at its opening or later, holds nobody up. It
+takes its pictures and its stream's events off the stream at its entry and
+answers the stream's end itself. It is no cut and has no seam. Files, all of
+`src/apps/hstream-cli/amd_sides`: `PreviewChannel.cpp` and
+`PreviewChannel.h`; rows of `PreviewChannelTest.cpp` and
+`PlayingSidesTest.cpp`; and three members of the tests' stand-in output
+(`PreviewTestOutput.h`).
+
+**For NVIDIA nothing changes, and nothing was built for it.** The unit
+changes no line of a shared file, of a seam's header or of a source that an
+NVIDIA build compiles, and no build file. It changes eight files against
+master: the five above, and `AGENTS.md`, `docs/amd-gpu.md` and this
+document, which no rule names. Each of the five is named by rules of the
+kind `amd-only` alone, asked of the build tool for every file at the unit's
+code as the pull request opened (`rdeps(//..., FILE, 1)`):
+`PreviewChannel.cpp` by three rules, `PreviewChannel.h` by 51,
+`PreviewTestOutput.h` by four, and each of the two tests' sources by its own
+rule (`logs/kfiles-ripper-r1.txt`). x86-64 and the Jetson count by that
+sentence.
+
+**The launcher keeps its bytes.** No owner the launcher links is edited: its
+opener (`program/VaProgramBridge`), its sink and its handoff sink
+(`program/ProgramHandoffSink`) are read and not changed. The launcher's two
+programs and the eight objects of its own sources are the same bytes at
+master and at the branch: built under ROCm at `576b9d4c3` and at `ccb40d067`
+in one root and compared by `cmp`, ten of ten (`logs/pair-ripper-p1.txt`),
+and again at master `a137f49b4` and at the branch's last merge of it,
+`4038d5bdb`, ten of ten (`logs/pair-ripper-t1.txt`).
+
+**What was so.** [Unit 28](#unit-28-preview) wrote that a channel whose
+output could not be opened "holds nobody up": a stand-in took the branch's
+pictures on a thread of its own, from the sink the output would have read,
+and dropped them. Its rows opened with an opener of the test's own, which
+fails and touches nothing. The AMD launcher's opener, which the
+application's builder gives every channel, is not such a one. Wherever its
+output's thread fails (the sink that cannot be made, its surfaces, its
+graph, the HIP stream) it ends the sink it was given, with an error of that
+sink's, before it answers (`VaProgramBridge.cpp`, `Work`). An ended handoff
+sink stays ended for its life, and its pad refuses every picture and every
+event of the stream, the end among them (`ProgramHandoffSink.cpp`). The
+stand-in's thread returned at once on such a sink, nobody read, and the
+refusal went up through the channel's queue to the tee before it. Behind a
+pusher that takes the answer of its push, the stream stopped for every
+branch of that tee. Behind one that reads none, which is what the output
+thread of the play tracker's bin is before Stitched's tee, the run played on
+and its end never came: a pipeline waits for the end of every sink it has.
+Both errors, the sink's and the channel's, come under names the application
+leaves the run alone for, so nothing ended the run either. Where the
+launcher's output opened and was let go again within its opening (a hide
+that fails), the sink was left cancelled with no error, and the stand-in's
+thread took its answer for a wake and asked again without end: a processor
+busy for as long as the channel stood. The launcher itself ends such a
+launch by name before it plays (`StreamingProgram.cpp`).
+
+An output that had opened came to the same place by a second way. The
+launcher's output ends the sink it reads wherever its own thread cannot go
+on after its opening too: for caps it cannot take, which its thread can read
+before or after the opener has answered, and for a frame without its
+metadata; and the sink fails by itself once it is given more events than it
+keeps for a reader. The channel then had an ended sink behind an output it
+took for a working one. That output says only the failures it keeps, so the
+channel said no `failed`; the error was the sink's, under a name the
+application leaves the run alone for; and the stream stopped, or its end
+did not come, as above.
+
+A review of the merged units showed the first way on the unedited channel,
+without a device, with the launcher's own opener made to fail on its
+output's thread before a device is asked (a preview's sink given one
+surface where it asks for two), and named the second by reading. The unit's
+rows are those probes, and a stand-in output that ends the sink it reads as
+the launcher's does. Against master's channel (the two files of `576b9d4c3`
+under the unit's test as `ccb40d067` has it), of 1,214 checks 79 fail
+(`logs/tests-ripper-r1-against-base.log`):
+
+| The row | With master's channel |
+| --- | --- |
+| The launcher's opener failing on its output's thread, behind a pusher that takes the answer | The branch beside the channel takes 3 of 27 pictures; no end comes, and no error after the opening's two |
+| The same behind a pusher that reads no answer | The branch beside takes every picture; no end comes |
+| An opener that leaves the sink cancelled | With nothing coming the process uses 500 ms of processor in half a second; 3 of 27; no end |
+| An opener that touches nothing, two dozen events behind the pictures | The sink fails past its bound (`Program handoff exceeded its pending event budget`); the pipeline's end does not come |
+| An output that cannot take its caps, once it has opened or within its opening | 3 of 27; no end; the channel says no `failed` |
+| An output that cannot take a picture, a pusher waiting at the channel | 4 of 27; the source's own `Internal data stream error.`, under a name that is not a preview's own; no end |
+| The same, its pusher reading no answer | Every picture beside; no end; no `failed` |
+| The same with the stream's end inside the channel | No end; no `failed` |
+| A sink ended with no error | 3 of 24; no end; nothing is said at all |
+| Whoever pushes a picture a failed branch refuses | Reads `error`, or `flushing` with no flush of the stream's |
+| A capture of a failed channel behind a seek | Answers after 5,001 ms |
+| The layers set on a failed channel | Do not read back as set |
+| A pause of the process behind an output's end | Is answered while the output still draws |
+
+The rows for what must not change pass with master's channel as well: a
+flush of the stream's with a picture inside, a branch past its stream's end,
+an element that goes down with a picture waiting, an error in the branch of
+Program's channel.
+
+**What is built.** In `amd_sides/PreviewChannel.cpp`.
+
+*A channel whose output could not be opened:*
+
+- *Its pictures go no further than its entry*, the one that asked for the
+  output first. The probe on the element's `sink` pad drops each and the pad
+  answers that it was taken. This was the way of a channel whose stand-in's
+  thread could not be started; it is now the only way. What stands in the
+  output's place has no thread and holds no sink: it answers for the
+  channel as an output that has failed, and nothing of the channel reads
+  the sink an output would have read, ended or not.
+- *Its stream's events go no further either.* The same probe now sees the
+  events that come down the stream. For a channel whose output reads it
+  returns at once; for one whose output does not, it drops each, and the pad
+  keeps the ones that stay with a stream (its start, its caps, its segment)
+  as it keeps one it has handed on, so that GStreamer finds them when a
+  picture comes. A flush still passes. An ended sink takes no event, and
+  one that is not ended keeps them for a reader only up to its bound and
+  then fails: unit 28 had listed that under what no check holds.
+- *It answers the stream's end itself.* At the end-of-stream event the
+  channel says the end to its own bin under its sink's name, with the
+  event's number, as that sink would have said it. So the element does with
+  it what it does with any end its sink says, and GStreamer's bin behind
+  it. The channel keeps the end and says it again each time the element
+  goes from PAUSED to PLAYING, as a sink at its end does: a pipeline on its
+  way to PAUSED lets go of every end it was given
+  ([unit 26c](#unit-26c-the-sinks-bins-end-after-a-pause) has the lines of
+  GStreamer 1.24.2 and 1.28.2). A flush at the entry takes the end back.
+
+*A channel whose output opened, and whose branch fails later:*
+
+- *An error of any child of the element is the channel's failure.* The
+  sink's own error, which carries what the output's thread could not take;
+  the sink's for its bound of events; the queue's. The error goes on to the
+  pipeline as it came. The channel then stands as one whose output could
+  not be opened: its stream goes no further than its entry, an answer of
+  the channel's own stands in the output's place, and an end that had
+  passed the entry while the output read is the channel's to answer, under
+  the number it came with. An error that comes while the output is still
+  being opened is left to the opening: an opening that fails keeps the
+  opener's words, and one that answers with an output all the same has
+  failed with the error.
+- *It says so by itself.* The failure wakes the launch's watch, and the
+  channel says `failed` under the request it is shown under, in the error's
+  words: `The preview of stitched has failed: Program output branch failed:
+  INVALID_ARGUMENT: Program output needs one frame's metadata`. The sink's
+  own error has the last word on the reason, whatever came first.
+- *A picture that is past the entry is not handed back as refused.* The
+  entry's pad has a chain function of the channel's own, which reads what
+  the branch answers each picture. Whoever pushed a picture the branch
+  refused reads that it was taken, and the channel has failed there where
+  no error has said so yet.
+- *The output is given up, never asked to finish.* It stays the channel's
+  until the element has gone down. The end it would wait for was the
+  channel's to answer and never came to it; the process's pause does not
+  wait for it either.
+
+**What the entry hands up, and why a flushing answer is not always the
+stream's.** A branch that took a picture answers so, and a branch past its
+stream's end answers that the stream has ended: both go up as they are.
+A flush of the stream's answers a picture as flushing, and that goes up as
+it is too. But a sink that its reader ended makes the same answer by
+itself. `EndProgramHandoff` records the end, sends the sink's own pad a
+flush-start, and only then posts the sink's error; `Render` answers the
+picture it was being offered with the end, an error, and the pad answers
+every later one as a flushing pad does (`program/ProgramHandoffSink.cpp`).
+No flush of the stream's has passed the entry, and no flush-stop will
+follow. A second picture that reaches the branch before the error has
+reached the channel is answered so. Taken for the stream's, that answer
+stops the tee before the channel for every branch and leaves the source
+waiting for a flush's end that never comes, with no word on the bus. So the
+entry takes a flushing answer for the stream's in two cases, and turns
+every other as it turns an error:
+
+- a flush is under way at the entry: its start has passed there and its
+  stop has not. The channel keeps that itself; it is not the pad's own
+  flag. A flush's stop clears that flag and then waits for the pad's stream
+  lock, which whoever pushed the picture holds until the answer has gone up
+  (`gst_pad_send_event_unchecked`, in GStreamer 1.24.2 and 1.28.2 alike):
+  the flag can read clear while the answer of that very flush is on its
+  way. By the same lock a flush that began while a picture was inside is
+  still under way when that picture's answer comes. The channel tells the
+  flush's two events by the events' own type, however they come to the
+  pad;
+- the element is going down: what its children answer then is the
+  pipeline's own stop.
+
+The run plays on and ends, and the channel says `failed` under the request
+it is shown under. What its operator can still do with the run behind that
+is less than before it: the application takes no seek, and its keys `p` and
+`r` do nothing, to the run's end. The channel's error passes the pipeline,
+as the sink's does before it where one comes; an error message that passes
+a bin sets that bin's last state return to a failure until its next change
+of state (`gst_bin_handle_message_func`); and the application asks its
+pipeline for that return where it admits a seek (`PipelineApp.cpp`:
+`HSTREAM_SEEK status=rejected ... reason=pipeline-not-playing`) and in
+`pause_pipeline` and `resume_pipeline` (`deepstream_app.cpp`). That is so on
+master since [unit 28](#unit-28-preview) gave a channel an error of its own.
+The review of this unit's pull request showed the return in a pipeline of
+a test's own, on both GStreamer releases, for an output that cannot be
+opened and for a branch that fails later alike; the application's side is
+read, not played.
+
+Three more things change for a launch. The acknowledgment of a process's
+pause that meets a Stitched or camera output behind its stream's end comes
+when that output has drawn what it holds. A failed channel's capture behind
+a seek answers at once. A failed channel keeps the layers, so the layers'
+command no longer fails for Program's preview beside it. In everything else
+a channel whose output opens and reads does what it did. Program's preview
+is the render sink's and is not a channel of this kind: an error of its
+branch goes on as it came, under a name that is not a preview's own, and
+ends the run as before.
+
+**With it, from the same review.**
+
+- *The process's pause and an output behind its end.* An output that has
+  read its stream's end draws what it holds on its own thread, each picture
+  against a deadline of its own, and answers a pause that it has nothing to
+  pause. The sinks' bin waits for such an output; a channel did not, so a
+  process stopped in that moment ran the deadline out. `Pause` now lets the
+  channel's own output finish where it had nothing to pause and its sink has
+  handed it the end, before it answers, and going down does not ask it to
+  finish a second time.
+- *A capture behind a seek.* A capture of a failed channel sent after a seek
+  waited its whole bound, a quarter of an operation's time, on the
+  application's main context, for a picture that nothing would take. It
+  says at once that the preview has failed, and a capture that is already
+  waiting when the branch fails is answered then. A channel whose output
+  could not be opened refuses in the launcher's form, `The preview has
+  failed:` and the reason; one whose branch failed later refuses in the
+  failure's own sentence, which says so once.
+- *The layers.* A failed channel refused the layers and put its three
+  properties back, so the application's one statement, which sets a
+  selection on every channel's sink or on none, failed for Program's
+  preview too whenever a layer was on. It keeps what it is asked, as a
+  channel does before its output opens.
+
+**The rows**, each without a device:
+
+| What the channel does or refuses | Its row (`PreviewChannelTest.cpp` unless another file is named) |
+| --- | --- |
+| An output that cannot be opened, beside a second branch: the launcher's own opener failing on its output's thread behind a pusher that takes the answer and behind one that reads none, an opener that leaves the sink cancelled (the processor it uses while nothing comes), an opener that touches nothing. The branch beside takes every picture, two dozen events of the stream go no further than the entry, the pipeline's end comes, no picture goes further than the entry | `TestAnOpeningThatFailsBesideABranch`, four rows |
+| The failed channel through a pipeline's wait in PAUSED and through a flush: GStreamer warns of nothing, no end behind a segment, the end under the stream's own number, said again when the pipeline plays again, taken back by a flush | `TestAFailedChannelThroughAWake` |
+| A failed channel's capture behind a seek says at once that the preview has failed; its layers are kept and read back | `TestAnOutputThatCannotBeOpened` |
+| A branch that fails behind an output that had opened, beside a second branch: caps the output cannot take once it has opened, and within its opening; a picture it cannot take with a pusher waiting at the channel, and behind a pusher that reads no answer; the same with the stream's end inside the channel; a sink ended with no error. The bus, the watch saying `failed` by itself in the sink's words, every picture beside, the end and its number, the capture, the layers, the pause, and the output given up and never asked to finish | `TestABranchThatFailsBehindAnOpenOutput`, six rows |
+| What the entry answers whoever pushes: a flush of the stream's with a picture inside, the same with the branch failing during it, a branch that fails with a picture waiting, a branch past its stream's end, a sink ended with no error and no flush, the same behind a whole flush that the source pushed and behind one that was sent to the entry's pad, an element that goes down with a picture waiting | `TestWhatTheEntryAnswers`, eight cases |
+| Which error says why: the sink's first, over a refusal or the queue's error that came before it; not a second one of the sink's; an error with nothing added, one with nothing behind its place's line, and a message that carries no error | `TestWhichErrorSaysWhy`, five cases |
+| A branch that fails before its output opens, its first picture waiting for a paused process: it opens nothing when the process goes on, and a picture that comes while the process is paused again does not wait; gone down, the channel names the answer that went with its element no more: a look, a capture and the layers behind it | `TestABranchThatFailsBeforeAnOutputOpens` |
+| A branch that fails behind a flush has no end to answer: the flush took back the one that had passed the entry | `TestAFailureBehindAFlushThatTookTheEndBack` |
+| An error that the output's own thread says while the process's pause waits for that thread, the order made by the output's own word that the pause is in it: the pause is made, and the channel has failed in the error's words | `TestAnErrorFromTheOutputsThreadDuringACall` |
+| A capture that is waiting behind a seek when its channel's branch fails is answered then, in the failure's own sentence | `TestACaptureThatWaitsWhenItsBranchFails` |
+| A channel whose branch failed with the stream's end inside it, taken down with no look in between, says its failure then | `TestAFailedBranchTakenDownWithNoLook` |
+| A child's error on the element's way down is not the channel's failure | `TestAChildsErrorOnTheWayDown` |
+| An opening that fails while its element goes down gives up no output | `TestGoingDownDuringAnOpening` |
+| An error in the branch of Program's channel reaches the pipeline as it came, under a name that is not a preview's own; the channel has not failed | `TestAnErrorInProgramsBranch` |
+| The process's pause waits for an output behind its stream's end, once, and going down does not ask it again | `TestAPauseBehindTheEnd` |
+| The end is kept once the output has finished, not before | `TestTheEndKeptOnceTheOutputHasFinished` |
+| A channel asks its pipeline, not the bin it stands in, whether it waits; it pauses its output before its children and resumes it after them | `TestAPausedPipeline` |
+| A turn of the watch looks at every channel that owes | `TestTheWatch` |
+| A channel shown from the start counts from its next picture | `TestBeforeAnOutputIsOpen` |
+| The run's pause reaches a camera's channel through the seam and its output is told, at the pause and at the resume; a camera that is not there says so under the request it was asked under | `PlayingSidesTest.cpp`, `ThePreviewsChannelsAcrossASeek` |
+
+**No queue before the entry.** A stage's own thread stands in the entry of
+Stitched's and of a camera's channel today: the route graph links the tee's
+pad to the channel's (`PreviewRouteGraph.cpp`), Stitched's tee stands at the
+play tracker's element's own pad, and the cameras' at the sources' element.
+Every row above has the pushing thread itself in the entry, as a launch
+has: the cases of `TestWhatTheEntryAnswers` push from
+a thread of the test's own and read the answer; the rows with the test's
+source linked straight to the channel have the source's thread there; and a
+tee, which the two sets beside a second branch have, pushes on its caller's
+thread. What the channel does on that thread: the probe drops pictures and
+events, the chain function turns the answer, and the channel's own end and
+the element's error for an output that cannot be opened are posted from it,
+with no lock of the channel's held. A child's error is taken on whichever
+thread posts it. Three waits of [unit 28](#unit-28-preview)'s stand on the
+pushing thread, behind no queue: the first picture opens the output on the
+thread that brings it, a picture that finds the process paused waits at the
+entry for the resume, and a pusher waits for the channel's own queue of one
+where the output is slower than its stage.
+
+A unit that follows this one takes the bin's queue, the tee and the
+branch's queue out of the instance's sinks' bin where that bin has one
+branch. That branch is the render sink's channel, which has neither this
+unit's probe nor its chain function, so nothing of the entry's rule moves.
+What it brings a channel of this unit's kind is time: a tee pushes its
+branches in order, the stage's first, so the stage's thread stands longer in
+Program's handoff before it comes to the channel's pad (an output that is
+paused or being opened, a pipeline that waits), and the channel gets neither
+pictures nor the stream's events for as long, the end among them.
+
+**The check**, once, at the unit's code as the pull request opened
+(`ccb40d067`; the two commits behind it, `dd1594003` and `05286c0bd`, add
+rows and no source of a program). What the review's answer changed and how
+that was checked follows it.
+
+- *The device-free tests that take the sides' sources*: the 43 test rules
+  of `//src/apps/hstream-cli` that take them and are not manual, each by
+  hand as the build tool runs it, in a container that reaches no GPU. Every
+  one passes: forty in `logs/tests-ripper-set1.log` and three in
+  `logs/tests-ripper-p1-three.log`. Among them, by their checks,
+  `amd_preview_channel_test` 1,214 and `amd_playing_sides_test` 4,627, and
+  `one_application_launch_test`'s 838 launches with no failed expectation.
+  With the rows of the two commits behind the code the channel's test has
+  1,258 checks and the playing sides' 4,627, none failed
+  (`logs/tests-ripper-again.log`).
+- *GStreamer 1.28.2.* Those ran on GStreamer 1.24.2. The channel's test was
+  built and run on the host whose GStreamer is 1.28.2 as well: 1,214 checks
+  at the code and 1,225 with the row of `dd1594003`, none failed
+  (`logs/tests-rocky-rk1.log`, `logs/tests-rocky-rk2.log`), and every row
+  the unit has at the merged sources, below.
+- *On a device*, the Radeon RX 9060 XT, each rule by the build tool as it
+  is written, by the one application's role: a channel whose output opens
+  does what it did. The preview's thirteen cases pass in 302.2, 296.8 and
+  119.6 s (five, five and three cases a job) and the stitched preview's
+  nine in 125.9 and 101.5 s (five and four). The Radeon was at rest before
+  each job, no job left a claim on its game or a `MIOpen Error` line, and
+  the saved state's files are the same before and after each
+  (`logs/check-card-ripper-k1.txt`, `logs/rule-ripper-k1-*.log`). The
+  launcher's control is by a sentence: no source the launcher is built from
+  changes, and its ten files are the same bytes.
+- *x86-64 and the Jetson* by the sentence above. The unit changes no build
+  file, so nothing was read under CUDA, and no portable test is new or
+  changed, so nothing ran on the Jetson.
+
+**Single edits.** Sixty, listed before any was run (`edits/final/list.txt`):
+eight from the review of the merged units, which no device-free test
+refused before the unit (six of `PreviewChannel.cpp`, two of `Preview.cpp`);
+one of the unit's own, on the other half of the statement that one of those
+two edits; 26 by hand of the unit's own statements; and 25 of the 184 edits
+the shared script makes of the lines of the branch that fails later, taken
+evenly by their place in that list (`edits/final/sweep-taken.txt`). Each
+edit of `PreviewChannel.cpp` was built as a test of its own beside the
+unedited channel's, 58 tests in one build, and run in a container that
+reaches no GPU, the test ending at its first failed check; the three of
+`Preview.cpp` were built one by one against `amd_playing_sides_test`. At
+`ccb40d067`, 55 fail a row and 5 pass, and the unedited channel passes
+there, 1,214 checks (`edits/final/results.tsv`,
+`edits/final/results-preview.tsv`). Every edit of that review's, the unit's
+own beside them and every one by hand fails. The five that passed are the
+shared script's, and each fails at `05286c0bd` by a row that commit adds,
+where the unedited channel passes 1,258 checks
+(`edits/again/results.tsv`):
+
+| The edit, by its line of `PreviewChannel.cpp` at `ccb40d067` | The row that refuses it |
+| --- | --- |
+| 586: an opening that fails while its element goes down gives up an output that was never opened | `TestGoingDownDuringAnOpening` |
+| 620: other words for an error message that carries no error | `TestWhichErrorSaysWhy` |
+| 624: an error whose place ends its line with nothing behind it gets an empty addition | `TestWhichErrorSaysWhy` |
+| 755: a flush leaves the end that had passed the entry for a later failure to answer | `TestAFailureBehindAFlushThatTookTheEndBack` |
+| 894: a channel whose branch failed before its output opened asks at every picture, and so waits for a paused process | `TestABranchThatFailsBeforeAnOutputOpens` |
+
+**After the review.** The review of this unit's pull request found three
+places where the code held too little and rows that held less than they
+said. Its answer is one commit of a row, `752d5c03e`, and one of code and
+rows, `fd195695a`; the code changes in three places of
+`PreviewChannel.cpp`:
+
+- *A flush's two events are told by the events' own type.* The entry's
+  probe told them by the probe's type. GStreamer gives a pad's probes the
+  flush's type for both events where a peer pushes them and for the start
+  alone where they are sent to the pad (`gst_pad_push_event_unchecked`,
+  `gst_pad_send_event_unchecked`, in both releases), so a stop that was
+  sent was an event of the stream to the channel: the flush was never over,
+  and every flushing answer the branch made by itself from then on went up
+  as the stream's. Both events of a seek's flush come to a channel by a
+  tee's push, so no launch had it. The unit's own row sent them, and held
+  nothing of a flush's end: with a stop that never ends the flush every row
+  passed.
+- *A capture that is waiting behind a seek when the branch fails* waited
+  out its time. Its wait reads the failure as well as the new place's first
+  picture.
+- *What a failed branch refuses with.* A channel whose branch failed later
+  refused a capture with `The preview has failed: The preview of stitched
+  has failed: ...`. It refuses in the failure's own sentence.
+
+In rows alone: the row for an error that the output's own thread says
+while the process's pause waits for it made its order with a sleep of
+200 ms, and makes it by the stand-in's own word, which its `Finish` says
+before it waits for its thread; and three single edits of the review's
+that passed every row have rows (a channel whose branch failed before an
+output opened, after it has gone down; a failed branch taken down with no
+look before; a child's error on the element's way down).
+
+The edits those rows are for, each built with the channel's test and run in
+a container that reaches no GPU. Eight as tests of their own beside the
+unedited channel's, in one build, at the tree of `fd195695a`: the unedited
+channel passes 1,302 checks, and each of the eight fails a row
+(`edits/answer/results.tsv`): a flush's stop that never ends the flush; the
+flush's events told by the probe's type; a capture's wait that reads no
+failure; a second `The preview has failed:` before a later failure's
+sentence, and none before a failed opening's; the answer that went with the
+element still named after it has gone down, which ends the test by a fault
+of memory; no last look for a failed branch on its way down; and a child's
+error on the way down taken for the channel's failure. A ninth by itself,
+the capture's wait as the pull request opened: of 1,302 checks one fails,
+the new row's, the capture answered after 5,000 ms
+(`logs/tests-ripper-k5d.log`). And the lock of the calls taken first where
+a child's error is read, at `752d5c03e`: the row for an error from the
+output's own thread fails by its own message, the pause is not made, and
+the test ends there (`logs/tests-ripper-k2-lock-first.log`).
+
+The review ran thirty single edits of its own, none of the unit's sixty: 22
+fail a row, one does not end, and seven pass. Two of the seven are the same
+program in effect; four have the rows above; the seventh changes which
+error keeps the reason within an opening, the words of one record, and has
+no row.
+
+**The merges of master.** The branch holds master by merges made by hand as
+master moved: `56c6faf8f` ([unit 31f](#unit-31f-the-player-scan)),
+`281517dae` ([unit 31d](#unit-31d-both-lifecycle-lists)) and `eb73f9e74`
+([unit 24b](#unit-24b-the-chapters-lengths-read-ahead)). In each,
+`AGENTS.md` met in the paragraph of the application's files, where every
+unit puts its sentences into one line, and in the third this document met
+too, in the sentences on when each row was added. Each was resolved by
+master's text with this unit's sentences put in again.
+`PlayingSidesTest.cpp`, which units 31f and 24b change as well, merged by
+itself. At the third merge
+with the row's commit behind it (`752d5c03e`), `amd_preview_channel_test`
+has 1,259 checks and `amd_playing_sides_test` 4,968, none failed
+(`logs/tests-ripper-k2.log`); with the answer's code and rows the channel's
+test has 1,302 (`logs/tests-ripper-answer.log`).
+
+The last merge, `4038d5bdb`, is of master `a137f49b4`, which holds
+[unit 30f](#unit-30f-the-prompts),
+[unit 30b](#unit-30b-outputs-on-a-graph-a-calibration-retires) and
+[unit 30e](#unit-30e-the-solves-stitching-experiments-asks-for).
+`AGENTS.md` met again, in the paragraph of the application's files, and was
+resolved as before; `docs/amd-gpu.md`, this document and
+`PlayingSidesTest.cpp` merged by themselves.
+
+The device-free set ran once, on the tree `f1b7ddadb`, which differs from
+that merge's in documents alone (`AGENTS.md` and files under `docs/`): the
+48 test rules of `//src/apps/hstream-cli` that take the sides' sources and
+are not manual, each by hand as the build tool runs it, in a container that
+reaches no GPU. Every one passes (`logs/tests-ripper-c1-a.log`,
+`logs/tests-ripper-c1-b.log`); among them, by their checks,
+`amd_preview_channel_test` 1,302 and `amd_playing_sides_test` 5,284, and
+`one_application_launch_test`'s 854 launches with no failed expectation. On
+the host whose GStreamer is 1.28.2 the channel's test was built and run on
+the same tree: 1,302 checks, none failed (`logs/tests-rocky-rk5.log`).
+
+**What no check holds.**
+
+- *A channel whose output fails, in a launch.* No case on a device has
+  one, and no line of an unedited program makes one on a card. The device
+  cases draw into no window (`HSTREAM_AMD_PREVIEW_OFFSCREEN=1`), where a
+  channel has no window to lack; a window needs an accelerated X11 display,
+  and what GStreamer does with a window that is not there was not read.
+  What a launch's settings can refuse of a preview's output (the surfaces
+  of its pool, the desktop's bounds, the device) they refuse of Program's
+  preview as well, whose opening comes first and whose failure ends the
+  run. What the launcher's opener refuses of a Stitched or camera preview
+  by itself (a picture larger than the panorama, a sound, a rink map
+  without its run's number) no words of a launch ask of one channel alone.
+  And no launch as built hands a channel's output caps other than the ones
+  it was opened with, or a frame without its metadata. So what a launch
+  does behind a failed channel is read and not played: that it plays on
+  and ends, that it takes no seek and that its keys `p` and `r` do
+  nothing, and what the launcher answers the same line. The rows open with
+  the launcher's own opener and a real handoff sink, and fail later with a
+  stand-in output that ends that sink as the launcher's output does, in a
+  pipeline of the test's.
+- *The moment between an output's thread ending its sink and the error
+  reaching the channel.* The sink is ended first and says its error last,
+  and the output's thread takes no command while it works on what it
+  cannot take. A call into the output in that moment is answered by the
+  output itself, with its thread's own status. A pause of the process is
+  refused so, and nobody says it: the run's pause returns the refusal, the
+  sources' side drops it (`Sources.cpp`), the channel posts nothing, and
+  the channel is left out of the resume and of every later pause, which
+  holds nothing for a channel that has failed. A seek that begins in that
+  moment is refused in the channel's name and does not begin, and layers
+  set there are put back.
+- *The process's pause behind an output's end, with the launcher's own
+  output.* `TestAPauseBehindTheEnd` holds the wait with the stand-in. With
+  the launcher's bridge the wait is the bridge's own, for its output's
+  thread, and no case on a device sends a process's pause where a Stitched
+  or camera output has read its end: the cases send it in mid-run, and the
+  one that pauses at the end has no desktop channel in its line.
+- *The channel's own end, said while its pipeline waits.* In one respect
+  the end a failed channel answers is not as its sink would have said it.
+  The channel says it to its bin at once and a sink once it plays; a bin
+  keeps an end it is told while it waits in PAUSED; and a flush that passes
+  the entry in that wait takes back the channel's copy and not the bin's,
+  so the bin says that end when it plays. The review of this unit's pull
+  request showed it in a pipeline of a test's own: the end at a failed
+  channel's entry in PAUSED, a flush, then PLAYING, and the pipeline says
+  an end, where a channel whose output reads says none. No launch has that
+  order. The application's
+  seek sends the flush's start while its pipeline plays and takes the
+  pipeline to PAUSED after it, and the flush's stop comes in that wait:
+  between the two the entry's pad takes no event of the stream, and an end
+  that comes behind the stop while the pipeline still waits is the new
+  place's, which no flush follows. A pipeline that waits by the key takes
+  no seek. And behind a channel's failure the application takes neither.
+  No row holds it.
+- *An end said a second time.* A branch that fails after its sink has said
+  the stream's end says that end once more under the sink's name: the end
+  that had passed the entry becomes the channel's own at the failure and is
+  said then. Two ends reach the bus where the channel is its pipeline's one
+  sink. The application's pipeline always has the instance's sinks' bin
+  beside a channel, and nothing takes the second for anything. No row
+  reads it.
+- *A sink ended with no error, no picture after it, and then the stream's
+  end.* The channel learns that its branch has failed from an error or
+  from a picture the branch refuses. A sink that is ended as a cancelled
+  output ends it says no error; if the stream's end is all that follows,
+  the channel's queue refuses it and nobody is told. No output of the
+  launcher's ends its sink so while its channel stands: only the channel
+  cancels it, going down.
+- *The launcher's answer.* The launcher ends a launch whose Stitched or
+  camera preview cannot be made, by name, before it plays, and a run whose
+  bridge ends on what is not its own; the one application plays on with
+  the channel failed, and takes no seek and neither of its keys `p` and
+  `r` behind that. The difference is this unit's ruling and is listed for
+  [the cutover](#unit-32-cutover)'s gate, and `docs/amd-gpu.md` has it
+  among what differs from the launcher's preview and is kept.
+- *More events than a sink keeps, behind an output that reads.* A sink
+  whose reader falls behind by more events than its bound fails by itself
+  and says an error of its own. That error is the channel's failure by the
+  statement that takes any child's error; no row gives a reading output
+  more events than its bound.
+- *A flush that does not pass the entry.* The channel knows a flush of the
+  stream's from its two events at the entry. A flush sent to an element
+  inside the channel would answer a picture as flushing with none under
+  way at the entry, and the channel would take it for its branch's
+  refusal. Nothing sends one: the application's seek flushes from the
+  sources' side, and the sink a channel's output reads is flushed by
+  nobody but the stream and its own end.
+- *The single edits that were not run.* The shared script makes 229 edits
+  of the lines the unit changed in `PreviewChannel.cpp` up to `ccb40d067`.
+  Twenty-five were run, taken evenly from the 184 on the lines of the
+  branch that fails later; the other 159 and the 45 on the lines of the
+  failed opening and of the pause were not run, and none of the script's
+  was made of the lines the review's answer changes.
+
+**Where unit 28's rows went wrong.** The rows for a channel whose output
+cannot be opened used an opener of the test's own, which answers that it
+failed and touches nothing. The stand-in then read a sink that was whole,
+every picture and the stream's end went through it, and the rows passed. No
+row opened with the launcher's opener, which the application's builder
+gives every channel and which ends the sink on the way to its answer, and
+no row let an output that had opened end its sink. "What the sink hands over
+is not ended for it", the paragraph said: true of the channel's own code,
+and read as true of the sink. Unit 28's row in the order is of a channel
+whose output opens, and stands.
+
+**The logs.** Each count above is a line of a log of the unit's evidence,
+which is not in the repository.
 
 ### Unit 29: seek
 

@@ -1962,6 +1962,16 @@ What differs from the launcher's preview, and is kept:
   builder says it with.
 - A window for a camera the graph has not is answered `unavailable` by the
   builder, in NVIDIA's words.
+- A Stitched or camera preview that cannot be made, or whose output ends on
+  what is no failure it keeps (caps it cannot take, a frame without its
+  metadata), does not end the launch. The channel says `status=failed`
+  under the request it is shown under, and the run plays on and ends with
+  its stream. The launcher ends such a launch by name before it plays, and
+  such a run when the output ends. Behind the failure the application takes
+  no seek and its keys `p` and `r` do nothing: the channel's error has
+  passed the pipeline, whose last state return reads as a failure from then
+  on, and the application asks that return first. Program's own preview
+  failing ends the run in both.
 
 What the render sink's own section would name comes from elsewhere: the
 picture's size is `desktop_preview`'s, the pace is `--render-realtime` or

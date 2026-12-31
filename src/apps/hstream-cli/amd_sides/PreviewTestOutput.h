@@ -42,6 +42,19 @@ struct Controls {
   // ends. The element it reads has said its end by then; until this returns the output has not ended, so
   // the sinks' bin keeps its branch's end back.
   std::function<void()> when_at_end;
+  // Set by a test: run on the thread that asks the output to finish, once the output has finished and
+  // before it answers. What the output says of itself from then on is what it says with all it was given
+  // drawn.
+  std::function<void()> when_finished;
+  // Set by a test: asked on the output's own thread of each thing it reads, a picture or an event of the
+  // stream, before the output takes it. A status that is not OK is what an output of the AMD launcher's
+  // does where its own thread cannot go on (program/VaProgramBridge.cpp, Work): it ends the element it
+  // reads with an error of that element's that says the status, or, for a cancelled status, as a cancelled
+  // output ends it, with no error; and reads no more.
+  std::function<absl::Status(GstMiniObject*)> when_read;
+  // The output's thread has ended the element it reads for such a status, and whatever that element said
+  // of it has been said.
+  std::atomic<bool> ended_its_sink{false};
   absl::StatusOr<hm::program::PreviewFrameCapture> capture =
       absl::NotFoundError("GPU preview has not presented a frame");
   std::optional<hm::preview::CaptureMetadata> metadata;
@@ -184,6 +197,13 @@ class StandIn final : public PreviewOutput {
     controls_->Called("finish");
     if (thread_.joinable())
       thread_.join();
+    std::function<void()> then;
+    {
+      std::lock_guard<std::mutex> lock(controls_->mutex);
+      then = controls_->when_finished;
+    }
+    if (then)
+      then();
     std::lock_guard<std::mutex> lock(controls_->mutex);
     controls_->finished = true;
     return controls_->whole;
@@ -209,6 +229,22 @@ class StandIn final : public PreviewOutput {
     for (;;) {
       GstMiniObject* item = nullptr;
       const GstFlowReturn flow = hm::program::WaitProgramHandoff(handoff_, &item);
+      if (item) {
+        std::function<absl::Status(GstMiniObject*)> ask;
+        {
+          std::lock_guard<std::mutex> lock(controls_->mutex);
+          ask = controls_->when_read;
+        }
+        if (const absl::Status read = ask ? ask(item) : absl::OkStatus(); !read.ok()) {
+          gst_mini_object_unref(item);
+          if (absl::IsCancelled(read))
+            Stop();
+          else if (!stopped_.exchange(true))
+            hm::program::EndProgramHandoff(handoff_, GST_FLOW_ERROR, read.ToString().c_str());
+          controls_->ended_its_sink.store(true);
+          return;
+        }
+      }
       if (item && GST_IS_BUFFER(item)) {
         if (again_.exchange(false))
           sequence = 0;
