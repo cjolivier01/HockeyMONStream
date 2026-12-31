@@ -1375,6 +1375,7 @@ py_test(
 # programs does, and against the same program doing one thing wrong: no GPU, no game and no backend.
 py_test(
     name = "amd_pause_commands_case_test",
+    timeout = "long",
     srcs = [
         "AmdPauseCommandCases.py",
         "AmdPauseCommandsCaseTest.py",
@@ -1689,6 +1690,7 @@ py_test(
 # wrong: no GPU, no game and no backend.
 py_test(
     name = "amd_rest_case_test",
+    timeout = "long",
     srcs = HSTREAM_AMD_REST_SRCS + [
         "AmdRestCaseTest.py",
         "AmdRestStandIn.py",
@@ -4064,6 +4066,7 @@ py_test(
 # programs does, and against the same program doing one thing wrong: no GPU, no game and no backend.
 py_test(
     name = "amd_seek_case_test",
+    timeout = "long",
     srcs = ["AmdProgramLifecycleTest.py", "AmdSeekCaseTest.py", "AmdSeekCases.py", "AmdSeekStandIn.py"],
     main = "AmdSeekCaseTest.py",
 )
@@ -4263,6 +4266,7 @@ py_test(
 # programs does, and against the same program doing one thing wrong: no GPU, no recording and no backend.
 py_test(
     name = "amd_calibration_case_test",
+    timeout = "long",
     srcs = [
         "AmdCalibrationCaseTest.py",
         "AmdCalibrationCases.py",

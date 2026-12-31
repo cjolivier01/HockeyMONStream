@@ -673,6 +673,10 @@ def program(words):
             number += 1
         database = directory / ("%s_telemetry-%d.db" % (label, number))
         connection = sqlite3.connect(database)
+        # A stand-in's recording waits for no disk. Each statement of the schema that writes is a transaction of
+        # its own, which SQLite would synchronize, and a twin plays hundreds of launches: on a host whose disk
+        # other work keeps busy the recording cases' twin spent most of its time in those waits.
+        connection.execute("PRAGMA synchronous = OFF")
         connection.executescript(Path(told["schema"]).read_text())
         connection.execute("INSERT INTO runs(run_id,game_id,started_utc,producer,source_config,effective_config) "
                            "VALUES(?,?,?,?,?,?)", (run, label, "2026-12-28T00:00:00Z", "hstream", "{}", "{}"))
