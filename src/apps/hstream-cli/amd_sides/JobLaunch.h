@@ -1,0 +1,223 @@
+#pragma once
+
+#include <functional>
+#include <optional>
+#include <string>
+#include <vector>
+
+// The exported job, at the start of a launch of the one application on AMD: what the start-up reads of a line
+// that holds the job's flag, `--encode-job`, before the game is claimed. It is the line `hstream-job` writes
+// into a script, which `hstream-finalize` runs under a manifest:
+//
+//   hstream-finalize --game-dir GAME --new-run [--options K=V]... --
+//     hstream-cli-one -g GAME --enable-sources=URI-MULTIPLE [the saved recipe's words]
+//         --enable-sinks=ENCODE_FILE[,ENCODE_PROGRAM_4K_FILE][,ENCODE_PROGRAM_MOBILE_FILE][,ENCODE_STITCHED_FILE]
+//         --encode-job [--options=hstream_ui.job.capture_telemetry=true|false] [--options=pipeline.hmaudio.enable=1]
+//
+// The start-up reads such a line as the managed run into archives that it already opens (Startup.cpp, item
+// 8), plus one flag. What the flag makes of a launch in the application's own files is little under a
+// manifest, where every sink of the line is a file encoder (Configurator::configure_encode_job, and the
+// option's own tests in PipelineApp.cpp):
+//
+//   every sink that is no file encoder is switched off: the line has none, and the launch's options and
+//   overlay name no sink's switch (CalibrationLaunch.h, LineNamesItsSinksOrSources);
+//
+//   `show` of the stitcher, the play tracker and the cropper is set to nought: that only takes away what a
+//   layer switched on;
+//
+//   the launch never takes the paced default of `playback.realtime`. On AMD the pace is read by a preview
+//   and by the sides' record of a graph that calibrates, which is kept or made again by it
+//   (CalibrationRecord.h): a job has no preview, and no job that calibrates is opened;
+//
+//   the job's telemetry is resolved as a managed run's is (Configurator::configure_job_telemetry), which a
+//   managed run without the flag asks too.
+//
+// So a job of a game that plays is the managed run the start-up read, or narrower, and never wider. Four
+// things make it another launch, and each is held here by the line's own words and the environment, refused
+// by its name:
+//
+//   the flag beside a benchmark's flag, the frames' materialization or a player scan's words. The first two
+//   the application's own parser refuses, in the sentences said here; a scan writes its report and no archive;
+//
+//   a sink that is no file encoder among the line's, or no sink at all: the application would switch the
+//   first off unseen and refuses the second, in the sentence said here;
+//
+//   the panorama's line (`--stitching-calibration-only`) with a Program archive, which the application
+//   refuses, in the sentence said here;
+//
+//   no manifest: without one the application names its working files `.mp4`, records by default into the
+//   output root and publishes nothing, which is no managed run and no launch the start-up reads; and a
+//   browser's watch (`HSTREAM_BATCH_PREVIEW_DIR`, whatever it holds), for which the application switches
+//   the WebRTC sink on.
+//
+// The AMD launcher's parser has no word for the flag, so the reading of the line that every other question
+// of the start-up asks is made of the line without it (WithoutTheJobsFlag). No line of the launcher's parser
+// changes for it.
+//
+// The stitched-only job is the panorama's line into the stitched archive alone, which the exporter writes
+// wherever the one encoder of a job is the stitched archive:
+//
+//   hstream-cli-one -g GAME --enable-sources=URI-MULTIPLE [the saved recipe's words] --stitching-calibration-only
+//       --enable-sinks=ENCODE_STITCHED_FILE --encode-job --options=hstream_ui.job.capture_telemetry=false
+//
+// The application plays it as a stitched playback whose one sink is that archive, and its run publishes the
+// archive and no recording. The launcher's parser takes no archive on the panorama's line, so the reading
+// is made of the line without the flag and without the stage's word, Program's line into the stitched
+// archive alone, and the start-up puts the stage back on what the parser read (IsTheStitchedOnlyJob,
+// WithoutTheJobsFlagAndTheStage). What the start-up asks of a stitched playback it asks of that reading, and
+// of Program's line's questions the four that an archive in a managed run owes: the launcher's outputs'
+// settings (`runtime.amd.output`) and the rink map's (`output.rink-map`), both of which the sinks' side
+// resolves when it makes the archive's sink, behind the claim, the second to draw the game's map by
+// (ArchiveRinkMap.h); what the outputs do not write of the archive's sink (a container, a profile); and the
+// manifest's kind.
+//
+// What is not seen here stays behind the claim, where the application ends the launch in its own sentence
+// before it writes anything of the game: settings that switch `pipeline.application.complete-configuration`
+// off ("An encoding job requires a game and complete configuration"), and a structural file that is the
+// bundled one under a name that ends in neither `.yaml` nor `.yml`, which the application's parser refuses
+// of a job before anything is claimed.
+// docs/gpu-backend-one-application-plan.md, unit 31g.
+namespace hm::application::amd {
+
+// The job's flag by its long name: both the application's table and the exporter write it bare.
+inline constexpr char kJobFlag[] = "encode-job";
+
+// The application's sentences that JobLineRefused says a second time, as the application says them.
+inline constexpr char kJobNeedsAFileEncoder[] = "An encoding job requires at least one enabled file encoder";
+inline constexpr char kPanoramaJobSavesTheStitchedArchive[] =
+    "Stitching Calibration encoding jobs can only save Archive Stitched";
+inline constexpr char kBenchmarkPublishesNothing[] =
+    " needs a time limit and cannot run calibration, cleanup, scans, previews, pacing or publication";
+inline constexpr char kMaterializationPublishesNothing[] =
+    "Frame materialization cannot run previews, publication, scans, masks or cleanup";
+
+// The application's statements those sentences and the tests around them stand in, as they are written in
+// configurator.cpp and in PipelineApp.cpp: which sinks are file encoders, the test of a browser's watch, the
+// two refusals of configure_encode_job, and the option's tests beside a benchmark and beside the frames'
+// materialization. amd_job_launch_test holds each to standing once in its source, so that a change of a
+// listed statement, here or there, is seen. A statement the application adds beside one is not: the lists
+// hold what they name.
+inline constexpr const char* kJobConfiguratorStatements[] = {
+    "const bool watch = std::getenv(\"HSTREAM_BATCH_PREVIEW_DIR\") != nullptr;",
+    "const bool encoder = type == sink_schema::kEncodeFile || type == sink_schema::kEncodeStitchedFile ||",
+    "type == sink_schema::kEncodeProgram4KFile || type == sink_schema::kEncodeProgramMobileFile;",
+    "if (stitching_calibration_only && is_enabled(sink) && type != sink_schema::kEncodeStitchedFile)",
+    "return absl::InvalidArgumentError(\"Stitching Calibration encoding jobs can only save Archive Stitched\");",
+    "return absl::InvalidArgumentError(\"An encoding job requires at least one enabled file encoder\");",
+    "if (encode_job_ && hm::publication::EnvironmentManifest().empty())",
+};
+inline constexpr const char* kJobApplicationStatements[] = {
+    "render_window_id_ || headless_render_video_ || encode_job_ || show_ || show_scaled_scale_ > 0 ||",
+    "std::string(benchmark_detection_ ? \"The detection benchmark\" : \"The stitching benchmark\") +",
+    "\" needs a time limit and cannot run calibration, cleanup, scans, previews, pacing or publication\");",
+    "!ui_preview_window_ids_.empty() || encode_job_ || show_ || show_render_scale_ >= 0)",
+    "\"Frame materialization cannot run previews, publication, scans, masks or cleanup\");",
+};
+
+// Whether a word of the line is the job's flag: `--encode-job`, bare, behind the program's own name. A
+// flag that is given a value is none to the start-up's reading of a playback's line (IsAPlaybackLine).
+bool LineHoldsTheJobsFlag(int argc, char* argv[]);
+
+// The line without the job's flag, the program's own name first: what the AMD launcher's parser is handed
+// for a job's line. Asked of a line whose every word is a playback's option or its value in a form both
+// option tables read alike (the start-up's IsAPlaybackLine), where a value that stands as a word of its
+// own begins with no dash: on such a line every word that is the flag as it is written is the flag,
+// wherever it stands and however often.
+std::vector<std::string> WithoutTheJobsFlag(int argc, char* argv[]);
+
+// Whether the line is the stitched-only job's: the job's flag and the stage's, `--stitching-calibration-only`,
+// each bare, and the stitched archive the one sink of the line's last list. The exporter writes that line
+// wherever the one encoder of a job is the stitched archive.
+bool IsTheStitchedOnlyJob(int argc, char* argv[]);
+
+// The stitched-only job's line without the job's flag and without the stage's: Program's line into the
+// stitched archive alone, which is what the AMD launcher's parser is handed for it. That parser takes no
+// archive on the panorama's line; the start-up reads the line with it as far as the parser goes and puts
+// the stage back on what it read. Asked of a line as WithoutTheJobsFlag is.
+std::vector<std::string> WithoutTheJobsFlagAndTheStage(int argc, char* argv[]);
+
+// What a line that holds the job's flag says that the one application does not play as a job, as the words
+// of a refusal, or nothing: for a line without the flag, and for a job's line that holds none of these.
+// `argc`, `argv`: a playback's line as IsAPlaybackLine takes one, read here by its words: the launcher's
+// parser is not asked about the flag. `variable`: the environment; none: the process's.
+//
+// Asked before the launcher's reading of the line is looked at, in this order:
+//
+//   "an encode job that is a benchmark (--encode-job with --benchmark-detection|--benchmark-stitching-only):
+//   The detection|stitching benchmark needs a time limit and cannot run calibration, cleanup, scans, previews,
+//   pacing or publication": the application's sentence, the detection benchmark's where the line has both;
+//
+//   "an encode job that materializes selected frames (--encode-job with
+//   --stitching-materialize-selected-frames): Frame materialization cannot run previews, publication, scans,
+//   masks or cleanup": the application's sentence;
+//
+//   "an encode job that scans for players (--encode-job with OPTION): a player scan writes its report and
+//   no archive", by the first of the scan's five options the line holds;
+//
+//   "an encode job with no file encoder (--enable-sinks names none): An encoding job requires at least one
+//   enabled file encoder", the application's sentence, for a line whose sinks' list is empty or not there;
+//
+//   "an encode job's line that names a sink that is no file encoder (SINK): a job writes archives alone
+//   (ENCODE_FILE, ENCODE_PROGRAM_4K_FILE, ENCODE_PROGRAM_MOBILE_FILE, ENCODE_STITCHED_FILE)", by the first
+//   such name of the line's list, as it is written: an empty name, a name in another case and a name with a
+//   blank are each no file encoder's;
+//
+//   on the panorama's line (`--stitching-calibration-only`): "a Stitching Calibration encode job with a
+//   Program archive (--encode-job with --stitching-calibration-only and SINK): Stitching Calibration encoding
+//   jobs can only save Archive Stitched", the application's sentence, by the first archive of the list that
+//   is not the stitched one. The stitched archive alone is the stitched-only job, which nothing here
+//   refuses;
+//
+//   "an encode job outside a managed run (--encode-job without HSTREAM_JOB_MANIFEST): run the script
+//   hstream-job exports", where the manifest is not named or its name is empty, as the publication reads it;
+//
+//   "watching a batch run in a browser (--encode-job under HSTREAM_BATCH_PREVIEW_DIR): export the job
+//   without --watch-program", where the variable is set, whatever it holds: the application asks no more.
+//
+// Where the line names its sinks twice the last list is read, as both option tables keep the last of an
+// option that is given twice; the start-up opens no line that names them twice.
+std::optional<std::string> JobLineRefused(
+    int argc,
+    char* argv[],
+    const std::function<const char*(const char*)>& variable = {});
+
+// A job is played of a game that plays. What a launch with the job's flag does that no launch with it has
+// played, as the words of a refusal; nothing for a launch that neither turns nor calibrates. `game` is the
+// game's name, `turns` and `calibrates` what the start-up sees of the launch (CalibrationLaunch.h,
+// SeeCalibration; TurnedLaunch.h), `why` its few words for it.
+//
+// Without the flag a managed run that calibrates goes on, and so does a launch that turns the saved output.
+// With it the application's configurator shapes every stage's sinks by the flag
+// (Configurator::configure_encode_job, which switches off every sink that is no file encoder, in the passes
+// of a calibration as in the launch's own graph), and the application never takes the settings' pace for a
+// job, by which a graph that calibrates is kept or made again. No launch has played either:
+//
+//   "an encode job that would turn the saved output: GAME (WHY): a job plays the saved output at its own
+//   rotation", asked first: a launch that turns writes its game whether it calibrates or not;
+//
+//   "an encode job of a game that would be calibrated first: GAME (WHY): a job plays a saved calibration".
+std::optional<std::string> JobNotPlayedYet(
+    const std::string& game, bool turns, bool calibrates, const std::string& why);
+
+struct ProgramLaunch;
+
+// A job's scoreboard, on Program's line; the panorama's draws and reads none. A board that is drawn at saved
+// corners and a board that is read with a layout are played by a job as by every line into archives (unit
+// 26): the job's archives are its managed run's, and a job that reads a board keeps the readings' timeline,
+// which its run publishes as one file more. Two uses are not played, and each is refused by the job's name
+// for a resolved launch, by the start-up's reading of a launch's scoreboard (ScoreboardLaunch.h,
+// ReadScoreboardUse: what the cropper will find decides whether it asks); nothing for any other launch:
+//
+//   "an encode job with a scoreboard from its own camera (--encode-job with rink.scoreboard.camera.enabled):
+//   the one application plays no scoreboard's camera yet";
+//
+//   "an encode job that would ask for its scoreboard's corners (--encode-job; the launch draws or reads a
+//   scoreboard and GAME has no saved corners): a job runs with nobody to choose them". The shared cropper
+//   opens the selector's page at the first picture of such a launch and waits for its operator, with no
+//   deadline, and a job runs under a finalizer.
+//
+// Nothing where that reading refuses the launch's settings: that is the line's own question's to say, in
+// the launcher's words.
+std::optional<std::string> JobsScoreboardNotPlayed(const ProgramLaunch& launch);
+
+} // namespace hm::application::amd

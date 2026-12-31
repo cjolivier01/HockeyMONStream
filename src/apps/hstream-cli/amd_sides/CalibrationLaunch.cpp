@@ -1453,8 +1453,10 @@ std::optional<std::string> CalibrationOfALaterPart(
             " would be calibrated before the run that is published (" + seen.why +
             ") and asked its operator's answer there";
     }
-    // A managed run of the panorama's line: the line writes no archive and records nothing, so a run of it
-    // has nothing to publish. (The start-up takes that line under a manifest for no line before it asks.)
+    // A managed run of the panorama's line. Without the job's flag the line writes no archive and records
+    // nothing, so a run of it has nothing to publish, and the start-up takes it under a manifest for no line
+    // before it asks. With the flag it is the stitched-only job (unit 31g), and a job that calibrates is
+    // refused by the job's name before this is asked.
     if (managed && line.calibration_only)
       return "calibrating in a managed run: " + name + " would be calibrated before the run that is published (" +
           seen.why + ")";
