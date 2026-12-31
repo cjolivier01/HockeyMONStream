@@ -65,8 +65,8 @@ WORDS = [
     Word("--ui-preview-windows=%1", 1, "a window the desktop embeds", PLAYED, "units 28, 29b"),
     Word("--ui-preview-active=%1", 1, "the same", PLAYED, "units 28, 29b"),
     Word("--options=pipeline.hmstitcher.properties.high-bit-depth=%1", 1, "always", OPEN,
-         "kOpenPlaybackSettings (unit 30h), where its mode is the one the launch resolves without it, or its "
-         "precision the one of the frame the rink mask keeps", "pipeline.hmstitcher.properties.high-bit-depth"),
+         "kOpenPlaybackSettings (unit 30h), where its mode is the one the launch resolves without it, or it "
+         "gives ten bits and no kept frame is of eight", "pipeline.hmstitcher.properties.high-bit-depth"),
     Word("--options=stitching.post_stitch_rotate_degrees=%1", 1, "the Rotation control was moved", OPEN,
          "kOpenPlaybackSettings (unit 25); another angle than the saved output's: unit 30c",
          "stitching.post_stitch_rotate_degrees"),
