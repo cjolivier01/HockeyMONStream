@@ -637,6 +637,7 @@ HSTREAM_AMD_SIDES_SRCS = glob(
     "amd_sides/BenchmarkLaunch.h",
     "amd_sides/TurnedLaunch.h",
     "amd_sides/PreviewRinkMasks.h",
+    "amd_sides/TurnedOutput.h",
 ]
 
 # What the sides need of the AMD launcher's own, behind the application's dependencies: its reading of a
@@ -4137,6 +4138,21 @@ cc_test(
     name = "amd_preview_rink_masks_test",
     size = "small",
     srcs = ["amd_sides/PreviewRinkMasksTest.cpp"] + HSTREAM_AMD_SIDES_TEST_SRCS,
+    copts = HSTREAM_CLI_COPTS,
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS,
+)
+
+# The watch at a stitcher whose output can be turned while its graph plays (amd_sides/TurnedOutput.h),
+# against a stand-in stitcher with the epoch's property and frames that name their output: what an epoch
+# makes pending and which frame ends it, from which epoch the batches that will not come are counted, the
+# tracker's two events ahead of the first frame behind dropped batches, a flush, the run's record, a turn
+# under a replay, a watch that ends, and two threads. No stitcher and no GPU.
+cc_test(
+    name = "amd_turned_output_test",
+    size = "small",
+    srcs = ["amd_sides/TurnedOutputTest.cpp"] + HSTREAM_AMD_SIDES_TEST_SRCS,
     copts = HSTREAM_CLI_COPTS,
     tags = ["amd-only"],
     target_compatible_with = AMD_ONLY,
