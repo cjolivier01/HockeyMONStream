@@ -3310,8 +3310,9 @@ void TheSight(const fs::path& settings, const fs::path& state, const fs::path& h
         "nothing",
         "a view edit in the launch's own graph, into the sink that discards");
     row(later({"telemetry.reuse.mode=tracks"}, Program(), false),
-        "calibrating before a recording's replay: game would be calibrated before the launch that replays (a view edit "
-        "the configurator stages: the saved maps are of other limits than the launch's)",
+        "a launch the application refuses once the game is claimed: Historical telemetry requires completed, "
+        "unchanged stitching calibration (game would be calibrated first: a view edit the configurator stages: the "
+        "saved maps are of other limits than the launch's)",
         "a view edit before a recording's replay");
     setenv("HM_PANO_MODIFY", "/no/such/tool", 1);
     row(later({}, Program(), false),
